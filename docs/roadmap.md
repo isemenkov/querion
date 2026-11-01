@@ -1,7 +1,8 @@
 # Glyph — Roadmap
 
 Phases follow [architecture/scope.md](architecture/scope.md); each item
-becomes one or more change requests with a plan.
+becomes one or more change requests with a plan. Step order:
+[implementation-plan.md](implementation-plan.md).
 
 1. **Smallest useful editor:** window and GPU surface, text rendering,
    rope document with one selection, normal and insert modes, undo/redo,

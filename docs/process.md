@@ -183,13 +183,14 @@ Short and plain, readable by someone who has not seen the change:
 | How Glyph is built, kept current | `docs/architecture/<topic>.md`, listed in its `README.md` |
 | Change status | `docs/roadmap.md` |
 | Plans (records, not edited after the work except status) | `docs/plans/changes/` |
-| Background research, never edited | `docs/research/` |
+| Background research, added as new files, never edited | `docs/research/` |
 | These rules | `docs/process.md` |
 
 A new architecture topic gets its own file and a row in
 [architecture/README.md](architecture/README.md); file names are topics,
 not numbers. Links between docs are relative.
 
-- [research/](research/) is a frozen input; never edit it.
+- [research/](research/) is a frozen input: new research is added as
+  a new file, existing files are never edited.
 - After moving or renaming a doc, check that every relative link to and
   from it still resolves.
