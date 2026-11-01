@@ -1,0 +1,51 @@
+FROM rust:1.99.1-trixie AS dev
+
+ARG UID=1000
+ARG GID=1000
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      clang \
+      pkg-config \
+      libwayland-dev \
+      libxkbcommon-dev \
+      libfontconfig-dev \
+      libfreetype-dev \
+      libvulkan1 \
+      mesa-vulkan-drivers \
+      libegl1 \
+      libgl1-mesa-dri \
+      fonts-dejavu-core \
+      fonts-jetbrains-mono \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN rustup component add clippy rustfmt
+
+RUN curl -fsSL "https://github.com/cargo-bins/cargo-binstall/releases/download/v1.26.1/cargo-binstall-$(uname -m)-unknown-linux-musl.tgz" \
+      | tar -xz -C /usr/local/cargo/bin \
+ && cargo binstall --no-confirm --locked cargo-nextest@0.9.150 cargo-deny@0.20.2 cargo-insta@1.49.0 cargo-mutants@27.1.0 \
+ && rm -rf /usr/local/cargo/registry /usr/local/cargo/git
+
+RUN groupadd -g "$GID" dev \
+ && useradd -m -u "$UID" -g "$GID" -s /bin/bash dev \
+ && install -d -o dev -g dev /usr/local/cargo/registry /usr/local/cargo/git /home/dev/target /workspace \
+ && install -d -o dev -g dev -m 700 "/run/user/$UID"
+
+USER dev
+ENV CARGO_TARGET_DIR=/home/dev/target \
+    XDG_RUNTIME_DIR=/run/user/$UID \
+    LANG=C.UTF-8
+WORKDIR /workspace
+CMD ["bash"]
+
+FROM dev AS gui
+
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      mesa-utils \
+      vulkan-tools \
+      wayland-utils \
+      wl-clipboard \
+ && rm -rf /var/lib/apt/lists/*
+USER dev

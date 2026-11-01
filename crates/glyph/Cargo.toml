@@ -1,0 +1,20 @@
+[package]
+name = "glyph"
+description = "Custom-drawn modal text editor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+glyph-core.workspace = true
+glyph-config.workspace = true
+glyph-syntax.workspace = true
+glyph-lsp.workspace = true
+glyph-render.workspace = true
+glyph-ui.workspace = true
+
+[lints]
+workspace = true

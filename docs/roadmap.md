@@ -1,0 +1,24 @@
+# Glyph — Roadmap
+
+Phases follow [architecture/scope.md](architecture/scope.md); each item
+becomes one or more change requests with a plan.
+
+1. **Smallest useful editor:** window and GPU surface, text rendering,
+   rope document with one selection, normal and insert modes, undo/redo,
+   open and save.
+2. **Programming support:** multiple selections, motions, select mode,
+   Tree-sitter highlighting, LSP foundation, fuzzy picker, splits.
+3. **Polish:** surround, marks, sessions, status bar, completion and
+   diagnostics popups, profiling.
+4. **Optional:** DAP, snippets, pipe to shell commands.
+
+Open validation questions (damage tracking, `wgpu` churn,
+accessibility, huge files) from the research get a spike change each
+before the phase that depends on them. IME is blocked on Locus, which
+has no `text-input-v3` yet (Locus change 037, planned).
+
+## Change requests
+
+| # | Change | Status | Version |
+|---|---|---|---|
+| — | Project scaffold (workspace, dev container, docs) | landed | 0.1.0 (untagged) |

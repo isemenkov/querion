@@ -1,0 +1,133 @@
+# Glyph
+
+Docs index: [docs/README.md](docs/README.md). Architecture:
+[docs/architecture/](docs/architecture/README.md); status:
+[docs/roadmap.md](docs/roadmap.md). The rules below are a short copy of
+[docs/process.md](docs/process.md), which has the full version and wins
+where they differ.
+
+## Every change goes through an implementation plan
+
+Before writing any code for a change request (feature, fix, refactor,
+dependency bump, tooling change):
+
+1. Write `docs/plans/changes/NNN-<slug>.md` (next free three-digit
+   number) in the plan format of `docs/process.md`: scope recap, sources
+   of truth, decisions, files created / modified, phases, tests,
+   definition of done, open risks, deviations, status with deferral table.
+2. Add it to the "Change requests" table in `docs/roadmap.md`.
+3. Show the plan and wait for explicit approval, then implement against
+   it. Record departures in the plan's `Deviations` section.
+4. When done, fill the plan's status, update the table row, and update
+   `docs/architecture/<topic>.md` and `CHANGELOG.md` where affected.
+   A landed plan is a record: afterwards only its status, deviations
+   and roadmap row change.
+
+Only exception: config-only changes, which edit configuration values alone
+(`*.toml` tool configs, docker settings) and touch no Rust code in
+`crates/`. If a config change turns out to need code, write the plan
+before the code.
+
+## Question decisions
+
+Architecture, plans and research may be wrong (`docs/research/` is
+unverified AI discussion). On an inconsistency between docs, code
+contradicting a doc, or a clearly better option: stop and ask, naming
+the item, evidence and proposal. Never silently follow or silently
+change it. The fix needs approval and a plan.
+
+## Git
+
+Never commit or push unless explicitly asked to commit the current
+changes. "yes", "go ahead" or plan approval are not enough; ask first.
+
+## Build and test only in the dev container
+
+Never run `cargo` on the host. Use `make build|test|lint|fmt|ci`, or
+`docker compose run --rm dev <command>` for anything narrower (e.g.
+`docker compose run --rm dev cargo nextest run -p glyph-core`).
+
+After building a new image, remove the project's old containers and
+replaced images (`docker compose rm -f`, `docker image prune -f
+--filter label=com.docker.compose.project=glyph`); never other
+projects' containers or any volume.
+
+When a task is finished, every time: clear the rebuildable cache,
+`docker compose run --rm dev sh -c 'rm -rf /home/dev/target/*/incremental'`.
+
+Config-only changes run no `make ci` and no build: edit the values,
+report them as not built.
+
+Before `make ci`, check free disk space (`df -h /`). Under 10 GiB:
+clear the incremental cache first; still under 10 GiB, stop and tell
+the maintainer (a full disk kills the linker with `signal 7`).
+
+## Mutation testing
+
+`make mutants` runs on request, not after each change, and at least
+weekly once a pure crate has code. Every run starts only after explicit
+approval: say which run is due and why, then wait. At session start, if
+`Last run:` under `## Mutation testing` in `docs/architecture/testing.md`
+is 7 or more days old, say a full run is due; once approved, run it in
+the background, report missed mutants per crate, set the date (date-only
+edit, no plan). Also due: a diff run (`git diff master > mutants.diff`,
+`make mutants ARGS="--in-diff mutants.diff"`) when a plan rewrites a
+large part of a pure crate or adds a module there. Missed mutants go to
+follow-up changes; equivalent ones to `exclude_re` in
+`.cargo/mutants.toml` with a reason. One run at a time.
+
+## Dependencies
+
+Std and existing `[workspace.dependencies]` first. A new crate only when
+they cannot do the job; record why in `docs/architecture/workspace.md`
+or the topic file using it. Every dependency is declared once in
+`[workspace.dependencies]` with an explicit version; `cargo deny` must
+pass. Adding or bumping one is a change with a plan.
+
+At the start of a session, if `Last checked:` under `## Dependency
+check` in `docs/architecture/workspace.md` is 7 or more days old: run
+`make deps-check`, report its findings, set the date (a date-only edit
+needs no plan). Updates go through change plans, vulnerable ones first.
+
+## App messages
+
+Text Glyph shows or logs (status bar, prompts, config and LSP errors,
+log lines) never refers to docs: no paths, no change numbers. Say the
+fact itself. Code comments may cite docs.
+
+## Docs
+
+- `docs/research/` is frozen; never edit it. Current truth lives in
+  `docs/architecture/`, `docs/roadmap.md`, `docs/process.md`; update
+  them in the same change that affects them.
+- After moving or renaming a doc, check every relative link resolves.
+
+## Commit messages are short and plain
+
+- Subject: imperative, capitalized, no period, at most 50 characters.
+- Body only if needed: one to three lines (wrapped at 72) on what
+  changed and why. No file lists or implementation narrative.
+- Planned changes end the body with `Change NNN.`; trailers go last.
+
+## Every change bumps the version
+
+The workspace version lives once, in `[workspace.package] version` of the
+root `Cargo.toml`; every crate inherits it. Every change raises it one
+step by [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
+
+| Change | Before 1.0 (`0.y.z`) | From 1.0 (`x.y.z`) |
+|---|---|---|
+| Breaking: changed config key, command, keybinding or default behaviour users rely on | minor (`0.y+1.0`) | major (`x+1.0.0`) |
+| New feature, backwards compatible | patch (`0.y.z+1`) | minor (`x.y+1.0`) |
+| Fix, refactor, dependency bump, tooling | patch (`0.y.z+1`) | patch (`x.y.z+1`) |
+
+- One change, one version: add `## [x.y.z] - YYYY-MM-DD` on top of
+  `CHANGELOG.md` (Added, Changed, Deprecated, Removed, Fixed, Security);
+  breaking entries start with **Breaking:**.
+- Tag only when the maintainer asks; otherwise headings end with
+  ` (untagged)`. No GitHub CI: `make ci` is the check.
+- The plan names the bump in its `Decisions` table (level, why, tagged or
+  not), and its definition of done includes the version and changelog
+  lines.
+- Config-only and docs-only changes (Markdown alone, no code, config or
+  doc comments in `crates/`) skip the bump and the changelog.

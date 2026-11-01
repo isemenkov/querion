@@ -1,0 +1,26 @@
+# Configuration (`glyph-config`)
+
+Static TOML, no scripting. Source: custom-drawn research,
+"Configuration and Extensibility Decision"; the terminal blueprint
+agrees.
+
+| File | Holds |
+|---|---|
+| `config.toml` | Editor and UI settings: theme, font, size, tab width, line numbers |
+| `keymap.toml` | Bindings per mode and keymap layer, to command names |
+| `languages.toml` | File types, grammar, language server and its settings, formatter |
+| `themes/<name>.toml` | Colors and styles by highlight and UI key |
+
+- Location: `$XDG_CONFIG_HOME/glyph/`; built-in defaults ship in the
+  binary and user files override them.
+- Parsed with `serde` + `toml` (proposed); unknown keys are errors with
+  file, line and key in the message.
+- Validated at startup and on reload. A bad file keeps the last good
+  config and shows the error.
+
+## Extensibility
+
+None at runtime: no Lisp, Lua, WASM or plugins. "Extensible feel"
+comes from the command registry, layered keymaps, the palette, and
+piping selections through shell commands. A future scripting system
+needs its own decision.

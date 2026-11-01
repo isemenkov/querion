@@ -1,0 +1,10 @@
+target
+debug
+**/*.rs.bk
+*.pdb
+rustc-ice-*.txt
+**/mutants.out*/
+/mutants.diff
+/profile
+.idea/workspace.xml
+.idea/amazonq.xml

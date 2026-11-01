@@ -1,0 +1,6 @@
+test_tool = "nextest"
+test_workspace = false
+gitignore = true
+exclude_re = [
+    "<impl (std::)?(fmt::)?Debug for ",
+]

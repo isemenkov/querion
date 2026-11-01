@@ -1,0 +1,195 @@
+# Glyph — Process
+
+How changes are planned, versioned and documented. `CLAUDE.md` at the
+repository root carries a short copy of these rules; this file is the
+full one, and wins where they differ.
+
+## Change requests
+
+Every change request (feature, fix, refactor, dependency bump, tooling
+change) gets a plan before any code is written:
+
+1. Take the next free number `NNN` (zero-padded, three digits) and write
+   `docs/plans/changes/NNN-<slug>.md` in the [plan format](#plan-format).
+2. Add a row to the change-request table in
+   [roadmap.md](roadmap.md#change-requests) with status `planned`.
+3. Show the plan and wait for explicit approval of it, then implement
+   against it. Departures go into the plan's `Deviations` section, not
+   silently into code.
+4. When done, fill the plan's status section, update the roadmap row,
+   and update [architecture/](architecture/README.md) and `CHANGELOG.md`
+   where the change touches them.
+
+A landed plan is a record: afterwards only its status section,
+`Deviations` table and roadmap row change.
+
+Exempt: config-only changes, ones that edit configuration values alone
+(`*.toml` tool configs, docker settings) and touch no Rust code in
+`crates/`. A change that starts as config-only and turns out to need
+code gets a plan at that point, before the code.
+
+## Building and testing
+
+Every build, test, lint and `cargo` command runs in the dev container,
+never on the host: `make build`, `make test`, `make lint`, `make fmt`,
+`make ci`, or `docker compose run --rm dev <command>` for anything else.
+The container pins the toolchain and system libraries. Nothing runs on
+GitHub: `make ci` is the only check, run before pushing.
+
+`make run` and `make gui-shell` use the `gui` service, which mounts the
+host Wayland socket and `/dev/dri` so the editor opens a window on the
+host session.
+
+After building a new `glyph-dev` or `glyph-gui` image, remove the
+project's old containers and the images the build replaced:
+`docker compose rm -f` and `docker image prune -f --filter
+label=com.docker.compose.project=glyph`. Leave other projects'
+containers and every volume alone.
+
+When a task is finished (its last build or test done), clear the
+rebuildable compiler cache in the target volume: `docker compose run
+--rm dev sh -c 'rm -rf /home/dev/target/*/incremental'`. Compiled
+dependencies in `deps/` stay, so the next build does not start from
+scratch. Do it every time, also when the disk is not full.
+
+Config-only changes run no `make ci` and no build: the values are
+edited and reported as not built.
+
+Before `make ci`, check free space on the disk holding the target
+volume (`df -h /`). Under 10 GiB free, clear the incremental cache as
+above first; still under 10 GiB, stop and tell the maintainer instead
+of running it. A full disk makes the linker die with a bus error
+(`signal 7`), which reads like a toolchain bug.
+
+## Mutation testing
+
+`make mutants` runs `cargo mutants` over the pure crates (`glyph-core`,
+`glyph-config`, `glyph-lsp`, `glyph-syntax`) with memory capped. How to
+read its output: [testing](architecture/testing.md#mutation-testing).
+
+| When | Run |
+|---|---|
+| On request | What was asked: diff, one crate (`--package <crate>`) or full |
+| `Last run:` in [testing](architecture/testing.md#mutation-testing) is 7 or more days old, at the start of a session, and a pure crate has code | Say a full run is due; once approved, run it in the background, then set the date (a date-only edit needs no plan) |
+| Before a tagged version | Full run of the crates changed since the last tag |
+| A plan rewrites a large part of a pure crate or adds a module there | Diff run of that change, named in the plan's Tests |
+| A toolchain or `cargo-mutants` bump | Full run |
+| Any other change | None |
+
+Every run starts only after the maintainer approves it. Missed mutants
+of a full run go to follow-up changes; missed mutants of a diff run that
+a plan asked for get a test in the same change. Equivalent mutants get
+an `exclude_re` entry in `.cargo/mutants.toml` with a one-line reason.
+Never two runs at once; they share `mutants.out/`.
+
+## Questioning decisions
+
+Architecture, plans and research may be wrong: [research/](research/)
+is unverified AI discussion. On an inconsistency between docs, code
+that contradicts a doc, or a clearly better option, stop and ask,
+naming the item, the evidence and the proposal. Never silently follow
+it or silently change it. The fix needs approval and goes through a
+plan like any other change.
+
+## Dependencies
+
+- The standard library and crates already in `[workspace.dependencies]`
+  first. Add a crate only when they cannot do the job reasonably, and
+  record why in [architecture/workspace.md](architecture/workspace.md)
+  or the topic file that uses it, in the same change.
+- Every dependency goes through `[workspace.dependencies]` with an
+  explicit version; `cargo deny` (license, advisories, duplicates,
+  bans) must pass.
+- Adding, removing or bumping a dependency is a change with a plan.
+- At the start of a session, when the `Last checked:` date in
+  [workspace.md](architecture/workspace.md#dependency-check) is 7 or
+  more days old: run `make deps-check`, report what it found and set
+  the date to today. Each update it suggests is its own change with a
+  plan, vulnerable crates first.
+
+## Git
+
+Never commit or push unless explicitly asked to commit the current
+changes. "yes", "go ahead" or approving a plan is not a request to
+commit; ask first. The default branch is `master`.
+
+## Messages the software shows
+
+Text Glyph shows or logs (status bar, prompts, config and LSP errors,
+log lines) never refers to the docs: no paths, no change numbers. It
+states the fact itself. Code comments may cite docs.
+
+## Plan format
+
+- Title `# Change NNN Implementation Plan — <name>`, the request in one
+  paragraph, a link to the roadmap row and to the architecture files it
+  builds on.
+- **Scope recap**, with what is out of scope.
+- **Sources of truth**: specs, upstream code, files the change copies
+  from.
+- **Decisions** table (decision, proposal, why), including the version
+  bump: its level and why, and whether the version is tagged.
+- **Files created / modified**.
+- **Phases** (`## Phase A — …`), each small enough to review alone.
+- **Tests**, **Definition of done** (including the version and changelog
+  lines), **Open risks to watch during implementation**.
+- **Deviations** table (planned, implemented, why).
+- **Status** with measured actuals and an explicit deferral table
+  (deferred, why, where it would go): nothing is dropped silently.
+
+## Versioning
+
+The workspace version lives once, in `[workspace.package] version` of the
+root `Cargo.toml`; every crate inherits it. Every change raises it one
+step from the current version by
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html), whether or
+not the version is tagged:
+
+| Change | Before 1.0 (`0.y.z`) | From 1.0 (`x.y.z`) |
+|---|---|---|
+| Breaking: changed config key, command, keybinding or default behaviour users rely on | minor (`0.y+1.0`) | major (`x+1.0.0`) |
+| New feature, backwards compatible | patch (`0.y.z+1`) | minor (`x.y+1.0`) |
+| Fix, refactor, dependency bump, tooling | patch (`0.y.z+1`) | patch (`x.y.z+1`) |
+
+- One change, one version. The change adds its own section on top of
+  `CHANGELOG.md`, `## [x.y.z] - YYYY-MM-DD`, with Added, Changed,
+  Deprecated, Removed, Fixed or Security subsections; breaking entries
+  start with **Breaking:**.
+- Versions are tagged when the maintainer asks. Untagged versions end
+  their heading with ` (untagged)`; dropping the marker tags one. Only
+  tagged versions get a link at the bottom of `CHANGELOG.md`.
+- Config-only and docs-only changes (Markdown alone: `docs/`,
+  `README.md`; no code, config or doc comments in `crates/`) skip the
+  bump and the changelog.
+
+## Commit messages
+
+Short and plain, readable by someone who has not seen the change:
+
+- Subject: imperative, capitalized, no trailing period, at most 50
+  characters.
+- Body only when the subject is not enough: a blank line, then one to
+  three lines (wrapped at 72) saying what changed and why. No
+  file-by-file lists, no implementation narrative.
+- A change with a plan ends the body with `Change NNN.`
+- Trailers such as `Co-Authored-By:` go last, after a blank line.
+
+## Where docs go
+
+| Kind | Place |
+| --- | --- |
+| What Glyph is, build, quick start | `README.md` |
+| User-visible changes per release | `CHANGELOG.md` |
+| How Glyph is built, kept current | `docs/architecture/<topic>.md`, listed in its `README.md` |
+| Change status | `docs/roadmap.md` |
+| Plans (records, not edited after the work except status) | `docs/plans/changes/` |
+| Background research, never edited | `docs/research/` |
+| These rules | `docs/process.md` |
+
+A new architecture topic gets its own file and a row in
+[architecture/README.md](architecture/README.md); file names are topics,
+not numbers. Links between docs are relative.
+
+- [research/](research/) is a frozen input; never edit it.
+- After moving or renaming a doc, check that every relative link to and
+  from it still resolves.

@@ -1,0 +1,44 @@
+name: glyph
+
+services:
+  dev:
+    build:
+      context: ./docker/dev
+      target: dev
+      args:
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+    image: glyph-dev
+    init: true
+    volumes:
+      - .:/workspace
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-git:/usr/local/cargo/git
+      - target:/home/dev/target
+
+  # Runs the editor as a client of the host Wayland (Locus) session with the GPU render node.
+  gui:
+    extends: dev
+    profiles: [gui]
+    build:
+      target: gui
+    image: glyph-gui
+    shm_size: 1gb
+    environment:
+      WAYLAND_DISPLAY: /run/host-wayland
+    volumes:
+      - ${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY:-wayland-0}:/run/host-wayland
+    devices:
+      - /dev/dri:/dev/dri
+
+  # memswap_limit equal to mem_limit means no swap, so a mutant at the limit is killed instead of swapping.
+  mutants:
+    extends: dev
+    profiles: [mutants]
+    mem_limit: ${MUTANTS_MEM:-0}
+    memswap_limit: ${MUTANTS_MEM:-0}
+
+volumes:
+  cargo-registry:
+  cargo-git:
+  target:
