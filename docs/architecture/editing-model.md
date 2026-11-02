@@ -82,6 +82,63 @@ commands. It builds on `glyph-core` for text and transactions,
   `Context::request`, taken by the binary with `Editor::take_requests`.
   `Save` carries a rope clone and the document version it was taken at.
 
+## Cursor model
+
+`cursor` module of `glyph-editor` (change
+[008](../plans/changes/008-phase-1-commands.md)), pure functions over
+`RopeSlice`. Lines are rope lines: the empty line after a final break
+is a line (as in LSP and Tree-sitter), reachable with `j`.
+
+- **Normal mode: block.** A cursor covers one grapheme of line content
+  (a cluster such as `e` + U+0301, a ZWJ emoji or a flag is one block).
+  On a line without content it covers the line break (`\r\n` is one
+  block). On the empty last line (empty text, or text ending in a break)
+  it is the *end cursor*, the empty range at the text end, the only
+  empty range normal mode has. Extending motions (S17) make longer
+  ranges.
+- **Insert mode: gap.** An empty range on a grapheme boundary between
+  the line start and the content end; text goes in there.
+- **Cursor position of any range**: a gap's head; for a longer range
+  the grapheme on the head side. Commands read every range this way,
+  so a range mapped from another view or restored by undo still works.
+- **`Esc`.** A gap becomes the block on the grapheme after it; only at
+  the content end of a line with content the block goes on the grapheme
+  before (the cursor leaves the line break). `i` then `Esc` changes
+  nothing, as in Helix.
+- **Settling.** After an edit or undo the cursors are put back into the
+  model of the mode: blocks are re-made at their cursor position, and a
+  gap the edit left inside a grapheme (typed `e` before a combining
+  mark, a deletion joining `\r` and `\n`) moves to the boundary after
+  it for inserts, before it for deletes.
+
+## Built-in commands
+
+`commands::builtin()`, registered by `Editor::with_builtin_commands()`
+(`Editor::new()` keeps an empty registry for tests). Every command acts
+on every range of the selection, in one transaction for edits. Key
+bindings come with the keymap (S08).
+
+| Command | Does | Count |
+|---|---|---|
+| `move_char_left`, `move_char_right` | Move by graphemes within the line content, stop at its ends | steps |
+| `move_line_down`, `move_line_up` | Keep the grapheme column, clamp to the line's last cursor place, stop at the first / last line | lines |
+| `goto_line_start`, `goto_line_end` | First grapheme; last content grapheme (normal) or content end (insert) | |
+| `insert_mode`, `append_mode` | Gap at the block start / end; append on a line break or end cursor stays before it | |
+| `open_below` | `\n` at the content end of each cursor's line, gap after it, insert mode; merges with the typing after it into one undo step | |
+| `normal_mode` | `Esc` as above | |
+| `delete_selection` | Delete each range, block at its start; on an empty line this joins lines | |
+| `delete_char_backward`, `delete_char_forward` | Delete the grapheme before / after each cursor | |
+| `insert_newline` | `\n` at each cursor | |
+| `undo`, `redo` | Steps through the history, stopping at the root / a leaf, then settle the restored cursors | steps |
+
+**Typing.** `Editor::insert_text(text, now)` inserts typed text at
+every cursor of the focused view in insert mode and leaves gaps after
+it; it is not a command and does not seal, so typing stays one undo
+step until a pause or a command. Outside insert mode, or for empty
+text, it changes nothing and returns false. The keymap (S11) sends
+unbound text here. Newline and `o` insert `\n` until documents carry a
+line ending (S13).
+
 ## Discoverability
 
 A space-prefixed menu and a command palette list commands from the

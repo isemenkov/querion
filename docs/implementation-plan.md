@@ -49,8 +49,8 @@ Goal: open a file in a window, move, insert, delete, undo/redo, save.
 | Step | What | Crates, deps | Done when |
 |---|---|---|---|
 | S06 | Editor, documents, views, modes | Crate from S01 | `Editor` holds documents and views; normal and insert modes; command registry by name; `Context` per invocation; I/O effects returned as requests |
-| S07 | Phase 1 commands | Same | Grapheme-safe `h j k l`, line start/end, `i a o`, `Esc`, delete, backspace, newline, undo, redo; tests as text + selections + command → text + selections, no window |
-| S08 | Config and keymap loading | `glyph-config`; `serde`, `toml` | `config.toml` and `keymap.toml` parsed, defaults built in, user files under `$XDG_CONFIG_HOME/glyph/` override; unknown keys and unknown command names reported with file and line; bad file keeps last good config |
+| S07 | Phase 1 commands | Same | Grapheme-safe `h j k l`, line start/end, `i a o`, `Esc`, delete, backspace, newline, undo, redo, typed text; cursor model of the modes; tests as text + selections + command → text + selections, no window; no key bindings yet (S08) |
+| S08 | Config and keymap loading | `glyph-config`; `serde`, `toml` | `config.toml` and `keymap.toml` parsed, defaults built in (the default keymap binds the S07 command names, checked against the registry), user files under `$XDG_CONFIG_HOME/glyph/` override; unknown keys and unknown command names reported with file and line; bad file keeps last good config |
 
 ### Window, rendering, input
 

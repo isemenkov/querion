@@ -1,0 +1,626 @@
+#[allow(dead_code)]
+mod common;
+
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
+use common::{case, case_n, parse, print, run, setup, state};
+use glyph_core::grapheme::{is_grapheme_boundary, next_grapheme_boundary, snap_to_grapheme_prev};
+use glyph_core::position::line_content_len;
+use glyph_core::{DEFAULT_PAUSE, Range, Rope, Selection};
+use glyph_editor::{Editor, Invocation, Mode, commands};
+use proptest::prelude::*;
+
+const N: Mode = Mode::Normal;
+const I: Mode = Mode::Insert;
+
+const NAMES: [&str; 16] = [
+    "move_char_left",
+    "move_char_right",
+    "move_line_down",
+    "move_line_up",
+    "goto_line_start",
+    "goto_line_end",
+    "insert_mode",
+    "append_mode",
+    "open_below",
+    "normal_mode",
+    "delete_selection",
+    "delete_char_backward",
+    "delete_char_forward",
+    "insert_newline",
+    "undo",
+    "redo",
+];
+
+const STEP: Duration = Duration::from_millis(10);
+
+fn revisions(editor: &Editor) -> usize {
+    editor.focused_document().history().revision_count()
+}
+
+fn insert_text(editor: &mut Editor, text: &str, now: Instant) -> bool {
+    editor
+        .insert_text(text, now)
+        .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[test]
+fn notation_round_trips() {
+    for marked in [
+        "#[|]#",
+        "a#[b|]#c",
+        "a#[|bc]#d",
+        "#(|)#a#[b|]##(c|)#",
+        "#(|)##[a|]#",
+        "e\u{301}#[\r\n|]#|",
+    ] {
+        let (text, selection) = parse(marked);
+        assert_eq!(print(&text, &selection), marked);
+    }
+}
+
+#[test]
+fn notation_reads_ranges() {
+    let (text, selection) = parse("a#(|bc)#d#[e|]##(|)#");
+    assert_eq!(text, "abcde");
+    assert_eq!(
+        selection.ranges(),
+        [Range::new(3, 1), Range::new(4, 5), Range::point(5)]
+    );
+    assert_eq!(selection.primary_index(), 1);
+    let (text, selection) = parse("a|#[|]#");
+    assert_eq!((text.as_str(), selection), ("a|", Selection::point(2)));
+}
+
+#[test]
+#[should_panic(expected = "no |")]
+fn notation_needs_a_head() {
+    parse("#[a]#");
+}
+
+#[test]
+#[should_panic(expected = "not at an edge")]
+fn notation_head_at_an_edge() {
+    parse("#[a|b]#");
+}
+
+#[test]
+#[should_panic(expected = "no primary")]
+fn notation_needs_a_primary() {
+    parse("#(a|)#");
+}
+
+#[test]
+#[should_panic(expected = "two primary")]
+fn notation_one_primary() {
+    parse("#[a|]##[b|]#");
+}
+
+#[test]
+#[should_panic(expected = "unclosed")]
+fn notation_closes_ranges() {
+    parse("#[a|");
+}
+
+#[test]
+#[should_panic(expected = "two |")]
+fn notation_one_head() {
+    parse("#[|a|]#");
+}
+
+#[test]
+fn builtin_commands_are_registered_once() {
+    let editor = Editor::with_builtin_commands();
+    let names: BTreeSet<_> = commands::builtin().map(|c| c.name).collect();
+    assert_eq!(names, NAMES.into_iter().collect());
+    assert_eq!(editor.registry().len(), NAMES.len());
+    for command in commands::builtin() {
+        assert!(!command.doc.is_empty(), "{}", command.name);
+        assert!(editor.registry().get(command.name).is_some());
+    }
+    assert!(Editor::new().registry().is_empty());
+}
+
+#[test]
+fn char_left_and_right() {
+    let cases = [
+        ("a#[b|]#c", "move_char_left", "#[a|]#bc"),
+        ("#[a|]#bc", "move_char_left", "#[a|]#bc"),
+        ("a\n#[b|]#", "move_char_left", "a\n#[b|]#"),
+        ("a#[b|]#c", "move_char_right", "ab#[c|]#"),
+        ("ab#[c|]#\nd", "move_char_right", "ab#[c|]#\nd"),
+        ("e\u{301}#[x|]#", "move_char_left", "#[e\u{301}|]#x"),
+        (
+            "#[a|]#e\u{301}\u{1f469}\u{200d}\u{1f4bb}\u{1f1fa}\u{1f1e6}",
+            "move_char_right",
+            "a#[e\u{301}|]#\u{1f469}\u{200d}\u{1f4bb}\u{1f1fa}\u{1f1e6}",
+        ),
+        (
+            "ae\u{301}#[\u{1f469}\u{200d}\u{1f4bb}|]#\u{1f1fa}\u{1f1e6}",
+            "move_char_right",
+            "ae\u{301}\u{1f469}\u{200d}\u{1f4bb}#[\u{1f1fa}\u{1f1e6}|]#",
+        ),
+        ("a\n#[\n|]#b", "move_char_left", "a\n#[\n|]#b"),
+        ("a\n#[\n|]#b", "move_char_right", "a\n#[\n|]#b"),
+        ("a\n#[|]#", "move_char_left", "a\n#[|]#"),
+        ("a#[b|]#c\nd#(e|)#", "move_char_left", "#[a|]#bc\n#(d|)#e"),
+        ("#[a|]#b\n#(c|)#d", "move_char_right", "a#[b|]#\nc#(d|)#"),
+    ];
+    for (before, command, after) in cases {
+        case(N, before, command, after);
+    }
+    case_n(N, "abc#[d|]#", "move_char_left", 3, "#[a|]#bcd");
+    case_n(
+        N,
+        "#[a|]#e\u{301}\u{1f469}\u{200d}\u{1f4bb}\u{1f1fa}\u{1f1e6}",
+        "move_char_right",
+        3,
+        "ae\u{301}\u{1f469}\u{200d}\u{1f4bb}#[\u{1f1fa}\u{1f1e6}|]#",
+    );
+    case_n(N, "#[a|]#bc", "move_char_right", 9, "ab#[c|]#");
+    case(I, "a#[|]#b", "move_char_right", "ab#[|]#");
+    case(I, "ab#[|]#\nc", "move_char_right", "ab#[|]#\nc");
+    case(I, "a\n#[|]#b", "move_char_left", "a\n#[|]#b");
+}
+
+#[test]
+fn line_down_and_up() {
+    let cases = [
+        ("a#[b|]#c\ndef", "move_line_down", "abc\nd#[e|]#f"),
+        ("abc\nd#[e|]#f", "move_line_up", "a#[b|]#c\ndef"),
+        ("ab#[c|]#\nd", "move_line_down", "abc\n#[d|]#"),
+        ("a#[b|]#\n\nc", "move_line_down", "ab\n#[\n|]#c"),
+        ("ab\n#[\n|]#cd", "move_line_down", "ab\n\n#[c|]#d"),
+        ("ab\n#[\n|]#cd", "move_line_up", "#[a|]#b\n\ncd"),
+        ("a#[b|]#\nc", "move_line_up", "a#[b|]#\nc"),
+        ("ab\nc#[d|]#", "move_line_down", "ab\nc#[d|]#"),
+        ("a#[b|]#\n", "move_line_down", "ab\n#[|]#"),
+        ("ab\n#[|]#", "move_line_up", "#[a|]#b\n"),
+        ("ab\n#[|]#", "move_line_down", "ab\n#[|]#"),
+        ("a#[b|]#\r\ncd", "move_line_down", "ab\r\nc#[d|]#"),
+        ("ab\r#[c|]#d", "move_line_up", "#[a|]#b\rcd"),
+        ("ab\r\n#[\r\n|]#c", "move_line_up", "#[a|]#b\r\n\r\nc"),
+        ("e\u{301}#[x|]#\nab", "move_line_down", "e\u{301}x\na#[b|]#"),
+        (
+            "a#[b|]#\n\u{4e2d}\u{4e2d}",
+            "move_line_down",
+            "ab\n\u{4e2d}#[\u{4e2d}|]#",
+        ),
+        (
+            "#[a|]#b\n#(c|)#d\ne",
+            "move_line_down",
+            "ab\n#[c|]#d\n#(e|)#",
+        ),
+        ("ab\n#[c|]#d\n#(e|)#", "move_line_up", "#[a|]#b\n#(c|)#d\ne"),
+        ("#[a|]#\n#(b|)#", "move_line_down", "a\n#[b|]#"),
+    ];
+    for (before, command, after) in cases {
+        case(N, before, command, after);
+    }
+    case_n(N, "#[a|]#\nb\nc\nd", "move_line_down", 2, "a\nb\n#[c|]#\nd");
+    case_n(N, "a\nb\nc\n#[d|]#", "move_line_up", 9, "#[a|]#\nb\nc\nd");
+    case(I, "ab#[|]#\ncde", "move_line_down", "ab\ncd#[|]#e");
+    case(I, "abc\nab#[|]#", "move_line_up", "ab#[|]#c\nab");
+    case(I, "abc#[|]#\nx", "move_line_down", "abc\nx#[|]#");
+}
+
+#[test]
+fn line_start_and_end() {
+    let cases = [
+        ("ab#[c|]#", "goto_line_start", "#[a|]#bc"),
+        ("#[a|]#bc\nd", "goto_line_end", "ab#[c|]#\nd"),
+        ("a\n#[\n|]#b", "goto_line_start", "a\n#[\n|]#b"),
+        ("a\n#[\n|]#b", "goto_line_end", "a\n#[\n|]#b"),
+        ("a\n#[b|]#cd", "goto_line_end", "a\nbc#[d|]#"),
+        ("a\nbc#[d|]#", "goto_line_start", "a\n#[b|]#cd"),
+        ("a\n#[|]#", "goto_line_start", "a\n#[|]#"),
+        ("a\n#[|]#", "goto_line_end", "a\n#[|]#"),
+        ("#[a|]#e\u{301}\r\n", "goto_line_end", "a#[e\u{301}|]#\r\n"),
+        ("a#[b|]#\nc#(d|)#", "goto_line_start", "#[a|]#b\n#(c|)#d"),
+        ("#[a|]#b\n#(c|)#d", "goto_line_end", "a#[b|]#\nc#(d|)#"),
+    ];
+    for (before, command, after) in cases {
+        case(N, before, command, after);
+    }
+    case(I, "#[|]#ab\nc", "goto_line_end", "ab#[|]#\nc");
+    case(I, "ab#[|]#\nc", "goto_line_start", "#[|]#ab\nc");
+}
+
+#[test]
+fn insert_and_append() {
+    let cases = [
+        ("a#[b|]#c", "insert_mode", "a#[|]#bc"),
+        ("a#[b|]#c", "append_mode", "ab#[|]#c"),
+        ("a#[b|]#\nc", "append_mode", "ab#[|]#\nc"),
+        ("a\n#[\n|]#b", "insert_mode", "a\n#[|]#\nb"),
+        ("a\n#[\n|]#b", "append_mode", "a\n#[|]#\nb"),
+        ("a\n#[\r\n|]#b", "append_mode", "a\n#[|]#\r\nb"),
+        ("a\n#[|]#", "append_mode", "a\n#[|]#"),
+        ("#[|]#", "insert_mode", "#[|]#"),
+        ("#[|]#", "append_mode", "#[|]#"),
+        ("#[e\u{301}|]#x", "append_mode", "e\u{301}#[|]#x"),
+        ("#[a|]#b#(c|)#", "insert_mode", "#[|]#ab#(|)#c"),
+        ("#[a|]#b#(c|)#", "append_mode", "a#[|]#bc#(|)#"),
+    ];
+    for (before, command, after) in cases {
+        let editor = case(N, before, command, after);
+        assert_eq!(editor.mode(), I, "{command} on {before:?}");
+    }
+}
+
+#[test]
+fn open_below() {
+    let cases = [
+        ("a#[b|]#\ncd", "ab\n#[|]#\ncd"),
+        ("a\nb#[c|]#", "a\nbc\n#[|]#"),
+        ("#[|]#", "\n#[|]#"),
+        ("#[a|]#\r\nb", "a\n#[|]#\r\nb"),
+        ("a\n#[\n|]#b", "a\n\n#[|]#\nb"),
+        ("#[a|]##(b|)#", "ab\n#[|]#"),
+        ("#[a|]#b\n#(c|)#d", "ab\n#[|]#\ncd\n#(|)#"),
+    ];
+    for (before, after) in cases {
+        let editor = case(N, before, "open_below", after);
+        assert_eq!(editor.mode(), I);
+    }
+}
+
+#[test]
+fn open_below_and_typing_are_one_undo_step() {
+    let mut editor = setup(N, "#[a|]#b\n#(c|)#d");
+    let now = Instant::now();
+    run(&mut editor, "open_below", 1, now);
+    assert!(insert_text(&mut editor, "x", now + STEP));
+    run(&mut editor, "normal_mode", 1, now + STEP);
+    assert_eq!(state(&editor), "ab\n#[x|]#\ncd\n#(x|)#");
+    assert_eq!(revisions(&editor), 2);
+    run(&mut editor, "undo", 1, now + STEP);
+    assert_eq!(state(&editor), "#[a|]#b\n#(c|)#d");
+}
+
+#[test]
+fn normal_mode_leaves_the_line_break_only() {
+    let cases = [
+        ("a#[|]#bc", "a#[b|]#c"),
+        ("#[|]#ab", "#[a|]#b"),
+        ("ab#[|]#\nc", "a#[b|]#\nc"),
+        ("ab#[|]#", "a#[b|]#"),
+        ("a\n#[|]#\nb", "a\n#[\n|]#b"),
+        ("a\r\n#[|]#\r\nb", "a\r\n#[\r\n|]#b"),
+        ("a\n#[|]#", "a\n#[|]#"),
+        ("#[|]#", "#[|]#"),
+        ("e\u{301}#[|]#", "#[e\u{301}|]#"),
+        ("#[|]#ab#(|)#c", "#[a|]#b#(c|)#"),
+        ("a#[b|]#c", "a#[b|]#c"),
+    ];
+    for (before, after) in cases {
+        let editor = case(I, before, "normal_mode", after);
+        assert_eq!(editor.mode(), N);
+    }
+}
+
+#[test]
+fn insert_then_normal_is_identity() {
+    for marked in ["a#[b|]#c", "ab#[c|]#", "a\n#[\n|]#b", "a\n#[|]#", "#[|]#"] {
+        let mut editor = setup(N, marked);
+        run(&mut editor, "insert_mode", 1, Instant::now());
+        run(&mut editor, "normal_mode", 1, Instant::now());
+        assert_eq!(state(&editor), marked);
+    }
+}
+
+#[test]
+fn append_type_and_leave() {
+    for (before, after) in [
+        ("a#[b|]#c", "abxy#[c|]#"),
+        ("a#[b|]#\nd", "abx#[y|]#\nd"),
+        ("a#[b|]#", "abx#[y|]#"),
+    ] {
+        let mut editor = setup(N, before);
+        let now = Instant::now();
+        run(&mut editor, "append_mode", 1, now);
+        assert!(insert_text(&mut editor, "xy", now));
+        run(&mut editor, "normal_mode", 1, now);
+        assert_eq!(state(&editor), after);
+    }
+}
+
+#[test]
+fn delete_selection() {
+    let cases = [
+        ("a#[b|]#c", "a#[c|]#"),
+        ("a#[\u{1f469}\u{200d}\u{1f4bb}|]#c", "a#[c|]#"),
+        ("a\n#[\n|]#b", "a\n#[b|]#"),
+        ("a\n#[\r\n|]#b", "a\n#[b|]#"),
+        ("a#[b|]#", "#[a|]#"),
+        ("a#[b|]#\nc", "#[a|]#\nc"),
+        ("#[a|]#", "#[|]#"),
+        ("#[a|]#b#(c|)#d", "#[b|]##(d|)#"),
+        ("#[a|]##(b|)#c", "#[c|]#"),
+    ];
+    for (before, after) in cases {
+        let editor = case(N, before, "delete_selection", after);
+        assert_eq!(revisions(&editor), 2);
+        assert_eq!(editor.focused_document().version(), 1);
+    }
+    for unchanged in ["a\n#[|]#", "#[|]#"] {
+        let editor = case(N, unchanged, "delete_selection", unchanged);
+        assert_eq!(revisions(&editor), 1);
+        assert_eq!(editor.focused_document().version(), 0);
+    }
+}
+
+#[test]
+fn backspace_and_delete() {
+    let cases = [
+        ("ab#[|]#c", "delete_char_backward", "a#[|]#c"),
+        ("a#[|]#bc", "delete_char_forward", "a#[|]#c"),
+        ("a\r\n#[|]#b", "delete_char_backward", "a#[|]#b"),
+        ("a#[|]#\r\nb", "delete_char_forward", "a#[|]#b"),
+        ("ae\u{301}#[|]#", "delete_char_backward", "a#[|]#"),
+        ("#[|]#\u{1f1fa}\u{1f1e6}a", "delete_char_forward", "#[|]#a"),
+        ("\re#[|]#\n", "delete_char_backward", "#[|]#\r\n"),
+        ("\r#[|]#e\n", "delete_char_forward", "#[|]#\r\n"),
+        ("a#[|]#bc#(|)#", "delete_char_backward", "#[|]#b#(|)#"),
+        ("#[|]#ab#(|)#c", "delete_char_forward", "#[|]#b#(|)#"),
+        ("ab#[|]##(c|)#", "delete_char_backward", "a#[|]#c"),
+    ];
+    for (before, command, after) in cases {
+        let editor = case(I, before, command, after);
+        assert_eq!(revisions(&editor), 2, "{command} on {before:?}");
+    }
+    for (unchanged, command) in [
+        ("#[|]#ab", "delete_char_backward"),
+        ("ab#[|]#", "delete_char_forward"),
+        ("#[|]#", "delete_char_forward"),
+    ] {
+        let editor = case(I, unchanged, command, unchanged);
+        assert_eq!(revisions(&editor), 1);
+    }
+}
+
+#[test]
+fn edits_in_normal_mode_keep_blocks() {
+    case(N, "a#[b|]#c", "insert_newline", "a\n#[b|]#c");
+    case(N, "a#[b|]#c", "delete_char_backward", "#[b|]#c");
+    case(N, "a#[b|]#c", "delete_char_forward", "a#[c|]#");
+}
+
+#[test]
+fn newline() {
+    case(I, "a#[|]#b", "insert_newline", "a\n#[|]#b");
+    case(I, "#[|]#", "insert_newline", "\n#[|]#");
+    case(I, "#[|]#a#(|)#b", "insert_newline", "\n#[|]#a\n#(|)#b");
+}
+
+#[test]
+fn typing() {
+    let now = Instant::now();
+    let mut editor = setup(I, "a#[|]#b#(|)#c");
+    assert!(insert_text(&mut editor, "x\u{4e2d}", now));
+    assert_eq!(state(&editor), "ax\u{4e2d}#[|]#bx\u{4e2d}#(|)#c");
+    assert_eq!(revisions(&editor), 2);
+
+    let mut editor = setup(I, "a#[b|]#c");
+    assert!(insert_text(&mut editor, "x", now));
+    assert_eq!(state(&editor), "ax#[|]#bc");
+
+    let mut editor = setup(I, "#[|]#\u{301}");
+    assert!(insert_text(&mut editor, "e", now));
+    assert_eq!(state(&editor), "e\u{301}#[|]#");
+
+    let mut editor = setup(I, "a#[|]#");
+    assert!(!insert_text(&mut editor, "", now));
+    assert_eq!(state(&editor), "a#[|]#");
+    assert_eq!(revisions(&editor), 1);
+
+    let mut editor = setup(N, "a#[b|]#c");
+    assert!(!insert_text(&mut editor, "x", now));
+    assert_eq!(state(&editor), "a#[b|]#c");
+    assert_eq!(revisions(&editor), 1);
+}
+
+#[test]
+fn typing_merges_until_a_pause() {
+    let now = Instant::now();
+    let mut editor = setup(I, "#[|]#");
+    assert!(insert_text(&mut editor, "a", now));
+    assert!(insert_text(&mut editor, "b", now + STEP));
+    assert_eq!(revisions(&editor), 2);
+    assert!(insert_text(&mut editor, "c", now + STEP + DEFAULT_PAUSE));
+    assert_eq!(revisions(&editor), 3);
+    run(&mut editor, "undo", 1, now);
+    assert_eq!(state(&editor), "ab#[|]#");
+}
+
+#[test]
+fn undo_restores_a_block() {
+    let now = Instant::now();
+    let mut editor = setup(N, "a#[b|]#c");
+    run(&mut editor, "insert_mode", 1, now);
+    assert!(insert_text(&mut editor, "xy", now));
+    run(&mut editor, "normal_mode", 1, now);
+    assert_eq!(state(&editor), "axy#[b|]#c");
+    run(&mut editor, "undo", 1, now);
+    assert_eq!(state(&editor), "a#[b|]#c");
+    run(&mut editor, "redo", 1, now);
+    assert_eq!(state(&editor), "axy#[b|]#c");
+}
+
+#[test]
+fn undo_and_redo_take_a_count() {
+    let now = Instant::now();
+    let mut editor = setup(N, "#[a|]#bcd");
+    for _ in 0..3 {
+        run(&mut editor, "delete_selection", 1, now);
+    }
+    assert_eq!(state(&editor), "#[d|]#");
+    run(&mut editor, "undo", 2, now);
+    assert_eq!(state(&editor), "#[b|]#cd");
+    run(&mut editor, "redo", 2, now);
+    assert_eq!(state(&editor), "#[d|]#");
+    run(&mut editor, "redo", 1, now);
+    run(&mut editor, "undo", 9, now);
+    assert_eq!(state(&editor), "#[a|]#bcd");
+    assert!(editor.focused_document().history().at_root());
+}
+
+#[test]
+fn undo_in_insert_mode_gives_gaps() {
+    let now = Instant::now();
+    let mut editor = setup(N, "a#[b|]#c");
+    run(&mut editor, "delete_selection", 1, now);
+    run(&mut editor, "insert_mode", 1, now);
+    run(&mut editor, "undo", 1, now);
+    assert_eq!(state(&editor), "a#[|]#bc");
+}
+
+#[test]
+fn undo_and_redo_at_the_ends() {
+    case(N, "#[a|]#", "undo", "#[a|]#");
+    case(N, "#[a|]#", "redo", "#[a|]#");
+}
+
+#[derive(Debug, Clone)]
+enum Step {
+    Run(&'static str, usize),
+    Type(&'static str),
+}
+
+const PIECES: [&str; 14] = [
+    "a",
+    "Z",
+    " ",
+    "\n",
+    "\r\n",
+    "\r",
+    "\u{e9}",
+    "e\u{301}",
+    "\u{301}",
+    "\u{1f469}\u{200d}\u{1f4bb}",
+    "\u{1f1fa}\u{1f1e6}",
+    "\u{1f1fa}",
+    "\u{4e2d}",
+    "\u{200d}",
+];
+
+fn piece() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(PIECES.to_vec())
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        4 => (prop::sample::select(NAMES.to_vec()), 1..4_usize)
+            .prop_map(|(name, count)| Step::Run(name, count)),
+        2 => piece().prop_map(Step::Type),
+    ]
+}
+
+fn initial() -> impl Strategy<Value = String> {
+    prop::collection::vec(piece(), 0..24).prop_map(|pieces| pieces.concat())
+}
+
+fn start(text: &str, seeds: &[usize]) -> Result<Editor, TestCaseError> {
+    let rope = Rope::from_str(text);
+    let slice = rope.slice(..);
+    let ranges = seeds
+        .iter()
+        .map(|seed| Range::point(snap_to_grapheme_prev(slice, seed % (rope.len_chars() + 1))))
+        .collect();
+    let selection = Selection::new(ranges, 0)?;
+    let mut editor = Editor::with_builtin_commands();
+    let doc = editor.open_document(rope, None);
+    let view = editor.open_view(doc)?;
+    editor.set_selection(view, selection)?;
+    editor.set_mode(I);
+    editor.run("normal_mode", Invocation::new(Instant::now()))?;
+    Ok(editor)
+}
+
+fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseError> {
+    match *step {
+        Step::Run(name, count) => {
+            let invocation = Invocation {
+                count: std::num::NonZeroUsize::new(count),
+                register: None,
+                now,
+            };
+            editor.run(name, invocation)?;
+        }
+        Step::Type(text) => {
+            editor.insert_text(text, now)?;
+        }
+    }
+    Ok(())
+}
+
+fn check(editor: &Editor) -> Result<(), TestCaseError> {
+    let rope = editor.focused_document().text();
+    let text = rope.slice(..);
+    let len = text.len_chars();
+    let marked = state(editor);
+    for range in editor.focused_view().selection() {
+        prop_assert!(range.to() <= len, "{marked:?}");
+        prop_assert!(is_grapheme_boundary(text, range.anchor), "{marked:?}");
+        prop_assert!(is_grapheme_boundary(text, range.head), "{marked:?}");
+        let pos = range.from();
+        let line = text.char_to_line(pos);
+        let start = text.line_to_char(line);
+        let end = start + line_content_len(text, line)?;
+        match editor.mode() {
+            Mode::Insert => {
+                prop_assert!(range.is_empty(), "{marked:?}");
+                prop_assert!(pos <= end, "{marked:?}");
+            }
+            Mode::Normal if end > start => {
+                prop_assert!(pos < end, "{marked:?}");
+                prop_assert_eq!(
+                    range.to(),
+                    next_grapheme_boundary(text, pos),
+                    "{:?}",
+                    marked
+                );
+            }
+            Mode::Normal if start == len => {
+                prop_assert!(range.is_empty(), "{marked:?}");
+            }
+            Mode::Normal => {
+                prop_assert_eq!(pos, start, "{:?}", marked);
+                prop_assert_eq!(
+                    range.to(),
+                    next_grapheme_boundary(text, start),
+                    "{:?}",
+                    marked
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn times() -> impl Iterator<Item = Instant> {
+    let start = Instant::now();
+    (1..).map(move |n| start + STEP * n)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    #[test]
+    fn commands_keep_the_cursor_model(
+        text in initial(),
+        seeds in prop::collection::vec(any::<usize>(), 1..4),
+        steps in prop::collection::vec(step(), 0..40),
+    ) {
+        let mut editor = start(&text, &seeds)?;
+        check(&editor)?;
+        for (step, now) in steps.iter().zip(times()) {
+            apply(&mut editor, step, now)?;
+            check(&editor)?;
+        }
+        let view = editor.focused();
+        while editor.undo(view)? {}
+        prop_assert_eq!(editor.focused_document().text().to_string(), text);
+    }
+}

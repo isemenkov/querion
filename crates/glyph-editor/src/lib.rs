@@ -1,4 +1,6 @@
 mod command;
+pub mod commands;
+mod cursor;
 mod document;
 mod editor;
 mod error;

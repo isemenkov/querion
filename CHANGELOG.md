@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.8] - 2026-11-02 (untagged)
+
+### Added
+
+- Phase 1 commands: grapheme-safe moves left, right, up and down, line
+  start and end, insert and append, open a line below, back to normal
+  mode, delete the selection, delete before and after the cursor,
+  newline, undo and redo with a count, and typed text at every cursor.
+  Normal mode has a block cursor on one grapheme, insert mode a gap.
+  No key bindings yet.
+
 ## [0.1.7] - 2026-11-02 (untagged)
 
 ### Added

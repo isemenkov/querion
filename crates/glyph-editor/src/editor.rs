@@ -2,9 +2,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use glyph_core::{ChangeSet, Rope, Selection, Transaction};
+use glyph_core::grapheme::snap_to_grapheme_next;
+use glyph_core::{ChangeSet, Edit, Rope, Selection, Transaction};
 
 use crate::command::{Command, Context, Invocation, Registry};
+use crate::commands;
 use crate::document::{Document, DocumentId};
 use crate::error::EditorError;
 use crate::mode::Mode;
@@ -49,6 +51,17 @@ impl Editor {
             next_document: 1,
             next_view: 1,
         }
+    }
+
+    /// `new` with the built-in commands registered.
+    #[must_use]
+    pub fn with_builtin_commands() -> Self {
+        let mut editor = Self::new();
+        for command in commands::builtin() {
+            let registered = editor.registry.register(command);
+            debug_assert!(registered.is_ok(), "{registered:?}");
+        }
+        editor
     }
 
     pub fn documents(&self) -> impl Iterator<Item = (DocumentId, &Document)> {
@@ -271,6 +284,37 @@ impl Editor {
             self.seal_focused();
         }
         result
+    }
+
+    /// Typed text: in insert mode, inserted at every cursor of the focused
+    /// view, which then sits after it. Not sealed, so typing merges into
+    /// one undo step until a pause or a command. False and no change
+    /// outside insert mode or for empty text.
+    ///
+    /// # Errors
+    ///
+    /// As `apply`.
+    pub fn insert_text(&mut self, text: &str, now: Instant) -> Result<bool, EditorError> {
+        if self.mode != Mode::Insert || text.is_empty() {
+            return Ok(false);
+        }
+        let view = self.focused;
+        let tx = commands::cursor_transaction(
+            self.focused_document().text().slice(..),
+            self.focused_view().selection(),
+            |_, pos| Edit::insert(pos, text),
+        )?;
+        self.apply(view, &tx, now)?;
+        let settled = commands::settle(
+            self.focused_document().text().slice(..),
+            self.focused_view().selection(),
+            self.mode,
+            snap_to_grapheme_next,
+        );
+        if let Some(selection) = settled {
+            self.set_selection(view, selection)?;
+        }
+        Ok(true)
     }
 
     pub fn request(&mut self, request: Request) {

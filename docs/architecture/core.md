@@ -62,7 +62,8 @@ rejects a selection past the new length.
 
 - `Range { anchor, head }`: gap indices, may be empty (a plain cursor);
   `from()` / `to()` are min / max. The core is neutral on cursor shape;
-  block-cursor and one-grapheme-wide rules belong to commands (S07).
+  the block and gap cursors of the modes are `glyph-editor`'s
+  [cursor model](editing-model.md#cursor-model).
 - `Selection`: non-empty `Vec<Range>` plus a primary index, private
   fields; `point`, `single`, `new(ranges, primary)` (`SelectionError`
   on no ranges or a bad primary), `transform(f)`.
