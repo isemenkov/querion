@@ -53,10 +53,13 @@ registry and reports unknown ones with that file and line.
 | Crate | Version | Used by | Why |
 |---|---|---|---|
 | `log` | 0.4.35, feature `std` | `glyph` | Logging facade: smallest option, lets pure crates log without I/O; `tracing` only pays off with profiling (S35). `std` is needed for `set_boxed_logger`. The file logger itself is own code ([files.md](files.md)) |
+| `ropey` | 1.6.1, no default features, `simd` + `cr_lines` | `glyph-core` | Rope text buffer ([core.md](core.md#buffer)); `unicode_lines` left out so lines break like LSP. Dev-dependency adds `small_chunks` so tests hit chunk edges |
+| `unicode-segmentation` | 1.13.3 | `glyph-core` | Grapheme cluster boundaries (UAX #29) through `GraphemeCursor`, which takes text in chunks; std has no segmentation |
+| `proptest` | 1.12.0 (dev) | `glyph-core` | Property tests against a `String` model with shrinking; std has no generator |
 
-Candidates from research, each adopted by its own change plan: `ropey`, `winit`, `wgpu`, `cosmic-text`,
-`tree-sitter`, `smol`, `serde` / `serde_json`, `lsp-types`, `toml`,
-`proptest`, `insta`.
+Candidates from research, each adopted by its own change plan: `winit`,
+`wgpu`, `cosmic-text`, `tree-sitter`, `smol`, `serde` / `serde_json`,
+`lsp-types`, `toml`, `insta`.
 
 ## Dependency check
 

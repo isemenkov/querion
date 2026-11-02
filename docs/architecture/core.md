@@ -9,11 +9,50 @@ Editing Engine and Undo Architecture".
 
 ## Buffer
 
-- Text is a rope (`ropey`, proposed): O(log n) edits anywhere, cheap
+- Text is a rope (`ropey` 1.6.1): O(log n) edits anywhere, cheap
   clones for snapshots, line index built in. Chosen over gap buffer (slow
-  with many cursors far apart) and piece table.
-- Positions are char indices into the rope; conversions to line/column,
-  bytes (Tree-sitter) and UTF-16 (LSP) live in one module.
+  with many cursors far apart) and piece table. Kept on 1.x: 2.x is
+  still beta, and `regex-cursor` (search) needs `^1.6.1`. Other crates
+  name it through `glyph_core::{Rope, RopeSlice}` (`text` module), never
+  `ropey` directly, so a move to 2.x touches one manifest.
+- Line breaks are `\n`, `\r\n` and a lone `\r`, the LSP set: `ropey` is
+  built with `cr_lines` and without `unicode_lines`, so NEL, U+2028,
+  U+2029, VT and FF stay inside a line. Tree-sitter rows count `\n`
+  only, so a lone `\r` gives different row numbers there (S20).
+
+## Positions
+
+`position` module, free functions over `RopeSlice`; every conversion is
+checked and returns `PositionError` instead of panicking.
+
+- Storage unit: char index. `LineCol { line, col }`, both 0-based,
+  `col` in chars.
+- `char_to_line_col` is total for `0..=len_chars`. `line_col_to_char`
+  accepts a `col` on the line break chars, and `col == line length` only
+  on the last line, so the two are a bijection. `line_content_len`
+  gives the length without the break, for callers that clamp.
+- `char_to_byte` / `byte_to_char` (Tree-sitter): a byte inside a char
+  is an error.
+- `line_col_to_encoded` / `encoded_to_line_col` with `Encoding::{Utf8,
+  Utf16, Utf32}`: column in code units from the line start, for the
+  negotiated LSP `PositionEncodingKind`. A column inside a char (a UTF-8
+  continuation byte or between surrogates) is an error; LSP clamping
+  rules are layered on top in S22.
+
+## Graphemes
+
+`grapheme` module: `is_grapheme_boundary`, `next_` / `prev_` /
+`nth_next_` / `nth_prev_grapheme_boundary`, `snap_to_grapheme_next` /
+`_prev`. Extended clusters (UAX #29, `unicode-segmentation`), char
+indices in and out, clamped at `0` and `len_chars`. A
+`GraphemeCursor` is fed `ropey` chunks directly, no copy of the line.
+
+`unicode-segmentation` 1.13.3 miscounts regional indicators (and InCB
+linkers) when one cursor is carried across a chunk edge and then asks
+for pre-context, which splits flags. No cursor outlives its chunk: at
+an edge the edge is tested with a fresh cursor and stepping restarts
+there. Tests use `ropey`'s `small_chunks` (9-byte chunks) so this path
+runs on every generated text.
 
 ## Transactions
 
@@ -48,5 +87,3 @@ status bar. Validate with a benchmark before anything else (see
 - Research says the history is a "DAG" and that "redo is applying the
   inverse"; both are wrong (it is a tree; undo applies the inverse).
   Written here as corrected.
-- `ropey` 1.x vs 2.x (2.0 changes to byte indexing): decide in the
-  plan that adds it.

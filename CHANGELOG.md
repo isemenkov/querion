@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-11-02 (untagged)
+
+### Added
+
+- Text core: rope buffer; conversions between char index,
+  line/column, byte offset and UTF-8 / UTF-16 / UTF-32 columns, with
+  errors instead of panics on bad input; grapheme cluster stepping that
+  never splits a visible character. Lines break at `\n`, `\r\n` and
+  `\r` only.
+
 ## [0.1.2] - 2026-11-02 (untagged)
 
 ### Added

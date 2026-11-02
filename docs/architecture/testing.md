@@ -19,6 +19,23 @@ Source: both research docs, "Testing" and "Risk" sections.
 | Rendering, UI | Render offscreen with `wgpu` on a software adapter (lavapipe), compare against stored PNGs with a small tolerance. `insta` for layout and draw-command snapshots. |
 | Performance | `divan` benches: typing latency, open 1 MB / 100 MB / 1 GB, single 1 GB line, parse time, memory. |
 
+## Generated text (`glyph-core`)
+
+`crates/glyph-core/tests/common` builds each case by inserting pieces at
+random char positions into both a `Rope` and a `String` model. Pieces
+cover every class where char, byte, UTF-16 and grapheme counts differ:
+ASCII, `\n` / `\r\n` / lone `\r`, combining marks, lone ZWJ, ZWJ emoji,
+flags and lone regional indicators, CJK, astral chars, a Devanagari
+conjunct (InCB), and NEL / U+2028 / VT / FF (no line break). The model
+uses `unicode-segmentation` over the whole string and splits lines by
+hand.
+
+Tests build `ropey` with `small_chunks` (9-byte chunks): with default
+~1 KB chunks short texts are a single chunk and chunk-edge code would
+never run. `\r\n` is never split across chunks (a `ropey` invariant),
+so no test builds that case. Failing cases go to
+`proptest-regressions/` and are committed.
+
 ## Mutation testing
 
 `make mutants` (`cargo mutants`, nextest profile `mutants`, memory
@@ -26,7 +43,7 @@ capped at 80% of the host's). Missed mutants are listed in
 `mutants.out/missed.txt`; equivalent ones get an `exclude_re` entry in
 `.cargo/mutants.toml`.
 
-Last run: never (no code in pure crates yet)
+Last run: never
 
 ## Open questions
 
