@@ -6,7 +6,7 @@ GUI := docker compose run --rm gui
 MUTANTS_MEM_PERCENT ?= 80
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint fmt deny ci deps-check mutants run shell gui-shell docker-build clean-target clean
+.PHONY: help build test lint fmt deny ci bench deps-check mutants run shell gui-shell docker-build clean-target clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -32,6 +32,9 @@ ci: ## Every check: lint, tests, doc tests, cargo deny
 		&& cargo nextest run --workspace --profile ci --no-tests=warn \
 		&& cargo test --workspace --doc \
 		&& cargo deny check'
+
+bench: ## Large-file benchmarks of the text core: ARGS="..."
+	$(DEV) cargo bench -p glyph-bench $(ARGS)
 
 deps-check: ## Report advisories and duplicate dependencies
 	$(DEV) sh -c 'cargo deny check advisories && cargo tree --workspace --duplicates'

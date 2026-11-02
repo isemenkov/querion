@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.6] - 2026-11-02 (untagged)
+
+### Added
+
+- Large-file benchmarks of the text core (`make bench`): open, full
+  pass, edits with one and many cursors, undo, positions, grapheme
+  steps and viewport on 1 MB to 1 GB of text, one 1 GB line and one
+  huge grapheme cluster, plus resident memory of rope and history.
+
 ## [0.1.5] - 2026-11-02 (untagged)
 
 ### Added

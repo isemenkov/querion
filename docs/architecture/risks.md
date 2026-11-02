@@ -10,7 +10,7 @@ Merged from both research docs. Review when a phase ends.
 | Clipboard, primary selection | Basic workflow broken | Locus supports both; pick a Wayland clipboard crate in phase 1 |
 | Glyph exposes a Locus bug | Hard to tell whose fault | Reproduce under a second compositor (e.g. `weston` nested) before blaming either |
 | Accessibility | Unusable with screen readers | AccessKit spike; component tree designed so it can map to an accessibility tree |
-| Huge files, long lines | Freezes | Benchmarks early; size limit that turns features off |
+| Huge files, long lines | Freezes | Measured in change 006: text core fine to 1 GB and on a 1 GB line; whole-file features off past 256 MiB ([core.md](core.md#large-files)). Open: a huge grapheme cluster (fuzzed or hostile input) freezes grapheme stepping, 91 ms at 10 MB; cap is a follow-up change. Shaping and highlighting long lines get their own limits (K2, K3, S20) |
 | C dependencies (`-sys`) | Harder builds | `cargo tree` in `make deps-check`; Tree-sitter accepted as the known one |
 | Unmaintained transitive crates (e.g. `ttf-parser` under `fontdb`) | `cargo deny` failures | Documented `deny.toml` ignores with reason, as in locus |
 | "Not extensible enough" | Missing workflows | Command registry, keymaps, pipe-to-shell; revisit only with a decision |

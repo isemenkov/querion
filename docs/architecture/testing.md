@@ -17,7 +17,7 @@ Source: both research docs, "Testing" and "Risk" sections.
 | `glyph-syntax` | Real small grammar; highlights and text objects on fixed inputs. |
 | `glyph-lsp` | Scripted fake server; framing split at every byte. |
 | Rendering, UI | Render offscreen with `wgpu` on a software adapter (lavapipe), compare against stored PNGs with a small tolerance. `insta` for layout and draw-command snapshots. |
-| Performance | `divan` benches: typing latency, open 1 MB / 100 MB / 1 GB, single 1 GB line, parse time, memory. |
+| Performance | `glyph-bench` (`make bench`, not in `make ci`, which only builds and lints it): `divan` benches of the text core on generated 1 MB / 100 MB / 1 GB text, one 1 GB line and one 10 MB grapheme cluster (open, full pass, clone, edits with one and many cursors, history, positions, grapheme steps, viewport), with allocation counts; a second target measures resident memory of rope, open peak and history from `/proc`. Numbers and limits in [core.md](core.md#large-files). Later: search (S19), parse time (S20), typing latency end to end (S35). |
 
 ## Generated text (`glyph-core`)
 

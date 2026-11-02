@@ -157,10 +157,81 @@ rejects a selection past the new length.
 ## Large files
 
 The rope holds the whole file in memory. `mmap` speeds up reading but
-does not make the rope lazy. Start with: load fully; past a size limit,
-turn off whole-file features (highlighting, LSP sync) and say so in the
-status bar. Validate with a benchmark before anything else (see
-[roadmap](../roadmap.md)).
+does not make the rope lazy. Load fully; past a size limit, turn off
+whole-file features (highlighting, LSP sync, whole-file search) and say
+so in the status bar. Change
+[006](../plans/changes/006-large-file-benchmark.md) measured this
+(`make bench`, crate `glyph-bench`) and holds: a 1 GB file opens in
+about 2.2 s on a worker, the rope takes 1.15× the file, and every
+UI-thread operation stays in the microseconds at 1 GB.
+
+### Limits
+
+| Limit | Value | Rule |
+|---|---|---|
+| Whole-file features | 256 MiB | Open plus one full pass takes 1 s, from the throughputs at 100 MB and 1 GB, rounded down to a power of two MiB (fit: 1.95 ns per byte, 1 s at 489 MiB) |
+| Long lines | none from the core | Position conversion, grapheme stepping and slicing on a 1 GB line stay under 2 µs. Shaping, rendering and highlighting (K2, K3, S20) set their own per-line limit |
+| Grapheme scanning | none yet | One cluster of 10 MB takes 91 ms to step over; a cap is a follow-up change (below) |
+
+S06 / S13 apply the whole-file limit; S08 makes it a config key. S20
+and S22 may lower it for their feature and say so in their plan.
+
+### Measurements
+
+Host: Intel Xeon E5-2630 v4 (10 cores, 20 threads, 2.2 GHz), 31 GiB
+RAM, Linux 7.2.14, Rust 1.99.1, `bench` profile (thin LTO, one codegen
+unit), dev container, desktop running. Slower median of two runs.
+Inputs are generated in memory: mixed-width UTF-8 lines of 0–120
+bytes with every 10th break `\r\n` (`multi`), the 1 GB text with
+breaks replaced by spaces (`line`), and `a` followed by U+0301 to
+10 MB, one grapheme (`cluster`). Edits run on a clone of the rope, so
+they include copying the shared path, as with a snapshot held by a
+worker.
+
+| # | Operation | 1 MB | 100 MB | 1 GB | 1 GB line | 10 MB cluster | Budget |
+|---|---|---|---|---|---|---|---|
+| 1 | Open (`Rope::from_reader`) | 537 MB/s | 593 MB/s | 447 MB/s (2.24 s) | 449 MB/s | 475 MB/s | — |
+| 2 | Full pass (`chunks` to a sink) | 72 GB/s | 51 GB/s | 22 GB/s (45 ms) | 23 GB/s | 34 GB/s | — |
+| 3 | `Rope::clone` | 9 ns | 10 ns | 12 ns | 9 ns | 17 ns | 1 ms |
+| 4 | Insert one char | 2.0 µs | 2.7 µs | 5.1 µs | 5.1 µs | 3.6 µs | 1 ms |
+| 5 | 1 000 cursors, one char each | 1.3 ms | 1.9 ms | 2.7 ms | 2.4 ms | 2.9 ms | 4 ms |
+| 5 | 10 000 cursors | 4.6 ms | 20 ms | 43 ms | 44 ms | 24 ms | — |
+| 6 | History apply, then undo | 2.9 µs | 3.7 µs | 5.1 µs | 4.8 µs | 3.5 µs | 1 ms |
+| 7 | 200th keystroke of a merged group | 1.4 µs | 1.5 µs | 1.5 µs | 1.4 µs | 1.4 µs | 1 ms |
+| 7 | Undo of that group | 0.6 µs | 0.7 µs | 1.0 µs | 1.5 µs | 0.8 µs | 4 ms |
+| 8 | char → line/col, last char | 0.6 µs | 0.6 µs | 1.0 µs | 0.9 µs | 0.4 µs | 1 ms |
+| 8 | line/col → char | 0.7 µs | 0.8 µs | 1.3 µs | 0.6 µs | 0.5 µs | 1 ms |
+| 8 | line/col → UTF-16 col | 1.4 µs | 1.7 µs | 2.3 µs | 1.2 µs | 0.8 µs | 1 ms |
+| 8 | UTF-16 col → line/col | 1.7 µs | 2.0 µs | 2.9 µs | 1.8 µs | 2.6 µs | 1 ms |
+| 9 | Next grapheme boundary, middle | 0.3 µs | 0.4 µs | 0.4 µs | 0.4 µs | **91 ms** | 1 ms |
+| 9 | Previous grapheme boundary, middle | 0.2 µs | 0.3 µs | 0.3 µs | 0.3 µs | **32 ms** | 1 ms |
+| 10 | 200 lines from the middle, chunks walked | 123 µs | 72 µs | 89 µs | — | — | 1 ms |
+| 11 | 10 000 chars of a line, chunks walked | — | — | — | 0.8 µs | 1.0 µs | 1 ms |
+
+Allocation counts per operation are in the `make bench` output.
+
+Memory (`large_file_memory`, resident set from `/proc/self/status`,
+each input in its own process):
+
+| Input | Rope / input | Peak during open / input | History per sealed one-char revision |
+|---|---|---|---|
+| 1 MB | 1.19 | 2.20 | 544 B |
+| 100 MB | 1.15 | 2.15 | 544 B |
+| 1 GB | 1.15 | 2.15 | 544 B |
+
+Budgets were rope ≤ 1.5× and open peak ≤ 2.5× (input plus rope plus
+transient); both hold. History grows by about 544 B per revision
+regardless of file size: 10 000 revisions take about 5 MiB, which is
+the input for the deferred history limit (change 005).
+
+The one broken budget is grapheme stepping inside a huge cluster:
+`GraphemeCursor` walks the whole cluster, about 37 ns per char forward
+and 13 ns back, so stepping forward crosses 1 ms at a cluster of about
+27 000 chars (54 KB of combining marks). Real text never has clusters
+that long; fuzzed or hostile input can. A cap on how far stepping scans
+is a follow-up change. 10 000 cursors take 43 ms at 1 GB, mostly
+building and mapping one change set over a long rope; recorded, no
+budget.
 
 ## Open questions
 

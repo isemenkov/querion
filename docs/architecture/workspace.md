@@ -15,6 +15,7 @@ and the dev image. One version for all crates in `[workspace.package]`.
 | `glyph-render` | `wgpu` surface, `cosmic-text` shaping, glyph atlas | no |
 | `glyph-ui` | Compositor and components (pane, status bar, picker, popup) | no |
 | `glyph` | Binary: `winit` event loop, worker pool, wiring | no |
+| `glyph-bench` | Benchmarks of `glyph-core` on large inputs (`make bench`); bench targets only, no library | no |
 
 Pure crates do no I/O, spawn no threads and never depend on
 `glyph-render`, `glyph-ui` or windowing crates; they are unit-, property-
@@ -30,6 +31,7 @@ glyph-syntax  → glyph-core
 glyph-core    → (none)
 glyph-config  → (none)
 glyph-lsp     → (none)
+glyph-bench   → glyph-core (dev)
 glyph-render  → (none)
 ```
 
@@ -37,6 +39,10 @@ glyph-render  → (none)
 uses yet (`glyph-syntax` → `glyph-core`, `glyph-ui` → `glyph-render` /
 `glyph-config`) are added to the manifests by the first change that
 needs them.
+
+`glyph-bench` is its own crate so the benches build `glyph-core` as
+the binary does: inside `glyph-core` they would pick up its
+dev-dependency `ropey/small_chunks` and measure a different rope.
 
 `glyph-editor` sits between the text core and the UI so that commands
 can use syntax trees and settings while `glyph-core` stays small. It
@@ -55,6 +61,7 @@ registry and reports unknown ones with that file and line.
 | `log` | 0.4.35, feature `std` | `glyph` | Logging facade: smallest option, lets pure crates log without I/O; `tracing` only pays off with profiling (S35). `std` is needed for `set_boxed_logger`. The file logger itself is own code ([files.md](files.md)) |
 | `ropey` | 1.6.1, no default features, `simd` + `cr_lines` | `glyph-core` | Rope text buffer ([core.md](core.md#buffer)); `unicode_lines` left out so lines break like LSP. Dev-dependency adds `small_chunks` so tests hit chunk edges |
 | `unicode-segmentation` | 1.13.3 | `glyph-core` | Grapheme cluster boundaries (UAX #29) through `GraphemeCursor`, which takes text in chunks; std has no segmentation |
+| `divan` | 0.1.21 (dev), no default features | `glyph-bench` | Benchmarks with an argument per input, throughput counters and allocation counts (`AllocProfiler`); `criterion` is heavier and counts no allocations. No default features drops `clap`'s help and wrap code |
 | `proptest` | 1.12.0 (dev) | `glyph-core` | Property tests against a `String` model with shrinking; std has no generator |
 
 Candidates from research, each adopted by its own change plan: `winit`,
