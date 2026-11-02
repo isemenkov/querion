@@ -1,0 +1,259 @@
+#![allow(clippy::expect_used)]
+
+use glyph_render::{TextSettings, TextSystem};
+
+#[global_allocator]
+static ALLOC: divan::AllocProfiler = divan::AllocProfiler::system();
+
+const SOURCES: [&str; 6] = [
+    include_str!("../../glyph-core/src/text.rs"),
+    include_str!("../../glyph-core/src/position.rs"),
+    include_str!("../../glyph-core/src/history.rs"),
+    include_str!("../../glyph-editor/src/commands.rs"),
+    include_str!("../../glyph-editor/src/editor.rs"),
+    include_str!("../../glyph-render/src/text.rs"),
+];
+const FAMILY: &str = "JetBrains Mono";
+const FONT_SIZE: f32 = 14.0;
+const LINE_HEIGHT: f32 = 20.0;
+const TAB_WIDTH: u16 = 4;
+const VISIBLE: usize = 200;
+const EDITED: usize = 100;
+const FILE_LINES: usize = 100_000;
+const LONG_LINE_CHARS: usize = 10_000;
+const FRAME: (u32, u32) = (3840, 2160);
+const FRAME_COLUMNS: usize = 120;
+const GPU_ENV: &str = "GLYPH_BENCH_GPU";
+
+fn main() {
+    divan::main();
+}
+
+fn source_lines() -> Vec<&'static str> {
+    SOURCES.iter().flat_map(|source| source.lines()).collect()
+}
+
+fn file_lines(count: usize) -> Vec<&'static str> {
+    source_lines().into_iter().cycle().take(count).collect()
+}
+
+fn settings() -> TextSettings {
+    TextSettings {
+        family: FAMILY.to_owned(),
+        font_size: FONT_SIZE,
+        line_height: LINE_HEIGHT,
+        tab_width: TAB_WIDTH,
+    }
+}
+
+fn text_system() -> TextSystem {
+    let text = TextSystem::new(settings());
+    assert!(text.family().is_some(), "{FAMILY} is not installed");
+    text
+}
+
+fn numbered(lines: &[impl AsRef<str>]) -> impl Iterator<Item = (usize, &str)> {
+    lines.iter().map(AsRef::as_ref).enumerate()
+}
+
+/// Option B: the caller passes the visible lines, `glyph-render` caches
+/// one shaped line per distinct text.
+mod visible_only {
+    use std::hint::black_box;
+
+    use divan::Bencher;
+
+    use super::{
+        EDITED, LONG_LINE_CHARS, VISIBLE, file_lines, numbered, source_lines, text_system,
+    };
+
+    #[divan::bench]
+    fn cold(bencher: Bencher) {
+        let mut text = text_system();
+        let lines = file_lines(VISIBLE);
+        bencher.bench_local(|| {
+            text.clear_cache();
+            black_box(text.shape_visible(numbered(&lines)))
+        });
+    }
+
+    #[divan::bench]
+    fn warm(bencher: Bencher) {
+        let mut text = text_system();
+        let lines = file_lines(VISIBLE);
+        text.shape_visible(numbered(&lines));
+        bencher.bench_local(|| black_box(text.shape_visible(numbered(&lines))));
+    }
+
+    #[divan::bench]
+    fn one_line_changed(bencher: Bencher) {
+        let mut text = text_system();
+        let mut lines: Vec<String> = file_lines(VISIBLE).into_iter().map(str::to_owned).collect();
+        text.shape_visible(numbered(&lines));
+        let base = lines[EDITED].clone();
+        let mut edit = 0usize;
+        bencher.bench_local(|| {
+            edit += 1;
+            lines[EDITED] = format!("{base} {edit}");
+            let stats = text.shape_visible(numbered(&lines));
+            assert_eq!(stats.shaped, 1);
+            black_box(stats)
+        });
+    }
+
+    #[divan::bench]
+    fn long_line(bencher: Bencher) {
+        let mut text = text_system();
+        let joined = source_lines().join(" ");
+        let line: String = joined.chars().take(LONG_LINE_CHARS).collect();
+        bencher.bench_local(|| {
+            text.clear_cache();
+            black_box(text.shape_visible([(0, line.as_str())]))
+        });
+    }
+}
+
+/// Option A: one `cosmic-text` `Buffer` holding the whole file.
+mod whole_buffer {
+    use std::hint::black_box;
+
+    use cosmic_text::{Attrs, AttrsList, Buffer, Family, FontSystem, LineEnding, Metrics, Shaping};
+    use divan::Bencher;
+
+    use super::{
+        EDITED, FAMILY, FILE_LINES, FONT_SIZE, LINE_HEIGHT, TAB_WIDTH, VISIBLE, file_lines,
+    };
+
+    fn buffer(fonts: &mut FontSystem, file: &str) -> Buffer {
+        #[allow(clippy::cast_precision_loss)]
+        let height = VISIBLE as f32 * LINE_HEIGHT;
+        let mut buffer = Buffer::new(fonts, Metrics::new(FONT_SIZE, LINE_HEIGHT));
+        buffer.set_size(None, Some(height));
+        buffer.set_tab_width(TAB_WIDTH);
+        buffer.set_text(
+            file,
+            &Attrs::new().family(Family::Name(FAMILY)),
+            Shaping::Advanced,
+            None,
+        );
+        buffer.shape_until_scroll(fonts, false);
+        buffer
+    }
+
+    #[divan::bench(sample_count = 10, sample_size = 1)]
+    fn set_text_and_shape_visible(bencher: Bencher) {
+        let mut fonts = FontSystem::new();
+        let file = file_lines(FILE_LINES).join("\n");
+        bencher.bench_local(|| black_box(buffer(&mut fonts, &file)));
+    }
+
+    #[divan::bench]
+    fn one_line_changed(bencher: Bencher) {
+        let mut fonts = FontSystem::new();
+        let file = file_lines(FILE_LINES).join("\n");
+        let mut buffer = buffer(&mut fonts, &file);
+        let base = buffer.lines[EDITED].text().to_owned();
+        let attrs = AttrsList::new(&Attrs::new().family(Family::Name(FAMILY)));
+        let mut edit = 0usize;
+        bencher.bench_local(|| {
+            edit += 1;
+            buffer.lines[EDITED].set_text(format!("{base} {edit}"), LineEnding::Lf, attrs.clone());
+            buffer.shape_until_scroll(&mut fonts, false);
+            black_box(buffer.lines[EDITED].layout_opt().is_some())
+        });
+    }
+}
+
+/// Offscreen frame: 200 lines of 120 columns into a 4K target. Lavapipe
+/// unless `GLYPH_BENCH_GPU=hardware`. 200 lines do not fit 2160 px at
+/// 20 px, so lines are 10.8 px apart; glyph size and count are those of
+/// 14 px text.
+mod frame {
+    use std::env;
+
+    use divan::Bencher;
+    use glyph_render::{Gpu, OffscreenTarget, TextFrame, TextPass, TextSettings, TextSystem};
+    use wgpu::{Color, PollType, TextureFormat};
+
+    use super::{FRAME, FRAME_COLUMNS, GPU_ENV, VISIBLE, file_lines, numbered, settings};
+
+    struct Setup {
+        gpu: Gpu,
+        text: TextSystem,
+        target: OffscreenTarget,
+        pass: TextPass,
+        frame: TextFrame,
+    }
+
+    fn setup() -> Setup {
+        let hardware = env::var(GPU_ENV).is_ok_and(|value| value == "hardware");
+        let gpu = Gpu::headless(!hardware).expect("a headless GPU adapter");
+        eprintln!("frame_4k on {}", gpu.adapter_info().name);
+        #[allow(clippy::cast_precision_loss)]
+        let line_height = FRAME.1 as f32 / VISIBLE as f32;
+        let mut text = TextSystem::new(TextSettings {
+            line_height,
+            ..settings()
+        });
+        let lines: Vec<String> = file_lines(VISIBLE * 4)
+            .into_iter()
+            .map(|line| line.replace('\t', "    "))
+            .filter(|line| line.trim().len() > 20)
+            .map(|line| line.chars().cycle().take(FRAME_COLUMNS).collect::<String>())
+            .take(VISIBLE)
+            .collect();
+        assert_eq!(lines.len(), VISIBLE);
+        text.shape_visible(numbered(&lines));
+        let target = OffscreenTarget::new(&gpu, FRAME, TextureFormat::Rgba8UnormSrgb);
+        let pass = TextPass::new(&gpu, target.format(), &text);
+        let frame = TextFrame {
+            size: FRAME,
+            origin: (0.0, 0.0),
+            color: [220, 220, 220],
+        };
+        let mut setup = Setup {
+            gpu,
+            text,
+            target,
+            pass,
+            frame,
+        };
+        setup.draw();
+        setup
+    }
+
+    impl Setup {
+        fn prepare(&mut self) {
+            self.pass
+                .prepare(&self.gpu, &mut self.text, self.frame)
+                .expect("prepare");
+        }
+
+        fn draw(&mut self) {
+            self.prepare();
+            let mut rendered = Ok(());
+            let pass = &self.pass;
+            self.gpu.draw(self.target.view(), Color::BLACK, |render| {
+                rendered = pass.render(render);
+            });
+            rendered.expect("render");
+            self.gpu
+                .device()
+                .poll(PollType::wait_indefinitely())
+                .expect("poll");
+        }
+    }
+
+    #[divan::bench(sample_count = 20)]
+    fn frame_4k(bencher: Bencher) {
+        let mut setup = setup();
+        bencher.bench_local(|| setup.draw());
+        eprintln!("frame_4k glyphs per frame {}", setup.pass.glyphs());
+    }
+
+    #[divan::bench(sample_count = 20)]
+    fn prepare_4k(bencher: Bencher) {
+        let mut setup = setup();
+        bencher.bench_local(|| setup.prepare());
+    }
+}

@@ -3,8 +3,9 @@ use std::fmt;
 use log::{debug, info, warn};
 use wgpu::wgt::WgpuHasDisplayHandle;
 use wgpu::{
-    Color, CompositeAlphaMode, CurrentSurfaceTexture, DisplayAndWindowHandle, PresentMode, Surface,
-    SurfaceColorSpace, SurfaceConfiguration, TextureUsages, TextureViewDescriptor,
+    Color, CompositeAlphaMode, CurrentSurfaceTexture, DisplayAndWindowHandle, PresentMode,
+    RenderPass, Surface, SurfaceColorSpace, SurfaceConfiguration, TextureFormat, TextureUsages,
+    TextureViewDescriptor,
 };
 
 use crate::gpu::{Gpu, GpuError, choose_present_mode};
@@ -104,6 +105,16 @@ impl<W: DisplayAndWindowHandle + Clone + 'static> WindowSurface<W> {
     }
 
     #[must_use]
+    pub fn format(&self) -> TextureFormat {
+        self.config.format
+    }
+
+    #[must_use]
+    pub fn size(&self) -> (u32, u32) {
+        (self.config.width, self.config.height)
+    }
+
+    #[must_use]
     pub fn present_mode(&self) -> PresentMode {
         self.config.present_mode
     }
@@ -117,8 +128,8 @@ impl<W: DisplayAndWindowHandle + Clone + 'static> WindowSurface<W> {
         }
     }
 
-    /// Clears the next surface texture to `color`, calls `before_present`
-    /// and presents it.
+    /// Clears the next surface texture to `color`, runs `draw` in the same
+    /// render pass, calls `before_present` and presents it.
     ///
     /// # Errors
     ///
@@ -128,6 +139,7 @@ impl<W: DisplayAndWindowHandle + Clone + 'static> WindowSurface<W> {
         &mut self,
         gpu: &Gpu,
         color: Color,
+        draw: impl FnOnce(&mut RenderPass<'_>),
         before_present: impl FnOnce(),
     ) -> Result<Drawn, DrawError> {
         let (texture, suboptimal) = match self.surface.get_current_texture() {
@@ -159,7 +171,7 @@ impl<W: DisplayAndWindowHandle + Clone + 'static> WindowSurface<W> {
         let view = texture
             .texture
             .create_view(&TextureViewDescriptor::default());
-        gpu.clear(&view, color);
+        gpu.draw(&view, color, draw);
         before_present();
         gpu.queue().present(texture);
         if suboptimal {

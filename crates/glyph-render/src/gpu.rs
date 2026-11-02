@@ -1,11 +1,15 @@
 use std::fmt;
+use std::sync::mpsc;
 
 use log::info;
 use wgpu::{
-    Adapter, AdapterInfo, Color, CommandEncoderDescriptor, Device, DeviceDescriptor, Instance,
-    InstanceDescriptor, InstanceFlags, LoadOp, Operations, PowerPreference, PresentMode, Queue,
-    RenderPassColorAttachment, RenderPassDescriptor, RequestAdapterOptions, StoreOp, Surface,
-    TextureView,
+    Adapter, AdapterInfo, BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, Color,
+    CommandEncoderDescriptor, Device, DeviceDescriptor, Extent3d, Instance, InstanceDescriptor,
+    InstanceFlags, LoadOp, MapMode, Operations, Origin3d, PollType, PowerPreference, PresentMode,
+    Queue, RenderPass, RenderPassColorAttachment, RenderPassDescriptor, RequestAdapterOptions,
+    StoreOp, Surface, TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo, Texture,
+    TextureAspect, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
+    TextureViewDescriptor,
 };
 
 use wgpu::wgt::WgpuHasDisplayHandle;
@@ -89,7 +93,17 @@ impl Gpu {
     ///
     /// No fallback adapter, or the device request fails.
     pub fn offscreen() -> Result<Self, GpuError> {
-        Self::open(Self::instance(None), None, true)
+        Self::headless(true)
+    }
+
+    /// Opens an adapter with no window: the fallback (software) one when
+    /// `software`, otherwise the default one.
+    ///
+    /// # Errors
+    ///
+    /// No such adapter, or the device request fails.
+    pub fn headless(software: bool) -> Result<Self, GpuError> {
+        Self::open(Self::instance(None), None, software)
     }
 
     #[must_use]
@@ -113,13 +127,18 @@ impl Gpu {
     }
 
     pub fn clear(&self, target: &TextureView, color: Color) {
+        self.draw(target, color, |_| {});
+    }
+
+    /// Clears `target` to `color` and runs `draw` in the same render pass.
+    pub fn draw(&self, target: &TextureView, color: Color, draw: impl FnOnce(&mut RenderPass<'_>)) {
         let mut encoder = self
             .device
             .create_command_encoder(&CommandEncoderDescriptor {
-                label: Some("clear"),
+                label: Some("frame"),
             });
-        drop(encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("clear"),
+        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+            label: Some("frame"),
             color_attachments: &[Some(RenderPassColorAttachment {
                 view: target,
                 depth_slice: None,
@@ -130,8 +149,114 @@ impl Gpu {
                 },
             })],
             ..RenderPassDescriptor::default()
-        }));
+        });
+        draw(&mut pass);
+        drop(pass);
         self.queue.submit([encoder.finish()]);
+    }
+}
+
+/// A texture to draw into without a window, readable back to the CPU.
+#[derive(Debug)]
+pub struct OffscreenTarget {
+    texture: Texture,
+    view: TextureView,
+    size: (u32, u32),
+}
+
+impl OffscreenTarget {
+    /// A 4-byte-per-pixel `format` texture of `size` pixels.
+    #[must_use]
+    pub fn new(gpu: &Gpu, size: (u32, u32), format: TextureFormat) -> Self {
+        let texture = gpu.device.create_texture(&TextureDescriptor {
+            label: Some("offscreen"),
+            size: Extent3d {
+                width: size.0.max(1),
+                height: size.1.max(1),
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&TextureViewDescriptor::default());
+        Self {
+            texture,
+            view,
+            size,
+        }
+    }
+
+    #[must_use]
+    pub fn view(&self) -> &TextureView {
+        &self.view
+    }
+
+    #[must_use]
+    pub fn format(&self) -> TextureFormat {
+        self.texture.format()
+    }
+
+    #[must_use]
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    /// The pixels, row by row with no padding, or `None` if reading
+    /// back fails.
+    #[must_use]
+    pub fn read(&self, gpu: &Gpu) -> Option<Vec<u8>> {
+        let (width, height) = (self.size.0.max(1), self.size.1.max(1));
+        let row = width * 4;
+        let padded = row.div_ceil(COPY_BYTES_PER_ROW_ALIGNMENT) * COPY_BYTES_PER_ROW_ALIGNMENT;
+        let buffer = gpu.device.create_buffer(&BufferDescriptor {
+            label: Some("read back"),
+            size: u64::from(padded) * u64::from(height),
+            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&CommandEncoderDescriptor { label: None });
+        encoder.copy_texture_to_buffer(
+            TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: Origin3d::ZERO,
+                aspect: TextureAspect::All,
+            },
+            TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(height),
+                },
+            },
+            Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        gpu.queue.submit([encoder.finish()]);
+        let (sender, receiver) = mpsc::channel();
+        buffer.slice(..).map_async(MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        gpu.device.poll(PollType::wait_indefinitely()).ok()?;
+        receiver.recv().ok()?.ok()?;
+        let mapped = buffer.slice(..).get_mapped_range().ok()?;
+        Some(
+            mapped
+                .chunks(padded as usize)
+                .flat_map(|line| &line[..row as usize])
+                .copied()
+                .collect(),
+        )
     }
 }
 

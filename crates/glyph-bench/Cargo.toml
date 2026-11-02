@@ -12,8 +12,11 @@ publish.workspace = true
 workspace = true
 
 [dev-dependencies]
+cosmic-text.workspace = true
 divan.workspace = true
 glyph-core.workspace = true
+glyph-render.workspace = true
+wgpu.workspace = true
 
 [[bench]]
 name = "large_file"
@@ -21,4 +24,8 @@ harness = false
 
 [[bench]]
 name = "large_file_memory"
+harness = false
+
+[[bench]]
+name = "text"
 harness = false

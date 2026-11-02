@@ -30,12 +30,12 @@ What Locus offers decides what Glyph can use (checked against
 |---|---|---|
 | Window, input | `winit` 0.30.13 | Features `wayland`, `wayland-dlopen`, `rwh_06` only (no `x11`, no client-side decorations). Used by the `glyph` binary only |
 | GPU | `wgpu` 30.0.1 | Features `std`, `vulkan` only. `glyph-render` takes any `wgpu` window handle, so it has no `winit` dependency |
-| Text | `cosmic-text` (proposed) | font discovery (`fontdb`), shaping (`rustybuzz`), raster (`swash`), color emoji |
+| Text | `cosmic-text` 0.19.0 | Features `std`, `swash`. Font discovery (`fontdb` 0.23), shaping (`harfrust`), outlines (`skrifa`), raster (`swash`), color emoji. See [Text](#text) |
+| Glyph drawing | `glyphon` 0.12.0 | `cosmic-text` on `wgpu` 30: mask and color glyph atlases (`etagere`, LRU trim), one instanced draw. Turns on `cosmic-text`'s default features (`fontconfig` = `fontconfig-parser`) and `wgpu`'s `wgsl` |
 
-`wgpu` provides no 2D renderer; Glyph owns a small one: a quad
-pipeline for rectangles (selections, cursors, panels) and a glyph atlas
-texture filled from `swash` rasters. `glyphon` (cosmic-text on wgpu)
-could replace the text half; decide in the first rendering plan.
+`wgpu` provides no 2D renderer. Text is drawn with `glyphon` (decided
+in change 013, see [Text](#text)); Glyph owns the rest: a quad pipeline
+for rectangles (selections, cursors, panels), S09.
 
 ## Strategy
 
@@ -49,8 +49,9 @@ could replace the text half; decide in the first rendering plan.
 
 ## Frame pacing
 
-Since change 011 (spike K2) the `glyph` binary opens one window and
-clears it to a color; S09 and S10 draw into it.
+Since change 011 (spike K2) the `glyph` binary opens one window; since
+change 013 (spike K3) it draws a compiled-in sample text on the clear
+color, `j` / `k` scroll it one line. S09 and S10 replace the stand-in.
 
 - Draws only on `WindowEvent::RedrawRequested`; anything that changes
   the picture calls `request_redraw`. `ControlFlow::Wait`, or
@@ -125,6 +126,149 @@ Findings:
 - Present mode stays `Fifo`: same latency as `Mailbox`, no stall while
   hidden on Locus 0.5.28.
 
+## Text
+
+Decided by spike K3 (change 013). Module `glyph_render::text`
+(`TextSystem`, `Carets`) and `glyph_render::text_draw` (`TextPass`).
+
+### Layout: shape the visible lines only (option B)
+
+- The text lives once, in the rope. Each frame the caller passes the
+  visible lines as `(line index, &str)` to `TextSystem::shape_visible`;
+  `glyph-render` has no rope type.
+- Line cache: one shaped and laid-out `cosmic-text` `BufferLine` per
+  distinct line text, keyed by a hash of the text plus family, size,
+  line height and tab width; a hit also compares the text. Least
+  recently used entries go once the cache holds more than
+  `max(256, 3 × visible lines)`. Equal lines (blank lines, `}`) share
+  one entry. Scrolling one line shapes one line.
+- No wrap (`Wrap::None`), no ellipsis, unhinted, `Shaping::Advanced`.
+  `cosmic-text`'s `shape-run-cache` stays off, so nothing is cached
+  twice.
+- Option A (one `cosmic-text` `Buffer` holding the whole file) was
+  measured beside it and not taken: it keeps a second copy of the text
+  in `BufferLine`s (48 MB for a 100 000-line, 4 MB file, 12× the text;
+  a 1 GB file cannot open), `set_text` takes 32 ms for that file, and
+  after any line edit `shape_until_scroll` scans every line for stale
+  shaping. Its one-line edit is faster (7 µs against 55 µs) because B
+  rehashes all visible lines each frame; both are far under the 1 ms
+  target. Keying the cache by line and rope revision instead of text
+  would remove that cost if S10 needs it.
+
+### Drawing
+
+- `TextPass` holds `glyphon`'s atlas, viewport and renderer and one
+  `Buffer`. `prepare` moves the visible `BufferLine`s out of the cache
+  into that buffer's public `lines` (a line shown twice is cloned),
+  runs `glyphon`'s `prepare`, and moves them back. `glyphon` only reads
+  the lines' cached shape and layout, so nothing is reshaped.
+- The text draws in the same render pass as the clear
+  (`Gpu::draw` / `WindowSurface::draw` take a pass callback);
+  `TextPass::trim` after each frame frees unused atlas space.
+- Glyphs land on integer physical pixels (`glyphon` default), scale
+  1.0. Color emoji go through `glyphon`'s color atlas (`swash` reads
+  Noto Color Emoji's CBDT).
+- `glyphon` stays (no own atlas): the 4K frame is at the 4 ms target
+  on RADV and 2.5 ms of it is `prepare` on the CPU, which rebuilds
+  every glyph's vertex each frame; an own atlas would not change that.
+  If S09 or S35 miss the target, the lever is caching vertices per
+  line, a change of its own. Cost: `glyphon` releases follow `wgpu`
+  majors, so a `wgpu` bump waits for it ([risks](risks.md)).
+- `glyphon` does not expose atlas sizes, so the spike logs glyph
+  counts only (`debug`, on frames that shaped a line).
+
+### Char offsets and x (`Carets`)
+
+Built per line from `LayoutGlyph` `start` / `end` (byte offsets of the
+glyph's cluster), `x`, `w` and bidi `level`:
+
+- Glyphs with the same `start..end` form one cluster (left edge to
+  right edge).
+- A cluster holding several graphemes (a ligature that became one
+  glyph) is split evenly between them, so a caret can sit inside `->`
+  without turning ligatures off.
+- Inside a grapheme (combining mark, ZWJ emoji) there is no position:
+  every offset in it maps to the grapheme start's x.
+- An RTL cluster (odd level) starts at its right edge; offsets stay in
+  logical order and `cosmic-text` reorders for display. Bidi cursor
+  motion is not handled (same as Helix); logical order only.
+- `offset(x)` picks the nearest boundary in the cluster under `x`;
+  right of the line is the line end, left of it the line start.
+
+What the fonts did (dev image, JetBrains Mono 14 px):
+
+- Ligatures: JetBrains Mono's `calt` alternates are applied (glyph ids
+  change for `->`, `!=`), but one glyph per char, each in its own
+  cluster; the even split never triggers with it and is covered by a
+  unit test.
+- `e` + U+0301 and 👩‍💻 are one cluster each; the emoji comes from Noto
+  Color Emoji through `cosmic-text`'s fallback.
+- Arabic (`مرحبا`, Noto Naskh Arabic by fallback): odd levels, one
+  cluster per letter, x decreasing with the offset.
+- Tabs: shaped as a space, advanced to the next stop at
+  `tab_width × space advance`, so columns in a monospace font: `\tx`
+  and `ab\tx` put `x` at column 4, `abcd\tx` at column 8
+  (`tab_width` 4).
+
+### Fonts
+
+- `fontdb` through `cosmic-text`'s `FontSystem`. `glyphon` turns on
+  `fontdb`'s `fontconfig` feature, which is `fontconfig-parser`: a
+  pure Rust reader of `fonts.conf` for font directories, not the C
+  library, so no aliases and no fontconfig fallback order. Fallback is
+  `cosmic-text`'s own per-script list. Loading the system fonts takes
+  about 60 ms in a debug build in the dev image.
+- Family: constant `JetBrains Mono` until S09's config key; a family
+  no installed font has is a `warn` and `cosmic-text`'s monospace
+  choice.
+- The dev image adds `fonts-noto-color-emoji` and `fonts-noto-core`
+  (Arabic and other scripts, about 54 MB) for the tests. No font is
+  bundled yet (S09, with its OFL licence file).
+
+### Measurements
+
+2026-11-02, dev image (Mesa 25.0.7), `make bench ARGS="--bench text"`
+(release), JetBrains Mono 14 px, lines from this repository's sources.
+Allocation figures are `divan`'s `AllocProfiler`.
+
+| Measure | Target | Result |
+|---|---|---|
+| Shape 200 visible lines, option B, cold (empty cache) | recorded | 7.8 ms median |
+| … warm (all cached) | under 1 ms | 36 µs |
+| … one line changed | under 1 ms | 55 µs |
+| Option A: `set_text` of a 100 000-line file, shape the first 200 lines | recorded | 32 ms, 48.5 MB allocated |
+| Option A: one-line edit, `shape_until_scroll` | recorded | 7 µs |
+| One 10 000-char line, shaped once | recorded | 9.9 ms |
+| 4K frame (3840×2160 `Rgba8UnormSrgb`, 200 lines × 120 columns, 24 000 glyphs, warm): `prepare` + `render` + submit + `poll(Wait)` | under 4 ms on RADV | RADV (R7 240, Oland): 3.8–4.4 ms median over runs, of which `prepare` 2.5 ms; lavapipe 34.6 ms |
+| Key to frame submitted with text, p50 / p99 / max (261 presses) | under 4 ms | debug build: RADV 5.55 / 11.95 / 16.57 ms, lavapipe 9.88 / 17.03 / 20.09 ms; release build: RADV 1.34 / 2.24 / 2.35 ms, lavapipe 4.13 / 5.41 / 5.84 ms |
+| Startup to first frame with text | recorded | debug: RADV 496 ms, lavapipe 757 ms; release: RADV 127 ms, lavapipe 332 ms |
+| Max 2D texture size | atlas fits | 4K target and atlas fit on Oland (no limit hit) |
+
+Key to frame submitted and startup were measured as in K2 (Locus
+0.5.28, `Fifo`, keys from `wtype`: 20 presses of `j` 300 ms apart, a
+10 s hold, 5 presses of `k`; window 1906×1042, 53 rows), in the debug
+build K2 used and in a release build. Each `j` shaped one line;
+the cache ended at 245 lines, about 1 500 glyphs per frame. Text,
+ligatures, emoji, Arabic and tabs showed as expected.
+
+200 lines do not fit 2160 px at 20 px, so the 4K bench sets lines
+10.8 px apart; glyph size and count are those of 14 px text.
+
+Findings:
+
+- Warm and one-changed frames are far under target; a cold screen
+  (opening a file, a jump) costs about 8 ms, two frames at 60 Hz.
+- A 10 000-char line costs 10 ms to shape: one such line on screen
+  misses a frame whenever it changes. Input for the long-line step.
+- Frame time at 4K is dominated by `glyphon`'s per-frame `prepare`
+  (CPU), not the GPU.
+- Key to submit with text meets 4 ms only in a release build (RADV
+  p99 2.2 ms); the debug build misses it (RADV p50 5.6 ms, against
+  1.6 ms for K2's clear-only frame) because shaping and `prepare` run
+  unoptimized. Debug startup to first frame grew from 137 ms to
+  496 ms the same way. Latency targets are judged on release builds
+  from here on; S35 measures them there.
+
 ## Platform integration
 
 | Area | Plan |
@@ -152,6 +296,12 @@ Findings:
 - Research says `winit` gives basic clipboard; it gives none.
 - Research suggests Slint as an accessibility reference; AccessKit is
   the Rust standard and is what `winit` integrates with.
-- Font discovery: research prefers `fontdb` alone (no fontconfig, pure
-  Rust); fontconfig gives correct fallback and user aliases. The dev
-  image has fontconfig installed; decide in the first rendering plan.
+- Answered by K3 (change 013): font discovery is `fontdb` with its
+  pure Rust `fonts.conf` reader, no C fontconfig (see [Fonts](#fonts));
+  user aliases and fontconfig's fallback order are not honoured. The
+  dev image's `libfontconfig-dev` / `libfreetype-dev` go once S09
+  confirms nothing needs them.
+- Answered by K3, the three "to verify" items of the layout research:
+  200 lines at 4K with option B ([Measurements](#measurements)); cluster
+  to char mapping for ligature, ZWJ emoji and Arabic, and `cosmic-text`
+  tab handling ([Char offsets and x](#char-offsets-and-x-carets)).

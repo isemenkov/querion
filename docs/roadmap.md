@@ -35,3 +35,4 @@ from 0.5.27 when its `input.input_method` switch is on.
 | [010](plans/changes/010-config-and-keymap.md) | Config and keymap loading (S08) | implemented, mutation run pending | 0.1.9 (untagged) |
 | [011](plans/changes/011-window-and-frame-pacing.md) | Window and frame pacing spike (K2) | landed | 0.1.10 (untagged) |
 | [012](plans/changes/012-locus-0-5-28-protocols.md) | Locus 0.5.28 protocols in the docs | landed | — (docs-only) |
+| [013](plans/changes/013-text-shaping-spike.md) | Text shaping spike (K3) | landed | 0.1.11 (untagged) |

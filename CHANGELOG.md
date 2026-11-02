@@ -4,6 +4,22 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.11] - 2026-11-02 (untagged)
+
+### Added
+
+- The window shows text: a built-in sample (part of Glyph's own source
+  plus a line each of tabs, ligatures, emoji and Arabic) in JetBrains
+  Mono 14 px, or the system's monospace font when JetBrains Mono is
+  not installed, with color emoji and font fallback for other scripts.
+  `j` and `k` scroll it one line. Only the lines on screen are shaped,
+  and each line once until it changes.
+
+### Removed
+
+- The background no longer changes color on each key press; the blink
+  stays.
+
 ## [0.1.10] - 2026-11-02 (untagged)
 
 ### Added

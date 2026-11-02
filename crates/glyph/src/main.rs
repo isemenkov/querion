@@ -3,6 +3,7 @@ mod blink;
 mod config_files;
 mod log_file;
 mod paths;
+mod sample;
 #[cfg(test)]
 mod test_dir;
 

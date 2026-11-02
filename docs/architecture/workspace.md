@@ -12,7 +12,7 @@ and the dev image. One version for all crates in `[workspace.package]`.
 | `glyph-config` | TOML settings, keymaps, themes | yes |
 | `glyph-syntax` | Tree-sitter parsing, highlights, structural text objects | yes |
 | `glyph-lsp` | Sans-io JSON-RPC / LSP client state machine | yes |
-| `glyph-render` | `wgpu` surface, `cosmic-text` shaping, glyph atlas | no |
+| `glyph-render` | `wgpu` surface, `cosmic-text` shaping and line cache, `glyphon` glyph drawing | no |
 | `glyph-ui` | Compositor and components (pane, status bar, picker, popup) | no |
 | `glyph` | Binary: `winit` event loop, worker pool, wiring | no |
 | `glyph-bench` | Benchmarks of `glyph-core` on large inputs (`make bench`); bench targets only, no library | no |
@@ -31,7 +31,7 @@ glyph-syntax  → glyph-core
 glyph-core    → (none)
 glyph-config  → (none)
 glyph-lsp     → (none)
-glyph-bench   → glyph-core (dev)
+glyph-bench   → glyph-core, glyph-render (dev)
 glyph-render  → (none)
 ```
 
@@ -60,16 +60,18 @@ registry and reports unknown ones with that file and line.
 |---|---|---|---|
 | `log` | 0.4.35, feature `std` | `glyph` | Logging facade: smallest option, lets pure crates log without I/O; `tracing` only pays off with profiling (S35). `std` is needed for `set_boxed_logger`. The file logger itself is own code ([files.md](files.md)) |
 | `ropey` | 1.6.1, no default features, `simd` + `cr_lines` | `glyph-core` | Rope text buffer ([core.md](core.md#buffer)); `unicode_lines` left out so lines break like LSP. Dev-dependency adds `small_chunks` so tests hit chunk edges |
-| `unicode-segmentation` | 1.13.3 | `glyph-core` | Grapheme cluster boundaries (UAX #29) through `GraphemeCursor`, which takes text in chunks; std has no segmentation |
+| `unicode-segmentation` | 1.13.3 | `glyph-core`, `glyph-render` | Grapheme cluster boundaries (UAX #29) through `GraphemeCursor`, which takes text in chunks; std has no segmentation. `glyph-render` splits shaped clusters by grapheme ([render.md](render.md#char-offsets-and-x-carets)) |
 | `divan` | 0.1.21 (dev), no default features | `glyph-bench` | Benchmarks with an argument per input, throughput counters and allocation counts (`AllocProfiler`); `criterion` is heavier and counts no allocations. No default features drops `clap`'s help and wrap code |
 | `proptest` | 1.12.0 (dev) | `glyph-core`, `glyph-editor`, `glyph-config` | Property tests against a `String` model with shrinking; std has no generator |
 | `serde` | 1.0.229, feature `derive` | `glyph-config` | Maps `config.toml` onto structs with `deny_unknown_fields` ([config.md](config.md)); std has no derive |
 | `winit` | 0.30.13, no default features, `wayland` + `wayland-dlopen` + `rwh_06` | `glyph` | Window and input on Wayland ([render.md](render.md#stack)); std cannot open windows. 0.31 is still beta. `wayland-dlopen` loads `libwayland-client` at run time as `winit` does by default; `rwh_06` is the handle version `wgpu` 30 takes. No `x11`, no client-side decorations (Locus draws borders). Pulls `smithay-client-toolkit`, `wayland-client`, `calloop`, `xkbcommon-dl`, `rustix` 0.38 next to `rustix` 1 (a `cargo deny` duplicate warning) |
 | `wgpu` | 30.0.1, no default features, `std` + `vulkan` | `glyph-render`, `glyph` | GPU device and window surface on Vulkan ([render.md](render.md#stack)). No `gles`, `metal`, `dx12`, `webgpu`; `wgsl` waits for the first shader (S09). Async setup calls resolve at once on native, so `glyph-render` has its own 15-line `block_on` instead of `pollster`. Pulls `wgpu-core`, `wgpu-hal`, `ash`, `naga`, `gpu-allocator`, `libloading`, `parking_lot` |
+| `cosmic-text` | 0.19.0, no default features, `std` + `swash` | `glyph-render`, `glyph-bench` (dev) | Font discovery, fallback, shaping, layout and raster ([render.md](render.md#text)); std has none. Pulls `fontdb` 0.23, `harfrust`, `skrifa` (0.40 and 0.44: duplicate warnings for `skrifa`, `read-fonts`, `font-types`), `smol_str` 0.3 next to `winit`'s 0.2 and `rustc-hash` 2 next to `naga`'s 1 (duplicate warnings), `swash`, `ttf-parser` (unmaintained, ignored in `deny.toml` with reason), `unicode-bidi`, `unicode-linebreak`, `unicode-script`, `sys-locale`. `glyphon` turns its default features back on (`fontconfig`, i.e. `fontconfig-parser`, pure Rust) |
+| `glyphon` | 0.12.0 | `glyph-render` | Glyph atlases and the text draw on `wgpu` 30 ([render.md](render.md#drawing)); an own atlas would be several hundred lines to write and test. Turns on `wgpu`'s `wgsl`. Pulls `etagere`, `lru` |
 | `toml` | 1.1.8 (TOML 1.1), no default features, `parse` + `serde` + `std` | `glyph-config` | TOML parser; `de::DeTable` keeps byte spans of keys and values, which give every binding and error its line. Without `display` it pulls no `toml_writer`; `preserve_order` is not needed since lines come from spans. Pulls `toml_parser`, `winnow`, `serde_spanned`, `toml_datetime`, `serde_core`. `serde_derive` brings `syn` 3 next to `divan`'s `syn` 2 (a `cargo deny` duplicate warning, build-time only) |
 
 Candidates from research, each adopted by its own change plan:
-`cosmic-text`, `tree-sitter`, `smol`, `serde_json`,
+`tree-sitter`, `smol`, `serde_json`,
 `lsp-types`, `insta`.
 
 ## Dependency check

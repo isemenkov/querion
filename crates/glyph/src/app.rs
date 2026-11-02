@@ -2,36 +2,30 @@ use std::ffi::OsStr;
 use std::sync::Arc;
 use std::time::Instant;
 
-use glyph_render::{Drawn, Gpu, WindowSurface};
-use log::{debug, info};
+use glyph_render::{Drawn, Gpu, TextFrame, TextPass, TextSettings, TextSystem, WindowSurface};
+use log::{debug, info, warn};
 use wgpu::{Color, PresentMode};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::Key;
 use winit::window::{Window, WindowId};
 
 use crate::blink::Blink;
+use crate::sample::Sample;
 
-const COLORS: [Color; 3] = [
-    Color {
-        r: 0.02,
-        g: 0.03,
-        b: 0.05,
-        a: 1.0,
-    },
-    Color {
-        r: 0.05,
-        g: 0.02,
-        b: 0.03,
-        a: 1.0,
-    },
-    Color {
-        r: 0.02,
-        g: 0.05,
-        b: 0.03,
-        a: 1.0,
-    },
-];
+const BACKGROUND: Color = Color {
+    r: 0.02,
+    g: 0.03,
+    b: 0.05,
+    a: 1.0,
+};
+const FOREGROUND: [u8; 3] = [0xd4, 0xd4, 0xd4];
+const FONT_FAMILY: &str = "JetBrains Mono";
+const FONT_SIZE: f32 = 14.0;
+const LINE_HEIGHT: f32 = 20.0;
+const TAB_WIDTH: u16 = 4;
+const TEXT_ORIGIN: (f32, f32) = (8.0, 4.0);
 const BLINK_OFF_SCALE: f64 = 0.5;
 
 pub(crate) fn run(started: Instant, forced: Option<PresentMode>) -> Result<(), String> {
@@ -42,7 +36,7 @@ pub(crate) fn run(started: Instant, forced: Option<PresentMode>) -> Result<(), S
         forced,
         running: None,
         blink: Blink::new(Instant::now()),
-        color: 0,
+        sample: Sample::new(),
         key_at: None,
         first_frame_shown: false,
         fatal: None,
@@ -72,7 +66,7 @@ struct App {
     forced: Option<PresentMode>,
     running: Option<Running>,
     blink: Blink,
-    color: usize,
+    sample: Sample,
     key_at: Option<Instant>,
     first_frame_shown: bool,
     fatal: Option<String>,
@@ -83,6 +77,8 @@ struct Running {
     surface: WindowSurface<Arc<Window>>,
     gpu: Gpu,
     window: Arc<Window>,
+    text: TextSystem,
+    pass: TextPass,
 }
 
 impl App {
@@ -105,15 +101,24 @@ impl App {
             self.forced,
         )
         .map_err(|e| e.to_string())?;
+        let text = TextSystem::new(TextSettings {
+            family: FONT_FAMILY.to_owned(),
+            font_size: FONT_SIZE,
+            line_height: LINE_HEIGHT,
+            tab_width: TAB_WIDTH,
+        });
+        let pass = TextPass::new(&gpu, surface.format(), &text);
         Ok(Running {
             surface,
             gpu,
             window,
+            text,
+            pass,
         })
     }
 
     fn color(&self) -> Color {
-        let base = COLORS[self.color % COLORS.len()];
+        let base = BACKGROUND;
         if self.blink.visible() {
             base
         } else {
@@ -131,10 +136,51 @@ impl App {
         let Some(running) = &mut self.running else {
             return;
         };
+        let size = running.surface.size();
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        let rows = (size.1 as f32 / LINE_HEIGHT).ceil() as usize;
+        let stats = running.text.shape_visible(self.sample.visible(rows));
+        let prepared = running.pass.prepare(
+            &running.gpu,
+            &mut running.text,
+            TextFrame {
+                size,
+                origin: TEXT_ORIGIN,
+                color: FOREGROUND,
+            },
+        );
+        if stats.shaped > 0 {
+            debug!(
+                "top line {}: shaped {} lines ({} cached, {} evicted), {} lines in the cache, {} glyphs",
+                self.sample.top(),
+                stats.shaped,
+                stats.hits,
+                stats.evicted,
+                running.text.cached_lines(),
+                running.pass.glyphs()
+            );
+        }
         let window = &running.window;
-        let drawn = running
-            .surface
-            .draw(&running.gpu, color, || window.pre_present_notify());
+        let pass = &running.pass;
+        let mut rendered = Ok(());
+        let drawn = running.surface.draw(
+            &running.gpu,
+            color,
+            |render| {
+                if prepared.is_ok() {
+                    rendered = pass.render(render);
+                }
+            },
+            || window.pre_present_notify(),
+        );
+        if let Err(error) = prepared.and(rendered) {
+            warn!("text not drawn: {error}");
+        }
+        running.pass.trim();
         match drawn {
             Ok(Drawn::Presented) => {
                 let now = Instant::now();
@@ -207,7 +253,15 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let now = Instant::now();
                 self.key_at.get_or_insert(now);
-                self.color = self.color.wrapping_add(1);
+                match event.logical_key.as_ref() {
+                    Key::Character("j") => {
+                        self.sample.scroll_down();
+                    }
+                    Key::Character("k") => {
+                        self.sample.scroll_up();
+                    }
+                    _ => {}
+                }
                 self.blink.on_input(now);
                 if let Some(running) = &self.running {
                     running.window.request_redraw();

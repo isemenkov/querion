@@ -17,6 +17,8 @@ RUN apt-get update \
       libgl1-mesa-dri \
       fonts-dejavu-core \
       fonts-jetbrains-mono \
+      fonts-noto-color-emoji \
+      fonts-noto-core \
  && rm -rf /var/lib/apt/lists/*
 
 RUN rustup component add clippy rustfmt

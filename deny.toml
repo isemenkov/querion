@@ -6,6 +6,10 @@ targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+  # fontdb 0.23 (under cosmic-text 0.19) reads font metadata with ttf-parser and has no release without it; shaping and outlines use skrifa.
+  { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, no fontdb release without it" },
+]
 
 [licenses]
 version = 2

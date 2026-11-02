@@ -1,0 +1,445 @@
+mod map;
+
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use cosmic_text::{
+    Attrs, AttrsList, BufferLine, Ellipsize, Family, FontSystem, Hinting, LayoutGlyph, LineEnding,
+    Metrics, Shaping, Wrap,
+};
+use log::{debug, warn};
+
+pub use map::Carets;
+
+pub const MIN_CACHE_LINES: usize = 256;
+const CACHE_PER_VISIBLE: usize = 3;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextSettings {
+    pub family: String,
+    pub font_size: f32,
+    pub line_height: f32,
+    pub tab_width: u16,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShapeStats {
+    pub hits: usize,
+    pub shaped: usize,
+    pub evicted: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct SettingsKey {
+    family: u64,
+    font_size: u32,
+    line_height: u32,
+    tab_width: u16,
+}
+
+#[derive(Debug)]
+struct Entry {
+    line: BufferLine,
+    settings: SettingsKey,
+    used: u64,
+}
+
+/// Fonts, metrics and the per-line shape cache. The caller owns the text
+/// and passes the visible lines each frame; only lines not in the cache
+/// are shaped.
+#[derive(Debug)]
+pub struct TextSystem {
+    fonts: FontSystem,
+    settings: TextSettings,
+    family: Option<String>,
+    key: SettingsKey,
+    entries: HashMap<u64, Entry>,
+    order: BTreeMap<u64, u64>,
+    tick: u64,
+    visible: Vec<(usize, u64)>,
+}
+
+impl TextSystem {
+    /// Loads the system fonts and picks `settings.family`, or the
+    /// monospace fallback when no installed font has that family.
+    #[must_use]
+    pub fn new(settings: TextSettings) -> Self {
+        Self::with_fonts(FontSystem::new(), settings)
+    }
+
+    #[must_use]
+    pub fn with_fonts(fonts: FontSystem, settings: TextSettings) -> Self {
+        debug!("{} font faces loaded", fonts.db().len());
+        let mut this = Self {
+            fonts,
+            family: None,
+            key: settings_key(None, &settings),
+            settings,
+            entries: HashMap::new(),
+            order: BTreeMap::new(),
+            tick: 0,
+            visible: Vec::new(),
+        };
+        this.resolve_family();
+        this
+    }
+
+    pub fn set_settings(&mut self, settings: TextSettings) {
+        if settings != self.settings {
+            self.settings = settings;
+            self.resolve_family();
+        }
+    }
+
+    #[must_use]
+    pub fn settings(&self) -> &TextSettings {
+        &self.settings
+    }
+
+    /// The family in use, or `None` for the monospace fallback.
+    #[must_use]
+    pub fn family(&self) -> Option<&str> {
+        self.family.as_deref()
+    }
+
+    #[must_use]
+    pub fn metrics(&self) -> Metrics {
+        Metrics::new(self.settings.font_size, self.settings.line_height)
+    }
+
+    #[must_use]
+    pub fn font_system(&self) -> &FontSystem {
+        &self.fonts
+    }
+
+    pub(crate) fn font_system_mut(&mut self) -> &mut FontSystem {
+        &mut self.fonts
+    }
+
+    #[must_use]
+    pub fn cached_lines(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn clear_cache(&mut self) {
+        self.entries.clear();
+        self.order.clear();
+        self.visible.clear();
+    }
+
+    /// Shapes the lines given as `(line index, text)` that are not cached,
+    /// in screen order. They replace the previous visible set.
+    pub fn shape_visible<'a>(
+        &mut self,
+        lines: impl IntoIterator<Item = (usize, &'a str)>,
+    ) -> ShapeStats {
+        let mut stats = ShapeStats::default();
+        self.visible.clear();
+        for (index, text) in lines {
+            let key = line_key(self.key, text);
+            self.tick += 1;
+            let tick = self.tick;
+            match self.entries.get_mut(&key) {
+                Some(entry) if entry.settings == self.key && entry.line.text() == text => {
+                    self.order.remove(&entry.used);
+                    entry.used = tick;
+                    stats.hits += 1;
+                }
+                _ => {
+                    let line = self.shape(text);
+                    if let Some(old) = self.entries.insert(
+                        key,
+                        Entry {
+                            line,
+                            settings: self.key,
+                            used: tick,
+                        },
+                    ) {
+                        self.order.remove(&old.used);
+                    }
+                    stats.shaped += 1;
+                }
+            }
+            self.order.insert(tick, key);
+            self.visible.push((index, key));
+        }
+        stats.evicted = self.evict();
+        stats
+    }
+
+    #[must_use]
+    pub fn visible_len(&self) -> usize {
+        self.visible.len()
+    }
+
+    /// The `n`th line of the last `shape_visible` call.
+    #[must_use]
+    pub fn visible_line(&self, n: usize) -> Option<ShapedLine<'_>> {
+        let &(index, key) = self.visible.get(n)?;
+        let entry = self.entries.get(&key)?;
+        Some(ShapedLine {
+            index,
+            line: &entry.line,
+        })
+    }
+
+    pub fn visible_lines(&self) -> impl Iterator<Item = ShapedLine<'_>> {
+        (0..self.visible.len()).filter_map(|n| self.visible_line(n))
+    }
+
+    /// Moves the visible lines out of the cache in screen order; a line
+    /// shown twice is cloned. Give them back with `restore_visible`.
+    pub(crate) fn take_visible(&mut self) -> Vec<BufferLine> {
+        let mut taken: Vec<BufferLine> = Vec::with_capacity(self.visible.len());
+        let mut first: HashMap<u64, usize> = HashMap::new();
+        for &(_, key) in &self.visible {
+            if let Some(&at) = first.get(&key) {
+                taken.push(taken[at].clone());
+            } else if let Some(entry) = self.entries.get_mut(&key) {
+                first.insert(key, taken.len());
+                taken.push(std::mem::replace(&mut entry.line, empty_line()));
+            }
+        }
+        taken
+    }
+
+    pub(crate) fn restore_visible(&mut self, lines: Vec<BufferLine>) {
+        let mut restored: Vec<u64> = Vec::new();
+        for (&(_, key), line) in self.visible.iter().zip(lines) {
+            if restored.contains(&key) {
+                continue;
+            }
+            if let Some(entry) = self.entries.get_mut(&key) {
+                entry.line = line;
+                restored.push(key);
+            }
+        }
+    }
+
+    fn capacity(&self) -> usize {
+        (self.visible.len() * CACHE_PER_VISIBLE).max(MIN_CACHE_LINES)
+    }
+
+    fn evict(&mut self) -> usize {
+        let mut evicted = 0;
+        while self.entries.len() > self.capacity() {
+            let Some((_, key)) = self.order.pop_first() else {
+                break;
+            };
+            self.entries.remove(&key);
+            evicted += 1;
+        }
+        evicted
+    }
+
+    fn attrs(&self) -> Attrs<'_> {
+        Attrs::new().family(
+            self.family
+                .as_deref()
+                .map_or(Family::Monospace, Family::Name),
+        )
+    }
+
+    fn shape(&mut self, text: &str) -> BufferLine {
+        let mut line = BufferLine::new(
+            text,
+            LineEnding::None,
+            AttrsList::new(&self.attrs()),
+            Shaping::Advanced,
+        );
+        line.layout(
+            &mut self.fonts,
+            self.settings.font_size,
+            None,
+            Wrap::None,
+            Ellipsize::None,
+            None,
+            self.settings.tab_width,
+            Hinting::Disabled,
+        );
+        line
+    }
+
+    fn resolve_family(&mut self) {
+        let wanted = &self.settings.family;
+        let found = self.fonts.db().faces().find_map(|face| {
+            face.families
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+                .map(|(name, _)| name.clone())
+        });
+        match &found {
+            Some(name) => debug!("font family {name}"),
+            None => warn!("font family {wanted} is not installed, using the monospace fallback"),
+        }
+        self.family = found;
+        self.key = settings_key(self.family.as_deref(), &self.settings);
+    }
+}
+
+fn empty_line() -> BufferLine {
+    BufferLine::new(
+        "",
+        LineEnding::None,
+        AttrsList::new(&Attrs::new()),
+        Shaping::Advanced,
+    )
+}
+
+fn settings_key(family: Option<&str>, settings: &TextSettings) -> SettingsKey {
+    let mut hasher = DefaultHasher::new();
+    family.hash(&mut hasher);
+    SettingsKey {
+        family: hasher.finish(),
+        font_size: settings.font_size.to_bits(),
+        line_height: settings.line_height.to_bits(),
+        tab_width: settings.tab_width,
+    }
+}
+
+fn line_key(settings: SettingsKey, text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    settings.hash(&mut hasher);
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ShapedLine<'a> {
+    index: usize,
+    line: &'a BufferLine,
+}
+
+impl<'a> ShapedLine<'a> {
+    #[must_use]
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &'a str {
+        self.line.text()
+    }
+
+    #[must_use]
+    pub fn is_rtl(&self) -> bool {
+        self.line.shape_opt().is_some_and(|shape| shape.rtl)
+    }
+
+    #[must_use]
+    pub fn width(&self) -> f32 {
+        self.line
+            .layout_opt()
+            .map_or(0.0, |layout| layout.iter().map(|l| l.w).fold(0.0, f32::max))
+    }
+
+    pub fn glyphs(&self) -> impl Iterator<Item = &'a LayoutGlyph> {
+        self.line
+            .layout_opt()
+            .into_iter()
+            .flatten()
+            .flat_map(|layout| layout.glyphs.iter())
+    }
+
+    #[must_use]
+    pub fn carets(&self) -> Carets {
+        let glyphs: Vec<&LayoutGlyph> = self.glyphs().collect();
+        Carets::new(self.text(), &glyphs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn system() -> Option<TextSystem> {
+        let text = TextSystem::new(TextSettings {
+            family: "JetBrains Mono".to_owned(),
+            font_size: 14.0,
+            line_height: 20.0,
+            tab_width: 4,
+        });
+        if text.family().is_none() {
+            println!("skipped: JetBrains Mono is not installed");
+            return None;
+        }
+        Some(text)
+    }
+
+    #[test]
+    fn same_text_and_settings_hit() {
+        let Some(mut text) = system() else { return };
+        let first = text.shape_visible([(0, "fn main() {}"), (1, "}")]);
+        assert_eq!(first.shaped, 2);
+        let second = text.shape_visible([(0, "fn main() {}"), (1, "}")]);
+        assert_eq!(second.hits, 2);
+        assert_eq!(second.shaped, 0);
+    }
+
+    #[test]
+    fn changed_text_size_or_tab_width_miss() {
+        let Some(mut text) = system() else { return };
+        text.shape_visible([(0, "a\tb")]);
+        assert_eq!(text.shape_visible([(0, "a\tc")]).shaped, 1);
+        let mut settings = text.settings().clone();
+        settings.font_size = 16.0;
+        text.set_settings(settings.clone());
+        assert_eq!(text.shape_visible([(0, "a\tc")]).shaped, 1);
+        settings.tab_width = 8;
+        text.set_settings(settings);
+        assert_eq!(text.shape_visible([(0, "a\tc")]).shaped, 1);
+    }
+
+    #[test]
+    fn eviction_drops_the_least_recently_used() {
+        let Some(mut text) = system() else { return };
+        let lines: Vec<String> = (0..=MIN_CACHE_LINES).map(|n| format!("line {n}")).collect();
+        for (n, line) in lines.iter().enumerate() {
+            let stats = text.shape_visible([(n, line.as_str())]);
+            assert_eq!(stats.evicted, usize::from(n == MIN_CACHE_LINES));
+        }
+        assert_eq!(text.cached_lines(), MIN_CACHE_LINES);
+        assert_eq!(text.shape_visible([(1, lines[1].as_str())]).hits, 1);
+        assert_eq!(text.shape_visible([(0, lines[0].as_str())]).shaped, 1);
+    }
+
+    #[test]
+    fn scrolled_window_reshapes_only_the_new_line() {
+        let Some(mut text) = system() else { return };
+        let lines: Vec<String> = (0..50).map(|n| format!("let x{n} = {n};")).collect();
+        let window = |top: usize| {
+            lines[top..top + 40]
+                .iter()
+                .enumerate()
+                .map(move |(n, line)| (top + n, line.as_str()))
+        };
+        assert_eq!(text.shape_visible(window(0)).shaped, 40);
+        let stats = text.shape_visible(window(1));
+        assert_eq!((stats.shaped, stats.hits), (1, 39));
+        assert_eq!(text.visible_line(0).map(|line| line.index()), Some(1));
+    }
+
+    #[test]
+    fn take_and_restore_keep_duplicates_and_order() {
+        let Some(mut text) = system() else { return };
+        text.shape_visible([(0, "}"), (1, "x"), (2, "}")]);
+        let taken = text.take_visible();
+        let texts: Vec<&str> = taken.iter().map(BufferLine::text).collect();
+        assert_eq!(texts, ["}", "x", "}"]);
+        text.restore_visible(taken);
+        let shown: Vec<&str> = text.visible_lines().map(|line| line.text()).collect();
+        assert_eq!(shown, ["}", "x", "}"]);
+        assert!(text.visible_lines().all(|line| line.width() > 0.0));
+    }
+
+    #[test]
+    fn missing_family_falls_back_to_monospace() {
+        let text = TextSystem::new(TextSettings {
+            family: "No Such Font Family".to_owned(),
+            font_size: 14.0,
+            line_height: 20.0,
+            tab_width: 4,
+        });
+        assert_eq!(text.family(), None);
+    }
+}
