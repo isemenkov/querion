@@ -26,3 +26,4 @@ has no `text-input-v3` yet (Locus change 037, planned).
 | [001](plans/changes/001-editor-crate-layout.md) | Crate layout for editor state (S01) | landed | 0.1.1 (untagged) |
 | [002](plans/changes/002-logging-and-paths.md) | Logging and XDG paths (S02) | landed | 0.1.2 (untagged) |
 | [003](plans/changes/003-rope-and-positions.md) | Rope and positions (S03) | implemented, mutation run pending | 0.1.3 (untagged) |
+| [004](plans/changes/004-selections-and-transactions.md) | Selections and transactions (S04) | implemented, mutation run pending | 0.1.4 (untagged) |

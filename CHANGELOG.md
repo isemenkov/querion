@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2026-11-02 (untagged)
+
+### Added
+
+- Selections: one or more ranges with a primary, kept sorted with
+  overlapping ranges merged.
+- Transactions: change sets of retain / delete / insert built from
+  edits or one edit per selection range; apply, compose, invert and
+  map positions and selections through them. Bad edits are errors, not
+  panics.
+
 ## [0.1.3] - 2026-11-02 (untagged)
 
 ### Added

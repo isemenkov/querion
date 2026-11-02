@@ -11,7 +11,7 @@ Source: both research docs, "Testing" and "Risk" sections.
 
 | Layer | Tests |
 |---|---|
-| `glyph-core` | `proptest`: apply then invert restores text and selections; compose equals sequential apply; offset ↔ line/column round-trips; clones are independent; rope agrees with a `String` reference model. Unit tests for undo tree branching. |
+| `glyph-core` | `proptest`: apply then invert restores the text (the selection is restored by the history, S05); compose equals sequential apply; mapping through a composition equals mapping in sequence outside replaced spans; mapped selections stay normalized and in bounds; offset ↔ line/column round-trips; clones are independent; rope agrees with a `String` reference model. Unit tests for undo tree branching. |
 | `glyph-editor` (commands) | Run against a `Context` without a window: input text + selections + command → expected text + selections. |
 | `glyph-config` | Parse defaults, bad files give the right error. |
 | `glyph-syntax` | Real small grammar; highlights and text objects on fixed inputs. |
@@ -33,7 +33,10 @@ hand.
 Tests build `ropey` with `small_chunks` (9-byte chunks): with default
 ~1 KB chunks short texts are a single chunk and chunk-edge code would
 never run. `\r\n` is never split across chunks (a `ropey` invariant),
-so no test builds that case. Failing cases go to
+so no test builds that case. Change-set tests
+generate sorted, non-overlapping edits over that text (`edits`,
+`text_and_edits`, `text_and_two_edits`) and apply them to the `String`
+model by byte offsets (`model_apply`). Failing cases go to
 `proptest-regressions/` and are committed.
 
 ## Mutation testing

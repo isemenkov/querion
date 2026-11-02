@@ -54,16 +54,62 @@ an edge the edge is tested with a fresh cursor and stepping restarts
 there. Tests use `ropey`'s `small_chunks` (9-byte chunks) so this path
 runs on every generated text.
 
+## Selections
+
+`selection` module, char indices like `position`. `Selection` does not
+know the text: `is_within(len)` checks bounds, `Transaction::apply`
+rejects a selection past the new length.
+
+- `Range { anchor, head }`: gap indices, may be empty (a plain cursor);
+  `from()` / `to()` are min / max. The core is neutral on cursor shape;
+  block-cursor and one-grapheme-wide rules belong to commands (S07).
+- `Selection`: non-empty `Vec<Range>` plus a primary index, private
+  fields; `point`, `single`, `new(ranges, primary)` (`SelectionError`
+  on no ranges or a bad primary), `transform(f)`.
+- Normal form, kept after every constructor, `transform` and `map`:
+  sorted by `from`; ranges merge when they overlap, when one is empty
+  and strictly inside the other, or when both are empty at one point.
+  Touching ranges (`a.to == b.from`) and a cursor at the edge of a range
+  stay separate, so one range per line survives. A merged range spans
+  both, takes the direction of the one with the larger `to`, and is the
+  primary if either was.
+
 ## Transactions
 
 - Every edit is a `Transaction`: a `ChangeSet` (sequence of `Retain(n)`,
   `Delete(n)`, `Insert(text)` covering the whole document) plus the
-  selections after the edit.
-- A multi-selection edit is one `ChangeSet`, applied atomically.
-- `ChangeSet`s compose (`a.compose(b)`) to merge keystrokes into one
-  undo step, and invert against the document they were applied to.
-- Selections, marks and diagnostics positions are mapped through a
-  `ChangeSet` after it is applied.
+  selections after the edit (`None`: the caller maps the old one).
+- A multi-selection edit is one `ChangeSet`, applied atomically:
+  `ChangeSet::from_edits(len, edits)` takes `Edit { from, to, text }`
+  sorted by `from`, not overlapping (inserts at one point keep their
+  order); `Transaction::change_by_selection` builds one edit per range.
+  Bad edits are a `ChangeError`, never a panic.
+- Canonical ops: no zero-length op, no two neighbouring ops of one kind,
+  an insert before a delete at one position. Inserts cache their char
+  count. One private builder emits ops for `from_edits`, `compose` and
+  `invert`. Equal effects can still give different ops (delete `a` and
+  insert `a` vs retain), so tests compare applied text.
+- `apply` checks `len_before` against the rope first and leaves it
+  unchanged on a mismatch; one `remove` / `insert` per op.
+- `ChangeSet`s compose (`a.compose(&b)`, one linear walk) to merge
+  keystrokes into one undo step, and invert against the document they
+  were applied to (`invert(original)`, deleted text copied out of it).
+  The inverse restores text only; restoring the selection is the
+  history's job (S05).
+- Mapping: a delete with the inserts next to it is one replaced span
+  `[from, to]`, endpoints included; a position in it goes to the start
+  (`Assoc::Before`) or end (`Assoc::After`) of the inserted text.
+  Positions past `len_before` clamp to `len_after`. `map_positions` maps
+  many in one walk. Mapping through `a.compose(&b)` equals mapping
+  through `a` then `b` outside the composed replaced spans only: `a`
+  inserting `ab` at 2 and `b` deleting 1..3 maps 1 (`After`) to 1
+  sequentially and to 2 composed.
+- `Selection::map`: a cursor maps with `After` (text typed at it goes
+  before it); a range maps `from` with `After` and `to` with `Before`,
+  so text inserted at its edges stays outside, unless both ends fall in
+  one replaced span: then it covers the new text, or becomes a cursor.
+  Direction is kept. Marks and diagnostics map through the same
+  functions.
 
 ## History
 
