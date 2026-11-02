@@ -113,12 +113,46 @@ rejects a selection past the new length.
 
 ## History
 
+`glyph-core::history` (change [005](../plans/changes/005-undo-tree.md)).
+
 - Undo is a tree, not a stack: an edit after undo starts a new branch;
   older branches stay reachable.
-- Each node stores the transaction and its inverse. Undo applies the
-  inverse; redo applies the transaction again.
-- Grouping: inserts are merged into one node until a mode change, a
-  cursor move or a pause.
+- Layout: an arena of nodes, node 0 the root (the text the history was
+  created for). Each node stores its change set, the inverse (computed
+  from the rope before the edit), the selections before and after it,
+  its parent, depth, the child last visited, and the time of its last
+  edit. Nodes are never removed; a `Revision` is the node's index, so
+  ids follow creation order.
+- `History::apply(tx, selection_before, rope, now)` checks the rope and
+  the selection against the current revision, applies the transaction
+  and records it; on error rope and history are unchanged. The
+  selection after is the transaction's, or `selection_before` mapped.
+  Change sets that change nothing are not recorded. The caller passes
+  the time; the core never reads the clock.
+- Grouping: an edit merges into the current revision (changes composed,
+  inverses composed in reverse order) while the group is open, less
+  than the pause (default 1 s, `Duration::ZERO` turns it off) has
+  passed since the last edit, and `selection_before` equals the
+  selection the last edit left, so any cursor move between edits splits.
+  Any edit can merge; the caller decides what one step is by calling
+  `seal()` after every normal- and select-mode command, on mode change
+  and on save. Only insert-mode edits therefore merge, and a saved
+  revision is never changed in place. Undo, redo and jumps seal too.
+- Undo applies the inverse and restores the selection before; redo
+  re-applies the change set with the selection after and follows the
+  child last undone from (or the newest after an edit).
+- `jump_to(revision)` goes through the lowest common ancestor in one
+  composed change set; the selection is the target's selection after,
+  or for a jump to an ancestor the selection before the last node
+  undone. `earlier(n)` / `later(n)` jump by creation order across
+  branches (Vim `g-` / `g+`); `revision_at(time)` gives the newest
+  revision edited at or before `time`.
+- Every move returns the applied `Transaction`, so the document layer
+  updates syntax, LSP and other views' selections without recomputing.
+- The stored selections belong to the view that made the edit; other
+  views map theirs through the returned transaction (S06).
+- No limit on history size yet; every revision keeps its inserted and
+  deleted text.
 
 ## Large files
 

@@ -65,20 +65,63 @@ fn inserted() -> impl Strategy<Value = Option<String>> {
     prop::option::of(prop::collection::vec(piece(), 0..4).prop_map(|pieces| pieces.concat()))
 }
 
+/// Seeds for `edits_from`: chars skipped, chars deleted, text inserted.
+pub(crate) type EditStep = (usize, usize, Option<String>);
+
+pub(crate) fn edit_steps() -> impl Strategy<Value = Vec<EditStep>> {
+    prop::collection::vec((0..6_usize, 0..5_usize, inserted()), 0..6)
+}
+
 /// Sorted, non-overlapping edits over a text of `len` chars; inserts may
 /// share a point and may sit next to a delete.
+pub(crate) fn edits_from(len: usize, steps: Vec<EditStep>) -> Vec<Edit> {
+    let mut pos = 0;
+    let mut edits = Vec::new();
+    for (skip, deleted, text) in steps {
+        let from = (pos + skip).min(len);
+        let to = (from + deleted).min(len);
+        edits.push(Edit { from, to, text });
+        pos = to;
+    }
+    edits
+}
+
 pub(crate) fn edits(len: usize) -> impl Strategy<Value = Vec<Edit>> {
-    prop::collection::vec((0..6_usize, 0..5_usize, inserted()), 0..6).prop_map(move |steps| {
-        let mut pos = 0;
-        let mut edits = Vec::new();
-        for (skip, deleted, text) in steps {
-            let from = (pos + skip).min(len);
-            let to = (from + deleted).min(len);
-            edits.push(Edit { from, to, text });
-            pos = to;
-        }
-        edits
-    })
+    edit_steps().prop_map(move |steps| edits_from(len, steps))
+}
+
+/// One step of a history test; seeds are reduced modulo what exists when
+/// the step runs.
+#[derive(Debug, Clone)]
+pub(crate) enum HistoryOp {
+    /// Edits made with the cursor where the last step left it, or moved to
+    /// `cursor` first.
+    Edit {
+        steps: Vec<EditStep>,
+        cursor: Option<usize>,
+    },
+    Undo,
+    Redo,
+    Jump(usize),
+    Earlier(usize),
+    Later(usize),
+    Seal,
+    Pause,
+}
+
+pub(crate) fn history_ops() -> impl Strategy<Value = Vec<HistoryOp>> {
+    let op = prop_oneof![
+        8 => (edit_steps(), prop::option::weighted(0.3, any::<usize>()))
+            .prop_map(|(steps, cursor)| HistoryOp::Edit { steps, cursor }),
+        3 => Just(HistoryOp::Undo),
+        2 => Just(HistoryOp::Redo),
+        2 => any::<usize>().prop_map(HistoryOp::Jump),
+        1 => (0..4_usize).prop_map(HistoryOp::Earlier),
+        1 => (0..4_usize).prop_map(HistoryOp::Later),
+        2 => Just(HistoryOp::Seal),
+        2 => Just(HistoryOp::Pause),
+    ];
+    prop::collection::vec(op, 0..40)
 }
 
 /// A generated text and edits over it.

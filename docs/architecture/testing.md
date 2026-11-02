@@ -11,7 +11,7 @@ Source: both research docs, "Testing" and "Risk" sections.
 
 | Layer | Tests |
 |---|---|
-| `glyph-core` | `proptest`: apply then invert restores the text (the selection is restored by the history, S05); compose equals sequential apply; mapping through a composition equals mapping in sequence outside replaced spans; mapped selections stay normalized and in bounds; offset ↔ line/column round-trips; clones are independent; rope agrees with a `String` reference model. Unit tests for undo tree branching. |
+| `glyph-core` | `proptest`: apply then invert restores the text; compose equals sequential apply; mapping through a composition equals mapping in sequence outside replaced spans; mapped selections stay normalized and in bounds; offset ↔ line/column round-trips; clones are independent; rope agrees with a `String` reference model. undo history checked step by step against a model that keeps the text of every revision and predicts merges (undo, redo, jumps, seals, pauses; each returned transaction replays the step), undo to the root restores the original, a jump to any revision gives its text. Unit tests for undo tree branching and grouping. |
 | `glyph-editor` (commands) | Run against a `Context` without a window: input text + selections + command → expected text + selections. |
 | `glyph-config` | Parse defaults, bad files give the right error. |
 | `glyph-syntax` | Real small grammar; highlights and text objects on fixed inputs. |
@@ -36,7 +36,9 @@ never run. `\r\n` is never split across chunks (a `ropey` invariant),
 so no test builds that case. Change-set tests
 generate sorted, non-overlapping edits over that text (`edits`,
 `text_and_edits`, `text_and_two_edits`) and apply them to the `String`
-model by byte offsets (`model_apply`). Failing cases go to
+model by byte offsets (`model_apply`). History tests draw a sequence of
+`HistoryOp`s (`history_ops`) whose edits are built from seeds against
+the text length at that step (`edits_from`). Failing cases go to
 `proptest-regressions/` and are committed.
 
 ## Mutation testing

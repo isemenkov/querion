@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5] - 2026-11-02 (untagged)
+
+### Added
+
+- Undo tree: undo, redo and jumps to any revision, with older branches
+  kept after an edit following an undo. Undo restores the selection the
+  edit was made from. Consecutive edits merge into one step until the
+  cursor moves, a pause of one second passes or the step is sealed.
+  Steps can also be walked in creation order or found by time.
+
 ## [0.1.4] - 2026-11-02 (untagged)
 
 ### Added
