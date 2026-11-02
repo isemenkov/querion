@@ -8,7 +8,7 @@ No X11 (no XWayland fallback either), no other OSes.
 ## Locus protocols
 
 What Locus offers decides what Glyph can use (checked against
-`locus-compositor` 0.5.22):
+`locus-compositor` 0.5.28):
 
 | Need | Protocol | In Locus |
 |---|---|---|
@@ -20,8 +20,9 @@ What Locus offers decides what Glyph can use (checked against
 | Primary selection | `zwp_primary_selection_v1` | yes |
 | Focus requests | `xdg_activation_v1` | yes |
 | Frame timing | `wp_presentation` | yes |
+| FIFO present | `wp_fifo_v1` + `wp_commit_timing_v1` | yes, always on (0.5.28); Mesa's Wayland WSI uses both for Vulkan `FIFO` from Mesa 24.3. Barriers of a hidden surface clear on a timer at its last output's refresh, or 1 s without one |
 | GPU buffers | `zwp_linux_dmabuf_v1` | yes |
-| IME | `zwp_text_input_v3` | **no**; planned in Locus change 037 (`input.input_method`) |
+| IME | `zwp_text_input_v3` | yes (0.5.27), only when `input.input_method` is on (off by default); Locus also offers `zwp_input_method_v2` and `zwp_virtual_keyboard_v1` for the input method |
 
 ## Stack (proposed)
 
@@ -50,7 +51,7 @@ could replace the text half; decide in the first rendering plan.
 
 | Area | Plan |
 |---|---|
-| IME | Locus has no `text-input-v3`, so no IME under Locus. Code keeps the `winit` IME events wired (cursor rectangle every frame) so it works once Locus gains the protocol. |
+| IME | Locus offers `text-input-v3` when `input.input_method` is on and an input method (e.g. fcitx5) runs; with the default config there is no IME. Glyph needs nothing more from Locus: S11 wires the `winit` IME events (cursor rectangle every frame); preedit and commit handling is a later step. |
 | Clipboard | `winit` has no clipboard API. Wayland only, so `smithay-clipboard` (data device + primary selection) is the candidate; chosen in a plan. |
 | Decorations | None drawn; Locus draws borders. |
 | Accessibility | AccessKit (`accesskit_winit`) is the likely route; validate with a spike. |
@@ -58,11 +59,11 @@ could replace the text half; decide in the first rendering plan.
 
 ## Open questions
 
-- Research says the editor must "implement `zwp_input_method_v2`"; that
-  protocol is for input methods, not apps. Apps use text-input-v3,
-  which `winit` handles, but Locus does not offer it. IME needs a Locus
-  change first (both `text-input-v3` and `input-method-v2`), or is
-  dropped from scope.
+- Answered: research says the editor must "implement
+  `zwp_input_method_v2`"; that protocol is for input methods, not apps.
+  The app side is text-input-v3, which `winit` handles; the input
+  method side (`input-method-v2`) is Locus's job, done in Locus 0.5.27
+  behind `input.input_method`.
 - Research says `winit` gives basic clipboard; it gives none.
 - Research suggests Slint as an accessibility reference; AccessKit is
   the Rust standard and is what `winit` integrates with.

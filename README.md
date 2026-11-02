@@ -136,9 +136,10 @@ glyph-render  → (none)
 
 Glyph uses what Locus offers: `xdg_shell` windows with server-side
 decorations (Glyph draws no titlebar), fractional scaling, cursor shape,
-clipboard and primary selection, activation, presentation timing and
-dmabuf. Locus has no `text-input-v3` yet, so there is no IME under
-Locus; Glyph keeps the `winit` IME events wired for when it arrives.
+clipboard and primary selection, activation, presentation timing,
+FIFO present (`fifo-v1`, `commit-timing-v1`, Locus 0.5.28) and dmabuf.
+Locus offers `text-input-v3` for IME from 0.5.27 when its
+`input.input_method` switch is on; Glyph wires the `winit` IME events.
 Details: [docs/architecture/render.md](docs/architecture/render.md).
 
 ## Roadmap

@@ -6,7 +6,7 @@ Merged from both research docs. Review when a phase ends.
 |---|---|---|
 | Scope creep, solo burnout | Project stalls | Feature tiers in [scope.md](scope.md); phase order in [roadmap](../roadmap.md); plan per change |
 | `wgpu` / `winit` / `cosmic-text` breaking releases | Rework | Only `glyph-render` and the binary touch them; versions pinned; bumps are planned changes |
-| IME: Locus has no `text-input-v3` | No CJK / compose input via input methods | Keep `winit` IME wiring; Locus change 037 adds text-input v3, input-method v2 and virtual keyboard v1 |
+| IME: Locus's `input.input_method` is off by default, or no input method runs | No CJK / compose input via input methods | Locus 0.5.27 offers text-input v3, input-method v2 and virtual keyboard v1 behind the switch; docs say to turn it on and run an input method; keep `winit` IME wiring |
 | Clipboard, primary selection | Basic workflow broken | Locus supports both; pick a Wayland clipboard crate in phase 1 |
 | Glyph exposes a Locus bug | Hard to tell whose fault | Reproduce under a second compositor (e.g. `weston` nested) before blaming either |
 | Accessibility | Unusable with screen readers | AccessKit spike; component tree designed so it can map to an accessibility tree |

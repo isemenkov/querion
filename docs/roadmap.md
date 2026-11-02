@@ -15,8 +15,8 @@ becomes one or more change requests with a plan. Step order:
 
 Open validation questions (damage tracking, `wgpu` churn,
 accessibility, huge files) from the research get a spike change each
-before the phase that depends on them. IME is blocked on Locus, which
-has no `text-input-v3` yet (Locus change 037, planned).
+before the phase that depends on them. Locus offers IME (`text-input-v3`)
+from 0.5.27 when its `input.input_method` switch is on.
 
 ## Change requests
 
@@ -33,3 +33,4 @@ has no `text-input-v3` yet (Locus change 037, planned).
 | [008](plans/changes/008-phase-1-commands.md) | Phase 1 commands (S07) | implemented, mutation run pending | 0.1.8 (untagged) |
 | [009](plans/changes/009-phase-5-vcs-basics.md) | Phase 5: VCS basics (docs) | planned | — (docs-only) |
 | [010](plans/changes/010-config-and-keymap.md) | Config and keymap loading (S08) | implemented, mutation run pending | 0.1.9 (untagged) |
+| [012](plans/changes/012-locus-0-5-28-protocols.md) | Locus 0.5.28 protocols in the docs | landed | — (docs-only) |

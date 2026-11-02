@@ -118,8 +118,8 @@ panel, embedded terminal. Each gets a step when picked.
 
 | Item | Waits for |
 |---|---|
-| IME | Locus change 037 (`text-input-v3`); `winit` IME events stay wired from S11 |
-| Conformant FIFO present | Locus change 038 (`fifo-v1`, `commit-timing-v1`); K2 avoids depending on it |
+| IME | Delivered in Locus 0.5.27 (change 037, `text-input-v3` behind `input.input_method`); `winit` IME events stay wired from S11 |
+| Conformant FIFO present | Delivered in Locus 0.5.28 (change 038, `fifo-v1`, `commit-timing-v1`); K2 measures Fifo on it |
 
 ## Gaps in current docs this plan assumes
 
