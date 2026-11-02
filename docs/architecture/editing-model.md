@@ -4,6 +4,12 @@ Emacs concepts as the frame, Helix selection-first editing as the
 interaction. Source: custom-drawn research, "Reconciling Editing
 Paradigms"; feature list in [scope.md](scope.md).
 
+Crate: `glyph-editor` (pure) owns `Editor`, `Document` (text, history,
+syntax tree), `View`, modes, the command registry, `Context` and the
+commands. It builds on `glyph-core` for text and transactions,
+`glyph-syntax` for trees and `glyph-config` for settings
+([workspace](workspace.md)).
+
 ## From Emacs
 
 - **Buffer vs view.** A `Document` holds text; a `View` is a viewport
@@ -28,10 +34,12 @@ Paradigms"; feature list in [scope.md](scope.md).
   list of ranges with one primary; one cursor is a list of one.
 - **Modes:** normal, select (motions extend), insert. More modes need
   a plan.
-- **Commands do not keep state.** A command takes `&mut Context`, reads
-  selections, and returns its effect as a `Transaction` plus new
-  selections (see [core.md](core.md)). This makes them testable without
-  a window and fits the undo history.
+- **Commands do not keep state.** A command takes `&mut Context` (a
+  borrow of the `Editor` plus count, register and pending input for
+  this one invocation), reads selections, and returns its effect as a
+  `Transaction` plus new selections (see [core.md](core.md)). File and
+  process effects come back as requests the binary carries out. This
+  makes them testable without a window and fits the undo history.
 
 ## Discoverability
 

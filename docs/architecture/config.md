@@ -17,6 +17,10 @@ agrees.
   file, line and key in the message.
 - Validated at startup and on reload. A bad file keeps the last good
   config and shows the error.
+- Keymaps parse to `(mode, key sequence) → command name`, keeping file
+  and line per binding. `glyph-config` does not know the command
+  registry; `glyph-editor` checks the names and reports unknown ones
+  with that file and line.
 
 ## Extensibility
 

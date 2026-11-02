@@ -7,7 +7,8 @@ and the dev image. One version for all crates in `[workspace.package]`.
 
 | Crate | Role | Pure |
 |---|---|---|
-| `glyph-core` | Rope buffer, selections, transactions, undo history, modes and commands | yes |
+| `glyph-core` | Rope buffer, positions, selections, change sets, undo history | yes |
+| `glyph-editor` | `Editor`, documents, views, modes, command registry, `Context`, commands | yes |
 | `glyph-config` | TOML settings, keymaps, themes | yes |
 | `glyph-syntax` | Tree-sitter parsing, highlights, structural text objects | yes |
 | `glyph-lsp` | Sans-io JSON-RPC / LSP client state machine | yes |
@@ -17,9 +18,35 @@ and the dev image. One version for all crates in `[workspace.package]`.
 
 Pure crates do no I/O, spawn no threads and never depend on
 `glyph-render`, `glyph-ui` or windowing crates; they are unit-, property-
-and mutation-tested. Dependencies point downward: `glyph` → `glyph-ui` →
-`glyph-render` / `glyph-core` / `glyph-syntax` / `glyph-config`;
-`glyph-lsp` only talks to `glyph` through messages.
+and mutation-tested.
+
+Dependencies point downward:
+
+```
+glyph         → glyph-ui, glyph-editor, glyph-core, glyph-lsp, glyph-config, glyph-syntax, glyph-render
+glyph-ui      → glyph-render, glyph-editor, glyph-config
+glyph-editor  → glyph-core, glyph-syntax, glyph-config
+glyph-syntax  → glyph-core
+glyph-core    → (none)
+glyph-config  → (none)
+glyph-lsp     → (none)
+glyph-render  → (none)
+```
+
+`glyph-lsp` only talks to `glyph` through messages. Edges that no code
+uses yet (`glyph-syntax` → `glyph-core`, `glyph-ui` → `glyph-render` /
+`glyph-config`) are added to the manifests by the first change that
+needs them.
+
+`glyph-editor` sits between the text core and the UI so that commands
+can use syntax trees and settings while `glyph-core` stays small. It
+does no I/O either: commands return file and process effects as
+requests, and the binary carries them out.
+
+Keymaps: `glyph-config` parses `keymap.toml` into `(mode, key sequence)
+→ command name` and keeps file and line for each binding; it knows
+nothing of the registry. `glyph-editor` checks the names against its
+registry and reports unknown ones with that file and line.
 
 ## Dependencies
 

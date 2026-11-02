@@ -1,0 +1,17 @@
+[package]
+name = "glyph-editor"
+description = "Editor state, modes and commands"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+glyph-core.workspace = true
+glyph-syntax.workspace = true
+glyph-config.workspace = true
+
+[lints]
+workspace = true

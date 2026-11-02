@@ -64,7 +64,7 @@ of running it. A full disk makes the linker die with a bus error
 ## Mutation testing
 
 `make mutants` runs `cargo mutants` over the pure crates (`glyph-core`,
-`glyph-config`, `glyph-lsp`, `glyph-syntax`) with memory capped. How to
+`glyph-editor`, `glyph-config`, `glyph-lsp`, `glyph-syntax`) with memory capped. How to
 read its output: [testing](architecture/testing.md#mutation-testing).
 
 | When | Run |

@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 glyph-core.workspace = true
+glyph-editor.workspace = true
 glyph-config.workspace = true
 glyph-syntax.workspace = true
 glyph-lsp.workspace = true

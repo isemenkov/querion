@@ -23,3 +23,4 @@ has no `text-input-v3` yet (Locus change 037, planned).
 | # | Change | Status | Version |
 |---|---|---|---|
 | — | Project scaffold (workspace, dev container, docs) | landed | 0.1.0 (untagged) |
+| [001](plans/changes/001-editor-crate-layout.md) | Crate layout for editor state (S01) | landed | 0.1.1 (untagged) |

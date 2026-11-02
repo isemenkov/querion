@@ -106,7 +106,8 @@ one by one, each through its own change plan. Full design:
 
 | Crate | Role | Pure |
 |---|---|---|
-| `glyph-core` | Rope buffer, selections, transactions, undo history, modes and commands | yes |
+| `glyph-core` | Rope buffer, positions, selections, change sets, undo history | yes |
+| `glyph-editor` | Editor state: documents, views, modes, command registry, commands | yes |
 | `glyph-config` | TOML settings, keymaps, themes | yes |
 | `glyph-syntax` | Tree-sitter parsing, highlights, structural text objects | yes |
 | `glyph-lsp` | Sans-io JSON-RPC / LSP client state machine | yes |
@@ -115,9 +116,21 @@ one by one, each through its own change plan. Full design:
 | `glyph` | Binary: `winit` event loop, worker pool, wiring | no |
 
 Pure crates do no I/O, spawn no threads and never depend on rendering,
-UI or windowing crates. Dependencies point downward: `glyph` →
-`glyph-ui` → `glyph-render` / `glyph-core` / `glyph-syntax` /
-`glyph-config`; `glyph-lsp` talks to `glyph` only through messages.
+UI or windowing crates. Dependencies point downward:
+
+```
+glyph         → glyph-ui, glyph-editor, glyph-core, glyph-lsp, glyph-config, glyph-syntax, glyph-render
+glyph-ui      → glyph-render, glyph-editor, glyph-config
+glyph-editor  → glyph-core, glyph-syntax, glyph-config
+glyph-syntax  → glyph-core
+glyph-core    → (none)
+glyph-config  → (none)
+glyph-lsp     → (none)
+glyph-render  → (none)
+```
+
+`glyph-lsp` talks to `glyph` only through messages. Details:
+[docs/architecture/workspace.md](docs/architecture/workspace.md).
 
 ## Platform
 

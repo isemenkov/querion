@@ -17,7 +17,7 @@ research, "Custom-Drawing UI Component Architecture".
 
 `render`, `handle_event`, `size` (intrinsic size for layout). Components
 keep only UI state (scroll, hover, input text); document state comes
-from `glyph-core`.
+from `glyph-editor`, which `glyph-ui` reads but does not change.
 
 ## Components
 

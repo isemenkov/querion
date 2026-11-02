@@ -1,6 +1,10 @@
 # Text core (`glyph-core`)
 
-Pure crate: no I/O, no threads. Source: custom-drawn research, "Core
+Pure crate: no I/O, no threads. Holds rope, positions, selections,
+change sets and history: everything a transaction needs, nothing about
+modes or commands. Documents, views, modes and commands live in
+`glyph-editor` ([editing model](editing-model.md),
+[workspace](workspace.md)). Source: custom-drawn research, "Core
 Editing Engine and Undo Architecture".
 
 ## Buffer
