@@ -1,0 +1,116 @@
+use std::error::Error;
+use std::fmt;
+
+use glyph_core::{ChangeError, HistoryError};
+
+use crate::document::DocumentId;
+use crate::view::ViewId;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditorError {
+    UnknownDocument(DocumentId),
+    UnknownView(ViewId),
+    LastView,
+    UnknownCommand(String),
+    DuplicateCommand(&'static str),
+    SelectionOutOfBounds { len: usize },
+    History(HistoryError),
+}
+
+impl fmt::Display for EditorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownDocument(id) => write!(f, "document {id} does not exist"),
+            Self::UnknownView(id) => write!(f, "view {id} does not exist"),
+            Self::LastView => write!(f, "the last view cannot be closed"),
+            Self::UnknownCommand(name) => write!(f, "no command named {name}"),
+            Self::DuplicateCommand(name) => {
+                write!(f, "a command named {name} is already registered")
+            }
+            Self::SelectionOutOfBounds { len } => {
+                write!(f, "the selection does not fit in the text ({len} chars)")
+            }
+            Self::History(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl Error for EditorError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::History(err) => Some(err),
+            _ => None,
+        }
+    }
+}
+
+impl From<HistoryError> for EditorError {
+    fn from(err: HistoryError) -> Self {
+        Self::History(err)
+    }
+}
+
+impl From<ChangeError> for EditorError {
+    fn from(err: ChangeError) -> Self {
+        Self::History(HistoryError::Change(err))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use glyph_core::Revision;
+
+    use super::*;
+
+    #[test]
+    fn display_names_the_values() {
+        let cases = [
+            (
+                EditorError::UnknownDocument(DocumentId(3)),
+                "document 3 does not exist",
+            ),
+            (EditorError::UnknownView(ViewId(4)), "view 4 does not exist"),
+            (EditorError::LastView, "the last view cannot be closed"),
+            (
+                EditorError::UnknownCommand("move_up".into()),
+                "no command named move_up",
+            ),
+            (
+                EditorError::DuplicateCommand("undo"),
+                "a command named undo is already registered",
+            ),
+            (
+                EditorError::SelectionOutOfBounds { len: 7 },
+                "the selection does not fit in the text (7 chars)",
+            ),
+            (
+                EditorError::History(HistoryError::UnknownRevision {
+                    revision: Revision::new(9),
+                    len: 2,
+                }),
+                "revision 9 does not exist, the history has 2 revisions",
+            ),
+        ];
+        for (err, text) in cases {
+            assert_eq!(err.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn source_is_the_history_error() {
+        let inner = HistoryError::Change(ChangeError::EditsOverlap { at: 1 });
+        let err = EditorError::from(inner);
+        let source = err.source().map(ToString::to_string);
+        assert_eq!(source, Some(inner.to_string()));
+        assert!(EditorError::LastView.source().is_none());
+    }
+
+    #[test]
+    fn change_error_converts_through_history() {
+        let change = ChangeError::EditsOverlap { at: 2 };
+        assert_eq!(
+            EditorError::from(change),
+            EditorError::History(HistoryError::Change(change))
+        );
+    }
+}

@@ -173,8 +173,11 @@ UI-thread operation stays in the microseconds at 1 GB.
 | Long lines | none from the core | Position conversion, grapheme stepping and slicing on a 1 GB line stay under 2 µs. Shaping, rendering and highlighting (K2, K3, S20) set their own per-line limit |
 | Grapheme scanning | none yet | One cluster of 10 MB takes 91 ms to step over; a cap is a follow-up change (below) |
 
-S06 / S13 apply the whole-file limit; S08 makes it a config key. S20
-and S22 may lower it for their feature and say so in their plan.
+`glyph-editor` applies the whole-file limit: `WHOLE_FILE_LIMIT` (bytes,
+inclusive) sets `Document::whole_file_features` once when the document
+is opened, so features do not flip while editing near the limit; S13
+opens files through it. S08 makes it a config key. S20 and S22 may lower
+it for their feature and say so in their plan.
 
 ### Measurements
 

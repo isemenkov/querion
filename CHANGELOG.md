@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.7] - 2026-11-02 (untagged)
+
+### Added
+
+- Editor state: documents with their own undo history and version,
+  several views of one document each with its own selection, normal
+  and insert modes, and a registry of named commands run with a count,
+  a register and the time of the key press. Edits from one view move
+  the selections of the others. File effects are queued as requests.
+  Documents over 256 MiB are flagged for no whole-file features.
+
 ## [0.1.6] - 2026-11-02 (untagged)
 
 ### Added

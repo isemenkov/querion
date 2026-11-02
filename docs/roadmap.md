@@ -29,3 +29,4 @@ has no `text-input-v3` yet (Locus change 037, planned).
 | [004](plans/changes/004-selections-and-transactions.md) | Selections and transactions (S04) | implemented, mutation run pending | 0.1.4 (untagged) |
 | [005](plans/changes/005-undo-tree.md) | Undo tree (S05) | implemented, mutation run pending | 0.1.5 (untagged) |
 | [006](plans/changes/006-large-file-benchmark.md) | Large-file benchmark (K1) | landed | 0.1.6 (untagged) |
+| [007](plans/changes/007-editor-documents-views-modes.md) | Editor, documents, views, modes (S06) | implemented, mutation run pending | 0.1.7 (untagged) |

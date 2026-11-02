@@ -12,7 +12,7 @@ Source: both research docs, "Testing" and "Risk" sections.
 | Layer | Tests |
 |---|---|
 | `glyph-core` | `proptest`: apply then invert restores the text; compose equals sequential apply; mapping through a composition equals mapping in sequence outside replaced spans; mapped selections stay normalized and in bounds; offset ↔ line/column round-trips; clones are independent; rope agrees with a `String` reference model. undo history checked step by step against a model that keeps the text of every revision and predicts merges (undo, redo, jumps, seals, pauses; each returned transaction replays the step), undo to the root restores the original, a jump to any revision gives its text. Unit tests for undo tree branching and grouping. |
-| `glyph-editor` (commands) | Run against a `Context` without a window: input text + selections + command → expected text + selections. |
+| `glyph-editor` | Unit tests for open / close / focus, ids, the whole-file flag, edits from one view mapping the others, undo / redo, versions, seal rules for modes, focus and commands, registry, `Context` and requests, with test-only commands. `proptest`: two or three views on one document under random edits (multi-range, multi-byte), selections, undo, redo and focus changes follow a `String` model with a revision tree; every selection stays in bounds and the version counts text changes; undo to the root restores the original. Commands (S07 on) run without a window: input text + selections + command → expected text + selections. |
 | `glyph-config` | Parse defaults, bad files give the right error. |
 | `glyph-syntax` | Real small grammar; highlights and text objects on fixed inputs. |
 | `glyph-lsp` | Scripted fake server; framing split at every byte. |

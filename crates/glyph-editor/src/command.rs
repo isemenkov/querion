@@ -1,0 +1,238 @@
+use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
+use std::time::Instant;
+
+use glyph_core::{Rope, Selection, Transaction};
+
+use crate::document::Document;
+use crate::editor::Editor;
+use crate::error::EditorError;
+use crate::mode::Mode;
+use crate::request::Request;
+use crate::view::{View, ViewId};
+
+/// A named action; it keeps no state between runs.
+#[derive(Debug, Clone, Copy)]
+pub struct Command {
+    pub name: &'static str,
+    pub doc: &'static str,
+    pub run: fn(&mut Context<'_>) -> Result<(), EditorError>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Registry {
+    commands: BTreeMap<&'static str, Command>,
+}
+
+impl Registry {
+    /// # Errors
+    ///
+    /// `DuplicateCommand` if the name is taken; the registry is unchanged.
+    pub fn register(&mut self, command: Command) -> Result<(), EditorError> {
+        if self.commands.contains_key(command.name) {
+            return Err(EditorError::DuplicateCommand(command.name));
+        }
+        self.commands.insert(command.name, command);
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&Command> {
+        self.commands.get(name)
+    }
+
+    /// In name order.
+    pub fn iter(&self) -> impl Iterator<Item = &Command> {
+        self.commands.values()
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.commands.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
+}
+
+/// What one run of a command was invoked with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Invocation {
+    pub count: Option<NonZeroUsize>,
+    pub register: Option<char>,
+    /// When the input event that triggered the run arrived.
+    pub now: Instant,
+}
+
+impl Invocation {
+    #[must_use]
+    pub const fn new(now: Instant) -> Self {
+        Self {
+            count: None,
+            register: None,
+            now,
+        }
+    }
+}
+
+/// The editor and the arguments of one command run. Effects go through
+/// its methods, which act on the focused view.
+#[derive(Debug)]
+pub struct Context<'a> {
+    editor: &'a mut Editor,
+    count: Option<NonZeroUsize>,
+    register: Option<char>,
+    now: Instant,
+}
+
+impl<'a> Context<'a> {
+    pub(crate) const fn new(editor: &'a mut Editor, invocation: Invocation) -> Self {
+        Self {
+            editor,
+            count: invocation.count,
+            register: invocation.register,
+            now: invocation.now,
+        }
+    }
+
+    #[must_use]
+    pub const fn editor(&self) -> &Editor {
+        self.editor
+    }
+
+    /// 1 when none was given.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.count.map_or(1, NonZeroUsize::get)
+    }
+
+    #[must_use]
+    pub const fn count_given(&self) -> Option<NonZeroUsize> {
+        self.count
+    }
+
+    #[must_use]
+    pub const fn register(&self) -> Option<char> {
+        self.register
+    }
+
+    #[must_use]
+    pub const fn now(&self) -> Instant {
+        self.now
+    }
+
+    #[must_use]
+    pub fn mode(&self) -> Mode {
+        self.editor.mode()
+    }
+
+    #[must_use]
+    pub fn view_id(&self) -> ViewId {
+        self.editor.focused()
+    }
+
+    #[must_use]
+    pub fn view(&self) -> &View {
+        self.editor.focused_view()
+    }
+
+    #[must_use]
+    pub fn document(&self) -> &Document {
+        self.editor.focused_document()
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &Rope {
+        self.document().text()
+    }
+
+    #[must_use]
+    pub fn selection(&self) -> &Selection {
+        self.view().selection()
+    }
+
+    /// # Errors
+    ///
+    /// As `Editor::apply`.
+    pub fn apply(&mut self, tx: &Transaction) -> Result<(), EditorError> {
+        let view = self.editor.focused();
+        self.editor.apply(view, tx, self.now)
+    }
+
+    /// # Errors
+    ///
+    /// As `Editor::set_selection`.
+    pub fn set_selection(&mut self, selection: Selection) -> Result<(), EditorError> {
+        let view = self.editor.focused();
+        self.editor.set_selection(view, selection)
+    }
+
+    /// # Errors
+    ///
+    /// As `Editor::undo`.
+    pub fn undo(&mut self) -> Result<bool, EditorError> {
+        let view = self.editor.focused();
+        self.editor.undo(view)
+    }
+
+    /// # Errors
+    ///
+    /// As `Editor::redo`.
+    pub fn redo(&mut self) -> Result<bool, EditorError> {
+        let view = self.editor.focused();
+        self.editor.redo(view)
+    }
+
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.editor.set_mode(mode);
+    }
+
+    pub fn request(&mut self, request: Request) {
+        self.editor.request(request);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[allow(clippy::unnecessary_wraps)]
+    fn noop(_: &mut Context<'_>) -> Result<(), EditorError> {
+        Ok(())
+    }
+
+    const fn command(name: &'static str) -> Command {
+        Command {
+            name,
+            doc: "Does nothing.",
+            run: noop,
+        }
+    }
+
+    #[test]
+    fn duplicate_name_is_an_error() {
+        let mut registry = Registry::default();
+        assert_eq!(registry.register(command("a")), Ok(()));
+        assert_eq!(
+            registry.register(command("a")),
+            Err(EditorError::DuplicateCommand("a"))
+        );
+        assert_eq!(registry.len(), 1);
+    }
+
+    #[test]
+    fn iterates_in_name_order() {
+        let mut registry = Registry::default();
+        assert!(registry.is_empty());
+        for name in ["move_up", "delete", "insert_mode"] {
+            assert_eq!(registry.register(command(name)), Ok(()));
+        }
+        let names: Vec<_> = registry.iter().map(|c| c.name).collect();
+        assert_eq!(names, ["delete", "insert_mode", "move_up"]);
+        assert_eq!(registry.get("delete").map(|c| c.doc), Some("Does nothing."));
+        assert!(registry.get("missing").is_none());
+        assert!(!registry.is_empty());
+    }
+}

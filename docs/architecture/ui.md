@@ -16,8 +16,10 @@ research, "Custom-Drawing UI Component Architecture".
 ## Component trait
 
 `render`, `handle_event`, `size` (intrinsic size for layout). Components
-keep only UI state (scroll, hover, input text); document state comes
-from `glyph-editor`, which `glyph-ui` reads but does not change.
+keep only UI state (hover, input text); document and view state,
+scroll position included, comes from `glyph-editor`, which `glyph-ui`
+reads but does not change. `EditorPane` draws the scroll position its
+`View` holds.
 
 ## Components
 

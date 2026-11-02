@@ -1,0 +1,900 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use glyph_core::{ChangeSet, Rope, Selection, Transaction};
+
+use crate::command::{Command, Context, Invocation, Registry};
+use crate::document::{Document, DocumentId};
+use crate::error::EditorError;
+use crate::mode::Mode;
+use crate::request::Request;
+use crate::view::{View, ViewId};
+
+/// Documents, views on them, the mode and the commands.
+///
+/// There is always at least one view, and the focused one exists; every
+/// view's document exists and its selection fits the text.
+#[derive(Debug)]
+pub struct Editor {
+    documents: BTreeMap<DocumentId, Document>,
+    views: BTreeMap<ViewId, View>,
+    focused: ViewId,
+    mode: Mode,
+    registry: Registry,
+    requests: Vec<Request>,
+    next_document: u32,
+    next_view: u32,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Editor {
+    /// An editor with one empty scratch document shown in a focused view.
+    #[must_use]
+    pub fn new() -> Self {
+        let document = DocumentId(0);
+        let view = ViewId(0);
+        Self {
+            documents: BTreeMap::from([(document, Document::new(Rope::new(), None))]),
+            views: BTreeMap::from([(view, View::new(document))]),
+            focused: view,
+            mode: Mode::Normal,
+            registry: Registry::default(),
+            requests: Vec::new(),
+            next_document: 1,
+            next_view: 1,
+        }
+    }
+
+    pub fn documents(&self) -> impl Iterator<Item = (DocumentId, &Document)> {
+        self.documents.iter().map(|(&id, doc)| (id, doc))
+    }
+
+    pub fn views(&self) -> impl Iterator<Item = (ViewId, &View)> {
+        self.views.iter().map(|(&id, view)| (id, view))
+    }
+
+    /// # Errors
+    ///
+    /// `UnknownDocument`.
+    pub fn document(&self, id: DocumentId) -> Result<&Document, EditorError> {
+        self.documents
+            .get(&id)
+            .ok_or(EditorError::UnknownDocument(id))
+    }
+
+    /// # Errors
+    ///
+    /// `UnknownView`.
+    pub fn view(&self, id: ViewId) -> Result<&View, EditorError> {
+        self.views.get(&id).ok_or(EditorError::UnknownView(id))
+    }
+
+    #[must_use]
+    pub const fn focused(&self) -> ViewId {
+        self.focused
+    }
+
+    #[must_use]
+    pub fn focused_view(&self) -> &View {
+        &self.views[&self.focused]
+    }
+
+    #[must_use]
+    pub fn focused_document(&self) -> &Document {
+        &self.documents[&self.focused_view().document]
+    }
+
+    #[must_use]
+    pub const fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    #[must_use]
+    pub const fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    /// # Errors
+    ///
+    /// `DuplicateCommand` if the name is taken.
+    pub fn register(&mut self, command: Command) -> Result<(), EditorError> {
+        self.registry.register(command)
+    }
+
+    pub fn open_document(&mut self, rope: Rope, path: Option<PathBuf>) -> DocumentId {
+        let id = DocumentId(self.next_document);
+        self.next_document += 1;
+        self.documents.insert(id, Document::new(rope, path));
+        id
+    }
+
+    /// Adds a view with a cursor at 0 and focuses it.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownDocument`.
+    pub fn open_view(&mut self, document: DocumentId) -> Result<ViewId, EditorError> {
+        self.document(document)?;
+        let id = ViewId(self.next_view);
+        self.next_view += 1;
+        self.views.insert(id, View::new(document));
+        self.focus(id)?;
+        Ok(id)
+    }
+
+    /// Closing the focused view focuses the newest remaining one. The
+    /// document stays open.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`; `LastView` for the only view. Nothing changes then.
+    pub fn close_view(&mut self, id: ViewId) -> Result<(), EditorError> {
+        self.view(id)?;
+        if self.views.len() == 1 {
+            return Err(EditorError::LastView);
+        }
+        if id == self.focused {
+            self.seal_focused();
+        }
+        self.views.remove(&id);
+        self.refocus();
+        Ok(())
+    }
+
+    /// Removes the document and every view on it.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownDocument`; `LastView` if no view on another document would
+    /// remain. Nothing changes then.
+    pub fn close_document(&mut self, id: DocumentId) -> Result<(), EditorError> {
+        self.document(id)?;
+        if self.views.values().all(|view| view.document == id) {
+            return Err(EditorError::LastView);
+        }
+        self.views.retain(|_, view| view.document != id);
+        self.documents.remove(&id);
+        self.refocus();
+        Ok(())
+    }
+
+    /// Seals the history of the document shown in the view losing focus.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`.
+    pub fn focus(&mut self, id: ViewId) -> Result<(), EditorError> {
+        self.view(id)?;
+        if id != self.focused {
+            self.seal_focused();
+            self.focused = id;
+        }
+        Ok(())
+    }
+
+    /// Changing the mode seals the focused document's history.
+    pub fn set_mode(&mut self, mode: Mode) {
+        if mode != self.mode {
+            self.seal_focused();
+            self.mode = mode;
+        }
+    }
+
+    /// Applies `tx` as an edit made from `view` and records it. The view
+    /// gets the transaction's selection, or its own mapped through the
+    /// change; other views on the document map theirs.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`; `History` as in `History::apply`. Nothing changes then.
+    pub fn apply(
+        &mut self,
+        view: ViewId,
+        tx: &Transaction,
+        now: Instant,
+    ) -> Result<(), EditorError> {
+        let (document, before) = {
+            let v = self.view(view)?;
+            (v.document, v.selection.clone())
+        };
+        let doc = self.document_mut(document)?;
+        doc.history.apply(tx, &before, &mut doc.rope, now)?;
+        let after = tx
+            .selection()
+            .cloned()
+            .unwrap_or_else(|| before.map(tx.changes()));
+        self.land(view, document, tx.changes(), after);
+        Ok(())
+    }
+
+    /// Moves the document's history one step back; false at the root.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`.
+    pub fn undo(&mut self, view: ViewId) -> Result<bool, EditorError> {
+        let document = self.view(view)?.document;
+        let doc = self.document_mut(document)?;
+        let tx = doc.history.undo(&mut doc.rope)?;
+        Ok(self.land_step(view, document, tx))
+    }
+
+    /// Moves the document's history one step forward; false at a leaf.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`.
+    pub fn redo(&mut self, view: ViewId) -> Result<bool, EditorError> {
+        let document = self.view(view)?.document;
+        let doc = self.document_mut(document)?;
+        let tx = doc.history.redo(&mut doc.rope)?;
+        Ok(self.land_step(view, document, tx))
+    }
+
+    /// A selection change alone; it records nothing in the history.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`; `SelectionOutOfBounds` if it does not fit the text.
+    pub fn set_selection(&mut self, view: ViewId, selection: Selection) -> Result<(), EditorError> {
+        let document = self.view(view)?.document;
+        let len = self.document(document)?.rope.len_chars();
+        if !selection.is_within(len) {
+            return Err(EditorError::SelectionOutOfBounds { len });
+        }
+        if let Some(v) = self.views.get_mut(&view) {
+            v.selection = selection;
+        }
+        Ok(())
+    }
+
+    /// Runs a registered command. Unless the mode after it is insert, the
+    /// focused document's history is sealed afterwards, also when the
+    /// command fails.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownCommand`, or the command's own error.
+    pub fn run(&mut self, name: &str, invocation: Invocation) -> Result<(), EditorError> {
+        let command = *self
+            .registry
+            .get(name)
+            .ok_or_else(|| EditorError::UnknownCommand(name.to_owned()))?;
+        let result = (command.run)(&mut Context::new(self, invocation));
+        if self.mode != Mode::Insert {
+            self.seal_focused();
+        }
+        result
+    }
+
+    pub fn request(&mut self, request: Request) {
+        self.requests.push(request);
+    }
+
+    /// The queued requests in the order they were made; empties the queue.
+    pub fn take_requests(&mut self) -> Vec<Request> {
+        std::mem::take(&mut self.requests)
+    }
+
+    fn document_mut(&mut self, id: DocumentId) -> Result<&mut Document, EditorError> {
+        self.documents
+            .get_mut(&id)
+            .ok_or(EditorError::UnknownDocument(id))
+    }
+
+    fn seal_focused(&mut self) {
+        let document = self.focused_view().document;
+        if let Some(doc) = self.documents.get_mut(&document) {
+            doc.history.seal();
+        }
+    }
+
+    fn refocus(&mut self) {
+        if !self.views.contains_key(&self.focused)
+            && let Some(&id) = self.views.keys().next_back()
+        {
+            self.focused = id;
+        }
+    }
+
+    fn land_step(&mut self, view: ViewId, document: DocumentId, tx: Option<Transaction>) -> bool {
+        let Some(tx) = tx else {
+            return false;
+        };
+        let after = tx
+            .selection()
+            .cloned()
+            .unwrap_or_else(|| self.views[&view].selection.map(tx.changes()));
+        self.land(view, document, tx.changes(), after);
+        true
+    }
+
+    /// After `changes` went into the document's rope: gives `view` its
+    /// selection, maps the other views on the document, raises the version.
+    fn land(&mut self, view: ViewId, document: DocumentId, changes: &ChangeSet, after: Selection) {
+        for (&id, v) in &mut self.views {
+            if id != view && v.document == document {
+                v.selection = v.selection.map(changes);
+            }
+        }
+        if let Some(v) = self.views.get_mut(&view) {
+            v.selection = after;
+        }
+        if !changes.is_identity()
+            && let Some(doc) = self.documents.get_mut(&document)
+        {
+            doc.version += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+    use std::time::Duration;
+
+    use glyph_core::{Edit, HistoryError, Range};
+
+    use super::*;
+
+    const STEP: Duration = Duration::from_millis(10);
+
+    fn insert(len: usize, at: usize, text: &str) -> Transaction {
+        let changes = ChangeSet::from_edits(len, [Edit::insert(at, text)]);
+        Transaction::new(changes.unwrap_or_else(|err| panic!("{err}")))
+    }
+
+    fn two_views(text: &str) -> (Editor, DocumentId, ViewId, ViewId) {
+        let mut editor = Editor::new();
+        let doc = editor.open_document(Rope::from_str(text), None);
+        let a = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+        let b = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(editor.focus(a), Ok(()));
+        (editor, doc, a, b)
+    }
+
+    fn text(editor: &Editor, doc: DocumentId) -> String {
+        editor
+            .document(doc)
+            .map(|d| d.text().to_string())
+            .unwrap_or_default()
+    }
+
+    fn selection(editor: &Editor, view: ViewId) -> Selection {
+        editor
+            .view(view)
+            .map_or_else(|err| panic!("{err}"), |v| v.selection().clone())
+    }
+
+    fn version(editor: &Editor, doc: DocumentId) -> u64 {
+        editor.document(doc).map_or(u64::MAX, Document::version)
+    }
+
+    fn revisions(editor: &Editor, doc: DocumentId) -> usize {
+        editor
+            .document(doc)
+            .map_or(0, |d| d.history().revision_count())
+    }
+
+    fn type_x(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+        let tx = Transaction::change_by_selection(ctx.text().len_chars(), ctx.selection(), |r| {
+            Edit::insert(r.head, "x")
+        })?;
+        ctx.apply(&tx)
+    }
+
+    #[allow(clippy::unnecessary_wraps)]
+    fn leave_insert(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+        ctx.set_mode(Mode::Normal);
+        Ok(())
+    }
+
+    fn fail(_: &mut Context<'_>) -> Result<(), EditorError> {
+        Err(EditorError::LastView)
+    }
+
+    #[allow(clippy::unnecessary_wraps)]
+    fn record(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+        let count = ctx.count();
+        let register = ctx.register().unwrap_or('-');
+        let now = ctx.now();
+        ctx.request(Request::Open {
+            path: PathBuf::from(format!("{count}{register}{now:?}")),
+        });
+        Ok(())
+    }
+
+    #[allow(clippy::unnecessary_wraps)]
+    fn save(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+        let request = Request::Save {
+            document: ctx.view().document(),
+            version: ctx.document().version(),
+            path: PathBuf::from("out.txt"),
+            text: ctx.text().clone(),
+        };
+        ctx.request(request);
+        ctx.request(Request::Quit { force: false });
+        Ok(())
+    }
+
+    fn editor_with_commands() -> Editor {
+        let mut editor = Editor::new();
+        for (name, run) in [
+            ("type_x", type_x as fn(&mut Context<'_>) -> _),
+            ("leave_insert", leave_insert),
+            ("fail", fail),
+            ("record", record),
+            ("save", save),
+        ] {
+            let command = Command {
+                name,
+                doc: "Test command.",
+                run,
+            };
+            assert_eq!(editor.register(command), Ok(()));
+        }
+        editor
+    }
+
+    #[test]
+    fn starts_with_a_focused_scratch_view() {
+        let mut editor = Editor::default();
+        assert_eq!(editor.documents().count(), 1);
+        assert_eq!(editor.views().count(), 1);
+        let doc = editor.focused_document();
+        assert_eq!(doc.text().len_chars(), 0);
+        assert!(doc.path().is_none());
+        assert_eq!(editor.focused_view().selection(), &Selection::point(0));
+        assert_eq!(editor.mode(), Mode::Normal);
+        assert!(editor.registry().is_empty());
+        assert_eq!(editor.take_requests(), Vec::new());
+    }
+
+    #[test]
+    fn ids_are_not_reused() {
+        let mut editor = Editor::new();
+        let first = editor.open_document(Rope::new(), None);
+        let view = editor
+            .open_view(first)
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(editor.close_document(first), Ok(()));
+        let second = editor.open_document(Rope::new(), None);
+        let other = editor
+            .open_view(second)
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_ne!(first, second);
+        assert_ne!(view, other);
+        assert!(second > first && other > view);
+    }
+
+    #[test]
+    fn open_view_focuses_it_with_a_cursor_at_zero() {
+        let mut editor = Editor::new();
+        let doc = editor.open_document(Rope::from_str("abc"), Some(PathBuf::from("a")));
+        let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(editor.focused(), view);
+        assert_eq!(editor.focused_view().document(), doc);
+        assert_eq!(selection(&editor, view), Selection::point(0));
+        assert!(editor.focused_document().whole_file_features());
+    }
+
+    #[test]
+    fn closing_the_focused_view_focuses_another() {
+        let (mut editor, doc, a, b) = two_views("abc");
+        assert_eq!(editor.close_view(a), Ok(()));
+        assert_eq!(editor.focused(), b);
+        assert!(editor.view(a).is_err());
+        assert!(editor.document(doc).is_ok());
+    }
+
+    #[test]
+    fn closing_another_view_keeps_focus() {
+        let (mut editor, _, a, b) = two_views("abc");
+        assert_eq!(editor.close_view(b), Ok(()));
+        assert_eq!(editor.focused(), a);
+    }
+
+    #[test]
+    fn the_last_view_cannot_be_closed() {
+        let mut editor = Editor::new();
+        let view = editor.focused();
+        let doc = editor.focused_view().document();
+        assert_eq!(editor.close_view(view), Err(EditorError::LastView));
+        assert_eq!(editor.close_document(doc), Err(EditorError::LastView));
+        assert_eq!(editor.views().count(), 1);
+        assert_eq!(editor.documents().count(), 1);
+        assert_eq!(editor.focused(), view);
+    }
+
+    #[test]
+    fn close_document_removes_its_views() {
+        let (mut editor, doc, a, b) = two_views("abc");
+        let scratch = ViewId(0);
+        assert_eq!(editor.close_document(doc), Ok(()));
+        assert!(editor.document(doc).is_err());
+        assert!(editor.view(a).is_err() && editor.view(b).is_err());
+        assert_eq!(editor.focused(), scratch);
+    }
+
+    #[test]
+    fn a_document_without_views_stays_open() {
+        let mut editor = Editor::new();
+        let doc = editor.open_document(Rope::from_str("abc"), None);
+        assert_eq!(editor.document(doc).map(Document::version), Ok(0));
+        let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(editor.close_view(view), Ok(()));
+        assert!(editor.document(doc).is_ok());
+        assert_eq!(editor.documents().count(), 2);
+    }
+
+    #[test]
+    fn unknown_ids_are_errors() {
+        let mut editor = Editor::new();
+        let doc = DocumentId(7);
+        let view = ViewId(7);
+        let now = Instant::now();
+        let unknown_doc = Err(EditorError::UnknownDocument(doc));
+        let unknown_view = EditorError::UnknownView(view);
+        assert_eq!(editor.document(doc).map(|_| ()), unknown_doc);
+        assert_eq!(editor.open_view(doc).map(|_| ()), unknown_doc);
+        assert_eq!(editor.close_document(doc), unknown_doc);
+        assert_eq!(editor.view(view).map(|_| ()), Err(unknown_view.clone()));
+        assert_eq!(editor.close_view(view), Err(unknown_view.clone()));
+        assert_eq!(editor.focus(view), Err(unknown_view.clone()));
+        assert_eq!(
+            editor.apply(view, &insert(0, 0, "a"), now),
+            Err(unknown_view.clone())
+        );
+        assert_eq!(editor.undo(view), Err(unknown_view.clone()));
+        assert_eq!(editor.redo(view), Err(unknown_view.clone()));
+        assert_eq!(
+            editor.set_selection(view, Selection::point(0)),
+            Err(unknown_view)
+        );
+    }
+
+    #[test]
+    fn apply_maps_other_views() {
+        let (mut editor, doc, a, b) = two_views("abcd");
+        assert_eq!(editor.set_selection(b, Selection::point(3)), Ok(()));
+        assert_eq!(editor.set_selection(a, Selection::point(1)), Ok(()));
+        assert_eq!(editor.apply(a, &insert(4, 0, "xy"), Instant::now()), Ok(()));
+        assert_eq!(text(&editor, doc), "xyabcd");
+        assert_eq!(selection(&editor, a), Selection::point(3));
+        assert_eq!(selection(&editor, b), Selection::point(5));
+        assert_eq!(version(&editor, doc), 1);
+    }
+
+    #[test]
+    fn apply_uses_the_transaction_selection() {
+        let (mut editor, doc, a, b) = two_views("abcd");
+        assert_eq!(editor.set_selection(b, Selection::point(4)), Ok(()));
+        let tx = insert(4, 2, "x").with_selection(Selection::single(0, 5));
+        assert_eq!(editor.apply(a, &tx, Instant::now()), Ok(()));
+        assert_eq!(text(&editor, doc), "abxcd");
+        assert_eq!(selection(&editor, a), Selection::single(0, 5));
+        assert_eq!(selection(&editor, b), Selection::point(5));
+    }
+
+    #[test]
+    fn identity_change_keeps_the_version() {
+        let (mut editor, doc, a, _) = two_views("abcd");
+        let tx = Transaction::new(ChangeSet::identity(4)).with_selection(Selection::point(2));
+        assert_eq!(editor.apply(a, &tx, Instant::now()), Ok(()));
+        assert_eq!(version(&editor, doc), 0);
+        assert_eq!(selection(&editor, a), Selection::point(2));
+        assert_eq!(revisions(&editor, doc), 1);
+    }
+
+    #[test]
+    fn failed_apply_changes_nothing() {
+        let (mut editor, doc, a, _) = two_views("abcd");
+        let tx = insert(4, 0, "x").with_selection(Selection::point(9));
+        assert!(matches!(
+            editor.apply(a, &tx, Instant::now()),
+            Err(EditorError::History(HistoryError::Change(_)))
+        ));
+        assert_eq!(text(&editor, doc), "abcd");
+        assert_eq!(version(&editor, doc), 0);
+        assert_eq!(selection(&editor, a), Selection::point(0));
+    }
+
+    #[test]
+    fn undo_and_redo_restore_and_map() {
+        let (mut editor, doc, a, b) = two_views("abcd");
+        let now = Instant::now();
+        assert_eq!(editor.set_selection(a, Selection::point(2)), Ok(()));
+        assert_eq!(editor.set_selection(b, Selection::point(4)), Ok(()));
+        let tx = insert(4, 2, "xyz").with_selection(Selection::point(5));
+        assert_eq!(editor.apply(a, &tx, now), Ok(()));
+        assert_eq!(selection(&editor, b), Selection::point(7));
+
+        assert_eq!(editor.undo(a), Ok(true));
+        assert_eq!(text(&editor, doc), "abcd");
+        assert_eq!(selection(&editor, a), Selection::point(2));
+        assert_eq!(selection(&editor, b), Selection::point(4));
+        assert_eq!(version(&editor, doc), 2);
+        assert_eq!(editor.undo(a), Ok(false));
+        assert_eq!(version(&editor, doc), 2);
+
+        assert_eq!(editor.redo(a), Ok(true));
+        assert_eq!(text(&editor, doc), "abxyzcd");
+        assert_eq!(selection(&editor, a), Selection::point(5));
+        assert_eq!(selection(&editor, b), Selection::point(7));
+        assert_eq!(version(&editor, doc), 3);
+        assert_eq!(editor.redo(a), Ok(false));
+        assert_eq!(version(&editor, doc), 3);
+    }
+
+    #[test]
+    fn undo_from_another_view_moves_that_view() {
+        let (mut editor, doc, a, b) = two_views("ab");
+        let tx = insert(2, 0, "x").with_selection(Selection::point(1));
+        assert_eq!(editor.apply(a, &tx, Instant::now()), Ok(()));
+        assert_eq!(editor.set_selection(b, Selection::point(3)), Ok(()));
+        assert_eq!(editor.undo(b), Ok(true));
+        assert_eq!(text(&editor, doc), "ab");
+        assert_eq!(selection(&editor, b), Selection::point(0));
+        assert_eq!(selection(&editor, a), Selection::point(0));
+    }
+
+    #[test]
+    fn set_selection_checks_bounds_and_records_nothing() {
+        let (mut editor, doc, a, _) = two_views("ab");
+        assert_eq!(
+            editor.set_selection(a, Selection::point(3)),
+            Err(EditorError::SelectionOutOfBounds { len: 2 })
+        );
+        assert_eq!(selection(&editor, a), Selection::point(0));
+        let now = Instant::now();
+        let tx = insert(2, 0, "x").with_selection(Selection::point(1));
+        assert_eq!(editor.apply(a, &tx, now), Ok(()));
+        assert_eq!(editor.set_selection(a, Selection::point(3)), Ok(()));
+        assert_eq!(revisions(&editor, doc), 2);
+        assert_eq!(editor.apply(a, &insert(3, 3, "y"), now + STEP), Ok(()));
+        assert_eq!(revisions(&editor, doc), 3);
+    }
+
+    #[test]
+    fn mode_change_seals() {
+        let (mut editor, doc, a, _) = two_views("");
+        let now = Instant::now();
+        let tx = insert(0, 0, "x").with_selection(Selection::point(1));
+        assert_eq!(editor.apply(a, &tx, now), Ok(()));
+        editor.set_mode(Mode::Insert);
+        assert_eq!(editor.mode(), Mode::Insert);
+        assert_eq!(editor.apply(a, &insert(1, 1, "y"), now + STEP), Ok(()));
+        assert_eq!(revisions(&editor, doc), 3);
+    }
+
+    #[test]
+    fn same_mode_does_not_seal() {
+        let (mut editor, doc, a, _) = two_views("");
+        let now = Instant::now();
+        let tx = insert(0, 0, "x").with_selection(Selection::point(1));
+        assert_eq!(editor.apply(a, &tx, now), Ok(()));
+        editor.set_mode(Mode::Normal);
+        assert_eq!(editor.apply(a, &insert(1, 1, "y"), now + STEP), Ok(()));
+        assert_eq!(revisions(&editor, doc), 2);
+    }
+
+    #[test]
+    fn focus_change_seals_the_document_losing_focus() {
+        let (mut editor, doc, a, b) = two_views("");
+        let now = Instant::now();
+        let tx = insert(0, 0, "x").with_selection(Selection::point(1));
+        assert_eq!(editor.apply(a, &tx, now), Ok(()));
+        assert_eq!(editor.focus(a), Ok(()));
+        assert_eq!(editor.apply(a, &insert(1, 1, "y"), now + STEP), Ok(()));
+        assert_eq!(revisions(&editor, doc), 2);
+        assert_eq!(editor.focus(b), Ok(()));
+        assert_eq!(editor.focus(a), Ok(()));
+        assert_eq!(editor.apply(a, &insert(2, 2, "z"), now + STEP * 2), Ok(()));
+        assert_eq!(revisions(&editor, doc), 3);
+    }
+
+    #[test]
+    fn closing_the_focused_view_seals() {
+        let (mut editor, doc, a, b) = two_views("");
+        let now = Instant::now();
+        let tx = insert(0, 0, "x").with_selection(Selection::point(1));
+        assert_eq!(editor.apply(a, &tx, now), Ok(()));
+        assert_eq!(editor.close_view(a), Ok(()));
+        assert_eq!(editor.set_selection(b, Selection::point(1)), Ok(()));
+        assert_eq!(editor.apply(b, &insert(1, 1, "y"), now + STEP), Ok(()));
+        assert_eq!(revisions(&editor, doc), 3);
+    }
+
+    #[test]
+    fn unknown_command_is_an_error() {
+        let mut editor = Editor::new();
+        assert_eq!(
+            editor.run("nope", Invocation::new(Instant::now())),
+            Err(EditorError::UnknownCommand("nope".into()))
+        );
+    }
+
+    #[test]
+    fn normal_mode_commands_are_sealed_after() {
+        let mut editor = editor_with_commands();
+        let doc = editor.focused_view().document();
+        let now = Instant::now();
+        assert_eq!(editor.run("type_x", Invocation::new(now)), Ok(()));
+        assert_eq!(editor.run("type_x", Invocation::new(now + STEP)), Ok(()));
+        assert_eq!(text(&editor, doc), "xx");
+        assert_eq!(revisions(&editor, doc), 3);
+    }
+
+    #[test]
+    fn insert_mode_commands_merge() {
+        let mut editor = editor_with_commands();
+        let doc = editor.focused_view().document();
+        let now = Instant::now();
+        editor.set_mode(Mode::Insert);
+        assert_eq!(editor.run("type_x", Invocation::new(now)), Ok(()));
+        assert_eq!(editor.run("type_x", Invocation::new(now + STEP)), Ok(()));
+        assert_eq!(revisions(&editor, doc), 2);
+        assert_eq!(editor.run("leave_insert", Invocation::new(now)), Ok(()));
+        assert_eq!(editor.mode(), Mode::Normal);
+        editor.set_mode(Mode::Insert);
+        assert_eq!(
+            editor.run("type_x", Invocation::new(now + STEP * 2)),
+            Ok(())
+        );
+        assert_eq!(text(&editor, doc), "xxx");
+        assert_eq!(revisions(&editor, doc), 3);
+    }
+
+    #[test]
+    fn leaving_insert_mode_seals() {
+        let mut editor = editor_with_commands();
+        let doc = editor.focused_view().document();
+        let now = Instant::now();
+        editor.mode = Mode::Insert;
+        assert_eq!(editor.run("type_x", Invocation::new(now)), Ok(()));
+        assert_eq!(editor.run("leave_insert", Invocation::new(now)), Ok(()));
+        editor.mode = Mode::Insert;
+        assert_eq!(editor.run("type_x", Invocation::new(now + STEP)), Ok(()));
+        assert_eq!(revisions(&editor, doc), 3);
+    }
+
+    #[test]
+    fn a_failing_command_is_sealed_and_returns_its_error() {
+        let mut editor = editor_with_commands();
+        let doc = editor.focused_view().document();
+        let now = Instant::now();
+        editor.mode = Mode::Insert;
+        assert_eq!(editor.run("type_x", Invocation::new(now)), Ok(()));
+        editor.mode = Mode::Normal;
+        assert_eq!(
+            editor.run("fail", Invocation::new(now)),
+            Err(EditorError::LastView)
+        );
+        let view = editor.focused();
+        assert_eq!(editor.set_selection(view, Selection::point(1)), Ok(()));
+        assert_eq!(editor.apply(view, &insert(1, 1, "y"), now + STEP), Ok(()));
+        assert_eq!(revisions(&editor, doc), 3);
+    }
+
+    #[test]
+    fn context_carries_the_invocation() {
+        let mut editor = editor_with_commands();
+        let then = Instant::now() + Duration::from_secs(5);
+        assert_eq!(editor.run("record", Invocation::new(then)), Ok(()));
+        let invocation = Invocation {
+            count: NonZeroUsize::new(3),
+            register: Some('a'),
+            now: then,
+        };
+        assert_eq!(editor.run("record", invocation), Ok(()));
+        let paths: Vec<_> = editor
+            .take_requests()
+            .into_iter()
+            .filter_map(|r| match r {
+                Request::Open { path } => path.to_str().map(str::to_owned),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(paths, [format!("1-{then:?}"), format!("3a{then:?}")]);
+    }
+
+    #[test]
+    fn context_reads_the_focused_view() {
+        fn check(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+            assert_eq!(ctx.view_id(), ctx.editor().focused());
+            assert_eq!(ctx.mode(), Mode::Normal);
+            assert_eq!(ctx.count_given(), None);
+            assert_eq!(ctx.text(), "ab");
+            assert_eq!(ctx.selection(), &Selection::point(0));
+            ctx.set_selection(Selection::single(0, 2))?;
+            assert!(ctx.set_selection(Selection::point(5)).is_err());
+            assert!(!ctx.undo()?);
+            assert!(!ctx.redo()?);
+            Ok(())
+        }
+        let mut editor = Editor::new();
+        let doc = editor.open_document(Rope::from_str("ab"), None);
+        let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+        let command = Command {
+            name: "check",
+            doc: "Checks the context.",
+            run: check,
+        };
+        assert_eq!(editor.register(command), Ok(()));
+        assert_eq!(editor.run("check", Invocation::new(Instant::now())), Ok(()));
+        assert_eq!(selection(&editor, view), Selection::single(0, 2));
+    }
+
+    #[test]
+    fn context_undo_and_redo_act_on_the_focused_view() {
+        fn undo(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+            assert!(ctx.undo()?);
+            Ok(())
+        }
+        fn redo(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+            assert!(ctx.redo()?);
+            Ok(())
+        }
+        let mut editor = editor_with_commands();
+        for (name, run) in [("undo", undo as fn(&mut Context<'_>) -> _), ("redo", redo)] {
+            let command = Command {
+                name,
+                doc: "Test command.",
+                run,
+            };
+            assert_eq!(editor.register(command), Ok(()));
+        }
+        let doc = editor.focused_view().document();
+        let now = Instant::now();
+        assert_eq!(editor.run("type_x", Invocation::new(now)), Ok(()));
+        assert_eq!(editor.run("undo", Invocation::new(now)), Ok(()));
+        assert_eq!(text(&editor, doc), "");
+        assert_eq!(editor.run("redo", Invocation::new(now)), Ok(()));
+        assert_eq!(text(&editor, doc), "x");
+    }
+
+    #[test]
+    fn requests_are_taken_in_order() {
+        let mut editor = editor_with_commands();
+        let doc = editor.focused_view().document();
+        let now = Instant::now();
+        assert_eq!(editor.run("type_x", Invocation::new(now)), Ok(()));
+        assert_eq!(editor.run("save", Invocation::new(now)), Ok(()));
+        let requests = editor.take_requests();
+        assert_eq!(
+            requests,
+            [
+                Request::Save {
+                    document: doc,
+                    version: 1,
+                    path: PathBuf::from("out.txt"),
+                    text: Rope::from_str("x"),
+                },
+                Request::Quit { force: false },
+            ]
+        );
+        assert_eq!(editor.take_requests(), Vec::new());
+    }
+
+    #[test]
+    fn multi_range_edit_maps_other_views() {
+        let (mut editor, doc, a, b) = two_views("abcd");
+        let sel = Selection::new(vec![Range::point(1), Range::point(3)], 0)
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(editor.set_selection(a, sel), Ok(()));
+        assert_eq!(editor.set_selection(b, Selection::single(2, 4)), Ok(()));
+        let tx = Transaction::change_by_selection(4, &selection(&editor, a), |r| {
+            Edit::insert(r.head, "é")
+        })
+        .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(editor.apply(a, &tx, Instant::now()), Ok(()));
+        assert_eq!(text(&editor, doc), "aébcéd");
+        assert_eq!(selection(&editor, b), Selection::single(3, 6));
+    }
+}
