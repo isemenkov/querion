@@ -55,7 +55,7 @@ impl FileLogger {
 
 impl Log for FileLogger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.level() <= log::max_level()
+        admits(metadata, log::max_level())
     }
 
     fn log(&self, record: &Record<'_>) {
@@ -75,7 +75,7 @@ pub(crate) struct StderrLogger;
 
 impl Log for StderrLogger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.level() <= log::max_level()
+        admits(metadata, log::max_level())
     }
 
     fn log(&self, record: &Record<'_>) {
@@ -89,6 +89,15 @@ impl Log for StderrLogger {
     fn flush(&self) {
         let _ = io::stderr().flush();
     }
+}
+
+/// Records from other crates pass only at `warn` or worse, unless
+/// `max` is `trace`.
+fn admits(metadata: &Metadata<'_>, max: LevelFilter) -> bool {
+    let target = metadata.target();
+    let ours = target == "glyph" || target.starts_with("glyph::") || target.starts_with("glyph_");
+    metadata.level() <= max
+        && (ours || metadata.level() <= Level::Warn || max == LevelFilter::Trace)
 }
 
 fn open_append(path: &Path) -> io::Result<State> {
@@ -215,6 +224,49 @@ mod tests {
 
     fn at(secs: u64, nanos: u32) -> SystemTime {
         UNIX_EPOCH + Duration::new(secs, nanos)
+    }
+
+    fn admitted(target: &str, level: Level, max: LevelFilter) -> bool {
+        admits(
+            &Metadata::builder().target(target).level(level).build(),
+            max,
+        )
+    }
+
+    #[test]
+    fn own_records_follow_the_level() {
+        assert!(admitted("glyph::app", Level::Debug, LevelFilter::Debug));
+        assert!(admitted("glyph", Level::Info, LevelFilter::Info));
+        assert!(admitted(
+            "glyph_render::surface",
+            Level::Debug,
+            LevelFilter::Debug
+        ));
+        assert!(!admitted("glyph::app", Level::Debug, LevelFilter::Info));
+        assert!(!admitted("glyph::app", Level::Error, LevelFilter::Off));
+    }
+
+    #[test]
+    fn other_crates_capped_at_warn_below_trace() {
+        assert!(!admitted(
+            "wgpu_core::device",
+            Level::Info,
+            LevelFilter::Debug
+        ));
+        assert!(!admitted("glyphon", Level::Info, LevelFilter::Debug));
+        assert!(admitted("naga", Level::Warn, LevelFilter::Info));
+        assert!(admitted("winit", Level::Error, LevelFilter::Error));
+        assert!(!admitted("naga", Level::Warn, LevelFilter::Error));
+    }
+
+    #[test]
+    fn other_crates_pass_at_trace() {
+        assert!(admitted(
+            "wgpu_core::device",
+            Level::Info,
+            LevelFilter::Trace
+        ));
+        assert!(admitted("calloop", Level::Trace, LevelFilter::Trace));
     }
 
     #[test]

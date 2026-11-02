@@ -4,6 +4,26 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.10] - 2026-11-02 (untagged)
+
+### Added
+
+- Glyph opens a window on Wayland and draws it with the GPU (Vulkan),
+  for now a plain color that changes on each key press and blinks
+  until 10 s without input. It redraws only when something changes,
+  draws nothing while on a hidden workspace, follows resizes and scale
+  changes, and closes cleanly. Present mode is Fifo by default; set
+  `GLYPH_PRESENT_MODE=mailbox` to force Mailbox. Fifo on a hidden
+  workspace needs Locus 0.5.28 or newer (`fifo-v1`); on an older Locus
+  use Mailbox.
+- Startup fails with a clear message and exit code 1 when there is no
+  Wayland display or no GPU adapter that can draw to the window.
+
+### Changed
+
+- Log records from other crates (`wgpu`, `naga`, `winit`, …) are kept
+  only at `warn` or worse unless the log level is `trace`.
+
 ## [0.1.9] - 2026-11-02 (untagged)
 
 ### Added

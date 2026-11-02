@@ -1,3 +1,5 @@
+mod app;
+mod blink;
 mod config_files;
 mod log_file;
 mod paths;
@@ -6,14 +8,17 @@ mod test_dir;
 
 use std::env;
 use std::path::PathBuf;
+use std::process;
+use std::time::Instant;
 
 use glyph_editor::Editor;
-use log::{LevelFilter, Log, debug, info, warn};
+use log::{LevelFilter, Log, debug, error, info, warn};
 
 use crate::log_file::{FileLogger, StderrLogger};
 use crate::paths::{Paths, PathsError};
 
 fn main() {
+    let started = Instant::now();
     let paths = Paths::resolve(|name| env::var_os(name));
     let env_level = init_logging(&paths);
     let editor = Editor::with_builtin_commands();
@@ -37,6 +42,19 @@ fn main() {
         );
     }
     debug!("keymap has {} bindings", loaded.keymap.len());
+    let forced = match app::parse_present_mode(env::var_os("GLYPH_PRESENT_MODE").as_deref()) {
+        Ok(mode) => mode,
+        Err(value) => {
+            warn!("GLYPH_PRESENT_MODE value {value:?} is not mailbox or fifo, ignoring it");
+            None
+        }
+    };
+    if let Err(message) = app::run(started, forced) {
+        error!("{message}");
+        eprintln!("glyph: {message}");
+        log::logger().flush();
+        process::exit(1);
+    }
 }
 
 /// Starts logging at the `GLYPH_LOG` level or `info`; returns the

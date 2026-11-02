@@ -8,5 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[dependencies]
+log.workspace = true
+wgpu.workspace = true
+
 [lints]
 workspace = true

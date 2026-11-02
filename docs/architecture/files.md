@@ -76,10 +76,25 @@ it does no I/O itself.
 - If the state dir or file cannot be used, the same format goes to
   stderr, after one warning line saying why. Logging never stops the
   editor starting.
+- Other crates' records (target not `glyph`, `glyph::…` or
+  `glyph_…`: `wgpu_core`, `naga`, `winit`, `calloop`, …) pass only at
+  `warn` or worse, unless the level is `trace`, which shows everything
+  for a driver bug. No extra `GLYPH_LOG` syntax.
 
 On start `main` logs the version and the log path at `info`, config
 problems at `warn`, then the three dirs and the keymap size at `debug`
-(after the final level is set).
+(after the final level is set). The window adds: at `info` the GPU
+adapter, driver and backend, the present mode chosen, and `window
+closed`; at `debug` each surface configuration (size, format, mode),
+scale factor changes, `Occluded`, startup to first frame and key to
+present in µs; at `warn` an invalid `GLYPH_PRESENT_MODE`, a forced
+present mode the surface does not offer, and surface timeouts. No line
+per idle or blink frame. Fatal errors (no Wayland display, no window,
+no GPU adapter, device or surface failure) go to the log at `error`
+and to stderr, and the exit code is 1.
+
+`GLYPH_PRESENT_MODE` (`mailbox` or `fifo`, any case) forces the present
+mode ([render.md](render.md#frame-pacing)); unset or empty means `Fifo`.
 
 ## Open risks
 
@@ -96,5 +111,4 @@ problems at `warn`, then the three dirs and the keymap size at `debug`
 | `:log` opens the log in a buffer | S14 |
 | Panic hook logging the panic, recovery files | S16 |
 | Atomic saves | S13 |
-| Per-target filters (`wgpu`, `winit`) | K2 |
 | `tracing` with profiling | S35 |

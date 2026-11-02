@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.9"
+version = "0.1.10"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT OR Apache-2.0"
@@ -25,6 +25,8 @@ ropey = { version = "1.6.1", default-features = false, features = ["simd", "cr_l
 serde = { version = "1.0.229", features = ["derive"] }
 toml = { version = "1.1.8", default-features = false, features = ["parse", "serde", "std"] }
 unicode-segmentation = "1.13.3"
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "vulkan"] }
+winit = { version = "0.30.13", default-features = false, features = ["wayland", "wayland-dlopen", "rwh_06"] }
 
 [profile.release]
 lto = "thin"

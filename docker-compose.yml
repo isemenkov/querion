@@ -25,7 +25,11 @@ services:
     image: glyph-gui
     shm_size: 1gb
     environment:
-      WAYLAND_DISPLAY: /run/host-wayland
+      - WAYLAND_DISPLAY=/run/host-wayland
+      - GLYPH_LOG
+      - GLYPH_PRESENT_MODE
+      - WAYLAND_DEBUG
+      - VK_ICD_FILENAMES
     volumes:
       - ${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY:-wayland-0}:/run/host-wayland
     devices:

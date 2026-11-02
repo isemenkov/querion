@@ -1,0 +1,124 @@
+use std::sync::mpsc;
+
+use glyph_render::Gpu;
+use wgpu::{
+    BufferDescriptor, BufferUsages, Color, CommandEncoderDescriptor, Extent3d, MapMode, Origin3d,
+    PollType, TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor,
+};
+
+const SIZE: u32 = 4;
+const ROW_BYTES: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+
+fn read_back(gpu: &Gpu, color: Color, format: TextureFormat) -> Option<Vec<u8>> {
+    let texture = gpu.device().create_texture(&TextureDescriptor {
+        label: Some("target"),
+        size: Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format,
+        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    gpu.clear(
+        &texture.create_view(&TextureViewDescriptor::default()),
+        color,
+    );
+    let buffer = gpu.device().create_buffer(&BufferDescriptor {
+        label: Some("read back"),
+        size: u64::from(ROW_BYTES * SIZE),
+        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = gpu
+        .device()
+        .create_command_encoder(&CommandEncoderDescriptor { label: None });
+    encoder.copy_texture_to_buffer(
+        TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: Origin3d::ZERO,
+            aspect: TextureAspect::All,
+        },
+        TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(ROW_BYTES),
+                rows_per_image: Some(SIZE),
+            },
+        },
+        Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue().submit([encoder.finish()]);
+    let (sender, receiver) = mpsc::channel();
+    buffer.slice(..).map_async(MapMode::Read, move |result| {
+        let _ = sender.send(result);
+    });
+    gpu.device().poll(PollType::wait_indefinitely()).ok()?;
+    receiver.recv().ok()?.ok()?;
+    let pixels = buffer.slice(..).get_mapped_range().ok()?.to_vec();
+    Some(pixels)
+}
+
+fn open() -> Option<Gpu> {
+    match Gpu::offscreen() {
+        Ok(gpu) => Some(gpu),
+        Err(error) => {
+            println!("skipped: {error}");
+            None
+        }
+    }
+}
+
+fn assert_near(actual: &[u8], expected: [u8; 4]) {
+    for (channel, (&got, want)) in actual.iter().zip(expected).enumerate() {
+        assert!(
+            got.abs_diff(want) <= 1,
+            "channel {channel}: got {got}, want {want} (pixel {actual:?})"
+        );
+    }
+}
+
+#[test]
+fn clear_fills_every_pixel() {
+    let Some(gpu) = open() else { return };
+    let color = Color {
+        r: 1.0,
+        g: 0.5,
+        b: 0.0,
+        a: 1.0,
+    };
+    let pixels = read_back(&gpu, color, TextureFormat::Rgba8Unorm);
+    assert!(pixels.is_some(), "read back failed");
+    let pixels = pixels.unwrap_or_default();
+    for row in 0..SIZE as usize {
+        for column in 0..SIZE as usize {
+            let at = row * ROW_BYTES as usize + column * 4;
+            assert_near(&pixels[at..at + 4], [255, 128, 0, 255]);
+        }
+    }
+}
+
+#[test]
+fn clear_on_srgb_target_encodes_linear_color() {
+    let Some(gpu) = open() else { return };
+    let color = Color {
+        r: 0.214_041,
+        g: 0.0,
+        b: 1.0,
+        a: 1.0,
+    };
+    let pixels = read_back(&gpu, color, TextureFormat::Rgba8UnormSrgb);
+    assert!(pixels.is_some(), "read back failed");
+    assert_near(&pixels.unwrap_or_default()[..4], [128, 0, 255, 255]);
+}

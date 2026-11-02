@@ -5,7 +5,8 @@ Merged from both research docs. Review when a phase ends.
 | Risk | Impact | Mitigation |
 |---|---|---|
 | Scope creep, solo burnout | Project stalls | Feature tiers in [scope.md](scope.md); phase order in [roadmap](../roadmap.md); plan per change |
-| `wgpu` / `winit` / `cosmic-text` breaking releases | Rework | Only `glyph-render` and the binary touch them; versions pinned; bumps are planned changes |
+| `wgpu` / `winit` / `cosmic-text` breaking releases | Rework | Only `glyph-render` and the binary touch them; versions pinned (`wgpu` 30.0.1, `winit` 0.30.13; 0.31 has a reworked API and is its own change); bumps are planned changes |
+| Older Locus or Mesa: `Fifo` without `fifo-v1` waits on frame callbacks and may stall on a hidden workspace | Frozen UI thread while hidden | Glyph's docs name Locus 0.5.28; `GLYPH_PRESENT_MODE=mailbox` as the workaround |
 | IME: Locus's `input.input_method` is off by default, or no input method runs | No CJK / compose input via input methods | Locus 0.5.27 offers text-input v3, input-method v2 and virtual keyboard v1 behind the switch; docs say to turn it on and run an input method; keep `winit` IME wiring |
 | Clipboard, primary selection | Basic workflow broken | Locus supports both; pick a Wayland clipboard crate in phase 1 |
 | Glyph exposes a Locus bug | Hard to tell whose fault | Reproduce under a second compositor (e.g. `weston` nested) before blaming either |
