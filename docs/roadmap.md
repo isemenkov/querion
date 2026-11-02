@@ -31,3 +31,4 @@ has no `text-input-v3` yet (Locus change 037, planned).
 | [006](plans/changes/006-large-file-benchmark.md) | Large-file benchmark (K1) | landed | 0.1.6 (untagged) |
 | [007](plans/changes/007-editor-documents-views-modes.md) | Editor, documents, views, modes (S06) | implemented, mutation run pending | 0.1.7 (untagged) |
 | [008](plans/changes/008-phase-1-commands.md) | Phase 1 commands (S07) | implemented, mutation run pending | 0.1.8 (untagged) |
+| [010](plans/changes/010-config-and-keymap.md) | Config and keymap loading (S08) | implemented, mutation run pending | 0.1.9 (untagged) |

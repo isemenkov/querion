@@ -62,11 +62,13 @@ registry and reports unknown ones with that file and line.
 | `ropey` | 1.6.1, no default features, `simd` + `cr_lines` | `glyph-core` | Rope text buffer ([core.md](core.md#buffer)); `unicode_lines` left out so lines break like LSP. Dev-dependency adds `small_chunks` so tests hit chunk edges |
 | `unicode-segmentation` | 1.13.3 | `glyph-core` | Grapheme cluster boundaries (UAX #29) through `GraphemeCursor`, which takes text in chunks; std has no segmentation |
 | `divan` | 0.1.21 (dev), no default features | `glyph-bench` | Benchmarks with an argument per input, throughput counters and allocation counts (`AllocProfiler`); `criterion` is heavier and counts no allocations. No default features drops `clap`'s help and wrap code |
-| `proptest` | 1.12.0 (dev) | `glyph-core` | Property tests against a `String` model with shrinking; std has no generator |
+| `proptest` | 1.12.0 (dev) | `glyph-core`, `glyph-editor`, `glyph-config` | Property tests against a `String` model with shrinking; std has no generator |
+| `serde` | 1.0.229, feature `derive` | `glyph-config` | Maps `config.toml` onto structs with `deny_unknown_fields` ([config.md](config.md)); std has no derive |
+| `toml` | 1.1.8 (TOML 1.1), no default features, `parse` + `serde` + `std` | `glyph-config` | TOML parser; `de::DeTable` keeps byte spans of keys and values, which give every binding and error its line. Without `display` it pulls no `toml_writer`; `preserve_order` is not needed since lines come from spans. Pulls `toml_parser`, `winnow`, `serde_spanned`, `toml_datetime`, `serde_core`. `serde_derive` brings `syn` 3 next to `divan`'s `syn` 2 (a `cargo deny` duplicate warning, build-time only) |
 
 Candidates from research, each adopted by its own change plan: `winit`,
-`wgpu`, `cosmic-text`, `tree-sitter`, `smol`, `serde` / `serde_json`,
-`lsp-types`, `toml`, `insta`.
+`wgpu`, `cosmic-text`, `tree-sitter`, `smol`, `serde_json`,
+`lsp-types`, `insta`.
 
 ## Dependency check
 

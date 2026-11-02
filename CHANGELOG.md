@@ -4,6 +4,27 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.9] - 2026-11-02 (untagged)
+
+### Added
+
+- `config.toml` with `log-level` (`off` to `trace`), and `keymap.toml`
+  with one table per mode and one binding per line, such as
+  `"g h" = "goto_line_start"`; `""` unbinds a default. Both are read
+  from the config dir at start over built-in defaults. Unknown keys,
+  modes and commands, bad key names and overlapping sequences are
+  logged with file and line, and a bad file keeps the previous
+  settings.
+- Default bindings for the phase 1 commands: `h` `j` `k` `l`, `g h` /
+  `home`, `g l` / `end`, `i`, `a`, `o`, `d`, `u`, `U` and `esc` in
+  normal mode; `esc`, `backspace`, `del` and `ret` in insert mode. Keys
+  do not reach them until input handling lands.
+
+### Changed
+
+- An invalid `GLYPH_LOG` value is now ignored in favour of `log-level`
+  instead of falling back to `info`.
+
 ## [0.1.8] - 2026-11-02 (untagged)
 
 ### Added

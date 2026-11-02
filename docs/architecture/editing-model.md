@@ -115,8 +115,8 @@ is a line (as in LSP and Tree-sitter), reachable with `j`.
 
 `commands::builtin()`, registered by `Editor::with_builtin_commands()`
 (`Editor::new()` keeps an empty registry for tests). Every command acts
-on every range of the selection, in one transaction for edits. Key
-bindings come with the keymap (S08).
+on every range of the selection, in one transaction for edits. Default
+key bindings are in the [keymap](#keymap) section.
 
 | Command | Does | Count |
 |---|---|---|
@@ -138,6 +138,40 @@ step until a pause or a command. Outside insert mode, or for empty
 text, it changes nothing and returns false. The keymap (S11) sends
 unbound text here. Newline and `o` insert `\n` until documents carry a
 line ending (S13).
+
+## Keymap
+
+`glyph_editor::Keymap` (change
+[010](../plans/changes/010-config-and-keymap.md)): per mode a
+`BTreeMap<KeySequence, &'static str>`, the name taken from the
+registry entry. `Keymap::resolve(defaults, user, &Registry)` merges a
+user `keymap.toml` over the built-in one and checks every mode and
+command name, reporting unknown ones with file and line
+([config.md](config.md#keymaptoml)). `Keymap::lookup(mode, &[Key])`
+gives `Command(name)`, `Prefix` (the keys start a longer binding,
+found as the next key in the map) or `None` (also for no keys and for
+keys past any binding). Key events reach it from S11, which adds the
+count prefix, the pending-sequence timeout and sending unbound text to
+`insert_text`.
+
+Built-in bindings (`crates/glyph-config/src/default_keymap.toml`); a
+test checks they resolve against `Editor::with_builtin_commands()` and
+that every built-in command has one:
+
+| Mode | Keys | Command |
+|---|---|---|
+| normal | `h` `j` `k` `l` | `move_char_left`, `move_line_down`, `move_line_up`, `move_char_right` |
+| normal | `home`, `g h` / `end`, `g l` | `goto_line_start` / `goto_line_end` |
+| normal | `i` `a` `o` | `insert_mode`, `append_mode`, `open_below` |
+| normal | `d` | `delete_selection` |
+| normal | `u` / `U` | `undo` / `redo` |
+| normal, insert | `esc` | `normal_mode` |
+| insert | `backspace` / `del` | `delete_char_backward` / `delete_char_forward` |
+| insert | `ret` | `insert_newline` |
+
+Line start and end follow Helix (`g h`, `g l`, `home`, `end`), not Vim
+`0` / `$`: `0` would collide with the count prefix. Redo is `U`, leaving
+`C-r` for registers (S15). Insert-mode arrows come with S11.
 
 ## Discoverability
 

@@ -28,8 +28,26 @@ with std alone (no `dirs` crate):
 - The state dir is created on start (`ensure_state_dir`) with mode
   `0700`, parents included; existing dirs keep their mode.
 
-The config dir is where [config.md](config.md) files live (read from
-S08 on). The cache dir has no users yet.
+The config dir is where [config.md](config.md) files live. The cache
+dir has no users yet.
+
+## Config files
+
+`crates/glyph/src/config_files.rs` reads `<config dir>/config.toml` and
+`<config dir>/keymap.toml` on start with `fs::read_to_string`, after
+logging is up:
+
+- A missing file (or config dir) means the built-in defaults, with no
+  warning. Another read error rejects that file.
+- `load_config(dir, previous)` and `load_keymap(dir, registry,
+  previous)` return the parsed value over the defaults, or `previous`
+  for a bad file, and collect one line per problem; `main` logs each at
+  `warn`. At start `previous` is the built-in value; reload (S34)
+  passes the last good one.
+- The keymap is resolved against the built-in registry
+  (`Editor::with_builtin_commands()`); nothing uses it before the event
+  loop (S11), so `main` only logs its size at `debug`.
+- If `Paths::resolve` fails, no file is read and the defaults hold.
 
 ## Logging
 
@@ -50,14 +68,18 @@ it does no I/O itself.
 - Each line is one `write_all` under a `Mutex`, no buffering, so lines
   reach the file before a crash. A poisoned lock is recovered.
 - Level: `GLYPH_LOG` = `error`, `warn`, `info`, `debug`, `trace` or
-  `off`, any case; unset or empty means `info`; another value means
-  `info` plus a warning line naming it.
+  `off`, any case, wins for that run; unset or empty means the
+  `log-level` of `config.toml` ([config.md](config.md#configtoml)),
+  default `info`; another value is ignored with a warning line naming
+  it. Logging starts at the `GLYPH_LOG` level or `info` and is set to
+  the final level once `config.toml` is read.
 - If the state dir or file cannot be used, the same format goes to
   stderr, after one warning line saying why. Logging never stops the
   editor starting.
 
-On start `main` logs the version and the log path at `info`, and the
-three dirs at `debug`.
+On start `main` logs the version and the log path at `info`, config
+problems at `warn`, then the three dirs and the keymap size at `debug`
+(after the final level is set).
 
 ## Open risks
 
@@ -75,5 +97,4 @@ three dirs at `debug`.
 | Panic hook logging the panic, recovery files | S16 |
 | Atomic saves | S13 |
 | Per-target filters (`wgpu`, `winit`) | K2 |
-| Log level in `config.toml` | S08 |
 | `tracing` with profiling | S35 |

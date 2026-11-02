@@ -1,25 +1,52 @@
+mod config_files;
 mod log_file;
 mod paths;
+#[cfg(test)]
+mod test_dir;
 
 use std::env;
 use std::path::PathBuf;
 
+use glyph_editor::Editor;
 use log::{LevelFilter, Log, debug, info, warn};
 
 use crate::log_file::{FileLogger, StderrLogger};
-use crate::paths::Paths;
+use crate::paths::{Paths, PathsError};
 
 fn main() {
-    init_logging();
+    let paths = Paths::resolve(|name| env::var_os(name));
+    let env_level = init_logging(&paths);
+    let editor = Editor::with_builtin_commands();
+    let loaded = config_files::load(
+        paths.as_ref().ok().map(|paths| paths.config.as_path()),
+        editor.registry(),
+    );
+    for problem in &loaded.problems {
+        warn!("{problem}");
+    }
+    log::set_max_level(log_file::effective_level(
+        env_level,
+        loaded.config.log_level,
+    ));
+    if let Ok(paths) = &paths {
+        debug!(
+            "config dir {}, state dir {}, cache dir {}",
+            paths.config.display(),
+            paths.state.display(),
+            paths.cache.display()
+        );
+    }
+    debug!("keymap has {} bindings", loaded.keymap.len());
 }
 
-fn init_logging() {
-    let (level, bad_level) = match log_file::parse_level(env::var_os("GLYPH_LOG").as_deref()) {
+/// Starts logging at the `GLYPH_LOG` level or `info`; returns the
+/// `GLYPH_LOG` level if it names one.
+fn init_logging(paths: &Result<Paths, PathsError>) -> Option<LevelFilter> {
+    let (env_level, bad_level) = match log_file::parse_level(env::var_os("GLYPH_LOG").as_deref()) {
         Ok(level) => (level, None),
-        Err(value) => (LevelFilter::Info, Some(value)),
+        Err(value) => (None, Some(value)),
     };
-    let paths = Paths::resolve(|name| env::var_os(name));
-    let opened = match &paths {
+    let opened = match paths {
         Ok(paths) => open_log_file(paths),
         Err(error) => Err(error.to_string()),
     };
@@ -28,11 +55,11 @@ fn init_logging() {
         Err(reason) => (Box::new(StderrLogger), Err(reason)),
     };
     if log::set_boxed_logger(logger).is_ok() {
-        log::set_max_level(level);
+        log::set_max_level(env_level.unwrap_or(LevelFilter::Info));
     }
 
     if let Some(value) = bad_level {
-        warn!("GLYPH_LOG value {value:?} is not a log level, using info");
+        warn!("GLYPH_LOG value {value:?} is not a log level, ignoring it");
     }
     match &log_path {
         Ok(path) => info!(
@@ -45,14 +72,7 @@ fn init_logging() {
             info!("glyph {} started", env!("CARGO_PKG_VERSION"));
         }
     }
-    if let Ok(paths) = &paths {
-        debug!(
-            "config dir {}, state dir {}, cache dir {}",
-            paths.config.display(),
-            paths.state.display(),
-            paths.cache.display()
-        );
-    }
+    env_level
 }
 
 fn open_log_file(paths: &Paths) -> Result<(FileLogger, PathBuf), String> {

@@ -7,6 +7,7 @@ use std::process;
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use glyph_config::LogLevel;
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
 pub(crate) const MAX_BYTES: u64 = 1024 * 1024;
@@ -103,14 +104,35 @@ fn rotate(path: &Path) -> io::Result<State> {
     open_append(path)
 }
 
-pub(crate) fn parse_level(value: Option<&OsStr>) -> Result<LevelFilter, String> {
+/// `None` when unset or empty.
+pub(crate) fn parse_level(value: Option<&OsStr>) -> Result<Option<LevelFilter>, String> {
     match value {
-        None => Ok(LevelFilter::Info),
-        Some(value) if value.is_empty() => Ok(LevelFilter::Info),
+        None => Ok(None),
+        Some(value) if value.is_empty() => Ok(None),
         Some(value) => value
             .to_str()
             .and_then(|text| text.parse().ok())
+            .map(Some)
             .ok_or_else(|| value.to_string_lossy().into_owned()),
+    }
+}
+
+pub(crate) const fn level_filter(level: LogLevel) -> LevelFilter {
+    match level {
+        LogLevel::Off => LevelFilter::Off,
+        LogLevel::Error => LevelFilter::Error,
+        LogLevel::Warn => LevelFilter::Warn,
+        LogLevel::Info => LevelFilter::Info,
+        LogLevel::Debug => LevelFilter::Debug,
+        LogLevel::Trace => LevelFilter::Trace,
+    }
+}
+
+/// `GLYPH_LOG` when it names a level, else `log-level`.
+pub(crate) const fn effective_level(env: Option<LevelFilter>, config: LogLevel) -> LevelFilter {
+    match env {
+        Some(level) => level,
+        None => level_filter(config),
     }
 }
 
@@ -168,36 +190,22 @@ fn civil_from_days(days: u64) -> (u64, u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use crate::test_dir::TestDir;
     use std::time::Duration;
 
-    struct TempDir(PathBuf);
+    struct TempDir(TestDir);
 
     impl TempDir {
         fn new() -> Self {
-            static COUNTER: AtomicUsize = AtomicUsize::new(0);
-            let dir = std::env::temp_dir().join(format!(
-                "glyph-log-test-{}-{}",
-                process::id(),
-                COUNTER.fetch_add(1, Ordering::Relaxed)
-            ));
-            let _ = fs::remove_dir_all(&dir);
-            assert!(fs::create_dir_all(&dir).is_ok());
-            Self(dir)
+            Self(TestDir::new("log"))
         }
 
         fn log(&self) -> PathBuf {
-            self.0.join("glyph.log")
+            self.0.path().join("glyph.log")
         }
 
         fn previous(&self) -> PathBuf {
-            self.0.join("glyph.log.1")
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            self.0.path().join("glyph.log.1")
         }
     }
 
@@ -283,14 +291,40 @@ mod tests {
             ("DEBUG", LevelFilter::Debug),
             ("Warn", LevelFilter::Warn),
         ] {
-            assert_eq!(parse_level(Some(OsStr::new(text))), Ok(level), "{text}");
+            assert_eq!(
+                parse_level(Some(OsStr::new(text))),
+                Ok(Some(level)),
+                "{text}"
+            );
         }
     }
 
     #[test]
-    fn parse_unset_or_empty_is_info() {
-        assert_eq!(parse_level(None), Ok(LevelFilter::Info));
-        assert_eq!(parse_level(Some(OsStr::new(""))), Ok(LevelFilter::Info));
+    fn parse_unset_or_empty_is_none() {
+        assert_eq!(parse_level(None), Ok(None));
+        assert_eq!(parse_level(Some(OsStr::new(""))), Ok(None));
+    }
+
+    #[test]
+    fn env_level_beats_config_level() {
+        assert_eq!(
+            effective_level(Some(LevelFilter::Trace), LogLevel::Error),
+            LevelFilter::Trace
+        );
+        assert_eq!(
+            effective_level(Some(LevelFilter::Off), LogLevel::Debug),
+            LevelFilter::Off
+        );
+        for (level, filter) in [
+            (LogLevel::Off, LevelFilter::Off),
+            (LogLevel::Error, LevelFilter::Error),
+            (LogLevel::Warn, LevelFilter::Warn),
+            (LogLevel::Info, LevelFilter::Info),
+            (LogLevel::Debug, LevelFilter::Debug),
+            (LogLevel::Trace, LevelFilter::Trace),
+        ] {
+            assert_eq!(effective_level(None, level), filter);
+        }
     }
 
     #[test]
@@ -368,6 +402,8 @@ mod tests {
     #[test]
     fn open_fails_when_the_dir_is_missing() {
         let dir = TempDir::new();
-        assert!(FileLogger::open(dir.0.join("missing").join("glyph.log"), MAX_BYTES).is_err());
+        assert!(
+            FileLogger::open(dir.0.path().join("missing").join("glyph.log"), MAX_BYTES).is_err()
+        );
     }
 }

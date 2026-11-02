@@ -7,21 +7,103 @@ agrees.
 | File | Holds |
 |---|---|
 | `config.toml` | Editor and UI settings: theme, font, size, tab width, line numbers |
-| `keymap.toml` | Bindings per mode and keymap layer, to command names |
+| `keymap.toml` | Bindings per mode (keymap layers later), to command names |
 | `languages.toml` | File types, grammar, language server and its settings, formatter |
 | `themes/<name>.toml` | Colors and styles by highlight and UI key |
 
 - Location: `$XDG_CONFIG_HOME/glyph/` (fallback and rules in
   [files.md](files.md#paths)); built-in defaults ship in the binary and
-  user files override them.
-- Parsed with `serde` + `toml` (proposed); unknown keys are errors with
-  file, line and key in the message.
-- Validated at startup and on reload. A bad file keeps the last good
-  config and shows the error.
-- Keymaps parse to `(mode, key sequence) → command name`, keeping file
-  and line per binding. `glyph-config` does not know the command
-  registry; `glyph-editor` checks the names and reports unknown ones
-  with that file and line.
+  user files override them. A missing file is no error.
+- Parsed with `serde` + `toml` 1.1 (TOML 1.1, so inline tables may span
+  lines). `glyph-config` parses `&str` and takes the path only as a
+  label; the binary reads the files ([files.md](files.md#config-files)).
+- A bad file is rejected whole: the last good value stays (at start the
+  built-in default) and every problem is logged at `warn` as
+  `<path>:<line>: <fact>`, then `<path> not applied, keeping the
+  previous keymap` (or `settings`). The status bar shows them from
+  S10 / S11; reload while running is S34, which calls the same functions
+  with the last good value.
+- Read at start since [change 010](../plans/changes/010-config-and-keymap.md):
+  `config.toml` and `keymap.toml`. `languages.toml` comes with S20,
+  themes with S22.
+
+## `config.toml`
+
+Kebab-case keys; only keys something reads exist, so any other key is an
+error.
+
+| Key | Values | Default |
+|---|---|---|
+| `log-level` | `off`, `error`, `warn`, `info`, `debug`, `trace` (lower case) | `info` |
+
+`UserConfig::parse(source, path)` derives `serde::Deserialize` with
+`deny_unknown_fields` and reports the first error (serde stops there).
+`toml::de::Error` keeps its key path private, so the key is found by
+locating the error's byte span in a `toml::de::DeTable` of the same
+source, and put before the message unless the message already names it:
+`config.toml:2: log-level: invalid type: integer `3`, expected a
+string`. `UserConfig::apply(&Config)` lays the set values over the
+defaults (`Config::defaults()`).
+
+## `keymap.toml`
+
+One table per mode, one binding per line, the key a key sequence and the
+value a command name:
+
+```toml
+[normal]
+"g h" = "goto_line_start"
+U = "redo"
+u = ""
+```
+
+- Modes: `normal`, `insert`. Per-language and minor-mode layers come
+  with the first feature that needs one.
+- `keymap::parse(source, path) -> Result<KeymapFile, Vec<ConfigError>>`
+  walks `toml::de::DeTable`, whose keys and values carry byte spans,
+  so every binding and mode table keeps file and line (`Location`). A
+  TOML syntax error is reported alone; otherwise every bad mode table,
+  value, key sequence, duplicate and prefix conflict in one pass, in
+  line order.
+- Within one mode a sequence may appear once, however it is spelled
+  (`"C-A-x"` and `"A-C-x"` are the same), and no bound sequence may be a
+  prefix of another (`g` and `g h`): a key cannot both run a command
+  and wait for more. The later line is the error.
+- `""` unbinds: it removes the default binding of exactly that sequence
+  and takes part in the duplicate check only.
+- `KeymapFile::merge(&user)` lays a user file over the defaults per
+  mode: a user binding replaces the default with its sequence and
+  removes the defaults that are its prefix or extend it (binding `g`
+  drops `g h` and `g l`); a mode only the user file has is added.
+- The default keymap is `crates/glyph-config/src/default_keymap.toml`,
+  built in with `include_str!` and parsed by the same code
+  (`keymap::defaults()`); a test proves it parses.
+- `glyph-config` does not know the registry or `Mode`. `glyph-editor`'s
+  `Keymap::resolve(defaults, user, &Registry)` merges, maps mode names
+  to `Mode` and checks every command name; unknown ones are reported
+  with their file and line (`keymap.toml:12: no command named
+  move_wrod`) and the keymap is rejected
+  ([editing-model.md](editing-model.md#keymap)).
+
+### Key notation
+
+`glyph_config::key`: `Key { code: KeyCode, mods: Modifiers }`,
+`KeySequence` (keys separated by single spaces).
+
+- Characters by the character they type: `a`, `A`, `$`, `é`, `-`.
+  Bindings name logical keys; S11 maps key events to them and decides
+  whether non-Latin layouts need a physical-key form.
+- Named keys, lower case: `esc`, `ret`, `tab`, `backspace`, `del`,
+  `ins`, `space`, `left`, `right`, `up`, `down`, `home`, `end`,
+  `pageup`, `pagedown`, `f1` … `f24`. `space` is named because a bare
+  space separates keys.
+- Modifiers `C-` (Ctrl), `A-` (Alt), `S-` (Shift) in any order before
+  the key, each once. `S-` goes only with named keys (`S-tab`); `S-a`
+  is an error saying to write `A`, so one key has one spelling. Super,
+  Hyper and Meta are left to S11.
+- Printing is canonical (modifiers as `C-A-S-`), and parsing what was
+  printed gives the same sequence (property test). Errors, the status
+  bar and the palette show this spelling.
 
 ## Extensibility
 
