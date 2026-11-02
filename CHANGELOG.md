@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-11-02 (untagged)
+
+### Added
+
+- Log file at `$XDG_STATE_HOME/glyph/glyph.log` (default
+  `~/.local/state/glyph/`), rotated to `glyph.log.1` at 1 MiB; stderr
+  when the file cannot be used.
+- `GLYPH_LOG` environment variable sets the log level (`error` to
+  `trace`, or `off`; default `info`).
+- XDG config, state and cache dirs resolved at start.
+
 ## [0.1.1] - 2026-11-02 (untagged)
 
 ### Changed

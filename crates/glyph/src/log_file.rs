@@ -1,0 +1,373 @@
+use std::ffi::OsStr;
+use std::fmt;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::{Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use log::{Level, LevelFilter, Log, Metadata, Record};
+
+pub(crate) const MAX_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug)]
+pub(crate) struct FileLogger {
+    path: PathBuf,
+    max_bytes: u64,
+    state: Mutex<State>,
+}
+
+#[derive(Debug)]
+struct State {
+    file: File,
+    size: u64,
+}
+
+impl FileLogger {
+    pub(crate) fn open(path: PathBuf, max_bytes: u64) -> io::Result<Self> {
+        let mut state = open_append(&path)?;
+        if state.size >= max_bytes {
+            state = rotate(&path)?;
+        }
+        Ok(Self {
+            path,
+            max_bytes,
+            state: Mutex::new(state),
+        })
+    }
+
+    fn write_line(&self, line: &str) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.file.write_all(line.as_bytes()).is_ok() {
+            state.size = state
+                .size
+                .saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
+        }
+        if state.size >= self.max_bytes
+            && let Ok(fresh) = rotate(&self.path)
+        {
+            *state = fresh;
+        }
+    }
+}
+
+impl Log for FileLogger {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        metadata.level() <= log::max_level()
+    }
+
+    fn log(&self, record: &Record<'_>) {
+        if self.enabled(record.metadata()) {
+            self.write_line(&format_record(record));
+        }
+    }
+
+    fn flush(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = state.file.flush();
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct StderrLogger;
+
+impl Log for StderrLogger {
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+        metadata.level() <= log::max_level()
+    }
+
+    fn log(&self, record: &Record<'_>) {
+        if self.enabled(record.metadata()) {
+            let _ = io::stderr()
+                .lock()
+                .write_all(format_record(record).as_bytes());
+        }
+    }
+
+    fn flush(&self) {
+        let _ = io::stderr().flush();
+    }
+}
+
+fn open_append(path: &Path) -> io::Result<State> {
+    let file = OpenOptions::new().create(true).append(true).open(path)?;
+    let size = file.metadata()?.len();
+    Ok(State { file, size })
+}
+
+fn rotate(path: &Path) -> io::Result<State> {
+    let mut previous = path.as_os_str().to_owned();
+    previous.push(".1");
+    fs::rename(path, previous)?;
+    open_append(path)
+}
+
+pub(crate) fn parse_level(value: Option<&OsStr>) -> Result<LevelFilter, String> {
+    match value {
+        None => Ok(LevelFilter::Info),
+        Some(value) if value.is_empty() => Ok(LevelFilter::Info),
+        Some(value) => value
+            .to_str()
+            .and_then(|text| text.parse().ok())
+            .ok_or_else(|| value.to_string_lossy().into_owned()),
+    }
+}
+
+fn format_record(record: &Record<'_>) -> String {
+    format_line(
+        SystemTime::now(),
+        record.level(),
+        process::id(),
+        record.target(),
+        record.args(),
+    )
+}
+
+fn format_line(
+    time: SystemTime,
+    level: Level,
+    pid: u32,
+    target: &str,
+    message: &fmt::Arguments<'_>,
+) -> String {
+    let message = message.to_string();
+    let message = message.trim_end_matches(['\n', '\r']);
+    format!("{} {level} {pid} {target}: {message}\n", timestamp(time))
+}
+
+fn timestamp(time: SystemTime) -> String {
+    let since_epoch = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let secs = since_epoch.as_secs();
+    let (year, month, day) = civil_from_days(secs / 86_400);
+    let of_day = secs % 86_400;
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        of_day / 3600,
+        of_day / 60 % 60,
+        of_day % 60,
+        since_epoch.subsec_millis()
+    )
+}
+
+// Howard Hinnant's civil_from_days, restricted to days on or after 1970-01-01
+// so that all arithmetic stays unsigned.
+fn civil_from_days(days: u64) -> (u64, u64, u64) {
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    (year, month, day)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "glyph-log-test-{}-{}",
+                process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            assert!(fs::create_dir_all(&dir).is_ok());
+            Self(dir)
+        }
+
+        fn log(&self) -> PathBuf {
+            self.0.join("glyph.log")
+        }
+
+        fn previous(&self) -> PathBuf {
+            self.0.join("glyph.log.1")
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn read(path: &Path) -> String {
+        fs::read_to_string(path).unwrap_or_else(|e| format!("<{e}>"))
+    }
+
+    fn at(secs: u64, nanos: u32) -> SystemTime {
+        UNIX_EPOCH + Duration::new(secs, nanos)
+    }
+
+    #[test]
+    fn timestamp_at_epoch() {
+        assert_eq!(timestamp(UNIX_EPOCH), "1970-01-01T00:00:00.000Z");
+    }
+
+    #[test]
+    fn timestamp_on_leap_day() {
+        assert_eq!(
+            timestamp(at(1_709_164_800 + 13 * 3600 + 5 * 60 + 9, 0)),
+            "2024-02-29T13:05:09.000Z"
+        );
+    }
+
+    #[test]
+    fn timestamp_after_century_leap_day() {
+        assert_eq!(timestamp(at(951_868_800, 0)), "2000-03-01T00:00:00.000Z");
+        assert_eq!(
+            timestamp(at(951_868_800 - 86_400, 0)),
+            "2000-02-29T00:00:00.000Z"
+        );
+    }
+
+    #[test]
+    fn timestamp_at_end_of_year() {
+        assert_eq!(timestamp(at(1_704_067_199, 0)), "2023-12-31T23:59:59.000Z");
+        assert_eq!(timestamp(at(1_704_067_200, 0)), "2024-01-01T00:00:00.000Z");
+    }
+
+    #[test]
+    fn timestamp_truncates_milliseconds() {
+        assert_eq!(timestamp(at(1, 999_999_999)), "1970-01-01T00:00:01.999Z");
+        assert_eq!(timestamp(at(0, 1_500_000)), "1970-01-01T00:00:00.001Z");
+    }
+
+    #[test]
+    fn timestamp_before_epoch_is_clamped() {
+        assert_eq!(
+            timestamp(UNIX_EPOCH - Duration::from_secs(5)),
+            "1970-01-01T00:00:00.000Z"
+        );
+    }
+
+    #[test]
+    fn line_has_level_pid_target_and_message() {
+        assert_eq!(
+            format_line(
+                at(0, 0),
+                Level::Warn,
+                42,
+                "glyph::x",
+                &format_args!("a {}", 1)
+            ),
+            "1970-01-01T00:00:00.000Z WARN 42 glyph::x: a 1\n"
+        );
+    }
+
+    #[test]
+    fn line_ends_with_one_newline() {
+        let line = format_line(at(0, 0), Level::Info, 1, "t", &format_args!("m\n\n"));
+        assert_eq!(line, "1970-01-01T00:00:00.000Z INFO 1 t: m\n");
+    }
+
+    #[test]
+    fn parse_every_level() {
+        for (text, level) in [
+            ("error", LevelFilter::Error),
+            ("warn", LevelFilter::Warn),
+            ("info", LevelFilter::Info),
+            ("debug", LevelFilter::Debug),
+            ("trace", LevelFilter::Trace),
+            ("off", LevelFilter::Off),
+            ("DEBUG", LevelFilter::Debug),
+            ("Warn", LevelFilter::Warn),
+        ] {
+            assert_eq!(parse_level(Some(OsStr::new(text))), Ok(level), "{text}");
+        }
+    }
+
+    #[test]
+    fn parse_unset_or_empty_is_info() {
+        assert_eq!(parse_level(None), Ok(LevelFilter::Info));
+        assert_eq!(parse_level(Some(OsStr::new(""))), Ok(LevelFilter::Info));
+    }
+
+    #[test]
+    fn parse_garbage_returns_the_value() {
+        assert_eq!(
+            parse_level(Some(OsStr::new("loud"))),
+            Err("loud".to_owned())
+        );
+        assert_eq!(
+            parse_level(Some(OsStr::new(" info"))),
+            Err(" info".to_owned())
+        );
+    }
+
+    #[test]
+    fn line_is_appended() {
+        let dir = TempDir::new();
+        let logger = FileLogger::open(dir.log(), MAX_BYTES);
+        assert!(logger.is_ok());
+        if let Ok(logger) = logger {
+            logger.write_line("a\n");
+            logger.write_line("b\n");
+        }
+        assert_eq!(read(&dir.log()), "a\nb\n");
+    }
+
+    #[test]
+    fn open_keeps_old_content() {
+        let dir = TempDir::new();
+        assert!(fs::write(dir.log(), "old\n").is_ok());
+        if let Ok(logger) = FileLogger::open(dir.log(), MAX_BYTES) {
+            logger.write_line("new\n");
+        }
+        assert_eq!(read(&dir.log()), "old\nnew\n");
+        assert!(!dir.previous().exists());
+    }
+
+    #[test]
+    fn crossing_the_limit_rotates_and_keeps_writing() {
+        let dir = TempDir::new();
+        if let Ok(logger) = FileLogger::open(dir.log(), 10) {
+            logger.write_line("12345678\n");
+            assert!(!dir.previous().exists());
+            logger.write_line("abc\n");
+            assert_eq!(read(&dir.previous()), "12345678\nabc\n");
+            assert_eq!(read(&dir.log()), "");
+            logger.write_line("x\n");
+        }
+        assert_eq!(read(&dir.log()), "x\n");
+    }
+
+    #[test]
+    fn second_rotation_replaces_previous_file() {
+        let dir = TempDir::new();
+        if let Ok(logger) = FileLogger::open(dir.log(), 4) {
+            logger.write_line("one\n");
+            logger.write_line("two\n");
+            logger.write_line("3\n");
+        }
+        assert_eq!(read(&dir.previous()), "two\n");
+        assert_eq!(read(&dir.log()), "3\n");
+    }
+
+    #[test]
+    fn open_rotates_a_full_file() {
+        let dir = TempDir::new();
+        assert!(fs::write(dir.log(), "0123456789").is_ok());
+        if let Ok(logger) = FileLogger::open(dir.log(), 10) {
+            logger.write_line("new\n");
+        }
+        assert_eq!(read(&dir.previous()), "0123456789");
+        assert_eq!(read(&dir.log()), "new\n");
+    }
+
+    #[test]
+    fn open_fails_when_the_dir_is_missing() {
+        let dir = TempDir::new();
+        assert!(FileLogger::open(dir.0.join("missing").join("glyph.log"), MAX_BYTES).is_err());
+    }
+}

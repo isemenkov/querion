@@ -16,6 +16,7 @@ not a terminal editor.
 | Tree-sitter | [syntax.md](syntax.md) |
 | Language server client | [lsp.md](lsp.md) |
 | Config files, extensibility | [config.md](config.md) |
+| XDG paths, log file | [files.md](files.md) |
 | Threads, runtime, message passing | [concurrency.md](concurrency.md) |
 | Crates, layering, dependencies | [workspace.md](workspace.md) |
 | Tests, benchmarks, mutation testing | [testing.md](testing.md) |

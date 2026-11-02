@@ -1,0 +1,79 @@
+# Files, paths and logging
+
+Where Glyph keeps its files and how it logs. Lives in the binary
+(`crates/glyph`): it reads the environment and writes files, which pure
+crates do not. File safety (atomic saves) comes with S13, recovery files
+and the panic hook with S16. Introduced by
+[change 002](../plans/changes/002-logging-and-paths.md).
+
+## Paths
+
+`Paths::resolve` (`crates/glyph/src/paths.rs`) follows the
+[XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/latest/)
+with std alone (no `dirs` crate):
+
+| Dir | Variable | Fallback |
+|---|---|---|
+| Config | `$XDG_CONFIG_HOME/glyph` | `$HOME/.config/glyph` |
+| State | `$XDG_STATE_HOME/glyph` | `$HOME/.local/state/glyph` |
+| Cache | `$XDG_CACHE_HOME/glyph` | `$HOME/.cache/glyph` |
+
+- A variable counts only if set, non-empty and absolute; relative values
+  are ignored, as the spec says. The same holds for `HOME`.
+- Repeated or trailing separators are normalised (`/s//` → `/s/glyph`).
+- If a dir has neither a valid variable nor a valid `HOME`, `resolve`
+  fails naming the variable; the logger then writes to stderr.
+- `resolve` takes the environment lookup as a function, so tests never
+  read the process environment.
+- The state dir is created on start (`ensure_state_dir`) with mode
+  `0700`, parents included; existing dirs keep their mode.
+
+The config dir is where [config.md](config.md) files live (read from
+S08 on). The cache dir has no users yet.
+
+## Logging
+
+Facade: `log`. Only the binary depends on it now; other crates add the
+edge when they first log. Pure crates may log through the facade, since
+it does no I/O itself.
+
+`FileLogger` (`crates/glyph/src/log_file.rs`):
+
+- File: `<state dir>/glyph.log`, opened for append.
+- Rotation: when the file is at least 1 MiB, at open or after a write,
+  it is renamed to `glyph.log.1` (replacing it) and a new file opened.
+  At most about 2 MiB on disk.
+- Line: `2026-11-02T10:15:03.123Z INFO 12345 glyph: message` — UTC time
+  with milliseconds (truncated), level, pid, target, message, one
+  newline. The date comes from `SystemTime` with Howard Hinnant's
+  `civil_from_days`; no time crate.
+- Each line is one `write_all` under a `Mutex`, no buffering, so lines
+  reach the file before a crash. A poisoned lock is recovered.
+- Level: `GLYPH_LOG` = `error`, `warn`, `info`, `debug`, `trace` or
+  `off`, any case; unset or empty means `info`; another value means
+  `info` plus a warning line naming it.
+- If the state dir or file cannot be used, the same format goes to
+  stderr, after one warning line saying why. Logging never stops the
+  editor starting.
+
+On start `main` logs the version and the log path at `info`, and the
+three dirs at `debug`.
+
+## Open risks
+
+- Writes hit the file on the calling thread (the UI thread later). Fine
+  at current volume; if a change logs per keystroke or frame, move
+  writes to a logger thread.
+- Two instances rotating at once may lose a few lines; the pid shows
+  which instance wrote a line.
+
+## Planned
+
+| Item | Where |
+|---|---|
+| `:log` opens the log in a buffer | S14 |
+| Panic hook logging the panic, recovery files | S16 |
+| Atomic saves | S13 |
+| Per-target filters (`wgpu`, `winit`) | K2 |
+| Log level in `config.toml` | S08 |
+| `tracing` with profiling | S35 |

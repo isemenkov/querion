@@ -11,8 +11,9 @@ agrees.
 | `languages.toml` | File types, grammar, language server and its settings, formatter |
 | `themes/<name>.toml` | Colors and styles by highlight and UI key |
 
-- Location: `$XDG_CONFIG_HOME/glyph/`; built-in defaults ship in the
-  binary and user files override them.
+- Location: `$XDG_CONFIG_HOME/glyph/` (fallback and rules in
+  [files.md](files.md#paths)); built-in defaults ship in the binary and
+  user files override them.
 - Parsed with `serde` + `toml` (proposed); unknown keys are errors with
   file, line and key in the message.
 - Validated at startup and on reload. A bad file keeps the last good

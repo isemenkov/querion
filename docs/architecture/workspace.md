@@ -50,8 +50,11 @@ registry and reports unknown ones with that file and line.
 
 ## Dependencies
 
-None yet beyond the workspace crates. Candidates from research, each
-adopted by its own change plan: `ropey`, `winit`, `wgpu`, `cosmic-text`,
+| Crate | Version | Used by | Why |
+|---|---|---|---|
+| `log` | 0.4.35, feature `std` | `glyph` | Logging facade: smallest option, lets pure crates log without I/O; `tracing` only pays off with profiling (S35). `std` is needed for `set_boxed_logger`. The file logger itself is own code ([files.md](files.md)) |
+
+Candidates from research, each adopted by its own change plan: `ropey`, `winit`, `wgpu`, `cosmic-text`,
 `tree-sitter`, `smol`, `serde` / `serde_json`, `lsp-types`, `toml`,
 `proptest`, `insta`.
 
