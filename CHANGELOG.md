@@ -4,6 +4,12 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.16] - 2026-11-03 (untagged)
+
+### Changed
+
+- Glyph is licensed under MIT only; the Apache-2.0 option is dropped.
+
 ## [0.1.15] - 2026-11-03 (untagged)
 
 ### Added
