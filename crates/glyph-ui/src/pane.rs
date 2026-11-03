@@ -4,7 +4,7 @@ use glyph_core::{Range, RopeSlice};
 use glyph_editor::{Editor, Mode, ViewId, cursor_position};
 use glyph_render::{Carets, Layer, Quad, Rect, Rgba, TextRun};
 
-use crate::component::{Component, Frame, Size, is_empty, push_clipped};
+use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
 use crate::lines::{Lines, Shaped};
 
 const PADDING: (f32, f32) = (8.0, 4.0);
@@ -117,12 +117,46 @@ impl Component for EditorPane {
                 frame.theme.secondary_cursor
             };
             let pos = cursor_position(text, range);
-            if insert {
-                rows.bar(pos, color, &mut layer.over);
+            let (rect, quads) = if insert {
+                (rows.bar(pos), &mut layer.over)
             } else {
-                rows.block(pos, color, frame.cell_width, &mut layer.under);
+                (rows.block(pos, frame.cell_width), &mut layer.under)
+            };
+            if let Some(rect) = rect {
+                push_clipped(quads, rect, color, area);
             }
         }
+    }
+
+    /// The primary cursor's block or bar, cut to the pane; `None` when the
+    /// view is not focused or the cursor is outside the pane.
+    fn caret(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+    ) -> Option<Rect> {
+        if editor.focused() != self.view || is_empty(area) {
+            return None;
+        }
+        let text = text_of(editor, self.view)?;
+        let view = editor.view(self.view).ok()?;
+        let rows = Rows {
+            text,
+            shaped,
+            top: view.top(),
+            origin: (area.x + PADDING.0, area.y + PADDING.1),
+            line_height: frame.line_height,
+            clip: area,
+        };
+        let pos = cursor_position(text, view.selection().primary());
+        let rect = if editor.mode() == Mode::Insert {
+            rows.bar(pos)
+        } else {
+            rows.block(pos, frame.cell_width)
+        }?;
+        clipped(rect, area)
     }
 }
 
@@ -184,15 +218,17 @@ impl Rows<'_> {
         })
     }
 
-    fn span(&self, row: &Row, x1: f32, x2: f32, color: Rgba, quads: &mut Vec<Quad>) {
-        let left = x1.min(x2);
-        let rect = Rect::new(
-            self.origin.0 + left,
+    fn rect(&self, row: &Row, x1: f32, x2: f32) -> Rect {
+        Rect::new(
+            self.origin.0 + x1.min(x2),
             row.y,
             (x2 - x1).abs(),
             self.line_height,
-        );
-        push_clipped(quads, rect, color, self.clip);
+        )
+    }
+
+    fn span(&self, row: &Row, x1: f32, x2: f32, color: Rgba, quads: &mut Vec<Quad>) {
+        push_clipped(quads, self.rect(row, x1, x2), color, self.clip);
     }
 
     /// Ranges longer than one grapheme, line by line; a selected line
@@ -224,10 +260,8 @@ impl Rows<'_> {
     }
 
     /// Over the grapheme at `pos`, or one cell on a line break or the end.
-    fn block(&self, pos: usize, color: Rgba, cell: f32, quads: &mut Vec<Quad>) {
-        let Some(row) = self.row(self.text.char_to_line(pos)) else {
-            return;
-        };
+    fn block(&self, pos: usize, cell: f32) -> Option<Rect> {
+        let row = self.row(self.text.char_to_line(pos))?;
         let x1 = row.x(pos);
         let x2 = if pos < row.content_end {
             row.x(next_grapheme_boundary(self.text, pos).min(row.content_end))
@@ -235,15 +269,13 @@ impl Rows<'_> {
             x1 + cell
         };
         let x2 = if (x2 - x1).abs() > 0.0 { x2 } else { x1 + cell };
-        self.span(&row, x1, x2, color, quads);
+        Some(self.rect(&row, x1, x2))
     }
 
-    fn bar(&self, pos: usize, color: Rgba, quads: &mut Vec<Quad>) {
-        let Some(row) = self.row(self.text.char_to_line(pos)) else {
-            return;
-        };
+    fn bar(&self, pos: usize) -> Option<Rect> {
+        let row = self.row(self.text.char_to_line(pos))?;
         let x = row.x(pos);
-        self.span(&row, x, x + BAR_WIDTH, color, quads);
+        Some(self.rect(&row, x, x + BAR_WIDTH))
     }
 }
 

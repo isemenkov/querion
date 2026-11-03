@@ -42,7 +42,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .collect();
     let commands: BTreeSet<&str> = editor.registry().iter().map(|c| c.name).collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 19);
+    assert_eq!(keymap.len(), 29);
 }
 
 #[test]
@@ -146,5 +146,30 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(19));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(29));
+}
+
+#[test]
+fn normal_mode_bindings_cannot_start_with_a_digit() {
+    assert_eq!(
+        resolve("[normal]\nh = \"undo\"\n5 = \"redo\"\n\"0 x\" = \"undo\"\n").err(),
+        Some(vec![
+            format!("{USER}:3: 5 is the count prefix in normal mode"),
+            format!("{USER}:4: 0 is the count prefix in normal mode"),
+        ])
+    );
+    let keymap = resolve("[normal]\n\"g 5\" = \"undo\"\nC-5 = \"redo\"\n[insert]\n5 = \"undo\"\n");
+    let keymap = keymap.unwrap_or_default();
+    assert_eq!(
+        keymap.lookup(Mode::Normal, &keys("g 5")),
+        Lookup::Command("undo")
+    );
+    assert_eq!(
+        keymap.lookup(Mode::Normal, &keys("C-5")),
+        Lookup::Command("redo")
+    );
+    assert_eq!(
+        keymap.lookup(Mode::Insert, &keys("5")),
+        Lookup::Command("undo")
+    );
 }

@@ -1,6 +1,7 @@
 mod app;
 mod blink;
 mod config_files;
+mod keys;
 mod log_file;
 mod paths;
 mod sample;
@@ -50,7 +51,7 @@ fn main() {
             None
         }
     };
-    if let Err(message) = app::run(started, forced, &loaded.config) {
+    if let Err(message) = app::run(started, forced, &loaded.config, editor, loaded.keymap) {
         error!("{message}");
         eprintln!("glyph: {message}");
         log::logger().flush();

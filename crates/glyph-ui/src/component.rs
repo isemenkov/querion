@@ -50,19 +50,32 @@ pub trait Component: fmt::Debug {
         shaped: &Shaped<'_>,
         layer: &mut Layer,
     );
+
+    /// Where the focused view's primary cursor is drawn, if this
+    /// component shows it, for the input method to place its popup.
+    fn caret(
+        &self,
+        _editor: &Editor,
+        _area: Rect,
+        _frame: &Frame<'_>,
+        _shaped: &Shaped<'_>,
+    ) -> Option<Rect> {
+        None
+    }
 }
 
 /// `rect` cut to `clip`; nothing when they do not overlap.
-pub(crate) fn push_clipped(quads: &mut Vec<Quad>, rect: Rect, color: Rgba, clip: Rect) {
+pub(crate) fn clipped(rect: Rect, clip: Rect) -> Option<Rect> {
     let left = rect.x.max(clip.x);
     let top = rect.y.max(clip.y);
     let right = (rect.x + rect.width).min(clip.x + clip.width);
     let bottom = (rect.y + rect.height).min(clip.y + clip.height);
-    if right > left && bottom > top {
-        quads.push(Quad {
-            rect: Rect::new(left, top, right - left, bottom - top),
-            color,
-        });
+    (right > left && bottom > top).then(|| Rect::new(left, top, right - left, bottom - top))
+}
+
+pub(crate) fn push_clipped(quads: &mut Vec<Quad>, rect: Rect, color: Rgba, clip: Rect) {
+    if let Some(rect) = clipped(rect, clip) {
+        quads.push(Quad { rect, color });
     }
 }
 

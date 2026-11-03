@@ -7,8 +7,8 @@ use crate::lines::{Lines, Shaped};
 const PADDING: (f32, f32) = (8.0, 2.0);
 const SCRATCH: &str = "[scratch]";
 
-/// One row at the bottom: mode and file on the left, cursor position and
-/// line ending on the right, for the focused view.
+/// One row at the bottom: mode and file on the left; pending keys, cursor
+/// position and line ending on the right, for the focused view.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StatusBar;
 
@@ -40,10 +40,13 @@ impl StatusBar {
         let line = text.char_to_line(pos) + 1;
         let column = grapheme_column(text, pos) + 1;
         let ending = document.line_ending().name();
-        (
-            format!("{mode}  {file}"),
-            format!("{line}:{column}  {ending}"),
-        )
+        let pending = editor.pending();
+        let right = if pending.is_empty() {
+            format!("{line}:{column}  {ending}")
+        } else {
+            format!("{pending}  {line}:{column}  {ending}")
+        };
+        (format!("{mode}  {file}"), right)
     }
 }
 

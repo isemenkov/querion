@@ -33,7 +33,13 @@ lines), `lines` (text to shape), `render` (quads and text runs into
 one `Layer`, with the lines shaped), all taking a `Frame` (window
 size, line height, cell width, cursor visibility, theme). `render`
 is split from `lines` because x positions exist only after the shared
-shaping pass. `handle_event` comes with key events (S11). Components
+shaping pass. `caret` (default `None`) gives the focused view's
+primary cursor rectangle after `render`; `Compositor::caret()` keeps
+the last frame's for the input method's cursor area. There is no
+`handle_event` yet: the binary sends keys to `Editor::key`
+([editing-model.md](editing-model.md#keymap)), since the pane has no
+input of its own; the minibuffer (S14) is the first component that
+does and decides its shape. Components
 keep only UI state (hover, input text); document and view state,
 scroll position included, comes from `glyph-editor`, which `glyph-ui`
 reads but does not change. `EditorPane` draws the scroll position its
@@ -51,9 +57,10 @@ places come from `glyph_editor::cursor_position`, x from `Carets`. No
 horizontal scroll yet: a cursor past the right edge is not shown.
 
 `StatusBar` (since change 015): left the mode (`NOR` / `INS`) and the
-file name (`[scratch]` without a path), right `line:column` of the
-primary cursor (1-based, column in graphemes) and `LF` / `CRLF`, for
-the focused view.
+file name (`[scratch]` without a path), right the pending count and
+keys when there are any (`2`, `g`, `3 g`, since change 016), then
+`line:column` of the primary cursor (1-based, column in graphemes) and
+`LF` / `CRLF`, for the focused view.
 
 ## Components
 

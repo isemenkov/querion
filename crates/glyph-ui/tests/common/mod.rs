@@ -1,8 +1,11 @@
 use std::fmt::Write;
 use std::path::PathBuf;
+use std::time::Instant;
 
+use glyph_config::KeySequence;
+use glyph_config::keymap::{self, KeymapFile};
 use glyph_core::{Rope, Selection};
-use glyph_editor::{Editor, Mode};
+use glyph_editor::{Editor, KeyPress, Keymap, Mode};
 use glyph_render::{Quad, Rect, Rgba, Scene, TextSettings, TextSystem};
 use glyph_ui::{Compositor, EditorPane, FrameInput, StatusBar, Theme};
 
@@ -69,6 +72,30 @@ impl Case {
     pub(crate) fn mode(mut self, mode: Mode) -> Self {
         self.editor.set_mode(mode);
         self
+    }
+
+    /// Presses `keys`, in key notation, through the built-in keymap.
+    pub(crate) fn keys(mut self, keys: &str) -> Self {
+        let keymap = Keymap::resolve(
+            &keymap::defaults(),
+            &KeymapFile::default(),
+            self.editor.registry(),
+        )
+        .unwrap_or_else(|err| panic!("{err:?}"));
+        self.editor.set_keymap(keymap);
+        let sequence = KeySequence::parse(keys).unwrap_or_else(|err| panic!("{err}"));
+        for &key in sequence.keys() {
+            self.editor
+                .key(&KeyPress::new(key), Instant::now())
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+        self
+    }
+
+    /// The primary cursor's rectangle after a frame, as the dump prints it.
+    pub(crate) fn caret(&mut self) -> Option<String> {
+        self.scene(true);
+        self.compositor.caret().map(rect)
     }
 
     pub(crate) fn scene(&mut self, cursor_visible: bool) -> Scene {

@@ -57,7 +57,9 @@ top visible line highlighted and a blinking block cursor over its first
 cell; since change 015 (S10) it shows the sample as a scratch document
 through the compositor ([ui.md](ui.md#compositor)): `j` / `k` move the
 cursor and the view follows it, `i` / `Esc` switch modes and insert
-mode types text (stand-in keys until the keymap drives input, S11).
+mode types text; since change 016 (S11) keys go through the keymap
+([editing-model.md](editing-model.md#keymap)), key repeats like
+presses.
 
 - Draws only on `WindowEvent::RedrawRequested`; anything that changes
   the picture calls `request_redraw`. `ControlFlow::Wait`, or
@@ -355,7 +357,7 @@ Findings:
 
 | Area | Plan |
 |---|---|
-| IME | Locus offers `text-input-v3` when `input.input_method` is on and an input method (e.g. fcitx5) runs; with the default config there is no IME. Glyph needs nothing more from Locus: S11 wires the `winit` IME events (cursor rectangle every frame); preedit and commit handling is a later step. |
+| IME | Locus offers `text-input-v3` when `input.input_method` is on and an input method (e.g. fcitx5) runs; with the default config there is no IME. Glyph needs nothing more from Locus. Since change 016 the `winit` IME is allowed in insert mode only (in normal mode it would route command keys through the input method), `Ime::Commit` goes to `insert_text`, and the cursor area is set from `Compositor::caret()` after a frame when it moved. Preedit is ignored until a later step draws it. |
 | Clipboard | `winit` has no clipboard API. Wayland only, so `smithay-clipboard` (data device + primary selection) is the candidate; chosen in a plan. |
 | Decorations | None drawn; Locus draws borders. |
 | Accessibility | AccessKit (`accesskit_winit`) is the likely route; validate with a spike. |

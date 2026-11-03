@@ -4,6 +4,29 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.14] - 2026-11-03 (untagged)
+
+### Added
+
+- Keys run commands through the keymap, so the built-in bindings and a
+  user `keymap.toml` take effect in the window.
+- A count before a normal-mode key repeats its command (`3j`); counts
+  stop at 100 000.
+- Key sequences such as `g h` wait for their next key; a key that
+  completes no binding cancels them.
+- The status bar shows the pending count and keys.
+- Arrow keys move in normal and insert mode; `home` and `end` work in
+  insert mode.
+- Non-Latin layouts reach normal-mode bindings and `C-` keys through
+  the key at the same place on a US layout.
+- Text committed by an input method is typed in insert mode, and the
+  input method is told where the cursor is.
+
+### Changed
+
+- A normal-mode binding that starts with a digit is rejected, since
+  digits there are the count.
+
 ## [0.1.13] - 2026-11-03 (untagged)
 
 ### Added

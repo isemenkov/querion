@@ -4,19 +4,20 @@ use std::time::Instant;
 
 use glyph_config::Config;
 use glyph_core::Rope;
-use glyph_editor::{Editor, Invocation, Mode};
-use glyph_render::{Drawn, Gpu, Renderer, TextSettings, TextSystem, Viewport, WindowSurface};
+use glyph_editor::{Editor, Keymap, Mode};
+use glyph_render::{Drawn, Gpu, Rect, Renderer, TextSettings, TextSystem, Viewport, WindowSurface};
 use glyph_ui::{Compositor, EditorPane, FrameInput, StatusBar, Theme};
 use log::{debug, info, warn};
 use wgpu::PresentMode;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, KeyEvent, WindowEvent};
+use winit::dpi::{LogicalPosition, LogicalSize};
+use winit::event::{ElementState, Ime, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
 use crate::blink::Blink;
-use crate::sample;
+use crate::{keys, sample};
 
 const LINE_HEIGHT_FACTOR: f32 = 1.43;
 const TAB_WIDTH: u16 = 4;
@@ -25,10 +26,12 @@ pub(crate) fn run(
     started: Instant,
     forced: Option<PresentMode>,
     config: &Config,
+    editor: Editor,
+    keymap: Keymap,
 ) -> Result<(), String> {
     let event_loop =
         EventLoop::new().map_err(|e| format!("cannot connect to the Wayland display: {e}"))?;
-    let (editor, compositor) = sample_editor();
+    let (editor, compositor) = sample_editor(editor, keymap);
     let mut app = App {
         started,
         forced,
@@ -37,6 +40,8 @@ pub(crate) fn run(
         blink: Blink::new(Instant::now()),
         editor,
         compositor,
+        modifiers: ModifiersState::empty(),
+        ime: ImeState::default(),
         key_at: None,
         first_frame_shown: false,
         fatal: None,
@@ -77,8 +82,8 @@ pub(crate) fn parse_present_mode(value: Option<&OsStr>) -> Result<Option<Present
 
 /// The compiled-in sample as a scratch document in the focused view, shown
 /// by a pane and a status bar.
-fn sample_editor() -> (Editor, Compositor) {
-    let mut editor = Editor::with_builtin_commands();
+fn sample_editor(mut editor: Editor, keymap: Keymap) -> (Editor, Compositor) {
+    editor.set_keymap(keymap);
     let empty = editor.focused_view().document();
     let document = editor.open_document(Rope::from_str(&sample::text()), None);
     let view = editor.open_view(document);
@@ -91,24 +96,6 @@ fn sample_editor() -> (Editor, Compositor) {
     (editor, compositor)
 }
 
-/// Stand-in keys until the keymap maps them.
-pub(crate) fn stand_in_command(mode: Mode, key: &Key) -> Option<&'static str> {
-    match (mode, key.as_ref()) {
-        (Mode::Normal, Key::Character("j")) => Some("move_line_down"),
-        (Mode::Normal, Key::Character("k")) => Some("move_line_up"),
-        (Mode::Normal, Key::Character("i")) => Some("insert_mode"),
-        (Mode::Insert, Key::Named(NamedKey::Escape)) => Some("normal_mode"),
-        _ => None,
-    }
-}
-
-/// The text a key types in insert mode; none for control characters.
-pub(crate) fn typed(mode: Mode, text: Option<&str>) -> Option<&str> {
-    text.filter(|text| {
-        mode == Mode::Insert && !text.is_empty() && !text.chars().any(char::is_control)
-    })
-}
-
 #[derive(Debug)]
 struct App {
     started: Instant,
@@ -118,9 +105,18 @@ struct App {
     blink: Blink,
     editor: Editor,
     compositor: Compositor,
+    modifiers: ModifiersState,
+    ime: ImeState,
     key_at: Option<Instant>,
     first_frame_shown: bool,
     fatal: Option<String>,
+}
+
+/// What the window was last told about the input method.
+#[derive(Debug, Default)]
+struct ImeState {
+    allowed: bool,
+    area: Option<Rect>,
 }
 
 #[derive(Debug)]
@@ -169,16 +165,34 @@ impl App {
     }
 
     fn key(&mut self, event: &KeyEvent, now: Instant) {
-        let mode = self.editor.mode();
-        if let Some(name) = stand_in_command(mode, &event.logical_key) {
-            if let Err(error) = self.editor.run(name, Invocation::new(now)) {
-                warn!("{name}: {error}");
-            }
-        } else if let Some(text) = typed(mode, event.text.as_deref())
-            && let Err(error) = self.editor.insert_text(text, now)
-        {
-            warn!("typing: {error}");
+        let Some(press) = keys::press(
+            &event.logical_key,
+            event.physical_key,
+            event.text.as_deref(),
+            self.modifiers,
+        ) else {
+            return;
+        };
+        if let Err(error) = self.editor.key(&press, now) {
+            warn!("{}: {error}", press.key);
         }
+    }
+
+    fn after_input(&mut self, now: Instant) {
+        self.key_at.get_or_insert(now);
+        self.blink.on_input(now);
+        let Some(running) = &self.running else {
+            return;
+        };
+        let allowed = self.editor.mode() == Mode::Insert;
+        if allowed != self.ime.allowed {
+            running.window.set_ime_allowed(allowed);
+            self.ime = ImeState {
+                allowed,
+                area: None,
+            };
+        }
+        running.window.request_redraw();
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
@@ -202,6 +216,17 @@ impl App {
         let scene = self
             .compositor
             .frame(&self.editor, &mut running.text, input);
+        let caret = self.compositor.caret();
+        if self.ime.allowed
+            && caret != self.ime.area
+            && let Some(rect) = caret
+        {
+            running.window.set_ime_cursor_area(
+                LogicalPosition::new(rect.x, rect.y),
+                LogicalSize::new(rect.width, rect.height),
+            );
+            self.ime.area = caret;
+        }
         let stats = self.compositor.stats();
         let prepared = running.renderer.prepare(
             &running.gpu,
@@ -305,14 +330,18 @@ impl ApplicationHandler for App {
                     running.window.request_redraw();
                 }
             }
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let now = Instant::now();
-                self.key_at.get_or_insert(now);
                 self.key(&event, now);
-                self.blink.on_input(now);
-                if let Some(running) = &self.running {
-                    running.window.request_redraw();
+                self.after_input(now);
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                let now = Instant::now();
+                if let Err(error) = self.editor.insert_text(&text, now) {
+                    warn!("input method: {error}");
                 }
+                self.after_input(now);
             }
             WindowEvent::Occluded(occluded) => debug!("window occluded {occluded}"),
             _ => {}
@@ -365,35 +394,11 @@ mod tests {
     }
 
     #[test]
-    fn stand_in_keys_run_commands() {
-        let n = Mode::Normal;
-        let i = Mode::Insert;
-        let ch = |c: &str| Key::Character(c.into());
-        let esc = Key::Named(NamedKey::Escape);
-        assert_eq!(stand_in_command(n, &ch("j")), Some("move_line_down"));
-        assert_eq!(stand_in_command(n, &ch("k")), Some("move_line_up"));
-        assert_eq!(stand_in_command(n, &ch("i")), Some("insert_mode"));
-        assert_eq!(stand_in_command(i, &esc), Some("normal_mode"));
-        assert_eq!(stand_in_command(i, &ch("j")), None);
-        assert_eq!(stand_in_command(n, &esc), None);
-        assert_eq!(stand_in_command(n, &ch("x")), None);
-    }
-
-    #[test]
-    fn insert_mode_types_printable_text_only() {
-        assert_eq!(typed(Mode::Insert, Some("a")), Some("a"));
-        assert_eq!(typed(Mode::Insert, Some(" ")), Some(" "));
-        assert_eq!(typed(Mode::Insert, Some("é")), Some("é"));
-        assert_eq!(typed(Mode::Insert, Some("\r")), None);
-        assert_eq!(typed(Mode::Insert, Some("\u{1b}")), None);
-        assert_eq!(typed(Mode::Insert, Some("")), None);
-        assert_eq!(typed(Mode::Insert, None), None);
-        assert_eq!(typed(Mode::Normal, Some("a")), None);
-    }
-
-    #[test]
     fn sample_editor_shows_the_sample_in_a_scratch_view() {
-        let (editor, _) = sample_editor();
+        let editor = Editor::with_builtin_commands();
+        let keymap = crate::config_files::builtin_keymap(editor.registry());
+        let (editor, _) = sample_editor(editor, keymap);
+        assert!(!editor.keymap().is_empty());
         assert_eq!(editor.documents().count(), 1);
         let document = editor.focused_document();
         assert!(document.path().is_none());

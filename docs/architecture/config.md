@@ -20,8 +20,9 @@ agrees.
 - A bad file is rejected whole: the last good value stays (at start the
   built-in default) and every problem is logged at `warn` as
   `<path>:<line>: <fact>`, then `<path> not applied, keeping the
-  previous keymap` (or `settings`). The status bar shows them from
-  S10 / S11; reload while running is S34, which calls the same functions
+  previous keymap` (or `settings`). They stay in the log until the
+  minibuffer brings a message area to the status bar (S14); reload
+  while running is S34, which calls the same functions
   with the last good value.
 - Read at start since [change 010](../plans/changes/010-config-and-keymap.md):
   `config.toml` and `keymap.toml`. `languages.toml` and themes come
@@ -100,16 +101,26 @@ u = ""
 `KeySequence` (keys separated by single spaces).
 
 - Characters by the character they type: `a`, `A`, `$`, `é`, `-`.
-  Bindings name logical keys; S11 maps key events to them and decides
-  whether non-Latin layouts need a physical-key form.
+  Bindings name logical keys. The binary (`crates/glyph/src/keys.rs`,
+  change [016](../plans/changes/016-keyboard-input.md)) maps a `winit`
+  key event to the character of its logical key with Shift folded in.
+  For a non-ASCII character it adds a fallback, the US-QWERTY character
+  of the physical key (with Shift), tried when the character finds no
+  binding and does not type text, so a Russian layout reaches `j` with
+  `о` and `C-x` with `C-ч` and needs no physical-key notation. Latin
+  layouts (Dvorak, French) never reach it. `winit` does not expose the
+  xkb keymap, so the fallback is a fixed table, not the layout's first
+  group.
 - Named keys, lower case: `esc`, `ret`, `tab`, `backspace`, `del`,
   `ins`, `space`, `left`, `right`, `up`, `down`, `home`, `end`,
   `pageup`, `pagedown`, `f1` … `f24`. `space` is named because a bare
   space separates keys.
 - Modifiers `C-` (Ctrl), `A-` (Alt), `S-` (Shift) in any order before
   the key, each once. `S-` goes only with named keys (`S-tab`); `S-a`
-  is an error saying to write `A`, so one key has one spelling. Super,
-  Hyper and Meta are left to S11.
+  is an error saying to write `A`, so one key has one spelling. There is
+  no Super, Hyper or Meta: key events with Super held are ignored,
+  since Locus binds Super globally. Dead keys type nothing until xkb
+  composes them; keys with no name here are ignored.
 - Printing is canonical (modifiers as `C-A-S-`), and parsing what was
   printed gives the same sequence (property test). Errors, the status
   bar and the palette show this spelling.

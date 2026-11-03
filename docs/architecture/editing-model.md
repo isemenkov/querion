@@ -147,8 +147,8 @@ key bindings are in the [keymap](#keymap) section.
 every cursor of the focused view in insert mode and leaves gaps after
 it; it is not a command and does not seal, so typing stays one undo
 step until a pause or a command. Outside insert mode, or for empty
-text, it changes nothing and returns false. The keymap (S11) sends
-unbound text here. Newline and `o` insert `\n` until documents carry a
+text, it changes nothing and returns false. Key dispatch sends unbound
+text here ([keymap](#keymap)); so does an input method's commit. Newline and `o` insert `\n` until documents carry a
 line ending (S13).
 
 ## Keymap
@@ -162,9 +162,37 @@ command name, reporting unknown ones with file and line
 ([config.md](config.md#keymaptoml)). `Keymap::lookup(mode, &[Key])`
 gives `Command(name)`, `Prefix` (the keys start a longer binding,
 found as the next key in the map) or `None` (also for no keys and for
-keys past any binding). Key events reach it from S11, which adds the
-count prefix, the pending-sequence timeout and sending unbound text to
-`insert_text`.
+keys past any binding). Since change
+[016](../plans/changes/016-keyboard-input.md) the resolve also rejects
+a normal-mode binding whose first key is an unmodified digit
+(`keymap.toml:3: 5 is the count prefix in normal mode`); digits later
+in a sequence stay bindable.
+
+**Key dispatch** (`glyph_editor::input`, change 016). The `Editor`
+holds the `Keymap` (`set_keymap`) and the pending input, a count and
+keys (`Editor::pending`, shown by the status bar).
+`Editor::key(&KeyPress { key, fallback, text }, now)`:
+
+- Normal mode, no keys pending: an unmodified digit starts or extends
+  the count; `0` only extends it. The count saturates at `MAX_COUNT`
+  (100 000), since commands loop `count` times on the UI thread.
+- Otherwise the key joins the pending keys and is looked up: `Command`
+  runs it with the count and clears the pending input, `Prefix` waits
+  for the next key.
+- Unbound, in insert mode, as the first key, without `C-` or `A-`: its
+  printable text goes to `insert_text`.
+- Otherwise the `fallback` (the key at the same place on a US layout,
+  for non-Latin layouts, [config.md](config.md#key-notation)) replaces
+  the key and is looked up the same way; if that is unbound too, the
+  key and the pending input are dropped, so `g esc` cancels without
+  running `esc`.
+- A mode change, a focus change or `set_keymap` clears the pending
+  input.
+
+There is no pending-sequence timeout: the keymap forbids a binding
+that is a prefix of another, so a timeout would disambiguate nothing
+(Helix has none either). Pending keys wait, shown in the status bar,
+until the next key completes or cancels them.
 
 Built-in bindings (`crates/glyph-config/src/default_keymap.toml`); a
 test checks they resolve against `Editor::with_builtin_commands()` and
@@ -172,7 +200,7 @@ that every built-in command has one:
 
 | Mode | Keys | Command |
 |---|---|---|
-| normal | `h` `j` `k` `l` | `move_char_left`, `move_line_down`, `move_line_up`, `move_char_right` |
+| normal | `h` `j` `k` `l`, `left` `down` `up` `right` | `move_char_left`, `move_line_down`, `move_line_up`, `move_char_right` |
 | normal | `home`, `g h` / `end`, `g l` | `goto_line_start` / `goto_line_end` |
 | normal | `i` `a` `o` | `insert_mode`, `append_mode`, `open_below` |
 | normal | `d` | `delete_selection` |
@@ -180,10 +208,13 @@ that every built-in command has one:
 | normal, insert | `esc` | `normal_mode` |
 | insert | `backspace` / `del` | `delete_char_backward` / `delete_char_forward` |
 | insert | `ret` | `insert_newline` |
+| insert | `left` `down` `up` `right` | `move_char_left`, `move_line_down`, `move_line_up`, `move_char_right` |
+| insert | `home` / `end` | `goto_line_start` / `goto_line_end` |
 
 Line start and end follow Helix (`g h`, `g l`, `home`, `end`), not Vim
 `0` / `$`: `0` would collide with the count prefix. Redo is `U`, leaving
-`C-r` for registers (S15). Insert-mode arrows come with S11.
+`C-r` for registers (S15). An insert-mode arrow between typed text
+splits the undo step, as any command does.
 
 ## Discoverability
 

@@ -10,6 +10,8 @@ use crate::commands;
 use crate::cursor;
 use crate::document::{Document, DocumentId};
 use crate::error::EditorError;
+use crate::input::{Action, KeyPress, Pending};
+use crate::keymap::Keymap;
 use crate::mode::Mode;
 use crate::request::Request;
 use crate::view::{View, ViewId};
@@ -29,6 +31,8 @@ pub struct Editor {
     focused: ViewId,
     mode: Mode,
     registry: Registry,
+    keymap: Keymap,
+    pending: Pending,
     requests: Vec<Request>,
     next_document: u32,
     next_view: u32,
@@ -52,6 +56,8 @@ impl Editor {
             focused: view,
             mode: Mode::Normal,
             registry: Registry::default(),
+            keymap: Keymap::default(),
+            pending: Pending::default(),
             requests: Vec::new(),
             next_document: 1,
             next_view: 1,
@@ -192,15 +198,61 @@ impl Editor {
         if id != self.focused {
             self.seal_focused();
             self.focused = id;
+            self.pending.clear();
         }
         Ok(())
     }
 
-    /// Changing the mode seals the focused document's history.
+    /// Changing the mode seals the focused document's history and drops
+    /// the pending keys.
     pub fn set_mode(&mut self, mode: Mode) {
         if mode != self.mode {
             self.seal_focused();
             self.mode = mode;
+            self.pending.clear();
+        }
+    }
+
+    #[must_use]
+    pub const fn keymap(&self) -> &Keymap {
+        &self.keymap
+    }
+
+    /// Drops the pending keys.
+    pub fn set_keymap(&mut self, keymap: Keymap) {
+        self.keymap = keymap;
+        self.pending.clear();
+    }
+
+    /// The count and keys typed so far towards a binding.
+    #[must_use]
+    pub const fn pending(&self) -> &Pending {
+        &self.pending
+    }
+
+    /// One key press. In normal mode with no keys pending, digits make up
+    /// the count. Other keys join the pending keys and are looked up in
+    /// the keymap: a command runs with the count, a prefix waits for the
+    /// next key. An unbound key types its text in insert mode when it is
+    /// the first key and has no `C-` or `A-`; otherwise its fallback is
+    /// tried, and if that is unbound too the key and the pending input
+    /// are dropped.
+    ///
+    /// # Errors
+    ///
+    /// As `run` and `insert_text`.
+    pub fn key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
+        match self.pending.feed(&self.keymap, self.mode, press) {
+            Action::Run { name, count } => self.run(
+                name,
+                Invocation {
+                    count,
+                    register: None,
+                    now,
+                },
+            ),
+            Action::Type(text) => self.insert_text(text, now).map(|_| ()),
+            Action::Wait | Action::Drop => Ok(()),
         }
     }
 
@@ -369,6 +421,7 @@ impl Editor {
             && let Some(&id) = self.views.keys().next_back()
         {
             self.focused = id;
+            self.pending.clear();
         }
     }
 

@@ -24,6 +24,7 @@ pub struct Compositor {
     lines: Lines,
     ranges: Vec<Range<usize>>,
     stats: ShapeStats,
+    caret: Option<Rect>,
 }
 
 impl Compositor {
@@ -48,6 +49,13 @@ impl Compositor {
     #[must_use]
     pub const fn stats(&self) -> ShapeStats {
         self.stats
+    }
+
+    /// The primary cursor's rectangle in the last `frame`, in logical
+    /// pixels; `None` when no component showed it.
+    #[must_use]
+    pub const fn caret(&self) -> Option<Rect> {
+        self.caret
     }
 
     /// Every component's view with the lines that fit it in this layout.
@@ -75,6 +83,7 @@ impl Compositor {
             self.ranges.push(start..self.lines.len());
         }
         self.stats = text.shape_visible(self.lines.iter());
+        let mut caret = None;
         let layers = self
             .components
             .iter()
@@ -84,9 +93,13 @@ impl Compositor {
                 let mut layer = Layer::default();
                 let shaped = Shaped::new(text, range.clone());
                 component.render(editor, area, &frame, &shaped, &mut layer);
+                if caret.is_none() {
+                    caret = component.caret(editor, area, &frame, &shaped);
+                }
                 layer
             })
             .collect();
+        self.caret = caret;
         Scene {
             background: self.theme.background,
             layers,
