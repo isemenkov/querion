@@ -52,11 +52,17 @@ replaced images (`docker compose rm -f`, `docker image prune -f
 --filter label=com.docker.compose.project=glyph`); never other
 projects' containers or any volume.
 
-When a task is finished, every time: clear the rebuildable cache,
-`docker compose run --rm dev sh -c 'rm -rf /home/dev/target/*/incremental'`.
+When a task that built is finished, every time: clear the rebuildable
+cache, `docker compose run --rm dev sh -c 'rm -rf /home/dev/target/*/incremental'`.
 
-Config-only changes run no `make ci` and no build: edit the values,
-report them as not built.
+The check depends on what the change touches (table in
+`docs/process.md`): Markdown alone or config-only → none (config
+reported as not built); package metadata alone (version, license,
+description) or `LICENSE` files → `cargo update --workspace --offline`
+if the version moved, then `make deny`; Rust code, doc comments,
+dependencies, features, lints, toolchain → `make ci`. Mixed → strongest.
+`make ci` runs once when the change is done; narrow commands while
+working. Cache clearing and the disk check apply only when building.
 
 Before `make ci`, check free disk space (`df -h /`). Under 10 GiB:
 clear the incremental cache first; still under 10 GiB, stop and tell

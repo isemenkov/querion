@@ -46,15 +46,27 @@ project's old containers and the images the build replaced:
 label=com.docker.compose.project=glyph`. Leave other projects'
 containers and every volume alone.
 
-When a task is finished (its last build or test done), clear the
-rebuildable compiler cache in the target volume: `docker compose run
---rm dev sh -c 'rm -rf /home/dev/target/*/incremental'`. Compiled
+When a task that built is finished (its last build or test done),
+clear the rebuildable compiler cache in the target volume: `docker
+compose run --rm dev sh -c 'rm -rf /home/dev/target/*/incremental'`. Compiled
 dependencies in `deps/` stay, so the next build does not start from
 scratch. Do it every time, also when the disk is not full.
 
-Config-only changes run no `make ci` and no build: the values are
-edited and reported as not built.
+Which check a change runs depends on what it touches:
 
+| Change touches | Check |
+|---|---|
+| Markdown alone: `docs/`, `README.md`, `CHANGELOG.md`, `CLAUDE.md` | none |
+| Configuration values alone (config-only) | none; reported as not built |
+| Package metadata alone (`[workspace.package]` or `[package]` fields such as version, license, description, repository; no dependency, feature or lint table) and `LICENSE` files | `cargo update --workspace --offline` if the version moved, then `make deny` |
+| Rust code, doc comments, dependencies, features, lint tables, toolchain, `.cargo/`, `.config/nextest.toml` | `make ci` |
+
+A change touching several rows runs the strongest check among them.
+`make ci` runs once, when the change is done; while working, use
+narrow commands (`docker compose run --rm dev cargo nextest run -p
+<crate>`, `make lint`), not a full run per edit or phase.
+
+The cache-clearing and disk-space rules apply to changes that build.
 Before `make ci`, check free space on the disk holding the target
 volume (`df -h /`). Under 10 GiB free, clear the incremental cache as
 above first; still under 10 GiB, stop and tell the maintainer instead

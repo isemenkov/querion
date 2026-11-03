@@ -5,7 +5,8 @@ Source: both research docs, "Testing" and "Risk" sections.
 - Runner: `cargo nextest` (`.config/nextest.toml`), via `make test` /
   `make ci` in the dev container. No GitHub CI.
 - `make ci`: fmt check, clippy (`-D warnings`, pedantic), nextest, doc
-  tests, `cargo deny`.
+  tests, `cargo deny`. Which changes run it, and which run less or
+  nothing: [process.md](../process.md#building-and-testing).
 
 ## By layer
 
