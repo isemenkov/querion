@@ -50,7 +50,7 @@ fn main() {
             None
         }
     };
-    if let Err(message) = app::run(started, forced) {
+    if let Err(message) = app::run(started, forced, &loaded.config) {
         error!("{message}");
         eprintln!("glyph: {message}");
         log::logger().flush();

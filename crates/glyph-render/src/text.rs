@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use cosmic_text::{
-    Attrs, AttrsList, BufferLine, Ellipsize, Family, FontSystem, Hinting, LayoutGlyph, LineEnding,
-    Metrics, Shaping, Wrap,
+    Attrs, AttrsList, BufferLine, Ellipsize, Family, FeatureTag, FontFeatures, FontSystem, Hinting,
+    LayoutGlyph, LineEnding, Metrics, Shaping, Wrap, fontdb,
 };
 use log::{debug, warn};
 
@@ -13,6 +13,13 @@ pub use map::Carets;
 
 pub const MIN_CACHE_LINES: usize = 256;
 const CACHE_PER_VISIBLE: usize = 3;
+const BUNDLED_FONT: &[u8] = include_bytes!("../fonts/JetBrainsMono-Regular.ttf");
+const BUNDLED_LOCALE: &str = "en-US";
+const LIGATURE_FEATURES: [FeatureTag; 3] = [
+    FeatureTag::CONTEXTUAL_ALTERNATES,
+    FeatureTag::STANDARD_LIGATURES,
+    FeatureTag::DISCRETIONARY_LIGATURES,
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextSettings {
@@ -20,6 +27,8 @@ pub struct TextSettings {
     pub font_size: f32,
     pub line_height: f32,
     pub tab_width: u16,
+    /// `false` turns off contextual alternates and ligatures.
+    pub ligatures: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,6 +44,7 @@ struct SettingsKey {
     font_size: u32,
     line_height: u32,
     tab_width: u16,
+    ligatures: bool,
 }
 
 #[derive(Debug)]
@@ -60,11 +70,26 @@ pub struct TextSystem {
 }
 
 impl TextSystem {
-    /// Loads the system fonts and picks `settings.family`, or the
-    /// monospace fallback when no installed font has that family.
+    /// Loads the system fonts, then the bundled font, and picks
+    /// `settings.family`, or the monospace fallback when no loaded font
+    /// has that family.
     #[must_use]
     pub fn new(settings: TextSettings) -> Self {
-        Self::with_fonts(FontSystem::new(), settings)
+        let mut fonts = FontSystem::new();
+        fonts.db_mut().load_font_data(BUNDLED_FONT.to_vec());
+        Self::with_fonts(fonts, settings)
+    }
+
+    /// Loads only the bundled font, so shaping and drawing do
+    /// not depend on the installed fonts.
+    #[must_use]
+    pub fn bundled_only(settings: TextSettings) -> Self {
+        let mut db = fontdb::Database::new();
+        db.load_font_data(BUNDLED_FONT.to_vec());
+        Self::with_fonts(
+            FontSystem::new_with_locale_and_db(BUNDLED_LOCALE.to_owned(), db),
+            settings,
+        )
     }
 
     #[must_use]
@@ -233,11 +258,19 @@ impl TextSystem {
     }
 
     fn attrs(&self) -> Attrs<'_> {
-        Attrs::new().family(
+        let attrs = Attrs::new().family(
             self.family
                 .as_deref()
                 .map_or(Family::Monospace, Family::Name),
-        )
+        );
+        if self.settings.ligatures {
+            return attrs;
+        }
+        let mut features = FontFeatures::new();
+        for tag in LIGATURE_FEATURES {
+            features.disable(tag);
+        }
+        attrs.font_features(features)
     }
 
     fn shape(&mut self, text: &str) -> BufferLine {
@@ -277,7 +310,7 @@ impl TextSystem {
     }
 }
 
-fn empty_line() -> BufferLine {
+pub(crate) fn empty_line() -> BufferLine {
     BufferLine::new(
         "",
         LineEnding::None,
@@ -294,6 +327,7 @@ fn settings_key(family: Option<&str>, settings: &TextSettings) -> SettingsKey {
         font_size: settings.font_size.to_bits(),
         line_height: settings.line_height.to_bits(),
         tab_width: settings.tab_width,
+        ligatures: settings.ligatures,
     }
 }
 
@@ -352,23 +386,30 @@ impl<'a> ShapedLine<'a> {
 mod tests {
     use super::*;
 
-    fn system() -> Option<TextSystem> {
-        let text = TextSystem::new(TextSettings {
+    fn settings() -> TextSettings {
+        TextSettings {
             family: "JetBrains Mono".to_owned(),
             font_size: 14.0,
             line_height: 20.0,
             tab_width: 4,
-        });
-        if text.family().is_none() {
-            println!("skipped: JetBrains Mono is not installed");
-            return None;
+            ligatures: true,
         }
-        Some(text)
+    }
+
+    fn system() -> TextSystem {
+        TextSystem::bundled_only(settings())
+    }
+
+    fn glyph_ids(text: &mut TextSystem, line: &str) -> Vec<u16> {
+        text.shape_visible([(0, line)]);
+        text.visible_line(0)
+            .map(|line| line.glyphs().map(|glyph| glyph.glyph_id).collect())
+            .unwrap_or_default()
     }
 
     #[test]
     fn same_text_and_settings_hit() {
-        let Some(mut text) = system() else { return };
+        let mut text = system();
         let first = text.shape_visible([(0, "fn main() {}"), (1, "}")]);
         assert_eq!(first.shaped, 2);
         let second = text.shape_visible([(0, "fn main() {}"), (1, "}")]);
@@ -378,7 +419,7 @@ mod tests {
 
     #[test]
     fn changed_text_size_or_tab_width_miss() {
-        let Some(mut text) = system() else { return };
+        let mut text = system();
         text.shape_visible([(0, "a\tb")]);
         assert_eq!(text.shape_visible([(0, "a\tc")]).shaped, 1);
         let mut settings = text.settings().clone();
@@ -392,7 +433,7 @@ mod tests {
 
     #[test]
     fn eviction_drops_the_least_recently_used() {
-        let Some(mut text) = system() else { return };
+        let mut text = system();
         let lines: Vec<String> = (0..=MIN_CACHE_LINES).map(|n| format!("line {n}")).collect();
         for (n, line) in lines.iter().enumerate() {
             let stats = text.shape_visible([(n, line.as_str())]);
@@ -405,7 +446,7 @@ mod tests {
 
     #[test]
     fn scrolled_window_reshapes_only_the_new_line() {
-        let Some(mut text) = system() else { return };
+        let mut text = system();
         let lines: Vec<String> = (0..50).map(|n| format!("let x{n} = {n};")).collect();
         let window = |top: usize| {
             lines[top..top + 40]
@@ -421,7 +462,7 @@ mod tests {
 
     #[test]
     fn take_and_restore_keep_duplicates_and_order() {
-        let Some(mut text) = system() else { return };
+        let mut text = system();
         text.shape_visible([(0, "}"), (1, "x"), (2, "}")]);
         let taken = text.take_visible();
         let texts: Vec<&str> = taken.iter().map(BufferLine::text).collect();
@@ -433,12 +474,43 @@ mod tests {
     }
 
     #[test]
+    fn changed_ligature_setting_misses() {
+        let mut text = system();
+        text.shape_visible([(0, "a -> b")]);
+        let mut settings = text.settings().clone();
+        settings.ligatures = false;
+        text.set_settings(settings);
+        assert_eq!(text.shape_visible([(0, "a -> b")]).shaped, 1);
+    }
+
+    #[test]
+    fn bundled_font_has_the_default_family() {
+        let text = TextSystem::bundled_only(settings());
+        assert_eq!(text.family(), Some("JetBrains Mono"));
+        assert_eq!(text.font_system().db().len(), 1);
+    }
+
+    #[test]
+    fn ligatures_off_keeps_the_default_glyphs() {
+        let mut text = TextSystem::bundled_only(settings());
+        let alone: Vec<u16> = ["-", ">"]
+            .iter()
+            .flat_map(|c| glyph_ids(&mut text, c))
+            .collect();
+        let on = glyph_ids(&mut text, "->");
+        assert_ne!(on, alone, "contextual alternates not applied to ->");
+        text.set_settings(TextSettings {
+            ligatures: false,
+            ..settings()
+        });
+        assert_eq!(glyph_ids(&mut text, "->"), alone);
+    }
+
+    #[test]
     fn missing_family_falls_back_to_monospace() {
-        let text = TextSystem::new(TextSettings {
+        let text = TextSystem::bundled_only(TextSettings {
             family: "No Such Font Family".to_owned(),
-            font_size: 14.0,
-            line_height: 20.0,
-            tab_width: 4,
+            ..settings()
         });
         assert_eq!(text.family(), None);
     }

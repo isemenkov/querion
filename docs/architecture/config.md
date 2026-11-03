@@ -24,8 +24,8 @@ agrees.
   S10 / S11; reload while running is S34, which calls the same functions
   with the last good value.
 - Read at start since [change 010](../plans/changes/010-config-and-keymap.md):
-  `config.toml` and `keymap.toml`. `languages.toml` comes with S20,
-  themes with S22.
+  `config.toml` and `keymap.toml`. `languages.toml` and themes come
+  with S20.
 
 ## `config.toml`
 
@@ -35,6 +35,13 @@ error.
 | Key | Values | Default |
 |---|---|---|
 | `log-level` | `off`, `error`, `warn`, `info`, `debug`, `trace` (lower case) | `info` |
+| `font-family` | a font family name; one no loaded font has falls back to a monospace font with a `warn` | `JetBrains Mono` (bundled) |
+| `font-size` | number of logical pixels, 6 to 72 (integer or float) | `14` |
+| `ligatures` | `true`, `false`; `false` turns off contextual alternates and ligatures (`calt`, `liga`, `dlig`) | `true` |
+
+The font keys are read since change 014; line height follows the size
+(`round(font-size × 1.43)`), and tab width stays a constant until an
+editing step uses it.
 
 `UserConfig::parse(source, path)` derives `serde::Deserialize` with
 `deny_unknown_fields` and reports the first error (serde stops there).
@@ -42,8 +49,10 @@ error.
 locating the error's byte span in a `toml::de::DeTable` of the same
 source, and put before the message unless the message already names it:
 `config.toml:2: log-level: invalid type: integer `3`, expected a
-string`. `UserConfig::apply(&Config)` lays the set values over the
-defaults (`Config::defaults()`).
+string`. A range check is a `try_from` on the value's type
+(`FontSize`), so it reports the same way: `config.toml:3: font-size:
+must be between 6 and 72, got 200`. `UserConfig::apply(&Config)` lays
+the set values over the defaults (`Config::defaults()`).
 
 ## `keymap.toml`
 

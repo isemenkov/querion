@@ -188,3 +188,6 @@ version. Rules: [docs/process.md](docs/process.md). Docs index:
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE)
 or [MIT license](LICENSE-MIT), at your option.
+
+Glyph bundles the JetBrains Mono font (Regular, 2.304), licensed under
+the [SIL Open Font License 1.1](crates/glyph-render/fonts/OFL.txt).

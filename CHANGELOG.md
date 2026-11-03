@@ -4,6 +4,27 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.12] - 2026-11-03 (untagged)
+
+### Added
+
+- `config.toml` keys `font-family` (default `JetBrains Mono`),
+  `font-size` (6 to 72 logical pixels, default 14; line height follows
+  it) and `ligatures` (default `true`; `false` turns off ligatures and
+  contextual alternates). A `font-size` out of range is reported with
+  its line.
+- JetBrains Mono Regular is built into Glyph (SIL Open Font License
+  1.1), so the default font is there on any system.
+- Text and shapes stay sharp at fractional scale factors, and the
+  window follows a scale change when it moves to another output.
+- The window highlights the top line and shows a blinking block cursor
+  on its first character.
+
+### Changed
+
+- The blink now shows and hides the cursor instead of dimming the
+  background.
+
 ## [0.1.11] - 2026-11-02 (untagged)
 
 ### Added

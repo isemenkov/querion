@@ -40,18 +40,55 @@ impl TryFrom<String> for LogLevel {
     }
 }
 
+pub const FONT_SIZE_MIN: f32 = 6.0;
+pub const FONT_SIZE_MAX: f32 = 72.0;
+
+/// A font size in logical pixels, within `FONT_SIZE_MIN..=FONT_SIZE_MAX`.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
+#[serde(try_from = "f64")]
+pub struct FontSize(f32);
+
+impl FontSize {
+    #[must_use]
+    pub const fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for FontSize {
+    type Error = String;
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn try_from(value: f64) -> Result<Self, String> {
+        if (f64::from(FONT_SIZE_MIN)..=f64::from(FONT_SIZE_MAX)).contains(&value) {
+            Ok(Self(value as f32))
+        } else {
+            Err(format!(
+                "must be between {FONT_SIZE_MIN} and {FONT_SIZE_MAX}, got {value}"
+            ))
+        }
+    }
+}
+
 /// Settings in effect: the built-in defaults with the user's values over
 /// them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub log_level: LogLevel,
+    pub font_family: String,
+    /// Logical pixels.
+    pub font_size: f32,
+    pub ligatures: bool,
 }
 
 impl Config {
     #[must_use]
-    pub const fn defaults() -> Self {
+    pub fn defaults() -> Self {
         Self {
             log_level: LogLevel::Info,
+            font_family: "JetBrains Mono".to_owned(),
+            font_size: 14.0,
+            ligatures: true,
         }
     }
 }
@@ -63,10 +100,13 @@ impl Default for Config {
 }
 
 /// The values a `config.toml` sets; unset keys keep the value below.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct UserConfig {
     pub log_level: Option<LogLevel>,
+    pub font_family: Option<String>,
+    pub font_size: Option<FontSize>,
+    pub ligatures: Option<bool>,
 }
 
 impl UserConfig {
@@ -94,6 +134,12 @@ impl UserConfig {
     pub fn apply(&self, below: &Config) -> Config {
         Config {
             log_level: self.log_level.unwrap_or(below.log_level),
+            font_family: self
+                .font_family
+                .clone()
+                .unwrap_or_else(|| below.font_family.clone()),
+            font_size: self.font_size.map_or(below.font_size, FontSize::get),
+            ligatures: self.ligatures.unwrap_or(below.ligatures),
         }
     }
 }
@@ -124,15 +170,91 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         UserConfig::parse(source, Path::new(FILE)).map_err(|e| e.to_string())
     }
 
     #[test]
-    fn defaults_log_at_info() {
-        assert_eq!(Config::defaults().log_level, LogLevel::Info);
-        assert_eq!(Config::default(), Config::defaults());
+    fn defaults() {
+        let config = Config::defaults();
+        assert_eq!(config.log_level, LogLevel::Info);
+        assert_eq!(config.font_family, "JetBrains Mono");
+        assert!((config.font_size - 14.0).abs() < f32::EPSILON);
+        assert!(config.ligatures);
+        assert_eq!(Config::default(), config);
+    }
+
+    #[test]
+    fn font_keys_apply_over_the_defaults() {
+        let user = parse("font-family = \"Iosevka\"\nfont-size = 13.5\nligatures = false\n");
+        let config = user.map(|user| user.apply(&Config::defaults()));
+        assert_eq!(
+            config,
+            Ok(Config {
+                font_family: "Iosevka".to_owned(),
+                font_size: 13.5,
+                ligatures: false,
+                ..Config::defaults()
+            })
+        );
+    }
+
+    #[test]
+    fn integer_font_size_and_both_ends_are_accepted() {
+        for (text, size) in [("16", 16.0), ("6", 6.0), ("72", 72.0), ("6.0", 6.0)] {
+            let user = parse(&format!("font-size = {text}\n"));
+            assert_eq!(
+                user.map(|user| user.apply(&Config::defaults()).font_size),
+                Ok(size),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn font_size_out_of_range_has_line_and_key() {
+        assert_eq!(
+            parse("log-level = \"warn\"\n\nfont-size = 200\n"),
+            Err(format!(
+                "{FILE}:3: font-size: must be between 6 and 72, got 200"
+            ))
+        );
+        assert_eq!(
+            parse("font-size = 5.5\n"),
+            Err(format!(
+                "{FILE}:1: font-size: must be between 6 and 72, got 5.5"
+            ))
+        );
+        assert_eq!(
+            parse("font-size = 72.5\n"),
+            Err(format!(
+                "{FILE}:1: font-size: must be between 6 and 72, got 72.5"
+            ))
+        );
+    }
+
+    #[test]
+    fn font_keys_of_the_wrong_type_have_line_and_key() {
+        assert_eq!(
+            parse("font-family = 3\n"),
+            Err(format!(
+                "{FILE}:1: font-family: invalid type: integer `3`, expected a string"
+            ))
+        );
+        assert_eq!(
+            parse("font-size = \"big\"\n"),
+            Err(format!(
+                "{FILE}:1: font-size: invalid type: string \"big\", expected f64"
+            ))
+        );
+        assert_eq!(
+            parse("ligatures = \"no\"\n"),
+            Err(format!(
+                "{FILE}:1: ligatures: invalid type: string \"no\", expected a boolean"
+            ))
+        );
     }
 
     #[test]
@@ -152,7 +274,8 @@ mod tests {
             assert_eq!(
                 user,
                 Ok(UserConfig {
-                    log_level: Some(level)
+                    log_level: Some(level),
+                    ..UserConfig::default()
                 })
             );
             let applied = user.map(|u| u.apply(&Config::defaults()).log_level);
@@ -165,7 +288,7 @@ mod tests {
         assert_eq!(
             parse("log-level = \"warn\"\n\ncolour = \"red\"\n"),
             Err(format!(
-                "{FILE}:3: unknown field `colour`, expected `log-level`"
+                "{FILE}:3: unknown field `colour`, expected one of {KEYS}"
             ))
         );
     }
@@ -206,7 +329,7 @@ mod tests {
         assert_eq!(
             error,
             Err(format!(
-                "{FILE}:1: unknown field `ui`, expected `log-level`"
+                "{FILE}:1: unknown field `ui`, expected one of {KEYS}"
             ))
         );
     }

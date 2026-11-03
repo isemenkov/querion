@@ -220,6 +220,7 @@ mod tests {
         write(&dir, CONFIG_FILE, "log-level = \"loud\"\n");
         let previous = Config {
             log_level: LogLevel::Trace,
+            ..Config::defaults()
         };
         let mut problems = Vec::new();
         let config = load_config(dir.path(), &previous, &mut problems);

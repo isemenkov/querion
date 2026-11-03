@@ -36,3 +36,4 @@ from 0.5.27 when its `input.input_method` switch is on.
 | [011](plans/changes/011-window-and-frame-pacing.md) | Window and frame pacing spike (K2) | landed | 0.1.10 (untagged) |
 | [012](plans/changes/012-locus-0-5-28-protocols.md) | Locus 0.5.28 protocols in the docs | landed | — (docs-only) |
 | [013](plans/changes/013-text-shaping-spike.md) | Text shaping spike (K3) | landed | 0.1.11 (untagged) |
+| [014](plans/changes/014-renderer.md) | Renderer (S09) | implemented, check on Locus pending | 0.1.12 (untagged) |

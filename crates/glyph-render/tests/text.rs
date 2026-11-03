@@ -1,5 +1,8 @@
-use glyph_render::{Carets, Gpu, OffscreenTarget, TextFrame, TextPass, TextSettings, TextSystem};
-use wgpu::{Color, TextureFormat};
+use glyph_render::{
+    Carets, Gpu, Layer, OffscreenTarget, Rect, Renderer, Rgba, Scene, TextRun, TextSettings,
+    TextSystem, Viewport,
+};
+use wgpu::TextureFormat;
 
 fn system() -> Option<TextSystem> {
     let text = TextSystem::new(TextSettings {
@@ -7,6 +10,7 @@ fn system() -> Option<TextSystem> {
         font_size: 14.0,
         line_height: 20.0,
         tab_width: 4,
+        ligatures: true,
     });
     if text.family().is_none() {
         println!("skipped: JetBrains Mono is not installed");
@@ -198,26 +202,36 @@ fn offscreen_text_changes_pixels_only_inside_its_box() {
     };
     let (width, height) = (64u32, 32u32);
     let target = OffscreenTarget::new(&gpu, (width, height), TextureFormat::Rgba8UnormSrgb);
-    let mut pass = TextPass::new(&gpu, target.format(), &text);
+    let mut renderer = Renderer::new(&gpu, target.format());
     text.shape_visible([(0, "Hg")]);
     let line_width = text.visible_line(0).map_or(0.0, |line| line.width());
     let origin = (4.0, 4.0);
-    let prepared = pass.prepare(
-        &gpu,
-        &mut text,
-        TextFrame {
-            size: (width, height),
-            origin,
-            color: [255, 255, 255],
-        },
-    );
+    #[allow(clippy::cast_precision_loss)]
+    let clip = Rect::new(0.0, 0.0, width as f32, height as f32);
+    let scene = Scene {
+        background: Rgba::rgb(0, 0, 0),
+        layers: vec![Layer {
+            text: vec![TextRun {
+                lines: 0..1,
+                origin,
+                clip,
+                color: Rgba::rgb(255, 255, 255),
+            }],
+            ..Layer::default()
+        }],
+    };
+    let viewport = Viewport {
+        size: (width, height),
+        scale: 1.0,
+    };
+    let prepared = renderer.prepare(&gpu, &mut text, &scene, viewport);
     assert_eq!(prepared, Ok(()));
-    assert_eq!(pass.glyphs(), 2);
-    let mut rendered = Ok(());
-    gpu.draw(target.view(), Color::BLACK, |render| {
-        rendered = pass.render(render);
+    assert_eq!(renderer.glyphs(), 2);
+    let mut render_result = Ok(());
+    gpu.draw(target.view(), target.format(), scene.background, |pass| {
+        render_result = renderer.render(pass);
     });
-    assert_eq!(rendered, Ok(()));
+    assert_eq!(render_result, Ok(()));
     let pixels = target.read(&gpu);
     assert!(pixels.is_some(), "read back failed");
     let pixels = pixels.unwrap_or_default();

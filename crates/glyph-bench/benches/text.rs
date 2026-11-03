@@ -43,6 +43,7 @@ fn settings() -> TextSettings {
         font_size: FONT_SIZE,
         line_height: LINE_HEIGHT,
         tab_width: TAB_WIDTH,
+        ligatures: true,
     }
 }
 
@@ -164,25 +165,59 @@ mod whole_buffer {
     }
 }
 
-/// Offscreen frame: 200 lines of 120 columns into a 4K target. Lavapipe
-/// unless `GLYPH_BENCH_GPU=hardware`. 200 lines do not fit 2160 px at
-/// 20 px, so lines are 10.8 px apart; glyph size and count are those of
-/// 14 px text.
+/// Offscreen frame: 200 lines of 120 columns into a 4K target, with one
+/// quad under each line (`FRAME_QUADS` in all). Lavapipe unless
+/// `GLYPH_BENCH_GPU=hardware`. 200 lines do not fit 2160 px at 20 px, so
+/// lines are 10.8 px apart; glyph size and count are those of 14 px text.
 mod frame {
     use std::env;
 
     use divan::Bencher;
-    use glyph_render::{Gpu, OffscreenTarget, TextFrame, TextPass, TextSettings, TextSystem};
-    use wgpu::{Color, PollType, TextureFormat};
+    use glyph_render::{
+        Gpu, Layer, OffscreenTarget, Quad, Rect, Renderer, Rgba, Scene, TextRun, TextSettings,
+        TextSystem, Viewport,
+    };
+    use wgpu::{PollType, TextureFormat};
 
     use super::{FRAME, FRAME_COLUMNS, GPU_ENV, VISIBLE, file_lines, numbered, settings};
+
+    const FRAME_QUADS: usize = 200;
 
     struct Setup {
         gpu: Gpu,
         text: TextSystem,
         target: OffscreenTarget,
-        pass: TextPass,
-        frame: TextFrame,
+        renderer: Renderer,
+        scene: Scene,
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn scene(line_height: f32) -> Scene {
+        let (width, height) = (FRAME.0 as f32, FRAME.1 as f32);
+        let under = (0..FRAME_QUADS)
+            .map(|n| Quad {
+                rect: Rect::new(
+                    (n % 7) as f32 * 40.0,
+                    n as f32 * line_height,
+                    width / 3.0,
+                    line_height,
+                ),
+                color: Rgba::new(60, 90, 160, 160),
+            })
+            .collect();
+        Scene {
+            background: Rgba::rgb(0, 0, 0),
+            layers: vec![Layer {
+                under,
+                text: vec![TextRun {
+                    lines: 0..VISIBLE,
+                    origin: (0.0, 0.0),
+                    clip: Rect::new(0.0, 0.0, width, height),
+                    color: Rgba::rgb(220, 220, 220),
+                }],
+                over: Vec::new(),
+            }],
+        }
     }
 
     fn setup() -> Setup {
@@ -205,18 +240,13 @@ mod frame {
         assert_eq!(lines.len(), VISIBLE);
         text.shape_visible(numbered(&lines));
         let target = OffscreenTarget::new(&gpu, FRAME, TextureFormat::Rgba8UnormSrgb);
-        let pass = TextPass::new(&gpu, target.format(), &text);
-        let frame = TextFrame {
-            size: FRAME,
-            origin: (0.0, 0.0),
-            color: [220, 220, 220],
-        };
+        let renderer = Renderer::new(&gpu, target.format());
         let mut setup = Setup {
             gpu,
             text,
             target,
-            pass,
-            frame,
+            renderer,
+            scene: scene(line_height),
         };
         setup.draw();
         setup
@@ -224,19 +254,30 @@ mod frame {
 
     impl Setup {
         fn prepare(&mut self) {
-            self.pass
-                .prepare(&self.gpu, &mut self.text, self.frame)
+            self.renderer
+                .prepare(
+                    &self.gpu,
+                    &mut self.text,
+                    &self.scene,
+                    Viewport {
+                        size: FRAME,
+                        scale: 1.0,
+                    },
+                )
                 .expect("prepare");
         }
 
         fn draw(&mut self) {
             self.prepare();
-            let mut rendered = Ok(());
-            let pass = &self.pass;
-            self.gpu.draw(self.target.view(), Color::BLACK, |render| {
-                rendered = pass.render(render);
-            });
-            rendered.expect("render");
+            let mut render_result = Ok(());
+            let renderer = &self.renderer;
+            self.gpu.draw(
+                self.target.view(),
+                self.target.format(),
+                self.scene.background,
+                |pass| render_result = renderer.render(pass),
+            );
+            render_result.expect("render");
             self.gpu
                 .device()
                 .poll(PollType::wait_indefinitely())
@@ -248,7 +289,10 @@ mod frame {
     fn frame_4k(bencher: Bencher) {
         let mut setup = setup();
         bencher.bench_local(|| setup.draw());
-        eprintln!("frame_4k glyphs per frame {}", setup.pass.glyphs());
+        eprintln!(
+            "frame_4k glyphs per frame {}, quads {FRAME_QUADS}",
+            setup.renderer.glyphs()
+        );
     }
 
     #[divan::bench(sample_count = 20)]

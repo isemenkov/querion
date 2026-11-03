@@ -3,12 +3,13 @@ use std::fmt;
 use log::{debug, info, warn};
 use wgpu::wgt::WgpuHasDisplayHandle;
 use wgpu::{
-    Color, CompositeAlphaMode, CurrentSurfaceTexture, DisplayAndWindowHandle, PresentMode,
-    RenderPass, Surface, SurfaceColorSpace, SurfaceConfiguration, TextureFormat, TextureUsages,
+    CompositeAlphaMode, CurrentSurfaceTexture, DisplayAndWindowHandle, PresentMode, RenderPass,
+    Surface, SurfaceColorSpace, SurfaceConfiguration, TextureFormat, TextureUsages,
     TextureViewDescriptor,
 };
 
 use crate::gpu::{Gpu, GpuError, choose_present_mode};
+use crate::scene::Rgba;
 
 #[derive(Debug)]
 pub struct WindowSurface<W> {
@@ -128,7 +129,7 @@ impl<W: DisplayAndWindowHandle + Clone + 'static> WindowSurface<W> {
         }
     }
 
-    /// Clears the next surface texture to `color`, runs `draw` in the same
+    /// Clears the next surface texture to `background`, runs `draw` in the same
     /// render pass, calls `before_present` and presents it.
     ///
     /// # Errors
@@ -138,7 +139,7 @@ impl<W: DisplayAndWindowHandle + Clone + 'static> WindowSurface<W> {
     pub fn draw(
         &mut self,
         gpu: &Gpu,
-        color: Color,
+        background: Rgba,
         draw: impl FnOnce(&mut RenderPass<'_>),
         before_present: impl FnOnce(),
     ) -> Result<Drawn, DrawError> {
@@ -171,7 +172,7 @@ impl<W: DisplayAndWindowHandle + Clone + 'static> WindowSurface<W> {
         let view = texture
             .texture
             .create_view(&TextureViewDescriptor::default());
-        gpu.draw(&view, color, draw);
+        gpu.draw(&view, self.config.format, background, draw);
         before_present();
         gpu.queue().present(texture);
         if suboptimal {

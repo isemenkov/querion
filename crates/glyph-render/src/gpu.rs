@@ -3,7 +3,7 @@ use std::sync::mpsc;
 
 use log::info;
 use wgpu::{
-    Adapter, AdapterInfo, BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, Color,
+    Adapter, AdapterInfo, BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT,
     CommandEncoderDescriptor, Device, DeviceDescriptor, Extent3d, Instance, InstanceDescriptor,
     InstanceFlags, LoadOp, MapMode, Operations, Origin3d, PollType, PowerPreference, PresentMode,
     Queue, RenderPass, RenderPassColorAttachment, RenderPassDescriptor, RequestAdapterOptions,
@@ -15,6 +15,7 @@ use wgpu::{
 use wgpu::wgt::WgpuHasDisplayHandle;
 
 use crate::block_on::block_on;
+use crate::scene::Rgba;
 
 #[derive(Debug)]
 pub struct Gpu {
@@ -126,12 +127,20 @@ impl Gpu {
         &self.queue
     }
 
-    pub fn clear(&self, target: &TextureView, color: Color) {
-        self.draw(target, color, |_| {});
+    /// Clears `target`, a `format` texture, to `background`.
+    pub fn clear(&self, target: &TextureView, format: TextureFormat, background: Rgba) {
+        self.draw(target, format, background, |_| {});
     }
 
-    /// Clears `target` to `color` and runs `draw` in the same render pass.
-    pub fn draw(&self, target: &TextureView, color: Color, draw: impl FnOnce(&mut RenderPass<'_>)) {
+    /// Clears `target`, a `format` texture, to `background` and runs
+    /// `draw` in the same render pass.
+    pub fn draw(
+        &self,
+        target: &TextureView,
+        format: TextureFormat,
+        background: Rgba,
+        draw: impl FnOnce(&mut RenderPass<'_>),
+    ) {
         let mut encoder = self
             .device
             .create_command_encoder(&CommandEncoderDescriptor {
@@ -144,7 +153,7 @@ impl Gpu {
                 depth_slice: None,
                 resolve_target: None,
                 ops: Operations {
-                    load: LoadOp::Clear(color),
+                    load: LoadOp::Clear(background.clear_color(format.is_srgb())),
                     store: StoreOp::Store,
                 },
             })],

@@ -1,8 +1,11 @@
 use std::sync::mpsc;
 
-use glyph_render::Gpu;
+use glyph_render::{
+    Gpu, Layer, OffscreenTarget, Quad, Rect, Renderer, Rgba, Scene, TextSettings, TextSystem,
+    Viewport,
+};
 use wgpu::{
-    BufferDescriptor, BufferUsages, Color, CommandEncoderDescriptor, Extent3d, MapMode, Origin3d,
+    BufferDescriptor, BufferUsages, CommandEncoderDescriptor, Extent3d, MapMode, Origin3d,
     PollType, TexelCopyBufferInfo, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect,
     TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor,
 };
@@ -10,7 +13,7 @@ use wgpu::{
 const SIZE: u32 = 4;
 const ROW_BYTES: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
 
-fn read_back(gpu: &Gpu, color: Color, format: TextureFormat) -> Option<Vec<u8>> {
+fn read_back(gpu: &Gpu, color: Rgba, format: TextureFormat) -> Option<Vec<u8>> {
     let texture = gpu.device().create_texture(&TextureDescriptor {
         label: Some("target"),
         size: Extent3d {
@@ -27,6 +30,7 @@ fn read_back(gpu: &Gpu, color: Color, format: TextureFormat) -> Option<Vec<u8>> 
     });
     gpu.clear(
         &texture.create_view(&TextureViewDescriptor::default()),
+        format,
         color,
     );
     let buffer = gpu.device().create_buffer(&BufferDescriptor {
@@ -92,13 +96,7 @@ fn assert_near(actual: &[u8], expected: [u8; 4]) {
 #[test]
 fn clear_fills_every_pixel() {
     let Some(gpu) = open() else { return };
-    let color = Color {
-        r: 1.0,
-        g: 0.5,
-        b: 0.0,
-        a: 1.0,
-    };
-    let pixels = read_back(&gpu, color, TextureFormat::Rgba8Unorm);
+    let pixels = read_back(&gpu, Rgba::rgb(255, 128, 0), TextureFormat::Rgba8Unorm);
     assert!(pixels.is_some(), "read back failed");
     let pixels = pixels.unwrap_or_default();
     for row in 0..SIZE as usize {
@@ -110,15 +108,61 @@ fn clear_fills_every_pixel() {
 }
 
 #[test]
-fn clear_on_srgb_target_encodes_linear_color() {
+fn clear_on_srgb_target_stores_the_srgb_color() {
     let Some(gpu) = open() else { return };
-    let color = Color {
-        r: 0.214_041,
-        g: 0.0,
-        b: 1.0,
-        a: 1.0,
-    };
-    let pixels = read_back(&gpu, color, TextureFormat::Rgba8UnormSrgb);
+    let pixels = read_back(&gpu, Rgba::rgb(128, 0, 255), TextureFormat::Rgba8UnormSrgb);
     assert!(pixels.is_some(), "read back failed");
     assert_near(&pixels.unwrap_or_default()[..4], [128, 0, 255, 255]);
+}
+
+#[test]
+fn opaque_quad_fills_only_its_rect() {
+    let Some(gpu) = open() else { return };
+    let (width, height) = (16u32, 12u32);
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let target = OffscreenTarget::new(&gpu, (width, height), format);
+    let mut text = TextSystem::bundled_only(TextSettings {
+        family: "JetBrains Mono".to_owned(),
+        font_size: 14.0,
+        line_height: 20.0,
+        tab_width: 4,
+        ligatures: true,
+    });
+    text.shape_visible([]);
+    let scene = Scene {
+        background: Rgba::rgb(0, 0, 0),
+        layers: vec![Layer {
+            under: vec![Quad {
+                rect: Rect::new(4.0, 3.0, 8.0, 5.0),
+                color: Rgba::rgb(200, 100, 50),
+            }],
+            ..Layer::default()
+        }],
+    };
+    let mut renderer = Renderer::new(&gpu, format);
+    let viewport = Viewport {
+        size: (width, height),
+        scale: 1.0,
+    };
+    assert_eq!(renderer.prepare(&gpu, &mut text, &scene, viewport), Ok(()));
+    let mut render_result = Ok(());
+    gpu.draw(target.view(), format, scene.background, |pass| {
+        render_result = renderer.render(pass);
+    });
+    assert_eq!(render_result, Ok(()));
+    let pixels = target.read(&gpu);
+    assert!(pixels.is_some(), "read back failed");
+    let pixels = pixels.unwrap_or_default();
+    for y in 0..height {
+        for x in 0..width {
+            let at = ((y * width + x) * 4) as usize;
+            let inside = (4..12).contains(&x) && (3..8).contains(&y);
+            let want = if inside {
+                [200, 100, 50, 255]
+            } else {
+                [0, 0, 0, 255]
+            };
+            assert_near(&pixels[at..at + 4], want);
+        }
+    }
 }

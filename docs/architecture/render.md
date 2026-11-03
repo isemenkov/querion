@@ -35,7 +35,8 @@ What Locus offers decides what Glyph can use (checked against
 
 `wgpu` provides no 2D renderer. Text is drawn with `glyphon` (decided
 in change 013, see [Text](#text)); Glyph owns the rest: a quad pipeline
-for rectangles (selections, cursors, panels), S09.
+for rectangles (selections, cursors, panels), since change 014 (S09,
+see [Renderer](#renderer)).
 
 ## Strategy
 
@@ -45,13 +46,15 @@ for rectangles (selections, cursors, panels), S09.
   shows it pays (see [roadmap](../roadmap.md) validation items).
 - Redraw on demand (events, animations), not continuously.
 - HiDPI: logical units in UI code, scale factor applied once in the
-  renderer.
+  renderer (`Viewport::scale`, see [Renderer](#renderer)).
 
 ## Frame pacing
 
 Since change 011 (spike K2) the `glyph` binary opens one window; since
-change 013 (spike K3) it draws a compiled-in sample text on the clear
-color, `j` / `k` scroll it one line. S09 and S10 replace the stand-in.
+change 013 (spike K3) it draws a compiled-in sample text, `j` / `k`
+scroll it one line; since change 014 (S09) it draws a `Scene` with the
+top visible line highlighted and a blinking block cursor over its first
+cell. S10 replaces the stand-in.
 
 - Draws only on `WindowEvent::RedrawRequested`; anything that changes
   the picture calls `request_redraw`. `ControlFlow::Wait`, or
@@ -78,9 +81,10 @@ color, `j` / `k` scroll it one line. S09 and S10 replace the stand-in.
   (`warn`) and `Occluded` (`debug`) skip the frame; `Validation` is
   fatal. `Resized` and `ScaleFactorChanged` reconfigure to the new
   physical size (at least 1×1).
-- Blink stand-in for the cursor: 500 ms per phase, stops (visible)
-  after 10 s without a key press, restarts on the next key. The policy
-  becomes the real cursor's in S10.
+- Cursor blink: 500 ms per phase, stops (visible) after 10 s without a
+  key press, restarts on the next key. Since change 014 it shows and
+  hides the stand-in block cursor (before, it dimmed the background);
+  the policy becomes the real cursor's in S10.
 
 ### Targets and measurements
 
@@ -126,6 +130,53 @@ Findings:
 - Present mode stays `Fifo`: same latency as `Mailbox`, no stall while
   hidden on Locus 0.5.28.
 
+## Renderer
+
+Since change 014 (S09). Modules `glyph_render::scene`, `quad`,
+`renderer`; `text_draw` draws the text runs.
+
+- A frame is a `Scene { background, layers }` in logical pixels. Each
+  `Layer` holds `under` quads, `text` runs and `over` quads, drawn in
+  that order; later layers cover earlier ones. No z-index sort:
+  selections and the current line go under text, a bar cursor over it,
+  popups and pickers are later layers. The types are plain data with no
+  GPU types, so `glyph-ui` builds and snapshots scenes without a
+  device.
+- `Rgba` is sRGB with straight alpha. On an sRGB target (the surface K2
+  picked, the PNG tests) quads and the background are converted to
+  linear on the CPU; on a non-sRGB target the sRGB values go as they
+  are. Text colors go to `glyphon`, which converts in its shader
+  (`ColorMode::Accurate`).
+- `Renderer::prepare(gpu, &mut TextSystem, &Scene, Viewport)` then
+  `render(&mut RenderPass)`; `Viewport { size (physical), scale }`.
+  `Gpu::draw` / `WindowSurface::draw` clear to the scene's background
+  and run the pass callback. A text failure (glyph texture full, a run
+  naming lines that were not shaped) is returned as
+  `RenderError::Text`; the quads are drawn regardless.
+- Quads: own WGSL pipeline, one instance per rectangle (physical
+  `[left, top, right, bottom]` and premultiplied color, 32 bytes,
+  written with `f32::to_ne_bytes`), a 4-vertex triangle strip from
+  `vertex_index`, premultiplied-alpha blending, a viewport uniform. One
+  instance buffer for the frame, grown by doubling and never shrunk;
+  one draw per non-empty `under` / `over` group.
+- Fractional scale: each quad edge is `round(v × scale)` on its own,
+  so 1 px selection edges and cursors stay crisp and adjacent quads
+  share an edge; a quad thinner than half a physical pixel is dropped.
+  Text is shaped and cached in logical units; `glyphon`'s
+  `TextArea::scale` rasterizes at `font size × scale` and places
+  glyphs, so a scale change reshapes nothing. Clip rectangles snap like
+  quads.
+- Text runs: a `TextRun` names a range of the lines of the last
+  `shape_visible`, an origin, a clip rectangle and a color. One
+  `glyphon` `Buffer` per run (pooled), one `TextRenderer` per layer
+  (pooled) over one shared atlas, so pane and status bar text share the
+  glyph cache. `prepare` moves each run's lines from the line cache
+  into its buffer and back; a line in two runs moves into the first and
+  is cloned for the other.
+- Tests: `crates/glyph-render/tests/png.rs` renders scenes on lavapipe
+  into an `Rgba8UnormSrgb` target and compares with PNGs in
+  `tests/png/` ([testing](testing.md#png-references)).
+
 ## Text
 
 Decided by spike K3 (change 013). Module `glyph_render::text`
@@ -138,8 +189,8 @@ Decided by spike K3 (change 013). Module `glyph_render::text`
   `glyph-render` has no rope type.
 - Line cache: one shaped and laid-out `cosmic-text` `BufferLine` per
   distinct line text, keyed by a hash of the text plus family, size,
-  line height and tab width; a hit also compares the text. Least
-  recently used entries go once the cache holds more than
+  line height, tab width and ligatures; a hit also compares the text.
+  Least recently used entries go once the cache holds more than
   `max(256, 3 × visible lines)`. Equal lines (blank lines, `}`) share
   one entry. Scrolling one line shapes one line.
 - No wrap (`Wrap::None`), no ellipsis, unhinted, `Shaping::Advanced`.
@@ -157,17 +208,19 @@ Decided by spike K3 (change 013). Module `glyph_render::text`
 
 ### Drawing
 
-- `TextPass` holds `glyphon`'s atlas, viewport and renderer and one
-  `Buffer`. `prepare` moves the visible `BufferLine`s out of the cache
-  into that buffer's public `lines` (a line shown twice is cloned),
-  runs `glyphon`'s `prepare`, and moves them back. `glyphon` only reads
-  the lines' cached shape and layout, so nothing is reshaped.
+- `TextPass` (crate-private since change 014) holds `glyphon`'s atlas
+  and viewport, and pools of `Buffer`s and `TextRenderer`s (see
+  [Renderer](#renderer)). `prepare` moves the visible `BufferLine`s out
+  of the cache into the runs' buffers' public `lines` (a line shown
+  twice is cloned), runs `glyphon`'s `prepare`, and moves them back.
+  `glyphon` only reads the lines' cached shape and layout, so nothing
+  is reshaped.
 - The text draws in the same render pass as the clear
   (`Gpu::draw` / `WindowSurface::draw` take a pass callback);
-  `TextPass::trim` after each frame frees unused atlas space.
-- Glyphs land on integer physical pixels (`glyphon` default), scale
-  1.0. Color emoji go through `glyphon`'s color atlas (`swash` reads
-  Noto Color Emoji's CBDT).
+  `Renderer::trim` after each frame frees unused atlas space.
+- Glyphs land on integer physical pixels (`glyphon` default) at the
+  viewport's scale. Color emoji go through `glyphon`'s color atlas
+  (`swash` reads Noto Color Emoji's CBDT).
 - `glyphon` stays (no own atlas): the 4K frame is at the 4 ms target
   on RADV and 2.5 ms of it is `prepare` on the CPU, which rebuilds
   every glyph's vertex each frame; an own atlas would not change that.
@@ -218,12 +271,26 @@ What the fonts did (dev image, JetBrains Mono 14 px):
   library, so no aliases and no fontconfig fallback order. Fallback is
   `cosmic-text`'s own per-script list. Loading the system fonts takes
   about 60 ms in a debug build in the dev image.
-- Family: constant `JetBrains Mono` until S09's config key; a family
-  no installed font has is a `warn` and `cosmic-text`'s monospace
-  choice.
+- Family, size and ligatures come from `config.toml` (`font-family`,
+  `font-size`, `ligatures`, see [config](config.md#configtoml)) since
+  change 014. A family no loaded font has is a `warn` and
+  `cosmic-text`'s monospace choice. Line height is derived:
+  `round(font-size × 1.43)` logical px (20 at 14). `ligatures = false`
+  turns off `calt`, `liga` and `dlig` through `Attrs::font_features`;
+  the setting is part of the line-cache key.
+- Bundled font (change 014): JetBrains Mono Regular 2.304, the
+  upstream release's `fonts/ttf/JetBrainsMono-Regular.ttf` (SHA-256
+  `a0bf60ef…898d138f`, 273 900 bytes) with its `OFL.txt`, in
+  `crates/glyph-render/fonts/`, compiled in with `include_bytes!`.
+  `TextSystem::new` loads it after the system fonts, so the default
+  family exists on any system. Debian's `fonts-jetbrains-mono` is a
+  rebuild from source with a different hash, so it is not the copy
+  bundled. `TextSystem::bundled_only` loads only it: unit and PNG tests
+  use it, so they do not depend on the image's font packages. Only
+  Regular is bundled; bold and italic come with themes (S20).
 - The dev image adds `fonts-noto-color-emoji` and `fonts-noto-core`
-  (Arabic and other scripts, about 54 MB) for the tests. No font is
-  bundled yet (S09, with its OFL licence file).
+  (Arabic and other scripts, about 54 MB) for the tests that need
+  fallback fonts (`tests/text.rs`).
 
 ### Measurements
 
@@ -243,6 +310,7 @@ Allocation figures are `divan`'s `AllocProfiler`.
 | Key to frame submitted with text, p50 / p99 / max (261 presses) | under 4 ms | debug build: RADV 5.55 / 11.95 / 16.57 ms, lavapipe 9.88 / 17.03 / 20.09 ms; release build: RADV 1.34 / 2.24 / 2.35 ms, lavapipe 4.13 / 5.41 / 5.84 ms |
 | Startup to first frame with text | recorded | debug: RADV 496 ms, lavapipe 757 ms; release: RADV 127 ms, lavapipe 332 ms |
 | Max 2D texture size | atlas fits | 4K target and atlas fit on Oland (no limit hit) |
+| 4K frame with 200 quads (change 014): the frame above through `Renderer`, plus one quad of 1280 × 10.8 px at alpha 160 under each line | under 4 ms on RADV | 2026-11-03: RADV 4.6–5.0 ms median over runs, of which `prepare` 2.7 ms; lavapipe 42.7 ms, `prepare` 3.3 ms |
 
 Key to frame submitted and startup were measured as in K2 (Locus
 0.5.28, `Fifo`, keys from `wtype`: 20 presses of `j` 300 ms apart, a
@@ -262,6 +330,11 @@ Findings:
   misses a frame whenever it changes. Input for the long-line step.
 - Frame time at 4K is dominated by `glyphon`'s per-frame `prepare`
   (CPU), not the GPU.
+- With 200 blended quads (about 2.8 million blended pixels, far more
+  than an editor frame draws) the 4K frame is 0.6–1.0 ms over the 4 ms
+  target on Oland; the quads cost little CPU (`prepare` 2.5 → 2.7 ms),
+  the rest is fill on a low-end GPU. Input for S35 (vertex caching per
+  line, damage tracking).
 - Key to submit with text meets 4 ms only in a release build (RADV
   p99 2.2 ms); the debug build misses it (RADV p50 5.6 ms, against
   1.6 ms for K2's clear-only frame) because shaping and `prepare` run
@@ -298,9 +371,12 @@ Findings:
   the Rust standard and is what `winit` integrates with.
 - Answered by K3 (change 013): font discovery is `fontdb` with its
   pure Rust `fonts.conf` reader, no C fontconfig (see [Fonts](#fonts));
-  user aliases and fontconfig's fallback order are not honoured. The
-  dev image's `libfontconfig-dev` / `libfreetype-dev` go once S09
-  confirms nothing needs them.
+  user aliases and fontconfig's fallback order are not honoured.
+  Change 014 checked that nothing in the build links them: no crate in
+  the tree links fontconfig or freetype (`fontconfig-parser` is pure
+  Rust) and the `glyph` binary does not load either library. Removing
+  `libfontconfig-dev` / `libfreetype-dev` from the dev image is a
+  config-only change that rebuilds the image.
 - Answered by K3, the three "to verify" items of the layout research:
   200 lines at 4K with option B ([Measurements](#measurements)); cluster
   to char mapping for ligature, ZWJ emoji and Arabic, and `cosmic-text`
