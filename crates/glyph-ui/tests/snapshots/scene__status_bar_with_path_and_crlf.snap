@@ -1,0 +1,19 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.snapshot(true)
+---
+view top 0
+background #27303fff
+layer 0
+  under 0.00 24.00 400.00 20.00 #313c4eff
+  under 16.40 24.00 8.40 20.00 #526fa0ff
+  text 0..3 at 8.00 4.00 clip 0.00 0.00 400.00 176.00 #d4d4d4ff
+    0 "ab"
+    1 "cd"
+    2 ""
+layer 1
+  under 0.00 176.00 400.00 24.00 #1e2531ff
+  text 3..4 at 8.00 178.00 clip 0.00 176.00 400.00 24.00 #d4d4d4ff
+    0 "NOR  notes.txt"
+  text 4..5 at 316.40 178.00 clip 0.00 176.00 400.00 24.00 #d4d4d4ff
+    1 "2:2  CRLF"

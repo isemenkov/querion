@@ -7,7 +7,20 @@ research, "Custom-Drawing UI Component Architecture".
 
 - A stack of layers; higher layers draw on top (editor panes, then
   status bar, then popups and pickers).
-- Each frame: layout, then each visible component emits draw commands.
+- Each frame (`Compositor::frame`, since change 015): layout, then
+  every component pushes the text lines it shows, all of them are
+  shaped in one `TextSystem::shape_visible` call (a run names lines of
+  the last call, [render.md](render.md#text)), then each component
+  renders into its own `Layer` of the `Scene`, in stack order.
+- Layout: a component's `size` is `Fill` or `Height(h)`. Fixed heights
+  dock at the bottom, the later in the stack the lower; `Fill` takes
+  the rest. The status bar is one line plus 2 px above and below; the
+  pane gets the rest, `floor((height − 4 px) / line height)` whole
+  lines. A window shorter than the status bar shows only the bar,
+  clipped. A layout tree comes with splits (S25).
+- Viewport height: `Compositor::viewports` gives each pane's view and
+  its whole lines; the binary passes them to `Editor::set_view_height`
+  before building the frame, so `glyph-ui` stays read-only.
 - Input: keyboard goes to the focused component (normally the editor
   pane); mouse events are hit-tested top layer first.
 - Components return actions (`SwitchView`, `Open(path)`, …) to the
@@ -15,11 +28,32 @@ research, "Custom-Drawing UI Component Architecture".
 
 ## Component trait
 
-`render`, `handle_event`, `size` (intrinsic size for layout). Components
+`size` (intrinsic size for layout), `viewport` (a pane's view and
+lines), `lines` (text to shape), `render` (quads and text runs into
+one `Layer`, with the lines shaped), all taking a `Frame` (window
+size, line height, cell width, cursor visibility, theme). `render`
+is split from `lines` because x positions exist only after the shared
+shaping pass. `handle_event` comes with key events (S11). Components
 keep only UI state (hover, input text); document and view state,
 scroll position included, comes from `glyph-editor`, which `glyph-ui`
 reads but does not change. `EditorPane` draws the scroll position its
 `View` holds.
+
+`EditorPane` (since change 015): text from the view's top line, 8 px
+left and 4 px top padding, clipped to the pane; current-line highlight
+on the primary cursor's line; ranges longer than one grapheme as
+selection quads under the text, line by line, a selected line break
+as one cell at the line end; normal-mode block cursor under the text
+(the grapheme cluster's width, one `cell_width` on a line break or the
+end cursor), insert-mode 2 px bar over the text; primary and other
+cursors in two colors; no cursor while the blink hides it. Cursor
+places come from `glyph_editor::cursor_position`, x from `Carets`. No
+horizontal scroll yet: a cursor past the right edge is not shown.
+
+`StatusBar` (since change 015): left the mode (`NOR` / `INS`) and the
+file name (`[scratch]` without a path), right `line:column` of the
+primary cursor (1-based, column in graphemes) and `LF` / `CRLF`, for
+the focused view.
 
 ## Components
 
@@ -39,4 +73,7 @@ Splits are a layout tree of `EditorPane`s.
 ## Theme
 
 Colors, fonts and sizes from a theme file in [config.md](config.md);
-Tree-sitter highlight names map to theme keys.
+Tree-sitter highlight names map to theme keys. Until theme files
+(S20), `glyph_ui::Theme::default()` holds the built-in colors:
+background, foreground, current line, selection, primary and other
+cursor, status bar background and foreground.

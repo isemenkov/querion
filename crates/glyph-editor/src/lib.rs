@@ -10,7 +10,8 @@ mod request;
 mod view;
 
 pub use command::{Command, Context, Invocation, Registry};
-pub use document::{Document, DocumentId, WHOLE_FILE_LIMIT};
+pub use cursor::{cursor_position, grapheme_column};
+pub use document::{Document, DocumentId, LineEnding, WHOLE_FILE_LIMIT};
 pub use editor::Editor;
 pub use error::EditorError;
 pub use keymap::{Keymap, Lookup};

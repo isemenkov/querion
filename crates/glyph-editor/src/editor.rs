@@ -3,15 +3,20 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use glyph_core::grapheme::snap_to_grapheme_next;
-use glyph_core::{ChangeSet, Edit, Rope, Selection, Transaction};
+use glyph_core::{ChangeSet, Edit, Rope, RopeSlice, Selection, Transaction};
 
 use crate::command::{Command, Context, Invocation, Registry};
 use crate::commands;
+use crate::cursor;
 use crate::document::{Document, DocumentId};
 use crate::error::EditorError;
 use crate::mode::Mode;
 use crate::request::Request;
 use crate::view::{View, ViewId};
+
+/// Lines kept visible above and below the primary cursor, fewer in views
+/// too short for them.
+const SCROLL_OFF: usize = 3;
 
 /// Documents, views on them, the mode and the commands.
 ///
@@ -264,6 +269,25 @@ impl Editor {
         if let Some(v) = self.views.get_mut(&view) {
             v.selection = selection;
         }
+        self.scroll_to_cursor(view);
+        Ok(())
+    }
+
+    /// Sets how many lines the view shows and scrolls it to its cursor if
+    /// that changed.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`.
+    pub fn set_view_height(&mut self, view: ViewId, rows: usize) -> Result<(), EditorError> {
+        let v = self
+            .views
+            .get_mut(&view)
+            .ok_or(EditorError::UnknownView(view))?;
+        if v.height != rows {
+            v.height = rows;
+            self.scroll_to_cursor(view);
+        }
         Ok(())
     }
 
@@ -283,6 +307,7 @@ impl Editor {
         if self.mode != Mode::Insert {
             self.seal_focused();
         }
+        self.scroll_to_cursor(self.focused);
         result
     }
 
@@ -347,6 +372,19 @@ impl Editor {
         }
     }
 
+    fn scroll_to_cursor(&mut self, view: ViewId) {
+        let Some(v) = self.views.get(&view) else {
+            return;
+        };
+        let Some(doc) = self.documents.get(&v.document) else {
+            return;
+        };
+        let top = scrolled_top(doc.rope.slice(..), &v.selection, v.top, v.height);
+        if let Some(v) = self.views.get_mut(&view) {
+            v.top = top;
+        }
+    }
+
     fn land_step(&mut self, view: ViewId, document: DocumentId, tx: Option<Transaction>) -> bool {
         let Some(tx) = tx else {
             return false;
@@ -360,22 +398,50 @@ impl Editor {
     }
 
     /// After `changes` went into the document's rope: gives `view` its
-    /// selection, maps the other views on the document, raises the version.
+    /// selection and scrolls it to its cursor, maps the other views on the
+    /// document and keeps their top line, raises the version.
     fn land(&mut self, view: ViewId, document: DocumentId, changes: &ChangeSet, after: Selection) {
+        let last = self
+            .documents
+            .get(&document)
+            .map_or(0, |doc| doc.rope.len_lines() - 1);
         for (&id, v) in &mut self.views {
             if id != view && v.document == document {
                 v.selection = v.selection.map(changes);
+                v.top = v.top.min(last);
             }
         }
         if let Some(v) = self.views.get_mut(&view) {
             v.selection = after;
         }
+        self.scroll_to_cursor(view);
         if !changes.is_identity()
             && let Some(doc) = self.documents.get_mut(&document)
         {
             doc.version += 1;
         }
     }
+}
+
+/// The top line that keeps the primary cursor's line inside `height`
+/// lines with the scroll-off around it, moving as little as it can and
+/// not past the last line.
+fn scrolled_top(text: RopeSlice<'_>, selection: &Selection, top: usize, height: usize) -> usize {
+    let last = text.len_lines() - 1;
+    let top = top.min(last);
+    if height == 0 {
+        return top;
+    }
+    let line = cursor::line_of(text, cursor::cursor_position(text, selection.primary()));
+    let off = SCROLL_OFF.min((height - 1) / 2);
+    if line < top + off {
+        return line.saturating_sub(off);
+    }
+    let below = (line + off).min(last);
+    if below >= top + height {
+        return below + 1 - height;
+    }
+    top
 }
 
 #[cfg(test)]
@@ -940,5 +1006,116 @@ mod tests {
         assert_eq!(editor.apply(a, &tx, Instant::now()), Ok(()));
         assert_eq!(text(&editor, doc), "aébcéd");
         assert_eq!(selection(&editor, b), Selection::single(3, 6));
+    }
+
+    fn lines(n: usize) -> Rope {
+        let mut text = "x\n".repeat(n - 1);
+        text.push('x');
+        Rope::from_str(&text)
+    }
+
+    fn top_for(n: usize, line: usize, top: usize, height: usize) -> usize {
+        let rope = lines(n);
+        let text = rope.slice(..);
+        let at = text.line_to_char(line);
+        scrolled_top(text, &Selection::single(at, at + 1), top, height)
+    }
+
+    #[test]
+    fn cursor_inside_keeps_the_top() {
+        assert_eq!(top_for(100, 10, 5, 20), 5);
+        assert_eq!(top_for(100, 8, 5, 20), 5);
+        assert_eq!(top_for(100, 21, 5, 20), 5);
+    }
+
+    #[test]
+    fn cursor_below_scrolls_down_with_scroll_off() {
+        assert_eq!(top_for(100, 22, 5, 20), 6);
+        assert_eq!(top_for(100, 50, 5, 20), 34);
+    }
+
+    #[test]
+    fn cursor_above_scrolls_up_with_scroll_off() {
+        assert_eq!(top_for(100, 7, 5, 20), 4);
+        assert_eq!(top_for(100, 0, 5, 20), 0);
+        assert_eq!(top_for(100, 2, 50, 20), 0);
+    }
+
+    #[test]
+    fn last_line_needs_no_scroll_off_below() {
+        assert_eq!(top_for(100, 99, 0, 20), 80);
+        assert_eq!(top_for(100, 98, 0, 20), 80);
+        assert_eq!(top_for(100, 96, 0, 20), 80);
+        assert_eq!(top_for(100, 95, 0, 20), 79);
+    }
+
+    #[test]
+    fn short_views_shrink_the_scroll_off() {
+        assert_eq!(top_for(100, 10, 0, 1), 10);
+        assert_eq!(top_for(100, 10, 20, 1), 10);
+        assert_eq!(top_for(100, 10, 0, 2), 9);
+        assert_eq!(top_for(100, 10, 9, 2), 9);
+        assert_eq!(top_for(100, 10, 0, 3), 9);
+        assert_eq!(top_for(100, 10, 0, 7), 7);
+        assert_eq!(top_for(100, 10, 10, 7), 7);
+        assert_eq!(top_for(100, 10, 0, 4), 8);
+    }
+
+    #[test]
+    fn zero_height_only_clamps_the_top() {
+        assert_eq!(top_for(100, 50, 3, 0), 3);
+        assert_eq!(top_for(10, 0, 30, 0), 9);
+    }
+
+    #[test]
+    fn set_view_height_scrolls_and_rejects_unknown_views() {
+        let mut editor = Editor::new();
+        let doc = editor.open_document(lines(100), None);
+        let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(editor.focused_view().height(), 0);
+        let at = editor.focused_document().text().line_to_char(50);
+        assert_eq!(editor.set_selection(view, Selection::point(at)), Ok(()));
+        assert_eq!(editor.focused_view().top(), 0);
+        assert_eq!(editor.set_view_height(view, 20), Ok(()));
+        assert_eq!(editor.focused_view().height(), 20);
+        assert_eq!(editor.focused_view().top(), 34);
+        assert_eq!(
+            editor.set_view_height(ViewId(9), 5),
+            Err(EditorError::UnknownView(ViewId(9)))
+        );
+    }
+
+    #[test]
+    fn edits_scroll_their_view_and_clamp_the_others() {
+        let (mut editor, doc, a, b) = two_views(&lines(100).to_string());
+        for view in [a, b] {
+            assert_eq!(editor.set_view_height(view, 10), Ok(()));
+        }
+        let end = editor.focused_document().text().len_chars();
+        assert_eq!(editor.set_selection(b, Selection::point(end)), Ok(()));
+        assert_eq!(editor.view(b).map(View::top), Ok(90));
+        let start = editor.document(doc).map_or(0, |d| d.text().line_to_char(5));
+        let changes = ChangeSet::from_edits(end, [Edit::delete(start, end)]);
+        let tx = Transaction::new(changes.unwrap_or_else(|err| panic!("{err}")))
+            .with_selection(Selection::point(start));
+        assert_eq!(editor.apply(a, &tx, Instant::now()), Ok(()));
+        assert_eq!(editor.view(a).map(View::top), Ok(0));
+        assert_eq!(editor.view(b).map(View::top), Ok(5));
+    }
+
+    #[test]
+    fn undo_scrolls_back_to_the_change() {
+        let (mut editor, doc, a, _) = two_views(&lines(100).to_string());
+        assert_eq!(editor.set_view_height(a, 10), Ok(()));
+        let len = editor.document(doc).map_or(0, |d| d.text().len_chars());
+        assert_eq!(editor.set_selection(a, Selection::point(len)), Ok(()));
+        assert_eq!(
+            editor.apply(a, &insert(len, len, "y"), Instant::now()),
+            Ok(())
+        );
+        assert_eq!(editor.set_selection(a, Selection::point(0)), Ok(()));
+        assert_eq!(editor.view(a).map(View::top), Ok(0));
+        assert_eq!(editor.undo(a), Ok(true));
+        assert_eq!(editor.view(a).map(View::top), Ok(90));
     }
 }

@@ -54,7 +54,10 @@ Since change 011 (spike K2) the `glyph` binary opens one window; since
 change 013 (spike K3) it draws a compiled-in sample text, `j` / `k`
 scroll it one line; since change 014 (S09) it draws a `Scene` with the
 top visible line highlighted and a blinking block cursor over its first
-cell. S10 replaces the stand-in.
+cell; since change 015 (S10) it shows the sample as a scratch document
+through the compositor ([ui.md](ui.md#compositor)): `j` / `k` move the
+cursor and the view follows it, `i` / `Esc` switch modes and insert
+mode types text (stand-in keys until the keymap drives input, S11).
 
 - Draws only on `WindowEvent::RedrawRequested`; anything that changes
   the picture calls `request_redraw`. `ControlFlow::Wait`, or
@@ -84,7 +87,7 @@ cell. S10 replaces the stand-in.
 - Cursor blink: 500 ms per phase, stops (visible) after 10 s without a
   key press, restarts on the next key. Since change 014 it shows and
   hides the stand-in block cursor (before, it dimmed the background);
-  the policy becomes the real cursor's in S10.
+  since change 015 it hides the editor pane's cursors.
 
 ### Targets and measurements
 
@@ -204,7 +207,9 @@ Decided by spike K3 (change 013). Module `glyph_render::text`
   shaping. Its one-line edit is faster (7 µs against 55 µs) because B
   rehashes all visible lines each frame; both are far under the 1 ms
   target. Keying the cache by line and rope revision instead of text
-  would remove that cost if S10 needs it.
+  would remove that cost if S10 needs it. Since S10 (change 015) the
+  editor pane also copies each visible rope line into the frame's
+  reused line buffer before shaping.
 
 ### Drawing
 
@@ -288,6 +293,10 @@ What the fonts did (dev image, JetBrains Mono 14 px):
   bundled. `TextSystem::bundled_only` loads only it: unit and PNG tests
   use it, so they do not depend on the image's font packages. Only
   Regular is bundled; bold and italic come with themes (S20).
+- `TextSystem::cell_width()` (change 015): the advance of `0` in the
+  family in use at the current size, measured on every settings
+  change. The editor pane uses it for a block cursor on a line break
+  or the end cursor and for a selected line break.
 - The dev image adds `fonts-noto-color-emoji` and `fonts-noto-core`
   (Arabic and other scripts, about 54 MB) for the tests that need
   fallback fonts (`tests/text.rs`).

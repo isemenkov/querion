@@ -67,6 +67,7 @@ pub struct TextSystem {
     order: BTreeMap<u64, u64>,
     tick: u64,
     visible: Vec<(usize, u64)>,
+    cell_width: f32,
 }
 
 impl TextSystem {
@@ -104,6 +105,7 @@ impl TextSystem {
             order: BTreeMap::new(),
             tick: 0,
             visible: Vec::new(),
+            cell_width: 0.0,
         };
         this.resolve_family();
         this
@@ -130,6 +132,13 @@ impl TextSystem {
     #[must_use]
     pub fn metrics(&self) -> Metrics {
         Metrics::new(self.settings.font_size, self.settings.line_height)
+    }
+
+    /// The advance of `0` in the family in use at the current size, in
+    /// logical pixels.
+    #[must_use]
+    pub fn cell_width(&self) -> f32 {
+        self.cell_width
     }
 
     #[must_use]
@@ -307,6 +316,14 @@ impl TextSystem {
         }
         self.family = found;
         self.key = settings_key(self.family.as_deref(), &self.settings);
+        let zero = self.shape("0");
+        self.cell_width = zero
+            .layout_opt()
+            .into_iter()
+            .flatten()
+            .flat_map(|layout| layout.glyphs.iter())
+            .map(|glyph| glyph.w)
+            .sum();
     }
 }
 
@@ -504,6 +521,26 @@ mod tests {
             ..settings()
         });
         assert_eq!(glyph_ids(&mut text, "->"), alone);
+    }
+
+    #[test]
+    fn cell_width_is_the_advance_of_zero() {
+        let mut text = system();
+        text.shape_visible([(0, "00")]);
+        let carets = text.visible_line(0).map(|line| line.carets());
+        let step = carets.map_or(0.0, |c| c.x(2) - c.x(1));
+        assert!(step > 0.0);
+        assert!(
+            (text.cell_width() - step).abs() < 1e-4,
+            "{}",
+            text.cell_width()
+        );
+        let before = text.cell_width();
+        text.set_settings(TextSettings {
+            font_size: 28.0,
+            ..settings()
+        });
+        assert!((text.cell_width() - 2.0 * before).abs() < 1e-3);
     }
 
     #[test]

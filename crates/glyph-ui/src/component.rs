@@ -1,0 +1,96 @@
+use std::fmt;
+
+use glyph_editor::{Editor, ViewId};
+use glyph_render::{Layer, Quad, Rect, Rgba};
+
+use crate::lines::{Lines, Shaped};
+use crate::theme::Theme;
+
+/// What every component sees of the frame being built.
+#[derive(Debug, Clone, Copy)]
+pub struct Frame<'a> {
+    /// The window in logical pixels.
+    pub size: (f32, f32),
+    pub line_height: f32,
+    pub cell_width: f32,
+    pub cursor_visible: bool,
+    pub theme: &'a Theme,
+}
+
+/// How much of the window a component asks for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Size {
+    /// The space the fixed-height components leave.
+    Fill,
+    /// Docked at the bottom with this height in logical pixels.
+    Height(f32),
+}
+
+/// One part of the window. It reads the editor and never changes it.
+///
+/// A frame asks every component for its `lines`, shapes them all in one
+/// pass, then lets each `render` into its own layer with its lines shaped.
+pub trait Component: fmt::Debug {
+    fn size(&self, frame: &Frame<'_>) -> Size;
+
+    /// The view shown in `area` and how many whole lines of it fit, for
+    /// `Editor::set_view_height`.
+    fn viewport(&self, _area: Rect, _frame: &Frame<'_>) -> Option<(ViewId, usize)> {
+        None
+    }
+
+    /// Pushes the text lines this component shows, in screen order.
+    fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines);
+
+    fn render(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+        layer: &mut Layer,
+    );
+}
+
+/// `rect` cut to `clip`; nothing when they do not overlap.
+pub(crate) fn push_clipped(quads: &mut Vec<Quad>, rect: Rect, color: Rgba, clip: Rect) {
+    let left = rect.x.max(clip.x);
+    let top = rect.y.max(clip.y);
+    let right = (rect.x + rect.width).min(clip.x + clip.width);
+    let bottom = (rect.y + rect.height).min(clip.y + clip.height);
+    if right > left && bottom > top {
+        quads.push(Quad {
+            rect: Rect::new(left, top, right - left, bottom - top),
+            color,
+        });
+    }
+}
+
+pub(crate) fn is_empty(area: Rect) -> bool {
+    area.width <= 0.0 || area.height <= 0.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RED: Rgba = Rgba::rgb(255, 0, 0);
+
+    #[test]
+    fn quads_are_cut_to_the_clip() {
+        let clip = Rect::new(10.0, 10.0, 100.0, 50.0);
+        let mut quads = Vec::new();
+        push_clipped(&mut quads, Rect::new(0.0, 20.0, 30.0, 10.0), RED, clip);
+        push_clipped(&mut quads, Rect::new(100.0, 55.0, 30.0, 10.0), RED, clip);
+        push_clipped(&mut quads, Rect::new(110.0, 20.0, 5.0, 5.0), RED, clip);
+        push_clipped(&mut quads, Rect::new(20.0, 20.0, 5.0, 0.0), RED, clip);
+        let rects: Vec<Rect> = quads.iter().map(|quad| quad.rect).collect();
+        assert_eq!(
+            rects,
+            [
+                Rect::new(10.0, 20.0, 20.0, 10.0),
+                Rect::new(100.0, 55.0, 10.0, 5.0)
+            ]
+        );
+    }
+}

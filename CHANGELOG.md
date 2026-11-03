@@ -4,6 +4,26 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.13] - 2026-11-03 (untagged)
+
+### Added
+
+- An editor pane draws a document's text with the current line
+  highlighted, selections, a block cursor in normal mode and a bar in
+  insert mode; other cursors show in a second color.
+- A status bar shows the mode, the file name (`[scratch]` without
+  one), the cursor's line and column and the line ending.
+- Views scroll with their cursor and keep 3 lines of context above
+  and below it.
+- Documents detect their line ending (LF or CRLF) from the first line
+  break.
+
+### Changed
+
+- The sample text is shown as a scratch document: `j` and `k` move the
+  cursor instead of scrolling, `i` enters insert mode and typing
+  inserts text, `Esc` returns to normal mode.
+
 ## [0.1.12] - 2026-11-03 (untagged)
 
 ### Added

@@ -25,7 +25,7 @@ Dependencies point downward:
 
 ```
 glyph         → glyph-ui, glyph-editor, glyph-core, glyph-lsp, glyph-config, glyph-syntax, glyph-render
-glyph-ui      → glyph-render, glyph-editor, glyph-config
+glyph-ui      → glyph-render, glyph-editor, glyph-core, glyph-config
 glyph-editor  → glyph-core, glyph-syntax, glyph-config
 glyph-syntax  → glyph-core
 glyph-core    → (none)
@@ -36,8 +36,8 @@ glyph-render  → (none)
 ```
 
 `glyph-lsp` only talks to `glyph` through messages. Edges that no code
-uses yet (`glyph-syntax` → `glyph-core`, `glyph-ui` → `glyph-render` /
-`glyph-config`) are added to the manifests by the first change that
+uses yet (`glyph-syntax` → `glyph-core`, `glyph-ui` → `glyph-config`)
+are added to the manifests by the first change that
 needs them.
 
 `glyph-bench` is its own crate so the benches build `glyph-core` as
@@ -69,11 +69,12 @@ registry and reports unknown ones with that file and line.
 | `cosmic-text` | 0.19.0, no default features, `std` + `swash` | `glyph-render`, `glyph-bench` (dev) | Font discovery, fallback, shaping, layout and raster ([render.md](render.md#text)); std has none. Pulls `fontdb` 0.23, `harfrust`, `skrifa` (0.40 and 0.44: duplicate warnings for `skrifa`, `read-fonts`, `font-types`), `smol_str` 0.3 next to `winit`'s 0.2 and `rustc-hash` 2 next to `naga`'s 1 (duplicate warnings), `swash`, `ttf-parser` (unmaintained, ignored in `deny.toml` with reason), `unicode-bidi`, `unicode-linebreak`, `unicode-script`, `sys-locale`. `glyphon` turns its default features back on (`fontconfig`, i.e. `fontconfig-parser`, pure Rust) |
 | `png` | 0.18.1 (dev) | `glyph-render` | Reads and writes the PNG references of the renderer tests ([testing](testing.md#png-references)); std has no PNG codec, and a raw pixel dump could not be viewed in an image viewer or in review. Pulls `fdeflate`, `flate2`, `crc32fast`, `miniz_oxide` (0.8 and 0.9, dev only), `zlib-rs` |
 | `glyphon` | 0.12.0 | `glyph-render` | Glyph atlases and the text draw on `wgpu` 30 ([render.md](render.md#drawing)); an own atlas would be several hundred lines to write and test. Turns on `wgpu`'s `wgsl`. Pulls `etagere`, `lru` |
+| `insta` | 1.49.0 (dev), no default features | `glyph-ui` | Scene snapshots with review and update mode ([testing](testing.md#scene-snapshots)); std has no snapshot tool, and hand-kept expected strings would be rewritten by hand on every layout change. No default features drops `colors` (`console`). Pulls `similar`, `once_cell`, `tempfile` |
 | `toml` | 1.1.8 (TOML 1.1), no default features, `parse` + `serde` + `std` | `glyph-config` | TOML parser; `de::DeTable` keeps byte spans of keys and values, which give every binding and error its line. Without `display` it pulls no `toml_writer`; `preserve_order` is not needed since lines come from spans. Pulls `toml_parser`, `winnow`, `serde_spanned`, `toml_datetime`, `serde_core`. `serde_derive` brings `syn` 3 next to `divan`'s `syn` 2 (a `cargo deny` duplicate warning, build-time only) |
 
 Candidates from research, each adopted by its own change plan:
 `tree-sitter`, `smol`, `serde_json`,
-`lsp-types`, `insta`.
+`lsp-types`.
 
 ## Dependency check
 

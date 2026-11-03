@@ -1,0 +1,127 @@
+use std::fmt::Write;
+use std::path::PathBuf;
+
+use glyph_core::{Rope, Selection};
+use glyph_editor::{Editor, Mode};
+use glyph_render::{Quad, Rect, Rgba, Scene, TextSettings, TextSystem};
+use glyph_ui::{Compositor, EditorPane, FrameInput, StatusBar, Theme};
+
+pub(crate) const SIZE: (f32, f32) = (400.0, 200.0);
+
+/// An editor showing one document through a pane and a status bar.
+pub(crate) struct Case {
+    pub(crate) editor: Editor,
+    compositor: Compositor,
+    text: TextSystem,
+    size: (f32, f32),
+}
+
+impl Case {
+    pub(crate) fn new(text: &str, path: Option<&str>) -> Self {
+        Self::sized(text, path, SIZE)
+    }
+
+    /// Opens the document and sets the view height from the layout, so
+    /// later selections scroll as in the binary.
+    pub(crate) fn sized(text: &str, path: Option<&str>, size: (f32, f32)) -> Self {
+        let mut editor = Editor::with_builtin_commands();
+        let scratch = editor.focused_view().document();
+        let doc = editor.open_document(Rope::from_str(text), path.map(PathBuf::from));
+        let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+        editor
+            .close_document(scratch)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let mut compositor = Compositor::new(Theme::default());
+        compositor.push(Box::new(EditorPane::new(view)));
+        compositor.push(Box::new(StatusBar::new()));
+        let text = TextSystem::bundled_only(TextSettings {
+            family: "JetBrains Mono".to_owned(),
+            font_size: 14.0,
+            line_height: 20.0,
+            tab_width: 4,
+            ligatures: true,
+        });
+        let input = FrameInput {
+            size,
+            cursor_visible: true,
+        };
+        for (view, rows) in compositor.viewports(&text, input) {
+            editor
+                .set_view_height(view, rows)
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+        Self {
+            editor,
+            compositor,
+            text,
+            size,
+        }
+    }
+
+    pub(crate) fn select(mut self, selection: Selection) -> Self {
+        let view = self.editor.focused();
+        self.editor
+            .set_selection(view, selection)
+            .unwrap_or_else(|err| panic!("{err}"));
+        self
+    }
+
+    pub(crate) fn mode(mut self, mode: Mode) -> Self {
+        self.editor.set_mode(mode);
+        self
+    }
+
+    pub(crate) fn scene(&mut self, cursor_visible: bool) -> Scene {
+        let input = FrameInput {
+            size: self.size,
+            cursor_visible,
+        };
+        self.compositor.frame(&self.editor, &mut self.text, input)
+    }
+
+    pub(crate) fn snapshot(&mut self, cursor_visible: bool) -> String {
+        let scene = self.scene(cursor_visible);
+        let top = self.editor.focused_view().top();
+        format!("view top {top}\n{}", dump(&scene, &self.text))
+    }
+}
+
+fn color(Rgba([r, g, b, a]): Rgba) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+}
+
+fn rect(r: Rect) -> String {
+    format!("{:.2} {:.2} {:.2} {:.2}", r.x, r.y, r.width, r.height)
+}
+
+fn quads(out: &mut String, kind: &str, quads: &[Quad]) {
+    for quad in quads {
+        let _ = writeln!(out, "  {kind} {} {}", rect(quad.rect), color(quad.color));
+    }
+}
+
+/// One line per quad and run, each run followed by its lines.
+pub(crate) fn dump(scene: &Scene, text: &TextSystem) -> String {
+    let mut out = format!("background {}\n", color(scene.background));
+    for (n, layer) in scene.layers.iter().enumerate() {
+        let _ = writeln!(out, "layer {n}");
+        quads(&mut out, "under", &layer.under);
+        for run in &layer.text {
+            let _ = writeln!(
+                out,
+                "  text {}..{} at {:.2} {:.2} clip {} {}",
+                run.lines.start,
+                run.lines.end,
+                run.origin.0,
+                run.origin.1,
+                rect(run.clip),
+                color(run.color)
+            );
+            for line in run.lines.clone().filter_map(|n| text.visible_line(n)) {
+                let _ = writeln!(out, "    {} {:?}", line.index(), line.text());
+            }
+        }
+        quads(&mut out, "over", &layer.over);
+    }
+    out
+}

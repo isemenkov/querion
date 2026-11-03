@@ -55,10 +55,22 @@ commands. It builds on `glyph-core` for text and transactions,
   by selection-only or identity changes), and the whole-file flag
   ([core.md](core.md#limits)) set once on open. Text changes only
   through `Editor`. A document with no view stays open.
-- **Views.** `View`: its document and its selection. Scroll position
-  and viewport height join it in S10: two views of one document scroll
-  independently, and page down or "keep the cursor visible" are
-  commands that run without a window.
+- **Views.** `View`: its document, its selection, `top` (first
+  visible line) and `height` (visible lines, 0 until the UI sets it
+  with `Editor::set_view_height`), since change 015. Two views of one
+  document scroll independently, and page down or "keep the cursor
+  visible" run without a window.
+- **Scrolling.** After `apply`, `undo`, `redo`, `set_selection`,
+  `run` (focused view) and a height change, the view concerned scrolls
+  as little as needed to keep its primary cursor's line visible with a
+  scroll-off of 3 lines, `min(3, (height − 1) / 2)` in short views,
+  and no scroll-off below the last line (the view never scrolls past
+  it). Other views on an edited document keep their top line, clamped
+  to the last line. Height 0 only clamps the top line.
+- **Line ending.** `Document::line_ending()` is `Crlf` when the first
+  line break on open is `\r\n`, else `Lf` (also without a break).
+  Nothing inserts it yet: newlines are `\n` until open and save keep
+  it (S13).
 - **Always one view.** `Editor::new` opens an empty scratch document in
   a focused view; closing the last view (or the document of every
   view) is an error. Closing the focused view focuses the newest

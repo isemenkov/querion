@@ -11,13 +11,21 @@ use crate::mode::Mode;
 
 /// Where the cursor of any range is: a gap's head, else the grapheme on
 /// the head side.
-pub(crate) fn cursor_pos(text: RopeSlice<'_>, range: Range) -> usize {
+#[must_use]
+pub fn cursor_position(text: RopeSlice<'_>, range: Range) -> usize {
     let pos = if range.is_empty() || range.direction() == Direction::Backward {
         range.head
     } else {
         prev_grapheme_boundary(text, range.head)
     };
     pos.min(text.len_chars())
+}
+
+/// Graphemes from the start of `pos`'s line to `pos`.
+#[must_use]
+pub fn grapheme_column(text: RopeSlice<'_>, pos: usize) -> usize {
+    let pos = pos.min(text.len_chars());
+    graphemes_between(text, line_start(text, line_of(text, pos)), pos)
 }
 
 pub(crate) fn line_of(text: RopeSlice<'_>, pos: usize) -> usize {
@@ -69,7 +77,7 @@ pub(crate) fn place(text: RopeSlice<'_>, pos: usize, mode: Mode) -> Range {
 
 /// Every range turned into a cursor of `mode` at its cursor position.
 pub(crate) fn normalize(text: RopeSlice<'_>, selection: &Selection, mode: Mode) -> Selection {
-    selection.transform(|range| place(text, cursor_pos(text, range), mode))
+    selection.transform(|range| place(text, cursor_position(text, range), mode))
 }
 
 /// Gap for appending after a range: its end, except before a line break
@@ -163,14 +171,29 @@ mod tests {
     }
 
     #[test]
-    fn cursor_pos_reads_any_range() {
+    fn cursor_position_reads_any_range() {
         with("ae\u{301}b", |t| {
-            assert_eq!(cursor_pos(t, Range::point(1)), 1);
-            assert_eq!(cursor_pos(t, Range::new(1, 3)), 1);
-            assert_eq!(cursor_pos(t, Range::new(0, 4)), 3);
-            assert_eq!(cursor_pos(t, Range::new(3, 1)), 1);
-            assert_eq!(cursor_pos(t, Range::point(9)), 4);
+            assert_eq!(cursor_position(t, Range::point(1)), 1);
+            assert_eq!(cursor_position(t, Range::new(1, 3)), 1);
+            assert_eq!(cursor_position(t, Range::new(0, 4)), 3);
+            assert_eq!(cursor_position(t, Range::new(3, 1)), 1);
+            assert_eq!(cursor_position(t, Range::point(9)), 4);
         });
+    }
+
+    #[test]
+    fn grapheme_column_counts_from_the_line_start() {
+        with("ae\u{301}b\n\u{1f469}\u{200d}\u{1f4bb}x", |t| {
+            assert_eq!(grapheme_column(t, 0), 0);
+            assert_eq!(grapheme_column(t, 1), 1);
+            assert_eq!(grapheme_column(t, 3), 2);
+            assert_eq!(grapheme_column(t, 4), 3);
+            assert_eq!(grapheme_column(t, 5), 0);
+            assert_eq!(grapheme_column(t, 8), 1);
+            assert_eq!(grapheme_column(t, 9), 2);
+            assert_eq!(grapheme_column(t, 99), 2);
+        });
+        with("", |t| assert_eq!(grapheme_column(t, 0), 0));
     }
 
     #[test]

@@ -106,7 +106,7 @@ pub(crate) fn cursor_transaction(
 ) -> Result<Transaction, ChangeError> {
     let mut positions: Vec<usize> = selection
         .iter()
-        .map(|&range| cursor::cursor_pos(text, range))
+        .map(|&range| cursor::cursor_position(text, range))
         .collect();
     positions.sort_unstable();
     positions.dedup();
@@ -115,7 +115,7 @@ pub(crate) fn cursor_transaction(
         positions.into_iter().map(|pos| edit(text, pos)),
     )?;
     let after = selection.transform(|range| {
-        Range::point(changes.map_pos(cursor::cursor_pos(text, range), Assoc::After))
+        Range::point(changes.map_pos(cursor::cursor_position(text, range), Assoc::After))
     });
     Ok(Transaction::new(changes).with_selection(after))
 }
@@ -131,9 +131,8 @@ pub(crate) fn settle(
 ) -> Option<Selection> {
     let settled = match mode {
         Mode::Normal => cursor::normalize(text, selection, mode),
-        Mode::Insert => {
-            selection.transform(|range| Range::point(snap(text, cursor::cursor_pos(text, range))))
-        }
+        Mode::Insert => selection
+            .transform(|range| Range::point(snap(text, cursor::cursor_position(text, range)))),
     };
     (settled != *selection).then_some(settled)
 }
@@ -145,7 +144,7 @@ fn motion(
     let (mode, count) = (ctx.mode(), ctx.count());
     let text = ctx.text().slice(..);
     let selection = ctx.selection().transform(|range| {
-        let pos = to(text, cursor::cursor_pos(text, range), count, mode);
+        let pos = to(text, cursor::cursor_position(text, range), count, mode);
         cursor::place(text, pos, mode)
     });
     ctx.set_selection(selection)
@@ -203,7 +202,7 @@ fn append_mode(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 fn open_below(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let text = ctx.text().slice(..);
     let content_end = |range: Range| {
-        let pos = cursor::cursor_pos(text, range);
+        let pos = cursor::cursor_position(text, range);
         cursor::line_content_end(text, cursor::line_of(text, pos))
     };
     let mut ends: Vec<usize> = ctx.selection().iter().map(|&r| content_end(r)).collect();

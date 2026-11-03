@@ -37,3 +37,4 @@ from 0.5.27 when its `input.input_method` switch is on.
 | [012](plans/changes/012-locus-0-5-28-protocols.md) | Locus 0.5.28 protocols in the docs | landed | — (docs-only) |
 | [013](plans/changes/013-text-shaping-spike.md) | Text shaping spike (K3) | landed | 0.1.11 (untagged) |
 | [014](plans/changes/014-renderer.md) | Renderer (S09) | landed | 0.1.12 (untagged) |
+| [015](plans/changes/015-compositor-pane-status-bar.md) | Compositor, editor pane, status bar (S10) | landed | 0.1.13 (untagged) |

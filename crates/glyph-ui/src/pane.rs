@@ -1,0 +1,266 @@
+use glyph_core::grapheme::next_grapheme_boundary;
+use glyph_core::position::line_content_len;
+use glyph_core::{Range, RopeSlice};
+use glyph_editor::{Editor, Mode, ViewId, cursor_position};
+use glyph_render::{Carets, Layer, Quad, Rect, Rgba, TextRun};
+
+use crate::component::{Component, Frame, Size, is_empty, push_clipped};
+use crate::lines::{Lines, Shaped};
+
+const PADDING: (f32, f32) = (8.0, 4.0);
+const BAR_WIDTH: f32 = 2.0;
+
+/// A view's text, selections and cursors from the top line the view holds.
+#[derive(Debug, Clone, Copy)]
+pub struct EditorPane {
+    view: ViewId,
+}
+
+impl EditorPane {
+    #[must_use]
+    pub const fn new(view: ViewId) -> Self {
+        Self { view }
+    }
+
+    #[must_use]
+    pub const fn view(&self) -> ViewId {
+        self.view
+    }
+
+    /// Whole lines that fit `area`.
+    #[must_use]
+    pub fn rows(area: Rect, line_height: f32) -> usize {
+        rows_in(area, line_height, f32::floor)
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn rows_in(area: Rect, line_height: f32, round: fn(f32) -> f32) -> usize {
+    if line_height <= 0.0 {
+        return 0;
+    }
+    round(((area.height - PADDING.1) / line_height).max(0.0)) as usize
+}
+
+impl Component for EditorPane {
+    fn size(&self, _frame: &Frame<'_>) -> Size {
+        Size::Fill
+    }
+
+    fn viewport(&self, area: Rect, frame: &Frame<'_>) -> Option<(ViewId, usize)> {
+        Some((self.view, Self::rows(area, frame.line_height)))
+    }
+
+    fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
+        let Some(text) = text_of(editor, self.view) else {
+            return;
+        };
+        let Ok(view) = editor.view(self.view) else {
+            return;
+        };
+        let shown = rows_in(area, frame.line_height, f32::ceil);
+        let end = view.top().saturating_add(shown).min(text.len_lines());
+        for line in view.top()..end {
+            let start = text.line_to_char(line);
+            let len = line_content_len(text, line).unwrap_or_default();
+            lines.push_rope(line, text.slice(start..start + len));
+        }
+    }
+
+    fn render(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+        layer: &mut Layer,
+    ) {
+        let (Some(text), Ok(view)) = (text_of(editor, self.view), editor.view(self.view)) else {
+            return;
+        };
+        if is_empty(area) {
+            return;
+        }
+        let rows = Rows {
+            text,
+            shaped,
+            top: view.top(),
+            origin: (area.x + PADDING.0, area.y + PADDING.1),
+            line_height: frame.line_height,
+            clip: area,
+        };
+        let selection = view.selection();
+        let primary_line = text.char_to_line(cursor_position(text, selection.primary()));
+        if let Some(y) = rows.y(primary_line) {
+            let rect = Rect::new(area.x, y, area.width, frame.line_height);
+            push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
+        }
+        for &range in selection.ranges() {
+            rows.selection(range, frame, &mut layer.under);
+        }
+        if !shaped.is_empty() {
+            layer.text.push(TextRun {
+                lines: shaped.lines(),
+                origin: rows.origin,
+                clip: area,
+                color: frame.theme.foreground,
+            });
+        }
+        if !frame.cursor_visible {
+            return;
+        }
+        let insert = editor.mode() == Mode::Insert && editor.focused() == self.view;
+        for (n, &range) in selection.ranges().iter().enumerate() {
+            let color = if n == selection.primary_index() {
+                frame.theme.cursor
+            } else {
+                frame.theme.secondary_cursor
+            };
+            let pos = cursor_position(text, range);
+            if insert {
+                rows.bar(pos, color, &mut layer.over);
+            } else {
+                rows.block(pos, color, frame.cell_width, &mut layer.under);
+            }
+        }
+    }
+}
+
+fn text_of(editor: &Editor, view: ViewId) -> Option<RopeSlice<'_>> {
+    let view = editor.view(view).ok()?;
+    let document = editor.document(view.document()).ok()?;
+    Some(document.text().slice(..))
+}
+
+/// The pane's visible lines with their screen places.
+struct Rows<'a> {
+    text: RopeSlice<'a>,
+    shaped: &'a Shaped<'a>,
+    top: usize,
+    origin: (f32, f32),
+    line_height: f32,
+    clip: Rect,
+}
+
+/// One visible line: char offsets of its start, content end and break
+/// end, and its carets.
+struct Row {
+    y: f32,
+    start: usize,
+    content_end: usize,
+    end: usize,
+    carets: Carets,
+}
+
+impl Row {
+    fn x(&self, pos: usize) -> f32 {
+        self.carets.x(pos - self.start)
+    }
+}
+
+impl Rows<'_> {
+    #[allow(clippy::cast_precision_loss)]
+    fn y(&self, line: usize) -> Option<f32> {
+        let n = line.checked_sub(self.top)?;
+        (n < self.shaped.len()).then_some(self.origin.1 + n as f32 * self.line_height)
+    }
+
+    fn row(&self, line: usize) -> Option<Row> {
+        let y = self.y(line)?;
+        let shaped = self.shaped.get(line - self.top)?;
+        let start = self.text.line_to_char(line);
+        let content_end = start + line_content_len(self.text, line).unwrap_or_default();
+        let end = if line + 1 < self.text.len_lines() {
+            self.text.line_to_char(line + 1)
+        } else {
+            self.text.len_chars()
+        };
+        Some(Row {
+            y,
+            start,
+            content_end,
+            end,
+            carets: shaped.carets(),
+        })
+    }
+
+    fn span(&self, row: &Row, x1: f32, x2: f32, color: Rgba, quads: &mut Vec<Quad>) {
+        let left = x1.min(x2);
+        let rect = Rect::new(
+            self.origin.0 + left,
+            row.y,
+            (x2 - x1).abs(),
+            self.line_height,
+        );
+        push_clipped(quads, rect, color, self.clip);
+    }
+
+    /// Ranges longer than one grapheme, line by line; a selected line
+    /// break adds a cell at the line end.
+    fn selection(&self, range: Range, frame: &Frame<'_>, quads: &mut Vec<Quad>) {
+        let (from, to) = (range.from(), range.to());
+        if from == to || next_grapheme_boundary(self.text, from) >= to {
+            return;
+        }
+        let first = self.text.char_to_line(from).max(self.top);
+        let last = self
+            .text
+            .char_to_line(to - 1)
+            .min(self.top + self.shaped.len());
+        let color = frame.theme.selection;
+        for line in first..=last {
+            let Some(row) = self.row(line) else {
+                continue;
+            };
+            let (a, b) = (from.max(row.start), to.min(row.content_end));
+            if a < b {
+                self.span(&row, row.x(a), row.x(b), color, quads);
+            }
+            if to > row.content_end && from < row.end && row.end > row.content_end {
+                let x = row.x(row.content_end);
+                self.span(&row, x, x + frame.cell_width, color, quads);
+            }
+        }
+    }
+
+    /// Over the grapheme at `pos`, or one cell on a line break or the end.
+    fn block(&self, pos: usize, color: Rgba, cell: f32, quads: &mut Vec<Quad>) {
+        let Some(row) = self.row(self.text.char_to_line(pos)) else {
+            return;
+        };
+        let x1 = row.x(pos);
+        let x2 = if pos < row.content_end {
+            row.x(next_grapheme_boundary(self.text, pos).min(row.content_end))
+        } else {
+            x1 + cell
+        };
+        let x2 = if (x2 - x1).abs() > 0.0 { x2 } else { x1 + cell };
+        self.span(&row, x1, x2, color, quads);
+    }
+
+    fn bar(&self, pos: usize, color: Rgba, quads: &mut Vec<Quad>) {
+        let Some(row) = self.row(self.text.char_to_line(pos)) else {
+            return;
+        };
+        let x = row.x(pos);
+        self.span(&row, x, x + BAR_WIDTH, color, quads);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_count_whole_lines_below_the_padding() {
+        let area = |height| Rect::new(0.0, 0.0, 100.0, height);
+        assert_eq!(EditorPane::rows(area(0.0), 20.0), 0);
+        assert_eq!(EditorPane::rows(area(3.0), 20.0), 0);
+        assert_eq!(EditorPane::rows(area(23.9), 20.0), 0);
+        assert_eq!(EditorPane::rows(area(24.0), 20.0), 1);
+        assert_eq!(EditorPane::rows(area(484.0), 20.0), 24);
+        assert_eq!(EditorPane::rows(area(500.0), 20.0), 24);
+        assert_eq!(EditorPane::rows(area(500.0), 0.0), 0);
+        assert_eq!(rows_in(area(500.0), 20.0, f32::ceil), 25);
+    }
+}

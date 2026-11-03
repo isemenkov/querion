@@ -3,29 +3,23 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use glyph_config::Config;
-use glyph_render::{
-    Drawn, Gpu, Layer, Quad, Rect, Renderer, Rgba, Scene, TextRun, TextSettings, TextSystem,
-    Viewport, WindowSurface,
-};
+use glyph_core::Rope;
+use glyph_editor::{Editor, Invocation, Mode};
+use glyph_render::{Drawn, Gpu, Renderer, TextSettings, TextSystem, Viewport, WindowSurface};
+use glyph_ui::{Compositor, EditorPane, FrameInput, StatusBar, Theme};
 use log::{debug, info, warn};
 use wgpu::PresentMode;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::Key;
+use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
 use crate::blink::Blink;
-use crate::sample::Sample;
+use crate::sample;
 
-const BACKGROUND: Rgba = Rgba::rgb(0x27, 0x30, 0x3f);
-const CURRENT_LINE: Rgba = Rgba::rgb(0x31, 0x3c, 0x4e);
-const CURSOR: Rgba = Rgba::new(0xd4, 0xd4, 0xd4, 0xa0);
-const FOREGROUND: Rgba = Rgba::rgb(0xd4, 0xd4, 0xd4);
 const LINE_HEIGHT_FACTOR: f32 = 1.43;
 const TAB_WIDTH: u16 = 4;
-const TEXT_ORIGIN: (f32, f32) = (8.0, 4.0);
-const FALLBACK_CELL_FACTOR: f32 = 0.6;
 
 pub(crate) fn run(
     started: Instant,
@@ -34,13 +28,15 @@ pub(crate) fn run(
 ) -> Result<(), String> {
     let event_loop =
         EventLoop::new().map_err(|e| format!("cannot connect to the Wayland display: {e}"))?;
+    let (editor, compositor) = sample_editor();
     let mut app = App {
         started,
         forced,
         settings: text_settings(config),
         running: None,
         blink: Blink::new(Instant::now()),
-        sample: Sample::new(),
+        editor,
+        compositor,
         key_at: None,
         first_frame_shown: false,
         fatal: None,
@@ -79,41 +75,38 @@ pub(crate) fn parse_present_mode(value: Option<&OsStr>) -> Result<Option<Present
     }
 }
 
-/// The stand-in frame until the compositor draws panes: the shaped lines
-/// in one run, the top line highlighted, and a block cursor over its
-/// first cell when `cursor` is set.
-pub(crate) fn stand_in_scene(
-    logical: (f32, f32),
-    lines: usize,
-    line_height: f32,
-    cell: f32,
-    cursor: bool,
-) -> Scene {
-    let (origin_x, origin_y) = TEXT_ORIGIN;
-    let over = if cursor {
-        vec![Quad {
-            rect: Rect::new(origin_x, origin_y, cell, line_height),
-            color: CURSOR,
-        }]
-    } else {
-        Vec::new()
-    };
-    Scene {
-        background: BACKGROUND,
-        layers: vec![Layer {
-            under: vec![Quad {
-                rect: Rect::new(0.0, origin_y, logical.0, line_height),
-                color: CURRENT_LINE,
-            }],
-            text: vec![TextRun {
-                lines: 0..lines,
-                origin: TEXT_ORIGIN,
-                clip: Rect::new(0.0, 0.0, logical.0, logical.1),
-                color: FOREGROUND,
-            }],
-            over,
-        }],
+/// The compiled-in sample as a scratch document in the focused view, shown
+/// by a pane and a status bar.
+fn sample_editor() -> (Editor, Compositor) {
+    let mut editor = Editor::with_builtin_commands();
+    let empty = editor.focused_view().document();
+    let document = editor.open_document(Rope::from_str(&sample::text()), None);
+    let view = editor.open_view(document);
+    debug_assert!(view.is_ok(), "{view:?}");
+    let closed = editor.close_document(empty);
+    debug_assert!(closed.is_ok(), "{closed:?}");
+    let mut compositor = Compositor::new(Theme::default());
+    compositor.push(Box::new(EditorPane::new(editor.focused())));
+    compositor.push(Box::new(StatusBar::new()));
+    (editor, compositor)
+}
+
+/// Stand-in keys until the keymap maps them.
+pub(crate) fn stand_in_command(mode: Mode, key: &Key) -> Option<&'static str> {
+    match (mode, key.as_ref()) {
+        (Mode::Normal, Key::Character("j")) => Some("move_line_down"),
+        (Mode::Normal, Key::Character("k")) => Some("move_line_up"),
+        (Mode::Normal, Key::Character("i")) => Some("insert_mode"),
+        (Mode::Insert, Key::Named(NamedKey::Escape)) => Some("normal_mode"),
+        _ => None,
     }
+}
+
+/// The text a key types in insert mode; none for control characters.
+pub(crate) fn typed(mode: Mode, text: Option<&str>) -> Option<&str> {
+    text.filter(|text| {
+        mode == Mode::Insert && !text.is_empty() && !text.chars().any(char::is_control)
+    })
 }
 
 #[derive(Debug)]
@@ -123,7 +116,8 @@ struct App {
     settings: TextSettings,
     running: Option<Running>,
     blink: Blink,
-    sample: Sample,
+    editor: Editor,
+    compositor: Compositor,
     key_at: Option<Instant>,
     first_frame_shown: bool,
     fatal: Option<String>,
@@ -174,8 +168,21 @@ impl App {
         })
     }
 
+    fn key(&mut self, event: &KeyEvent, now: Instant) {
+        let mode = self.editor.mode();
+        if let Some(name) = stand_in_command(mode, &event.logical_key) {
+            if let Err(error) = self.editor.run(name, Invocation::new(now)) {
+                warn!("{name}: {error}");
+            }
+        } else if let Some(text) = typed(mode, event.text.as_deref())
+            && let Err(error) = self.editor.insert_text(text, now)
+        {
+            warn!("typing: {error}");
+        }
+    }
+
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
-        let cursor = self.blink.visible();
+        let cursor_visible = self.blink.visible();
         let Some(running) = &mut self.running else {
             return;
         };
@@ -183,26 +190,19 @@ impl App {
         let scale = running.scale;
         #[allow(clippy::cast_precision_loss)]
         let logical = (size.0 as f32 / scale, size.1 as f32 / scale);
-        let line_height = running.text.settings().line_height;
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let rows = (logical.1 / line_height).ceil() as usize;
-        let stats = running.text.shape_visible(self.sample.visible(rows));
-        let cell = running
-            .text
-            .visible_line(0)
-            .map(|line| line.carets())
-            .filter(|carets| !carets.is_empty())
-            .map_or(
-                running.text.settings().font_size * FALLBACK_CELL_FACTOR,
-                |carets| (carets.x(1) - carets.x(0)).abs(),
-            );
-        let scene = stand_in_scene(
-            logical,
-            running.text.visible_len(),
-            line_height,
-            cell,
-            cursor,
-        );
+        let input = FrameInput {
+            size: logical,
+            cursor_visible,
+        };
+        for (view, rows) in self.compositor.viewports(&running.text, input) {
+            if let Err(error) = self.editor.set_view_height(view, rows) {
+                warn!("{error}");
+            }
+        }
+        let scene = self
+            .compositor
+            .frame(&self.editor, &mut running.text, input);
+        let stats = self.compositor.stats();
         let prepared = running.renderer.prepare(
             &running.gpu,
             &mut running.text,
@@ -212,7 +212,7 @@ impl App {
         if stats.shaped > 0 {
             debug!(
                 "top line {}: shaped {} lines ({} cached, {} evicted), {} lines in the cache, {} glyphs",
-                self.sample.top(),
+                self.editor.focused_view().top(),
                 stats.shaped,
                 stats.hits,
                 stats.evicted,
@@ -308,15 +308,7 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let now = Instant::now();
                 self.key_at.get_or_insert(now);
-                match event.logical_key.as_ref() {
-                    Key::Character("j") => {
-                        self.sample.scroll_down();
-                    }
-                    Key::Character("k") => {
-                        self.sample.scroll_up();
-                    }
-                    _ => {}
-                }
+                self.key(&event, now);
                 self.blink.on_input(now);
                 if let Some(running) = &self.running {
                     running.window.request_redraw();
@@ -373,15 +365,40 @@ mod tests {
     }
 
     #[test]
-    fn stand_in_scene_has_the_cursor_only_when_visible() {
-        let shown = stand_in_scene((200.0, 100.0), 5, 20.0, 8.4, true);
-        let layer = &shown.layers[0];
-        assert_eq!(layer.text[0].lines, 0..5);
-        assert_eq!(layer.under[0].rect, Rect::new(0.0, 4.0, 200.0, 20.0));
-        assert_eq!(layer.over[0].rect, Rect::new(8.0, 4.0, 8.4, 20.0));
-        let hidden = stand_in_scene((200.0, 100.0), 5, 20.0, 8.4, false);
-        assert_eq!(hidden.layers[0].over, []);
-        assert_eq!(hidden.layers[0].under, layer.under);
+    fn stand_in_keys_run_commands() {
+        let n = Mode::Normal;
+        let i = Mode::Insert;
+        let ch = |c: &str| Key::Character(c.into());
+        let esc = Key::Named(NamedKey::Escape);
+        assert_eq!(stand_in_command(n, &ch("j")), Some("move_line_down"));
+        assert_eq!(stand_in_command(n, &ch("k")), Some("move_line_up"));
+        assert_eq!(stand_in_command(n, &ch("i")), Some("insert_mode"));
+        assert_eq!(stand_in_command(i, &esc), Some("normal_mode"));
+        assert_eq!(stand_in_command(i, &ch("j")), None);
+        assert_eq!(stand_in_command(n, &esc), None);
+        assert_eq!(stand_in_command(n, &ch("x")), None);
+    }
+
+    #[test]
+    fn insert_mode_types_printable_text_only() {
+        assert_eq!(typed(Mode::Insert, Some("a")), Some("a"));
+        assert_eq!(typed(Mode::Insert, Some(" ")), Some(" "));
+        assert_eq!(typed(Mode::Insert, Some("é")), Some("é"));
+        assert_eq!(typed(Mode::Insert, Some("\r")), None);
+        assert_eq!(typed(Mode::Insert, Some("\u{1b}")), None);
+        assert_eq!(typed(Mode::Insert, Some("")), None);
+        assert_eq!(typed(Mode::Insert, None), None);
+        assert_eq!(typed(Mode::Normal, Some("a")), None);
+    }
+
+    #[test]
+    fn sample_editor_shows_the_sample_in_a_scratch_view() {
+        let (editor, _) = sample_editor();
+        assert_eq!(editor.documents().count(), 1);
+        let document = editor.focused_document();
+        assert!(document.path().is_none());
+        assert!(document.text().len_lines() > 300);
+        assert_eq!(editor.focused_view().top(), 0);
     }
 
     #[test]

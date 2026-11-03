@@ -13,11 +13,13 @@ impl fmt::Display for ViewId {
     }
 }
 
-/// One document shown with its own selection.
+/// One document shown with its own selection and scroll position.
 #[derive(Debug, Clone)]
 pub struct View {
     pub(crate) document: DocumentId,
     pub(crate) selection: Selection,
+    pub(crate) top: usize,
+    pub(crate) height: usize,
 }
 
 impl View {
@@ -25,6 +27,8 @@ impl View {
         Self {
             document,
             selection: Selection::point(0),
+            top: 0,
+            height: 0,
         }
     }
 
@@ -36,5 +40,17 @@ impl View {
     #[must_use]
     pub const fn selection(&self) -> &Selection {
         &self.selection
+    }
+
+    /// The first visible line.
+    #[must_use]
+    pub const fn top(&self) -> usize {
+        self.top
+    }
+
+    /// Visible lines; 0 until the UI sets it.
+    #[must_use]
+    pub const fn height(&self) -> usize {
+        self.height
     }
 }
