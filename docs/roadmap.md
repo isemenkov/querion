@@ -38,4 +38,4 @@ from 0.5.27 when its `input.input_method` switch is on.
 | [013](plans/changes/013-text-shaping-spike.md) | Text shaping spike (K3) | landed | 0.1.11 (untagged) |
 | [014](plans/changes/014-renderer.md) | Renderer (S09) | landed | 0.1.12 (untagged) |
 | [015](plans/changes/015-compositor-pane-status-bar.md) | Compositor, editor pane, status bar (S10) | landed | 0.1.13 (untagged) |
-| [016](plans/changes/016-keyboard-input.md) | Keyboard input (S11) | implemented, hand check and mutation run pending | 0.1.14 (untagged) |
+| [016](plans/changes/016-keyboard-input.md) | Keyboard input (S11) | implemented, mutation run pending | 0.1.14 (untagged) |
