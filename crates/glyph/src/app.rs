@@ -17,10 +17,12 @@ use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
 use crate::blink::Blink;
+use crate::workers::{WakeFn, Workers};
 use crate::{keys, sample};
 
 const LINE_HEIGHT_FACTOR: f32 = 1.43;
 const TAB_WIDTH: u16 = 4;
+const WORKER_THREADS: usize = 2;
 
 pub(crate) fn run(
     started: Instant,
@@ -29,13 +31,26 @@ pub(crate) fn run(
     editor: Editor,
     keymap: Keymap,
 ) -> Result<(), String> {
-    let event_loop =
-        EventLoop::new().map_err(|e| format!("cannot connect to the Wayland display: {e}"))?;
+    let event_loop = EventLoop::<Wake>::with_user_event()
+        .build()
+        .map_err(|e| format!("cannot connect to the Wayland display: {e}"))?;
+    let proxy = event_loop.create_proxy();
+    let wake: WakeFn = Arc::new(move || {
+        // Closed only once the event loop has exited, when no result is wanted.
+        proxy.send_event(Wake).ok();
+    });
+    let workers = Workers::new(WORKER_THREADS, wake)?;
+    let settings = text_settings(config);
+    workers.blocking(
+        move || Outcome::Fonts(Ok(TextSystem::new(settings))),
+        |message| Outcome::Fonts(Err(message)),
+    )?;
     let (editor, compositor) = sample_editor(editor, keymap);
     let mut app = App {
         started,
         forced,
-        settings: text_settings(config),
+        workers,
+        text: None,
         running: None,
         blink: Blink::new(Instant::now()),
         editor,
@@ -96,11 +111,22 @@ fn sample_editor(mut editor: Editor, keymap: Keymap) -> (Editor, Compositor) {
     (editor, compositor)
 }
 
+/// Wakes the event loop to take worker results.
+#[derive(Debug, Clone, Copy)]
+struct Wake;
+
+/// A finished worker job.
+#[derive(Debug)]
+enum Outcome {
+    Fonts(Result<TextSystem, String>),
+}
+
 #[derive(Debug)]
 struct App {
     started: Instant,
     forced: Option<PresentMode>,
-    settings: TextSettings,
+    workers: Workers<Outcome>,
+    text: Option<TextSystem>,
     running: Option<Running>,
     blink: Blink,
     editor: Editor,
@@ -124,7 +150,6 @@ struct Running {
     surface: WindowSurface<Arc<Window>>,
     gpu: Gpu,
     window: Arc<Window>,
-    text: TextSystem,
     renderer: Renderer,
     scale: f32,
 }
@@ -149,7 +174,6 @@ impl App {
             self.forced,
         )
         .map_err(|e| e.to_string())?;
-        let text = TextSystem::new(self.settings.clone());
         let renderer = Renderer::new(&gpu, surface.format());
         #[allow(clippy::cast_possible_truncation)]
         let scale = window.scale_factor() as f32;
@@ -158,10 +182,27 @@ impl App {
             surface,
             gpu,
             window,
-            text,
             renderer,
             scale,
         })
+    }
+
+    fn finished(&mut self, event_loop: &ActiveEventLoop, outcome: Outcome) {
+        match outcome {
+            Outcome::Fonts(Ok(text)) => {
+                debug!(
+                    "fonts ready {} µs after start",
+                    self.started.elapsed().as_micros()
+                );
+                self.text = Some(text);
+                if let Some(running) = &self.running {
+                    running.window.request_redraw();
+                }
+            }
+            Outcome::Fonts(Err(message)) => {
+                self.fail(event_loop, format!("cannot load fonts: {message}"));
+            }
+        }
     }
 
     fn key(&mut self, event: &KeyEvent, now: Instant) {
@@ -197,7 +238,7 @@ impl App {
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         let cursor_visible = self.blink.visible();
-        let Some(running) = &mut self.running else {
+        let (Some(running), Some(text)) = (&mut self.running, &mut self.text) else {
             return;
         };
         let size = running.surface.size();
@@ -208,14 +249,12 @@ impl App {
             size: logical,
             cursor_visible,
         };
-        for (view, rows) in self.compositor.viewports(&running.text, input) {
+        for (view, rows) in self.compositor.viewports(text, input) {
             if let Err(error) = self.editor.set_view_height(view, rows) {
                 warn!("{error}");
             }
         }
-        let scene = self
-            .compositor
-            .frame(&self.editor, &mut running.text, input);
+        let scene = self.compositor.frame(&self.editor, text, input);
         let caret = self.compositor.caret();
         if self.ime.allowed
             && caret != self.ime.area
@@ -228,12 +267,10 @@ impl App {
             self.ime.area = caret;
         }
         let stats = self.compositor.stats();
-        let prepared = running.renderer.prepare(
-            &running.gpu,
-            &mut running.text,
-            &scene,
-            Viewport { size, scale },
-        );
+        let prepared =
+            running
+                .renderer
+                .prepare(&running.gpu, text, &scene, Viewport { size, scale });
         if stats.shaped > 0 {
             debug!(
                 "top line {}: shaped {} lines ({} cached, {} evicted), {} lines in the cache, {} glyphs",
@@ -241,7 +278,7 @@ impl App {
                 stats.shaped,
                 stats.hits,
                 stats.evicted,
-                running.text.cached_lines(),
+                text.cached_lines(),
                 running.renderer.glyphs()
             );
         }
@@ -282,7 +319,7 @@ impl App {
     }
 }
 
-impl ApplicationHandler for App {
+impl ApplicationHandler<Wake> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.running.is_some() || self.fatal.is_some() {
             return;
@@ -293,6 +330,12 @@ impl ApplicationHandler for App {
                 self.running = Some(running);
             }
             Err(message) => self.fail(event_loop, message),
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, Wake: Wake) {
+        for outcome in self.workers.take() {
+            self.finished(event_loop, outcome);
         }
     }
 

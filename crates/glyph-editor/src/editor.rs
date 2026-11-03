@@ -92,6 +92,15 @@ impl Editor {
             .ok_or(EditorError::UnknownDocument(id))
     }
 
+    /// Whether a result computed for `version` of the document still
+    /// matches it; false once the document is closed or its text changed.
+    #[must_use]
+    pub fn is_current(&self, document: DocumentId, version: u64) -> bool {
+        self.documents
+            .get(&document)
+            .is_some_and(|doc| doc.version == version)
+    }
+
     /// # Errors
     ///
     /// `UnknownView`.
@@ -1154,6 +1163,42 @@ mod tests {
         assert_eq!(editor.apply(a, &tx, Instant::now()), Ok(()));
         assert_eq!(editor.view(a).map(View::top), Ok(0));
         assert_eq!(editor.view(b).map(View::top), Ok(5));
+    }
+
+    #[test]
+    fn a_fresh_document_is_current_at_version_zero() {
+        let mut editor = Editor::new();
+        let doc = editor.open_document(Rope::from_str("abc"), None);
+        assert!(editor.is_current(doc, 0));
+        assert!(!editor.is_current(doc, 1));
+    }
+
+    #[test]
+    fn an_edit_makes_the_old_version_stale() {
+        let (mut editor, doc, a, _) = two_views("abc");
+        assert_eq!(editor.apply(a, &insert(3, 0, "x"), Instant::now()), Ok(()));
+        let new = version(&editor, doc);
+        assert_ne!(new, 0);
+        assert!(!editor.is_current(doc, 0));
+        assert!(editor.is_current(doc, new));
+    }
+
+    #[test]
+    fn undo_moves_the_version_on() {
+        let (mut editor, doc, a, _) = two_views("abc");
+        assert_eq!(editor.apply(a, &insert(3, 0, "x"), Instant::now()), Ok(()));
+        let edited = version(&editor, doc);
+        assert_eq!(editor.undo(a), Ok(true));
+        let undone = version(&editor, doc);
+        assert!(!editor.is_current(doc, edited));
+        assert!(editor.is_current(doc, undone));
+    }
+
+    #[test]
+    fn a_closed_document_is_never_current() {
+        let (mut editor, doc, _, _) = two_views("abc");
+        assert_eq!(editor.close_document(doc), Ok(()));
+        assert!(!editor.is_current(doc, 0));
     }
 
     #[test]

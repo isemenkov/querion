@@ -277,7 +277,9 @@ What the fonts did (dev image, JetBrains Mono 14 px):
   pure Rust reader of `fonts.conf` for font directories, not the C
   library, so no aliases and no fontconfig fallback order. Fallback is
   `cosmic-text`'s own per-script list. Loading the system fonts takes
-  about 60 ms in a debug build in the dev image.
+  about 60 ms in a debug build in the dev image. Since change 017 it
+  runs on a worker at startup, overlapping window and GPU setup; the
+  first frame waits for it ([concurrency](concurrency.md)).
 - Family, size and ligatures come from `config.toml` (`font-family`,
   `font-size`, `ligatures`, see [config](config.md#configtoml)) since
   change 014. A family no loaded font has is a `warn` and

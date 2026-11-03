@@ -39,3 +39,4 @@ from 0.5.27 when its `input.input_method` switch is on.
 | [014](plans/changes/014-renderer.md) | Renderer (S09) | landed | 0.1.12 (untagged) |
 | [015](plans/changes/015-compositor-pane-status-bar.md) | Compositor, editor pane, status bar (S10) | landed | 0.1.13 (untagged) |
 | [016](plans/changes/016-keyboard-input.md) | Keyboard input (S11) | implemented, mutation run pending | 0.1.14 (untagged) |
+| [017](plans/changes/017-event-loop-and-workers.md) | Event loop and workers (S12) | implemented, check on Locus pending | 0.1.15 (untagged) |

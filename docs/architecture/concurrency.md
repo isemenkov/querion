@@ -6,15 +6,46 @@ The terminal blueprint's `tokio` is not used.
 - **UI thread** runs the `winit` event loop and owns all editor state:
   documents, views, history, UI. It renders. Nothing else changes
   that state.
-- **Workers** (`smol` executor on a small thread pool) do anything that
-  can block or take long: file read/write, LSP server I/O, large
-  Tree-sitter parses, project search, external commands, session save.
+- **Workers** (`Workers` in the `glyph` binary, since change 017) do
+  anything that can block or take long: file read/write, LSP server
+  I/O, large Tree-sitter parses, project search, external commands,
+  session save. Pure crates spawn no threads.
+  - Async jobs (`spawn`) run on a `smol` executor polled by 2 threads
+    (`glyph-worker-N`); more when LSP measurements ask for it.
+  - Blocking jobs (`blocking`) get a thread of their own
+    (`glyph-job`) that exits when the job is done, so they never stall
+    the async jobs. Not `smol::unblock`: in `blocking` 1.7 an idle
+    pool thread wakes every 500 ms and exits only above the pool's
+    500-thread limit, so the editor would never go fully idle.
+  - `smol::block_on` starts `async-io`'s helper thread; once idle it
+    blocks on the reactor and causes no wakeups (measured: no context
+    switch in any worker thread over 3 s idle).
 - **Messages only.** The UI thread sends a request with the data it
   needs (e.g. a rope clone) and gets a result back on a channel; workers
-  never hold references into editor state. Results wake the event loop
-  through a `winit` `EventLoopProxy`.
-- **Stale results** carry the document version they were computed for
-  and are dropped if the document moved on.
+  never hold references into editor state.
+  - Channel: `smol::channel` (the `async-channel` re-export): async
+    jobs can `send().await`, the UI thread drains with `try_recv`.
+  - Wake: the proxy carries only a unit `Wake`, results stay on the
+    channel (`winit` 0.31 drops the proxy payload, and tests run
+    without an event loop). Wakes coalesce through an `AtomicBool`: a
+    sender wakes only when it flips the flag; `take` clears it before
+    draining, so a result sent during the drain wakes again. A closed
+    proxy after the event loop exits is ignored.
+- **Panics** in a job are caught; the message is logged at `error` and
+  turned into a result by the job's `on_panic`, so the caller knows
+  which job failed and the pool survives.
+- **Stale results** carry the document version they were computed for.
+  Staleness differs per kind, so each handler checks
+  `Editor::is_current(document, version)` (false once the document is
+  closed or its text changed) instead of the pool dropping blindly: a
+  parse or search result for an old version is dropped, a save result
+  still records what was saved.
+- **Shutdown**: dropping `Workers` stops and joins the executor
+  threads; blocking jobs still running are not waited for. Waiting for
+  saves on quit is an explicit step of its own (S14).
+- **First job** (change 017): loading the font system at startup runs
+  while the window and GPU come up; nothing is drawn until it arrives,
+  and a panic in it ends the app with `cannot load fonts`.
 - **Events inside the UI thread** (`DocumentChanged`, `Saved`, …) are
   plain dispatch to subscribers, no channel needed.
 
@@ -22,5 +53,4 @@ The terminal blueprint's `tokio` is not used.
 
 ## Open questions
 
-- Channel crate: `async-channel` (works with `smol`, used in locus) vs
-  `crossbeam-channel`; pick in the plan that adds workers.
+None. The channel crate was decided in change 017.

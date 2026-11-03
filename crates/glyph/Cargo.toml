@@ -17,6 +17,7 @@ glyph-lsp.workspace = true
 glyph-render.workspace = true
 glyph-ui.workspace = true
 log.workspace = true
+smol.workspace = true
 wgpu.workspace = true
 winit.workspace = true
 

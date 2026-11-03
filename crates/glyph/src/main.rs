@@ -7,6 +7,7 @@ mod paths;
 mod sample;
 #[cfg(test)]
 mod test_dir;
+mod workers;
 
 use std::env;
 use std::path::PathBuf;

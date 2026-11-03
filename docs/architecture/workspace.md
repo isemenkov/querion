@@ -63,6 +63,7 @@ registry and reports unknown ones with that file and line.
 | `unicode-segmentation` | 1.13.3 | `glyph-core`, `glyph-render` | Grapheme cluster boundaries (UAX #29) through `GraphemeCursor`, which takes text in chunks; std has no segmentation. `glyph-render` splits shaped clusters by grapheme ([render.md](render.md#char-offsets-and-x-carets)) |
 | `divan` | 0.1.21 (dev), no default features | `glyph-bench` | Benchmarks with an argument per input, throughput counters and allocation counts (`AllocProfiler`); `criterion` is heavier and counts no allocations. No default features drops `clap`'s help and wrap code |
 | `proptest` | 1.12.0 (dev) | `glyph-core`, `glyph-editor`, `glyph-config` | Property tests against a `String` model with shrinking; std has no generator |
+| `smol` | 2.0.2 | `glyph` | Executor and channel for the worker pool ([concurrency.md](concurrency.md)); std has no executor or async channel. One crate for both: `smol::channel` instead of a separate `crossbeam-channel`. Pulls `async-executor`, `async-channel`, `async-io` (+ `polling`), `async-task`, `blocking`, `futures-lite`, `event-listener`, `async-fs`, `async-net`, `async-process`, `async-signal`, `piper`, `parking`; no new duplicate versions. `blocking`'s pool is not used for blocking jobs (idle wakeups, see concurrency.md) |
 | `serde` | 1.0.229, feature `derive` | `glyph-config` | Maps `config.toml` onto structs with `deny_unknown_fields` ([config.md](config.md)); std has no derive |
 | `winit` | 0.30.13, no default features, `wayland` + `wayland-dlopen` + `rwh_06` | `glyph` | Window and input on Wayland ([render.md](render.md#stack)); std cannot open windows. 0.31 is still beta. `wayland-dlopen` loads `libwayland-client` at run time as `winit` does by default; `rwh_06` is the handle version `wgpu` 30 takes. No `x11`, no client-side decorations (Locus draws borders). Pulls `smithay-client-toolkit`, `wayland-client`, `calloop`, `xkbcommon-dl`, `rustix` 0.38 next to `rustix` 1 (a `cargo deny` duplicate warning) |
 | `wgpu` | 30.0.1, no default features, `std` + `vulkan` | `glyph-render`, `glyph` | GPU device and window surface on Vulkan ([render.md](render.md#stack)). No `gles`, `metal`, `dx12`, `webgpu`; `wgsl` comes on through `glyphon` and also compiles the quad shader (S09). Async setup calls resolve at once on native, so `glyph-render` has its own 15-line `block_on` instead of `pollster`. Pulls `wgpu-core`, `wgpu-hal`, `ash`, `naga`, `gpu-allocator`, `libloading`, `parking_lot` |
@@ -73,7 +74,7 @@ registry and reports unknown ones with that file and line.
 | `toml` | 1.1.8 (TOML 1.1), no default features, `parse` + `serde` + `std` | `glyph-config` | TOML parser; `de::DeTable` keeps byte spans of keys and values, which give every binding and error its line. Without `display` it pulls no `toml_writer`; `preserve_order` is not needed since lines come from spans. Pulls `toml_parser`, `winnow`, `serde_spanned`, `toml_datetime`, `serde_core`. `serde_derive` brings `syn` 3 next to `divan`'s `syn` 2 (a `cargo deny` duplicate warning, build-time only) |
 
 Candidates from research, each adopted by its own change plan:
-`tree-sitter`, `smol`, `serde_json`,
+`tree-sitter`, `serde_json`,
 `lsp-types`.
 
 ## Dependency check

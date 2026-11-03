@@ -1,0 +1,327 @@
+use std::any::Any;
+use std::fmt;
+use std::future::Future;
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread::{self, JoinHandle};
+
+use log::error;
+use smol::Executor;
+use smol::channel::{self, Receiver, Sender};
+use smol::future::FutureExt;
+
+pub(crate) type WakeFn = Arc<dyn Fn() + Send + Sync>;
+
+/// Runs jobs off the UI thread and hands their results back through
+/// `take`, calling `wake` when results are waiting.
+///
+/// Executor threads only poll async jobs; blocking jobs get threads of
+/// their own so they never stall the async ones.
+pub(crate) struct Workers<T> {
+    executor: Arc<Executor<'static>>,
+    outbox: Arc<Outbox<T>>,
+    results: Receiver<T>,
+    stop: Sender<()>,
+    threads: Vec<JoinHandle<()>>,
+    live: Arc<AtomicUsize>,
+}
+
+struct Outbox<T> {
+    sender: Sender<T>,
+    wake: WakeFn,
+    pending: AtomicBool,
+}
+
+impl<T> Outbox<T> {
+    fn deliver(&self, value: T) {
+        if self.sender.try_send(value).is_ok() && !self.pending.swap(true, Ordering::AcqRel) {
+            (self.wake)();
+        }
+    }
+}
+
+impl<T: Send + 'static> Workers<T> {
+    /// # Errors
+    ///
+    /// When a thread cannot be started.
+    pub(crate) fn new(threads: usize, wake: WakeFn) -> Result<Self, String> {
+        let (sender, results) = channel::unbounded();
+        let (stop, stopped) = channel::bounded::<()>(1);
+        let mut workers = Self {
+            executor: Arc::new(Executor::new()),
+            outbox: Arc::new(Outbox {
+                sender,
+                wake,
+                pending: AtomicBool::new(false),
+            }),
+            results,
+            stop,
+            threads: Vec::with_capacity(threads),
+            live: Arc::new(AtomicUsize::new(0)),
+        };
+        for n in 0..threads {
+            let executor = Arc::clone(&workers.executor);
+            let stopped = stopped.clone();
+            let live = Arc::clone(&workers.live);
+            live.fetch_add(1, Ordering::AcqRel);
+            let spawned = thread::Builder::new()
+                .name(format!("glyph-worker-{n}"))
+                .spawn(move || {
+                    smol::block_on(executor.run(stopped.recv())).ok();
+                    live.fetch_sub(1, Ordering::AcqRel);
+                });
+            match spawned {
+                Ok(handle) => workers.threads.push(handle),
+                Err(e) => {
+                    workers.live.fetch_sub(1, Ordering::AcqRel);
+                    return Err(format!("cannot start a worker thread: {e}"));
+                }
+            }
+        }
+        Ok(workers)
+    }
+
+    /// Runs `job` on a thread of its own; a panic in it is logged and its
+    /// message passed through `on_panic`.
+    ///
+    /// Not `smol::unblock`: idle threads of its pool wake every 500 ms
+    /// and never exit below the pool's 500-thread limit.
+    ///
+    /// # Errors
+    ///
+    /// When the thread cannot be started; the job does not run then.
+    pub(crate) fn blocking<F, P>(&self, job: F, on_panic: P) -> Result<(), String>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        P: FnOnce(String) -> T + Send + 'static,
+    {
+        let outbox = Arc::clone(&self.outbox);
+        thread::Builder::new()
+            .name("glyph-job".to_owned())
+            .spawn(move || {
+                let value = panic::catch_unwind(AssertUnwindSafe(job))
+                    .unwrap_or_else(|payload| on_panic(panicked(payload.as_ref())));
+                outbox.deliver(value);
+            })
+            .map(drop)
+            .map_err(|e| format!("cannot start a background job: {e}"))
+    }
+
+    /// Runs `future` on the executor threads; panics as in `blocking`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "LSP and file watching are its first callers")
+    )]
+    pub(crate) fn spawn<F, P>(&self, future: F, on_panic: P)
+    where
+        F: Future<Output = T> + Send + 'static,
+        P: FnOnce(String) -> T + Send + 'static,
+    {
+        let outbox = Arc::clone(&self.outbox);
+        self.executor
+            .spawn(async move {
+                let value = match AssertUnwindSafe(future).catch_unwind().await {
+                    Ok(value) => value,
+                    Err(payload) => on_panic(panicked(payload.as_ref())),
+                };
+                outbox.deliver(value);
+            })
+            .detach();
+    }
+
+    /// Every result that is ready. The wake flag is cleared first, so a
+    /// result sent while this drains wakes the event loop again.
+    pub(crate) fn take(&self) -> Vec<T> {
+        self.outbox.pending.swap(false, Ordering::AcqRel);
+        let mut done = Vec::new();
+        while let Ok(value) = self.results.try_recv() {
+            done.push(value);
+        }
+        done
+    }
+}
+
+fn panicked(payload: &(dyn Any + Send)) -> String {
+    let message = payload
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "unknown panic".to_owned());
+    error!("a background job panicked: {message}");
+    message
+}
+
+impl<T> Drop for Workers<T> {
+    fn drop(&mut self) {
+        self.stop.close();
+        for handle in self.threads.drain(..) {
+            if handle.join().is_err() {
+                error!("a worker thread panicked");
+            }
+        }
+    }
+}
+
+impl<T> fmt::Debug for Workers<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Workers")
+            .field("threads", &self.threads.len())
+            .field("waiting", &self.results.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    const LIMIT: Duration = Duration::from_secs(10);
+
+    fn counting() -> (Arc<AtomicUsize>, WakeFn) {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&wakes);
+        let wake: WakeFn = Arc::new(move || {
+            counter.fetch_add(1, Ordering::AcqRel);
+        });
+        (wakes, wake)
+    }
+
+    fn workers<T: Send + 'static>() -> (Workers<T>, Arc<AtomicUsize>) {
+        let (wakes, wake) = counting();
+        let workers = Workers::new(2, wake).unwrap_or_else(|e| panic!("{e}"));
+        (workers, wakes)
+    }
+
+    fn collect<T: Send + 'static>(workers: &Workers<T>, count: usize) -> Vec<T> {
+        let deadline = Instant::now() + LIMIT;
+        let mut done = Vec::new();
+        while done.len() < count {
+            assert!(
+                Instant::now() < deadline,
+                "only {} of {count} results",
+                done.len()
+            );
+            done.extend(workers.take());
+            thread::yield_now();
+        }
+        done
+    }
+
+    fn wait_for(wakes: &AtomicUsize, at_least: usize) {
+        let deadline = Instant::now() + LIMIT;
+        while wakes.load(Ordering::Acquire) < at_least {
+            assert!(Instant::now() < deadline, "no wake");
+            thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn a_blocking_job_arrives_and_wakes_once() {
+        let (workers, wakes) = workers::<u32>();
+        workers
+            .blocking(|| 7, |_| 0)
+            .unwrap_or_else(|e| panic!("{e}"));
+        wait_for(&wakes, 1);
+        assert_eq!(workers.take(), vec![7]);
+        assert_eq!(wakes.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn a_burst_of_jobs_arrives_whole_with_coalesced_wakes() {
+        let (workers, wakes) = workers::<usize>();
+        for n in 0..100 {
+            workers
+                .blocking(move || n, |_| usize::MAX)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let mut done = collect(&workers, 100);
+        done.sort_unstable();
+        assert_eq!(done, (0..100).collect::<Vec<_>>());
+        let woken = wakes.load(Ordering::Acquire);
+        assert!((1..=100).contains(&woken), "{woken} wakes");
+    }
+
+    #[test]
+    fn a_result_after_take_wakes_again() {
+        let (workers, wakes) = workers::<u32>();
+        workers
+            .blocking(|| 1, |_| 0)
+            .unwrap_or_else(|e| panic!("{e}"));
+        wait_for(&wakes, 1);
+        assert_eq!(workers.take(), vec![1]);
+        workers
+            .blocking(|| 2, |_| 0)
+            .unwrap_or_else(|e| panic!("{e}"));
+        wait_for(&wakes, 2);
+        assert_eq!(workers.take(), vec![2]);
+    }
+
+    #[test]
+    fn a_pending_wake_is_not_repeated_until_taken() {
+        let (workers, wakes) = workers::<u32>();
+        workers
+            .blocking(|| 1, |_| 0)
+            .unwrap_or_else(|e| panic!("{e}"));
+        wait_for(&wakes, 1);
+        workers
+            .blocking(|| 2, |_| 0)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let deadline = Instant::now() + LIMIT;
+        while workers.results.len() < 2 {
+            assert!(Instant::now() < deadline, "second result missing");
+            thread::yield_now();
+        }
+        assert_eq!(wakes.load(Ordering::Acquire), 1);
+        let mut done = workers.take();
+        done.sort_unstable();
+        assert_eq!(done, vec![1, 2]);
+    }
+
+    #[test]
+    fn a_panicking_job_reports_its_message_and_the_next_one_runs() {
+        let (workers, _) = workers::<Result<u32, String>>();
+        workers
+            .blocking(|| panic!("boom"), Err)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(collect(&workers, 1), vec![Err("boom".to_owned())]);
+        workers
+            .blocking(|| Ok(3), Err)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(collect(&workers, 1), vec![Ok(3)]);
+    }
+
+    #[test]
+    fn a_panicking_async_job_reports_its_message() {
+        let (workers, _) = workers::<Result<u32, String>>();
+        let message = String::from("async boom");
+        workers.spawn(async move { panic!("{message}") }, Err);
+        assert_eq!(collect(&workers, 1), vec![Err("async boom".to_owned())]);
+    }
+
+    #[test]
+    fn an_async_job_arrives() {
+        let (workers, wakes) = workers::<u32>();
+        workers.spawn(
+            async {
+                smol::future::yield_now().await;
+                5
+            },
+            |_| 0,
+        );
+        assert_eq!(collect(&workers, 1), vec![5]);
+        assert!(wakes.load(Ordering::Acquire) >= 1);
+    }
+
+    #[test]
+    fn dropping_joins_the_executor_threads() {
+        let (workers, _) = workers::<u32>();
+        let live = Arc::clone(&workers.live);
+        assert_eq!(live.load(Ordering::Acquire), 2);
+        workers.spawn(async { 1 }, |_| 0);
+        drop(workers);
+        assert_eq!(live.load(Ordering::Acquire), 0);
+    }
+}
