@@ -63,6 +63,24 @@ The terminal blueprint's `tokio` is not used.
   the checked version with no save started since, and the reload
   change is computed on the worker so a 1 GB comparison stays off the
   UI thread.
+- **Clipboard** (change
+  [023](../plans/changes/023-clipboard-and-primary-selection.md),
+  [render.md](render.md#platform-integration)): a `glyph-clipboard`
+  thread owns the clipboard's Wayland event queue and sleeps in
+  `blocking_dispatch` until an event comes, so it causes no idle
+  wakeups; offers and owned sources sit behind a `Mutex` shared with
+  the UI thread, which only sends requests and flushes. Other apps'
+  offers do not wake the UI thread. `Workers::spawner()` gives the
+  clipboard a cloneable `Spawner` (the outbox only) to start `glyph-job`
+  threads and deliver results: serving a paste to another app is a
+  detached job (`workers::detached`, nothing delivered; a reader
+  closing early logs at `debug`), reading a paste a job that delivers
+  `Pasted { seq, target, result }`; `Lost` and `Disconnected` are
+  delivered from the dispatch thread. The paste deadline (2 s) joins
+  the caret blink in the event loop's `WaitUntil`. A source that never
+  closes its pipe keeps one read job alive after the deadline. Dropping
+  the clipboard sends a `sync` so the thread wakes, sees the stop flag
+  and is joined.
 - **Events inside the UI thread** (`DocumentChanged`, `Saved`, …) are
   plain dispatch to subscribers, no channel needed.
 

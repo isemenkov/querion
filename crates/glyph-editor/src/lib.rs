@@ -8,6 +8,7 @@ mod input;
 mod keymap;
 mod mode;
 mod prompt;
+mod register;
 mod request;
 mod typed;
 mod view;
@@ -17,12 +18,16 @@ pub use cursor::{cursor_position, grapheme_column};
 pub use document::{
     Document, DocumentId, Encoding, FileText, LineEnding, ReadOnly, WHOLE_FILE_LIMIT,
 };
-pub use editor::Editor;
+pub use editor::{Editor, MAX_HELD};
 pub use error::EditorError;
-pub use input::{KeyPress, MAX_COUNT, Pending};
+pub use input::{INSERT_REGISTER, KeyPress, MAX_COUNT, Pending, REGISTER_PREFIX};
 pub use keymap::{Keymap, Lookup};
 pub use mode::Mode;
 pub use prompt::{HISTORY_LEN, Prompt, PromptKind};
-pub use request::Request;
+pub use register::{
+    BLACK_HOLE, CLIPBOARD, ClipText, DEFAULT_REGISTER, PRIMARY, Registers, SelectionTarget,
+    is_register,
+};
+pub use request::{PasteError, Request};
 pub use typed::{ArgKind, Line, TypedCommand, typed_commands};
 pub use view::{View, ViewId};

@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, VecDeque};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use glyph_config::{Key, KeyCode, Modifiers};
-use glyph_core::grapheme::{snap_to_grapheme_next, snap_to_grapheme_prev};
-use glyph_core::{ChangeSet, Edit, Revision, Rope, RopeSlice, Selection, Transaction};
+use glyph_core::grapheme::{next_grapheme_boundary, snap_to_grapheme_next, snap_to_grapheme_prev};
+use glyph_core::{ChangeSet, Edit, Range, Revision, Rope, RopeSlice, Selection, Transaction};
 
 use crate::command::{Command, Context, Invocation, Registry};
-use crate::commands;
+use crate::commands::{self, Placement};
 use crate::cursor;
 use crate::document::{Document, DocumentId, FileText, detect_line_ending};
 use crate::error::EditorError;
@@ -15,13 +16,42 @@ use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::keymap::Keymap;
 use crate::mode::Mode;
 use crate::prompt::{self, Prompt, PromptKind};
-use crate::request::Request;
+use crate::register::{ClipText, PRIMARY, Registers, SelectionTarget};
+use crate::request::{PasteError, Request};
 use crate::typed;
 use crate::view::{View, ViewId};
 
 /// Lines kept visible above and below the primary cursor, fewer in views
 /// too short for them.
 const SCROLL_OFF: usize = 3;
+
+/// Keys and text held while a system paste is read; more are dropped.
+pub const MAX_HELD: usize = 1024;
+
+/// A system paste asked for; input waits for it.
+#[derive(Debug)]
+struct Waiting {
+    seq: u64,
+    placement: Placement,
+    count: Option<NonZeroUsize>,
+    held: VecDeque<Held>,
+}
+
+#[derive(Debug)]
+enum Held {
+    Key(KeyPress, Instant),
+    Text(String, Instant),
+}
+
+impl Waiting {
+    fn hold(&mut self, held: Held) -> Result<(), EditorError> {
+        if self.held.len() >= MAX_HELD {
+            return Err(EditorError::InputDropped);
+        }
+        self.held.push_back(held);
+        Ok(())
+    }
+}
 
 /// Documents, views on them, the mode and the commands.
 ///
@@ -40,6 +70,13 @@ pub struct Editor {
     message: Option<String>,
     prompt: Option<Prompt>,
     history: VecDeque<String>,
+    registers: Registers,
+    waiting: Option<Waiting>,
+    next_paste: u64,
+    primary_selection: bool,
+    /// The range last offered as the primary selection, with its document
+    /// and version.
+    offered: Option<(DocumentId, u64, Range)>,
     next_document: u32,
     next_view: u32,
 }
@@ -68,6 +105,11 @@ impl Editor {
             message: None,
             prompt: None,
             history: VecDeque::new(),
+            registers: Registers::default(),
+            waiting: None,
+            next_paste: 0,
+            primary_selection: true,
+            offered: None,
             next_document: 1,
             next_view: 1,
         }
@@ -562,6 +604,18 @@ impl Editor {
     ///
     /// As `run` and `insert_text`.
     pub fn key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
+        if let Some(waiting) = &mut self.waiting {
+            if press.key == Key::new(KeyCode::Esc, Modifiers::NONE) {
+                return self.cancel_paste();
+            }
+            return waiting.hold(Held::Key(press.clone(), now));
+        }
+        let result = self.dispatch_key(press, now);
+        self.offer_primary();
+        result
+    }
+
+    fn dispatch_key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
         self.message = None;
         if let Some(kind) = self.prompt.as_ref().map(|prompt| prompt.kind().clone()) {
             return match kind {
@@ -570,16 +624,21 @@ impl Editor {
             };
         }
         match self.pending.feed(&self.keymap, self.mode, press) {
-            Action::Run { name, count } => self.run(
+            Action::Run {
+                name,
+                count,
+                register,
+            } => self.run(
                 name,
                 Invocation {
                     count,
-                    register: None,
+                    register,
                     now,
                 },
             ),
-            Action::Type(text) => self.insert_text(text, now).map(|_| ()),
+            Action::Type(text) => self.type_text(text, now).map(|_| ()),
             Action::Wait | Action::Drop => Ok(()),
+            Action::UnknownRegister(name) => Err(EditorError::UnknownRegister(name)),
         }
     }
 
@@ -796,12 +855,24 @@ impl Editor {
     /// mode, inserted at every cursor of the focused view, which then sits
     /// after it. Not sealed, so typing merges into one undo step until a
     /// pause or a command. False and no change outside insert mode, for
-    /// empty text, and while the quit question is open.
+    /// empty text, and while the quit question is open. While a system
+    /// paste is read the text is held and true returned.
     ///
     /// # Errors
     ///
-    /// As `apply`.
+    /// As `apply`; `InputDropped` when too much input is held.
     pub fn insert_text(&mut self, text: &str, now: Instant) -> Result<bool, EditorError> {
+        if let Some(waiting) = &mut self.waiting {
+            return waiting
+                .hold(Held::Text(text.to_owned(), now))
+                .map(|()| true);
+        }
+        let typed = self.type_text(text, now);
+        self.offer_primary();
+        typed
+    }
+
+    fn type_text(&mut self, text: &str, now: Instant) -> Result<bool, EditorError> {
         if let Some(prompt) = &mut self.prompt {
             let typed = *prompt.kind() == PromptKind::Command && printable(Some(text)).is_some();
             if typed {
@@ -834,6 +905,190 @@ impl Editor {
 
     pub fn request(&mut self, request: Request) {
         self.requests.push(request);
+    }
+
+    #[must_use]
+    pub const fn registers(&self) -> &Registers {
+        &self.registers
+    }
+
+    /// Whether Glyph holds `target`; while it does, pastes from it use the
+    /// kept value at once.
+    pub const fn set_selection_owned(&mut self, target: SelectionTarget, owned: bool) {
+        self.registers.set_owned(target, owned);
+    }
+
+    /// Whether the system clipboard can be reached; without it `+` and `*`
+    /// are registers inside Glyph.
+    pub const fn set_clipboard_available(&mut self, available: bool) {
+        self.registers.set_available(available);
+    }
+
+    /// Whether a selection longer than one grapheme becomes the primary
+    /// selection after each input.
+    pub const fn set_primary_selection(&mut self, on: bool) {
+        self.primary_selection = on;
+    }
+
+    /// The `seq` of the system paste input waits for.
+    #[must_use]
+    pub fn waiting_paste(&self) -> Option<u64> {
+        self.waiting.as_ref().map(|waiting| waiting.seq)
+    }
+
+    /// Stores `values` in the register; for `+` and `*` also offers them
+    /// to other apps.
+    pub(crate) fn write_register(&mut self, name: char, values: Vec<Rope>) {
+        if let Some(target) = SelectionTarget::of_register(name) {
+            if self.registers.available() {
+                let separator = self.focused_document().line_ending();
+                self.request(Request::SetSelection {
+                    target,
+                    text: ClipText::new(values.clone(), separator),
+                });
+            } else {
+                self.tell_unavailable();
+            }
+        }
+        self.registers.set(name, values);
+    }
+
+    /// The message that the system clipboard cannot be reached, once.
+    pub(crate) fn tell_unavailable(&mut self) {
+        if self.registers.tell_unavailable() {
+            self.message = Some(PasteError::Unavailable.to_string());
+        }
+    }
+
+    /// Asks for `target`'s text; input is held until it comes.
+    pub(crate) fn start_paste(
+        &mut self,
+        target: SelectionTarget,
+        placement: Placement,
+        count: Option<NonZeroUsize>,
+    ) {
+        let seq = self.next_paste;
+        self.next_paste += 1;
+        self.pending.clear();
+        self.waiting = Some(Waiting {
+            seq,
+            placement,
+            count,
+            held: VecDeque::new(),
+        });
+        self.request(Request::Paste { target, seq });
+    }
+
+    /// The text of the system paste `seq`, pasted at the selection as the
+    /// command that asked would have; then the held input runs in order.
+    /// A result for another `seq` is dropped.
+    ///
+    /// # Errors
+    ///
+    /// The paste's error, else the first error of the held input.
+    pub fn paste_result(
+        &mut self,
+        seq: u64,
+        target: SelectionTarget,
+        result: Result<String, PasteError>,
+        now: Instant,
+    ) -> Result<(), EditorError> {
+        let Some(waiting) = self.waiting.take_if(|waiting| waiting.seq == seq) else {
+            return Ok(());
+        };
+        let pasted = match result {
+            Ok(text) => {
+                if !text.is_empty() {
+                    self.registers
+                        .set(target.register(), vec![Rope::from_str(&text)]);
+                }
+                let invocation = Invocation {
+                    count: waiting.count,
+                    register: None,
+                    now,
+                };
+                let result = commands::paste_text(
+                    &mut Context::new(self, invocation),
+                    &text,
+                    waiting.placement,
+                );
+                self.after_command(result)
+            }
+            Err(err) => Err(EditorError::Paste(err)),
+        };
+        let replayed = self.replay(waiting.held);
+        self.offer_primary();
+        pasted.and(replayed)
+    }
+
+    /// Gives up the system paste `seq`: nothing is pasted, the held input
+    /// runs.
+    ///
+    /// # Errors
+    ///
+    /// `Paste(TimedOut)` when it was still waited for; errors of the held
+    /// input are dropped then.
+    pub fn paste_timeout(&mut self, seq: u64) -> Result<(), EditorError> {
+        let Some(waiting) = self.waiting.take_if(|waiting| waiting.seq == seq) else {
+            return Ok(());
+        };
+        self.replay(waiting.held).ok();
+        self.offer_primary();
+        Err(EditorError::Paste(PasteError::TimedOut))
+    }
+
+    fn cancel_paste(&mut self) -> Result<(), EditorError> {
+        let Some(waiting) = self.waiting.take() else {
+            return Ok(());
+        };
+        let replayed = self.replay(waiting.held);
+        self.offer_primary();
+        replayed
+    }
+
+    /// Runs held input; a paste it starts holds the rest again.
+    fn replay(&mut self, held: VecDeque<Held>) -> Result<(), EditorError> {
+        let mut first = Ok(());
+        for event in held {
+            let result = match event {
+                Held::Key(press, at) => self.key(&press, at),
+                Held::Text(text, at) => self.insert_text(&text, at).map(drop),
+            };
+            if first.is_ok() {
+                first = result;
+            }
+        }
+        first
+    }
+
+    /// Offers the focused primary range as the primary selection when it
+    /// is longer than one grapheme and not the one offered last.
+    fn offer_primary(&mut self) {
+        if !self.primary_selection || self.waiting.is_some() {
+            return;
+        }
+        let view = self.focused_view();
+        let document = view.document;
+        let range = view.selection.primary();
+        let doc = &self.documents[&document];
+        let text = doc.rope.slice(..);
+        if range.is_empty() || next_grapheme_boundary(text, range.from()) >= range.to() {
+            return;
+        }
+        let offered = (document, doc.version, range);
+        if self.offered == Some(offered) {
+            return;
+        }
+        self.offered = Some(offered);
+        let values = vec![Rope::from(text.slice(range.from()..range.to()))];
+        if self.registers.available() {
+            let separator = doc.line_ending;
+            self.request(Request::SetSelection {
+                target: SelectionTarget::Primary,
+                text: ClipText::new(values.clone(), separator),
+            });
+        }
+        self.registers.set(PRIMARY, values);
     }
 
     /// The queued requests in the order they were made; empties the queue.

@@ -5,10 +5,18 @@ use glyph_config::{Key, KeyCode, Modifiers};
 
 use crate::keymap::{Keymap, Lookup};
 use crate::mode::Mode;
+use crate::register::is_register;
 
 /// Counts above this are cut to it, so a command looping `count` times
 /// cannot stall the UI thread.
 pub const MAX_COUNT: usize = 100_000;
+
+/// In normal mode, names the register for the next command.
+pub const REGISTER_PREFIX: Key = Key::new(KeyCode::Char('"'), Modifiers::NONE);
+/// In insert mode, inserts the register named next.
+pub const INSERT_REGISTER: Key = Key::new(KeyCode::Char('r'), Modifiers::CTRL);
+
+pub(crate) const INSERT_REGISTER_COMMAND: &str = "insert_register";
 
 /// One key press as the window reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,11 +40,14 @@ impl KeyPress {
     }
 }
 
-/// A count prefix and keys that start a longer binding, waiting for the
-/// next key.
+/// A count, a register and keys that start a longer binding, waiting for
+/// the next key.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Pending {
     count: Option<NonZeroUsize>,
+    register: Option<char>,
+    /// The register prefix key, waiting for the name.
+    naming: Option<Key>,
     keys: Vec<Key>,
 }
 
@@ -45,10 +56,12 @@ pub(crate) enum Action<'a> {
     Run {
         name: &'static str,
         count: Option<NonZeroUsize>,
+        register: Option<char>,
     },
     Type(&'a str),
     Wait,
     Drop,
+    UnknownRegister(char),
 }
 
 impl Pending {
@@ -58,18 +71,60 @@ impl Pending {
     }
 
     #[must_use]
+    pub const fn register(&self) -> Option<char> {
+        self.register
+    }
+
+    #[must_use]
     pub fn keys(&self) -> &[Key] {
         &self.keys
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.count.is_none() && self.keys.is_empty()
+        self.count.is_none()
+            && self.register.is_none()
+            && self.naming.is_none()
+            && self.keys.is_empty()
     }
 
     pub(crate) fn clear(&mut self) {
         self.count = None;
+        self.register = None;
+        self.naming = None;
         self.keys.clear();
+    }
+
+    /// The register named by the key after a register prefix.
+    fn name(&mut self, press: &KeyPress) -> Action<'static> {
+        let prefix = self.naming.take();
+        let named = [Some(press.key), press.fallback]
+            .into_iter()
+            .flatten()
+            .filter(|key| !has_command_modifier(*key))
+            .filter_map(|key| match key.code {
+                KeyCode::Char(c) => Some(c),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let Some(&first) = named.first() else {
+            self.clear();
+            return Action::Drop;
+        };
+        let Some(name) = named.into_iter().find(|&c| is_register(c)) else {
+            self.clear();
+            return Action::UnknownRegister(first);
+        };
+        if prefix == Some(INSERT_REGISTER) {
+            self.clear();
+            return Action::Run {
+                name: INSERT_REGISTER_COMMAND,
+                count: None,
+                register: Some(name),
+            };
+        }
+        self.register = Some(name);
+        Action::Wait
     }
 
     pub(crate) fn feed<'p>(
@@ -78,6 +133,17 @@ impl Pending {
         mode: Mode,
         press: &'p KeyPress,
     ) -> Action<'p> {
+        if self.naming.is_some() {
+            return self.name(press);
+        }
+        let prefix = match mode {
+            Mode::Normal => REGISTER_PREFIX,
+            Mode::Insert => INSERT_REGISTER,
+        };
+        if self.keys.is_empty() && press.key == prefix {
+            self.naming = Some(prefix);
+            return Action::Wait;
+        }
         if mode == Mode::Normal
             && self.keys.is_empty()
             && let Some(digit) = count_digit(press.key)
@@ -126,9 +192,13 @@ impl Pending {
     fn look_up(&mut self, keymap: &Keymap, mode: Mode) -> Option<Action<'static>> {
         match keymap.lookup(mode, &self.keys) {
             Lookup::Command(name) => {
-                let count = self.count;
+                let (count, register) = (self.count, self.register);
                 self.clear();
-                Some(Action::Run { name, count })
+                Some(Action::Run {
+                    name,
+                    count,
+                    register,
+                })
             }
             Lookup::Prefix => Some(Action::Wait),
             Lookup::None => None,
@@ -136,22 +206,22 @@ impl Pending {
     }
 }
 
-/// The count, then the keys, separated by spaces: `3 g`.
+/// The count, the register, then the keys, separated by spaces: `3 "a g`;
+/// a register prefix waiting for the name shows alone: `"`, `C-r`.
 impl fmt::Display for Pending {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut first = true;
+        let mut parts: Vec<String> = Vec::new();
         if let Some(count) = self.count {
-            write!(f, "{count}")?;
-            first = false;
+            parts.push(count.to_string());
         }
-        for key in &self.keys {
-            if !first {
-                f.write_str(" ")?;
-            }
-            write!(f, "{key}")?;
-            first = false;
+        if let Some(name) = self.register {
+            parts.push(format!("{REGISTER_PREFIX}{name}"));
         }
-        Ok(())
+        if let Some(prefix) = self.naming {
+            parts.push(prefix.to_string());
+        }
+        parts.extend(self.keys.iter().map(ToString::to_string));
+        f.write_str(&parts.join(" "))
     }
 }
 

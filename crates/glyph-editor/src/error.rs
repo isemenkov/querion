@@ -4,6 +4,7 @@ use std::fmt;
 use glyph_core::{ChangeError, HistoryError};
 
 use crate::document::{DocumentId, ReadOnly};
+use crate::request::PasteError;
 use crate::view::ViewId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,12 +14,23 @@ pub enum EditorError {
     LastView,
     UnknownCommand(String),
     DuplicateCommand(&'static str),
-    SelectionOutOfBounds { len: usize },
+    SelectionOutOfBounds {
+        len: usize,
+    },
     History(HistoryError),
     ReadOnly(ReadOnly),
     NoPath,
     NoArgument(String),
-    MissingArgument { command: String, what: &'static str },
+    MissingArgument {
+        command: String,
+        what: &'static str,
+    },
+    UnknownRegister(char),
+    EmptyRegister(char),
+    PasteTooLarge,
+    Paste(PasteError),
+    /// Input that came while a paste was read, beyond what is held.
+    InputDropped,
 }
 
 impl fmt::Display for EditorError {
@@ -39,6 +51,11 @@ impl fmt::Display for EditorError {
             Self::NoPath => write!(f, "the document has no file to save to"),
             Self::NoArgument(name) => write!(f, "{name} takes no argument"),
             Self::MissingArgument { command, what } => write!(f, "{command} needs a {what}"),
+            Self::UnknownRegister(name) => write!(f, "no register named {name}"),
+            Self::EmptyRegister(name) => write!(f, "register {name} is empty"),
+            Self::PasteTooLarge => write!(f, "the paste is too large"),
+            Self::Paste(err) => write!(f, "{err}"),
+            Self::InputDropped => write!(f, "input dropped while waiting for the clipboard"),
         }
     }
 }
@@ -47,6 +64,7 @@ impl Error for EditorError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::History(err) => Some(err),
+            Self::Paste(err) => Some(err),
             _ => None,
         }
     }
@@ -115,6 +133,37 @@ mod tests {
                 },
                 "open needs a path",
             ),
+            (EditorError::UnknownRegister('Q'), "no register named Q"),
+            (EditorError::EmptyRegister('a'), "register a is empty"),
+            (EditorError::PasteTooLarge, "the paste is too large"),
+            (
+                EditorError::Paste(PasteError::NoText),
+                "clipboard has no text",
+            ),
+            (
+                EditorError::Paste(PasteError::NotUtf8),
+                "clipboard text is not UTF-8",
+            ),
+            (
+                EditorError::Paste(PasteError::TooLarge),
+                "clipboard text too large",
+            ),
+            (
+                EditorError::Paste(PasteError::Unavailable),
+                "system clipboard not available",
+            ),
+            (
+                EditorError::Paste(PasteError::TimedOut),
+                "clipboard did not answer",
+            ),
+            (
+                EditorError::Paste(PasteError::Failed("broken pipe".into())),
+                "cannot read the clipboard: broken pipe",
+            ),
+            (
+                EditorError::InputDropped,
+                "input dropped while waiting for the clipboard",
+            ),
         ];
         for (err, text) in cases {
             assert_eq!(err.to_string(), text);
@@ -128,6 +177,11 @@ mod tests {
         let source = err.source().map(ToString::to_string);
         assert_eq!(source, Some(inner.to_string()));
         assert!(EditorError::LastView.source().is_none());
+        let paste = EditorError::Paste(PasteError::NoText);
+        assert_eq!(
+            paste.source().map(ToString::to_string),
+            Some("clipboard has no text".to_owned())
+        );
     }
 
     #[test]

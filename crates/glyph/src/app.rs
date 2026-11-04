@@ -7,12 +7,13 @@ use std::time::Instant;
 
 use glyph_config::{Color, Colors, Config};
 use glyph_core::Rope;
-use glyph_editor::{Editor, Keymap, Mode, PromptKind, Request};
+use glyph_editor::{Editor, Keymap, Mode, PasteError, PromptKind, Request, SelectionTarget};
 use glyph_render::{
     Drawn, Gpu, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
 };
 use glyph_ui::{Compositor, EditorPane, FrameInput, Minibuffer, StatusBar, Theme};
 use log::{debug, info, warn};
+use wayland_client::Connection;
 use wgpu::PresentMode;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
@@ -22,6 +23,7 @@ use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
 use crate::blink::Blink;
+use crate::clipboard::{Clipboard, ClipboardEvent, PASTE_TIMEOUT};
 use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
 use crate::workers::{WakeFn, Workers};
@@ -49,6 +51,10 @@ pub(crate) fn run(
         proxy.send_event(Wake).ok();
     });
     let workers = Workers::new(WORKER_THREADS, wake)?;
+    let clipboard = connect_clipboard(&workers);
+    let mut editor = editor;
+    editor.set_clipboard_available(clipboard.available());
+    editor.set_primary_selection(config.primary_selection);
     let settings = text_settings(config);
     workers.blocking(
         move || Outcome::Fonts(Ok(Box::new(TextSystem::new(settings)))),
@@ -72,12 +78,29 @@ pub(crate) fn run(
         disk: Disk::default(),
         log,
         quitting: None,
+        clipboard,
+        paste_deadline: None,
     };
     app.requests();
     event_loop
         .run_app(&mut app)
         .map_err(|e| format!("the event loop failed: {e}"))?;
     app.fatal.map_or(Ok(()), Err)
+}
+
+/// The system clipboard on a Wayland connection of its own; without one
+/// `+` and `*` stay inside Glyph.
+fn connect_clipboard(workers: &Workers<Outcome>) -> Clipboard {
+    let connected = Connection::connect_to_env()
+        .map_err(|e| format!("cannot connect to the Wayland display: {e}"))
+        .and_then(|conn| Clipboard::connect(conn, Arc::new(workers.spawner())));
+    match connected {
+        Ok(clipboard) => clipboard,
+        Err(message) => {
+            warn!("{message}, the system clipboard is not available");
+            Clipboard::unavailable()
+        }
+    }
 }
 
 /// `font-size × 1.43` rounded to whole logical pixels.
@@ -170,6 +193,13 @@ enum Outcome {
     },
     Saved(SaveDone),
     Checked(Vec<Checked>),
+    Clipboard(ClipboardEvent),
+}
+
+impl From<ClipboardEvent> for Outcome {
+    fn from(event: ClipboardEvent) -> Self {
+        Self::Clipboard(event)
+    }
 }
 
 #[derive(Debug)]
@@ -191,6 +221,9 @@ struct App {
     log: Option<PathBuf>,
     /// A quit asked for and waiting for saves; true when forced.
     quitting: Option<bool>,
+    clipboard: Clipboard,
+    /// The system paste input waits for, and when it gives up.
+    paste_deadline: Option<(u64, Instant)>,
 }
 
 /// What the window was last told about the input method.
@@ -271,7 +304,52 @@ impl App {
                 self.disk.checked(&mut self.editor, results);
                 self.redraw_soon();
             }
+            Outcome::Clipboard(ClipboardEvent::Pasted {
+                seq,
+                target,
+                result,
+            }) => self.pasted(seq, target, result),
+            Outcome::Clipboard(ClipboardEvent::Lost(target)) => {
+                debug!("another app took the {target:?} selection");
+                self.editor.set_selection_owned(target, false);
+            }
+            Outcome::Clipboard(ClipboardEvent::Disconnected) => {
+                self.editor.set_clipboard_available(false);
+            }
         }
+    }
+
+    /// Hands a system paste to the editor, which then runs the input held
+    /// while it waited.
+    fn pasted(&mut self, seq: u64, target: SelectionTarget, result: Result<String, PasteError>) {
+        if self.paste_deadline.is_some_and(|(waited, _)| waited == seq) {
+            self.paste_deadline = None;
+        }
+        if result == Err(PasteError::Unavailable) {
+            self.editor.set_clipboard_available(false);
+        }
+        let now = Instant::now();
+        if let Err(error) = self.editor.paste_result(seq, target, result, now) {
+            warn!("paste: {error}");
+            self.editor.set_message(error.to_string());
+        }
+        self.after_input(now);
+    }
+
+    /// Gives up a paste past its deadline.
+    fn paste_timed_out(&mut self, now: Instant) {
+        let Some((seq, at)) = self.paste_deadline else {
+            return;
+        };
+        if now < at {
+            return;
+        }
+        self.paste_deadline = None;
+        if let Err(error) = self.editor.paste_timeout(seq) {
+            warn!("paste: {error}");
+            self.editor.set_message(error.to_string());
+        }
+        self.after_input(now);
     }
 
     fn redraw_soon(&self) {
@@ -297,6 +375,17 @@ impl App {
                 Request::OpenLog => match self.log.clone() {
                     Some(path) => self.open_file(&path),
                     None => self.editor.set_message("no log file, logging to stderr"),
+                },
+                Request::SetSelection { target, text } => match self.clipboard.set(target, text) {
+                    Ok(()) => self.editor.set_selection_owned(target, true),
+                    Err(error) => {
+                        debug!("{target:?} selection: {error}");
+                        self.editor.set_clipboard_available(false);
+                    }
+                },
+                Request::Paste { target, seq } => match self.clipboard.paste(target, seq) {
+                    Ok(()) => self.paste_deadline = Some((seq, Instant::now() + PASTE_TIMEOUT)),
+                    Err(error) => self.pasted(seq, target, Err(error)),
                 },
             }
         }
@@ -611,12 +700,19 @@ impl ApplicationHandler<Wake> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.blink.on_time(Instant::now())
+        let now = Instant::now();
+        self.paste_timed_out(now);
+        if self.blink.on_time(now)
             && let Some(running) = &self.running
         {
             running.window.request_redraw();
         }
-        event_loop.set_control_flow(match self.blink.next_deadline() {
+        let paste = self.paste_deadline.map(|(_, at)| at);
+        let deadline = [self.blink.next_deadline(), paste]
+            .into_iter()
+            .flatten()
+            .min();
+        event_loop.set_control_flow(match deadline {
             Some(deadline) => ControlFlow::WaitUntil(deadline),
             None => ControlFlow::Wait,
         });

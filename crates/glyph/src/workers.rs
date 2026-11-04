@@ -85,9 +85,6 @@ impl<T: Send + 'static> Workers<T> {
     /// Runs `job` on a thread of its own; a panic in it is logged and its
     /// message passed through `on_panic`.
     ///
-    /// Not `smol::unblock`: idle threads of its pool wake every 500 ms
-    /// and never exit below the pool's 500-thread limit.
-    ///
     /// # Errors
     ///
     /// When the thread cannot be started; the job does not run then.
@@ -96,16 +93,15 @@ impl<T: Send + 'static> Workers<T> {
         F: FnOnce() -> T + Send + 'static,
         P: FnOnce(String) -> T + Send + 'static,
     {
-        let outbox = Arc::clone(&self.outbox);
-        thread::Builder::new()
-            .name("glyph-job".to_owned())
-            .spawn(move || {
-                let value = panic::catch_unwind(AssertUnwindSafe(job))
-                    .unwrap_or_else(|payload| on_panic(panicked(payload.as_ref())));
-                outbox.deliver(value);
-            })
-            .map(drop)
-            .map_err(|e| format!("cannot start a background job: {e}"))
+        self.spawner().blocking(job, on_panic)
+    }
+
+    /// A handle other threads use to start blocking jobs and deliver
+    /// results.
+    pub(crate) fn spawner(&self) -> Spawner<T> {
+        Spawner {
+            outbox: Arc::clone(&self.outbox),
+        }
     }
 
     /// Runs `future` on the executor threads; panics as in `blocking`.
@@ -140,6 +136,78 @@ impl<T: Send + 'static> Workers<T> {
         }
         done
     }
+}
+
+/// Starts blocking jobs and delivers results to the `Workers` it came
+/// from, from any thread.
+pub(crate) struct Spawner<T> {
+    outbox: Arc<Outbox<T>>,
+}
+
+impl<T> Clone for Spawner<T> {
+    fn clone(&self) -> Self {
+        Self {
+            outbox: Arc::clone(&self.outbox),
+        }
+    }
+}
+
+impl<T> fmt::Debug for Spawner<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Spawner").finish_non_exhaustive()
+    }
+}
+
+impl<T: Send + 'static> Spawner<T> {
+    /// As `Workers::blocking`.
+    ///
+    /// Not `smol::unblock`: idle threads of its pool wake every 500 ms
+    /// and never exit below the pool's 500-thread limit.
+    ///
+    /// # Errors
+    ///
+    /// When the thread cannot be started; the job does not run then.
+    pub(crate) fn blocking<F, P>(&self, job: F, on_panic: P) -> Result<(), String>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        P: FnOnce(String) -> T + Send + 'static,
+    {
+        let outbox = Arc::clone(&self.outbox);
+        thread::Builder::new()
+            .name("glyph-job".to_owned())
+            .spawn(move || {
+                let value = panic::catch_unwind(AssertUnwindSafe(job))
+                    .unwrap_or_else(|payload| on_panic(panicked(payload.as_ref())));
+                outbox.deliver(value);
+            })
+            .map(drop)
+            .map_err(|e| format!("cannot start a background job: {e}"))
+    }
+
+    pub(crate) fn deliver(&self, value: T) {
+        self.outbox.deliver(value);
+    }
+}
+
+/// Runs `job` on a `glyph-job` thread of its own and delivers nothing; a
+/// panic in it is logged.
+///
+/// # Errors
+///
+/// When the thread cannot be started; the job does not run then.
+pub(crate) fn detached<F>(job: F) -> Result<(), String>
+where
+    F: FnOnce() + Send + 'static,
+{
+    thread::Builder::new()
+        .name("glyph-job".to_owned())
+        .spawn(move || {
+            if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(job)) {
+                panicked(payload.as_ref());
+            }
+        })
+        .map(drop)
+        .map_err(|e| format!("cannot start a background job: {e}"))
 }
 
 fn panicked(payload: &(dyn Any + Send)) -> String {
@@ -313,6 +381,32 @@ mod tests {
         );
         assert_eq!(collect(&workers, 1), vec![5]);
         assert!(wakes.load(Ordering::Acquire) >= 1);
+    }
+
+    #[test]
+    fn a_spawner_on_another_thread_delivers() {
+        let (workers, wakes) = workers::<Result<u32, String>>();
+        let spawner = workers.spawner();
+        let handle = thread::spawn(move || {
+            spawner.deliver(Ok(1));
+            spawner
+                .blocking(|| Ok(2), Err)
+                .unwrap_or_else(|e| panic!("{e}"));
+            spawner
+                .blocking(|| panic!("spawned boom"), Err)
+                .unwrap_or_else(|e| panic!("{e}"));
+            detached(|| panic!("detached boom")).unwrap_or_else(|e| panic!("{e}"));
+            spawner.clone().blocking(|| Ok(3), Err)
+        });
+        assert_eq!(handle.join().ok(), Some(Ok(())));
+        let mut done = collect(&workers, 4);
+        done.sort();
+        assert_eq!(
+            done,
+            vec![Ok(1), Ok(2), Ok(3), Err("spawned boom".to_owned())]
+        );
+        assert!(wakes.load(Ordering::Acquire) >= 1);
+        assert!(format!("{:?}", workers.spawner()).starts_with("Spawner"));
     }
 
     #[test]

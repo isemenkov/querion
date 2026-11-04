@@ -8,13 +8,13 @@ use common::{case, case_n, parse, print, run, setup, state};
 use glyph_core::grapheme::{is_grapheme_boundary, next_grapheme_boundary, snap_to_grapheme_prev};
 use glyph_core::position::line_content_len;
 use glyph_core::{DEFAULT_PAUSE, Range, Rope, Selection};
-use glyph_editor::{Editor, Invocation, Mode, commands};
+use glyph_editor::{Editor, EditorError, Invocation, Mode, commands};
 use proptest::prelude::*;
 
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 18] = [
+const NAMES: [&str; 28] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -26,6 +26,16 @@ const NAMES: [&str; 18] = [
     "open_below",
     "normal_mode",
     "delete_selection",
+    "delete_selection_noyank",
+    "extend_line_below",
+    "select_all",
+    "yank",
+    "paste_after",
+    "paste_before",
+    "yank_to_clipboard",
+    "paste_clipboard_after",
+    "paste_clipboard_before",
+    "insert_register",
     "delete_char_backward",
     "delete_char_forward",
     "insert_newline",
@@ -548,7 +558,10 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
                 register: None,
                 now,
             };
-            editor.run(name, invocation)?;
+            match editor.run(name, invocation) {
+                Err(EditorError::EmptyRegister(_)) => {}
+                result => result?,
+            }
         }
         Step::Type(text) => {
             editor.insert_text(text, now)?;
@@ -570,6 +583,9 @@ fn check(editor: &Editor) -> Result<(), TestCaseError> {
         let line = text.char_to_line(pos);
         let start = text.line_to_char(line);
         let end = start + line_content_len(text, line)?;
+        if editor.mode() == Mode::Normal && range.to() > next_grapheme_boundary(text, pos) {
+            continue;
+        }
         match editor.mode() {
             Mode::Insert => {
                 prop_assert!(range.is_empty(), "{marked:?}");

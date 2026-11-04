@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "glyph"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "glyph-config",
  "glyph-core",
@@ -890,13 +890,16 @@ dependencies = [
  "log",
  "proptest",
  "smol",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-server",
  "wgpu",
  "winit",
 ]
 
 [[package]]
 name = "glyph-bench"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "cosmic-text",
  "divan",
@@ -907,7 +910,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-config"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "proptest",
  "serde",
@@ -916,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-core"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "proptest",
  "ropey",
@@ -925,7 +928,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-editor"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "glyph-config",
  "glyph-core",
@@ -935,11 +938,11 @@ dependencies = [
 
 [[package]]
 name = "glyph-lsp"
-version = "0.1.19"
+version = "0.1.20"
 
 [[package]]
 name = "glyph-render"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "cosmic-text",
  "glyphon",
@@ -951,11 +954,11 @@ dependencies = [
 
 [[package]]
 name = "glyph-syntax"
-version = "0.1.19"
+version = "0.1.20"
 
 [[package]]
 name = "glyph-ui"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "glyph-config",
  "glyph-core",
@@ -2651,6 +2654,7 @@ dependencies = [
  "wayland-backend",
  "wayland-client",
  "wayland-scanner",
+ "wayland-server",
 ]
 
 [[package]]
@@ -2688,6 +2692,19 @@ dependencies = [
  "proc-macro2",
  "quick-xml",
  "quote",
+]
+
+[[package]]
+name = "wayland-server"
+version = "0.31.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0dde9c29be0f723a573977de51ee455bf3dfa03652730a74f9dd3b337e374d75"
+dependencies = [
+ "bitflags 2.13.2",
+ "downcast-rs",
+ "rustix 1.1.6",
+ "wayland-backend",
+ "wayland-scanner",
 ]
 
 [[package]]

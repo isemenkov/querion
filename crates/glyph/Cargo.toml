@@ -18,6 +18,8 @@ glyph-render.workspace = true
 glyph-ui.workspace = true
 log.workspace = true
 smol.workspace = true
+wayland-client.workspace = true
+wayland-protocols.workspace = true
 wgpu.workspace = true
 winit.workspace = true
 
@@ -26,3 +28,5 @@ workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+wayland-protocols = { workspace = true, features = ["server"] }
+wayland-server.workspace = true

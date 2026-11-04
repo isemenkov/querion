@@ -4,6 +4,31 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.20] - 2026-11-04 (untagged)
+
+### Added
+
+- Registers: `y` yanks the selection, `p` / `P` paste after / before
+  it (whole lines when the text ends in a line break), with a count;
+  `"` and a name picks the register (`"a`–`"z`, `"_` discards),
+  `C-r` and a name inserts one in insert mode.
+- `x` selects the line (again or with a count: more lines), `%` the
+  whole text.
+- The system clipboard as `+` (`space y`, `space p`, `space P`) and the
+  primary selection as `*`, through `ext-data-control-v1`; keys typed
+  while a paste is read apply after it, a silent app times out after
+  2 s. Without data-control both stay registers inside Glyph.
+- A selection made in Glyph becomes the primary selection other apps
+  paste with a middle click; `primary-selection = false` in
+  `config.toml` turns it off.
+- `A-d` deletes without yanking.
+
+### Changed
+
+- `d` also yanks what it deletes into the register.
+- `"` in normal mode and `C-r` in insert mode are register prefixes;
+  `keymap.toml` bindings starting with them are refused.
+
 ## [0.1.19] - 2026-11-04 (untagged)
 
 ### Added

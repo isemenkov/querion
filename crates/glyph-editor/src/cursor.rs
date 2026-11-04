@@ -1,7 +1,9 @@
 //! The cursor model. In normal mode a cursor is a block over one grapheme
 //! of line content, the break of a line without content, or the empty end
 //! cursor on the empty last line; in insert mode it is a gap on a grapheme
-//! boundary between the line start and the content end.
+//! boundary between the line start and the content end. Selection
+//! commands and pastes leave longer ranges in normal mode; a motion turns
+//! such a range into the block at its cursor position.
 
 use glyph_core::grapheme::{next_grapheme_boundary, prev_grapheme_boundary, snap_to_grapheme_prev};
 use glyph_core::position::line_content_len;
@@ -80,13 +82,16 @@ pub(crate) fn normalize(text: RopeSlice<'_>, selection: &Selection, mode: Mode) 
     selection.transform(|range| place(text, cursor_position(text, range), mode))
 }
 
-/// Gap for appending after a range: its end, except before a line break
-/// it covers last, and a gap's own head.
+/// Gap for appending after a range: its end, except for a block over a
+/// line break, which appends before it; a gap's own head.
 pub(crate) fn append_gap(text: RopeSlice<'_>, range: Range) -> usize {
     if range.is_empty() {
         return range.head;
     }
     let last = prev_grapheme_boundary(text, range.to());
+    if last > range.from() {
+        return range.to();
+    }
     if last >= line_content_end(text, line_of(text, last)) {
         last
     } else {
@@ -283,6 +288,9 @@ mod tests {
             assert_eq!(append_gap(t, Range::new(5, 7)), 5);
             assert_eq!(append_gap(t, Range::new(4, 5)), 5);
             assert_eq!(append_gap(t, Range::point(7)), 7);
+            assert_eq!(append_gap(t, Range::new(0, 3)), 3);
+            assert_eq!(append_gap(t, Range::new(4, 7)), 7);
+            assert_eq!(append_gap(t, Range::new(7, 4)), 7);
         });
     }
 

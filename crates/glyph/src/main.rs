@@ -1,5 +1,6 @@
 mod app;
 mod blink;
+mod clipboard;
 mod config_files;
 mod disk;
 mod file;

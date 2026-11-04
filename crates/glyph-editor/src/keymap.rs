@@ -4,7 +4,7 @@ use std::ops::Bound;
 use glyph_config::{ConfigError, Key, KeySequence, KeymapFile};
 
 use crate::command::Registry;
-use crate::input::count_digit;
+use crate::input::{INSERT_REGISTER, REGISTER_PREFIX, count_digit};
 use crate::mode::Mode;
 
 const MODES: [(&str, Mode); 2] = [("normal", Mode::Normal), ("insert", Mode::Insert)];
@@ -29,8 +29,9 @@ impl Keymap {
     ///
     /// # Errors
     ///
-    /// Every unknown mode and command and every normal-mode binding that
-    /// starts with a digit, with the file and line it is on, in file and
+    /// Every unknown mode and command, every normal-mode binding that
+    /// starts with a digit or `"` and every insert-mode binding that
+    /// starts with `C-r`, with the file and line it is on, in file and
     /// line order; nothing is resolved then.
     pub fn resolve(
         defaults: &KeymapFile,
@@ -63,6 +64,17 @@ impl Keymap {
                     errors.push(ConfigError::at(
                         &binding.at,
                         format!("{first} is the count prefix in normal mode"),
+                    ));
+                    continue;
+                }
+                let prefix = match mode {
+                    Mode::Normal => REGISTER_PREFIX,
+                    Mode::Insert => INSERT_REGISTER,
+                };
+                if binding.keys.keys().first() == Some(&prefix) {
+                    errors.push(ConfigError::at(
+                        &binding.at,
+                        format!("{prefix} is the register prefix in {} mode", table.mode),
                     ));
                     continue;
                 }

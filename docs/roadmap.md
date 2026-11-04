@@ -45,3 +45,4 @@ from 0.5.27 when its `input.input_method` switch is on.
 | [020](plans/changes/020-catppuccin-colors.md) | Catppuccin Mocha colors in config | landed | 0.1.17 (untagged) |
 | [021](plans/changes/021-open-and-save.md) | Open and save (S13) | implemented, mutation run and Locus check pending | 0.1.18 (untagged) |
 | [022](plans/changes/022-minibuffer-and-commands.md) | Minibuffer and `:` commands (S14) | implemented, mutation run pending | 0.1.19 (untagged) |
+| [023](plans/changes/023-clipboard-and-primary-selection.md) | Clipboard and primary selection (S15) | implemented, mutation run and Locus check pending | 0.1.20 (untagged) |

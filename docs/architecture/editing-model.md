@@ -125,7 +125,8 @@ commands. It builds on `glyph-core` for text and transactions,
   the document version and history revision it was taken at, `force`
   (write over a file changed on disk) and `rename` (save to a new
   path the document takes on success). `Quit { force }` and `OpenLog`
-  since change 022.
+  since change 022; `SetSelection { target, text }` and `Paste {
+  target, seq }` since change 023 ([registers](#registers)).
 
 ## Cursor model
 
@@ -139,8 +140,11 @@ is a line (as in LSP and Tree-sitter), reachable with `j`.
   On a line without content it covers the line break (`\r\n` is one
   block). On the empty last line (empty text, or text ending in a break)
   it is the *end cursor*, the empty range at the text end, the only
-  empty range normal mode has. Extending motions (S17) make longer
-  ranges.
+  empty range normal mode has. Since change
+  [023](../plans/changes/023-clipboard-and-primary-selection.md) `x`,
+  `%` and pastes leave longer ranges in normal mode; a motion turns one
+  into the block at its cursor position, `i` inserts before its start
+  and `a` after its end. Extending motions (S17) make more.
 - **Insert mode: gap.** An empty range on a grapheme boundary between
   the line start and the content end; text goes in there.
 - **Cursor position of any range**: a gap's head; for a longer range
@@ -168,10 +172,17 @@ key bindings are in the [keymap](#keymap) section.
 | `move_char_left`, `move_char_right` | Move by graphemes within the line content, stop at its ends | steps |
 | `move_line_down`, `move_line_up` | Keep the grapheme column, clamp to the line's last cursor place, stop at the first / last line | lines |
 | `goto_line_start`, `goto_line_end` | First grapheme; last content grapheme (normal) or content end (insert) | |
-| `insert_mode`, `append_mode` | Gap at the block start / end; append on a line break or end cursor stays before it | |
+| `insert_mode`, `append_mode` | Gap at the range start / end; append on a one-grapheme block over a line break or the end cursor stays before it | |
 | `open_below` | The line ending at the content end of each cursor's line, gap after it, insert mode; merges with the typing after it into one undo step | |
 | `normal_mode` | `Esc` as above | |
-| `delete_selection` | Delete each range, block at its start; on an empty line this joins lines | |
+| `delete_selection` | Yank each range into the register (default `"`), then delete it, block at its start; on an empty line this joins lines | |
+| `delete_selection_noyank` | Delete without yanking | |
+| `extend_line_below` | Select each range's whole lines with their break; on a range that is whole lines already, add the next line (normal mode only). On a block over an empty line's break the first `x` already adds the next line, as in Helix | lines |
+| `select_all` | Select the whole text (normal mode only) | |
+| `yank` | Copy each range into the register (default `"`) | |
+| `paste_after`, `paste_before` | Paste the register ([registers](#registers)) | times |
+| `yank_to_clipboard`, `paste_clipboard_after`, `paste_clipboard_before` | The same with `+` | times |
+| `insert_register` | Paste the register at the cursor; input reads `C-r` and the name in insert mode and runs it, it has no binding | |
 | `delete_char_backward`, `delete_char_forward` | Delete the grapheme before / after each cursor | |
 | `insert_newline` | The document's line ending at each cursor | |
 | `undo`, `redo` | Steps through the history, stopping at the root / a leaf, then settle the restored cursors | steps |
@@ -184,6 +195,56 @@ it; it is not a command and does not seal, so typing stays one undo
 step until a pause or a command. Outside insert mode, or for empty
 text, it changes nothing and returns false. Key dispatch sends unbound
 text here ([keymap](#keymap)); so does an input method's commit.
+
+## Registers
+
+`register` module (change
+[023](../plans/changes/023-clipboard-and-primary-selection.md)).
+`Editor::registers()` holds one value per name, a list of `Rope`s, one
+per range (`Rope::from(slice)` shares the text, so `%y` on a big file
+copies nothing). Names: `"` default, `a`–`z`, `_` black hole (reads
+empty, writes dropped), `+` system clipboard, `*` primary selection;
+`is_register`. A command reads `Invocation::register`.
+
+- **Paste.** The values joined with line breaks, then every line break
+  made the document's line ending (a lone `\r` kept), repeated `count`
+  times, at each range in one transaction (one undo step). Text ending
+  in a line break is linewise: `p` at the start of the line after the
+  range's last grapheme, `P` at the start of its first line; after a
+  last line with content a line break goes in first. Otherwise `p`
+  after the range end, `P` before its start. The pasted text becomes
+  the range in normal mode, ends snapped out to grapheme boundaries; in
+  insert mode (`C-r`) the text goes in at the cursor, which sits after
+  it, and joins the typing step. An empty register is `register <c> is
+  empty`; a paste over 256 MiB (count included) `the paste is too
+  large`. Read-only documents refuse pastes; yanks work.
+- **System registers.** A yank to `+` / `*` keeps the value and queues
+  `Request::SetSelection { target, text: ClipText }` (the values and
+  the separator; the binary writes chunks). The binary calls
+  `set_selection_owned(target, true)` once it holds the selection and
+  `false` when another app takes it. A paste from a system register
+  Glyph holds, or with the clipboard unavailable
+  (`set_clipboard_available(false)`, the default until the binary
+  connects), uses the kept value at once; otherwise it queues
+  `Request::Paste { target, seq }` and the editor waits.
+- **Waiting.** `waiting_paste()` is the `seq`. Keys and text
+  (`insert_text`, input method commits too) are held in order, at most
+  `MAX_HELD` (1024); more give `input dropped while waiting for the
+  clipboard`. `paste_result(seq, target, Ok(text) | Err(PasteError),
+  now)` pastes as the command would have, keeps the text as the
+  register's value, then runs the held input (a paste in it waits
+  again); `paste_timeout(seq)` (`clipboard did not answer`) and `esc`
+  run the held input without pasting. A result for another `seq` is
+  dropped. Errors: `clipboard has no text`, `clipboard text is not
+  UTF-8`, `clipboard text too large`, `cannot read the clipboard:
+  <why>`; empty text pastes nothing. The first system register use
+  without a clipboard shows `system clipboard not available`.
+- **Primary selection.** After each key, text and paste result, a
+  focused primary range longer than one grapheme that differs from the
+  last one offered (document, version, range) is offered as `*`
+  (`SetSelection { Primary }`) and kept in `*`;
+  `set_primary_selection(false)` (config `primary-selection`) turns it
+  off. `"*y` works either way.
 
 ## Prompt
 
@@ -256,19 +317,28 @@ keys past any binding). Since change
 [016](../plans/changes/016-keyboard-input.md) the resolve also rejects
 a normal-mode binding whose first key is an unmodified digit
 (`keymap.toml:3: 5 is the count prefix in normal mode`); digits later
-in a sequence stay bindable.
+in a sequence stay bindable. Since change 023 it also rejects a
+normal-mode binding starting with `"` and an insert-mode one starting
+with `C-r` (`" is the register prefix in normal mode`).
 
 **Key dispatch** (`glyph_editor::input`, change 016). The `Editor`
-holds the `Keymap` (`set_keymap`) and the pending input, a count and
-keys (`Editor::pending`, shown by the status bar).
+holds the `Keymap` (`set_keymap`) and the pending input, a count, a
+register and keys (`Editor::pending`, shown by the status bar as
+`3 "a g`).
 `Editor::key(&KeyPress { key, fallback, text }, now)`:
 
 - Normal mode, no keys pending: an unmodified digit starts or extends
   the count; `0` only extends it. The count saturates at `MAX_COUNT`
   (100 000), since commands loop `count` times on the UI thread.
+- Normal mode, no keys pending: `"` waits for a register name, the
+  next key's character (or its fallback's); it sets the register for
+  the next command, before or after a count (`3"ay`, `"a3y`). An
+  unknown name is `no register named <c>`, a key without a character
+  (`esc`) drops the pending input. Insert mode: `C-r` then a name runs
+  `insert_register` with it.
 - Otherwise the key joins the pending keys and is looked up: `Command`
-  runs it with the count and clears the pending input, `Prefix` waits
-  for the next key.
+  runs it with the count and register and clears the pending input,
+  `Prefix` waits for the next key.
 - Unbound, in insert mode, as the first key, without `C-` or `A-`: its
   printable text goes to `insert_text`.
 - Otherwise the `fallback` (the key at the same place on a US layout,
@@ -286,15 +356,18 @@ until the next key completes or cancels them.
 
 Built-in bindings (`crates/glyph-config/src/default_keymap.toml`); a
 test checks they resolve against `Editor::with_builtin_commands()` and
-that every built-in command has one (registry commands also run from
-the `:` line by name):
+that every built-in command but `insert_register` (read by input) has
+one (registry commands also run from the `:` line by name):
 
 | Mode | Keys | Command |
 |---|---|---|
 | normal | `h` `j` `k` `l`, `left` `down` `up` `right` | `move_char_left`, `move_line_down`, `move_line_up`, `move_char_right` |
 | normal | `home`, `g h` / `end`, `g l` | `goto_line_start` / `goto_line_end` |
 | normal | `i` `a` `o` | `insert_mode`, `append_mode`, `open_below` |
-| normal | `d` | `delete_selection` |
+| normal | `d` / `A-d` | `delete_selection` / `delete_selection_noyank` |
+| normal | `x` / `%` | `extend_line_below` / `select_all` |
+| normal | `y`, `p` / `P` | `yank`, `paste_after` / `paste_before` |
+| normal | `space y`, `space p` / `space P` | `yank_to_clipboard`, `paste_clipboard_after` / `paste_clipboard_before` |
 | normal | `u` / `U` | `undo` / `redo` |
 | normal, insert | `C-s` | `write` |
 | normal | `:` | `command_mode` |
@@ -306,7 +379,7 @@ the `:` line by name):
 
 Line start and end follow Helix (`g h`, `g l`, `home`, `end`), not Vim
 `0` / `$`: `0` would collide with the count prefix. Redo is `U`, leaving
-`C-r` for registers (S15). An insert-mode arrow between typed text
+`C-r` for registers (change 023). An insert-mode arrow between typed text
 splits the undo step, as any command does.
 
 ## Discoverability

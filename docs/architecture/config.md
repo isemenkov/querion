@@ -40,6 +40,7 @@ error.
 | `font-family` | a font family name; one no loaded font has falls back to a monospace font with a `warn` | `JetBrains Mono` (bundled) |
 | `font-size` | number of logical pixels, 6 to 72 (integer or float) | `14` |
 | `ligatures` | `true`, `false`; `false` turns off contextual alternates and ligatures (`calt`, `liga`, `dlig`) | `true` |
+| `primary-selection` | `true`, `false`; `true` makes a selection longer than one grapheme the primary selection other apps paste with a middle click ([editing-model.md](editing-model.md#registers)); `"*y` works either way | `true` |
 | `[colors]` | table of the color keys in [Colors](#colors); each is optional | Catppuccin Mocha |
 
 The font keys are read since change 014; line height follows the size

@@ -1,8 +1,11 @@
+use std::error::Error;
+use std::fmt;
 use std::path::PathBuf;
 
 use glyph_core::{Revision, Rope};
 
 use crate::document::DocumentId;
+use crate::register::{ClipText, SelectionTarget};
 
 /// An effect that needs I/O; the binary carries it out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,4 +35,41 @@ pub enum Request {
         force: bool,
     },
     OpenLog,
+    /// Offer `text` to other apps as `target`.
+    SetSelection {
+        target: SelectionTarget,
+        text: ClipText,
+    },
+    /// Read `target`'s text; the answer goes to `Editor::paste_result`
+    /// with `seq`, and input waits until then.
+    Paste {
+        target: SelectionTarget,
+        seq: u64,
+    },
 }
+
+/// Why a system paste brought no text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasteError {
+    NoText,
+    NotUtf8,
+    TooLarge,
+    Unavailable,
+    TimedOut,
+    Failed(String),
+}
+
+impl fmt::Display for PasteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoText => f.write_str("clipboard has no text"),
+            Self::NotUtf8 => f.write_str("clipboard text is not UTF-8"),
+            Self::TooLarge => f.write_str("clipboard text too large"),
+            Self::Unavailable => f.write_str("system clipboard not available"),
+            Self::TimedOut => f.write_str("clipboard did not answer"),
+            Self::Failed(why) => write!(f, "cannot read the clipboard: {why}"),
+        }
+    }
+}
+
+impl Error for PasteError {}

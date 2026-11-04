@@ -40,9 +40,14 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .into_iter()
         .flat_map(|mode| keymap.bindings(mode).map(|(_, name)| name))
         .collect();
-    let commands: BTreeSet<&str> = editor.registry().iter().map(|c| c.name).collect();
+    let commands: BTreeSet<&str> = editor
+        .registry()
+        .iter()
+        .map(|c| c.name)
+        .filter(|&name| name != "insert_register")
+        .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 32);
+    assert_eq!(keymap.len(), 41);
 }
 
 #[test]
@@ -150,7 +155,19 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(32));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(41));
+}
+
+#[test]
+fn bindings_cannot_start_with_the_register_prefix() {
+    assert_eq!(
+        resolve("[normal]\n\"\\\"\" = \"undo\"\n[insert]\n\"C-r a\" = \"undo\"\nC-a = \"undo\"\n")
+            .err(),
+        Some(vec![
+            format!("{USER}:2: \" is the register prefix in normal mode"),
+            format!("{USER}:4: C-r is the register prefix in insert mode"),
+        ])
+    );
 }
 
 #[test]

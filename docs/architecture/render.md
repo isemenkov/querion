@@ -16,8 +16,7 @@ What Locus offers decides what Glyph can use (checked against
 | Decorations | `xdg-decoration` | server side always; Glyph draws no titlebar |
 | HiDPI | `wp_fractional_scale_v1` + `wp_viewporter` | yes |
 | Cursor | `wp_cursor_shape_v1` | yes; no cursor theme loading needed |
-| Clipboard | `wl_data_device` | yes |
-| Primary selection | `zwp_primary_selection_v1` | yes |
+| Clipboard, primary selection | `ext_data_control_v1` (Glyph's choice, change 023); also `wl_data_device`, `zwp_primary_selection_v1`, `zwlr_data_control_v1` | yes; data-control open to every client (`handlers/selection.rs`, read in research for 0.5.22; Locus check of change 023 pending) |
 | Focus requests | `xdg_activation_v1` | yes |
 | Frame timing | `wp_presentation` | yes |
 | FIFO present | `wp_fifo_v1` + `wp_commit_timing_v1` | yes, always on (0.5.28); Mesa's Wayland WSI uses both for Vulkan `FIFO` from Mesa 24.3. Barriers of a hidden surface clear on a timer at its last output's refresh, or 1 s without one |
@@ -360,7 +359,7 @@ Findings:
 | Area | Plan |
 |---|---|
 | IME | Locus offers `text-input-v3` when `input.input_method` is on and an input method (e.g. fcitx5) runs; with the default config there is no IME. Glyph needs nothing more from Locus. Since change 016 the `winit` IME is allowed in insert mode only (in normal mode it would route command keys through the input method), `Ime::Commit` goes to `insert_text`, and the cursor area is set from `Compositor::caret()` after a frame when it moved. Preedit is ignored until a later step draws it. |
-| Clipboard | `winit` has no clipboard API. Wayland only, so `smithay-clipboard` (data device + primary selection) is the candidate; chosen in a plan. |
+| Clipboard | `winit` has no clipboard API and does not hand out its connection safely. Since change 023 the `glyph` binary's `clipboard` module is a client of its own on a second Wayland connection: it binds `wl_seat` and `ext_data_control_manager_v1` (v1) and gets a data device, so neither window focus nor an input serial is needed. A `glyph-clipboard` thread runs `blocking_dispatch` and tracks the current clipboard and primary offers with their MIME types; the UI thread creates sources, calls `set_selection` / `receive` and flushes, never dispatches (a full socket is flushed again from a job). Glyph offers `text/plain;charset=utf-8`, `UTF8_STRING`, `text/plain` and accepts the first of them offered (charset compared ignoring case). An app pasting Glyph's text gets it written chunk by chunk on a blocking job; a paste is read from a std pipe on a blocking job, at most 256 MiB, UTF-8 only. `cancelled` of the current source ends Glyph's ownership. Without the global or the connection, `+` and `*` stay registers inside Glyph. No `unsafe`, no new package in the runtime tree (`smithay-clipboard` needed an `unsafe` display pointer, `wl-clipboard-rs` more crates). |
 | Decorations | None drawn; Locus draws borders. |
 | Accessibility | AccessKit (`accesskit_winit`) is the likely route; validate with a spike. |
 | File dialogs | None at first; the minibuffer and picker open files. |
@@ -379,7 +378,8 @@ Findings:
   only its blink timer wakes it; key to submit and key to frame shown
   are in [Frame pacing](#targets-and-measurements) (`WAYLAND_DEBUG`,
   since `winit` does not expose `wp_presentation`).
-- Research says `winit` gives basic clipboard; it gives none.
+- Research says `winit` gives basic clipboard; it gives none. Answered
+  by change 023 (own data-control client, above).
 - Research suggests Slint as an accessibility reference; AccessKit is
   the Rust standard and is what `winit` integrates with.
 - Answered by K3 (change 013): font discovery is `fontdb` with its

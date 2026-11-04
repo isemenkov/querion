@@ -69,7 +69,7 @@ Goal: open a file in a window, move, insert, delete, undo/redo, save.
 |---|---|---|---|
 | S13 | Open and save | `glyph`, editor crate | Open from CLI argument on a worker; UTF-8, BOM kept, invalid UTF-8 and binary read-only; LF/CRLF kept; atomic save (temp, fsync, permissions, rename, dir fsync), symlink and hard-link cases; changed-on-disk check before save and on focus |
 | S14 | Minibuffer and `:` commands | `glyph-ui`, editor crate | `:open`, `:write`, `:quit`, `:quit!`; unsaved-changes prompt on quit |
-| S15 | Clipboard and primary selection | `glyph`; data-control client (research option D) vs `wl-clipboard-rs` vs `smithay-clipboard` with an `unsafe` exception, decided here | Yank and paste across apps on Locus; paste read on a worker; UTF-8 MIME types offered and accepted |
+| S15 | Clipboard and primary selection | `glyph`; data-control client (research option D) vs `wl-clipboard-rs` vs `smithay-clipboard` with an `unsafe` exception, decided here (D, change 023); `x` and `%` added so normal mode has selections to copy | Yank and paste across apps on Locus; paste read on a worker; UTF-8 MIME types offered and accepted |
 | S16 | Crash recovery | `glyph` | Panic hook writes modified buffers to `$XDG_STATE_HOME/glyph/recovery/`; periodic recovery files after idle; restore or discard on start |
 
 **Phase 1 exit:** full mutation run of pure crates; review

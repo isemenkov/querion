@@ -108,6 +108,9 @@ pub struct Config {
     /// Logical pixels.
     pub font_size: f32,
     pub ligatures: bool,
+    /// Whether a selection made in Glyph becomes the primary selection
+    /// other apps paste with a middle click.
+    pub primary_selection: bool,
     pub colors: Colors,
 }
 
@@ -119,6 +122,7 @@ impl Config {
             font_family: "JetBrains Mono".to_owned(),
             font_size: 14.0,
             ligatures: true,
+            primary_selection: true,
             colors: Colors::default(),
         }
     }
@@ -138,6 +142,7 @@ pub struct UserConfig {
     pub font_family: Option<String>,
     pub font_size: Option<FontSize>,
     pub ligatures: Option<bool>,
+    pub primary_selection: Option<bool>,
     pub colors: Option<UserColors>,
 }
 
@@ -207,6 +212,7 @@ impl UserConfig {
                 .unwrap_or_else(|| below.font_family.clone()),
             font_size: self.font_size.map_or(below.font_size, FontSize::get),
             ligatures: self.ligatures.unwrap_or(below.ligatures),
+            primary_selection: self.primary_selection.unwrap_or(below.primary_selection),
             colors: self
                 .colors
                 .map_or(below.colors, |colors| colors.apply(&below.colors)),
@@ -245,7 +251,8 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `colors`";
+    const KEYS: &str =
+        "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `colors`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -259,6 +266,7 @@ mod tests {
         assert_eq!(config.font_family, "JetBrains Mono");
         assert!((config.font_size - 14.0).abs() < f32::EPSILON);
         assert!(config.ligatures);
+        assert!(config.primary_selection);
         assert_eq!(Config::default(), config);
     }
 
@@ -459,6 +467,21 @@ mod tests {
             parse("ligatures = \"no\"\n"),
             Err(format!(
                 "{FILE}:1: ligatures: invalid type: string \"no\", expected a boolean"
+            ))
+        );
+    }
+
+    #[test]
+    fn primary_selection_can_be_turned_off() {
+        let user = parse("primary-selection = false\n");
+        assert_eq!(
+            user.map(|user| user.apply(&Config::defaults()).primary_selection),
+            Ok(false)
+        );
+        assert_eq!(
+            parse("\nprimary-selection = \"no\"\n"),
+            Err(format!(
+                "{FILE}:2: primary-selection: invalid type: string \"no\", expected a boolean"
             ))
         );
     }
