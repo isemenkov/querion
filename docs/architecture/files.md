@@ -131,6 +131,27 @@ document reads unmodified at the saved revision, even when it moved on
 since; the failure messages above or `cannot save <name>: <reason>`
 (`warn`).
 
+**Forced saves and save as** (change
+[022](../plans/changes/022-minibuffer-and-commands.md)). `:write!`
+sends `Save { force: true }`: `file::save_over` skips the stamp
+comparison, the way past `changed on disk; not saved`. `:write <path>`
+sends `Save { rename: true }`; `Disk::save` resolves the path as for
+`:open` (below), and a path equal to the document's own is a plain
+save. Otherwise the job expects no file there: an existing one is
+kept with `<name> exists; :write! to overwrite`, unless forced. On
+success the document takes the path (`Editor::set_path`) and the new
+stamp, so later saves and checks use the new file.
+
+**Typed paths.** `:open` and `:write` paths are resolved in the binary
+by `paths::typed`: `~` and `~/…` under `HOME` when it is absolute
+(otherwise kept literally), then `std::path::absolute` against the
+working directory, not canonicalised, as for the command line. A path
+already open shows that document (`Editor::document_at`,
+`show_document`) instead of reading the file again, so two documents
+never race saves to one file. `:log` opens the log file through the
+same path; with logging on stderr the message is `no log file, logging
+to stderr`.
+
 **One save per document at a time.** `Disk` runs at most one save job
 per document; a `write` while one runs is held, a newer held one
 replaces it, and when the running one finishes the held one starts
@@ -177,9 +198,12 @@ save started on since:
 - `ctime` also moves on `chmod`, so a permission change reads as a
   change on disk: a no-op reload for an unmodified document, a false
   conflict for a modified one.
-- A save running when the window closes is not waited for; the
-  original survives the rename and a temp file may stay (S14 waits for
-  saves on quit, S16 cleans stale temp files).
+- A save running when the window is closed twice is not waited for;
+  the original survives the rename and a temp file may stay (S16
+  cleans stale temp files). A single close or `:quit` waits for it
+  ([concurrency.md](concurrency.md)).
+- A check result for a path a document left by `:write <path>` is
+  dropped; the next focus checks the new path.
 - Only focus gain checks the disk; no `notify` watching.
 - One changed region per reload: a reload with several changes moves
   cursors between them to the end of the replaced span.
@@ -243,8 +267,6 @@ mode ([render.md](render.md#frame-pacing)); unset or empty means `Fifo`.
 
 | Item | Where |
 |---|---|
-| `:log` opens the log in a buffer | S14 |
 | Panic hook logging the panic, recovery files, stale temp files | S16 |
-| `:write`, `:write!` (overwrite a file changed on disk), `:open`, quit prompt | S14 |
 | Encodings other than UTF-8 | Later change |
 | `tracing` with profiling | S35 |

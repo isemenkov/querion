@@ -42,7 +42,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .collect();
     let commands: BTreeSet<&str> = editor.registry().iter().map(|c| c.name).collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 31);
+    assert_eq!(keymap.len(), 32);
 }
 
 #[test]
@@ -61,6 +61,8 @@ fn builtin_bindings() {
     assert_eq!(i("ret"), Lookup::Command("insert_newline"));
     assert_eq!(n("C-s"), Lookup::Command("write"));
     assert_eq!(i("C-s"), Lookup::Command("write"));
+    assert_eq!(n(":"), Lookup::Command("command_mode"));
+    assert_eq!(i(":"), Lookup::None);
     assert_eq!(i("h"), Lookup::None);
 }
 
@@ -148,7 +150,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(31));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(32));
 }
 
 #[test]

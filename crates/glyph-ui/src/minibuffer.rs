@@ -1,0 +1,109 @@
+use glyph_editor::Editor;
+use glyph_render::{Layer, Rect, TextRun};
+
+use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
+use crate::lines::{Lines, Shaped};
+
+const PADDING: (f32, f32) = (8.0, 2.0);
+const BAR_WIDTH: f32 = 2.0;
+
+/// One row under the status bar: the open prompt, its label, input and a
+/// bar caret, or else the message. A line wider than the row scrolls left
+/// to keep the caret in view.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Minibuffer;
+
+impl Minibuffer {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+
+    /// The text shown and, with a prompt open, the caret's char offset in it.
+    #[must_use]
+    pub fn text(editor: &Editor) -> (String, Option<usize>) {
+        match editor.prompt() {
+            Some(prompt) => (
+                format!("{}{}", prompt.label(), prompt.input()),
+                Some(prompt.label().chars().count() + prompt.cursor()),
+            ),
+            None => (editor.message().unwrap_or_default().to_owned(), None),
+        }
+    }
+
+    /// The text's x origin and the caret bar, before clipping.
+    fn place(
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+    ) -> (f32, Option<Rect>) {
+        let origin = area.x + PADDING.0;
+        let (_, caret) = Self::text(editor);
+        let (Some(offset), Some(line)) = (caret, shaped.get(0)) else {
+            return (origin, None);
+        };
+        let x = line.carets().x(offset);
+        let room = area.width - 2.0 * PADDING.0 - BAR_WIDTH;
+        let scroll = (x - room).max(0.0);
+        let origin = origin - scroll;
+        let bar = Rect::new(origin + x, area.y + PADDING.1, BAR_WIDTH, frame.line_height);
+        (origin, Some(bar))
+    }
+}
+
+impl Component for Minibuffer {
+    fn size(&self, frame: &Frame<'_>) -> Size {
+        Size::Height(frame.line_height + 2.0 * PADDING.1)
+    }
+
+    fn lines(&self, editor: &Editor, area: Rect, _frame: &Frame<'_>, lines: &mut Lines) {
+        if is_empty(area) {
+            return;
+        }
+        let (text, caret) = Self::text(editor);
+        if !text.is_empty() || caret.is_some() {
+            lines.push(0, &text);
+        }
+    }
+
+    fn render(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+        layer: &mut Layer,
+    ) {
+        if is_empty(area) || shaped.is_empty() {
+            return;
+        }
+        let (origin, bar) = Self::place(editor, area, frame, shaped);
+        let first = shaped.lines().start;
+        layer.text.push(TextRun {
+            lines: first..first + 1,
+            origin: (origin, area.y + PADDING.1),
+            clip: area,
+            color: frame.theme.foreground,
+        });
+        if frame.cursor_visible
+            && let Some(bar) = bar
+        {
+            push_clipped(&mut layer.over, bar, frame.theme.cursor, area);
+        }
+    }
+
+    fn caret(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+    ) -> Option<Rect> {
+        if is_empty(area) {
+            return None;
+        }
+        let (_, bar) = Self::place(editor, area, frame, shaped);
+        clipped(bar?, area)
+    }
+}

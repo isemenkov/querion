@@ -20,10 +20,11 @@ agrees.
 - A bad file is rejected whole: the last good value stays (at start the
   built-in default) and every problem is logged at `warn` as
   `<path>:<line>: <fact>`, then `<path> not applied, keeping the
-  previous keymap` (or `settings`). They stay in the log until the
-  minibuffer brings a message area to the status bar (S14); reload
-  while running is S34, which calls the same functions
-  with the last good value.
+  previous keymap` (or `settings`). Since change
+  [022](../plans/changes/022-minibuffer-and-commands.md) the
+  minibuffer shows the first at start, with ` (N more in the log)`
+  when there are more; reload while running is S34, which calls the
+  same functions with the last good value.
 - Read at start since [change 010](../plans/changes/010-config-and-keymap.md):
   `config.toml` and `keymap.toml`. `languages.toml` and themes come
   with S20.

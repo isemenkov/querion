@@ -9,9 +9,9 @@ use crate::command::{Command, Context};
 use crate::cursor;
 use crate::error::EditorError;
 use crate::mode::Mode;
-use crate::request::Request;
+use crate::prompt::{Prompt, PromptKind};
 
-const BUILTIN: [Command; 17] = [
+const BUILTIN: [Command; 18] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -96,6 +96,11 @@ const BUILTIN: [Command; 17] = [
         name: "write",
         doc: "Save the document to its file.",
         run: write,
+    },
+    Command {
+        name: "command_mode",
+        doc: "Read a command in the minibuffer.",
+        run: command_mode,
     },
 ];
 
@@ -285,20 +290,13 @@ fn redo(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 }
 
 fn write(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    let document = ctx.document();
-    if let Some(why) = document.read_only() {
-        return Err(EditorError::ReadOnly(why));
-    }
-    let path = document.path().ok_or(EditorError::NoPath)?.to_path_buf();
-    ctx.seal();
-    let request = Request::Save {
-        document: ctx.view().document(),
-        version: ctx.document().version(),
-        revision: ctx.document().history().current(),
-        path,
-        text: ctx.text().clone(),
-    };
-    ctx.request(request);
+    ctx.save(None, false)
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn command_mode(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut()
+        .open_prompt(Prompt::new(PromptKind::Command, ":"));
     Ok(())
 }
 

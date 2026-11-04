@@ -42,7 +42,15 @@ The terminal blueprint's `tokio` is not used.
   still records what was saved.
 - **Shutdown**: dropping `Workers` stops and joins the executor
   threads; blocking jobs still running are not waited for. Waiting for
-  saves on quit is an explicit step of its own (S14).
+  saves on quit is a step of its own (change
+  [022](../plans/changes/022-minibuffer-and-commands.md)): a
+  `Request::Quit { force }` sets a pending quit, and after every
+  window event and worker result `Disk::quit_step` decides it: a save
+  still running waits; then `force`, or no modified document, exits;
+  otherwise the quit is cancelled with `not quit: <name> [and N more]
+  not saved`, which covers a failed save and an edit made while
+  waiting. A second window close while the quit question is open or a
+  quit waits exits at once, so a hung save cannot trap the user.
 - **First job** (change 017): loading the font system at startup runs
   while the window and GPU come up; nothing is drawn until it arrives,
   and a panic in it ends the app with `cannot load fonts`.

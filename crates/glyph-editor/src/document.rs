@@ -7,6 +7,8 @@ use glyph_core::{History, Revision, Rope, RopeSlice};
 /// (highlighting, LSP).
 pub const WHOLE_FILE_LIMIT: usize = 256 * 1024 * 1024;
 
+const SCRATCH: &str = "[scratch]";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DocumentId(pub(crate) u32);
 
@@ -103,7 +105,7 @@ impl FileText {
 pub struct Document {
     pub(crate) rope: Rope,
     pub(crate) history: History,
-    path: Option<PathBuf>,
+    pub(crate) path: Option<PathBuf>,
     pub(crate) version: u64,
     whole_file: bool,
     pub(crate) line_ending: LineEnding,
@@ -145,6 +147,20 @@ impl Document {
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
+    }
+
+    /// The file name, `[scratch]` without a path.
+    #[must_use]
+    pub fn name(&self) -> String {
+        self.path.as_deref().map_or_else(
+            || SCRATCH.to_owned(),
+            |path| {
+                path.file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
+            },
+        )
     }
 
     /// Raised by every change to the text, starting at 0.
@@ -218,6 +234,10 @@ mod tests {
         assert_eq!(doc.text(), "abc");
         assert_eq!(doc.version(), 0);
         assert_eq!(doc.path(), Some(Path::new("a.txt")));
+        assert_eq!(doc.name(), "a.txt");
+        assert_eq!(Document::new(Rope::new(), None).name(), "[scratch]");
+        let dir = Document::new(Rope::new(), Some(PathBuf::from("/")));
+        assert_eq!(dir.name(), "/");
         assert!(doc.whole_file_features());
         assert!(doc.history().at_root());
         assert_eq!(doc.line_ending(), LineEnding::Lf);

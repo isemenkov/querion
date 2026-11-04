@@ -247,13 +247,41 @@ pub(crate) fn save(
     encoding: Encoding,
     expected: Option<Stamp>,
 ) -> Result<Stamp, SaveError> {
+    save_checked(path, text, encoding, Expect::Stamp(expected))
+}
+
+/// `save` whatever file is at `path` now.
+///
+/// # Errors
+///
+/// `Io`.
+pub(crate) fn save_over(path: &Path, text: &Rope, encoding: Encoding) -> Result<Stamp, SaveError> {
+    save_checked(path, text, encoding, Expect::Any)
+}
+
+/// What the file at a save's target must be.
+#[derive(Debug, Clone, Copy)]
+enum Expect {
+    /// The one with this stamp; `None`: no file.
+    Stamp(Option<Stamp>),
+    Any,
+}
+
+fn save_checked(
+    path: &Path,
+    text: &Rope,
+    encoding: Encoding,
+    expected: Expect,
+) -> Result<Stamp, SaveError> {
     let target = resolve(path)?;
     let current = match fs::metadata(&target) {
         Ok(meta) => Some(meta),
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => return Err(err.into()),
     };
-    if current.as_ref().map(Stamp::of) != expected {
+    if let Expect::Stamp(expected) = expected
+        && current.as_ref().map(Stamp::of) != expected
+    {
         return Err(SaveError::Changed);
     }
     let Some(meta) = current else {
@@ -674,6 +702,18 @@ mod tests {
         }
         fs::set_permissions(&sub, Permissions::from_mode(0o755))
             .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    #[test]
+    fn save_over_replaces_whatever_is_there() {
+        let dir = TestDir::new("save");
+        let path = dir.path().join("f");
+        let new = save_over(&path, &Rope::from_str("a"), Encoding::Utf8);
+        assert!(new.is_ok());
+        write(&path, b"other");
+        let over = save_over(&path, &Rope::from_str("b"), Encoding::Utf8);
+        assert_eq!(over.ok(), Some(stamp(&path)));
+        assert_eq!(bytes(&path), b"b");
     }
 
     #[test]

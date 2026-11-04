@@ -37,12 +37,14 @@ shaping pass. `caret` (default `None`) gives the focused view's
 primary cursor rectangle after `render`; `Compositor::caret()` keeps
 the last frame's for the input method's cursor area. There is no
 `handle_event` yet: the binary sends keys to `Editor::key`
-([editing-model.md](editing-model.md#keymap)), since the pane has no
-input of its own; the minibuffer (S14) is the first component that
-does and decides its shape. Components
-keep only UI state (hover, input text); document and view state,
-scroll position included, comes from `glyph-editor`, which `glyph-ui`
-reads but does not change. `EditorPane` draws the scroll position its
+([editing-model.md](editing-model.md#keymap)). The minibuffer's input
+text, cursor and history live in `glyph-editor` too
+(`Editor::prompt()`, [editing-model.md](editing-model.md#prompt),
+change [022](../plans/changes/022-minibuffer-and-commands.md)), so
+keys → line → requests are tested without a window; `Minibuffer` only
+draws it. Components keep only UI state (hover); document and view
+state, scroll position and prompt input included, comes from
+`glyph-editor`, which `glyph-ui` reads but does not change. `EditorPane` draws the scroll position its
 `View` holds.
 
 `EditorPane` (since change 015): text from the view's top line, 8 px
@@ -58,13 +60,23 @@ horizontal scroll yet: a cursor past the right edge is not shown.
 
 `StatusBar` (since change 015): left the mode (`NOR` / `INS`), the
 file name (`[scratch]` without a path), `[+]` when the document is
-modified and `[RO]` when it is read-only (change 021), then the
-editor's message after two spaces; right the pending count and keys
+modified and `[RO]` when it is read-only (change 021); right the
+pending count and keys
 when there are any (`2`, `g`, `3 g`, since change 016), then
 `line:column` of the primary cursor (1-based, column in graphemes),
 the encoding (`UTF-8` / `UTF-8 BOM`, change 021) and `LF` / `CRLF`,
-for the focused view. A message too long for the window runs under the
-right text; the minibuffer (S14) takes messages over.
+for the focused view. Since change 022 the message is in the
+minibuffer row below.
+
+`Minibuffer` (since change 022): one row under the status bar, line
+height plus 4 px, on the window background. While a prompt is open it
+shows the label (`:` or the quit question) and the input with a 2 px
+bar caret in the cursor color; otherwise the editor's message, until
+the next key. A line wider than the row moves left so the caret stays
+at the right edge. `caret` returns the bar while a prompt is open and
+`EditorPane::caret` returns `None` then, so the input method's popup
+follows the prompt. In a window shorter than two rows the minibuffer
+row takes the space and the status bar gets none.
 
 ## Components
 
@@ -73,8 +85,8 @@ right text; the minibuffer (S14) takes messages over.
 | `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits |
 | `Gutter` | Line numbers, diagnostic and mark signs |
 | `Scrollbar` | Thumb sized to the visible part; click and drag |
-| `StatusBar` | Mode, file, position, encoding, messages |
-| `Minibuffer` | Prompt line with input and completion |
+| `StatusBar` | Mode, file, position, encoding |
+| `Minibuffer` | Prompt line with input, or the message |
 | `Picker` | Fuzzy list (files, buffers, commands, symbols) |
 | `Popup` | Hover, completion, signature help, positioned at a document point |
 | `TabBar` | Open buffers |

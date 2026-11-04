@@ -1,3 +1,4 @@
+use std::env;
 use std::ffi::OsStr;
 use std::io;
 use std::path::PathBuf;
@@ -6,11 +7,11 @@ use std::time::Instant;
 
 use glyph_config::{Color, Colors, Config};
 use glyph_core::Rope;
-use glyph_editor::{Editor, Keymap, Mode, Request};
+use glyph_editor::{Editor, Keymap, Mode, PromptKind, Request};
 use glyph_render::{
     Drawn, Gpu, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
 };
-use glyph_ui::{Compositor, EditorPane, FrameInput, StatusBar, Theme};
+use glyph_ui::{Compositor, EditorPane, FrameInput, Minibuffer, StatusBar, Theme};
 use log::{debug, info, warn};
 use wgpu::PresentMode;
 use winit::application::ApplicationHandler;
@@ -21,10 +22,10 @@ use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
 use crate::blink::Blink;
-use crate::disk::{self, Checked, Disk, SaveDone, SaveJob};
+use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
 use crate::workers::{WakeFn, Workers};
-use crate::{keys, sample};
+use crate::{keys, paths, sample};
 
 const LINE_HEIGHT_FACTOR: f32 = 1.43;
 const TAB_WIDTH: u16 = 4;
@@ -37,6 +38,7 @@ pub(crate) fn run(
     editor: Editor,
     keymap: Keymap,
     file: Option<PathBuf>,
+    log: Option<PathBuf>,
 ) -> Result<(), String> {
     let event_loop = EventLoop::<Wake>::with_user_event()
         .build()
@@ -68,6 +70,8 @@ pub(crate) fn run(
         first_frame_shown: false,
         fatal: None,
         disk: Disk::default(),
+        log,
+        quitting: None,
     };
     app.requests();
     event_loop
@@ -120,7 +124,8 @@ pub(crate) const fn theme(colors: &Colors) -> Theme {
     }
 }
 
-/// The focused view shown by a pane and a status bar. Without a file it
+/// The focused view shown by a pane, a status bar and the minibuffer.
+/// Without a file it
 /// shows the compiled-in sample as a scratch document; with one it keeps
 /// the empty scratch and queues the file's opening.
 fn start_editor(
@@ -143,6 +148,7 @@ fn start_editor(
     let mut compositor = Compositor::new(theme);
     compositor.push(Box::new(EditorPane::new(editor.focused())));
     compositor.push(Box::new(StatusBar::new()));
+    compositor.push(Box::new(Minibuffer::new()));
     (editor, compositor)
 }
 
@@ -182,6 +188,9 @@ struct App {
     first_frame_shown: bool,
     fatal: Option<String>,
     disk: Disk,
+    log: Option<PathBuf>,
+    /// A quit asked for and waiting for saves; true when forced.
+    quitting: Option<bool>,
 }
 
 /// What the window was last told about the input method.
@@ -275,31 +284,100 @@ impl App {
     fn requests(&mut self) {
         for request in self.editor.take_requests() {
             match request {
-                Request::Open { path } => {
-                    let failed = path.clone();
-                    let started = self.workers.blocking(
-                        move || {
-                            let result = file_io::read(&path);
-                            Outcome::Opened { path, result }
-                        },
-                        move |message| Outcome::Opened {
-                            path: failed,
-                            result: Err(io::Error::other(message)),
-                        },
-                    );
-                    if let Err(message) = started {
-                        warn!("{message}");
-                        self.editor.set_message(message);
-                    }
-                }
+                Request::Open { path } => self.open_file(&path),
                 request @ Request::Save { .. } => {
-                    if let Some(job) = self.disk.save(&self.editor, request) {
+                    let home = env::var_os("HOME");
+                    if let Some(job) = self.disk.save(&mut self.editor, request, home.as_deref()) {
                         self.start_save(job);
                     }
                 }
-                Request::Quit { .. } => debug!("quit is not handled yet"),
+                Request::Quit { force } => {
+                    self.quitting = Some(force || self.quitting.unwrap_or(false));
+                }
+                Request::OpenLog => match self.log.clone() {
+                    Some(path) => self.open_file(&path),
+                    None => self.editor.set_message("no log file, logging to stderr"),
+                },
             }
         }
+    }
+
+    /// Shows the document open at the resolved path, or reads the file on
+    /// a worker.
+    fn open_file(&mut self, typed: &std::path::Path) {
+        let path = match paths::typed(typed, env::var_os("HOME").as_deref()) {
+            Ok(path) => path,
+            Err(err) => {
+                warn!("cannot open {}: {err}", typed.display());
+                self.editor
+                    .set_message(format!("cannot open {}: {err}", typed.display()));
+                return;
+            }
+        };
+        if let Some(document) = self.editor.document_at(&path) {
+            self.editor.show_document(document).ok();
+            return;
+        }
+        let failed = path.clone();
+        let started = self.workers.blocking(
+            move || {
+                let result = file_io::read(&path);
+                Outcome::Opened { path, result }
+            },
+            move |message| Outcome::Opened {
+                path: failed,
+                result: Err(io::Error::other(message)),
+            },
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+            self.editor.set_message(message);
+        }
+    }
+
+    /// Exits for a pending quit once no save runs, unless it is not forced
+    /// and documents are still modified, which cancels it.
+    fn settle_quit(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(force) = self.quitting else {
+            return;
+        };
+        match self.disk.quit_step(&self.editor, force) {
+            QuitStep::Wait => {}
+            QuitStep::Exit => self.exit(event_loop),
+            QuitStep::Cancel(message) => {
+                info!("{message}");
+                self.quitting = None;
+                self.editor.set_message(message);
+                self.redraw_soon();
+            }
+        }
+    }
+
+    fn exit(&mut self, event_loop: &ActiveEventLoop) {
+        info!("quit");
+        self.quitting = None;
+        self.running = None;
+        event_loop.exit();
+    }
+
+    /// Closing the window asks as `:quit` does; closing it again while
+    /// that question is open or a quit waits for saves exits at once.
+    fn close_requested(&mut self, event_loop: &ActiveEventLoop) {
+        let asking = self
+            .editor
+            .prompt()
+            .is_some_and(|prompt| matches!(prompt.kind(), PromptKind::Quit { .. }));
+        if asking || self.quitting.is_some() {
+            warn!("window closed again, quitting without waiting");
+            self.exit(event_loop);
+            return;
+        }
+        let now = Instant::now();
+        if let Err(error) = self.editor.run_typed("quit", now) {
+            warn!("quit: {error}");
+            self.editor.set_message(error.to_string());
+        }
+        self.after_input(now);
     }
 
     fn start_save(&mut self, job: SaveJob) {
@@ -354,7 +432,11 @@ impl App {
         let Some(running) = &self.running else {
             return;
         };
-        let allowed = self.editor.mode() == Mode::Insert;
+        let prompting = self
+            .editor
+            .prompt()
+            .is_some_and(|prompt| *prompt.kind() == PromptKind::Command);
+        let allowed = self.editor.mode() == Mode::Insert || prompting;
         if allowed != self.ime.allowed {
             running.window.set_ime_allowed(allowed);
             self.ime = ImeState {
@@ -466,6 +548,7 @@ impl ApplicationHandler<Wake> for App {
         for outcome in self.workers.take() {
             self.finished(event_loop, outcome);
         }
+        self.settle_quit(event_loop);
     }
 
     fn window_event(
@@ -476,9 +559,8 @@ impl ApplicationHandler<Wake> for App {
     ) {
         match event {
             WindowEvent::CloseRequested => {
-                info!("window closed");
-                self.running = None;
-                event_loop.exit();
+                info!("window close requested");
+                self.close_requested(event_loop);
             }
             WindowEvent::RedrawRequested => self.redraw(event_loop),
             WindowEvent::Resized(size) => {
@@ -525,6 +607,7 @@ impl ApplicationHandler<Wake> for App {
             }
             _ => {}
         }
+        self.settle_quit(event_loop);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

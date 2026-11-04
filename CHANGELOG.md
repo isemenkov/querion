@@ -4,6 +4,29 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.19] - 2026-11-04 (untagged)
+
+### Added
+
+- A minibuffer row under the status bar; `:` in normal mode opens a
+  command line there with readline-style editing keys, `tab`
+  completion of command names and session history on `up` / `down`.
+- `:open` / `:o <path>` (relative or `~/` paths; an open file is shown
+  instead of read again), `:write` / `:w [path]` (save as; an existing
+  file is kept unless `!`), `:write!` (save over a file changed on
+  disk), `:quit` / `:q`, `:quit!`, `:write-quit` / `:wq` and `:log`;
+  every command name also runs from the line (`:undo`).
+- Quitting with unsaved changes, by `:quit` or by closing the window,
+  asks first (`y` saves all, `n` discards, `esc` cancels) and waits
+  for running saves; closing the window again quits at once.
+- The first config problem found at start shows in the minibuffer,
+  with how many more the log has.
+
+### Changed
+
+- Messages show in the minibuffer row instead of the status bar; the
+  text area is one row shorter.
+
 ## [0.1.18] - 2026-11-04 (untagged)
 
 ### Added

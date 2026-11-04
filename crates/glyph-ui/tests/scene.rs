@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use glyph_core::{Range, Rope, Selection};
 use glyph_editor::{Encoding, FileText, Mode, ReadOnly};
-use glyph_ui::StatusBar;
+use glyph_ui::{Minibuffer, StatusBar};
 use insta::assert_snapshot;
 
 const CODE: &str = "fn main() {\n    body();\n}\n";
@@ -103,7 +103,7 @@ fn status_bar_with_path_and_crlf() {
 }
 
 #[test]
-fn tiny_window_shows_only_the_status_bar() {
+fn tiny_window_shows_only_the_minibuffer() {
     let mut case = Case::sized(CODE, None, (400.0, 15.0));
     assert_eq!(case.editor.focused_view().height(), 0);
     assert_snapshot!(case.snapshot(true));
@@ -156,7 +156,7 @@ fn caret_outside_the_pane_is_none() {
 }
 
 #[test]
-fn status_bar_shows_modified_and_the_message() {
+fn minibuffer_shows_the_message() {
     let mut case =
         Case::file(FileText::new(Rope::from_str(CODE)), "/src/main.rs").mode(Mode::Insert);
     let typed = case.editor.insert_text("x", Instant::now());
@@ -193,7 +193,7 @@ fn status_bar_texts() {
         ..FileText::new(Rope::from_str("a"))
     };
     let read_only = Case::file(file, "/b.txt");
-    assert_eq!(StatusBar::texts(&case.editor).0, "INS  a.txt [+]  saved");
+    assert_eq!(StatusBar::texts(&case.editor).0, "INS  a.txt [+]");
     assert_eq!(
         StatusBar::texts(&read_only.editor),
         (
@@ -201,4 +201,56 @@ fn status_bar_texts() {
             "1:1  UTF-8 BOM  LF".to_owned()
         )
     );
+}
+
+#[test]
+fn command_prompt_with_the_caret_mid_input() {
+    let mut case = Case::new(CODE, Some("main.rs")).keys(":");
+    assert_eq!(
+        case.editor.insert_text("w new.txt", Instant::now()),
+        Ok(true)
+    );
+    let mut case = case.keys("left left left left");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn quit_question() {
+    let mut case =
+        Case::file(FileText::new(Rope::from_str(CODE)), "/src/main.rs").mode(Mode::Insert);
+    assert_eq!(case.editor.insert_text("x", Instant::now()), Ok(true));
+    case.editor.set_mode(Mode::Normal);
+    assert_eq!(case.editor.run_typed("q", Instant::now()), Ok(()));
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn a_long_prompt_scrolls_to_the_caret() {
+    let mut case = Case::new(CODE, None).keys(":");
+    let long = format!("o {}", "d/".repeat(40));
+    assert_eq!(case.editor.insert_text(&long, Instant::now()), Ok(true));
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn caret_follows_the_prompt() {
+    let mut case = Case::new(CODE, None).keys(":");
+    assert_eq!(case.caret(), Some("16.40 178.00 2.00 20.00".to_owned()));
+    assert_eq!(case.editor.insert_text("ab", Instant::now()), Ok(true));
+    assert_eq!(case.caret(), Some("33.20 178.00 2.00 20.00".to_owned()));
+    let mut case = case.keys("esc");
+    assert_eq!(case.caret(), Some("8.00 4.00 8.40 20.00".to_owned()));
+}
+
+#[test]
+fn minibuffer_text() {
+    let mut case = Case::new(CODE, None);
+    assert_eq!(Minibuffer::text(&case.editor), (String::new(), None));
+    case.editor.set_message("a.txt saved");
+    assert_eq!(
+        Minibuffer::text(&case.editor),
+        ("a.txt saved".to_owned(), None)
+    );
+    let case = case.keys(":");
+    assert_eq!(Minibuffer::text(&case.editor), (":".to_owned(), Some(1)));
 }

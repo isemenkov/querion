@@ -7,11 +7,12 @@ use glyph_config::keymap::{self, KeymapFile};
 use glyph_core::{Rope, Selection};
 use glyph_editor::{Editor, FileText, KeyPress, Keymap, Mode, ViewId};
 use glyph_render::{Quad, Rect, Rgba, Scene, TextSettings, TextSystem};
-use glyph_ui::{Compositor, EditorPane, FrameInput, StatusBar, Theme};
+use glyph_ui::{Compositor, EditorPane, FrameInput, Minibuffer, StatusBar, Theme};
 
 pub(crate) const SIZE: (f32, f32) = (400.0, 200.0);
 
-/// An editor showing one document through a pane and a status bar.
+/// An editor showing one document through a pane, a status bar and the
+/// minibuffer.
 pub(crate) struct Case {
     pub(crate) editor: Editor,
     compositor: Compositor,
@@ -49,6 +50,7 @@ impl Case {
         let mut compositor = Compositor::new(Theme::default());
         compositor.push(Box::new(EditorPane::new(view)));
         compositor.push(Box::new(StatusBar::new()));
+        compositor.push(Box::new(Minibuffer::new()));
         let text = TextSystem::bundled_only(TextSettings {
             family: "JetBrains Mono".to_owned(),
             font_size: 14.0,

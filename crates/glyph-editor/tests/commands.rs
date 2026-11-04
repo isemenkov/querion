@@ -14,7 +14,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 17] = [
+const NAMES: [&str; 18] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -32,6 +32,7 @@ const NAMES: [&str; 17] = [
     "undo",
     "redo",
     "write",
+    "command_mode",
 ];
 
 const STEP: Duration = Duration::from_millis(10);

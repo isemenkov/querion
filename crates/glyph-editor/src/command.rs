@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use glyph_core::{Rope, Selection, Transaction};
@@ -193,10 +194,20 @@ impl<'a> Context<'a> {
         self.editor.request(request);
     }
 
-    /// Closes the focused document's open undo group, so the next edit
-    /// starts a new revision.
-    pub(crate) fn seal(&mut self) {
-        self.editor.seal_focused();
+    pub(crate) const fn editor_mut(&mut self) -> &mut Editor {
+        self.editor
+    }
+
+    /// Queues a save of the focused document, to `to` if given.
+    ///
+    /// # Errors
+    ///
+    /// As `Editor::save_request`.
+    pub(crate) fn save(&mut self, to: Option<PathBuf>, force: bool) -> Result<(), EditorError> {
+        let document = self.view().document();
+        let request = self.editor.save_request(document, to, force)?;
+        self.editor.request(request);
+        Ok(())
     }
 
     /// # Errors

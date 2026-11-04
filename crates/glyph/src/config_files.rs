@@ -81,6 +81,15 @@ pub(crate) fn load_keymap(
     }
 }
 
+/// The first problem for the minibuffer, with how many more the log has.
+pub(crate) fn startup_message(problems: &[String]) -> Option<String> {
+    let first = problems.first()?;
+    Some(match problems.len() {
+        1 => first.clone(),
+        n => format!("{first} ({} more in the log)", n - 1),
+    })
+}
+
 fn lines(errors: Vec<ConfigError>) -> Vec<String> {
     errors.into_iter().map(|e| e.to_string()).collect()
 }
@@ -268,6 +277,18 @@ mod tests {
             loaded.problems[0].starts_with(&format!("cannot read {}: ", path.display())),
             "{:?}",
             loaded.problems
+        );
+    }
+
+    #[test]
+    fn startup_message_is_the_first_problem() {
+        assert_eq!(startup_message(&[]), None);
+        let one = ["a:1: bad".to_owned()];
+        assert_eq!(startup_message(&one).as_deref(), Some("a:1: bad"));
+        let three = ["a:1: bad".to_owned(), "b".to_owned(), "c".to_owned()];
+        assert_eq!(
+            startup_message(&three).as_deref(),
+            Some("a:1: bad (2 more in the log)")
         );
     }
 }

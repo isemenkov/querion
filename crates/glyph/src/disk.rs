@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,9 +9,11 @@ use glyph_editor::{DocumentId, Editor, Encoding, FileText, Request};
 use log::{info, warn};
 
 use crate::file::{self, Loaded, SaveError, Stamp};
+use crate::paths;
 
 /// One save to run: a document's text at one version, and the stamp the
-/// file on disk must still have.
+/// file on disk must still have unless `force`. With `rename` the path is
+/// new to the document, which takes it on success.
 #[derive(Debug, Clone)]
 pub(crate) struct SaveJob {
     pub(crate) document: DocumentId,
@@ -20,11 +23,17 @@ pub(crate) struct SaveJob {
     pub(crate) text: Rope,
     pub(crate) encoding: Encoding,
     pub(crate) expected: Option<Stamp>,
+    pub(crate) force: bool,
+    pub(crate) rename: bool,
 }
 
 impl SaveJob {
     pub(crate) fn run(&self) -> SaveDone {
-        let result = file::save(&self.path, &self.text, self.encoding, self.expected);
+        let result = if self.force {
+            file::save_over(&self.path, &self.text, self.encoding)
+        } else {
+            file::save(&self.path, &self.text, self.encoding, self.expected)
+        };
         self.done(result)
     }
 
@@ -34,6 +43,7 @@ impl SaveJob {
             version: self.version,
             revision: self.revision,
             path: self.path.clone(),
+            rename: self.rename,
             result,
         }
     }
@@ -45,7 +55,18 @@ pub(crate) struct SaveDone {
     pub(crate) version: u64,
     pub(crate) revision: Revision,
     pub(crate) path: PathBuf,
+    pub(crate) rename: bool,
     pub(crate) result: Result<Stamp, SaveError>,
+}
+
+/// What a pending quit does now.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum QuitStep {
+    /// A save is running.
+    Wait,
+    Exit,
+    /// Documents are still modified; the message says which.
+    Cancel(String),
 }
 
 /// A document to compare with its file: what the editor had when the
@@ -118,19 +139,44 @@ impl Disk {
     }
 
     /// The job to start for a save request now, or `None` when the
-    /// document is gone or a save of it runs, which holds this one.
-    pub(crate) fn save(&mut self, editor: &Editor, request: Request) -> Option<SaveJob> {
+    /// document is gone or a save of it runs, which holds this one. A new
+    /// path is resolved as `paths::typed` does with `home`; when it is the
+    /// document's own path the save is a plain one.
+    pub(crate) fn save(
+        &mut self,
+        editor: &mut Editor,
+        request: Request,
+        home: Option<&OsStr>,
+    ) -> Option<SaveJob> {
         let Request::Save {
             document,
             version,
             revision,
             path,
             text,
+            force,
+            rename,
         } = request
         else {
             return None;
         };
-        let encoding = editor.document(document).ok()?.encoding();
+        let doc = editor.document(document).ok()?;
+        let encoding = doc.encoding();
+        let (path, rename) = if rename {
+            match paths::typed(&path, home) {
+                Ok(resolved) => {
+                    let own = doc.path() == Some(resolved.as_path());
+                    (resolved, !own)
+                }
+                Err(err) => {
+                    warn!("cannot save {}: {err}", path.display());
+                    editor.set_message(format!("cannot save {}: {err}", path.display()));
+                    return None;
+                }
+            }
+        } else {
+            (path, false)
+        };
         let job = SaveJob {
             document,
             version,
@@ -139,6 +185,8 @@ impl Disk {
             text,
             encoding,
             expected: None,
+            force,
+            rename,
         };
         if self.running.contains_key(&document) {
             self.held.insert(document, job);
@@ -155,6 +203,7 @@ impl Disk {
             version,
             revision,
             path,
+            rename,
             result,
         } = done;
         self.running.remove(&document);
@@ -163,10 +212,17 @@ impl Disk {
             Ok(stamp) => {
                 info!("saved {}", path.display());
                 if open {
+                    if rename {
+                        editor.set_path(document, path.clone()).ok();
+                    }
                     self.stamps.insert(document, Some(stamp));
                     editor.mark_saved(document, revision).ok();
                     editor.set_message(format!("{} saved", name(&path)));
                 }
+            }
+            Err(SaveError::Changed) if rename => {
+                warn!("{} exists; not saved", path.display());
+                editor.set_message(format!("{} exists; :write! to overwrite", name(&path)));
             }
             Err(SaveError::Changed) => {
                 warn!("{} changed on disk; not saved", path.display());
@@ -179,6 +235,29 @@ impl Disk {
         }
         let next = self.held.remove(&document)?;
         (open && next.version > version).then(|| self.start(next))
+    }
+
+    /// Whether a save runs.
+    pub(crate) fn busy(&self) -> bool {
+        !self.running.is_empty()
+    }
+
+    /// Exit once no save runs, if `force` or nothing is modified then.
+    pub(crate) fn quit_step(&self, editor: &Editor, force: bool) -> QuitStep {
+        if self.busy() {
+            return QuitStep::Wait;
+        }
+        let modified = editor.modified_documents();
+        match modified.first().and_then(|&id| editor.document(id).ok()) {
+            Some(first) if !force => {
+                let names = match modified.len() {
+                    1 => first.name(),
+                    n => format!("{} and {} more", first.name(), n - 1),
+                };
+                QuitStep::Cancel(format!("not quit: {names} not saved"))
+            }
+            _ => QuitStep::Exit,
+        }
     }
 
     /// Every document with a file and no save running.
@@ -211,12 +290,13 @@ impl Disk {
             if self.running.contains_key(&document) {
                 continue;
             }
-            let Ok(modified) = editor
-                .document(document)
-                .map(glyph_editor::Document::is_modified)
-            else {
+            let Ok(doc) = editor.document(document) else {
                 continue;
             };
+            if doc.path() != Some(path.as_path()) {
+                continue;
+            }
+            let modified = doc.is_modified();
             match found {
                 Found::Same => {}
                 Found::Deleted => {
@@ -249,7 +329,9 @@ impl Disk {
 
     fn start(&mut self, mut job: SaveJob) -> SaveJob {
         self.running.insert(job.document, job.version);
-        job.expected = self.stamps.get(&job.document).copied().flatten();
+        if !job.rename {
+            job.expected = self.stamps.get(&job.document).copied().flatten();
+        }
         job
     }
 }
@@ -343,7 +425,20 @@ mod tests {
             let mut requests = self.editor.take_requests();
             assert_eq!(requests.len(), 1);
             let request = requests.pop()?;
-            self.disk.save(&self.editor, request)
+            self.disk.save(&mut self.editor, request, None)
+        }
+
+        fn line(&mut self, line: &str) -> Option<SaveJob> {
+            let ran = self.editor.run_typed(line, Instant::now());
+            assert_eq!(ran, Ok(()));
+            let mut requests = self.editor.take_requests();
+            assert_eq!(requests.len(), 1);
+            let request = requests.pop()?;
+            self.disk.save(&mut self.editor, request, None)
+        }
+
+        fn quit_step(&self, force: bool) -> QuitStep {
+            self.disk.quit_step(&self.editor, force)
         }
 
         fn finish(&mut self, job: &SaveJob) -> Option<SaveJob> {
@@ -514,7 +609,7 @@ mod tests {
         assert_eq!(ran, Ok(()));
         let request = editor.take_requests().pop();
         let job = request
-            .and_then(|request| disk.save(&editor, request))
+            .and_then(|request| disk.save(&mut editor, request, None))
             .unwrap_or_else(|| panic!("no save"));
         assert!(disk.saved(&mut editor, job.run()).is_none());
         assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some(""));
@@ -545,5 +640,149 @@ mod tests {
         let mut disk = Disk::default();
         disk.opened(&mut editor, path.clone(), file::read(&path));
         assert_eq!(editor.message(), Some("bin is read-only: binary"));
+    }
+
+    #[test]
+    fn a_forced_save_writes_over_a_changed_file() {
+        let mut s = Setup::new("a");
+        fs::write(s.path(), "other").unwrap_or_else(|err| panic!("{err}"));
+        s.type_text("x");
+        let job = s.line("w!").unwrap_or_else(|| panic!("save held"));
+        assert!(job.force);
+        assert!(s.finish(&job).is_none());
+        assert_eq!(s.on_disk(), "xa");
+        assert!(!s.editor.focused_document().is_modified());
+        s.type_text("y");
+        let job = s.write().unwrap_or_else(|| panic!("save held"));
+        assert!(s.finish(&job).is_none());
+        assert_eq!(s.on_disk(), "xya");
+    }
+
+    #[test]
+    fn save_as_takes_the_new_path_and_its_stamp() {
+        let mut s = Setup::new("a");
+        let new = s.dir.path().join("b.txt");
+        let job = s
+            .line(&format!("w {}", new.display()))
+            .unwrap_or_else(|| panic!("save held"));
+        assert!(job.rename);
+        assert_eq!(job.expected, None);
+        assert!(s.finish(&job).is_none());
+        assert_eq!(s.editor.focused_document().path(), Some(new.as_path()));
+        assert_eq!(s.editor.message(), Some("b.txt saved"));
+        s.type_text("x");
+        let job = s.write().unwrap_or_else(|| panic!("save held"));
+        assert_eq!(job.path, new);
+        assert!(job.expected.is_some());
+        assert!(s.finish(&job).is_none());
+        assert_eq!(fs::read_to_string(&new).ok().as_deref(), Some("xa"));
+        assert_eq!(s.on_disk(), "a");
+    }
+
+    #[test]
+    fn save_as_an_existing_file_needs_force() {
+        let mut s = Setup::new("a");
+        let other = s.dir.path().join("b.txt");
+        fs::write(&other, "b").unwrap_or_else(|err| panic!("{err}"));
+        let job = s
+            .line(&format!("w {}", other.display()))
+            .unwrap_or_else(|| panic!("save held"));
+        assert!(s.finish(&job).is_none());
+        assert_eq!(
+            s.editor.message(),
+            Some("b.txt exists; :write! to overwrite")
+        );
+        assert_eq!(fs::read_to_string(&other).ok().as_deref(), Some("b"));
+        assert_eq!(s.editor.focused_document().path(), Some(s.path().as_path()));
+        let job = s
+            .line(&format!("w! {}", other.display()))
+            .unwrap_or_else(|| panic!("save held"));
+        assert!(s.finish(&job).is_none());
+        assert_eq!(fs::read_to_string(&other).ok().as_deref(), Some("a"));
+        assert_eq!(s.editor.focused_document().path(), Some(other.as_path()));
+    }
+
+    #[test]
+    fn save_as_the_own_path_is_a_plain_save() {
+        let mut s = Setup::new("a");
+        fs::write(s.path(), "other").unwrap_or_else(|err| panic!("{err}"));
+        let job = s
+            .line(&format!("w {}", s.path().display()))
+            .unwrap_or_else(|| panic!("save held"));
+        assert!(!job.rename);
+        assert!(s.finish(&job).is_none());
+        assert_eq!(s.editor.message(), Some("a.txt changed on disk; not saved"));
+    }
+
+    #[test]
+    fn a_check_of_the_old_path_is_ignored_after_save_as() {
+        let mut s = Setup::new("a");
+        fs::write(s.path(), "changed").unwrap_or_else(|err| panic!("{err}"));
+        let results = check(s.disk.checks(&s.editor));
+        let new = s.dir.path().join("b.txt");
+        let job = s
+            .line(&format!("w {}", new.display()))
+            .unwrap_or_else(|| panic!("save held"));
+        assert!(s.finish(&job).is_none());
+        s.disk.checked(&mut s.editor, results);
+        assert_eq!(s.text(), "a");
+        assert_eq!(s.editor.message(), Some("b.txt saved"));
+    }
+
+    #[test]
+    fn quit_exits_with_nothing_modified() {
+        let s = Setup::new("a");
+        assert_eq!(s.quit_step(false), QuitStep::Exit);
+    }
+
+    #[test]
+    fn quit_waits_for_a_running_save_then_exits() {
+        let mut s = Setup::new("a");
+        s.type_text("x");
+        let job = s.write().unwrap_or_else(|| panic!("save held"));
+        assert!(s.disk.busy());
+        assert_eq!(s.quit_step(false), QuitStep::Wait);
+        assert_eq!(s.quit_step(true), QuitStep::Wait);
+        assert!(s.finish(&job).is_none());
+        assert_eq!(s.quit_step(false), QuitStep::Exit);
+    }
+
+    #[test]
+    fn a_failed_save_cancels_the_quit() {
+        let mut s = Setup::new("a");
+        fs::write(s.path(), "other").unwrap_or_else(|err| panic!("{err}"));
+        s.type_text("x");
+        let job = s.write().unwrap_or_else(|| panic!("save held"));
+        assert!(s.finish(&job).is_none());
+        assert_eq!(
+            s.quit_step(false),
+            QuitStep::Cancel("not quit: a.txt not saved".to_owned())
+        );
+    }
+
+    #[test]
+    fn an_edit_while_waiting_cancels_the_quit() {
+        let mut s = Setup::new("a");
+        s.type_text("x");
+        let job = s.write().unwrap_or_else(|| panic!("save held"));
+        s.type_text("y");
+        assert!(s.finish(&job).is_none());
+        let other = s.editor.open_document(Rope::from_str(""), None);
+        s.editor.mark_unsaved(other).ok();
+        assert_eq!(
+            s.quit_step(false),
+            QuitStep::Cancel("not quit: a.txt and 1 more not saved".to_owned())
+        );
+    }
+
+    #[test]
+    fn force_exits_after_saves_even_when_modified() {
+        let mut s = Setup::new("a");
+        s.type_text("x");
+        let job = s.write().unwrap_or_else(|| panic!("save held"));
+        s.type_text("y");
+        assert_eq!(s.quit_step(true), QuitStep::Wait);
+        assert!(s.finish(&job).is_none());
+        assert_eq!(s.quit_step(true), QuitStep::Exit);
     }
 }

@@ -1,5 +1,5 @@
 use std::error::Error;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::DirBuilder;
 use std::io;
@@ -68,6 +68,19 @@ fn absolute(value: Option<OsString>) -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .map(|path| path.components().collect())
+}
+
+/// A path as typed in a command: `~` or `~/…` under `home` when that is
+/// absolute, then made absolute against the working directory without
+/// resolving links.
+pub(crate) fn typed(path: &Path, home: Option<&OsStr>) -> io::Result<PathBuf> {
+    let home = home.map(Path::new).filter(|home| home.is_absolute());
+    let expanded = match (path.strip_prefix("~"), home) {
+        (Ok(rest), Some(home)) if rest.as_os_str().is_empty() => home.to_path_buf(),
+        (Ok(rest), Some(home)) => home.join(rest),
+        _ => path.to_path_buf(),
+    };
+    std::path::absolute(expanded)
 }
 
 pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
@@ -268,5 +281,19 @@ mod tests {
         assert!(created.is_ok());
         assert_eq!(modes, [Some(0o700), Some(0o700)]);
         assert!(again.is_ok());
+    }
+
+    #[test]
+    fn typed_paths_expand_home_and_become_absolute() {
+        let home = Some(OsStr::new("/home/u"));
+        let cwd = std::env::current_dir().unwrap_or_else(|err| panic!("{err}"));
+        let typed = |path: &str, home| typed(Path::new(path), home).ok();
+        assert_eq!(typed("/a/b", home), Some(PathBuf::from("/a/b")));
+        assert_eq!(typed("~/a b", home), Some(PathBuf::from("/home/u/a b")));
+        assert_eq!(typed("~", home), Some(PathBuf::from("/home/u")));
+        assert_eq!(typed("a/../b", home), Some(cwd.join("a/../b")));
+        assert_eq!(typed("~u/a", home), Some(cwd.join("~u/a")));
+        assert_eq!(typed("~/a", None), Some(cwd.join("~/a")));
+        assert_eq!(typed("~/a", Some(OsStr::new("rel"))), Some(cwd.join("~/a")));
     }
 }

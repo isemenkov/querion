@@ -17,6 +17,8 @@ pub enum EditorError {
     History(HistoryError),
     ReadOnly(ReadOnly),
     NoPath,
+    NoArgument(String),
+    MissingArgument { command: String, what: &'static str },
 }
 
 impl fmt::Display for EditorError {
@@ -35,6 +37,8 @@ impl fmt::Display for EditorError {
             Self::History(err) => write!(f, "{err}"),
             Self::ReadOnly(why) => write!(f, "the file is read-only: {}", why.reason()),
             Self::NoPath => write!(f, "the document has no file to save to"),
+            Self::NoArgument(name) => write!(f, "{name} takes no argument"),
+            Self::MissingArgument { command, what } => write!(f, "{command} needs a {what}"),
         }
     }
 }
@@ -103,6 +107,14 @@ mod tests {
                 "the file is read-only: binary",
             ),
             (EditorError::NoPath, "the document has no file to save to"),
+            (EditorError::NoArgument("q".into()), "q takes no argument"),
+            (
+                EditorError::MissingArgument {
+                    command: "open".into(),
+                    what: "path",
+                },
+                "open needs a path",
+            ),
         ];
         for (err, text) in cases {
             assert_eq!(err.to_string(), text);

@@ -42,14 +42,17 @@ fn main() {
         }
     };
     let paths = Paths::resolve(|name| env::var_os(name));
-    let env_level = init_logging(&paths);
-    let editor = Editor::with_builtin_commands();
+    let (env_level, log_path) = init_logging(&paths);
+    let mut editor = Editor::with_builtin_commands();
     let loaded = config_files::load(
         paths.as_ref().ok().map(|paths| paths.config.as_path()),
         editor.registry(),
     );
     for problem in &loaded.problems {
         warn!("{problem}");
+    }
+    if let Some(message) = config_files::startup_message(&loaded.problems) {
+        editor.set_message(message);
     }
     log::set_max_level(log_file::effective_level(
         env_level,
@@ -71,7 +74,16 @@ fn main() {
             None
         }
     };
-    if let Err(message) = app::run(started, forced, &loaded.config, editor, loaded.keymap, file) {
+    let run = app::run(
+        started,
+        forced,
+        &loaded.config,
+        editor,
+        loaded.keymap,
+        file,
+        log_path,
+    );
+    if let Err(message) = run {
         error!("{message}");
         eprintln!("glyph: {message}");
         log::logger().flush();
@@ -101,8 +113,9 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Option<PathBuf
 }
 
 /// Starts logging at the `GLYPH_LOG` level or `info`; returns the
-/// `GLYPH_LOG` level if it names one.
-fn init_logging(paths: &Result<Paths, PathsError>) -> Option<LevelFilter> {
+/// `GLYPH_LOG` level if it names one, and the log file unless logging
+/// went to stderr.
+fn init_logging(paths: &Result<Paths, PathsError>) -> (Option<LevelFilter>, Option<PathBuf>) {
     let (env_level, bad_level) = match log_file::parse_level(env::var_os("GLYPH_LOG").as_deref()) {
         Ok(level) => (level, None),
         Err(value) => (None, Some(value)),
@@ -133,7 +146,7 @@ fn init_logging(paths: &Result<Paths, PathsError>) -> Option<LevelFilter> {
             info!("glyph {} started", env!("CARGO_PKG_VERSION"));
         }
     }
-    env_level
+    (env_level, log_path.ok())
 }
 
 fn open_log_file(paths: &Paths) -> Result<(FileLogger, PathBuf), String> {

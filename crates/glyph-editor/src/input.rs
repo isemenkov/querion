@@ -163,10 +163,10 @@ pub(crate) fn count_digit(key: Key) -> Option<usize> {
     }
 }
 
-fn has_command_modifier(key: Key) -> bool {
+pub(crate) fn has_command_modifier(key: Key) -> bool {
     key.mods.contains(Modifiers::CTRL) || key.mods.contains(Modifiers::ALT)
 }
 
-fn printable(text: Option<&str>) -> Option<&str> {
+pub(crate) fn printable(text: Option<&str>) -> Option<&str> {
     text.filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
 }

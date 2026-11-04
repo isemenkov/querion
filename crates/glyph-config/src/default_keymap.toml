@@ -19,6 +19,7 @@ u = "undo"
 U = "redo"
 esc = "normal_mode"
 C-s = "write"
+":" = "command_mode"
 
 [insert]
 esc = "normal_mode"

@@ -5,10 +5,9 @@ use crate::component::{Component, Frame, Size, is_empty, push_clipped};
 use crate::lines::{Lines, Shaped};
 
 const PADDING: (f32, f32) = (8.0, 2.0);
-const SCRATCH: &str = "[scratch]";
 
-/// One row at the bottom: mode, file, `[+]` when modified, `[RO]` when
-/// read-only and the message on the left; pending keys, cursor position,
+/// One row above the minibuffer: mode, file, `[+]` when modified and
+/// `[RO]` when read-only on the left; pending keys, cursor position,
 /// encoding and line ending on the right, for the focused view.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StatusBar;
@@ -27,15 +26,7 @@ impl StatusBar {
             Mode::Insert => "INS",
         };
         let document = editor.focused_document();
-        let file = document.path().map_or_else(
-            || SCRATCH.to_owned(),
-            |path| {
-                path.file_name()
-                    .unwrap_or(path.as_os_str())
-                    .to_string_lossy()
-                    .into_owned()
-            },
-        );
+        let file = document.name();
         let text = document.text().slice(..);
         let pos = cursor_position(text, editor.focused_view().selection().primary());
         let line = text.char_to_line(pos) + 1;
@@ -54,10 +45,6 @@ impl StatusBar {
         }
         if document.read_only().is_some() {
             left.push_str(" [RO]");
-        }
-        if let Some(message) = editor.message() {
-            left.push_str("  ");
-            left.push_str(message);
         }
         (left, right)
     }

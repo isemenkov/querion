@@ -216,6 +216,8 @@ fn write_requests_a_save_of_the_focused_document() {
             revision: Revision::new(1),
             path: PathBuf::from("/tmp/a.txt"),
             text: Rope::from_str("ab"),
+            force: false,
+            rename: false,
         }]
     );
     assert_eq!(editor.mode(), I);

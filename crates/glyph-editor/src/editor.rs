@@ -1,7 +1,8 @@
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_core::grapheme::{snap_to_grapheme_next, snap_to_grapheme_prev};
 use glyph_core::{ChangeSet, Edit, Revision, Rope, RopeSlice, Selection, Transaction};
 
@@ -10,10 +11,12 @@ use crate::commands;
 use crate::cursor;
 use crate::document::{Document, DocumentId, FileText, detect_line_ending};
 use crate::error::EditorError;
-use crate::input::{Action, KeyPress, Pending};
+use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::keymap::Keymap;
 use crate::mode::Mode;
+use crate::prompt::{self, Prompt, PromptKind};
 use crate::request::Request;
+use crate::typed;
 use crate::view::{View, ViewId};
 
 /// Lines kept visible above and below the primary cursor, fewer in views
@@ -35,6 +38,8 @@ pub struct Editor {
     pending: Pending,
     requests: Vec<Request>,
     message: Option<String>,
+    prompt: Option<Prompt>,
+    history: VecDeque<String>,
     next_document: u32,
     next_view: u32,
 }
@@ -61,6 +66,8 @@ impl Editor {
             pending: Pending::default(),
             requests: Vec::new(),
             message: None,
+            prompt: None,
+            history: VecDeque::new(),
             next_document: 1,
             next_view: 1,
         }
@@ -157,6 +164,59 @@ impl Editor {
         self.next_document += 1;
         self.documents
             .insert(id, Document::from_file(file, Some(path)));
+        self.show(id);
+        id
+    }
+
+    /// Shows an open document in the focused view, cursor at 0, closing
+    /// the one shown before as `open_file` does. Nothing when it is shown
+    /// there already.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownDocument`.
+    pub fn show_document(&mut self, id: DocumentId) -> Result<(), EditorError> {
+        self.document(id)?;
+        if self.focused_view().document != id {
+            self.show(id);
+        }
+        Ok(())
+    }
+
+    /// The open document whose path is `path`, compared as written.
+    #[must_use]
+    pub fn document_at(&self, path: &Path) -> Option<DocumentId> {
+        self.documents
+            .iter()
+            .find(|(_, doc)| doc.path() == Some(path))
+            .map(|(&id, _)| id)
+    }
+
+    /// Gives the document a new path, after it was saved there.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownDocument`.
+    pub fn set_path(&mut self, document: DocumentId, path: PathBuf) -> Result<(), EditorError> {
+        self.document_mut(document)?.path = Some(path);
+        Ok(())
+    }
+
+    /// Modified documents, the focused one first, the rest in id order.
+    #[must_use]
+    pub fn modified_documents(&self) -> Vec<DocumentId> {
+        let focused = self.focused_view().document;
+        let mut modified: Vec<DocumentId> = self
+            .documents
+            .iter()
+            .filter(|(_, doc)| doc.is_modified())
+            .map(|(&id, _)| id)
+            .collect();
+        modified.sort_by_key(|&id| id != focused);
+        modified
+    }
+
+    fn show(&mut self, id: DocumentId) {
         self.seal_focused();
         let focused = self.focused;
         let previous = self.focused_view().document;
@@ -177,7 +237,6 @@ impl Editor {
             self.documents.remove(&previous);
         }
         self.settle_view(focused);
-        id
     }
 
     /// Records that `revision` of the document is the text on disk now.
@@ -273,6 +332,124 @@ impl Editor {
         self.message = Some(message.into());
     }
 
+    /// The line being read in the minibuffer, if any.
+    #[must_use]
+    pub const fn prompt(&self) -> Option<&Prompt> {
+        self.prompt.as_ref()
+    }
+
+    /// Replaces any open prompt; clears the message and the pending keys.
+    pub(crate) fn open_prompt(&mut self, prompt: Prompt) {
+        self.prompt = Some(prompt);
+        self.message = None;
+        self.pending.clear();
+    }
+
+    pub fn close_prompt(&mut self) {
+        self.prompt = None;
+    }
+
+    /// Accepted `:` lines of this session, oldest first.
+    pub fn history(&self) -> impl Iterator<Item = &str> {
+        self.history.iter().map(String::as_str)
+    }
+
+    /// Runs a `:` line: `name[!] [argument]`, the name a typed command or
+    /// alias, or a registered command given no `!` and no argument. A
+    /// blank line does nothing.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownCommand`, `NoArgument`, `MissingArgument`, or the command's
+    /// own error.
+    pub fn run_typed(&mut self, line: &str, now: Instant) -> Result<(), EditorError> {
+        let Some(line) = typed::parse(line) else {
+            return Ok(());
+        };
+        if let Some(command) = typed::find(line.name) {
+            typed::check(command, line)?;
+            let result = (command.run)(&mut Context::new(self, Invocation::new(now)), line);
+            return self.after_command(result);
+        }
+        if self.registry.get(line.name).is_none() || line.bang {
+            let bang = if line.bang { "!" } else { "" };
+            return Err(EditorError::UnknownCommand(format!("{}{bang}", line.name)));
+        }
+        if line.argument.is_some() {
+            return Err(EditorError::NoArgument(line.name.to_owned()));
+        }
+        self.run(line.name, Invocation::new(now))
+    }
+
+    /// Shows the document already open at `path`, or queues its opening.
+    pub(crate) fn open_path(&mut self, path: PathBuf) {
+        match self.document_at(&path) {
+            Some(id) => self.show(id),
+            None => self.request(Request::Open { path }),
+        }
+    }
+
+    /// Quits at once with nothing modified; otherwise asks first.
+    pub(crate) fn ask_quit(&mut self) {
+        let modified = self.modified_documents();
+        let Some(&first) = modified.first() else {
+            self.request(Request::Quit { force: false });
+            return;
+        };
+        let unsavable = modified.iter().find_map(|&id| {
+            let doc = &self.documents[&id];
+            match (doc.read_only(), doc.path()) {
+                (Some(why), _) => Some((doc.name(), why.reason())),
+                (None, None) => Some((doc.name(), "no file")),
+                (None, Some(_)) => None,
+            }
+        });
+        let (save, question) = if let Some((name, why)) = unsavable {
+            (
+                false,
+                format!("{name} cannot be saved ({why}). Quit without saving? n/esc"),
+            )
+        } else {
+            let name = self.documents[&first].name();
+            let names = match modified.len() {
+                1 => name,
+                n => format!("{name} and {} more", n - 1),
+            };
+            (true, format!("{names} unsaved. Save all and quit? y/n"))
+        };
+        self.open_prompt(Prompt::new(PromptKind::Quit { save }, question));
+    }
+
+    /// A save of the document's current text, its history sealed first: to
+    /// `to` as a new path, or to its own file.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownDocument`; `ReadOnly`; `NoPath` without `to` for a document
+    /// without a file.
+    pub(crate) fn save_request(
+        &mut self,
+        document: DocumentId,
+        to: Option<PathBuf>,
+        force: bool,
+    ) -> Result<Request, EditorError> {
+        let doc = self.writable(document)?;
+        let (path, rename) = match to {
+            Some(path) => (path, true),
+            None => (doc.path().ok_or(EditorError::NoPath)?.to_path_buf(), false),
+        };
+        doc.history.seal();
+        Ok(Request::Save {
+            document,
+            version: doc.version,
+            revision: doc.history.current(),
+            path,
+            text: doc.rope.clone(),
+            force,
+            rename,
+        })
+    }
+
     /// Adds a view with a cursor at 0 and focuses it.
     ///
     /// # Errors
@@ -365,7 +542,15 @@ impl Editor {
         &self.pending
     }
 
-    /// One key press. In normal mode with no keys pending, digits make up
+    /// One key press. While a prompt is open it edits the prompt's line
+    /// and the keymap is not used: printable text goes in; `backspace`,
+    /// `del`, `left`, `right`, `home` / `C-a`, `end` / `C-e`, `C-u` (clear
+    /// to start) and `C-w` (word back) edit; `up` / `down` go through the
+    /// history, `tab` / `S-tab` complete the command name, `ret` runs the
+    /// line, `esc` / `C-c` and `backspace` on an empty line cancel. The
+    /// quit question takes `y`, `n` and `esc` / `C-c`.
+    ///
+    /// Otherwise, in normal mode with no keys pending, digits make up
     /// the count. Other keys join the pending keys and are looked up in
     /// the keymap: a command runs with the count, a prefix waits for the
     /// next key. An unbound key types its text in insert mode when it is
@@ -378,6 +563,12 @@ impl Editor {
     /// As `run` and `insert_text`.
     pub fn key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
         self.message = None;
+        if let Some(kind) = self.prompt.as_ref().map(|prompt| prompt.kind().clone()) {
+            return match kind {
+                PromptKind::Command => self.command_key(press, now),
+                PromptKind::Quit { save } => self.quit_key(press, save),
+            };
+        }
         match self.pending.feed(&self.keymap, self.mode, press) {
             Action::Run { name, count } => self.run(
                 name,
@@ -493,6 +684,10 @@ impl Editor {
             .get(name)
             .ok_or_else(|| EditorError::UnknownCommand(name.to_owned()))?;
         let result = (command.run)(&mut Context::new(self, invocation));
+        self.after_command(result)
+    }
+
+    fn after_command(&mut self, result: Result<(), EditorError>) -> Result<(), EditorError> {
         if self.mode != Mode::Insert {
             self.seal_focused();
         }
@@ -500,15 +695,120 @@ impl Editor {
         result
     }
 
-    /// Typed text: in insert mode, inserted at every cursor of the focused
-    /// view, which then sits after it. Not sealed, so typing merges into
-    /// one undo step until a pause or a command. False and no change
-    /// outside insert mode or for empty text.
+    fn command_key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
+        if let Some(result) = self.prompt_key(press.key, now) {
+            return result;
+        }
+        if !has_command_modifier(press.key)
+            && let Some(text) = printable(press.text.as_deref())
+        {
+            if let Some(prompt) = &mut self.prompt {
+                prompt.insert(text);
+            }
+            return Ok(());
+        }
+        match press.fallback {
+            Some(fallback) => self.prompt_key(fallback, now).unwrap_or(Ok(())),
+            None => Ok(()),
+        }
+    }
+
+    /// `None` when `key` is not a prompt key.
+    fn prompt_key(&mut self, key: Key, now: Instant) -> Option<Result<(), EditorError>> {
+        let Self {
+            prompt: Some(prompt),
+            history,
+            registry,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let ctrl = key.mods == Modifiers::CTRL;
+        let plain = key.mods.is_empty();
+        match key.code {
+            KeyCode::Enter if plain => {
+                let line = prompt.input().to_owned();
+                self.prompt = None;
+                prompt::remember(&mut self.history, &line);
+                return Some(self.run_typed(&line, now));
+            }
+            KeyCode::Esc if plain => self.prompt = None,
+            KeyCode::Char('c') if ctrl => self.prompt = None,
+            KeyCode::Backspace if plain && prompt.input().is_empty() => self.prompt = None,
+            KeyCode::Backspace if plain => prompt.backspace(),
+            KeyCode::Delete if plain => prompt.delete(),
+            KeyCode::Left if plain => prompt.left(),
+            KeyCode::Right if plain => prompt.right(),
+            KeyCode::Home if plain => prompt.home(),
+            KeyCode::Char('a') if ctrl => prompt.home(),
+            KeyCode::End if plain => prompt.end(),
+            KeyCode::Char('e') if ctrl => prompt.end(),
+            KeyCode::Char('u') if ctrl => prompt.clear_to_start(),
+            KeyCode::Char('w') if ctrl => prompt.delete_word_back(),
+            KeyCode::Up if plain => prompt.browse(history, true),
+            KeyCode::Down if plain => prompt.browse(history, false),
+            KeyCode::Tab if plain || key.mods == Modifiers::SHIFT => {
+                let names = typed::typed_commands()
+                    .iter()
+                    .map(|command| command.name)
+                    .chain(registry.iter().map(|command| command.name));
+                prompt.complete(names, !plain);
+            }
+            _ => return None,
+        }
+        Some(Ok(()))
+    }
+
+    #[allow(clippy::unnecessary_wraps)]
+    fn quit_key(&mut self, press: &KeyPress, save: bool) -> Result<(), EditorError> {
+        let answer = |key: Key| match key.code {
+            KeyCode::Char('y') if key.mods.is_empty() && save => Some(true),
+            KeyCode::Char('n') if key.mods.is_empty() => Some(false),
+            _ => None,
+        };
+        let cancel = |key: Key| {
+            (key.code == KeyCode::Esc && key.mods.is_empty())
+                || (key.code == KeyCode::Char('c') && key.mods == Modifiers::CTRL)
+        };
+        let keys = std::iter::once(press.key).chain(press.fallback);
+        for key in keys {
+            if cancel(key) {
+                self.prompt = None;
+                return Ok(());
+            }
+            if let Some(yes) = answer(key) {
+                self.prompt = None;
+                if yes {
+                    for document in self.modified_documents() {
+                        let request = self.save_request(document, None, false)?;
+                        self.request(request);
+                    }
+                }
+                self.request(Request::Quit { force: !yes });
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// Typed text: into the `:` line while one is open; else in insert
+    /// mode, inserted at every cursor of the focused view, which then sits
+    /// after it. Not sealed, so typing merges into one undo step until a
+    /// pause or a command. False and no change outside insert mode, for
+    /// empty text, and while the quit question is open.
     ///
     /// # Errors
     ///
     /// As `apply`.
     pub fn insert_text(&mut self, text: &str, now: Instant) -> Result<bool, EditorError> {
+        if let Some(prompt) = &mut self.prompt {
+            let typed = *prompt.kind() == PromptKind::Command && printable(Some(text)).is_some();
+            if typed {
+                prompt.insert(text);
+            }
+            return Ok(typed);
+        }
         if self.mode != Mode::Insert || text.is_empty() {
             return Ok(false);
         }
@@ -750,6 +1050,8 @@ mod tests {
             revision: ctx.document().history().current(),
             path: PathBuf::from("out.txt"),
             text: ctx.text().clone(),
+            force: false,
+            rename: false,
         };
         ctx.request(request);
         ctx.request(Request::Quit { force: false });
@@ -1209,6 +1511,8 @@ mod tests {
                     revision: Revision::new(1),
                     path: PathBuf::from("out.txt"),
                     text: Rope::from_str("x"),
+                    force: false,
+                    rename: false,
                 },
                 Request::Quit { force: false },
             ]

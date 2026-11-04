@@ -79,9 +79,10 @@ commands. It builds on `glyph-core` for text and transactions,
   read-only: invalid UTF-8` / `binary`), in `Editor` so no command can
   skip it; `open_below` and `write` check first. Motions and mode
   changes work.
-- **Message.** `Editor::set_message` / `message()`: one status line
-  text, cleared by the next key. The binary sets it for file outcomes
-  and for errors returned by `key` and `insert_text`.
+- **Message.** `Editor::set_message` / `message()`: one line of text in
+  the minibuffer, cleared by the next key and by opening a prompt. The
+  binary sets it for file outcomes, quit outcomes, the first startup
+  config problem and errors returned by `key` and `insert_text`.
 - **Views.** `View`: its document, its selection, `top` (first
   visible line) and `height` (visible lines, 0 until the UI sets it
   with `Editor::set_view_height`), since change 015. Two views of one
@@ -117,10 +118,14 @@ commands. It builds on `glyph-core` for text and transactions,
   names refused. `Editor::run(name, Invocation { count, register, now })`
   is the one entry point for keymaps, palette and `:` commands; the
   caller passes the time of the input event.
-- **Requests.** `Request::{Open, Save, Quit}` queued with
+- **Requests.** `Request::{Open, Save, Quit, OpenLog}` queued with
   `Context::request`, taken by the binary with `Editor::take_requests`
-  after every input. `Save` carries a rope clone and the document
-  version and history revision it was taken at.
+  after every input. `Open` carries the path as typed (relative or
+  `~/` too; the binary resolves it). `Save` carries a rope clone and
+  the document version and history revision it was taken at, `force`
+  (write over a file changed on disk) and `rename` (save to a new
+  path the document takes on success). `Quit { force }` and `OpenLog`
+  since change 022.
 
 ## Cursor model
 
@@ -171,6 +176,7 @@ key bindings are in the [keymap](#keymap) section.
 | `insert_newline` | The document's line ending at each cursor | |
 | `undo`, `redo` | Steps through the history, stopping at the root / a leaf, then settle the restored cursors | steps |
 | `write` | Seal the history and queue `Request::Save` of the focused document; fails without a path (`the document has no file to save to`) or when read-only | |
+| `command_mode` | Open the `:` prompt | |
 
 **Typing.** `Editor::insert_text(text, now)` inserts typed text at
 every cursor of the focused view in insert mode and leaves gaps after
@@ -178,6 +184,62 @@ it; it is not a command and does not seal, so typing stays one undo
 step until a pause or a command. Outside insert mode, or for empty
 text, it changes nothing and returns false. Key dispatch sends unbound
 text here ([keymap](#keymap)); so does an input method's commit.
+
+## Prompt
+
+Change [022](../plans/changes/022-minibuffer-and-commands.md).
+`Editor::prompt()` is `Option<&Prompt>`: a `PromptKind` (`Command` for
+the `:` line, `Quit { save }` for the quit question), a label, the
+input and its cursor (a char index on a grapheme boundary, boundaries
+from `glyph_core::grapheme` over a `RopeSlice` of the input). It is an
+overlay, not a `Mode`: the mode under it stays and the status bar
+shows it. While it is open `Editor::key` edits it and the keymap is
+not used; the keys are fixed:
+
+| Keys | Does |
+|---|---|
+| printable text (no `C-` / `A-`) | Insert at the cursor; `insert_text` (input method) too |
+| `backspace` / `del` | Delete the grapheme before / after the cursor; `backspace` on an empty line cancels |
+| `left` `right`, `home` / `C-a`, `end` / `C-e` | Move by graphemes, to the start, to the end |
+| `C-u` / `C-w` | Delete to the start / the word before the cursor |
+| `up` / `down` | Older / newer history line starting with what was typed before; past the newest the typed text returns |
+| `tab` / `S-tab` | Complete the command name: first the longest common prefix of the typed and registry names starting with the input, then the next / previous match in name order; nothing for no match or with a space or `!` in the input |
+| `ret` | Close, add the line to the history, run it |
+| `esc` / `C-c` | Close without running |
+
+Control keys are also tried through the key's `fallback`, so `C-w`
+works on a non-Latin layout. History: the last 100 accepted lines of
+the session (`HISTORY_LEN`), no blank lines and no repeat of the
+newest; `Editor::history()`. Kept across sessions with S29.
+
+**Typed commands** (`glyph_editor::typed`). `Editor::run_typed(line,
+now)` splits `name[!] [argument]`: the argument is everything after
+the spaces following the name, trailing spaces cut, spaces inside kept
+(no quoting). `typed_commands()` lists `TypedCommand { name, aliases,
+doc, args: ArgKind::{None, Optional, Required}, bang, run }`. A name
+that is no typed command or alias runs the registry command of that
+name with no count when given no `!` and no argument (`:undo`).
+Errors: `no command named <name>` (also `<name>!` for a command
+without a `!` form), `<name> takes no argument`, `<name> needs a
+path`. Like `run`, a typed command seals the focused history after it
+unless the mode is insert.
+
+| Command | Does |
+|---|---|
+| `open` / `o` `<path>` | Show the document whose path is the path as written; else `Request::Open` (the binary resolves the path and shows a document already open there) |
+| `write` / `w` `[path]` | `write`; with a path `Save { rename: true }`; `!` sets `force` |
+| `quit` / `q` | `Quit { force: false }` with nothing modified, else the quit question; `!` → `Quit { force: true }` |
+| `write-quit` / `wq` | `write`, then `Quit`; `!` forces both |
+| `log` | `Request::OpenLog` |
+
+**Quit question.** `Editor::modified_documents()` lists the modified
+documents, the focused one first; documents hidden by `:open` count.
+The label is `<name> [and N more] unsaved. Save all and quit? y/n`;
+`y` queues a save of each, then `Quit { force: false }`, `n` queues
+`Quit { force: true }`, `esc` / `C-c` closes. When one has no path or
+is read-only the label is `<name> cannot be saved (<why>). Quit
+without saving? n/esc` and `y` does nothing. Waiting for the saves is
+the binary's ([concurrency.md](concurrency.md)).
 
 ## Keymap
 
@@ -224,7 +286,8 @@ until the next key completes or cancels them.
 
 Built-in bindings (`crates/glyph-config/src/default_keymap.toml`); a
 test checks they resolve against `Editor::with_builtin_commands()` and
-that every built-in command has one:
+that every built-in command has one (registry commands also run from
+the `:` line by name):
 
 | Mode | Keys | Command |
 |---|---|---|
@@ -234,6 +297,7 @@ that every built-in command has one:
 | normal | `d` | `delete_selection` |
 | normal | `u` / `U` | `undo` / `redo` |
 | normal, insert | `C-s` | `write` |
+| normal | `:` | `command_mode` |
 | normal, insert | `esc` | `normal_mode` |
 | insert | `backspace` / `del` | `delete_char_backward` / `delete_char_forward` |
 | insert | `ret` | `insert_newline` |
