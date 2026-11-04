@@ -14,8 +14,11 @@ workspace = true
 [dev-dependencies]
 cosmic-text.workspace = true
 divan.workspace = true
+glyph-config.workspace = true
 glyph-core.workspace = true
+glyph-editor.workspace = true
 glyph-render.workspace = true
+glyph-ui.workspace = true
 wgpu.workspace = true
 
 [[bench]]
@@ -28,4 +31,8 @@ harness = false
 
 [[bench]]
 name = "text"
+harness = false
+
+[[bench]]
+name = "typing"
 harness = false

@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.22] - 2026-11-04 (untagged)
+
+### Added
+
+- Typing benchmark (`make bench ARGS="--bench typing"`): a key typed,
+  a cursor move and a one-line scroll through the editor, compositor
+  and renderer at 1080p and 4K, drawn in full and with a row-damage
+  prototype, with each part of the frame timed.
+
 ## [0.1.21] - 2026-11-04 (untagged)
 
 ### Added

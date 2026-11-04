@@ -32,6 +32,55 @@ What Locus offers decides what Glyph can use (checked against
 | Text | `cosmic-text` 0.19.0 | Features `std`, `swash`. Font discovery (`fontdb` 0.23), shaping (`harfrust`), outlines (`skrifa`), raster (`swash`), color emoji. See [Text](#text) |
 | Glyph drawing | `glyphon` 0.12.0 | `cosmic-text` on `wgpu` 30: mask and color glyph atlases (`etagere`, LRU trim), one instanced draw. Turns on `cosmic-text`'s default features (`fontconfig` = `fontconfig-parser`) and `wgpu`'s `wgsl` |
 
+### `wgpu` and `glyphon` churn
+
+Change 025 (spike K4). What a bump can break, by `grep` over
+`crates/glyph-render` and `crates/glyph` (7 files, all in
+`glyph-render` except `PresentMode` in the binary):
+
+- `wgpu`: `Instance` (`InstanceDescriptor::new_with_display_handle` /
+  `new_without_display_handle`, `InstanceFlags`, `Backends`),
+  `RequestAdapterOptions`, `Adapter`, `DeviceDescriptor`, `Device`
+  (encoders, textures, buffers, shader module, bind groups, pipeline
+  layout, render pipeline, `poll` with `PollType`), `Queue` (`submit`,
+  `write_buffer`), `Buffer` (`map_async`, `get_mapped_range`),
+  render pass types (`RenderPassDescriptor`, color attachment,
+  `LoadOp`, `StoreOp`, `RenderPass` draw calls), texel copies,
+  `Surface` (`get_capabilities`, `configure` with
+  `SurfaceConfiguration` and `SurfaceColorSpace`,
+  `get_current_texture` with `CurrentSurfaceTexture`), `PresentMode`,
+  `CompositeAlphaMode`, the quad pipeline's descriptor types.
+- `glyphon`: `Cache`, `TextAtlas`, `TextRenderer`, `Viewport`,
+  `Resolution`, `TextArea`, `TextBounds`, `PrepareError`,
+  `RenderError`, all in `text_draw.rs`.
+
+History, release dates from crates.io; call sites are those of
+today's code that each major's breaking entries in the `wgpu`
+changelog would have changed (read, not compiled):
+
+| `wgpu` major | Released | Breaking entries touching Glyph | Call sites | `glyphon` | Lag |
+|---|---|---|---|---|---|
+| 22 | 2024-07-18 | `RenderPass` lifetime loosened (no edit) | 0 | 0.6.0, 2024-09-17 | 61 days |
+| 23 | 2024-10-30 | `entry_point` became `Option` | 2 | 0.7.0, 2024-11-05 | 6 days |
+| 24 | 2025-01-15 | `Instance::new` by reference; env handling (`with_env`) | 2 | 0.8.0, 2025-01-21 | 6 days |
+| 25 | 2025-04-10 | `poll` reworked (`PollType`, `Result`); `request_adapter` returns `Result` | 3 | 0.9.0, 2025-04-11 | 1 day |
+| 26 | 2025-07-10 | none | 0 | none | skipped |
+| 27 | 2025-10-01 | `PollType::Wait` with timeout | 2 | none | skipped |
+| 28 | 2025-12-18 | none (`immediates`, multiview fields defaulted) | 0 | 0.10.0, 2025-12-18 | 0 days (161 days after 26) |
+| 29 | 2026-03-19 | `CurrentSurfaceTexture`; `InstanceDescriptor` constructors; optional bind group layouts | 3 | 0.11.0, 2026-04-13 | 25 days |
+| 30 | 2026-07-01 | optional vertex buffer slots; `color_space`; `apply_limit_buckets`; `get_mapped_range` returns `Result` | 4 | 0.12.0, 2026-07-09 | 8 days |
+
+- Nine majors in two years, about one every 13 weeks; 6 of 9 broke
+  something Glyph uses, 2 to 4 call sites each, 16 in all, all inside
+  `glyph-render`. `glyphon` supported 7 of 9, usually within a week
+  (median 6 days), but skipped 26 and 27; each `glyphon` release also
+  moved `cosmic-text` (0.12 to 0.19 over the period).
+- No `wgpu` major after 30.0.1 existed on 2026-11-04, so no trial
+  bump was run.
+- Cadence ([risks](risks.md)): bump `wgpu` only together with the
+  `glyphon` release for it, at most once per major, never ahead of
+  `glyphon`; a major `glyphon` skips is skipped too.
+
 `wgpu` provides no 2D renderer. Text is drawn with `glyphon` (decided
 in change 013, see [Text](#text)); Glyph owns the rest: a quad pipeline
 for rectangles (selections, cursors, panels), since change 014 (S09,
@@ -41,8 +90,12 @@ see [Renderer](#renderer)).
 
 - Immediate mode: every frame the compositor asks components to emit
   draw commands; the renderer batches them into few draw calls.
-- Full redraw on change first; damage tracking only if measurement
-  shows it pays (see [roadmap](../roadmap.md) validation items).
+- Full redraw on change, no damage tracking: change 025 (spike K4)
+  measured a typing frame at 4K at 1.0 ms on RADV with a full redraw,
+  and a damage prototype slower than that, since without buffer age
+  it must copy the whole retained image each frame
+  ([Typing and damage](#typing-and-damage)). Revisit when `wgpu`
+  offers buffer age or partial present.
 - Redraw on demand (events, animations), not continuously.
 - HiDPI: logical units in UI code, scale factor applied once in the
   renderer (`Viewport::scale`, see [Renderer](#renderer)).
@@ -353,6 +406,74 @@ Findings:
   unoptimized. Debug startup to first frame grew from 137 ms to
   496 ms the same way. Latency targets are judged on release builds
   from here on; S35 measures them there.
+
+### Typing and damage
+
+Change 025 (spike K4), 2026-11-04, `make bench ARGS="--bench typing"`
+(release) in the dev image (Mesa 25.0.7); RADV (R7 240, Oland) with
+`GLYPH_BENCH_GPU=hardware` in the `gui` container. One editor with
+100 000 lines of this repository's sources, the binary's components
+(pane, status bar, minibuffer), default theme, JetBrains Mono 14 px,
+20 px lines, scale 1, `Rgba8UnormSrgb` offscreen target. Each
+iteration presses one key through `Editor::key`: typing alternates
+`x` and backspace in insert mode in the middle row, a cursor move `l`
+and `h` in normal mode, a scroll `j` on the bottom row. Parts are
+medians over 50 iterations: key, `Compositor::frame` (with
+`viewports`), `Renderer::prepare`, render + submit + `poll(Wait)` +
+`trim`.
+
+Damage prototype (bench only): every quad and text line of the new
+scene is hashed with its layer, place and color; the union of the
+items only one of the old and new scene has is the damage, one
+rectangle. The scene is cut to it (a background quad first, the quads
+reaching into it, the text lines within one line of it), drawn with
+`LoadOp::Load` and a scissor into a retained texture, which is then
+copied whole into a second texture standing in for the swapchain
+image. Before timing, each case compares that image with a full
+redraw of the same scene six times: equal within 2 per channel.
+
+| Measure | Target | RADV | lavapipe |
+|---|---|---|---|
+| Type one char, full redraw, 4K: key / frame / `prepare` / draw = sum | under 4 ms on RADV | 11 / 235 / 494 / 295 µs = 1.04 ms | 22 / 270 / 547 / 5 186 µs = 6.03 ms |
+| … 1080p | recorded | 10 / 122 / 237 / 229 µs = 0.60 ms | 13 / 152 / 256 / 2 074 µs = 2.50 ms |
+| Cursor move, full, 1080p / 4K | recorded | 0.64 / 0.98 ms | 2.51 / 5.96 ms |
+| Scroll one line, full, 1080p / 4K | recorded | 0.84 / 1.18 ms | 2.99 / 6.43 ms |
+| Type one char, damage, 1080p / 4K (of which draw + copy) | saves 1 ms at 4K | 1.32 (1.01) / 3.83 (3.27) ms | 4.22 (3.79) / 13.6 (12.8) ms |
+| Cursor move, damage, 1080p / 4K | recorded | 1.35 / 3.81 ms | 4.24 / 13.96 ms |
+| Scroll one line, damage, 1080p / 4K | recorded | 1.70 / 4.99 ms | 6.83 / 20.9 ms |
+| Share of the target redrawn | recorded | typing and cursor move 45 % (1080p), 50 % (4K); scroll 97–99 % | same |
+| Diff alone, 4K scene (111 items) | recorded | 13–14 µs | 15–16 µs |
+| Whole 4K texture copy alone | recorded | 2.38 ms | 3.82 ms |
+| Glyphs drawn, typing at 4K, full / damage | recorded | 3 078 / 1 659 | same |
+| Surface offers `COPY_DST` (`SurfaceCapabilities::usages`, Locus window) | yes / no | yes | yes |
+| Damage sent to Locus (`WAYLAND_DEBUG=1 make run`, typing) | whole buffer or not | whole: every frame `wl_surface.damage(0, 0, INT32_MAX, INT32_MAX)` from Mesa's WSI (237 frames) | whole (197 frames) |
+
+Findings:
+
+- Adoption rule of change 025 not met: a full-redraw typing frame at
+  4K takes 1.0 ms on RADV, a quarter of the 4 ms target, and the
+  damage prototype is 2.8 ms slower, not 1 ms faster. Full redraw
+  stays.
+- The copy decides it: copying the retained 4K image alone (2.4 ms on
+  Oland) costs more than a whole full-redraw frame. `wgpu` 30 has no
+  buffer age, so the swapchain image cannot be assumed to hold the
+  last frame and the copy cannot be dropped; even one damaged row
+  would not win.
+- One union rectangle is too coarse: the status bar changes with
+  every key (cursor position), so the union runs from the edited row
+  down to it, about half the window. A list of rectangles would fix
+  that, not the copy.
+- Diffing costs 13 µs at 4K; `prepare` is the largest CPU part
+  (0.5 ms at 4K), far below the 2.5 ms of the synthetic 200-line
+  frame above (24 000 glyphs against about 3 000 here).
+- lavapipe misses 4 ms at 4K (6.0 ms), as it did for the frames
+  above; RADV is the target.
+- Locus gets whole-buffer damage whatever Glyph draws: `wgpu` 30 has
+  no partial present (no `PresentRegions` / `incremental_present` in
+  `wgpu`, `wgpu-hal` or `wgpu-types`), so Mesa damages the whole
+  surface on each present. Both drivers' surfaces offer `COPY_DST`,
+  so a retained image could be copied into the swapchain image
+  directly, at the copy cost above.
 
 ## Platform integration
 
