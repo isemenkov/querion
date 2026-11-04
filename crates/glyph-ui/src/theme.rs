@@ -1,6 +1,7 @@
 use glyph_render::Rgba;
 
-/// Built-in colors until theme files exist.
+/// The colors panes draw with. The default is the built-in Catppuccin
+/// Mocha, the same values as `glyph_config::Colors::default()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
     pub background: Rgba,
@@ -16,14 +17,14 @@ pub struct Theme {
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            background: Rgba::rgb(0x27, 0x30, 0x3f),
-            foreground: Rgba::rgb(0xd4, 0xd4, 0xd4),
-            current_line: Rgba::rgb(0x31, 0x3c, 0x4e),
-            selection: Rgba::rgb(0x3d, 0x4f, 0x6e),
-            cursor: Rgba::rgb(0x52, 0x6f, 0xa0),
-            secondary_cursor: Rgba::rgb(0x46, 0x57, 0x75),
-            status_background: Rgba::rgb(0x1e, 0x25, 0x31),
-            status_foreground: Rgba::rgb(0xd4, 0xd4, 0xd4),
+            background: Rgba::rgb(0x1e, 0x1e, 0x2e),
+            foreground: Rgba::rgb(0xcd, 0xd6, 0xf4),
+            current_line: Rgba::rgb(0x31, 0x32, 0x44),
+            selection: Rgba::new(0x93, 0x99, 0xb2, 0x40),
+            cursor: Rgba::rgb(0x58, 0x5b, 0x70),
+            secondary_cursor: Rgba::rgb(0x45, 0x47, 0x5a),
+            status_background: Rgba::rgb(0x18, 0x18, 0x25),
+            status_foreground: Rgba::rgb(0xba, 0xc2, 0xde),
         }
     }
 }

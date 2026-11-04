@@ -3,11 +3,11 @@ source: crates/glyph-ui/tests/scene.rs
 expression: case.snapshot(true)
 ---
 view top 0
-background #27303fff
+background #1e1e2eff
 layer 0
 layer 1
-  under 0.00 0.00 400.00 15.00 #1e2531ff
-  text 0..1 at 8.00 2.00 clip 0.00 0.00 400.00 15.00 #d4d4d4ff
+  under 0.00 0.00 400.00 15.00 #181825ff
+  text 0..1 at 8.00 2.00 clip 0.00 0.00 400.00 15.00 #bac2deff
     0 "NOR  [scratch]"
-  text 1..2 at 333.20 2.00 clip 0.00 0.00 400.00 15.00 #d4d4d4ff
+  text 1..2 at 333.20 2.00 clip 0.00 0.00 400.00 15.00 #bac2deff
     1 "1:1  LF"

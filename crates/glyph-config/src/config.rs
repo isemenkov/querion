@@ -4,6 +4,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use toml::de::{DeTable, DeValue};
 
+use crate::color::Color;
 use crate::error::ConfigError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -70,6 +71,34 @@ impl TryFrom<f64> for FontSize {
     }
 }
 
+/// The colors the UI draws with; the defaults are Catppuccin Mocha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Colors {
+    pub background: Color,
+    pub foreground: Color,
+    pub current_line: Color,
+    pub selection: Color,
+    pub cursor: Color,
+    pub secondary_cursor: Color,
+    pub status_background: Color,
+    pub status_foreground: Color,
+}
+
+impl Default for Colors {
+    fn default() -> Self {
+        Self {
+            background: Color::rgb(0x1e, 0x1e, 0x2e),
+            foreground: Color::rgb(0xcd, 0xd6, 0xf4),
+            current_line: Color::rgb(0x31, 0x32, 0x44),
+            selection: Color::rgba(0x93, 0x99, 0xb2, 0x40),
+            cursor: Color::rgb(0x58, 0x5b, 0x70),
+            secondary_cursor: Color::rgb(0x45, 0x47, 0x5a),
+            status_background: Color::rgb(0x18, 0x18, 0x25),
+            status_foreground: Color::rgb(0xba, 0xc2, 0xde),
+        }
+    }
+}
+
 /// Settings in effect: the built-in defaults with the user's values over
 /// them.
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +108,7 @@ pub struct Config {
     /// Logical pixels.
     pub font_size: f32,
     pub ligatures: bool,
+    pub colors: Colors,
 }
 
 impl Config {
@@ -89,6 +119,7 @@ impl Config {
             font_family: "JetBrains Mono".to_owned(),
             font_size: 14.0,
             ligatures: true,
+            colors: Colors::default(),
         }
     }
 }
@@ -107,6 +138,37 @@ pub struct UserConfig {
     pub font_family: Option<String>,
     pub font_size: Option<FontSize>,
     pub ligatures: Option<bool>,
+    pub colors: Option<UserColors>,
+}
+
+/// The `[colors]` table; unset keys keep the color below.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct UserColors {
+    pub background: Option<Color>,
+    pub foreground: Option<Color>,
+    pub current_line: Option<Color>,
+    pub selection: Option<Color>,
+    pub cursor: Option<Color>,
+    pub secondary_cursor: Option<Color>,
+    pub status_background: Option<Color>,
+    pub status_foreground: Option<Color>,
+}
+
+impl UserColors {
+    #[must_use]
+    pub fn apply(&self, below: &Colors) -> Colors {
+        Colors {
+            background: self.background.unwrap_or(below.background),
+            foreground: self.foreground.unwrap_or(below.foreground),
+            current_line: self.current_line.unwrap_or(below.current_line),
+            selection: self.selection.unwrap_or(below.selection),
+            cursor: self.cursor.unwrap_or(below.cursor),
+            secondary_cursor: self.secondary_cursor.unwrap_or(below.secondary_cursor),
+            status_background: self.status_background.unwrap_or(below.status_background),
+            status_foreground: self.status_foreground.unwrap_or(below.status_foreground),
+        }
+    }
 }
 
 impl UserConfig {
@@ -120,10 +182,15 @@ impl UserConfig {
         let file: Arc<Path> = Arc::from(file);
         toml::from_str(source).map_err(|error| {
             let mut config_error = ConfigError::from_toml(&file, source, &error);
-            if let Some(key) = error.span().and_then(|span| key_at(source, span.start)) {
-                let quoted = format!("`{key}`");
-                if !config_error.message.contains(&quoted) {
-                    config_error.message = format!("{key}: {}", config_error.message);
+            if let Some(mut path) = error.span().and_then(|span| key_at(source, span.start)) {
+                let named = path
+                    .last()
+                    .is_some_and(|leaf| config_error.message.contains(&format!("`{leaf}`")));
+                if named {
+                    path.pop();
+                }
+                if !path.is_empty() {
+                    config_error.message = format!("{}: {}", path.join("."), config_error.message);
                 }
             }
             config_error
@@ -140,29 +207,37 @@ impl UserConfig {
                 .unwrap_or_else(|| below.font_family.clone()),
             font_size: self.font_size.map_or(below.font_size, FontSize::get),
             ligatures: self.ligatures.unwrap_or(below.ligatures),
+            colors: self
+                .colors
+                .map_or(below.colors, |colors| colors.apply(&below.colors)),
         }
     }
 }
 
-fn key_at(source: &str, offset: usize) -> Option<String> {
+fn key_at(source: &str, offset: usize) -> Option<Vec<String>> {
     let root = DeTable::parse(source).ok()?;
     let mut path = Vec::new();
-    find_key(root.get_ref(), offset, &mut path);
-    (!path.is_empty()).then(|| path.join("."))
+    find_key(root.get_ref(), offset, &mut path).then_some(path)
 }
 
-fn find_key(table: &DeTable<'_>, offset: usize, path: &mut Vec<String>) {
+fn find_key(table: &DeTable<'_>, offset: usize, path: &mut Vec<String>) -> bool {
     for (key, value) in table {
+        path.push(key.get_ref().to_string());
+        // A `[table]` header's value span ends at the header, not its body,
+        // so tables are searched by their keys before their span.
+        if let DeValue::Table(inner) = value.get_ref()
+            && find_key(inner, offset, path)
+        {
+            return true;
+        }
         let start = key.span().start;
         let end = key.span().end.max(value.span().end);
         if (start..end).contains(&offset) {
-            path.push(key.get_ref().to_string());
-            if let DeValue::Table(inner) = value.get_ref() {
-                find_key(inner, offset, path);
-            }
-            return;
+            return true;
         }
+        path.pop();
     }
+    false
 }
 
 #[cfg(test)]
@@ -170,7 +245,8 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `colors`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         UserConfig::parse(source, Path::new(FILE)).map_err(|e| e.to_string())
@@ -184,6 +260,136 @@ mod tests {
         assert!((config.font_size - 14.0).abs() < f32::EPSILON);
         assert!(config.ligatures);
         assert_eq!(Config::default(), config);
+    }
+
+    #[test]
+    fn default_colors_are_catppuccin_mocha() {
+        let colors = Config::defaults().colors;
+        let hex = [
+            colors.background,
+            colors.foreground,
+            colors.current_line,
+            colors.selection,
+            colors.cursor,
+            colors.secondary_cursor,
+            colors.status_background,
+            colors.status_foreground,
+        ]
+        .map(|color| color.to_string());
+        assert_eq!(
+            hex,
+            [
+                "#1e1e2eff",
+                "#cdd6f4ff",
+                "#313244ff",
+                "#9399b240",
+                "#585b70ff",
+                "#45475aff",
+                "#181825ff",
+                "#bac2deff",
+            ]
+        );
+    }
+
+    #[test]
+    fn partial_colors_table_overrides_only_its_keys() {
+        let user = parse("[colors]\ncursor = \"#F5E0DC\"\nselection = \"#11223344\"\n");
+        let config = user.map(|user| user.apply(&Config::defaults()));
+        assert_eq!(
+            config,
+            Ok(Config {
+                colors: Colors {
+                    cursor: Color::rgb(0xf5, 0xe0, 0xdc),
+                    selection: Color::rgba(0x11, 0x22, 0x33, 0x44),
+                    ..Colors::default()
+                },
+                ..Config::defaults()
+            })
+        );
+    }
+
+    #[test]
+    fn every_color_key_sets_its_color() {
+        let keys = [
+            "background",
+            "foreground",
+            "current-line",
+            "selection",
+            "cursor",
+            "secondary-cursor",
+            "status-background",
+            "status-foreground",
+        ];
+        let red = Color::rgb(0xff, 0, 0);
+        for key in keys {
+            let user = parse(&format!("colors.{key} = \"#ff0000\"\n"));
+            let colors = user.map(|user| user.apply(&Config::defaults()).colors);
+            let Ok(colors) = colors else {
+                panic!("{key}: {colors:?}");
+            };
+            let fields = [
+                colors.background,
+                colors.foreground,
+                colors.current_line,
+                colors.selection,
+                colors.cursor,
+                colors.secondary_cursor,
+                colors.status_background,
+                colors.status_foreground,
+            ];
+            let set: Vec<_> = keys
+                .iter()
+                .zip(fields)
+                .filter(|(_, color)| *color == red)
+                .map(|(name, _)| *name)
+                .collect();
+            assert_eq!(set, [key], "{key}");
+        }
+    }
+
+    #[test]
+    fn empty_colors_table_changes_nothing() {
+        let user = parse("[colors]\n");
+        assert_eq!(
+            user.map(|user| user.apply(&Config::defaults())),
+            Ok(Config::defaults())
+        );
+    }
+
+    #[test]
+    fn bad_color_has_line_and_key() {
+        assert_eq!(
+            parse("log-level = \"warn\"\n\n[colors]\ncursor = \"#12345\"\n"),
+            Err(format!(
+                "{FILE}:4: colors.cursor: \"#12345\" is not a color, use #rrggbb or #rrggbbaa"
+            ))
+        );
+        assert_eq!(
+            parse("colors.background = 3\n"),
+            Err(format!(
+                "{FILE}:1: colors.background: invalid type: integer `3`, expected a string"
+            ))
+        );
+    }
+
+    #[test]
+    fn unknown_color_key_names_the_color_keys() {
+        assert_eq!(
+            parse("[colors]\ncursor = \"#123456\"\ncaret = \"#123456\"\n"),
+            Err(format!(
+                "{FILE}:3: colors: unknown field `caret`, expected one of {COLOR_KEYS}"
+            ))
+        );
+    }
+
+    #[test]
+    fn colors_of_the_wrong_type_have_line_and_key() {
+        assert_eq!(
+            parse("colors = 3\n"),
+            Err(format!(
+                "{FILE}:1: colors: invalid type: integer `3`, expected struct UserColors"
+            ))
+        );
     }
 
     #[test]

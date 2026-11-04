@@ -6,7 +6,7 @@ agrees.
 
 | File | Holds |
 |---|---|
-| `config.toml` | Editor and UI settings: theme, font, size, tab width, line numbers |
+| `config.toml` | Editor and UI settings: theme, font, size, tab width, line numbers, per-color overrides (`[colors]`) |
 | `keymap.toml` | Bindings per mode (keymap layers later), to command names |
 | `languages.toml` | File types, grammar, language server and its settings, formatter |
 | `themes/<name>.toml` | Colors and styles by highlight and UI key |
@@ -39,6 +39,7 @@ error.
 | `font-family` | a font family name; one no loaded font has falls back to a monospace font with a `warn` | `JetBrains Mono` (bundled) |
 | `font-size` | number of logical pixels, 6 to 72 (integer or float) | `14` |
 | `ligatures` | `true`, `false`; `false` turns off contextual alternates and ligatures (`calt`, `liga`, `dlig`) | `true` |
+| `[colors]` | table of the color keys in [Colors](#colors); each is optional | Catppuccin Mocha |
 
 The font keys are read since change 014; line height follows the size
 (`round(font-size × 1.43)`), and tab width stays a constant until an
@@ -52,8 +53,38 @@ source, and put before the message unless the message already names it:
 `config.toml:2: log-level: invalid type: integer `3`, expected a
 string`. A range check is a `try_from` on the value's type
 (`FontSize`), so it reports the same way: `config.toml:3: font-size:
-must be between 6 and 72, got 200`. `UserConfig::apply(&Config)` lays
-the set values over the defaults (`Config::defaults()`).
+must be between 6 and 72, got 200`. A key in a table gets its dotted
+path (`colors.cursor: …`). The span of a `[table]` header ends at the
+header, so tables are searched by their keys first. When serde's
+message already names the key, only the table path goes before it:
+`colors: unknown field `caret`, expected one of …`.
+`UserConfig::apply(&Config)` lays the set values over the defaults
+(`Config::defaults()`).
+
+### Colors
+
+Since change [020](../plans/changes/020-catppuccin-colors.md). Values
+are `"#rrggbb"` or `"#rrggbbaa"` (sRGB, straight alpha, hex digits in
+either case; alpha `ff` when left out). Anything else is an error:
+`config.toml:4: colors.cursor: "#12345" is not a color, use #rrggbb or
+#rrggbbaa`. Unset keys keep the default, unknown keys are errors.
+
+| Key | Draws | Default (Mocha) |
+|---|---|---|
+| `background` | editor background | base `#1e1e2e` |
+| `foreground` | text | text `#cdd6f4` |
+| `current-line` | line under the primary cursor | surface0 `#313244` |
+| `selection` | selected text | overlay2 at 25 % `#9399b240` |
+| `cursor` | primary cursor (block and bar) | surface2 `#585b70` |
+| `secondary-cursor` | other cursors | surface1 `#45475a` |
+| `status-background` | status bar | mantle `#181825` |
+| `status-foreground` | status bar text | subtext1 `#bac2de` |
+
+The cursor colors are dark surfaces, not an accent, because the block
+is drawn under the character in `foreground`. `glyph_config::Color`
+holds the four bytes so `glyph-config` stays free of `glyph-render`;
+the binary converts them. When theme files come (S20), a theme sets
+the colors and `[colors]` stays the per-color override layer over it.
 
 ## `keymap.toml`
 

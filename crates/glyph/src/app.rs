@@ -2,10 +2,12 @@ use std::ffi::OsStr;
 use std::sync::Arc;
 use std::time::Instant;
 
-use glyph_config::Config;
+use glyph_config::{Color, Colors, Config};
 use glyph_core::Rope;
 use glyph_editor::{Editor, Keymap, Mode};
-use glyph_render::{Drawn, Gpu, Rect, Renderer, TextSettings, TextSystem, Viewport, WindowSurface};
+use glyph_render::{
+    Drawn, Gpu, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
+};
 use glyph_ui::{Compositor, EditorPane, FrameInput, StatusBar, Theme};
 use log::{debug, info, warn};
 use wgpu::PresentMode;
@@ -45,7 +47,7 @@ pub(crate) fn run(
         move || Outcome::Fonts(Ok(TextSystem::new(settings))),
         |message| Outcome::Fonts(Err(message)),
     )?;
-    let (editor, compositor) = sample_editor(editor, keymap);
+    let (editor, compositor) = sample_editor(editor, keymap, theme(&config.colors));
     let mut app = App {
         started,
         forced,
@@ -95,9 +97,25 @@ pub(crate) fn parse_present_mode(value: Option<&OsStr>) -> Result<Option<Present
     }
 }
 
+pub(crate) const fn theme(colors: &Colors) -> Theme {
+    const fn rgba(Color(channels): Color) -> Rgba {
+        Rgba(channels)
+    }
+    Theme {
+        background: rgba(colors.background),
+        foreground: rgba(colors.foreground),
+        current_line: rgba(colors.current_line),
+        selection: rgba(colors.selection),
+        cursor: rgba(colors.cursor),
+        secondary_cursor: rgba(colors.secondary_cursor),
+        status_background: rgba(colors.status_background),
+        status_foreground: rgba(colors.status_foreground),
+    }
+}
+
 /// The compiled-in sample as a scratch document in the focused view, shown
 /// by a pane and a status bar.
-fn sample_editor(mut editor: Editor, keymap: Keymap) -> (Editor, Compositor) {
+fn sample_editor(mut editor: Editor, keymap: Keymap, theme: Theme) -> (Editor, Compositor) {
     editor.set_keymap(keymap);
     let empty = editor.focused_view().document();
     let document = editor.open_document(Rope::from_str(&sample::text()), None);
@@ -105,7 +123,7 @@ fn sample_editor(mut editor: Editor, keymap: Keymap) -> (Editor, Compositor) {
     debug_assert!(view.is_ok(), "{view:?}");
     let closed = editor.close_document(empty);
     debug_assert!(closed.is_ok(), "{closed:?}");
-    let mut compositor = Compositor::new(Theme::default());
+    let mut compositor = Compositor::new(theme);
     compositor.push(Box::new(EditorPane::new(editor.focused())));
     compositor.push(Box::new(StatusBar::new()));
     (editor, compositor)
@@ -437,10 +455,43 @@ mod tests {
     }
 
     #[test]
+    fn default_colors_are_the_default_theme() {
+        assert_eq!(theme(&Colors::default()), Theme::default());
+    }
+
+    #[test]
+    fn each_color_maps_to_its_theme_field() {
+        let colors = Colors {
+            background: Color::rgba(1, 0, 0, 1),
+            foreground: Color::rgba(2, 0, 0, 2),
+            current_line: Color::rgba(3, 0, 0, 3),
+            selection: Color::rgba(4, 0, 0, 4),
+            cursor: Color::rgba(5, 0, 0, 5),
+            secondary_cursor: Color::rgba(6, 0, 0, 6),
+            status_background: Color::rgba(7, 0, 0, 7),
+            status_foreground: Color::rgba(8, 0, 0, 8),
+        };
+        assert_eq!(
+            theme(&colors),
+            Theme {
+                background: Rgba::new(1, 0, 0, 1),
+                foreground: Rgba::new(2, 0, 0, 2),
+                current_line: Rgba::new(3, 0, 0, 3),
+                selection: Rgba::new(4, 0, 0, 4),
+                cursor: Rgba::new(5, 0, 0, 5),
+                secondary_cursor: Rgba::new(6, 0, 0, 6),
+                status_background: Rgba::new(7, 0, 0, 7),
+                status_foreground: Rgba::new(8, 0, 0, 8),
+            }
+        );
+    }
+
+    #[test]
     fn sample_editor_shows_the_sample_in_a_scratch_view() {
         let editor = Editor::with_builtin_commands();
         let keymap = crate::config_files::builtin_keymap(editor.registry());
-        let (editor, _) = sample_editor(editor, keymap);
+        let (editor, compositor) = sample_editor(editor, keymap, Theme::default());
+        assert_eq!(compositor.theme(), &Theme::default());
         assert!(!editor.keymap().is_empty());
         assert_eq!(editor.documents().count(), 1);
         let document = editor.focused_document();

@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.17] - 2026-11-04 (untagged)
+
+### Added
+
+- A `[colors]` table in `config.toml` sets any of the eight UI colors
+  as `"#rrggbb"` or `"#rrggbbaa"`.
+
+### Changed
+
+- The default colors are Catppuccin Mocha.
+
 ## [0.1.16] - 2026-11-03 (untagged)
 
 ### Changed

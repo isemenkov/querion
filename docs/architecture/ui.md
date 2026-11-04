@@ -81,6 +81,13 @@ Splits are a layout tree of `EditorPane`s.
 
 Colors, fonts and sizes from a theme file in [config.md](config.md);
 Tree-sitter highlight names map to theme keys. Until theme files
-(S20), `glyph_ui::Theme::default()` holds the built-in colors:
-background, foreground, current line, selection, primary and other
-cursor, status bar background and foreground.
+(S20), the colors are the built-in Catppuccin Mocha with the
+`[colors]` table of `config.toml` over them
+([config.md](config.md#colors), change
+[020](../plans/changes/020-catppuccin-colors.md)): background,
+foreground, current line, selection, primary and other cursor, status
+bar background and foreground. The binary converts
+`glyph_config::Colors` into a `glyph_ui::Theme`; `glyph-ui` does not
+depend on `glyph-config`, so `Theme::default()` repeats the Mocha
+values for tests and the bench, and a test in the binary keeps the two
+equal.

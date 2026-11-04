@@ -42,3 +42,4 @@ from 0.5.27 when its `input.input_method` switch is on.
 | [017](plans/changes/017-event-loop-and-workers.md) | Event loop and workers (S12) | landed | 0.1.15 (untagged) |
 | [018](plans/changes/018-mit-only-license.md) | MIT-only license | landed | 0.1.16 (untagged) |
 | [019](plans/changes/019-checks-by-change-kind.md) | Checks by change kind | landed | — (docs-only) |
+| [020](plans/changes/020-catppuccin-colors.md) | Catppuccin Mocha colors in config | landed | 0.1.17 (untagged) |
