@@ -15,5 +15,5 @@ layer 1
   under 0.00 176.00 400.00 24.00 #181825ff
   text 3..4 at 8.00 178.00 clip 0.00 176.00 400.00 24.00 #bac2deff
     0 "NOR  notes.txt"
-  text 4..5 at 316.40 178.00 clip 0.00 176.00 400.00 24.00 #bac2deff
-    1 "2:2  CRLF"
+  text 4..5 at 257.60 178.00 clip 0.00 176.00 400.00 24.00 #bac2deff
+    1 "2:2  UTF-8  CRLF"

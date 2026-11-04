@@ -9,8 +9,9 @@ use crate::command::{Command, Context};
 use crate::cursor;
 use crate::error::EditorError;
 use crate::mode::Mode;
+use crate::request::Request;
 
-const BUILTIN: [Command; 16] = [
+const BUILTIN: [Command; 17] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -90,6 +91,11 @@ const BUILTIN: [Command; 16] = [
         name: "redo",
         doc: "Redo the last undone change.",
         run: redo,
+    },
+    Command {
+        name: "write",
+        doc: "Save the document to its file.",
+        run: write,
     },
 ];
 
@@ -200,6 +206,8 @@ fn append_mode(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 }
 
 fn open_below(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.check_writable()?;
+    let ending = ctx.document().line_ending().as_str();
     let text = ctx.text().slice(..);
     let content_end = |range: Range| {
         let pos = cursor::cursor_position(text, range);
@@ -210,7 +218,7 @@ fn open_below(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ends.dedup();
     let changes = ChangeSet::from_edits(
         text.len_chars(),
-        ends.into_iter().map(|end| Edit::insert(end, "\n")),
+        ends.into_iter().map(|end| Edit::insert(end, ending)),
     )?;
     let selection = ctx
         .selection()
@@ -250,7 +258,12 @@ fn delete_char_forward(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 }
 
 fn insert_newline(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    edit_cursors(ctx, |_, pos| Edit::insert(pos, "\n"), snap_to_grapheme_next)
+    let ending = ctx.document().line_ending().as_str();
+    edit_cursors(
+        ctx,
+        |_, pos| Edit::insert(pos, ending),
+        snap_to_grapheme_next,
+    )
 }
 
 fn undo(ctx: &mut Context<'_>) -> Result<(), EditorError> {
@@ -269,6 +282,24 @@ fn redo(ctx: &mut Context<'_>) -> Result<(), EditorError> {
         }
     }
     settle_cursors(ctx, snap_to_grapheme_prev)
+}
+
+fn write(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    let document = ctx.document();
+    if let Some(why) = document.read_only() {
+        return Err(EditorError::ReadOnly(why));
+    }
+    let path = document.path().ok_or(EditorError::NoPath)?.to_path_buf();
+    ctx.seal();
+    let request = Request::Save {
+        document: ctx.view().document(),
+        version: ctx.document().version(),
+        revision: ctx.document().history().current(),
+        path,
+        text: ctx.text().clone(),
+    };
+    ctx.request(request);
+    Ok(())
 }
 
 fn edit_cursors(

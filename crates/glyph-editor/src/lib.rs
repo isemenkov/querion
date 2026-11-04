@@ -12,7 +12,9 @@ mod view;
 
 pub use command::{Command, Context, Invocation, Registry};
 pub use cursor::{cursor_position, grapheme_column};
-pub use document::{Document, DocumentId, LineEnding, WHOLE_FILE_LIMIT};
+pub use document::{
+    Document, DocumentId, Encoding, FileText, LineEnding, ReadOnly, WHOLE_FILE_LIMIT,
+};
 pub use editor::Editor;
 pub use error::EditorError;
 pub use input::{KeyPress, MAX_COUNT, Pending};

@@ -3,7 +3,7 @@ use std::fmt;
 
 use glyph_core::{ChangeError, HistoryError};
 
-use crate::document::DocumentId;
+use crate::document::{DocumentId, ReadOnly};
 use crate::view::ViewId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +15,8 @@ pub enum EditorError {
     DuplicateCommand(&'static str),
     SelectionOutOfBounds { len: usize },
     History(HistoryError),
+    ReadOnly(ReadOnly),
+    NoPath,
 }
 
 impl fmt::Display for EditorError {
@@ -31,6 +33,8 @@ impl fmt::Display for EditorError {
                 write!(f, "the selection does not fit in the text ({len} chars)")
             }
             Self::History(err) => write!(f, "{err}"),
+            Self::ReadOnly(why) => write!(f, "the file is read-only: {}", why.reason()),
+            Self::NoPath => write!(f, "the document has no file to save to"),
         }
     }
 }
@@ -90,6 +94,15 @@ mod tests {
                 }),
                 "revision 9 does not exist, the history has 2 revisions",
             ),
+            (
+                EditorError::ReadOnly(ReadOnly::InvalidUtf8),
+                "the file is read-only: invalid UTF-8",
+            ),
+            (
+                EditorError::ReadOnly(ReadOnly::Binary),
+                "the file is read-only: binary",
+            ),
+            (EditorError::NoPath, "the document has no file to save to"),
         ];
         for (err, text) in cases {
             assert_eq!(err.to_string(), text);

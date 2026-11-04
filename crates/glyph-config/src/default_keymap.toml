@@ -18,6 +18,7 @@ d = "delete_selection"
 u = "undo"
 U = "redo"
 esc = "normal_mode"
+C-s = "write"
 
 [insert]
 esc = "normal_mode"
@@ -30,3 +31,4 @@ up = "move_line_up"
 right = "move_char_right"
 home = "goto_line_start"
 end = "goto_line_end"
+C-s = "write"

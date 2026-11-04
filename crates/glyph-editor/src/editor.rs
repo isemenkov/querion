@@ -2,13 +2,13 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use glyph_core::grapheme::snap_to_grapheme_next;
-use glyph_core::{ChangeSet, Edit, Rope, RopeSlice, Selection, Transaction};
+use glyph_core::grapheme::{snap_to_grapheme_next, snap_to_grapheme_prev};
+use glyph_core::{ChangeSet, Edit, Revision, Rope, RopeSlice, Selection, Transaction};
 
 use crate::command::{Command, Context, Invocation, Registry};
 use crate::commands;
 use crate::cursor;
-use crate::document::{Document, DocumentId};
+use crate::document::{Document, DocumentId, FileText, detect_line_ending};
 use crate::error::EditorError;
 use crate::input::{Action, KeyPress, Pending};
 use crate::keymap::Keymap;
@@ -34,6 +34,7 @@ pub struct Editor {
     keymap: Keymap,
     pending: Pending,
     requests: Vec<Request>,
+    message: Option<String>,
     next_document: u32,
     next_view: u32,
 }
@@ -59,6 +60,7 @@ impl Editor {
             keymap: Keymap::default(),
             pending: Pending::default(),
             requests: Vec::new(),
+            message: None,
             next_document: 1,
             next_view: 1,
         }
@@ -145,6 +147,130 @@ impl Editor {
         self.next_document += 1;
         self.documents.insert(id, Document::new(rope, path));
         id
+    }
+
+    /// Shows the file's text in the focused view, cursor at 0. The document
+    /// shown there before is closed if it is unmodified and no other view
+    /// shows it.
+    pub fn open_file(&mut self, path: PathBuf, file: FileText) -> DocumentId {
+        let id = DocumentId(self.next_document);
+        self.next_document += 1;
+        self.documents
+            .insert(id, Document::from_file(file, Some(path)));
+        self.seal_focused();
+        let focused = self.focused;
+        let previous = self.focused_view().document;
+        if let Some(view) = self.views.get_mut(&focused) {
+            *view = View {
+                height: view.height,
+                ..View::new(id)
+            };
+        }
+        self.pending.clear();
+        let shown = self.views.values().any(|view| view.document == previous);
+        if !shown
+            && self
+                .documents
+                .get(&previous)
+                .is_some_and(|doc| !doc.is_modified())
+        {
+            self.documents.remove(&previous);
+        }
+        self.settle_view(focused);
+        id
+    }
+
+    /// Records that `revision` of the document is the text on disk now.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownDocument`.
+    pub fn mark_saved(
+        &mut self,
+        document: DocumentId,
+        revision: Revision,
+    ) -> Result<(), EditorError> {
+        self.document_mut(document)?.saved = Some(revision);
+        Ok(())
+    }
+
+    /// Records that no revision of the document is on disk, so it reads
+    /// as modified until saved.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownDocument`.
+    pub fn mark_unsaved(&mut self, document: DocumentId) -> Result<(), EditorError> {
+        self.document_mut(document)?.saved = None;
+        Ok(())
+    }
+
+    /// Replaces the text with the file's new text, given as `changes`
+    /// computed against `version`, as one sealed revision that undo can
+    /// take back. Views map their selections through it and settle into
+    /// the mode; the document reads unmodified and takes the file's
+    /// encoding, read-only state and line ending. Read-only documents
+    /// reload too. False and no change when the document is no longer at
+    /// `version`.
+    ///
+    /// # Errors
+    ///
+    /// `History` if `changes` does not fit the text. Nothing changes then.
+    pub fn reload(
+        &mut self,
+        document: DocumentId,
+        version: u64,
+        changes: &ChangeSet,
+        file: &FileText,
+    ) -> Result<bool, EditorError> {
+        if !self.is_current(document, version) {
+            return Ok(false);
+        }
+        let before = self
+            .views
+            .values()
+            .find(|view| view.document == document)
+            .map_or_else(|| Selection::point(0), |view| view.selection.clone());
+        let tx = Transaction::new(changes.clone());
+        let now = Instant::now();
+        let doc = self.document_mut(document)?;
+        doc.history.seal();
+        doc.history.apply(&tx, &before, &mut doc.rope, now)?;
+        doc.history.seal();
+        debug_assert_eq!(doc.rope.len_chars(), file.text.len_chars());
+        doc.saved = Some(doc.history.current());
+        doc.encoding = file.encoding;
+        doc.read_only = file.read_only;
+        doc.line_ending = detect_line_ending(doc.rope.slice(..));
+        if !changes.is_identity() {
+            doc.version += 1;
+        }
+        let last = doc.rope.len_lines() - 1;
+        let ids: Vec<ViewId> = self
+            .views
+            .iter()
+            .filter(|(_, view)| view.document == document)
+            .map(|(&id, _)| id)
+            .collect();
+        for id in ids {
+            if let Some(view) = self.views.get_mut(&id) {
+                view.selection = view.selection.map(changes);
+                view.top = view.top.min(last);
+            }
+            self.settle_view(id);
+        }
+        self.scroll_to_cursor(self.focused);
+        Ok(true)
+    }
+
+    /// The status message, shown until the next key.
+    #[must_use]
+    pub fn message(&self) -> Option<&str> {
+        self.message.as_deref()
+    }
+
+    pub fn set_message(&mut self, message: impl Into<String>) {
+        self.message = Some(message.into());
     }
 
     /// Adds a view with a cursor at 0 and focuses it.
@@ -251,6 +377,7 @@ impl Editor {
     ///
     /// As `run` and `insert_text`.
     pub fn key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
+        self.message = None;
         match self.pending.feed(&self.keymap, self.mode, press) {
             Action::Run { name, count } => self.run(
                 name,
@@ -271,7 +398,8 @@ impl Editor {
     ///
     /// # Errors
     ///
-    /// `UnknownView`; `History` as in `History::apply`. Nothing changes then.
+    /// `UnknownView`; `ReadOnly`; `History` as in `History::apply`.
+    /// Nothing changes then.
     pub fn apply(
         &mut self,
         view: ViewId,
@@ -282,7 +410,7 @@ impl Editor {
             let v = self.view(view)?;
             (v.document, v.selection.clone())
         };
-        let doc = self.document_mut(document)?;
+        let doc = self.writable(document)?;
         doc.history.apply(tx, &before, &mut doc.rope, now)?;
         let after = tx
             .selection()
@@ -296,10 +424,10 @@ impl Editor {
     ///
     /// # Errors
     ///
-    /// `UnknownView`.
+    /// `UnknownView`, `ReadOnly`.
     pub fn undo(&mut self, view: ViewId) -> Result<bool, EditorError> {
         let document = self.view(view)?.document;
-        let doc = self.document_mut(document)?;
+        let doc = self.writable(document)?;
         let tx = doc.history.undo(&mut doc.rope)?;
         Ok(self.land_step(view, document, tx))
     }
@@ -308,10 +436,10 @@ impl Editor {
     ///
     /// # Errors
     ///
-    /// `UnknownView`.
+    /// `UnknownView`, `ReadOnly`.
     pub fn redo(&mut self, view: ViewId) -> Result<bool, EditorError> {
         let document = self.view(view)?.document;
-        let doc = self.document_mut(document)?;
+        let doc = self.writable(document)?;
         let tx = doc.history.redo(&mut doc.rope)?;
         Ok(self.land_step(view, document, tx))
     }
@@ -384,6 +512,7 @@ impl Editor {
         if self.mode != Mode::Insert || text.is_empty() {
             return Ok(false);
         }
+        self.writable(self.focused_view().document)?;
         let view = self.focused;
         let tx = commands::cursor_transaction(
             self.focused_document().text().slice(..),
@@ -418,7 +547,38 @@ impl Editor {
             .ok_or(EditorError::UnknownDocument(id))
     }
 
-    fn seal_focused(&mut self) {
+    /// # Errors
+    ///
+    /// `UnknownDocument`, `ReadOnly`.
+    pub(crate) fn writable(&mut self, id: DocumentId) -> Result<&mut Document, EditorError> {
+        let doc = self.document_mut(id)?;
+        match doc.read_only {
+            Some(why) => Err(EditorError::ReadOnly(why)),
+            None => Ok(doc),
+        }
+    }
+
+    /// Puts the view's cursors back into the model of the mode.
+    fn settle_view(&mut self, id: ViewId) {
+        let Some(view) = self.views.get(&id) else {
+            return;
+        };
+        let Some(doc) = self.documents.get(&view.document) else {
+            return;
+        };
+        let snap = match self.mode {
+            Mode::Normal => snap_to_grapheme_prev,
+            Mode::Insert => snap_to_grapheme_next,
+        };
+        let settled = commands::settle(doc.rope.slice(..), &view.selection, self.mode, snap);
+        if let Some(selection) = settled
+            && let Some(view) = self.views.get_mut(&id)
+        {
+            view.selection = selection;
+        }
+    }
+
+    pub(crate) fn seal_focused(&mut self) {
         let document = self.focused_view().document;
         if let Some(doc) = self.documents.get_mut(&document) {
             doc.history.seal();
@@ -587,6 +747,7 @@ mod tests {
         let request = Request::Save {
             document: ctx.view().document(),
             version: ctx.document().version(),
+            revision: ctx.document().history().current(),
             path: PathBuf::from("out.txt"),
             text: ctx.text().clone(),
         };
@@ -1045,6 +1206,7 @@ mod tests {
                 Request::Save {
                     document: doc,
                     version: 1,
+                    revision: Revision::new(1),
                     path: PathBuf::from("out.txt"),
                     text: Rope::from_str("x"),
                 },

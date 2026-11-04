@@ -14,7 +14,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 16] = [
+const NAMES: [&str; 17] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -31,6 +31,7 @@ const NAMES: [&str; 16] = [
     "insert_newline",
     "undo",
     "redo",
+    "write",
 ];
 
 const STEP: Duration = Duration::from_millis(10);
@@ -255,7 +256,7 @@ fn open_below() {
         ("a#[b|]#\ncd", "ab\n#[|]#\ncd"),
         ("a\nb#[c|]#", "a\nbc\n#[|]#"),
         ("#[|]#", "\n#[|]#"),
-        ("#[a|]#\r\nb", "a\n#[|]#\r\nb"),
+        ("#[a|]#\r\nb", "a\r\n#[|]#\r\nb"),
         ("a\n#[\n|]#b", "a\n\n#[|]#\nb"),
         ("#[a|]##(b|)#", "ab\n#[|]#"),
         ("#[a|]#b\n#(c|)#d", "ab\n#[|]#\ncd\n#(|)#"),
@@ -511,7 +512,7 @@ fn piece() -> impl Strategy<Value = &'static str> {
 
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
-        4 => (prop::sample::select(NAMES.to_vec()), 1..4_usize)
+        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write").collect::<Vec<_>>()), 1..4_usize)
             .prop_map(|(name, count)| Step::Run(name, count)),
         2 => piece().prop_map(Step::Type),
     ]

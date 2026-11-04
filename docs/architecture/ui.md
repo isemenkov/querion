@@ -56,11 +56,15 @@ cursors in two colors; no cursor while the blink hides it. Cursor
 places come from `glyph_editor::cursor_position`, x from `Carets`. No
 horizontal scroll yet: a cursor past the right edge is not shown.
 
-`StatusBar` (since change 015): left the mode (`NOR` / `INS`) and the
-file name (`[scratch]` without a path), right the pending count and
-keys when there are any (`2`, `g`, `3 g`, since change 016), then
-`line:column` of the primary cursor (1-based, column in graphemes) and
-`LF` / `CRLF`, for the focused view.
+`StatusBar` (since change 015): left the mode (`NOR` / `INS`), the
+file name (`[scratch]` without a path), `[+]` when the document is
+modified and `[RO]` when it is read-only (change 021), then the
+editor's message after two spaces; right the pending count and keys
+when there are any (`2`, `g`, `3 g`, since change 016), then
+`line:column` of the primary cursor (1-based, column in graphemes),
+the encoding (`UTF-8` / `UTF-8 BOM`, change 021) and `LF` / `CRLF`,
+for the focused view. A message too long for the window runs under the
+right text; the minibuffer (S14) takes messages over.
 
 ## Components
 

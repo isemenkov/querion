@@ -54,7 +54,34 @@ commands. It builds on `glyph-core` for text and transactions,
   `version` raised by every change to the text (apply, undo, redo; not
   by selection-only or identity changes), and the whole-file flag
   ([core.md](core.md#limits)) set once on open. Text changes only
-  through `Editor`. A document with no view stays open.
+  through `Editor`. A document with no view stays open. Since change
+  [021](../plans/changes/021-open-and-save.md) also its `encoding()`
+  (`Utf8` / `Utf8Bom`), `read_only()` (`None`, `Some(InvalidUtf8)`,
+  `Some(Binary)`) and the saved revision.
+- **Files** (change 021). `Editor::open_file(path, FileText { text,
+  encoding, read_only })` shows the file in the focused view, cursor
+  at 0, and closes the document shown there before if it is unmodified
+  and no other view shows it. `mark_saved(document, revision)` records
+  the revision on disk; `mark_unsaved` records none (file deleted).
+  `reload(document, version, &ChangeSet, &FileText)` applies the
+  change as one sealed revision (undo takes it back), maps every
+  view's selection and settles it into the mode, takes encoding,
+  read-only state and line ending from the file and reads unmodified;
+  for a stale version it changes nothing and returns false. It is the
+  one path that changes a read-only document. Reading and saving are
+  the binary's ([files.md](files.md#reading-files)).
+- **Modified.** `is_modified()`: the saved revision is not the current
+  one. Undo back to the saved text reads unmodified, another undo
+  branch modified; a save records the revision its request was taken
+  at, so edits made while it ran stay modified.
+- **Read-only.** `apply`, `undo`, `redo` and `insert_text` refuse a
+  read-only document with `EditorError::ReadOnly` (`the file is
+  read-only: invalid UTF-8` / `binary`), in `Editor` so no command can
+  skip it; `open_below` and `write` check first. Motions and mode
+  changes work.
+- **Message.** `Editor::set_message` / `message()`: one status line
+  text, cleared by the next key. The binary sets it for file outcomes
+  and for errors returned by `key` and `insert_text`.
 - **Views.** `View`: its document, its selection, `top` (first
   visible line) and `height` (visible lines, 0 until the UI sets it
   with `Editor::set_view_height`), since change 015. Two views of one
@@ -68,9 +95,9 @@ commands. It builds on `glyph-core` for text and transactions,
   it). Other views on an edited document keep their top line, clamped
   to the last line. Height 0 only clamps the top line.
 - **Line ending.** `Document::line_ending()` is `Crlf` when the first
-  line break on open is `\r\n`, else `Lf` (also without a break).
-  Nothing inserts it yet: newlines are `\n` until open and save keep
-  it (S13).
+  line break on open or reload is `\r\n`, else `Lf` (also without a
+  break). `insert_newline` and `open_below` insert it (change 021);
+  the rope keeps the file's breaks as they are.
 - **Always one view.** `Editor::new` opens an empty scratch document in
   a focused view; closing the last view (or the document of every
   view) is an error. Closing the focused view focuses the newest
@@ -91,8 +118,9 @@ commands. It builds on `glyph-core` for text and transactions,
   is the one entry point for keymaps, palette and `:` commands; the
   caller passes the time of the input event.
 - **Requests.** `Request::{Open, Save, Quit}` queued with
-  `Context::request`, taken by the binary with `Editor::take_requests`.
-  `Save` carries a rope clone and the document version it was taken at.
+  `Context::request`, taken by the binary with `Editor::take_requests`
+  after every input. `Save` carries a rope clone and the document
+  version and history revision it was taken at.
 
 ## Cursor model
 
@@ -136,20 +164,20 @@ key bindings are in the [keymap](#keymap) section.
 | `move_line_down`, `move_line_up` | Keep the grapheme column, clamp to the line's last cursor place, stop at the first / last line | lines |
 | `goto_line_start`, `goto_line_end` | First grapheme; last content grapheme (normal) or content end (insert) | |
 | `insert_mode`, `append_mode` | Gap at the block start / end; append on a line break or end cursor stays before it | |
-| `open_below` | `\n` at the content end of each cursor's line, gap after it, insert mode; merges with the typing after it into one undo step | |
+| `open_below` | The line ending at the content end of each cursor's line, gap after it, insert mode; merges with the typing after it into one undo step | |
 | `normal_mode` | `Esc` as above | |
 | `delete_selection` | Delete each range, block at its start; on an empty line this joins lines | |
 | `delete_char_backward`, `delete_char_forward` | Delete the grapheme before / after each cursor | |
-| `insert_newline` | `\n` at each cursor | |
+| `insert_newline` | The document's line ending at each cursor | |
 | `undo`, `redo` | Steps through the history, stopping at the root / a leaf, then settle the restored cursors | steps |
+| `write` | Seal the history and queue `Request::Save` of the focused document; fails without a path (`the document has no file to save to`) or when read-only | |
 
 **Typing.** `Editor::insert_text(text, now)` inserts typed text at
 every cursor of the focused view in insert mode and leaves gaps after
 it; it is not a command and does not seal, so typing stays one undo
 step until a pause or a command. Outside insert mode, or for empty
 text, it changes nothing and returns false. Key dispatch sends unbound
-text here ([keymap](#keymap)); so does an input method's commit. Newline and `o` insert `\n` until documents carry a
-line ending (S13).
+text here ([keymap](#keymap)); so does an input method's commit.
 
 ## Keymap
 
@@ -205,6 +233,7 @@ that every built-in command has one:
 | normal | `i` `a` `o` | `insert_mode`, `append_mode`, `open_below` |
 | normal | `d` | `delete_selection` |
 | normal | `u` / `U` | `undo` / `redo` |
+| normal, insert | `C-s` | `write` |
 | normal, insert | `esc` | `normal_mode` |
 | insert | `backspace` / `del` | `delete_char_backward` / `delete_char_forward` |
 | insert | `ret` | `insert_newline` |

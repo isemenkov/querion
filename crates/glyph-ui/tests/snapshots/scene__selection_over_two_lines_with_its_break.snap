@@ -19,5 +19,5 @@ layer 1
   under 0.00 176.00 400.00 24.00 #181825ff
   text 4..5 at 8.00 178.00 clip 0.00 176.00 400.00 24.00 #bac2deff
     0 "NOR  main.rs"
-  text 5..6 at 333.20 178.00 clip 0.00 176.00 400.00 24.00 #bac2deff
-    1 "2:5  LF"
+  text 5..6 at 274.40 178.00 clip 0.00 176.00 400.00 24.00 #bac2deff
+    1 "2:5  UTF-8  LF"

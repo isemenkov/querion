@@ -1,6 +1,8 @@
 mod app;
 mod blink;
 mod config_files;
+mod disk;
+mod file;
 mod keys;
 mod log_file;
 mod paths;
@@ -10,7 +12,8 @@ mod test_dir;
 mod workers;
 
 use std::env;
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{self, PathBuf};
 use std::process;
 use std::time::Instant;
 
@@ -20,8 +23,24 @@ use log::{LevelFilter, Log, debug, error, info, warn};
 use crate::log_file::{FileLogger, StderrLogger};
 use crate::paths::{Paths, PathsError};
 
+const USAGE: &str = "usage: glyph [--] [FILE]";
+
 fn main() {
     let started = Instant::now();
+    let file = match parse_args(env::args_os().skip(1)) {
+        Ok(file) => file,
+        Err(message) => {
+            eprintln!("glyph: {message}\n{USAGE}");
+            process::exit(2);
+        }
+    };
+    let file = match file.map(path::absolute).transpose() {
+        Ok(file) => file,
+        Err(err) => {
+            eprintln!("glyph: cannot resolve the file path: {err}");
+            process::exit(2);
+        }
+    };
     let paths = Paths::resolve(|name| env::var_os(name));
     let env_level = init_logging(&paths);
     let editor = Editor::with_builtin_commands();
@@ -52,12 +71,33 @@ fn main() {
             None
         }
     };
-    if let Err(message) = app::run(started, forced, &loaded.config, editor, loaded.keymap) {
+    if let Err(message) = app::run(started, forced, &loaded.config, editor, loaded.keymap, file) {
         error!("{message}");
         eprintln!("glyph: {message}");
         log::logger().flush();
         process::exit(1);
     }
+}
+
+/// The one optional file path; `--` ends options, so a file may start
+/// with `-`.
+fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Option<PathBuf>, String> {
+    let mut file = None;
+    let mut options = true;
+    for arg in args {
+        if options && arg == "--" {
+            options = false;
+            continue;
+        }
+        if options && arg.as_encoded_bytes().starts_with(b"-") {
+            return Err(format!("unknown option {}", arg.to_string_lossy()));
+        }
+        if file.is_some() {
+            return Err("only one file can be opened".to_owned());
+        }
+        file = Some(PathBuf::from(arg));
+    }
+    Ok(file)
 }
 
 /// Starts logging at the `GLYPH_LOG` level or `info`; returns the
@@ -104,4 +144,41 @@ fn open_log_file(paths: &Paths) -> Result<(FileLogger, PathBuf), String> {
     FileLogger::open(path.clone(), log_file::MAX_BYTES)
         .map(|logger| (logger, path.clone()))
         .map_err(|e| format!("cannot open {}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Option<PathBuf>, String> {
+        parse_args(args.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn no_arguments_open_no_file() {
+        assert_eq!(parse(&[]), Ok(None));
+        assert_eq!(parse(&["--"]), Ok(None));
+    }
+
+    #[test]
+    fn one_path_is_the_file() {
+        assert_eq!(parse(&["a.txt"]), Ok(Some(PathBuf::from("a.txt"))));
+        assert_eq!(parse(&["--", "-x"]), Ok(Some(PathBuf::from("-x"))));
+        assert_eq!(parse(&["--", "--"]), Ok(Some(PathBuf::from("--"))));
+        assert_eq!(parse(&["a", "--"]), Ok(Some(PathBuf::from("a"))));
+    }
+
+    #[test]
+    fn options_and_extra_paths_are_errors() {
+        assert_eq!(parse(&["-x"]), Err("unknown option -x".to_owned()));
+        assert_eq!(parse(&["--help"]), Err("unknown option --help".to_owned()));
+        assert_eq!(
+            parse(&["a", "b"]),
+            Err("only one file can be opened".to_owned())
+        );
+        assert_eq!(
+            parse(&["--", "a", "b"]),
+            Err("only one file can be opened".to_owned())
+        );
+    }
 }

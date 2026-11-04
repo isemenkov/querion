@@ -5,7 +5,7 @@ use std::time::Instant;
 use glyph_config::KeySequence;
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_core::{Rope, Selection};
-use glyph_editor::{Editor, KeyPress, Keymap, Mode};
+use glyph_editor::{Editor, FileText, KeyPress, Keymap, Mode, ViewId};
 use glyph_render::{Quad, Rect, Rgba, Scene, TextSettings, TextSystem};
 use glyph_ui::{Compositor, EditorPane, FrameInput, StatusBar, Theme};
 
@@ -34,6 +34,18 @@ impl Case {
         editor
             .close_document(scratch)
             .unwrap_or_else(|err| panic!("{err}"));
+        Self::show(editor, view, size)
+    }
+
+    /// Opens `file` as `glyph` does a file from disk.
+    pub(crate) fn file(file: FileText, path: &str) -> Self {
+        let mut editor = Editor::with_builtin_commands();
+        editor.open_file(PathBuf::from(path), file);
+        let view = editor.focused();
+        Self::show(editor, view, SIZE)
+    }
+
+    fn show(mut editor: Editor, view: ViewId, size: (f32, f32)) -> Self {
         let mut compositor = Compositor::new(Theme::default());
         compositor.push(Box::new(EditorPane::new(view)));
         compositor.push(Box::new(StatusBar::new()));

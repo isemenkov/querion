@@ -4,6 +4,28 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.18] - 2026-11-04 (untagged)
+
+### Added
+
+- `glyph FILE` opens the file; a missing file opens empty and is
+  created on the first save.
+- `C-s` (command `write`) saves atomically through a temporary file,
+  keeping owner and mode, symlinks and hard links; a file changed on
+  disk since it was read is not overwritten.
+- When the window gains focus, unmodified documents whose file changed
+  reload with only the changed region moving; modified or deleted
+  ones are reported.
+- Files with a byte order mark keep it; invalid UTF-8 and binary files
+  open read-only.
+- The status bar shows `[+]` for unsaved changes, `[RO]`, the
+  encoding and messages such as refused edits and save results.
+
+### Changed
+
+- Newlines and `o` insert the document's line ending (`\r\n` in CRLF
+  files) instead of always `\n`.
+
 ## [0.1.17] - 2026-11-04 (untagged)
 
 ### Added

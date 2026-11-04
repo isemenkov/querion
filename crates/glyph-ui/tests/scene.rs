@@ -3,8 +3,11 @@ mod common;
 use std::fmt::Write;
 
 use common::Case;
-use glyph_core::{Range, Selection};
-use glyph_editor::Mode;
+use std::time::Instant;
+
+use glyph_core::{Range, Rope, Selection};
+use glyph_editor::{Encoding, FileText, Mode, ReadOnly};
+use glyph_ui::StatusBar;
 use insta::assert_snapshot;
 
 const CODE: &str = "fn main() {\n    body();\n}\n";
@@ -150,4 +153,52 @@ fn caret_outside_the_pane_is_none() {
     assert_eq!(case.caret(), None);
     let mut tiny = Case::sized(CODE, None, (400.0, 15.0));
     assert_eq!(tiny.caret(), None);
+}
+
+#[test]
+fn status_bar_shows_modified_and_the_message() {
+    let mut case =
+        Case::file(FileText::new(Rope::from_str(CODE)), "/src/main.rs").mode(Mode::Insert);
+    let typed = case.editor.insert_text("x", Instant::now());
+    assert_eq!(typed, Ok(true));
+    case.editor
+        .set_message("main.rs changed on disk; not saved");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn status_bar_shows_read_only_and_the_bom() {
+    let file = FileText {
+        text: Rope::from_str("a\0b\n"),
+        encoding: Encoding::Utf8Bom,
+        read_only: Some(ReadOnly::Binary),
+    };
+    let mut case = Case::file(file, "/data.bin");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn status_bar_texts() {
+    let case = Case::file(FileText::new(Rope::from_str("ab\r\n")), "/a.txt");
+    assert_eq!(
+        StatusBar::texts(&case.editor),
+        ("NOR  a.txt".to_owned(), "1:1  UTF-8  CRLF".to_owned())
+    );
+    let mut case = case.mode(Mode::Insert);
+    assert_eq!(case.editor.insert_text("x", Instant::now()), Ok(true));
+    case.editor.set_message("saved");
+    let file = FileText {
+        read_only: Some(ReadOnly::InvalidUtf8),
+        encoding: Encoding::Utf8Bom,
+        ..FileText::new(Rope::from_str("a"))
+    };
+    let read_only = Case::file(file, "/b.txt");
+    assert_eq!(StatusBar::texts(&case.editor).0, "INS  a.txt [+]  saved");
+    assert_eq!(
+        StatusBar::texts(&read_only.editor),
+        (
+            "NOR  b.txt [RO]".to_owned(),
+            "1:1  UTF-8 BOM  LF".to_owned()
+        )
+    );
 }

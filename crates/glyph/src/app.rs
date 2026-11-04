@@ -1,10 +1,12 @@
 use std::ffi::OsStr;
+use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use glyph_config::{Color, Colors, Config};
 use glyph_core::Rope;
-use glyph_editor::{Editor, Keymap, Mode};
+use glyph_editor::{Editor, Keymap, Mode, Request};
 use glyph_render::{
     Drawn, Gpu, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
 };
@@ -19,6 +21,8 @@ use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
 use crate::blink::Blink;
+use crate::disk::{self, Checked, Disk, SaveDone, SaveJob};
+use crate::file::{self as file_io, Loaded, SaveError};
 use crate::workers::{WakeFn, Workers};
 use crate::{keys, sample};
 
@@ -32,6 +36,7 @@ pub(crate) fn run(
     config: &Config,
     editor: Editor,
     keymap: Keymap,
+    file: Option<PathBuf>,
 ) -> Result<(), String> {
     let event_loop = EventLoop::<Wake>::with_user_event()
         .build()
@@ -44,10 +49,10 @@ pub(crate) fn run(
     let workers = Workers::new(WORKER_THREADS, wake)?;
     let settings = text_settings(config);
     workers.blocking(
-        move || Outcome::Fonts(Ok(TextSystem::new(settings))),
+        move || Outcome::Fonts(Ok(Box::new(TextSystem::new(settings)))),
         |message| Outcome::Fonts(Err(message)),
     )?;
-    let (editor, compositor) = sample_editor(editor, keymap, theme(&config.colors));
+    let (editor, compositor) = start_editor(editor, keymap, theme(&config.colors), file);
     let mut app = App {
         started,
         forced,
@@ -62,7 +67,9 @@ pub(crate) fn run(
         key_at: None,
         first_frame_shown: false,
         fatal: None,
+        disk: Disk::default(),
     };
+    app.requests();
     event_loop
         .run_app(&mut app)
         .map_err(|e| format!("the event loop failed: {e}"))?;
@@ -113,20 +120,34 @@ pub(crate) const fn theme(colors: &Colors) -> Theme {
     }
 }
 
-/// The compiled-in sample as a scratch document in the focused view, shown
-/// by a pane and a status bar.
-fn sample_editor(mut editor: Editor, keymap: Keymap, theme: Theme) -> (Editor, Compositor) {
+/// The focused view shown by a pane and a status bar. Without a file it
+/// shows the compiled-in sample as a scratch document; with one it keeps
+/// the empty scratch and queues the file's opening.
+fn start_editor(
+    mut editor: Editor,
+    keymap: Keymap,
+    theme: Theme,
+    file: Option<PathBuf>,
+) -> (Editor, Compositor) {
     editor.set_keymap(keymap);
-    let empty = editor.focused_view().document();
-    let document = editor.open_document(Rope::from_str(&sample::text()), None);
-    let view = editor.open_view(document);
-    debug_assert!(view.is_ok(), "{view:?}");
-    let closed = editor.close_document(empty);
-    debug_assert!(closed.is_ok(), "{closed:?}");
+    if let Some(path) = file {
+        editor.request(Request::Open { path });
+    } else {
+        let empty = editor.focused_view().document();
+        let document = editor.open_document(Rope::from_str(&sample::text()), None);
+        let view = editor.open_view(document);
+        debug_assert!(view.is_ok(), "{view:?}");
+        let closed = editor.close_document(empty);
+        debug_assert!(closed.is_ok(), "{closed:?}");
+    }
     let mut compositor = Compositor::new(theme);
     compositor.push(Box::new(EditorPane::new(editor.focused())));
     compositor.push(Box::new(StatusBar::new()));
     (editor, compositor)
+}
+
+fn failure(message: String) -> Result<file_io::Stamp, SaveError> {
+    Err(SaveError::Io(io::Error::other(message)))
 }
 
 /// Wakes the event loop to take worker results.
@@ -136,7 +157,13 @@ struct Wake;
 /// A finished worker job.
 #[derive(Debug)]
 enum Outcome {
-    Fonts(Result<TextSystem, String>),
+    Fonts(Result<Box<TextSystem>, String>),
+    Opened {
+        path: PathBuf,
+        result: io::Result<Loaded>,
+    },
+    Saved(SaveDone),
+    Checked(Vec<Checked>),
 }
 
 #[derive(Debug)]
@@ -154,6 +181,7 @@ struct App {
     key_at: Option<Instant>,
     first_frame_shown: bool,
     fatal: Option<String>,
+    disk: Disk,
 }
 
 /// What the window was last told about the input method.
@@ -212,7 +240,7 @@ impl App {
                     "fonts ready {} µs after start",
                     self.started.elapsed().as_micros()
                 );
-                self.text = Some(text);
+                self.text = Some(*text);
                 if let Some(running) = &self.running {
                     running.window.request_redraw();
                 }
@@ -220,6 +248,87 @@ impl App {
             Outcome::Fonts(Err(message)) => {
                 self.fail(event_loop, format!("cannot load fonts: {message}"));
             }
+            Outcome::Opened { path, result } => {
+                self.disk.opened(&mut self.editor, path, result);
+                self.redraw_soon();
+            }
+            Outcome::Saved(done) => {
+                if let Some(next) = self.disk.saved(&mut self.editor, done) {
+                    self.start_save(next);
+                }
+                self.redraw_soon();
+            }
+            Outcome::Checked(results) => {
+                self.disk.checked(&mut self.editor, results);
+                self.redraw_soon();
+            }
+        }
+    }
+
+    fn redraw_soon(&self) {
+        if let Some(running) = &self.running {
+            running.window.request_redraw();
+        }
+    }
+
+    /// Carries out the requests the editor queued.
+    fn requests(&mut self) {
+        for request in self.editor.take_requests() {
+            match request {
+                Request::Open { path } => {
+                    let failed = path.clone();
+                    let started = self.workers.blocking(
+                        move || {
+                            let result = file_io::read(&path);
+                            Outcome::Opened { path, result }
+                        },
+                        move |message| Outcome::Opened {
+                            path: failed,
+                            result: Err(io::Error::other(message)),
+                        },
+                    );
+                    if let Err(message) = started {
+                        warn!("{message}");
+                        self.editor.set_message(message);
+                    }
+                }
+                request @ Request::Save { .. } => {
+                    if let Some(job) = self.disk.save(&self.editor, request) {
+                        self.start_save(job);
+                    }
+                }
+                Request::Quit { .. } => debug!("quit is not handled yet"),
+            }
+        }
+    }
+
+    fn start_save(&mut self, job: SaveJob) {
+        let unstarted = job.clone();
+        let panicked = job.clone();
+        let started = self.workers.blocking(
+            move || Outcome::Saved(job.run()),
+            move |message| Outcome::Saved(panicked.done(failure(message))),
+        );
+        if let Err(message) = started {
+            let done = unstarted.done(failure(message));
+            if let Some(next) = self.disk.saved(&mut self.editor, done) {
+                self.start_save(next);
+            }
+        }
+    }
+
+    /// Compares the open files with the disk on a worker.
+    fn check_files(&self) {
+        let checks = self.disk.checks(&self.editor);
+        if checks.is_empty() {
+            return;
+        }
+        let started = self.workers.blocking(
+            move || Outcome::Checked(disk::check(checks)),
+            |_| Outcome::Checked(Vec::new()),
+        );
+        if let Err(message) = started {
+            warn!("{message}");
         }
     }
 
@@ -234,10 +343,12 @@ impl App {
         };
         if let Err(error) = self.editor.key(&press, now) {
             warn!("{}: {error}", press.key);
+            self.editor.set_message(error.to_string());
         }
     }
 
     fn after_input(&mut self, now: Instant) {
+        self.requests();
         self.key_at.get_or_insert(now);
         self.blink.on_input(now);
         let Some(running) = &self.running else {
@@ -401,10 +512,17 @@ impl ApplicationHandler<Wake> for App {
                 let now = Instant::now();
                 if let Err(error) = self.editor.insert_text(&text, now) {
                     warn!("input method: {error}");
+                    self.editor.set_message(error.to_string());
                 }
                 self.after_input(now);
             }
             WindowEvent::Occluded(occluded) => debug!("window occluded {occluded}"),
+            WindowEvent::Focused(focused) => {
+                debug!("window focused {focused}");
+                if focused {
+                    self.check_files();
+                }
+            }
             _ => {}
         }
     }
@@ -487,10 +605,21 @@ mod tests {
     }
 
     #[test]
+    fn a_file_on_the_command_line_is_opened_instead_of_the_sample() {
+        let editor = Editor::with_builtin_commands();
+        let keymap = crate::config_files::builtin_keymap(editor.registry());
+        let path = PathBuf::from("/tmp/a.txt");
+        let (mut editor, _) = start_editor(editor, keymap, Theme::default(), Some(path.clone()));
+        assert_eq!(editor.focused_document().text().len_chars(), 0);
+        assert_eq!(editor.take_requests(), [Request::Open { path }]);
+    }
+
+    #[test]
     fn sample_editor_shows_the_sample_in_a_scratch_view() {
         let editor = Editor::with_builtin_commands();
         let keymap = crate::config_files::builtin_keymap(editor.registry());
-        let (editor, compositor) = sample_editor(editor, keymap, Theme::default());
+        let (mut editor, compositor) = start_editor(editor, keymap, Theme::default(), None);
+        assert_eq!(editor.take_requests(), Vec::new());
         assert_eq!(compositor.theme(), &Theme::default());
         assert!(!editor.keymap().is_empty());
         assert_eq!(editor.documents().count(), 1);

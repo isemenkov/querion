@@ -2,8 +2,9 @@
 
 Where Glyph keeps its files and how it logs. Lives in the binary
 (`crates/glyph`): it reads the environment and writes files, which pure
-crates do not. File safety (atomic saves) comes with S13, recovery files
-and the panic hook with S16. Introduced by
+crates do not. Opening and saving files came with
+[change 021](../plans/changes/021-open-and-save.md) (S13), recovery
+files and the panic hook come with S16. Introduced by
 [change 002](../plans/changes/002-logging-and-paths.md).
 
 ## Paths
@@ -48,6 +49,140 @@ logging is up:
   (`Editor::with_builtin_commands()`); nothing uses it before the event
   loop (S11), so `main` only logs its size at `debug`.
 - If `Paths::resolve` fails, no file is read and the defaults hold.
+
+## Command line
+
+`glyph [--] [FILE]` (`parse_args` in `crates/glyph/src/main.rs`): one
+optional path, made absolute with `std::path::absolute` (not
+canonicalized, so the status bar shows the name typed and a symlink
+stays a symlink). `--` ends options so a file may start with `-`; any
+other `-…` argument or a second path prints the error and
+`usage: glyph [--] [FILE]` to stderr and exits with code 2. Without a
+path the compiled-in sample is the scratch document. With one the
+scratch stays empty and `Request::Open` is queued before the event
+loop; the read runs on a worker, so the first frame does not wait for
+it.
+
+## Reading files
+
+`file::read` (`crates/glyph/src/file.rs`), on a worker:
+
+- `stat` the path first and refuse anything but a regular file
+  (`not a regular file`), so a FIFO cannot block the open; then open,
+  `fstat` the handle (checked again, and the [stamp](#stamps) taken
+  from it).
+- Read an 8 KiB head: a UTF-8 byte order mark is stripped
+  (`Encoding::Utf8Bom` on the document), a NUL byte in it marks the
+  file binary.
+- `Rope::from_reader(head.chain(file))` decodes the rest, so a sequence
+  split at the head boundary is fine and valid files keep the measured
+  open peak ([core.md](core.md#limits)). On `InvalidData` the file is
+  read again whole and decoded with `String::from_utf8_lossy` (U+FFFD
+  for bad bytes).
+- Line endings stay as they are in the rope (`\r\n` included), so mixed
+  files round-trip byte for byte; `Document::line_ending()` comes from
+  the first break and is what newline commands insert
+  ([editing-model.md](editing-model.md#editor-state)).
+- Invalid UTF-8 opens read-only `InvalidUtf8`, a NUL in the head
+  read-only `Binary` (binary wins). Read-only documents refuse edits
+  and saves; a lossy decode is never written back.
+- Results (`disk::Disk::opened`): the document opens in the focused
+  view and the unmodified scratch closes; a missing file opens empty
+  with the path and the message `new file`, and the first save creates
+  it; any other error is the message `cannot open <path>: <reason>` and
+  the scratch stays. A read-only file says `<name> is read-only:
+  <reason>`.
+
+## Saving
+
+`write` (`C-s` in normal and insert mode) queues `Request::Save` with
+a rope clone, the version and the history revision; it seals the
+history so typing after it starts a new revision. `file::save(path,
+text, encoding, expected stamp)` on a worker:
+
+1. Resolve the target with `fs::canonicalize`, or the canonical parent
+   plus the name for a new file. A symlink is followed and its target
+   replaced, so the link stays a link; a dangling symlink fails.
+2. Compare the target's stamp with the expected one (none: no file).
+   Different → `<name> changed on disk; not saved`, nothing written.
+3. Temp file `.<name>.glyph-<pid>-<n>` in the target's directory,
+   `create_new` (a counter retries on `AlreadyExists`), mode `0o600`
+   for an existing file, `0o666` less the umask for a new one.
+4. Write the BOM if any, then the rope's chunks through a 64 KiB
+   `BufWriter`.
+5. Existing file: `fchown` to its owner and group (`EPERM` → group
+   alone, then nothing), then its mode with set-id bits: owner first
+   because `chown` clears them.
+6. `sync_all`, `rename` over the target, `sync_all` on the directory;
+   the stamp is taken from the still open handle after the rename
+   (Linux updates `ctime` on rename). Any error before the rename
+   removes the temp file.
+
+Fallbacks: a file with other hard links (`nlink > 1`), or one whose
+directory refuses the temp file with `PermissionDenied`, is written in
+place (truncate, write, `sync_all`), keeping inode, links, owner and
+mode. When the directory allows it the new text is first written and
+synced to a temp file, removed after the overwrite and kept if the
+overwrite fails; without a writable directory the in-place write is
+not crash-safe.
+
+Outcomes (`Disk::saved`): `<name> saved` (`info` in the log) and the
+document reads unmodified at the saved revision, even when it moved on
+since; the failure messages above or `cannot save <name>: <reason>`
+(`warn`).
+
+**One save per document at a time.** `Disk` runs at most one save job
+per document; a `write` while one runs is held, a newer held one
+replaces it, and when the running one finishes the held one starts
+with the stamp just returned. A held request not newer than the one
+that finished is dropped. Two parallel saves could rename in either
+order and leave the older text, and the second would see the first's
+stamp as a change on disk.
+
+## Stamps
+
+`Stamp { dev, ino, len, mtime, ctime }` (nanoseconds), kept per
+document by `Disk`, from the handle on open, save and reload. `ctime`
+cannot be set from user space, so it catches rewrites that restore
+size and mtime (`touch -d`, `git checkout`); `ino` catches tools that
+rename a new file over the old one.
+
+## Changes on disk
+
+On `WindowEvent::Focused(true)` one blocking job gets the document,
+version, path, stamp and a rope clone of every document with a path
+and no save running (Glyph would otherwise see its own write). It
+stats each file, reads the changed ones and computes the reload change
+against the clone (`file::diff`: common char prefix and suffix, found
+over the rope chunks byte by byte and cut on char boundaries, one
+replace of the middle). Back on the UI thread, skipping documents a
+save started on since:
+
+- Unmodified and still at that version: `Editor::reload`, message
+  `<name> reloaded` (none when the text is the same, e.g. after
+  `chmod`). Cursors outside the changed region stay where they were;
+  undo brings the old text back.
+- Modified: message `<name> changed on disk`; the stamp is kept, so
+  the next save refuses.
+- Deleted: message `<name> was deleted on disk`; the document reads
+  modified and its next save creates the file.
+- Edited since the check: nothing; the next focus checks again.
+
+## Known limits
+
+- The stat-then-rename window: another writer between the check and
+  the rename loses its change. Inherent without file locking.
+- `rename` drops extended attributes, ACLs and SELinux labels; owner
+  and mode are kept. Copying them needs `rustix` or `libc`.
+- `ctime` also moves on `chmod`, so a permission change reads as a
+  change on disk: a no-op reload for an unmodified document, a false
+  conflict for a modified one.
+- A save running when the window closes is not waited for; the
+  original survives the rename and a temp file may stay (S14 waits for
+  saves on quit, S16 cleans stale temp files).
+- Only focus gain checks the disk; no `notify` watching.
+- One changed region per reload: a reload with several changes moves
+  cursors between them to the end of the replaced span.
 
 ## Logging
 
@@ -109,6 +244,7 @@ mode ([render.md](render.md#frame-pacing)); unset or empty means `Fifo`.
 | Item | Where |
 |---|---|
 | `:log` opens the log in a buffer | S14 |
-| Panic hook logging the panic, recovery files | S16 |
-| Atomic saves | S13 |
+| Panic hook logging the panic, recovery files, stale temp files | S16 |
+| `:write`, `:write!` (overwrite a file changed on disk), `:open`, quit prompt | S14 |
+| Encodings other than UTF-8 | Later change |
 | `tracing` with profiling | S35 |

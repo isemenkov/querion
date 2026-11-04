@@ -43,3 +43,4 @@ from 0.5.27 when its `input.input_method` switch is on.
 | [018](plans/changes/018-mit-only-license.md) | MIT-only license | landed | 0.1.16 (untagged) |
 | [019](plans/changes/019-checks-by-change-kind.md) | Checks by change kind | landed | — (docs-only) |
 | [020](plans/changes/020-catppuccin-colors.md) | Catppuccin Mocha colors in config | landed | 0.1.17 (untagged) |
+| [021](plans/changes/021-open-and-save.md) | Open and save (S13) | implemented, mutation run and Locus check pending | 0.1.18 (untagged) |

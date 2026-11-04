@@ -9,5 +9,5 @@ layer 1
   under 0.00 0.00 400.00 15.00 #181825ff
   text 0..1 at 8.00 2.00 clip 0.00 0.00 400.00 15.00 #bac2deff
     0 "NOR  [scratch]"
-  text 1..2 at 333.20 2.00 clip 0.00 0.00 400.00 15.00 #bac2deff
-    1 "1:1  LF"
+  text 1..2 at 274.40 2.00 clip 0.00 0.00 400.00 15.00 #bac2deff
+    1 "1:1  UTF-8  LF"

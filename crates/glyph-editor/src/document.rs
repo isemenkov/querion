@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use glyph_core::{History, Rope, RopeSlice};
+use glyph_core::{History, Revision, Rope, RopeSlice};
 
 /// Documents larger than this many bytes get no whole-file features
 /// (highlighting, LSP).
@@ -31,6 +31,70 @@ impl LineEnding {
             Self::Crlf => "CRLF",
         }
     }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Lf => "\n",
+            Self::Crlf => "\r\n",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Encoding {
+    #[default]
+    Utf8,
+    /// UTF-8 with a byte order mark, which is not part of the text.
+    Utf8Bom,
+}
+
+impl Encoding {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Utf8 => "UTF-8",
+            Self::Utf8Bom => "UTF-8 BOM",
+        }
+    }
+}
+
+/// Why a document cannot be edited or saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReadOnly {
+    /// The file is not valid UTF-8; the text shows U+FFFD for the bad bytes.
+    InvalidUtf8,
+    /// The file has a NUL byte near its start.
+    Binary,
+}
+
+impl ReadOnly {
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::InvalidUtf8 => "invalid UTF-8",
+            Self::Binary => "binary",
+        }
+    }
+}
+
+/// A file's text as read, without its byte order mark.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileText {
+    pub text: Rope,
+    pub encoding: Encoding,
+    pub read_only: Option<ReadOnly>,
+}
+
+impl FileText {
+    #[must_use]
+    pub const fn new(text: Rope) -> Self {
+        Self {
+            text,
+            encoding: Encoding::Utf8,
+            read_only: None,
+        }
+    }
 }
 
 /// Text and its undo history. The text changes only through `Editor`, which
@@ -42,15 +106,26 @@ pub struct Document {
     path: Option<PathBuf>,
     pub(crate) version: u64,
     whole_file: bool,
-    line_ending: LineEnding,
+    pub(crate) line_ending: LineEnding,
+    pub(crate) encoding: Encoding,
+    pub(crate) read_only: Option<ReadOnly>,
+    pub(crate) saved: Option<Revision>,
 }
 
 impl Document {
     pub(crate) fn new(rope: Rope, path: Option<PathBuf>) -> Self {
+        Self::from_file(FileText::new(rope), path)
+    }
+
+    pub(crate) fn from_file(file: FileText, path: Option<PathBuf>) -> Self {
+        let rope = file.text;
         Self {
             history: History::new(rope.len_chars()),
             whole_file: fits_whole_file(rope.len_bytes()),
             line_ending: detect_line_ending(rope.slice(..)),
+            encoding: file.encoding,
+            read_only: file.read_only,
+            saved: Some(Revision::ROOT),
             rope,
             path,
             version: 0,
@@ -84,15 +159,33 @@ impl Document {
         self.whole_file
     }
 
-    /// From the first line break on open, `Lf` without one; editing does
-    /// not change it.
+    /// From the first line break on open or reload, `Lf` without one;
+    /// editing does not change it. Newline commands insert it.
     #[must_use]
     pub const fn line_ending(&self) -> LineEnding {
         self.line_ending
     }
+
+    #[must_use]
+    pub const fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+
+    /// `Some` when edits and saves are refused.
+    #[must_use]
+    pub const fn read_only(&self) -> Option<ReadOnly> {
+        self.read_only
+    }
+
+    /// Whether the text differs from the revision last opened, saved or
+    /// reloaded; always true once the file was deleted on disk.
+    #[must_use]
+    pub fn is_modified(&self) -> bool {
+        self.saved != Some(self.history.current())
+    }
 }
 
-fn detect_line_ending(text: RopeSlice<'_>) -> LineEnding {
+pub(crate) fn detect_line_ending(text: RopeSlice<'_>) -> LineEnding {
     if text.len_lines() < 2 {
         return LineEnding::Lf;
     }
@@ -128,6 +221,34 @@ mod tests {
         assert!(doc.whole_file_features());
         assert!(doc.history().at_root());
         assert_eq!(doc.line_ending(), LineEnding::Lf);
+        assert_eq!(doc.encoding(), Encoding::Utf8);
+        assert_eq!(doc.read_only(), None);
+        assert!(!doc.is_modified());
+    }
+
+    #[test]
+    fn file_text_sets_encoding_and_read_only() {
+        let file = FileText {
+            text: Rope::from_str("a\r\n"),
+            encoding: Encoding::Utf8Bom,
+            read_only: Some(ReadOnly::Binary),
+        };
+        let doc = Document::from_file(file, None);
+        assert_eq!(doc.encoding(), Encoding::Utf8Bom);
+        assert_eq!(doc.read_only(), Some(ReadOnly::Binary));
+        assert_eq!(doc.line_ending(), LineEnding::Crlf);
+        assert_eq!(doc.text(), "a\r\n");
+        assert!(!doc.is_modified());
+    }
+
+    #[test]
+    fn names_and_strings() {
+        assert_eq!(LineEnding::Lf.as_str(), "\n");
+        assert_eq!(LineEnding::Crlf.as_str(), "\r\n");
+        assert_eq!(Encoding::Utf8.name(), "UTF-8");
+        assert_eq!(Encoding::Utf8Bom.name(), "UTF-8 BOM");
+        assert_eq!(ReadOnly::InvalidUtf8.reason(), "invalid UTF-8");
+        assert_eq!(ReadOnly::Binary.reason(), "binary");
     }
 
     #[test]

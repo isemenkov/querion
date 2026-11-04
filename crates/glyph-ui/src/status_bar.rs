@@ -7,8 +7,9 @@ use crate::lines::{Lines, Shaped};
 const PADDING: (f32, f32) = (8.0, 2.0);
 const SCRATCH: &str = "[scratch]";
 
-/// One row at the bottom: mode and file on the left; pending keys, cursor
-/// position and line ending on the right, for the focused view.
+/// One row at the bottom: mode, file, `[+]` when modified, `[RO]` when
+/// read-only and the message on the left; pending keys, cursor position,
+/// encoding and line ending on the right, for the focused view.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StatusBar;
 
@@ -40,13 +41,25 @@ impl StatusBar {
         let line = text.char_to_line(pos) + 1;
         let column = grapheme_column(text, pos) + 1;
         let ending = document.line_ending().name();
+        let encoding = document.encoding().name();
         let pending = editor.pending();
         let right = if pending.is_empty() {
-            format!("{line}:{column}  {ending}")
+            format!("{line}:{column}  {encoding}  {ending}")
         } else {
-            format!("{pending}  {line}:{column}  {ending}")
+            format!("{pending}  {line}:{column}  {encoding}  {ending}")
         };
-        (format!("{mode}  {file}"), right)
+        let mut left = format!("{mode}  {file}");
+        if document.is_modified() {
+            left.push_str(" [+]");
+        }
+        if document.read_only().is_some() {
+            left.push_str(" [RO]");
+        }
+        if let Some(message) = editor.message() {
+            left.push_str("  ");
+            left.push_str(message);
+        }
+        (left, right)
     }
 }
 

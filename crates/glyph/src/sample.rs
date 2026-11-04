@@ -25,6 +25,6 @@ mod tests {
         let text = text();
         assert!(text.lines().count() > 300);
         assert!(text.starts_with('\t'));
-        assert!(text.contains("fn sample_editor("));
+        assert!(text.contains("fn start_editor("));
     }
 }

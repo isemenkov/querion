@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "glyph"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "glyph-config",
  "glyph-core",
@@ -888,6 +888,7 @@ dependencies = [
  "glyph-syntax",
  "glyph-ui",
  "log",
+ "proptest",
  "smol",
  "wgpu",
  "winit",
@@ -895,7 +896,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-bench"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "cosmic-text",
  "divan",
@@ -906,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-config"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "proptest",
  "serde",
@@ -915,7 +916,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-core"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "proptest",
  "ropey",
@@ -924,7 +925,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-editor"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "glyph-config",
  "glyph-core",
@@ -934,11 +935,11 @@ dependencies = [
 
 [[package]]
 name = "glyph-lsp"
-version = "0.1.17"
+version = "0.1.18"
 
 [[package]]
 name = "glyph-render"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "cosmic-text",
  "glyphon",
@@ -950,11 +951,11 @@ dependencies = [
 
 [[package]]
 name = "glyph-syntax"
-version = "0.1.17"
+version = "0.1.18"
 
 [[package]]
 name = "glyph-ui"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "glyph-config",
  "glyph-core",

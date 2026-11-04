@@ -192,6 +192,20 @@ impl<'a> Context<'a> {
     pub fn request(&mut self, request: Request) {
         self.editor.request(request);
     }
+
+    /// Closes the focused document's open undo group, so the next edit
+    /// starts a new revision.
+    pub(crate) fn seal(&mut self) {
+        self.editor.seal_focused();
+    }
+
+    /// # Errors
+    ///
+    /// `ReadOnly` when the focused document is read-only.
+    pub(crate) fn check_writable(&mut self) -> Result<(), EditorError> {
+        let document = self.view().document();
+        self.editor.writable(document).map(drop)
+    }
 }
 
 #[cfg(test)]
