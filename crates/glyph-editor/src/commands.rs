@@ -471,7 +471,7 @@ pub(crate) fn paste_text(
     }
     let value = value.repeat(count);
     let value_chars = value.chars().count();
-    let linewise = placement != Placement::Cursor && value.ends_with('\n');
+    let linewise = placement != Placement::Cursor && value.ends_with(['\n', '\r']);
     let rope = ctx.text().slice(..);
     let spot = |range: Range| paste_spot(rope, range, placement, linewise);
     let mut spots: Vec<(usize, bool)> = ctx.selection().iter().map(|&r| spot(r)).collect();

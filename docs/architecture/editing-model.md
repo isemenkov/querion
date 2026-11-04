@@ -208,8 +208,11 @@ empty, writes dropped), `+` system clipboard, `*` primary selection;
 
 - **Paste.** The values joined with line breaks, then every line break
   made the document's line ending (a lone `\r` kept), repeated `count`
-  times, at each range in one transaction (one undo step). Text ending
-  in a line break is linewise: `p` at the start of the line after the
+  times, at each range in one transaction (one undo step). A pasted
+  break next to a lone `\r` never joins it into one `\r\n`: that `\r`
+  becomes the document's line ending (change
+  [026](../plans/changes/026-lone-cr-joined-by-edits.md), for every
+  edit). Text ending in a line break (`\n` or a lone `\r`) is linewise: `p` at the start of the line after the
   range's last grapheme, `P` at the start of its first line; after a
   last line with content a line break goes in first. Otherwise `p`
   after the range end, `P` before its start. The pasted text becomes

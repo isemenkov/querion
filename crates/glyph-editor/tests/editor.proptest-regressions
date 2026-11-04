@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 6ce1695719d474fb984568a8c508eb5772126bea42e06a3eafa97f0722d3b989 # shrinks to text = "aéa\r\n\r\n👩\u{200d}💻a\n👩\u{200d}💻👩\u{200d}💻a", views = 2, steps = [Edit { view: 0, edits: [(8646860851795272546, 1, None)], cursor: None }, Edit { view: 0, edits: [(6797441488190580505, 2, None), (984185505214190530, 3, Some("a"))], cursor: None }, Edit { view: 0, edits: [(2166455304298971120, 3, None)], cursor: None }, Edit { view: 0, edits: [(528182353868426058, 1, None), (29297937905493759, 3, None)], cursor: None }, Edit { view: 0, edits: [(8055884727298395, 1, None)], cursor: None }, Edit { view: 174812207, edits: [(4146731997581522277, 2, Some("é"))], cursor: None }]
+cc b9f2e863a8e690453e80bb3f6bcef7e08995ef1e49f0699f641cbf8dab351e36 # shrinks to text = "\r\na", views = 2, steps = [Edit { view: 0, edits: [(1186151184477967821, 1, None)], cursor: None }, Edit { view: 0, edits: [(4980859721934880160, 0, Some("a")), (16410541214701728513, 2, Some("\r\n"))], cursor: None }, Edit { view: 0, edits: [(5615498992016984390, 1, None), (1424485982107781546, 0, Some("a")), (6877417634738530949, 0, Some("é"))], cursor: None }, Edit { view: 0, edits: [(0, 0, Some("a"))], cursor: None }, Undo { view: 0 }, Edit { view: 0, edits: [(7840687928354277586, 1, None)], cursor: None }]

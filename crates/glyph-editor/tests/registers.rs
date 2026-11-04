@@ -192,6 +192,13 @@ fn linewise_paste_after_a_last_line_without_a_break() {
 }
 
 #[test]
+fn a_line_ended_by_a_lone_cr_pastes_linewise() {
+    assert_eq!(after(N, "#[a|]#\rb", "x y j p"), "a\rb\n#[a\r|]#");
+    assert_eq!(after(N, "#[a|]#\rb\n\nc", "x y j j P"), "a\rb\n#[a\n|]#\nc");
+    assert_eq!(after(N, "#[a|]#\rb\n\nc", "x y j j P u"), "a\rb\n#[\n|]#c");
+}
+
+#[test]
 fn charwise_paste_after_and_before() {
     assert_eq!(after(N, "#[a|]#bc", "y p"), "a#[a|]#bc");
     assert_eq!(after(N, "#[a|]#bc", "y P"), "#[a|]#abc");

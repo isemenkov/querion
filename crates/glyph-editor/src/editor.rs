@@ -4,8 +4,11 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use glyph_config::{Key, KeyCode, Modifiers};
+use glyph_core::change::{keep_breaks, map_kept};
 use glyph_core::grapheme::{next_grapheme_boundary, snap_to_grapheme_next, snap_to_grapheme_prev};
-use glyph_core::{ChangeSet, Edit, Range, Revision, Rope, RopeSlice, Selection, Transaction};
+use glyph_core::{
+    ChangeSet, Edit, HistoryError, Range, Revision, Rope, RopeSlice, Selection, Transaction,
+};
 
 use crate::command::{Command, Context, Invocation, Registry};
 use crate::commands::{self, Placement};
@@ -680,7 +683,9 @@ impl Editor {
 
     /// Applies `tx` as an edit made from `view` and records it. The view
     /// gets the transaction's selection, or its own mapped through the
-    /// change; other views on the document map theirs.
+    /// change; other views on the document map theirs. An edit that would
+    /// join a lone `\r` with a `\n` into one break also turns that `\r`
+    /// into the document's line ending, so both stay breaks.
     ///
     /// # Errors
     ///
@@ -697,11 +702,25 @@ impl Editor {
             (v.document, v.selection.clone())
         };
         let doc = self.writable(document)?;
-        doc.history.apply(tx, &before, &mut doc.rope, now)?;
+        let fix = keep_breaks(&doc.rope, tx.changes(), doc.line_ending.as_str())
+            .map_err(HistoryError::from)?;
         let after = tx
             .selection()
             .cloned()
             .unwrap_or_else(|| before.map(tx.changes()));
+        let kept;
+        let tx = if fix.is_identity() {
+            tx
+        } else {
+            let changes = tx.changes().compose(&fix).map_err(HistoryError::from)?;
+            let after = after.transform(|range| {
+                Range::new(map_kept(&fix, range.anchor), map_kept(&fix, range.head))
+            });
+            kept = Transaction::new(changes).with_selection(after);
+            &kept
+        };
+        doc.history.apply(tx, &before, &mut doc.rope, now)?;
+        let after = tx.selection().cloned().unwrap_or(after);
         self.land(view, document, tx.changes(), after);
         Ok(())
     }

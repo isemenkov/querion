@@ -19,6 +19,16 @@ Editing Engine and Undo Architecture".
   built with `cr_lines` and without `unicode_lines`, so NEL, U+2028,
   U+2029, VT and FF stay inside a line. Tree-sitter rows count `\n`
   only, so a lone `\r` gives different row numbers there (S20).
+- An edit never joins a lone `\r` with a `\n` into one `\r\n`
+  (change [026](../plans/changes/026-lone-cr-joined-by-edits.md)):
+  `change::keep_breaks` gives the change, on the edited text, that
+  turns such a `\r` into the document's line ending (with an LF
+  ending, the lone `\r`s right before it too), and `map_kept` maps a
+  position through it so each replaced `\r` keeps its place.
+  `Editor::apply` composes it into every command's and typed edit
+  before the history records it; undo, redo, `reload` and `restore`
+  apply text exactly. Pairs inside one inserted text, and a `\r` or
+  `\n` that was half of a `\r\n` before, are left alone.
 
 ## Positions
 

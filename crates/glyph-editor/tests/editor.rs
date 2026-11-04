@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use glyph_core::change::keep_breaks;
 use glyph_core::{ChangeSet, Edit, Rope, Selection, Transaction};
 use glyph_editor::{Editor, EditorError, ViewId};
 use proptest::prelude::*;
@@ -188,14 +189,17 @@ fn run_step(s: &mut Setup, step: &Step, now: Instant) -> Result<(), TestCaseErro
             let changes = ChangeSet::from_edits(len, edits.iter().cloned())?;
             let identity = changes.is_identity();
             let len_after = changes.len_after();
+            let ending = s.editor.focused_document().line_ending().as_str();
+            let fix = keep_breaks(&Rope::from_str(s.model.text()), &changes, ending)?;
             let mut tx = Transaction::new(changes);
             if let Some(at) = cursor {
                 tx = tx.with_selection(Selection::point(at % (len_after + 1)));
             }
             s.editor.apply(view, &tx, now)?;
             if !identity {
-                let text = model_apply(s.model.text(), &edits);
-                s.model.edit(text);
+                let mut text = Rope::from_str(&model_apply(s.model.text(), &edits));
+                fix.apply(&mut text)?;
+                s.model.edit(text.to_string());
                 s.version += 1;
             }
         }

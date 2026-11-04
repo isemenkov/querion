@@ -372,8 +372,8 @@ fn backspace_and_delete() {
         ("a#[|]#\r\nb", "delete_char_forward", "a#[|]#b"),
         ("ae\u{301}#[|]#", "delete_char_backward", "a#[|]#"),
         ("#[|]#\u{1f1fa}\u{1f1e6}a", "delete_char_forward", "#[|]#a"),
-        ("\re#[|]#\n", "delete_char_backward", "#[|]#\r\n"),
-        ("\r#[|]#e\n", "delete_char_forward", "#[|]#\r\n"),
+        ("\re#[|]#\n", "delete_char_backward", "\n#[|]#\n"),
+        ("\r#[|]#e\n", "delete_char_forward", "\n#[|]#\n"),
         ("a#[|]#bc#(|)#", "delete_char_backward", "#[|]#b#(|)#"),
         ("#[|]#ab#(|)#c", "delete_char_forward", "#[|]#b#(|)#"),
         ("ab#[|]##(c|)#", "delete_char_backward", "a#[|]#c"),
@@ -404,6 +404,51 @@ fn newline() {
     case(I, "a#[|]#b", "insert_newline", "a\n#[|]#b");
     case(I, "#[|]#", "insert_newline", "\n#[|]#");
     case(I, "#[|]#a#(|)#b", "insert_newline", "\n#[|]#a\n#(|)#b");
+}
+
+#[test]
+fn edits_next_to_a_lone_cr_keep_every_line() {
+    let now = Instant::now();
+    let cases: [(Mode, &str, &[&str], &str); 4] = [
+        (
+            N,
+            "e\u{301}aa\r#[\r\n|]#b",
+            &["yank", "insert_register"],
+            "e\u{301}aa\n#[\n|]#\r\nb",
+        ),
+        (I, "a\r#[|]#b", &["insert_newline"], "a\n\n#[|]#b"),
+        (N, "a\r#[x|]#\nb", &["delete_selection"], "a\n#[\n|]#b"),
+        (N, "a\r#[x|]#\r\nb", &["delete_selection"], "a\r#[\r\n|]#b"),
+    ];
+    for (mode, before, commands, after) in cases {
+        let mut editor = setup(mode, before);
+        for command in commands {
+            run(&mut editor, command, 1, now);
+        }
+        assert_eq!(state(&editor), after, "{before:?}");
+        let view = editor.focused();
+        while editor.undo(view).unwrap_or_else(|err| panic!("{err}")) {}
+        assert_eq!(state(&editor), before, "{before:?}");
+    }
+}
+
+#[test]
+fn typing_next_to_a_lone_cr_keeps_every_line() {
+    let now = Instant::now();
+    for (before, typed, after) in [
+        ("a\r#[|]#b", "\n", "a\n\n#[|]#b"),
+        ("a\r\nx\r#[|]#b", "\n", "a\r\nx\r\n\n#[|]#b"),
+        ("a#[|]#\nb", "x\r", "ax\n#[|]#\nb"),
+    ] {
+        let mut editor = setup(I, before);
+        assert!(insert_text(&mut editor, typed, now));
+        assert_eq!(state(&editor), after, "{before:?}");
+        run(&mut editor, "undo", 1, now);
+        assert_eq!(
+            editor.focused_document().text().to_string(),
+            parse(before).0
+        );
+    }
 }
 
 #[test]

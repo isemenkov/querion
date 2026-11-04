@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7ac9f3d195c7e14a75e0ab0f6cb251194262a281c669e6e87fce16f40392bdf4 # shrinks to text = "e\u{301}aa\r\r\ne\u{301}👩\u{200d}💻ae\u{301}a", seeds = [9257848188206638821], steps = [Run("move_line_down", 1), Run("yank", 1), Run("insert_register", 1)]
+cc fcecd9e12408db82ad636529f60a4bd182b884b5279cb578f5875e46b592f8bc # shrinks to text = "a\u{200d}e\u{301}é👩\u{200d}💻\n\n\r🇺🇦aaaaa🇺🇦", seeds = [8732072523357338883], steps = [Run("move_line_down", 2), Run("yank", 1), Run("delete_selection", 1), Run("paste_after", 1)]

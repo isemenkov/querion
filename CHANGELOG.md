@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.23] - 2026-11-04 (untagged)
+
+### Fixed
+
+- An edit next to a lone `\r` no longer joins it with a `\n` into one
+  line break (paste, `enter`, typing, delete): the `\r` becomes the
+  document's line ending, so the line the command meant to keep stays.
+- A yanked line ended by a lone `\r` pastes as a whole line with `p`
+  and `P`, like a line ended by `\n`.
+
 ## [0.1.22] - 2026-11-04 (untagged)
 
 ### Added

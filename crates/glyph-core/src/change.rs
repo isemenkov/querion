@@ -289,6 +289,112 @@ impl ChangeSet {
     }
 }
 
+/// The change, on the text `changes` makes of `text`, that keeps every
+/// line break the edits leave: where an edit puts a `\n` right after a
+/// lone `\r`, or a `\r` right before a `\n`, so that the two would read as
+/// one `\r\n`, that `\r` becomes `ending`. With an `ending` starting with
+/// `\n`, the lone `\r`s right before it become `ending` too, so none of
+/// them joins the new `\n`. Identity when no edit joins a `\r` with a `\n`;
+/// pairs inside one inserted text, and a `\r` or `\n` that was half of a
+/// `\r\n` before, are left alone.
+///
+/// # Errors
+///
+/// `LengthMismatch` if `text` is not `len_before` chars long.
+pub fn keep_breaks(
+    text: &Rope,
+    changes: &ChangeSet,
+    ending: &str,
+) -> Result<ChangeSet, ChangeError> {
+    check_len(changes.len_before, text.len_chars())?;
+    let mut after = text.clone();
+    changes.apply(&mut after)?;
+    let old = |pos: usize| (pos < text.len_chars()).then(|| text.char(pos));
+    let new = |pos: usize| (pos < after.len_chars()).then(|| after.char(pos));
+    let mut joins = Vec::new();
+    let (mut old_pos, mut new_pos) = (0, 0);
+    let mut ops = changes.ops.iter().peekable();
+    while let Some(op) = ops.next() {
+        if let Op::Retain(n) = op {
+            old_pos += n;
+            new_pos += n;
+            continue;
+        }
+        let (mut deleted, mut inserted) = (0, 0);
+        let mut current = Some(op);
+        while let Some(op) = current {
+            match op {
+                Op::Delete(n) => deleted += n,
+                Op::Insert { chars, .. } => inserted += chars,
+                Op::Retain(_) => {}
+            }
+            current = ops.next_if(|op| !matches!(op, Op::Retain(_)));
+        }
+        let (old_end, new_end) = (old_pos + deleted, new_pos + inserted);
+        let prev_lone = new_pos > 0 && new(new_pos - 1) == Some('\r') && old(old_pos) != Some('\n');
+        let next_alone =
+            new(new_end) == Some('\n') && (old_end == 0 || old(old_end - 1) != Some('\r'));
+        if inserted == 0 {
+            if prev_lone && next_alone {
+                joins.push(new_pos - 1);
+            }
+        } else {
+            if prev_lone && new(new_pos) == Some('\n') {
+                joins.push(new_pos - 1);
+            }
+            if next_alone && new(new_end - 1) == Some('\r') {
+                joins.push(new_end - 1);
+            }
+        }
+        old_pos = old_end;
+        new_pos = new_end;
+    }
+    let mut edits = Vec::with_capacity(joins.len());
+    for join in joins {
+        let mut from = join;
+        if ending.starts_with('\n') {
+            while from > 0 && new(from - 1) == Some('\r') {
+                from -= 1;
+            }
+        }
+        edits.push(Edit::replace(
+            from,
+            join + 1,
+            ending.repeat(join + 1 - from),
+        ));
+    }
+    ChangeSet::from_edits(after.len_chars(), edits)
+}
+
+/// `pos` mapped through `fix`, a change from `keep_breaks`, so that each
+/// replaced `\r` keeps its place: a position right after one lands right
+/// after its line ending. Positions past `len_before` map to `len_after`.
+#[must_use]
+pub fn map_kept(fix: &ChangeSet, pos: usize) -> usize {
+    let (mut old, mut new, mut inserted) = (0, 0, 0);
+    for op in &fix.ops {
+        match op {
+            Op::Retain(n) => {
+                if pos < old + n {
+                    return new + (pos - old);
+                }
+                old += n;
+                new += n;
+            }
+            Op::Insert { chars, .. } => inserted = *chars,
+            Op::Delete(n) => {
+                if pos <= old + n {
+                    return new + (pos - old) * inserted / n;
+                }
+                old += n;
+                new += inserted;
+                inserted = 0;
+            }
+        }
+    }
+    fix.len_after
+}
+
 fn check_len(expected: usize, actual: usize) -> Result<(), ChangeError> {
     if expected == actual {
         Ok(())
@@ -775,5 +881,155 @@ mod tests {
                 assert!(text.contains(number), "{text}");
             }
         }
+    }
+
+    fn kept(text: &str, edits: Vec<Edit>, ending: &str) -> (String, ChangeSet) {
+        let rope = Rope::from_str(text);
+        let changes = ChangeSet::from_edits(rope.len_chars(), edits).unwrap();
+        let fix = keep_breaks(&rope, &changes, ending).unwrap();
+        assert_eq!(fix.len_before(), changes.len_after());
+        let whole = changes.compose(&fix).unwrap();
+        (applied(text, &whole), fix)
+    }
+
+    fn lines(text: &str) -> usize {
+        Rope::from_str(text).len_lines()
+    }
+
+    #[test]
+    fn a_new_line_feed_after_a_lone_cr_keeps_both_breaks() {
+        for (ending, expected) in [("\n", "a\n\nb"), ("\r\n", "a\r\n\nb")] {
+            let (text, _) = kept("a\rb", vec![Edit::insert(2, "\n")], ending);
+            assert_eq!(text, expected);
+            assert_eq!(lines(&text), lines("a\rb") + 1);
+        }
+    }
+
+    #[test]
+    fn new_text_ending_in_cr_before_a_line_feed_keeps_both_breaks() {
+        for (ending, expected) in [("\n", "ax\n\nb"), ("\r\n", "ax\r\n\nb")] {
+            let (text, _) = kept("a\nb", vec![Edit::insert(1, "x\r")], ending);
+            assert_eq!(text, expected);
+            assert_eq!(lines(&text), 3);
+        }
+    }
+
+    #[test]
+    fn deleting_between_a_lone_cr_and_a_line_feed_keeps_both_breaks() {
+        let (text, _) = kept("a\rx\nb", vec![Edit::delete(2, 3)], "\n");
+        assert_eq!(text, "a\n\nb");
+        assert_eq!(lines(&text), lines("a\rx\nb"));
+    }
+
+    #[test]
+    fn an_edit_joining_on_both_sides_keeps_all_breaks() {
+        let (text, _) = kept("a\rX\nb", vec![Edit::replace(2, 3, "\nY\r")], "\n");
+        assert_eq!(text, "a\n\nY\n\nb");
+        assert_eq!(lines(&text), 5);
+    }
+
+    #[test]
+    fn each_edit_of_a_set_is_kept_on_its_own() {
+        let (text, _) = kept(
+            "\ra\rb",
+            vec![
+                Edit::insert(1, "\n"),
+                Edit::insert(3, "x"),
+                Edit::insert(3, "\n"),
+            ],
+            "\n",
+        );
+        assert_eq!(text, "\n\na\rx\nb");
+        let (text, _) = kept(
+            "\ra\rb",
+            vec![Edit::insert(1, "\n"), Edit::insert(3, "\n")],
+            "\n",
+        );
+        assert_eq!(text, "\n\na\n\nb");
+        assert_eq!(lines(&text), 5);
+    }
+
+    #[test]
+    fn lone_crs_before_the_join_take_a_line_feed_ending_too() {
+        let (text, _) = kept("\r\rx\n", vec![Edit::delete(2, 3)], "\n");
+        assert_eq!(text, "\n\n\n");
+        let (text, _) = kept("\r\rx\n", vec![Edit::delete(2, 3)], "\r\n");
+        assert_eq!(text, "\r\r\n\n");
+        assert_eq!(lines(&text), lines("\r\rx\n"));
+    }
+
+    #[test]
+    fn edits_that_join_nothing_need_no_fix() {
+        let cases = [
+            ("a\r\nb", Edit::insert(3, "\n")),
+            ("a\rb", Edit::insert(3, "\n")),
+            ("a\rb", Edit::insert(1, "x\r")),
+            ("ab", Edit::insert(1, "x\r\ny")),
+            ("a\nb", Edit::insert(1, "\r\n")),
+            ("a\r\nb", Edit::replace(2, 3, "\nfoo")),
+            ("a\r\nb", Edit::replace(1, 2, "x\r")),
+            ("a\rx\r\nb", Edit::delete(2, 4)),
+            ("a\r\nx\nb", Edit::delete(2, 4)),
+            ("a\rb", Edit::delete(0, 1)),
+        ];
+        for (text, edit) in cases {
+            for ending in ["\n", "\r\n"] {
+                let (_, fix) = kept(text, vec![edit.clone()], ending);
+                assert!(fix.is_identity(), "{text:?} {edit:?} {ending:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn kept_positions_stay_next_to_their_chars() {
+        let cases = [
+            (
+                "a\rb",
+                Edit::insert(2, "\n"),
+                "\n",
+                vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)],
+            ),
+            (
+                "a\rb",
+                Edit::insert(2, "\n"),
+                "\r\n",
+                vec![(1, 1), (2, 3), (3, 4), (4, 5)],
+            ),
+            (
+                "\r\rx\n",
+                Edit::delete(2, 3),
+                "\r\n",
+                vec![(1, 1), (2, 3), (3, 4)],
+            ),
+            (
+                "\r\rx\n",
+                Edit::delete(2, 3),
+                "\n",
+                vec![(0, 0), (1, 1), (2, 2), (3, 3)],
+            ),
+        ];
+        for (text, edit, ending, positions) in cases {
+            let rope = Rope::from_str(text);
+            let changes = ChangeSet::from_edits(rope.len_chars(), [edit]).unwrap();
+            let fix = keep_breaks(&rope, &changes, ending).unwrap();
+            for (pos, expected) in positions {
+                assert_eq!(map_kept(&fix, pos), expected, "{text:?} {ending:?} {pos}");
+            }
+            assert_eq!(map_kept(&fix, fix.len_before() + 3), fix.len_after());
+        }
+        let fix = ChangeSet::from_edits(4, [Edit::replace(1, 3, "\r\n\r\n")]).unwrap();
+        assert_eq!(map_kept(&fix, 2), 3);
+    }
+
+    #[test]
+    fn keeping_breaks_checks_the_text_length() {
+        let changes = ChangeSet::identity(4);
+        assert_eq!(
+            keep_breaks(&Rope::from_str("ab"), &changes, "\n"),
+            Err(ChangeError::LengthMismatch {
+                expected: 4,
+                actual: 2
+            })
+        );
     }
 }
