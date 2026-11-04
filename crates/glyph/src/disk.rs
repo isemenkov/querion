@@ -117,10 +117,22 @@ impl Disk {
         result: io::Result<Loaded>,
     ) {
         match result {
-            Ok(Loaded { file, stamp }) => {
+            Ok(Loaded { file, stamp, stale }) => {
                 info!("opened {}", path.display());
                 if let Some(why) = file.read_only {
                     editor.set_message(format!("{} is read-only: {}", name(&path), why.reason()));
+                }
+                for temp in &stale {
+                    warn!(
+                        "{} has a copy left by an interrupted save: {temp}",
+                        path.display()
+                    );
+                }
+                if let Some(temp) = stale.first() {
+                    editor.set_message(format!(
+                        "{} has a copy left by an interrupted save: {temp}",
+                        name(&path)
+                    ));
                 }
                 let document = editor.open_file(path, file);
                 self.stamps.insert(document, Some(stamp));
@@ -136,6 +148,12 @@ impl Disk {
                 editor.set_message(format!("cannot open {}: {err}", path.display()));
             }
         }
+    }
+
+    /// Takes the stamp of the file a restored document was read against;
+    /// a document open before keeps its own.
+    pub(crate) fn restored(&mut self, document: DocumentId, stamp: Option<Stamp>) {
+        self.stamps.entry(document).or_insert(stamp);
     }
 
     /// The job to start for a save request now, or `None` when the
@@ -629,6 +647,38 @@ mod tests {
         let message = format!("cannot open {}: not a regular file", dir.path().display());
         assert_eq!(editor.message(), Some(message.as_str()));
         assert_eq!(editor.focused_view().document(), scratch);
+    }
+
+    #[test]
+    fn a_copy_left_by_an_interrupted_save_is_reported() {
+        let dir = TestDir::new("disk");
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "a").unwrap_or_else(|err| panic!("{err}"));
+        let dead = (1..1000)
+            .map(|n| u32::MAX - n)
+            .find(|pid| !Path::new(&format!("/proc/{pid}")).exists())
+            .unwrap_or(u32::MAX - 1);
+        let temp = format!(".a.txt.glyph-{dead}-0");
+        fs::write(dir.path().join(&temp), "copy").unwrap_or_else(|err| panic!("{err}"));
+        let mut editor = Editor::with_builtin_commands();
+        let mut disk = Disk::default();
+        disk.opened(&mut editor, path.clone(), file::read(&path));
+        let message = format!("a.txt has a copy left by an interrupted save: {temp}");
+        assert_eq!(editor.message(), Some(message.as_str()));
+        assert!(dir.path().join(&temp).exists());
+    }
+
+    #[test]
+    fn a_restored_document_takes_the_stamp_once() {
+        let mut s = Setup::new("a");
+        let id = s.editor.focused_view().document();
+        let before = s.disk.checks(&s.editor).pop().and_then(|c| c.stamp);
+        assert!(before.is_some());
+        s.disk.restored(id, None);
+        assert_eq!(s.disk.checks(&s.editor).pop().and_then(|c| c.stamp), before);
+        let other = s.editor.open_document(Rope::from_str(""), None);
+        s.disk.restored(other, before);
+        assert_eq!(s.disk.stamps.get(&other), Some(&before));
     }
 
     #[test]

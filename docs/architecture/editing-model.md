@@ -250,7 +250,8 @@ empty, writes dropped), `+` system clipboard, `*` primary selection;
 
 Change [022](../plans/changes/022-minibuffer-and-commands.md).
 `Editor::prompt()` is `Option<&Prompt>`: a `PromptKind` (`Command` for
-the `:` line, `Quit { save }` for the quit question), a label, the
+the `:` line, `Quit { save }` for the quit question, `Recover` for the
+recovery offer), a label, the
 input and its cursor (a char index on a grapheme boundary, boundaries
 from `glyph_core::grapheme` over a `RopeSlice` of the input). It is an
 overlay, not a `Mode`: the mode under it stays and the status bar
@@ -292,6 +293,7 @@ unless the mode is insert.
 | `quit` / `q` | `Quit { force: false }` with nothing modified, else the quit question; `!` → `Quit { force: true }` |
 | `write-quit` / `wq` | `write`, then `Quit`; `!` forces both |
 | `log` | `Request::OpenLog` |
+| `recover` | `Request::ScanRecovery` (change [024](../plans/changes/024-crash-recovery.md)) |
 
 **Quit question.** `Editor::modified_documents()` lists the modified
 documents, the focused one first; documents hidden by `:open` count.
@@ -301,6 +303,23 @@ The label is `<name> [and N more] unsaved. Save all and quit? y/n`;
 is read-only the label is `<name> cannot be saved (<why>). Quit
 without saving? n/esc` and `y` does nothing. Waiting for the saves is
 the binary's ([concurrency.md](concurrency.md)).
+
+**Recovery offer** (change
+[024](../plans/changes/024-crash-recovery.md)). The binary calls
+`Editor::offer_recovery(names)` with what a crashed session left. The
+label is `<n> unsaved documents from a crash: <name> and <n-1> more.
+Restore? y/n, esc later` (`1 unsaved document from a crash: <name>.`
+for one). It opens at once, or as soon as the open prompt closes (by a
+key or `close_prompt`), so it never interrupts a typed `:` line; an
+empty list sets the message `nothing to recover` instead. `y` queues
+`Request::Recover { restore: true }`, `n` `Recover { restore: false }`,
+`esc` / `C-c` close and keep the files; other keys are ignored.
+`Editor::restore(path, base, changes, encoding)` opens `base` at
+`path` (or takes the document already open there, refusing a
+read-only one) and applies `changes` as one sealed revision: the
+document reads modified, one undo gives `base` and reads unmodified,
+and it is shown in the focused view with its views settled in the
+mode ([files.md](files.md#crash-recovery)).
 
 ## Keymap
 

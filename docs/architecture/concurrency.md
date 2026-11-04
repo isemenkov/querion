@@ -81,6 +81,24 @@ The terminal blueprint's `tokio` is not used.
   closes its pipe keeps one read job alive after the deadline. Dropping
   the clipboard sends a `sync` so the thread wakes, sees the stop flag
   and is joined.
+- **Crash recovery** (change
+  [024](../plans/changes/024-crash-recovery.md),
+  [files.md](files.md#crash-recovery)): the snapshot of modified
+  documents is the one piece of editor data behind a `Mutex`, written
+  only by the UI thread (one assignment after each input and each
+  batch of results) and read by the panic hook. The writer is a
+  blocking job, at most one at a time; its deadline (4 s after the last
+  input, at most 60 s after the first unwritten change, at once for
+  restored documents) joins the blink and paste deadlines in
+  `about_to_wait`'s `WaitUntil` and is unset when everything is
+  written. Scan and restore are blocking jobs, discard a detached one.
+  The panic hook runs on the panicking thread before unwinding; only on
+  the UI thread does it write files, and it never waits on a lock the
+  panicking thread may hold (snapshot and log by `try_lock`, the
+  session lock at most 2 s). Shutdown order: the event loop exits,
+  `App` and with it `Workers` drop, then the session dir is removed
+  (or kept when a save was cut short); a writer job still running
+  finds the session closed and writes nothing more.
 - **Events inside the UI thread** (`DocumentChanged`, `Saved`, …) are
   plain dispatch to subscribers, no channel needed.
 

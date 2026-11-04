@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsStr;
 use std::io;
@@ -26,7 +27,8 @@ use crate::blink::Blink;
 use crate::clipboard::{Clipboard, ClipboardEvent, PASTE_TIMEOUT};
 use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
-use crate::workers::{WakeFn, Workers};
+use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
+use crate::workers::{self, WakeFn, Workers};
 use crate::{keys, paths, sample};
 
 const LINE_HEIGHT_FACTOR: f32 = 1.43;
@@ -40,8 +42,12 @@ pub(crate) fn run(
     editor: Editor,
     keymap: Keymap,
     file: Option<PathBuf>,
-    log: Option<PathBuf>,
+    state: StateFiles,
 ) -> Result<(), String> {
+    let StateFiles {
+        log,
+        recovery: shared,
+    } = state;
     let event_loop = EventLoop::<Wake>::with_user_event()
         .build()
         .map_err(|e| format!("cannot connect to the Wayland display: {e}"))?;
@@ -60,6 +66,7 @@ pub(crate) fn run(
         move || Outcome::Fonts(Ok(Box::new(TextSystem::new(settings)))),
         |message| Outcome::Fonts(Err(message)),
     )?;
+    let opening = file.is_some();
     let (editor, compositor) = start_editor(editor, keymap, theme(&config.colors), file);
     let mut app = App {
         started,
@@ -80,12 +87,47 @@ pub(crate) fn run(
         quitting: None,
         clipboard,
         paste_deadline: None,
+        recovery: Recovery::new(shared.clone()),
+        found: Vec::new(),
+        held_offer: None,
+        opening,
     };
     app.requests();
-    event_loop
+    app.scan_recovery(false);
+    let ran = event_loop
         .run_app(&mut app)
-        .map_err(|e| format!("the event loop failed: {e}"))?;
-    app.fatal.map_or(Ok(()), Err)
+        .map_err(|e| format!("the event loop failed: {e}"));
+    let saving = app.disk.busy();
+    let fatal = app.fatal.take();
+    drop(app);
+    ran?;
+    if let Some(message) = fatal {
+        return Err(message);
+    }
+    if let Some(shared) = shared {
+        end_session(&shared, saving);
+    }
+    Ok(())
+}
+
+/// Where the log goes and the recovery session, both in the state dir.
+#[derive(Debug)]
+pub(crate) struct StateFiles {
+    pub(crate) log: Option<PathBuf>,
+    pub(crate) recovery: Option<Arc<Shared>>,
+}
+
+/// A quit removes the session's recovery files, unless a save was cut
+/// short: then they stay, brought up to date, for the next start.
+fn end_session(shared: &Shared, saving: bool) {
+    if !saving {
+        shared.quit();
+        return;
+    }
+    match shared.keep() {
+        Ok(kept) => info!("a save was still running, {kept} documents kept for recovery"),
+        Err(err) => warn!("cannot write recovery files: {err}"),
+    }
 }
 
 /// The system clipboard on a Wayland connection of its own; without one
@@ -194,6 +236,13 @@ enum Outcome {
     Saved(SaveDone),
     Checked(Vec<Checked>),
     Clipboard(ClipboardEvent),
+    RecoveryWritten(WriteDone),
+    /// Documents crashed sessions left; `manual` for `:recover`.
+    Scanned {
+        manual: bool,
+        found: Vec<Recovered>,
+    },
+    Restored(Restored),
 }
 
 impl From<ClipboardEvent> for Outcome {
@@ -224,6 +273,13 @@ struct App {
     clipboard: Clipboard,
     /// The system paste input waits for, and when it gives up.
     paste_deadline: Option<(u64, Instant)>,
+    recovery: Recovery,
+    /// What the last scan found, for the answer to the offer.
+    found: Vec<Recovered>,
+    /// A scan result waiting for the start-up file's open result.
+    held_offer: Option<Vec<Recovered>>,
+    /// The file named on the command line is still being read.
+    opening: bool,
 }
 
 /// What the window was last told about the input method.
@@ -292,6 +348,11 @@ impl App {
             }
             Outcome::Opened { path, result } => {
                 self.disk.opened(&mut self.editor, path, result);
+                if std::mem::take(&mut self.opening)
+                    && let Some(found) = self.held_offer.take()
+                {
+                    self.offer(found);
+                }
                 self.redraw_soon();
             }
             Outcome::Saved(done) => {
@@ -316,6 +377,202 @@ impl App {
             Outcome::Clipboard(ClipboardEvent::Disconnected) => {
                 self.editor.set_clipboard_available(false);
             }
+            Outcome::RecoveryWritten(done) => {
+                if let Some(message) = self.recovery.finish(done) {
+                    self.editor.set_message(message);
+                    self.redraw_soon();
+                }
+            }
+            Outcome::Scanned { manual, found } => {
+                if !manual && self.opening {
+                    self.held_offer = Some(found).filter(|found| !found.is_empty());
+                } else if manual || !found.is_empty() {
+                    self.offer(found);
+                }
+                self.redraw_soon();
+            }
+            Outcome::Restored(restored) => {
+                self.restored(restored);
+                self.redraw_soon();
+            }
+        }
+    }
+
+    /// Looks for crashed sessions' documents on a worker.
+    fn scan_recovery(&mut self, manual: bool) {
+        let Some(shared) = self.recovery.shared() else {
+            if manual {
+                self.editor.offer_recovery(&[]);
+            }
+            return;
+        };
+        let root = shared.root().to_path_buf();
+        let own = shared.name().to_owned();
+        let started = self.workers.blocking(
+            move || Outcome::Scanned {
+                manual,
+                found: recovery::scan(&root, &own),
+            },
+            move |_| Outcome::Scanned {
+                manual,
+                found: Vec::new(),
+            },
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+        }
+    }
+
+    fn offer(&mut self, found: Vec<Recovered>) {
+        let names: Vec<String> = found.iter().map(Recovered::name).collect();
+        if !found.is_empty() {
+            info!("{} unsaved documents from a crash", found.len());
+        }
+        self.found = found;
+        self.editor.offer_recovery(&names);
+    }
+
+    /// The answer to the offer: restore on a worker, or remove the files.
+    fn recover(&mut self, restore: bool) {
+        let found = std::mem::take(&mut self.found);
+        if found.is_empty() {
+            return;
+        }
+        if !restore {
+            info!("discarding {} recovered documents", found.len());
+            let files: Vec<PathBuf> = found.into_iter().map(|r| r.file).collect();
+            let started = workers::detached(move || {
+                if let Err(err) = recovery::retire(&files) {
+                    warn!("cannot remove recovery files: {err}");
+                }
+            });
+            if let Err(message) = started {
+                warn!("{message}");
+            }
+            return;
+        }
+        let open: BTreeMap<PathBuf, OpenDoc> = found
+            .iter()
+            .filter_map(|recovered| {
+                let path = recovered.header.path.clone()?;
+                let id = self.editor.document_at(&path)?;
+                let doc = self.editor.document(id).ok()?;
+                let open = OpenDoc {
+                    id,
+                    version: doc.version(),
+                    text: doc.text().clone(),
+                };
+                Some((path, open))
+            })
+            .collect();
+        let started = self.workers.blocking(
+            move || Outcome::Restored(recovery::restore(found, &open)),
+            |message| {
+                Outcome::Restored(Restored {
+                    failures: vec![format!("cannot restore: {message}")],
+                    ..Restored::default()
+                })
+            },
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+            self.editor.set_message(message);
+        }
+    }
+
+    /// Opens the restored documents; their files go once this session
+    /// wrote them.
+    fn restored(&mut self, restored: Restored) {
+        let mut notes = restored.failures;
+        let mut retire = restored.saved_files;
+        let mut count = 0;
+        for item in restored.items {
+            let name = item.path.as_deref().map_or_else(
+                || "[scratch]".to_owned(),
+                |path| {
+                    path.file_name()
+                        .unwrap_or(path.as_os_str())
+                        .to_string_lossy()
+                        .into_owned()
+                },
+            );
+            let mut document = None;
+            let mut failed = None;
+            for (n, step) in item.steps.iter().enumerate() {
+                let rebased = match item.open {
+                    Some((id, version)) if n == 0 && !self.editor.is_current(id, version) => self
+                        .editor
+                        .document(id)
+                        .ok()
+                        .map(|doc| file_io::diff(doc.text(), &step.text)),
+                    _ => None,
+                };
+                let changes = rebased.as_ref().unwrap_or(&step.changes);
+                match self.editor.restore(
+                    item.path.clone(),
+                    item.base.clone(),
+                    changes,
+                    item.encoding,
+                ) {
+                    Ok(id) => document = Some(id),
+                    Err(err) => {
+                        failed = Some(err);
+                        break;
+                    }
+                }
+            }
+            if let Some(err) = failed {
+                warn!("cannot restore {name}: {err}");
+                notes.push(format!("cannot restore {name}: {err}"));
+                continue;
+            }
+            if let Some(id) = document {
+                self.disk.restored(id, item.stamp);
+                count += 1;
+            }
+            notes.extend(item.notes);
+            retire.extend(item.files);
+        }
+        info!(
+            "restored {count} documents, {} already saved",
+            restored.saved
+        );
+        let mut parts = Vec::new();
+        match count {
+            0 => {}
+            1 => parts.push("restored 1 document".to_owned()),
+            n => parts.push(format!("restored {n} documents")),
+        }
+        if restored.saved > 0 {
+            parts.push(format!("{} were already saved", restored.saved));
+        }
+        parts.extend(notes);
+        if parts.is_empty() {
+            parts.push("nothing to recover".to_owned());
+        }
+        self.editor.set_message(parts.join("; "));
+        self.recovery.restored(retire, Instant::now());
+        self.recovery.sync(&self.editor, Instant::now(), false);
+    }
+
+    /// Starts the writer when its time has come.
+    fn write_recovery(&mut self, now: Instant) {
+        if self.recovery.deadline().is_none_or(|at| at > now) {
+            return;
+        }
+        let Some(job) = self.recovery.start() else {
+            return;
+        };
+        let unstarted = job.clone();
+        let panicked = job.clone();
+        let started = self.workers.blocking(
+            move || Outcome::RecoveryWritten(job.run()),
+            move |message| Outcome::RecoveryWritten(panicked.failed(&message)),
+        );
+        if let Err(message) = started
+            && let Some(message) = self.recovery.finish(unstarted.failed(&message))
+        {
+            self.editor.set_message(message);
         }
     }
 
@@ -387,6 +644,8 @@ impl App {
                     Ok(()) => self.paste_deadline = Some((seq, Instant::now() + PASTE_TIMEOUT)),
                     Err(error) => self.pasted(seq, target, Err(error)),
                 },
+                Request::ScanRecovery => self.scan_recovery(true),
+                Request::Recover { restore } => self.recover(restore),
             }
         }
     }
@@ -516,6 +775,7 @@ impl App {
 
     fn after_input(&mut self, now: Instant) {
         self.requests();
+        self.recovery.sync(&self.editor, now, true);
         self.key_at.get_or_insert(now);
         self.blink.on_input(now);
         let Some(running) = &self.running else {
@@ -637,6 +897,7 @@ impl ApplicationHandler<Wake> for App {
         for outcome in self.workers.take() {
             self.finished(event_loop, outcome);
         }
+        self.recovery.sync(&self.editor, Instant::now(), false);
         self.settle_quit(event_loop);
     }
 
@@ -707,8 +968,9 @@ impl ApplicationHandler<Wake> for App {
         {
             running.window.request_redraw();
         }
+        self.write_recovery(now);
         let paste = self.paste_deadline.map(|(_, at)| at);
-        let deadline = [self.blink.next_deadline(), paste]
+        let deadline = [self.blink.next_deadline(), paste, self.recovery.deadline()]
             .into_iter()
             .flatten()
             .min();

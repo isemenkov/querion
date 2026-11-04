@@ -7,6 +7,7 @@ mod file;
 mod keys;
 mod log_file;
 mod paths;
+mod recovery;
 mod sample;
 #[cfg(test)]
 mod test_dir;
@@ -16,13 +17,15 @@ use std::env;
 use std::ffi::OsString;
 use std::path::{self, PathBuf};
 use std::process;
+use std::thread;
 use std::time::Instant;
 
 use glyph_editor::Editor;
 use log::{LevelFilter, Log, debug, error, info, warn};
 
-use crate::log_file::{FileLogger, StderrLogger};
+use crate::log_file::{FileLogger, PanicLog, StderrLogger};
 use crate::paths::{Paths, PathsError};
+use crate::recovery::Shared;
 
 const USAGE: &str = "usage: glyph [--] [FILE]";
 
@@ -43,7 +46,12 @@ fn main() {
         }
     };
     let paths = Paths::resolve(|name| env::var_os(name));
-    let (env_level, log_path) = init_logging(&paths);
+    let (env_level, log_path, panic_log) = init_logging(&paths);
+    let shared = paths
+        .as_ref()
+        .ok()
+        .map(|paths| Shared::new(paths.recovery_dir()));
+    recovery::install_hook(shared.clone(), panic_log, thread::current().id());
     let mut editor = Editor::with_builtin_commands();
     let loaded = config_files::load(
         paths.as_ref().ok().map(|paths| paths.config.as_path()),
@@ -82,13 +90,36 @@ fn main() {
         editor,
         loaded.keymap,
         file,
-        log_path,
+        app::StateFiles {
+            log: log_path,
+            recovery: shared.clone(),
+        },
     );
     if let Err(message) = run {
         error!("{message}");
         eprintln!("glyph: {message}");
+        keep_for_recovery(shared.as_deref());
         log::logger().flush();
         process::exit(1);
+    }
+}
+
+/// After a fatal error: writes what the snapshot has not written yet and
+/// keeps the session's files for the next start.
+fn keep_for_recovery(recovery: Option<&Shared>) {
+    let Some(shared) = recovery else {
+        return;
+    };
+    match shared.keep() {
+        Ok(0) => {}
+        Ok(kept) => {
+            info!("{kept} unsaved documents kept for recovery");
+            eprintln!("glyph: unsaved changes kept for recovery");
+        }
+        Err(err) => {
+            error!("cannot write recovery files: {err}");
+            eprintln!("glyph: cannot write recovery files: {err}");
+        }
     }
 }
 
@@ -114,9 +145,11 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Option<PathBuf
 }
 
 /// Starts logging at the `GLYPH_LOG` level or `info`; returns the
-/// `GLYPH_LOG` level if it names one, and the log file unless logging
-/// went to stderr.
-fn init_logging(paths: &Result<Paths, PathsError>) -> (Option<LevelFilter>, Option<PathBuf>) {
+/// `GLYPH_LOG` level if it names one, and the log file and its panic
+/// writer unless logging went to stderr.
+fn init_logging(
+    paths: &Result<Paths, PathsError>,
+) -> (Option<LevelFilter>, Option<PathBuf>, Option<PanicLog>) {
     let (env_level, bad_level) = match log_file::parse_level(env::var_os("GLYPH_LOG").as_deref()) {
         Ok(level) => (level, None),
         Err(value) => (None, Some(value)),
@@ -125,9 +158,12 @@ fn init_logging(paths: &Result<Paths, PathsError>) -> (Option<LevelFilter>, Opti
         Ok(paths) => open_log_file(paths),
         Err(error) => Err(error.to_string()),
     };
-    let (logger, log_path): (Box<dyn Log>, Result<PathBuf, String>) = match opened {
-        Ok((logger, path)) => (Box::new(logger), Ok(path)),
-        Err(reason) => (Box::new(StderrLogger), Err(reason)),
+    let (logger, log_path, panic_log): (Box<dyn Log>, Result<PathBuf, String>, _) = match opened {
+        Ok((logger, path)) => {
+            let panic_log = logger.panic_log();
+            (Box::new(logger), Ok(path), Some(panic_log))
+        }
+        Err(reason) => (Box::new(StderrLogger), Err(reason), None),
     };
     if log::set_boxed_logger(logger).is_ok() {
         log::set_max_level(env_level.unwrap_or(LevelFilter::Info));
@@ -147,7 +183,7 @@ fn init_logging(paths: &Result<Paths, PathsError>) -> (Option<LevelFilter>, Opti
             info!("glyph {} started", env!("CARGO_PKG_VERSION"));
         }
     }
-    (env_level, log_path.ok())
+    (env_level, log_path.ok(), panic_log)
 }
 
 fn open_log_file(paths: &Paths) -> Result<(FileLogger, PathBuf), String> {

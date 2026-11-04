@@ -10,7 +10,7 @@ use glyph_core::{ChangeSet, Edit, Range, Revision, Rope, RopeSlice, Selection, T
 use crate::command::{Command, Context, Invocation, Registry};
 use crate::commands::{self, Placement};
 use crate::cursor;
-use crate::document::{Document, DocumentId, FileText, detect_line_ending};
+use crate::document::{Document, DocumentId, Encoding, FileText, detect_line_ending};
 use crate::error::EditorError;
 use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::keymap::Keymap;
@@ -69,6 +69,8 @@ pub struct Editor {
     requests: Vec<Request>,
     message: Option<String>,
     prompt: Option<Prompt>,
+    /// The recovery question, waiting for an open prompt to close.
+    offer: Option<String>,
     history: VecDeque<String>,
     registers: Registers,
     waiting: Option<Waiting>,
@@ -104,6 +106,7 @@ impl Editor {
             requests: Vec::new(),
             message: None,
             prompt: None,
+            offer: None,
             history: VecDeque::new(),
             registers: Registers::default(),
             waiting: None,
@@ -389,6 +392,34 @@ impl Editor {
 
     pub fn close_prompt(&mut self) {
         self.prompt = None;
+        self.open_offer();
+    }
+
+    /// Asks whether to restore the documents named, now or as soon as the
+    /// open prompt closes; without names says there is nothing to recover.
+    pub fn offer_recovery(&mut self, names: &[String]) {
+        let Some(first) = names.first() else {
+            self.offer = None;
+            self.set_message("nothing to recover");
+            return;
+        };
+        let question = match names.len() {
+            1 => format!("1 unsaved document from a crash: {first}. Restore? y/n, esc later"),
+            n => format!(
+                "{n} unsaved documents from a crash: {first} and {} more. Restore? y/n, esc later",
+                n - 1
+            ),
+        };
+        self.offer = Some(question);
+        self.open_offer();
+    }
+
+    fn open_offer(&mut self) {
+        if self.prompt.is_none()
+            && let Some(question) = self.offer.take()
+        {
+            self.open_prompt(Prompt::new(PromptKind::Recover, question));
+        }
     }
 
     /// Accepted `:` lines of this session, oldest first.
@@ -612,6 +643,7 @@ impl Editor {
         }
         let result = self.dispatch_key(press, now);
         self.offer_primary();
+        self.open_offer();
         result
     }
 
@@ -621,6 +653,10 @@ impl Editor {
             return match kind {
                 PromptKind::Command => self.command_key(press, now),
                 PromptKind::Quit { save } => self.quit_key(press, save),
+                PromptKind::Recover => {
+                    self.recover_key(press);
+                    Ok(())
+                }
             };
         }
         match self.pending.feed(&self.keymap, self.mode, press) {
@@ -849,6 +885,92 @@ impl Editor {
             }
         }
         Ok(())
+    }
+
+    fn recover_key(&mut self, press: &KeyPress) {
+        for key in std::iter::once(press.key).chain(press.fallback) {
+            let plain = key.mods.is_empty();
+            match key.code {
+                KeyCode::Char('y') if plain => {
+                    self.prompt = None;
+                    self.request(Request::Recover { restore: true });
+                }
+                KeyCode::Char('n') if plain => {
+                    self.prompt = None;
+                    self.request(Request::Recover { restore: false });
+                }
+                KeyCode::Esc if plain => self.prompt = None,
+                KeyCode::Char('c') if key.mods == Modifiers::CTRL => self.prompt = None,
+                _ => continue,
+            }
+            return;
+        }
+    }
+
+    /// Restores a document a crashed session left: opens `base` at `path`,
+    /// or takes the document already open there, and applies `changes`
+    /// as one sealed revision, so undo brings `base` back. A new document
+    /// reads modified against `base` and takes `encoding`. The document is
+    /// shown in the focused view; views on it settle in the mode.
+    ///
+    /// # Errors
+    ///
+    /// `ReadOnly` for a read-only document open at `path`; `History` if
+    /// `changes` does not fit the text. Nothing changes then.
+    pub fn restore(
+        &mut self,
+        path: Option<PathBuf>,
+        base: FileText,
+        changes: &ChangeSet,
+        encoding: Encoding,
+    ) -> Result<DocumentId, EditorError> {
+        let tx = Transaction::new(changes.clone());
+        let now = Instant::now();
+        let open = path.as_deref().and_then(|path| self.document_at(path));
+        let Some(id) = open else {
+            let mut doc = Document::from_file(base, path);
+            doc.encoding = encoding;
+            doc.history
+                .apply(&tx, &Selection::point(0), &mut doc.rope, now)?;
+            doc.history.seal();
+            if !changes.is_identity() {
+                doc.version += 1;
+            }
+            let id = DocumentId(self.next_document);
+            self.next_document += 1;
+            self.documents.insert(id, doc);
+            self.show(id);
+            return Ok(id);
+        };
+        let before = self
+            .views
+            .values()
+            .find(|view| view.document == id)
+            .map_or_else(|| Selection::point(0), |view| view.selection.clone());
+        let doc = self.writable(id)?;
+        doc.history.seal();
+        doc.history.apply(&tx, &before, &mut doc.rope, now)?;
+        doc.history.seal();
+        if !changes.is_identity() {
+            doc.version += 1;
+        }
+        let last = doc.rope.len_lines() - 1;
+        let ids: Vec<ViewId> = self
+            .views
+            .iter()
+            .filter(|(_, view)| view.document == id)
+            .map(|(&view, _)| view)
+            .collect();
+        for view in ids {
+            if let Some(v) = self.views.get_mut(&view) {
+                v.selection = v.selection.map(changes);
+                v.top = v.top.min(last);
+            }
+            self.settle_view(view);
+        }
+        self.show_document(id)?;
+        self.scroll_to_cursor(self.focused);
+        Ok(id)
     }
 
     /// Typed text: into the `:` line while one is open; else in insert

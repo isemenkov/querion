@@ -1,6 +1,7 @@
 use std::fmt;
 use std::fs::{self, File, Metadata, OpenOptions, Permissions};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
 use std::path::{Path, PathBuf};
 use std::process;
@@ -44,6 +45,8 @@ impl Stamp {
 pub(crate) struct Loaded {
     pub(crate) file: FileText,
     pub(crate) stamp: Stamp,
+    /// Names of temp files an interrupted save left beside the file.
+    pub(crate) stale: Vec<String>,
 }
 
 /// Reads a regular file. The text loses its byte order mark; invalid
@@ -84,7 +87,53 @@ pub(crate) fn read(path: &Path) -> io::Result<Loaded> {
         },
         read_only,
     };
-    Ok(Loaded { file, stamp })
+    Ok(Loaded {
+        file,
+        stamp,
+        stale: stale_temps(path),
+    })
+}
+
+/// The temp files `.<name>.glyph-<pid>-<n>` beside the file at `path`
+/// whose process is gone, sorted. Only the file's name and `/proc` are
+/// looked at; a pid from another PID namespace may read as gone.
+pub(crate) fn stale_temps(path: &Path) -> Vec<String> {
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let name = name.to_string_lossy();
+    let own = process::id();
+    let mut stale: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let temp = entry.file_name();
+            let pid = temp_pid(name.as_bytes(), temp.as_bytes())?;
+            let gone = pid != own && !Path::new(&format!("/proc/{pid}")).exists();
+            gone.then(|| temp.to_string_lossy().into_owned())
+        })
+        .collect();
+    stale.sort();
+    stale
+}
+
+/// The pid in `temp` when it is a save temp name for the file `name`, as
+/// `create_temp` makes them.
+fn temp_pid(name: &[u8], temp: &[u8]) -> Option<u32> {
+    let rest = temp
+        .strip_prefix(b".")?
+        .strip_prefix(name)?
+        .strip_prefix(b".glyph-")?;
+    let digits = |part: &[u8]| !part.is_empty() && part.iter().all(u8::is_ascii_digit);
+    let dash = rest.iter().position(|&b| b == b'-')?;
+    let (pid, n) = (&rest[..dash], &rest[dash + 1..]);
+    if !digits(pid) || !digits(n) {
+        return None;
+    }
+    std::str::from_utf8(pid).ok()?.parse().ok()
 }
 
 /// The whole file again with U+FFFD for invalid sequences.
@@ -583,6 +632,63 @@ mod tests {
             .err()
             .map(|err| err.kind());
         assert_eq!(missing, Some(io::ErrorKind::NotFound));
+    }
+
+    #[test]
+    fn temp_names_are_parsed() {
+        assert_eq!(temp_pid(b"a.txt", b".a.txt.glyph-12-0"), Some(12));
+        assert_eq!(
+            temp_pid(b"a.txt", b".a.txt.glyph-4294967295-77"),
+            Some(u32::MAX)
+        );
+        for other in [
+            &b"a.txt"[..],
+            b".a.txt",
+            b".a.txt.glyph-",
+            b".a.txt.glyph-12",
+            b".a.txt.glyph-12-",
+            b".a.txt.glyph--1",
+            b".a.txt.glyph-+1-0",
+            b".a.txt.glyph-1-x",
+            b".b.txt.glyph-12-0",
+            b".a.txt.glyph-99999999999-0",
+            b"a.txt.glyph-12-0",
+        ] {
+            assert_eq!(
+                temp_pid(b"a.txt", other),
+                None,
+                "{}",
+                String::from_utf8_lossy(other)
+            );
+        }
+    }
+
+    #[test]
+    fn stale_temps_of_dead_processes_are_listed() {
+        let dir = TestDir::new("stale");
+        let path = dir.path().join("a.txt");
+        write(&path, b"a");
+        let dead = (1..u32::MAX)
+            .map(|n| u32::MAX - n)
+            .find(|pid| !Path::new(&format!("/proc/{pid}")).exists())
+            .unwrap_or(u32::MAX);
+        let own = process::id();
+        for name in [
+            format!(".a.txt.glyph-{dead}-3"),
+            format!(".a.txt.glyph-{own}-0"),
+            format!(".b.txt.glyph-{dead}-0"),
+            "other".to_owned(),
+        ] {
+            write(&dir.path().join(name), b"x");
+        }
+        let stale_name = format!(".a.txt.glyph-{dead}-3");
+        assert_eq!(stale_temps(&path), std::slice::from_ref(&stale_name));
+        let loaded = read(&path).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(loaded.stale, [stale_name]);
+        assert_eq!(
+            stale_temps(&dir.path().join("missing")),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

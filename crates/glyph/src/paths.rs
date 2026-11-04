@@ -45,6 +45,11 @@ impl Paths {
         self.state.join("glyph.log")
     }
 
+    /// Where sessions keep copies of unsaved documents.
+    pub(crate) fn recovery_dir(&self) -> PathBuf {
+        self.state.join("recovery")
+    }
+
     pub(crate) fn ensure_state_dir(&self) -> io::Result<()> {
         create_private_dir(&self.state)
     }
@@ -258,6 +263,14 @@ mod tests {
         assert_eq!(
             paths("/c", "/s/glyph", "/k").log_file(),
             PathBuf::from("/s/glyph/glyph.log")
+        );
+    }
+
+    #[test]
+    fn recovery_dir_is_in_the_state_dir() {
+        assert_eq!(
+            paths("/c", "/s/glyph", "/k").recovery_dir(),
+            PathBuf::from("/s/glyph/recovery")
         );
     }
 

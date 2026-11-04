@@ -4,7 +4,8 @@ Where Glyph keeps its files and how it logs. Lives in the binary
 (`crates/glyph`): it reads the environment and writes files, which pure
 crates do not. Opening and saving files came with
 [change 021](../plans/changes/021-open-and-save.md) (S13), recovery
-files and the panic hook come with S16. Introduced by
+files and the panic hook with
+[change 024](../plans/changes/024-crash-recovery.md) (S16). Introduced by
 [change 002](../plans/changes/002-logging-and-paths.md).
 
 ## Paths
@@ -92,6 +93,12 @@ it.
   it; any other error is the message `cannot open <path>: <reason>` and
   the scratch stays. A read-only file says `<name> is read-only:
   <reason>`.
+- Stale save temps (change 024): `read` also lists the
+  `.<name>.glyph-<pid>-<n>` files beside the file (the target of a
+  symlink) whose `/proc/<pid>` is gone, not counting Glyph's own pid.
+  `Disk::opened` logs each at `warn` and shows `<name> has a copy left
+  by an interrupted save: <temp name>`. They are never deleted: an
+  interrupted in-place save leaves its temp as the only full copy.
 
 ## Saving
 
@@ -199,14 +206,119 @@ save started on since:
   change on disk: a no-op reload for an unmodified document, a false
   conflict for a modified one.
 - A save running when the window is closed twice is not waited for;
-  the original survives the rename and a temp file may stay (S16
-  cleans stale temp files). A single close or `:quit` waits for it
-  ([concurrency.md](concurrency.md)).
+  the original survives the rename and a temp file may stay, reported
+  on the next open of the file (above). A single close or `:quit`
+  waits for it ([concurrency.md](concurrency.md)).
 - A check result for a path a document left by `:write <path>` is
   dropped; the next focus checks the new path.
 - Only focus gain checks the disk; no `notify` watching.
 - One changed region per reload: a reload with several changes moves
   cursors between them to the end of the replaced span.
+
+## Crash recovery
+
+Change [024](../plans/changes/024-crash-recovery.md),
+`crates/glyph/src/recovery.rs`. Unsaved text survives a panic, a fatal
+error and, up to the last pause, a kill.
+
+**Session.** `<state dir>/recovery/<start-ms>-<pid>/` (`Paths::
+recovery_dir`), made on the first write: built as
+`.<start-ms>-<pid>.new/` (mode `0700`) with a `lock` file (`0600`)
+locked by `File::try_lock` (`flock`), then renamed into place, so a
+scan never sees a session dir whose lock is not held. The lock lives
+as long as the process; the kernel drops it on any death. One
+`<document id>.txt` per modified document, mode `0600`.
+
+**File format.** One file keeps header and text consistent under the
+rename:
+
+```text
+glyph-recovery 1
+path /home/u/notes%20%25.txt     (or: path -)
+encoding UTF-8                    (or: UTF-8 BOM)
+written-ms 1762250103123
+
+<the text, raw, without a BOM>
+```
+
+The path is percent-encoded: bytes outside printable ASCII, `%`
+itself, and a lone `-` (which means no path), so non-UTF-8 paths are
+exact. A header that does not parse is refused.
+
+**Snapshot.** `Shared` (one `Arc`, made in `main`) holds the session
+and an `Arc<Mutex<Vec<Entry>>>`: per modified, writable document its
+id, path, encoding, version, a rope clone and whether the session's
+file holds that version. `Recovery` on the UI thread rebuilds the list
+after each input and each batch of worker results, outside the lock
+(rope clones are a few `Arc` bumps), and swaps it in with one
+assignment when something changed.
+
+**Writer.** A blocking job writes the documents whose version is
+unwritten (temp `.<id>.txt.<pid>-<n>`, write, `sync_all`, rename,
+directory `sync_all`; the temp removed on failure) and removes the
+files of documents saved, undone to the saved revision or closed.
+Only the temp's creation and the rename hold the session lock. Timing
+(`recovery::due`): 4 s after the last input once something is
+unwritten, at most 60 s after the first unwritten change, at once for
+restored documents; none while a job runs, so changes during one wait
+for the next deadline; none with everything written, so an idle Glyph
+never wakes. A failure logs at `warn` and shows `cannot write recovery
+files: <error>` once per session; the next try waits for input, and a
+document that failed with `StorageFull` waits for its next change, so
+recovery never fills the disk `:w` needs.
+
+**Panic hook** (`recovery::install_hook`, installed in `main` right
+after logging): on the UI thread it first writes the snapshot's
+unwritten documents (the snapshot with `try_lock`, a poisoned one
+recovered; the session lock waited for at most 2 s); then on any
+thread it logs `thread '<name>' panicked at <file:line:col>: <message>`
+with `; N unsaved documents kept for recovery` and a forced backtrace,
+at `error`, through `PanicLog`, which shares the logger's file and
+uses `try_lock`; with the lock held (a panic inside the logger) or no
+log file the line goes to stderr. Then the default hook runs. Worker
+panics are logged but write nothing: they are caught and the editor
+goes on. Text comes first, the log line second: a panic inside
+`FileLogger::log` holds its mutex, and `log::error!` there would hang.
+
+**Fatal exit.** When `app::run` ends with an error (display or GPU
+lost, event loop failure), `main` writes the unwritten documents
+synchronously, keeps the dir and prints `unsaved changes kept for
+recovery` when there were any.
+
+**Quit.** `:quit`, `:quit!` and closing the window remove the
+session's dir after `Workers` are dropped; nothing is written after
+that. A quit with a save still running (second window close) writes
+what is unwritten and keeps the dir for the next start.
+
+**Scan and offer.** At start and on `:recover` a blocking job lists
+the session dirs (dot names and this session skipped) whose `lock`
+`try_lock` gets: they are dead. Only headers are read. Dead dirs
+without documents are removed silently; an unreadable file is logged
+at `warn`, left on disk and not offered. At start the offer waits for
+the start-up file's open result, so restoring that file meets its open
+document; it opens behind any open prompt
+([editing-model.md](editing-model.md#prompt)). `esc` keeps the files;
+`:recover` or the next start offers them again.
+
+**Restore** (`y`). A blocking job reads the texts, groups them by path
+(oldest `written-ms` first) and diffs each against the one before
+(`file::diff`), the first against the file at the path now, or the
+document open there. Back on the UI thread `Editor::restore` applies
+each as one sealed edit, so the document reads modified, `:w` saves
+the recovered text and `u` shows the disk text; `Disk::restored` takes
+the file's stamp, so `:w` checks the file as for any open document.
+Message: `restored <n> documents`, then as they apply `<n> were
+already saved` (text equal to the file: not opened), `<name> changed
+on disk after the crash` (mtime newer than `written-ms`), `<name> is
+<why> on disk, restored over empty text` or `cannot read <name>:
+<error>, restored over empty text` (base unreadable or read-only), and
+`cannot restore <name>: <error>` (unreadable text, or a read-only
+document open at the path). Restored documents are written to this
+session at once; the dead sessions' files go only after that write is
+synced, so a second crash in between loses nothing.
+
+**Discard** (`n`) removes the offered files, and each dead dir left
+with nothing but its lock.
 
 ## Logging
 
@@ -257,6 +369,14 @@ mode ([render.md](render.md#frame-pacing)); unset or empty means `Fifo`.
 
 ## Open risks
 
+- Recovery locks rely on `flock`; on an NFS home shared between hosts a
+  live session on another host can look dead and be offered.
+- `/proc/<pid>` across PID namespaces (a container and the host sharing
+  a directory) can call a live save's temp stale; it only produces a
+  message.
+- A writer pass rewrites a whole document: a 1 GB document costs 1 GB
+  of I/O per pause. Not measured yet; if it hurts, large documents get
+  only the 60 s rule.
 - Writes hit the file on the calling thread (the UI thread later). Fine
   at current volume; if a change logs per keystroke or frame, move
   writes to a logger thread.
@@ -267,6 +387,8 @@ mode ([render.md](render.md#frame-pacing)); unset or empty means `Fifo`.
 
 | Item | Where |
 |---|---|
-| Panic hook logging the panic, recovery files, stale temp files | S16 |
+| Signal handlers (`SIGTERM`, `SIGHUP`): need `unsafe` or `signal-hook`; the 4 s writer bounds the loss meanwhile | Later change |
+| Config keys for the recovery delays or to turn recovery off | Later change |
+| Removing stale save temps automatically | Later change |
 | Encodings other than UTF-8 | Later change |
 | `tracing` with profiling | S35 |

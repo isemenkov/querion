@@ -4,7 +4,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use glyph_config::LogLevel;
@@ -16,7 +16,7 @@ pub(crate) const MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) struct FileLogger {
     path: PathBuf,
     max_bytes: u64,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
 }
 
 #[derive(Debug)]
@@ -34,8 +34,15 @@ impl FileLogger {
         Ok(Self {
             path,
             max_bytes,
-            state: Mutex::new(state),
+            state: Arc::new(Mutex::new(state)),
         })
+    }
+
+    /// A writer to the same file for the panic hook.
+    pub(crate) fn panic_log(&self) -> PanicLog {
+        PanicLog {
+            state: Arc::clone(&self.state),
+        }
     }
 
     fn write_line(&self, line: &str) {
@@ -67,6 +74,45 @@ impl Log for FileLogger {
     fn flush(&self) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = state.file.flush();
+    }
+}
+
+/// Writes `error` lines to the logger's file without waiting: a panic
+/// inside `FileLogger::log` holds its lock, and waiting would hang. A line
+/// is skipped while the lock is held or poisoned. No rotation.
+#[derive(Debug, Clone)]
+pub(crate) struct PanicLog {
+    state: Arc<Mutex<State>>,
+}
+
+impl PanicLog {
+    /// False when the line was skipped.
+    pub(crate) fn error(&self, target: &str, message: &str) -> bool {
+        let mut state = match self.state.try_lock() {
+            Ok(state) => state,
+            Err(TryLockError::Poisoned(_) | TryLockError::WouldBlock) => return false,
+        };
+        let line = format_line(
+            SystemTime::now(),
+            Level::Error,
+            process::id(),
+            target,
+            &format_args!("{message}"),
+        );
+        let written = state.file.write_all(line.as_bytes()).is_ok();
+        if written {
+            state.size = state
+                .size
+                .saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
+        }
+        let _ = state.file.flush();
+        written
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _held = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        f()
     }
 }
 
@@ -449,6 +495,37 @@ mod tests {
         }
         assert_eq!(read(&dir.previous()), "0123456789");
         assert_eq!(read(&dir.log()), "new\n");
+    }
+
+    #[test]
+    fn the_panic_log_writes_to_the_same_file() {
+        let dir = TempDir::new();
+        let logger = FileLogger::open(dir.log(), MAX_BYTES).unwrap_or_else(|e| panic!("{e}"));
+        logger.write_line("a\n");
+        let panic_log = logger.panic_log();
+        assert!(panic_log.error("glyph::panic", "boom\nat x"));
+        logger.write_line("b\n");
+        let text = read(&dir.log());
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.first(), Some(&"a"));
+        assert!(lines[1].ends_with(&format!(" ERROR {} glyph::panic: boom", process::id())));
+        assert_eq!(lines[2..], ["at x", "b"]);
+    }
+
+    #[test]
+    fn the_panic_log_skips_a_held_or_poisoned_lock() {
+        let dir = TempDir::new();
+        let logger = FileLogger::open(dir.log(), MAX_BYTES).unwrap_or_else(|e| panic!("{e}"));
+        let panic_log = logger.panic_log();
+        assert!(!panic_log.hold(|| panic_log.error("t", "held")));
+        let other = logger.panic_log();
+        let joined = std::thread::spawn(move || {
+            other.hold(|| panic!("poison"));
+        })
+        .join();
+        assert!(joined.is_err());
+        assert!(!panic_log.error("t", "poisoned"));
+        assert_eq!(read(&dir.log()), "");
     }
 
     #[test]

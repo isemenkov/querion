@@ -16,6 +16,9 @@ pub enum PromptKind {
     /// Whether to quit with unsaved documents; `save` is false when one of
     /// them cannot be saved, so `y` is not offered.
     Quit { save: bool },
+    /// Whether to restore the documents a crashed session left: `y`
+    /// restores, `n` discards, `esc` keeps them for later.
+    Recover,
 }
 
 /// One line of input read in the minibuffer: a label, the text typed after

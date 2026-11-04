@@ -33,7 +33,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 5] = [
+const TYPED: [TypedCommand; 6] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -73,6 +73,14 @@ const TYPED: [TypedCommand; 5] = [
         args: ArgKind::None,
         bang: false,
         run: log,
+    },
+    TypedCommand {
+        name: "recover",
+        aliases: &[],
+        doc: "Look for unsaved documents a crash left and offer to restore them.",
+        args: ArgKind::None,
+        bang: false,
+        run: recover,
     },
 ];
 
@@ -159,6 +167,12 @@ fn log(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
     Ok(())
 }
 
+#[allow(clippy::unnecessary_wraps)]
+fn recover(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+    ctx.request(Request::ScanRecovery);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +210,7 @@ mod tests {
             ("wq", "write-quit"),
             ("write-quit", "write-quit"),
             ("log", "log"),
+            ("recover", "recover"),
         ] {
             assert_eq!(find(name).map(|c| c.name), Some(found), "{name}");
         }

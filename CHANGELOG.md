@@ -4,6 +4,21 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.21] - 2026-11-04 (untagged)
+
+### Added
+
+- Recovery files: modified documents are copied to
+  `$XDG_STATE_HOME/glyph/recovery/` 4 s after the last key (at most
+  every 60 s while typing), at once when Glyph panics on its UI thread
+  or stops on a fatal error, and removed on quit.
+- Panics are logged at `error` with the thread, place, message and a
+  backtrace, without hanging when the logger itself panicked.
+- On start, and with `:recover`, Glyph offers what a crashed session
+  left: `y` restores (the document reads modified, `u` shows the file's
+  text), `n` discards, `esc` keeps the files for later.
+- Opening a file reports a copy an interrupted save left beside it.
+
 ## [0.1.20] - 2026-11-04 (untagged)
 
 ### Added

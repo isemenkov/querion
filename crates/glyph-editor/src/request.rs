@@ -46,6 +46,13 @@ pub enum Request {
         target: SelectionTarget,
         seq: u64,
     },
+    /// Look for documents crashed sessions left and offer them.
+    ScanRecovery,
+    /// The answer to the recovery offer: restore the documents, or
+    /// discard them.
+    Recover {
+        restore: bool,
+    },
 }
 
 /// Why a system paste brought no text.
