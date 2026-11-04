@@ -48,3 +48,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [023](plans/changes/023-clipboard-and-primary-selection.md) | Clipboard and primary selection (S15) | implemented, mutation run and Locus check pending | 0.1.20 (untagged) |
 | [024](plans/changes/024-crash-recovery.md) | Crash recovery (S16) | implemented, Locus check pending | 0.1.21 (untagged) |
 | [025](plans/changes/025-damage-and-wgpu-churn-spike.md) | Damage tracking and `wgpu` churn spike (K4) | implemented, `make ci` blocked by an existing `glyph-editor` proptest failure | 0.1.22 (untagged) |
+| [026](plans/changes/026-lone-cr-joined-by-edits.md) | Edits never join a lone `\r` with a `\n` (fix) | planned | 0.1.23 (untagged) |
