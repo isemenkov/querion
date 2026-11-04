@@ -31,6 +31,7 @@ pub enum EditorError {
     Paste(PasteError),
     /// Input that came while a paste was read, beyond what is held.
     InputDropped,
+    OnlySelection,
 }
 
 impl fmt::Display for EditorError {
@@ -56,6 +57,7 @@ impl fmt::Display for EditorError {
             Self::PasteTooLarge => write!(f, "the paste is too large"),
             Self::Paste(err) => write!(f, "{err}"),
             Self::InputDropped => write!(f, "input dropped while waiting for the clipboard"),
+            Self::OnlySelection => write!(f, "cannot remove the only selection"),
         }
     }
 }
@@ -163,6 +165,10 @@ mod tests {
             (
                 EditorError::InputDropped,
                 "input dropped while waiting for the clipboard",
+            ),
+            (
+                EditorError::OnlySelection,
+                "cannot remove the only selection",
             ),
         ];
         for (err, text) in cases {

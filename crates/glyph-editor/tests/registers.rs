@@ -605,3 +605,107 @@ fn the_primary_selection_waits_for_a_paste() {
     paste(&mut editor, seq, "Z");
     assert_eq!(selections(&mut editor), [(PRIMARY, "aZb\n".to_owned())]);
 }
+
+fn typed(mode: Mode, marked: &str, typed: &str) -> Editor {
+    let mut editor = editor(mode, marked);
+    keys(&mut editor, typed);
+    editor
+}
+
+#[test]
+fn as_many_values_as_ranges_paste_one_each() {
+    let mut editor = typed(N, "#[a|]#b#(c|)#d#(e|)#f", "y l p");
+    assert_eq!(state(&editor), "ab#[a|]#cd#(c|)#ef#(e|)#");
+    keys(&mut editor, "u");
+    keys(&mut editor, "P");
+    assert_eq!(state(&editor), "a#[a|]#bc#(c|)#de#(e|)#f");
+}
+
+#[test]
+fn other_counts_paste_the_joined_values_everywhere() {
+    let editor = typed(N, "#[a|]#b#(c|)#d#(e|)#f", "y A-, p");
+    assert_eq!(state(&editor), "abc#[a\nc\ne|]#de#(a\nc\ne|)#f");
+    let editor = typed(N, "#[a|]#b#(c|)#", "y , p");
+    assert_eq!(state(&editor), "a#[a\nc|]#bc");
+}
+
+#[test]
+fn values_per_range_with_a_count_and_linewise() {
+    let editor = typed(N, "#[a|]#b#(c|)#d", "y l 2 p");
+    assert_eq!(state(&editor), "ab#[aa|]#cd#(cc|)#");
+    let mut editor = typed(N, "#[a|]#\n#(b|)#\nc", "x y");
+    assert_eq!(register(&editor, '"').as_deref(), Some("a\n|b\n"));
+    keys(&mut editor, "p");
+    assert_eq!(state(&editor), "a\n#[a\n|]#b\n#(b\n|)#c");
+}
+
+#[test]
+fn values_per_range_at_one_spot_keep_their_order() {
+    let mut editor = typed(N, "#[x\n|]##(y\n|)#", "y");
+    let doc = editor.open_document(Rope::from_str("ab\ncd"), None);
+    let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+    let selection = glyph_core::Selection::new(
+        vec![glyph_core::Range::new(0, 1), glyph_core::Range::new(1, 2)],
+        1,
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    editor
+        .set_selection(view, selection)
+        .unwrap_or_else(|err| panic!("{err}"));
+    keys(&mut editor, "p");
+    assert_eq!(state(&editor), "ab\n#(x\n|)##[y\n|]#cd");
+}
+
+#[test]
+fn system_registers_paste_one_value() {
+    let editor = typed(N, "#[a|]#b#(c|)#d", "space y l space p");
+    assert_eq!(state(&editor), "ab#[a\nc|]#cd#(a\nc|)#");
+}
+
+#[test]
+fn replace_with_yanked_per_range_or_joined() {
+    let editor = typed(N, "#[a|]#b#(c|)#d", "y l R");
+    assert_eq!(state(&editor), "a#[a|]#c#(c|)#");
+    assert_eq!(register(&editor, '"').as_deref(), Some("a|c"));
+    let editor = typed(N, "#[x|]#a\nbc", "y l C R");
+    assert_eq!(state(&editor), "x#(x|)#\nb#[x|]#");
+    let editor = typed(N, "#[x|]#a\nbc", "y l 3 R");
+    assert_eq!(state(&editor), "x#[xxx|]#\nbc");
+    let editor = typed(N, "#[a\n|]#bc", "y j l R");
+    assert_eq!(state(&editor), "a\nb#[a\n|]#");
+    let editor = typed(N, "#[\n|]#ab", "y j l R");
+    assert_eq!(state(&editor), "\n#[a|]#\n");
+}
+
+#[test]
+fn replace_with_yanked_is_refused_on_a_read_only_document() {
+    let mut editor = typed(N, "#[a|]#b", "y");
+    let file = glyph_editor::FileText {
+        text: Rope::from_str("ro"),
+        encoding: glyph_editor::Encoding::Utf8,
+        read_only: Some(glyph_editor::ReadOnly::InvalidUtf8),
+    };
+    editor.open_file("/ro".into(), file);
+    let result = try_keys(&mut editor, "R");
+    assert!(
+        matches!(result, Err(EditorError::ReadOnly(_))),
+        "{result:?}"
+    );
+    assert_eq!(editor.focused_document().text().to_string(), "ro");
+}
+
+#[test]
+fn replace_from_a_system_paste() {
+    let mut editor = system(N, "#[a|]#b");
+    keys(&mut editor, "\" + R");
+    let seq = paste_seq(&mut editor);
+    paste(&mut editor, seq, "XY");
+    assert_eq!(state(&editor), "#[XY|]#b");
+}
+
+#[test]
+fn ctrl_r_with_as_many_values_as_cursors() {
+    let editor = typed(N, "#[a|]#b#(c|)#d", "y i C-r \"");
+    assert_eq!(state(&editor), "a#[|]#abc#(|)#cd");
+    assert_eq!(editor.mode(), I);
+}

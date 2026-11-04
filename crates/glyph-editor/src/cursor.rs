@@ -3,7 +3,9 @@
 //! cursor on the empty last line; in insert mode it is a gap on a grapheme
 //! boundary between the line start and the content end. Selection
 //! commands and pastes leave longer ranges in normal mode; a motion turns
-//! such a range into the block at its cursor position.
+//! such a range into the block at its cursor position. Select mode places
+//! cursors as normal mode does, and a motion there extends each range
+//! from its anchor block to the new cursor block.
 
 use glyph_core::grapheme::{next_grapheme_boundary, prev_grapheme_boundary, snap_to_grapheme_prev};
 use glyph_core::position::line_content_len;
@@ -49,8 +51,8 @@ pub(crate) fn line_last(text: RopeSlice<'_>, line: usize, mode: Mode) -> usize {
     let end = line_content_end(text, line);
     match mode {
         Mode::Insert => end,
-        Mode::Normal if end > start => prev_grapheme_boundary(text, end),
-        Mode::Normal => start,
+        Mode::Normal | Mode::Select if end > start => prev_grapheme_boundary(text, end),
+        Mode::Normal | Mode::Select => start,
     }
 }
 
@@ -72,8 +74,34 @@ pub(crate) fn block_at(text: RopeSlice<'_>, pos: usize) -> Range {
 pub(crate) fn place(text: RopeSlice<'_>, pos: usize, mode: Mode) -> Range {
     let pos = clamp(text, pos, mode);
     match mode {
-        Mode::Normal => block_at(text, pos),
+        Mode::Normal | Mode::Select => block_at(text, pos),
         Mode::Insert => Range::point(pos),
+    }
+}
+
+/// `range` extended to the block at `pos`: from its anchor block (the
+/// grapheme on its anchor side) to the cursor block, both included, the
+/// head on the cursor side. A range started at the end cursor keeps the
+/// empty end cursor as its anchor block.
+pub(crate) fn extend(text: RopeSlice<'_>, range: Range, pos: usize) -> Range {
+    let len = text.len_chars();
+    let pos = pos.min(len);
+    let anchor = if range.head >= range.anchor && pos < range.anchor {
+        next_grapheme_boundary(text, range.anchor)
+    } else if range.head < range.anchor && pos >= range.anchor {
+        let end_cursor = range.anchor == len && line_start(text, line_of(text, len)) == len;
+        if end_cursor {
+            range.anchor
+        } else {
+            prev_grapheme_boundary(text, range.anchor)
+        }
+    } else {
+        range.anchor
+    };
+    if anchor <= pos {
+        Range::new(anchor, next_grapheme_boundary(text, pos))
+    } else {
+        Range::new(anchor, pos)
     }
 }
 
@@ -166,6 +194,7 @@ mod tests {
     use super::*;
 
     const N: Mode = Mode::Normal;
+    const S: Mode = Mode::Select;
     const I: Mode = Mode::Insert;
     const DOWN: Direction = Direction::Forward;
     const UP: Direction = Direction::Backward;
@@ -335,5 +364,49 @@ mod tests {
             assert_eq!(motion_lines(t, 1, 1, DOWN, I), 4);
         });
         with("", |t| assert_eq!(motion_lines(t, 0, 1, DOWN, N), 0));
+    }
+
+    #[test]
+    fn select_mode_places_blocks() {
+        with("ab\ncd", |t| {
+            assert_eq!(line_last(t, 0, S), 1);
+            assert_eq!(clamp(t, 2, S), 1);
+            assert_eq!(place(t, 2, S), Range::new(1, 2));
+        });
+    }
+
+    #[test]
+    fn extend_keeps_the_anchor_block() {
+        with("abcd", |t| {
+            assert_eq!(extend(t, Range::new(1, 2), 3), Range::new(1, 4));
+            assert_eq!(extend(t, Range::new(1, 4), 0), Range::new(2, 0));
+            assert_eq!(extend(t, Range::new(2, 0), 1), Range::new(2, 1));
+            assert_eq!(extend(t, Range::new(2, 0), 3), Range::new(1, 4));
+            assert_eq!(extend(t, Range::new(2, 0), 2), Range::new(1, 3));
+            assert_eq!(extend(t, Range::new(1, 2), 1), Range::new(1, 2));
+        });
+        with("a\u{1f1fa}\u{1f1e6}e\u{301}", |t| {
+            assert_eq!(extend(t, Range::new(1, 3), 3), Range::new(1, 5));
+            assert_eq!(extend(t, Range::new(1, 5), 0), Range::new(3, 0));
+            assert_eq!(extend(t, Range::new(3, 0), 3), Range::new(1, 5));
+        });
+        with("a\r\nb", |t| {
+            assert_eq!(extend(t, Range::new(0, 1), 3), Range::new(0, 4));
+            assert_eq!(extend(t, Range::new(3, 4), 1), Range::new(4, 1));
+        });
+    }
+
+    #[test]
+    fn extend_from_the_end_cursor() {
+        with("ab\n", |t| {
+            assert_eq!(extend(t, Range::point(3), 0), Range::new(3, 0));
+            assert_eq!(extend(t, Range::new(3, 0), 3), Range::point(3));
+            assert_eq!(extend(t, Range::new(3, 0), 1), Range::new(3, 1));
+            assert_eq!(extend(t, Range::new(0, 1), 3), Range::new(0, 3));
+            assert_eq!(extend(t, Range::point(3), 3), Range::point(3));
+        });
+        with("abc", |t| {
+            assert_eq!(extend(t, Range::new(3, 0), 2), Range::new(3, 2));
+        });
     }
 }

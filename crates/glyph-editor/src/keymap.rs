@@ -1,13 +1,17 @@
 use std::collections::BTreeMap;
 use std::ops::Bound;
 
-use glyph_config::{ConfigError, Key, KeySequence, KeymapFile};
+use glyph_config::{Binding, ConfigError, Key, KeySequence, KeymapFile, Location};
 
 use crate::command::Registry;
-use crate::input::{INSERT_REGISTER, REGISTER_PREFIX, count_digit};
+use crate::input::{count_digit, register_prefix};
 use crate::mode::Mode;
 
-const MODES: [(&str, Mode); 2] = [("normal", Mode::Normal), ("insert", Mode::Insert)];
+const MODES: [(&str, Mode); 3] = [
+    ("normal", Mode::Normal),
+    ("select", Mode::Select),
+    ("insert", Mode::Insert),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lookup {
@@ -21,76 +25,89 @@ pub enum Lookup {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Keymap {
     normal: BTreeMap<KeySequence, &'static str>,
+    select: BTreeMap<KeySequence, &'static str>,
     insert: BTreeMap<KeySequence, &'static str>,
+}
+
+/// Where a select-mode binding came from, lowest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Layer {
+    DefaultNormal,
+    UserNormal,
+    DefaultSelect,
+    UserSelect,
+}
+
+#[derive(Debug, Clone)]
+struct Entry {
+    keys: KeySequence,
+    command: &'static str,
+    at: Location,
+    layer: Layer,
 }
 
 impl Keymap {
     /// `user` merged over `defaults`, every mode and command name checked.
+    /// The select-mode map is the resolved normal-mode map with the
+    /// `[select]` bindings of `defaults`, then of `user`, over it per
+    /// sequence; an empty command there unbinds an inherited sequence.
     ///
     /// # Errors
     ///
-    /// Every unknown mode and command, every normal-mode binding that
-    /// starts with a digit or `"` and every insert-mode binding that
-    /// starts with `C-r`, with the file and line it is on, in file and
-    /// line order; nothing is resolved then.
+    /// Every unknown mode and command, every normal- or select-mode
+    /// binding that starts with a digit or `"`, every insert-mode binding
+    /// that starts with `C-r`, and every select-mode binding that overlaps
+    /// an inherited one, with the file and line it is on, in file and line
+    /// order; nothing is resolved then.
     pub fn resolve(
         defaults: &KeymapFile,
         user: &KeymapFile,
         registry: &Registry,
     ) -> Result<Self, Vec<ConfigError>> {
         let merged = defaults.merge(user);
+        let default_normal = defaults.modes.iter().find(|m| m.mode == "normal");
         let mut keymap = Self::default();
         let mut errors = Vec::new();
+        let mut normal = Vec::new();
         for table in &merged.modes {
-            let Some(mode) = MODES
-                .iter()
-                .find(|(name, _)| *name == table.mode)
-                .map(|(_, mode)| *mode)
-            else {
+            let Some(mode) = mode_named(&table.mode) else {
                 errors.push(ConfigError::at(
                     &table.at,
-                    format!("no mode named {}, use normal or insert", table.mode),
+                    format!("no mode named {}, use normal, select or insert", table.mode),
                 ));
                 continue;
             };
+            if mode == Mode::Select {
+                continue;
+            }
             for binding in &table.bindings {
                 let Some(name) = &binding.command else {
                     continue;
                 };
-                if mode == Mode::Normal
-                    && let Some(&first) = binding.keys.keys().first()
-                    && count_digit(first).is_some()
-                {
-                    errors.push(ConfigError::at(
-                        &binding.at,
-                        format!("{first} is the count prefix in normal mode"),
-                    ));
-                    continue;
-                }
-                let prefix = match mode {
-                    Mode::Normal => REGISTER_PREFIX,
-                    Mode::Insert => INSERT_REGISTER,
-                };
-                if binding.keys.keys().first() == Some(&prefix) {
-                    errors.push(ConfigError::at(
-                        &binding.at,
-                        format!("{prefix} is the register prefix in {} mode", table.mode),
-                    ));
-                    continue;
-                }
-                match registry.get(name) {
-                    Some(command) => {
-                        keymap
-                            .mode_mut(mode)
-                            .insert(binding.keys.clone(), command.name);
+                let command = match check(binding, name, mode, &table.mode, registry) {
+                    Ok(command) => command,
+                    Err(error) => {
+                        errors.push(error);
+                        continue;
                     }
-                    None => errors.push(ConfigError::at(
-                        &binding.at,
-                        format!("no command named {name}"),
-                    )),
+                };
+                keymap.mode_mut(mode).insert(binding.keys.clone(), command);
+                if mode == Mode::Normal {
+                    let default = default_normal.is_some_and(|t| t.bindings.contains(binding));
+                    normal.push(Entry {
+                        keys: binding.keys.clone(),
+                        command,
+                        at: binding.at.clone(),
+                        layer: if default {
+                            Layer::DefaultNormal
+                        } else {
+                            Layer::UserNormal
+                        },
+                    });
                 }
             }
         }
+        keymap.select = select_map(normal, defaults, user, registry, &mut errors);
         if errors.is_empty() {
             Ok(keymap)
         } else {
@@ -123,9 +140,11 @@ impl Keymap {
         self.mode(mode).iter().map(|(keys, name)| (keys, *name))
     }
 
+    /// Bindings of every mode; a select-mode binding inherited from normal
+    /// mode counts in both.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.normal.len() + self.insert.len()
+        self.normal.len() + self.select.len() + self.insert.len()
     }
 
     #[must_use]
@@ -136,6 +155,7 @@ impl Keymap {
     const fn mode(&self, mode: Mode) -> &BTreeMap<KeySequence, &'static str> {
         match mode {
             Mode::Normal => &self.normal,
+            Mode::Select => &self.select,
             Mode::Insert => &self.insert,
         }
     }
@@ -143,7 +163,113 @@ impl Keymap {
     const fn mode_mut(&mut self, mode: Mode) -> &mut BTreeMap<KeySequence, &'static str> {
         match mode {
             Mode::Normal => &mut self.normal,
+            Mode::Select => &mut self.select,
             Mode::Insert => &mut self.insert,
         }
     }
+}
+
+fn mode_named(name: &str) -> Option<Mode> {
+    MODES
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map(|(_, mode)| *mode)
+}
+
+/// The registered command `binding` runs in `mode`.
+fn check(
+    binding: &Binding,
+    name: &str,
+    mode: Mode,
+    mode_name: &str,
+    registry: &Registry,
+) -> Result<&'static str, ConfigError> {
+    let first = binding.keys.keys().first().copied();
+    if mode != Mode::Insert
+        && let Some(first) = first
+        && count_digit(first).is_some()
+    {
+        return Err(ConfigError::at(
+            &binding.at,
+            format!("{first} is the count prefix in {mode_name} mode"),
+        ));
+    }
+    let prefix = register_prefix(mode);
+    if first == Some(prefix) {
+        return Err(ConfigError::at(
+            &binding.at,
+            format!("{prefix} is the register prefix in {mode_name} mode"),
+        ));
+    }
+    registry
+        .get(name)
+        .map(|command| command.name)
+        .ok_or_else(|| ConfigError::at(&binding.at, format!("no command named {name}")))
+}
+
+fn overlap(a: &KeySequence, b: &KeySequence) -> bool {
+    a.starts_with(b.keys()) || b.starts_with(a.keys())
+}
+
+/// The normal-mode entries with the `[select]` tables of `defaults` and
+/// `user` over them. A select binding replaces the binding of its
+/// sequence and the select bindings of a lower layer it overlaps; one
+/// overlapping an inherited normal binding is an error, except that a
+/// built-in select binding gives way to a user's normal binding.
+fn select_map(
+    normal: Vec<Entry>,
+    defaults: &KeymapFile,
+    user: &KeymapFile,
+    registry: &Registry,
+    errors: &mut Vec<ConfigError>,
+) -> BTreeMap<KeySequence, &'static str> {
+    let mut entries = normal;
+    for (file, layer) in [(defaults, Layer::DefaultSelect), (user, Layer::UserSelect)] {
+        let Some(table) = file.modes.iter().find(|m| m.mode == "select") else {
+            continue;
+        };
+        for binding in &table.bindings {
+            let keys = &binding.keys;
+            let Some(name) = &binding.command else {
+                entries.retain(|e| e.keys != *keys);
+                continue;
+            };
+            let command = match check(binding, name, Mode::Select, &table.mode, registry) {
+                Ok(command) => command,
+                Err(error) => {
+                    errors.push(error);
+                    continue;
+                }
+            };
+            entries.retain(|e| {
+                e.keys != *keys && !(e.layer >= Layer::DefaultSelect && overlap(&e.keys, keys))
+            });
+            let inherited = entries.iter().find(|e| overlap(&e.keys, keys));
+            if let Some(other) = inherited {
+                if layer == Layer::DefaultSelect && other.layer == Layer::UserNormal {
+                    continue;
+                }
+                let place = if other.at.file == binding.at.file {
+                    format!("on line {}", other.at.line)
+                } else {
+                    format!("from {}", other.at.file.display())
+                };
+                errors.push(ConfigError::at(
+                    &binding.at,
+                    format!(
+                        "{keys} and {} {place} overlap in select: a key cannot both run a command and start a longer sequence",
+                        other.keys
+                    ),
+                ));
+                continue;
+            }
+            entries.push(Entry {
+                keys: keys.clone(),
+                command,
+                at: binding.at.clone(),
+                layer,
+            });
+        }
+    }
+    entries.into_iter().map(|e| (e.keys, e.command)).collect()
 }

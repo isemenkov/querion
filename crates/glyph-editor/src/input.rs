@@ -11,7 +11,7 @@ use crate::register::is_register;
 /// cannot stall the UI thread.
 pub const MAX_COUNT: usize = 100_000;
 
-/// In normal mode, names the register for the next command.
+/// In normal and select mode, names the register for the next command.
 pub const REGISTER_PREFIX: Key = Key::new(KeyCode::Char('"'), Modifiers::NONE);
 /// In insert mode, inserts the register named next.
 pub const INSERT_REGISTER: Key = Key::new(KeyCode::Char('r'), Modifiers::CTRL);
@@ -136,15 +136,12 @@ impl Pending {
         if self.naming.is_some() {
             return self.name(press);
         }
-        let prefix = match mode {
-            Mode::Normal => REGISTER_PREFIX,
-            Mode::Insert => INSERT_REGISTER,
-        };
+        let prefix = register_prefix(mode);
         if self.keys.is_empty() && press.key == prefix {
             self.naming = Some(prefix);
             return Action::Wait;
         }
-        if mode == Mode::Normal
+        if mode != Mode::Insert
             && self.keys.is_empty()
             && let Some(digit) = count_digit(press.key)
         {
@@ -222,6 +219,14 @@ impl fmt::Display for Pending {
         }
         parts.extend(self.keys.iter().map(ToString::to_string));
         f.write_str(&parts.join(" "))
+    }
+}
+
+/// The key that names a register in `mode`.
+pub(crate) const fn register_prefix(mode: Mode) -> Key {
+    match mode {
+        Mode::Normal | Mode::Select => REGISTER_PREFIX,
+        Mode::Insert => INSERT_REGISTER,
     }
 }
 

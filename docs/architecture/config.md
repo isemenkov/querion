@@ -100,8 +100,12 @@ U = "redo"
 u = ""
 ```
 
-- Modes: `normal`, `insert`. Per-language and minor-mode layers come
-  with the first feature that needs one.
+- Modes: `normal`, `select`, `insert`. `[select]` (change 027) holds
+  only what differs from normal mode: select mode uses the normal-mode
+  bindings with the `[select]` entries over them, and `""` there
+  unbinds an inherited key in select mode alone
+  ([editing-model.md](editing-model.md#keymap)). Per-language and
+  minor-mode layers come with the first feature that needs one.
 - `keymap::parse(source, path) -> Result<KeymapFile, Vec<ConfigError>>`
   walks `toml::de::DeTable`, whose keys and values carry byte spans,
   so every binding and mode table keeps file and line (`Location`). A

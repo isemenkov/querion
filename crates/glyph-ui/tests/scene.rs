@@ -128,6 +128,28 @@ fn status_bar_shows_the_count_and_keys() {
 }
 
 #[test]
+fn status_bar_shows_select_mode() {
+    let mut case = Case::new(CODE, Some("main.rs")).keys("v l");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn status_bar_shows_the_primary_and_the_range_count() {
+    let ranges = [0, 3, 12, 16, 24].map(|pos| Range::new(pos, pos + 1));
+    let selection = Selection::new(ranges.to_vec(), 1).unwrap_or_else(|err| panic!("{err}"));
+    let mut case = Case::new(CODE, Some("main.rs")).select(selection);
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn status_bar_shows_the_count_before_the_range_count() {
+    let mut case = Case::new(CODE, Some("main.rs")).keys("C 2");
+    let (_, right) = StatusBar::texts(&case.editor);
+    assert_eq!(right, "2  2/2  2:1  UTF-8  LF");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
 fn caret_is_the_block_in_normal_mode() {
     let mut case = Case::new(CODE, None).select(Selection::single(16, 17));
     assert_eq!(case.caret(), Some("41.60 24.00 8.40 20.00".to_owned()));

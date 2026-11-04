@@ -13,6 +13,7 @@ use crate::input::INSERT_REGISTER_COMMAND;
 use crate::mode::Mode;
 use crate::prompt::{Prompt, PromptKind};
 use crate::register::{CLIPBOARD, DEFAULT_REGISTER, SelectionTarget, is_register};
+use crate::select;
 
 /// Where a paste goes relative to each range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,9 +22,11 @@ pub(crate) enum Placement {
     Before,
     /// At the cursor, which then sits after the text, as typing does.
     Cursor,
+    /// In place of each range.
+    Replace,
 }
 
-const BUILTIN: [Command; 28] = [
+const BUILTIN: [Command; 30] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -75,6 +78,11 @@ const BUILTIN: [Command; 28] = [
         run: normal_mode,
     },
     Command {
+        name: "select_mode",
+        doc: "Enter select mode, where motions extend each selection.",
+        run: select_mode,
+    },
+    Command {
         name: "delete_selection",
         doc: "Delete each selection.",
         run: delete_selection,
@@ -113,6 +121,11 @@ const BUILTIN: [Command; 28] = [
         name: "yank_to_clipboard",
         doc: "Copy each selection to the system clipboard.",
         run: yank_to_clipboard,
+    },
+    Command {
+        name: "replace_with_yanked",
+        doc: "Replace each selection with the register.",
+        run: replace_with_yanked,
     },
     Command {
         name: "paste_clipboard_after",
@@ -167,7 +180,7 @@ const BUILTIN: [Command; 28] = [
 ];
 
 pub fn builtin() -> impl Iterator<Item = Command> {
-    BUILTIN.into_iter()
+    BUILTIN.into_iter().chain(select::BUILTIN)
 }
 
 /// One edit at the cursor position of every range, at most one per
@@ -195,7 +208,9 @@ pub(crate) fn cursor_transaction(
 
 /// The cursors after an edit made as cursors of `mode`: blocks in normal
 /// mode, gaps moved by `snap` off a grapheme the edit joined in insert
-/// mode. `None` when the selection is that already.
+/// mode. Select mode keeps each range with its ends snapped out to
+/// grapheme boundaries, an empty one made the block at its position.
+/// `None` when the selection is that already.
 pub(crate) fn settle(
     text: RopeSlice<'_>,
     selection: &Selection,
@@ -204,12 +219,30 @@ pub(crate) fn settle(
 ) -> Option<Selection> {
     let settled = match mode {
         Mode::Normal => cursor::normalize(text, selection, mode),
+        Mode::Select => selection.transform(|range| snap_out(text, range, mode)),
         Mode::Insert => selection
             .transform(|range| Range::point(snap(text, cursor::cursor_position(text, range)))),
     };
     (settled != *selection).then_some(settled)
 }
 
+/// `range` with `from` snapped back and `to` forward to grapheme
+/// boundaries, keeping its direction; an empty range becomes the cursor
+/// of `mode` at its position.
+fn snap_out(text: RopeSlice<'_>, range: Range, mode: Mode) -> Range {
+    if range.is_empty() {
+        return cursor::place(text, range.head, mode);
+    }
+    let from = snap_to_grapheme_prev(text, range.from());
+    let to = snap_to_grapheme_next(text, range.to());
+    match range.direction() {
+        Direction::Forward => Range::new(from, to),
+        Direction::Backward => Range::new(to, from),
+    }
+}
+
+/// Moves each cursor to `to` of its cursor position; in select mode each
+/// range extends to it instead.
 fn motion(
     ctx: &mut Context<'_>,
     to: impl Fn(RopeSlice<'_>, usize, usize, Mode) -> usize,
@@ -218,9 +251,20 @@ fn motion(
     let text = ctx.text().slice(..);
     let selection = ctx.selection().transform(|range| {
         let pos = to(text, cursor::cursor_position(text, range), count, mode);
-        cursor::place(text, pos, mode)
+        match mode {
+            Mode::Select => cursor::extend(text, range, cursor::clamp(text, pos, mode)),
+            Mode::Normal | Mode::Insert => cursor::place(text, pos, mode),
+        }
     });
     ctx.set_selection(selection)
+}
+
+/// Back to normal mode before an action in select mode, keeping the
+/// ranges.
+fn leave_select(ctx: &mut Context<'_>) {
+    if ctx.mode() == Mode::Select {
+        ctx.set_mode(Mode::Normal);
+    }
 }
 
 fn move_char_left(ctx: &mut Context<'_>) -> Result<(), EditorError> {
@@ -296,17 +340,31 @@ fn open_below(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 }
 
 fn normal_mode(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    if ctx.mode() == Mode::Select {
+        ctx.set_mode(Mode::Normal);
+        return Ok(());
+    }
     ctx.set_mode(Mode::Normal);
     settle_cursors(ctx, snap_to_grapheme_prev)
 }
 
+fn select_mode(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    if ctx.mode() == Mode::Insert {
+        normal_mode(ctx)?;
+    }
+    ctx.set_mode(Mode::Select);
+    Ok(())
+}
+
 fn delete_selection(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.check_writable()?;
+    leave_select(ctx);
     yank_to(ctx, ctx.register().unwrap_or(DEFAULT_REGISTER))?;
     delete_selection_noyank(ctx)
 }
 
 fn delete_selection_noyank(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    leave_select(ctx);
     let tx = Transaction::change_by_selection(ctx.text().len_chars(), ctx.selection(), |r| {
         Edit::delete(r.from(), r.to())
     })?;
@@ -352,6 +410,7 @@ fn yank_to(ctx: &mut Context<'_>, name: char) -> Result<(), EditorError> {
     if !is_register(name) {
         return Err(EditorError::UnknownRegister(name));
     }
+    leave_select(ctx);
     let text = ctx.text().slice(..);
     let values = ctx
         .selection()
@@ -394,18 +453,31 @@ fn insert_register(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     )
 }
 
-/// Pastes the register's values joined by line breaks, or for a system
-/// register Glyph does not hold, asks for its text and waits. In insert
-/// mode the text goes in at the cursor.
+fn replace_with_yanked(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    paste_from(
+        ctx,
+        ctx.register().unwrap_or(DEFAULT_REGISTER),
+        Placement::Replace,
+    )
+}
+
+/// Pastes the register's values, one per range when it holds as many
+/// values as the selection has ranges and is not a system register, else
+/// joined by line breaks at every range. For a system register Glyph
+/// does not hold, asks for its text and waits. In insert mode the text
+/// goes in at the cursor; in select mode the paste returns to normal
+/// mode.
 fn paste_from(ctx: &mut Context<'_>, name: char, placement: Placement) -> Result<(), EditorError> {
     let placement = match ctx.mode() {
         Mode::Insert => Placement::Cursor,
-        Mode::Normal => placement,
+        Mode::Normal | Mode::Select => placement,
     };
     if !is_register(name) {
         return Err(EditorError::UnknownRegister(name));
     }
     ctx.check_writable()?;
+    leave_select(ctx);
+    let ranges = ctx.selection().len();
     let count = ctx.count_given();
     let editor = ctx.editor_mut();
     if let Some(target) = SelectionTarget::of_register(name) {
@@ -416,10 +488,14 @@ fn paste_from(ctx: &mut Context<'_>, name: char, placement: Placement) -> Result
         }
         editor.tell_unavailable();
     }
-    let joined = editor
+    let values = editor
         .registers()
         .get(name)
-        .map(|values| {
+        .ok_or(EditorError::EmptyRegister(name))?;
+    let texts: Vec<String> =
+        if values.len() == ranges && ranges > 1 && SelectionTarget::of_register(name).is_none() {
+            values.iter().map(ToString::to_string).collect()
+        } else {
             let mut joined = String::new();
             for (idx, value) in values.iter().enumerate() {
                 if idx > 0 {
@@ -427,10 +503,9 @@ fn paste_from(ctx: &mut Context<'_>, name: char, placement: Placement) -> Result
                 }
                 joined.extend(value.chunks());
             }
-            joined
-        })
-        .ok_or(EditorError::EmptyRegister(name))?;
-    paste_text(ctx, &joined, placement)
+            vec![joined]
+        };
+    paste_values(ctx, &texts, placement)
 }
 
 /// `text` with its line breaks made `ending`; a lone `\r` is kept.
@@ -452,64 +527,143 @@ pub(crate) fn convert_line_endings(text: &str, ending: LineEnding) -> String {
 }
 
 /// Inserts `text` `count` times at each range as one transaction. Text
-/// ending in a line break goes in whole lines, except at the cursor. The
-/// pasted text becomes the selection, or the cursor sits after it.
+/// ending in a line break goes in whole lines, except at the cursor and
+/// in place of a range. The pasted text becomes the selection, or the
+/// cursor sits after it.
 pub(crate) fn paste_text(
     ctx: &mut Context<'_>,
     text: &str,
     placement: Placement,
 ) -> Result<(), EditorError> {
-    if text.is_empty() {
+    paste_values(ctx, &[text.to_owned()], placement)
+}
+
+/// One pasted value at one range.
+struct Piece {
+    range: usize,
+    value: usize,
+    pos: usize,
+    line_break: bool,
+}
+
+/// `paste_text` with `texts` either one value for every range or one
+/// per range, in range order.
+fn paste_values(
+    ctx: &mut Context<'_>,
+    texts: &[String],
+    placement: Placement,
+) -> Result<(), EditorError> {
+    if texts.iter().all(String::is_empty) {
         return Ok(());
     }
     ctx.check_writable()?;
     let ending = ctx.document().line_ending();
-    let value = convert_line_endings(text, ending);
     let count = ctx.count();
-    if value.len().saturating_mul(count) > WHOLE_FILE_LIMIT {
-        return Err(EditorError::PasteTooLarge);
-    }
-    let value = value.repeat(count);
-    let value_chars = value.chars().count();
-    let linewise = placement != Placement::Cursor && value.ends_with(['\n', '\r']);
-    let rope = ctx.text().slice(..);
-    let spot = |range: Range| paste_spot(rope, range, placement, linewise);
-    let mut spots: Vec<(usize, bool)> = ctx.selection().iter().map(|&r| spot(r)).collect();
-    spots.sort_unstable();
-    spots.dedup_by_key(|(pos, _)| *pos);
-    let ending = ending.as_str();
-    let changes = ChangeSet::from_edits(
-        rope.len_chars(),
-        spots.into_iter().map(|(pos, line_break)| {
-            let inserted = if line_break {
-                format!("{ending}{value}")
-            } else {
-                value.clone()
-            };
-            Edit::insert(pos, inserted)
-        }),
-    )?;
-    let ending_chars = ending.chars().count();
-    let pasted = ctx.selection().transform(|range| {
-        let (pos, line_break) = spot(range);
-        let start = changes.map_pos(pos, Assoc::Before) + if line_break { ending_chars } else { 0 };
-        let end = start + value_chars;
-        match placement {
-            Placement::Cursor => Range::point(end),
-            Placement::After | Placement::Before => Range::new(start, end),
+    let mut total: usize = 0;
+    let mut values = Vec::with_capacity(texts.len());
+    for text in texts {
+        let value = convert_line_endings(text, ending);
+        total = total.saturating_add(value.len().saturating_mul(count));
+        if total > WHOLE_FILE_LIMIT {
+            return Err(EditorError::PasteTooLarge);
         }
-    });
+        values.push(value.repeat(count));
+    }
+    let value_chars: Vec<usize> = values.iter().map(|v| v.chars().count()).collect();
+    let rope = ctx.text().slice(..);
+    let selection = ctx.selection();
+    let mut pieces: Vec<Piece> = selection
+        .iter()
+        .enumerate()
+        .map(|(range, &r)| {
+            let value = if values.len() == 1 { 0 } else { range };
+            let linewise = matches!(placement, Placement::After | Placement::Before)
+                && values[value].ends_with(['\n', '\r']);
+            let (pos, line_break) = paste_spot(rope, r, placement, linewise);
+            Piece {
+                range,
+                value,
+                pos,
+                line_break,
+            }
+        })
+        .collect();
+    pieces.sort_by_key(|piece| (piece.pos, piece.range));
+    let ending = ending.as_str();
+    let ending_chars = ending.chars().count();
+    let mut edits: Vec<Edit> = Vec::new();
+    let mut ranges = vec![Range::point(0); pieces.len()];
+    let mut shift: isize = 0;
+    let mut group: Vec<(usize, bool, usize)> = Vec::new();
+    let mut idx = 0;
+    while idx < pieces.len() {
+        let pos = pieces[idx].pos;
+        let mut removed = pos;
+        let mut inserted = String::new();
+        let mut inserted_chars = 0;
+        group.clear();
+        let start = pos.saturating_add_signed(shift);
+        while let Some(piece) = pieces.get(idx).filter(|piece| piece.pos == pos) {
+            if placement == Placement::Replace {
+                removed = removed.max(selection.ranges()[piece.range].to());
+            }
+            let same = group.iter().find(|&&(value, line_break, _)| {
+                (value, line_break) == (piece.value, piece.line_break)
+            });
+            let offset = if let Some(&(_, _, offset)) = same {
+                offset
+            } else {
+                if piece.line_break && !inserted.ends_with(['\n', '\r']) {
+                    inserted.push_str(ending);
+                    inserted_chars += ending_chars;
+                }
+                group.push((piece.value, piece.line_break, inserted_chars));
+                let offset = inserted_chars;
+                inserted.push_str(&values[piece.value]);
+                inserted_chars += value_chars[piece.value];
+                offset
+            };
+            let from = start + offset;
+            let to = from + value_chars[piece.value];
+            ranges[piece.range] = match placement {
+                Placement::Cursor => Range::point(to),
+                Placement::After | Placement::Before | Placement::Replace => Range::new(from, to),
+            };
+            idx += 1;
+        }
+        shift += inserted_chars.cast_signed() - (removed - pos).cast_signed();
+        edits.push(Edit::replace(pos, removed, inserted));
+    }
+    let changes = ChangeSet::from_edits(rope.len_chars(), edits)?;
+    let pasted = Selection::new(ranges, selection.primary_index()).map_err(|_| {
+        EditorError::SelectionOutOfBounds {
+            len: rope.len_chars(),
+        }
+    })?;
     let tx = Transaction::new(changes).with_selection(pasted);
     ctx.apply(&tx)?;
+    snap_pasted(ctx, placement)
+}
+
+/// The pasted ranges with their ends snapped out to grapheme boundaries;
+/// an empty one or one of a single grapheme becomes the cursor of the
+/// mode there, so a lone pasted line break never ends up as a block on
+/// the break of a line with content.
+fn snap_pasted(ctx: &mut Context<'_>, placement: Placement) -> Result<(), EditorError> {
+    let mode = ctx.mode();
     let text = ctx.text().slice(..);
     let snapped = ctx.selection().transform(|range| {
-        if range.is_empty() {
-            Range::point(snap_to_grapheme_next(text, range.head))
+        if placement == Placement::Cursor {
+            return Range::point(snap_to_grapheme_next(text, range.head));
+        }
+        let snapped = Range::new(
+            snap_to_grapheme_prev(text, range.anchor),
+            snap_to_grapheme_next(text, range.head),
+        );
+        if snapped.is_empty() || next_grapheme_boundary(text, snapped.from()) >= snapped.to() {
+            cursor::place(text, snapped.from(), mode)
         } else {
-            Range::new(
-                snap_to_grapheme_prev(text, range.anchor),
-                snap_to_grapheme_next(text, range.head),
-            )
+            snapped
         }
     });
     if snapped == *ctx.selection() {
@@ -546,7 +700,7 @@ fn paste_spot(
                 (len, cursor::line_start(text, line) < len)
             }
         }
-        (Placement::Before, false) => (range.from(), false),
+        (Placement::Before, false) | (Placement::Replace, _) => (range.from(), false),
         (Placement::After, false) => (range.to(), false),
     }
 }

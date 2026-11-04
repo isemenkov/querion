@@ -10,6 +10,7 @@ mod mode;
 mod prompt;
 mod register;
 mod request;
+mod select;
 mod typed;
 mod view;
 

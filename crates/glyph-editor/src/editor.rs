@@ -1263,7 +1263,7 @@ impl Editor {
             return;
         };
         let snap = match self.mode {
-            Mode::Normal => snap_to_grapheme_prev,
+            Mode::Normal | Mode::Select => snap_to_grapheme_prev,
             Mode::Insert => snap_to_grapheme_next,
         };
         let settled = commands::settle(doc.rope.slice(..), &view.selection, self.mode, snap);

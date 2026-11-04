@@ -4,6 +4,31 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.24] - 2026-11-04 (untagged)
+
+### Added
+
+- Select mode (`v`, status bar `SEL`): motions extend each selection
+  from its anchor to the cursor; `v` or `esc` returns to normal mode
+  with the selections kept, and `d`, `y`, `p`, `P`, `R` and the
+  clipboard keys act on them and return to normal mode.
+- Selection commands: collapse (`;`), flip (`A-;`), keep or remove the
+  primary selection (`,` / `A-,`), rotate the primary (`)` / `(`), copy
+  each selection to the next or previous line (`C` / `A-C`), split
+  each selection into its lines (`A-s`).
+- `R` replaces each selection with the register without yanking it.
+- `[select]` table in `keymap.toml`: select mode uses the normal-mode
+  bindings with the `[select]` entries over them; an empty command
+  unbinds an inherited key there.
+- The status bar shows the primary selection and the selection count
+  (`2/5`) when there is more than one selection.
+
+### Changed
+
+- A paste from a register holding as many values as there are
+  selections pastes one value into each selection (`p`, `P`, `R`,
+  `C-r`); the system clipboard and primary selection hold one value.
+
 ## [0.1.23] - 2026-11-04 (untagged)
 
 ### Fixed

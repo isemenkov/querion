@@ -14,7 +14,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 28] = [
+const NAMES: [&str; 39] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -25,6 +25,7 @@ const NAMES: [&str; 28] = [
     "append_mode",
     "open_below",
     "normal_mode",
+    "select_mode",
     "delete_selection",
     "delete_selection_noyank",
     "extend_line_below",
@@ -32,6 +33,7 @@ const NAMES: [&str; 28] = [
     "yank",
     "paste_after",
     "paste_before",
+    "replace_with_yanked",
     "yank_to_clipboard",
     "paste_clipboard_after",
     "paste_clipboard_before",
@@ -43,6 +45,15 @@ const NAMES: [&str; 28] = [
     "redo",
     "write",
     "command_mode",
+    "collapse_selection",
+    "flip_selections",
+    "keep_primary_selection",
+    "remove_primary_selection",
+    "rotate_selections_forward",
+    "rotate_selections_backward",
+    "copy_selection_on_next_line",
+    "copy_selection_on_prev_line",
+    "split_selection_on_newline",
 ];
 
 const STEP: Duration = Duration::from_millis(10);
@@ -604,7 +615,7 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
                 now,
             };
             match editor.run(name, invocation) {
-                Err(EditorError::EmptyRegister(_)) => {}
+                Err(EditorError::EmptyRegister(_) | EditorError::OnlySelection) => {}
                 result => result?,
             }
         }
@@ -624,6 +635,9 @@ fn check(editor: &Editor) -> Result<(), TestCaseError> {
         prop_assert!(range.to() <= len, "{marked:?}");
         prop_assert!(is_grapheme_boundary(text, range.anchor), "{marked:?}");
         prop_assert!(is_grapheme_boundary(text, range.head), "{marked:?}");
+        if editor.mode() == Mode::Select {
+            continue;
+        }
         let pos = range.from();
         let line = text.char_to_line(pos);
         let start = text.line_to_char(line);
@@ -648,7 +662,7 @@ fn check(editor: &Editor) -> Result<(), TestCaseError> {
             Mode::Normal if start == len => {
                 prop_assert!(range.is_empty(), "{marked:?}");
             }
-            Mode::Normal => {
+            Mode::Normal | Mode::Select => {
                 prop_assert_eq!(pos, start, "{:?}", marked);
                 prop_assert_eq!(
                     range.to(),

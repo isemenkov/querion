@@ -80,9 +80,9 @@ Goal: open a file in a window, move, insert, delete, undo/redo, save.
 | Step | What | Crates, deps | Done when |
 |---|---|---|---|
 | K4 | Damage tracking and `wgpu` churn spike | `glyph-render` | Full redraw vs damage measured on a typing benchmark; decision written in `render.md` |
-| S17 | Multiple selections and select mode | Editor crate | Add/remove/rotate selections, split on regex, select mode where motions extend; property test that every selection lies on a grapheme boundary |
+| S17 | Multiple selections and select mode | Editor crate | Add/remove/rotate/copy selections, split on line breaks, select mode where motions extend; property test that every selection lies on a grapheme boundary. Regex selection moved to S19 (change 027) |
 | S18 | Motions | Editor crate | Word, WORD, find/till char, paragraph, goto line, file start/end, matching bracket; vertical motion keeps a column |
-| S19 | Search and replace | Editor crate; `regex-cursor` (or `regex-automata`) | Search forward/backward, next/previous, find-all on a worker over a rope clone, replace in selections as one transaction, hits shown in the pane |
+| S19 | Search and replace | Editor crate; `regex-cursor` (or `regex-automata`) | Search forward/backward, next/previous, find-all on a worker over a rope clone, replace in selections as one transaction, hits shown in the pane; regex selections `s`, `S`, `K`, `A-K` (from S17, change 027) |
 | S20 | Tree-sitter highlighting | `glyph-syntax`; `tree-sitter`, a few grammar crates | Parser per language from `languages.toml`; transactions → `InputEdit`, incremental re-parse, large parses on a worker; grammar-crate `highlights.scm`; themes in `themes/<name>.toml`; MPL-2.0 queries allowed or not, decided here |
 | S21 | Syntax text objects | `glyph-syntax`, editor crate | Expand/shrink selection, function/class/argument objects, indent on newline; tests on a real small grammar |
 | S22 | LSP foundation | `glyph-lsp`; `lsp-types`, `serde_json`, `async-process` | Sans-io framing and request matching; spawn per `languages.toml`, process group killed on exit, restart with backoff; `didOpen`/`didChange`/`didSave`/`didClose`; UTF-8 offered first, UTF-16 fallback; diagnostics in pane and gutter; scripted fake-server tests, framing split at every byte |

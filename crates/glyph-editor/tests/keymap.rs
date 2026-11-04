@@ -36,7 +36,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
     let keymap = builtin();
     assert!(!keymap.is_empty());
     let editor = Editor::with_builtin_commands();
-    let bound: BTreeSet<&str> = [Mode::Normal, Mode::Insert]
+    let bound: BTreeSet<&str> = [Mode::Normal, Mode::Select, Mode::Insert]
         .into_iter()
         .flat_map(|mode| keymap.bindings(mode).map(|(_, name)| name))
         .collect();
@@ -47,7 +47,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .filter(|&name| name != "insert_register")
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 41);
+    assert_eq!(keymap.len(), 93);
 }
 
 #[test]
@@ -69,6 +69,120 @@ fn builtin_bindings() {
     assert_eq!(n(":"), Lookup::Command("command_mode"));
     assert_eq!(i(":"), Lookup::None);
     assert_eq!(i("h"), Lookup::None);
+    let selection_keys = [
+        ("v", "select_mode"),
+        (";", "collapse_selection"),
+        ("A-;", "flip_selections"),
+        (",", "keep_primary_selection"),
+        ("A-,", "remove_primary_selection"),
+        (")", "rotate_selections_forward"),
+        ("(", "rotate_selections_backward"),
+        ("C", "copy_selection_on_next_line"),
+        ("A-C", "copy_selection_on_prev_line"),
+        ("A-s", "split_selection_on_newline"),
+        ("R", "replace_with_yanked"),
+    ];
+    for (k, command) in selection_keys {
+        assert_eq!(n(k), Lookup::Command(command), "{k}");
+    }
+}
+
+#[test]
+fn select_mode_inherits_normal_mode() {
+    let keymap = builtin();
+    let s = |k| keymap.lookup(Mode::Select, &keys(k));
+    assert_eq!(s("v"), Lookup::Command("normal_mode"));
+    assert_eq!(s("esc"), Lookup::Command("normal_mode"));
+    assert_eq!(s("h"), Lookup::Command("move_char_left"));
+    assert_eq!(s("g"), Lookup::Prefix);
+    assert_eq!(s("g l"), Lookup::Command("goto_line_end"));
+    assert_eq!(s("d"), Lookup::Command("delete_selection"));
+    assert_eq!(s("ret"), Lookup::None);
+    let normal: Vec<_> = keymap
+        .bindings(Mode::Normal)
+        .filter(|(keys, _)| keys.to_string() != "v")
+        .collect();
+    let select: Vec<_> = keymap
+        .bindings(Mode::Select)
+        .filter(|(keys, _)| keys.to_string() != "v")
+        .collect();
+    assert_eq!(normal, select);
+}
+
+#[test]
+fn select_mode_takes_user_normal_bindings() {
+    let keymap = resolve("[normal]\nq = \"undo\"\nu = \"redo\"\n").unwrap_or_default();
+    assert_eq!(
+        keymap.lookup(Mode::Select, &keys("q")),
+        Lookup::Command("undo")
+    );
+    assert_eq!(
+        keymap.lookup(Mode::Select, &keys("u")),
+        Lookup::Command("redo")
+    );
+}
+
+#[test]
+fn select_table_overrides_and_unbinds() {
+    let keymap =
+        resolve("[normal]\nq = \"undo\"\n[select]\nq = \"redo\"\nu = \"\"\n\"g h\" = \"\"\n")
+            .unwrap_or_default();
+    let s = |k| keymap.lookup(Mode::Select, &keys(k));
+    assert_eq!(s("q"), Lookup::Command("redo"));
+    assert_eq!(s("u"), Lookup::None);
+    assert_eq!(s("g h"), Lookup::None);
+    assert_eq!(s("g l"), Lookup::Command("goto_line_end"));
+    assert_eq!(s("v"), Lookup::Command("normal_mode"));
+    let n = |k| keymap.lookup(Mode::Normal, &keys(k));
+    assert_eq!(n("q"), Lookup::Command("undo"));
+    assert_eq!(n("u"), Lookup::Command("undo"));
+    assert_eq!(n("g h"), Lookup::Command("goto_line_start"));
+    let keymap = resolve("[select]\nv = \"undo\"\n").unwrap_or_default();
+    assert_eq!(
+        keymap.lookup(Mode::Select, &keys("v")),
+        Lookup::Command("undo")
+    );
+    let keymap = resolve("[select]\n\"v x\" = \"undo\"\n").unwrap_or_default();
+    assert_eq!(keymap.lookup(Mode::Select, &keys("v")), Lookup::Prefix);
+}
+
+#[test]
+fn select_overlap_with_an_inherited_binding_names_the_select_line() {
+    assert_eq!(
+        resolve("[select]\ng = \"undo\"\n").err(),
+        Some(vec![format!(
+            "{USER}:2: g and g h from built-in keymap overlap in select: a key cannot both run a command and start a longer sequence"
+        )])
+    );
+    assert_eq!(
+        resolve("[normal]\nq = \"undo\"\n[select]\n\"q w\" = \"redo\"\n").err(),
+        Some(vec![format!(
+            "{USER}:4: q w and q on line 2 overlap in select: a key cannot both run a command and start a longer sequence"
+        )])
+    );
+}
+
+#[test]
+fn builtin_select_binding_gives_way_to_a_user_normal_binding() {
+    let keymap = resolve("[normal]\n\"v x\" = \"undo\"\n").unwrap_or_default();
+    assert_eq!(keymap.lookup(Mode::Normal, &keys("v")), Lookup::Prefix);
+    assert_eq!(keymap.lookup(Mode::Select, &keys("v")), Lookup::Prefix);
+    assert_eq!(
+        keymap.lookup(Mode::Select, &keys("v x")),
+        Lookup::Command("undo")
+    );
+}
+
+#[test]
+fn select_bindings_are_checked() {
+    assert_eq!(
+        resolve("[select]\n5 = \"undo\"\n\"\\\"\" = \"redo\"\nq = \"nope\"\n").err(),
+        Some(vec![
+            format!("{USER}:2: 5 is the count prefix in select mode"),
+            format!("{USER}:3: \" is the register prefix in select mode"),
+            format!("{USER}:4: no command named nope"),
+        ])
+    );
 }
 
 #[test]
@@ -130,7 +244,7 @@ fn unknown_mode_has_file_and_line() {
     assert_eq!(
         resolve("[normal]\nh = \"undo\"\n\n[visual]\nx = \"undo\"\n").err(),
         Some(vec![format!(
-            "{USER}:4: no mode named visual, use normal or insert"
+            "{USER}:4: no mode named visual, use normal, select or insert"
         )])
     );
 }
@@ -141,7 +255,7 @@ fn every_problem_is_reported_and_the_keymap_rejected() {
         resolve("[normal]\nw = \"nope\"\n[Insert]\n[insert]\nx = \"also_nope\"\n").err(),
         Some(vec![
             format!("{USER}:2: no command named nope"),
-            format!("{USER}:3: no mode named Insert, use normal or insert"),
+            format!("{USER}:3: no mode named Insert, use normal, select or insert"),
             format!("{USER}:5: no command named also_nope"),
         ])
     );
@@ -155,7 +269,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(41));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(53));
 }
 
 #[test]

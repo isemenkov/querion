@@ -7,8 +7,9 @@ use crate::lines::{Lines, Shaped};
 const PADDING: (f32, f32) = (8.0, 2.0);
 
 /// One row above the minibuffer: mode, file, `[+]` when modified and
-/// `[RO]` when read-only on the left; pending keys, cursor position,
-/// encoding and line ending on the right, for the focused view.
+/// `[RO]` when read-only on the left; pending keys, the primary range and
+/// the range count (`2/5`) when there is more than one range, cursor
+/// position, encoding and line ending on the right, for the focused view.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StatusBar;
 
@@ -23,22 +24,34 @@ impl StatusBar {
     pub fn texts(editor: &Editor) -> (String, String) {
         let mode = match editor.mode() {
             Mode::Normal => "NOR",
+            Mode::Select => "SEL",
             Mode::Insert => "INS",
         };
         let document = editor.focused_document();
         let file = document.name();
         let text = document.text().slice(..);
-        let pos = cursor_position(text, editor.focused_view().selection().primary());
+        let selection = editor.focused_view().selection();
+        let pos = cursor_position(text, selection.primary());
         let line = text.char_to_line(pos) + 1;
         let column = grapheme_column(text, pos) + 1;
         let ending = document.line_ending().name();
         let encoding = document.encoding().name();
         let pending = editor.pending();
-        let right = if pending.is_empty() {
-            format!("{line}:{column}  {encoding}  {ending}")
-        } else {
-            format!("{pending}  {line}:{column}  {encoding}  {ending}")
-        };
+        let mut parts = Vec::with_capacity(5);
+        if !pending.is_empty() {
+            parts.push(pending.to_string());
+        }
+        if selection.len() > 1 {
+            parts.push(format!(
+                "{}/{}",
+                selection.primary_index() + 1,
+                selection.len()
+            ));
+        }
+        parts.push(format!("{line}:{column}"));
+        parts.push(encoding.to_owned());
+        parts.push(ending.to_owned());
+        let right = parts.join("  ");
         let mut left = format!("{mode}  {file}");
         if document.is_modified() {
             left.push_str(" [+]");

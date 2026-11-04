@@ -49,3 +49,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [024](plans/changes/024-crash-recovery.md) | Crash recovery (S16) | implemented, Locus check pending | 0.1.21 (untagged) |
 | [025](plans/changes/025-damage-and-wgpu-churn-spike.md) | Damage tracking and `wgpu` churn spike (K4) | landed | 0.1.22 (untagged) |
 | [026](plans/changes/026-lone-cr-joined-by-edits.md) | Edits never join a lone `\r` with a `\n` (fix) | landed | 0.1.23 (untagged) |
+| [027](plans/changes/027-multiple-selections-and-select-mode.md) | Multiple selections and select mode (S17) | landed | 0.1.24 (untagged) |

@@ -107,8 +107,9 @@ commands. It builds on `glyph-core` for text and transactions,
   from: that view gets the transaction's selection (or its own mapped),
   every other view on the document maps its selection through the
   change. `set_selection` records nothing in the history.
-- **Mode.** `Mode { Normal, Insert }`, one per editor, following focus
-  (select mode in S17).
+- **Mode.** `Mode { Normal, Select, Insert }`, one per editor,
+  following focus (select mode since change
+  [027](../plans/changes/027-multiple-selections-and-select-mode.md)).
 - **Seal rules.** The focused document's history is sealed on a mode
   change, when focus moves to another view (or the focused view
   closes), and after every command whose mode after it is not insert,
@@ -144,7 +145,21 @@ is a line (as in LSP and Tree-sitter), reachable with `j`.
   [023](../plans/changes/023-clipboard-and-primary-selection.md) `x`,
   `%` and pastes leave longer ranges in normal mode; a motion turns one
   into the block at its cursor position, `i` inserts before its start
-  and `a` after its end. Extending motions (S17) make more.
+  and `a` after its end. Select mode and the selection commands (change
+  [027](../plans/changes/027-multiple-selections-and-select-mode.md))
+  make more; a pasted range of one grapheme is re-made as the block
+  there, so a pasted lone line break never leaves a block on the break
+  of a line with content.
+- **Select mode: extend.** Cursors are placed as in normal mode, but
+  every motion (through the one `motion` helper, so later motions too)
+  calls `cursor::extend` instead of `place`: the range keeps its
+  *anchor block*, the grapheme on its anchor side (`from` of a forward
+  range, the grapheme before `to` of a backward one), and spans from it
+  to the block at the new cursor position, both included, the head on
+  the cursor side, as Helix `put_cursor(extend)`. Crossing the anchor
+  never drops its grapheme. A range started at the end cursor keeps the
+  empty end cursor as its anchor block, so going back there gives the
+  end cursor again.
 - **Insert mode: gap.** An empty range on a grapheme boundary between
   the line start and the content end; text goes in there.
 - **Cursor position of any range**: a gap's head; for a longer range
@@ -158,7 +173,9 @@ is a line (as in LSP and Tree-sitter), reachable with `j`.
   model of the mode: blocks are re-made at their cursor position, and a
   gap the edit left inside a grapheme (typed `e` before a combining
   mark, a deletion joining `\r` and `\n`) moves to the boundary after
-  it for inserts, before it for deletes.
+  it for inserts, before it for deletes. Select mode keeps each range,
+  its `from` snapped back and `to` forward to grapheme boundaries; an
+  empty range becomes the block at its position.
 
 ## Built-in commands
 
@@ -174,13 +191,15 @@ key bindings are in the [keymap](#keymap) section.
 | `goto_line_start`, `goto_line_end` | First grapheme; last content grapheme (normal) or content end (insert) | |
 | `insert_mode`, `append_mode` | Gap at the range start / end; append on a one-grapheme block over a line break or the end cursor stays before it | |
 | `open_below` | The line ending at the content end of each cursor's line, gap after it, insert mode; merges with the typing after it into one undo step | |
-| `normal_mode` | `Esc` as above | |
+| `normal_mode` | `Esc` as above; from select mode the ranges stay as they are | |
+| `select_mode` | Enter select mode (from insert mode the gaps become blocks first) | |
 | `delete_selection` | Yank each range into the register (default `"`), then delete it, block at its start; on an empty line this joins lines | |
 | `delete_selection_noyank` | Delete without yanking | |
 | `extend_line_below` | Select each range's whole lines with their break; on a range that is whole lines already, add the next line (normal mode only). On a block over an empty line's break the first `x` already adds the next line, as in Helix | lines |
 | `select_all` | Select the whole text (normal mode only) | |
 | `yank` | Copy each range into the register (default `"`) | |
 | `paste_after`, `paste_before` | Paste the register ([registers](#registers)) | times |
+| `replace_with_yanked` | Replace each range with the register, one transaction; the replaced text is not yanked, the pasted text becomes the range | times |
 | `yank_to_clipboard`, `paste_clipboard_after`, `paste_clipboard_before` | The same with `+` | times |
 | `insert_register` | Paste the register at the cursor; input reads `C-r` and the name in insert mode and runs it, it has no binding | |
 | `delete_char_backward`, `delete_char_forward` | Delete the grapheme before / after each cursor | |
@@ -188,6 +207,22 @@ key bindings are in the [keymap](#keymap) section.
 | `undo`, `redo` | Steps through the history, stopping at the root / a leaf, then settle the restored cursors | steps |
 | `write` | Seal the history and queue `Request::Save` of the focused document; fails without a path (`the document has no file to save to`) or when read-only | |
 | `command_mode` | Open the `:` prompt | |
+| `collapse_selection` | Each range becomes the cursor at its cursor position | |
+| `flip_selections` | Swap anchor and head of each range | |
+| `keep_primary_selection` | Drop every range but the primary | |
+| `remove_primary_selection` | Drop the primary; the next range (wrapping) becomes primary; with one range `cannot remove the only selection` | |
+| `rotate_selections_forward`, `rotate_selections_backward` | The next / previous range (wrapping) becomes primary | steps |
+| `copy_selection_on_next_line`, `copy_selection_on_prev_line` | Add a copy of each range on the next / previous line where its anchor and cursor grapheme columns both fit, stepping by the range's line span and skipping lines too short; a grapheme of content needs content at its column, and only a grapheme that was at a content end may land on the break of a line with content (a block never sits on such a break); the last copy of the primary becomes primary; ranges a copy overlaps merge (normal and select mode only) | copies |
+| `split_selection_on_newline` | Each range becomes one per line of content it covers, without the line breaks, direction kept; empty pieces dropped, a range covering only breaks stays; the primary is the piece with the primary's cursor (normal and select mode only) | |
+
+**Select mode** (change
+[027](../plans/changes/027-multiple-selections-and-select-mode.md)).
+`v` enters it, `v` or `esc` leaves it with the ranges kept; count,
+register prefix and pending keys work as in normal mode, and mode
+changes seal the history as always. `d`, `A-d`, `y`, `p`, `P`, `R`,
+`space y/p/P` act on the ranges and return to normal mode first (as
+Helix); `i`, `a`, `o` enter insert mode as from normal; `x`, `%`, the
+selection commands, `u` and `U` stay in select mode.
 
 **Typing.** `Editor::insert_text(text, now)` inserts typed text at
 every cursor of the focused view in insert mode and leaves gaps after
@@ -206,7 +241,14 @@ copies nothing). Names: `"` default, `a`–`z`, `_` black hole (reads
 empty, writes dropped), `+` system clipboard, `*` primary selection;
 `is_register`. A command reads `Invocation::register`.
 
-- **Paste.** The values joined with line breaks, then every line break
+- **Paste.** When the register holds as many values as the selection
+  has ranges (more than one), each range gets its own value, in range
+  order (change
+  [027](../plans/changes/027-multiple-selections-and-select-mode.md));
+  otherwise every range gets the values joined with line breaks. `+`
+  and `*` count as one value, so their paste is always joined. Values
+  for ranges at one spot (two ranges on a line, `p` linewise) go in
+  one after the other in range order. Then every line break
   made the document's line ending (a lone `\r` kept), repeated `count`
   times, at each range in one transaction (one undo step). A pasted
   break next to a lone `\r` never joins it into one `\r\n`: that `\r`
@@ -343,16 +385,32 @@ in a sequence stay bindable. Since change 023 it also rejects a
 normal-mode binding starting with `"` and an insert-mode one starting
 with `C-r` (`" is the register prefix in normal mode`).
 
+**Select-mode map** (change
+[027](../plans/changes/027-multiple-selections-and-select-mode.md)).
+The resolved select map is the resolved normal map (built-in and user
+bindings) with the `[select]` tables of the built-in keymap, then of
+the user file, over it per sequence: an entry replaces the binding of
+its sequence and the `[select]` entries of a lower layer it overlaps,
+`""` removes an inherited sequence. So a user's normal binding works in
+select mode unless `[select]` overrides it. The digit, `"` and command
+checks apply to `[select]` entries as in normal mode
+(`5 is the count prefix in select mode`); one that overlaps an
+inherited normal binding is an error on the `[select]` line
+(`g and g h from built-in keymap overlap in select: …`), reported once,
+except that a built-in `[select]` entry gives way to a user's normal
+binding it overlaps (user `"v x"` keeps `v` a prefix in both modes).
+`Keymap::len` counts all three maps.
+
 **Key dispatch** (`glyph_editor::input`, change 016). The `Editor`
 holds the `Keymap` (`set_keymap`) and the pending input, a count, a
 register and keys (`Editor::pending`, shown by the status bar as
 `3 "a g`).
 `Editor::key(&KeyPress { key, fallback, text }, now)`:
 
-- Normal mode, no keys pending: an unmodified digit starts or extends
+- Normal and select mode, no keys pending: an unmodified digit starts or extends
   the count; `0` only extends it. The count saturates at `MAX_COUNT`
   (100 000), since commands loop `count` times on the UI thread.
-- Normal mode, no keys pending: `"` waits for a register name, the
+- Normal and select mode, no keys pending: `"` waits for a register name, the
   next key's character (or its fallback's); it sets the register for
   the next command, before or after a count (`3"ay`, `"a3y`). An
   unknown name is `no register named <c>`, a key without a character
@@ -388,6 +446,13 @@ one (registry commands also run from the `:` line by name):
 | normal | `i` `a` `o` | `insert_mode`, `append_mode`, `open_below` |
 | normal | `d` / `A-d` | `delete_selection` / `delete_selection_noyank` |
 | normal | `x` / `%` | `extend_line_below` / `select_all` |
+| normal | `v` | `select_mode` |
+| normal | `;` / `A-;` | `collapse_selection` / `flip_selections` |
+| normal | `,` / `A-,` | `keep_primary_selection` / `remove_primary_selection` |
+| normal | `)` / `(` | `rotate_selections_forward` / `rotate_selections_backward` |
+| normal | `C` / `A-C` | `copy_selection_on_next_line` / `copy_selection_on_prev_line` |
+| normal | `A-s` | `split_selection_on_newline` |
+| normal | `R` | `replace_with_yanked` |
 | normal | `y`, `p` / `P` | `yank`, `paste_after` / `paste_before` |
 | normal | `space y`, `space p` / `space P` | `yank_to_clipboard`, `paste_clipboard_after` / `paste_clipboard_before` |
 | normal | `u` / `U` | `undo` / `redo` |
@@ -398,6 +463,7 @@ one (registry commands also run from the `:` line by name):
 | insert | `ret` | `insert_newline` |
 | insert | `left` `down` `up` `right` | `move_char_left`, `move_line_down`, `move_line_up`, `move_char_right` |
 | insert | `home` / `end` | `goto_line_start` / `goto_line_end` |
+| select | every normal binding, then `v` | `normal_mode` |
 
 Line start and end follow Helix (`g h`, `g l`, `home`, `end`), not Vim
 `0` / `$`: `0` would collide with the count prefix. Redo is `U`, leaving
