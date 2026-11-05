@@ -41,7 +41,8 @@ impl KeyPress {
 }
 
 /// A count, a register and keys that start a longer binding, waiting for
-/// the next key.
+/// the next key; or a command waiting for the character the next key
+/// types.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Pending {
     count: Option<NonZeroUsize>,
@@ -49,6 +50,11 @@ pub struct Pending {
     /// The register prefix key, waiting for the name.
     naming: Option<Key>,
     keys: Vec<Key>,
+    /// The command waiting for a character; `keys` are the keys that ran
+    /// it.
+    waiting: Option<&'static str>,
+    /// The keys of the binding being run, for a wait it starts.
+    ran: Vec<Key>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +63,7 @@ pub(crate) enum Action<'a> {
         name: &'static str,
         count: Option<NonZeroUsize>,
         register: Option<char>,
+        char: Option<char>,
     },
     Type(&'a str),
     Wait,
@@ -80,12 +87,19 @@ impl Pending {
         &self.keys
     }
 
+    /// The command waiting for a character, if any.
+    #[must_use]
+    pub const fn waiting(&self) -> Option<&'static str> {
+        self.waiting
+    }
+
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.count.is_none()
             && self.register.is_none()
             && self.naming.is_none()
             && self.keys.is_empty()
+            && self.waiting.is_none()
     }
 
     pub(crate) fn clear(&mut self) {
@@ -93,6 +107,45 @@ impl Pending {
         self.register = None;
         self.naming = None;
         self.keys.clear();
+        self.waiting = None;
+        self.ran.clear();
+    }
+
+    /// Makes `name` wait for the next key's character, to run again with
+    /// it and with `count` and `register`.
+    pub(crate) fn wait_for_char(
+        &mut self,
+        name: &'static str,
+        count: Option<NonZeroUsize>,
+        register: Option<char>,
+    ) {
+        let keys = std::mem::take(&mut self.ran);
+        self.clear();
+        self.waiting = Some(name);
+        self.count = count;
+        self.register = register;
+        self.keys = keys;
+    }
+
+    /// Called after a command run from a key returned.
+    pub(crate) fn forget_ran(&mut self) {
+        self.ran.clear();
+    }
+
+    /// The waiting command, run with the character `press` types; a key
+    /// without one cancels the wait.
+    fn supply(&mut self, name: &'static str, press: &KeyPress) -> Action<'static> {
+        let (count, register) = (self.count, self.register);
+        self.clear();
+        match char_argument(press) {
+            Some(c) => Action::Run {
+                name,
+                count,
+                register,
+                char: Some(c),
+            },
+            None => Action::Drop,
+        }
     }
 
     /// The register named by the key after a register prefix.
@@ -121,6 +174,7 @@ impl Pending {
                 name: INSERT_REGISTER_COMMAND,
                 count: None,
                 register: Some(name),
+                char: None,
             };
         }
         self.register = Some(name);
@@ -133,6 +187,9 @@ impl Pending {
         mode: Mode,
         press: &'p KeyPress,
     ) -> Action<'p> {
+        if let Some(name) = self.waiting {
+            return self.supply(name, press);
+        }
         if self.naming.is_some() {
             return self.name(press);
         }
@@ -190,11 +247,14 @@ impl Pending {
         match keymap.lookup(mode, &self.keys) {
             Lookup::Command(name) => {
                 let (count, register) = (self.count, self.register);
+                let keys = std::mem::take(&mut self.keys);
                 self.clear();
+                self.ran = keys;
                 Some(Action::Run {
                     name,
                     count,
                     register,
+                    char: None,
                 })
             }
             Lookup::Prefix => Some(Action::Wait),
@@ -204,7 +264,9 @@ impl Pending {
 }
 
 /// The count, the register, then the keys, separated by spaces: `3 "a g`;
-/// a register prefix waiting for the name shows alone: `"`, `C-r`.
+/// a register prefix waiting for the name shows alone: `"`, `C-r`. A
+/// command waiting for a character shows the keys that ran it, or its
+/// name when it was not run from a key.
 impl fmt::Display for Pending {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut parts: Vec<String> = Vec::new();
@@ -218,6 +280,11 @@ impl fmt::Display for Pending {
             parts.push(prefix.to_string());
         }
         parts.extend(self.keys.iter().map(ToString::to_string));
+        if let Some(name) = self.waiting
+            && self.keys.is_empty()
+        {
+            parts.push(name.to_owned());
+        }
         f.write_str(&parts.join(" "))
     }
 }
@@ -235,6 +302,20 @@ pub(crate) fn count_digit(key: Key) -> Option<usize> {
     match key.code {
         KeyCode::Char(c) if key.mods.is_empty() => c.to_digit(10).map(|d| d as usize),
         _ => None,
+    }
+}
+
+/// The character a key gives a command waiting for one: `\n` for `ret`,
+/// `\t` for `tab`, else the first character of its text; none for a key
+/// with `C-` or `A-` or without printable text.
+fn char_argument(press: &KeyPress) -> Option<char> {
+    if has_command_modifier(press.key) {
+        return None;
+    }
+    match press.key.code {
+        KeyCode::Enter if press.key.mods.is_empty() => Some('\n'),
+        KeyCode::Tab if press.key.mods.is_empty() => Some('\t'),
+        _ => printable(press.text.as_deref()).and_then(|text| text.chars().next()),
     }
 }
 

@@ -20,6 +20,9 @@ pub struct View {
     pub(crate) selection: Selection,
     pub(crate) top: usize,
     pub(crate) height: usize,
+    /// The selection a vertical motion left and the grapheme column each
+    /// of its ranges wants, kept while the selection stays that one.
+    pub(crate) sticky: Option<(Selection, Vec<usize>)>,
 }
 
 impl View {
@@ -29,6 +32,7 @@ impl View {
             selection: Selection::point(0),
             top: 0,
             height: 0,
+            sticky: None,
         }
     }
 
@@ -46,6 +50,15 @@ impl View {
     #[must_use]
     pub const fn top(&self) -> usize {
         self.top
+    }
+
+    /// The wanted grapheme column per range, when the selection is the
+    /// one the last vertical motion left.
+    pub(crate) fn sticky_columns(&self) -> Option<&[usize]> {
+        self.sticky
+            .as_ref()
+            .filter(|(selection, _)| *selection == self.selection)
+            .map(|(_, columns)| columns.as_slice())
     }
 
     /// Visible lines; 0 until the UI sets it.

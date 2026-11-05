@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use crate::command::Context;
 use crate::error::EditorError;
+use crate::motion;
 use crate::request::Request;
 
 /// What a `:` command takes after its name; the name says what the
@@ -33,7 +34,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 6] = [
+const TYPED: [TypedCommand; 7] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -81,6 +82,14 @@ const TYPED: [TypedCommand; 6] = [
         args: ArgKind::None,
         bang: false,
         run: recover,
+    },
+    TypedCommand {
+        name: "goto",
+        aliases: &["g"],
+        doc: "Go to a line by its number; past the end goes to the last line.",
+        args: ArgKind::Required("line number"),
+        bang: false,
+        run: goto,
     },
 ];
 
@@ -173,6 +182,16 @@ fn recover(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
     Ok(())
 }
 
+fn goto(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+    let Some(argument) = line.argument else {
+        return Ok(());
+    };
+    let number: usize = argument
+        .parse()
+        .map_err(|_| EditorError::NotALineNumber(argument.to_owned()))?;
+    motion::goto_line_index(ctx, number.saturating_sub(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +230,8 @@ mod tests {
             ("write-quit", "write-quit"),
             ("log", "log"),
             ("recover", "recover"),
+            ("goto", "goto"),
+            ("g", "goto"),
         ] {
             assert_eq!(find(name).map(|c| c.name), Some(found), "{name}");
         }

@@ -63,7 +63,9 @@ horizontal scroll yet: a cursor past the right edge is not shown.
 file name (`[scratch]` without a path), `[+]` when the document is
 modified and `[RO]` when it is read-only (change 021); right the
 pending count and keys
-when there are any (`2`, `g`, `3 g`, since change 016), then with
+when there are any (`2`, `g`, `3 g`, since change 016; a command
+waiting for a character shows the keys that ran it, `f`, since change
+028), then with
 more than one range the primary's place and the range count (`2/5`,
 1-based, since change 027), then `line:column` of the primary cursor (1-based, column in graphemes),
 the encoding (`UTF-8` / `UTF-8 BOM`, change 021) and `LF` / `CRLF`,

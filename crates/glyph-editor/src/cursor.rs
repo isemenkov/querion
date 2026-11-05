@@ -149,6 +149,7 @@ pub(crate) fn char_right(text: RopeSlice<'_>, pos: usize, n: usize, mode: Mode) 
 
 /// `n` lines down (`Forward`) or up, keeping the grapheme column where the
 /// line is long enough.
+#[cfg(test)]
 pub(crate) fn motion_lines(
     text: RopeSlice<'_>,
     pos: usize,
@@ -156,15 +157,27 @@ pub(crate) fn motion_lines(
     direction: Direction,
     mode: Mode,
 ) -> usize {
-    let pos = clamp(text, pos, mode);
-    let line = line_of(text, pos);
-    let col = graphemes_between(text, line_start(text, line), pos);
+    let column = grapheme_column(text, clamp(text, pos, mode));
+    lines_to_column(text, pos, n, direction, column, mode)
+}
+
+/// `n` lines down (`Forward`) or up, to grapheme `column` where the line
+/// is long enough, else to its last cursor place.
+pub(crate) fn lines_to_column(
+    text: RopeSlice<'_>,
+    pos: usize,
+    n: usize,
+    direction: Direction,
+    column: usize,
+    mode: Mode,
+) -> usize {
+    let line = line_of(text, clamp(text, pos, mode));
     let target = match direction {
         Direction::Forward => line.saturating_add(n).min(text.len_lines() - 1),
         Direction::Backward => line.saturating_sub(n),
     };
     let last = line_last(text, target, mode);
-    step_right(text, line_start(text, target), col, last)
+    step_right(text, line_start(text, target), column, last)
 }
 
 fn step_right(text: RopeSlice<'_>, mut pos: usize, n: usize, last: usize) -> usize {

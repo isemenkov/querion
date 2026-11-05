@@ -4,6 +4,24 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.25] - 2026-11-05 (untagged)
+
+### Added
+
+- Word motions `w` `b` `e` and WORD motions `W` `B` `E`: in normal mode
+  they select the word they move over (`w d` deletes a word), in select
+  mode they extend.
+- Find and till a character: `f`, `t`, `F`, `T`, then the character;
+  `ret` finds a line break, `esc` cancels.
+- Paragraph motions `] p` and `[ p`.
+- Goto: `g g` (first line, or line count), `G` (line count, or the last
+  line), `g e` (last line) and `:goto <line>` (`:g`).
+- `m m` goes to the matching bracket.
+
+### Changed
+
+- `j` and `k` keep the column across shorter lines.
+
 ## [0.1.24] - 2026-11-04 (untagged)
 
 ### Added

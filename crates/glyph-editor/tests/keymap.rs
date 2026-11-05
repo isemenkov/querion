@@ -47,7 +47,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .filter(|&name| name != "insert_register")
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 93);
+    assert_eq!(keymap.len(), 125);
 }
 
 #[test]
@@ -84,6 +84,30 @@ fn builtin_bindings() {
     ];
     for (k, command) in selection_keys {
         assert_eq!(n(k), Lookup::Command(command), "{k}");
+    }
+    let s = |k| keymap.lookup(Mode::Select, &keys(k));
+    let motion_keys = [
+        ("w", "move_next_word_start"),
+        ("b", "move_prev_word_start"),
+        ("e", "move_next_word_end"),
+        ("W", "move_next_long_word_start"),
+        ("B", "move_prev_long_word_start"),
+        ("E", "move_next_long_word_end"),
+        ("f", "find_next_char"),
+        ("t", "till_next_char"),
+        ("F", "find_prev_char"),
+        ("T", "till_prev_char"),
+        ("] p", "goto_next_paragraph"),
+        ("[ p", "goto_prev_paragraph"),
+        ("g g", "goto_file_start"),
+        ("G", "goto_line"),
+        ("g e", "goto_last_line"),
+        ("m m", "match_brackets"),
+    ];
+    for (k, command) in motion_keys {
+        assert_eq!(n(k), Lookup::Command(command), "{k}");
+        assert_eq!(s(k), Lookup::Command(command), "{k}");
+        assert_eq!(i(k), Lookup::None, "{k}");
     }
 }
 
@@ -269,7 +293,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(53));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(69));
 }
 
 #[test]

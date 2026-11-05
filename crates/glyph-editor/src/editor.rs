@@ -444,7 +444,7 @@ impl Editor {
         };
         if let Some(command) = typed::find(line.name) {
             typed::check(command, line)?;
-            let result = (command.run)(&mut Context::new(self, Invocation::new(now)), line);
+            let result = (command.run)(&mut Context::new(self, None, Invocation::new(now)), line);
             return self.after_command(result);
         }
         if self.registry.get(line.name).is_none() || line.bang {
@@ -618,6 +618,21 @@ impl Editor {
         &self.pending
     }
 
+    pub(crate) fn wait_for_char(
+        &mut self,
+        name: &'static str,
+        count: Option<NonZeroUsize>,
+        register: Option<char>,
+    ) {
+        self.pending.wait_for_char(name, count, register);
+    }
+
+    pub(crate) fn set_sticky(&mut self, view: ViewId, sticky: Option<(Selection, Vec<usize>)>) {
+        if let Some(v) = self.views.get_mut(&view) {
+            v.sticky = sticky;
+        }
+    }
+
     /// One key press. While a prompt is open it edits the prompt's line
     /// and the keymap is not used: printable text goes in; `backspace`,
     /// `del`, `left`, `right`, `home` / `C-a`, `end` / `C-e`, `C-u` (clear
@@ -667,14 +682,20 @@ impl Editor {
                 name,
                 count,
                 register,
-            } => self.run(
-                name,
-                Invocation {
-                    count,
-                    register,
-                    now,
-                },
-            ),
+                char,
+            } => {
+                let result = self.run(
+                    name,
+                    Invocation {
+                        count,
+                        register,
+                        char,
+                        now,
+                    },
+                );
+                self.pending.forget_ran();
+                result
+            }
             Action::Type(text) => self.type_text(text, now).map(|_| ()),
             Action::Wait | Action::Drop => Ok(()),
             Action::UnknownRegister(name) => Err(EditorError::UnknownRegister(name)),
@@ -797,7 +818,7 @@ impl Editor {
             .registry
             .get(name)
             .ok_or_else(|| EditorError::UnknownCommand(name.to_owned()))?;
-        let result = (command.run)(&mut Context::new(self, invocation));
+        let result = (command.run)(&mut Context::new(self, Some(command.name), invocation));
         self.after_command(result)
     }
 
@@ -1146,10 +1167,11 @@ impl Editor {
                 let invocation = Invocation {
                     count: waiting.count,
                     register: None,
+                    char: None,
                     now,
                 };
                 let result = commands::paste_text(
-                    &mut Context::new(self, invocation),
+                    &mut Context::new(self, None, invocation),
                     &text,
                     waiting.placement,
                 );
@@ -1821,6 +1843,7 @@ mod tests {
         let invocation = Invocation {
             count: NonZeroUsize::new(3),
             register: Some('a'),
+            char: None,
             now: then,
         };
         assert_eq!(editor.run("record", invocation), Ok(()));

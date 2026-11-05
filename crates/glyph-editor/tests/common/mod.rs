@@ -110,6 +110,7 @@ pub(crate) fn run(editor: &mut Editor, command: &str, count: usize, now: Instant
     let invocation = Invocation {
         count: NonZeroUsize::new(count),
         register: None,
+        char: None,
         now,
     };
     editor

@@ -63,6 +63,9 @@ impl Registry {
 pub struct Invocation {
     pub count: Option<NonZeroUsize>,
     pub register: Option<char>,
+    /// The character a command such as `find_next_char` acts on, once
+    /// the key after it gave one.
+    pub char: Option<char>,
     /// When the input event that triggered the run arrived.
     pub now: Instant,
 }
@@ -73,6 +76,7 @@ impl Invocation {
         Self {
             count: None,
             register: None,
+            char: None,
             now,
         }
     }
@@ -83,17 +87,26 @@ impl Invocation {
 #[derive(Debug)]
 pub struct Context<'a> {
     editor: &'a mut Editor,
+    /// The registered command being run; `None` for a typed command.
+    command: Option<&'static str>,
     count: Option<NonZeroUsize>,
     register: Option<char>,
+    char: Option<char>,
     now: Instant,
 }
 
 impl<'a> Context<'a> {
-    pub(crate) const fn new(editor: &'a mut Editor, invocation: Invocation) -> Self {
+    pub(crate) const fn new(
+        editor: &'a mut Editor,
+        command: Option<&'static str>,
+        invocation: Invocation,
+    ) -> Self {
         Self {
             editor,
+            command,
             count: invocation.count,
             register: invocation.register,
+            char: invocation.char,
             now: invocation.now,
         }
     }
@@ -117,6 +130,20 @@ impl<'a> Context<'a> {
     #[must_use]
     pub const fn register(&self) -> Option<char> {
         self.register
+    }
+
+    #[must_use]
+    pub const fn char_arg(&self) -> Option<char> {
+        self.char
+    }
+
+    /// Makes the command wait for the next key: the character it types
+    /// runs the command again with the same count and register and that
+    /// character as `char_arg`. Does nothing for a typed command.
+    pub fn wait_for_char(&mut self) {
+        if let Some(name) = self.command {
+            self.editor.wait_for_char(name, self.count, self.register);
+        }
     }
 
     #[must_use]
@@ -192,6 +219,13 @@ impl<'a> Context<'a> {
 
     pub fn request(&mut self, request: Request) {
         self.editor.request(request);
+    }
+
+    /// Remembers the wanted grapheme column of each range of `selection`,
+    /// the one a vertical motion just left; `None` forgets it.
+    pub(crate) fn set_sticky(&mut self, sticky: Option<(Selection, Vec<usize>)>) {
+        let view = self.editor.focused();
+        self.editor.set_sticky(view, sticky);
     }
 
     pub(crate) const fn editor_mut(&mut self) -> &mut Editor {

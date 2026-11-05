@@ -14,7 +14,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 39] = [
+const NAMES: [&str; 55] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -54,7 +54,32 @@ const NAMES: [&str; 39] = [
     "copy_selection_on_next_line",
     "copy_selection_on_prev_line",
     "split_selection_on_newline",
+    "move_next_word_start",
+    "move_prev_word_start",
+    "move_next_word_end",
+    "move_next_long_word_start",
+    "move_prev_long_word_start",
+    "move_next_long_word_end",
+    "find_next_char",
+    "till_next_char",
+    "find_prev_char",
+    "till_prev_char",
+    "goto_next_paragraph",
+    "goto_prev_paragraph",
+    "goto_file_start",
+    "goto_line",
+    "goto_last_line",
+    "match_brackets",
 ];
+
+const FINDS: [&str; 4] = [
+    "find_next_char",
+    "till_next_char",
+    "find_prev_char",
+    "till_prev_char",
+];
+
+const FIND_CHARS: [char; 8] = ['a', 'Z', ' ', '\n', '\t', '\u{e9}', 'e', '('];
 
 const STEP: Duration = Duration::from_millis(10);
 
@@ -553,10 +578,11 @@ fn undo_and_redo_at_the_ends() {
 #[derive(Debug, Clone)]
 enum Step {
     Run(&'static str, usize),
+    Find(&'static str, usize, char),
     Type(&'static str),
 }
 
-const PIECES: [&str; 14] = [
+const PIECES: [&str; 18] = [
     "a",
     "Z",
     " ",
@@ -571,6 +597,10 @@ const PIECES: [&str; 14] = [
     "\u{1f1fa}",
     "\u{4e2d}",
     "\u{200d}",
+    "(",
+    ")",
+    "_",
+    "\t",
 ];
 
 fn piece() -> impl Strategy<Value = &'static str> {
@@ -579,8 +609,10 @@ fn piece() -> impl Strategy<Value = &'static str> {
 
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
-        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write").collect::<Vec<_>>()), 1..4_usize)
+        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write" && !FINDS.contains(&name)).collect::<Vec<_>>()), 1..4_usize)
             .prop_map(|(name, count)| Step::Run(name, count)),
+        1 => (prop::sample::select(FINDS.to_vec()), 1..4_usize, prop::sample::select(FIND_CHARS.to_vec()))
+            .prop_map(|(name, count, c)| Step::Find(name, count, c)),
         2 => piece().prop_map(Step::Type),
     ]
 }
@@ -612,12 +644,26 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
             let invocation = Invocation {
                 count: std::num::NonZeroUsize::new(count),
                 register: None,
+                char: None,
                 now,
             };
             match editor.run(name, invocation) {
-                Err(EditorError::EmptyRegister(_) | EditorError::OnlySelection) => {}
+                Err(
+                    EditorError::EmptyRegister(_)
+                    | EditorError::OnlySelection
+                    | EditorError::NoMatchingBracket,
+                ) => {}
                 result => result?,
             }
+        }
+        Step::Find(name, count, c) => {
+            let invocation = Invocation {
+                count: std::num::NonZeroUsize::new(count),
+                register: None,
+                char: Some(c),
+                now,
+            };
+            editor.run(name, invocation)?;
         }
         Step::Type(text) => {
             editor.insert_text(text, now)?;

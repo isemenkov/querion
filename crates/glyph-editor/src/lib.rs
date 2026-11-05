@@ -7,6 +7,7 @@ mod error;
 mod input;
 mod keymap;
 mod mode;
+mod motion;
 mod prompt;
 mod register;
 mod request;

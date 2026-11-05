@@ -32,6 +32,8 @@ pub enum EditorError {
     /// Input that came while a paste was read, beyond what is held.
     InputDropped,
     OnlySelection,
+    NoMatchingBracket,
+    NotALineNumber(String),
 }
 
 impl fmt::Display for EditorError {
@@ -58,6 +60,8 @@ impl fmt::Display for EditorError {
             Self::Paste(err) => write!(f, "{err}"),
             Self::InputDropped => write!(f, "input dropped while waiting for the clipboard"),
             Self::OnlySelection => write!(f, "cannot remove the only selection"),
+            Self::NoMatchingBracket => write!(f, "no matching bracket"),
+            Self::NotALineNumber(arg) => write!(f, "not a line number: {arg}"),
         }
     }
 }
@@ -169,6 +173,11 @@ mod tests {
             (
                 EditorError::OnlySelection,
                 "cannot remove the only selection",
+            ),
+            (EditorError::NoMatchingBracket, "no matching bracket"),
+            (
+                EditorError::NotALineNumber("x".into()),
+                "not a line number: x",
             ),
         ];
         for (err, text) in cases {

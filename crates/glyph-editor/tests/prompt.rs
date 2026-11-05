@@ -301,15 +301,17 @@ fn registry_commands_run_from_the_line() {
 fn tab_completes_the_common_prefix_then_cycles() {
     let mut editor = scratch("#[a|]#");
     colon(&mut editor);
-    type_text(&mut editor, "goto");
+    type_text(&mut editor, "goto_li");
     key(&mut editor, "tab");
-    assert_eq!(input(&editor), ("goto_line_".to_owned(), 10));
+    assert_eq!(input(&editor), ("goto_line".to_owned(), 9));
+    key(&mut editor, "tab");
+    assert_eq!(input(&editor).0, "goto_line");
     key(&mut editor, "tab");
     assert_eq!(input(&editor).0, "goto_line_end");
     key(&mut editor, "tab");
     assert_eq!(input(&editor).0, "goto_line_start");
     key(&mut editor, "tab");
-    assert_eq!(input(&editor).0, "goto_line_end");
+    assert_eq!(input(&editor).0, "goto_line");
     key(&mut editor, "S-tab");
     assert_eq!(input(&editor).0, "goto_line_start");
     key(&mut editor, "C-u");
@@ -324,6 +326,19 @@ fn tab_completes_the_common_prefix_then_cycles() {
     assert_eq!(input(&editor).0, "write");
     key(&mut editor, "S-tab");
     assert_eq!(input(&editor).0, "write-quit");
+}
+
+#[test]
+fn completion_lists_typed_and_registered_commands() {
+    let mut editor = scratch("#[a|]#");
+    colon(&mut editor);
+    type_text(&mut editor, "got");
+    key(&mut editor, "tab");
+    assert_eq!(input(&editor), ("goto".to_owned(), 4));
+    key(&mut editor, "tab");
+    assert_eq!(input(&editor).0, "goto");
+    key(&mut editor, "tab");
+    assert_eq!(input(&editor).0, "goto_file_start");
 }
 
 #[test]

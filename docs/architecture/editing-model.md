@@ -85,7 +85,9 @@ commands. It builds on `glyph-core` for text and transactions,
   config problem and errors returned by `key` and `insert_text`.
 - **Views.** `View`: its document, its selection, `top` (first
   visible line) and `height` (visible lines, 0 until the UI sets it
-  with `Editor::set_view_height`), since change 015. Two views of one
+  with `Editor::set_view_height`), since change 015; since change 028
+  also the wanted column of vertical motions ([cursor
+  model](#cursor-model)). Two views of one
   document scroll independently, and page down or "keep the cursor
   visible" run without a window.
 - **Scrolling.** After `apply`, `undo`, `redo`, `set_selection`,
@@ -116,9 +118,11 @@ commands. It builds on `glyph-core` for text and transactions,
   also when it fails. Only insert-mode typing merges into one undo step.
 - **Commands.** `Command { name, doc, run }` with `run` a plain
   function; `Registry` keyed by name, iterated in name order, duplicate
-  names refused. `Editor::run(name, Invocation { count, register, now })`
-  is the one entry point for keymaps, palette and `:` commands; the
-  caller passes the time of the input event.
+  names refused. `Editor::run(name, Invocation { count, register, char,
+  now })` is the one entry point for keymaps, palette and `:` commands;
+  the caller passes the time of the input event; `char` is the
+  character a waiting command was given ([keymap](#keymap), change
+  [028](../plans/changes/028-motions.md)).
 - **Requests.** `Request::{Open, Save, Quit, OpenLog}` queued with
   `Context::request`, taken by the binary with `Editor::take_requests`
   after every input. `Open` carries the path as typed (relative or
@@ -160,6 +164,24 @@ is a line (as in LSP and Tree-sitter), reachable with `j`.
   never drops its grapheme. A range started at the end cursor keeps the
   empty end cursor as its anchor block, so going back there gives the
   end cursor again.
+- **Motions that select** (change
+  [028](../plans/changes/028-motions.md)). Word, find / till and
+  paragraph motions go through `commands::span_motion`: in normal mode
+  the range becomes the span the motion moved over (Helix: `w d`
+  deletes a word), a span of one grapheme or none becoming the block
+  there; in select mode the range extends to the span's cursor with
+  `cursor::extend`, without clamping to line content, so `f ret` can
+  reach a line break; a motion that finds nothing leaves the range as
+  it is. Word spans never take in a line break; find and paragraph
+  spans may end on one, as `x` ranges do.
+- **Sticky column.** `move_line_down` / `_up` keep the grapheme column
+  each range had before a run of vertical motions: the `View` stores
+  the selection the last one left with the wanted column per range,
+  and the next vertical motion reuses the columns while the view's
+  selection is still that one. Any other selection change (a
+  horizontal motion, an edit, a new selection) makes the comparison
+  fail, so nothing needs to clear it; ranges merged by a motion drop
+  the memory. Columns are graphemes, as the pane draws today.
 - **Insert mode: gap.** An empty range on a grapheme boundary between
   the line start and the content end; text goes in there.
 - **Cursor position of any range**: a gap's head; for a longer range
@@ -187,7 +209,7 @@ key bindings are in the [keymap](#keymap) section.
 | Command | Does | Count |
 |---|---|---|
 | `move_char_left`, `move_char_right` | Move by graphemes within the line content, stop at its ends | steps |
-| `move_line_down`, `move_line_up` | Keep the grapheme column, clamp to the line's last cursor place, stop at the first / last line | lines |
+| `move_line_down`, `move_line_up` | Keep the wanted grapheme column across short lines ([sticky column](#cursor-model)), clamp to the line's last cursor place, stop at the first / last line | lines |
 | `goto_line_start`, `goto_line_end` | First grapheme; last content grapheme (normal) or content end (insert) | |
 | `insert_mode`, `append_mode` | Gap at the range start / end; append on a one-grapheme block over a line break or the end cursor stays before it | |
 | `open_below` | The line ending at the content end of each cursor's line, gap after it, insert mode; merges with the typing after it into one undo step | |
@@ -214,12 +236,20 @@ key bindings are in the [keymap](#keymap) section.
 | `rotate_selections_forward`, `rotate_selections_backward` | The next / previous range (wrapping) becomes primary | steps |
 | `copy_selection_on_next_line`, `copy_selection_on_prev_line` | Add a copy of each range on the next / previous line where its anchor and cursor grapheme columns both fit, stepping by the range's line span and skipping lines too short; a grapheme of content needs content at its column, and only a grapheme that was at a content end may land on the break of a line with content (a block never sits on such a break); the last copy of the primary becomes primary; ranges a copy overlaps merge (normal and select mode only) | copies |
 | `split_selection_on_newline` | Each range becomes one per line of content it covers, without the line breaks, direction kept; empty pieces dropped, a range covering only breaks stays; the primary is the piece with the primary's cursor (normal and select mode only) | |
+| `move_next_word_start`, `move_prev_word_start`, `move_next_word_end` | Select to the next word start (the word and the space after it), back to the word start, to the word end (Helix `w` `b` `e`). Graphemes are classed by their first char: line break, whitespace, word (alphanumeric or `_`), punctuation; a word is a run of one class. Line breaks after the cursor are skipped first; at the text end (start for `b`) nothing moves | words |
+| `move_next_long_word_start`, `move_prev_long_word_start`, `move_next_long_word_end` | The same for WORDs, where word and punctuation graphemes are one class (`W` `B` `E`) | WORDs |
+| `find_next_char`, `till_next_char` | Wait for a character ([keymap](#keymap)), then select from the cursor to the next grapheme that is exactly it (`f`), or to the grapheme before it (`t`, not counting one right after the cursor); `ret` finds any line break, `tab` a tab; the search goes past line ends to the text end. No hit: nothing changes | hits |
+| `find_prev_char`, `till_prev_char` | The same backwards (`F`, `T`) | hits |
+| `goto_next_paragraph`, `goto_prev_paragraph` | Select to the start of the next paragraph / back to the start of this one (or of the one before on its first grapheme); a paragraph is a run of non-blank lines and the blank lines after it, a blank line one with no content (Helix) | paragraphs |
+| `goto_file_start` | First grapheme of the first line, or of line `count` | line |
+| `goto_line`, `goto_last_line` | First grapheme of line `count`, or of the last line; a count past the end and the last line are the last line with content when the text ends with a break (Helix) | line |
+| `match_brackets` | On `(` `)` `[` `]` `{` `}`, go to the matching one, nested pairs of the same kind counted, plain text (no syntax tree yet, quotes not matched); ranges not on a bracket with a match stay, and when no range has one: `no matching bracket` | |
 
 **Select mode** (change
 [027](../plans/changes/027-multiple-selections-and-select-mode.md)).
 `v` enters it, `v` or `esc` leaves it with the ranges kept; count,
 register prefix and pending keys work as in normal mode, and mode
-changes seal the history as always. `d`, `A-d`, `y`, `p`, `P`, `R`,
+changes seal the history as always. Goto and `m m` extend there too. `d`, `A-d`, `y`, `p`, `P`, `R`,
 `space y/p/P` act on the ranges and return to normal mode first (as
 Helix); `i`, `a`, `o` enter insert mode as from normal; `x`, `%`, the
 selection commands, `u` and `U` stay in select mode.
@@ -339,6 +369,7 @@ unless the mode is insert.
 | `write-quit` / `wq` | `write`, then `Quit`; `!` forces both |
 | `log` | `Request::OpenLog` |
 | `recover` | `Request::ScanRecovery` (change [024](../plans/changes/024-crash-recovery.md)) |
+| `goto` / `g` `<line number>` | The cursors to the first grapheme of the 1-based line (`0` as `1`, past the end the last line), as `G` with a count; select mode extends; anything but a whole number is `not a line number: <arg>` (change [028](../plans/changes/028-motions.md)) |
 
 **Quit question.** `Editor::modified_documents()` lists the modified
 documents, the focused one first; documents hidden by `:open` count.
@@ -426,6 +457,17 @@ register and keys (`Editor::pending`, shown by the status bar as
   the key and is looked up the same way; if that is unbound too, the
   key and the pending input are dropped, so `g esc` cancels without
   running `esc`.
+- A command waiting for a character (change
+  [028](../plans/changes/028-motions.md)): a command run without
+  `Context::char_arg()` may call `Context::wait_for_char()`; the
+  pending input then holds the command with its count and register,
+  shown as the keys that ran it (`2 "a f`, or the command's name when
+  run from the `:` line). The next key gives the character: `ret` is
+  `\n`, `tab` `\t`, else the first character of its text (digits and
+  `"` included); the command runs again with it as
+  `Invocation::char`. `esc`, a key with `C-` or `A-` and a key without
+  printable text cancel the wait and are not run. Commands keep no
+  state: the wait is input's, like the `"` prefix.
 - A mode change, a focus change or `set_keymap` clears the pending
   input.
 
@@ -453,6 +495,11 @@ one (registry commands also run from the `:` line by name):
 | normal | `C` / `A-C` | `copy_selection_on_next_line` / `copy_selection_on_prev_line` |
 | normal | `A-s` | `split_selection_on_newline` |
 | normal | `R` | `replace_with_yanked` |
+| normal | `w` `b` `e`, `W` `B` `E` | `move_next_word_start`, `move_prev_word_start`, `move_next_word_end` and the `long_word` forms |
+| normal | `f` `t` `F` `T` | `find_next_char`, `till_next_char`, `find_prev_char`, `till_prev_char` |
+| normal | `] p` / `[ p` | `goto_next_paragraph` / `goto_prev_paragraph` |
+| normal | `g g`, `G`, `g e` | `goto_file_start`, `goto_line`, `goto_last_line` |
+| normal | `m m` | `match_brackets` |
 | normal | `y`, `p` / `P` | `yank`, `paste_after` / `paste_before` |
 | normal | `space y`, `space p` / `space P` | `yank_to_clipboard`, `paste_clipboard_after` / `paste_clipboard_before` |
 | normal | `u` / `U` | `undo` / `redo` |
@@ -465,7 +512,8 @@ one (registry commands also run from the `:` line by name):
 | insert | `home` / `end` | `goto_line_start` / `goto_line_end` |
 | select | every normal binding, then `v` | `normal_mode` |
 
-Line start and end follow Helix (`g h`, `g l`, `home`, `end`), not Vim
+Motion keys follow Helix; `f` and `t` search past the line end, as in
+Helix, not within the line as in Vim. Line start and end follow Helix (`g h`, `g l`, `home`, `end`), not Vim
 `0` / `$`: `0` would collide with the count prefix. Redo is `U`, leaving
 `C-r` for registers (change 023). An insert-mode arrow between typed text
 splits the undo step, as any command does.

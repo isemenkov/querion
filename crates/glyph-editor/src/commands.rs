@@ -11,6 +11,7 @@ use crate::document::{LineEnding, WHOLE_FILE_LIMIT};
 use crate::error::EditorError;
 use crate::input::INSERT_REGISTER_COMMAND;
 use crate::mode::Mode;
+use crate::motion;
 use crate::prompt::{Prompt, PromptKind};
 use crate::register::{CLIPBOARD, DEFAULT_REGISTER, SelectionTarget, is_register};
 use crate::select;
@@ -180,7 +181,10 @@ const BUILTIN: [Command; 30] = [
 ];
 
 pub fn builtin() -> impl Iterator<Item = Command> {
-    BUILTIN.into_iter().chain(select::BUILTIN)
+    BUILTIN
+        .into_iter()
+        .chain(select::BUILTIN)
+        .chain(motion::BUILTIN)
 }
 
 /// One edit at the cursor position of every range, at most one per
@@ -243,7 +247,7 @@ fn snap_out(text: RopeSlice<'_>, range: Range, mode: Mode) -> Range {
 
 /// Moves each cursor to `to` of its cursor position; in select mode each
 /// range extends to it instead.
-fn motion(
+pub(crate) fn motion(
     ctx: &mut Context<'_>,
     to: impl Fn(RopeSlice<'_>, usize, usize, Mode) -> usize,
 ) -> Result<(), EditorError> {
@@ -257,6 +261,79 @@ fn motion(
         }
     });
     ctx.set_selection(selection)
+}
+
+/// Makes each range the span `to` gives for it, as a motion that selects
+/// what it moved over: normal mode takes the span, a span of at most one
+/// grapheme becoming the block there; select mode extends each range to
+/// the span's cursor; insert mode puts the gap there. A range `to`
+/// returns unchanged stays as it is.
+pub(crate) fn span_motion(
+    ctx: &mut Context<'_>,
+    to: impl Fn(RopeSlice<'_>, Range) -> Range,
+) -> Result<(), EditorError> {
+    let mode = ctx.mode();
+    let text = ctx.text().slice(..);
+    let selection = ctx.selection().transform(|range| {
+        let span = to(text, range);
+        if span == range {
+            return range;
+        }
+        match mode {
+            Mode::Normal if next_grapheme_boundary(text, span.from()) < span.to() => span,
+            Mode::Normal => cursor::place(text, span.from(), mode),
+            Mode::Select => cursor::extend(text, range, cursor::cursor_position(text, span)),
+            Mode::Insert => cursor::place(text, cursor::cursor_position(text, span), mode),
+        }
+    });
+    ctx.set_selection(selection)
+}
+
+/// Moves each cursor `count` lines down (`Forward`) or up to the grapheme
+/// column it wants: the one it had before the first of a run of vertical
+/// motions, kept while the selection stays the one the last of them left.
+fn vertical_motion(ctx: &mut Context<'_>, direction: Direction) -> Result<(), EditorError> {
+    let (mode, count) = (ctx.mode(), ctx.count());
+    let text = ctx.text().slice(..);
+    let columns: Vec<usize> = ctx.view().sticky_columns().map_or_else(
+        || {
+            ctx.selection()
+                .iter()
+                .map(|&range| {
+                    let pos = cursor::cursor_position(text, range);
+                    cursor::grapheme_column(text, cursor::clamp(text, pos, mode))
+                })
+                .collect()
+        },
+        <[usize]>::to_vec,
+    );
+    let mut wanted = columns.iter();
+    let mut moved = Vec::with_capacity(columns.len());
+    let selection = ctx.selection().transform(|range| {
+        let column = wanted.next().copied().unwrap_or_default();
+        let from = cursor::cursor_position(text, range);
+        let pos = cursor::lines_to_column(text, from, count, direction, column, mode);
+        let to = match mode {
+            Mode::Select => cursor::extend(text, range, cursor::clamp(text, pos, mode)),
+            Mode::Normal | Mode::Insert => cursor::place(text, pos, mode),
+        };
+        moved.push(to);
+        to
+    });
+    let mut order: Vec<usize> = (0..moved.len()).collect();
+    order.sort_by_key(|&idx| (moved[idx].from(), moved[idx].to()));
+    let kept = selection.len() == moved.len()
+        && order
+            .iter()
+            .zip(selection.iter())
+            .all(|(&idx, range)| moved[idx] == *range);
+    let sticky = kept.then(|| {
+        let columns = order.iter().map(|&idx| columns[idx]).collect();
+        (selection.clone(), columns)
+    });
+    ctx.set_selection(selection)?;
+    ctx.set_sticky(sticky);
+    Ok(())
 }
 
 /// Back to normal mode before an action in select mode, keeping the
@@ -276,15 +353,11 @@ fn move_char_right(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 }
 
 fn move_line_down(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    motion(ctx, |text, pos, n, mode| {
-        cursor::motion_lines(text, pos, n, Direction::Forward, mode)
-    })
+    vertical_motion(ctx, Direction::Forward)
 }
 
 fn move_line_up(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    motion(ctx, |text, pos, n, mode| {
-        cursor::motion_lines(text, pos, n, Direction::Backward, mode)
-    })
+    vertical_motion(ctx, Direction::Backward)
 }
 
 fn goto_line_start(ctx: &mut Context<'_>) -> Result<(), EditorError> {
