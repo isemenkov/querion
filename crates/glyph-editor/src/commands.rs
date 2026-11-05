@@ -16,6 +16,7 @@ use crate::layout::{Axis, Direction as ViewDirection};
 use crate::mode::Mode;
 use crate::motion;
 use crate::object;
+use crate::pairs;
 use crate::prompt::{Prompt, PromptKind};
 use crate::register::{CLIPBOARD, DEFAULT_REGISTER, SelectionTarget, is_register};
 use crate::search;
@@ -497,13 +498,14 @@ fn open_below(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 /// gap on its new line.
 fn line_breaks(ctx: &mut Context<'_>, positions: &[usize]) -> Result<(), EditorError> {
     let doc = ctx.document();
+    let pairs = ctx.editor().pairs_of(doc);
     let mut sorted = positions.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
     let breaks: Vec<(usize, Edit, usize)> = sorted
         .into_iter()
         .map(|pos| {
-            let (edit, before) = indent::line_break(doc, pos);
+            let (edit, before) = indent::line_break(doc, pos, pairs);
             (pos, edit, before)
         })
         .collect();
@@ -514,10 +516,13 @@ fn line_breaks(ctx: &mut Context<'_>, positions: &[usize]) -> Result<(), EditorE
     let mut ranges = positions.iter();
     let selection = ctx.selection().transform(|_| {
         let pos = ranges.next().copied().unwrap_or_default();
-        let before = breaks
+        let place = breaks
             .binary_search_by_key(&pos, |&(at, _, _)| at)
-            .map_or(0, |idx| breaks[idx].2);
-        Range::point(changes.map_pos(pos, Assoc::Before) + before)
+            .map_or(pos, |idx| {
+                let (_, edit, before) = &breaks[idx];
+                changes.map_pos(edit.from, Assoc::Before) + before
+            });
+        Range::point(place)
     });
     let tx = Transaction::new(changes).with_selection(selection);
     ctx.apply(&tx)?;
@@ -918,12 +923,19 @@ fn paste_spot(
     }
 }
 
+/// Between an empty pair, deletes its closer too.
 fn delete_char_backward(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    edit_cursors(
-        ctx,
-        |text, pos| Edit::delete(prev_grapheme_boundary(text, pos), pos),
-        snap_to_grapheme_prev,
-    )
+    let doc = ctx.document();
+    let text = doc.text().slice(..);
+    let pairs = ctx.editor().pairs_of(doc);
+    let tx = pairs::transaction(
+        text,
+        ctx.selection(),
+        |pos| (Edit::delete(prev_grapheme_boundary(text, pos), pos), 0),
+        |pos| pairs::backspace(text, pos, pairs),
+    )?;
+    ctx.apply(&tx)?;
+    settle_cursors(ctx, snap_to_grapheme_prev)
 }
 
 fn delete_char_forward(ctx: &mut Context<'_>) -> Result<(), EditorError> {

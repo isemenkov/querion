@@ -4,6 +4,31 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-11-05 (untagged)
+
+### Added
+
+- Auto-pairs in insert mode: typing `(`, `[`, `{`, `"`, `'` or a
+  backtick before the end of the line, whitespace or a closing
+  character also types its closer, with the cursor between; a quote
+  after a letter, digit, `_` or the same quote stays single. Typing a
+  closer in front of the same character steps over it, backspace
+  between an empty pair deletes both, and `ret` between a pair opens
+  an indented line between them also in files without a grammar.
+- Typing `)`, `]` or `}` with only whitespace before it on its line
+  moves it to the indentation of the line holding its opening bracket.
+- `auto-pairs = false` in `config.toml` turns pairing off;
+  `auto-pairs` in a `[[language]]` of `languages.toml` turns it off for
+  the language (`false`) or gives its own pairs
+  (`{ "(" = ")", "<" = ">" }`). The built-in `rust` language does not
+  pair `'`, so lifetimes stay single.
+
+### Changed
+
+- **Breaking:** typing an opening bracket or quote in insert mode now
+  inserts its closer too by default; `auto-pairs = false` restores
+  plain typing.
+
 ## [0.1.34] - 2026-11-05 (untagged)
 
 ### Added

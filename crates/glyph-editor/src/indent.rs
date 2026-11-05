@@ -6,6 +6,7 @@ use glyph_core::{Edit, RopeSlice};
 
 use crate::cursor;
 use crate::document::Document;
+use crate::pairs;
 
 /// Lines of a document looked at to detect its indent unit.
 const DETECT_LINES: usize = 1000;
@@ -83,8 +84,8 @@ impl IndentUnit {
     }
 }
 
-/// The spaces and tabs a line starts with.
-fn leading_whitespace(text: RopeSlice<'_>, line: usize, upto: usize) -> String {
+/// The spaces and tabs a line starts with, up to the char `upto`.
+pub(crate) fn leading_whitespace(text: RopeSlice<'_>, line: usize, upto: usize) -> String {
     let start = cursor::line_start(text, line);
     text.chars_at(start)
         .take(upto.saturating_sub(start))
@@ -96,8 +97,10 @@ fn leading_whitespace(text: RopeSlice<'_>, line: usize, upto: usize) -> String {
 /// come before the cursor. The new line starts with the indentation the
 /// syntax tree gives, else the cursor line's own up to the cursor; the
 /// spaces and tabs right after `pos` are dropped. A closing delimiter
-/// right after the cursor moves to a line of its own.
-pub(crate) fn line_break(doc: &Document, pos: usize) -> (Edit, usize) {
+/// right after the cursor moves to a line of its own; without a tree,
+/// one of `pairs` does when its opener is right before the cursor, and
+/// the cursor's line goes one unit deeper.
+pub(crate) fn line_break(doc: &Document, pos: usize, pairs: &[(char, char)]) -> (Edit, usize) {
     let text = doc.text().slice(..);
     let ending = doc.line_ending().as_str();
     let mut end = pos;
@@ -110,9 +113,17 @@ pub(crate) fn line_break(doc: &Document, pos: usize) -> (Edit, usize) {
     let mut inserted = String::from(ending);
     let Some(indent) = found else {
         let line = cursor::line_of(text, pos);
-        inserted.push_str(&leading_whitespace(text, line, pos));
+        let base = leading_whitespace(text, line, pos);
+        inserted.push_str(&base);
+        let Some((start, end)) = pairs::between(text, pos, pairs) else {
+            let before = inserted.chars().count();
+            return (Edit::replace(pos, end, inserted), before);
+        };
+        inserted.push_str(doc.indent_unit().as_str());
         let before = inserted.chars().count();
-        return (Edit::replace(pos, end, inserted), before);
+        inserted.push_str(ending);
+        inserted.push_str(&base);
+        return (Edit::replace(start, end, inserted), before);
     };
     let base = leading_whitespace(text, indent.base_line, usize::MAX);
     inserted.push_str(&base);

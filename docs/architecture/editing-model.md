@@ -313,7 +313,7 @@ key bindings are in the [keymap](#keymap) section.
 | `replace_with_yanked` | Replace each range with the register, one transaction; the replaced text is not yanked, the pasted text becomes the range | times |
 | `yank_to_clipboard`, `paste_clipboard_after`, `paste_clipboard_before` | The same with `+` | times |
 | `insert_register` | Paste the register at the cursor; input reads `C-r` and the name in insert mode and runs it, it has no binding | |
-| `delete_char_backward`, `delete_char_forward` | Delete the grapheme before / after each cursor | |
+| `delete_char_backward`, `delete_char_forward` | Delete the grapheme before / after each cursor; backward between an empty pair deletes both ([auto-pairs](#auto-pairs)) | |
 | `insert_newline` | The document's line ending at each cursor and the new line's [indentation](#indentation) | |
 | `undo`, `redo` | Steps through the history, stopping at the root / a leaf, then settle the restored cursors | steps |
 | `write` | Seal the history and queue `Request::Save` of the focused document; fails without a path (`the document has no file to save to`) or when read-only | |
@@ -405,7 +405,13 @@ shrink follow the same rule.
   closing brace at the line start adds no level.
 - Otherwise (no grammar, outside every indent node, inside a string or
   comment) the cursor line's own indentation up to the cursor is
-  copied.
+  copied. Between an opener and its closer of the
+  [pair set](#auto-pairs), with only spaces and tabs around the cursor
+  between them, the closer goes on a line of its own at that
+  indentation and the cursor on the line between, one unit deeper, the
+  spaces and tabs around the cursor dropped: `{|}` in a plain-text file
+  splits as in a syntax file (change
+  [040](../plans/changes/040-auto-pairs.md)).
 - The spaces and tabs right after the cursor are dropped, so the text
   after it starts at the new indentation. Whitespace-only lines left
   behind are not trimmed.
@@ -423,6 +429,40 @@ it; it is not a command and does not seal, so typing stays one undo
 step until a pause or a command. Outside insert mode, or for empty
 text, it changes nothing and returns false. Key dispatch sends unbound
 text here ([keymap](#keymap)); so does an input method's commit.
+
+### Auto-pairs
+
+Since change [040](../plans/changes/040-auto-pairs.md), after Helix's
+behaviour (no code taken). The pair set is the document language's
+`auto-pairs` ([config.md](config.md#languagestoml)), else `()`, `[]`,
+`{}`, `""`, `''` and two backticks; none while `set_auto_pairs(false)`
+(config `auto-pairs`). Typed text that is exactly one char decides per
+cursor, with *next* the grapheme after the gap and *prev* the one
+before:
+
+1. A closer of the set equal to *next* (a one-char grapheme) moves over
+   it and inserts nothing, whether auto-pairs typed it or not.
+2. An opener with a different closer inserts both, the cursor between,
+   when *next* is the end, starts with whitespace (a line break too) or
+   is a closer of the set; else just the opener (`(|foo` stays).
+3. A quote (opener equal to its closer) inserts the pair under the same
+   condition on *next* when *prev* is not alphanumeric, `_` or the same
+   quote: `don't`, `x'` and the second `'` of `''` stay single.
+4. A closing bracket `)` `]` `}` of the set with only spaces and tabs
+   before it on its line replaces that whitespace with the indentation
+   of the line holding its unmatched opener (`matching_bracket`'s plain
+   scan, nested brackets skipped, strings and comments not told apart);
+   no opener found, a plain insert.
+
+Backspace between a one-char opener and its closer deletes both. Longer
+text (`insert_text` of more than one char, pastes, `insert_register`)
+goes in unchanged. `pairs::transaction` turns the decisions into one
+transaction: a paired edit reaching another cursor's position (backspace
+in `(|)|`, dedent with two cursors in the same leading whitespace)
+gives way to the plain edit, so edits never overlap. It is applied
+unsealed, so `u` after typing `(abc` removes `(abc)` in one step.
+Pairing is plain text: strings and comments pair too, and there is no
+wrapping of a selection (insert mode has gaps only; surround is S27).
 
 ## Registers
 

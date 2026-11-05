@@ -13,6 +13,7 @@ mod line;
 mod mode;
 mod motion;
 mod object;
+mod pairs;
 pub mod picker;
 mod prompt;
 mod register;

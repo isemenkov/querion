@@ -886,3 +886,180 @@ proptest! {
         prop_assert_eq!(editor.focused_document().text().to_string(), text);
     }
 }
+
+const PAIR_SET: [(char, char); 6] = [
+    ('(', ')'),
+    ('[', ']'),
+    ('{', '}'),
+    ('"', '"'),
+    ('\'', '\''),
+    ('`', '`'),
+];
+
+#[derive(Debug, Clone, Copy)]
+enum PairKey {
+    Type(char),
+    Backspace,
+}
+
+fn pair_key() -> impl Strategy<Value = PairKey> {
+    let chars = vec![
+        '(', ')', '[', ']', '{', '}', '"', '\'', '`', 'a', '_', ' ', '\n',
+    ];
+    prop_oneof![
+        4 => prop::sample::select(chars).prop_map(PairKey::Type),
+        1 => Just(PairKey::Backspace),
+    ]
+}
+
+fn ascii_text() -> impl Strategy<Value = String> {
+    prop::collection::vec(
+        prop::sample::select(vec!['(', ')', '{', '}', '"', '\'', 'a', ' ', '\n']),
+        0..16,
+    )
+    .prop_map(String::from_iter)
+}
+
+/// The pair rules written out for one cursor in text of one-char
+/// graphemes.
+fn pair_model(text: &mut Vec<char>, cursor: &mut usize, key: PairKey) {
+    let pos = *cursor;
+    let line_start = |at: usize| {
+        text[..at]
+            .iter()
+            .rposition(|&c| c == '\n')
+            .map_or(0, |i| i + 1)
+    };
+    let blank = |c: char| c == ' ' || c == '\t';
+    let c = match key {
+        PairKey::Backspace => {
+            if pos == 0 {
+                return;
+            }
+            if pos < text.len() && PAIR_SET.contains(&(text[pos - 1], text[pos])) {
+                text.drain(pos - 1..=pos);
+            } else {
+                text.remove(pos - 1);
+            }
+            *cursor = pos - 1;
+            return;
+        }
+        PairKey::Type(c) => c,
+    };
+    let next = text.get(pos).copied();
+    let is_closer = |c: char| PAIR_SET.iter().any(|&(_, close)| close == c);
+    if next == Some(c) && is_closer(c) {
+        *cursor = pos + 1;
+        return;
+    }
+    if let Some(&(open, close)) = PAIR_SET.iter().find(|&&(open, _)| open == c) {
+        let next_ok = next.is_none_or(|n| n.is_whitespace() || is_closer(n));
+        let prev = pos.checked_sub(1).map(|i| text[i]);
+        let prev_ok =
+            open != close || !prev.is_some_and(|p| p.is_alphanumeric() || p == '_' || p == c);
+        text.insert(pos, c);
+        if next_ok && prev_ok {
+            text.insert(pos + 1, close);
+        }
+        *cursor = pos + 1;
+        return;
+    }
+    let start = line_start(pos);
+    let bracket = [('(', ')'), ('[', ']'), ('{', '}')]
+        .into_iter()
+        .find(|&(_, close)| close == c);
+    if let Some((open, _)) = bracket
+        && text[start..pos].iter().all(|&c| blank(c))
+    {
+        let mut depth = 0;
+        let mut opener = None;
+        for i in (0..pos).rev() {
+            if text[i] == c {
+                depth += 1;
+            } else if text[i] == open {
+                if depth == 0 {
+                    opener = Some(i);
+                    break;
+                }
+                depth -= 1;
+            }
+        }
+        if let Some(at) = opener {
+            let from = line_start(at);
+            let indent: Vec<char> = text[from..]
+                .iter()
+                .copied()
+                .take_while(|&c| blank(c))
+                .collect();
+            *cursor = start + indent.len() + 1;
+            text.splice(start..pos, indent.into_iter().chain([c]));
+            return;
+        }
+    }
+    text.insert(pos, c);
+    *cursor = pos + 1;
+}
+
+fn start_insert(text: &str, seeds: &[usize]) -> Result<Editor, TestCaseError> {
+    let mut editor = start(text, seeds)?;
+    editor.set_mode(I);
+    let rope = editor.focused_document().text().clone();
+    let slice = rope.slice(..);
+    let ranges = seeds
+        .iter()
+        .map(|seed| Range::point(snap_to_grapheme_prev(slice, seed % (rope.len_chars() + 1))))
+        .collect();
+    editor.set_selection(editor.focused(), Selection::new(ranges, 0)?)?;
+    Ok(editor)
+}
+
+fn press_pair(editor: &mut Editor, key: PairKey, now: Instant) -> Result<(), TestCaseError> {
+    match key {
+        PairKey::Type(c) => {
+            prop_assert_eq!(editor.insert_text(&c.to_string(), now), Ok(true));
+        }
+        PairKey::Backspace => editor.run("delete_char_backward", Invocation::new(now))?,
+    }
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    #[test]
+    fn typing_pairs_follows_the_rules(
+        text in ascii_text(),
+        seed in any::<usize>(),
+        presses in prop::collection::vec(pair_key(), 0..40),
+    ) {
+        let mut model: Vec<char> = text.chars().collect();
+        let mut cursor = seed % (model.len() + 1);
+        let mut editor = start_insert(&text, &[cursor])?;
+        for (&key, now) in presses.iter().zip(times()) {
+            press_pair(&mut editor, key, now)?;
+            pair_model(&mut model, &mut cursor, key);
+            let expected = print(&String::from_iter(&model), &Selection::point(cursor));
+            prop_assert_eq!(state(&editor), expected, "{:?}", key);
+        }
+        let view = editor.focused();
+        while editor.undo(view)? {}
+        prop_assert_eq!(editor.focused_document().text().to_string(), text);
+    }
+
+    #[test]
+    fn typing_pairs_keeps_cursors_gaps(
+        text in initial(),
+        seeds in prop::collection::vec(any::<usize>(), 1..5),
+        presses in prop::collection::vec(pair_key(), 0..40),
+    ) {
+        let mut editor = start_insert(&text, &seeds)?;
+        check(&editor)?;
+        for (&key, now) in presses.iter().zip(times()) {
+            press_pair(&mut editor, key, now)?;
+            check(&editor)?;
+        }
+        let view = editor.focused();
+        while editor.undo(view)? {}
+        prop_assert_eq!(editor.focused_document().text().to_string(), text);
+    }
+}

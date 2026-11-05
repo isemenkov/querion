@@ -1,7 +1,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use serde::de::Error as _;
+use std::fmt;
+
+use serde::de::{Error as _, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use toml::Spanned;
@@ -11,6 +13,19 @@ use crate::error::{ConfigError, Location, line_of};
 
 const DEFAULT: &str = include_str!("default_languages.toml");
 const DEFAULT_FILE: &str = "built-in languages";
+
+/// Opening and closing characters typing pairs, in file order.
+pub type Pairs = Vec<(char, char)>;
+
+/// The pairs of a language that names none.
+pub const DEFAULT_PAIRS: [(char, char); 6] = [
+    ('(', ')'),
+    ('[', ']'),
+    ('{', '}'),
+    ('"', '"'),
+    ('\'', '\''),
+    ('`', '`'),
+];
 
 /// A `[[language]]` of `languages.toml`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +40,8 @@ pub struct Language {
     /// File names that mark a project root, such as `Cargo.toml`.
     pub roots: Vec<String>,
     pub language_server: Option<LanguageServer>,
+    /// `None` for the default pairs, empty when pairing is off.
+    pub auto_pairs: Option<Pairs>,
 }
 
 /// A `[language.language-server]`: the program Glyph starts for the
@@ -63,6 +80,96 @@ struct Entry {
     #[serde(default)]
     roots: Vec<String>,
     language_server: Option<ServerEntry>,
+    auto_pairs: Option<Spanned<PairsEntry>>,
+}
+
+#[derive(Debug)]
+enum PairsEntry {
+    Off,
+    Table(Vec<(Spanned<String>, Spanned<String>)>),
+}
+
+impl<'de> Deserialize<'de> for PairsEntry {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(PairsVisitor)
+    }
+}
+
+struct PairsVisitor;
+
+impl<'de> Visitor<'de> for PairsVisitor {
+    type Value = PairsEntry;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("false or a table of pairs")
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, on: bool) -> Result<PairsEntry, E> {
+        if on {
+            Err(E::custom(
+                "true is the default, use false or a table of pairs such as { \"<\" = \">\" }",
+            ))
+        } else {
+            Ok(PairsEntry::Off)
+        }
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<PairsEntry, A::Error> {
+        let mut pairs = Vec::new();
+        while let Some(pair) = map.next_entry::<Spanned<String>, Spanned<String>>()? {
+            pairs.push(pair);
+        }
+        pairs.sort_by_key(|(open, _)| open.span().start);
+        Ok(PairsEntry::Table(pairs))
+    }
+}
+
+/// The pairs of language `name`, or every character that is not one.
+fn checked_pairs(
+    name: &str,
+    pairs: Spanned<PairsEntry>,
+    locate: &impl Fn(usize) -> Location,
+) -> Result<Pairs, Vec<ConfigError>> {
+    let at = locate(pairs.span().start);
+    let table = match pairs.into_inner() {
+        PairsEntry::Off => return Ok(Vec::new()),
+        PairsEntry::Table(table) if table.is_empty() => {
+            return Err(vec![ConfigError::at(
+                &at,
+                format!("{name}: auto-pairs is empty, use false to turn it off"),
+            )]);
+        }
+        PairsEntry::Table(table) => table,
+    };
+    let mut pairs = Vec::new();
+    let mut errors = Vec::new();
+    for (open, close) in table {
+        let checked = [("opening", &open), ("closing", &close)].map(|(role, text)| {
+            one_char(text.get_ref()).ok_or_else(|| {
+                ConfigError::at(
+                    &locate(text.span().start),
+                    format!(
+                        "{name}: the {role} character {:?} of a pair is not one character",
+                        text.get_ref()
+                    ),
+                )
+            })
+        });
+        match checked {
+            [Ok(open), Ok(close)] => pairs.push((open, close)),
+            checked => errors.extend(checked.into_iter().filter_map(Result::err)),
+        }
+    }
+    if errors.is_empty() {
+        Ok(pairs)
+    } else {
+        Err(errors)
+    }
+}
+
+fn one_char(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    chars.next().filter(|_| chars.next().is_none())
 }
 
 #[derive(Debug, Deserialize)]
@@ -175,6 +282,17 @@ impl Languages {
                 }
                 None => None,
             };
+            let auto_pairs = match entry
+                .auto_pairs
+                .map(|pairs| checked_pairs(&name, pairs, &locate))
+                .transpose()
+            {
+                Ok(pairs) => pairs,
+                Err(found) => {
+                    errors.extend(found);
+                    continue;
+                }
+            };
             languages.push((
                 Language {
                     name,
@@ -183,6 +301,7 @@ impl Languages {
                     file_names: entry.file_names,
                     roots: entry.roots,
                     language_server,
+                    auto_pairs,
                 },
                 at.line,
             ));
@@ -335,7 +454,7 @@ mod tests {
         assert_eq!(
             parse("[[language]]\nname = \"a\"\ngrammar = \"rust\"\nserver = \"x\"\n"),
             Err(vec![format!(
-                "{FILE}:4: language: unknown field `server`, expected one of `name`, `grammar`, `file-types`, `file-names`, `roots`, `language-server`"
+                "{FILE}:4: language: unknown field `server`, expected one of `name`, `grammar`, `file-types`, `file-names`, `roots`, `language-server`, `auto-pairs`"
             )])
         );
         assert_eq!(
@@ -451,6 +570,101 @@ mod tests {
             ),
             Err(vec![format!(
                 "{FILE}:6: language.language-server: unknown field `env`, expected one of `command`, `args`, `initialization-options`"
+            )])
+        );
+    }
+
+    fn pairs_of(languages: &Languages, name: &str) -> Option<Pairs> {
+        languages
+            .iter()
+            .find(|language| language.name == name)
+            .and_then(|language| language.auto_pairs.clone())
+    }
+
+    #[test]
+    fn builtin_rust_pairs_no_single_quote() {
+        let builtin = Languages::builtin();
+        assert_eq!(
+            pairs_of(&builtin, "rust"),
+            Some(vec![
+                ('(', ')'),
+                ('[', ']'),
+                ('{', '}'),
+                ('"', '"'),
+                ('`', '`')
+            ])
+        );
+        assert_eq!(pairs_of(&builtin, "json"), None);
+        assert_eq!(pairs_of(&builtin, "toml"), None);
+        assert!(DEFAULT_PAIRS.contains(&('\'', '\'')));
+    }
+
+    #[test]
+    fn auto_pairs_is_false_or_a_table_in_file_order() {
+        let languages = parse(
+            "[[language]]\nname = \"a\"\ngrammar = \"rust\"\nauto-pairs = false\n\n[[language]]\nname = \"b\"\ngrammar = \"rust\"\nauto-pairs = { \"<\" = \">\", \"(\" = \")\", \"é\" = \"ü\" }\n",
+        );
+        let Ok(languages) = languages else {
+            panic!("{languages:?}");
+        };
+        assert_eq!(pairs_of(&languages, "a"), Some(Vec::new()));
+        assert_eq!(
+            pairs_of(&languages, "b"),
+            Some(vec![('<', '>'), ('(', ')'), ('é', 'ü')])
+        );
+    }
+
+    #[test]
+    fn a_user_rust_entry_replaces_the_builtin_pairs() {
+        let user =
+            parse("[[language]]\nname = \"rust\"\ngrammar = \"rust\"\nfile-types = [\"rs\"]\n");
+        let Ok(user) = user else {
+            panic!("{user:?}");
+        };
+        assert_eq!(pairs_of(&Languages::builtin().merged(&user), "rust"), None);
+    }
+
+    #[test]
+    fn bad_auto_pairs_have_a_line() {
+        let head = "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n";
+        assert_eq!(
+            parse(&format!("{head}auto-pairs = true\n")),
+            Err(vec![format!(
+                "{FILE}:4: language.auto-pairs: true is the default, use false or a table of pairs such as {{ \"<\" = \">\" }}"
+            )])
+        );
+        assert_eq!(
+            parse(&format!("{head}auto-pairs = \"()\"\n")),
+            Err(vec![format!(
+                "{FILE}:4: language.auto-pairs: invalid type: string \"()\", expected false or a table of pairs"
+            )])
+        );
+        assert_eq!(
+            parse(&format!("{head}auto-pairs = {{}}\n")),
+            Err(vec![format!(
+                "{FILE}:4: a: auto-pairs is empty, use false to turn it off"
+            )])
+        );
+        assert_eq!(
+            parse(&format!(
+                "{head}[language.auto-pairs]\n\"(\" = \")\"\n\"/*\" = \"*/\"\n\"<\" = \"\"\n"
+            )),
+            Err(vec![
+                format!("{FILE}:6: a: the opening character \"/*\" of a pair is not one character"),
+                format!("{FILE}:6: a: the closing character \"*/\" of a pair is not one character"),
+                format!("{FILE}:7: a: the closing character \"\" of a pair is not one character"),
+            ])
+        );
+        assert!(
+            parse(&format!(
+                "{head}auto-pairs = {{ \"(\" = \")\", \"(\" = \"]\" }}\n"
+            ))
+            .is_err()
+        );
+        assert_eq!(
+            parse(&format!("{head}auto-pairs = {{ \"(\" = 1 }}\n")),
+            Err(vec![format!(
+                "{FILE}:4: language.auto-pairs.(: invalid type: integer `1`, expected a string"
             )])
         );
     }

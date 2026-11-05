@@ -8,6 +8,7 @@ name = "rust"
 grammar = "rust"
 file-types = ["rs"]
 roots = ["Cargo.toml"]
+auto-pairs = { "(" = ")", "[" = "]", "{" = "}", '"' = '"', "`" = "`" }
 
 [language.language-server]
 command = "rust-analyzer"

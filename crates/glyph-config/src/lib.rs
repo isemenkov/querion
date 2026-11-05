@@ -13,5 +13,5 @@ pub use config::{
 pub use error::{ConfigError, Location};
 pub use key::{Key, KeyCode, KeyError, KeySequence, Modifiers};
 pub use keymap::{Binding, KeymapFile, ModeBindings};
-pub use languages::{Language, LanguageServer, Languages};
+pub use languages::{DEFAULT_PAIRS, Language, LanguageServer, Languages, Pairs};
 pub use theme::{DEFAULT_THEME, Theme, ThemeFile};

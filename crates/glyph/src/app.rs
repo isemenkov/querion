@@ -77,6 +77,7 @@ pub(crate) fn run(
     editor.set_clipboard_available(clipboard.available());
     let config = &settings.config;
     editor.set_primary_selection(config.primary_selection);
+    editor.set_auto_pairs(config.auto_pairs);
     let text = text_settings(config);
     workers.blocking(
         move || Outcome::Fonts(Ok(Box::new(TextSystem::new(text)))),

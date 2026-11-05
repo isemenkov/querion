@@ -43,6 +43,7 @@ error.
 | `font-size` | number of logical pixels, 6 to 72 (integer or float) | `14` |
 | `ligatures` | `true`, `false`; `false` turns off contextual alternates and ligatures (`calt`, `liga`, `dlig`) | `true` |
 | `primary-selection` | `true`, `false`; `true` makes a selection longer than one grapheme the primary selection other apps paste with a middle click ([editing-model.md](editing-model.md#registers)); `"*y` works either way | `true` |
+| `auto-pairs` | `true`, `false`; `true` makes typing an opening bracket or quote in insert mode also insert its closer, with the rules in [editing-model.md](editing-model.md#auto-pairs) (change [040](../plans/changes/040-auto-pairs.md)); `false` turns every pair rule off, whatever the language says | `true` |
 | `theme` | name of a [theme](#themes) without `.toml` (change [032](../plans/changes/032-tree-sitter-highlighting.md)) | `catppuccin-mocha` |
 | `[colors]` | table of the color keys in [Colors](#colors); each is optional, over the theme's `[ui]` | the theme's |
 
@@ -149,6 +150,7 @@ grammar = "json"            # a compiled-in grammar: json, rust, toml
 file-types = ["jsonc"]      # extensions without the dot; "d.ts" works
 file-names = [".babelrc"]   # whole file names
 roots = ["package.json"]    # file names marking a project root
+auto-pairs = { "(" = ")", "[" = "]", "{" = "}", '"' = '"' }   # or false
 
 [language.language-server]  # the server of the [[language]] above
 command = "vscode-json-language-server"   # in PATH, or a path
@@ -180,6 +182,20 @@ provideFormatter = false
   to JSON converter); a TOML date or time in it has no JSON form and is
   an error at the table's line (`a date or time cannot be sent to a
   language server`). How servers run: [lsp.md](lsp.md).
+- Since change [040](../plans/changes/040-auto-pairs.md):
+  `auto-pairs = false` turns pairing off for the language, a table of
+  opening to closing character (`auto-pairs = { "(" = ")", "<" = ">" }`)
+  replaces the default pairs (`()`, `[]`, `{}`, `""`, `''` and two
+  backticks) with its own. Left out, the language uses the default
+  pairs. Each key and value is one character (`a: the opening
+  character "/*" of a pair is not one character`, with its line); `true` and an empty table are errors
+  (`true is the default, use false or a table of pairs …`, `a:
+  auto-pairs is empty, use false to turn it off`); TOML itself rejects
+  an opener given twice. The built-in `rust` entry has the default
+  pairs without `'`, so lifetimes (`&'a`) do not get a closer.
+  `Language::auto_pairs` is `None` (default pairs), `Some(empty)` (off)
+  or the pairs in file order; the toml crate reads tables sorted, so
+  the entries are put back in order by their spans.
 - Formatters join the table with S33.
 
 ## `keymap.toml`

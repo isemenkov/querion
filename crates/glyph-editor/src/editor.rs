@@ -29,6 +29,7 @@ use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::keymap::Keymap;
 use crate::layout::{Axis, Direction, Layout};
 use crate::mode::Mode;
+use crate::pairs;
 use crate::picker::{
     CommandEntry, Item, Items, KeyResult, Picker, PickerId, PickerKind, Ranked, Run, Target,
 };
@@ -157,6 +158,7 @@ pub struct Editor {
     /// The range last offered as the primary selection, with its document
     /// and version.
     offered: Option<(DocumentId, u64, Range)>,
+    auto_pairs: bool,
     languages: Languages,
     highlighted: RefCell<Option<Highlighted>>,
     next_document: u32,
@@ -213,6 +215,7 @@ impl Editor {
             next_paste: 0,
             primary_selection: true,
             offered: None,
+            auto_pairs: true,
             languages: Languages::builtin(),
             highlighted: RefCell::new(None),
             next_document: 1,
@@ -2190,10 +2193,16 @@ impl Editor {
         }
         self.writable(self.focused_view().document)?;
         let view = self.focused;
-        let tx = commands::cursor_transaction(
-            self.focused_document().text().slice(..),
+        let doc = self.focused_document();
+        let rope = doc.text().slice(..);
+        let pairs = self.pairs_of(doc);
+        let mut chars = text.chars();
+        let single = chars.next().filter(|_| chars.next().is_none());
+        let tx = pairs::transaction(
+            rope,
             self.focused_view().selection(),
-            |_, pos| Edit::insert(pos, text),
+            |pos| (Edit::insert(pos, text), text.chars().count()),
+            |pos| single.and_then(|c| pairs::typed(rope, pos, c, pairs)),
         )?;
         self.apply(view, &tx, now)?;
         let settled = commands::settle(
@@ -2233,6 +2242,20 @@ impl Editor {
     /// selection after each input.
     pub const fn set_primary_selection(&mut self, on: bool) {
         self.primary_selection = on;
+    }
+
+    /// Whether typing pairs brackets and quotes in insert mode.
+    pub const fn set_auto_pairs(&mut self, on: bool) {
+        self.auto_pairs = on;
+    }
+
+    /// The pairs typing in `doc` uses: its language's, none while
+    /// pairing is off.
+    pub(crate) fn pairs_of(&self, doc: &Document) -> &[(char, char)] {
+        let language = doc
+            .path()
+            .and_then(|path| self.languages.language_for(path));
+        pairs::pairs_for(self.auto_pairs, language)
     }
 
     /// The `seq` of the system paste input waits for.

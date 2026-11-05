@@ -137,6 +137,8 @@ pub struct Config {
     /// Whether a selection made in Glyph becomes the primary selection
     /// other apps paste with a middle click.
     pub primary_selection: bool,
+    /// Whether typing an opening bracket or quote also types its closer.
+    pub auto_pairs: bool,
     /// The theme file's name, without `.toml`.
     pub theme: String,
     pub colors: Colors,
@@ -151,6 +153,7 @@ impl Config {
             font_size: 14.0,
             ligatures: true,
             primary_selection: true,
+            auto_pairs: true,
             theme: DEFAULT_THEME.to_owned(),
             colors: Colors::default(),
         }
@@ -172,6 +175,7 @@ pub struct UserConfig {
     pub font_size: Option<FontSize>,
     pub ligatures: Option<bool>,
     pub primary_selection: Option<bool>,
+    pub auto_pairs: Option<bool>,
     pub theme: Option<String>,
     pub colors: Option<UserColors>,
 }
@@ -248,6 +252,7 @@ impl UserConfig {
             font_size: self.font_size.map_or(below.font_size, FontSize::get),
             ligatures: self.ligatures.unwrap_or(below.ligatures),
             primary_selection: self.primary_selection.unwrap_or(below.primary_selection),
+            auto_pairs: self.auto_pairs.unwrap_or(below.auto_pairs),
             theme: self.theme.clone().unwrap_or_else(|| below.theme.clone()),
             colors: self
                 .colors
@@ -317,7 +322,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `theme`, `colors`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `theme`, `colors`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -332,6 +337,7 @@ mod tests {
         assert!((config.font_size - 14.0).abs() < f32::EPSILON);
         assert!(config.ligatures);
         assert!(config.primary_selection);
+        assert!(config.auto_pairs);
         assert_eq!(config.theme, "catppuccin-mocha");
         assert_eq!(Config::default(), config);
     }
@@ -605,6 +611,23 @@ mod tests {
             parse("\nprimary-selection = \"no\"\n"),
             Err(format!(
                 "{FILE}:2: primary-selection: invalid type: string \"no\", expected a boolean"
+            ))
+        );
+    }
+
+    #[test]
+    fn auto_pairs_can_be_turned_off() {
+        for (text, on) in [("false", false), ("true", true)] {
+            let user = parse(&format!("auto-pairs = {text}\n"));
+            assert_eq!(
+                user.map(|user| user.apply(&Config::defaults()).auto_pairs),
+                Ok(on)
+            );
+        }
+        assert_eq!(
+            parse("auto-pairs = \"no\"\n"),
+            Err(format!(
+                "{FILE}:1: auto-pairs: invalid type: string \"no\", expected a boolean"
             ))
         );
     }
