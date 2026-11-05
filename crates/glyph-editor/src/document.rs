@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use glyph_core::{ChangeSet, History, Revision, Rope, RopeSlice};
 use glyph_syntax::{Grammar, Syntax, input_edits};
 
+use crate::indent::IndentUnit;
+
 /// Documents larger than this many bytes get no whole-file features
 /// (highlighting, LSP).
 pub const WHOLE_FILE_LIMIT: usize = 256 * 1024 * 1024;
@@ -110,6 +112,7 @@ pub struct Document {
     pub(crate) version: u64,
     whole_file: bool,
     pub(crate) line_ending: LineEnding,
+    pub(crate) indent_unit: IndentUnit,
     pub(crate) encoding: Encoding,
     pub(crate) read_only: Option<ReadOnly>,
     pub(crate) saved: Option<Revision>,
@@ -129,6 +132,7 @@ impl Document {
             history: History::new(rope.len_chars()),
             whole_file: fits_whole_file(rope.len_bytes()),
             line_ending: detect_line_ending(rope.slice(..)),
+            indent_unit: IndentUnit::detect(rope.slice(..)),
             encoding: file.encoding,
             read_only: file.read_only,
             saved: Some(Revision::ROOT),
@@ -186,6 +190,14 @@ impl Document {
     #[must_use]
     pub const fn line_ending(&self) -> LineEnding {
         self.line_ending
+    }
+
+    /// From the leading whitespace of the first lines on open or reload;
+    /// editing does not change it. A new line inside a block gets one
+    /// more of it.
+    #[must_use]
+    pub const fn indent_unit(&self) -> IndentUnit {
+        self.indent_unit
     }
 
     #[must_use]

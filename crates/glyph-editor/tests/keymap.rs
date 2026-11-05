@@ -47,7 +47,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .filter(|&name| name != "insert_register")
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 149);
+    assert_eq!(keymap.len(), 161);
 }
 
 #[test]
@@ -103,6 +103,12 @@ fn builtin_bindings() {
         ("G", "goto_line"),
         ("g e", "goto_last_line"),
         ("m m", "match_brackets"),
+        ("m i", "select_textobject_inner"),
+        ("m a", "select_textobject_around"),
+        ("A-o", "expand_selection"),
+        ("A-up", "expand_selection"),
+        ("A-i", "shrink_selection"),
+        ("A-down", "shrink_selection"),
     ];
     for (k, command) in motion_keys {
         assert_eq!(n(k), Lookup::Command(command), "{k}");
@@ -312,7 +318,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(81));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(87));
 }
 
 #[test]

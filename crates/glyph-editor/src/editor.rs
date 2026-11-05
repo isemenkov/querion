@@ -22,6 +22,7 @@ use crate::document::{
     Document, DocumentId, Encoding, FileText, WHOLE_FILE_LIMIT, detect_line_ending,
 };
 use crate::error::EditorError;
+use crate::indent::IndentUnit;
 use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::keymap::Keymap;
 use crate::mode::Mode;
@@ -512,6 +513,7 @@ impl Editor {
         doc.encoding = file.encoding;
         doc.read_only = file.read_only;
         doc.line_ending = detect_line_ending(doc.rope.slice(..));
+        doc.indent_unit = IndentUnit::detect(doc.rope.slice(..));
         if !changes.is_identity() {
             doc.version += 1;
         }
@@ -526,6 +528,7 @@ impl Editor {
             if let Some(view) = self.views.get_mut(&id) {
                 view.selection = view.selection.map(changes);
                 view.top = view.top.min(last);
+                view.expansions = None;
             }
             self.settle_view(id);
         }
@@ -1044,6 +1047,16 @@ impl Editor {
         }
     }
 
+    pub(crate) fn set_expansions(
+        &mut self,
+        view: ViewId,
+        expansions: Option<(Selection, Vec<Selection>)>,
+    ) {
+        if let Some(v) = self.views.get_mut(&view) {
+            v.expansions = expansions;
+        }
+    }
+
     /// One key press. While a prompt is open it edits the prompt's line
     /// and the keymap is not used: printable text goes in; `backspace`,
     /// `del`, `left`, `right`, `home` / `C-a`, `end` / `C-e`, `C-u` (clear
@@ -1432,6 +1445,7 @@ impl Editor {
             doc.history
                 .apply(&tx, &Selection::point(0), &mut doc.rope, now)?;
             doc.history.seal();
+            doc.indent_unit = IndentUnit::detect(doc.rope.slice(..));
             if !changes.is_identity() {
                 doc.version += 1;
             }
@@ -1467,6 +1481,7 @@ impl Editor {
             if let Some(v) = self.views.get_mut(&view) {
                 v.selection = v.selection.map(changes);
                 v.top = v.top.min(last);
+                v.expansions = None;
             }
             self.settle_view(view);
         }
@@ -1816,7 +1831,11 @@ impl Editor {
             .get(&document)
             .map_or(0, |doc| doc.rope.len_lines() - 1);
         for (&id, v) in &mut self.views {
-            if id != view && v.document == document {
+            if v.document != document {
+                continue;
+            }
+            v.expansions = None;
+            if id != view {
                 v.selection = v.selection.map(changes);
                 v.top = v.top.min(last);
             }

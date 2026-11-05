@@ -8,15 +8,15 @@ Pure: no threads, no I/O; the binary runs parses on workers.
 
 ## Grammars
 
-| Grammar | Crate | ABI | Highlight query |
-|---|---|---|---|
-| `json` | `tree-sitter-json` 0.24.8 | 14 | Glyph's own |
-| `rust` | `tree-sitter-rust` 0.24.2 | 15 | the crate's |
-| `toml` | `tree-sitter-toml-ng` 0.7.0 | 14 | Glyph's own |
+| Grammar | Crate | ABI | Highlight query | Text object and indent queries |
+|---|---|---|---|---|
+| `json` | `tree-sitter-json` 0.24.8 | 14 | Glyph's own | Glyph's own |
+| `rust` | `tree-sitter-rust` 0.24.2 | 15 | the crate's | Glyph's own |
+| `toml` | `tree-sitter-toml-ng` 0.7.0 | 14 | Glyph's own | Glyph's own |
 
 - Runtime `tree-sitter` 0.27.1 loads ABI 13 to 15; a test loads every
-  grammar and compiles its query, so a refused ABI fails `make ci`, not
-  a run.
+  grammar and compiles its queries, so a refused ABI fails `make ci`,
+  not a run.
 - `Grammar` names them (`json`, `rust`, `toml`); `GRAMMARS` lists them
   for `languages.toml` checks ([config.md](config.md#languagestoml)).
   Each query is compiled once, on first use.
@@ -26,7 +26,10 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   `(string)`, so under the precedence below keys would lose their
   color; the TOML crate's colors whole `pair` nodes and table keys as
   types. Helix's MPL-2.0 queries are not used, so the repo and
-  `deny.toml` stay MIT-compatible without exceptions.
+  `deny.toml` stay MIT-compatible without exceptions. The grammar
+  crates ship no text object or indent queries; Glyph writes its own
+  `textobjects.scm` and `indents.scm` for each (change
+  [033](../plans/changes/033-syntax-text-objects.md)).
 - Grammars as `.so` files at run time, user query files, injections
   (code in Markdown, doc comments) and shebang or modeline detection
   are deferred (change 032's deferral table).
@@ -86,6 +89,54 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   cursor or blink reuse it; an edit, a new tree or a scroll computes it
   again.
 
+## Text objects and indentation
+
+Since change [033](../plans/changes/033-syntax-text-objects.md); byte
+ranges in and out, the editor converts to chars
+([editing-model.md](editing-model.md#text-objects)).
+
+- `expand(syntax, bytes)`: the smallest named node strictly containing
+  `bytes`; `None` past the root. `shrink(syntax, bytes)`: the first
+  named child inside `bytes` of the smallest named node covering them.
+  Anonymous nodes (`(`, `,`) are never returned.
+- `text_object(syntax, text, object, around, bytes)` with `TextObject {
+  Function, Type, Argument, Comment }` runs `textobjects.scm` on each
+  ancestor of the node at `bytes` (`QueryCursor::set_max_start_depth(0)`,
+  so only patterns rooted at that ancestor match) and takes, of the
+  matches whose around range contains `bytes`, the smallest. Captures:
+  `@function.inside` / `.around`, `@type.inside` / `.around`,
+  `@parameter.inside` (the argument object) and `@comment.inside` /
+  `.around`; a test checks no other name is used.
+  - An inside node with brackets (a block, a field list) gives the text
+    between them without the whitespace at either end; `inside` of a
+    match without an inside capture (`struct S;`) is `None`.
+  - An argument's around range is computed from its siblings, not the
+    query: the comma after it and the whitespace after that, or for the
+    last element the comma before it from the end of the previous
+    element (and a trailing comma). Comments inside a list are not
+    arguments (`Node::is_extra`).
+  - `//` and `#` comments each alone on adjacent lines, of one node
+    kind, join into one comment.
+- `indent_for_newline(syntax, text, byte) -> Option<Indent { base_line,
+  levels, closing_on_next }>` walks up from the node at `byte` through
+  `indents.scm`: `@indent` nodes (blocks, declaration and field lists,
+  argument, parameter and type lists, arrays, tuples, match blocks,
+  `use` lists, macro token trees in Rust; objects and arrays in JSON;
+  arrays and inline tables in TOML) count when their first child is an
+  anonymous opening delimiter ending at or before `byte` and their last
+  an anonymous closing one starting at or after it; strictly inside an
+  `@indent.ignore` node (strings, comments) the answer is `None`. The
+  base line is the opening delimiter's; `levels` is 1, or 0 when only
+  spaces and tabs lie between `byte` and the closing delimiter and
+  nothing but them comes before `byte` on its line; `closing_on_next`
+  when those spaces and tabs follow `byte` after other text, so the
+  delimiter goes on a line of its own. A `MISSING` closing delimiter
+  (after an unclosed `{`) never splits.
+- The queries are compiled once per grammar and kind, like the
+  highlight query. An edited tree not yet re-parsed is used as it is:
+  its byte ranges follow the edits, text typed since the parse has no
+  nodes.
+
 ## Measurements
 
 `make bench ARGS="--bench syntax"`, target `syntax` of `glyph-bench`
@@ -119,8 +170,10 @@ no `ERROR` nodes).
 
 ## Later
 
-- Text objects (function, class, argument), expand / shrink selection
-  and indentation from queries (S21).
+- Sibling and goto motions over the same queries, `match_brackets` and
+  quote objects through the tree, counts for text objects, dedent on a
+  typed closing delimiter, an `indent` setting: change 033's deferral
+  table.
 - Injections, bold and italic styles, user grammars: change 032's
   deferral table.
 

@@ -39,6 +39,13 @@ pub enum EditorError {
     /// More selected text than a regex selection or replace scans.
     SelectionTooLarge,
     ReplaceSyntax,
+    /// The document has no grammar.
+    NoSyntax,
+    /// The document has a grammar but its first parse has not come back.
+    SyntaxNotReady,
+    /// No range of the selection has the named text object around it.
+    NoTextObject(&'static str),
+    UnknownTextObject(char),
 }
 
 impl fmt::Display for EditorError {
@@ -73,6 +80,10 @@ impl fmt::Display for EditorError {
                 f,
                 "replace takes /pattern/replacement/, with any delimiter in place of /"
             ),
+            Self::NoSyntax => write!(f, "no syntax tree for this file"),
+            Self::SyntaxNotReady => write!(f, "the syntax tree is not ready yet"),
+            Self::NoTextObject(name) => write!(f, "no {name} here"),
+            Self::UnknownTextObject(c) => write!(f, "unknown text object: {c}"),
         }
     }
 }
@@ -204,6 +215,26 @@ mod tests {
             (
                 EditorError::ReplaceSyntax,
                 "replace takes /pattern/replacement/, with any delimiter in place of /",
+            ),
+        ];
+        for (err, text) in cases {
+            assert_eq!(err.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn syntax_and_text_object_errors() {
+        let cases = [
+            (EditorError::NoSyntax, "no syntax tree for this file"),
+            (
+                EditorError::SyntaxNotReady,
+                "the syntax tree is not ready yet",
+            ),
+            (EditorError::NoTextObject("function"), "no function here"),
+            (EditorError::NoTextObject("( pair"), "no ( pair here"),
+            (
+                EditorError::UnknownTextObject('x'),
+                "unknown text object: x",
             ),
         ];
         for (err, text) in cases {

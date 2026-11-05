@@ -131,7 +131,11 @@ const fn reverse(direction: Direction) -> Direction {
 
 /// The next grapheme from the boundary `pos` going `direction`: its class
 /// and the boundary on its far side.
-fn step(text: RopeSlice<'_>, pos: usize, direction: Direction) -> Option<(Class, usize)> {
+pub(crate) fn step(
+    text: RopeSlice<'_>,
+    pos: usize,
+    direction: Direction,
+) -> Option<(Class, usize)> {
     match direction {
         Direction::Forward if pos < text.len_chars() => {
             Some((class_of(text.char(pos)), next_grapheme_boundary(text, pos)))
@@ -170,7 +174,12 @@ fn graphemes(
 
 /// The char index `limit` bytes from `pos` going `direction`, within the
 /// text.
-fn scan_bound(text: RopeSlice<'_>, pos: usize, direction: Direction, limit: usize) -> usize {
+pub(crate) fn scan_bound(
+    text: RopeSlice<'_>,
+    pos: usize,
+    direction: Direction,
+    limit: usize,
+) -> usize {
     let byte = text.char_to_byte(pos.min(text.len_chars()));
     match direction {
         Direction::Forward => text.byte_to_char(byte.saturating_add(limit).min(text.len_bytes())),
@@ -339,7 +348,7 @@ pub(crate) fn find_span(
     cursor::extend(text, cursor::block_at(text, pos), target)
 }
 
-fn blank(text: RopeSlice<'_>, line: usize) -> bool {
+pub(crate) fn blank(text: RopeSlice<'_>, line: usize) -> bool {
     cursor::line_content_end(text, line) == cursor::line_start(text, line)
 }
 
@@ -425,7 +434,7 @@ pub(crate) fn prev_paragraph(
     Range::new(anchor, cursor::line_start(text, line))
 }
 
-const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
+pub(crate) const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
 
 /// The bracket matching the one-char grapheme at `pos`, nested pairs of
 /// the same kind skipped, looking at most `limit` bytes away. Plain text:
@@ -435,20 +444,38 @@ pub(crate) fn matching_bracket(text: RopeSlice<'_>, pos: usize, limit: usize) ->
         return None;
     }
     let c = text.char(pos);
-    let (same, other, direction) = PAIRS.iter().find_map(|&(open, close)| {
-        if c == open {
-            Some((open, close, Direction::Forward))
-        } else if c == close {
-            Some((close, open, Direction::Backward))
-        } else {
-            None
-        }
-    })?;
-    let from = match direction {
-        Direction::Forward => pos + 1,
-        Direction::Backward => pos,
+    let &pair = PAIRS
+        .iter()
+        .find(|&&(open, close)| c == open || c == close)?;
+    let (from, direction) = if c == pair.0 {
+        (pos + 1, Direction::Forward)
+    } else {
+        (pos, Direction::Backward)
     };
-    let bound = scan_bound(text, pos, direction, limit);
+    unmatched(
+        text,
+        from,
+        direction,
+        pair,
+        scan_bound(text, pos, direction, limit),
+    )
+}
+
+/// The first one-char grapheme from the boundary `from` going `direction`
+/// that no nested pair takes: the `close` of `pair` forward, its `open`
+/// backward. Graphemes up to `bound` are looked at, as `graphemes` takes
+/// it.
+pub(crate) fn unmatched(
+    text: RopeSlice<'_>,
+    from: usize,
+    direction: Direction,
+    (open, close): (char, char),
+    bound: usize,
+) -> Option<usize> {
+    let (same, other) = match direction {
+        Direction::Forward => (open, close),
+        Direction::Backward => (close, open),
+    };
     let mut depth: usize = 0;
     for (start, end) in graphemes(text, from, direction, bound) {
         if end != start + 1 {

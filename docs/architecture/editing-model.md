@@ -212,7 +212,7 @@ key bindings are in the [keymap](#keymap) section.
 | `move_line_down`, `move_line_up` | Keep the wanted grapheme column across short lines ([sticky column](#cursor-model)), clamp to the line's last cursor place, stop at the first / last line | lines |
 | `goto_line_start`, `goto_line_end` | First grapheme; last content grapheme (normal) or content end (insert) | |
 | `insert_mode`, `append_mode` | Gap at the range start / end; append on a one-grapheme block over a line break or the end cursor stays before it | |
-| `open_below` | The line ending at the content end of each cursor's line, gap after it, insert mode; merges with the typing after it into one undo step | |
+| `open_below` | The line ending at the content end of each cursor's line and the new line's [indentation](#indentation), gap after it, insert mode; merges with the typing after it into one undo step | |
 | `normal_mode` | `Esc` as above; from select mode the ranges stay as they are; in normal mode itself it hides the [search hits](#search) until the next search | |
 | `select_mode` | Enter select mode (from insert mode the gaps become blocks first) | |
 | `delete_selection` | Yank each range into the register (default `"`), then delete it, block at its start; on an empty line this joins lines | |
@@ -226,7 +226,7 @@ key bindings are in the [keymap](#keymap) section.
 | `yank_to_clipboard`, `paste_clipboard_after`, `paste_clipboard_before` | The same with `+` | times |
 | `insert_register` | Paste the register at the cursor; input reads `C-r` and the name in insert mode and runs it, it has no binding | |
 | `delete_char_backward`, `delete_char_forward` | Delete the grapheme before / after each cursor | |
-| `insert_newline` | The document's line ending at each cursor | |
+| `insert_newline` | The document's line ending at each cursor and the new line's [indentation](#indentation) | |
 | `undo`, `redo` | Steps through the history, stopping at the root / a leaf, then settle the restored cursors | steps |
 | `write` | Seal the history and queue `Request::Save` of the focused document; fails without a path (`the document has no file to save to`) or when read-only | |
 | `command_mode` | Open the `:` prompt | |
@@ -246,15 +246,75 @@ key bindings are in the [keymap](#keymap) section.
 | `goto_line`, `goto_last_line` | First grapheme of line `count`, or of the last line; a count past the end and the last line are the last line with content when the text ends with a break (Helix) | line |
 | `match_brackets` | On `(` `)` `[` `]` `{` `}`, go to the matching one, nested pairs of the same kind counted, plain text (no syntax tree yet, quotes not matched); ranges not on a bracket with a match stay, and when no range has one: `no matching bracket` | |
 | `search`, `rsearch`, `search_next`, `search_prev`, `search_selection_detect_word_boundaries`, `search_selection`, `select_regex`, `split_selection`, `keep_selections`, `remove_selections` | [Search](#search) | `n` `N`: matches |
+| `expand_selection` | Each range becomes the smallest named syntax node strictly containing it (an equal node gives way to its parent); the selections it replaced are kept in the view while the selection stays the one it left and the text does not change (change [033](../plans/changes/033-syntax-text-objects.md)). Without a grammar: `no syntax tree for this file`; before the first parse: `the syntax tree is not ready yet`; an edited tree waiting for its re-parse is used as it is | steps |
+| `shrink_selection` | Back to the selection the last expand replaced; without one, each range becomes the first named child inside it of the smallest node covering it. Same errors | steps |
+| `select_textobject_inner`, `select_textobject_around` | Wait for a character, then select the [text object](#text-objects) around each range; ranges without one stay, and when no range has one: `no <object> here`; another character: `unknown text object: <c>` | |
 
 **Select mode** (change
 [027](../plans/changes/027-multiple-selections-and-select-mode.md)).
 `v` enters it, `v` or `esc` leaves it with the ranges kept; count,
 register prefix and pending keys work as in normal mode, and mode
-changes seal the history as always. Goto and `m m` extend there too. `d`, `A-d`, `y`, `p`, `P`, `R`,
+changes seal the history as always. Goto and `m m` extend there too;
+expand, shrink and the text objects replace the ranges as in normal mode. `d`, `A-d`, `y`, `p`, `P`, `R`,
 `space y/p/P` act on the ranges and return to normal mode first (as
 Helix); `i`, `a`, `o` enter insert mode as from normal; `x`, `%`, the
 selection commands, `u` and `U` stay in select mode.
+
+### Text objects
+
+`m i <c>` selects inside the object, `m a <c>` around it (Helix keys;
+change [033](../plans/changes/033-syntax-text-objects.md)). The result
+is a forward range with its ends on grapheme boundaries, in normal and
+select mode alike; an empty inside (`()`) leaves the block at its
+position.
+
+| `<c>` | Object | Inside / around |
+|---|---|---|
+| `f` | Function or closure (Rust) | The body without its braces and the whitespace inside them / the whole item |
+| `t` | `struct`, `enum`, `union`, `trait`, `impl`, `type` (Rust) | The body without its braces / the whole item |
+| `a` | Argument: parameters, arguments, type parameters and arguments (Rust), array elements and object pairs (JSON), array elements and inline-table pairs (TOML) | The element / with the comma and the whitespace after it, or for the last element the comma and whitespace before it |
+| `c` | Comment; line comments each alone on adjacent lines are one | The comment / the same |
+| `w`, `W` | The run of graphemes of the cursor's class on its line ([word classes](#built-in-commands)), WORD joining words and punctuation | The run / with the spaces after it, or before it when none follow; nothing on a line break |
+| `p` | The lines around the cursor's line that are blank as it is or not | Those lines with their breaks / with the blank lines after a paragraph, or before it when none follow |
+| `(` `)`, `[` `]`, `{` `}`, `<` `>` | The pair around the range, nested pairs of the same kind counted; a cursor on one of its brackets takes that bracket's pair | Between the brackets / with them |
+| `"` `'` `` ` `` | The quotes around the range on its line: the nearest before its start and the nearest after its end; a cursor on a quote pairs it with the next one when an even number of quotes come before it on the line, else with the one before; no escapes | Between the quotes / with them |
+| `m` | The nearest enclosing `()`, `[]` or `{}` pair | As the pairs |
+
+- Syntax objects (`f` `t` `a` `c`) come from the grammar's
+  `textobjects.scm` ([syntax.md](syntax.md#text-objects-and-indentation));
+  of the matches whose around range contains the whole range, the one
+  with the smallest wins, so repeating `m a f` stays and a range over
+  two arguments selects the object enclosing the list. Their errors are
+  the expand ones.
+- Plain objects need no tree and work in every file, inside strings and
+  comments too.
+
+### Indentation
+
+`ret` and `o` indent the new line (change
+[033](../plans/changes/033-syntax-text-objects.md)):
+
+- With a syntax tree, from `indent_for_newline`
+  ([syntax.md](syntax.md#text-objects-and-indentation)): the
+  indentation of the line holding the opening delimiter of the
+  innermost indent node around the cursor, plus one indent unit. When
+  only spaces and tabs lie between the cursor and the closing
+  delimiter, it goes to that base indentation: `{|}` becomes three
+  lines with the cursor indented in the middle, and `ret` before a
+  closing brace at the line start adds no level.
+- Otherwise (no grammar, outside every indent node, inside a string or
+  comment) the cursor line's own indentation up to the cursor is
+  copied.
+- The spaces and tabs right after the cursor are dropped, so the text
+  after it starts at the new indentation. Whitespace-only lines left
+  behind are not trimmed.
+- `Document::indent_unit()` is detected from the first 1000 lines on
+  open and reload: a tab when most indented lines start with one, else
+  the most common step of leading spaces between a line and the one
+  before among 2, 4 and 8; four spaces without indented lines. There is
+  no config key yet.
+- Every cursor gets its line in one transaction, so `u` removes the
+  break and the indentation in one step.
 
 **Typing.** `Editor::insert_text(text, now)` inserts typed text at
 every cursor of the focused view in insert mode and leaves gaps after
@@ -589,6 +649,8 @@ one (registry commands also run from the `:` line by name):
 | normal | `] p` / `[ p` | `goto_next_paragraph` / `goto_prev_paragraph` |
 | normal | `g g`, `G`, `g e` | `goto_file_start`, `goto_line`, `goto_last_line` |
 | normal | `m m` | `match_brackets` |
+| normal | `m i` / `m a` | `select_textobject_inner` / `select_textobject_around` |
+| normal | `A-o`, `A-up` / `A-i`, `A-down` | `expand_selection` / `shrink_selection` |
 | normal | `/` `?`, `n` / `N` | `search`, `rsearch`, `search_next` / `search_prev` |
 | normal | `*` / `A-*` | `search_selection_detect_word_boundaries` / `search_selection` |
 | normal | `s` `S`, `K` / `A-K` | `select_regex`, `split_selection`, `keep_selections` / `remove_selections` |

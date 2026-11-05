@@ -3,10 +3,12 @@
 //! forward range over `x`, `#[|x]#` a backward one and `#[|]#` a gap.
 
 use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use glyph_config::{Key, KeyCode, KeySequence, keymap};
 use glyph_core::{Range, Rope, Selection};
-use glyph_editor::{Editor, Invocation, Mode};
+use glyph_editor::{Editor, EditorError, Invocation, KeyPress, Keymap, Mode, Request};
 
 /// The text and selection of `marked`; panics on malformed input.
 pub(crate) fn parse(marked: &str) -> (String, Selection) {
@@ -129,4 +131,68 @@ pub(crate) fn case_n(mode: Mode, before: &str, command: &str, count: usize, afte
 
 pub(crate) fn case(mode: Mode, before: &str, command: &str, after: &str) -> Editor {
     case_n(mode, before, command, 1, after)
+}
+
+/// An editor with the built-in commands and keymap, focused on a view of
+/// `marked` as the file at `path`, in `mode`, with every parse asked for
+/// done.
+pub(crate) fn file_editor(mode: Mode, marked: &str, path: &str) -> Editor {
+    let (text, selection) = parse(marked);
+    let mut editor = Editor::with_builtin_commands();
+    let doc = editor.open_document(Rope::from_str(&text), Some(PathBuf::from(path)));
+    let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+    editor
+        .set_selection(view, selection)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let user = keymap::parse("", Path::new("keymap.toml")).unwrap_or_else(|err| panic!("{err:?}"));
+    let keymap = Keymap::resolve(&keymap::defaults(), &user, editor.registry())
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    editor.set_keymap(keymap);
+    editor.set_primary_selection(false);
+    editor.set_mode(mode);
+    parse_trees(&mut editor);
+    editor
+}
+
+/// Runs the parses the editor asks for and gives it the trees.
+pub(crate) fn parse_trees(editor: &mut Editor) {
+    for request in editor.take_requests() {
+        if let Request::Parse {
+            document,
+            version,
+            grammar,
+            text,
+            old,
+        } = request
+        {
+            let tree = glyph_syntax::parse(grammar, &text, old.as_ref())
+                .unwrap_or_else(|| panic!("no tree"));
+            editor.parse_result(document, version, tree);
+        }
+    }
+}
+
+fn press(key: Key) -> KeyPress {
+    let text = match key.code {
+        KeyCode::Char(c) if key.mods.is_empty() => Some(c.to_string()),
+        _ => None,
+    };
+    KeyPress {
+        key,
+        fallback: None,
+        text,
+    }
+}
+
+pub(crate) fn try_keys(editor: &mut Editor, keys: &str) -> Result<(), EditorError> {
+    let sequence = KeySequence::parse(keys).unwrap_or_else(|err| panic!("{err}"));
+    let now = Instant::now();
+    for key in sequence.keys() {
+        editor.key(&press(*key), now)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn keys(editor: &mut Editor, typed: &str) {
+    try_keys(editor, typed).unwrap_or_else(|err| panic!("{typed}: {err}"));
 }

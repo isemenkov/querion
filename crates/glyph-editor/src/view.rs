@@ -23,6 +23,10 @@ pub struct View {
     /// The selection a vertical motion left and the grapheme column each
     /// of its ranges wants, kept while the selection stays that one.
     pub(crate) sticky: Option<(Selection, Vec<usize>)>,
+    /// The selection the last expand left and the selections the expands
+    /// before it replaced, oldest first, kept while the selection stays
+    /// that one and the text does not change.
+    pub(crate) expansions: Option<(Selection, Vec<Selection>)>,
 }
 
 impl View {
@@ -33,6 +37,7 @@ impl View {
             top: 0,
             height: 0,
             sticky: None,
+            expansions: None,
         }
     }
 
@@ -59,6 +64,15 @@ impl View {
             .as_ref()
             .filter(|(selection, _)| *selection == self.selection)
             .map(|(_, columns)| columns.as_slice())
+    }
+
+    /// The selections the expands up to the current selection replaced,
+    /// oldest first, when the selection is the one the last of them left.
+    pub(crate) fn expansions(&self) -> Option<&[Selection]> {
+        self.expansions
+            .as_ref()
+            .filter(|(selection, _)| *selection == self.selection)
+            .map(|(_, before)| before.as_slice())
     }
 
     /// Visible lines; 0 until the UI sets it.

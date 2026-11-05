@@ -228,6 +228,13 @@ impl<'a> Context<'a> {
         self.editor.set_sticky(view, sticky);
     }
 
+    /// Remembers the selections expands replaced to reach `selection`;
+    /// `None` forgets them.
+    pub(crate) fn set_expansions(&mut self, expansions: Option<(Selection, Vec<Selection>)>) {
+        let view = self.editor.focused();
+        self.editor.set_expansions(view, expansions);
+    }
+
     pub(crate) const fn editor_mut(&mut self) -> &mut Editor {
         self.editor
     }

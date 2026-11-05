@@ -4,6 +4,22 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.28] - 2026-11-05 (untagged)
+
+### Added
+
+- `A-o` / `A-up` grow each selection to the syntax node around it and
+  `A-i` / `A-down` shrink it back, step by step, or to its first node.
+- `m i <c>` and `m a <c>` select inside or around a text object: `f`
+  function, `t` type, `a` argument, `c` comment from the syntax tree in
+  Rust, JSON and TOML files; `w` word, `W` WORD, `p` paragraph, bracket
+  pairs (`(` `[` `{` `<`), quotes (`"` `'` `` ` ``) and `m` the nearest
+  bracket pair in any file.
+- `ret` and `o` indent the new line: one level inside blocks, lists and
+  arguments from the syntax tree, `{|}` splits into three lines, and
+  elsewhere the line's indentation is copied. Tabs or the space width
+  are detected from the file.
+
 ## [0.1.27] - 2026-11-05 (untagged)
 
 ### Added

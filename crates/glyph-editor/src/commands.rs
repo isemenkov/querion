@@ -9,9 +9,11 @@ use crate::command::{Command, Context};
 use crate::cursor;
 use crate::document::{LineEnding, WHOLE_FILE_LIMIT};
 use crate::error::EditorError;
+use crate::indent;
 use crate::input::INSERT_REGISTER_COMMAND;
 use crate::mode::Mode;
 use crate::motion;
+use crate::object;
 use crate::prompt::{Prompt, PromptKind};
 use crate::register::{CLIPBOARD, DEFAULT_REGISTER, SelectionTarget, is_register};
 use crate::search;
@@ -71,7 +73,7 @@ const BUILTIN: [Command; 32] = [
     },
     Command {
         name: "open_below",
-        doc: "Open a new line below each cursor and insert there.",
+        doc: "Open an indented line below each cursor and insert there.",
         run: open_below,
     },
     Command {
@@ -166,7 +168,7 @@ const BUILTIN: [Command; 32] = [
     },
     Command {
         name: "insert_newline",
-        doc: "Insert a line break at each cursor.",
+        doc: "Insert a line break at each cursor and indent the new line.",
         run: insert_newline,
     },
     Command {
@@ -197,6 +199,7 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(select::BUILTIN)
         .chain(motion::BUILTIN)
         .chain(search::BUILTIN)
+        .chain(object::BUILTIN)
 }
 
 /// One edit at the cursor position of every range, at most one per
@@ -403,25 +406,49 @@ fn append_mode(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 
 fn open_below(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.check_writable()?;
-    let ending = ctx.document().line_ending().as_str();
     let text = ctx.text().slice(..);
-    let content_end = |range: Range| {
-        let pos = cursor::cursor_position(text, range);
-        cursor::line_content_end(text, cursor::line_of(text, pos))
-    };
-    let mut ends: Vec<usize> = ctx.selection().iter().map(|&r| content_end(r)).collect();
-    ends.sort_unstable();
-    ends.dedup();
-    let changes = ChangeSet::from_edits(
-        text.len_chars(),
-        ends.into_iter().map(|end| Edit::insert(end, ending)),
-    )?;
-    let selection = ctx
+    let positions: Vec<usize> = ctx
         .selection()
-        .transform(|range| Range::point(changes.map_pos(content_end(range), Assoc::After)));
-    let tx = Transaction::new(changes).with_selection(selection);
+        .iter()
+        .map(|&range| {
+            let pos = cursor::cursor_position(text, range);
+            cursor::line_content_end(text, cursor::line_of(text, pos))
+        })
+        .collect();
     ctx.set_mode(Mode::Insert);
-    ctx.apply(&tx)
+    line_breaks(ctx, &positions)
+}
+
+/// A line break at each of `positions`, one per range, indented as
+/// `indent::line_break` says, as one transaction; each range becomes the
+/// gap on its new line.
+fn line_breaks(ctx: &mut Context<'_>, positions: &[usize]) -> Result<(), EditorError> {
+    let doc = ctx.document();
+    let mut sorted = positions.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let breaks: Vec<(usize, Edit, usize)> = sorted
+        .into_iter()
+        .map(|pos| {
+            let (edit, before) = indent::line_break(doc, pos);
+            (pos, edit, before)
+        })
+        .collect();
+    let changes = ChangeSet::from_edits(
+        doc.text().len_chars(),
+        breaks.iter().map(|(_, edit, _)| edit.clone()),
+    )?;
+    let mut ranges = positions.iter();
+    let selection = ctx.selection().transform(|_| {
+        let pos = ranges.next().copied().unwrap_or_default();
+        let before = breaks
+            .binary_search_by_key(&pos, |&(at, _, _)| at)
+            .map_or(0, |idx| breaks[idx].2);
+        Range::point(changes.map_pos(pos, Assoc::Before) + before)
+    });
+    let tx = Transaction::new(changes).with_selection(selection);
+    ctx.apply(&tx)?;
+    settle_cursors(ctx, snap_to_grapheme_next)
 }
 
 /// From normal mode itself, also hides the search hits until the next
@@ -835,12 +862,13 @@ fn delete_char_forward(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 }
 
 fn insert_newline(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    let ending = ctx.document().line_ending().as_str();
-    edit_cursors(
-        ctx,
-        |_, pos| Edit::insert(pos, ending),
-        snap_to_grapheme_next,
-    )
+    let text = ctx.text().slice(..);
+    let positions: Vec<usize> = ctx
+        .selection()
+        .iter()
+        .map(|&range| cursor::cursor_position(text, range))
+        .collect();
+    line_breaks(ctx, &positions)
 }
 
 fn undo(ctx: &mut Context<'_>) -> Result<(), EditorError> {

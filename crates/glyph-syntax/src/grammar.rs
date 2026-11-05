@@ -15,6 +15,22 @@ pub const GRAMMARS: [Grammar; 3] = [Grammar::Json, Grammar::Rust, Grammar::Toml]
 
 const JSON_HIGHLIGHTS: &str = include_str!("../queries/json/highlights.scm");
 const TOML_HIGHLIGHTS: &str = include_str!("../queries/toml/highlights.scm");
+const JSON_TEXTOBJECTS: &str = include_str!("../queries/json/textobjects.scm");
+const RUST_TEXTOBJECTS: &str = include_str!("../queries/rust/textobjects.scm");
+const TOML_TEXTOBJECTS: &str = include_str!("../queries/toml/textobjects.scm");
+const JSON_INDENTS: &str = include_str!("../queries/json/indents.scm");
+const RUST_INDENTS: &str = include_str!("../queries/rust/indents.scm");
+const TOML_INDENTS: &str = include_str!("../queries/toml/indents.scm");
+
+/// What a query of a grammar is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QueryKind {
+    Highlights,
+    TextObjects,
+    Indents,
+}
+
+type Compiled = OnceLock<Result<Query, String>>;
 
 impl Grammar {
     #[must_use]
@@ -40,12 +56,31 @@ impl Grammar {
         }
     }
 
-    const fn highlights_source(self) -> &'static str {
-        match self {
-            Self::Json => JSON_HIGHLIGHTS,
-            Self::Rust => tree_sitter_rust::HIGHLIGHTS_QUERY,
-            Self::Toml => TOML_HIGHLIGHTS,
+    const fn source(self, kind: QueryKind) -> &'static str {
+        match (kind, self) {
+            (QueryKind::Highlights, Self::Json) => JSON_HIGHLIGHTS,
+            (QueryKind::Highlights, Self::Rust) => tree_sitter_rust::HIGHLIGHTS_QUERY,
+            (QueryKind::Highlights, Self::Toml) => TOML_HIGHLIGHTS,
+            (QueryKind::TextObjects, Self::Json) => JSON_TEXTOBJECTS,
+            (QueryKind::TextObjects, Self::Rust) => RUST_TEXTOBJECTS,
+            (QueryKind::TextObjects, Self::Toml) => TOML_TEXTOBJECTS,
+            (QueryKind::Indents, Self::Json) => JSON_INDENTS,
+            (QueryKind::Indents, Self::Rust) => RUST_INDENTS,
+            (QueryKind::Indents, Self::Toml) => TOML_INDENTS,
         }
+    }
+
+    /// The query of `kind`, compiled on first use; `Err` with the
+    /// compiler's message when it does not compile for the grammar.
+    pub(crate) fn query(self, kind: QueryKind) -> Result<&'static Query, &'static str> {
+        static QUERIES: [[Compiled; GRAMMARS.len()]; 3] =
+            [const { [const { OnceLock::new() }; GRAMMARS.len()] }; 3];
+        QUERIES[kind as usize][self as usize]
+            .get_or_init(|| {
+                Query::new(&self.language(), self.source(kind)).map_err(|e| e.to_string())
+            })
+            .as_ref()
+            .map_err(String::as_str)
     }
 
     /// The highlight query, compiled on first use; `Err` with the
@@ -55,14 +90,7 @@ impl Grammar {
     ///
     /// The query error as text.
     pub fn highlight_query(self) -> Result<&'static Query, &'static str> {
-        static QUERIES: [OnceLock<Result<Query, String>>; 3] =
-            [OnceLock::new(), OnceLock::new(), OnceLock::new()];
-        QUERIES[self as usize]
-            .get_or_init(|| {
-                Query::new(&self.language(), self.highlights_source()).map_err(|e| e.to_string())
-            })
-            .as_ref()
-            .map_err(String::as_str)
+        self.query(QueryKind::Highlights)
     }
 
     /// The query's capture names, which `Highlight`s index; empty when it
@@ -105,7 +133,13 @@ mod tests {
                 Ok(()),
                 "{grammar}"
             );
-            assert_eq!(grammar.highlight_query().err(), None, "{grammar}");
+            for kind in [
+                QueryKind::Highlights,
+                QueryKind::TextObjects,
+                QueryKind::Indents,
+            ] {
+                assert_eq!(grammar.query(kind).err(), None, "{grammar} {kind:?}");
+            }
             assert!(!grammar.highlight_names().is_empty(), "{grammar}");
         }
     }
@@ -124,5 +158,36 @@ mod tests {
         }
         assert!(Grammar::Rust.highlight_names().contains(&"function.method"));
         assert!(Grammar::Toml.highlight_names().contains(&"property"));
+    }
+
+    #[test]
+    fn text_object_and_indent_queries_use_the_documented_captures() {
+        let objects = [
+            "function.inside",
+            "function.around",
+            "type.inside",
+            "type.around",
+            "parameter.inside",
+            "comment.inside",
+            "comment.around",
+        ];
+        for grammar in GRAMMARS {
+            let names = |kind| grammar.query(kind).map_or(&[][..], Query::capture_names);
+            for name in names(QueryKind::TextObjects) {
+                assert!(objects.contains(name), "{grammar}: {name}");
+            }
+            assert!(
+                names(QueryKind::TextObjects).contains(&"comment.around"),
+                "{grammar}"
+            );
+            assert_eq!(
+                names(QueryKind::Indents),
+                ["indent", "indent.ignore"],
+                "{grammar}"
+            );
+        }
+        let rust = Grammar::Rust.query(QueryKind::TextObjects);
+        let rust = rust.map_or(&[][..], Query::capture_names);
+        assert_eq!(rust.len(), objects.len());
     }
 }

@@ -16,7 +16,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 67] = [
+const NAMES: [&str; 71] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -84,6 +84,10 @@ const NAMES: [&str; 67] = [
     "split_selection",
     "keep_selections",
     "remove_selections",
+    "expand_selection",
+    "shrink_selection",
+    "select_textobject_inner",
+    "select_textobject_around",
 ];
 
 const PATTERN_PROMPTS: [&str; 6] = [
@@ -103,6 +107,10 @@ const FINDS: [&str; 4] = [
 ];
 
 const FIND_CHARS: [char; 8] = ['a', 'Z', ' ', '\n', '\t', '\u{e9}', 'e', '('];
+
+const OBJECTS: [&str; 2] = ["select_textobject_inner", "select_textobject_around"];
+
+const OBJECT_CHARS: [char; 10] = ['w', 'W', 'p', '(', ')', '"', 'm', '<', 'f', 'x'];
 
 const STEP: Duration = Duration::from_millis(10);
 
@@ -602,6 +610,7 @@ fn undo_and_redo_at_the_ends() {
 enum Step {
     Run(&'static str, usize),
     Find(&'static str, usize, char),
+    Object(&'static str, char),
     Type(&'static str),
     /// A pattern prompt given a literal, then `ret`.
     Pattern(&'static str, String),
@@ -634,10 +643,12 @@ fn piece() -> impl Strategy<Value = &'static str> {
 
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
-        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write" && !FINDS.contains(&name)).collect::<Vec<_>>()), 1..4_usize)
+        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write" && !FINDS.contains(&name) && !OBJECTS.contains(&name)).collect::<Vec<_>>()), 1..4_usize)
             .prop_map(|(name, count)| Step::Run(name, count)),
         1 => (prop::sample::select(FINDS.to_vec()), 1..4_usize, prop::sample::select(FIND_CHARS.to_vec()))
             .prop_map(|(name, count, c)| Step::Find(name, count, c)),
+        1 => (prop::sample::select(OBJECTS.to_vec()), prop::sample::select(OBJECT_CHARS.to_vec()))
+            .prop_map(|(name, c)| Step::Object(name, c)),
         2 => piece().prop_map(Step::Type),
         1 => (prop::sample::select(PATTERN_PROMPTS.to_vec()), prop::collection::vec(piece(), 1..3))
             .prop_map(|(name, pieces)| Step::Pattern(name, escape(&pieces.concat()))),
@@ -678,7 +689,20 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
                 Err(
                     EditorError::EmptyRegister(_)
                     | EditorError::OnlySelection
-                    | EditorError::NoMatchingBracket,
+                    | EditorError::NoMatchingBracket
+                    | EditorError::NoSyntax,
+                ) => {}
+                result => result?,
+            }
+        }
+        Step::Object(name, c) => {
+            let mut invocation = Invocation::new(now);
+            invocation.char = Some(c);
+            match editor.run(name, invocation) {
+                Err(
+                    EditorError::NoTextObject(_)
+                    | EditorError::UnknownTextObject(_)
+                    | EditorError::NoSyntax,
                 ) => {}
                 result => result?,
             }
