@@ -4,7 +4,8 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use glyph_config::{Color, Colors, Config};
 use glyph_core::Rope;
@@ -29,6 +30,7 @@ use crate::config_files::Settings;
 use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
 use crate::find::{FindDone, FindJob, Finder};
+use crate::lsp::{Groups, Lsp, LspDone};
 use crate::parse::{ParseDone, ParseJob, Parses};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
 use crate::workers::{self, WakeFn, Workers};
@@ -37,6 +39,9 @@ use crate::{keys, paths, sample};
 const LINE_HEIGHT_FACTOR: f32 = 1.43;
 const TAB_WIDTH: u16 = 4;
 const WORKER_THREADS: usize = 2;
+/// How long quitting waits for the language servers to exit before
+/// their process groups are killed.
+const SERVER_EXIT_WAIT: Duration = Duration::from_secs(1);
 
 pub(crate) fn run(
     started: Instant,
@@ -50,6 +55,7 @@ pub(crate) fn run(
     let StateFiles {
         log,
         recovery: shared,
+        groups,
     } = state;
     let event_loop = EventLoop::<Wake>::with_user_event()
         .build()
@@ -98,12 +104,14 @@ pub(crate) fn run(
         opening,
         finder: Finder::default(),
         parses: Parses::default(),
+        lsp: Lsp::new(groups),
     };
     app.requests();
     app.scan_recovery(false);
     let ran = event_loop
         .run_app(&mut app)
         .map_err(|e| format!("the event loop failed: {e}"));
+    app.stop_servers();
     let saving = app.disk.busy();
     let fatal = app.fatal.take();
     drop(app);
@@ -117,11 +125,13 @@ pub(crate) fn run(
     Ok(())
 }
 
-/// Where the log goes and the recovery session, both in the state dir.
+/// Where the log goes and the recovery session, both in the state dir,
+/// and the language servers' process groups the panic hook kills.
 #[derive(Debug)]
 pub(crate) struct StateFiles {
     pub(crate) log: Option<PathBuf>,
     pub(crate) recovery: Option<Arc<Shared>>,
+    pub(crate) groups: Groups,
 }
 
 /// A quit removes the session's recovery files, unless a save was cut
@@ -198,6 +208,10 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
         secondary_cursor: rgba(colors.secondary_cursor),
         status_background: rgba(colors.status_background),
         status_foreground: rgba(colors.status_foreground),
+        error: rgba(colors.error),
+        warning: rgba(colors.warning),
+        info: rgba(colors.info),
+        hint: rgba(colors.hint),
     }
 }
 
@@ -257,6 +271,13 @@ enum Outcome {
     Restored(Restored),
     Found(FindDone),
     Parsed(ParseDone),
+    Lsp(LspDone),
+}
+
+impl From<LspDone> for Outcome {
+    fn from(done: LspDone) -> Self {
+        Self::Lsp(done)
+    }
 }
 
 impl From<ClipboardEvent> for Outcome {
@@ -296,6 +317,7 @@ struct App {
     opening: bool,
     finder: Finder,
     parses: Parses,
+    lsp: Lsp,
 }
 
 /// What the window was last told about the input method.
@@ -411,26 +433,7 @@ impl App {
                 self.restored(restored);
                 self.redraw_soon();
             }
-            Outcome::Found(done) => {
-                match done.result {
-                    Ok((ranges, capped)) => {
-                        let taken = self.editor.search_result(
-                            done.document,
-                            done.version,
-                            done.generation,
-                            ranges,
-                            capped,
-                        );
-                        if taken {
-                            self.redraw_soon();
-                        }
-                    }
-                    Err(message) => debug!("search hits: {message}"),
-                }
-                if let Some(next) = self.finder.finished() {
-                    self.start_find(next);
-                }
-            }
+            Outcome::Found(done) => self.found(done),
             Outcome::Parsed(done) => {
                 match done.tree {
                     Ok(tree) => {
@@ -444,7 +447,49 @@ impl App {
                     self.start_parse(next);
                 }
             }
+            Outcome::Lsp(done) => {
+                self.lsp.finished(&mut self.editor, &self.workers, done);
+                self.redraw_soon();
+            }
         }
+    }
+
+    /// Hands search hits to the editor and starts the waiting search.
+    fn found(&mut self, done: FindDone) {
+        match done.result {
+            Ok((ranges, capped)) => {
+                let taken = self.editor.search_result(
+                    done.document,
+                    done.version,
+                    done.generation,
+                    ranges,
+                    capped,
+                );
+                if taken {
+                    self.redraw_soon();
+                }
+            }
+            Err(message) => debug!("search hits: {message}"),
+        }
+        if let Some(next) = self.finder.finished() {
+            self.start_find(next);
+        }
+    }
+
+    /// Asks every language server to exit, waits for them at most
+    /// `SERVER_EXIT_WAIT`, then kills their process groups.
+    fn stop_servers(&mut self) {
+        self.lsp.shutdown();
+        let deadline = Instant::now() + SERVER_EXIT_WAIT;
+        while self.lsp.running() && Instant::now() < deadline {
+            for outcome in self.workers.take() {
+                if let Outcome::Lsp(done) = outcome {
+                    self.lsp.finished(&mut self.editor, &self.workers, done);
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        self.lsp.kill_all();
     }
 
     /// Looks for crashed sessions' documents on a worker.
@@ -730,6 +775,13 @@ impl App {
                     if let Some(job) = self.parses.request(job) {
                         self.start_parse(job);
                     }
+                }
+                request @ (Request::LanguageServer { .. }
+                | Request::DidChange { .. }
+                | Request::DidSave { .. }
+                | Request::DidClose { .. }
+                | Request::RestartLanguageServer { .. }) => {
+                    self.lsp.request(&mut self.editor, &self.workers, request);
                 }
             }
         }
@@ -1095,11 +1147,17 @@ impl ApplicationHandler<Wake> for App {
             running.window.request_redraw();
         }
         self.write_recovery(now);
+        self.lsp.tick(&mut self.editor, &self.workers, now);
         let paste = self.paste_deadline.map(|(_, at)| at);
-        let deadline = [self.blink.next_deadline(), paste, self.recovery.deadline()]
-            .into_iter()
-            .flatten()
-            .min();
+        let deadline = [
+            self.blink.next_deadline(),
+            paste,
+            self.recovery.deadline(),
+            self.lsp.deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         event_loop.set_control_flow(match deadline {
             Some(deadline) => ControlFlow::WaitUntil(deadline),
             None => ControlFlow::Wait,
@@ -1175,6 +1233,10 @@ mod tests {
             secondary_cursor: Color::rgba(6, 0, 0, 6),
             status_background: Color::rgba(7, 0, 0, 7),
             status_foreground: Color::rgba(8, 0, 0, 8),
+            error: Color::rgba(10, 0, 0, 10),
+            warning: Color::rgba(11, 0, 0, 11),
+            info: Color::rgba(12, 0, 0, 12),
+            hint: Color::rgba(13, 0, 0, 13),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -1188,6 +1250,10 @@ mod tests {
                 secondary_cursor: Rgba::new(6, 0, 0, 6),
                 status_background: Rgba::new(7, 0, 0, 7),
                 status_foreground: Rgba::new(8, 0, 0, 8),
+                error: Rgba::new(10, 0, 0, 10),
+                warning: Rgba::new(11, 0, 0, 11),
+                info: Rgba::new(12, 0, 0, 12),
+                hint: Rgba::new(13, 0, 0, 13),
                 syntax: BTreeMap::new(),
             }
         );

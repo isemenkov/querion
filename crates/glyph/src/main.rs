@@ -7,6 +7,7 @@ mod file;
 mod find;
 mod keys;
 mod log_file;
+mod lsp;
 mod parse;
 mod paths;
 mod recovery;
@@ -53,7 +54,13 @@ fn main() {
         .as_ref()
         .ok()
         .map(|paths| Shared::new(paths.recovery_dir()));
-    recovery::install_hook(shared.clone(), panic_log, thread::current().id());
+    let groups = lsp::Groups::default();
+    recovery::install_hook(
+        shared.clone(),
+        panic_log,
+        thread::current().id(),
+        groups.clone(),
+    );
     let mut editor = Editor::with_builtin_commands();
     let loaded = config_files::load(
         paths.as_ref().ok().map(|paths| paths.config.as_path()),
@@ -96,6 +103,7 @@ fn main() {
         app::StateFiles {
             log: log_path,
             recovery: shared.clone(),
+            groups,
         },
     );
     if let Err(message) = run {

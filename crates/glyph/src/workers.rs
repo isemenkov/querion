@@ -105,10 +105,6 @@ impl<T: Send + 'static> Workers<T> {
     }
 
     /// Runs `future` on the executor threads; panics as in `blocking`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "LSP and file watching are its first callers")
-    )]
     pub(crate) fn spawn<F, P>(&self, future: F, on_panic: P)
     where
         F: Future<Output = T> + Send + 'static,

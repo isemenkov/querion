@@ -1,5 +1,5 @@
 use glyph_core::Range;
-use glyph_editor::{Editor, Hits, Mode, cursor_position, grapheme_column};
+use glyph_editor::{Diagnostic, Editor, Hits, Mode, Severity, cursor_position, grapheme_column};
 use glyph_render::{Layer, Rect, TextRun};
 
 use crate::component::{Component, Frame, Size, is_empty, push_clipped};
@@ -8,7 +8,8 @@ use crate::lines::{Lines, Shaped};
 const PADDING: (f32, f32) = (8.0, 2.0);
 
 /// One row above the minibuffer: mode, file, `[+]` when modified and
-/// `[RO]` when read-only on the left; pending keys, the search hit count
+/// `[RO]` when read-only on the left; error and warning counts (`E2 W1`),
+/// pending keys, the search hit count
 /// (`3/12` on a hit, `12` off one, `100000+` when capped, `…` while
 /// stale), the primary range and the range count (`2/5`) when there is
 /// more than one range, cursor position, encoding and line ending on the
@@ -40,7 +41,10 @@ impl StatusBar {
         let ending = document.line_ending().name();
         let encoding = document.encoding().name();
         let pending = editor.pending();
-        let mut parts = Vec::with_capacity(5);
+        let mut parts = Vec::with_capacity(6);
+        if let Some(counts) = counts(document.diagnostics()) {
+            parts.push(counts);
+        }
         if !pending.is_empty() {
             parts.push(pending.to_string());
         }
@@ -67,6 +71,25 @@ impl StatusBar {
         }
         (left, right)
     }
+}
+
+/// `E2 W1`, a count left out at zero; `None` without either.
+fn counts(diagnostics: &[Diagnostic]) -> Option<String> {
+    let count = |severity| {
+        diagnostics
+            .iter()
+            .filter(|d| d.severity == severity)
+            .count()
+    };
+    let parts: Vec<String> = [
+        ("E", count(Severity::Error)),
+        ("W", count(Severity::Warning)),
+    ]
+    .into_iter()
+    .filter(|&(_, n)| n > 0)
+    .map(|(letter, n)| format!("{letter}{n}"))
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
 
 fn hit_count(hits: &Hits, primary: Range) -> String {

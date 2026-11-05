@@ -7,6 +7,7 @@ use glyph_core::{
 
 use crate::command::{Command, Context};
 use crate::cursor;
+use crate::diagnostic;
 use crate::document::{LineEnding, WHOLE_FILE_LIMIT};
 use crate::error::EditorError;
 use crate::indent;
@@ -200,6 +201,7 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(motion::BUILTIN)
         .chain(search::BUILTIN)
         .chain(object::BUILTIN)
+        .chain(diagnostic::BUILTIN)
 }
 
 /// One edit at the cursor position of every range, at most one per

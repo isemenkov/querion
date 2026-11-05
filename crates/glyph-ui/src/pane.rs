@@ -1,17 +1,20 @@
 use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::position::line_content_len;
 use glyph_core::{Range, RopeSlice};
-use glyph_editor::{Editor, Mode, ViewId, cursor_position};
+use glyph_editor::{Diagnostic, Document, Editor, Mode, ViewId, cursor_position};
 use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
 
 use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
+use crate::gutter;
 use crate::lines::{Lines, Shaped};
 
 const PADDING: (f32, f32) = (8.0, 4.0);
 const BAR_WIDTH: f32 = 2.0;
+const UNDERLINE: f32 = 2.0;
 
-/// A view's text, search hits, selections and cursors from the top line
-/// the view holds.
+/// A view's text, search hits, selections, diagnostics and cursors from
+/// the top line the view holds, with the diagnostic sign column on the
+/// left.
 #[derive(Debug, Clone, Copy)]
 pub struct EditorPane {
     view: ViewId,
@@ -82,6 +85,11 @@ impl Component for EditorPane {
                 });
             lines.push_colored(line, slice, colors);
         }
+        if let Some(document) = document_of(editor, self.view) {
+            for (line, _) in gutter::signs(text, document.diagnostics(), view.top()..end) {
+                lines.push(line, gutter::SIGN);
+            }
+        }
     }
 
     fn render(
@@ -92,20 +100,15 @@ impl Component for EditorPane {
         shaped: &Shaped<'_>,
         layer: &mut Layer,
     ) {
-        let (Some(text), Ok(view)) = (text_of(editor, self.view), editor.view(self.view)) else {
+        let (Some(document), Ok(view)) = (document_of(editor, self.view), editor.view(self.view))
+        else {
             return;
         };
+        let text = document.text().slice(..);
         if is_empty(area) {
             return;
         }
-        let rows = Rows {
-            text,
-            shaped,
-            top: view.top(),
-            origin: (area.x + PADDING.0, area.y + PADDING.1),
-            line_height: frame.line_height,
-            clip: area,
-        };
+        let rows = Rows::new(text, shaped, view.top(), document, area, frame);
         let selection = view.selection();
         let primary_line = text.char_to_line(cursor_position(text, selection.primary()));
         if let Some(y) = rows.y(primary_line) {
@@ -124,13 +127,33 @@ impl Component for EditorPane {
         for &range in selection.ranges() {
             rows.selection(range, frame, &mut layer.under);
         }
-        if !shaped.is_empty() {
+        let (from, to) = rows.visible();
+        for item in document.diagnostics() {
+            if item.start <= to && item.end >= from {
+                rows.underline(item, frame, &mut layer.under);
+            }
+        }
+        let first = shaped.lines().start;
+        if rows.count > 0 {
             layer.text.push(TextRun {
-                lines: shaped.lines(),
+                lines: first..first + rows.count,
                 origin: rows.origin,
                 clip: area,
                 color: frame.theme.foreground,
             });
+        }
+        let end = view.top() + rows.count;
+        let signs = gutter::signs(text, document.diagnostics(), view.top()..end);
+        for (n, (line, severity)) in signs.into_iter().enumerate() {
+            if let Some(y) = rows.y(line) {
+                let at = first + rows.count + n;
+                layer.text.push(TextRun {
+                    lines: at..at + 1,
+                    origin: (area.x + PADDING.0, y),
+                    clip: area,
+                    color: frame.theme.severity(severity),
+                });
+            }
         }
         if !frame.cursor_visible {
             return;
@@ -167,16 +190,10 @@ impl Component for EditorPane {
         if editor.focused() != self.view || editor.prompt().is_some() || is_empty(area) {
             return None;
         }
-        let text = text_of(editor, self.view)?;
+        let document = document_of(editor, self.view)?;
+        let text = document.text().slice(..);
         let view = editor.view(self.view).ok()?;
-        let rows = Rows {
-            text,
-            shaped,
-            top: view.top(),
-            origin: (area.x + PADDING.0, area.y + PADDING.1),
-            line_height: frame.line_height,
-            clip: area,
-        };
+        let rows = Rows::new(text, shaped, view.top(), document, area, frame);
         let pos = cursor_position(text, view.selection().primary());
         let rect = if editor.mode() == Mode::Insert {
             rows.bar(pos)
@@ -188,9 +205,12 @@ impl Component for EditorPane {
 }
 
 fn text_of(editor: &Editor, view: ViewId) -> Option<RopeSlice<'_>> {
+    document_of(editor, view).map(|document| document.text().slice(..))
+}
+
+fn document_of(editor: &Editor, view: ViewId) -> Option<&Document> {
     let view = editor.view(view).ok()?;
-    let document = editor.document(view.document()).ok()?;
-    Some(document.text().slice(..))
+    editor.document(view.document()).ok()
 }
 
 /// The pane's visible lines with their screen places.
@@ -198,6 +218,8 @@ struct Rows<'a> {
     text: RopeSlice<'a>,
     shaped: &'a Shaped<'a>,
     top: usize,
+    /// The shaped lines that are text lines; the sign lines follow them.
+    count: usize,
     origin: (f32, f32),
     line_height: f32,
     clip: Rect,
@@ -219,11 +241,34 @@ impl Row {
     }
 }
 
-impl Rows<'_> {
+impl<'a> Rows<'a> {
+    fn new(
+        text: RopeSlice<'a>,
+        shaped: &'a Shaped<'a>,
+        top: usize,
+        document: &Document,
+        area: Rect,
+        frame: &Frame<'_>,
+    ) -> Self {
+        let end = top
+            .saturating_add(rows_in(area, frame.line_height, f32::ceil))
+            .min(text.len_lines());
+        let gutter = gutter::width(document, frame.cell_width);
+        Self {
+            text,
+            shaped,
+            top,
+            count: end.saturating_sub(top).min(shaped.len()),
+            origin: (area.x + PADDING.0 + gutter, area.y + PADDING.1),
+            line_height: frame.line_height,
+            clip: area,
+        }
+    }
+
     #[allow(clippy::cast_precision_loss)]
     fn y(&self, line: usize) -> Option<f32> {
         let n = line.checked_sub(self.top)?;
-        (n < self.shaped.len()).then_some(self.origin.1 + n as f32 * self.line_height)
+        (n < self.count).then_some(self.origin.1 + n as f32 * self.line_height)
     }
 
     fn row(&self, line: usize) -> Option<Row> {
@@ -262,9 +307,7 @@ impl Rows<'_> {
     fn visible(&self) -> (usize, usize) {
         let lines = self.text.len_lines();
         let start = self.text.line_to_char(self.top.min(lines));
-        let end = self
-            .text
-            .line_to_char((self.top + self.shaped.len()).min(lines));
+        let end = self.text.line_to_char((self.top + self.count).min(lines));
         (start, end.max(start))
     }
 
@@ -286,10 +329,7 @@ impl Rows<'_> {
             return;
         }
         let first = self.text.char_to_line(from).max(self.top);
-        let last = self
-            .text
-            .char_to_line(to - 1)
-            .min(self.top + self.shaped.len());
+        let last = self.text.char_to_line(to - 1).min(self.top + self.count);
         for line in first..=last {
             let Some(row) = self.row(line) else {
                 continue;
@@ -302,6 +342,36 @@ impl Rows<'_> {
                 let x = row.x(row.content_end);
                 self.span(&row, x, x + frame.cell_width, color, quads);
             }
+        }
+    }
+
+    /// A line under the diagnostic's text, row by row; under one cell
+    /// where it is empty or covers only a line break.
+    fn underline(&self, item: &Diagnostic, frame: &Frame<'_>, quads: &mut Vec<Quad>) {
+        let color = frame.theme.severity(item.severity);
+        let first = self.text.char_to_line(item.start).max(self.top);
+        let last_char = if item.end > item.start {
+            item.end - 1
+        } else {
+            item.end
+        };
+        let last = self.text.char_to_line(last_char).min(self.top + self.count);
+        for line in first..=last {
+            let Some(row) = self.row(line) else {
+                continue;
+            };
+            let (a, b) = (item.start.max(row.start), item.end.min(row.content_end));
+            let (x1, x2) = if a < b {
+                (row.x(a), row.x(b))
+            } else if line == self.text.char_to_line(item.start) {
+                let at = item.start.clamp(row.start, row.content_end);
+                (row.x(at), row.x(at) + frame.cell_width)
+            } else {
+                continue;
+            };
+            let y = row.y + self.line_height - UNDERLINE;
+            let rect = Rect::new(self.origin.0 + x1.min(x2), y, (x2 - x1).abs(), UNDERLINE);
+            push_clipped(quads, rect, color, self.clip);
         }
     }
 

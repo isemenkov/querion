@@ -7,7 +7,7 @@ use common::Case;
 use std::time::Instant;
 
 use glyph_core::{Range, Rope, Selection};
-use glyph_editor::{Encoding, FileText, Mode, ReadOnly};
+use glyph_editor::{Diagnostic, Encoding, FileText, Mode, ReadOnly, Severity};
 use glyph_render::Rgba;
 use glyph_ui::{Minibuffer, StatusBar, Theme};
 use insta::assert_snapshot;
@@ -339,4 +339,91 @@ fn search_hit_counts() {
         StatusBar::texts(&case.editor).1,
         "1/100000+  1:1  UTF-8  LF"
     );
+}
+
+fn diagnostic(start: usize, end: usize, severity: Severity, message: &str) -> Diagnostic {
+    Diagnostic {
+        start,
+        end,
+        severity,
+        message: message.to_owned(),
+        source: Some("rustc".to_owned()),
+        code: None,
+    }
+}
+
+fn with_diagnostics(mut case: Case, items: Vec<Diagnostic>) -> Case {
+    let document = case.editor.focused_view().document();
+    case.editor
+        .set_diagnostics(document, items)
+        .unwrap_or_else(|err| panic!("{err}"));
+    case
+}
+
+#[test]
+fn a_document_with_a_server_has_an_empty_sign_column() {
+    let mut case = Case::served(CODE, "/w/main.rs").select(Selection::single(0, 1));
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn gutter_signs_take_the_most_severe_color() {
+    let items = vec![
+        diagnostic(3, 7, Severity::Hint, "unused"),
+        diagnostic(8, 9, Severity::Error, "expected type"),
+        diagnostic(16, 20, Severity::Warning, "dead code"),
+        diagnostic(26, 26, Severity::Info, "end"),
+    ];
+    let mut case =
+        with_diagnostics(Case::served(CODE, "/w/main.rs"), items).select(Selection::single(26, 26));
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
+fn underlines_follow_a_range_over_lines_and_a_lone_break() {
+    let items = vec![
+        diagnostic(8, 18, Severity::Error, "spans lines"),
+        diagnostic(11, 12, Severity::Warning, "on the break"),
+        diagnostic(2, 2, Severity::Hint, "empty"),
+    ];
+    let mut case = with_diagnostics(Case::served(CODE, "/w/main.rs"), items);
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
+fn diagnostics_without_a_server_still_show() {
+    let items = vec![diagnostic(0, 2, Severity::Warning, "w")];
+    let mut case = with_diagnostics(Case::new(CODE, Some("notes.txt")), items);
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
+fn status_counts_and_the_message_under_the_cursor() {
+    let items = vec![
+        diagnostic(0, 2, Severity::Error, "first\nmore"),
+        diagnostic(3, 7, Severity::Warning, "w"),
+        diagnostic(16, 20, Severity::Error, "second"),
+        diagnostic(17, 18, Severity::Hint, "h"),
+    ];
+    let mut case =
+        with_diagnostics(Case::served(CODE, "/w/main.rs"), items).select(Selection::single(16, 17));
+    assert_eq!(StatusBar::texts(&case.editor).1, "E2 W1  2:5  UTF-8  LF");
+    assert_eq!(
+        Minibuffer::text(&case.editor),
+        ("error: second (rustc)".to_owned(), None)
+    );
+    case.editor.set_message("saved");
+    assert_eq!(Minibuffer::text(&case.editor), ("saved".to_owned(), None));
+    let mut case = case.keys("esc").select(Selection::single(0, 1));
+    assert_snapshot!(case.snapshot(false));
+    let hints = with_diagnostics(
+        Case::served(CODE, "/w/main.rs"),
+        vec![diagnostic(5, 6, Severity::Hint, "h")],
+    );
+    assert_eq!(StatusBar::texts(&hints.editor).1, "1:1  UTF-8  LF");
+    let warnings = with_diagnostics(
+        Case::served(CODE, "/w/main.rs"),
+        vec![diagnostic(5, 6, Severity::Warning, "w")],
+    );
+    assert_eq!(StatusBar::texts(&warnings.editor).1, "W1  1:1  UTF-8  LF");
 }

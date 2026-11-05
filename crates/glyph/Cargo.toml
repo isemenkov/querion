@@ -17,6 +17,7 @@ glyph-lsp.workspace = true
 glyph-render.workspace = true
 glyph-ui.workspace = true
 log.workspace = true
+rustix.workspace = true
 smol.workspace = true
 wayland-client.workspace = true
 wayland-protocols.workspace = true

@@ -4,6 +4,27 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.29] - 2026-11-05 (untagged)
+
+### Added
+
+- Language servers: a language in `languages.toml` names one under
+  `[language.language-server]` (`command`, `args`,
+  `initialization-options`) and the files marking its project root
+  under `roots`; Rust runs `rust-analyzer` by default. One server runs
+  per language and project, the highest directory with a root marker
+  below the repository; every open file of the language is kept in
+  sync with it.
+- Diagnostics from the server: underlined in the text, a sign in a new
+  one-column gutter in the color of the most severe one on the line,
+  error and warning counts in the status bar (`E2 W1`), and the message
+  of the diagnostic under the cursor in the minibuffer. `] d` and `[ d`
+  select the next and previous one, wrapping.
+- Theme and `[colors]` keys `error`, `warning`, `info` and `hint`.
+- A crashed server starts again after 1, 2, 4, 8 and 16 s and stops
+  after five crashes within three minutes; `:lsp-restart` starts it
+  again. Quitting stops every server and the processes it started.
+
 ## [0.1.28] - 2026-11-05 (untagged)
 
 ### Added

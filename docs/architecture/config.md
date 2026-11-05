@@ -87,6 +87,10 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `secondary-cursor` | other cursors | surface1 `#45475a` |
 | `status-background` | status bar | mantle `#181825` |
 | `status-foreground` | status bar text | subtext1 `#bac2de` |
+| `error` | error diagnostics: underline, gutter sign (change [034](../plans/changes/034-lsp-foundation.md)) | red `#f38ba8` |
+| `warning` | warning diagnostics | yellow `#f9e2af` |
+| `info` | information diagnostics, and unknown severities | sky `#89dceb` |
+| `hint` | hint diagnostics | teal `#94e2d5` |
 
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. `glyph_config::Color`
@@ -140,22 +144,39 @@ name = "jsonc"
 grammar = "json"            # a compiled-in grammar: json, rust, toml
 file-types = ["jsonc"]      # extensions without the dot; "d.ts" works
 file-names = [".babelrc"]   # whole file names
+roots = ["package.json"]    # file names marking a project root
+
+[language.language-server]  # the server of the [[language]] above
+command = "vscode-json-language-server"   # in PATH, or a path
+args = ["--stdio"]                         # default empty
+[language.language-server.initialization-options]   # any table, sent as JSON
+provideFormatter = false
 ```
 
 - Built in (`crates/glyph-config/src/default_languages.toml`): `json`
-  (`.json`), `rust` (`.rs`), `toml` (`.toml`, `Cargo.lock`). A user
-  entry with a built-in `name` replaces it in place; a new name comes
+  (`.json`), `rust` (`.rs`, root `Cargo.toml`, server
+  `rust-analyzer`), `toml` (`.toml`, `Cargo.lock`). A user entry with a
+  built-in `name` replaces it in place, whole: a `rust` entry without
+  `[language.language-server]` turns the server off; a new name comes
   after the built-in ones.
 - A file's language is the last entry naming its file name, else the
   last one with a matching extension (case-sensitive; a dot file such
   as `.rs` has no extension).
-- `name` and `grammar` are required; `file-types`, `file-names`
-  default to empty. Every unknown grammar and repeated `name` is
-  reported with its line (`py: no built-in grammar "python", use one of
-  json, rust, toml`), a syntax error or unknown key alone.
+- `name` and `grammar` are required; `file-types`, `file-names` and
+  `roots` default to empty. Every unknown grammar, repeated `name` and
+  empty server `command` is reported with its line (`py: no built-in
+  grammar "python", use one of json, rust, toml`), a syntax error or
+  unknown key alone.
 - `glyph-config` takes the list of grammar names from the caller and
   knows no grammar; the binary passes `glyph_syntax::GRAMMARS`.
-- Language servers and formatters join the table with S22.
+- Since change [034](../plans/changes/034-lsp-foundation.md):
+  `roots` and `[language.language-server]` (`command` required, `args`,
+  `initialization-options`). The options table is read straight into a
+  `serde_json::Value` (`serde_json` is the LSP crate's JSON, so no TOML
+  to JSON converter); a TOML date or time in it has no JSON form and is
+  an error at the table's line (`a date or time cannot be sent to a
+  language server`). How servers run: [lsp.md](lsp.md).
+- Formatters join the table with S33.
 
 ## `keymap.toml`
 

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use glyph_editor::Severity;
 use glyph_render::Rgba;
 
 /// The colors panes draw with. The default is the built-in Catppuccin
@@ -16,11 +17,26 @@ pub struct Theme {
     pub secondary_cursor: Rgba,
     pub status_background: Rgba,
     pub status_foreground: Rgba,
+    pub error: Rgba,
+    pub warning: Rgba,
+    pub info: Rgba,
+    pub hint: Rgba,
     /// Highlight names such as `function.method` to text colors.
     pub syntax: BTreeMap<String, Rgba>,
 }
 
 impl Theme {
+    /// Underlines and gutter signs of diagnostics.
+    #[must_use]
+    pub const fn severity(&self, severity: Severity) -> Rgba {
+        match severity {
+            Severity::Error => self.error,
+            Severity::Warning => self.warning,
+            Severity::Info => self.info,
+            Severity::Hint => self.hint,
+        }
+    }
+
     /// The color of the longest dotted prefix of `name` the theme has:
     /// `function.method`, else `function`; `None` draws the foreground.
     #[must_use]
@@ -47,6 +63,10 @@ impl Default for Theme {
             secondary_cursor: Rgba::rgb(0x45, 0x47, 0x5a),
             status_background: Rgba::rgb(0x18, 0x18, 0x25),
             status_foreground: Rgba::rgb(0xba, 0xc2, 0xde),
+            error: Rgba::rgb(0xf3, 0x8b, 0xa8),
+            warning: Rgba::rgb(0xf9, 0xe2, 0xaf),
+            info: Rgba::rgb(0x89, 0xdc, 0xeb),
+            hint: Rgba::rgb(0x94, 0xe2, 0xd5),
             syntax: BTreeMap::new(),
         }
     }
@@ -75,5 +95,21 @@ mod tests {
         assert_eq!(theme.syntax_color("keyword"), None);
         assert_eq!(theme.syntax_color(""), None);
         assert_eq!(Theme::default().syntax_color("function"), None);
+    }
+
+    #[test]
+    fn severities_have_their_colors() {
+        let theme = Theme::default();
+        assert_eq!(
+            [
+                Severity::Error,
+                Severity::Warning,
+                Severity::Info,
+                Severity::Hint
+            ]
+            .map(|severity| theme.severity(severity)),
+            [theme.error, theme.warning, theme.info, theme.hint]
+        );
+        assert_ne!(theme.error, theme.warning);
     }
 }

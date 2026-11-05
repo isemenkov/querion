@@ -118,6 +118,22 @@ The terminal blueprint's `tokio` is not used.
   `App` and with it `Workers` drop, then the session dir is removed
   (or kept when a save was cut short); a writer job still running
   finds the session closed and writes nothing more.
+- **Language servers** (change
+  [034](../plans/changes/034-lsp-foundation.md),
+  [lsp.md](lsp.md#servers-in-the-binary)): the
+  first async jobs (`Workers::spawn`). Each server is one task owning
+  its process, its `Client` and a `Framer`; it reads stdout
+  concurrently with writing stdin, so neither side blocks the other,
+  takes commands from an unbounded `smol::channel`, and delivers events
+  through a `Spawner` as they come, tagged with a generation so a
+  replaced process's results are dropped. All JSON is encoded and
+  decoded in the task; the UI thread sends ropes and change lists. The
+  project-root search stats files and is a blocking job. Restart
+  deadlines join `about_to_wait`'s `WaitUntil`. On quit, after the
+  event loop exits, the UI thread asks every task to shut down, waits
+  for their results at most 1 s, then `SIGKILL`s every server's
+  process group (`Groups`, a `Mutex`ed list the panic hook reads with
+  `try_lock`).
 - **Events inside the UI thread** (`DocumentChanged`, `Saved`, …) are
   plain dispatch to subscribers, no channel needed.
 

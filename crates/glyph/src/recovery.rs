@@ -20,6 +20,7 @@ use log::{debug, warn};
 
 use crate::file::{self, Stamp};
 use crate::log_file::PanicLog;
+use crate::lsp::Groups;
 use crate::paths::create_private_dir;
 
 /// Pause after the last input before unwritten documents are written.
@@ -1025,14 +1026,23 @@ fn changed_after(path: &Path, written_ms: u64) -> bool {
         .is_some_and(|mtime| u64::try_from(mtime.as_millis()).unwrap_or(u64::MAX) > written_ms)
 }
 
-/// Installs the panic hook. On the `ui` thread it first writes the
-/// snapshot's unwritten documents; on any thread it then logs the panic
+/// Installs the panic hook. On the `ui` thread it first kills the
+/// language servers' process groups and writes the snapshot's unwritten
+/// documents; on any thread it then logs the panic
 /// with a backtrace through `log` (stderr without one, or when its lock
 /// is held), then runs the hook that was set before.
-pub(crate) fn install_hook(shared: Option<Arc<Shared>>, log: Option<PanicLog>, ui: ThreadId) {
+pub(crate) fn install_hook(
+    shared: Option<Arc<Shared>>,
+    log: Option<PanicLog>,
+    ui: ThreadId,
+    groups: Groups,
+) {
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
         let current = thread::current();
+        if current.id() == ui {
+            groups.try_kill_all();
+        }
         let kept = match &shared {
             Some(shared) if current.id() == ui => Some(shared.write_unwritten(false)),
             _ => None,

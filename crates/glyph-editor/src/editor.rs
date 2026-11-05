@@ -9,6 +9,7 @@ use std::time::Instant;
 use glyph_config::{Key, KeyCode, Languages, Modifiers};
 use glyph_core::change::{keep_breaks, map_kept};
 use glyph_core::grapheme::{next_grapheme_boundary, snap_to_grapheme_next, snap_to_grapheme_prev};
+use glyph_core::position::Encoding as PositionEncoding;
 use glyph_core::search::Query;
 use glyph_core::{
     ChangeSet, Edit, HistoryError, Range, Revision, Rope, RopeSlice, Selection, Transaction,
@@ -18,6 +19,7 @@ use glyph_syntax::{Grammar, HIGHLIGHT_LINE_LIMIT, Span, Syntax, Tree};
 use crate::command::{Command, Context, Invocation, Registry};
 use crate::commands::{self, Placement};
 use crate::cursor;
+use crate::diagnostic::{self, Diagnostic};
 use crate::document::{
     Document, DocumentId, Encoding, FileText, WHOLE_FILE_LIMIT, detect_line_ending,
 };
@@ -30,6 +32,7 @@ use crate::prompt::{self, Prompt, PromptKind, SearchKind};
 use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Request};
 use crate::search::{self, Hits};
+use crate::sync::Synced;
 use crate::typed;
 use crate::view::{View, ViewId};
 
@@ -262,7 +265,7 @@ impl Editor {
         let id = DocumentId(self.next_document);
         self.next_document += 1;
         self.documents.insert(id, Document::new(rope, path));
-        self.pick_grammar(id);
+        self.pick_language(id);
         id
     }
 
@@ -274,7 +277,7 @@ impl Editor {
         self.next_document += 1;
         self.documents
             .insert(id, Document::from_file(file, Some(path)));
-        self.pick_grammar(id);
+        self.pick_language(id);
         self.show(id);
         id
     }
@@ -310,7 +313,7 @@ impl Editor {
     /// `UnknownDocument`.
     pub fn set_path(&mut self, document: DocumentId, path: PathBuf) -> Result<(), EditorError> {
         self.document_mut(document)?.path = Some(path);
-        self.pick_grammar(document);
+        self.pick_language(document);
         Ok(())
     }
 
@@ -320,21 +323,142 @@ impl Editor {
         self.languages = languages;
         let ids: Vec<DocumentId> = self.documents.keys().copied().collect();
         for id in ids {
-            self.pick_grammar(id);
+            self.pick_language(id);
         }
     }
 
-    fn pick_grammar(&mut self, id: DocumentId) {
+    /// The grammar and the language server of the document's language.
+    /// A server is asked for when the language or path changes, after
+    /// the old one is told the document closed.
+    fn pick_language(&mut self, id: DocumentId) {
         let Some(doc) = self.documents.get(&id) else {
             return;
         };
-        let grammar = doc
+        let language = doc
             .path()
             .and_then(|path| self.languages.language_for(path))
+            .cloned();
+        let grammar = language
+            .as_ref()
             .and_then(|language| Grammar::from_name(&language.grammar));
-        if let Some(doc) = self.documents.get_mut(&id) {
-            doc.set_grammar(grammar);
+        let server = language
+            .filter(|language| language.language_server.is_some())
+            .filter(|_| doc.whole_file_features())
+            .zip(doc.path().map(Path::to_path_buf));
+        let wanted = server
+            .as_ref()
+            .map(|(language, path)| (language.name.clone(), path.clone()));
+        let changed = doc.server != wanted;
+        if changed {
+            self.detach(id);
         }
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
+        doc.set_grammar(grammar);
+        if changed && let Some((language, path)) = server {
+            doc.server = wanted;
+            self.requests.push(Request::LanguageServer {
+                document: id,
+                path,
+                language,
+            });
+        }
+    }
+
+    /// Tells the document's server it closed; its diagnostics go.
+    fn detach(&mut self, id: DocumentId) {
+        let Some(doc) = self.documents.get_mut(&id) else {
+            return;
+        };
+        if doc.server.take().is_some() {
+            doc.synced = None;
+            doc.diagnostics.clear();
+            self.requests.push(Request::DidClose { document: id });
+        }
+    }
+
+    /// Removes the document, telling its server first.
+    fn remove_document(&mut self, id: DocumentId) {
+        self.detach(id);
+        self.documents.remove(&id);
+    }
+
+    /// Keeps the document in step with its server from now on: every edit
+    /// becomes `TextChange`s with columns in `encoding`, sent as
+    /// `Request::DidChange`. The caller sends the text as it is now.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownDocument`.
+    pub fn sync(
+        &mut self,
+        document: DocumentId,
+        encoding: PositionEncoding,
+    ) -> Result<(), EditorError> {
+        self.document_mut(document)?.synced = Some(Synced {
+            encoding,
+            pending: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// Stops `sync`; changes not taken yet are dropped. Nothing for a
+    /// closed document.
+    pub fn unsync(&mut self, document: DocumentId) {
+        if let Some(doc) = self.documents.get_mut(&document) {
+            doc.synced = None;
+        }
+    }
+
+    /// Replaces the document's diagnostics; their ranges are cut to the
+    /// text.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownDocument`.
+    pub fn set_diagnostics(
+        &mut self,
+        document: DocumentId,
+        mut items: Vec<Diagnostic>,
+    ) -> Result<(), EditorError> {
+        let doc = self.document_mut(document)?;
+        diagnostic::settle(&mut items, doc.rope.len_chars());
+        doc.diagnostics = items;
+        Ok(())
+    }
+
+    /// The most severe diagnostic under the focused view's primary
+    /// cursor.
+    #[must_use]
+    pub fn diagnostic_at_cursor(&self) -> Option<&Diagnostic> {
+        let view = self.focused_view();
+        let doc = self.documents.get(&view.document)?;
+        let pos = cursor::cursor_position(doc.rope.slice(..), view.selection.primary());
+        let end = doc.diagnostics.partition_point(|item| item.start <= pos);
+        doc.diagnostics[..end]
+            .iter()
+            .filter(|item| item.covers(pos))
+            .min_by_key(|item| item.severity)
+    }
+
+    /// A `DidChange` with the document's pending changes, if any.
+    fn flush_changes(&mut self, document: DocumentId) {
+        let Some(doc) = self.documents.get_mut(&document) else {
+            return;
+        };
+        let Some(synced) = &mut doc.synced else {
+            return;
+        };
+        if synced.pending.is_empty() {
+            return;
+        }
+        self.requests.push(Request::DidChange {
+            document,
+            version: doc.version,
+            changes: std::mem::take(&mut synced.pending),
+            text: doc.rope.clone(),
+        });
     }
 
     /// The answer to `Request::Parse`; dropped unless the document is
@@ -444,7 +568,7 @@ impl Editor {
                 .get(&previous)
                 .is_some_and(|doc| !doc.is_modified())
         {
-            self.documents.remove(&previous);
+            self.remove_document(previous);
         }
         self.settle_view(focused);
     }
@@ -460,6 +584,10 @@ impl Editor {
         revision: Revision,
     ) -> Result<(), EditorError> {
         self.document_mut(document)?.saved = Some(revision);
+        if self.documents[&document].server.is_some() {
+            self.flush_changes(document);
+            self.requests.push(Request::DidSave { document });
+        }
         Ok(())
     }
 
@@ -506,7 +634,7 @@ impl Editor {
         doc.history.seal();
         let text_before = doc.before_edit();
         doc.history.apply(&tx, &before, &mut doc.rope, now)?;
-        doc.edit_syntax(text_before, changes);
+        doc.edited(text_before, changes);
         doc.history.seal();
         debug_assert_eq!(doc.rope.len_chars(), file.text.len_chars());
         doc.saved = Some(doc.history.current());
@@ -985,7 +1113,7 @@ impl Editor {
             return Err(EditorError::LastView);
         }
         self.views.retain(|_, view| view.document != id);
-        self.documents.remove(&id);
+        self.remove_document(id);
         self.refocus();
         Ok(())
     }
@@ -1166,7 +1294,7 @@ impl Editor {
         };
         let text_before = doc.before_edit();
         doc.history.apply(tx, &before, &mut doc.rope, now)?;
-        doc.edit_syntax(text_before, tx.changes());
+        doc.edited(text_before, tx.changes());
         let after = tx.selection().cloned().unwrap_or(after);
         self.land(view, document, tx.changes(), after);
         Ok(())
@@ -1183,7 +1311,7 @@ impl Editor {
         let text_before = doc.before_edit();
         let tx = doc.history.undo(&mut doc.rope)?;
         if let Some(tx) = &tx {
-            doc.edit_syntax(text_before, tx.changes());
+            doc.edited(text_before, tx.changes());
         }
         Ok(self.land_step(view, document, tx))
     }
@@ -1199,7 +1327,7 @@ impl Editor {
         let text_before = doc.before_edit();
         let tx = doc.history.redo(&mut doc.rope)?;
         if let Some(tx) = &tx {
-            doc.edit_syntax(text_before, tx.changes());
+            doc.edited(text_before, tx.changes());
         }
         Ok(self.land_step(view, document, tx))
     }
@@ -1452,7 +1580,7 @@ impl Editor {
             let id = DocumentId(self.next_document);
             self.next_document += 1;
             self.documents.insert(id, doc);
-            self.pick_grammar(id);
+            self.pick_language(id);
             self.show(id);
             return Ok(id);
         };
@@ -1465,7 +1593,7 @@ impl Editor {
         doc.history.seal();
         let text_before = doc.before_edit();
         doc.history.apply(&tx, &before, &mut doc.rope, now)?;
-        doc.edit_syntax(text_before, changes);
+        doc.edited(text_before, changes);
         doc.history.seal();
         if !changes.is_identity() {
             doc.version += 1;
@@ -1737,10 +1865,20 @@ impl Editor {
     /// The queued requests in the order they were made; empties the queue.
     /// Then a parse for every document whose tree is behind its text, and
     /// a find-all for the hits of the focused document when they are
-    /// stale.
+    /// stale, and a `DidChange` for every synced document edited since the
+    /// last one.
     pub fn take_requests(&mut self) -> Vec<Request> {
         self.queue_parses();
         self.queue_find_all();
+        let synced: Vec<DocumentId> = self
+            .documents
+            .iter()
+            .filter(|(_, doc)| doc.synced.is_some())
+            .map(|(&id, _)| id)
+            .collect();
+        for document in synced {
+            self.flush_changes(document);
+        }
         std::mem::take(&mut self.requests)
     }
 

@@ -38,7 +38,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 8] = [
+const TYPED: [TypedCommand; 9] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -110,6 +110,15 @@ const TYPED: [TypedCommand; 8] = [
         bang: false,
         delimited: true,
         run: replace,
+    },
+    TypedCommand {
+        name: "lsp-restart",
+        aliases: &[],
+        doc: "Start the file's language server again, also after it stopped crashing.",
+        args: ArgKind::None,
+        bang: false,
+        delimited: false,
+        run: lsp_restart,
     },
 ];
 
@@ -230,6 +239,15 @@ fn replace(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
         Some(argument) => search::replace(ctx, argument),
         None => Ok(()),
     }
+}
+
+fn lsp_restart(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+    let document = ctx.view().document();
+    if !ctx.document().has_language_server() {
+        return Err(EditorError::NoLanguageServer);
+    }
+    ctx.request(Request::RestartLanguageServer { document });
+    Ok(())
 }
 
 fn goto(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {

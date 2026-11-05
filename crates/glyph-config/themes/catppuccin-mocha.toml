@@ -10,6 +10,10 @@ cursor = "#585b70"
 secondary-cursor = "#45475a"
 status-background = "#181825"
 status-foreground = "#bac2de"
+error = "#f38ba8"
+warning = "#f9e2af"
+info = "#89dceb"
+hint = "#94e2d5"
 
 [syntax]
 attribute = "#f9e2af"

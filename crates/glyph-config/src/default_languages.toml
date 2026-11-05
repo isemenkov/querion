@@ -7,6 +7,10 @@ file-types = ["json"]
 name = "rust"
 grammar = "rust"
 file-types = ["rs"]
+roots = ["Cargo.toml"]
+
+[language.language-server]
+command = "rust-analyzer"
 
 [[language]]
 name = "toml"

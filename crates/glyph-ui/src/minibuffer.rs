@@ -8,8 +8,9 @@ const PADDING: (f32, f32) = (8.0, 2.0);
 const BAR_WIDTH: f32 = 2.0;
 
 /// One row under the status bar: the open prompt, its label, input and a
-/// bar caret, or else the message. A line wider than the row scrolls left
-/// to keep the caret in view.
+/// bar caret, or else the message, or else the diagnostic under the
+/// primary cursor. A line wider than the row scrolls left to keep the
+/// caret in view.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Minibuffer;
 
@@ -27,7 +28,18 @@ impl Minibuffer {
                 format!("{}{}", prompt.label(), prompt.input()),
                 Some(prompt.label().chars().count() + prompt.cursor()),
             ),
-            None => (editor.message().unwrap_or_default().to_owned(), None),
+            None => (
+                editor.message().map_or_else(
+                    || {
+                        editor
+                            .diagnostic_at_cursor()
+                            .map(glyph_editor::Diagnostic::summary)
+                            .unwrap_or_default()
+                    },
+                    str::to_owned,
+                ),
+                None,
+            ),
         }
     }
 

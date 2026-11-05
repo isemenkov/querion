@@ -2,8 +2,8 @@ use std::fmt::Write;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use glyph_config::KeySequence;
 use glyph_config::keymap::{self, KeymapFile};
+use glyph_config::{KeySequence, Languages};
 use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
 use glyph_editor::{Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Request, ViewId};
@@ -34,6 +34,29 @@ impl Case {
 
     pub(crate) fn themed(text: &str, path: Option<&str>, size: (f32, f32), theme: Theme) -> Self {
         let mut editor = Editor::with_builtin_commands();
+        editor.set_languages(without_servers());
+        Self::open(editor, text, path, size, theme)
+    }
+
+    /// As `new`, with the built-in languages and their servers: the
+    /// pane has a sign column for a language with one.
+    pub(crate) fn served(text: &str, path: &str) -> Self {
+        Self::open(
+            Editor::with_builtin_commands(),
+            text,
+            Some(path),
+            SIZE,
+            Theme::default(),
+        )
+    }
+
+    fn open(
+        mut editor: Editor,
+        text: &str,
+        path: Option<&str>,
+        size: (f32, f32),
+        theme: Theme,
+    ) -> Self {
         let scratch = editor.focused_view().document();
         let doc = editor.open_document(Rope::from_str(text), path.map(PathBuf::from));
         let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
@@ -46,6 +69,7 @@ impl Case {
     /// Opens `file` as `glyph` does a file from disk.
     pub(crate) fn file(file: FileText, path: &str) -> Self {
         let mut editor = Editor::with_builtin_commands();
+        editor.set_languages(without_servers());
         editor.open_file(PathBuf::from(path), file);
         let view = editor.focused();
         Self::show(editor, view, SIZE, Theme::default())
@@ -179,6 +203,18 @@ impl Case {
         let top = self.editor.focused_view().top();
         format!("view top {top}\n{}", dump(&scene, &self.text))
     }
+}
+
+/// The built-in languages with no language server, so the pane has no
+/// sign column.
+fn without_servers() -> Languages {
+    let rust = Languages::parse(
+        "[[language]]\nname = \"rust\"\ngrammar = \"rust\"\nfile-types = [\"rs\"]\n",
+        std::path::Path::new("languages.toml"),
+        &["rust"],
+    )
+    .unwrap_or_else(|err| panic!("{err:?}"));
+    Languages::builtin().merged(&rust)
 }
 
 fn color(Rgba([r, g, b, a]): Rgba) -> String {

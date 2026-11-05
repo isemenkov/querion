@@ -1,5 +1,6 @@
 mod component;
 mod compositor;
+mod gutter;
 mod lines;
 mod minibuffer;
 mod pane;

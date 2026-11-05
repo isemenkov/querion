@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.28"
+version = "0.1.29"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -28,7 +28,9 @@ proptest = "1.12.0"
 regex-cursor = { version = "0.1.5", default-features = false, features = ["perf-inline", "ropey"] }
 regex-syntax = "0.8.11"
 ropey = { version = "1.6.1", default-features = false, features = ["simd", "cr_lines"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
 smol = "2.0.2"
 streaming-iterator = "0.1.9"
 toml = { version = "1.1.8", default-features = false, features = ["parse", "serde", "std"] }

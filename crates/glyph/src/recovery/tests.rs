@@ -873,6 +873,7 @@ fn panic_child() {
         Some(shared),
         Some(logger.panic_log()),
         thread::current().id(),
+        crate::lsp::Groups::default(),
     );
     match mode.to_str() {
         Some("main") => panic!("child main boom"),

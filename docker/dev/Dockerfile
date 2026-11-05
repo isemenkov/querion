@@ -21,7 +21,7 @@ RUN apt-get update \
       fonts-noto-core \
  && rm -rf /var/lib/apt/lists/*
 
-RUN rustup component add clippy rustfmt
+RUN rustup component add clippy rustfmt rust-analyzer rust-src
 
 RUN curl -fsSL "https://github.com/cargo-bins/cargo-binstall/releases/download/v1.26.1/cargo-binstall-$(uname -m)-unknown-linux-musl.tgz" \
       | tar -xz -C /usr/local/cargo/bin \

@@ -86,6 +86,11 @@ pub struct Colors {
     pub secondary_cursor: Color,
     pub status_background: Color,
     pub status_foreground: Color,
+    /// Diagnostic underlines and gutter signs by severity.
+    pub error: Color,
+    pub warning: Color,
+    pub info: Color,
+    pub hint: Color,
 }
 
 impl Default for Colors {
@@ -100,6 +105,10 @@ impl Default for Colors {
             secondary_cursor: Color::rgb(0x45, 0x47, 0x5a),
             status_background: Color::rgb(0x18, 0x18, 0x25),
             status_foreground: Color::rgb(0xba, 0xc2, 0xde),
+            error: Color::rgb(0xf3, 0x8b, 0xa8),
+            warning: Color::rgb(0xf9, 0xe2, 0xaf),
+            info: Color::rgb(0x89, 0xdc, 0xeb),
+            hint: Color::rgb(0x94, 0xe2, 0xd5),
         }
     }
 }
@@ -168,6 +177,10 @@ pub struct UserColors {
     pub secondary_cursor: Option<Color>,
     pub status_background: Option<Color>,
     pub status_foreground: Option<Color>,
+    pub error: Option<Color>,
+    pub warning: Option<Color>,
+    pub info: Option<Color>,
+    pub hint: Option<Color>,
 }
 
 impl UserColors {
@@ -183,6 +196,10 @@ impl UserColors {
             secondary_cursor: self.secondary_cursor.unwrap_or(below.secondary_cursor),
             status_background: self.status_background.unwrap_or(below.status_background),
             status_foreground: self.status_foreground.unwrap_or(below.status_foreground),
+            error: self.error.unwrap_or(below.error),
+            warning: self.warning.unwrap_or(below.warning),
+            info: self.info.unwrap_or(below.info),
+            hint: self.hint.unwrap_or(below.hint),
         }
     }
 }
@@ -279,7 +296,7 @@ mod tests {
 
     const FILE: &str = "/c/glyph/config.toml";
     const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `theme`, `colors`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `error`, `warning`, `info`, `hint`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         UserConfig::parse(source, Path::new(FILE)).map_err(|e| e.to_string())
@@ -310,6 +327,10 @@ mod tests {
             colors.secondary_cursor,
             colors.status_background,
             colors.status_foreground,
+            colors.error,
+            colors.warning,
+            colors.info,
+            colors.hint,
         ]
         .map(|color| color.to_string());
         assert_eq!(
@@ -324,6 +345,10 @@ mod tests {
                 "#45475aff",
                 "#181825ff",
                 "#bac2deff",
+                "#f38ba8ff",
+                "#f9e2afff",
+                "#89dcebff",
+                "#94e2d5ff",
             ]
         );
     }
@@ -357,6 +382,10 @@ mod tests {
             "secondary-cursor",
             "status-background",
             "status-foreground",
+            "error",
+            "warning",
+            "info",
+            "hint",
         ];
         let red = Color::rgb(0xff, 0, 0);
         for key in keys {
@@ -375,6 +404,10 @@ mod tests {
                 colors.secondary_cursor,
                 colors.status_background,
                 colors.status_foreground,
+                colors.error,
+                colors.warning,
+                colors.info,
+                colors.hint,
             ];
             let set: Vec<_> = keys
                 .iter()

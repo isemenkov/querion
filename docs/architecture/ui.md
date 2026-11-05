@@ -62,11 +62,25 @@ cursors in two colors; no cursor while the blink hides it. Cursor
 places come from `glyph_editor::cursor_position`, x from `Carets`. No
 horizontal scroll yet: a cursor past the right edge is not shown.
 
+Diagnostics (change [034](../plans/changes/034-lsp-foundation.md)):
+the pane has a sign column left of the text for a document with a
+language server or with diagnostics: one cell plus a 4 px gap, so the
+text starts after it. The most severe diagnostic starting on a line
+draws `●` there in its severity color (`gutter::signs`; the signs are
+extra shaped lines after the text lines, one text run each). Each
+diagnostic in the visible lines draws a 2 px quad at the bottom of the
+line box under its text in the severity color, line by line; an empty
+one, or one covering only a line break, underlines one cell. The
+column is part of `EditorPane`, not a component of its own: the
+compositor lays out only docked rows and the fill, so a side-by-side
+`Gutter` waits for the layout tree (line numbers with S30).
+
 `StatusBar` (since change 015): left the mode (`NOR` / `SEL` /
 `INS`, `SEL` since change 027), the
 file name (`[scratch]` without a path), `[+]` when the document is
 modified and `[RO]` when it is read-only (change 021); right the
-pending count and keys
+error and warning counts when there are any (`E2 W1`, a zero left
+out, change 034), then the pending count and keys
 when there are any (`2`, `g`, `3 g`, since change 016; a command
 waiting for a character shows the keys that ran it, `f`, since change
 028), then with search hits the hit count (change 031: `3/12` when the
@@ -82,7 +96,8 @@ minibuffer row below.
 height plus 4 px, on the window background. While a prompt is open it
 shows the label (`:` or the quit question) and the input with a 2 px
 bar caret in the cursor color; otherwise the editor's message, until
-the next key. A line wider than the row moves left so the caret stays
+the next key; otherwise the diagnostic under the primary cursor (change
+034): `error: <first line of the message> (<source> <code>)`. A line wider than the row moves left so the caret stays
 at the right edge. `caret` returns the bar while a prompt is open and
 `EditorPane::caret` returns `None` then, so the input method's popup
 follows the prompt. In a window shorter than two rows the minibuffer
@@ -92,8 +107,8 @@ row takes the space and the status bar gets none.
 
 | Component | Shows |
 |---|---|
-| `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits |
-| `Gutter` | Line numbers, diagnostic and mark signs |
+| `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits; the diagnostic sign column (change 034) |
+| `Gutter` | Line numbers, diagnostic and mark signs (signs drawn by `EditorPane` until the layout tree) |
 | `Scrollbar` | Thumb sized to the visible part; click and drag |
 | `StatusBar` | Mode, file, search hit count, position, encoding |
 | `Minibuffer` | Prompt line with input, or the message |
@@ -111,7 +126,8 @@ Colors from the theme file named by `config.toml`'s `theme` with its
 [032](../plans/changes/032-tree-sitter-highlighting.md)): background,
 foreground, current line, selection, search hit (change
 [031](../plans/changes/031-search-and-replace.md)), primary and other
-cursor, status bar background and foreground, and `syntax`, highlight
+cursor, status bar background and foreground, the four diagnostic
+severities (`Theme::severity`, change 034), and `syntax`, highlight
 names to text colors. `Theme::syntax_color(name)` takes the longest
 dotted prefix the table has (`function.method`, else `function`);
 `None` draws the foreground. The binary converts

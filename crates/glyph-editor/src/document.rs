@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use glyph_core::{ChangeSet, History, Revision, Rope, RopeSlice};
 use glyph_syntax::{Grammar, Syntax, input_edits};
 
+use crate::diagnostic::{self, Diagnostic};
 use crate::indent::IndentUnit;
+use crate::sync::{self, Synced};
 
 /// Documents larger than this many bytes get no whole-file features
 /// (highlighting, LSP).
@@ -119,6 +121,12 @@ pub struct Document {
     pub(crate) syntax: Option<Syntax>,
     /// The version the last parse was asked for at.
     pub(crate) parse_asked: Option<u64>,
+    /// The language whose server was asked for, and the path it was
+    /// asked for with.
+    pub(crate) server: Option<(String, PathBuf)>,
+    pub(crate) synced: Option<Synced>,
+    /// Sorted by start.
+    pub(crate) diagnostics: Vec<Diagnostic>,
 }
 
 impl Document {
@@ -138,6 +146,9 @@ impl Document {
             saved: Some(Revision::ROOT),
             syntax: None,
             parse_asked: None,
+            server: None,
+            synced: None,
+            diagnostics: Vec::new(),
             rope,
             path,
             version: 0,
@@ -228,15 +239,40 @@ impl Document {
         }
     }
 
-    /// The text before an edit, for `edit_syntax`; `None` without syntax.
-    pub(crate) fn before_edit(&self) -> Option<Rope> {
-        self.syntax.as_ref().map(|_| self.rope.clone())
+    /// The diagnostics a language server gave last, moved with every
+    /// edit since, sorted by start.
+    #[must_use]
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
     }
 
-    /// Moves the tree with `changes`, which turned `before` into the text.
-    pub(crate) fn edit_syntax(&mut self, before: Option<Rope>, changes: &ChangeSet) {
-        if let (Some(syntax), Some(before)) = (&mut self.syntax, before) {
+    /// Whether the document's language names a server, which was asked
+    /// for; true before it runs and after it stopped.
+    #[must_use]
+    pub const fn has_language_server(&self) -> bool {
+        self.server.is_some()
+    }
+
+    /// The text before an edit, for `edited`; `None` without syntax and
+    /// not synced.
+    pub(crate) fn before_edit(&self) -> Option<Rope> {
+        (self.syntax.is_some() || self.synced.is_some()).then(|| self.rope.clone())
+    }
+
+    /// After `changes` turned `before` into the text: moves the tree and
+    /// the diagnostics, and queues the changes for the server.
+    pub(crate) fn edited(&mut self, before: Option<Rope>, changes: &ChangeSet) {
+        diagnostic::map_diagnostics(&mut self.diagnostics, changes);
+        let Some(before) = before else {
+            return;
+        };
+        if let Some(syntax) = &mut self.syntax {
             syntax.edit(&input_edits(changes, &before));
+        }
+        if let Some(synced) = &mut self.synced {
+            synced
+                .pending
+                .extend(sync::text_changes(changes, &before, synced.encoding));
         }
     }
 

@@ -2,11 +2,13 @@ use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
 
+use glyph_config::Language;
 use glyph_core::{Revision, Rope};
 use glyph_syntax::{Grammar, Tree};
 
 use crate::document::DocumentId;
 use crate::register::{ClipText, SelectionTarget};
+use crate::sync::TextChange;
 
 /// An effect that needs I/O; the binary carries it out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +75,32 @@ pub enum Request {
         grammar: Grammar,
         text: Rope,
         old: Option<Tree>,
+    },
+    /// The document at `path` wants `language`'s server; once it runs,
+    /// `Editor::sync` starts the changes.
+    LanguageServer {
+        document: DocumentId,
+        path: PathBuf,
+        language: Language,
+    },
+    /// The edits since the last `DidChange`, in order; `text` is the
+    /// document's text at `version`, after them.
+    DidChange {
+        document: DocumentId,
+        version: u64,
+        changes: Vec<TextChange>,
+        text: Rope,
+    },
+    DidSave {
+        document: DocumentId,
+    },
+    /// The document closed, or its path or language changed.
+    DidClose {
+        document: DocumentId,
+    },
+    /// Start the document's server again, crashed or not.
+    RestartLanguageServer {
+        document: DocumentId,
     },
 }
 

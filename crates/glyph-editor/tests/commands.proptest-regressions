@@ -8,3 +8,4 @@ cc 7ac9f3d195c7e14a75e0ab0f6cb251194262a281c669e6e87fce16f40392bdf4 # shrinks to
 cc fcecd9e12408db82ad636529f60a4bd182b884b5279cb578f5875e46b592f8bc # shrinks to text = "a\u{200d}e\u{301}é👩\u{200d}💻\n\n\r🇺🇦aaaaa🇺🇦", seeds = [8732072523357338883], steps = [Run("move_line_down", 2), Run("yank", 1), Run("delete_selection", 1), Run("paste_after", 1)]
 cc 82def5ce548eb6d0cc7935bb80e3bd425aff91afae6f3d5eeee3593e217e8323 # shrinks to text = "\r\na🇺🇦aa\ra", seeds = [13813724258084429725], steps = [Run("move_line_up", 1), Run("delete_selection", 1), Run("goto_line_end", 1), Run("replace_with_yanked", 1)]
 cc 4231e78849930331b597f70ea4fa1297219d8c9652a7bda672fc59eac7100812 # shrinks to text = "", seeds = [0], steps = [Run("expand_selection", 1)]
+cc c14c95972df60185df8e9564f53a04f4d001a395e0ec074b5c39cc5013cdd299 # shrinks to text = "a\u{301}👩\u{200d}💻(\n)👩\u{200d}💻\raaa", seeds = [4788663494770888421], steps = [Object("select_textobject_inner", '(')]

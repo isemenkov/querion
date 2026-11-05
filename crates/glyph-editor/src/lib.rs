@@ -1,6 +1,7 @@
 mod command;
 pub mod commands;
 mod cursor;
+mod diagnostic;
 mod document;
 mod editor;
 mod error;
@@ -15,11 +16,13 @@ mod register;
 mod request;
 mod search;
 mod select;
+mod sync;
 mod typed;
 mod view;
 
 pub use command::{Command, Context, Invocation, Registry};
 pub use cursor::{cursor_position, grapheme_column};
+pub use diagnostic::{Diagnostic, Severity};
 pub use document::{
     Document, DocumentId, Encoding, FileText, LineEnding, ReadOnly, WHOLE_FILE_LIMIT,
 };
@@ -36,6 +39,7 @@ pub use register::{
 };
 pub use request::{PasteError, Request};
 pub use search::{HIT_CAP, Hits};
+pub use sync::TextChange;
 pub use typed::{ArgKind, Line, TypedCommand, typed_commands};
 pub use view::{View, ViewId};
 

@@ -1,7 +1,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 use toml::Spanned;
 
 use crate::config::parse_toml;
@@ -20,6 +22,20 @@ pub struct Language {
     pub file_types: Vec<String>,
     /// Whole file names, such as `Cargo.lock`.
     pub file_names: Vec<String>,
+    /// File names that mark a project root, such as `Cargo.toml`.
+    pub roots: Vec<String>,
+    pub language_server: Option<LanguageServer>,
+}
+
+/// A `[language.language-server]`: the program Glyph starts for the
+/// language's documents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageServer {
+    /// A program name looked up in `PATH`, or a path.
+    pub command: String,
+    pub args: Vec<String>,
+    /// Sent as `initializationOptions`.
+    pub initialization_options: Option<Value>,
 }
 
 /// The languages in effect, in file order.
@@ -44,6 +60,44 @@ struct Entry {
     file_types: Vec<String>,
     #[serde(default)]
     file_names: Vec<String>,
+    #[serde(default)]
+    roots: Vec<String>,
+    language_server: Option<ServerEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct ServerEntry {
+    command: Spanned<String>,
+    #[serde(default)]
+    args: Vec<String>,
+    initialization_options: Option<Options>,
+}
+
+/// Any TOML table, as JSON; a date or time in it has no JSON form.
+#[derive(Debug)]
+struct Options(Value);
+
+const DATETIME_KEY: &str = "$__toml_private_datetime";
+
+impl<'de> Deserialize<'de> for Options {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        if has_datetime(&value) {
+            return Err(D::Error::custom(
+                "a date or time cannot be sent to a language server",
+            ));
+        }
+        Ok(Self(value))
+    }
+}
+
+fn has_datetime(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.contains_key(DATETIME_KEY) || map.values().any(has_datetime),
+        Value::Array(items) => items.iter().any(has_datetime),
+        _ => false,
+    }
 }
 
 impl Languages {
@@ -59,7 +113,8 @@ impl Languages {
     /// # Errors
     ///
     /// A syntax error, unknown key or bad value alone, otherwise every
-    /// unknown grammar and repeated name. The file is rejected whole.
+    /// unknown grammar, repeated name and empty server command. The file
+    /// is rejected whole.
     pub fn parse(source: &str, file: &Path, grammars: &[&str]) -> Result<Self, Vec<ConfigError>> {
         Self::parse_with(source, file, Some(grammars))
     }
@@ -101,12 +156,33 @@ impl Languages {
                 ));
                 continue;
             }
+            let language_server = match entry.language_server {
+                Some(server) => {
+                    let command_at = locate(server.command.span().start);
+                    let command = server.command.into_inner();
+                    if command.trim().is_empty() {
+                        errors.push(ConfigError::at(
+                            &command_at,
+                            format!("{name}: the language server command is empty"),
+                        ));
+                        continue;
+                    }
+                    Some(LanguageServer {
+                        command,
+                        args: server.args,
+                        initialization_options: server.initialization_options.map(|o| o.0),
+                    })
+                }
+                None => None,
+            };
             languages.push((
                 Language {
                     name,
                     grammar,
                     file_types: entry.file_types,
                     file_names: entry.file_names,
+                    roots: entry.roots,
+                    language_server,
                 },
                 at.line,
             ));
@@ -259,7 +335,7 @@ mod tests {
         assert_eq!(
             parse("[[language]]\nname = \"a\"\ngrammar = \"rust\"\nserver = \"x\"\n"),
             Err(vec![format!(
-                "{FILE}:4: language: unknown field `server`, expected one of `name`, `grammar`, `file-types`, `file-names`"
+                "{FILE}:4: language: unknown field `server`, expected one of `name`, `grammar`, `file-types`, `file-names`, `roots`, `language-server`"
             )])
         );
         assert_eq!(
@@ -268,6 +344,127 @@ mod tests {
                 "{FILE}:1: unknown field `lang`, expected `language`"
             )])
         );
+    }
+
+    fn server_of<'a>(languages: &'a Languages, name: &str) -> Option<&'a LanguageServer> {
+        languages
+            .iter()
+            .find(|language| language.name == name)
+            .and_then(|language| language.language_server.as_ref())
+    }
+
+    #[test]
+    fn builtin_rust_runs_rust_analyzer() {
+        let builtin = Languages::builtin();
+        assert_eq!(
+            server_of(&builtin, "rust"),
+            Some(&LanguageServer {
+                command: "rust-analyzer".to_owned(),
+                args: Vec::new(),
+                initialization_options: None,
+            })
+        );
+        assert_eq!(server_of(&builtin, "json"), None);
+        assert_eq!(server_of(&builtin, "toml"), None);
+        let rust = builtin.iter().find(|language| language.name == "rust");
+        assert_eq!(
+            rust.map(|rust| rust.roots.clone()),
+            Some(vec!["Cargo.toml".to_owned()])
+        );
+    }
+
+    #[test]
+    fn language_servers_parse_with_arguments_and_options() {
+        let languages = parse(
+            "[[language]]\nname = \"rust\"\ngrammar = \"rust\"\nroots = [\"Cargo.toml\", \"rust-project.json\"]\n\n[language.language-server]\ncommand = \"ra-multiplex\"\nargs = [\"client\", \"--x\"]\n\n[language.language-server.initialization-options]\ncheck.command = \"clippy\"\ncargo = { features = [\"a\", 1, 2.5, true] }\n",
+        );
+        let Ok(languages) = languages else {
+            panic!("{languages:?}");
+        };
+        assert_eq!(
+            server_of(&languages, "rust"),
+            Some(&LanguageServer {
+                command: "ra-multiplex".to_owned(),
+                args: vec!["client".to_owned(), "--x".to_owned()],
+                initialization_options: Some(serde_json::json!({
+                    "check": {"command": "clippy"},
+                    "cargo": {"features": ["a", 1, 2.5, true]}
+                })),
+            })
+        );
+        let roots: Vec<Vec<String>> = languages.iter().map(|l| l.roots.clone()).collect();
+        assert_eq!(
+            roots,
+            [vec![
+                "Cargo.toml".to_owned(),
+                "rust-project.json".to_owned()
+            ]]
+        );
+    }
+
+    #[test]
+    fn a_user_entry_without_a_server_turns_it_off() {
+        let user =
+            parse("[[language]]\nname = \"rust\"\ngrammar = \"rust\"\nfile-types = [\"rs\"]\n");
+        let Ok(user) = user else {
+            panic!("{user:?}");
+        };
+        let merged = Languages::builtin().merged(&user);
+        assert_eq!(server_of(&merged, "rust"), None);
+    }
+
+    #[test]
+    fn bad_servers_have_a_line() {
+        assert_eq!(
+            parse(
+                "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n[language.language-server]\ncommand = \" \"\n"
+            ),
+            Err(vec![format!(
+                "{FILE}:5: a: the language server command is empty"
+            )])
+        );
+        assert_eq!(
+            parse(
+                "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n[language.language-server]\nargs = []\n"
+            ),
+            Err(vec![format!("{FILE}:4: missing field `command`")])
+        );
+        assert_eq!(
+            parse(
+                "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n[language.language-server]\ncommand = \"x\"\nargs = \"-v\"\n"
+            ),
+            Err(vec![format!(
+                "{FILE}:6: language.language-server.args: invalid type: string \"-v\", expected a sequence"
+            )])
+        );
+        assert_eq!(
+            parse(
+                "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n[language.language-server]\ncommand = \"x\"\n[language.language-server.initialization-options]\nwhen = 1979-05-27\n"
+            ),
+            Err(vec![format!(
+                "{FILE}:6: a date or time cannot be sent to a language server"
+            )])
+        );
+        assert_eq!(
+            parse(
+                "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n[language.language-server]\ncommand = \"x\"\nenv = {}\n"
+            ),
+            Err(vec![format!(
+                "{FILE}:6: language.language-server: unknown field `env`, expected one of `command`, `args`, `initialization-options`"
+            )])
+        );
+    }
+
+    #[test]
+    fn datetimes_are_found_at_any_depth() {
+        let datetime = serde_json::json!({DATETIME_KEY: "1979-05-27"});
+        assert!(has_datetime(&datetime));
+        assert!(has_datetime(
+            &serde_json::json!({"a": [1, {"b": datetime}]})
+        ));
+        assert!(!has_datetime(
+            &serde_json::json!({"a": [1, {"b": "1979-05-27"}]})
+        ));
     }
 
     #[test]

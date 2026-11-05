@@ -131,7 +131,43 @@ commands. It builds on `glyph-core` for text and transactions,
   (write over a file changed on disk) and `rename` (save to a new
   path the document takes on success). `Quit { force }` and `OpenLog`
   since change 022; `SetSelection { target, text }` and `Paste {
-  target, seq }` since change 023 ([registers](#registers)).
+  target, seq }` since change 023 ([registers](#registers)); the
+  language server requests since change 034 ([below](#language-servers)).
+
+## Language servers
+
+Change [034](../plans/changes/034-lsp-foundation.md); the binary's side
+is in [lsp.md](lsp.md).
+
+- **Asking.** A document of a language with a
+  `[language.language-server]`, a path and whole-file features queues
+  `Request::LanguageServer { document, path, language }` when it opens
+  or its path or language changes, after `Request::DidClose` for the
+  old one. `Document::has_language_server()` is true from then on,
+  also before the server runs and after it stopped. Closing the
+  document (also the unmodified one `open_file` replaces) queues
+  `DidClose`; `mark_saved` queues `DidSave`, after the changes made
+  before it.
+- **Sync.** `Editor::sync(document, encoding)` starts it: from then on
+  every applied transaction (edit, undo, redo, reload, restore) is
+  turned, at apply time while the text before it is at hand, into
+  `TextChange { start, end, text }`s with columns in code units of
+  `encoding` (`glyph_core::position::Encoding`). One change per run of
+  deletes and inserts, last run first, so each one's positions in the
+  old text are still right in the text the earlier ones left, as LSP
+  wants; lines break at `\n`, `\r\n` and `\r` like the rope.
+  `take_requests` queues one `Request::DidChange { document, version,
+  changes, text }` per document with changes. `unsync` drops them.
+- **Diagnostics.** `Editor::set_diagnostics(document, Vec<Diagnostic>)`
+  replaces the list (char ranges, `Severity` error, warning, info,
+  hint, message, source, code), cut to the text and sorted by start.
+  Every later transaction maps them (`map_positions`; text inserted at
+  a range's ends stays outside it, deleted text shrinks it) until the
+  server sends new ones. `Document::diagnostics()` for the pane and
+  gutter, `Editor::diagnostic_at_cursor()` (the most severe one
+  covering the primary cursor) for the minibuffer.
+- **Commands.** `goto_next_diagnostic` / `goto_prev_diagnostic` and
+  `:lsp-restart` (below).
 
 ## Cursor model
 
@@ -241,6 +277,7 @@ key bindings are in the [keymap](#keymap) section.
 | `move_next_long_word_start`, `move_prev_long_word_start`, `move_next_long_word_end` | The same for WORDs, where word and punctuation graphemes are one class (`W` `B` `E`) | WORDs |
 | `find_next_char`, `till_next_char` | Wait for a character ([keymap](#keymap)), then select from the cursor to the next grapheme that is exactly it (`f`), or to the grapheme before it (`t`, not counting one right after the cursor); `ret` finds any line break, `tab` a tab; the search goes past line ends to the text end. No hit: nothing changes | hits |
 | `find_prev_char`, `till_prev_char` | The same backwards (`F`, `T`) | hits |
+| `goto_next_diagnostic`, `goto_prev_diagnostic` | Select the next diagnostic starting after the cursor / the previous one starting before the selection, wrapping; an empty one selects the grapheme at it; without diagnostics the message `no diagnostics` (change [034](../plans/changes/034-lsp-foundation.md)) | diagnostics |
 | `goto_next_paragraph`, `goto_prev_paragraph` | Select to the start of the next paragraph / back to the start of this one (or of the one before on its first grapheme); a paragraph is a run of non-blank lines and the blank lines after it, a blank line one with no content (Helix) | paragraphs |
 | `goto_file_start` | First grapheme of the first line, or of line `count` | line |
 | `goto_line`, `goto_last_line` | First grapheme of line `count`, or of the last line; a count past the end and the last line are the last line with content when the text ends with a break (Helix) | line |
@@ -438,6 +475,7 @@ unless the mode is insert.
 | `log` | `Request::OpenLog` |
 | `recover` | `Request::ScanRecovery` (change [024](../plans/changes/024-crash-recovery.md)) |
 | `replace` / `s` `<d><regex><d><replacement>[<d>]` | [Replace](#search) in every range |
+| `lsp-restart` | `Request::RestartLanguageServer` for the focused document: the server starts again, its crash count reset, also after it stopped; without a server for the file `no language server for this file` (change [034](../plans/changes/034-lsp-foundation.md)) |
 | `goto` / `g` `<line number>` | The cursors to the first grapheme of the 1-based line (`0` as `1`, past the end the last line), as `G` with a count; select mode extends; anything but a whole number is `not a line number: <arg>` (change [028](../plans/changes/028-motions.md)) |
 
 **Quit question.** `Editor::modified_documents()` lists the modified
@@ -647,6 +685,7 @@ one (registry commands also run from the `:` line by name):
 | normal | `w` `b` `e`, `W` `B` `E` | `move_next_word_start`, `move_prev_word_start`, `move_next_word_end` and the `long_word` forms |
 | normal | `f` `t` `F` `T` | `find_next_char`, `till_next_char`, `find_prev_char`, `till_prev_char` |
 | normal | `] p` / `[ p` | `goto_next_paragraph` / `goto_prev_paragraph` |
+| normal | `] d` / `[ d` | `goto_next_diagnostic` / `goto_prev_diagnostic` |
 | normal | `g g`, `G`, `g e` | `goto_file_start`, `goto_line`, `goto_last_line` |
 | normal | `m m` | `match_brackets` |
 | normal | `m i` / `m a` | `select_textobject_inner` / `select_textobject_around` |
