@@ -302,8 +302,12 @@ selection commands, `u` and `U` stay in select mode.
 `m i <c>` selects inside the object, `m a <c>` around it (Helix keys;
 change [033](../plans/changes/033-syntax-text-objects.md)). The result
 is a forward range with its ends on grapheme boundaries, in normal and
-select mode alike; an empty inside (`()`) leaves the block at its
-position.
+select mode alike; an object of one grapheme or none becomes the cursor
+of the mode at its start, as a search match does, so an empty inside
+(`()`) leaves the block at its position and an inside of a lone line
+break (`(\n)`) the block on the line's last content grapheme (change
+[035](../plans/changes/035-text-object-on-a-line-break.md)). Expand and
+shrink follow the same rule.
 
 | `<c>` | Object | Inside / around |
 |---|---|---|

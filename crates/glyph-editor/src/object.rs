@@ -9,7 +9,7 @@ use glyph_core::{Direction, Range, RopeSlice, Selection};
 use glyph_syntax::{Syntax, TextObject};
 
 use crate::command::{Command, Context};
-use crate::commands::snap_out;
+use crate::commands::{fit, snap_out};
 use crate::cursor;
 use crate::document::WHOLE_FILE_LIMIT;
 use crate::error::EditorError;
@@ -53,11 +53,12 @@ fn bytes(text: RopeSlice<'_>, range: Range) -> ops::Range<usize> {
 }
 
 /// The chars of `bytes` as the range a selection command leaves in
-/// `mode`: forward, its ends on grapheme boundaries.
+/// `mode`: forward, its ends on grapheme boundaries, and the cursor of
+/// `mode` when it is at most one grapheme.
 fn selected(text: RopeSlice<'_>, bytes: ops::Range<usize>, mode: Mode) -> Range {
     let from = text.byte_to_char(bytes.start);
     let to = text.byte_to_char(bytes.end);
-    snap_out(text, Range::new(from, to), mode)
+    fit(text, snap_out(text, Range::new(from, to), mode), mode)
 }
 
 fn expand_selection(ctx: &mut Context<'_>) -> Result<(), EditorError> {
@@ -222,7 +223,7 @@ fn select_textobject(ctx: &mut Context<'_>, around: bool) -> Result<(), EditorEr
                         .map(|bytes| selected(text, bytes, mode))
                 }
                 _ => plain(text, range, object, around)
-                    .map(|(from, to)| snap_out(text, Range::new(from, to), mode)),
+                    .map(|(from, to)| fit(text, snap_out(text, Range::new(from, to), mode), mode)),
             };
             span.map_or(range, |span| {
                 found = true;

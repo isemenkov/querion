@@ -56,4 +56,5 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [031](plans/changes/031-search-and-replace.md) | Search and replace (S19) | implemented, Locus check pending | 0.1.26 (untagged) |
 | [032](plans/changes/032-tree-sitter-highlighting.md) | Tree-sitter highlighting (S20) | implemented, Locus check pending | 0.1.27 (untagged) |
 | [033](plans/changes/033-syntax-text-objects.md) | Syntax text objects (S21) | landed | 0.1.28 (untagged) |
-| [034](plans/changes/034-lsp-foundation.md) | LSP foundation (S22) | implemented, Locus checked; `make ci` blocked by a change-033 bug | 0.1.29 (untagged) |
+| [034](plans/changes/034-lsp-foundation.md) | LSP foundation (S22) | landed | 0.1.29 (untagged) |
+| [035](plans/changes/035-text-object-on-a-line-break.md) | Text object on a lone line break (fix to 033) | landed | 0.1.30 (untagged) |

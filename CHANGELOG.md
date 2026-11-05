@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.30] - 2026-11-05 (untagged)
+
+### Fixed
+
+- `m i (` and the other text objects, expand and shrink no longer leave
+  a block on a line break when the object is a lone line break, as in
+  `(` at a line end and `)` on the next line; the cursor goes to the
+  line's last character instead.
+
 ## [0.1.29] - 2026-11-05 (untagged)
 
 ### Added

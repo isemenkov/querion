@@ -2,13 +2,11 @@
 
 use std::sync::Arc;
 
-use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::search::{self as core_search, Query};
 use glyph_core::{Assoc, ChangeSet, Operation, Range, RopeSlice, Selection, Transaction};
 
 use crate::command::{Command, Context};
 use crate::commands;
-use crate::cursor;
 use crate::document::DocumentId;
 use crate::error::EditorError;
 use crate::mode::Mode;
@@ -197,16 +195,6 @@ fn no_match(pattern: &str) -> String {
     format!("no match for {}", shown(pattern))
 }
 
-/// `range`, or the cursor of `mode` at its start when it is at most one
-/// grapheme, so a match of a lone line break becomes a valid block.
-fn fit(text: RopeSlice<'_>, range: Range, mode: Mode) -> Range {
-    if range.is_empty() || next_grapheme_boundary(text, range.from()) >= range.to() {
-        cursor::place(text, range.from(), mode)
-    } else {
-        range
-    }
-}
-
 /// What a pattern does to a selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Outcome {
@@ -236,7 +224,7 @@ pub(crate) fn outcome(
         SearchKind::Select | SearchKind::Split | SearchKind::Keep | SearchKind::Remove => {
             check_size(text, selection, bound)?;
             let selected = regex_selection(text, selection, query, kind)
-                .map(|selected| selected.transform(|range| fit(text, range, mode)));
+                .map(|selected| selected.transform(|range| commands::fit(text, range, mode)));
             return Ok(
                 selected.map_or(Outcome::NoMatch, |selection| Outcome::Selected {
                     selection,
@@ -261,7 +249,7 @@ pub(crate) fn outcome(
             break;
         };
         wrapped |= found.wrapped;
-        let range = fit(text, found.range, mode);
+        let range = commands::fit(text, found.range, mode);
         current = match mode {
             Mode::Select => {
                 let mut ranges = current.ranges().to_vec();
@@ -596,7 +584,7 @@ pub(crate) fn replace(ctx: &mut Context<'_>, argument: &str) -> Result<(), Edito
     let text = ctx.text().slice(..);
     let snapped = ctx
         .selection()
-        .transform(|range| fit(text, commands::snap_out(text, range, mode), mode));
+        .transform(|range| commands::fit(text, commands::snap_out(text, range, mode), mode));
     ctx.set_selection(snapped)?;
     ctx.editor_mut().set_message(format!("replaced {count}"));
     Ok(())

@@ -262,6 +262,16 @@ pub(crate) fn snap_out(text: RopeSlice<'_>, range: Range, mode: Mode) -> Range {
     }
 }
 
+/// `range`, or the cursor of `mode` at its start when it is at most one
+/// grapheme, so a lone line break becomes a valid block.
+pub(crate) fn fit(text: RopeSlice<'_>, range: Range, mode: Mode) -> Range {
+    if range.is_empty() || next_grapheme_boundary(text, range.from()) >= range.to() {
+        cursor::place(text, range.from(), mode)
+    } else {
+        range
+    }
+}
+
 /// Moves each cursor to `to` of its cursor position; in select mode each
 /// range extends to it instead.
 pub(crate) fn motion(

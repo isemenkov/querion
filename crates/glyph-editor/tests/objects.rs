@@ -247,6 +247,14 @@ fn bracket_pairs() {
 }
 
 #[test]
+fn an_object_of_one_line_break_becomes_the_cursor() {
+    plain("(\n#[)|]#", "m i (", "#[(|]#\n)");
+    plain("x(\n#[)|]#", "m i (", "x#[(|]#\n)");
+    plain("(a\n#[)|]#", "m i (", "(#[a\n|]#)");
+    check_in("/a/notes.txt", S, "(\n#[)|]#", "m i (", "#[(|]#\n)", S);
+}
+
+#[test]
 fn quote_pairs() {
     plain("x #[\"|]#ab\" y", "m i \"", "x \"#[ab|]#\" y");
     plain("x \"ab#[\"|]# y", "m a \"", "x #[\"ab\"|]# y");
