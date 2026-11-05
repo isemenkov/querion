@@ -4,6 +4,7 @@ mod clipboard;
 mod config_files;
 mod disk;
 mod file;
+mod find;
 mod keys;
 mod log_file;
 mod paths;

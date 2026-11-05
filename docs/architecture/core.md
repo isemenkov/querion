@@ -64,6 +64,42 @@ an edge the edge is tested with a fresh cursor and stepping restarts
 there. Tests use `ropey`'s `small_chunks` (9-byte chunks) so this path
 runs on every generated text.
 
+## Search
+
+`search` module (change
+[031](../plans/changes/031-search-and-replace.md)), over
+`regex-cursor` ([workspace](workspace.md#dependencies)), which runs the
+`regex-automata` meta engine over the rope's chunks with no copy.
+`Query::new(pattern)` compiles multi-line, CRLF-aware (`^` / `$` at
+`\n`, `\r\n`, lone `\r`, never between `\r` and `\n`), Unicode on, and
+smart case: case-insensitive unless a literal of the parsed pattern is
+an uppercase letter (`\W`, `\p{Greek}` do not count); `SearchError`
+carries the parser's one-line message (`unclosed group`). Every match
+is non-empty and widened to grapheme boundaries (`e` in `e` + U+0301
+selects the cluster), offsets in chars:
+
+- `find_next(text, query, from, bound)`: the first match starting at
+  or after `from`, else wrapped from the text start; `find_prev` the
+  last one ending at or before `from`, else the text's last. `Found {
+  range, wrapped }`. Both scan about `bound` bytes at most.
+- `find_prev` scans windows that start at line starts, 64 KiB first,
+  doubling backwards; a hit counts once it starts past its window's
+  first line (or the window reached the bound), so for patterns within
+  one line it is exactly the last match of forward iteration from the
+  text start (property test); a match across lines that such
+  iteration would skip can be found instead.
+- `find_all(text, query, bound, cap)`: every match in order, merged
+  where widening made them overlap, at most `cap`, `capped` when more
+  exist.
+- `matches_in(text, query, range)`: the matches inside a range, with
+  the text around it seen by `^`, `$` and `\b` (an `Input` span, not a
+  slice).
+- `replacements(text, query, range, replacement)`: an `Edit` per match
+  inside the range, not widened, with `$1`, `${name}`, `$$` filled in
+  through `regex-automata`'s `interpolate::string` and the group names
+  of the compiled pattern.
+- `escape(text)`: `regex-syntax`'s escape.
+
 ## Selections
 
 `selection` module, char indices like `position`. `Selection` does not
@@ -237,6 +273,20 @@ Budgets were rope ≤ 1.5× and open peak ≤ 2.5× (input plus rope plus
 transient); both hold. History grows by about 544 B per revision
 regardless of file size: 10 000 revisions take about 5 MiB, which is
 the input for the deferred history limit (change 005).
+
+Search (`search` target, change 031, one run, `multi` inputs, pattern
+`fn` for hits and a 17-byte literal that never occurs for misses):
+
+| Operation | 1 MB | 100 MB | At 256 MiB (fit) |
+|---|---|---|---|
+| `find_next` miss (scan to the end, then wrapped from the start) | 0.59 ms | 79 ms | about 0.2 s |
+| `find_prev` miss (doubling windows, then wrapped) | 1.2 ms | 182 ms | about 0.47 s |
+| `find_all`, every `fn` | 0.59 ms | 75 ms | — (worker) |
+| `find_all`, no match | 0.29 ms | 40 ms | — (worker) |
+
+A UI-thread search over a document at the whole-file limit stays under
+the 0.5 s of change 028's scans; a miss with `?` is the slowest case,
+since each doubled window rescans the one before.
 
 The one broken budget is grapheme stepping inside a huge cluster:
 `GraphemeCursor` walks the whole cluster, about 37 ns per char forward

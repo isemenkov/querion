@@ -2,6 +2,7 @@ pub mod change;
 pub mod grapheme;
 pub mod history;
 pub mod position;
+pub mod search;
 pub mod selection;
 pub mod text;
 pub mod transaction;

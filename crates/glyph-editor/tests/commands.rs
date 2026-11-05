@@ -5,16 +5,18 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use common::{case, case_n, parse, print, run, setup, state};
+use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_core::grapheme::{is_grapheme_boundary, next_grapheme_boundary, snap_to_grapheme_prev};
 use glyph_core::position::line_content_len;
+use glyph_core::search::escape;
 use glyph_core::{DEFAULT_PAUSE, Range, Rope, Selection};
-use glyph_editor::{Editor, EditorError, Invocation, Mode, commands};
+use glyph_editor::{Editor, EditorError, Invocation, KeyPress, Mode, PromptKind, commands};
 use proptest::prelude::*;
 
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 55] = [
+const NAMES: [&str; 67] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -70,6 +72,27 @@ const NAMES: [&str; 55] = [
     "goto_line",
     "goto_last_line",
     "match_brackets",
+    "change_selection",
+    "change_selection_noyank",
+    "search",
+    "rsearch",
+    "search_next",
+    "search_prev",
+    "search_selection_detect_word_boundaries",
+    "search_selection",
+    "select_regex",
+    "split_selection",
+    "keep_selections",
+    "remove_selections",
+];
+
+const PATTERN_PROMPTS: [&str; 6] = [
+    "search",
+    "rsearch",
+    "select_regex",
+    "split_selection",
+    "keep_selections",
+    "remove_selections",
 ];
 
 const FINDS: [&str; 4] = [
@@ -580,6 +603,8 @@ enum Step {
     Run(&'static str, usize),
     Find(&'static str, usize, char),
     Type(&'static str),
+    /// A pattern prompt given a literal, then `ret`.
+    Pattern(&'static str, String),
 }
 
 const PIECES: [&str; 18] = [
@@ -614,6 +639,8 @@ fn step() -> impl Strategy<Value = Step> {
         1 => (prop::sample::select(FINDS.to_vec()), 1..4_usize, prop::sample::select(FIND_CHARS.to_vec()))
             .prop_map(|(name, count, c)| Step::Find(name, count, c)),
         2 => piece().prop_map(Step::Type),
+        1 => (prop::sample::select(PATTERN_PROMPTS.to_vec()), prop::collection::vec(piece(), 1..3))
+            .prop_map(|(name, pieces)| Step::Pattern(name, escape(&pieces.concat()))),
     ]
 }
 
@@ -667,6 +694,21 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
         }
         Step::Type(text) => {
             editor.insert_text(text, now)?;
+        }
+        Step::Pattern(name, ref pattern) => {
+            editor.close_prompt();
+            editor.run(name, Invocation::new(now))?;
+            let searching = editor
+                .prompt()
+                .is_some_and(|prompt| matches!(prompt.kind(), PromptKind::Search(_)));
+            if searching {
+                editor.insert_text(pattern, now)?;
+                let enter = KeyPress::new(Key::new(KeyCode::Enter, Modifiers::NONE));
+                match editor.key(&enter, now) {
+                    Err(EditorError::EmptyRegister(_)) => {}
+                    result => result?,
+                }
+            }
         }
     }
     Ok(())

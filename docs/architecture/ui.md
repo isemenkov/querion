@@ -49,8 +49,12 @@ state, scroll position and prompt input included, comes from
 
 `EditorPane` (since change 015): text from the view's top line, 8 px
 left and 4 px top padding, clipped to the pane; current-line highlight
-on the primary cursor's line; ranges longer than one grapheme as
-selection quads under the text, line by line, a selected line break
+on the primary cursor's line; the search hits of the view's document
+in the visible lines (`Hits::overlapping`, a binary search on the
+sorted ranges) as `search-hit` quads under the selections, one-grapheme
+hits included (change
+[031](../plans/changes/031-search-and-replace.md)); ranges longer than
+one grapheme as selection quads under the text, line by line, a selected line break
 as one cell at the line end; normal-mode block cursor under the text
 (the grapheme cluster's width, one `cell_width` on a line break or the
 end cursor), insert-mode 2 px bar over the text; primary and other
@@ -65,7 +69,9 @@ modified and `[RO]` when it is read-only (change 021); right the
 pending count and keys
 when there are any (`2`, `g`, `3 g`, since change 016; a command
 waiting for a character shows the keys that ran it, `f`, since change
-028), then with
+028), then with search hits the hit count (change 031: `3/12` when the
+primary range is the third hit, `12` otherwise, `100000+` when capped,
+`…` while the hits are provisional), then with
 more than one range the primary's place and the range count (`2/5`,
 1-based, since change 027), then `line:column` of the primary cursor (1-based, column in graphemes),
 the encoding (`UTF-8` / `UTF-8 BOM`, change 021) and `LF` / `CRLF`,
@@ -89,7 +95,7 @@ row takes the space and the status bar gets none.
 | `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits |
 | `Gutter` | Line numbers, diagnostic and mark signs |
 | `Scrollbar` | Thumb sized to the visible part; click and drag |
-| `StatusBar` | Mode, file, position, encoding |
+| `StatusBar` | Mode, file, search hit count, position, encoding |
 | `Minibuffer` | Prompt line with input, or the message |
 | `Picker` | Fuzzy list (files, buffers, commands, symbols) |
 | `Popup` | Hover, completion, signature help, positioned at a document point |
@@ -105,8 +111,9 @@ Tree-sitter highlight names map to theme keys. Until theme files
 `[colors]` table of `config.toml` over them
 ([config.md](config.md#colors), change
 [020](../plans/changes/020-catppuccin-colors.md)): background,
-foreground, current line, selection, primary and other cursor, status
-bar background and foreground. The binary converts
+foreground, current line, selection, search hit (change
+[031](../plans/changes/031-search-and-replace.md)), primary and other
+cursor, status bar background and foreground. The binary converts
 `glyph_config::Colors` into a `glyph_ui::Theme`; `glyph-ui` does not
 depend on `glyph-config`, so `Theme::default()` repeats the Mocha
 values for tests and the bench, and a test in the binary keeps the two

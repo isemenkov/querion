@@ -4,6 +4,33 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.26] - 2026-11-05 (untagged)
+
+### Added
+
+- Regex search: `/` and `?` with a live preview while typing, `n` and
+  `N` (in select mode they add the match), wrapping once around the
+  text. Patterns are case-insensitive unless they have an uppercase
+  letter.
+- `*` searches for the selected words, `A-*` for the selected texts.
+- Regex selections: `s` selects the matches inside each selection, `S`
+  splits on them, `K` keeps and `A-K` drops the selections that match.
+- `c` and `A-c` delete the selections and insert in their place, one
+  undo step with the typing; `% s foo ret c bar esc` replaces every
+  `foo`.
+- `:replace` / `:s` `/pattern/replacement/` replaces inside every
+  selection in one undo step, any delimiter, `$1` and `${name}` for
+  groups.
+- The `/` register holds the last search pattern.
+- Every match of the last search is highlighted, found in the
+  background, with a hit count in the status bar.
+- `[colors] search-hit` sets the highlight color.
+
+### Changed
+
+- `esc` in normal mode hides the search highlights until the next
+  search.
+
 ## [0.1.25] - 2026-11-05 (untagged)
 
 ### Added

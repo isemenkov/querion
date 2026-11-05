@@ -77,6 +77,7 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `foreground` | text | text `#cdd6f4` |
 | `current-line` | line under the primary cursor | surface0 `#313244` |
 | `selection` | selected text | overlay2 at 25 % `#9399b240` |
+| `search-hit` | every match of the last search, under the selections (change [031](../plans/changes/031-search-and-replace.md)) | yellow at 20 % `#f9e2af33` |
 | `cursor` | primary cursor (block and bar) | surface2 `#585b70` |
 | `secondary-cursor` | other cursors | surface1 `#45475a` |
 | `status-background` | status bar | mantle `#181825` |

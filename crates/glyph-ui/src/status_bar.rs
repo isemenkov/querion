@@ -1,4 +1,5 @@
-use glyph_editor::{Editor, Mode, cursor_position, grapheme_column};
+use glyph_core::Range;
+use glyph_editor::{Editor, Hits, Mode, cursor_position, grapheme_column};
 use glyph_render::{Layer, Rect, TextRun};
 
 use crate::component::{Component, Frame, Size, is_empty, push_clipped};
@@ -7,9 +8,11 @@ use crate::lines::{Lines, Shaped};
 const PADDING: (f32, f32) = (8.0, 2.0);
 
 /// One row above the minibuffer: mode, file, `[+]` when modified and
-/// `[RO]` when read-only on the left; pending keys, the primary range and
-/// the range count (`2/5`) when there is more than one range, cursor
-/// position, encoding and line ending on the right, for the focused view.
+/// `[RO]` when read-only on the left; pending keys, the search hit count
+/// (`3/12` on a hit, `12` off one, `100000+` when capped, `…` while
+/// stale), the primary range and the range count (`2/5`) when there is
+/// more than one range, cursor position, encoding and line ending on the
+/// right, for the focused view.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StatusBar;
 
@@ -41,6 +44,9 @@ impl StatusBar {
         if !pending.is_empty() {
             parts.push(pending.to_string());
         }
+        if let Some(hits) = editor.search_hits() {
+            parts.push(hit_count(hits, selection.primary()));
+        }
         if selection.len() > 1 {
             parts.push(format!(
                 "{}/{}",
@@ -60,6 +66,21 @@ impl StatusBar {
             left.push_str(" [RO]");
         }
         (left, right)
+    }
+}
+
+fn hit_count(hits: &Hits, primary: Range) -> String {
+    if hits.provisional() {
+        return "…".to_owned();
+    }
+    let total = if hits.capped() {
+        format!("{}+", hits.ranges().len())
+    } else {
+        hits.ranges().len().to_string()
+    };
+    match hits.index_of(primary) {
+        Some(idx) => format!("{}/{total}", idx + 1),
+        None => total,
     }
 }
 

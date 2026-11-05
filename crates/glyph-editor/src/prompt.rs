@@ -5,14 +5,49 @@ use glyph_core::grapheme::{
     next_grapheme_boundary, prev_grapheme_boundary, snap_to_grapheme_next, snap_to_grapheme_prev,
 };
 
-/// Accepted `:` lines kept for `up` / `down`.
+/// Accepted lines kept for `up` / `down`, apart for `:` lines and
+/// patterns.
 pub const HISTORY_LEN: usize = 100;
+
+/// What a pattern prompt does with the pattern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SearchKind {
+    /// `/`: the next match.
+    Forward,
+    /// `?`: the previous match.
+    Backward,
+    /// `s`: each range becomes its matches.
+    Select,
+    /// `S`: each range becomes the parts between its matches.
+    Split,
+    /// `K`: ranges with a match stay.
+    Keep,
+    /// `A-K`: ranges with a match go.
+    Remove,
+}
+
+impl SearchKind {
+    /// The prompt's label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Forward => "search: ",
+            Self::Backward => "rsearch: ",
+            Self::Select => "select: ",
+            Self::Split => "split: ",
+            Self::Keep => "keep: ",
+            Self::Remove => "remove: ",
+        }
+    }
+}
 
 /// What an open prompt asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromptKind {
     /// A `:` command line.
     Command,
+    /// A regex pattern, previewed while typed.
+    Search(SearchKind),
     /// Whether to quit with unsaved documents; `save` is false when one of
     /// them cannot be saved, so `y` is not offered.
     Quit { save: bool },

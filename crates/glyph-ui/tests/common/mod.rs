@@ -4,8 +4,9 @@ use std::time::Instant;
 
 use glyph_config::KeySequence;
 use glyph_config::keymap::{self, KeymapFile};
+use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
-use glyph_editor::{Editor, FileText, KeyPress, Keymap, Mode, ViewId};
+use glyph_editor::{Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Request, ViewId};
 use glyph_render::{Quad, Rect, Rgba, Scene, TextSettings, TextSystem};
 use glyph_ui::{Compositor, EditorPane, FrameInput, Minibuffer, StatusBar, Theme};
 
@@ -102,6 +103,36 @@ impl Case {
             self.editor
                 .key(&KeyPress::new(key), Instant::now())
                 .unwrap_or_else(|err| panic!("{err}"));
+        }
+        self
+    }
+
+    /// `/`, the pattern and `ret`, then the find-all answered as the
+    /// binary answers it.
+    pub(crate) fn search(self, pattern: &str) -> Self {
+        let mut case = self.keys("/");
+        case.editor
+            .insert_text(pattern, Instant::now())
+            .unwrap_or_else(|err| panic!("{err}"));
+        case.keys("ret").answer()
+    }
+
+    /// Answers the queued find-all requests.
+    pub(crate) fn answer(mut self) -> Self {
+        for request in self.editor.take_requests() {
+            if let Request::FindAll {
+                document,
+                version,
+                generation,
+                pattern,
+                text,
+            } = request
+            {
+                let query = Query::new(&pattern).unwrap_or_else(|err| panic!("{err}"));
+                let all = search::find_all(text.slice(..), &query, usize::MAX, HIT_CAP);
+                self.editor
+                    .search_result(document, version, generation, all.ranges, all.capped);
+            }
         }
         self
     }

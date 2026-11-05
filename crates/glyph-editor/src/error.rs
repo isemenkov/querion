@@ -1,6 +1,7 @@
 use std::error::Error;
 use std::fmt;
 
+use glyph_core::search::SearchError;
 use glyph_core::{ChangeError, HistoryError};
 
 use crate::document::{DocumentId, ReadOnly};
@@ -34,6 +35,10 @@ pub enum EditorError {
     OnlySelection,
     NoMatchingBracket,
     NotALineNumber(String),
+    InvalidPattern(SearchError),
+    /// More selected text than a regex selection or replace scans.
+    SelectionTooLarge,
+    ReplaceSyntax,
 }
 
 impl fmt::Display for EditorError {
@@ -62,6 +67,12 @@ impl fmt::Display for EditorError {
             Self::OnlySelection => write!(f, "cannot remove the only selection"),
             Self::NoMatchingBracket => write!(f, "no matching bracket"),
             Self::NotALineNumber(arg) => write!(f, "not a line number: {arg}"),
+            Self::InvalidPattern(err) => write!(f, "invalid regex: {err}"),
+            Self::SelectionTooLarge => write!(f, "selection too large to search"),
+            Self::ReplaceSyntax => write!(
+                f,
+                "replace takes /pattern/replacement/, with any delimiter in place of /"
+            ),
         }
     }
 }
@@ -71,6 +82,7 @@ impl Error for EditorError {
         match self {
             Self::History(err) => Some(err),
             Self::Paste(err) => Some(err),
+            Self::InvalidPattern(err) => Some(err),
             _ => None,
         }
     }
@@ -79,6 +91,12 @@ impl Error for EditorError {
 impl From<HistoryError> for EditorError {
     fn from(err: HistoryError) -> Self {
         Self::History(err)
+    }
+}
+
+impl From<SearchError> for EditorError {
+    fn from(err: SearchError) -> Self {
+        Self::InvalidPattern(err)
     }
 }
 
@@ -179,6 +197,14 @@ mod tests {
                 EditorError::NotALineNumber("x".into()),
                 "not a line number: x",
             ),
+            (
+                EditorError::SelectionTooLarge,
+                "selection too large to search",
+            ),
+            (
+                EditorError::ReplaceSyntax,
+                "replace takes /pattern/replacement/, with any delimiter in place of /",
+            ),
         ];
         for (err, text) in cases {
             assert_eq!(err.to_string(), text);
@@ -196,6 +222,19 @@ mod tests {
         assert_eq!(
             paste.source().map(ToString::to_string),
             Some("clipboard has no text".to_owned())
+        );
+    }
+
+    #[test]
+    fn invalid_patterns_carry_the_parser_message() {
+        let Err(inner) = glyph_core::search::Query::new("a(") else {
+            panic!("a( compiled");
+        };
+        let err = EditorError::from(inner.clone());
+        assert_eq!(err.to_string(), "invalid regex: unclosed group");
+        assert_eq!(
+            err.source().map(ToString::to_string),
+            Some(inner.to_string())
         );
     }
 

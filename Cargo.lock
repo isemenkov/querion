@@ -22,6 +22,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aho-corasick"
+version = "1.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -878,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "glyph"
-version = "0.1.25"
+version = "0.1.26"
 dependencies = [
  "glyph-config",
  "glyph-core",
@@ -899,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-bench"
-version = "0.1.25"
+version = "0.1.26"
 dependencies = [
  "cosmic-text",
  "divan",
@@ -913,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-config"
-version = "0.1.25"
+version = "0.1.26"
 dependencies = [
  "proptest",
  "serde",
@@ -922,16 +931,18 @@ dependencies = [
 
 [[package]]
 name = "glyph-core"
-version = "0.1.25"
+version = "0.1.26"
 dependencies = [
  "proptest",
+ "regex-cursor",
+ "regex-syntax",
  "ropey",
  "unicode-segmentation",
 ]
 
 [[package]]
 name = "glyph-editor"
-version = "0.1.25"
+version = "0.1.26"
 dependencies = [
  "glyph-config",
  "glyph-core",
@@ -941,11 +952,11 @@ dependencies = [
 
 [[package]]
 name = "glyph-lsp"
-version = "0.1.25"
+version = "0.1.26"
 
 [[package]]
 name = "glyph-render"
-version = "0.1.25"
+version = "0.1.26"
 dependencies = [
  "cosmic-text",
  "glyphon",
@@ -957,11 +968,11 @@ dependencies = [
 
 [[package]]
 name = "glyph-syntax"
-version = "0.1.25"
+version = "0.1.26"
 
 [[package]]
 name = "glyph-ui"
-version = "0.1.25"
+version = "0.1.26"
 dependencies = [
  "glyph-config",
  "glyph-core",
@@ -1946,6 +1957,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
 dependencies = [
  "bitflags 2.13.2",
+]
+
+[[package]]
+name = "regex-automata"
+version = "0.4.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad8553b9b26413251cbf30e620595c7a41b3887f03da04579c0e6b0d6a06b4b2"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-syntax",
+]
+
+[[package]]
+name = "regex-cursor"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0497c781d2f982ae8284d2932aee6a877e58a4541daa5e8fadc18cc75c23a61d"
+dependencies = [
+ "log",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+ "ropey",
 ]
 
 [[package]]

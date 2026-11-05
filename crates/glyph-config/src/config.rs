@@ -78,6 +78,8 @@ pub struct Colors {
     pub foreground: Color,
     pub current_line: Color,
     pub selection: Color,
+    /// Drawn under the selections over every match of the last search.
+    pub search_hit: Color,
     pub cursor: Color,
     pub secondary_cursor: Color,
     pub status_background: Color,
@@ -91,6 +93,7 @@ impl Default for Colors {
             foreground: Color::rgb(0xcd, 0xd6, 0xf4),
             current_line: Color::rgb(0x31, 0x32, 0x44),
             selection: Color::rgba(0x93, 0x99, 0xb2, 0x40),
+            search_hit: Color::rgba(0xf9, 0xe2, 0xaf, 0x33),
             cursor: Color::rgb(0x58, 0x5b, 0x70),
             secondary_cursor: Color::rgb(0x45, 0x47, 0x5a),
             status_background: Color::rgb(0x18, 0x18, 0x25),
@@ -154,6 +157,7 @@ pub struct UserColors {
     pub foreground: Option<Color>,
     pub current_line: Option<Color>,
     pub selection: Option<Color>,
+    pub search_hit: Option<Color>,
     pub cursor: Option<Color>,
     pub secondary_cursor: Option<Color>,
     pub status_background: Option<Color>,
@@ -168,6 +172,7 @@ impl UserColors {
             foreground: self.foreground.unwrap_or(below.foreground),
             current_line: self.current_line.unwrap_or(below.current_line),
             selection: self.selection.unwrap_or(below.selection),
+            search_hit: self.search_hit.unwrap_or(below.search_hit),
             cursor: self.cursor.unwrap_or(below.cursor),
             secondary_cursor: self.secondary_cursor.unwrap_or(below.secondary_cursor),
             status_background: self.status_background.unwrap_or(below.status_background),
@@ -253,7 +258,7 @@ mod tests {
     const FILE: &str = "/c/glyph/config.toml";
     const KEYS: &str =
         "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `colors`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         UserConfig::parse(source, Path::new(FILE)).map_err(|e| e.to_string())
@@ -278,6 +283,7 @@ mod tests {
             colors.foreground,
             colors.current_line,
             colors.selection,
+            colors.search_hit,
             colors.cursor,
             colors.secondary_cursor,
             colors.status_background,
@@ -291,6 +297,7 @@ mod tests {
                 "#cdd6f4ff",
                 "#313244ff",
                 "#9399b240",
+                "#f9e2af33",
                 "#585b70ff",
                 "#45475aff",
                 "#181825ff",
@@ -323,6 +330,7 @@ mod tests {
             "foreground",
             "current-line",
             "selection",
+            "search-hit",
             "cursor",
             "secondary-cursor",
             "status-background",
@@ -340,6 +348,7 @@ mod tests {
                 colors.foreground,
                 colors.current_line,
                 colors.selection,
+                colors.search_hit,
                 colors.cursor,
                 colors.secondary_cursor,
                 colors.status_background,
@@ -376,6 +385,12 @@ mod tests {
             parse("colors.background = 3\n"),
             Err(format!(
                 "{FILE}:1: colors.background: invalid type: integer `3`, expected a string"
+            ))
+        );
+        assert_eq!(
+            parse("[colors]\nsearch-hit = true\n"),
+            Err(format!(
+                "{FILE}:2: colors.search-hit: invalid type: boolean `true`, expected a string"
             ))
         );
     }

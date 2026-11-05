@@ -4,6 +4,7 @@ use crate::command::Context;
 use crate::error::EditorError;
 use crate::motion;
 use crate::request::Request;
+use crate::search;
 
 /// What a `:` command takes after its name; the name says what the
 /// argument is in messages.
@@ -23,6 +24,9 @@ pub struct TypedCommand {
     pub args: ArgKind,
     /// Whether `name!` is accepted.
     pub bang: bool,
+    /// Whether the argument may follow the name with no space when it
+    /// starts with a punctuation char, as in `s/a/b/`.
+    pub delimited: bool,
     pub run: fn(&mut Context<'_>, Line<'_>) -> Result<(), EditorError>,
 }
 
@@ -34,13 +38,14 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 7] = [
+const TYPED: [TypedCommand; 8] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
         doc: "Open a file in the focused view.",
         args: ArgKind::Required("path"),
         bang: false,
+        delimited: false,
         run: open,
     },
     TypedCommand {
@@ -49,6 +54,7 @@ const TYPED: [TypedCommand; 7] = [
         doc: "Save the document, to a new path if one is given; ! saves over a file changed on disk.",
         args: ArgKind::Optional("path"),
         bang: true,
+        delimited: false,
         run: write,
     },
     TypedCommand {
@@ -57,6 +63,7 @@ const TYPED: [TypedCommand; 7] = [
         doc: "Quit, asking first when documents are unsaved; ! quits without asking.",
         args: ArgKind::None,
         bang: true,
+        delimited: false,
         run: quit,
     },
     TypedCommand {
@@ -65,6 +72,7 @@ const TYPED: [TypedCommand; 7] = [
         doc: "Save the document and quit; ! saves over a changed file and quits whatever is unsaved.",
         args: ArgKind::None,
         bang: true,
+        delimited: false,
         run: write_quit,
     },
     TypedCommand {
@@ -73,6 +81,7 @@ const TYPED: [TypedCommand; 7] = [
         doc: "Open the log file.",
         args: ArgKind::None,
         bang: false,
+        delimited: false,
         run: log,
     },
     TypedCommand {
@@ -81,6 +90,7 @@ const TYPED: [TypedCommand; 7] = [
         doc: "Look for unsaved documents a crash left and offer to restore them.",
         args: ArgKind::None,
         bang: false,
+        delimited: false,
         run: recover,
     },
     TypedCommand {
@@ -89,7 +99,17 @@ const TYPED: [TypedCommand; 7] = [
         doc: "Go to a line by its number; past the end goes to the last line.",
         args: ArgKind::Required("line number"),
         bang: false,
+        delimited: false,
         run: goto,
+    },
+    TypedCommand {
+        name: "replace",
+        aliases: &["s"],
+        doc: "Replace each match of a regex inside each selection: /pattern/replacement/, any delimiter, $1 and ${name} for groups.",
+        args: ArgKind::Required("pattern"),
+        bang: false,
+        delimited: true,
+        run: replace,
     },
 ];
 
@@ -100,11 +120,15 @@ pub fn typed_commands() -> &'static [TypedCommand] {
 }
 
 /// `None` for a blank line. The argument is what follows the spaces after
-/// the name, trailing spaces cut.
+/// the name, trailing spaces cut; for a delimited command it may follow
+/// the name at once, kept as typed.
 pub(crate) fn parse(line: &str) -> Option<Line<'_>> {
     let line = line.trim_start();
     if line.is_empty() {
         return None;
+    }
+    if let Some(line) = delimited(line) {
+        return Some(line);
     }
     let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
     let (name, bang) = word
@@ -116,6 +140,25 @@ pub(crate) fn parse(line: &str) -> Option<Line<'_>> {
         bang,
         argument: (!argument.is_empty()).then_some(argument),
     })
+}
+
+fn delimited(line: &str) -> Option<Line<'_>> {
+    TYPED
+        .iter()
+        .filter(|command| command.delimited)
+        .flat_map(|command| std::iter::once(command.name).chain(command.aliases.iter().copied()))
+        .find_map(|name| {
+            let argument = line.strip_prefix(name)?;
+            let next = argument.chars().next()?;
+            let punctuation = !next.is_alphanumeric()
+                && !next.is_whitespace()
+                && !matches!(next, '!' | '\\' | '-' | '_');
+            punctuation.then_some(Line {
+                name,
+                bang: false,
+                argument: Some(argument),
+            })
+        })
 }
 
 pub(crate) fn find(name: &str) -> Option<&'static TypedCommand> {
@@ -182,6 +225,13 @@ fn recover(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
     Ok(())
 }
 
+fn replace(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+    match line.argument {
+        Some(argument) => search::replace(ctx, argument),
+        None => Ok(()),
+    }
+}
+
 fn goto(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     let Some(argument) = line.argument else {
         return Ok(());
@@ -220,6 +270,21 @@ mod tests {
     }
 
     #[test]
+    fn delimited_arguments_follow_the_name() {
+        assert_eq!(parse("s/a/b/"), Some(line("s", false, Some("/a/b/"))));
+        assert_eq!(parse("  s#a b #"), Some(line("s", false, Some("#a b #"))));
+        assert_eq!(
+            parse("replace/a/b "),
+            Some(line("replace", false, Some("/a/b ")))
+        );
+        assert_eq!(parse("s /a/b/"), Some(line("s", false, Some("/a/b/"))));
+        assert_eq!(parse("s!"), Some(line("s", true, None)));
+        assert_eq!(parse("sx/a/"), Some(line("sx/a/", false, None)));
+        assert_eq!(parse("s-a-b-"), Some(line("s-a-b-", false, None)));
+        assert_eq!(parse("s"), Some(line("s", false, None)));
+    }
+
+    #[test]
     fn names_and_aliases_are_found() {
         for (name, found) in [
             ("o", "open"),
@@ -232,6 +297,8 @@ mod tests {
             ("recover", "recover"),
             ("goto", "goto"),
             ("g", "goto"),
+            ("s", "replace"),
+            ("replace", "replace"),
         ] {
             assert_eq!(find(name).map(|c| c.name), Some(found), "{name}");
         }

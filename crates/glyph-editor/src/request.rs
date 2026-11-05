@@ -53,6 +53,16 @@ pub enum Request {
     Recover {
         restore: bool,
     },
+    /// Every match of `pattern` in `text`, the document's text at
+    /// `version`, at most `HIT_CAP`; the answer goes to
+    /// `Editor::search_result` with `generation`.
+    FindAll {
+        document: DocumentId,
+        version: u64,
+        generation: u64,
+        pattern: String,
+        text: Rope,
+    },
 }
 
 /// Why a system paste brought no text.

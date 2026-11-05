@@ -6,6 +6,7 @@ use std::time::Instant;
 use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_core::change::{keep_breaks, map_kept};
 use glyph_core::grapheme::{next_grapheme_boundary, snap_to_grapheme_next, snap_to_grapheme_prev};
+use glyph_core::search::Query;
 use glyph_core::{
     ChangeSet, Edit, HistoryError, Range, Revision, Rope, RopeSlice, Selection, Transaction,
 };
@@ -13,14 +14,17 @@ use glyph_core::{
 use crate::command::{Command, Context, Invocation, Registry};
 use crate::commands::{self, Placement};
 use crate::cursor;
-use crate::document::{Document, DocumentId, Encoding, FileText, detect_line_ending};
+use crate::document::{
+    Document, DocumentId, Encoding, FileText, WHOLE_FILE_LIMIT, detect_line_ending,
+};
 use crate::error::EditorError;
 use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::keymap::Keymap;
 use crate::mode::Mode;
-use crate::prompt::{self, Prompt, PromptKind};
-use crate::register::{ClipText, PRIMARY, Registers, SelectionTarget};
+use crate::prompt::{self, Prompt, PromptKind, SearchKind};
+use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Request};
+use crate::search::{self, Hits};
 use crate::typed;
 use crate::view::{View, ViewId};
 
@@ -44,6 +48,25 @@ struct Waiting {
 enum Held {
     Key(KeyPress, Instant),
     Text(String, Instant),
+}
+
+/// The focused view as a pattern prompt found it, restored on `esc`.
+#[derive(Debug)]
+struct Preview {
+    view: ViewId,
+    version: u64,
+    mode: Mode,
+    selection: Selection,
+    top: usize,
+}
+
+/// The find-all asked for last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Wanted {
+    document: DocumentId,
+    version: u64,
+    pattern: String,
+    generation: u64,
 }
 
 impl Waiting {
@@ -75,6 +98,16 @@ pub struct Editor {
     /// The recovery question, waiting for an open prompt to close.
     offer: Option<String>,
     history: VecDeque<String>,
+    search_history: VecDeque<String>,
+    preview: Option<Preview>,
+    /// The pattern compiled last.
+    query: Option<Query>,
+    hits: Option<Hits>,
+    /// Whether hits are drawn; off after `esc` until the next search.
+    hits_on: bool,
+    wanted: Option<Wanted>,
+    generation: u64,
+    scan_limit: usize,
     registers: Registers,
     waiting: Option<Waiting>,
     next_paste: u64,
@@ -111,6 +144,14 @@ impl Editor {
             prompt: None,
             offer: None,
             history: VecDeque::new(),
+            search_history: VecDeque::new(),
+            preview: None,
+            query: None,
+            hits: None,
+            hits_on: false,
+            wanted: None,
+            generation: 0,
+            scan_limit: WHOLE_FILE_LIMIT,
             registers: Registers::default(),
             waiting: None,
             next_paste: 0,
@@ -388,14 +429,262 @@ impl Editor {
 
     /// Replaces any open prompt; clears the message and the pending keys.
     pub(crate) fn open_prompt(&mut self, prompt: Prompt) {
+        self.end_preview();
         self.prompt = Some(prompt);
         self.message = None;
         self.pending.clear();
     }
 
+    /// A pattern prompt closed this way puts the selection back.
     pub fn close_prompt(&mut self) {
         self.prompt = None;
+        self.end_preview();
         self.open_offer();
+    }
+
+    /// Opens a pattern prompt on the focused view, keeping its selection
+    /// and top line for `esc`.
+    pub(crate) fn open_search(&mut self, kind: SearchKind) {
+        let view = self.focused_view();
+        let preview = Preview {
+            view: self.focused,
+            version: self.documents[&view.document].version,
+            mode: self.mode,
+            selection: view.selection.clone(),
+            top: view.top,
+        };
+        self.open_prompt(Prompt::new(PromptKind::Search(kind), kind.label()));
+        self.preview = Some(preview);
+    }
+
+    /// Puts the selection and top line the pattern prompt found back, if
+    /// the text and the mode did not change since.
+    fn end_preview(&mut self) {
+        let Some(preview) = self.preview.take() else {
+            return;
+        };
+        let current = self
+            .views
+            .get(&preview.view)
+            .and_then(|view| self.documents.get(&view.document))
+            .is_some_and(|doc| doc.version == preview.version && self.mode == preview.mode);
+        if current && let Some(view) = self.views.get_mut(&preview.view) {
+            view.selection = preview.selection;
+            view.top = preview.top;
+        }
+    }
+
+    /// Shows in the focused view what the pattern typed so far would
+    /// select; an invalid pattern leaves it as it is. Only documents with
+    /// whole-file features.
+    fn preview_search(&mut self, kind: SearchKind) {
+        let (Some(preview), Some(prompt)) = (&self.preview, &self.prompt) else {
+            return;
+        };
+        let Some(view) = self.views.get(&preview.view) else {
+            return;
+        };
+        let doc = &self.documents[&view.document];
+        let stale = doc.version != preview.version || self.mode != preview.mode;
+        if !doc.whole_file_features() || stale {
+            return;
+        }
+        let input = prompt.input().to_owned();
+        let selection = if input.is_empty() {
+            preview.selection.clone()
+        } else {
+            let Ok(query) = self.query(&input) else {
+                return;
+            };
+            let Some(preview) = &self.preview else {
+                return;
+            };
+            let doc = &self.documents[&self.views[&preview.view].document];
+            let outcome = search::outcome(
+                doc.rope.slice(..),
+                &preview.selection,
+                &query,
+                kind,
+                self.mode,
+                1,
+                self.scan_limit,
+            );
+            match outcome {
+                Ok(search::Outcome::Selected { selection, .. }) => selection,
+                Ok(search::Outcome::NoMatch) | Err(_) => preview.selection.clone(),
+            }
+        };
+        let Some(preview) = &self.preview else {
+            return;
+        };
+        let (id, top, back) = (preview.view, preview.top, selection == preview.selection);
+        if let Some(view) = self.views.get_mut(&id) {
+            view.selection = selection;
+            if back {
+                view.top = top;
+            }
+        }
+        if !back {
+            self.scroll_to_cursor(id);
+        }
+    }
+
+    /// Runs the pattern accepted with `ret` from the selection the prompt
+    /// found; an empty line takes the `/` register.
+    fn accept_search(
+        &mut self,
+        kind: SearchKind,
+        line: &str,
+        now: Instant,
+    ) -> Result<(), EditorError> {
+        self.end_preview();
+        let pattern = if line.is_empty() {
+            self.search_pattern()
+                .ok_or(EditorError::EmptyRegister(SEARCH_REGISTER))?
+        } else {
+            line.to_owned()
+        };
+        let query = self.query(&pattern)?;
+        self.set_search_pattern(&pattern);
+        let result = search::run(
+            &mut Context::new(self, None, Invocation::new(now)),
+            kind,
+            &query,
+        );
+        self.after_command(result)
+    }
+
+    /// Accepted patterns of this session, oldest first.
+    pub fn search_history(&self) -> impl Iterator<Item = &str> {
+        self.search_history.iter().map(String::as_str)
+    }
+
+    /// The last search pattern, from the `/` register.
+    pub(crate) fn search_pattern(&self) -> Option<String> {
+        self.registers
+            .get(SEARCH_REGISTER)
+            .and_then(<[Rope]>::first)
+            .map(ToString::to_string)
+            .filter(|pattern| !pattern.is_empty())
+    }
+
+    /// `pattern` compiled, the last one kept for the next call.
+    pub(crate) fn query(&mut self, pattern: &str) -> Result<Query, EditorError> {
+        if let Some(query) = self.query.as_ref().filter(|q| q.pattern() == pattern) {
+            return Ok(query.clone());
+        }
+        let query = Query::new(pattern)?;
+        self.query = Some(query.clone());
+        Ok(query)
+    }
+
+    /// Stores the pattern in the `/` register and shows its hits.
+    pub(crate) fn set_search_pattern(&mut self, pattern: &str) {
+        self.write_register(SEARCH_REGISTER, vec![Rope::from_str(pattern)]);
+        self.hits_on = true;
+    }
+
+    pub(crate) const fn show_hits(&mut self) {
+        self.hits_on = true;
+    }
+
+    /// Hides the hits until the next search.
+    pub(crate) fn clear_hits(&mut self) {
+        self.hits_on = false;
+        self.hits = None;
+        self.wanted = None;
+    }
+
+    /// The last search's hits in the focused document at its version.
+    #[must_use]
+    pub fn search_hits(&self) -> Option<&Hits> {
+        let doc = self.focused_view().document;
+        let version = self.documents[&doc].version;
+        self.hits
+            .as_ref()
+            .filter(|hits| self.hits_on && hits.document == doc && hits.version == version)
+    }
+
+    /// The answer to `Request::FindAll`; dropped unless it answers the
+    /// last one asked for and the document is still at its version. True
+    /// when taken.
+    pub fn search_result(
+        &mut self,
+        document: DocumentId,
+        version: u64,
+        generation: u64,
+        ranges: Vec<Range>,
+        capped: bool,
+    ) -> bool {
+        let wanted = self
+            .wanted
+            .as_ref()
+            .is_some_and(|wanted| wanted.generation == generation);
+        if !wanted || !self.is_current(document, version) {
+            return false;
+        }
+        self.hits = Some(Hits {
+            document,
+            version,
+            ranges: ranges.into(),
+            capped,
+            provisional: false,
+        });
+        true
+    }
+
+    /// The bytes a search, regex selection or replace on this thread
+    /// scans at most; `WHOLE_FILE_LIMIT` unless set.
+    #[must_use]
+    pub const fn scan_limit(&self) -> usize {
+        self.scan_limit
+    }
+
+    pub const fn set_scan_limit(&mut self, bytes: usize) {
+        self.scan_limit = bytes;
+    }
+
+    /// Asks for the hits of the focused document when the shown ones are
+    /// not for its text and the last pattern, unless that was asked
+    /// already. The shown ones are provisional until the answer.
+    fn queue_find_all(&mut self) {
+        if !self.hits_on {
+            return;
+        }
+        let Some(pattern) = self.search_pattern() else {
+            return;
+        };
+        let document = self.focused_view().document;
+        let doc = &self.documents[&document];
+        if !doc.whole_file_features() {
+            return;
+        }
+        let version = doc.version;
+        let asked = self.wanted.as_ref().is_some_and(|wanted| {
+            wanted.document == document && wanted.version == version && wanted.pattern == pattern
+        });
+        if asked {
+            return;
+        }
+        let text = doc.rope.clone();
+        self.generation += 1;
+        let generation = self.generation;
+        self.wanted = Some(Wanted {
+            document,
+            version,
+            pattern: pattern.clone(),
+            generation,
+        });
+        if let Some(hits) = &mut self.hits {
+            hits.provisional = true;
+        }
+        self.requests.push(Request::FindAll {
+            document,
+            version,
+            generation,
+            pattern,
+            text,
+        });
     }
 
     /// Asks whether to restore the documents named, now or as soon as the
@@ -669,7 +958,7 @@ impl Editor {
         self.message = None;
         if let Some(kind) = self.prompt.as_ref().map(|prompt| prompt.kind().clone()) {
             return match kind {
-                PromptKind::Command => self.command_key(press, now),
+                PromptKind::Command | PromptKind::Search(_) => self.line_key(press, now),
                 PromptKind::Quit { save } => self.quit_key(press, save),
                 PromptKind::Recover => {
                     self.recover_key(press);
@@ -830,7 +1119,27 @@ impl Editor {
         result
     }
 
-    fn command_key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
+    /// A key in the `:` line or a pattern prompt; a pattern prompt shows
+    /// what its new input selects.
+    fn line_key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
+        let typed = self.prompt.as_ref().map(|prompt| prompt.input().to_owned());
+        let result = self.line_edit(press, now);
+        self.after_line_edit(typed.as_deref());
+        result
+    }
+
+    fn after_line_edit(&mut self, typed: Option<&str>) {
+        let Some(prompt) = &self.prompt else {
+            return;
+        };
+        if let PromptKind::Search(kind) = *prompt.kind()
+            && typed != Some(prompt.input())
+        {
+            self.preview_search(kind);
+        }
+    }
+
+    fn line_edit(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
         if let Some(result) = self.prompt_key(press.key, now) {
             return result;
         }
@@ -853,11 +1162,21 @@ impl Editor {
         let Self {
             prompt: Some(prompt),
             history,
+            search_history,
             registry,
             ..
         } = self
         else {
             return None;
+        };
+        let search = match *prompt.kind() {
+            PromptKind::Search(kind) => Some(kind),
+            PromptKind::Command | PromptKind::Quit { .. } | PromptKind::Recover => None,
+        };
+        let history = if search.is_some() {
+            search_history
+        } else {
+            history
         };
         let ctrl = key.mods == Modifiers::CTRL;
         let plain = key.mods.is_empty();
@@ -865,6 +1184,10 @@ impl Editor {
             KeyCode::Enter if plain => {
                 let line = prompt.input().to_owned();
                 self.prompt = None;
+                if let Some(kind) = search {
+                    prompt::remember(&mut self.search_history, &line);
+                    return Some(self.accept_search(kind, &line, now));
+                }
                 prompt::remember(&mut self.history, &line);
                 return Some(self.run_typed(&line, now));
             }
@@ -883,6 +1206,7 @@ impl Editor {
             KeyCode::Char('w') if ctrl => prompt.delete_word_back(),
             KeyCode::Up if plain => prompt.browse(history, true),
             KeyCode::Down if plain => prompt.browse(history, false),
+            KeyCode::Tab if search.is_some() => {}
             KeyCode::Tab if plain || key.mods == Modifiers::SHIFT => {
                 let names = typed::typed_commands()
                     .iter()
@@ -891,6 +1215,9 @@ impl Editor {
                 prompt.complete(names, !plain);
             }
             _ => return None,
+        }
+        if self.prompt.is_none() {
+            self.end_preview();
         }
         Some(Ok(()))
     }
@@ -1036,9 +1363,12 @@ impl Editor {
 
     fn type_text(&mut self, text: &str, now: Instant) -> Result<bool, EditorError> {
         if let Some(prompt) = &mut self.prompt {
-            let typed = *prompt.kind() == PromptKind::Command && printable(Some(text)).is_some();
+            let line = matches!(prompt.kind(), PromptKind::Command | PromptKind::Search(_));
+            let typed = line && printable(Some(text)).is_some();
             if typed {
+                let before = prompt.input().to_owned();
                 prompt.insert(text);
+                self.after_line_edit(Some(&before));
             }
             return Ok(typed);
         }
@@ -1255,7 +1585,10 @@ impl Editor {
     }
 
     /// The queued requests in the order they were made; empties the queue.
+    /// A find-all for the hits of the focused document comes last when
+    /// they are stale.
     pub fn take_requests(&mut self) -> Vec<Request> {
+        self.queue_find_all();
         std::mem::take(&mut self.requests)
     }
 
@@ -1358,7 +1691,16 @@ impl Editor {
         if !changes.is_identity()
             && let Some(doc) = self.documents.get_mut(&document)
         {
+            let mapped = self
+                .hits
+                .as_mut()
+                .filter(|hits| hits.document == document && hits.version == doc.version);
             doc.version += 1;
+            if let Some(hits) = mapped {
+                hits.ranges = search::map_hits(&hits.ranges, changes).into();
+                hits.version = doc.version;
+                hits.provisional = true;
+            }
         }
     }
 }

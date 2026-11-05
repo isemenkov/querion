@@ -11,6 +11,7 @@ mod motion;
 mod prompt;
 mod register;
 mod request;
+mod search;
 mod select;
 mod typed;
 mod view;
@@ -25,11 +26,12 @@ pub use error::EditorError;
 pub use input::{INSERT_REGISTER, KeyPress, MAX_COUNT, Pending, REGISTER_PREFIX};
 pub use keymap::{Keymap, Lookup};
 pub use mode::Mode;
-pub use prompt::{HISTORY_LEN, Prompt, PromptKind};
+pub use prompt::{HISTORY_LEN, Prompt, PromptKind, SearchKind};
 pub use register::{
-    BLACK_HOLE, CLIPBOARD, ClipText, DEFAULT_REGISTER, PRIMARY, Registers, SelectionTarget,
-    is_register,
+    BLACK_HOLE, CLIPBOARD, ClipText, DEFAULT_REGISTER, PRIMARY, Registers, SEARCH_REGISTER,
+    SelectionTarget, is_register,
 };
 pub use request::{PasteError, Request};
+pub use search::{HIT_CAP, Hits};
 pub use typed::{ArgKind, Line, TypedCommand, typed_commands};
 pub use view::{View, ViewId};

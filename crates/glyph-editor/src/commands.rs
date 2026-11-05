@@ -14,6 +14,7 @@ use crate::mode::Mode;
 use crate::motion;
 use crate::prompt::{Prompt, PromptKind};
 use crate::register::{CLIPBOARD, DEFAULT_REGISTER, SelectionTarget, is_register};
+use crate::search;
 use crate::select;
 
 /// Where a paste goes relative to each range.
@@ -27,7 +28,7 @@ pub(crate) enum Placement {
     Replace,
 }
 
-const BUILTIN: [Command; 30] = [
+const BUILTIN: [Command; 32] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -92,6 +93,16 @@ const BUILTIN: [Command; 30] = [
         name: "delete_selection_noyank",
         doc: "Delete each selection without yanking it.",
         run: delete_selection_noyank,
+    },
+    Command {
+        name: "change_selection",
+        doc: "Delete each selection and insert in its place.",
+        run: change_selection,
+    },
+    Command {
+        name: "change_selection_noyank",
+        doc: "Delete each selection without yanking it and insert in its place.",
+        run: change_selection_noyank,
     },
     Command {
         name: "extend_line_below",
@@ -185,6 +196,7 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .into_iter()
         .chain(select::BUILTIN)
         .chain(motion::BUILTIN)
+        .chain(search::BUILTIN)
 }
 
 /// One edit at the cursor position of every range, at most one per
@@ -233,7 +245,7 @@ pub(crate) fn settle(
 /// `range` with `from` snapped back and `to` forward to grapheme
 /// boundaries, keeping its direction; an empty range becomes the cursor
 /// of `mode` at its position.
-fn snap_out(text: RopeSlice<'_>, range: Range, mode: Mode) -> Range {
+pub(crate) fn snap_out(text: RopeSlice<'_>, range: Range, mode: Mode) -> Range {
     if range.is_empty() {
         return cursor::place(text, range.head, mode);
     }
@@ -338,7 +350,7 @@ fn vertical_motion(ctx: &mut Context<'_>, direction: Direction) -> Result<(), Ed
 
 /// Back to normal mode before an action in select mode, keeping the
 /// ranges.
-fn leave_select(ctx: &mut Context<'_>) {
+pub(crate) fn leave_select(ctx: &mut Context<'_>) {
     if ctx.mode() == Mode::Select {
         ctx.set_mode(Mode::Normal);
     }
@@ -412,7 +424,12 @@ fn open_below(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.apply(&tx)
 }
 
+/// From normal mode itself, also hides the search hits until the next
+/// search.
 fn normal_mode(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    if ctx.mode() == Mode::Normal {
+        ctx.editor_mut().clear_hits();
+    }
     if ctx.mode() == Mode::Select {
         ctx.set_mode(Mode::Normal);
         return Ok(());
@@ -443,6 +460,29 @@ fn delete_selection_noyank(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     })?;
     ctx.apply(&tx)?;
     settle_cursors(ctx, snap_to_grapheme_prev)
+}
+
+fn change_selection(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.check_writable()?;
+    if ctx.mode() == Mode::Insert {
+        return Ok(());
+    }
+    yank_to(ctx, ctx.register().unwrap_or(DEFAULT_REGISTER))?;
+    change_selection_noyank(ctx)
+}
+
+/// The deletion opens the undo step the typing after it joins.
+fn change_selection_noyank(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.check_writable()?;
+    if ctx.mode() == Mode::Insert {
+        return Ok(());
+    }
+    let tx = Transaction::change_by_selection(ctx.text().len_chars(), ctx.selection(), |r| {
+        Edit::delete(r.from(), r.to())
+    })?;
+    ctx.set_mode(Mode::Insert);
+    ctx.apply(&tx)?;
+    settle_cursors(ctx, snap_to_grapheme_next)
 }
 
 fn extend_line_below(ctx: &mut Context<'_>) -> Result<(), EditorError> {
@@ -842,7 +882,7 @@ fn edit_cursors(
     settle_cursors(ctx, snap)
 }
 
-fn settle_cursors(
+pub(crate) fn settle_cursors(
     ctx: &mut Context<'_>,
     snap: fn(RopeSlice<'_>, usize) -> usize,
 ) -> Result<(), EditorError> {

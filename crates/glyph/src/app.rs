@@ -27,6 +27,7 @@ use crate::blink::Blink;
 use crate::clipboard::{Clipboard, ClipboardEvent, PASTE_TIMEOUT};
 use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
+use crate::find::{FindDone, FindJob, Finder};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
 use crate::workers::{self, WakeFn, Workers};
 use crate::{keys, paths, sample};
@@ -91,6 +92,7 @@ pub(crate) fn run(
         found: Vec::new(),
         held_offer: None,
         opening,
+        finder: Finder::default(),
     };
     app.requests();
     app.scan_recovery(false);
@@ -182,6 +184,7 @@ pub(crate) const fn theme(colors: &Colors) -> Theme {
         foreground: rgba(colors.foreground),
         current_line: rgba(colors.current_line),
         selection: rgba(colors.selection),
+        search_hit: rgba(colors.search_hit),
         cursor: rgba(colors.cursor),
         secondary_cursor: rgba(colors.secondary_cursor),
         status_background: rgba(colors.status_background),
@@ -243,6 +246,7 @@ enum Outcome {
         found: Vec<Recovered>,
     },
     Restored(Restored),
+    Found(FindDone),
 }
 
 impl From<ClipboardEvent> for Outcome {
@@ -280,6 +284,7 @@ struct App {
     held_offer: Option<Vec<Recovered>>,
     /// The file named on the command line is still being read.
     opening: bool,
+    finder: Finder,
 }
 
 /// What the window was last told about the input method.
@@ -394,6 +399,26 @@ impl App {
             Outcome::Restored(restored) => {
                 self.restored(restored);
                 self.redraw_soon();
+            }
+            Outcome::Found(done) => {
+                match done.result {
+                    Ok((ranges, capped)) => {
+                        let taken = self.editor.search_result(
+                            done.document,
+                            done.version,
+                            done.generation,
+                            ranges,
+                            capped,
+                        );
+                        if taken {
+                            self.redraw_soon();
+                        }
+                    }
+                    Err(message) => debug!("search hits: {message}"),
+                }
+                if let Some(next) = self.finder.finished() {
+                    self.start_find(next);
+                }
             }
         }
     }
@@ -646,6 +671,24 @@ impl App {
                 },
                 Request::ScanRecovery => self.scan_recovery(true),
                 Request::Recover { restore } => self.recover(restore),
+                Request::FindAll {
+                    document,
+                    version,
+                    generation,
+                    pattern,
+                    text,
+                } => {
+                    let job = FindJob {
+                        document,
+                        version,
+                        generation,
+                        pattern,
+                        text,
+                    };
+                    if let Some(job) = self.finder.request(job) {
+                        self.start_find(job);
+                    }
+                }
             }
         }
     }
@@ -728,6 +771,26 @@ impl App {
         self.after_input(now);
     }
 
+    /// Finds the hits of a search on a worker; one that cannot start lets
+    /// the waiting one try.
+    fn start_find(&mut self, job: FindJob) {
+        let mut next = Some(job);
+        while let Some(job) = next.take() {
+            let panicked = job.clone();
+            let started = self.workers.blocking(
+                move || Outcome::Found(job.run()),
+                move |message| Outcome::Found(panicked.done(Err(message))),
+            );
+            match started {
+                Ok(()) => return,
+                Err(message) => {
+                    warn!("{message}");
+                    next = self.finder.finished();
+                }
+            }
+        }
+    }
+
     fn start_save(&mut self, job: SaveJob) {
         let unstarted = job.clone();
         let panicked = job.clone();
@@ -781,10 +844,9 @@ impl App {
         let Some(running) = &self.running else {
             return;
         };
-        let prompting = self
-            .editor
-            .prompt()
-            .is_some_and(|prompt| *prompt.kind() == PromptKind::Command);
+        let prompting = self.editor.prompt().is_some_and(|prompt| {
+            matches!(prompt.kind(), PromptKind::Command | PromptKind::Search(_))
+        });
         let allowed = self.editor.mode() == Mode::Insert || prompting;
         if allowed != self.ime.allowed {
             running.window.set_ime_allowed(allowed);
@@ -1025,6 +1087,7 @@ mod tests {
             foreground: Color::rgba(2, 0, 0, 2),
             current_line: Color::rgba(3, 0, 0, 3),
             selection: Color::rgba(4, 0, 0, 4),
+            search_hit: Color::rgba(9, 0, 0, 9),
             cursor: Color::rgba(5, 0, 0, 5),
             secondary_cursor: Color::rgba(6, 0, 0, 6),
             status_background: Color::rgba(7, 0, 0, 7),
@@ -1037,6 +1100,7 @@ mod tests {
                 foreground: Rgba::new(2, 0, 0, 2),
                 current_line: Rgba::new(3, 0, 0, 3),
                 selection: Rgba::new(4, 0, 0, 4),
+                search_hit: Rgba::new(9, 0, 0, 9),
                 cursor: Rgba::new(5, 0, 0, 5),
                 secondary_cursor: Rgba::new(6, 0, 0, 6),
                 status_background: Rgba::new(7, 0, 0, 7),

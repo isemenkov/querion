@@ -213,10 +213,11 @@ key bindings are in the [keymap](#keymap) section.
 | `goto_line_start`, `goto_line_end` | First grapheme; last content grapheme (normal) or content end (insert) | |
 | `insert_mode`, `append_mode` | Gap at the range start / end; append on a one-grapheme block over a line break or the end cursor stays before it | |
 | `open_below` | The line ending at the content end of each cursor's line, gap after it, insert mode; merges with the typing after it into one undo step | |
-| `normal_mode` | `Esc` as above; from select mode the ranges stay as they are | |
+| `normal_mode` | `Esc` as above; from select mode the ranges stay as they are; in normal mode itself it hides the [search hits](#search) until the next search | |
 | `select_mode` | Enter select mode (from insert mode the gaps become blocks first) | |
 | `delete_selection` | Yank each range into the register (default `"`), then delete it, block at its start; on an empty line this joins lines | |
 | `delete_selection_noyank` | Delete without yanking | |
+| `change_selection`, `change_selection_noyank` | `d` / `A-d`, then insert mode at the gaps; the deletion and the typing after it are one undo step (change [031](../plans/changes/031-search-and-replace.md)) | |
 | `extend_line_below` | Select each range's whole lines with their break; on a range that is whole lines already, add the next line (normal mode only). On a block over an empty line's break the first `x` already adds the next line, as in Helix | lines |
 | `select_all` | Select the whole text (normal mode only) | |
 | `yank` | Copy each range into the register (default `"`) | |
@@ -244,6 +245,7 @@ key bindings are in the [keymap](#keymap) section.
 | `goto_file_start` | First grapheme of the first line, or of line `count` | line |
 | `goto_line`, `goto_last_line` | First grapheme of line `count`, or of the last line; a count past the end and the last line are the last line with content when the text ends with a break (Helix) | line |
 | `match_brackets` | On `(` `)` `[` `]` `{` `}`, go to the matching one, nested pairs of the same kind counted, plain text (no syntax tree yet, quotes not matched); ranges not on a bracket with a match stay, and when no range has one: `no matching bracket` | |
+| `search`, `rsearch`, `search_next`, `search_prev`, `search_selection_detect_word_boundaries`, `search_selection`, `select_regex`, `split_selection`, `keep_selections`, `remove_selections` | [Search](#search) | `n` `N`: matches |
 
 **Select mode** (change
 [027](../plans/changes/027-multiple-selections-and-select-mode.md)).
@@ -268,8 +270,8 @@ text here ([keymap](#keymap)); so does an input method's commit.
 `Editor::registers()` holds one value per name, a list of `Rope`s, one
 per range (`Rope::from(slice)` shares the text, so `%y` on a big file
 copies nothing). Names: `"` default, `a`–`z`, `_` black hole (reads
-empty, writes dropped), `+` system clipboard, `*` primary selection;
-`is_register`. A command reads `Invocation::register`.
+empty, writes dropped), `+` system clipboard, `*` primary selection, `/`
+the last search pattern ([search](#search)); `is_register`. A command reads `Invocation::register`.
 
 - **Paste.** When the register holds as many values as the selection
   has ranges (more than one), each range gets its own value, in range
@@ -325,8 +327,9 @@ empty, writes dropped), `+` system clipboard, `*` primary selection;
 
 Change [022](../plans/changes/022-minibuffer-and-commands.md).
 `Editor::prompt()` is `Option<&Prompt>`: a `PromptKind` (`Command` for
-the `:` line, `Quit { save }` for the quit question, `Recover` for the
-recovery offer), a label, the
+the `:` line, `Search(SearchKind)` for a [pattern](#search), `Quit {
+save }` for the quit question, `Recover` for the recovery offer), a
+label, the
 input and its cursor (a char index on a grapheme boundary, boundaries
 from `glyph_core::grapheme` over a `RopeSlice` of the input). It is an
 overlay, not a `Mode`: the mode under it stays and the status bar
@@ -347,13 +350,18 @@ not used; the keys are fixed:
 Control keys are also tried through the key's `fallback`, so `C-w`
 works on a non-Latin layout. History: the last 100 accepted lines of
 the session (`HISTORY_LEN`), no blank lines and no repeat of the
-newest; `Editor::history()`. Kept across sessions with S29.
+newest; `Editor::history()`. Pattern prompts keep their own history
+(`Editor::search_history()`) and `tab` does nothing there. Kept across
+sessions with S29.
 
 **Typed commands** (`glyph_editor::typed`). `Editor::run_typed(line,
 now)` splits `name[!] [argument]`: the argument is everything after
 the spaces following the name, trailing spaces cut, spaces inside kept
 (no quoting). `typed_commands()` lists `TypedCommand { name, aliases,
-doc, args: ArgKind::{None, Optional, Required}, bang, run }`. A name
+doc, args: ArgKind::{None, Optional, Required}, bang, delimited, run
+}`; for a `delimited` command the argument may follow the name with no
+space when it starts with punctuation other than `!` `\` `-` `_`
+(`s/a/b/`), and is then kept as typed. A name
 that is no typed command or alias runs the registry command of that
 name with no count when given no `!` and no argument (`:undo`).
 Errors: `no command named <name>` (also `<name>!` for a command
@@ -369,6 +377,7 @@ unless the mode is insert.
 | `write-quit` / `wq` | `write`, then `Quit`; `!` forces both |
 | `log` | `Request::OpenLog` |
 | `recover` | `Request::ScanRecovery` (change [024](../plans/changes/024-crash-recovery.md)) |
+| `replace` / `s` `<d><regex><d><replacement>[<d>]` | [Replace](#search) in every range |
 | `goto` / `g` `<line number>` | The cursors to the first grapheme of the 1-based line (`0` as `1`, past the end the last line), as `G` with a count; select mode extends; anything but a whole number is `not a line number: <arg>` (change [028](../plans/changes/028-motions.md)) |
 
 **Quit question.** `Editor::modified_documents()` lists the modified
@@ -396,6 +405,85 @@ read-only one) and applies `changes` as one sealed revision: the
 document reads modified, one undo gives `base` and reads unmodified,
 and it is shown in the focused view with its views settled in the
 mode ([files.md](files.md#crash-recovery)).
+
+## Search
+
+Change [031](../plans/changes/031-search-and-replace.md);
+`glyph_editor::search` over `glyph_core::search`
+([core.md](core.md#search)). Patterns are Rust regex syntax,
+multi-line with `^` / `$` at every break (`\n`, `\r\n`, lone `\r`),
+Unicode on, case-insensitive unless a literal in the pattern is an
+uppercase letter (`(?-i)` forces case). Matches are never empty and are
+widened to grapheme boundaries; a match of one grapheme becomes the
+cursor of the mode there, so a lone line break selects as a block does.
+The last accepted pattern is the `/` register; the compiled pattern is
+cached for the next use.
+
+- **Prompts.** `/` (`search`, label `search: `), `?` (`rsearch`), `s`
+  (`select_regex`, `select: `), `S` (`split_selection`), `K`
+  (`keep_selections`), `A-K` (`remove_selections`) open a pattern
+  prompt (normal and select mode; nothing in insert mode). While
+  typing, the focused view previews what the pattern does to the
+  selection the prompt found, scrolling to it; an invalid pattern
+  leaves the preview as it was, no match shows the selection the
+  prompt found. Only documents with whole-file features preview.
+  `ret` puts the selection back, then runs the pattern (an empty line
+  takes `/`, `register / is empty` without one; an invalid one is
+  `invalid regex: <parser message>` with the selection kept), and
+  stores it in `/` and the pattern history; `esc` / `C-c` /
+  `backspace` on an empty line put the selection and top line back.
+- **Searching.** `/` selects the first match starting at or after the
+  primary range's end, `?` the last one ending at or before its start
+  (forward iteration's matches, found in windows starting at line
+  starts that double backwards from 64 KiB); both wrap once around the
+  text with the message `search wrapped around`. No match: `no match
+  for <pattern>` (breaks escaped, cut to 60 chars), selection kept.
+  `n` / `N` repeat `/` forward / backward from the primary range,
+  `count` times. In normal mode the match becomes the only range; in
+  select mode it is added as the new primary range (Helix
+  `extend_search_next`).
+- **`*` / `A-*`.** The texts of the ranges, regex-escaped, each once,
+  joined with `|` into `/`, message `register / set to <pattern>`; `*`
+  adds `\b` on a side where the text starts / ends a word (word class
+  of the [word motions](#built-in-commands)), so `*` on `foo` does not
+  stop in `foobar`. The selection stays.
+- **Regex selections.** Inside each range (the text around it counts
+  for `^`, `$`, `\b`): `s` makes each range its matches, `S` the
+  non-empty parts between them (a range without a match stays), `K` /
+  `A-K` keep / drop the ranges with a match. The primary is the first
+  range made from the old primary range (or the next one that made
+  any). No range left: the selection stays, `no match for <pattern>`.
+  The pattern goes to `/`. With `c` afterwards this replaces as Helix
+  does: `% s foo ret c bar esc`.
+- **Replace.** `:replace` / `:s` `<d><regex><d><replacement>[<d>]`
+  with any punctuation delimiter (`\<d>` is a literal one, an empty
+  regex takes `/`): every match inside every range, not widened,
+  replaced in one transaction (one undo step), `$1`, `${name}` and
+  `$$` filled in from the groups (unknown groups are empty); each range
+  then covers its replaced text, ends snapped to grapheme boundaries.
+  Message `replaced <n>` or `no match for <pattern>`; a wrong shape is
+  `replace takes /pattern/replacement/, with any delimiter in place of
+  /`; read-only documents refuse it. `% :s/a/b/` is the whole file.
+- **Scan bound.** Searches, previews, regex selections and replace run
+  on the UI thread and scan at most `Editor::scan_limit()` bytes
+  (`WHOLE_FILE_LIMIT` unless set): a search finds nothing past it, a
+  regex selection or replace over more selected text is `selection too
+  large to search`.
+- **Hits.** Every match of `/` in the focused document, found on a
+  worker ([concurrency.md](concurrency.md)) and drawn by the pane
+  ([ui.md](ui.md#components)). `Editor::search_hits()` gives `Hits`
+  (document, version, sorted `Arc<[Range]>`, `capped` past `HIT_CAP` =
+  100 000, `provisional`) for the focused document at its version.
+  After any input that leaves them stale (new pattern, edit, focus or
+  shown document change) `take_requests` adds one `Request::FindAll {
+  document, version, generation, pattern, text }`;
+  `Editor::search_result(document, version, generation, ranges,
+  capped)` takes the answer to the last one asked unless the document
+  moved on. An edit maps the shown hits through its change at once,
+  dropping those it deleted from or inserted into, and marks them
+  provisional until the answer. Documents without whole-file features
+  get none. `esc` in normal mode hides them until the next `/`, `?`,
+  `n`, `N`, `*`, `s`, `S`, `K` or `A-K`.
 
 ## Keymap
 
@@ -487,6 +575,7 @@ one (registry commands also run from the `:` line by name):
 | normal | `home`, `g h` / `end`, `g l` | `goto_line_start` / `goto_line_end` |
 | normal | `i` `a` `o` | `insert_mode`, `append_mode`, `open_below` |
 | normal | `d` / `A-d` | `delete_selection` / `delete_selection_noyank` |
+| normal | `c` / `A-c` | `change_selection` / `change_selection_noyank` |
 | normal | `x` / `%` | `extend_line_below` / `select_all` |
 | normal | `v` | `select_mode` |
 | normal | `;` / `A-;` | `collapse_selection` / `flip_selections` |
@@ -500,6 +589,9 @@ one (registry commands also run from the `:` line by name):
 | normal | `] p` / `[ p` | `goto_next_paragraph` / `goto_prev_paragraph` |
 | normal | `g g`, `G`, `g e` | `goto_file_start`, `goto_line`, `goto_last_line` |
 | normal | `m m` | `match_brackets` |
+| normal | `/` `?`, `n` / `N` | `search`, `rsearch`, `search_next` / `search_prev` |
+| normal | `*` / `A-*` | `search_selection_detect_word_boundaries` / `search_selection` |
+| normal | `s` `S`, `K` / `A-K` | `select_regex`, `split_selection`, `keep_selections` / `remove_selections` |
 | normal | `y`, `p` / `P` | `yank`, `paste_after` / `paste_before` |
 | normal | `space y`, `space p` / `space P` | `yank_to_clipboard`, `paste_clipboard_after` / `paste_clipboard_before` |
 | normal | `u` / `U` | `undo` / `redo` |

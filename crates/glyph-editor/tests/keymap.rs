@@ -47,7 +47,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .filter(|&name| name != "insert_register")
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 125);
+    assert_eq!(keymap.len(), 149);
 }
 
 #[test]
@@ -105,6 +105,25 @@ fn builtin_bindings() {
         ("m m", "match_brackets"),
     ];
     for (k, command) in motion_keys {
+        assert_eq!(n(k), Lookup::Command(command), "{k}");
+        assert_eq!(s(k), Lookup::Command(command), "{k}");
+        assert_eq!(i(k), Lookup::None, "{k}");
+    }
+    let search_keys = [
+        ("/", "search"),
+        ("?", "rsearch"),
+        ("n", "search_next"),
+        ("N", "search_prev"),
+        ("*", "search_selection_detect_word_boundaries"),
+        ("A-*", "search_selection"),
+        ("s", "select_regex"),
+        ("S", "split_selection"),
+        ("K", "keep_selections"),
+        ("A-K", "remove_selections"),
+        ("c", "change_selection"),
+        ("A-c", "change_selection_noyank"),
+    ];
+    for (k, command) in search_keys {
         assert_eq!(n(k), Lookup::Command(command), "{k}");
         assert_eq!(s(k), Lookup::Command(command), "{k}");
         assert_eq!(i(k), Lookup::None, "{k}");
@@ -293,7 +312,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(69));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(81));
 }
 
 #[test]

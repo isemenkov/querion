@@ -276,3 +276,49 @@ fn minibuffer_text() {
     let case = case.keys(":");
     assert_eq!(Minibuffer::text(&case.editor), (":".to_owned(), Some(1)));
 }
+
+#[test]
+fn search_hits_under_the_selection() {
+    let mut case = Case::new("ab ab ab\nab\n", Some("a.txt")).search("ab");
+    let (_, right) = StatusBar::texts(&case.editor);
+    assert_eq!(right, "1/4  1:2  UTF-8  LF");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn search_hits_partly_in_view() {
+    let text = (0..40).fold(String::new(), |mut text, n| {
+        let _ = writeln!(text, "line {n}");
+        text
+    });
+    let case = Case::new(&text, None).search(r"\d\nl");
+    let at = case.editor.focused_document().text().line_to_char(30);
+    let mut case = case.select(Selection::single(at, at + 1));
+    let (_, right) = StatusBar::texts(&case.editor);
+    assert_eq!(right, "39  31:1  UTF-8  LF");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn search_hit_counts() {
+    let case = Case::new("ab ab ab ab ab", None).search("ab");
+    assert_eq!(StatusBar::texts(&case.editor).1, "1/5  1:2  UTF-8  LF");
+    let case = case.keys("n");
+    assert_eq!(StatusBar::texts(&case.editor).1, "2/5  1:5  UTF-8  LF");
+    let case = case.keys("l");
+    assert_eq!(StatusBar::texts(&case.editor).1, "5  1:6  UTF-8  LF");
+    let case = case.keys("i");
+    let mut case = case;
+    assert_eq!(case.editor.insert_text("x", Instant::now()), Ok(true));
+    assert_eq!(StatusBar::texts(&case.editor).1, "…  1:7  UTF-8  LF");
+    let case = case.keys("esc").answer();
+    assert_eq!(StatusBar::texts(&case.editor).1, "5  1:7  UTF-8  LF");
+    let case = case.keys("esc");
+    assert_eq!(StatusBar::texts(&case.editor).1, "1:7  UTF-8  LF");
+    let many = "a".repeat(glyph_editor::HIT_CAP + 1);
+    let case = Case::new(&many, None).search("a");
+    assert_eq!(
+        StatusBar::texts(&case.editor).1,
+        "1/100000+  1:1  UTF-8  LF"
+    );
+}

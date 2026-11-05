@@ -63,6 +63,14 @@ The terminal blueprint's `tokio` is not used.
   the checked version with no save started since, and the reload
   change is computed on the worker so a 1 GB comparison stays off the
   UI thread.
+- **Search hits** (change
+  [031](../plans/changes/031-search-and-replace.md)): a
+  `Request::FindAll` is a blocking job over the rope clone it carries
+  (`Query::new` and `find_all` capped at `HIT_CAP`), its answer tagged
+  with document, version and generation; `Editor::search_result`
+  drops one that is not the last asked for or whose document moved on.
+  At most one runs (`find::Finder`); a newer request waits in place of
+  any older waiting one, so typing in a large file never stacks scans.
 - **Clipboard** (change
   [023](../plans/changes/023-clipboard-and-primary-selection.md),
   [render.md](render.md#platform-integration)): a `glyph-clipboard`

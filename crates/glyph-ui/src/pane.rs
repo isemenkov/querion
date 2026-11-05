@@ -10,7 +10,8 @@ use crate::lines::{Lines, Shaped};
 const PADDING: (f32, f32) = (8.0, 4.0);
 const BAR_WIDTH: f32 = 2.0;
 
-/// A view's text, selections and cursors from the top line the view holds.
+/// A view's text, search hits, selections and cursors from the top line
+/// the view holds.
 #[derive(Debug, Clone, Copy)]
 pub struct EditorPane {
     view: ViewId,
@@ -94,6 +95,15 @@ impl Component for EditorPane {
         if let Some(y) = rows.y(primary_line) {
             let rect = Rect::new(area.x, y, area.width, frame.line_height);
             push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
+        }
+        if let Some(hits) = editor
+            .search_hits()
+            .filter(|hits| hits.document() == view.document())
+        {
+            let (from, to) = rows.visible();
+            for &hit in hits.overlapping(from, to) {
+                rows.spans(hit, frame.theme.search_hit, frame, &mut layer.under);
+            }
         }
         for &range in selection.ranges() {
             rows.selection(range, frame, &mut layer.under);
@@ -232,6 +242,16 @@ impl Rows<'_> {
         push_clipped(quads, self.rect(row, x1, x2), color, self.clip);
     }
 
+    /// The chars of the visible lines.
+    fn visible(&self) -> (usize, usize) {
+        let lines = self.text.len_lines();
+        let start = self.text.line_to_char(self.top.min(lines));
+        let end = self
+            .text
+            .line_to_char((self.top + self.shaped.len()).min(lines));
+        (start, end.max(start))
+    }
+
     /// Ranges longer than one grapheme, line by line; a selected line
     /// break adds a cell at the line end.
     fn selection(&self, range: Range, frame: &Frame<'_>, quads: &mut Vec<Quad>) {
@@ -239,12 +259,21 @@ impl Rows<'_> {
         if from == to || next_grapheme_boundary(self.text, from) >= to {
             return;
         }
+        self.spans(range, frame.theme.selection, frame, quads);
+    }
+
+    /// `range` line by line in `color`; a line break in it adds a cell at
+    /// the line end.
+    fn spans(&self, range: Range, color: Rgba, frame: &Frame<'_>, quads: &mut Vec<Quad>) {
+        let (from, to) = (range.from(), range.to());
+        if from == to {
+            return;
+        }
         let first = self.text.char_to_line(from).max(self.top);
         let last = self
             .text
             .char_to_line(to - 1)
             .min(self.top + self.shaped.len());
-        let color = frame.theme.selection;
         for line in first..=last {
             let Some(row) = self.row(line) else {
                 continue;
