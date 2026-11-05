@@ -16,7 +16,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 85] = [
+const NAMES: [&str; 88] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -91,6 +91,9 @@ const NAMES: [&str; 85] = [
     "shrink_selection",
     "select_textobject_inner",
     "select_textobject_around",
+    "surround_add",
+    "surround_delete",
+    "surround_replace",
     "file_picker",
     "buffer_picker",
     "vsplit",
@@ -138,6 +141,10 @@ const FINDS: [&str; 4] = [
 const FIND_CHARS: [char; 8] = ['a', 'Z', ' ', '\n', '\t', '\u{e9}', 'e', '('];
 
 const OBJECTS: [&str; 2] = ["select_textobject_inner", "select_textobject_around"];
+
+const SURROUNDS: [&str; 3] = ["surround_add", "surround_delete", "surround_replace"];
+
+const SURROUND_CHARS: [char; 9] = ['(', ')', '{', '"', '*', 'm', 't', 'a', ' '];
 
 const OBJECT_CHARS: [char; 10] = ['w', 'W', 'p', '(', ')', '"', 'm', '<', 'f', 'x'];
 
@@ -640,6 +647,9 @@ enum Step {
     Run(&'static str, usize),
     Find(&'static str, usize, char),
     Object(&'static str, char),
+    /// A surround command given two characters; a tag prompt it opens
+    /// answered with `p` and `ret`, or cancelled.
+    Surround(&'static str, usize, char, char, bool),
     Type(&'static str),
     /// A pattern prompt given a literal, then `ret`.
     Pattern(&'static str, String),
@@ -647,7 +657,7 @@ enum Step {
     Picker(&'static str, Vec<&'static str>, bool),
 }
 
-const PIECES: [&str; 18] = [
+const PIECES: [&str; 22] = [
     "a",
     "Z",
     " ",
@@ -666,6 +676,10 @@ const PIECES: [&str; 18] = [
     ")",
     "_",
     "\t",
+    "\"",
+    "{",
+    "<a>",
+    "</a>",
 ];
 
 fn piece() -> impl Strategy<Value = &'static str> {
@@ -674,12 +688,14 @@ fn piece() -> impl Strategy<Value = &'static str> {
 
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
-        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write" && !FINDS.contains(&name) && !OBJECTS.contains(&name) && !PICKERS.contains(&name)).collect::<Vec<_>>()), 1..4_usize)
+        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write" && !FINDS.contains(&name) && !OBJECTS.contains(&name) && !SURROUNDS.contains(&name) && !PICKERS.contains(&name)).collect::<Vec<_>>()), 1..4_usize)
             .prop_map(|(name, count)| Step::Run(name, count)),
         1 => (prop::sample::select(FINDS.to_vec()), 1..4_usize, prop::sample::select(FIND_CHARS.to_vec()))
             .prop_map(|(name, count, c)| Step::Find(name, count, c)),
         1 => (prop::sample::select(OBJECTS.to_vec()), prop::sample::select(OBJECT_CHARS.to_vec()))
             .prop_map(|(name, c)| Step::Object(name, c)),
+        1 => (prop::sample::select(SURROUNDS.to_vec()), 1..3_usize, prop::sample::select(SURROUND_CHARS.to_vec()), prop::sample::select(SURROUND_CHARS.to_vec()), any::<bool>())
+            .prop_map(|(name, count, c, d, answer)| Step::Surround(name, count, c, d, answer)),
         2 => piece().prop_map(Step::Type),
         1 => (prop::sample::select(PATTERN_PROMPTS.to_vec()), prop::collection::vec(piece(), 1..3))
             .prop_map(|(name, pieces)| Step::Pattern(name, escape(&pieces.concat()))),
@@ -718,6 +734,7 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
                 count: std::num::NonZeroUsize::new(count),
                 register: None,
                 char: None,
+                second_char: None,
                 now,
             };
             match editor.run(name, invocation) {
@@ -743,11 +760,15 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
                 result => result?,
             }
         }
+        Step::Surround(name, count, c, d, answer) => {
+            surround(editor, name, count, (c, d), answer, now)?;
+        }
         Step::Find(name, count, c) => {
             let invocation = Invocation {
                 count: std::num::NonZeroUsize::new(count),
                 register: None,
                 char: Some(c),
+                second_char: None,
                 now,
             };
             editor.run(name, invocation)?;
@@ -789,6 +810,44 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
             let after = (editor.focused(), editor.focused_view().selection().clone());
             prop_assert_eq!(after, before);
         }
+    }
+    Ok(())
+}
+
+fn surround(
+    editor: &mut Editor,
+    name: &str,
+    count: usize,
+    (c, d): (char, char),
+    answer: bool,
+    now: Instant,
+) -> Result<(), TestCaseError> {
+    editor.close_prompt();
+    let mut invocation = Invocation::new(now);
+    invocation.count = std::num::NonZeroUsize::new(count);
+    invocation.char = Some(c);
+    invocation.second_char = Some(d);
+    let surround_error = |result: Result<(), EditorError>| match result {
+        Err(
+            EditorError::NoSurround(_)
+            | EditorError::UnknownSurround(_)
+            | EditorError::SurroundOverlap,
+        ) => Ok(()),
+        result => result,
+    };
+    surround_error(editor.run(name, invocation))?;
+    let tag = editor
+        .prompt()
+        .is_some_and(|prompt| matches!(prompt.kind(), PromptKind::SurroundTag(_)));
+    if tag {
+        if answer {
+            editor.key(&press("C-u"), now)?;
+            editor.key(&press("p"), now)?;
+            surround_error(editor.key(&press("ret"), now))?;
+        } else {
+            editor.key(&press("esc"), now)?;
+        }
+        prop_assert!(editor.prompt().is_none());
     }
     Ok(())
 }

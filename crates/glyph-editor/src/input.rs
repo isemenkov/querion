@@ -53,6 +53,9 @@ pub struct Pending {
     /// The command waiting for a character; `keys` are the keys that ran
     /// it.
     waiting: Option<&'static str>,
+    /// The character the waiting command already has, when it waits for
+    /// a second one.
+    first: Option<char>,
     /// The keys of the binding being run, for a wait it starts.
     ran: Vec<Key>,
 }
@@ -64,6 +67,7 @@ pub(crate) enum Action<'a> {
         count: Option<NonZeroUsize>,
         register: Option<char>,
         char: Option<char>,
+        second_char: Option<char>,
     },
     Type(&'a str),
     Wait,
@@ -108,6 +112,7 @@ impl Pending {
         self.naming = None;
         self.keys.clear();
         self.waiting = None;
+        self.first = None;
         self.ran.clear();
     }
 
@@ -127,24 +132,46 @@ impl Pending {
         self.keys = keys;
     }
 
+    /// Makes `name`, run with the character `first`, wait for the next
+    /// key's character, to run again with both and with `count` and
+    /// `register`.
+    pub(crate) fn wait_for_second_char(
+        &mut self,
+        name: &'static str,
+        count: Option<NonZeroUsize>,
+        register: Option<char>,
+        first: char,
+    ) {
+        self.wait_for_char(name, count, register);
+        self.first = Some(first);
+    }
+
     /// Called after a command run from a key returned.
     pub(crate) fn forget_ran(&mut self) {
         self.ran.clear();
     }
 
     /// The waiting command, run with the character `press` types; a key
-    /// without one cancels the wait.
+    /// without one cancels the wait. The keys that ran the command stay
+    /// for a second wait it starts.
     fn supply(&mut self, name: &'static str, press: &KeyPress) -> Action<'static> {
-        let (count, register) = (self.count, self.register);
+        let (count, register, first) = (self.count, self.register, self.first);
+        let keys = std::mem::take(&mut self.keys);
         self.clear();
-        match char_argument(press) {
-            Some(c) => Action::Run {
-                name,
-                count,
-                register,
-                char: Some(c),
-            },
-            None => Action::Drop,
+        let Some(c) = char_argument(press) else {
+            return Action::Drop;
+        };
+        self.ran = keys;
+        let (char, second_char) = match first {
+            Some(first) => (Some(first), Some(c)),
+            None => (Some(c), None),
+        };
+        Action::Run {
+            name,
+            count,
+            register,
+            char,
+            second_char,
         }
     }
 
@@ -175,6 +202,7 @@ impl Pending {
                 count: None,
                 register: Some(name),
                 char: None,
+                second_char: None,
             };
         }
         self.register = Some(name);
@@ -255,6 +283,7 @@ impl Pending {
                     count,
                     register,
                     char: None,
+                    second_char: None,
                 })
             }
             Lookup::Prefix => Some(Action::Wait),
@@ -266,7 +295,8 @@ impl Pending {
 /// The count, the register, then the keys, separated by spaces: `3 "a g`;
 /// a register prefix waiting for the name shows alone: `"`, `C-r`. A
 /// command waiting for a character shows the keys that ran it, or its
-/// name when it was not run from a key.
+/// name when it was not run from a key, then the character it already
+/// has when it waits for a second one: `m r (`.
 impl fmt::Display for Pending {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut parts: Vec<String> = Vec::new();
@@ -285,7 +315,19 @@ impl fmt::Display for Pending {
         {
             parts.push(name.to_owned());
         }
+        if let Some(first) = self.first {
+            parts.push(shown_char(first));
+        }
         f.write_str(&parts.join(" "))
+    }
+}
+
+/// A character a command was given as the key that types it.
+fn shown_char(c: char) -> String {
+    match c {
+        '\n' => Key::new(KeyCode::Enter, Modifiers::NONE).to_string(),
+        '\t' => Key::new(KeyCode::Tab, Modifiers::NONE).to_string(),
+        c => Key::new(KeyCode::Char(c), Modifiers::NONE).to_string(),
     }
 }
 

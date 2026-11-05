@@ -338,6 +338,7 @@ key bindings are in the [keymap](#keymap) section.
 | `expand_selection` | Each range becomes the smallest named syntax node strictly containing it (an equal node gives way to its parent); the selections it replaced are kept in the view while the selection stays the one it left and the text does not change (change [033](../plans/changes/033-syntax-text-objects.md)). Without a grammar: `no syntax tree for this file`; before the first parse: `the syntax tree is not ready yet`; an edited tree waiting for its re-parse is used as it is | steps |
 | `shrink_selection` | Back to the selection the last expand replaced; without one, each range becomes the first named child inside it of the smallest node covering it. Same errors | steps |
 | `select_textobject_inner`, `select_textobject_around` | Wait for a character, then select the [text object](#text-objects) around each range; ranges without one stay, and when no range has one: `no <object> here`; another character: `unknown text object: <c>` | |
+| `surround_add`, `surround_delete`, `surround_replace` | Wait for a character (replace for two), then wrap each range in its pair, delete the pair around each range, or replace it with the second character's ([surround](#surround)) | delete, replace: the count-th pair |
 
 Split commands (change [039](../plans/changes/039-splits.md),
 [splits](#splits)): `vsplit` / `hsplit` split the focused view, the
@@ -352,7 +353,7 @@ count.
 `v` enters it, `v` or `esc` leaves it with the ranges kept; count,
 register prefix and pending keys work as in normal mode, and mode
 changes seal the history as always. Goto and `m m` extend there too;
-expand, shrink and the text objects replace the ranges as in normal mode. `d`, `A-d`, `y`, `p`, `P`, `R`,
+expand, shrink and the text objects replace the ranges as in normal mode, and surround edits them as in normal mode, staying in select mode. `d`, `A-d`, `y`, `p`, `P`, `R`,
 `space y/p/P` act on the ranges and return to normal mode first (as
 Helix); `i`, `a`, `o` enter insert mode as from normal; `x`, `%`, the
 selection commands, `u` and `U` stay in select mode.
@@ -389,6 +390,84 @@ shrink follow the same rule.
   the expand ones.
 - Plain objects need no tree and work in every file, inside strings and
   comments too.
+
+### Surround
+
+`m s <c>` (`surround_add`), `m d <c>` (`surround_delete`) and
+`m r <c> <d>` (`surround_replace`), Helix's keys (change
+[041](../plans/changes/041-surround.md)); `glyph-editor::surround`,
+the tag scan in `glyph-editor::tag`. Normal and select mode, select
+mode staying; insert mode does nothing (gaps only). Each is one undo
+step over all ranges; a read-only document refuses them before the
+character is read.
+
+| `<c>` | Pair |
+|---|---|
+| `(` `)`, `[` `]`, `{` `}`, `<` `>` | That bracket pair |
+| `t` | An HTML / XML tag; add and replace read it in the minibuffer |
+| `m` | Find only: the nearest enclosing `()`, `[]` or `{}`, as the `m` object |
+| any other character that is not alphanumeric, whitespace or control (`"` `'` `` ` `` `*` `_` `\|` …) | Itself on both sides |
+
+Other letters, digits and whitespace: `unknown surround character:
+<c>` (`m` too as a pair to add).
+
+- **Add.** The opener goes before each range and the closer after it;
+  a cursor wraps its grapheme. A line range (more than one grapheme,
+  from a line start to right after a line break, as `x` selects) with
+  a bracket or a tag gets the opener and closer on lines of their own
+  at its first line's indentation, every line with content one
+  `Document::indent_unit()` deeper (`x m s {` on `foo();` gives `{` /
+  `    foo();` / `}`), in the document's line ending; with another
+  character the pair stays inline, the closer before the trailing
+  break. Each range then covers its content and the new pair,
+  direction kept, so `m s ( m s [` nests outward; ranges are snapped
+  out to grapheme boundaries afterwards (a closer before a combining
+  mark joins it).
+- **Finding** (delete, replace): per range, the pair `m a <c>` would
+  select: brackets as the [text object](#text-objects) (nested same
+  pairs counted, a cursor on a bracket takes its pair), `m` the
+  smallest of the three kinds, other characters the quote rule on the
+  range's line generalised to any character, tags the
+  [tag scan](#tag-scan). A count `n` takes the `n`-th pair outward:
+  nesting levels for brackets, `m` and tags, the `n`-th character
+  before and after the range on its line otherwise; past the outermost
+  there is none. A range already covering a pair finds the one around
+  it, as `m a` does.
+- **Delete** removes both ends. An end left alone on its line (only
+  spaces and tabs besides it) takes the whole line with its break (on
+  a last line without one, the break before it), so `m d {` on a block
+  leaves no blank lines; the content keeps its indentation. **Replace**
+  puts the second character's pair in place of both ends and keeps the
+  layout. Ranges map through the change.
+- **Several ranges**: one transaction. Ranges finding the same pair
+  edit it once; ranges finding none stay. Ends of different pairs that
+  overlap (a quote closing one pair and opening the next) are `surround
+  pairs overlap`, nothing changed. No range finding one: `no
+  surrounding <name> here`, `<name>` `( pair` for brackets, `brackets`
+  for `m`, `tag` for `t`, else the character.
+- **Tags.** `m s t` and `m r <c> t` open the [prompt](#prompt) `tag: `;
+  `ret` wraps or replaces with `<input>` and `</name>`, `name` the
+  input up to its first whitespace (`m s t div class="x" ret` gives
+  `<div class="x">…</div>`). An empty input or a name not matching
+  `[A-Za-z_][A-Za-z0-9_.:-]*` is `not a tag name: <input>`. `m r t t`
+  starts the input with the found open tag's text without `<` `>`
+  (empty when ranges find different ones), so `ret` rewrites the open
+  tag with the edited input and the close tag with its name. The edit
+  is computed at `ret` from the text and selection then; the prompt
+  kind holds only the action (`TagAction::Add`, `Replace { find,
+  count }`). `m r t <d>` needs no prompt.
+- <a name="tag-scan"></a>**Tag scan** (plain text, no grammar, inside
+  strings too): reading forward from `scan_bound` before the range,
+  tag tokens start at `<`; `>` inside a quoted attribute value is
+  skipped. Self-closing tags, comments, `<!…>` declarations, CDATA,
+  `<?…?>` and a `<` without a name or `/name` after it are no
+  elements. A close tag closes the nearest open tag of its name (ASCII
+  case ignored), dropping the open tags between it as unclosed (HTML
+  `<li>`, `<p>`); a stray close tag is ignored. Elements complete
+  innermost first, so the first whose open tag ends at or before the
+  range's start and whose close tag starts at or after its end (or
+  whose tag holds a cursor) is the pair, and the scan stops at the
+  count-th.
 
 ### Indentation
 
@@ -462,7 +541,8 @@ in `(|)|`, dedent with two cursors in the same leading whitespace)
 gives way to the plain edit, so edits never overlap. It is applied
 unsealed, so `u` after typing `(abc` removes `(abc)` in one step.
 Pairing is plain text: strings and comments pair too, and there is no
-wrapping of a selection (insert mode has gaps only; surround is S27).
+wrapping of a selection (insert mode has gaps only; `m s` wraps, see
+[surround](#surround)).
 
 ## Registers
 
@@ -529,7 +609,8 @@ the last search pattern ([search](#search)); `is_register`. A command reads `Inv
 Change [022](../plans/changes/022-minibuffer-and-commands.md).
 `Editor::prompt()` is `Option<&Prompt>`: a `PromptKind` (`Command` for
 the `:` line, `Search(SearchKind)` for a [pattern](#search), `Quit {
-save }` for the quit question, `Recover` for the recovery offer), a
+save }` for the quit question, `Recover` for the recovery offer,
+`SurroundTag(TagAction)` for the tag of a [surround](#surround)), a
 label, the
 input and its cursor (a char index on a grapheme boundary, boundaries
 from `glyph_core::grapheme` over a `RopeSlice` of the input). It is an
@@ -553,7 +634,9 @@ works on a non-Latin layout. History: the last 100 accepted lines of
 the session (`HISTORY_LEN`), no blank lines and no repeat of the
 newest; `Editor::history()`. Pattern prompts keep their own history
 (`Editor::search_history()`) and `tab` does nothing there. Kept across
-sessions with S29.
+sessions with S29. The surround tag prompt keeps no history: `up`,
+`down` and `tab` do nothing, and `ret` makes the surround edit instead
+of running a line.
 
 **Typed commands** (`glyph_editor::typed`). `Editor::run_typed(line,
 now)` splits `name[!] [argument]`: the argument is everything after
@@ -851,6 +934,15 @@ register and keys (`Editor::pending`, shown by the status bar as
   `Invocation::char`. `esc`, a key with `C-` or `A-` and a key without
   printable text cancel the wait and are not run. Commands keep no
   state: the wait is input's, like the `"` prefix.
+- A command waiting for a second character (change
+  [041](../plans/changes/041-surround.md)): run with a `char_arg` and
+  without `Context::second_char_arg()`, it may call
+  `Context::wait_for_second_char()`; the pending input keeps the first
+  character too and shows it after the keys (`m r (`, `2 "a m r (`,
+  `surround_replace (` from the `:` line). The next key gives the
+  second as the first wait does, and the command runs again with both
+  (`Invocation::char`, `Invocation::second_char`); the same keys
+  cancel it.
 - A mode change, a focus change or `set_keymap` clears the pending
   input.
 
@@ -886,6 +978,7 @@ one (registry commands also run from the `:` line by name):
 | normal | `g g`, `G`, `g e` | `goto_file_start`, `goto_line`, `goto_last_line` |
 | normal | `m m` | `match_brackets` |
 | normal | `m i` / `m a` | `select_textobject_inner` / `select_textobject_around` |
+| normal | `m s`, `m d`, `m r` | `surround_add`, `surround_delete`, `surround_replace` ([surround](#surround), change [041](../plans/changes/041-surround.md)) |
 | normal | `A-o`, `A-up` / `A-i`, `A-down` | `expand_selection` / `shrink_selection` |
 | normal | `/` `?`, `n` / `N` | `search`, `rsearch`, `search_next` / `search_prev` |
 | normal | `*` / `A-*` | `search_selection_detect_word_boundaries` / `search_selection` |

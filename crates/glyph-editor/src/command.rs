@@ -66,6 +66,9 @@ pub struct Invocation {
     /// The character a command such as `find_next_char` acts on, once
     /// the key after it gave one.
     pub char: Option<char>,
+    /// The character after `char` for a command that takes two, such as
+    /// `surround_replace`.
+    pub second_char: Option<char>,
     /// When the input event that triggered the run arrived.
     pub now: Instant,
 }
@@ -77,6 +80,7 @@ impl Invocation {
             count: None,
             register: None,
             char: None,
+            second_char: None,
             now,
         }
     }
@@ -92,6 +96,7 @@ pub struct Context<'a> {
     count: Option<NonZeroUsize>,
     register: Option<char>,
     char: Option<char>,
+    second_char: Option<char>,
     now: Instant,
 }
 
@@ -107,6 +112,7 @@ impl<'a> Context<'a> {
             count: invocation.count,
             register: invocation.register,
             char: invocation.char,
+            second_char: invocation.second_char,
             now: invocation.now,
         }
     }
@@ -143,6 +149,23 @@ impl<'a> Context<'a> {
     pub fn wait_for_char(&mut self) {
         if let Some(name) = self.command {
             self.editor.wait_for_char(name, self.count, self.register);
+        }
+    }
+
+    #[must_use]
+    pub const fn second_char_arg(&self) -> Option<char> {
+        self.second_char
+    }
+
+    /// Makes the command, run with a `char_arg`, wait for one more key:
+    /// the character it types runs the command again with the same
+    /// count, register and `char_arg`, and that character as
+    /// `second_char_arg`. Does nothing for a typed command or without a
+    /// `char_arg`.
+    pub fn wait_for_second_char(&mut self) {
+        if let (Some(name), Some(first)) = (self.command, self.char) {
+            self.editor
+                .wait_for_second_char(name, self.count, self.register, first);
         }
     }
 

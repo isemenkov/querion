@@ -21,6 +21,7 @@ use crate::prompt::{Prompt, PromptKind};
 use crate::register::{CLIPBOARD, DEFAULT_REGISTER, SelectionTarget, is_register};
 use crate::search;
 use crate::select;
+use crate::surround;
 
 /// Where a paste goes relative to each range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -263,6 +264,7 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(motion::BUILTIN)
         .chain(search::BUILTIN)
         .chain(object::BUILTIN)
+        .chain(surround::BUILTIN)
         .chain(diagnostic::BUILTIN)
 }
 

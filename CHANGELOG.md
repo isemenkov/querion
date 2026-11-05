@@ -4,6 +4,20 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-11-05 (untagged)
+
+### Added
+
+- Surround: `m s <c>` wraps every selection in the pair of `<c>`,
+  `m d <c>` deletes the `<c>` pair around every selection and
+  `m r <c> <d>` replaces it with the `<d>` pair, each one undo step.
+  `<c>` is a bracket, a quote or other punctuation, `m` for the
+  nearest bracket pair, or `t` for an HTML or XML tag, whose name and
+  attributes are read in the minibuffer (`m r t t` renames a tag). A
+  count picks the pair further out. Wrapping whole lines in a bracket
+  or tag puts it on lines of its own around the indented lines, and
+  deleting a pair alone on its lines removes those lines.
+
 ## [0.2.0] - 2026-11-05 (untagged)
 
 ### Added

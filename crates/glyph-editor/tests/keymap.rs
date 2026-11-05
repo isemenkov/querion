@@ -47,7 +47,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .filter(|&name| name != "insert_register")
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 207);
+    assert_eq!(keymap.len(), 213);
 }
 
 #[test]
@@ -318,7 +318,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(110));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(113));
 }
 
 #[test]

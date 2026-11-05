@@ -20,7 +20,9 @@ mod register;
 mod request;
 mod search;
 mod select;
+mod surround;
 mod sync;
+mod tag;
 mod typed;
 mod view;
 
@@ -40,7 +42,7 @@ pub use mode::Mode;
 pub use picker::{
     CommandEntry, Item, Items, Picker, PickerId, PickerKind, RANK_CAP, Ranked, Row, Run, Target,
 };
-pub use prompt::{HISTORY_LEN, Prompt, PromptKind, SearchKind};
+pub use prompt::{HISTORY_LEN, Prompt, PromptKind, SearchKind, TagAction};
 pub use register::{
     BLACK_HOLE, CLIPBOARD, ClipText, DEFAULT_REGISTER, PRIMARY, Registers, SEARCH_REGISTER,
     SelectionTarget, is_register,

@@ -33,10 +33,11 @@ use crate::pairs;
 use crate::picker::{
     CommandEntry, Item, Items, KeyResult, Picker, PickerId, PickerKind, Ranked, Run, Target,
 };
-use crate::prompt::{self, Prompt, PromptKind, SearchKind};
+use crate::prompt::{self, Prompt, PromptKind, SearchKind, TagAction};
 use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Place, Request};
 use crate::search::{self, Hits};
+use crate::surround;
 use crate::sync::Synced;
 use crate::typed::{self, ArgKind};
 use crate::view::{View, ViewId};
@@ -1303,6 +1304,7 @@ impl Editor {
                     count,
                     register,
                     char: None,
+                    second_char: None,
                     now,
                 };
                 return self.run_entry(entry.run, invocation);
@@ -1691,6 +1693,17 @@ impl Editor {
         self.pending.wait_for_char(name, count, register);
     }
 
+    pub(crate) fn wait_for_second_char(
+        &mut self,
+        name: &'static str,
+        count: Option<NonZeroUsize>,
+        register: Option<char>,
+        first: char,
+    ) {
+        self.pending
+            .wait_for_second_char(name, count, register, first);
+    }
+
     pub(crate) fn set_sticky(&mut self, view: ViewId, sticky: Option<(Selection, Vec<usize>)>) {
         if let Some(v) = self.views.get_mut(&view) {
             v.sticky = sticky;
@@ -1746,7 +1759,9 @@ impl Editor {
         }
         if let Some(kind) = self.prompt.as_ref().map(|prompt| prompt.kind().clone()) {
             return match kind {
-                PromptKind::Command | PromptKind::Search(_) => self.line_key(press, now),
+                PromptKind::Command | PromptKind::Search(_) | PromptKind::SurroundTag(_) => {
+                    self.line_key(press, now)
+                }
                 PromptKind::Quit { save } => self.quit_key(press, save),
                 PromptKind::Recover => {
                     self.recover_key(press);
@@ -1760,6 +1775,7 @@ impl Editor {
                 count,
                 register,
                 char,
+                second_char,
             } => {
                 let result = self.run(
                     name,
@@ -1767,6 +1783,7 @@ impl Editor {
                         count,
                         register,
                         char,
+                        second_char,
                         now,
                     },
                 );
@@ -1975,7 +1992,14 @@ impl Editor {
         };
         let search = match *prompt.kind() {
             PromptKind::Search(kind) => Some(kind),
-            PromptKind::Command | PromptKind::Quit { .. } | PromptKind::Recover => None,
+            PromptKind::Command
+            | PromptKind::Quit { .. }
+            | PromptKind::Recover
+            | PromptKind::SurroundTag(_) => None,
+        };
+        let tag = match *prompt.kind() {
+            PromptKind::SurroundTag(action) => Some(action),
+            _ => None,
         };
         let history = if search.is_some() {
             search_history
@@ -1988,6 +2012,9 @@ impl Editor {
             KeyCode::Enter if plain => {
                 let line = prompt.input().to_owned();
                 self.prompt = None;
+                if let Some(action) = tag {
+                    return Some(self.accept_tag(action, &line, now));
+                }
                 if let Some(kind) = search {
                     prompt::remember(&mut self.search_history, &line);
                     return Some(self.accept_search(kind, &line, now));
@@ -2008,6 +2035,7 @@ impl Editor {
             KeyCode::Char('e') if ctrl => prompt.end(),
             KeyCode::Char('u') if ctrl => prompt.clear_to_start(),
             KeyCode::Char('w') if ctrl => prompt.delete_word_back(),
+            KeyCode::Up | KeyCode::Down | KeyCode::Tab if tag.is_some() => {}
             KeyCode::Up if plain => prompt.browse(history, true),
             KeyCode::Down if plain => prompt.browse(history, false),
             KeyCode::Tab if search.is_some() => {}
@@ -2024,6 +2052,22 @@ impl Editor {
             self.end_preview();
         }
         Some(Ok(()))
+    }
+
+    /// The tag prompt's line: the surround edit made with it, as a
+    /// command run.
+    fn accept_tag(
+        &mut self,
+        action: TagAction,
+        line: &str,
+        now: Instant,
+    ) -> Result<(), EditorError> {
+        let result = surround::tag_entered(
+            &mut Context::new(self, None, Invocation::new(now)),
+            action,
+            line,
+        );
+        self.after_command(result)
     }
 
     #[allow(clippy::unnecessary_wraps)]
@@ -2179,7 +2223,10 @@ impl Editor {
             return Ok(typed);
         }
         if let Some(prompt) = &mut self.prompt {
-            let line = matches!(prompt.kind(), PromptKind::Command | PromptKind::Search(_));
+            let line = matches!(
+                prompt.kind(),
+                PromptKind::Command | PromptKind::Search(_) | PromptKind::SurroundTag(_)
+            );
             let typed = line && printable(Some(text)).is_some();
             if typed {
                 let before = prompt.input().to_owned();
@@ -2334,6 +2381,7 @@ impl Editor {
                     count: waiting.count,
                     register: None,
                     char: None,
+                    second_char: None,
                     now,
                 };
                 let result = commands::paste_text(
@@ -3093,6 +3141,7 @@ mod tests {
             count: NonZeroUsize::new(3),
             register: Some('a'),
             char: None,
+            second_char: None,
             now: then,
         };
         assert_eq!(editor.run("record", invocation), Ok(()));

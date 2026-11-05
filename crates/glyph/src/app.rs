@@ -1111,7 +1111,10 @@ impl App {
             return;
         };
         let prompting = self.editor.prompt().is_some_and(|prompt| {
-            matches!(prompt.kind(), PromptKind::Command | PromptKind::Search(_))
+            matches!(
+                prompt.kind(),
+                PromptKind::Command | PromptKind::Search(_) | PromptKind::SurroundTag(_)
+            )
         });
         let allowed =
             self.editor.mode() == Mode::Insert || prompting || self.editor.picker().is_some();

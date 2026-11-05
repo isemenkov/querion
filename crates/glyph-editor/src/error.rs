@@ -49,6 +49,13 @@ pub enum EditorError {
     NoTextObject(&'static str),
     UnknownTextObject(char),
     NoLanguageServer,
+    UnknownSurround(char),
+    /// No range of the selection has the named pair around it.
+    NoSurround(String),
+    /// The pairs two ranges found share a character in different roles,
+    /// or one lies where another range's edit goes.
+    SurroundOverlap,
+    NotATagName(String),
 }
 
 impl fmt::Display for EditorError {
@@ -89,6 +96,10 @@ impl fmt::Display for EditorError {
             Self::NoTextObject(name) => write!(f, "no {name} here"),
             Self::UnknownTextObject(c) => write!(f, "unknown text object: {c}"),
             Self::NoLanguageServer => write!(f, "no language server for this file"),
+            Self::UnknownSurround(c) => write!(f, "unknown surround character: {c}"),
+            Self::NoSurround(name) => write!(f, "no surrounding {name} here"),
+            Self::SurroundOverlap => write!(f, "surround pairs overlap"),
+            Self::NotATagName(input) => write!(f, "not a tag name: {input}"),
         }
     }
 }
@@ -246,6 +257,16 @@ mod tests {
                 EditorError::NoLanguageServer,
                 "no language server for this file",
             ),
+            (
+                EditorError::UnknownSurround('w'),
+                "unknown surround character: w",
+            ),
+            (
+                EditorError::NoSurround("brackets".into()),
+                "no surrounding brackets here",
+            ),
+            (EditorError::SurroundOverlap, "surround pairs overlap"),
+            (EditorError::NotATagName("1a".into()), "not a tag name: 1a"),
         ];
         for (err, text) in cases {
             assert_eq!(err.to_string(), text);

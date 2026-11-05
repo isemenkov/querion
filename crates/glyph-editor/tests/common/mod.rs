@@ -113,6 +113,7 @@ pub(crate) fn run(editor: &mut Editor, command: &str, count: usize, now: Instant
         count: NonZeroUsize::new(count),
         register: None,
         char: None,
+        second_char: None,
         now,
     };
     editor

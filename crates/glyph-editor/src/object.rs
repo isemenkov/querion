@@ -339,18 +339,22 @@ fn paragraph(text: RopeSlice<'_>, range: Range, around: bool) -> Option<(usize, 
     Some((text.line_to_char(before), end))
 }
 
-fn one_char(text: RopeSlice<'_>, pos: usize, c: char) -> bool {
+pub(crate) fn one_char(text: RopeSlice<'_>, pos: usize, c: char) -> bool {
     pos < text.len_chars() && text.char(pos) == c && next_grapheme_boundary(text, pos) == pos + 1
 }
 
 /// Whether `range` is a cursor: a gap or one grapheme.
-fn is_cursor(text: RopeSlice<'_>, range: Range) -> bool {
+pub(crate) fn is_cursor(text: RopeSlice<'_>, range: Range) -> bool {
     range.is_empty() || next_grapheme_boundary(text, range.from()) >= range.to()
 }
 
 /// The positions of the brackets of the `pair` around `range`; a cursor
 /// on one of them takes that bracket and its match.
-fn pair_ends(text: RopeSlice<'_>, range: Range, pair: (char, char)) -> Option<(usize, usize)> {
+pub(crate) fn pair_ends(
+    text: RopeSlice<'_>,
+    range: Range,
+    pair: (char, char),
+) -> Option<(usize, usize)> {
     let bound = |pos, direction| motion::scan_bound(text, pos, direction, WHOLE_FILE_LIMIT);
     let pos = cursor::cursor_position(text, range);
     let on_cursor = is_cursor(text, range);
@@ -400,11 +404,21 @@ fn pair(
     pair_ends(text, range, pair).map(|ends| inside_or_around(ends, around))
 }
 
-/// The `quote` pair around `range` on its line: the nearest quote before
-/// the range and the nearest after it. A cursor on a quote pairs it with
-/// the next one when an even number of quotes come before it on the
-/// line, else with the one before. No escapes.
 fn quoted(text: RopeSlice<'_>, range: Range, quote: char, around: bool) -> Option<(usize, usize)> {
+    quote_ends(text, range, quote, 1).map(|ends| inside_or_around(ends, around))
+}
+
+/// The positions of the `count`-th `quote` pair around `range` on its
+/// line: the `count`-th quote before the range and the `count`-th after
+/// it. A cursor on a quote pairs it with the next one when an even number
+/// of quotes come before it on the line, else with the one before; that
+/// pair is the first. No escapes.
+pub(crate) fn quote_ends(
+    text: RopeSlice<'_>,
+    range: Range,
+    quote: char,
+    count: usize,
+) -> Option<(usize, usize)> {
     let line = cursor::line_of(text, range.from());
     let start = cursor::line_start(text, line);
     let end = cursor::line_content_end(text, line);
@@ -415,21 +429,24 @@ fn quoted(text: RopeSlice<'_>, range: Range, quote: char, around: bool) -> Optio
         .filter(|&at| one_char(text, at, quote))
         .collect();
     let pos = cursor::cursor_position(text, range);
-    let ends = match quotes.binary_search(&pos) {
+    let (open, close) = match quotes.binary_search(&pos) {
         Ok(idx) if is_cursor(text, range) => {
             if idx % 2 == 0 {
-                (pos, *quotes.get(idx + 1)?)
+                (idx, idx + 1)
             } else {
-                (quotes[idx - 1], pos)
+                (idx - 1, idx)
             }
         }
         _ => {
-            let open = *quotes.iter().rev().find(|&&at| at < range.from())?;
-            let close = *quotes.iter().find(|&&at| at >= range.to())?;
-            (open, close)
+            let before = quotes.partition_point(|&at| at < range.from());
+            let after = quotes.partition_point(|&at| at < range.to());
+            (before.checked_sub(1)?, after)
         }
     };
-    Some(inside_or_around(ends, around))
+    let extra = count.saturating_sub(1);
+    let open = open.checked_sub(extra)?;
+    let close = close.checked_add(extra)?;
+    Some((quotes[open], *quotes.get(close)?))
 }
 
 #[cfg(test)]
@@ -548,6 +565,18 @@ mod tests {
         });
         with("\"a\nb\"", |t| {
             assert_eq!(quoted(t, block(1), '"', false), None);
+        });
+    }
+
+    #[test]
+    fn quote_ends_take_a_count() {
+        with("* * *a* * *", |t| {
+            assert_eq!(quote_ends(t, block(5), '*', 1), Some((4, 6)));
+            assert_eq!(quote_ends(t, block(5), '*', 2), Some((2, 8)));
+            assert_eq!(quote_ends(t, block(5), '*', 3), Some((0, 10)));
+            assert_eq!(quote_ends(t, block(5), '*', 4), None);
+            assert_eq!(quote_ends(t, block(4), '*', 2), Some((2, 8)));
+            assert_eq!(quote_ends(t, block(6), '*', 2), Some((2, 8)));
         });
     }
 }

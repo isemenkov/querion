@@ -38,6 +38,16 @@ impl SearchKind {
     }
 }
 
+/// What the tag prompt of a surround command does with the tag typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagAction {
+    /// `m s t`: wraps every range in the tag.
+    Add,
+    /// `m r <find> t`: replaces the `count`-th pair of `find` around
+    /// every range with the tag.
+    Replace { find: char, count: usize },
+}
+
 /// What an open prompt asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromptKind {
@@ -51,6 +61,8 @@ pub enum PromptKind {
     /// Whether to restore the documents a crashed session left: `y`
     /// restores, `n` discards, `esc` keeps them for later.
     Recover,
+    /// The tag of a surround command: its name and attributes.
+    SurroundTag(TagAction),
 }
 
 /// One line of input read in the minibuffer: a label, the text typed after

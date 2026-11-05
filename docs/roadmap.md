@@ -63,3 +63,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [038](plans/changes/038-command-palette.md) | Command palette (S24) | implemented, check on Locus pending | 0.1.33 (untagged) |
 | [039](plans/changes/039-splits.md) | Splits (S25) | implemented, check on Locus pending | 0.1.34 (untagged) |
 | [040](plans/changes/040-auto-pairs.md) | Auto-pairs (S26) | implemented, check on Locus pending | 0.2.0 (untagged) |
+| [041](plans/changes/041-surround.md) | Surround (S27) | implemented, check on Locus pending | 0.2.1 (untagged) |
