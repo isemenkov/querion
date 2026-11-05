@@ -87,7 +87,7 @@ Goal: open a file in a window, move, insert, delete, undo/redo, save.
 | S21 | Syntax text objects | `glyph-syntax`, editor crate | Expand/shrink selection, function/class/argument objects, indent on newline; tests on a real small grammar |
 | S22 | LSP foundation | `glyph-lsp`; `lsp-types`, `serde_json`, `async-process` | Sans-io framing and request matching; spawn per `languages.toml`, process group killed on exit, restart with backoff; `didOpen`/`didChange`/`didSave`/`didClose`; UTF-8 offered first, UTF-16 fallback; diagnostics in pane and gutter; scripted fake-server tests, framing split at every byte |
 | S23 | Fuzzy picker | `glyph-ui`, `glyph`; `nucleo-matcher` (needs MPL-2.0) or own matcher, `ignore` | File picker honoring `.gitignore`, buffer picker; matching on a worker with query generation; stale results dropped |
-| S24 | Command palette and space menu | `glyph-ui` | Lists registry commands with current bindings |
+| S24 | Command palette | `glyph-ui` | Lists registry commands with current bindings. Space menu (keybinding help) skipped by the maintainer, 2026-11-05 |
 | S25 | Splits | Editor crate, `glyph-ui` | Layout tree of panes; one document in several views; split, close, focus commands |
 
 **Phase 2 exit:** full mutation run; risk review.

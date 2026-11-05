@@ -1,6 +1,7 @@
 #[allow(dead_code)]
 mod common;
 
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -9,8 +10,8 @@ use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{Key, KeyCode, Languages, Modifiers};
 use glyph_core::Rope;
 use glyph_editor::{
-    DocumentId, Editor, FileText, KeyPress, Keymap, Mode, PickerId, PickerKind, RANK_CAP, Ranked,
-    Request, picker,
+    CommandEntry, DocumentId, Editor, FileText, KeyPress, Keymap, Mode, PickerId, PickerKind,
+    PromptKind, RANK_CAP, Ranked, ReadOnly, Request, Run, Target, picker, typed_commands,
 };
 
 const ROOT: &str = "/w";
@@ -430,4 +431,276 @@ fn the_recovery_offer_waits_for_the_picker() {
     assert!(editor.prompt().is_none());
     keys(&mut editor, "esc");
     assert!(editor.prompt().is_some());
+}
+
+fn command_rows(editor: &Editor) -> Vec<(String, String)> {
+    let Some(picker) = editor.picker() else {
+        return Vec::new();
+    };
+    picker
+        .items()
+        .iter()
+        .map(|item| match &item.target {
+            Target::Command(entry) => (item.label.clone(), entry.keys.clone()),
+            other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
+fn keys_of(editor: &Editor, label: &str) -> String {
+    command_rows(editor)
+        .into_iter()
+        .find(|(name, _)| name == label)
+        .map_or_else(|| panic!("no {label}"), |(_, keys)| keys)
+}
+
+/// Types `query` into the open palette, ranks it, checks `query` is the
+/// best row and presses `ret`.
+fn choose(editor: &mut Editor, query: &str) -> Result<(), glyph_editor::EditorError> {
+    type_text(editor, query);
+    answer(editor);
+    assert_eq!(selected(editor).as_deref(), Some(query));
+    common::try_keys(editor, "ret")
+}
+
+fn pick(editor: &mut Editor, query: &str) {
+    keys(editor, "space ?");
+    choose(editor, query).unwrap_or_else(|err| panic!("{query}: {err}"));
+}
+
+#[test]
+fn space_question_lists_every_command_then_every_typed_one() {
+    let mut editor = editor();
+    keys(&mut editor, "space ?");
+    let labels: Vec<String> = command_rows(&editor).into_iter().map(|(l, _)| l).collect();
+    let registered: Vec<String> = editor
+        .registry()
+        .iter()
+        .map(|command| command.name.to_owned())
+        .collect();
+    let typed: Vec<String> = typed_commands()
+        .iter()
+        .map(|command| format!(":{}", command.name))
+        .collect();
+    assert_eq!(
+        labels.len(),
+        editor.registry().len() + typed_commands().len()
+    );
+    assert_eq!(labels[..registered.len()], registered[..]);
+    assert_eq!(labels[registered.len()..], typed[..]);
+    assert!(labels.contains(&"write".to_owned()) && labels.contains(&":write".to_owned()));
+    let entry = editor
+        .picker()
+        .and_then(|p| {
+            p.items()
+                .iter()
+                .find(|item| item.label == "command_palette")
+        })
+        .map(|item| item.target.clone());
+    assert_eq!(
+        entry,
+        Some(Target::Command(CommandEntry {
+            run: Run::Registered("command_palette"),
+            keys: "space ?".to_owned(),
+            doc: "Open the command palette.",
+        }))
+    );
+    assert_eq!(
+        editor.picker().map(|p| p.kind().clone()),
+        Some(PickerKind::Commands {
+            count: None,
+            register: None
+        })
+    );
+    assert_eq!(editor.take_requests(), []);
+}
+
+#[test]
+fn keys_are_every_binding_in_the_mode_in_key_order() {
+    let mut editor = editor();
+    keys(&mut editor, "space ?");
+    assert_eq!(keys_of(&editor, "file_picker"), "space f");
+    assert_eq!(keys_of(&editor, "move_line_down"), "j, down");
+    assert_eq!(keys_of(&editor, "expand_selection"), "A-o, A-up");
+    assert_eq!(keys_of(&editor, "normal_mode"), "esc");
+    assert_eq!(keys_of(&editor, "insert_newline"), "");
+    assert_eq!(keys_of(&editor, ":write"), ":w");
+    assert_eq!(keys_of(&editor, ":log"), "");
+    keys(&mut editor, "esc v space ?");
+    assert_eq!(keys_of(&editor, "normal_mode"), "v, esc");
+    assert_eq!(keys_of(&editor, "select_mode"), "");
+    assert_eq!(keys_of(&editor, "file_picker"), "space f");
+    let user = keymap::parse(
+        "[normal]\n\"space f\" = \"buffer_picker\"\n",
+        std::path::Path::new("keymap.toml"),
+    )
+    .unwrap_or_else(|err| panic!("{err:?}"));
+    let keymap = Keymap::resolve(&keymap::defaults(), &user, editor.registry())
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    keys(&mut editor, "esc esc");
+    editor.set_keymap(keymap);
+    keys(&mut editor, "space ?");
+    assert_eq!(keys_of(&editor, "file_picker"), "");
+    assert_eq!(keys_of(&editor, "buffer_picker"), "space b, space f");
+}
+
+#[test]
+fn typing_narrows_the_palette_on_names() {
+    let mut editor = editor();
+    keys(&mut editor, "space ?");
+    type_text(&mut editor, "palette");
+    let asked = rankings(&mut editor);
+    assert_eq!(asked.len(), 1);
+    answer_with(&mut editor, asked);
+    assert_eq!(rows(&editor), ["command_palette"]);
+    keys(&mut editor, "C-u");
+    type_text(&mut editor, "Open");
+    answer(&mut editor);
+    assert_eq!(rows(&editor), Vec::<String>::new());
+}
+
+#[test]
+fn ret_runs_the_command_and_closes_the_palette() {
+    let mut editor = editor();
+    let doc = open(&mut editor, "/w/a.rs", "abc\n");
+    pick(&mut editor, "select_all");
+    assert!(editor.picker().is_none());
+    assert_eq!(common::state(&editor), "#[abc\n|]#");
+    pick(&mut editor, "insert_mode");
+    assert_eq!(editor.mode(), Mode::Insert);
+    keys(&mut editor, "esc");
+    pick(&mut editor, "delete_selection");
+    pick(&mut editor, "undo");
+    assert_eq!(
+        editor.document(doc).map(|d| d.text().to_string()).ok(),
+        Some("abc\n".to_owned())
+    );
+}
+
+#[test]
+fn a_command_waiting_for_a_char_takes_the_next_key() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "abcxd\n");
+    pick(&mut editor, "find_next_char");
+    assert!(editor.picker().is_none());
+    keys(&mut editor, "x");
+    assert_eq!(common::state(&editor), "#[abcx|]#d\n");
+}
+
+#[test]
+fn the_count_and_register_go_to_the_chosen_command() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "a\nb\nc\nd\ne\n");
+    keys(&mut editor, "3 space ?");
+    assert_eq!(
+        editor.picker().map(|p| p.kind().clone()),
+        Some(PickerKind::Commands {
+            count: NonZeroUsize::new(3),
+            register: None
+        })
+    );
+    choose(&mut editor, "move_line_down").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(common::state(&editor), "a\nb\nc\n#[d|]#\ne\n");
+    pick(&mut editor, "move_line_down");
+    assert_eq!(common::state(&editor), "a\nb\nc\nd\n#[e|]#\n");
+    keys(&mut editor, "\" a space ?");
+    choose(&mut editor, "yank").unwrap_or_else(|err| panic!("{err}"));
+    let yanked = editor
+        .registers()
+        .get('a')
+        .map(|texts| texts[0].to_string());
+    assert_eq!(yanked.as_deref(), Some("e"));
+}
+
+#[test]
+fn typed_commands_run_at_once_or_open_the_line_for_their_argument() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "a\n");
+    keys(&mut editor, "i x esc");
+    pick(&mut editor, ":write");
+    assert!(matches!(
+        editor.take_requests().as_slice(),
+        [Request::Save { .. }]
+    ));
+    keys(&mut editor, "space ?");
+    assert_eq!(
+        choose(&mut editor, ":lsp-restart"),
+        Err(glyph_editor::EditorError::NoLanguageServer)
+    );
+    assert!(editor.picker().is_none());
+    assert_eq!(editor.history().count(), 0);
+    pick(&mut editor, ":open");
+    let prompt = editor
+        .prompt()
+        .map(|p| (p.kind().clone(), p.input().to_owned(), p.cursor()));
+    assert_eq!(prompt, Some((PromptKind::Command, "open ".to_owned(), 5)));
+    type_text(&mut editor, "b.rs");
+    keys(&mut editor, "ret");
+    assert_eq!(
+        editor.take_requests(),
+        [Request::Open {
+            path: PathBuf::from("b.rs")
+        }]
+    );
+    assert_eq!(editor.history().collect::<Vec<_>>(), ["open b.rs"]);
+}
+
+#[test]
+fn commands_opening_a_prompt_or_picker_open_it() {
+    let mut editor = editor();
+    pick(&mut editor, "command_mode");
+    assert_eq!(
+        editor.prompt().map(|p| p.kind().clone()),
+        Some(PromptKind::Command)
+    );
+    keys(&mut editor, "esc");
+    pick(&mut editor, "file_picker");
+    assert!(matches!(
+        editor.picker().map(|p| p.kind().clone()),
+        Some(PickerKind::Files { .. })
+    ));
+    assert!(matches!(
+        editor.take_requests().as_slice(),
+        [Request::ListFiles { .. }]
+    ));
+    keys(&mut editor, "esc");
+    pick(&mut editor, "command_palette");
+    let p = editor.picker().unwrap_or_else(|| panic!("closed"));
+    assert!(matches!(p.kind(), PickerKind::Commands { .. }));
+    assert_eq!(p.query(), "");
+}
+
+#[test]
+fn a_failing_command_returns_its_error_and_closes_the_palette() {
+    let mut editor = editor();
+    editor.open_file(
+        PathBuf::from("/w/a.bin"),
+        FileText {
+            read_only: Some(ReadOnly::Binary),
+            ..FileText::new(Rope::from_str("ab\n"))
+        },
+    );
+    keys(&mut editor, "space ?");
+    assert_eq!(
+        choose(&mut editor, "delete_selection"),
+        Err(glyph_editor::EditorError::ReadOnly(ReadOnly::Binary))
+    );
+    assert!(editor.picker().is_none());
+}
+
+#[test]
+fn esc_closes_the_palette_and_insert_mode_does_not_open_it() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "a\n");
+    keys(&mut editor, "space ? esc");
+    assert!(editor.picker().is_none());
+    assert_eq!(common::state(&editor), "#[a|]#\n");
+    editor.set_mode(Mode::Insert);
+    editor
+        .run(
+            "command_palette",
+            glyph_editor::Invocation::new(Instant::now()),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(editor.picker().is_none());
 }

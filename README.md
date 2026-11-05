@@ -25,8 +25,7 @@ exist; there is no editor to use yet. See [docs/roadmap.md](docs/roadmap.md).
 - **Programming support built in.** Tree-sitter highlighting and
   structural text objects, a built-in LSP client, fuzzy picker, splits.
 - **Discoverable.** Every action is a named command in a registry; a
-  space-prefixed menu and a command palette show commands with their
-  current bindings.
+  command palette shows commands with their current bindings.
 
 ## Non-goals
 

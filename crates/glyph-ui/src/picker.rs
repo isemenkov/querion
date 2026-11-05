@@ -1,6 +1,6 @@
 use glyph_core::RopeSlice;
-use glyph_core::grapheme::snap_to_grapheme_next;
-use glyph_editor::Editor;
+use glyph_core::grapheme::{snap_to_grapheme_next, snap_to_grapheme_prev};
+use glyph_editor::{CommandEntry, Editor, Items, Target};
 use glyph_render::{ColorSpan, Layer, Rect, TextRun};
 
 use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
@@ -12,12 +12,19 @@ const PROMPT: &str = "> ";
 const WIDTH_SHARE: f32 = 0.9;
 const MAX_CELLS: f32 = 120.0;
 const HEIGHT_SHARE: f32 = 0.7;
+const NAME_CELLS: usize = 32;
+const KEYS_CELLS: usize = 24;
+const GAP: &str = "  ";
 
 /// The open picker in a box centered over the panes: the query after
 /// `> ` with a bar caret and `<matched>/<total>` on the right, `…` after
 /// it while the list may still change, then the rows, the selected one on
 /// the selection color and matched chars in `picker-match`. A label
-/// wider than its row is cut from the left after a `…`.
+/// wider than its row is cut from the left after a `…`. A command row is
+/// a name column as wide as the longest name (at most `NAME_CELLS`), a
+/// keys column as wide as the longest keys (at most `KEYS_CELLS`) and the
+/// doc in what is left, cells too wide for their column cut at the right
+/// with `…`; keys and doc in the status text color.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Picker;
 
@@ -50,21 +57,39 @@ impl Picker {
             .max(0.0) as usize
     }
 
-    /// The row's label as drawn and the spans of its matched chars.
+    /// The cells a row has room for.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn label(
-        label: &str,
-        indices: &[u32],
-        frame_box: Rect,
-        frame: &Frame<'_>,
-    ) -> (String, Vec<ColorSpan>) {
-        let room = if frame.cell_width > 0.0 {
+    fn room(frame_box: Rect, frame: &Frame<'_>) -> usize {
+        if frame.cell_width > 0.0 {
             ((frame_box.width - 2.0 * PADDING.0) / frame.cell_width)
                 .floor()
                 .max(1.0) as usize
         } else {
             usize::MAX
-        };
+        }
+    }
+
+    /// The name and keys column widths of the command items.
+    fn columns(items: &Items) -> (usize, usize) {
+        let (name, keys) = items
+            .iter()
+            .filter_map(|item| match &item.target {
+                Target::Command(entry) => {
+                    Some((item.label.chars().count(), entry.keys.chars().count()))
+                }
+                Target::Path(_) | Target::Document(_) => None,
+            })
+            .fold((0, 0), |(name, keys), (n, k)| (name.max(n), keys.max(k)));
+        (name.min(NAME_CELLS), keys.min(KEYS_CELLS))
+    }
+
+    /// The row's label as drawn and the spans of its matched chars.
+    fn label(
+        label: &str,
+        indices: &[u32],
+        room: usize,
+        frame: &Frame<'_>,
+    ) -> (String, Vec<ColorSpan>) {
         let len = label.chars().count();
         let (shown, cut) = if len > room {
             let cut = snap_to_grapheme_next(RopeSlice::from(label), len - (room - 1));
@@ -93,6 +118,47 @@ impl Picker {
             })
             .collect();
         (shown, spans)
+    }
+
+    /// A command row: name, keys and doc in their columns, trailing
+    /// spaces cut.
+    fn command_row(
+        label: &str,
+        entry: &CommandEntry,
+        indices: &[u32],
+        (name_cells, keys_cells): (usize, usize),
+        room: usize,
+        frame: &Frame<'_>,
+    ) -> (String, Vec<ColorSpan>) {
+        let (name, kept) = cut_right(label, name_cells);
+        let mut spans: Vec<ColorSpan> = name
+            .char_indices()
+            .enumerate()
+            .filter(|(n, _)| {
+                *n < kept && u32::try_from(*n).is_ok_and(|n| indices.binary_search(&n).is_ok())
+            })
+            .map(|(_, (byte, c))| ColorSpan {
+                bytes: byte..byte + c.len_utf8(),
+                color: frame.theme.picker_match,
+            })
+            .collect();
+        let mut row = pad(name, name_cells);
+        row.push_str(GAP);
+        let rest = row.len();
+        row.push_str(&pad(cut_right(&entry.keys, keys_cells).0, keys_cells));
+        row.push_str(GAP);
+        let used = name_cells + keys_cells + 2 * GAP.len();
+        if let Some(doc_cells) = room.checked_sub(used).filter(|&cells| cells > 0) {
+            row.push_str(&cut_right(entry.doc, doc_cells).0);
+        }
+        row.truncate(row.trim_end().len());
+        if row.len() > rest {
+            spans.push(ColorSpan {
+                bytes: rest..row.len(),
+                color: frame.theme.status_foreground,
+            });
+        }
+        (row, spans)
     }
 
     /// The query's caret bar, before clipping.
@@ -139,11 +205,20 @@ impl Component for Picker {
             &format!("{}/{}{stale}", picker.matched(), picker.items().len()),
         );
         let rows = Self::rows(frame_box, frame.line_height);
+        let room = Self::room(frame_box, frame);
+        let columns = Self::columns(picker.items());
         for n in picker.scroll()..picker.scroll().saturating_add(rows).min(picker.len()) {
             let Some((item, indices)) = picker.row(n) else {
                 continue;
             };
-            let (shown, spans) = Self::label(&item.label, indices, frame_box, frame);
+            let (shown, spans) = match &item.target {
+                Target::Command(entry) => {
+                    Self::command_row(&item.label, entry, indices, columns, room, frame)
+                }
+                Target::Path(_) | Target::Document(_) => {
+                    Self::label(&item.label, indices, room, frame)
+                }
+            };
             lines.push_colored(n, RopeSlice::from(shown.as_str()), spans);
         }
     }
@@ -236,6 +311,28 @@ impl Component for Picker {
     }
 }
 
+/// `text` in at most `cells` chars, cut at the right with `…`, and how
+/// many of its chars are kept.
+fn cut_right(text: &str, cells: usize) -> (String, usize) {
+    let len = text.chars().count();
+    if len <= cells {
+        return (text.to_owned(), len);
+    }
+    if cells == 0 {
+        return (String::new(), 0);
+    }
+    let kept = snap_to_grapheme_prev(RopeSlice::from(text), cells - 1);
+    let mut shown: String = text.chars().take(kept).collect();
+    shown.push('…');
+    (shown, kept)
+}
+
+fn pad(mut text: String, cells: usize) -> String {
+    let len = text.chars().count();
+    text.extend(std::iter::repeat_n(' ', cells.saturating_sub(len)));
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,5 +345,16 @@ mod tests {
         assert_eq!(Picker::rows(frame_box(48.0), 20.0), 1);
         assert_eq!(Picker::rows(frame_box(68.0), 20.0), 2);
         assert_eq!(Picker::rows(frame_box(68.0), 0.0), 0);
+    }
+
+    #[test]
+    fn cells_are_cut_at_the_right() {
+        assert_eq!(cut_right("abc", 3), ("abc".to_owned(), 3));
+        assert_eq!(cut_right("abcd", 3), ("ab…".to_owned(), 2));
+        assert_eq!(cut_right("abcd", 1), ("…".to_owned(), 0));
+        assert_eq!(cut_right("abcd", 0), (String::new(), 0));
+        assert_eq!(cut_right("ae\u{301}x", 3), ("a…".to_owned(), 1));
+        assert_eq!(pad("ab".to_owned(), 4), "ab  ");
+        assert_eq!(pad("abc".to_owned(), 2), "abc");
     }
 }

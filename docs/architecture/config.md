@@ -216,7 +216,11 @@ u = ""
   drops `g h` and `g l`); a mode only the user file has is added.
 - The default keymap is `crates/glyph-config/src/default_keymap.toml`,
   built in with `include_str!` and parsed by the same code
-  (`keymap::defaults()`); a test proves it parses.
+  (`keymap::defaults()`); a test proves it parses. Its `space ?`
+  opens the command palette (change
+  [038](../plans/changes/038-command-palette.md)), which shows each
+  command's bindings of the resolved keymap in the canonical spelling
+  below.
 - `glyph-config` does not know the registry or `Mode`. `glyph-editor`'s
   `Keymap::resolve(defaults, user, &Registry)` merges, maps mode names
   to `Mode` and checks every command name; unknown ones are reported

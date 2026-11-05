@@ -524,13 +524,15 @@ do nothing.
 - **State.** `Picker { id, kind, query, items, walking, ranking,
   selection, scroll }`. `PickerId` comes from a per-editor counter,
   never reused, so answers for a closed picker are dropped. `kind` is
-  `Files { root }` or `Buffers`. `Item { label, target }` with
-  `Target::Path` (absolute) or `Target::Document`. `Items` keeps
+  `Files { root }`, `Buffers` or `Commands { count, register }`
+  (change [038](../plans/changes/038-command-palette.md)). `Item {
+  label, target }` with `Target::Path` (absolute), `Target::Document`
+  or `Target::Command(CommandEntry { run, keys, doc })`. `Items` keeps
   append-only chunks (`Arc<[Item]>`), so a copy for a worker is a few
   `Arc`s and indices stay valid while files stream in.
 - **Ranking.** `picker::rank(items, query, kind, cap)` (pure, on a
   worker): `nucleo_matcher` with path bonuses for files, the default
-  config for buffers; the query parsed as fzf atoms (words matched
+  config for buffers and commands; the query parsed as fzf atoms (words matched
   separately, `'` exact, `^` prefix, `$` suffix, `!` negation), smart
   case and smart normalization. Every item is scored; the best
   `RANK_CAP` (1000) are kept in order of score, then shorter label,
@@ -560,6 +562,26 @@ do nothing.
   counter); label the path relative to the working directory when
   under it, else the path, `[scratch]` without one, ` [+]` when
   modified.
+- **Commands** (`command_palette`, `space ?`, change
+  [038](../plans/changes/038-command-palette.md)). Every registry
+  command in name order, labelled by its name, then every `:` command
+  in table order as `:name`; only the label is matched, not the doc.
+  `keys` is computed when the palette opens: for a registry command
+  every sequence bound to it in the mode it opened in (select includes
+  what it inherits from normal), in key order, `, `-joined, in the
+  canonical spelling, empty when unbound; for a `:` command its
+  aliases as `:w`. `kind` keeps the count and register
+  `command_palette` was run with, so `3 space ?` then
+  `move_line_down` moves three lines. `ret` closes the palette (no
+  recovery offer in between), then `Run::Registered(name)` goes
+  through `Editor::run(name, Invocation { count, register, char: None,
+  now })`, as from its binding: a command that waits for a character
+  takes the next key, one that opens a prompt or picker opens it, the
+  run's error is returned from `Editor::key`. `Run::Typed { name,
+  needs_argument }` runs through `run_typed(name, now)` without joining
+  the `:` history, or, when the argument is required (`open`, `goto`,
+  `replace`), opens the `:` line holding `name ` with the caret after
+  it.
 - **Keys.** While a picker is open every key goes to it and the keymap
   is not used:
 
@@ -569,7 +591,7 @@ do nothing.
 | `backspace` `del`, `left` `right`, `home` / `C-a`, `end` / `C-e`, `C-u`, `C-w` | Edit the query as in the [prompt](#prompt); `backspace` on an empty query does nothing |
 | `down` / `C-n` / `tab`, `up` / `C-p` / `S-tab` | Next / previous row, wrapping |
 | `pagedown` / `pageup` | By the rows shown, stopping at the last / first row |
-| `ret` | Close and open the selected row: a path through `open_path` (shows the document open at it, else `Request::Open`), a document through `show_document` (`buffer closed` when it is gone); nothing without a row |
+| `ret` | Close and open the selected row: a path through `open_path` (shows the document open at it, else `Request::Open`), a document through `show_document` (`buffer closed` when it is gone), a command as under Commands; nothing without a row |
 | `esc` / `C-c` | Close |
 
 Control keys are also tried through the key's `fallback`. The scroll
@@ -769,6 +791,7 @@ one (registry commands also run from the `:` line by name):
 | normal | `y`, `p` / `P` | `yank`, `paste_after` / `paste_before` |
 | normal | `space y`, `space p` / `space P` | `yank_to_clipboard`, `paste_clipboard_after` / `paste_clipboard_before` |
 | normal | `space f` / `space b` | `file_picker` / `buffer_picker` ([pickers](#pickers), change [037](../plans/changes/037-fuzzy-picker.md)) |
+| normal | `space ?` | `command_palette` ([pickers](#pickers), change [038](../plans/changes/038-command-palette.md)) |
 | normal | `u` / `U` | `undo` / `redo` |
 | normal, insert | `C-s` | `write` |
 | normal | `:` | `command_mode` |
@@ -787,6 +810,9 @@ splits the undo step, as any command does.
 
 ## Discoverability
 
-A space-prefixed menu and a command palette list commands from the
-registry with their current bindings, so the keymap can be found from
-inside the editor.
+The command palette (`space ?`, change
+[038](../plans/changes/038-command-palette.md), [pickers](#pickers))
+lists every registry command with its current bindings and doc, and
+every `:` command with its aliases, so the keymap can be found from
+inside the editor. No space-prefixed keybinding help menu: skipped
+from step S24 of the [implementation plan](../implementation-plan.md).

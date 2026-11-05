@@ -121,6 +121,13 @@ picker's scroll offset; the selected row on the `selection` color,
 the chars the query matched in `picker-match` (color spans of the
 row's shaped line). A label wider than the row (in cells) is cut from
 the left after a `…`, at a grapheme boundary, so the file name stays.
+A command row (change [038](../plans/changes/038-command-palette.md))
+has three columns two cells apart: the name (matched chars in
+`picker-match`), as wide as the longest name among the palette's
+items up to 32 cells; the keys, as wide as the longest keys up to 24
+cells; the doc in the rest of the row, not drawn when no cell is left.
+A cell wider than its column is cut at the right with `…`; keys and
+doc are in the status text color.
 `caret` returns the bar while a picker is open and `EditorPane::caret`
 returns `None` then, so the input method follows the query. The
 picker's state (query, items, ranking, selection, scroll) lives in
@@ -135,7 +142,7 @@ picker's state (query, items, ranking, selection, scroll) lives in
 | `Scrollbar` | Thumb sized to the visible part; click and drag |
 | `StatusBar` | Mode, file, search hit count, position, encoding |
 | `Minibuffer` | Prompt line with input, or the message |
-| `Picker` | Fuzzy list over the panes: files and buffers (change 037); commands, symbols later |
+| `Picker` | Fuzzy list over the panes: files and buffers (change 037), commands (change 038); symbols later |
 | `Popup` | Hover, completion, signature help, positioned at a document point |
 | `TabBar` | Open buffers |
 

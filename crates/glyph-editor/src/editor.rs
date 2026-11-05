@@ -28,13 +28,15 @@ use crate::indent::IndentUnit;
 use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::keymap::Keymap;
 use crate::mode::Mode;
-use crate::picker::{Item, Items, KeyResult, Picker, PickerId, PickerKind, Ranked, Target};
+use crate::picker::{
+    CommandEntry, Item, Items, KeyResult, Picker, PickerId, PickerKind, Ranked, Run, Target,
+};
 use crate::prompt::{self, Prompt, PromptKind, SearchKind};
 use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Request};
 use crate::search::{self, Hits};
 use crate::sync::Synced;
-use crate::typed;
+use crate::typed::{self, ArgKind};
 use crate::view::{View, ViewId};
 
 /// Lines kept visible above and below the primary cursor, fewer in views
@@ -1048,6 +1050,48 @@ impl Editor {
         self.open_picker(PickerKind::Buffers, items, false);
     }
 
+    /// The command palette: every registered command in name order with
+    /// the keys bound to it in the current mode, then every `:` command
+    /// with its aliases. The chosen one gets `count` and `register`.
+    pub(crate) fn command_palette(&mut self, count: Option<NonZeroUsize>, register: Option<char>) {
+        if self.mode == Mode::Insert {
+            return;
+        }
+        let mut bound: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
+        for (keys, name) in self.keymap.bindings(self.mode) {
+            bound.entry(name).or_default().push(keys.to_string());
+        }
+        let registered = self.registry.iter().map(|command| Item {
+            label: command.name.to_owned(),
+            target: Target::Command(CommandEntry {
+                run: Run::Registered(command.name),
+                keys: bound
+                    .get(command.name)
+                    .map(|keys| keys.join(", "))
+                    .unwrap_or_default(),
+                doc: command.doc,
+            }),
+        });
+        let typed = typed::typed_commands().iter().map(|command| Item {
+            label: format!(":{}", command.name),
+            target: Target::Command(CommandEntry {
+                run: Run::Typed {
+                    name: command.name,
+                    needs_argument: matches!(command.args, ArgKind::Required(_)),
+                },
+                keys: command
+                    .aliases
+                    .iter()
+                    .map(|alias| format!(":{alias}"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                doc: command.doc,
+            }),
+        });
+        let items = registered.chain(typed).collect();
+        self.open_picker(PickerKind::Commands { count, register }, items, false);
+    }
+
     /// The path relative to the working directory when under it, else as
     /// it is; ` [+]` when modified.
     fn buffer_label(&self, doc: &Document) -> String {
@@ -1141,9 +1185,9 @@ impl Editor {
     }
 
     /// A key while a picker is open; the keymap is not used.
-    fn picker_key(&mut self, press: &KeyPress) {
+    fn picker_key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
         let Some(picker) = &mut self.picker else {
-            return;
+            return Ok(());
         };
         let mut result = picker.key(press.key);
         if result == KeyResult::Other {
@@ -1151,35 +1195,85 @@ impl Editor {
                 && let Some(text) = printable(press.text.as_deref())
             {
                 picker.insert(text);
-                return;
+                return Ok(());
             }
             if let Some(fallback) = press.fallback {
                 result = picker.key(fallback);
             }
         }
         match result {
-            KeyResult::Accept => self.accept_picker(),
+            KeyResult::Accept => return self.accept_picker(now),
             KeyResult::Close => self.close_picker(),
             KeyResult::Done | KeyResult::Other => {}
         }
+        Ok(())
     }
 
-    /// Opens the selected row's target and closes the picker; nothing
-    /// without a row.
-    fn accept_picker(&mut self) {
-        let Some(target) = self.picker.as_ref().and_then(Picker::target).cloned() else {
-            return;
+    /// Opens the selected row's target, or runs its command, and closes
+    /// the picker; nothing without a row.
+    ///
+    /// # Errors
+    ///
+    /// The command's own error.
+    fn accept_picker(&mut self, now: Instant) -> Result<(), EditorError> {
+        let Some(picker) = &self.picker else {
+            return Ok(());
         };
-        self.close_picker();
+        let Some(target) = picker.target().cloned() else {
+            return Ok(());
+        };
+        let (count, register) = match *picker.kind() {
+            PickerKind::Commands { count, register } => (count, register),
+            PickerKind::Files { .. } | PickerKind::Buffers => (None, None),
+        };
         match target {
-            Target::Path(path) => self.open_path(path),
+            Target::Command(entry) => {
+                self.picker = None;
+                let invocation = Invocation {
+                    count,
+                    register,
+                    char: None,
+                    now,
+                };
+                return self.run_entry(entry.run, invocation);
+            }
+            Target::Path(path) => {
+                self.close_picker();
+                self.open_path(path);
+            }
             Target::Document(id) => {
+                self.close_picker();
                 if self.show_document(id).is_err() {
                     self.set_message("buffer closed");
                 }
             }
         }
         self.scroll_to_cursor(self.focused);
+        Ok(())
+    }
+
+    /// A `:` command runs as if its name was typed on the `:` line,
+    /// without joining the history; one needing an argument opens the line
+    /// with its name typed instead.
+    fn run_entry(&mut self, run: Run, invocation: Invocation) -> Result<(), EditorError> {
+        match run {
+            Run::Registered(name) => self.run(name, invocation),
+            Run::Typed {
+                name,
+                needs_argument: false,
+            } => self.run_typed(name, invocation.now),
+            Run::Typed {
+                name,
+                needs_argument: true,
+            } => {
+                self.open_prompt(Prompt::with_input(
+                    PromptKind::Command,
+                    ":",
+                    format!("{name} "),
+                ));
+                Ok(())
+            }
+        }
     }
 
     /// Accepted `:` lines of this session, oldest first.
@@ -1435,8 +1529,7 @@ impl Editor {
     fn dispatch_key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
         self.message = None;
         if self.picker.is_some() {
-            self.picker_key(press);
-            return Ok(());
+            return self.picker_key(press, now);
         }
         if let Some(kind) = self.prompt.as_ref().map(|prompt| prompt.kind().clone()) {
             return match kind {

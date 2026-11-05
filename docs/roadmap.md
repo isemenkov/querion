@@ -60,3 +60,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [035](plans/changes/035-text-object-on-a-line-break.md) | Text object on a lone line break (fix to 033) | landed | 0.1.30 (untagged) |
 | [036](plans/changes/036-run-the-rust-analyzer-test.md) | Run the rust-analyzer test in CI (fix to 034) | landed | 0.1.31 (untagged) |
 | [037](plans/changes/037-fuzzy-picker.md) | Fuzzy picker (S23) | implemented, check on Locus pending | 0.1.32 (untagged) |
+| [038](plans/changes/038-command-palette.md) | Command palette (S24) | implemented, check on Locus pending | 0.1.33 (untagged) |

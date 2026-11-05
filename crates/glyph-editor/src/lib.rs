@@ -34,7 +34,9 @@ pub use indent::IndentUnit;
 pub use input::{INSERT_REGISTER, KeyPress, MAX_COUNT, Pending, REGISTER_PREFIX};
 pub use keymap::{Keymap, Lookup};
 pub use mode::Mode;
-pub use picker::{Item, Items, Picker, PickerId, PickerKind, RANK_CAP, Ranked, Row, Target};
+pub use picker::{
+    CommandEntry, Item, Items, Picker, PickerId, PickerKind, RANK_CAP, Ranked, Row, Run, Target,
+};
 pub use prompt::{HISTORY_LEN, Prompt, PromptKind, SearchKind};
 pub use register::{
     BLACK_HOLE, CLIPBOARD, ClipText, DEFAULT_REGISTER, PRIMARY, Registers, SEARCH_REGISTER,

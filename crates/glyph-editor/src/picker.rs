@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -31,6 +32,12 @@ pub enum PickerKind {
     Files { root: PathBuf },
     /// The open documents.
     Buffers,
+    /// Every registered and `:` command, given the count and register the
+    /// palette was opened with when chosen.
+    Commands {
+        count: Option<NonZeroUsize>,
+        register: Option<char>,
+    },
 }
 
 /// What choosing an item opens.
@@ -39,6 +46,29 @@ pub enum Target {
     /// An absolute path.
     Path(PathBuf),
     Document(DocumentId),
+    Command(CommandEntry),
+}
+
+/// A command palette row beside its label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandEntry {
+    pub run: Run,
+    /// The key sequences bound to it, or a `:` command's aliases,
+    /// `, `-joined; empty when none.
+    pub keys: String,
+    pub doc: &'static str,
+}
+
+/// How a palette row runs its command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Run {
+    Registered(&'static str),
+    /// A `:` command; one needing an argument opens the `:` line with its
+    /// name typed.
+    Typed {
+        name: &'static str,
+        needs_argument: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,12 +146,12 @@ pub struct Ranked {
 /// score, then shorter label, then item order. The query is fzf syntax as
 /// `nucleo_matcher` parses it: words matched separately, `'` exact, `^`
 /// prefix, `$` suffix, `!` negation; smart case and smart normalization.
-/// Files score with path bonuses.
+/// Files score with path bonuses; commands match on the name alone.
 #[must_use]
 pub fn rank(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> Ranked {
     let config = match kind {
         PickerKind::Files { .. } => Config::DEFAULT.match_paths(),
-        PickerKind::Buffers => Config::DEFAULT,
+        PickerKind::Buffers | PickerKind::Commands { .. } => Config::DEFAULT,
     };
     let mut matcher = Matcher::new(config);
     let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
@@ -586,6 +616,37 @@ mod tests {
         assert_eq!(labels, ["a", "b", "c", "-"]);
         assert_eq!(items.iter().count(), 3);
         assert!(Items::default().get(0).is_none());
+    }
+
+    fn commands(rows: &[(&str, &'static str)]) -> Items {
+        rows.iter()
+            .map(|(label, doc)| Item {
+                label: (*label).to_owned(),
+                target: Target::Command(CommandEntry {
+                    run: Run::Registered("x"),
+                    keys: "space q".to_owned(),
+                    doc,
+                }),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn commands_match_on_the_name_and_word_starts_win() {
+        let items = commands(&[
+            ("yank", "Copy the selections into the register."),
+            ("smell", "Moves."),
+            ("move_line_down", "Moves."),
+        ]);
+        let kind = PickerKind::Commands {
+            count: None,
+            register: None,
+        };
+        let found = rank(&items, "register", &kind, RANK_CAP);
+        assert_eq!((found.rows.len(), found.total), (0, 0));
+        assert_eq!(rank(&items, "space", &kind, RANK_CAP).total, 0);
+        let ranked = rank(&items, "ml", &kind, RANK_CAP);
+        assert_eq!(labels(&items, &ranked), ["move_line_down", "smell"]);
     }
 
     fn picker(labels: &[&str]) -> Picker {

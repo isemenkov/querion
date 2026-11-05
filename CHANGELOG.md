@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.33] - 2026-11-05 (untagged)
+
+### Added
+
+- Command palette (`space ?`): every command with its key bindings in
+  the current mode and a one-line description, then every `:` command
+  with its aliases. Typing narrows the list by fuzzy matching on the
+  name; `ret` runs the selected command with the count and register
+  typed before `space ?`. A `:` command that needs an argument opens
+  the `:` line with its name typed.
+
 ## [0.1.32] - 2026-11-05 (untagged)
 
 ### Added

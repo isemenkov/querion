@@ -445,6 +445,11 @@ fn file_picker(case: Case, labels: &[&str], done: bool, query: &str) -> Case {
         .unwrap_or_else(|| panic!("no ListFiles"));
     let labels = labels.iter().map(|label| (*label).to_owned()).collect();
     assert!(case.editor.picker_items(picker, labels, done));
+    rank_query(case, query)
+}
+
+/// `query` typed into the open picker and ranked as the binary ranks it.
+fn rank_query(mut case: Case, query: &str) -> Case {
     if !query.is_empty() {
         case.editor
             .insert_text(query, Instant::now())
@@ -514,4 +519,42 @@ fn the_picker_has_the_caret() {
     let caret = case.caret();
     assert!(caret.is_some());
     assert_snapshot!(caret.unwrap_or_default());
+}
+
+/// The command palette opened with `user` over the built-in keymap, then
+/// `query` typed and ranked.
+fn command_palette(case: Case, user: &str, query: &str) -> Case {
+    let mut case = case.with_picker();
+    let user = glyph_config::keymap::parse(user, std::path::Path::new("keymap.toml"))
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    let keymap = glyph_editor::Keymap::resolve(
+        &glyph_config::keymap::defaults(),
+        &user,
+        case.editor.registry(),
+    )
+    .unwrap_or_else(|err| panic!("{err:?}"));
+    case.editor.set_keymap(keymap);
+    case.editor
+        .run(
+            "command_palette",
+            glyph_editor::Invocation::new(Instant::now()),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    rank_query(case, query)
+}
+
+const MANY_KEYS: &str = "[normal]\n\"space a\" = \"search_selection\"\n\"space c\" = \"search_selection\"\n\"space d\" = \"search_selection\"\n\"space e\" = \"search_selection\"\n";
+
+#[test]
+fn command_palette_shows_names_keys_and_docs_in_columns() {
+    let case = Case::sized(CODE, None, (1000.0, 200.0));
+    let mut case = command_palette(case, MANY_KEYS, "search_sel");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn command_palette_in_a_narrow_window_leaves_the_doc_out() {
+    let case = Case::new(CODE, None);
+    let mut case = command_palette(case, "", "goto_l");
+    assert_snapshot!(case.snapshot(true));
 }

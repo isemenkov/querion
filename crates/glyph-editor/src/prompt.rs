@@ -91,6 +91,13 @@ impl Prompt {
         }
     }
 
+    /// With `input` typed, the cursor after it.
+    pub(crate) fn with_input(kind: PromptKind, label: impl Into<String>, input: String) -> Self {
+        let mut prompt = Self::new(kind, label);
+        prompt.set_input(input);
+        prompt
+    }
+
     #[must_use]
     pub const fn kind(&self) -> &PromptKind {
         &self.kind
