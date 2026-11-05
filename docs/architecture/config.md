@@ -87,6 +87,8 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `secondary-cursor` | other cursors | surface1 `#45475a` |
 | `status-background` | status bar | mantle `#181825` |
 | `status-foreground` | status bar text | subtext1 `#bac2de` |
+| `status-inactive-foreground` | status line text of a view without focus (change [039](../plans/changes/039-splits.md)) | overlay1 `#7f849c` |
+| `separator` | the 1 px line between side-by-side views (change 039) | surface0 `#313244` |
 | `error` | error diagnostics: underline, gutter sign (change [034](../plans/changes/034-lsp-foundation.md)) | red `#f38ba8` |
 | `warning` | warning diagnostics | yellow `#f9e2af` |
 | `info` | information diagnostics, and unknown severities | sky `#89dceb` |
@@ -220,7 +222,9 @@ u = ""
   opens the command palette (change
   [038](../plans/changes/038-command-palette.md)), which shows each
   command's bindings of the resolved keymap in the canonical spelling
-  below.
+  below. Its `C-w` rows (change [039](../plans/changes/039-splits.md))
+  split, close and move between views, each with a `C-w C-<key>` twin
+  so the Ctrl key can stay down.
 - `glyph-config` does not know the registry or `Mode`. `glyph-editor`'s
   `Keymap::resolve(defaults, user, &Registry)` merges, maps mode names
   to `Mode` and checks every command name; unknown ones are reported

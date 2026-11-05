@@ -2,7 +2,7 @@ use std::env;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, ExitStatus, Stdio};
 
-use glyph_editor::{Invocation, Mode, ReadOnly};
+use glyph_editor::{Invocation, Mode, Place, ReadOnly};
 use proptest::prelude::*;
 
 use super::*;
@@ -109,7 +109,7 @@ impl Setup {
     fn open(&mut self, name: &str, text: &str) -> DocumentId {
         let path = self.file(name, text);
         self.editor
-            .open_file(path, FileText::new(Rope::from_str(text)))
+            .open_file(path, FileText::new(Rope::from_str(text)), Place::Focused)
     }
 
     fn type_text(&mut self, text: &str) {
@@ -264,7 +264,7 @@ fn a_bom_document_is_written_without_the_bom() {
         encoding: Encoding::Utf8Bom,
         ..FileText::new(Rope::from_str("a"))
     };
-    let id = s.editor.open_file(path, file);
+    let id = s.editor.open_file(path, file, Place::Focused);
     s.type_text("b");
     s.sync(Instant::now());
     s.write();
@@ -370,7 +370,9 @@ fn the_snapshot_skips_read_only_documents() {
         read_only: Some(ReadOnly::Binary),
         ..FileText::new(Rope::from_str("a\0"))
     };
-    let id = s.editor.open_file(s.dir.path().join("bin"), file);
+    let id = s
+        .editor
+        .open_file(s.dir.path().join("bin"), file, Place::Focused);
     s.editor.mark_unsaved(id).ok();
     s.sync(Instant::now());
     assert!(s.recovery.entries.is_empty());
@@ -473,7 +475,11 @@ fn dead_session(root: &Path, texts: &[(Option<&Path>, &str)]) -> Arc<Shared> {
     let mut editor = Editor::with_builtin_commands();
     for (path, text) in texts {
         let id = match path {
-            Some(path) => editor.open_file(path.to_path_buf(), FileText::new(Rope::new())),
+            Some(path) => editor.open_file(
+                path.to_path_buf(),
+                FileText::new(Rope::new()),
+                Place::Focused,
+            ),
             None => editor.open_document(Rope::new(), None),
         };
         let entry = Entry {

@@ -7,13 +7,12 @@ background #1e1e2eff
 layer 0
   under 0.00 4.00 400.00 20.00 #313244ff
   under 8.00 4.00 33.60 20.00 #585b70ff
+  under 0.00 152.00 400.00 24.00 #181825ff
   text 0..2 at 8.00 4.00 clip 0.00 0.00 400.00 152.00 #cdd6f4ff
     0 "\tx 👩\u{200d}💻 y"
     1 ""
-layer 1
-  under 0.00 152.00 400.00 24.00 #181825ff
   text 2..3 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
     0 "NOR  [scratch]"
   text 3..4 at 274.40 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
     1 "1:1  UTF-8  LF"
-layer 2
+layer 1

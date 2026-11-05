@@ -7,6 +7,7 @@ background #1e1e2eff
 layer 0
   under 0.00 64.00 400.00 20.00 #313244ff
   under 8.00 64.00 8.40 20.00 #585b70ff
+  under 0.00 152.00 400.00 24.00 #181825ff
   text 0..8 at 8.00 4.00 clip 0.00 0.00 400.00 152.00 #cdd6f4ff
     27 "line 27"
     28 "line 28"
@@ -16,10 +17,8 @@ layer 0
     32 "line 32"
     33 "line 33"
     34 "line 34"
-layer 1
-  under 0.00 152.00 400.00 24.00 #181825ff
   text 8..9 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
     0 "NOR  [scratch]"
   text 9..10 at 266.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
     1 "31:1  UTF-8  LF"
-layer 2
+layer 1

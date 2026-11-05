@@ -87,11 +87,14 @@ it.
 - Invalid UTF-8 opens read-only `InvalidUtf8`, a NUL in the head
   read-only `Binary` (binary wins). Read-only documents refuse edits
   and saves; a lossy decode is never written back.
-- Results (`disk::Disk::opened`): the document opens in the focused
-  view and the unmodified scratch closes; a missing file opens empty
-  with the path and the message `new file`, and the first save creates
-  it; any other error is the message `cannot open <path>: <reason>` and
-  the scratch stays. A read-only file says `<name> is read-only:
+- Results (`disk::Disk::opened`): the document opens at the request's
+  `place` (change [039](../plans/changes/039-splits.md)): in the
+  focused view, where the unmodified scratch closes, or in a new view
+  split off the one the request names, made only now, so an error
+  leaves no empty split ([editing-model.md](editing-model.md#splits)).
+  A missing file opens empty with the path and the message `new file`,
+  and the first save creates it; any other error is the message
+  `cannot open <path>: <reason>` and the scratch stays. A read-only file says `<name> is read-only:
   <reason>`.
 - Stale save temps (change 024): `read` also lists the
   `.<name>.glyph-<pid>-<n>` files beside the file (the target of a

@@ -16,7 +16,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 76] = [
+const NAMES: [&str; 85] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -93,6 +93,15 @@ const NAMES: [&str; 76] = [
     "select_textobject_around",
     "file_picker",
     "buffer_picker",
+    "vsplit",
+    "hsplit",
+    "wclose",
+    "wonly",
+    "rotate_view",
+    "jump_view_left",
+    "jump_view_down",
+    "jump_view_up",
+    "jump_view_right",
 ];
 
 const PICKERS: [&str; 3] = ["file_picker", "buffer_picker", "command_palette"];
@@ -692,8 +701,10 @@ fn start(text: &str, seeds: &[usize]) -> Result<Editor, TestCaseError> {
         .collect();
     let selection = Selection::new(ranges, 0)?;
     let mut editor = Editor::with_builtin_commands();
+    let scratch = editor.focused_view().document();
     let doc = editor.open_document(rope, None);
     let view = editor.open_view(doc)?;
+    editor.close_document(scratch)?;
     editor.set_selection(view, selection)?;
     editor.set_mode(I);
     editor.run("normal_mode", Invocation::new(Instant::now()))?;
@@ -714,7 +725,8 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
                     EditorError::EmptyRegister(_)
                     | EditorError::OnlySelection
                     | EditorError::NoMatchingBracket
-                    | EditorError::NoSyntax,
+                    | EditorError::NoSyntax
+                    | EditorError::LastView,
                 ) => {}
                 result => result?,
             }
@@ -795,6 +807,11 @@ fn press(key: &str) -> KeyPress {
 }
 
 fn check(editor: &Editor) -> Result<(), TestCaseError> {
+    let mut leaves = editor.layout().leaves();
+    leaves.sort();
+    let views: Vec<_> = editor.views().map(|(id, _)| id).collect();
+    prop_assert_eq!(leaves, views);
+    prop_assert!(editor.layout().contains(editor.focused()));
     let rope = editor.focused_document().text();
     let text = rope.slice(..);
     let len = text.len_chars();

@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use glyph_core::{ChangeSet, Revision, Rope};
-use glyph_editor::{DocumentId, Editor, Encoding, FileText, Request};
+use glyph_editor::{DocumentId, Editor, Encoding, FileText, Place, Request};
 use log::{info, warn};
 
 use crate::file::{self, Loaded, SaveError, Stamp};
@@ -108,12 +108,13 @@ pub(crate) struct Disk {
 }
 
 impl Disk {
-    /// Shows a read file, or an empty new one for a missing file, in the
-    /// focused view; any other error becomes the message.
+    /// Shows a read file, or an empty new one for a missing file, at
+    /// `place`; any other error becomes the message.
     pub(crate) fn opened(
         &mut self,
         editor: &mut Editor,
         path: PathBuf,
+        place: Place,
         result: io::Result<Loaded>,
     ) {
         match result {
@@ -134,12 +135,12 @@ impl Disk {
                         name(&path)
                     ));
                 }
-                let document = editor.open_file(path, file);
+                let document = editor.open_file(path, file, place);
                 self.stamps.insert(document, Some(stamp));
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 info!("new file {}", path.display());
-                let document = editor.open_file(path, FileText::new(Rope::new()));
+                let document = editor.open_file(path, FileText::new(Rope::new()), place);
                 self.stamps.insert(document, None);
                 editor.set_message("new file");
             }
@@ -422,7 +423,7 @@ mod tests {
             fs::write(&path, contents).unwrap_or_else(|err| panic!("{err}"));
             let mut editor = Editor::with_builtin_commands();
             let mut disk = Disk::default();
-            disk.opened(&mut editor, path.clone(), file::read(&path));
+            disk.opened(&mut editor, path.clone(), Place::Focused, file::read(&path));
             Self { dir, editor, disk }
         }
 
@@ -618,7 +619,7 @@ mod tests {
         let path = dir.path().join("new.txt");
         let mut editor = Editor::with_builtin_commands();
         let mut disk = Disk::default();
-        disk.opened(&mut editor, path.clone(), file::read(&path));
+        disk.opened(&mut editor, path.clone(), Place::Focused, file::read(&path));
         assert_eq!(editor.message(), Some("new file"));
         assert_eq!(editor.focused_document().path(), Some(path.as_path()));
         let mut checks = disk.checks(&editor);
@@ -642,6 +643,7 @@ mod tests {
         disk.opened(
             &mut editor,
             dir.path().to_path_buf(),
+            Place::Focused,
             file::read(dir.path()),
         );
         let message = format!("cannot open {}: not a regular file", dir.path().display());
@@ -662,7 +664,7 @@ mod tests {
         fs::write(dir.path().join(&temp), "copy").unwrap_or_else(|err| panic!("{err}"));
         let mut editor = Editor::with_builtin_commands();
         let mut disk = Disk::default();
-        disk.opened(&mut editor, path.clone(), file::read(&path));
+        disk.opened(&mut editor, path.clone(), Place::Focused, file::read(&path));
         let message = format!("a.txt has a copy left by an interrupted save: {temp}");
         assert_eq!(editor.message(), Some(message.as_str()));
         assert!(dir.path().join(&temp).exists());
@@ -688,7 +690,7 @@ mod tests {
         fs::write(&path, b"a\0b").unwrap_or_else(|err| panic!("{err}"));
         let mut editor = Editor::with_builtin_commands();
         let mut disk = Disk::default();
-        disk.opened(&mut editor, path.clone(), file::read(&path));
+        disk.opened(&mut editor, path.clone(), Place::Focused, file::read(&path));
         assert_eq!(editor.message(), Some("bin is read-only: binary"));
     }
 

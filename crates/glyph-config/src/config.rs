@@ -86,6 +86,10 @@ pub struct Colors {
     pub secondary_cursor: Color,
     pub status_background: Color,
     pub status_foreground: Color,
+    /// The status line text of a view without focus.
+    pub status_inactive_foreground: Color,
+    /// The line between side-by-side views.
+    pub separator: Color,
     /// Diagnostic underlines and gutter signs by severity.
     pub error: Color,
     pub warning: Color,
@@ -109,6 +113,8 @@ impl Default for Colors {
             secondary_cursor: Color::rgb(0x45, 0x47, 0x5a),
             status_background: Color::rgb(0x18, 0x18, 0x25),
             status_foreground: Color::rgb(0xba, 0xc2, 0xde),
+            status_inactive_foreground: Color::rgb(0x7f, 0x84, 0x9c),
+            separator: Color::rgb(0x31, 0x32, 0x44),
             error: Color::rgb(0xf3, 0x8b, 0xa8),
             warning: Color::rgb(0xf9, 0xe2, 0xaf),
             info: Color::rgb(0x89, 0xdc, 0xeb),
@@ -183,6 +189,8 @@ pub struct UserColors {
     pub secondary_cursor: Option<Color>,
     pub status_background: Option<Color>,
     pub status_foreground: Option<Color>,
+    pub status_inactive_foreground: Option<Color>,
+    pub separator: Option<Color>,
     pub error: Option<Color>,
     pub warning: Option<Color>,
     pub info: Option<Color>,
@@ -204,6 +212,10 @@ impl UserColors {
             secondary_cursor: self.secondary_cursor.unwrap_or(below.secondary_cursor),
             status_background: self.status_background.unwrap_or(below.status_background),
             status_foreground: self.status_foreground.unwrap_or(below.status_foreground),
+            status_inactive_foreground: self
+                .status_inactive_foreground
+                .unwrap_or(below.status_inactive_foreground),
+            separator: self.separator.unwrap_or(below.separator),
             error: self.error.unwrap_or(below.error),
             warning: self.warning.unwrap_or(below.warning),
             info: self.info.unwrap_or(below.info),
@@ -306,7 +318,7 @@ mod tests {
 
     const FILE: &str = "/c/glyph/config.toml";
     const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `theme`, `colors`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         UserConfig::parse(source, Path::new(FILE)).map_err(|e| e.to_string())
@@ -337,6 +349,8 @@ mod tests {
             colors.secondary_cursor,
             colors.status_background,
             colors.status_foreground,
+            colors.status_inactive_foreground,
+            colors.separator,
             colors.error,
             colors.warning,
             colors.info,
@@ -357,6 +371,8 @@ mod tests {
                 "#45475aff",
                 "#181825ff",
                 "#bac2deff",
+                "#7f849cff",
+                "#313244ff",
                 "#f38ba8ff",
                 "#f9e2afff",
                 "#89dcebff",
@@ -396,6 +412,8 @@ mod tests {
             "secondary-cursor",
             "status-background",
             "status-foreground",
+            "status-inactive-foreground",
+            "separator",
             "error",
             "warning",
             "info",
@@ -420,6 +438,8 @@ mod tests {
                 colors.secondary_cursor,
                 colors.status_background,
                 colors.status_foreground,
+                colors.status_inactive_foreground,
+                colors.separator,
                 colors.error,
                 colors.warning,
                 colors.info,

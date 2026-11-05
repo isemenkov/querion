@@ -11,13 +11,13 @@ use std::time::{Duration, Instant};
 use glyph_config::{Color, Colors, Config};
 use glyph_core::Rope;
 use glyph_editor::{
-    Editor, Keymap, Mode, PasteError, Picker, PickerId, PromptKind, Request, SelectionTarget,
+    Editor, Keymap, Mode, PasteError, Picker, PickerId, Place, PromptKind, Request, SelectionTarget,
 };
 use glyph_render::{
     Drawn, Gpu, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
 };
 use glyph_ui::{
-    Compositor, EditorPane, FrameInput, Minibuffer, Picker as PickerBox, StatusBar, Theme,
+    Compositor, FrameInput, Minibuffer, Panes, Picker as PickerBox, Theme, Viewport as PaneViewport,
 };
 use log::{debug, info, warn};
 use wayland_client::Connection;
@@ -216,6 +216,8 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
         secondary_cursor: rgba(colors.secondary_cursor),
         status_background: rgba(colors.status_background),
         status_foreground: rgba(colors.status_foreground),
+        status_inactive_foreground: rgba(colors.status_inactive_foreground),
+        separator: rgba(colors.separator),
         error: rgba(colors.error),
         warning: rgba(colors.warning),
         info: rgba(colors.info),
@@ -225,9 +227,8 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
     }
 }
 
-/// The focused view shown by a pane, a status bar and the minibuffer.
-/// Without a file it
-/// shows the compiled-in sample as a scratch document; with one it keeps
+/// The views shown by the panes, each with its status line, above the
+/// minibuffer, with the picker over them. Without a file it shows the compiled-in sample as a scratch document; with one it keeps
 /// the empty scratch and queues the file's opening.
 fn start_editor(
     mut editor: Editor,
@@ -237,7 +238,10 @@ fn start_editor(
 ) -> (Editor, Compositor) {
     editor.set_keymap(keymap);
     if let Some(path) = file {
-        editor.request(Request::Open { path });
+        editor.request(Request::Open {
+            path,
+            place: Place::Focused,
+        });
     } else {
         let empty = editor.focused_view().document();
         let document = editor.open_document(Rope::from_str(&sample::text()), None);
@@ -247,8 +251,7 @@ fn start_editor(
         debug_assert!(closed.is_ok(), "{closed:?}");
     }
     let mut compositor = Compositor::new(theme);
-    compositor.push(Box::new(EditorPane::new(editor.focused())));
-    compositor.push(Box::new(StatusBar::new()));
+    compositor.push(Box::new(Panes::new()));
     compositor.push(Box::new(Minibuffer::new()));
     compositor.push(Box::new(PickerBox::new()));
     (editor, compositor)
@@ -268,6 +271,7 @@ enum Outcome {
     Fonts(Result<Box<TextSystem>, String>),
     Opened {
         path: PathBuf,
+        place: Place,
         result: io::Result<Loaded>,
     },
     Saved(SaveDone),
@@ -400,8 +404,12 @@ impl App {
             Outcome::Fonts(Err(message)) => {
                 self.fail(event_loop, format!("cannot load fonts: {message}"));
             }
-            Outcome::Opened { path, result } => {
-                self.disk.opened(&mut self.editor, path, result);
+            Outcome::Opened {
+                path,
+                place,
+                result,
+            } => {
+                self.disk.opened(&mut self.editor, path, place, result);
                 if std::mem::take(&mut self.opening)
                     && let Some(found) = self.held_offer.take()
                 {
@@ -828,7 +836,7 @@ impl App {
     fn requests(&mut self) {
         for request in self.editor.take_requests() {
             match request {
-                Request::Open { path } => self.open_file(&path),
+                Request::Open { path, place } => self.open_file(&path, place),
                 request @ Request::Save { .. } => {
                     let home = env::var_os("HOME");
                     if let Some(job) = self.disk.save(&mut self.editor, request, home.as_deref()) {
@@ -839,7 +847,7 @@ impl App {
                     self.quitting = Some(force || self.quitting.unwrap_or(false));
                 }
                 Request::OpenLog => match self.log.clone() {
-                    Some(path) => self.open_file(&path),
+                    Some(path) => self.open_file(&path, Place::Focused),
                     None => self.editor.set_message("no log file, logging to stderr"),
                 },
                 Request::SetSelection { target, text } => match self.clipboard.set(target, text) {
@@ -921,9 +929,9 @@ impl App {
         }
     }
 
-    /// Shows the document open at the resolved path, or reads the file on
-    /// a worker.
-    fn open_file(&mut self, typed: &std::path::Path) {
+    /// Shows the document open at the resolved path at `place`, or reads
+    /// the file on a worker.
+    fn open_file(&mut self, typed: &std::path::Path, place: Place) {
         let path = match paths::typed(typed, env::var_os("HOME").as_deref()) {
             Ok(path) => path,
             Err(err) => {
@@ -934,17 +942,24 @@ impl App {
             }
         };
         if let Some(document) = self.editor.document_at(&path) {
-            self.editor.show_document(document).ok();
+            if let Err(err) = self.editor.show_document_at(document, place) {
+                self.editor.set_message(err.to_string());
+            }
             return;
         }
         let failed = path.clone();
         let started = self.workers.blocking(
             move || {
                 let result = file_io::read(&path);
-                Outcome::Opened { path, result }
+                Outcome::Opened {
+                    path,
+                    place,
+                    result,
+                }
             },
             move |message| Outcome::Opened {
                 path: failed,
+                place,
                 result: Err(io::Error::other(message)),
             },
         );
@@ -979,7 +994,7 @@ impl App {
         event_loop.exit();
     }
 
-    /// Closing the window asks as `:quit` does; closing it again while
+    /// Closing the window asks as `:quit-all` does; closing it again while
     /// that question is open or a quit waits for saves exits at once.
     fn close_requested(&mut self, event_loop: &ActiveEventLoop) {
         let asking = self
@@ -992,7 +1007,7 @@ impl App {
             return;
         }
         let now = Instant::now();
-        if let Err(error) = self.editor.run_typed("quit", now) {
+        if let Err(error) = self.editor.run_typed("quit-all", now) {
             warn!("quit: {error}");
             self.editor.set_message(error.to_string());
         }
@@ -1122,8 +1137,13 @@ impl App {
             size: logical,
             cursor_visible,
         };
-        for (view, rows) in self.compositor.viewports(text, input) {
-            if let Err(error) = self.editor.set_view_height(view, rows) {
+        for PaneViewport {
+            view,
+            rows,
+            columns,
+        } in self.compositor.viewports(&self.editor, text, input)
+        {
+            if let Err(error) = self.editor.set_view_size(view, rows, columns) {
                 warn!("{error}");
             }
         }
@@ -1372,6 +1392,8 @@ mod tests {
             secondary_cursor: Color::rgba(6, 0, 0, 6),
             status_background: Color::rgba(7, 0, 0, 7),
             status_foreground: Color::rgba(8, 0, 0, 8),
+            status_inactive_foreground: Color::rgba(16, 0, 0, 16),
+            separator: Color::rgba(17, 0, 0, 17),
             error: Color::rgba(10, 0, 0, 10),
             warning: Color::rgba(11, 0, 0, 11),
             info: Color::rgba(12, 0, 0, 12),
@@ -1391,6 +1413,8 @@ mod tests {
                 secondary_cursor: Rgba::new(6, 0, 0, 6),
                 status_background: Rgba::new(7, 0, 0, 7),
                 status_foreground: Rgba::new(8, 0, 0, 8),
+                status_inactive_foreground: Rgba::new(16, 0, 0, 16),
+                separator: Rgba::new(17, 0, 0, 17),
                 error: Rgba::new(10, 0, 0, 10),
                 warning: Rgba::new(11, 0, 0, 11),
                 info: Rgba::new(12, 0, 0, 12),
@@ -1409,7 +1433,13 @@ mod tests {
         let path = PathBuf::from("/tmp/a.txt");
         let (mut editor, _) = start_editor(editor, keymap, Theme::default(), Some(path.clone()));
         assert_eq!(editor.focused_document().text().len_chars(), 0);
-        assert_eq!(editor.take_requests(), [Request::Open { path }]);
+        assert_eq!(
+            editor.take_requests(),
+            [Request::Open {
+                path,
+                place: Place::Focused
+            }]
+        );
     }
 
     #[test]
@@ -1421,6 +1451,7 @@ mod tests {
         assert_eq!(compositor.theme(), &Theme::default());
         assert!(!editor.keymap().is_empty());
         assert_eq!(editor.documents().count(), 1);
+        assert_eq!(editor.layout().leaves(), [editor.focused()]);
         let document = editor.focused_document();
         assert!(document.path().is_none());
         assert!(document.text().len_lines() > 300);

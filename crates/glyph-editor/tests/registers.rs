@@ -9,7 +9,8 @@ use glyph_config::keymap;
 use glyph_config::{Key, KeyCode, KeySequence};
 use glyph_core::Rope;
 use glyph_editor::{
-    Editor, EditorError, KeyPress, Keymap, MAX_HELD, Mode, PasteError, Request, SelectionTarget,
+    Editor, EditorError, KeyPress, Keymap, MAX_HELD, Mode, PasteError, Place, Request,
+    SelectionTarget,
 };
 
 const N: Mode = Mode::Normal;
@@ -549,7 +550,7 @@ fn a_read_only_document_refuses_a_paste() {
         encoding: glyph_editor::Encoding::Utf8,
         read_only: Some(glyph_editor::ReadOnly::InvalidUtf8),
     };
-    editor.open_file("/ro".into(), file);
+    editor.open_file("/ro".into(), file, Place::Focused);
     let result = try_keys(&mut editor, "p");
     assert!(
         matches!(result, Err(EditorError::ReadOnly(_))),
@@ -685,7 +686,7 @@ fn replace_with_yanked_is_refused_on_a_read_only_document() {
         encoding: glyph_editor::Encoding::Utf8,
         read_only: Some(glyph_editor::ReadOnly::InvalidUtf8),
     };
-    editor.open_file("/ro".into(), file);
+    editor.open_file("/ro".into(), file, Place::Focused);
     let result = try_keys(&mut editor, "R");
     assert!(
         matches!(result, Err(EditorError::ReadOnly(_))),

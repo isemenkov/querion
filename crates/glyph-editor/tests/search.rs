@@ -9,7 +9,7 @@ use glyph_config::keymap;
 use glyph_config::{Key, KeyCode, KeySequence};
 use glyph_core::{Range, Rope};
 use glyph_editor::{
-    DocumentId, Editor, EditorError, FileText, KeyPress, Keymap, Mode, PromptKind, ReadOnly,
+    DocumentId, Editor, EditorError, FileText, KeyPress, Keymap, Mode, Place, PromptKind, ReadOnly,
     Request, SearchKind,
 };
 
@@ -201,7 +201,7 @@ fn the_preview_scrolls_and_esc_scrolls_back() {
         .collect();
     let mut e = editor(&format!("#[l|]#{}", &text[1..]));
     let view = e.focused();
-    e.set_view_height(view, 10)
+    e.set_view_size(view, 10, 0)
         .unwrap_or_else(|err| panic!("{err}"));
     keys(&mut e, "/");
     typing(&mut e, "line 90");
@@ -496,7 +496,7 @@ fn a_read_only_document_refuses_replace_and_change() {
         read_only: Some(ReadOnly::Binary),
         ..FileText::new(Rope::from_str("ab"))
     };
-    e.open_file(PathBuf::from("/ro"), file);
+    e.open_file(PathBuf::from("/ro"), file, Place::Focused);
     keys(&mut e, "%");
     assert_eq!(
         try_line(&mut e, "s/a/b/"),
@@ -686,7 +686,7 @@ fn no_hits_without_whole_file_features() {
         rope.append(Rope::from_str(&chunk));
     }
     let mut e = editor("#[x|]#");
-    e.open_file(PathBuf::from("/big"), FileText::new(rope));
+    e.open_file(PathBuf::from("/big"), FileText::new(rope), Place::Focused);
     assert!(!e.focused_document().whole_file_features());
     keys(&mut e, "/");
     typing(&mut e, "ab");

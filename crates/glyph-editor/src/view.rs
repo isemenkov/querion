@@ -20,6 +20,9 @@ pub struct View {
     pub(crate) selection: Selection,
     pub(crate) top: usize,
     pub(crate) height: usize,
+    pub(crate) width: usize,
+    /// The editor's focus count when the view last got focus; 0 before.
+    pub(crate) focused_at: u64,
     /// The selection a vertical motion left and the grapheme column each
     /// of its ranges wants, kept while the selection stays that one.
     pub(crate) sticky: Option<(Selection, Vec<usize>)>,
@@ -36,6 +39,8 @@ impl View {
             selection: Selection::point(0),
             top: 0,
             height: 0,
+            width: 0,
+            focused_at: 0,
             sticky: None,
             expansions: None,
         }
@@ -79,5 +84,11 @@ impl View {
     #[must_use]
     pub const fn height(&self) -> usize {
         self.height
+    }
+
+    /// Text columns; 0 until the UI sets it.
+    #[must_use]
+    pub const fn width(&self) -> usize {
+        self.width
     }
 }

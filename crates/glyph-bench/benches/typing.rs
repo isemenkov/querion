@@ -17,7 +17,7 @@ use glyph_render::{
     Gpu, Layer, OffscreenTarget, Quad, Rect, Renderer, Scene, TextRun, TextSettings, TextSystem,
     Viewport,
 };
-use glyph_ui::{Compositor, EditorPane, FrameInput, Minibuffer, StatusBar, Theme};
+use glyph_ui::{Compositor, FrameInput, Minibuffer, Panes, Theme, Viewport as PaneViewport};
 use wgpu::{
     BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, CommandEncoderDescriptor,
     Extent3d, LoadOp, MapMode, Operations, PollType, RenderPassColorAttachment,
@@ -112,8 +112,7 @@ fn editor_and_compositor() -> (Editor, Compositor) {
     editor.open_view(document).expect("a view");
     editor.close_document(empty).expect("closed scratch");
     let mut compositor = Compositor::new(Theme::default());
-    compositor.push(Box::new(EditorPane::new(editor.focused())));
-    compositor.push(Box::new(StatusBar::new()));
+    compositor.push(Box::new(Panes::new()));
     compositor.push(Box::new(Minibuffer::new()));
     (editor, compositor)
 }
@@ -475,10 +474,15 @@ impl Typing {
             size: (self.size.0 as f32, self.size.1 as f32),
             cursor_visible: true,
         };
-        for (view, rows) in self.compositor.viewports(&self.text, input) {
+        for PaneViewport {
+            view,
+            rows,
+            columns,
+        } in self.compositor.viewports(&self.editor, &self.text, input)
+        {
             self.editor
-                .set_view_height(view, rows)
-                .expect("view height");
+                .set_view_size(view, rows, columns)
+                .expect("view size");
         }
         self.compositor.frame(&self.editor, &mut self.text, input)
     }

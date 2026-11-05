@@ -17,6 +17,15 @@ pub struct Frame<'a> {
     pub theme: &'a Theme,
 }
 
+/// A view's text area in whole lines and cells, for
+/// `Editor::set_view_size`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Viewport {
+    pub view: ViewId,
+    pub rows: usize,
+    pub columns: usize,
+}
+
 /// How much of the window a component asks for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Size {
@@ -35,10 +44,15 @@ pub enum Size {
 pub trait Component: fmt::Debug {
     fn size(&self, frame: &Frame<'_>) -> Size;
 
-    /// The view shown in `area` and how many whole lines of it fit, for
-    /// `Editor::set_view_height`.
-    fn viewport(&self, _area: Rect, _frame: &Frame<'_>) -> Option<(ViewId, usize)> {
-        None
+    /// Pushes the views this component shows in `area` with the lines
+    /// and cells that fit them.
+    fn viewports(
+        &self,
+        _editor: &Editor,
+        _area: Rect,
+        _frame: &Frame<'_>,
+        _out: &mut Vec<Viewport>,
+    ) {
     }
 
     /// How many picker rows fit `area`, for `Editor::set_picker_height`,

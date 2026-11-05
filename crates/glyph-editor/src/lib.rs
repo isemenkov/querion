@@ -8,6 +8,7 @@ mod error;
 mod indent;
 mod input;
 mod keymap;
+mod layout;
 mod line;
 mod mode;
 mod motion;
@@ -33,6 +34,7 @@ pub use error::EditorError;
 pub use indent::IndentUnit;
 pub use input::{INSERT_REGISTER, KeyPress, MAX_COUNT, Pending, REGISTER_PREFIX};
 pub use keymap::{Keymap, Lookup};
+pub use layout::{Area, Axis, Direction, Gaps, Layout};
 pub use mode::Mode;
 pub use picker::{
     CommandEntry, Item, Items, Picker, PickerId, PickerKind, RANK_CAP, Ranked, Row, Run, Target,
@@ -42,7 +44,7 @@ pub use register::{
     BLACK_HOLE, CLIPBOARD, ClipText, DEFAULT_REGISTER, PRIMARY, Registers, SEARCH_REGISTER,
     SelectionTarget, is_register,
 };
-pub use request::{PasteError, Request};
+pub use request::{PasteError, Place, Request};
 pub use search::{HIT_CAP, Hits};
 pub use sync::TextChange;
 pub use typed::{ArgKind, Line, TypedCommand, typed_commands};

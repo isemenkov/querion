@@ -84,10 +84,13 @@ commands. It builds on `glyph-core` for text and transactions,
   binary sets it for file outcomes, quit outcomes, the first startup
   config problem and errors returned by `key` and `insert_text`.
 - **Views.** `View`: its document, its selection, `top` (first
-  visible line) and `height` (visible lines, 0 until the UI sets it
-  with `Editor::set_view_height`), since change 015; since change 028
-  also the wanted column of vertical motions ([cursor
-  model](#cursor-model)). Two views of one
+  visible line) and `height` (visible lines, 0 until the UI sets it),
+  since change 015; since change 028 also the wanted column of
+  vertical motions ([cursor model](#cursor-model)); since change
+  [039](../plans/changes/039-splits.md) `width` (text columns, 0 until
+  set) and `focused_at`, the editor's focus count when it last got
+  focus. `Editor::set_view_size(view, rows, columns)` sets both sizes
+  from the layout each frame. Two views of one
   document scroll independently, and page down or "keep the cursor
   visible" run without a window.
 - **Scrolling.** After `apply`, `undo`, `redo`, `set_selection`,
@@ -103,8 +106,10 @@ commands. It builds on `glyph-core` for text and transactions,
   the rope keeps the file's breaks as they are.
 - **Always one view.** `Editor::new` opens an empty scratch document in
   a focused view; closing the last view (or the document of every
-  view) is an error. Closing the focused view focuses the newest
-  remaining one.
+  view) is an error. Closing the focused view focuses the view that
+  takes its space in the [layout](#splits) (change 039; before, the
+  newest remaining one), its cursors settled into the mode;
+  `close_document` removes its views one by one by the same rule.
 - **Edits.** `Editor::apply / undo / redo` take the view the edit comes
   from: that view gets the transaction's selection (or its own mapped),
   every other view on the document maps its selection through the
@@ -134,6 +139,52 @@ commands. It builds on `glyph-core` for text and transactions,
   target, seq }` since change 023 ([registers](#registers)); the
   language server requests since change 034 ([below](#language-servers));
   `ListFiles` and `RankPicker` since change 037 ([pickers](#pickers)).
+
+## Splits
+
+Change [039](../plans/changes/039-splits.md), module
+`glyph_editor::layout`. `Editor::layout()` is a `Layout`: a tree of
+view leaves and splits, `Axis::Vertical` (children side by side) or
+`Axis::Horizontal` (stacked), children sharing their parent's space
+equally. Its leaves are exactly the editor's views, each once; a split
+has at least two children and no child split of its own axis (it is
+merged into the parent). The editor changes views and tree only
+together.
+
+- **Split.** `Editor::split_view(axis)` adds a view of the focused
+  document with the focused view's selection, top line and size right
+  of (`Vertical`) or below (`Horizontal`) it and focuses it. In a
+  parent of that axis the new leaf is the next sibling (three `C-w v`
+  give three equal columns); otherwise the focused leaf becomes a
+  split of the two. `open_view` places its view as a vertical split.
+  When the focused view's size is known and a half would be under 2
+  rows (`Horizontal`) or 10 columns (`Vertical`), `no room to split
+  the view` and nothing changes; size 0 never refuses.
+- **Close.** `Layout::remove` drops a leaf; a split left with one
+  child is replaced by it. The view that takes the space is the last
+  leaf of the sibling before, else the first of the one after.
+  `close_other_views` keeps only the focused view. A pattern prompt's
+  preview of a closed view is dropped; the prompt stays.
+- **Geometry.** `Layout::areas(area, gaps)` gives each leaf an
+  integer `Area` in leaf order: siblings share the length less the
+  gaps in whole units, the remainder one unit each to the first; a
+  gap that does not fit is 0. Adjacent areas share their edges
+  exactly. The UI lays the panes out with it.
+- **Focus.** `focus_direction(direction)` looks at the views whose
+  area (over a 65 536-unit square, no gaps) starts where the focused
+  one ends towards `Left` / `Down` / `Up` / `Right` and overlaps it
+  across: the one focused last, else (never focused) the one with the
+  most overlap, the topmost or leftmost on a tie; nothing without
+  one. `focus_next` takes the next leaf in order, wrapping. Every
+  focus change seals as before.
+- **Open into a split.** `Request::Open { path, place }` with `Place {
+  Focused, Split { from, axis } }`; the binary passes `place` back to
+  `open_file(path, file, place)`, which splits off `from` (the focused
+  view once `from` is gone) when the text arrives, so a file that
+  fails to open leaves no empty split. A path already open is shown
+  in the new split at once (`show_document_at`). Without room the
+  request is not queued; if room is gone when the text arrives the
+  document stays open in no view with the message.
 
 ## Language servers
 
@@ -287,6 +338,14 @@ key bindings are in the [keymap](#keymap) section.
 | `expand_selection` | Each range becomes the smallest named syntax node strictly containing it (an equal node gives way to its parent); the selections it replaced are kept in the view while the selection stays the one it left and the text does not change (change [033](../plans/changes/033-syntax-text-objects.md)). Without a grammar: `no syntax tree for this file`; before the first parse: `the syntax tree is not ready yet`; an edited tree waiting for its re-parse is used as it is | steps |
 | `shrink_selection` | Back to the selection the last expand replaced; without one, each range becomes the first named child inside it of the smallest node covering it. Same errors | steps |
 | `select_textobject_inner`, `select_textobject_around` | Wait for a character, then select the [text object](#text-objects) around each range; ranges without one stay, and when no range has one: `no <object> here`; another character: `unknown text object: <c>` | |
+
+Split commands (change [039](../plans/changes/039-splits.md),
+[splits](#splits)): `vsplit` / `hsplit` split the focused view, the
+new one right / below; `wclose` closes it (`the last view cannot be
+closed` on the last); `wonly` closes every other view; `rotate_view`
+focuses the next view; `jump_view_left`, `jump_view_down`,
+`jump_view_up`, `jump_view_right` focus the neighbor. None takes a
+count.
 
 **Select mode** (change
 [027](../plans/changes/027-multiple-selections-and-select-mode.md)).
@@ -475,8 +534,10 @@ unless the mode is insert.
 |---|---|
 | `open` / `o` `<path>` | Show the document whose path is the path as written; else `Request::Open` (the binary resolves the path and shows a document already open there) |
 | `write` / `w` `[path]` | `write`; with a path `Save { rename: true }`; `!` sets `force` |
-| `quit` / `q` | `Quit { force: false }` with nothing modified, else the quit question; `!` → `Quit { force: true }` |
-| `write-quit` / `wq` | `write`, then `Quit`; `!` forces both |
+| `vsplit` / `vs` `[path]`, `hsplit` / `hs` `[path]` | Split the focused view, the new one right / below; with a path `open` into the new view (`Place::Split`) (change [039](../plans/changes/039-splits.md)) |
+| `quit` / `q` | With other views: close the focused one, its document staying open (change 039). On the last view: `Quit { force: false }` with nothing modified, else the quit question; `!` → `Quit { force: true }` |
+| `quit-all` / `qa` | As `quit` on the last view, whatever the views; closing the window runs it (change 039) |
+| `write-quit` / `wq` | `write`, then as `quit`; `!` forces both |
 | `log` | `Request::OpenLog` |
 | `recover` | `Request::ScanRecovery` (change [024](../plans/changes/024-crash-recovery.md)) |
 | `replace` / `s` `<d><regex><d><replacement>[<d>]` | [Replace](#search) in every range |
@@ -592,6 +653,7 @@ do nothing.
 | `down` / `C-n` / `tab`, `up` / `C-p` / `S-tab` | Next / previous row, wrapping |
 | `pagedown` / `pageup` | By the rows shown, stopping at the last / first row |
 | `ret` | Close and open the selected row: a path through `open_path` (shows the document open at it, else `Request::Open`), a document through `show_document` (`buffer closed` when it is gone), a command as under Commands; nothing without a row |
+| `C-v` / `C-s` | As `ret`, into a new view right of / below the focused one (`Place::Split`): a path queued or shown, a document shown at once; nothing on a command row or without a row (change [039](../plans/changes/039-splits.md)) |
 | `esc` / `C-c` | Close |
 
 Control keys are also tried through the key's `fallback`. The scroll
@@ -792,6 +854,9 @@ one (registry commands also run from the `:` line by name):
 | normal | `space y`, `space p` / `space P` | `yank_to_clipboard`, `paste_clipboard_after` / `paste_clipboard_before` |
 | normal | `space f` / `space b` | `file_picker` / `buffer_picker` ([pickers](#pickers), change [037](../plans/changes/037-fuzzy-picker.md)) |
 | normal | `space ?` | `command_palette` ([pickers](#pickers), change [038](../plans/changes/038-command-palette.md)) |
+| normal | `C-w v` / `C-w s` | `vsplit` / `hsplit` ([splits](#splits), change [039](../plans/changes/039-splits.md)); each `C-w` row also with the second key held with `C-` (`C-w C-v`) |
+| normal | `C-w q`, `C-w o`, `C-w w` | `wclose`, `wonly`, `rotate_view` |
+| normal | `C-w h` `j` `k` `l` | `jump_view_left`, `jump_view_down`, `jump_view_up`, `jump_view_right` |
 | normal | `u` / `U` | `undo` / `redo` |
 | normal, insert | `C-s` | `write` |
 | normal | `:` | `command_mode` |

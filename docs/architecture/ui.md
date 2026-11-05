@@ -5,8 +5,8 @@ research, "Custom-Drawing UI Component Architecture".
 
 ## Compositor
 
-- A stack of layers; higher layers draw on top (editor panes, then
-  status bar, then popups and pickers).
+- A stack of layers; higher layers draw on top (the panes with their
+  status lines, then the minibuffer, then popups and pickers).
 - Each frame (`Compositor::frame`, since change 015): layout, then
   every component pushes the text lines it shows, all of them are
   shaped in one `TextSystem::shape_visible` call (a run names lines of
@@ -17,13 +17,15 @@ research, "Custom-Drawing UI Component Architecture".
   `Fill` takes the rest; `Overlay` (change
   [037](../plans/changes/037-fuzzy-picker.md)) gets that same fill area
   without taking space from it and places its own box inside, drawing
-  nothing when it has nothing to show. The status bar is one line plus 2 px above and below; the
-  pane gets the rest, `floor((height − 4 px) / line height)` whole
-  lines. A window shorter than the status bar shows only the bar,
-  clipped. A layout tree comes with splits (S25).
-- Viewport height: `Compositor::viewports` gives each pane's view and
-  its whole lines; the binary passes them to `Editor::set_view_height`
-  before building the frame, so `glyph-ui` stays read-only. In the same
+  nothing when it has nothing to show. Since change
+  [039](../plans/changes/039-splits.md) the fill goes to `Panes`, which
+  lays out the editor's [layout tree](editing-model.md#splits) inside
+  it ([panes](#panes)).
+- Viewport size: `Compositor::viewports(editor, …)` gives every view a
+  component shows with its whole lines and text columns (`Viewport {
+  view, rows, columns }`, columns since change 039); the binary passes
+  them to `Editor::set_view_size` before building the frame, so
+  `glyph-ui` stays read-only. In the same
   way `Compositor::picker_rows` gives the rows the picker box has room
   for, passed to `Editor::set_picker_height` (change 037).
 - Input: keyboard goes to the focused component (normally the editor
@@ -33,8 +35,9 @@ research, "Custom-Drawing UI Component Architecture".
 
 ## Component trait
 
-`size` (intrinsic size for layout), `viewport` (a pane's view and
-lines), `lines` (text to shape), `render` (quads and text runs into
+`size` (intrinsic size for layout), `viewports` (the views shown and
+their lines and columns, given the editor since change 039), `lines`
+(text to shape), `render` (quads and text runs into
 one `Layer`, with the lines shaped), all taking a `Frame` (window
 size, line height, cell width, cursor visibility, theme). `render`
 is split from `lines` because x positions exist only after the shared
@@ -66,6 +69,12 @@ end cursor), insert-mode 2 px bar over the text; primary and other
 cursors in two colors; no cursor while the blink hides it. Cursor
 places come from `glyph_editor::cursor_position`, x from `Carets`. No
 horizontal scroll yet: a cursor past the right edge is not shown.
+Since change 039 a pane has a `focused` flag; an unfocused pane draws
+text, highlights, hits, diagnostics and selections, but no current
+line, and every cursor as a block in `secondary-cursor` that does not
+blink, whatever the mode. `caret` comes from the focused pane only.
+Text columns (`EditorPane::columns`) are whole cells right of the left
+padding and the sign column.
 
 Diagnostics (change [034](../plans/changes/034-lsp-foundation.md)):
 the pane has a sign column left of the text for a document with a
@@ -80,7 +89,8 @@ column is part of `EditorPane`, not a component of its own: the
 compositor lays out only docked rows and the fill, so a side-by-side
 `Gutter` waits for the layout tree (line numbers with S30).
 
-`StatusBar` (since change 015): left the mode (`NOR` / `SEL` /
+`StatusBar` (since change 015; one per view since change 039,
+`StatusBar::new(view)`, `texts(editor, view)`): left the mode (`NOR` / `SEL` /
 `INS`, `SEL` since change 027), the
 file name (`[scratch]` without a path), `[+]` when the document is
 modified and `[RO]` when it is read-only (change 021); right the
@@ -95,9 +105,29 @@ more than one range the primary's place and the range count (`2/5`,
 1-based, since change 027), then `line:column` of the primary cursor (1-based, column in graphemes),
 the encoding (`UTF-8` / `UTF-8 BOM`, change 021) and `LF` / `CRLF`,
 for the focused view. Since change 022 the message is in the
-minibuffer row below.
+minibuffer row below. The line of a view without focus shows only the
+file name with `[+]` and `[RO]` on the left and its own primary
+`line:column` on the right, in `status-inactive-foreground` on
+`status-background`.
 
-`Minibuffer` (since change 022): one row under the status bar, line
+### Panes
+
+`Panes` (change [039](../plans/changes/039-splits.md)), `Size::Fill`,
+in place of a single pane and status bar. Each frame it floors the
+fill area to whole logical pixels and lays it out with
+`editor.layout().areas(fill, Gaps { vertical: 1, horizontal: 0 })`;
+the remainder pixels go to the first panes. In each area the view's
+`EditorPane` takes the top and its `StatusBar` the bottom row (line
+height plus 4 px); an area shorter than that is all status line,
+clipped, and the text gets 0 rows. A 1 px quad in `separator` fills
+each vertical gap over the panes' full height, status lines included;
+stacked panes have no gap, the status line between them separates
+them. With one view the quads and text runs are those of the single
+pane and status bar before, in one layer. The picker overlay is
+centered over the whole fill area, status lines included. Each pane
+shapes its own visible lines.
+
+`Minibuffer` (since change 022): one row under the panes, line
 height plus 4 px, on the window background. While a prompt is open it
 shows the label (`:` or the quit question) and the input with a 2 px
 bar caret in the cursor color; otherwise the editor's message, until
@@ -137,16 +167,17 @@ picker's state (query, items, ranking, selection, scroll) lives in
 
 | Component | Shows |
 |---|---|
-| `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits; the diagnostic sign column (change 034) |
+| `Panes` | Every view of the layout tree, each an `EditorPane` over its `StatusBar`, separators between side-by-side ones (change 039) |
+| `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits; the diagnostic sign column (change 034); drawn by `Panes` |
 | `Gutter` | Line numbers, diagnostic and mark signs (signs drawn by `EditorPane` until the layout tree) |
 | `Scrollbar` | Thumb sized to the visible part; click and drag |
-| `StatusBar` | Mode, file, search hit count, position, encoding |
+| `StatusBar` | One view's status line: mode, file, search hit count, position, encoding; file and position when unfocused |
 | `Minibuffer` | Prompt line with input, or the message |
 | `Picker` | Fuzzy list over the panes: files and buffers (change 037), commands (change 038); symbols later |
 | `Popup` | Hover, completion, signature help, positioned at a document point |
 | `TabBar` | Open buffers |
 
-Splits are a layout tree of `EditorPane`s.
+Splits are the editor's layout tree, drawn by `Panes` (change 039).
 
 ## Theme
 
@@ -156,7 +187,9 @@ Colors from the theme file named by `config.toml`'s `theme` with its
 [032](../plans/changes/032-tree-sitter-highlighting.md)): background,
 foreground, current line, selection, search hit (change
 [031](../plans/changes/031-search-and-replace.md)), primary and other
-cursor, status bar background and foreground, the four diagnostic
+cursor, status bar background and foreground, the dimmed status
+foreground of unfocused views and the split separator (change 039),
+the four diagnostic
 severities (`Theme::severity`, change 034), and `syntax`, highlight
 names to text colors. `Theme::syntax_color(name)` takes the longest
 dotted prefix the table has (`function.method`, else `function`);

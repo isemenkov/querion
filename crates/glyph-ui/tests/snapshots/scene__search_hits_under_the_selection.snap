@@ -12,14 +12,13 @@ layer 0
   under 8.00 24.00 16.80 20.00 #f9e2af33
   under 8.00 4.00 16.80 20.00 #9399b240
   under 16.40 4.00 8.40 20.00 #585b70ff
+  under 0.00 152.00 400.00 24.00 #181825ff
   text 0..3 at 8.00 4.00 clip 0.00 0.00 400.00 152.00 #cdd6f4ff
     0 "ab ab ab"
     1 "ab"
     2 ""
-layer 1
-  under 0.00 152.00 400.00 24.00 #181825ff
   text 3..4 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
     0 "NOR  a.txt"
   text 4..5 at 232.40 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
     1 "1/4  1:2  UTF-8  LF"
-layer 2
+layer 1

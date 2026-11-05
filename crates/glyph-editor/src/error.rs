@@ -13,6 +13,8 @@ pub enum EditorError {
     UnknownDocument(DocumentId),
     UnknownView(ViewId),
     LastView,
+    /// A split of the focused view would leave a half too small to read.
+    NoRoom,
     UnknownCommand(String),
     DuplicateCommand(&'static str),
     SelectionOutOfBounds {
@@ -55,6 +57,7 @@ impl fmt::Display for EditorError {
             Self::UnknownDocument(id) => write!(f, "document {id} does not exist"),
             Self::UnknownView(id) => write!(f, "view {id} does not exist"),
             Self::LastView => write!(f, "the last view cannot be closed"),
+            Self::NoRoom => write!(f, "no room to split the view"),
             Self::UnknownCommand(name) => write!(f, "no command named {name}"),
             Self::DuplicateCommand(name) => {
                 write!(f, "a command named {name} is already registered")
@@ -134,6 +137,7 @@ mod tests {
             ),
             (EditorError::UnknownView(ViewId(4)), "view 4 does not exist"),
             (EditorError::LastView, "the last view cannot be closed"),
+            (EditorError::NoRoom, "no room to split the view"),
             (
                 EditorError::UnknownCommand("move_up".into()),
                 "no command named move_up",

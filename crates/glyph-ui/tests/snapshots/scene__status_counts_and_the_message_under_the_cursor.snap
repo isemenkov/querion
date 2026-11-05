@@ -10,6 +10,7 @@ layer 0
   under 45.60 22.00 33.60 2.00 #f9e2afff
   under 54.00 42.00 33.60 2.00 #f38ba8ff
   under 62.40 42.00 8.40 2.00 #94e2d5ff
+  under 0.00 152.00 400.00 24.00 #181825ff
   text 0..4 at 20.40 4.00 clip 0.00 0.00 400.00 152.00 #cdd6f4ff
     0 "fn main() {"
     1 "    body();"
@@ -19,12 +20,10 @@ layer 0
     0 "●"
   text 5..6 at 8.00 24.00 clip 0.00 0.00 400.00 152.00 #f38ba8ff
     1 "●"
-layer 1
-  under 0.00 152.00 400.00 24.00 #181825ff
   text 6..7 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
     0 "NOR  main.rs"
   text 7..8 at 215.60 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
     1 "E2 W1  1:1  UTF-8  LF"
-layer 2
+layer 1
   text 8..9 at 8.00 178.00 clip 0.00 176.00 400.00 24.00 #cdd6f4ff
     0 "error: first (rustc)"

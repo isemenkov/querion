@@ -6,14 +6,14 @@ use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{KeySequence, Languages};
 use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
-use glyph_editor::{Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Request, ViewId};
+use glyph_editor::{Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Place, Request};
 use glyph_render::{Quad, Rect, Rgba, Scene, ShapedLine, TextSettings, TextSystem};
-use glyph_ui::{Compositor, EditorPane, FrameInput, Minibuffer, Picker, StatusBar, Theme};
+use glyph_ui::{Compositor, FrameInput, Minibuffer, Panes, Picker, Theme, Viewport};
 
 pub(crate) const SIZE: (f32, f32) = (400.0, 200.0);
 
-/// An editor showing one document through a pane, a status bar and the
-/// minibuffer.
+/// An editor showing its views through the panes and the minibuffer,
+/// one document in one view to start with.
 pub(crate) struct Case {
     pub(crate) editor: Editor,
     compositor: Compositor,
@@ -59,26 +59,24 @@ impl Case {
     ) -> Self {
         let scratch = editor.focused_view().document();
         let doc = editor.open_document(Rope::from_str(text), path.map(PathBuf::from));
-        let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+        editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
         editor
             .close_document(scratch)
             .unwrap_or_else(|err| panic!("{err}"));
-        Self::show(editor, view, size, theme)
+        Self::show(editor, size, theme)
     }
 
     /// Opens `file` as `glyph` does a file from disk.
     pub(crate) fn file(file: FileText, path: &str) -> Self {
         let mut editor = Editor::with_builtin_commands();
         editor.set_languages(without_servers());
-        editor.open_file(PathBuf::from(path), file);
-        let view = editor.focused();
-        Self::show(editor, view, SIZE, Theme::default())
+        editor.open_file(PathBuf::from(path), file, Place::Focused);
+        Self::show(editor, SIZE, Theme::default())
     }
 
-    fn show(mut editor: Editor, view: ViewId, size: (f32, f32), theme: Theme) -> Self {
+    fn show(editor: Editor, size: (f32, f32), theme: Theme) -> Self {
         let mut compositor = Compositor::new(theme);
-        compositor.push(Box::new(EditorPane::new(view)));
-        compositor.push(Box::new(StatusBar::new()));
+        compositor.push(Box::new(Panes::new()));
         compositor.push(Box::new(Minibuffer::new()));
         let text = TextSystem::bundled_only(TextSettings {
             family: "JetBrains Mono".to_owned(),
@@ -87,20 +85,29 @@ impl Case {
             tab_width: 4,
             ligatures: true,
         });
-        let input = FrameInput {
-            size,
-            cursor_visible: true,
-        };
-        for (view, rows) in compositor.viewports(&text, input) {
-            editor
-                .set_view_height(view, rows)
-                .unwrap_or_else(|err| panic!("{err}"));
-        }
-        Self {
+        let mut case = Self {
             editor,
             compositor,
             text,
             size,
+        };
+        case.resize();
+        case
+    }
+
+    /// Gives every view the size the layout has for it, as the binary does
+    /// before each frame.
+    pub(crate) fn resize(&mut self) {
+        let (viewports, _) = self.viewports();
+        for Viewport {
+            view,
+            rows,
+            columns,
+        } in viewports
+        {
+            self.editor
+                .set_view_size(view, rows, columns)
+                .unwrap_or_else(|err| panic!("{err}"));
         }
     }
 
@@ -118,14 +125,14 @@ impl Case {
         self
     }
 
-    /// The view heights and picker rows of this layout.
-    pub(crate) fn viewports(&mut self) -> (Vec<(ViewId, usize)>, Option<usize>) {
+    /// The view sizes and picker rows of this layout.
+    pub(crate) fn viewports(&mut self) -> (Vec<Viewport>, Option<usize>) {
         let input = FrameInput {
             size: self.size,
             cursor_visible: true,
         };
         (
-            self.compositor.viewports(&self.text, input),
+            self.compositor.viewports(&self.editor, &self.text, input),
             self.compositor.picker_rows(&self.text, input),
         )
     }

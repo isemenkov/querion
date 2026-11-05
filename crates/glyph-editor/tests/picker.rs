@@ -10,8 +10,8 @@ use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{Key, KeyCode, Languages, Modifiers};
 use glyph_core::Rope;
 use glyph_editor::{
-    CommandEntry, DocumentId, Editor, FileText, KeyPress, Keymap, Mode, PickerId, PickerKind,
-    PromptKind, RANK_CAP, Ranked, ReadOnly, Request, Run, Target, picker, typed_commands,
+    Axis, CommandEntry, DocumentId, Editor, FileText, KeyPress, Keymap, Mode, PickerId, PickerKind,
+    Place, PromptKind, RANK_CAP, Ranked, ReadOnly, Request, Run, Target, picker, typed_commands,
 };
 
 const ROOT: &str = "/w";
@@ -31,7 +31,11 @@ fn editor() -> Editor {
 }
 
 fn open(editor: &mut Editor, path: &str, text: &str) -> DocumentId {
-    editor.open_file(PathBuf::from(path), FileText::new(Rope::from_str(text)))
+    editor.open_file(
+        PathBuf::from(path),
+        FileText::new(Rope::from_str(text)),
+        Place::Focused,
+    )
 }
 
 /// `space f` and the `ListFiles` it asks for.
@@ -244,7 +248,8 @@ fn ret_opens_a_file_or_shows_it_when_open() {
     assert_eq!(
         editor.take_requests(),
         [Request::Open {
-            path: PathBuf::from("/w/b.rs")
+            path: PathBuf::from("/w/b.rs"),
+            place: Place::Focused,
         }]
     );
     let b = open(&mut editor, "/w/b.rs", "b\n");
@@ -639,7 +644,8 @@ fn typed_commands_run_at_once_or_open_the_line_for_their_argument() {
     assert_eq!(
         editor.take_requests(),
         [Request::Open {
-            path: PathBuf::from("b.rs")
+            path: PathBuf::from("b.rs"),
+            place: Place::Focused,
         }]
     );
     assert_eq!(editor.history().collect::<Vec<_>>(), ["open b.rs"]);
@@ -679,6 +685,7 @@ fn a_failing_command_returns_its_error_and_closes_the_palette() {
             read_only: Some(ReadOnly::Binary),
             ..FileText::new(Rope::from_str("ab\n"))
         },
+        Place::Focused,
     );
     keys(&mut editor, "space ?");
     assert_eq!(
@@ -703,4 +710,55 @@ fn esc_closes_the_palette_and_insert_mode_does_not_open_it() {
         )
         .unwrap_or_else(|err| panic!("{err}"));
     assert!(editor.picker().is_none());
+}
+
+#[test]
+fn split_keys_open_a_file_row_in_a_new_view() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "a\n");
+    let from = editor.focused();
+    for (key, axis) in [("C-v", Axis::Vertical), ("C-s", Axis::Horizontal)] {
+        listed(&mut editor, &["b.rs"], true);
+        keys(&mut editor, key);
+        assert!(editor.picker().is_none());
+        assert_eq!(
+            editor.take_requests(),
+            [Request::Open {
+                path: PathBuf::from("/w/b.rs"),
+                place: Place::Split { from, axis },
+            }]
+        );
+        assert_eq!(editor.views().count(), 1);
+    }
+}
+
+#[test]
+fn split_keys_show_a_buffer_row_in_a_new_view_at_once() {
+    let mut editor = editor();
+    let a = open(&mut editor, "/w/a.rs", "a\n");
+    let b = editor.open_document(Rope::from_str("b\n"), Some(PathBuf::from("/w/b.rs")));
+    let first = editor.focused();
+    keys(&mut editor, "space b");
+    assert_eq!(rows(&editor), ["a.rs", "b.rs"]);
+    keys(&mut editor, "down C-s");
+    assert!(editor.picker().is_none());
+    let second = editor.focused();
+    assert_ne!(second, first);
+    assert_eq!(editor.layout().leaves(), [first, second]);
+    assert_eq!(editor.focused_view().document(), b);
+    assert_eq!(editor.view(first).map(glyph_editor::View::document), Ok(a));
+    assert_eq!(editor.take_requests(), []);
+}
+
+#[test]
+fn split_keys_without_a_row_or_on_a_command_change_nothing() {
+    let mut editor = editor();
+    listed(&mut editor, &[], true);
+    keys(&mut editor, "C-v");
+    assert!(editor.picker().is_some());
+    assert_eq!(editor.views().count(), 1);
+    keys(&mut editor, "esc space ?");
+    keys(&mut editor, "C-v");
+    assert!(editor.picker().is_some());
+    assert_eq!(editor.views().count(), 1);
 }

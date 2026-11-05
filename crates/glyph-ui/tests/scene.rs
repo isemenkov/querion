@@ -162,7 +162,7 @@ fn status_bar_shows_the_primary_and_the_range_count() {
 #[test]
 fn status_bar_shows_the_count_before_the_range_count() {
     let mut case = Case::new(CODE, Some("main.rs")).keys("C 2");
-    let (_, right) = StatusBar::texts(&case.editor);
+    let (_, right) = StatusBar::texts(&case.editor, case.editor.focused());
     assert_eq!(right, "2  2/2  2:1  UTF-8  LF");
     assert_snapshot!(case.snapshot(true));
 }
@@ -221,7 +221,7 @@ fn status_bar_shows_read_only_and_the_bom() {
 fn status_bar_texts() {
     let case = Case::file(FileText::new(Rope::from_str("ab\r\n")), "/a.txt");
     assert_eq!(
-        StatusBar::texts(&case.editor),
+        StatusBar::texts(&case.editor, case.editor.focused()),
         ("NOR  a.txt".to_owned(), "1:1  UTF-8  CRLF".to_owned())
     );
     let mut case = case.mode(Mode::Insert);
@@ -233,9 +233,12 @@ fn status_bar_texts() {
         ..FileText::new(Rope::from_str("a"))
     };
     let read_only = Case::file(file, "/b.txt");
-    assert_eq!(StatusBar::texts(&case.editor).0, "INS  a.txt [+]");
     assert_eq!(
-        StatusBar::texts(&read_only.editor),
+        StatusBar::texts(&case.editor, case.editor.focused()).0,
+        "INS  a.txt [+]"
+    );
+    assert_eq!(
+        StatusBar::texts(&read_only.editor, read_only.editor.focused()),
         (
             "NOR  b.txt [RO]".to_owned(),
             "1:1  UTF-8 BOM  LF".to_owned()
@@ -298,7 +301,7 @@ fn minibuffer_text() {
 #[test]
 fn search_hits_under_the_selection() {
     let mut case = Case::new("ab ab ab\nab\n", Some("a.txt")).search("ab");
-    let (_, right) = StatusBar::texts(&case.editor);
+    let (_, right) = StatusBar::texts(&case.editor, case.editor.focused());
     assert_eq!(right, "1/4  1:2  UTF-8  LF");
     assert_snapshot!(case.snapshot(true));
 }
@@ -312,7 +315,7 @@ fn search_hits_partly_in_view() {
     let case = Case::new(&text, None).search(r"\d\nl");
     let at = case.editor.focused_document().text().line_to_char(30);
     let mut case = case.select(Selection::single(at, at + 1));
-    let (_, right) = StatusBar::texts(&case.editor);
+    let (_, right) = StatusBar::texts(&case.editor, case.editor.focused());
     assert_eq!(right, "39  31:1  UTF-8  LF");
     assert_snapshot!(case.snapshot(true));
 }
@@ -320,23 +323,41 @@ fn search_hits_partly_in_view() {
 #[test]
 fn search_hit_counts() {
     let case = Case::new("ab ab ab ab ab", None).search("ab");
-    assert_eq!(StatusBar::texts(&case.editor).1, "1/5  1:2  UTF-8  LF");
+    assert_eq!(
+        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        "1/5  1:2  UTF-8  LF"
+    );
     let case = case.keys("n");
-    assert_eq!(StatusBar::texts(&case.editor).1, "2/5  1:5  UTF-8  LF");
+    assert_eq!(
+        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        "2/5  1:5  UTF-8  LF"
+    );
     let case = case.keys("l");
-    assert_eq!(StatusBar::texts(&case.editor).1, "5  1:6  UTF-8  LF");
+    assert_eq!(
+        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        "5  1:6  UTF-8  LF"
+    );
     let case = case.keys("i");
     let mut case = case;
     assert_eq!(case.editor.insert_text("x", Instant::now()), Ok(true));
-    assert_eq!(StatusBar::texts(&case.editor).1, "…  1:7  UTF-8  LF");
+    assert_eq!(
+        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        "…  1:7  UTF-8  LF"
+    );
     let case = case.keys("esc").answer();
-    assert_eq!(StatusBar::texts(&case.editor).1, "5  1:7  UTF-8  LF");
+    assert_eq!(
+        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        "5  1:7  UTF-8  LF"
+    );
     let case = case.keys("esc");
-    assert_eq!(StatusBar::texts(&case.editor).1, "1:7  UTF-8  LF");
+    assert_eq!(
+        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        "1:7  UTF-8  LF"
+    );
     let many = "a".repeat(glyph_editor::HIT_CAP + 1);
     let case = Case::new(&many, None).search("a");
     assert_eq!(
-        StatusBar::texts(&case.editor).1,
+        StatusBar::texts(&case.editor, case.editor.focused()).1,
         "1/100000+  1:1  UTF-8  LF"
     );
 }
@@ -407,7 +428,10 @@ fn status_counts_and_the_message_under_the_cursor() {
     ];
     let mut case =
         with_diagnostics(Case::served(CODE, "/w/main.rs"), items).select(Selection::single(16, 17));
-    assert_eq!(StatusBar::texts(&case.editor).1, "E2 W1  2:5  UTF-8  LF");
+    assert_eq!(
+        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        "E2 W1  2:5  UTF-8  LF"
+    );
     assert_eq!(
         Minibuffer::text(&case.editor),
         ("error: second (rustc)".to_owned(), None)
@@ -420,12 +444,18 @@ fn status_counts_and_the_message_under_the_cursor() {
         Case::served(CODE, "/w/main.rs"),
         vec![diagnostic(5, 6, Severity::Hint, "h")],
     );
-    assert_eq!(StatusBar::texts(&hints.editor).1, "1:1  UTF-8  LF");
+    assert_eq!(
+        StatusBar::texts(&hints.editor, hints.editor.focused()).1,
+        "1:1  UTF-8  LF"
+    );
     let warnings = with_diagnostics(
         Case::served(CODE, "/w/main.rs"),
         vec![diagnostic(5, 6, Severity::Warning, "w")],
     );
-    assert_eq!(StatusBar::texts(&warnings.editor).1, "W1  1:1  UTF-8  LF");
+    assert_eq!(
+        StatusBar::texts(&warnings.editor, warnings.editor.focused()).1,
+        "W1  1:1  UTF-8  LF"
+    );
 }
 
 const LONG: &str = "crates/glyph-editor/src/deeply/nested/directory/file_name.rs";
@@ -496,7 +526,7 @@ fn buffer_picker_lists_the_documents() {
 
 #[test]
 fn a_short_window_shows_only_the_picker_input() {
-    let mut case = file_picker(Case::sized(CODE, None, (400.0, 98.0)), &["a.rs"], true, "a");
+    let mut case = file_picker(Case::sized(CODE, None, (400.0, 74.0)), &["a.rs"], true, "a");
     assert_eq!(case.viewports().1, Some(0));
     assert_snapshot!(case.snapshot(true));
 }
@@ -507,9 +537,9 @@ fn no_picker_draws_nothing_and_takes_no_space() {
     let mut case = Case::new(CODE, None).with_picker();
     assert_eq!(case.viewports().0, plain.viewports().0);
     let scene = case.scene(true);
-    assert_eq!(scene.layers.len(), 4);
-    assert_eq!(scene.layers[3], glyph_render::Layer::default());
-    assert_eq!(scene.layers[..3], plain.scene(true).layers[..]);
+    assert_eq!(scene.layers.len(), 3);
+    assert_eq!(scene.layers[2], glyph_render::Layer::default());
+    assert_eq!(scene.layers[..2], plain.scene(true).layers[..]);
 }
 
 #[test]
@@ -557,4 +587,119 @@ fn command_palette_in_a_narrow_window_leaves_the_doc_out() {
     let case = Case::new(CODE, None);
     let mut case = command_palette(case, "", "goto_l");
     assert_snapshot!(case.snapshot(true));
+}
+
+/// `keys` then the view sizes of the new layout, as the next frame sets
+/// them.
+fn split(case: Case, keys: &str) -> Case {
+    let mut case = case.keys(keys);
+    case.resize();
+    case
+}
+
+#[test]
+fn two_views_side_by_side() {
+    let case = Case::new(CODE, Some("main.rs")).select(Selection::single(16, 17));
+    let mut case = split(case, "C-w v");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn two_views_stacked() {
+    let case = Case::new(CODE, Some("main.rs")).select(Selection::single(16, 17));
+    let mut case = split(case, "C-w s");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn three_views_nested_with_the_separator_through_the_status_lines() {
+    let case = Case::new(CODE, Some("main.rs"));
+    let mut case = split(case, "C-w v C-w s");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn unfocused_cursors_stay_while_the_focused_one_blinks() {
+    let ranges = vec![Range::new(0, 1), Range::new(16, 17)];
+    let selection = Selection::new(ranges, 1).unwrap_or_else(|err| panic!("{err}"));
+    let case = Case::new(CODE, Some("main.rs")).select(selection);
+    let mut case = split(case, "C-w v");
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
+fn an_unfocused_view_in_insert_mode_draws_blocks() {
+    let case = Case::new(CODE, Some("main.rs")).select(Selection::single(16, 17));
+    let mut case = split(case, "C-w v i");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn odd_widths_give_the_first_pane_the_extra_pixel() {
+    let case = Case::sized(CODE, None, (402.0, 200.0));
+    let mut case = split(case, "C-w v C-w v");
+    let viewports = case.viewports().0;
+    assert_eq!(viewports.len(), 3);
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn a_pane_shorter_than_its_status_line_shows_only_part_of_it() {
+    let mut case = Case::sized(CODE, None, (400.0, 90.0));
+    let view = case.editor.focused();
+    case.editor
+        .set_view_size(view, 0, 0)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut case = split(case, "C-w s C-w s");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn viewports_list_every_view_with_its_rows_and_columns() {
+    let case = Case::served("fn a() {}\n", "a.rs");
+    let mut case = split(case, "C-w v C-w s");
+    let viewports = case.viewports().0;
+    let views = case.editor.layout().leaves();
+    let sizes: Vec<_> = viewports
+        .iter()
+        .map(|viewport| (viewport.view, viewport.rows, viewport.columns))
+        .collect();
+    assert_eq!(
+        sizes,
+        [(views[0], 7, 21), (views[1], 3, 21), (views[2], 3, 21)]
+    );
+    for (view, rows, columns) in sizes {
+        let size = case.editor.view(view).map(|v| (v.height(), v.width()));
+        assert_eq!(size, Ok((rows, columns)));
+    }
+}
+
+#[test]
+fn caret_comes_from_the_focused_pane() {
+    let case = Case::new(CODE, Some("main.rs")).select(Selection::single(16, 17));
+    let mut case = split(case, "C-w v");
+    assert_eq!(case.caret().as_deref(), Some("242.60 24.00 8.40 20.00"));
+    let mut case = split(case, "C-w h");
+    assert_eq!(case.caret().as_deref(), Some("41.60 24.00 8.40 20.00"));
+}
+
+#[test]
+fn an_unfocused_status_line_shows_the_file_and_position() {
+    let mut case = Case::new(CODE, Some("main.rs"))
+        .select(Selection::single(16, 17))
+        .keys("C-w v g g i");
+    case.editor
+        .insert_text("x", Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut case = case.keys("esc");
+    let views = case.editor.layout().leaves();
+    assert_eq!(
+        StatusBar::texts(&case.editor, views[0]),
+        ("main.rs [+]".to_owned(), "2:5".to_owned())
+    );
+    assert_eq!(
+        StatusBar::texts(&case.editor, views[1]).0,
+        "NOR  main.rs [+]"
+    );
+    assert_eq!(case.viewports().0.len(), 2);
 }

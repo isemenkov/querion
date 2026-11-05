@@ -12,6 +12,7 @@ use crate::document::{LineEnding, WHOLE_FILE_LIMIT};
 use crate::error::EditorError;
 use crate::indent;
 use crate::input::INSERT_REGISTER_COMMAND;
+use crate::layout::{Axis, Direction as ViewDirection};
 use crate::mode::Mode;
 use crate::motion;
 use crate::object;
@@ -31,7 +32,7 @@ pub(crate) enum Placement {
     Replace,
 }
 
-const BUILTIN: [Command; 35] = [
+const BUILTIN: [Command; 44] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -206,6 +207,51 @@ const BUILTIN: [Command; 35] = [
         name: "command_palette",
         doc: "Open the command palette.",
         run: command_palette,
+    },
+    Command {
+        name: "vsplit",
+        doc: "Split the view, the new one to the right.",
+        run: vsplit,
+    },
+    Command {
+        name: "hsplit",
+        doc: "Split the view, the new one below.",
+        run: hsplit,
+    },
+    Command {
+        name: "wclose",
+        doc: "Close the view; the last one stays.",
+        run: wclose,
+    },
+    Command {
+        name: "wonly",
+        doc: "Close every other view.",
+        run: wonly,
+    },
+    Command {
+        name: "rotate_view",
+        doc: "Focus the next view.",
+        run: rotate_view,
+    },
+    Command {
+        name: "jump_view_left",
+        doc: "Focus the view to the left.",
+        run: jump_view_left,
+    },
+    Command {
+        name: "jump_view_down",
+        doc: "Focus the view below.",
+        run: jump_view_down,
+    },
+    Command {
+        name: "jump_view_up",
+        doc: "Focus the view above.",
+        run: jump_view_up,
+    },
+    Command {
+        name: "jump_view_right",
+        doc: "Focus the view to the right.",
+        run: jump_view_right,
     },
 ];
 
@@ -944,6 +990,53 @@ fn command_palette(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let (count, register) = (ctx.count_given(), ctx.register());
     ctx.editor_mut().command_palette(count, register);
     Ok(())
+}
+
+fn vsplit(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().split_view(Axis::Vertical).map(drop)
+}
+
+fn hsplit(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().split_view(Axis::Horizontal).map(drop)
+}
+
+fn wclose(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    let view = ctx.editor().focused();
+    ctx.editor_mut().close_view(view)
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn wonly(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().close_other_views();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn rotate_view(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().focus_next();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn jump_view(ctx: &mut Context<'_>, direction: ViewDirection) -> Result<(), EditorError> {
+    ctx.editor_mut().focus_direction(direction);
+    Ok(())
+}
+
+fn jump_view_left(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    jump_view(ctx, ViewDirection::Left)
+}
+
+fn jump_view_down(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    jump_view(ctx, ViewDirection::Down)
+}
+
+fn jump_view_up(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    jump_view(ctx, ViewDirection::Up)
+}
+
+fn jump_view_right(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    jump_view(ctx, ViewDirection::Right)
 }
 
 fn edit_cursors(

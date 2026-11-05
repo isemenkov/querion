@@ -267,7 +267,8 @@ fn a_mode_change_clears_the_pending_keys() {
 fn a_focus_change_or_a_new_keymap_clears_the_pending_keys() {
     let mut editor = editor(N, "#[a|]#\n");
     let first = editor.focused();
-    let other = editor
+    let heir = editor.layout().leaves()[0];
+    editor
         .open_view(editor.focused_view().document())
         .unwrap_or_else(|err| panic!("{err}"));
     keys(&mut editor, "g");
@@ -279,7 +280,7 @@ fn a_focus_change_or_a_new_keymap_clears_the_pending_keys() {
     editor
         .close_view(first)
         .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(editor.focused(), other);
+    assert_eq!(editor.focused(), heir);
     assert!(editor.pending().is_empty());
     keys(&mut editor, "3");
     editor.set_keymap(keymap_with(""));

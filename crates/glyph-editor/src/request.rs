@@ -7,17 +7,21 @@ use glyph_core::{Revision, Rope};
 use glyph_syntax::{Grammar, Tree};
 
 use crate::document::DocumentId;
+use crate::layout::Axis;
 use crate::picker::{Items, PickerId, PickerKind};
 use crate::register::{ClipText, SelectionTarget};
 use crate::sync::TextChange;
+use crate::view::ViewId;
 
 /// An effect that needs I/O; the binary carries it out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     /// `path` as typed: absolute, relative to the working directory or
-    /// starting with `~/`.
+    /// starting with `~/`; the text goes to `Editor::open_file` with
+    /// `place`.
     Open {
         path: PathBuf,
+        place: Place,
     },
     /// `version` and `revision` are the document's version and history
     /// revision `text` was taken at; the history is sealed then, so later
@@ -118,6 +122,18 @@ pub enum Request {
         query: String,
         kind: PickerKind,
         items: Items,
+    },
+}
+
+/// Where an opened document is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Focused,
+    /// In a new view split off `from`, or off the focused view once
+    /// `from` is gone.
+    Split {
+        from: ViewId,
+        axis: Axis,
     },
 }
 

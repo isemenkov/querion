@@ -1,9 +1,9 @@
 use std::ops::Range;
 
-use glyph_editor::{Editor, ViewId};
+use glyph_editor::Editor;
 use glyph_render::{Layer, Rect, Scene, ShapeStats, TextSystem};
 
-use crate::component::{Component, Frame, Size};
+use crate::component::{Component, Frame, Size, Viewport};
 use crate::lines::{Lines, Shaped};
 use crate::theme::Theme;
 
@@ -58,15 +58,21 @@ impl Compositor {
         self.caret
     }
 
-    /// Every component's view with the lines that fit it in this layout.
+    /// Every view the components show with the lines and cells that fit
+    /// it in this layout.
     #[must_use]
-    pub fn viewports(&self, text: &TextSystem, input: FrameInput) -> Vec<(ViewId, usize)> {
+    pub fn viewports(
+        &self,
+        editor: &Editor,
+        text: &TextSystem,
+        input: FrameInput,
+    ) -> Vec<Viewport> {
         let frame = frame_for(&self.theme, text, input);
-        self.components
-            .iter()
-            .zip(self.layout(&frame))
-            .filter_map(|(component, area)| component.viewport(area, &frame))
-            .collect()
+        let mut out = Vec::new();
+        for (component, area) in self.components.iter().zip(self.layout(&frame)) {
+            component.viewports(editor, area, &frame, &mut out);
+        }
+        out
     }
 
     /// How many rows the picker shows in this layout, if a component

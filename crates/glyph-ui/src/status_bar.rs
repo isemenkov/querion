@@ -1,5 +1,7 @@
 use glyph_core::Range;
-use glyph_editor::{Diagnostic, Editor, Hits, Mode, Severity, cursor_position, grapheme_column};
+use glyph_editor::{
+    Diagnostic, Editor, Hits, Mode, Severity, ViewId, cursor_position, grapheme_column,
+};
 use glyph_render::{Layer, Rect, TextRun};
 
 use crate::component::{Component, Frame, Size, is_empty, push_clipped};
@@ -7,37 +9,62 @@ use crate::lines::{Lines, Shaped};
 
 const PADDING: (f32, f32) = (8.0, 2.0);
 
-/// One row above the minibuffer: mode, file, `[+]` when modified and
-/// `[RO]` when read-only on the left; error and warning counts (`E2 W1`),
-/// pending keys, the search hit count
-/// (`3/12` on a hit, `12` off one, `100000+` when capped, `…` while
-/// stale), the primary range and the range count (`2/5`) when there is
-/// more than one range, cursor position, encoding and line ending on the
-/// right, for the focused view.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct StatusBar;
+/// One view's status line, the row at the bottom of its pane. For the
+/// focused view: mode, file, `[+]` when modified and `[RO]` when
+/// read-only on the left; error and warning counts (`E2 W1`), pending
+/// keys, the search hit count (`3/12` on a hit, `12` off one, `100000+`
+/// when capped, `…` while stale), the primary range and the range count
+/// (`2/5`) when there is more than one range, cursor position, encoding
+/// and line ending on the right. For another view only the file with its
+/// marks and the cursor position, dimmed.
+#[derive(Debug, Clone, Copy)]
+pub struct StatusBar {
+    view: ViewId,
+}
 
 impl StatusBar {
     #[must_use]
-    pub const fn new() -> Self {
-        Self
+    pub const fn new(view: ViewId) -> Self {
+        Self { view }
     }
 
-    /// The left and the right text.
+    /// The height of a status line.
     #[must_use]
-    pub fn texts(editor: &Editor) -> (String, String) {
+    pub fn height(line_height: f32) -> f32 {
+        line_height + 2.0 * PADDING.1
+    }
+
+    /// The left and the right text; empty for a view that does not exist.
+    #[must_use]
+    pub fn texts(editor: &Editor, id: ViewId) -> (String, String) {
+        let Some((view, document)) = editor
+            .view(id)
+            .ok()
+            .and_then(|view| Some((view, editor.document(view.document()).ok()?)))
+        else {
+            return (String::new(), String::new());
+        };
+        let file = document.name();
+        let text = document.text().slice(..);
+        let selection = view.selection();
+        let pos = cursor_position(text, selection.primary());
+        let line = text.char_to_line(pos) + 1;
+        let column = grapheme_column(text, pos) + 1;
+        let mut marks = String::new();
+        if document.is_modified() {
+            marks.push_str(" [+]");
+        }
+        if document.read_only().is_some() {
+            marks.push_str(" [RO]");
+        }
+        if editor.focused() != id {
+            return (format!("{file}{marks}"), format!("{line}:{column}"));
+        }
         let mode = match editor.mode() {
             Mode::Normal => "NOR",
             Mode::Select => "SEL",
             Mode::Insert => "INS",
         };
-        let document = editor.focused_document();
-        let file = document.name();
-        let text = document.text().slice(..);
-        let selection = editor.focused_view().selection();
-        let pos = cursor_position(text, selection.primary());
-        let line = text.char_to_line(pos) + 1;
-        let column = grapheme_column(text, pos) + 1;
         let ending = document.line_ending().name();
         let encoding = document.encoding().name();
         let pending = editor.pending();
@@ -61,15 +88,7 @@ impl StatusBar {
         parts.push(format!("{line}:{column}"));
         parts.push(encoding.to_owned());
         parts.push(ending.to_owned());
-        let right = parts.join("  ");
-        let mut left = format!("{mode}  {file}");
-        if document.is_modified() {
-            left.push_str(" [+]");
-        }
-        if document.read_only().is_some() {
-            left.push_str(" [RO]");
-        }
-        (left, right)
+        (format!("{mode}  {file}{marks}"), parts.join("  "))
     }
 }
 
@@ -109,21 +128,21 @@ fn hit_count(hits: &Hits, primary: Range) -> String {
 
 impl Component for StatusBar {
     fn size(&self, frame: &Frame<'_>) -> Size {
-        Size::Height(frame.line_height + 2.0 * PADDING.1)
+        Size::Height(Self::height(frame.line_height))
     }
 
     fn lines(&self, editor: &Editor, area: Rect, _frame: &Frame<'_>, lines: &mut Lines) {
         if is_empty(area) {
             return;
         }
-        let (left, right) = Self::texts(editor);
+        let (left, right) = Self::texts(editor, self.view);
         lines.push(0, &left);
         lines.push(1, &right);
     }
 
     fn render(
         &self,
-        _editor: &Editor,
+        editor: &Editor,
         area: Rect,
         frame: &Frame<'_>,
         shaped: &Shaped<'_>,
@@ -138,7 +157,11 @@ impl Component for StatusBar {
         };
         let first = shaped.lines().start;
         let y = area.y + PADDING.1;
-        let color = frame.theme.status_foreground;
+        let color = if editor.focused() == self.view {
+            frame.theme.status_foreground
+        } else {
+            frame.theme.status_inactive_foreground
+        };
         layer.text.push(TextRun {
             lines: first..first + 1,
             origin: (area.x + PADDING.0, y),

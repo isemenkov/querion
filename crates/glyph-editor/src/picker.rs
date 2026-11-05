@@ -9,6 +9,7 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 use crate::document::DocumentId;
+use crate::layout::Axis;
 use crate::line::LineInput;
 
 /// Ranked rows kept at most; `Ranked::total` still counts every match.
@@ -205,6 +206,8 @@ fn haystack<'a>(label: &'a str, buf: &'a mut Vec<char>) -> Utf32Str<'a> {
 pub(crate) enum KeyResult {
     Done,
     Accept,
+    /// Accept into a new view split off the focused one.
+    AcceptSplit(Axis),
     Close,
     /// Not a picker key.
     Other,
@@ -462,6 +465,8 @@ impl Picker {
         let shift = key.mods == Modifiers::SHIFT;
         match key.code {
             KeyCode::Enter if plain => return KeyResult::Accept,
+            KeyCode::Char('v') if ctrl => return KeyResult::AcceptSplit(Axis::Vertical),
+            KeyCode::Char('s') if ctrl => return KeyResult::AcceptSplit(Axis::Horizontal),
             KeyCode::Esc if plain => return KeyResult::Close,
             KeyCode::Char('c') if ctrl => return KeyResult::Close,
             KeyCode::Down | KeyCode::Tab if plain => self.step(true),
@@ -732,6 +737,8 @@ mod tests {
         }
         assert_eq!((p.query(), p.cursor()), (" ", 0));
         assert_eq!(key(&mut p, "ret"), KeyResult::Accept);
+        assert_eq!(key(&mut p, "C-v"), KeyResult::AcceptSplit(Axis::Vertical));
+        assert_eq!(key(&mut p, "C-s"), KeyResult::AcceptSplit(Axis::Horizontal));
         assert_eq!(key(&mut p, "esc"), KeyResult::Close);
         assert_eq!(key(&mut p, "C-c"), KeyResult::Close);
         assert_eq!(key(&mut p, "x"), KeyResult::Other);

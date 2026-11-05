@@ -9,7 +9,8 @@ use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{Key, KeyCode};
 use glyph_core::{ChangeSet, Edit, Rope};
 use glyph_editor::{
-    Editor, EditorError, Encoding, FileText, KeyPress, Keymap, Mode, PromptKind, ReadOnly, Request,
+    Editor, EditorError, Encoding, FileText, KeyPress, Keymap, Mode, Place, PromptKind, ReadOnly,
+    Request,
 };
 
 fn editor() -> Editor {
@@ -213,7 +214,11 @@ fn two_restores_on_one_path_are_two_undo_steps() {
 fn a_restore_onto_an_open_document_maps_its_views() {
     let mut editor = editor();
     let path = PathBuf::from("/tmp/a.txt");
-    let id = editor.open_file(path.clone(), FileText::new(Rope::from_str("ab")));
+    let id = editor.open_file(
+        path.clone(),
+        FileText::new(Rope::from_str("ab")),
+        Place::Focused,
+    );
     let other = editor.open_document(Rope::from_str("x"), None);
     let view = editor
         .open_view(other)
@@ -286,7 +291,11 @@ fn a_restored_document_takes_the_encoding() {
 fn restored_views_settle_in_the_mode() {
     let mut editor = setup(Mode::Normal, "#[a|]#");
     let path = PathBuf::from("/tmp/a.txt");
-    let id = editor.open_file(path.clone(), FileText::new(Rope::from_str("ab")));
+    let id = editor.open_file(
+        path.clone(),
+        FileText::new(Rope::from_str("ab")),
+        Place::Focused,
+    );
     let changes = replace_all("ab", "");
     editor
         .restore(
@@ -326,7 +335,7 @@ fn a_read_only_open_document_is_not_restored_over() {
         encoding: Encoding::Utf8,
         read_only: Some(ReadOnly::Binary),
     };
-    editor.open_file(path.clone(), file);
+    editor.open_file(path.clone(), file, Place::Focused);
     let result = editor.restore(
         Some(path),
         FileText::new(Rope::new()),

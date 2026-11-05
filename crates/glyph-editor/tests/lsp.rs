@@ -9,7 +9,7 @@ use glyph_config::Languages;
 use glyph_core::position::{Encoding, LineCol};
 use glyph_core::{Edit, Revision, Rope, Transaction};
 use glyph_editor::{
-    Diagnostic, DocumentId, Editor, EditorError, Mode, Request, Severity, TextChange,
+    Diagnostic, DocumentId, Editor, EditorError, Mode, Place, Request, Severity, TextChange,
 };
 
 const N: Mode = Mode::Normal;
@@ -266,6 +266,7 @@ fn showing_another_file_closes_the_unmodified_one() {
     editor.open_file(
         PathBuf::from("/w/b.txt"),
         glyph_editor::FileText::new(Rope::new()),
+        Place::Focused,
     );
     assert_eq!(
         lsp_requests(&mut editor),

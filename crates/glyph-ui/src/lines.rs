@@ -93,6 +93,13 @@ impl<'a> Shaped<'a> {
         Self { text, range }
     }
 
+    /// The lines `range` of the frame's shaped lines, part of this
+    /// component's.
+    pub(crate) fn part(&self, range: Range<usize>) -> Self {
+        debug_assert!(range.start >= self.range.start && range.end <= self.range.end);
+        Self::new(self.text, range)
+    }
+
     /// The component's lines among the frame's shaped lines, for a
     /// `TextRun`.
     #[must_use]

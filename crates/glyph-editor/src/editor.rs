@@ -27,13 +27,14 @@ use crate::error::EditorError;
 use crate::indent::IndentUnit;
 use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::keymap::Keymap;
+use crate::layout::{Axis, Direction, Layout};
 use crate::mode::Mode;
 use crate::picker::{
     CommandEntry, Item, Items, KeyResult, Picker, PickerId, PickerKind, Ranked, Run, Target,
 };
 use crate::prompt::{self, Prompt, PromptKind, SearchKind};
 use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
-use crate::request::{PasteError, Request};
+use crate::request::{PasteError, Place, Request};
 use crate::search::{self, Hits};
 use crate::sync::Synced;
 use crate::typed::{self, ArgKind};
@@ -42,6 +43,10 @@ use crate::view::{View, ViewId};
 /// Lines kept visible above and below the primary cursor, fewer in views
 /// too short for them.
 const SCROLL_OFF: usize = 3;
+
+/// The smallest half a split may leave, in text rows and columns.
+const MIN_SPLIT_ROWS: usize = 2;
+const MIN_SPLIT_COLUMNS: usize = 10;
 
 /// Keys and text held while a system paste is read; more are dropped.
 pub const MAX_HELD: usize = 1024;
@@ -104,12 +109,16 @@ impl Waiting {
 /// Documents, views on them, the mode and the commands.
 ///
 /// There is always at least one view, and the focused one exists; every
-/// view's document exists and its selection fits the text.
+/// view's document exists and its selection fits the text. The layout's
+/// leaves are the views.
 #[derive(Debug)]
 pub struct Editor {
     documents: BTreeMap<DocumentId, Document>,
     views: BTreeMap<ViewId, View>,
+    layout: Layout,
     focused: ViewId,
+    /// Raised each time a view gets focus.
+    focus_count: u64,
     mode: Mode,
     registry: Registry,
     keymap: Keymap,
@@ -166,10 +175,16 @@ impl Editor {
     pub fn new() -> Self {
         let document = DocumentId(0);
         let view = ViewId(0);
+        let first = View {
+            focused_at: 1,
+            ..View::new(document)
+        };
         Self {
             documents: BTreeMap::from([(document, Document::new(Rope::new(), None))]),
-            views: BTreeMap::from([(view, View::new(document))]),
+            views: BTreeMap::from([(view, first)]),
+            layout: Layout::new(view),
             focused: view,
+            focus_count: 1,
             mode: Mode::Normal,
             registry: Registry::default(),
             keymap: Keymap::default(),
@@ -254,6 +269,12 @@ impl Editor {
         self.focused
     }
 
+    /// How the views share the window.
+    #[must_use]
+    pub const fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
     #[must_use]
     pub fn focused_view(&self) -> &View {
         &self.views[&self.focused]
@@ -289,17 +310,53 @@ impl Editor {
         id
     }
 
-    /// Shows the file's text in the focused view, cursor at 0. The document
-    /// shown there before is closed if it is unmodified and no other view
-    /// shows it.
-    pub fn open_file(&mut self, path: PathBuf, file: FileText) -> DocumentId {
+    /// Shows the file's text at `place`, cursor at 0. In the focused view
+    /// the document shown there before is closed if it is unmodified and
+    /// no other view shows it. A split without room leaves the document
+    /// open in no view and says so in the message.
+    pub fn open_file(&mut self, path: PathBuf, file: FileText, place: Place) -> DocumentId {
         let id = DocumentId(self.next_document);
         self.next_document += 1;
         self.documents
             .insert(id, Document::from_file(file, Some(path)));
         self.pick_language(id);
-        self.show(id);
+        if let Err(err) = self.show_at(id, place) {
+            self.set_message(err.to_string());
+        }
         id
+    }
+
+    /// `show_document` at `place`: in a new view split off `from` (the
+    /// focused view once `from` is gone), which gets focus.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownDocument`; `NoRoom` for a split. Nothing changes then.
+    pub fn show_document_at(&mut self, id: DocumentId, place: Place) -> Result<(), EditorError> {
+        self.document(id)?;
+        self.show_at(id, place)
+    }
+
+    fn show_at(&mut self, id: DocumentId, place: Place) -> Result<(), EditorError> {
+        match place {
+            Place::Focused => {
+                if self.focused_view().document != id {
+                    self.show(id);
+                }
+            }
+            Place::Split { from, axis } => {
+                let from = if self.views.contains_key(&from) {
+                    from
+                } else {
+                    self.focused
+                };
+                self.room(from, axis)?;
+                self.focus(from)?;
+                self.split_view(axis)?;
+                self.show(id);
+            }
+        }
+        Ok(())
     }
 
     /// Shows an open document in the focused view, cursor at 0, closing
@@ -581,6 +638,8 @@ impl Editor {
         if let Some(view) = self.views.get_mut(&focused) {
             *view = View {
                 height: view.height,
+                width: view.width,
+                focused_at: view.focused_at,
                 ..View::new(id)
             };
         }
@@ -1202,26 +1261,34 @@ impl Editor {
             }
         }
         match result {
-            KeyResult::Accept => return self.accept_picker(now),
+            KeyResult::Accept => return self.accept_picker(Place::Focused, now),
+            KeyResult::AcceptSplit(axis) => {
+                let from = self.focused;
+                return self.accept_picker(Place::Split { from, axis }, now);
+            }
             KeyResult::Close => self.close_picker(),
             KeyResult::Done | KeyResult::Other => {}
         }
         Ok(())
     }
 
-    /// Opens the selected row's target, or runs its command, and closes
-    /// the picker; nothing without a row.
+    /// Opens the selected row's target at `place`, or runs its command,
+    /// and closes the picker; nothing without a row, and nothing for a
+    /// command row into a split.
     ///
     /// # Errors
     ///
-    /// The command's own error.
-    fn accept_picker(&mut self, now: Instant) -> Result<(), EditorError> {
+    /// The command's own error; `NoRoom` for a split.
+    fn accept_picker(&mut self, place: Place, now: Instant) -> Result<(), EditorError> {
         let Some(picker) = &self.picker else {
             return Ok(());
         };
         let Some(target) = picker.target().cloned() else {
             return Ok(());
         };
+        if matches!(target, Target::Command(_)) && place != Place::Focused {
+            return Ok(());
+        }
         let (count, register) = match *picker.kind() {
             PickerKind::Commands { count, register } => (count, register),
             PickerKind::Files { .. } | PickerKind::Buffers => (None, None),
@@ -1239,12 +1306,13 @@ impl Editor {
             }
             Target::Path(path) => {
                 self.close_picker();
-                self.open_path(path);
+                self.open_path(path, place)?;
             }
             Target::Document(id) => {
                 self.close_picker();
-                if self.show_document(id).is_err() {
-                    self.set_message("buffer closed");
+                match self.show_document_at(id, place) {
+                    Err(EditorError::UnknownDocument(_)) => self.set_message("buffer closed"),
+                    result => result?,
                 }
             }
         }
@@ -1308,12 +1376,25 @@ impl Editor {
         self.run(line.name, Invocation::new(now))
     }
 
-    /// Shows the document already open at `path`, or queues its opening.
-    pub(crate) fn open_path(&mut self, path: PathBuf) {
-        match self.document_at(&path) {
-            Some(id) => self.show(id),
-            None => self.request(Request::Open { path }),
+    /// Shows the document already open at `path` at `place`, or queues
+    /// its opening.
+    ///
+    /// # Errors
+    ///
+    /// `NoRoom` for a split. Nothing changes then.
+    pub(crate) fn open_path(&mut self, path: PathBuf, place: Place) -> Result<(), EditorError> {
+        if let Some(id) = self.document_at(&path) {
+            if place == Place::Focused {
+                self.show(id);
+                return Ok(());
+            }
+            return self.show_at(id, place);
         }
+        if let Place::Split { from, axis } = place {
+            self.room(from, axis)?;
+        }
+        self.request(Request::Open { path, place });
+        Ok(())
     }
 
     /// Quits at once with nothing modified; otherwise asks first.
@@ -1377,22 +1458,101 @@ impl Editor {
         })
     }
 
-    /// Adds a view with a cursor at 0 and focuses it.
+    /// Adds a view with a cursor at 0 right of the focused one and
+    /// focuses it.
     ///
     /// # Errors
     ///
     /// `UnknownDocument`.
     pub fn open_view(&mut self, document: DocumentId) -> Result<ViewId, EditorError> {
         self.document(document)?;
-        let id = ViewId(self.next_view);
-        self.next_view += 1;
-        self.views.insert(id, View::new(document));
+        let id = self.insert_view(View::new(document), Axis::Vertical);
         self.focus(id)?;
         Ok(id)
     }
 
-    /// Closing the focused view focuses the newest remaining one. The
-    /// document stays open.
+    /// A new view of the focused document right of (`Vertical`) or below
+    /// (`Horizontal`) the focused view, with its selection, top line and
+    /// size; it gets focus.
+    ///
+    /// # Errors
+    ///
+    /// `NoRoom` when the focused view's size is known and a half would be
+    /// under 2 rows or 10 columns. Nothing changes then.
+    pub fn split_view(&mut self, axis: Axis) -> Result<ViewId, EditorError> {
+        self.room(self.focused, axis)?;
+        let old = self.focused_view();
+        let view = View {
+            selection: old.selection.clone(),
+            top: old.top,
+            height: old.height,
+            width: old.width,
+            ..View::new(old.document)
+        };
+        let id = self.insert_view(view, axis);
+        self.focus(id)?;
+        Ok(id)
+    }
+
+    /// Whether `view` splits along `axis` into halves big enough to read;
+    /// a size of 0, not set yet, always does.
+    fn room(&self, view: ViewId, axis: Axis) -> Result<(), EditorError> {
+        let Some(view) = self.views.get(&view) else {
+            return Ok(());
+        };
+        let (size, least) = match axis {
+            Axis::Horizontal => (view.height, MIN_SPLIT_ROWS),
+            Axis::Vertical => (view.width, MIN_SPLIT_COLUMNS),
+        };
+        if size != 0 && size / 2 < least {
+            return Err(EditorError::NoRoom);
+        }
+        Ok(())
+    }
+
+    /// Adds `view` to the views and the layout, next to the focused one.
+    fn insert_view(&mut self, view: View, axis: Axis) -> ViewId {
+        let id = ViewId(self.next_view);
+        self.next_view += 1;
+        self.views.insert(id, view);
+        let split = self.layout.split(self.focused, id, axis);
+        debug_assert!(split, "focused view {} not in the layout", self.focused);
+        id
+    }
+
+    /// Removes the view from the views and the layout; when it had focus
+    /// the view taking its space gets it, its cursors settled into the
+    /// mode. A pattern prompt's preview of it is dropped.
+    fn remove_view(&mut self, id: ViewId) {
+        let Some(heir) = self.layout.remove(id) else {
+            return;
+        };
+        self.views.remove(&id);
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|preview| preview.view == id)
+        {
+            self.preview = None;
+        }
+        if id == self.focused {
+            self.focused = heir;
+            self.stamp_focus();
+            self.settle_view(heir);
+            self.pending.clear();
+        }
+    }
+
+    fn stamp_focus(&mut self) {
+        self.focus_count += 1;
+        let count = self.focus_count;
+        if let Some(view) = self.views.get_mut(&self.focused) {
+            view.focused_at = count;
+        }
+    }
+
+    /// Closing the focused view focuses the view that takes its space.
+    /// The document stays open.
     ///
     /// # Errors
     ///
@@ -1405,12 +1565,25 @@ impl Editor {
         if id == self.focused {
             self.seal_focused();
         }
-        self.views.remove(&id);
-        self.refocus();
+        self.remove_view(id);
         Ok(())
     }
 
-    /// Removes the document and every view on it.
+    /// Closes every view but the focused one.
+    pub fn close_other_views(&mut self) {
+        let others: Vec<ViewId> = self
+            .views
+            .keys()
+            .copied()
+            .filter(|&id| id != self.focused)
+            .collect();
+        for id in others {
+            self.remove_view(id);
+        }
+    }
+
+    /// Removes the document and every view on it, one after the other as
+    /// `close_view` does.
     ///
     /// # Errors
     ///
@@ -1421,9 +1594,16 @@ impl Editor {
         if self.views.values().all(|view| view.document == id) {
             return Err(EditorError::LastView);
         }
-        self.views.retain(|_, view| view.document != id);
+        let on: Vec<ViewId> = self
+            .views
+            .iter()
+            .filter(|(_, view)| view.document == id)
+            .map(|(&view, _)| view)
+            .collect();
+        for view in on {
+            self.remove_view(view);
+        }
         self.remove_document(id);
-        self.refocus();
         Ok(())
     }
 
@@ -1437,9 +1617,39 @@ impl Editor {
         if id != self.focused {
             self.seal_focused();
             self.focused = id;
+            self.stamp_focus();
             self.pending.clear();
         }
         Ok(())
+    }
+
+    /// Focuses the view next to the focused one towards `direction`: of
+    /// those touching it there, the one focused last, else the one
+    /// sharing the longest edge with it, the topmost or leftmost on a tie.
+    /// Nothing without one.
+    pub fn focus_direction(&mut self, direction: Direction) {
+        let mut best: Option<(ViewId, u64, u32)> = None;
+        for (id, overlap) in self.layout.candidates(self.focused, direction) {
+            let at = self.views.get(&id).map_or(0, |view| view.focused_at);
+            let better = best.is_none_or(|(_, best_at, best_overlap)| {
+                at > best_at || (at == best_at && at == 0 && overlap > best_overlap)
+            });
+            if better {
+                best = Some((id, at, overlap));
+            }
+        }
+        if let Some((id, _, _)) = best {
+            self.focus(id).ok();
+            self.settle_view(id);
+        }
+    }
+
+    /// Focuses the view after the focused one in layout order, wrapping.
+    pub fn focus_next(&mut self) {
+        if let Some(id) = self.layout.next(self.focused) {
+            self.focus(id).ok();
+            self.settle_view(id);
+        }
     }
 
     /// Changing the mode seals the focused document's history and drops
@@ -1662,17 +1872,23 @@ impl Editor {
         Ok(())
     }
 
-    /// Sets how many lines the view shows and scrolls it to its cursor if
-    /// that changed.
+    /// Sets how many lines and text columns the view shows and scrolls it
+    /// to its cursor if the lines changed.
     ///
     /// # Errors
     ///
     /// `UnknownView`.
-    pub fn set_view_height(&mut self, view: ViewId, rows: usize) -> Result<(), EditorError> {
+    pub fn set_view_size(
+        &mut self,
+        view: ViewId,
+        rows: usize,
+        columns: usize,
+    ) -> Result<(), EditorError> {
         let v = self
             .views
             .get_mut(&view)
             .ok_or(EditorError::UnknownView(view))?;
+        v.width = columns;
         if v.height != rows {
             v.height = rows;
             self.scroll_to_cursor(view);
@@ -2247,15 +2463,6 @@ impl Editor {
         }
     }
 
-    fn refocus(&mut self) {
-        if !self.views.contains_key(&self.focused)
-            && let Some(&id) = self.views.keys().next_back()
-        {
-            self.focused = id;
-            self.pending.clear();
-        }
-    }
-
     fn scroll_to_cursor(&mut self, view: ViewId) {
         let Some(v) = self.views.get(&view) else {
             return;
@@ -2434,6 +2641,7 @@ mod tests {
         let now = ctx.now();
         ctx.request(Request::Open {
             path: PathBuf::from(format!("{count}{register}{now:?}")),
+            place: Place::Focused,
         });
         Ok(())
     }
@@ -2516,12 +2724,52 @@ mod tests {
     }
 
     #[test]
-    fn closing_the_focused_view_focuses_another() {
+    fn closing_the_focused_view_focuses_the_one_taking_its_space() {
         let (mut editor, doc, a, b) = two_views("abc");
         assert_eq!(editor.close_view(a), Ok(()));
-        assert_eq!(editor.focused(), b);
+        assert_eq!(editor.focused(), ViewId(0));
+        assert_eq!(editor.layout().leaves(), [ViewId(0), b]);
         assert!(editor.view(a).is_err());
         assert!(editor.document(doc).is_ok());
+    }
+
+    #[test]
+    #[allow(clippy::many_single_char_names)]
+    fn never_focused_neighbors_go_by_overlap_then_topmost() {
+        let mut editor = Editor::new();
+        let a = editor.focused();
+        let split = |editor: &mut Editor, axis| {
+            editor
+                .split_view(axis)
+                .unwrap_or_else(|err| panic!("{err}"))
+        };
+        let x = split(&mut editor, Axis::Vertical);
+        let y = split(&mut editor, Axis::Horizontal);
+        let z = split(&mut editor, Axis::Horizontal);
+        assert_eq!(editor.focus(a), Ok(()));
+        let b = split(&mut editor, Axis::Horizontal);
+        assert_eq!(editor.layout().leaves(), [a, b, x, y, z]);
+        let forget = |editor: &mut Editor| {
+            for id in [x, y, z] {
+                if let Some(view) = editor.views.get_mut(&id) {
+                    view.focused_at = 0;
+                }
+            }
+        };
+        forget(&mut editor);
+        assert_eq!(editor.focus(a), Ok(()));
+        editor.focus_direction(Direction::Right);
+        assert_eq!(editor.focused(), x);
+        forget(&mut editor);
+        assert_eq!(editor.focus(b), Ok(()));
+        editor.focus_direction(Direction::Right);
+        assert_eq!(editor.focused(), z);
+        assert_eq!(editor.close_view(y), Ok(()));
+        assert_eq!(editor.close_view(b), Ok(()));
+        forget(&mut editor);
+        assert_eq!(editor.focus(a), Ok(()));
+        editor.focus_direction(Direction::Right);
+        assert_eq!(editor.focused(), x);
     }
 
     #[test]
@@ -2829,7 +3077,7 @@ mod tests {
             .take_requests()
             .into_iter()
             .filter_map(|r| match r {
-                Request::Open { path } => path.to_str().map(str::to_owned),
+                Request::Open { path, .. } => path.to_str().map(str::to_owned),
                 _ => None,
             })
             .collect();
@@ -2993,7 +3241,7 @@ mod tests {
     }
 
     #[test]
-    fn set_view_height_scrolls_and_rejects_unknown_views() {
+    fn set_view_size_scrolls_and_rejects_unknown_views() {
         let mut editor = Editor::new();
         let doc = editor.open_document(lines(100), None);
         let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
@@ -3001,11 +3249,11 @@ mod tests {
         let at = editor.focused_document().text().line_to_char(50);
         assert_eq!(editor.set_selection(view, Selection::point(at)), Ok(()));
         assert_eq!(editor.focused_view().top(), 0);
-        assert_eq!(editor.set_view_height(view, 20), Ok(()));
+        assert_eq!(editor.set_view_size(view, 20, 0), Ok(()));
         assert_eq!(editor.focused_view().height(), 20);
         assert_eq!(editor.focused_view().top(), 34);
         assert_eq!(
-            editor.set_view_height(ViewId(9), 5),
+            editor.set_view_size(ViewId(9), 5, 0),
             Err(EditorError::UnknownView(ViewId(9)))
         );
     }
@@ -3014,7 +3262,7 @@ mod tests {
     fn edits_scroll_their_view_and_clamp_the_others() {
         let (mut editor, doc, a, b) = two_views(&lines(100).to_string());
         for view in [a, b] {
-            assert_eq!(editor.set_view_height(view, 10), Ok(()));
+            assert_eq!(editor.set_view_size(view, 10, 0), Ok(()));
         }
         let end = editor.focused_document().text().len_chars();
         assert_eq!(editor.set_selection(b, Selection::point(end)), Ok(()));
@@ -3067,7 +3315,7 @@ mod tests {
     #[test]
     fn undo_scrolls_back_to_the_change() {
         let (mut editor, doc, a, _) = two_views(&lines(100).to_string());
-        assert_eq!(editor.set_view_height(a, 10), Ok(()));
+        assert_eq!(editor.set_view_size(a, 10, 0), Ok(()));
         let len = editor.document(doc).map_or(0, |d| d.text().len_chars());
         assert_eq!(editor.set_selection(a, Selection::point(len)), Ok(()));
         assert_eq!(
@@ -3143,7 +3391,11 @@ mod tests {
         assert_eq!(grammar(&editor, rust), Some(Grammar::Rust));
         assert_eq!(grammar(&editor, text), None);
         assert_eq!(grammar(&editor, scratch), None);
-        let file = editor.open_file(PathBuf::from("/x/Cargo.lock"), FileText::new(Rope::new()));
+        let file = editor.open_file(
+            PathBuf::from("/x/Cargo.lock"),
+            FileText::new(Rope::new()),
+            Place::Focused,
+        );
         assert_eq!(grammar(&editor, file), Some(Grammar::Toml));
         assert_eq!(editor.set_path(text, PathBuf::from("b.json")), Ok(()));
         assert_eq!(grammar(&editor, text), Some(Grammar::Json));

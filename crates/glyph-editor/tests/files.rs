@@ -9,8 +9,8 @@ use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_core::grapheme::is_grapheme_boundary;
 use glyph_core::{ChangeSet, Edit, Revision, Rope, Selection};
 use glyph_editor::{
-    DocumentId, Editor, EditorError, Encoding, FileText, Invocation, KeyPress, Mode, ReadOnly,
-    Request,
+    DocumentId, Editor, EditorError, Encoding, FileText, Invocation, KeyPress, Mode, Place,
+    ReadOnly, Request,
 };
 
 const N: Mode = Mode::Normal;
@@ -32,7 +32,7 @@ fn opened(marked: &str, contents: FileText, mode: Mode) -> (Editor, DocumentId) 
     let (text, selection) = parse(marked);
     assert_eq!(contents.text, text.as_str());
     let mut editor = Editor::with_builtin_commands();
-    let doc = editor.open_file(PathBuf::from("/tmp/a.txt"), contents);
+    let doc = editor.open_file(PathBuf::from("/tmp/a.txt"), contents, Place::Focused);
     let view = editor.focused();
     editor
         .set_selection(view, selection)
@@ -67,7 +67,7 @@ fn open_file_replaces_an_unmodified_scratch_in_the_focused_view() {
     let mut editor = Editor::with_builtin_commands();
     let view = editor.focused();
     let scratch = editor.focused_view().document();
-    let doc = editor.open_file(PathBuf::from("/tmp/a.txt"), file("ab"));
+    let doc = editor.open_file(PathBuf::from("/tmp/a.txt"), file("ab"), Place::Focused);
     assert_eq!(editor.focused(), view);
     assert_eq!(editor.focused_view().document(), doc);
     assert_eq!(editor.focused_view().selection(), &Selection::single(0, 1));
@@ -88,7 +88,7 @@ fn open_file_keeps_a_modified_scratch() {
             .insert_text("x", Instant::now())
             .unwrap_or_else(|err| panic!("{err}"))
     );
-    let doc = editor.open_file(PathBuf::from("/tmp/a.txt"), file(""));
+    let doc = editor.open_file(PathBuf::from("/tmp/a.txt"), file(""), Place::Focused);
     assert_eq!(editor.focused_view().document(), doc);
     assert!(editor.document(scratch).is_ok());
 }

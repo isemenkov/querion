@@ -2,8 +2,9 @@ use std::path::PathBuf;
 
 use crate::command::Context;
 use crate::error::EditorError;
+use crate::layout::Axis;
 use crate::motion;
-use crate::request::Request;
+use crate::request::{Place, Request};
 use crate::search;
 
 /// What a `:` command takes after its name; the name says what the
@@ -38,7 +39,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 9] = [
+const TYPED: [TypedCommand; 12] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -58,18 +59,45 @@ const TYPED: [TypedCommand; 9] = [
         run: write,
     },
     TypedCommand {
+        name: "vsplit",
+        aliases: &["vs"],
+        doc: "Split the view, the new one to the right, showing a file if one is given.",
+        args: ArgKind::Optional("path"),
+        bang: false,
+        delimited: false,
+        run: vsplit,
+    },
+    TypedCommand {
+        name: "hsplit",
+        aliases: &["hs"],
+        doc: "Split the view, the new one below, showing a file if one is given.",
+        args: ArgKind::Optional("path"),
+        bang: false,
+        delimited: false,
+        run: hsplit,
+    },
+    TypedCommand {
         name: "quit",
         aliases: &["q"],
-        doc: "Quit, asking first when documents are unsaved; ! quits without asking.",
+        doc: "Close the view; on the last one quit, asking first when documents are unsaved; ! quits without asking.",
         args: ArgKind::None,
         bang: true,
         delimited: false,
         run: quit,
     },
     TypedCommand {
+        name: "quit-all",
+        aliases: &["qa"],
+        doc: "Quit, asking first when documents are unsaved; ! quits without asking.",
+        args: ArgKind::None,
+        bang: true,
+        delimited: false,
+        run: quit_all,
+    },
+    TypedCommand {
         name: "write-quit",
         aliases: &["wq"],
-        doc: "Save the document and quit; ! saves over a changed file and quits whatever is unsaved.",
+        doc: "Save the document, then close the view or, on the last one, quit; ! saves over a changed file and quits whatever is unsaved.",
         args: ArgKind::None,
         bang: true,
         delimited: false,
@@ -194,20 +222,49 @@ pub(crate) fn check(command: &TypedCommand, line: Line<'_>) -> Result<(), Editor
     }
 }
 
-#[allow(clippy::unnecessary_wraps)]
 fn open(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
-    if let Some(path) = line.argument {
-        ctx.editor_mut().open_path(PathBuf::from(path));
+    match line.argument {
+        Some(path) => ctx
+            .editor_mut()
+            .open_path(PathBuf::from(path), Place::Focused),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+fn vsplit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+    split(ctx, line, Axis::Vertical)
+}
+
+fn hsplit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+    split(ctx, line, Axis::Horizontal)
+}
+
+fn split(ctx: &mut Context<'_>, line: Line<'_>, axis: Axis) -> Result<(), EditorError> {
+    let editor = ctx.editor_mut();
+    match line.argument {
+        Some(path) => {
+            let from = editor.focused();
+            editor.open_path(PathBuf::from(path), Place::Split { from, axis })
+        }
+        None => editor.split_view(axis).map(drop),
+    }
 }
 
 fn write(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     ctx.save(line.argument.map(PathBuf::from), line.bang)
 }
 
-#[allow(clippy::unnecessary_wraps)]
+/// Closes the focused view while there are others; quits on the last.
 fn quit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+    if ctx.editor().views().nth(1).is_some() {
+        let view = ctx.editor().focused();
+        return ctx.editor_mut().close_view(view);
+    }
+    quit_all(ctx, line)
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn quit_all(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     if line.bang {
         ctx.request(Request::Quit { force: true });
     } else {
@@ -218,6 +275,10 @@ fn quit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
 
 fn write_quit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     ctx.save(None, line.bang)?;
+    if ctx.editor().views().nth(1).is_some() {
+        let view = ctx.editor().focused();
+        return ctx.editor_mut().close_view(view);
+    }
     ctx.request(Request::Quit { force: line.bang });
     Ok(())
 }
@@ -309,6 +370,10 @@ mod tests {
             ("open", "open"),
             ("w", "write"),
             ("q", "quit"),
+            ("qa", "quit-all"),
+            ("quit-all", "quit-all"),
+            ("vs", "vsplit"),
+            ("hs", "hsplit"),
             ("wq", "write-quit"),
             ("write-quit", "write-quit"),
             ("log", "log"),

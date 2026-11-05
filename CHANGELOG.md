@@ -4,6 +4,33 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.34] - 2026-11-05 (untagged)
+
+### Added
+
+- Splits: `C-w v` splits the view side by side, `C-w s` one above the
+  other, showing the same document with its own cursor and scroll;
+  `C-w h` / `j` / `k` / `l` move to the neighboring view, `C-w w` to
+  the next one, `C-w q` closes the view, `C-w o` closes the others.
+  Each key also works with Ctrl held (`C-w C-v`). A split that would
+  leave a half under 2 rows or 10 columns is refused.
+- `:vsplit` / `:vs` and `:hsplit` / `:hs`, with an optional file to
+  show in the new view; `:quit-all` / `:qa` quits whatever the views.
+- In the file and buffer pickers `C-v` opens the selected row in a new
+  view to the right, `C-s` in one below.
+- Every view has its own status line; the one of an unfocused view
+  shows the file and its cursor position, dimmed. Unfocused views draw
+  their cursors as steady blocks and no current line.
+- Colors `separator` (the line between side-by-side views) and
+  `status-inactive-foreground`, in themes and `[colors]`.
+
+### Changed
+
+- `:quit` and `:write-quit` close the focused view while other views
+  are open, and quit on the last one as before. Closing the window
+  quits as `:quit-all`.
+- The picker box is centered over the panes with their status lines.
+
 ## [0.1.33] - 2026-11-05 (untagged)
 
 ### Added

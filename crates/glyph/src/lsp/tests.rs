@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::thread;
 
 use glyph_config::Languages;
-use glyph_editor::FileText;
+use glyph_editor::{FileText, Place};
 
 use super::*;
 use crate::test_dir::TestDir;
@@ -74,7 +74,7 @@ impl Fixture {
         let path = self.dir.path().join(name);
         let doc = self
             .editor
-            .open_file(path, FileText::new(Rope::from_str(text)));
+            .open_file(path, FileText::new(Rope::from_str(text)), Place::Focused);
         self.requests();
         doc
     }

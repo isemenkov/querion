@@ -30,7 +30,7 @@ fn run(editor: &mut Editor, name: &str, times: usize) {
 fn commands_scroll_the_focused_view() {
     let mut editor = editor_with(&"line\n".repeat(60));
     let view = editor.focused();
-    assert_eq!(editor.set_view_height(view, 10), Ok(()));
+    assert_eq!(editor.set_view_size(view, 10, 0), Ok(()));
     run(&mut editor, "move_line_down", 6);
     assert_eq!(editor.focused_view().top(), 0);
     run(&mut editor, "move_line_down", 1);
@@ -48,7 +48,7 @@ fn commands_scroll_the_focused_view() {
 fn typing_scrolls_the_focused_view() {
     let mut editor = editor_with("");
     let view = editor.focused();
-    assert_eq!(editor.set_view_height(view, 5), Ok(()));
+    assert_eq!(editor.set_view_size(view, 5, 0), Ok(()));
     editor.set_mode(Mode::Insert);
     let now = Instant::now();
     for _ in 0..8 {
@@ -74,7 +74,7 @@ proptest! {
         let lines = editor.focused_document().text().len_lines();
         let at = start % (len + 1);
         prop_assert_eq!(editor.set_selection(view, Selection::point(at)), Ok(()));
-        prop_assert_eq!(editor.set_view_height(view, height), Ok(()));
+        prop_assert_eq!(editor.set_view_size(view, height, 0), Ok(()));
         let selection = Selection::single(anchor % (len + 1), head % (len + 1));
         prop_assert_eq!(editor.set_selection(view, selection), Ok(()));
         let top = editor.focused_view().top();

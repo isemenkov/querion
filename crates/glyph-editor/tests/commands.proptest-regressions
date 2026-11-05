@@ -10,3 +10,4 @@ cc 82def5ce548eb6d0cc7935bb80e3bd425aff91afae6f3d5eeee3593e217e8323 # shrinks to
 cc 4231e78849930331b597f70ea4fa1297219d8c9652a7bda672fc59eac7100812 # shrinks to text = "", seeds = [0], steps = [Run("expand_selection", 1)]
 cc c14c95972df60185df8e9564f53a04f4d001a395e0ec074b5c39cc5013cdd299 # shrinks to text = "a\u{301}👩\u{200d}💻(\n)👩\u{200d}💻\raaa", seeds = [4788663494770888421], steps = [Object("select_textobject_inner", '(')]
 cc 2eea850a0b7e725955da75bf78e31632a3b8caa730452477957f87ae0e08b32f # shrinks to text = "a", seeds = [0], steps = [Run("search", 1), Run("flip_selections", 1), Picker("file_picker", [], false)]
+cc 7eff2e57363c83d3d97925f07eb63ea859a5b43a3989a6352602051e5d709cfb # shrinks to text = "é", seeds = [0], steps = [Run("vsplit", 1), Run("insert_mode", 1), Run("wclose", 1)]

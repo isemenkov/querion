@@ -4,7 +4,7 @@ use glyph_core::{Range, RopeSlice};
 use glyph_editor::{Diagnostic, Document, Editor, Mode, ViewId, cursor_position};
 use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
 
-use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
+use crate::component::{Component, Frame, Size, Viewport, clipped, is_empty, push_clipped};
 use crate::gutter;
 use crate::lines::{Lines, Shaped};
 
@@ -14,16 +14,18 @@ const UNDERLINE: f32 = 2.0;
 
 /// A view's text, search hits, selections, diagnostics and cursors from
 /// the top line the view holds, with the diagnostic sign column on the
-/// left.
+/// left. Unfocused, it draws no current line and its cursors as steady
+/// blocks in the secondary cursor color.
 #[derive(Debug, Clone, Copy)]
 pub struct EditorPane {
     view: ViewId,
+    focused: bool,
 }
 
 impl EditorPane {
     #[must_use]
-    pub const fn new(view: ViewId) -> Self {
-        Self { view }
+    pub const fn new(view: ViewId, focused: bool) -> Self {
+        Self { view, focused }
     }
 
     #[must_use]
@@ -35,6 +37,28 @@ impl EditorPane {
     #[must_use]
     pub fn rows(area: Rect, line_height: f32) -> usize {
         rows_in(area, line_height, f32::floor)
+    }
+
+    /// Whole cells that fit `area` right of the padding and the document's
+    /// sign column.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub fn columns(area: Rect, document: &Document, cell_width: f32) -> usize {
+        if cell_width <= 0.0 {
+            return 0;
+        }
+        let room = area.width - PADDING.0 - gutter::width(document, cell_width);
+        (room / cell_width).max(0.0).floor() as usize
+    }
+
+    pub(crate) fn viewport(self, editor: &Editor, area: Rect, frame: &Frame<'_>) -> Viewport {
+        Viewport {
+            view: self.view,
+            rows: Self::rows(area, frame.line_height),
+            columns: document_of(editor, self.view).map_or(0, |document| {
+                Self::columns(area, document, frame.cell_width)
+            }),
+        }
     }
 }
 
@@ -51,8 +75,8 @@ impl Component for EditorPane {
         Size::Fill
     }
 
-    fn viewport(&self, area: Rect, frame: &Frame<'_>) -> Option<(ViewId, usize)> {
-        Some((self.view, Self::rows(area, frame.line_height)))
+    fn viewports(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, out: &mut Vec<Viewport>) {
+        out.push(self.viewport(editor, area, frame));
     }
 
     fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
@@ -111,7 +135,9 @@ impl Component for EditorPane {
         let rows = Rows::new(text, shaped, view.top(), document, area, frame);
         let selection = view.selection();
         let primary_line = text.char_to_line(cursor_position(text, selection.primary()));
-        if let Some(y) = rows.y(primary_line) {
+        if self.focused
+            && let Some(y) = rows.y(primary_line)
+        {
             let rect = Rect::new(area.x, y, area.width, frame.line_height);
             push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
         }
@@ -155,12 +181,12 @@ impl Component for EditorPane {
                 });
             }
         }
-        if !frame.cursor_visible {
+        if self.focused && !frame.cursor_visible {
             return;
         }
-        let insert = editor.mode() == Mode::Insert && editor.focused() == self.view;
+        let insert = editor.mode() == Mode::Insert && self.focused;
         for (n, &range) in selection.ranges().iter().enumerate() {
-            let color = if n == selection.primary_index() {
+            let color = if self.focused && n == selection.primary_index() {
                 frame.theme.cursor
             } else {
                 frame.theme.secondary_cursor
@@ -187,7 +213,8 @@ impl Component for EditorPane {
         frame: &Frame<'_>,
         shaped: &Shaped<'_>,
     ) -> Option<Rect> {
-        if editor.focused() != self.view
+        if !self.focused
+            || editor.focused() != self.view
             || editor.prompt().is_some()
             || editor.picker().is_some()
             || is_empty(area)

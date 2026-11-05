@@ -1,0 +1,44 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.snapshot(true)
+---
+view top 0
+background #1e1e2eff
+layer 0
+  under 8.00 4.00 8.40 20.00 #45475aff
+  under 0.00 152.00 134.00 24.00 #181825ff
+  under 143.00 4.00 8.40 20.00 #45475aff
+  under 135.00 152.00 133.00 24.00 #181825ff
+  under 269.00 4.00 133.00 20.00 #313244ff
+  under 277.00 4.00 8.40 20.00 #585b70ff
+  under 269.00 152.00 133.00 24.00 #181825ff
+  under 134.00 0.00 1.00 176.00 #313244ff
+  under 268.00 0.00 1.00 176.00 #313244ff
+  text 0..4 at 8.00 4.00 clip 0.00 0.00 134.00 152.00 #cdd6f4ff
+    0 "fn main() {"
+    1 "    body();"
+    2 "}"
+    3 ""
+  text 4..5 at 8.00 154.00 clip 0.00 152.00 134.00 24.00 #7f849cff
+    0 "[scratch]"
+  text 5..6 at 100.80 154.00 clip 0.00 152.00 134.00 24.00 #7f849cff
+    1 "1:1"
+  text 6..10 at 143.00 4.00 clip 135.00 0.00 133.00 152.00 #cdd6f4ff
+    0 "fn main() {"
+    1 "    body();"
+    2 "}"
+    3 ""
+  text 10..11 at 143.00 154.00 clip 135.00 152.00 133.00 24.00 #7f849cff
+    0 "[scratch]"
+  text 11..12 at 234.80 154.00 clip 135.00 152.00 133.00 24.00 #7f849cff
+    1 "1:1"
+  text 12..16 at 277.00 4.00 clip 269.00 0.00 133.00 152.00 #cdd6f4ff
+    0 "fn main() {"
+    1 "    body();"
+    2 "}"
+    3 ""
+  text 16..17 at 277.00 154.00 clip 269.00 152.00 133.00 24.00 #bac2deff
+    0 "NOR  [scratch]"
+  text 17..18 at 276.40 154.00 clip 269.00 152.00 133.00 24.00 #bac2deff
+    1 "1:1  UTF-8  LF"
+layer 1
