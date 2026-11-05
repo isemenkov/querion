@@ -58,3 +58,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [033](plans/changes/033-syntax-text-objects.md) | Syntax text objects (S21) | landed | 0.1.28 (untagged) |
 | [034](plans/changes/034-lsp-foundation.md) | LSP foundation (S22) | landed | 0.1.29 (untagged) |
 | [035](plans/changes/035-text-object-on-a-line-break.md) | Text object on a lone line break (fix to 033) | landed | 0.1.30 (untagged) |
+| [036](plans/changes/036-run-the-rust-analyzer-test.md) | Run the rust-analyzer test in CI (fix to 034) | landed | 0.1.31 (untagged) |

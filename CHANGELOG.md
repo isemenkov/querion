@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.31] - 2026-11-05 (untagged)
+
+### Changed
+
+- The end-to-end language server test against `rust-analyzer` runs in
+  every `make ci` instead of only by hand.
+
 ## [0.1.30] - 2026-11-05 (untagged)
 
 ### Fixed

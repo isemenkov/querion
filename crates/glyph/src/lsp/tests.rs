@@ -431,12 +431,10 @@ fn editor_changes_become_lsp_ranges() {
     );
 }
 
-/// Run by hand with `cargo nextest run -p glyph --run-ignored only
-/// rust_analyzer`; needs `rust-analyzer` and `rust-src` in the toolchain.
-/// The error comes from `cargo check` too, which rust-analyzer runs
-/// again only on save, so the fix is saved.
+/// Needs `rust-analyzer` and `rust-src` in the toolchain, as the dev
+/// image has. The error comes from `cargo check` too, which
+/// rust-analyzer runs again only on save, so the fix is saved.
 #[test]
-#[ignore = "needs rust-analyzer"]
 fn rust_analyzer_reports_and_clears_a_type_error() {
     let dir = TestDir::new("lsp-ra");
     fs::create_dir_all(dir.path().join("src")).unwrap_or_else(|e| panic!("{e}"));

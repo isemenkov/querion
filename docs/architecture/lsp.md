@@ -120,4 +120,8 @@ tests. The binary's process tests run `sh` scripts as servers: spawn,
 handshake, `didOpen` and `didChange` received, diagnostics converted,
 crash and backoff, the crash limit and `:lsp-restart`, a missing
 command, and the group (script and a `sleep` child) gone after
-shutdown and after a kill.
+shutdown and after a kill. One test runs the real `rust-analyzer` of
+the dev image on a temporary crate: a type error arrives on the right
+chars and clears after the fix is saved, and the server exits on
+shutdown (in every `make ci` since change
+[036](../plans/changes/036-run-the-rust-analyzer-test.md)).
