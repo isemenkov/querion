@@ -7,7 +7,7 @@ use common::Case;
 use std::time::Instant;
 
 use glyph_core::{Range, Rope, Selection};
-use glyph_editor::{Diagnostic, Encoding, FileText, Mode, ReadOnly, Severity};
+use glyph_editor::{Diagnostic, Encoding, FileText, Mode, RANK_CAP, ReadOnly, Request, Severity};
 use glyph_render::Rgba;
 use glyph_ui::{Minibuffer, StatusBar, Theme};
 use insta::assert_snapshot;
@@ -426,4 +426,92 @@ fn status_counts_and_the_message_under_the_cursor() {
         vec![diagnostic(5, 6, Severity::Warning, "w")],
     );
     assert_eq!(StatusBar::texts(&warnings.editor).1, "W1  1:1  UTF-8  LF");
+}
+
+const LONG: &str = "crates/glyph-editor/src/deeply/nested/directory/file_name.rs";
+
+/// `space f` with `labels` listed, then `query` typed and ranked as the
+/// binary ranks it.
+fn file_picker(case: Case, labels: &[&str], done: bool, query: &str) -> Case {
+    let mut case = case.with_picker().keys("space f");
+    let picker = case
+        .editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::ListFiles { picker, .. } => Some(picker),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no ListFiles"));
+    let labels = labels.iter().map(|label| (*label).to_owned()).collect();
+    assert!(case.editor.picker_items(picker, labels, done));
+    if !query.is_empty() {
+        case.editor
+            .insert_text(query, Instant::now())
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    for request in case.editor.take_requests() {
+        if let Request::RankPicker {
+            picker,
+            generation,
+            query,
+            kind,
+            items,
+        } = request
+        {
+            let ranked = glyph_editor::picker::rank(&items, &query, &kind, RANK_CAP);
+            assert!(case.editor.picker_ranked(picker, generation, ranked));
+        }
+    }
+    case
+}
+
+#[test]
+fn file_picker_with_a_query_and_a_long_label() {
+    let labels = ["src/main.rs", "src/editor.rs", "README.md", LONG];
+    let mut case = file_picker(Case::new(CODE, Some("main.rs")), &labels, false, "ed").keys("down");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn file_picker_scrolls_to_the_selection() {
+    let labels: Vec<String> = (0..20).map(|n| format!("f{n:02}.rs")).collect();
+    let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let mut case = file_picker(Case::new(CODE, None), &refs, true, "").keys("up");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn buffer_picker_lists_the_documents() {
+    let mut case = Case::new(CODE, Some("/tmp/main.rs"));
+    case.editor.open_document(Rope::from_str("x"), None);
+    let mut case = case.with_picker().keys("space b down");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn a_short_window_shows_only_the_picker_input() {
+    let mut case = file_picker(Case::sized(CODE, None, (400.0, 98.0)), &["a.rs"], true, "a");
+    assert_eq!(case.viewports().1, Some(0));
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn no_picker_draws_nothing_and_takes_no_space() {
+    let mut plain = Case::new(CODE, None);
+    let mut case = Case::new(CODE, None).with_picker();
+    assert_eq!(case.viewports().0, plain.viewports().0);
+    let scene = case.scene(true);
+    assert_eq!(scene.layers.len(), 4);
+    assert_eq!(scene.layers[3], glyph_render::Layer::default());
+    assert_eq!(scene.layers[..3], plain.scene(true).layers[..]);
+}
+
+#[test]
+fn the_picker_has_the_caret() {
+    let case = file_picker(Case::new(CODE, None), &["a.rs"], true, "ab");
+    let mut case = case.keys("left");
+    let caret = case.caret();
+    assert!(caret.is_some());
+    assert_snapshot!(caret.unwrap_or_default());
 }

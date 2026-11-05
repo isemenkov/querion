@@ -69,8 +69,25 @@ The terminal blueprint's `tokio` is not used.
   (`Query::new` and `find_all` capped at `HIT_CAP`), its answer tagged
   with document, version and generation; `Editor::search_result`
   drops one that is not the last asked for or whose document moved on.
-  At most one runs (`find::Finder`); a newer request waits in place of
-  any older waiting one, so typing in a large file never stacks scans.
+  At most one runs (`find::Latest<FindJob>`, generic since change 037);
+  a newer request waits in place of any older waiting one, so typing in
+  a large file never stacks scans.
+- **Pickers** (change [037](../plans/changes/037-fuzzy-picker.md),
+  [editing-model.md](editing-model.md#pickers)): `Request::ListFiles`
+  starts a blocking job walking the root with `ignore`'s serial
+  `WalkBuilder` (`walk.rs`); it delivers labels through the `Spawner`
+  in batches of 4096 or every 50 ms, whichever comes first, then the
+  rest as the job's result. At most 200 000 files (`FILE_CAP`), then
+  the message `listed the first 200000 files`. Each walk has a stop
+  flag (`Arc<AtomicBool>`) the job checks between entries; the binary
+  sets it when the open picker is no longer the walk's, checked after
+  every input and every batch, and before a new walk starts.
+  `Request::RankPicker` is a blocking job running `picker::rank` over
+  the `Items` copy it carries (a few `Arc`s), tagged with picker and
+  generation; at most one runs (`Latest<RankJob>`), the newest waiting
+  in place of older ones, and `Editor::picker_ranked` drops answers
+  for a closed picker or an older generation than the one shown.
+  `nucleo`'s own thread pool is not used.
 - **Parses** (change
   [032](../plans/changes/032-tree-sitter-highlighting.md),
   [syntax.md](syntax.md#parsing)): every Tree-sitter parse is a

@@ -8,7 +8,7 @@ use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
 use glyph_editor::{Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Request, ViewId};
 use glyph_render::{Quad, Rect, Rgba, Scene, ShapedLine, TextSettings, TextSystem};
-use glyph_ui::{Compositor, EditorPane, FrameInput, Minibuffer, StatusBar, Theme};
+use glyph_ui::{Compositor, EditorPane, FrameInput, Minibuffer, Picker, StatusBar, Theme};
 
 pub(crate) const SIZE: (f32, f32) = (400.0, 200.0);
 
@@ -112,6 +112,24 @@ impl Case {
         self
     }
 
+    /// Adds the picker over the panes, as the binary does.
+    pub(crate) fn with_picker(mut self) -> Self {
+        self.compositor.push(Box::new(Picker::new()));
+        self
+    }
+
+    /// The view heights and picker rows of this layout.
+    pub(crate) fn viewports(&mut self) -> (Vec<(ViewId, usize)>, Option<usize>) {
+        let input = FrameInput {
+            size: self.size,
+            cursor_visible: true,
+        };
+        (
+            self.compositor.viewports(&self.text, input),
+            self.compositor.picker_rows(&self.text, input),
+        )
+    }
+
     pub(crate) fn mode(mut self, mode: Mode) -> Self {
         self.editor.set_mode(mode);
         self
@@ -195,6 +213,9 @@ impl Case {
             size: self.size,
             cursor_visible,
         };
+        if let Some(rows) = self.compositor.picker_rows(&self.text, input) {
+            self.editor.set_picker_height(rows);
+        }
         self.compositor.frame(&self.editor, &mut self.text, input)
     }
 

@@ -14,6 +14,7 @@ mod recovery;
 mod sample;
 #[cfg(test)]
 mod test_dir;
+mod walk;
 mod workers;
 
 use std::env;
@@ -86,6 +87,14 @@ fn main() {
     }
     debug!("keymap has {} bindings", loaded.keymap.len());
     editor.set_languages(loaded.languages);
+    match env::current_dir() {
+        Ok(dir) => {
+            let root = walk::project_root(&dir);
+            debug!("project root {}", root.display());
+            editor.set_directories(dir, root);
+        }
+        Err(err) => warn!("cannot read the working directory: {err}"),
+    }
     let forced = match app::parse_present_mode(env::var_os("GLYPH_PRESENT_MODE").as_deref()) {
         Ok(mode) => mode,
         Err(value) => {

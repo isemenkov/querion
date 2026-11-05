@@ -21,6 +21,8 @@ pub struct Theme {
     pub warning: Rgba,
     pub info: Rgba,
     pub hint: Rgba,
+    pub picker_background: Rgba,
+    pub picker_match: Rgba,
     /// Highlight names such as `function.method` to text colors.
     pub syntax: BTreeMap<String, Rgba>,
 }
@@ -67,6 +69,8 @@ impl Default for Theme {
             warning: Rgba::rgb(0xf9, 0xe2, 0xaf),
             info: Rgba::rgb(0x89, 0xdc, 0xeb),
             hint: Rgba::rgb(0x94, 0xe2, 0xd5),
+            picker_background: Rgba::rgb(0x18, 0x18, 0x25),
+            picker_match: Rgba::rgb(0x89, 0xb4, 0xfa),
             syntax: BTreeMap::new(),
         }
     }

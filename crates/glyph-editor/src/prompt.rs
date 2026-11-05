@@ -1,9 +1,6 @@
 use std::collections::VecDeque;
 
-use glyph_core::RopeSlice;
-use glyph_core::grapheme::{
-    next_grapheme_boundary, prev_grapheme_boundary, snap_to_grapheme_next, snap_to_grapheme_prev,
-};
+use crate::line::LineInput;
 
 /// Accepted lines kept for `up` / `down`, apart for `:` lines and
 /// patterns.
@@ -62,8 +59,7 @@ pub enum PromptKind {
 pub struct Prompt {
     kind: PromptKind,
     label: String,
-    input: String,
-    cursor: usize,
+    line: LineInput,
     browse: Option<Browse>,
     completion: Option<Completion>,
 }
@@ -89,8 +85,7 @@ impl Prompt {
         Self {
             kind,
             label: label.into(),
-            input: String::new(),
-            cursor: 0,
+            line: LineInput::default(),
             browse: None,
             completion: None,
         }
@@ -109,28 +104,13 @@ impl Prompt {
 
     #[must_use]
     pub fn input(&self) -> &str {
-        &self.input
+        self.line.text()
     }
 
     /// In chars from the start of the input.
     #[must_use]
     pub const fn cursor(&self) -> usize {
-        self.cursor
-    }
-
-    fn text(&self) -> RopeSlice<'_> {
-        RopeSlice::from(self.input.as_str())
-    }
-
-    fn byte(&self, char_idx: usize) -> usize {
-        self.input
-            .char_indices()
-            .nth(char_idx)
-            .map_or(self.input.len(), |(byte, _)| byte)
-    }
-
-    fn len_chars(&self) -> usize {
-        self.input.chars().count()
+        self.line.cursor()
     }
 
     fn edited(&mut self) {
@@ -139,71 +119,53 @@ impl Prompt {
     }
 
     pub(crate) fn insert(&mut self, text: &str) {
-        let at = self.byte(self.cursor);
-        self.input.insert_str(at, text);
-        let end = self.cursor + text.chars().count();
-        self.cursor = snap_to_grapheme_next(self.text(), end);
-        self.edited();
-    }
-
-    fn remove(&mut self, from: usize, to: usize) {
-        let (start, end) = (self.byte(from), self.byte(to));
-        self.input.replace_range(start..end, "");
-        self.cursor = from;
+        self.line.insert(text);
         self.edited();
     }
 
     pub(crate) fn backspace(&mut self) {
-        let from = prev_grapheme_boundary(self.text(), self.cursor);
-        self.remove(from, self.cursor);
+        self.line.backspace();
+        self.edited();
     }
 
     pub(crate) fn delete(&mut self) {
-        let to = next_grapheme_boundary(self.text(), self.cursor);
-        self.remove(self.cursor, to);
+        self.line.delete();
+        self.edited();
     }
 
     pub(crate) fn left(&mut self) {
-        self.cursor = prev_grapheme_boundary(self.text(), self.cursor);
+        self.line.left();
         self.edited();
     }
 
     pub(crate) fn right(&mut self) {
-        self.cursor = next_grapheme_boundary(self.text(), self.cursor);
+        self.line.right();
         self.edited();
     }
 
     pub(crate) fn home(&mut self) {
-        self.cursor = 0;
+        self.line.home();
         self.edited();
     }
 
     pub(crate) fn end(&mut self) {
-        self.cursor = self.len_chars();
+        self.line.end();
         self.edited();
     }
 
     pub(crate) fn clear_to_start(&mut self) {
-        self.remove(0, self.cursor);
+        self.line.clear_to_start();
+        self.edited();
     }
 
     /// Back over spaces, then over the word before them.
     pub(crate) fn delete_word_back(&mut self) {
-        let chars: Vec<char> = self.input.chars().take(self.cursor).collect();
-        let mut from = chars.len();
-        while from > 0 && chars[from - 1].is_whitespace() {
-            from -= 1;
-        }
-        while from > 0 && !chars[from - 1].is_whitespace() {
-            from -= 1;
-        }
-        let from = snap_to_grapheme_prev(self.text(), from);
-        self.remove(from, self.cursor);
+        self.line.delete_word_back();
+        self.edited();
     }
 
     fn set_input(&mut self, input: String) {
-        self.input = input;
-        self.cursor = self.len_chars();
+        self.line.set(input);
     }
 
     /// `back` goes to older lines. Only lines starting with what was typed
@@ -212,7 +174,7 @@ impl Prompt {
         self.completion = None;
         let browse = self.browse.take().unwrap_or_else(|| Browse {
             at: history.len(),
-            typed: self.input.clone(),
+            typed: self.line.text().to_owned(),
         });
         let matches = |line: &&String| line.starts_with(&browse.typed);
         let found = if back {
@@ -258,11 +220,11 @@ impl Prompt {
             self.set_input(name);
             return;
         }
-        if self.input.contains([' ', '!']) {
+        if self.line.text().contains([' ', '!']) {
             return;
         }
         let mut matches: Vec<String> = names
-            .filter(|name| name.starts_with(&self.input))
+            .filter(|name| name.starts_with(self.line.text()))
             .map(str::to_owned)
             .collect();
         matches.sort_unstable();
@@ -283,7 +245,7 @@ impl Prompt {
             matches,
             shown: None,
         };
-        if common.len() > self.input.len() {
+        if common.len() > self.line.text().len() {
             self.set_input(common);
         } else {
             let n = if back {

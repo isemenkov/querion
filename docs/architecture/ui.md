@@ -12,15 +12,20 @@ research, "Custom-Drawing UI Component Architecture".
   shaped in one `TextSystem::shape_visible` call (a run names lines of
   the last call, [render.md](render.md#text)), then each component
   renders into its own `Layer` of the `Scene`, in stack order.
-- Layout: a component's `size` is `Fill` or `Height(h)`. Fixed heights
-  dock at the bottom, the later in the stack the lower; `Fill` takes
-  the rest. The status bar is one line plus 2 px above and below; the
+- Layout: a component's `size` is `Fill`, `Height(h)` or `Overlay`.
+  Fixed heights dock at the bottom, the later in the stack the lower;
+  `Fill` takes the rest; `Overlay` (change
+  [037](../plans/changes/037-fuzzy-picker.md)) gets that same fill area
+  without taking space from it and places its own box inside, drawing
+  nothing when it has nothing to show. The status bar is one line plus 2 px above and below; the
   pane gets the rest, `floor((height − 4 px) / line height)` whole
   lines. A window shorter than the status bar shows only the bar,
   clipped. A layout tree comes with splits (S25).
 - Viewport height: `Compositor::viewports` gives each pane's view and
   its whole lines; the binary passes them to `Editor::set_view_height`
-  before building the frame, so `glyph-ui` stays read-only.
+  before building the frame, so `glyph-ui` stays read-only. In the same
+  way `Compositor::picker_rows` gives the rows the picker box has room
+  for, passed to `Editor::set_picker_height` (change 037).
 - Input: keyboard goes to the focused component (normally the editor
   pane); mouse events are hit-tested top layer first.
 - Components return actions (`SwitchView`, `Open(path)`, …) to the
@@ -103,6 +108,24 @@ at the right edge. `caret` returns the bar while a prompt is open and
 follows the prompt. In a window shorter than two rows the minibuffer
 row takes the space and the status bar gets none.
 
+`Picker` (change [037](../plans/changes/037-fuzzy-picker.md)): last in
+the stack, an `Overlay`. While `Editor::picker()` is open: a box
+centered in the fill area, 90 % of its width up to 120 cells and 70 %
+of its height, on `picker-background`. The top row has `> ` and the
+query with a 2 px bar caret, and on the right `<matched>/<total>` in
+the status text color, `…` after it while files are still listed or
+the rows shown are not yet ranked for the query; the query is clipped
+before the count. Then as many whole rows as fit under it
+(`floor((height − 8 px − line height) / line height)`), from the
+picker's scroll offset; the selected row on the `selection` color,
+the chars the query matched in `picker-match` (color spans of the
+row's shaped line). A label wider than the row (in cells) is cut from
+the left after a `…`, at a grapheme boundary, so the file name stays.
+`caret` returns the bar while a picker is open and `EditorPane::caret`
+returns `None` then, so the input method follows the query. The
+picker's state (query, items, ranking, selection, scroll) lives in
+`glyph-editor` ([editing-model.md](editing-model.md#pickers)).
+
 ## Components
 
 | Component | Shows |
@@ -112,7 +135,7 @@ row takes the space and the status bar gets none.
 | `Scrollbar` | Thumb sized to the visible part; click and drag |
 | `StatusBar` | Mode, file, search hit count, position, encoding |
 | `Minibuffer` | Prompt line with input, or the message |
-| `Picker` | Fuzzy list (files, buffers, commands, symbols) |
+| `Picker` | Fuzzy list over the panes: files and buffers (change 037); commands, symbols later |
 | `Popup` | Hover, completion, signature help, positioned at a document point |
 | `TabBar` | Open buffers |
 

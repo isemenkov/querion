@@ -16,7 +16,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 73] = [
+const NAMES: [&str; 75] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -90,6 +90,23 @@ const NAMES: [&str; 73] = [
     "shrink_selection",
     "select_textobject_inner",
     "select_textobject_around",
+    "file_picker",
+    "buffer_picker",
+];
+
+const PICKERS: [&str; 2] = ["file_picker", "buffer_picker"];
+
+const PICKER_KEYS: [&str; 10] = [
+    "a",
+    "down",
+    "up",
+    "tab",
+    "pagedown",
+    "backspace",
+    "C-w",
+    "left",
+    "C-u",
+    "x",
 ];
 
 const PATTERN_PROMPTS: [&str; 6] = [
@@ -616,6 +633,8 @@ enum Step {
     Type(&'static str),
     /// A pattern prompt given a literal, then `ret`.
     Pattern(&'static str, String),
+    /// A picker opened, given keys, then cancelled with `esc` or `C-c`.
+    Picker(&'static str, Vec<&'static str>, bool),
 }
 
 const PIECES: [&str; 18] = [
@@ -645,7 +664,7 @@ fn piece() -> impl Strategy<Value = &'static str> {
 
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
-        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write" && !FINDS.contains(&name) && !OBJECTS.contains(&name)).collect::<Vec<_>>()), 1..4_usize)
+        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write" && !FINDS.contains(&name) && !OBJECTS.contains(&name) && !PICKERS.contains(&name)).collect::<Vec<_>>()), 1..4_usize)
             .prop_map(|(name, count)| Step::Run(name, count)),
         1 => (prop::sample::select(FINDS.to_vec()), 1..4_usize, prop::sample::select(FIND_CHARS.to_vec()))
             .prop_map(|(name, count, c)| Step::Find(name, count, c)),
@@ -654,6 +673,8 @@ fn step() -> impl Strategy<Value = Step> {
         2 => piece().prop_map(Step::Type),
         1 => (prop::sample::select(PATTERN_PROMPTS.to_vec()), prop::collection::vec(piece(), 1..3))
             .prop_map(|(name, pieces)| Step::Pattern(name, escape(&pieces.concat()))),
+        1 => (prop::sample::select(PICKERS.to_vec()), prop::collection::vec(prop::sample::select(PICKER_KEYS.to_vec()), 0..6), any::<bool>())
+            .prop_map(|(name, keys, esc)| Step::Picker(name, keys, esc)),
     ]
 }
 
@@ -736,8 +757,40 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
                 }
             }
         }
+        Step::Picker(name, ref keys, esc) => {
+            editor.close_prompt();
+            let mode = editor.mode();
+            let before = (editor.focused(), editor.focused_view().selection().clone());
+            editor.run(name, Invocation::new(now))?;
+            prop_assert_eq!(editor.picker().is_some(), mode != Mode::Insert);
+            if editor.picker().is_none() {
+                return Ok(());
+            }
+            for key in keys {
+                editor.key(&press(key), now)?;
+            }
+            let cancel = if esc { "esc" } else { "C-c" };
+            editor.key(&press(cancel), now)?;
+            prop_assert!(editor.picker().is_none());
+            prop_assert_eq!(editor.mode(), mode);
+            let after = (editor.focused(), editor.focused_view().selection().clone());
+            prop_assert_eq!(after, before);
+        }
     }
     Ok(())
+}
+
+fn press(key: &str) -> KeyPress {
+    let key = Key::parse(key).unwrap_or_else(|err| panic!("{err}"));
+    let text = match key.code {
+        KeyCode::Char(c) if key.mods.is_empty() => Some(c.to_string()),
+        _ => None,
+    };
+    KeyPress {
+        key,
+        fallback: None,
+        text,
+    }
 }
 
 fn check(editor: &Editor) -> Result<(), TestCaseError> {

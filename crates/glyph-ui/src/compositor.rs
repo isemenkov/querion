@@ -69,6 +69,17 @@ impl Compositor {
             .collect()
     }
 
+    /// How many rows the picker shows in this layout, if a component
+    /// draws it.
+    #[must_use]
+    pub fn picker_rows(&self, text: &TextSystem, input: FrameInput) -> Option<usize> {
+        let frame = frame_for(&self.theme, text, input);
+        self.components
+            .iter()
+            .zip(self.layout(&frame))
+            .find_map(|(component, area)| component.picker_rows(area, &frame))
+    }
+
     /// Lays out, collects every component's lines, shapes them in one
     /// `TextSystem::shape_visible` call and renders one layer per
     /// component.
@@ -123,7 +134,8 @@ fn frame_for<'a>(theme: &'a Theme, text: &TextSystem, input: FrameInput) -> Fram
 }
 
 /// Fixed-height components dock at the bottom, the later in the stack
-/// the lower; `Fill` ones share what is left above them.
+/// the lower; `Fill` ones share what is left above them, and `Overlay`
+/// ones lie over that same area.
 pub(crate) fn layout((width, height): (f32, f32), sizes: &[Size]) -> Vec<Rect> {
     let mut bottom = height.max(0.0);
     let mut areas = vec![Rect::default(); sizes.len()];
@@ -135,7 +147,7 @@ pub(crate) fn layout((width, height): (f32, f32), sizes: &[Size]) -> Vec<Rect> {
         }
     }
     for (area, size) in areas.iter_mut().zip(sizes) {
-        if *size == Size::Fill {
+        if matches!(size, Size::Fill | Size::Overlay) {
             *area = Rect::new(0.0, 0.0, width, bottom);
         }
     }
@@ -158,6 +170,22 @@ mod tests {
                 Rect::new(0.0, 0.0, 300.0, 156.0),
                 Rect::new(0.0, 156.0, 300.0, 20.0),
                 Rect::new(0.0, 176.0, 300.0, 24.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn overlays_lie_over_the_fill_and_take_nothing() {
+        let areas = layout(
+            (300.0, 200.0),
+            &[Size::Fill, Size::Height(20.0), Size::Overlay],
+        );
+        assert_eq!(
+            areas,
+            [
+                Rect::new(0.0, 0.0, 300.0, 180.0),
+                Rect::new(0.0, 180.0, 300.0, 20.0),
+                Rect::new(0.0, 0.0, 300.0, 180.0),
             ]
         );
     }

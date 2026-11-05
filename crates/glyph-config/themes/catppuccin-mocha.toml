@@ -14,6 +14,8 @@ error = "#f38ba8"
 warning = "#f9e2af"
 info = "#89dceb"
 hint = "#94e2d5"
+picker-background = "#181825"
+picker-match = "#89b4fa"
 
 [syntax]
 attribute = "#f9e2af"

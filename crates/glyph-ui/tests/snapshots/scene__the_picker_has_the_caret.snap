@@ -1,0 +1,5 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: caret.unwrap_or_default()
+---
+53.20 26.80 2.00 20.00

@@ -178,8 +178,8 @@ impl Component for EditorPane {
     }
 
     /// The primary cursor's block or bar, cut to the pane; `None` when the
-    /// view is not focused, a prompt has the input or the cursor is
-    /// outside the pane.
+    /// view is not focused, a prompt or a picker has the input or the
+    /// cursor is outside the pane.
     fn caret(
         &self,
         editor: &Editor,
@@ -187,7 +187,11 @@ impl Component for EditorPane {
         frame: &Frame<'_>,
         shaped: &Shaped<'_>,
     ) -> Option<Rect> {
-        if editor.focused() != self.view || editor.prompt().is_some() || is_empty(area) {
+        if editor.focused() != self.view
+            || editor.prompt().is_some()
+            || editor.picker().is_some()
+            || is_empty(area)
+        {
             return None;
         }
         let document = document_of(editor, self.view)?;

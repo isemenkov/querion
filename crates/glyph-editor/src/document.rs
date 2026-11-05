@@ -118,6 +118,8 @@ pub struct Document {
     pub(crate) encoding: Encoding,
     pub(crate) read_only: Option<ReadOnly>,
     pub(crate) saved: Option<Revision>,
+    /// When the document was last shown in a view, as a count; 0 never.
+    pub(crate) shown: u64,
     pub(crate) syntax: Option<Syntax>,
     /// The version the last parse was asked for at.
     pub(crate) parse_asked: Option<u64>,
@@ -144,6 +146,7 @@ impl Document {
             encoding: file.encoding,
             read_only: file.read_only,
             saved: Some(Revision::ROOT),
+            shown: 0,
             syntax: None,
             parse_asked: None,
             server: None,

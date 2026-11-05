@@ -24,6 +24,8 @@ pub enum Size {
     Fill,
     /// Docked at the bottom with this height in logical pixels.
     Height(f32),
+    /// Drawn over the area `Fill` components get, taking none of it.
+    Overlay,
 }
 
 /// One part of the window. It reads the editor and never changes it.
@@ -36,6 +38,12 @@ pub trait Component: fmt::Debug {
     /// The view shown in `area` and how many whole lines of it fit, for
     /// `Editor::set_view_height`.
     fn viewport(&self, _area: Rect, _frame: &Frame<'_>) -> Option<(ViewId, usize)> {
+        None
+    }
+
+    /// How many picker rows fit `area`, for `Editor::set_picker_height`,
+    /// if this component draws the picker.
+    fn picker_rows(&self, _area: Rect, _frame: &Frame<'_>) -> Option<usize> {
         None
     }
 

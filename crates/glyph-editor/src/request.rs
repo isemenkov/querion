@@ -7,6 +7,7 @@ use glyph_core::{Revision, Rope};
 use glyph_syntax::{Grammar, Tree};
 
 use crate::document::DocumentId;
+use crate::picker::{Items, PickerId, PickerKind};
 use crate::register::{ClipText, SelectionTarget};
 use crate::sync::TextChange;
 
@@ -101,6 +102,22 @@ pub enum Request {
     /// Start the document's server again, crashed or not.
     RestartLanguageServer {
         document: DocumentId,
+    },
+    /// The files under `root` for the file picker, as paths relative to
+    /// it; the answers go to `Editor::picker_items` and
+    /// `Editor::picker_error` with `picker`.
+    ListFiles {
+        picker: PickerId,
+        root: PathBuf,
+    },
+    /// `picker::rank` of `items` for `query`; the answer goes to
+    /// `Editor::picker_ranked` with `picker` and `generation`.
+    RankPicker {
+        picker: PickerId,
+        generation: u64,
+        query: String,
+        kind: PickerKind,
+        items: Items,
     },
 }
 

@@ -28,6 +28,7 @@ use crate::indent::IndentUnit;
 use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::keymap::Keymap;
 use crate::mode::Mode;
+use crate::picker::{Item, Items, KeyResult, Picker, PickerId, PickerKind, Ranked, Target};
 use crate::prompt::{self, Prompt, PromptKind, SearchKind};
 use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Request};
@@ -114,6 +115,17 @@ pub struct Editor {
     requests: Vec<Request>,
     message: Option<String>,
     prompt: Option<Prompt>,
+    picker: Option<Picker>,
+    next_picker: u64,
+    /// The picker rows the layout has room for.
+    picker_height: usize,
+    /// The working directory buffer labels are relative to.
+    working_dir: PathBuf,
+    /// The directory the file picker lists.
+    project_root: PathBuf,
+    /// Given to the document shown next, so the buffer picker lists the
+    /// most recently shown first.
+    next_shown: u64,
     /// The recovery question, waiting for an open prompt to close.
     offer: Option<String>,
     history: VecDeque<String>,
@@ -163,6 +175,12 @@ impl Editor {
             requests: Vec::new(),
             message: None,
             prompt: None,
+            picker: None,
+            next_picker: 1,
+            picker_height: 0,
+            working_dir: PathBuf::new(),
+            project_root: PathBuf::new(),
+            next_shown: 1,
             offer: None,
             history: VecDeque::new(),
             search_history: VecDeque::new(),
@@ -552,6 +570,10 @@ impl Editor {
 
     fn show(&mut self, id: DocumentId) {
         self.seal_focused();
+        if let Some(doc) = self.documents.get_mut(&id) {
+            doc.shown = self.next_shown;
+            self.next_shown += 1;
+        }
         let focused = self.focused;
         let previous = self.focused_view().document;
         if let Some(view) = self.views.get_mut(&focused) {
@@ -680,9 +702,11 @@ impl Editor {
         self.prompt.as_ref()
     }
 
-    /// Replaces any open prompt; clears the message and the pending keys.
+    /// Replaces any open prompt or picker; clears the message and the
+    /// pending keys.
     pub(crate) fn open_prompt(&mut self, prompt: Prompt) {
         self.end_preview();
+        self.picker = None;
         self.prompt = Some(prompt);
         self.message = None;
         self.pending.clear();
@@ -961,10 +985,201 @@ impl Editor {
 
     fn open_offer(&mut self) {
         if self.prompt.is_none()
+            && self.picker.is_none()
             && let Some(question) = self.offer.take()
         {
             self.open_prompt(Prompt::new(PromptKind::Recover, question));
         }
+    }
+
+    /// The directories pickers work from: buffer labels are relative to
+    /// `working`, the file picker lists `root`. Both empty until set.
+    pub fn set_directories(&mut self, working: PathBuf, root: PathBuf) {
+        self.working_dir = working;
+        self.project_root = root;
+    }
+
+    /// The picker drawn over the panes, if one is open.
+    #[must_use]
+    pub const fn picker(&self) -> Option<&Picker> {
+        self.picker.as_ref()
+    }
+
+    /// Opens a picker in place of any open prompt; nothing in insert mode.
+    fn open_picker(&mut self, kind: PickerKind, items: Items, walking: bool) -> Option<PickerId> {
+        if self.mode == Mode::Insert {
+            return None;
+        }
+        if self.prompt.is_some() {
+            self.prompt = None;
+            self.end_preview();
+        }
+        let id = PickerId(self.next_picker);
+        self.next_picker += 1;
+        let mut picker = Picker::new(id, kind, items, walking);
+        picker.set_height(self.picker_height);
+        self.picker = Some(picker);
+        self.message = None;
+        self.pending.clear();
+        Some(id)
+    }
+
+    /// A picker of the files under the project root, listed by the
+    /// binary.
+    pub(crate) fn file_picker(&mut self) {
+        let root = self.project_root.clone();
+        let kind = PickerKind::Files { root: root.clone() };
+        if let Some(picker) = self.open_picker(kind, Items::default(), true) {
+            self.requests.push(Request::ListFiles { picker, root });
+        }
+    }
+
+    /// A picker of the open documents, the most recently shown first.
+    pub(crate) fn buffer_picker(&mut self) {
+        let mut documents: Vec<(&DocumentId, &Document)> = self.documents.iter().collect();
+        documents.sort_by_key(|(id, doc)| (std::cmp::Reverse(doc.shown), **id));
+        let items = documents
+            .into_iter()
+            .map(|(&id, doc)| Item {
+                label: self.buffer_label(doc),
+                target: Target::Document(id),
+            })
+            .collect();
+        self.open_picker(PickerKind::Buffers, items, false);
+    }
+
+    /// The path relative to the working directory when under it, else as
+    /// it is; ` [+]` when modified.
+    fn buffer_label(&self, doc: &Document) -> String {
+        let mut label = match doc.path() {
+            Some(path) => path
+                .strip_prefix(&self.working_dir)
+                .unwrap_or(path)
+                .display()
+                .to_string(),
+            None => doc.name(),
+        };
+        if doc.is_modified() {
+            label.push_str(" [+]");
+        }
+        label
+    }
+
+    pub fn close_picker(&mut self) {
+        self.picker = None;
+        self.open_offer();
+    }
+
+    /// The rows the picker shows at once, from the layout; the list
+    /// scrolls to keep the selected row among them.
+    pub fn set_picker_height(&mut self, rows: usize) {
+        self.picker_height = rows;
+        if let Some(picker) = &mut self.picker {
+            picker.set_height(rows);
+        }
+    }
+
+    fn open_picker_id(&self, picker: PickerId) -> Option<&Picker> {
+        self.picker.as_ref().filter(|open| open.id() == picker)
+    }
+
+    /// Files listed for `Request::ListFiles`, as paths relative to the
+    /// root, appended to the open picker if it is `picker`; `done` once
+    /// the listing ended. True when taken.
+    pub fn picker_items(&mut self, picker: PickerId, labels: Vec<String>, done: bool) -> bool {
+        let Some(PickerKind::Files { root }) = self.open_picker_id(picker).map(Picker::kind) else {
+            return false;
+        };
+        let items = labels
+            .into_iter()
+            .map(|label| Item {
+                target: Target::Path(root.join(&label)),
+                label,
+            })
+            .collect();
+        if let Some(open) = &mut self.picker {
+            open.append(items, done);
+        }
+        true
+    }
+
+    /// The listing for `picker` failed; what it listed stays. True when
+    /// `picker` is open.
+    pub fn picker_error(&mut self, picker: PickerId, message: &str) -> bool {
+        if self.open_picker_id(picker).is_none() {
+            return false;
+        }
+        if let Some(open) = &mut self.picker {
+            open.stop_walking();
+        }
+        self.set_message(format!("cannot list files: {message}"));
+        true
+    }
+
+    /// The answer to `Request::RankPicker`; taken when `picker` is open
+    /// and `generation` is newer than the ranking shown. True when taken.
+    pub fn picker_ranked(&mut self, picker: PickerId, generation: u64, ranked: Ranked) -> bool {
+        match &mut self.picker {
+            Some(open) if open.id() == picker => open.take_ranking(generation, ranked),
+            _ => false,
+        }
+    }
+
+    fn queue_ranking(&mut self) {
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        if let Some((generation, query)) = picker.wanted_ranking() {
+            self.requests.push(Request::RankPicker {
+                picker: picker.id(),
+                generation,
+                query,
+                kind: picker.kind().clone(),
+                items: picker.items().clone(),
+            });
+        }
+    }
+
+    /// A key while a picker is open; the keymap is not used.
+    fn picker_key(&mut self, press: &KeyPress) {
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        let mut result = picker.key(press.key);
+        if result == KeyResult::Other {
+            if !has_command_modifier(press.key)
+                && let Some(text) = printable(press.text.as_deref())
+            {
+                picker.insert(text);
+                return;
+            }
+            if let Some(fallback) = press.fallback {
+                result = picker.key(fallback);
+            }
+        }
+        match result {
+            KeyResult::Accept => self.accept_picker(),
+            KeyResult::Close => self.close_picker(),
+            KeyResult::Done | KeyResult::Other => {}
+        }
+    }
+
+    /// Opens the selected row's target and closes the picker; nothing
+    /// without a row.
+    fn accept_picker(&mut self) {
+        let Some(target) = self.picker.as_ref().and_then(Picker::target).cloned() else {
+            return;
+        };
+        self.close_picker();
+        match target {
+            Target::Path(path) => self.open_path(path),
+            Target::Document(id) => {
+                if self.show_document(id).is_err() {
+                    self.set_message("buffer closed");
+                }
+            }
+        }
+        self.scroll_to_cursor(self.focused);
     }
 
     /// Accepted `:` lines of this session, oldest first.
@@ -1219,6 +1434,10 @@ impl Editor {
 
     fn dispatch_key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
         self.message = None;
+        if self.picker.is_some() {
+            self.picker_key(press);
+            return Ok(());
+        }
         if let Some(kind) = self.prompt.as_ref().map(|prompt| prompt.kind().clone()) {
             return match kind {
                 PromptKind::Command | PromptKind::Search(_) => self.line_key(press, now),
@@ -1640,6 +1859,13 @@ impl Editor {
     }
 
     fn type_text(&mut self, text: &str, now: Instant) -> Result<bool, EditorError> {
+        if let Some(picker) = &mut self.picker {
+            let typed = printable(Some(text)).is_some();
+            if typed {
+                picker.insert(text);
+            }
+            return Ok(typed);
+        }
         if let Some(prompt) = &mut self.prompt {
             let line = matches!(prompt.kind(), PromptKind::Command | PromptKind::Search(_));
             let typed = line && printable(Some(text)).is_some();
@@ -1863,13 +2089,15 @@ impl Editor {
     }
 
     /// The queued requests in the order they were made; empties the queue.
-    /// Then a parse for every document whose tree is behind its text, and
-    /// a find-all for the hits of the focused document when they are
-    /// stale, and a `DidChange` for every synced document edited since the
-    /// last one.
+    /// Then a parse for every document whose tree is behind its text, a
+    /// find-all for the hits of the focused document when they are stale,
+    /// a ranking for the open picker when its newest query or items are
+    /// not ranked yet, and a `DidChange` for every synced document edited
+    /// since the last one.
     pub fn take_requests(&mut self) -> Vec<Request> {
         self.queue_parses();
         self.queue_find_all();
+        self.queue_ranking();
         let synced: Vec<DocumentId> = self
             .documents
             .iter()

@@ -4,6 +4,25 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.32] - 2026-11-05 (untagged)
+
+### Added
+
+- File picker (`space f`): the files under the project root (the
+  nearest directory with `.git` above the working directory, else the
+  working directory), as `.gitignore`, `.ignore` and git's exclude
+  files allow, hidden files left out, at most 200000. Typing narrows
+  the list with fuzzy matching (fzf syntax: `'` exact, `^` prefix, `$`
+  suffix, `!` negation, smart case); `ret` opens the selected file.
+- Buffer picker (`space b`): the open documents, the most recently
+  shown first, `[+]` on modified ones; `ret` shows the selected one.
+- In a picker: `down` / `C-n` / `tab` and `up` / `C-p` / `S-tab` move
+  the selection, `pagedown` / `pageup` by a page, the query edits as
+  in the `:` line, `esc` / `C-c` close. The count of matches and
+  items shows on the right, with `…` while the list may still change.
+- Colors `picker-background` and `picker-match` in themes and
+  `[colors]`.
+
 ## [0.1.31] - 2026-11-05 (untagged)
 
 ### Changed

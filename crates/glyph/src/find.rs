@@ -1,4 +1,5 @@
-//! Every match of the last search, found on a worker over a rope clone.
+//! Every match of the last search, found on a worker over a rope clone,
+//! and the one-at-a-time scheduling it and picker rankings share.
 
 use glyph_core::search::{self, Query};
 use glyph_core::{Range, Rope};
@@ -44,17 +45,26 @@ impl FindJob {
     }
 }
 
-/// At most one find-all runs; the newest asked for meanwhile waits, in
-/// place of any older waiting one.
-#[derive(Debug, Default)]
-pub(crate) struct Finder {
+/// At most one job of a kind runs; the newest asked for meanwhile waits,
+/// in place of any older waiting one.
+#[derive(Debug)]
+pub(crate) struct Latest<J> {
     running: bool,
-    waiting: Option<FindJob>,
+    waiting: Option<J>,
 }
 
-impl Finder {
+impl<J> Default for Latest<J> {
+    fn default() -> Self {
+        Self {
+            running: false,
+            waiting: None,
+        }
+    }
+}
+
+impl<J> Latest<J> {
     /// The job to start now, or `None` when it waits.
-    pub(crate) fn request(&mut self, job: FindJob) -> Option<FindJob> {
+    pub(crate) fn request(&mut self, job: J) -> Option<J> {
         if self.running {
             self.waiting = Some(job);
             return None;
@@ -64,7 +74,7 @@ impl Finder {
     }
 
     /// After the running job finished: the waiting one to start next.
-    pub(crate) fn finished(&mut self) -> Option<FindJob> {
+    pub(crate) fn finished(&mut self) -> Option<J> {
         let next = self.waiting.take();
         self.running = next.is_some();
         next
@@ -104,7 +114,7 @@ mod tests {
 
     #[test]
     fn one_runs_and_the_newest_waits() {
-        let mut finder = Finder::default();
+        let mut finder = Latest::default();
         assert_eq!(
             finder.request(job(1, "a", "")).map(|j| j.generation),
             Some(1)

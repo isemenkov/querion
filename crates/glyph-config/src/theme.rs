@@ -119,6 +119,8 @@ mod tests {
                 ui.warning,
                 ui.info,
                 ui.hint,
+                ui.picker_background,
+                ui.picker_match,
             ]
             .iter()
             .all(Option::is_some)
@@ -162,7 +164,7 @@ mod tests {
         assert_eq!(
             parse("[ui]\ncaret = \"#123456\"\n").map(|_| ()),
             Err(format!(
-                "{FILE}:2: ui: unknown field `caret`, expected one of `background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `error`, `warning`, `info`, `hint`"
+                "{FILE}:2: ui: unknown field `caret`, expected one of `background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`"
             ))
         );
         assert_eq!(

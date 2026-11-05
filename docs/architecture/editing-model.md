@@ -132,7 +132,8 @@ commands. It builds on `glyph-core` for text and transactions,
   path the document takes on success). `Quit { force }` and `OpenLog`
   since change 022; `SetSelection { target, text }` and `Paste {
   target, seq }` since change 023 ([registers](#registers)); the
-  language server requests since change 034 ([below](#language-servers)).
+  language server requests since change 034 ([below](#language-servers));
+  `ListFiles` and `RankPicker` since change 037 ([pickers](#pickers)).
 
 ## Language servers
 
@@ -508,6 +509,74 @@ document reads modified, one undo gives `base` and reads unmodified,
 and it is shown in the focused view with its views settled in the
 mode ([files.md](files.md#crash-recovery)).
 
+## Pickers
+
+Change [037](../plans/changes/037-fuzzy-picker.md), module
+`glyph_editor::picker`. `Editor::picker()` is `Option<&Picker>`, a list
+to choose from drawn over the panes ([ui.md](ui.md#component-trait)).
+Like the prompt it is an overlay, not a mode; at most one of the two
+is open: opening a picker closes an open prompt (putting a pattern
+prompt's selection back) and opening a prompt closes the picker. The
+recovery offer waits for a picker to close as it does for a prompt.
+Pickers open from normal and select mode; in insert mode the commands
+do nothing.
+
+- **State.** `Picker { id, kind, query, items, walking, ranking,
+  selection, scroll }`. `PickerId` comes from a per-editor counter,
+  never reused, so answers for a closed picker are dropped. `kind` is
+  `Files { root }` or `Buffers`. `Item { label, target }` with
+  `Target::Path` (absolute) or `Target::Document`. `Items` keeps
+  append-only chunks (`Arc<[Item]>`), so a copy for a worker is a few
+  `Arc`s and indices stay valid while files stream in.
+- **Ranking.** `picker::rank(items, query, kind, cap)` (pure, on a
+  worker): `nucleo_matcher` with path bonuses for files, the default
+  config for buffers; the query parsed as fzf atoms (words matched
+  separately, `'` exact, `^` prefix, `$` suffix, `!` negation), smart
+  case and smart normalization. Every item is scored; the best
+  `RANK_CAP` (1000) are kept in order of score, then shorter label,
+  then item order, each with the char indices of its label the query
+  matched (labels are matched as chars, not graphemes).
+  `Ranked { rows, total }`. An empty query shows the items in order
+  without a ranking.
+- **Generations.** Editing the query, and items arriving while the
+  query is not empty, raise the picker's generation. `take_requests`
+  queues one `Request::RankPicker { picker, generation, query, kind,
+  items }` per generation not asked for yet; `Editor::picker_ranked`
+  takes an answer when `picker` is open and `generation` is newer
+  than the ranking shown. Until then the older ranking stays, so the
+  list does not blank while typing. The selection stays on its item
+  across a new ranking or item list when the item is still a row,
+  else goes to the first row.
+- **Files** (`file_picker`, `space f`). Lists the project root given by
+  `Editor::set_directories(working, root)` (the binary passes the
+  working directory and the nearest ancestor of it holding `.git`);
+  queues `Request::ListFiles { picker, root }`. Answers:
+  `Editor::picker_items(picker, labels, done)` appends a chunk (labels
+  are paths relative to the root, targets `root.join(label)`);
+  `Editor::picker_error(picker, message)` stops the listing with the
+  message `cannot list files: <reason>`.
+- **Buffers** (`buffer_picker`, `space b`). Every open document, the
+  most recently shown first (`show` gives the document a raised
+  counter); label the path relative to the working directory when
+  under it, else the path, `[scratch]` without one, ` [+]` when
+  modified.
+- **Keys.** While a picker is open every key goes to it and the keymap
+  is not used:
+
+| Keys | Does |
+|---|---|
+| printable text (no `C-` / `A-`) | Insert into the query; `insert_text` (input method) too |
+| `backspace` `del`, `left` `right`, `home` / `C-a`, `end` / `C-e`, `C-u`, `C-w` | Edit the query as in the [prompt](#prompt); `backspace` on an empty query does nothing |
+| `down` / `C-n` / `tab`, `up` / `C-p` / `S-tab` | Next / previous row, wrapping |
+| `pagedown` / `pageup` | By the rows shown, stopping at the last / first row |
+| `ret` | Close and open the selected row: a path through `open_path` (shows the document open at it, else `Request::Open`), a document through `show_document` (`buffer closed` when it is gone); nothing without a row |
+| `esc` / `C-c` | Close |
+
+Control keys are also tried through the key's `fallback`. The scroll
+offset keeps the selected row among the rows shown, set from
+`Editor::set_picker_height` (the layout's room, remembered for the next
+picker).
+
 ## Search
 
 Change [031](../plans/changes/031-search-and-replace.md);
@@ -699,6 +768,7 @@ one (registry commands also run from the `:` line by name):
 | normal | `s` `S`, `K` / `A-K` | `select_regex`, `split_selection`, `keep_selections` / `remove_selections` |
 | normal | `y`, `p` / `P` | `yank`, `paste_after` / `paste_before` |
 | normal | `space y`, `space p` / `space P` | `yank_to_clipboard`, `paste_clipboard_after` / `paste_clipboard_before` |
+| normal | `space f` / `space b` | `file_picker` / `buffer_picker` ([pickers](#pickers), change [037](../plans/changes/037-fuzzy-picker.md)) |
 | normal | `u` / `U` | `undo` / `redo` |
 | normal, insert | `C-s` | `write` |
 | normal | `:` | `command_mode` |

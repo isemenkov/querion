@@ -4,16 +4,21 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use glyph_config::{Color, Colors, Config};
 use glyph_core::Rope;
-use glyph_editor::{Editor, Keymap, Mode, PasteError, PromptKind, Request, SelectionTarget};
+use glyph_editor::{
+    Editor, Keymap, Mode, PasteError, Picker, PickerId, PromptKind, Request, SelectionTarget,
+};
 use glyph_render::{
     Drawn, Gpu, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
 };
-use glyph_ui::{Compositor, EditorPane, FrameInput, Minibuffer, StatusBar, Theme};
+use glyph_ui::{
+    Compositor, EditorPane, FrameInput, Minibuffer, Picker as PickerBox, StatusBar, Theme,
+};
 use log::{debug, info, warn};
 use wayland_client::Connection;
 use wgpu::PresentMode;
@@ -29,10 +34,11 @@ use crate::clipboard::{Clipboard, ClipboardEvent, PASTE_TIMEOUT};
 use crate::config_files::Settings;
 use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
-use crate::find::{FindDone, FindJob, Finder};
+use crate::find::{FindDone, FindJob, Latest};
 use crate::lsp::{Groups, Lsp, LspDone};
 use crate::parse::{ParseDone, ParseJob, Parses};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
+use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
 use crate::workers::{self, WakeFn, Workers};
 use crate::{keys, paths, sample};
 
@@ -102,7 +108,9 @@ pub(crate) fn run(
         found: Vec::new(),
         held_offer: None,
         opening,
-        finder: Finder::default(),
+        finder: Latest::default(),
+        ranker: Latest::default(),
+        walk: None,
         parses: Parses::default(),
         lsp: Lsp::new(groups),
     };
@@ -212,6 +220,8 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
         warning: rgba(colors.warning),
         info: rgba(colors.info),
         hint: rgba(colors.hint),
+        picker_background: rgba(colors.picker_background),
+        picker_match: rgba(colors.picker_match),
     }
 }
 
@@ -240,6 +250,7 @@ fn start_editor(
     compositor.push(Box::new(EditorPane::new(editor.focused())));
     compositor.push(Box::new(StatusBar::new()));
     compositor.push(Box::new(Minibuffer::new()));
+    compositor.push(Box::new(PickerBox::new()));
     (editor, compositor)
 }
 
@@ -270,6 +281,8 @@ enum Outcome {
     },
     Restored(Restored),
     Found(FindDone),
+    Listed(Listed),
+    Ranked(RankDone),
     Parsed(ParseDone),
     Lsp(LspDone),
 }
@@ -315,7 +328,10 @@ struct App {
     held_offer: Option<Vec<Recovered>>,
     /// The file named on the command line is still being read.
     opening: bool,
-    finder: Finder,
+    finder: Latest<FindJob>,
+    ranker: Latest<RankJob>,
+    /// The running file listing's picker and its stop flag.
+    walk: Option<(PickerId, Arc<AtomicBool>)>,
     parses: Parses,
     lsp: Lsp,
 }
@@ -434,6 +450,8 @@ impl App {
                 self.redraw_soon();
             }
             Outcome::Found(done) => self.found(done),
+            Outcome::Listed(listed) => self.listed(listed),
+            Outcome::Ranked(done) => self.ranked(done),
             Outcome::Parsed(done) => {
                 match done.tree {
                     Ok(tree) => {
@@ -473,6 +491,103 @@ impl App {
         }
         if let Some(next) = self.finder.finished() {
             self.start_find(next);
+        }
+    }
+
+    /// Hands listed files to the picker, then stops the walk if its
+    /// picker is gone.
+    fn listed(&mut self, listed: Listed) {
+        let taken = match listed {
+            Listed::Batch { picker, labels } => self.editor.picker_items(picker, labels, false),
+            Listed::Done {
+                picker,
+                labels,
+                capped,
+            } => {
+                self.walk.take_if(|(walking, _)| *walking == picker);
+                let taken = self.editor.picker_items(picker, labels, true);
+                if taken && capped {
+                    self.editor
+                        .set_message(format!("listed the first {FILE_CAP} files"));
+                }
+                taken
+            }
+            Listed::Failed { picker, message } => {
+                warn!("cannot list files: {message}");
+                self.walk.take_if(|(walking, _)| *walking == picker);
+                self.editor.picker_error(picker, &message)
+            }
+        };
+        if taken {
+            self.requests();
+            self.redraw_soon();
+        }
+        self.check_walk();
+    }
+
+    /// Hands a ranking to the picker and starts the waiting one.
+    fn ranked(&mut self, done: RankDone) {
+        if let Some(ranked) = done.ranked
+            && self
+                .editor
+                .picker_ranked(done.picker, done.generation, ranked)
+        {
+            self.redraw_soon();
+        }
+        if let Some(next) = self.ranker.finished() {
+            self.start_rank(next);
+        }
+    }
+
+    /// Stops the file listing once the open picker is no longer its own.
+    fn check_walk(&mut self) {
+        let open = self.editor.picker().map(Picker::id);
+        if let Some((_, stop)) = self.walk.take_if(|(picker, _)| Some(*picker) != open) {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Lists the files under `root` on a worker, stopping the listing
+    /// that runs.
+    fn start_walk(&mut self, picker: PickerId, root: PathBuf) {
+        if let Some((_, stop)) = self.walk.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        self.walk = Some((picker, Arc::clone(&stop)));
+        let walk = Walk::new(picker, root);
+        let failed = walk.clone();
+        let spawner = self.workers.spawner();
+        let started = self.workers.blocking(
+            move || {
+                let last = walk.run(&stop, |batch| spawner.deliver(Outcome::Listed(batch)));
+                Outcome::Listed(last)
+            },
+            move |message| Outcome::Listed(failed.failed(message)),
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+            self.walk = None;
+            self.editor.picker_error(picker, &message);
+        }
+    }
+
+    /// Ranks on a worker; one that cannot start lets the waiting one try.
+    fn start_rank(&mut self, job: RankJob) {
+        let mut next = Some(job);
+        while let Some(job) = next.take() {
+            let panicked = job.clone();
+            let started = self.workers.blocking(
+                move || Outcome::Ranked(job.run()),
+                move |_| Outcome::Ranked(panicked.done(None)),
+            );
+            match started {
+                Ok(()) => return,
+                Err(message) => {
+                    warn!("{message}");
+                    next = self.ranker.finished();
+                }
+            }
         }
     }
 
@@ -776,6 +891,25 @@ impl App {
                         self.start_parse(job);
                     }
                 }
+                Request::ListFiles { picker, root } => self.start_walk(picker, root),
+                Request::RankPicker {
+                    picker,
+                    generation,
+                    query,
+                    kind,
+                    items,
+                } => {
+                    let job = RankJob {
+                        picker,
+                        generation,
+                        query,
+                        kind,
+                        items,
+                    };
+                    if let Some(job) = self.ranker.request(job) {
+                        self.start_rank(job);
+                    }
+                }
                 request @ (Request::LanguageServer { .. }
                 | Request::DidChange { .. }
                 | Request::DidSave { .. }
@@ -953,6 +1087,7 @@ impl App {
 
     fn after_input(&mut self, now: Instant) {
         self.requests();
+        self.check_walk();
         self.recovery.sync(&self.editor, now, true);
         self.key_at.get_or_insert(now);
         self.blink.on_input(now);
@@ -962,7 +1097,8 @@ impl App {
         let prompting = self.editor.prompt().is_some_and(|prompt| {
             matches!(prompt.kind(), PromptKind::Command | PromptKind::Search(_))
         });
-        let allowed = self.editor.mode() == Mode::Insert || prompting;
+        let allowed =
+            self.editor.mode() == Mode::Insert || prompting || self.editor.picker().is_some();
         if allowed != self.ime.allowed {
             running.window.set_ime_allowed(allowed);
             self.ime = ImeState {
@@ -990,6 +1126,9 @@ impl App {
             if let Err(error) = self.editor.set_view_height(view, rows) {
                 warn!("{error}");
             }
+        }
+        if let Some(rows) = self.compositor.picker_rows(text, input) {
+            self.editor.set_picker_height(rows);
         }
         let scene = self.compositor.frame(&self.editor, text, input);
         let caret = self.compositor.caret();
@@ -1237,6 +1376,8 @@ mod tests {
             warning: Color::rgba(11, 0, 0, 11),
             info: Color::rgba(12, 0, 0, 12),
             hint: Color::rgba(13, 0, 0, 13),
+            picker_background: Color::rgba(14, 0, 0, 14),
+            picker_match: Color::rgba(15, 0, 0, 15),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -1254,6 +1395,8 @@ mod tests {
                 warning: Rgba::new(11, 0, 0, 11),
                 info: Rgba::new(12, 0, 0, 12),
                 hint: Rgba::new(13, 0, 0, 13),
+                picker_background: Rgba::new(14, 0, 0, 14),
+                picker_match: Rgba::new(15, 0, 0, 15),
                 syntax: BTreeMap::new(),
             }
         );

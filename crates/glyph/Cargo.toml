@@ -16,6 +16,7 @@ glyph-syntax.workspace = true
 glyph-lsp.workspace = true
 glyph-render.workspace = true
 glyph-ui.workspace = true
+ignore.workspace = true
 log.workspace = true
 rustix.workspace = true
 smol.workspace = true

@@ -190,3 +190,8 @@ Licensed under the [MIT license](LICENSE).
 
 Glyph bundles the JetBrains Mono font (Regular, 2.304), licensed under
 the [SIL Open Font License 1.1](crates/glyph-render/fonts/OFL.txt).
+
+The `glyph` binary includes the crate `nucleo-matcher` 0.3.1, unmodified,
+licensed under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/);
+its source is at <https://github.com/helix-editor/nucleo> and
+<https://crates.io/crates/nucleo-matcher/0.3.1>.

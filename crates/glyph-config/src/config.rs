@@ -91,6 +91,10 @@ pub struct Colors {
     pub warning: Color,
     pub info: Color,
     pub hint: Color,
+    /// The picker's box.
+    pub picker_background: Color,
+    /// The chars of a picker row the query matched.
+    pub picker_match: Color,
 }
 
 impl Default for Colors {
@@ -109,6 +113,8 @@ impl Default for Colors {
             warning: Color::rgb(0xf9, 0xe2, 0xaf),
             info: Color::rgb(0x89, 0xdc, 0xeb),
             hint: Color::rgb(0x94, 0xe2, 0xd5),
+            picker_background: Color::rgb(0x18, 0x18, 0x25),
+            picker_match: Color::rgb(0x89, 0xb4, 0xfa),
         }
     }
 }
@@ -181,6 +187,8 @@ pub struct UserColors {
     pub warning: Option<Color>,
     pub info: Option<Color>,
     pub hint: Option<Color>,
+    pub picker_background: Option<Color>,
+    pub picker_match: Option<Color>,
 }
 
 impl UserColors {
@@ -200,6 +208,8 @@ impl UserColors {
             warning: self.warning.unwrap_or(below.warning),
             info: self.info.unwrap_or(below.info),
             hint: self.hint.unwrap_or(below.hint),
+            picker_background: self.picker_background.unwrap_or(below.picker_background),
+            picker_match: self.picker_match.unwrap_or(below.picker_match),
         }
     }
 }
@@ -296,7 +306,7 @@ mod tests {
 
     const FILE: &str = "/c/glyph/config.toml";
     const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `theme`, `colors`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `error`, `warning`, `info`, `hint`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         UserConfig::parse(source, Path::new(FILE)).map_err(|e| e.to_string())
@@ -331,6 +341,8 @@ mod tests {
             colors.warning,
             colors.info,
             colors.hint,
+            colors.picker_background,
+            colors.picker_match,
         ]
         .map(|color| color.to_string());
         assert_eq!(
@@ -349,6 +361,8 @@ mod tests {
                 "#f9e2afff",
                 "#89dcebff",
                 "#94e2d5ff",
+                "#181825ff",
+                "#89b4faff",
             ]
         );
     }
@@ -386,6 +400,8 @@ mod tests {
             "warning",
             "info",
             "hint",
+            "picker-background",
+            "picker-match",
         ];
         let red = Color::rgb(0xff, 0, 0);
         for key in keys {
@@ -408,6 +424,8 @@ mod tests {
                 colors.warning,
                 colors.info,
                 colors.hint,
+                colors.picker_background,
+                colors.picker_match,
             ];
             let set: Vec<_> = keys
                 .iter()

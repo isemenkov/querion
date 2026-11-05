@@ -91,6 +91,8 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `warning` | warning diagnostics | yellow `#f9e2af` |
 | `info` | information diagnostics, and unknown severities | sky `#89dceb` |
 | `hint` | hint diagnostics | teal `#94e2d5` |
+| `picker-background` | the picker's box (change [037](../plans/changes/037-fuzzy-picker.md)) | mantle `#181825` |
+| `picker-match` | chars of a picker row the query matched | blue `#89b4fa` |
 
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. `glyph_config::Color`
