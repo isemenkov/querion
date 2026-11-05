@@ -70,16 +70,14 @@ the maintainer (a full disk kills the linker with `signal 7`).
 
 ## Mutation testing
 
-`make mutants` runs on request, not after each change, and at least
-weekly once a pure crate has code. Every run starts only after explicit
-approval: say which run is due and why, then wait. At session start, if
-`Last run:` under `## Mutation testing` in `docs/architecture/testing.md`
-is 7 or more days old, say a full run is due; once approved, run it in
-the background, report missed mutants per crate, set the date (date-only
-edit, no plan). Also due: a diff run (`git diff master > mutants.diff`,
-`make mutants ARGS="--in-diff mutants.diff"`) when a plan rewrites a
-large part of a pure crate or adds a module there. Missed mutants go to
-follow-up changes; equivalent ones to `exclude_re` in
+`make mutants` takes hours: run it only when the maintainer explicitly
+asks, never on your own. No "run is due" reminders at session start, no
+runs before tags, after bumps or inside plans. When asked: run what was
+asked (diff via `git diff master > mutants.diff` and
+`make mutants ARGS="--in-diff mutants.diff"`, one crate, or full) in
+the background, report missed mutants per crate, set `Last run:` in
+`docs/architecture/testing.md` (date-only edit, no plan). Missed
+mutants go to follow-up changes; equivalent ones to `exclude_re` in
 `.cargo/mutants.toml` with a reason. One run at a time.
 
 ## Dependencies

@@ -79,19 +79,16 @@ of running it. A full disk makes the linker die with a bus error
 `glyph-editor`, `glyph-config`, `glyph-lsp`, `glyph-syntax`) with memory capped. How to
 read its output: [testing](architecture/testing.md#mutation-testing).
 
-| When | Run |
-|---|---|
-| On request | What was asked: diff, one crate (`--package <crate>`) or full |
-| `Last run:` in [testing](architecture/testing.md#mutation-testing) is 7 or more days old, at the start of a session, and a pure crate has code | Say a full run is due; once approved, run it in the background, then set the date (a date-only edit needs no plan) |
-| Before a tagged version | Full run of the crates changed since the last tag |
-| A plan rewrites a large part of a pure crate or adds a module there | Diff run of that change, named in the plan's Tests |
-| A toolchain or `cargo-mutants` bump | Full run |
-| Any other change | None |
+Mutation runs take hours, so they run only when the maintainer asks
+for one, never on the agent's own initiative: no reminder that a run is
+due, no run at session start, before a tag, after a toolchain bump or
+as part of a plan. When asked, run what was asked (diff, one crate with
+`--package <crate>`, or full) in the background, then set `Last run:`
+in [testing](architecture/testing.md#mutation-testing) (a date-only
+edit needs no plan).
 
-Every run starts only after the maintainer approves it. Missed mutants
-of a full run go to follow-up changes; missed mutants of a diff run that
-a plan asked for get a test in the same change. Equivalent mutants get
-an `exclude_re` entry in `.cargo/mutants.toml` with a one-line reason.
+Missed mutants go to follow-up changes. Equivalent mutants get an
+`exclude_re` entry in `.cargo/mutants.toml` with a one-line reason.
 Never two runs at once; they share `mutants.out/`.
 
 ## Questioning decisions
