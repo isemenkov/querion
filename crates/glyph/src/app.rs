@@ -25,9 +25,11 @@ use winit::window::{Window, WindowId};
 
 use crate::blink::Blink;
 use crate::clipboard::{Clipboard, ClipboardEvent, PASTE_TIMEOUT};
+use crate::config_files::Settings;
 use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
 use crate::find::{FindDone, FindJob, Finder};
+use crate::parse::{ParseDone, ParseJob, Parses};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
 use crate::workers::{self, WakeFn, Workers};
 use crate::{keys, paths, sample};
@@ -39,7 +41,7 @@ const WORKER_THREADS: usize = 2;
 pub(crate) fn run(
     started: Instant,
     forced: Option<PresentMode>,
-    config: &Config,
+    settings: &Settings,
     editor: Editor,
     keymap: Keymap,
     file: Option<PathBuf>,
@@ -61,14 +63,16 @@ pub(crate) fn run(
     let clipboard = connect_clipboard(&workers);
     let mut editor = editor;
     editor.set_clipboard_available(clipboard.available());
+    let config = &settings.config;
     editor.set_primary_selection(config.primary_selection);
-    let settings = text_settings(config);
+    let text = text_settings(config);
     workers.blocking(
-        move || Outcome::Fonts(Ok(Box::new(TextSystem::new(settings)))),
+        move || Outcome::Fonts(Ok(Box::new(TextSystem::new(text)))),
         |message| Outcome::Fonts(Err(message)),
     )?;
     let opening = file.is_some();
-    let (editor, compositor) = start_editor(editor, keymap, theme(&config.colors), file);
+    let theme = theme(&config.colors, &settings.syntax);
+    let (editor, compositor) = start_editor(editor, keymap, theme, file);
     let mut app = App {
         started,
         forced,
@@ -93,6 +97,7 @@ pub(crate) fn run(
         held_offer: None,
         opening,
         finder: Finder::default(),
+        parses: Parses::default(),
     };
     app.requests();
     app.scan_recovery(false);
@@ -175,11 +180,15 @@ pub(crate) fn parse_present_mode(value: Option<&OsStr>) -> Result<Option<Present
     }
 }
 
-pub(crate) const fn theme(colors: &Colors) -> Theme {
+pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme {
     const fn rgba(Color(channels): Color) -> Rgba {
         Rgba(channels)
     }
     Theme {
+        syntax: syntax
+            .iter()
+            .map(|(name, &color)| (name.clone(), rgba(color)))
+            .collect(),
         background: rgba(colors.background),
         foreground: rgba(colors.foreground),
         current_line: rgba(colors.current_line),
@@ -247,6 +256,7 @@ enum Outcome {
     },
     Restored(Restored),
     Found(FindDone),
+    Parsed(ParseDone),
 }
 
 impl From<ClipboardEvent> for Outcome {
@@ -285,6 +295,7 @@ struct App {
     /// The file named on the command line is still being read.
     opening: bool,
     finder: Finder,
+    parses: Parses,
 }
 
 /// What the window was last told about the input method.
@@ -418,6 +429,19 @@ impl App {
                 }
                 if let Some(next) = self.finder.finished() {
                     self.start_find(next);
+                }
+            }
+            Outcome::Parsed(done) => {
+                match done.tree {
+                    Ok(tree) => {
+                        if self.editor.parse_result(done.document, done.version, tree) {
+                            self.redraw_soon();
+                        }
+                    }
+                    Err(message) => warn!("cannot parse document {}: {message}", done.document),
+                }
+                if let Some(next) = self.parses.finished(done.document) {
+                    self.start_parse(next);
                 }
             }
         }
@@ -689,6 +713,24 @@ impl App {
                         self.start_find(job);
                     }
                 }
+                Request::Parse {
+                    document,
+                    version,
+                    grammar,
+                    text,
+                    old,
+                } => {
+                    let job = ParseJob {
+                        document,
+                        version,
+                        grammar,
+                        text,
+                        old,
+                    };
+                    if let Some(job) = self.parses.request(job) {
+                        self.start_parse(job);
+                    }
+                }
             }
         }
     }
@@ -786,6 +828,27 @@ impl App {
                 Err(message) => {
                     warn!("{message}");
                     next = self.finder.finished();
+                }
+            }
+        }
+    }
+
+    /// Parses on a worker; one that cannot start lets the document's
+    /// waiting one try.
+    fn start_parse(&mut self, job: ParseJob) {
+        let mut next = Some(job);
+        while let Some(job) = next.take() {
+            let document = job.document;
+            let panicked = job.clone();
+            let started = self.workers.blocking(
+                move || Outcome::Parsed(job.run()),
+                move |message| Outcome::Parsed(panicked.done(Err(message))),
+            );
+            match started {
+                Ok(()) => return,
+                Err(message) => {
+                    warn!("{message}");
+                    next = self.parses.finished(document);
                 }
             }
         }
@@ -959,6 +1022,7 @@ impl ApplicationHandler<Wake> for App {
         for outcome in self.workers.take() {
             self.finished(event_loop, outcome);
         }
+        self.requests();
         self.recovery.sync(&self.editor, Instant::now(), false);
         self.settle_quit(event_loop);
     }
@@ -1077,7 +1141,26 @@ mod tests {
 
     #[test]
     fn default_colors_are_the_default_theme() {
-        assert_eq!(theme(&Colors::default()), Theme::default());
+        assert_eq!(
+            theme(&Colors::default(), &BTreeMap::new()),
+            Theme::default()
+        );
+        let mocha = Settings::defaults();
+        assert_eq!(
+            theme(&mocha.config.colors, &BTreeMap::new()),
+            Theme::default()
+        );
+    }
+
+    #[test]
+    fn syntax_colors_map_by_name() {
+        let syntax = BTreeMap::from([("keyword".to_owned(), Color::rgba(1, 2, 3, 4))]);
+        let theme = theme(&Colors::default(), &syntax);
+        assert_eq!(
+            theme.syntax_color("keyword.control"),
+            Some(Rgba::new(1, 2, 3, 4))
+        );
+        assert_eq!(theme.syntax.len(), 1);
     }
 
     #[test]
@@ -1094,7 +1177,7 @@ mod tests {
             status_foreground: Color::rgba(8, 0, 0, 8),
         };
         assert_eq!(
-            theme(&colors),
+            theme(&colors, &BTreeMap::new()),
             Theme {
                 background: Rgba::new(1, 0, 0, 1),
                 foreground: Rgba::new(2, 0, 0, 2),
@@ -1105,6 +1188,7 @@ mod tests {
                 secondary_cursor: Rgba::new(6, 0, 0, 6),
                 status_background: Rgba::new(7, 0, 0, 7),
                 status_foreground: Rgba::new(8, 0, 0, 8),
+                syntax: BTreeMap::new(),
             }
         );
     }

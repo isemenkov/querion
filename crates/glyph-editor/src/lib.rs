@@ -35,3 +35,5 @@ pub use request::{PasteError, Request};
 pub use search::{HIT_CAP, Hits};
 pub use typed::{ArgKind, Line, TypedCommand, typed_commands};
 pub use view::{View, ViewId};
+
+pub use glyph_syntax::{Grammar, HIGHLIGHT_LINE_LIMIT, Highlight, Span, Syntax, Tree};

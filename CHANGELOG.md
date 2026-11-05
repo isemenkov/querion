@@ -4,6 +4,24 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.27] - 2026-11-05 (untagged)
+
+### Added
+
+- Syntax highlighting for Rust, TOML and JSON files with compiled-in
+  Tree-sitter grammars. Files are parsed in the background and
+  re-parsed incrementally after edits, undo and redo; highlights move
+  with the text until the new parse arrives. Lines over 4 KiB and
+  files over 256 MiB are not highlighted.
+- `languages.toml` in the config dir maps file extensions and file
+  names to the built-in grammars; entries replace built-in languages of
+  the same name or add new ones.
+- Theme files: `theme` in `config.toml` names `themes/<name>.toml` with
+  `[ui]` colors (the keys of `[colors]`) and `[syntax]` colors by
+  highlight name, such as `"function.method"`, falling back to the
+  shorter name. The built-in `catppuccin-mocha` theme has syntax
+  colors; `[colors]` still applies over the theme.
+
 ## [0.1.26] - 2026-11-05 (untagged)
 
 ### Added

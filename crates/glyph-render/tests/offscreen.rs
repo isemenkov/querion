@@ -128,7 +128,7 @@ fn opaque_quad_fills_only_its_rect() {
         tab_width: 4,
         ligatures: true,
     });
-    text.shape_visible([]);
+    text.shape_visible::<(usize, &str)>([]);
     let scene = Scene {
         background: Rgba::rgb(0, 0, 0),
         layers: vec![Layer {

@@ -54,3 +54,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [029](plans/changes/029-profiling.md) | Profiling and latency budgets (S35) | planned | 0.1.26 (untagged) |
 | [030](plans/changes/030-mutation-run-fixes.md) | Mutation run fixes: pure crates, own target dirs, parallel jobs (fix) | planned | 0.1.25 (untagged) |
 | [031](plans/changes/031-search-and-replace.md) | Search and replace (S19) | implemented, Locus check pending | 0.1.26 (untagged) |
+| [032](plans/changes/032-tree-sitter-highlighting.md) | Tree-sitter highlighting (S20) | implemented, Locus check pending | 0.1.27 (untagged) |

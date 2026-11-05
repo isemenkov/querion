@@ -2,14 +2,17 @@ mod map;
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 
 use cosmic_text::{
-    Attrs, AttrsList, BufferLine, Ellipsize, Family, FeatureTag, FontFeatures, FontSystem, Hinting,
-    LayoutGlyph, LineEnding, Metrics, Shaping, Wrap, fontdb,
+    Attrs, AttrsList, BufferLine, Color, Ellipsize, Family, FeatureTag, FontFeatures, FontSystem,
+    Hinting, LayoutGlyph, LineEnding, Metrics, Shaping, Wrap, fontdb,
 };
 use log::{debug, warn};
 
 pub use map::Carets;
+
+use crate::scene::Rgba;
 
 pub const MIN_CACHE_LINES: usize = 256;
 const CACHE_PER_VISIBLE: usize = 3;
@@ -31,6 +34,42 @@ pub struct TextSettings {
     pub ligatures: bool,
 }
 
+/// Bytes of a line drawn in `color` instead of the run's color.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ColorSpan {
+    pub bytes: Range<usize>,
+    pub color: Rgba,
+}
+
+/// A visible line for `TextSystem::shape_visible`: its index, text and
+/// color spans, sorted and not overlapping.
+#[derive(Clone, Copy, Debug)]
+pub struct LineText<'a> {
+    pub index: usize,
+    pub text: &'a str,
+    pub colors: &'a [ColorSpan],
+}
+
+impl<'a> From<(usize, &'a str)> for LineText<'a> {
+    fn from((index, text): (usize, &'a str)) -> Self {
+        Self {
+            index,
+            text,
+            colors: &[],
+        }
+    }
+}
+
+impl<'a> From<(usize, &'a str, &'a [ColorSpan])> for LineText<'a> {
+    fn from((index, text, colors): (usize, &'a str, &'a [ColorSpan])) -> Self {
+        Self {
+            index,
+            text,
+            colors,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ShapeStats {
     pub hits: usize,
@@ -50,6 +89,7 @@ struct SettingsKey {
 #[derive(Debug)]
 struct Entry {
     line: BufferLine,
+    colors: Vec<ColorSpan>,
     settings: SettingsKey,
     used: u64,
 }
@@ -161,30 +201,42 @@ impl TextSystem {
         self.visible.clear();
     }
 
-    /// Shapes the lines given as `(line index, text)` that are not cached,
-    /// in screen order. They replace the previous visible set.
-    pub fn shape_visible<'a>(
+    /// Shapes the lines given as `(line index, text)` or `(line index,
+    /// text, colors)` that are not cached, in screen order. They replace
+    /// the previous visible set. Colors are part of the cache key; they
+    /// do not split shaping runs, so ligatures across a color change stay.
+    pub fn shape_visible<'a, L: Into<LineText<'a>>>(
         &mut self,
-        lines: impl IntoIterator<Item = (usize, &'a str)>,
+        lines: impl IntoIterator<Item = L>,
     ) -> ShapeStats {
         let mut stats = ShapeStats::default();
         self.visible.clear();
-        for (index, text) in lines {
-            let key = line_key(self.key, text);
+        for line in lines {
+            let LineText {
+                index,
+                text,
+                colors,
+            } = line.into();
+            let key = line_key(self.key, text, colors);
             self.tick += 1;
             let tick = self.tick;
             match self.entries.get_mut(&key) {
-                Some(entry) if entry.settings == self.key && entry.line.text() == text => {
+                Some(entry)
+                    if entry.settings == self.key
+                        && entry.line.text() == text
+                        && entry.colors == colors =>
+                {
                     self.order.remove(&entry.used);
                     entry.used = tick;
                     stats.hits += 1;
                 }
                 _ => {
-                    let line = self.shape(text);
+                    let line = self.shape(text, colors);
                     if let Some(old) = self.entries.insert(
                         key,
                         Entry {
                             line,
+                            colors: colors.to_vec(),
                             settings: self.key,
                             used: tick,
                         },
@@ -282,13 +334,20 @@ impl TextSystem {
         attrs.font_features(features)
     }
 
-    fn shape(&mut self, text: &str) -> BufferLine {
-        let mut line = BufferLine::new(
-            text,
-            LineEnding::None,
-            AttrsList::new(&self.attrs()),
-            Shaping::Advanced,
-        );
+    fn shape(&mut self, text: &str, colors: &[ColorSpan]) -> BufferLine {
+        let attrs = self.attrs();
+        let mut list = AttrsList::new(&attrs);
+        for span in colors {
+            let [r, g, b, a] = span.color.0;
+            let end = span.bytes.end.min(text.len());
+            if span.bytes.start < end {
+                list.add_span(
+                    span.bytes.start..end,
+                    &attrs.clone().color(Color::rgba(r, g, b, a)),
+                );
+            }
+        }
+        let mut line = BufferLine::new(text, LineEnding::None, list, Shaping::Advanced);
         line.layout(
             &mut self.fonts,
             self.settings.font_size,
@@ -316,7 +375,7 @@ impl TextSystem {
         }
         self.family = found;
         self.key = settings_key(self.family.as_deref(), &self.settings);
-        let zero = self.shape("0");
+        let zero = self.shape("0", &[]);
         self.cell_width = zero
             .layout_opt()
             .into_iter()
@@ -348,10 +407,11 @@ fn settings_key(family: Option<&str>, settings: &TextSettings) -> SettingsKey {
     }
 }
 
-fn line_key(settings: SettingsKey, text: &str) -> u64 {
+fn line_key(settings: SettingsKey, text: &str, colors: &[ColorSpan]) -> u64 {
     let mut hasher = DefaultHasher::new();
     settings.hash(&mut hasher);
     text.hash(&mut hasher);
+    colors.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -488,6 +548,67 @@ mod tests {
         let shown: Vec<&str> = text.visible_lines().map(|line| line.text()).collect();
         assert_eq!(shown, ["}", "x", "}"]);
         assert!(text.visible_lines().all(|line| line.width() > 0.0));
+    }
+
+    fn glyph_colors(text: &TextSystem) -> Vec<Option<u32>> {
+        text.visible_line(0)
+            .map(|line| {
+                line.glyphs()
+                    .map(|glyph| glyph.color_opt.map(|c| c.0))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn colors_are_part_of_the_cache_key() {
+        let mut text = system();
+        let red = [ColorSpan {
+            bytes: 0..2,
+            color: Rgba::rgb(255, 0, 0),
+        }];
+        let blue = [ColorSpan {
+            bytes: 0..2,
+            color: Rgba::rgb(0, 0, 255),
+        }];
+        assert_eq!(text.shape_visible([(0, "fn x")]).shaped, 1);
+        assert_eq!(text.shape_visible([(0, "fn x", &red[..])]).shaped, 1);
+        assert_eq!(text.shape_visible([(0, "fn x", &red[..])]).hits, 1);
+        let stats = text.shape_visible([(0, "fn x", &blue[..]), (1, "fn x", &blue[..])]);
+        assert_eq!((stats.shaped, stats.hits), (1, 1));
+        assert_eq!(
+            glyph_colors(&text),
+            [Some(0xff00_00ff), Some(0xff00_00ff), None, None]
+        );
+        assert_eq!(text.shape_visible([(0, "fn x")]).hits, 1);
+        assert_eq!(glyph_colors(&text), [None; 4]);
+    }
+
+    #[test]
+    fn a_color_change_keeps_a_ligature_whole() {
+        let mut text = system();
+        let plain = glyph_ids(&mut text, "a->b");
+        let split = [ColorSpan {
+            bytes: 1..2,
+            color: Rgba::rgb(255, 0, 0),
+        }];
+        text.shape_visible([(0, "a->b", &split[..])]);
+        let colored: Vec<u16> = text
+            .visible_line(0)
+            .map(|line| line.glyphs().map(|glyph| glyph.glyph_id).collect())
+            .unwrap_or_default();
+        assert_eq!(colored, plain);
+    }
+
+    #[test]
+    fn spans_past_the_end_are_cut() {
+        let mut text = system();
+        let past = [ColorSpan {
+            bytes: 1..99,
+            color: Rgba::rgb(255, 0, 0),
+        }];
+        text.shape_visible([(0, "ab", &past[..])]);
+        assert_eq!(glyph_colors(&text), [None, Some(0xffff_0000)]);
     }
 
     #[test]

@@ -7,6 +7,7 @@ mod file;
 mod find;
 mod keys;
 mod log_file;
+mod parse;
 mod paths;
 mod recovery;
 mod sample;
@@ -66,7 +67,7 @@ fn main() {
     }
     log::set_max_level(log_file::effective_level(
         env_level,
-        loaded.config.log_level,
+        loaded.settings.config.log_level,
     ));
     if let Ok(paths) = &paths {
         debug!(
@@ -77,6 +78,7 @@ fn main() {
         );
     }
     debug!("keymap has {} bindings", loaded.keymap.len());
+    editor.set_languages(loaded.languages);
     let forced = match app::parse_present_mode(env::var_os("GLYPH_PRESENT_MODE").as_deref()) {
         Ok(mode) => mode,
         Err(value) => {
@@ -87,7 +89,7 @@ fn main() {
     let run = app::run(
         started,
         forced,
-        &loaded.config,
+        &loaded.settings,
         editor,
         loaded.keymap,
         file,

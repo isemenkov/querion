@@ -26,8 +26,10 @@ agrees.
   when there are more; reload while running is S34, which calls the
   same functions with the last good value.
 - Read at start since [change 010](../plans/changes/010-config-and-keymap.md):
-  `config.toml` and `keymap.toml`. `languages.toml` and themes come
-  with S20.
+  `config.toml` and `keymap.toml`; `languages.toml` and the theme file
+  since change [032](../plans/changes/032-tree-sitter-highlighting.md).
+  A bad `languages.toml` or theme file is rejected whole the same way
+  (`keeping the previous languages` / `theme`).
 
 ## `config.toml`
 
@@ -41,7 +43,8 @@ error.
 | `font-size` | number of logical pixels, 6 to 72 (integer or float) | `14` |
 | `ligatures` | `true`, `false`; `false` turns off contextual alternates and ligatures (`calt`, `liga`, `dlig`) | `true` |
 | `primary-selection` | `true`, `false`; `true` makes a selection longer than one grapheme the primary selection other apps paste with a middle click ([editing-model.md](editing-model.md#registers)); `"*y` works either way | `true` |
-| `[colors]` | table of the color keys in [Colors](#colors); each is optional | Catppuccin Mocha |
+| `theme` | name of a [theme](#themes) without `.toml` (change [032](../plans/changes/032-tree-sitter-highlighting.md)) | `catppuccin-mocha` |
+| `[colors]` | table of the color keys in [Colors](#colors); each is optional, over the theme's `[ui]` | the theme's |
 
 The font keys are read since change 014; line height follows the size
 (`round(font-size × 1.43)`), and tab width stays a constant until an
@@ -61,7 +64,9 @@ header, so tables are searched by their keys first. When serde's
 message already names the key, only the table path goes before it:
 `colors: unknown field `caret`, expected one of …`.
 `UserConfig::apply(&Config)` lays the set values over the defaults
-(`Config::defaults()`).
+(`Config::defaults()` with the theme's colors). The same lookup also
+searches arrays of tables, so a `[[language]]` error reads
+`language.grammar: …`.
 
 ### Colors
 
@@ -86,8 +91,71 @@ either case; alpha `ff` when left out). Anything else is an error:
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. `glyph_config::Color`
 holds the four bytes so `glyph-config` stays free of `glyph-render`;
-the binary converts them. When theme files come (S20), a theme sets
-the colors and `[colors]` stays the per-color override layer over it.
+the binary converts them. Since change
+[032](../plans/changes/032-tree-sitter-highlighting.md) the theme sets
+the colors and `[colors]` is the per-color override layer over it, so
+configs written before keep their meaning.
+
+### Themes
+
+`themes/<name>.toml` in the config dir, `<name>` from the `theme` key.
+A user file wins over the built-in theme of the same name; the only
+built-in theme is `catppuccin-mocha`
+(`crates/glyph-config/themes/catppuccin-mocha.toml`, colors from the
+Catppuccin style guide, MIT).
+
+```toml
+[ui]                      # the keys of [colors]; a missing one takes Mocha's
+background = "#1e1e2e"
+
+[syntax]                  # highlight name to color
+keyword = "#cba6f7"
+"function.macro" = "#f5e0dc"
+```
+
+- `[syntax]` keys are highlight names, the capture names of the
+  grammars' highlight queries ([syntax.md](syntax.md#highlighting)).
+  A name without a color takes the color of its longest dotted prefix
+  (`function.method` → `function`), else the text color. Dotted names
+  are quoted: unquoted, TOML reads `function.method = …` as a table
+  and the file is rejected (`syntax.function: invalid type: map,
+  expected a string`).
+- Unknown keys outside `[syntax]` and bad colors are errors with file
+  and line, as in `config.toml`.
+- A `theme` naming no user file and no built-in theme logs `no theme
+  named <name>, using catppuccin-mocha` and uses it; a name that is
+  not a plain file name (`../x`) likewise.
+- Styles (bold, italic) are not read yet: they need bold and italic
+  faces of the bundled font and split shaping runs (deferred in change
+  032).
+
+## `languages.toml`
+
+Since change [032](../plans/changes/032-tree-sitter-highlighting.md).
+Which grammar highlights a file:
+
+```toml
+[[language]]
+name = "jsonc"
+grammar = "json"            # a compiled-in grammar: json, rust, toml
+file-types = ["jsonc"]      # extensions without the dot; "d.ts" works
+file-names = [".babelrc"]   # whole file names
+```
+
+- Built in (`crates/glyph-config/src/default_languages.toml`): `json`
+  (`.json`), `rust` (`.rs`), `toml` (`.toml`, `Cargo.lock`). A user
+  entry with a built-in `name` replaces it in place; a new name comes
+  after the built-in ones.
+- A file's language is the last entry naming its file name, else the
+  last one with a matching extension (case-sensitive; a dot file such
+  as `.rs` has no extension).
+- `name` and `grammar` are required; `file-types`, `file-names`
+  default to empty. Every unknown grammar and repeated `name` is
+  reported with its line (`py: no built-in grammar "python", use one of
+  json, rust, toml`), a syntax error or unknown key alone.
+- `glyph-config` takes the list of grammar names from the caller and
+  knows no grammar; the binary passes `glyph_syntax::GRAMMARS`.
+- Language servers and formatters join the table with S22.
 
 ## `keymap.toml`
 

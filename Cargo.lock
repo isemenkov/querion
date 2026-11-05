@@ -887,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "glyph"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "glyph-config",
  "glyph-core",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-bench"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "cosmic-text",
  "divan",
@@ -916,13 +916,14 @@ dependencies = [
  "glyph-core",
  "glyph-editor",
  "glyph-render",
+ "glyph-syntax",
  "glyph-ui",
  "wgpu",
 ]
 
 [[package]]
 name = "glyph-config"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "proptest",
  "serde",
@@ -931,7 +932,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-core"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "proptest",
  "regex-cursor",
@@ -942,7 +943,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-editor"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "glyph-config",
  "glyph-core",
@@ -952,11 +953,11 @@ dependencies = [
 
 [[package]]
 name = "glyph-lsp"
-version = "0.1.26"
+version = "0.1.27"
 
 [[package]]
 name = "glyph-render"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "cosmic-text",
  "glyphon",
@@ -968,16 +969,27 @@ dependencies = [
 
 [[package]]
 name = "glyph-syntax"
-version = "0.1.26"
+version = "0.1.27"
+dependencies = [
+ "glyph-core",
+ "proptest",
+ "ropey",
+ "streaming-iterator",
+ "tree-sitter",
+ "tree-sitter-json",
+ "tree-sitter-rust",
+ "tree-sitter-toml-ng",
+]
 
 [[package]]
 name = "glyph-ui"
-version = "0.1.26"
+version = "0.1.27"
 dependencies = [
  "glyph-config",
  "glyph-core",
  "glyph-editor",
  "glyph-render",
+ "glyph-syntax",
  "insta",
 ]
 
@@ -1078,6 +1090,12 @@ dependencies = [
  "similar",
  "tempfile",
 ]
+
+[[package]]
+name = "itoa"
+version = "1.0.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
 name = "jni"
@@ -1960,6 +1978,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex"
+version = "1.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f020237b6c8eed93db2e2cb53c00c60a8e1bc73da7d073199a1180401450218d"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+]
+
+[[package]]
 name = "regex-automata"
 version = "0.4.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2146,6 +2176,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_json"
+version = "1.0.154"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+dependencies = [
+ "foldhash",
+ "indexmap",
+ "itoa",
+ "memchr",
+ "serde",
+ "serde_core",
+ "zmij",
+]
+
+[[package]]
 name = "serde_spanned"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2316,6 +2361,12 @@ name = "str_indices"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d08889ec5408683408db66ad89e0e1f93dff55c73a4ccc71c427d5b277ee47e6"
+
+[[package]]
+name = "streaming-iterator"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b2231b7c3057d5e4ad0156fb3dc807d900806020c5ffa3ee6ff2c8c76fb8520"
 
 [[package]]
 name = "swash"
@@ -2493,6 +2544,55 @@ name = "tracing-core"
 version = "0.1.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
+
+[[package]]
+name = "tree-sitter"
+version = "0.27.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5129de2ccc97808c4583d48f1fb44576d015cf241e432800572bda11ef30c3b"
+dependencies = [
+ "cc",
+ "regex",
+ "serde_json",
+ "streaming-iterator",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-json"
+version = "0.24.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d727acca406c0020cffc6cf35516764f36c8e3dc4408e5ebe2cb35a947ec471"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-language"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
+
+[[package]]
+name = "tree-sitter-rust"
+version = "0.24.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "439e577dbe07423ec2582ac62c7531120dbfccfa6e5f92406f93dd271a120e45"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-toml-ng"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9adc2c898ae49730e857d75be403da3f92bb81d8e37a2f918a08dd10de5ebb1"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
 
 [[package]]
 name = "ttf-parser"
@@ -3242,3 +3342,9 @@ name = "zlib-rs"
 version = "0.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112"
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"

@@ -1,7 +1,10 @@
+use std::collections::BTreeMap;
+
 use glyph_render::Rgba;
 
 /// The colors panes draw with. The default is the built-in Catppuccin
-/// Mocha, the same values as `glyph_config::Colors::default()`.
+/// Mocha, the same values as `glyph_config::Colors::default()`, without
+/// syntax colors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
     pub background: Rgba,
@@ -13,6 +16,23 @@ pub struct Theme {
     pub secondary_cursor: Rgba,
     pub status_background: Rgba,
     pub status_foreground: Rgba,
+    /// Highlight names such as `function.method` to text colors.
+    pub syntax: BTreeMap<String, Rgba>,
+}
+
+impl Theme {
+    /// The color of the longest dotted prefix of `name` the theme has:
+    /// `function.method`, else `function`; `None` draws the foreground.
+    #[must_use]
+    pub fn syntax_color(&self, name: &str) -> Option<Rgba> {
+        let mut name = name;
+        loop {
+            if let Some(&color) = self.syntax.get(name) {
+                return Some(color);
+            }
+            name = &name[..name.rfind('.')?];
+        }
+    }
 }
 
 impl Default for Theme {
@@ -27,6 +47,33 @@ impl Default for Theme {
             secondary_cursor: Rgba::rgb(0x45, 0x47, 0x5a),
             status_background: Rgba::rgb(0x18, 0x18, 0x25),
             status_foreground: Rgba::rgb(0xba, 0xc2, 0xde),
+            syntax: BTreeMap::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn syntax_color_falls_back_by_dotted_prefix() {
+        let red = Rgba::rgb(255, 0, 0);
+        let blue = Rgba::rgb(0, 0, 255);
+        let theme = Theme {
+            syntax: BTreeMap::from([
+                ("function".to_owned(), red),
+                ("function.macro".to_owned(), blue),
+            ]),
+            ..Theme::default()
+        };
+        assert_eq!(theme.syntax_color("function"), Some(red));
+        assert_eq!(theme.syntax_color("function.method"), Some(red));
+        assert_eq!(theme.syntax_color("function.macro"), Some(blue));
+        assert_eq!(theme.syntax_color("function.macro.x"), Some(blue));
+        assert_eq!(theme.syntax_color("functions"), None);
+        assert_eq!(theme.syntax_color("keyword"), None);
+        assert_eq!(theme.syntax_color(""), None);
+        assert_eq!(Theme::default().syntax_color("function"), None);
     }
 }

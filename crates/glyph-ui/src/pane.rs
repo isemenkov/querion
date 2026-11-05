@@ -2,7 +2,7 @@ use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::position::line_content_len;
 use glyph_core::{Range, RopeSlice};
 use glyph_editor::{Editor, Mode, ViewId, cursor_position};
-use glyph_render::{Carets, Layer, Quad, Rect, Rgba, TextRun};
+use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
 
 use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
 use crate::lines::{Lines, Shaped};
@@ -61,10 +61,26 @@ impl Component for EditorPane {
         };
         let shown = rows_in(area, frame.line_height, f32::ceil);
         let end = view.top().saturating_add(shown).min(text.len_lines());
+        let spans = editor.highlights(self.view, view.top()..end);
+        let mut next = 0;
         for line in view.top()..end {
             let start = text.line_to_char(line);
             let len = line_content_len(text, line).unwrap_or_default();
-            lines.push_rope(line, text.slice(start..start + len));
+            let slice = text.slice(start..start + len);
+            let from = text.char_to_byte(start);
+            let to = from + slice.len_bytes();
+            while spans.get(next).is_some_and(|span| span.bytes.end <= from) {
+                next += 1;
+            }
+            let colors = spans[next..]
+                .iter()
+                .take_while(|span| span.bytes.start < to)
+                .filter_map(|span| {
+                    let color = frame.theme.syntax_color(span.highlight.name())?;
+                    let bytes = span.bytes.start.max(from) - from..span.bytes.end.min(to) - from;
+                    (!bytes.is_empty()).then_some(ColorSpan { bytes, color })
+                });
+            lines.push_colored(line, slice, colors);
         }
     }
 

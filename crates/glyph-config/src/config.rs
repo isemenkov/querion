@@ -2,10 +2,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use toml::de::{DeTable, DeValue};
 
 use crate::color::Color;
 use crate::error::ConfigError;
+use crate::theme::DEFAULT_THEME;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
@@ -114,6 +116,8 @@ pub struct Config {
     /// Whether a selection made in Glyph becomes the primary selection
     /// other apps paste with a middle click.
     pub primary_selection: bool,
+    /// The theme file's name, without `.toml`.
+    pub theme: String,
     pub colors: Colors,
 }
 
@@ -126,6 +130,7 @@ impl Config {
             font_size: 14.0,
             ligatures: true,
             primary_selection: true,
+            theme: DEFAULT_THEME.to_owned(),
             colors: Colors::default(),
         }
     }
@@ -146,6 +151,7 @@ pub struct UserConfig {
     pub font_size: Option<FontSize>,
     pub ligatures: Option<bool>,
     pub primary_selection: Option<bool>,
+    pub theme: Option<String>,
     pub colors: Option<UserColors>,
 }
 
@@ -189,22 +195,7 @@ impl UserConfig {
     /// The first syntax error, unknown key or bad value, with its line
     /// and key.
     pub fn parse(source: &str, file: &Path) -> Result<Self, ConfigError> {
-        let file: Arc<Path> = Arc::from(file);
-        toml::from_str(source).map_err(|error| {
-            let mut config_error = ConfigError::from_toml(&file, source, &error);
-            if let Some(mut path) = error.span().and_then(|span| key_at(source, span.start)) {
-                let named = path
-                    .last()
-                    .is_some_and(|leaf| config_error.message.contains(&format!("`{leaf}`")));
-                if named {
-                    path.pop();
-                }
-                if !path.is_empty() {
-                    config_error.message = format!("{}: {}", path.join("."), config_error.message);
-                }
-            }
-            config_error
-        })
+        parse_toml(source, file)
     }
 
     #[must_use]
@@ -218,11 +209,33 @@ impl UserConfig {
             font_size: self.font_size.map_or(below.font_size, FontSize::get),
             ligatures: self.ligatures.unwrap_or(below.ligatures),
             primary_selection: self.primary_selection.unwrap_or(below.primary_selection),
+            theme: self.theme.clone().unwrap_or_else(|| below.theme.clone()),
             colors: self
                 .colors
                 .map_or(below.colors, |colors| colors.apply(&below.colors)),
         }
     }
+}
+
+/// `source` deserialized; an error names its line and the dotted key it
+/// is under.
+pub(crate) fn parse_toml<T: DeserializeOwned>(source: &str, file: &Path) -> Result<T, ConfigError> {
+    let file: Arc<Path> = Arc::from(file);
+    toml::from_str(source).map_err(|error| {
+        let mut config_error = ConfigError::from_toml(&file, source, &error);
+        if let Some(mut path) = error.span().and_then(|span| key_at(source, span.start)) {
+            let named = path
+                .last()
+                .is_some_and(|leaf| config_error.message.contains(&format!("`{leaf}`")));
+            if named {
+                path.pop();
+            }
+            if !path.is_empty() {
+                config_error.message = format!("{}: {}", path.join("."), config_error.message);
+            }
+        }
+        config_error
+    })
 }
 
 fn key_at(source: &str, offset: usize) -> Option<Vec<String>> {
@@ -241,6 +254,15 @@ fn find_key(table: &DeTable<'_>, offset: usize, path: &mut Vec<String>) -> bool 
         {
             return true;
         }
+        if let DeValue::Array(items) = value.get_ref()
+            && items.iter().any(|item| {
+                item.get_ref()
+                    .as_table()
+                    .is_some_and(|inner| find_key(inner, offset, path))
+            })
+        {
+            return true;
+        }
         let start = key.span().start;
         let end = key.span().end.max(value.span().end);
         if (start..end).contains(&offset) {
@@ -256,8 +278,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str =
-        "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `colors`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `theme`, `colors`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -272,6 +293,7 @@ mod tests {
         assert!((config.font_size - 14.0).abs() < f32::EPSILON);
         assert!(config.ligatures);
         assert!(config.primary_selection);
+        assert_eq!(config.theme, "catppuccin-mocha");
         assert_eq!(Config::default(), config);
     }
 
@@ -482,6 +504,21 @@ mod tests {
             parse("ligatures = \"no\"\n"),
             Err(format!(
                 "{FILE}:1: ligatures: invalid type: string \"no\", expected a boolean"
+            ))
+        );
+    }
+
+    #[test]
+    fn theme_names_a_theme_file() {
+        let user = parse("theme = \"latte\"\n");
+        assert_eq!(
+            user.map(|user| user.apply(&Config::defaults()).theme),
+            Ok("latte".to_owned())
+        );
+        assert_eq!(
+            parse("theme = 1\n"),
+            Err(format!(
+                "{FILE}:1: theme: invalid type: integer `1`, expected a string"
             ))
         );
     }

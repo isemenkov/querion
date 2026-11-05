@@ -1,15 +1,19 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
+use std::ops;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
-use glyph_config::{Key, KeyCode, Modifiers};
+use glyph_config::{Key, KeyCode, Languages, Modifiers};
 use glyph_core::change::{keep_breaks, map_kept};
 use glyph_core::grapheme::{next_grapheme_boundary, snap_to_grapheme_next, snap_to_grapheme_prev};
 use glyph_core::search::Query;
 use glyph_core::{
     ChangeSet, Edit, HistoryError, Range, Revision, Rope, RopeSlice, Selection, Transaction,
 };
+use glyph_syntax::{Grammar, HIGHLIGHT_LINE_LIMIT, Span, Syntax, Tree};
 
 use crate::command::{Command, Context, Invocation, Registry};
 use crate::commands::{self, Placement};
@@ -58,6 +62,17 @@ struct Preview {
     mode: Mode,
     selection: Selection,
     top: usize,
+}
+
+/// The highlights computed last, for the frames that draw the same lines
+/// of the same text and tree again.
+#[derive(Debug)]
+struct Highlighted {
+    document: DocumentId,
+    version: u64,
+    tree: Option<Tree>,
+    lines: ops::Range<usize>,
+    spans: Arc<[Span]>,
 }
 
 /// The find-all asked for last.
@@ -115,6 +130,8 @@ pub struct Editor {
     /// The range last offered as the primary selection, with its document
     /// and version.
     offered: Option<(DocumentId, u64, Range)>,
+    languages: Languages,
+    highlighted: RefCell<Option<Highlighted>>,
     next_document: u32,
     next_view: u32,
 }
@@ -157,6 +174,8 @@ impl Editor {
             next_paste: 0,
             primary_selection: true,
             offered: None,
+            languages: Languages::builtin(),
+            highlighted: RefCell::new(None),
             next_document: 1,
             next_view: 1,
         }
@@ -242,6 +261,7 @@ impl Editor {
         let id = DocumentId(self.next_document);
         self.next_document += 1;
         self.documents.insert(id, Document::new(rope, path));
+        self.pick_grammar(id);
         id
     }
 
@@ -253,6 +273,7 @@ impl Editor {
         self.next_document += 1;
         self.documents
             .insert(id, Document::from_file(file, Some(path)));
+        self.pick_grammar(id);
         self.show(id);
         id
     }
@@ -288,7 +309,106 @@ impl Editor {
     /// `UnknownDocument`.
     pub fn set_path(&mut self, document: DocumentId, path: PathBuf) -> Result<(), EditorError> {
         self.document_mut(document)?.path = Some(path);
+        self.pick_grammar(document);
         Ok(())
+    }
+
+    /// The file types and grammars documents are highlighted by; every
+    /// open document takes its language again.
+    pub fn set_languages(&mut self, languages: Languages) {
+        self.languages = languages;
+        let ids: Vec<DocumentId> = self.documents.keys().copied().collect();
+        for id in ids {
+            self.pick_grammar(id);
+        }
+    }
+
+    fn pick_grammar(&mut self, id: DocumentId) {
+        let Some(doc) = self.documents.get(&id) else {
+            return;
+        };
+        let grammar = doc
+            .path()
+            .and_then(|path| self.languages.language_for(path))
+            .and_then(|language| Grammar::from_name(&language.grammar));
+        if let Some(doc) = self.documents.get_mut(&id) {
+            doc.set_grammar(grammar);
+        }
+    }
+
+    /// The answer to `Request::Parse`; dropped unless the document is
+    /// still at `version` with the grammar it was asked for. True when
+    /// taken.
+    pub fn parse_result(&mut self, document: DocumentId, version: u64, tree: Tree) -> bool {
+        if !self.is_current(document, version) {
+            return false;
+        }
+        let Some(syntax) = self
+            .documents
+            .get_mut(&document)
+            .and_then(|doc| doc.syntax.as_mut())
+        else {
+            return false;
+        };
+        syntax.set_tree(tree);
+        true
+    }
+
+    /// The highlights of the view's document over `lines`, sorted, in
+    /// bytes of the text; lines over `HIGHLIGHT_LINE_LIMIT` bytes have
+    /// none. Empty without syntax. The last answer is kept and given
+    /// again while document, version, tree and lines stay the same.
+    #[must_use]
+    pub fn highlights(&self, view: ViewId, lines: ops::Range<usize>) -> Arc<[Span]> {
+        let Some((document, doc)) = self.views.get(&view).and_then(|view| {
+            self.documents
+                .get(&view.document)
+                .map(|doc| (view.document, doc))
+        }) else {
+            return Arc::new([]);
+        };
+        let Some(syntax) = &doc.syntax else {
+            return Arc::new([]);
+        };
+        let mut highlighted = self.highlighted.borrow_mut();
+        if let Some(last) = highlighted.as_ref()
+            && last.document == document
+            && last.version == doc.version
+            && last.tree.as_ref() == syntax.tree()
+            && last.lines == lines
+        {
+            return Arc::clone(&last.spans);
+        }
+        let spans: Arc<[Span]> = highlight_lines(syntax, &doc.rope, lines.clone()).into();
+        *highlighted = Some(Highlighted {
+            document,
+            version: doc.version,
+            tree: syntax.tree().cloned(),
+            lines,
+            spans: Arc::clone(&spans),
+        });
+        spans
+    }
+
+    /// Asks for a parse of every document whose tree is behind its text,
+    /// unless asked at this version already.
+    fn queue_parses(&mut self) {
+        for (&document, doc) in &mut self.documents {
+            let Some(syntax) = &doc.syntax else {
+                continue;
+            };
+            if !syntax.needs_parse() || doc.parse_asked == Some(doc.version) {
+                continue;
+            }
+            doc.parse_asked = Some(doc.version);
+            self.requests.push(Request::Parse {
+                document,
+                version: doc.version,
+                grammar: syntax.grammar(),
+                text: doc.rope.clone(),
+                old: syntax.tree().cloned(),
+            });
+        }
     }
 
     /// Modified documents, the focused one first, the rest in id order.
@@ -383,7 +503,9 @@ impl Editor {
         let now = Instant::now();
         let doc = self.document_mut(document)?;
         doc.history.seal();
+        let text_before = doc.before_edit();
         doc.history.apply(&tx, &before, &mut doc.rope, now)?;
+        doc.edit_syntax(text_before, changes);
         doc.history.seal();
         debug_assert_eq!(doc.rope.len_chars(), file.text.len_chars());
         doc.saved = Some(doc.history.current());
@@ -1029,7 +1151,9 @@ impl Editor {
             kept = Transaction::new(changes).with_selection(after);
             &kept
         };
+        let text_before = doc.before_edit();
         doc.history.apply(tx, &before, &mut doc.rope, now)?;
+        doc.edit_syntax(text_before, tx.changes());
         let after = tx.selection().cloned().unwrap_or(after);
         self.land(view, document, tx.changes(), after);
         Ok(())
@@ -1043,7 +1167,11 @@ impl Editor {
     pub fn undo(&mut self, view: ViewId) -> Result<bool, EditorError> {
         let document = self.view(view)?.document;
         let doc = self.writable(document)?;
+        let text_before = doc.before_edit();
         let tx = doc.history.undo(&mut doc.rope)?;
+        if let Some(tx) = &tx {
+            doc.edit_syntax(text_before, tx.changes());
+        }
         Ok(self.land_step(view, document, tx))
     }
 
@@ -1055,7 +1183,11 @@ impl Editor {
     pub fn redo(&mut self, view: ViewId) -> Result<bool, EditorError> {
         let document = self.view(view)?.document;
         let doc = self.writable(document)?;
+        let text_before = doc.before_edit();
         let tx = doc.history.redo(&mut doc.rope)?;
+        if let Some(tx) = &tx {
+            doc.edit_syntax(text_before, tx.changes());
+        }
         Ok(self.land_step(view, document, tx))
     }
 
@@ -1306,6 +1438,7 @@ impl Editor {
             let id = DocumentId(self.next_document);
             self.next_document += 1;
             self.documents.insert(id, doc);
+            self.pick_grammar(id);
             self.show(id);
             return Ok(id);
         };
@@ -1316,7 +1449,9 @@ impl Editor {
             .map_or_else(|| Selection::point(0), |view| view.selection.clone());
         let doc = self.writable(id)?;
         doc.history.seal();
+        let text_before = doc.before_edit();
         doc.history.apply(&tx, &before, &mut doc.rope, now)?;
+        doc.edit_syntax(text_before, changes);
         doc.history.seal();
         if !changes.is_identity() {
             doc.version += 1;
@@ -1585,9 +1720,11 @@ impl Editor {
     }
 
     /// The queued requests in the order they were made; empties the queue.
-    /// A find-all for the hits of the focused document comes last when
-    /// they are stale.
+    /// Then a parse for every document whose tree is behind its text, and
+    /// a find-all for the hits of the focused document when they are
+    /// stale.
     pub fn take_requests(&mut self) -> Vec<Request> {
+        self.queue_parses();
         self.queue_find_all();
         std::mem::take(&mut self.requests)
     }
@@ -1703,6 +1840,27 @@ impl Editor {
             }
         }
     }
+}
+
+/// `glyph_syntax::highlights` over the lines, skipping lines over
+/// `HIGHLIGHT_LINE_LIMIT` bytes.
+fn highlight_lines(syntax: &Syntax, text: &Rope, lines: ops::Range<usize>) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut run: Option<ops::Range<usize>> = None;
+    for line in lines.start..lines.end.min(text.len_lines()) {
+        let (start, end) = (text.line_to_byte(line), text.line_to_byte(line + 1));
+        if end - start > HIGHLIGHT_LINE_LIMIT {
+            if let Some(bytes) = run.take() {
+                spans.extend(glyph_syntax::highlights(syntax, text, bytes));
+            }
+            continue;
+        }
+        run = Some(run.map_or(start..end, |bytes| bytes.start..end));
+    }
+    if let Some(bytes) = run {
+        spans.extend(glyph_syntax::highlights(syntax, text, bytes));
+    }
+    spans
 }
 
 /// The top line that keeps the primary cursor's line inside `height`
@@ -2442,5 +2600,228 @@ mod tests {
         assert_eq!(editor.view(a).map(View::top), Ok(0));
         assert_eq!(editor.undo(a), Ok(true));
         assert_eq!(editor.view(a).map(View::top), Ok(90));
+    }
+
+    fn parses(editor: &mut Editor) -> Vec<(DocumentId, u64, Grammar, Rope, Option<Tree>)> {
+        editor
+            .take_requests()
+            .into_iter()
+            .filter_map(|request| match request {
+                Request::Parse {
+                    document,
+                    version,
+                    grammar,
+                    text,
+                    old,
+                } => Some((document, version, grammar, text, old)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Runs the one parse asked for and gives the editor the answer.
+    fn parse_now(editor: &mut Editor) -> bool {
+        let asked = parses(editor);
+        let [(document, version, grammar, text, old)] = asked.as_slice() else {
+            panic!("{asked:?}");
+        };
+        let tree = glyph_syntax::parse(*grammar, text, old.as_ref());
+        editor.parse_result(
+            *document,
+            *version,
+            tree.unwrap_or_else(|| panic!("no tree")),
+        )
+    }
+
+    fn grammar(editor: &Editor, doc: DocumentId) -> Option<Grammar> {
+        editor
+            .document(doc)
+            .ok()
+            .and_then(Document::syntax)
+            .map(Syntax::grammar)
+    }
+
+    fn needs_parse(editor: &Editor, doc: DocumentId) -> bool {
+        editor
+            .document(doc)
+            .ok()
+            .and_then(Document::syntax)
+            .is_some_and(Syntax::needs_parse)
+    }
+
+    fn rust_view(text: &str) -> (Editor, DocumentId, ViewId) {
+        let mut editor = Editor::new();
+        let doc = editor.open_document(Rope::from_str(text), Some(PathBuf::from("/a/main.rs")));
+        let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+        (editor, doc, view)
+    }
+
+    #[test]
+    fn documents_take_a_grammar_from_their_path() {
+        let mut editor = Editor::new();
+        let rust = editor.open_document(Rope::new(), Some(PathBuf::from("a.rs")));
+        let text = editor.open_document(Rope::new(), Some(PathBuf::from("a.txt")));
+        let scratch = editor.open_document(Rope::new(), None);
+        assert_eq!(grammar(&editor, rust), Some(Grammar::Rust));
+        assert_eq!(grammar(&editor, text), None);
+        assert_eq!(grammar(&editor, scratch), None);
+        let file = editor.open_file(PathBuf::from("/x/Cargo.lock"), FileText::new(Rope::new()));
+        assert_eq!(grammar(&editor, file), Some(Grammar::Toml));
+        assert_eq!(editor.set_path(text, PathBuf::from("b.json")), Ok(()));
+        assert_eq!(grammar(&editor, text), Some(Grammar::Json));
+        editor.set_languages(Languages::default());
+        assert_eq!(grammar(&editor, rust), None);
+        editor.set_languages(Languages::builtin());
+        assert_eq!(grammar(&editor, rust), Some(Grammar::Rust));
+    }
+
+    #[test]
+    fn every_builtin_language_has_a_compiled_in_grammar() {
+        let grammars: Vec<Option<Grammar>> = Languages::builtin()
+            .iter()
+            .map(|language| Grammar::from_name(&language.grammar))
+            .collect();
+        assert_eq!(grammars, glyph_syntax::GRAMMARS.map(Some));
+    }
+
+    #[test]
+    fn one_parse_per_version_and_stale_answers_are_dropped() {
+        let (mut editor, doc, view) = rust_view("fn a() {}\n");
+        let asked = parses(&mut editor);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(
+            (asked[0].0, asked[0].1, asked[0].2),
+            (doc, 0, Grammar::Rust)
+        );
+        assert!(asked[0].4.is_none());
+        assert_eq!(parses(&mut editor).len(), 0);
+        let tree = glyph_syntax::parse(Grammar::Rust, &asked[0].3, None);
+        let tree = tree.unwrap_or_else(|| panic!("no tree"));
+        assert_eq!(
+            editor.apply(view, &insert(10, 0, "x"), Instant::now()),
+            Ok(())
+        );
+        assert!(!editor.parse_result(doc, 0, tree));
+        assert!(needs_parse(&editor, doc));
+        assert!(parse_now(&mut editor));
+        assert!(!needs_parse(&editor, doc));
+        assert_eq!(parses(&mut editor).len(), 0);
+    }
+
+    #[test]
+    fn edits_move_the_tree_and_the_next_parse_reuses_it() {
+        let (mut editor, doc, view) = rust_view("fn a() {}\n");
+        assert!(parse_now(&mut editor));
+        let parsed = editor
+            .document(doc)
+            .ok()
+            .and_then(Document::syntax)
+            .and_then(|syntax| syntax.tree().cloned());
+        assert_eq!(
+            editor.apply(view, &insert(10, 9, "fn b() {}\n"), Instant::now()),
+            Ok(())
+        );
+        let asked = parses(&mut editor);
+        let [(_, 1, _, text, Some(old))] = asked.as_slice() else {
+            panic!("{asked:?}");
+        };
+        assert_ne!(Some(old), parsed.as_ref());
+        let reused = glyph_syntax::parse(Grammar::Rust, text, Some(old)).map(|tree| tree.to_sexp());
+        let fresh = glyph_syntax::parse(Grammar::Rust, text, None).map(|tree| tree.to_sexp());
+        assert_eq!(reused, fresh);
+    }
+
+    #[test]
+    fn undo_and_redo_edit_the_tree() {
+        let (mut editor, doc, view) = rust_view("fn a() {}\n");
+        assert!(parse_now(&mut editor));
+        assert_eq!(
+            editor.apply(view, &insert(10, 3, "bc"), Instant::now()),
+            Ok(())
+        );
+        assert!(parse_now(&mut editor));
+        assert_eq!(editor.undo(view), Ok(true));
+        assert!(needs_parse(&editor, doc));
+        assert!(parse_now(&mut editor));
+        assert_eq!(editor.redo(view), Ok(true));
+        assert!(needs_parse(&editor, doc));
+        assert!(parse_now(&mut editor));
+        let names: Vec<&str> = editor
+            .highlights(view, 0..1)
+            .iter()
+            .map(|span| span.highlight.name())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "keyword",
+                "function",
+                "punctuation.bracket",
+                "punctuation.bracket"
+            ]
+        );
+        assert_eq!(text(&editor, doc), "fn bca() {}\n");
+    }
+
+    #[test]
+    fn highlights_are_kept_until_text_tree_or_lines_change() {
+        let (mut editor, _, view) = rust_view("fn a() {}\nfn b() {}\n");
+        let unparsed = editor.highlights(view, 0..2);
+        assert_eq!(unparsed.len(), 0);
+        assert!(parse_now(&mut editor));
+        let first = editor.highlights(view, 0..2);
+        assert_ne!(first.len(), 0);
+        assert!(Arc::ptr_eq(&first, &editor.highlights(view, 0..2)));
+        let one_line = editor.highlights(view, 0..1);
+        assert!(!Arc::ptr_eq(&first, &one_line));
+        assert!(one_line.len() < first.len());
+        assert_eq!(
+            editor.apply(view, &insert(20, 0, "x"), Instant::now()),
+            Ok(())
+        );
+        let edited = editor.highlights(view, 0..1);
+        assert!(!Arc::ptr_eq(&one_line, &edited));
+        assert_eq!(edited[0].bytes, 1..3);
+        assert!(parse_now(&mut editor));
+        let reparsed = editor.highlights(view, 0..1);
+        assert!(!Arc::ptr_eq(&edited, &reparsed));
+        assert_eq!(reparsed[0].highlight.name(), "function");
+    }
+
+    #[test]
+    fn writing_to_a_new_path_switches_the_grammar() {
+        let (mut editor, doc, _) = rust_view("a = 1\n");
+        assert!(parse_now(&mut editor));
+        assert_eq!(editor.set_path(doc, PathBuf::from("/a/x.toml")), Ok(()));
+        assert_eq!(grammar(&editor, doc), Some(Grammar::Toml));
+        let asked = parses(&mut editor);
+        let [(_, 0, Grammar::Toml, _, None)] = asked.as_slice() else {
+            panic!("{asked:?}");
+        };
+    }
+
+    #[test]
+    fn highlights_skip_long_lines_and_lines_past_the_end() {
+        let long = format!("// {}\n", "x".repeat(HIGHLIGHT_LINE_LIMIT));
+        let (mut editor, _, view) = rust_view(&format!("fn a() {{}}\n{long}// c\n"));
+        assert_eq!(editor.highlights(view, 0..3).len(), 0);
+        assert!(parse_now(&mut editor));
+        let spans: Vec<(usize, &str)> = editor
+            .highlights(view, 0..9)
+            .iter()
+            .map(|span| (span.bytes.start, span.highlight.name()))
+            .collect();
+        let third = 10 + long.len();
+        assert_eq!(
+            spans,
+            [
+                (0, "keyword"),
+                (3, "function"),
+                (4, "punctuation.bracket"),
+                (7, "punctuation.bracket"),
+                (third, "comment"),
+            ]
+        );
+        assert_eq!(editor.highlights(ViewId(99), 0..3).len(), 0);
     }
 }

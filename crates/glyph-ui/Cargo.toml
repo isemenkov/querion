@@ -15,6 +15,7 @@ glyph-render.workspace = true
 
 [dev-dependencies]
 glyph-config.workspace = true
+glyph-syntax.workspace = true
 insta.workspace = true
 
 [lints]

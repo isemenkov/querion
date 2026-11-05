@@ -7,7 +7,7 @@ use glyph_config::keymap::{self, KeymapFile};
 use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
 use glyph_editor::{Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Request, ViewId};
-use glyph_render::{Quad, Rect, Rgba, Scene, TextSettings, TextSystem};
+use glyph_render::{Quad, Rect, Rgba, Scene, ShapedLine, TextSettings, TextSystem};
 use glyph_ui::{Compositor, EditorPane, FrameInput, Minibuffer, StatusBar, Theme};
 
 pub(crate) const SIZE: (f32, f32) = (400.0, 200.0);
@@ -29,6 +29,10 @@ impl Case {
     /// Opens the document and sets the view height from the layout, so
     /// later selections scroll as in the binary.
     pub(crate) fn sized(text: &str, path: Option<&str>, size: (f32, f32)) -> Self {
+        Self::themed(text, path, size, Theme::default())
+    }
+
+    pub(crate) fn themed(text: &str, path: Option<&str>, size: (f32, f32), theme: Theme) -> Self {
         let mut editor = Editor::with_builtin_commands();
         let scratch = editor.focused_view().document();
         let doc = editor.open_document(Rope::from_str(text), path.map(PathBuf::from));
@@ -36,7 +40,7 @@ impl Case {
         editor
             .close_document(scratch)
             .unwrap_or_else(|err| panic!("{err}"));
-        Self::show(editor, view, size)
+        Self::show(editor, view, size, theme)
     }
 
     /// Opens `file` as `glyph` does a file from disk.
@@ -44,11 +48,11 @@ impl Case {
         let mut editor = Editor::with_builtin_commands();
         editor.open_file(PathBuf::from(path), file);
         let view = editor.focused();
-        Self::show(editor, view, SIZE)
+        Self::show(editor, view, SIZE, Theme::default())
     }
 
-    fn show(mut editor: Editor, view: ViewId, size: (f32, f32)) -> Self {
-        let mut compositor = Compositor::new(Theme::default());
+    fn show(mut editor: Editor, view: ViewId, size: (f32, f32), theme: Theme) -> Self {
+        let mut compositor = Compositor::new(theme);
         compositor.push(Box::new(EditorPane::new(view)));
         compositor.push(Box::new(StatusBar::new()));
         compositor.push(Box::new(Minibuffer::new()));
@@ -137,6 +141,25 @@ impl Case {
         self
     }
 
+    /// Answers the queued parse requests.
+    pub(crate) fn parsed(mut self) -> Self {
+        for request in self.editor.take_requests() {
+            if let Request::Parse {
+                document,
+                version,
+                grammar,
+                text,
+                old,
+            } = request
+            {
+                let tree = glyph_syntax::parse(grammar, &text, old.as_ref())
+                    .unwrap_or_else(|| panic!("no tree"));
+                assert!(self.editor.parse_result(document, version, tree));
+            }
+        }
+        self
+    }
+
     /// The primary cursor's rectangle after a frame, as the dump prints it.
     pub(crate) fn caret(&mut self) -> Option<String> {
         self.scene(true);
@@ -172,6 +195,27 @@ fn quads(out: &mut String, kind: &str, quads: &[Quad]) {
     }
 }
 
+/// The glyphs drawn in a color of their own, by byte range, when there
+/// are any.
+fn glyph_colors(out: &mut String, line: &ShapedLine<'_>) {
+    let glyphs: Vec<_> = line.glyphs().collect();
+    if glyphs.iter().all(|glyph| glyph.color_opt.is_none()) {
+        return;
+    }
+    for run in glyphs.chunk_by(|a, b| a.color_opt == b.color_opt) {
+        if let Some(argb) = run[0].color_opt {
+            let [a, r, g, b] = argb.0.to_be_bytes();
+            let _ = writeln!(
+                out,
+                "      {}..{} {}",
+                run[0].start,
+                run[run.len() - 1].end,
+                color(Rgba([r, g, b, a]))
+            );
+        }
+    }
+}
+
 /// One line per quad and run, each run followed by its lines.
 pub(crate) fn dump(scene: &Scene, text: &TextSystem) -> String {
     let mut out = format!("background {}\n", color(scene.background));
@@ -191,6 +235,7 @@ pub(crate) fn dump(scene: &Scene, text: &TextSystem) -> String {
             );
             for line in run.lines.clone().filter_map(|n| text.visible_line(n)) {
                 let _ = writeln!(out, "    {} {:?}", line.index(), line.text());
+                glyph_colors(&mut out, &line);
             }
         }
         quads(&mut out, "over", &layer.over);

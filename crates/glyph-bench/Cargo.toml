@@ -18,6 +18,7 @@ glyph-config.workspace = true
 glyph-core.workspace = true
 glyph-editor.workspace = true
 glyph-render.workspace = true
+glyph-syntax.workspace = true
 glyph-ui.workspace = true
 wgpu.workspace = true
 
@@ -39,4 +40,8 @@ harness = false
 
 [[bench]]
 name = "search"
+harness = false
+
+[[bench]]
+name = "syntax"
 harness = false

@@ -1,29 +1,57 @@
 use std::ops::Range;
 
 use glyph_core::RopeSlice;
-use glyph_render::{ShapedLine, TextSystem};
+use glyph_render::{ColorSpan, ShapedLine, TextSystem};
 
-/// The text lines of one frame in screen order, as `(line index, text)`,
-/// kept in one buffer reused across frames.
+/// The text lines of one frame in screen order, as `(line index, text,
+/// color spans)`, kept in buffers reused across frames.
 #[derive(Debug, Default)]
 pub struct Lines {
     buffer: String,
-    entries: Vec<(usize, Range<usize>)>,
+    colors: Vec<ColorSpan>,
+    entries: Vec<Entry>,
+}
+
+#[derive(Debug)]
+struct Entry {
+    index: usize,
+    text: Range<usize>,
+    colors: Range<usize>,
 }
 
 impl Lines {
     pub fn push(&mut self, index: usize, text: &str) {
         let start = self.buffer.len();
         self.buffer.push_str(text);
-        self.entries.push((index, start..self.buffer.len()));
+        self.finish(index, start, self.colors.len());
     }
 
     pub fn push_rope(&mut self, index: usize, text: RopeSlice<'_>) {
+        self.push_colored(index, text, []);
+    }
+
+    /// A line with color spans in bytes of `text`.
+    pub fn push_colored(
+        &mut self,
+        index: usize,
+        text: RopeSlice<'_>,
+        colors: impl IntoIterator<Item = ColorSpan>,
+    ) {
         let start = self.buffer.len();
         for chunk in text.chunks() {
             self.buffer.push_str(chunk);
         }
-        self.entries.push((index, start..self.buffer.len()));
+        let first = self.colors.len();
+        self.colors.extend(colors);
+        self.finish(index, start, first);
+    }
+
+    fn finish(&mut self, index: usize, start: usize, first: usize) {
+        self.entries.push(Entry {
+            index,
+            text: start..self.buffer.len(),
+            colors: first..self.colors.len(),
+        });
     }
 
     #[must_use]
@@ -36,14 +64,19 @@ impl Lines {
         self.entries.is_empty()
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (usize, &str)> + '_ {
-        self.entries
-            .iter()
-            .map(|(index, range)| (*index, &self.buffer[range.clone()]))
+    pub fn iter(&self) -> impl Iterator<Item = (usize, &str, &[ColorSpan])> + '_ {
+        self.entries.iter().map(|entry| {
+            (
+                entry.index,
+                &self.buffer[entry.text.clone()],
+                &self.colors[entry.colors.clone()],
+            )
+        })
     }
 
     pub(crate) fn clear(&mut self) {
         self.buffer.clear();
+        self.colors.clear();
         self.entries.clear();
     }
 }
@@ -91,6 +124,7 @@ impl<'a> Shaped<'a> {
 #[cfg(test)]
 mod tests {
     use glyph_core::Rope;
+    use glyph_render::Rgba;
 
     use super::*;
 
@@ -98,17 +132,30 @@ mod tests {
     fn lines_keep_order_and_reuse_the_buffer() {
         let mut lines = Lines::default();
         let rope = Rope::from_str("one\ntwo");
+        let red = ColorSpan {
+            bytes: 0..2,
+            color: Rgba::rgb(255, 0, 0),
+        };
         lines.push(4, "abc");
         lines.push_rope(0, rope.slice(..3));
+        lines.push_colored(2, rope.slice(4..), [red.clone()]);
         lines.push(9, "");
-        assert_eq!(lines.len(), 3);
-        let all: Vec<(usize, &str)> = lines.iter().collect();
-        assert_eq!(all, [(4, "abc"), (0, "one"), (9, "")]);
-        let capacity = lines.buffer.capacity();
+        assert_eq!(lines.len(), 4);
+        let all: Vec<(usize, &str, &[ColorSpan])> = lines.iter().collect();
+        assert_eq!(
+            all,
+            [
+                (4, "abc", &[][..]),
+                (0, "one", &[]),
+                (2, "two", std::slice::from_ref(&red)),
+                (9, "", &[])
+            ]
+        );
+        let capacity = (lines.buffer.capacity(), lines.colors.capacity());
         lines.clear();
         assert!(lines.is_empty());
-        lines.push(1, "x");
-        assert_eq!(lines.buffer.capacity(), capacity);
-        assert_eq!(lines.iter().collect::<Vec<_>>(), [(1, "x")]);
+        lines.push_colored(1, rope.slice(..1), [red.clone()]);
+        assert_eq!((lines.buffer.capacity(), lines.colors.capacity()), capacity);
+        assert_eq!(lines.iter().collect::<Vec<_>>(), [(1, "o", &[red][..])]);
     }
 }

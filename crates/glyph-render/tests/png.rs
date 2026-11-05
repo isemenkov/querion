@@ -4,8 +4,8 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
 use glyph_render::{
-    Gpu, Layer, OffscreenTarget, Quad, Rect, RenderError, Renderer, Rgba, Scene, TextDrawError,
-    TextRun, TextSettings, TextSystem, Viewport,
+    ColorSpan, Gpu, Layer, OffscreenTarget, Quad, Rect, RenderError, Renderer, Rgba, Scene,
+    TextDrawError, TextRun, TextSettings, TextSystem, Viewport,
 };
 use wgpu::TextureFormat;
 
@@ -238,7 +238,7 @@ fn full_clip() -> Rect {
 fn check_quads(name: &str, scale: f32) {
     let Some(gpu) = open() else { return };
     let mut text = text_system();
-    text.shape_visible([]);
+    text.shape_visible::<(usize, &str)>([]);
     let (width, height, pixels, result) = draw(&gpu, &mut text, &quads_scene(), QUADS_SIZE, scale);
     assert_eq!(result, Ok(()));
     check(name, (width, height, &pixels));
@@ -285,6 +285,31 @@ fn text_cut_to_its_clip() {
         &text_scene(Rect::new(20.0, 10.0, 60.0, 20.0)),
         1.0,
     );
+}
+
+#[test]
+fn text_in_two_colors() {
+    let Some(gpu) = open() else { return };
+    let mut text = text_system();
+    let first = [
+        ColorSpan {
+            bytes: 0..2,
+            color: Rgba::rgb(203, 166, 247),
+        },
+        ColorSpan {
+            bytes: 3..7,
+            color: Rgba::rgb(137, 180, 250),
+        },
+    ];
+    let second = [ColorSpan {
+        bytes: 12..17,
+        color: Rgba::rgb(250, 179, 135),
+    }];
+    text.shape_visible([(0, LINES[0], &first[..]), (1, LINES[1], &second[..])]);
+    let scene = text_scene(full_clip());
+    let (width, height, pixels, result) = draw(&gpu, &mut text, &scene, TEXT_SIZE, 1.0);
+    assert_eq!(result, Ok(()));
+    check("text_colored", (width, height, &pixels));
 }
 
 #[test]

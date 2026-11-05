@@ -3,6 +3,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use glyph_core::{Revision, Rope};
+use glyph_syntax::{Grammar, Tree};
 
 use crate::document::DocumentId;
 use crate::register::{ClipText, SelectionTarget};
@@ -62,6 +63,16 @@ pub enum Request {
         generation: u64,
         pattern: String,
         text: Rope,
+    },
+    /// A parse of `text`, the document's text at `version`, reusing
+    /// `old`, the document's tree edited to that text; the answer goes
+    /// to `Editor::parse_result`.
+    Parse {
+        document: DocumentId,
+        version: u64,
+        grammar: Grammar,
+        text: Rope,
+        old: Option<Tree>,
     },
 }
 

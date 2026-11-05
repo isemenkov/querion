@@ -11,5 +11,7 @@ pub use gpu::{Gpu, GpuError, OffscreenTarget, PresentChoice, choose_present_mode
 pub use renderer::{RenderError, Renderer, Viewport};
 pub use scene::{Layer, Quad, Rect, Rgba, Scene, TextRun, srgb_to_linear};
 pub use surface::{DrawError, Drawn, WindowSurface};
-pub use text::{Carets, MIN_CACHE_LINES, ShapeStats, ShapedLine, TextSettings, TextSystem};
+pub use text::{
+    Carets, ColorSpan, LineText, MIN_CACHE_LINES, ShapeStats, ShapedLine, TextSettings, TextSystem,
+};
 pub use text_draw::TextDrawError;

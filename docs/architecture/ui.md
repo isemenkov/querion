@@ -105,16 +105,23 @@ Splits are a layout tree of `EditorPane`s.
 
 ## Theme
 
-Colors, fonts and sizes from a theme file in [config.md](config.md);
-Tree-sitter highlight names map to theme keys. Until theme files
-(S20), the colors are the built-in Catppuccin Mocha with the
-`[colors]` table of `config.toml` over them
-([config.md](config.md#colors), change
-[020](../plans/changes/020-catppuccin-colors.md)): background,
+Colors from the theme file named by `config.toml`'s `theme` with its
+`[colors]` table over them ([config.md](config.md#themes), changes
+[020](../plans/changes/020-catppuccin-colors.md) and
+[032](../plans/changes/032-tree-sitter-highlighting.md)): background,
 foreground, current line, selection, search hit (change
 [031](../plans/changes/031-search-and-replace.md)), primary and other
-cursor, status bar background and foreground. The binary converts
-`glyph_config::Colors` into a `glyph_ui::Theme`; `glyph-ui` does not
-depend on `glyph-config`, so `Theme::default()` repeats the Mocha
-values for tests and the bench, and a test in the binary keeps the two
+cursor, status bar background and foreground, and `syntax`, highlight
+names to text colors. `Theme::syntax_color(name)` takes the longest
+dotted prefix the table has (`function.method`, else `function`);
+`None` draws the foreground. The binary converts
+`glyph_config::Colors` and the theme's syntax table into a
+`glyph_ui::Theme`; `glyph-ui` does not depend on `glyph-config`, so
+`Theme::default()` repeats the Mocha UI values (with an empty syntax
+table) for tests and the bench, and a test in the binary keeps the two
 equal.
+
+`EditorPane::lines` asks `Editor::highlights` for the spans of the
+visible lines once per frame, cuts them to each line's content and
+passes them as `ColorSpan`s with the line ([render.md](render.md#text));
+selections, cursors and search hits draw as before, under the text.

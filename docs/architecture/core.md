@@ -18,7 +18,9 @@ Editing Engine and Undo Architecture".
 - Line breaks are `\n`, `\r\n` and a lone `\r`, the LSP set: `ropey` is
   built with `cr_lines` and without `unicode_lines`, so NEL, U+2028,
   U+2029, VT and FF stay inside a line. Tree-sitter rows count `\n`
-  only, so a lone `\r` gives different row numbers there (S20).
+  only, so a lone `\r` gives different row numbers there; `InputEdit`
+  rows follow the rope and only byte ranges are read from the tree
+  ([syntax.md](syntax.md#parsing)).
 - An edit never joins a lone `\r` with a `\n` into one `\r\n`
   (change [026](../plans/changes/026-lone-cr-joined-by-edits.md)):
   `change::keep_breaks` gives the change, on the edited text, that
@@ -217,7 +219,7 @@ UI-thread operation stays in the microseconds at 1 GB.
 | Limit | Value | Rule |
 |---|---|---|
 | Whole-file features | 256 MiB | Open plus one full pass takes 1 s, from the throughputs at 100 MB and 1 GB, rounded down to a power of two MiB (fit: 1.95 ns per byte, 1 s at 489 MiB) |
-| Long lines | none from the core | Position conversion, grapheme stepping and slicing on a 1 GB line stay under 2 µs. Shaping, rendering and highlighting (K2, K3, S20) set their own per-line limit |
+| Long lines | none from the core | Position conversion, grapheme stepping and slicing on a 1 GB line stay under 2 µs. Shaping and rendering (K2, K3) set their own per-line limit; highlighting stops at 4 KiB per line (`HIGHLIGHT_LINE_LIMIT`, [syntax.md](syntax.md#highlighting)) |
 | Grapheme scanning | none yet | One cluster of 10 MB takes 91 ms to step over; a cap is a follow-up change (below) |
 
 `glyph-editor` applies the whole-file limit: `WHOLE_FILE_LIMIT` (bytes,

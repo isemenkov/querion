@@ -1,36 +1,71 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
 
-use glyph_config::{Config, ConfigError, KeymapFile, UserConfig, keymap};
+use glyph_config::{
+    Color, Config, ConfigError, DEFAULT_THEME, KeymapFile, Languages, Theme, ThemeFile, UserConfig,
+    keymap,
+};
 use glyph_editor::{Keymap, Registry};
+use glyph_syntax::{GRAMMARS, Grammar};
 
 pub(crate) const CONFIG_FILE: &str = "config.toml";
 pub(crate) const KEYMAP_FILE: &str = "keymap.toml";
+pub(crate) const LANGUAGES_FILE: &str = "languages.toml";
+pub(crate) const THEMES_DIR: &str = "themes";
+
+/// `config.toml` with the theme it names under its `[colors]`, and the
+/// theme's syntax colors.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Settings {
+    pub(crate) config: Config,
+    pub(crate) syntax: BTreeMap<String, Color>,
+}
+
+impl Settings {
+    pub(crate) fn defaults() -> Self {
+        Self::over(&UserConfig::default(), Theme::default())
+    }
+
+    fn over(user: &UserConfig, theme: Theme) -> Self {
+        let below = Config {
+            colors: theme.colors,
+            ..Config::defaults()
+        };
+        Self {
+            config: user.apply(&below),
+            syntax: theme.syntax,
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct Loaded {
-    pub(crate) config: Config,
+    pub(crate) settings: Settings,
     pub(crate) keymap: Keymap,
+    pub(crate) languages: Languages,
     /// One line each, for the log.
     pub(crate) problems: Vec<String>,
 }
 
-/// Both files from `dir` over the built-in defaults; without a dir only
+/// The files from `dir` over the built-in defaults; without a dir only
 /// the defaults.
 pub(crate) fn load(dir: Option<&Path>, registry: &Registry) -> Loaded {
     let mut problems = Vec::new();
     let builtin = builtin_keymap(registry);
-    let (config, keymap) = match dir {
+    let (settings, keymap, languages) = match dir {
         Some(dir) => (
-            load_config(dir, &Config::defaults(), &mut problems),
+            load_config(dir, &Settings::defaults(), &mut problems),
             load_keymap(dir, registry, &builtin, &mut problems),
+            load_languages(dir, &Languages::builtin(), &mut problems),
         ),
-        None => (Config::defaults(), builtin),
+        None => (Settings::defaults(), builtin, Languages::builtin()),
     };
     Loaded {
-        config,
+        settings,
         keymap,
+        languages,
         problems,
     }
 }
@@ -39,18 +74,75 @@ pub(crate) fn builtin_keymap(registry: &Registry) -> Keymap {
     Keymap::resolve(&keymap::defaults(), &KeymapFile::default(), registry).unwrap_or_default()
 }
 
-/// `config.toml` over the defaults, or `previous` if the file is bad.
-pub(crate) fn load_config(dir: &Path, previous: &Config, problems: &mut Vec<String>) -> Config {
+/// `config.toml` over the defaults and its theme, or `previous` if the
+/// file is bad.
+pub(crate) fn load_config(dir: &Path, previous: &Settings, problems: &mut Vec<String>) -> Settings {
     let path = dir.join(CONFIG_FILE);
     let parsed = match read(&path) {
-        Ok(None) => return Config::defaults(),
+        Ok(None) => Ok(UserConfig::default()),
         Ok(Some(source)) => UserConfig::parse(&source, &path).map_err(|e| vec![e.to_string()]),
         Err(problem) => Err(vec![problem]),
     };
     match parsed {
-        Ok(user) => user.apply(&Config::defaults()),
+        Ok(user) => {
+            let name = user.theme.as_deref().unwrap_or(DEFAULT_THEME);
+            Settings::over(&user, load_theme(dir, name, problems))
+        }
         Err(errors) => {
             reject(&path, "settings", errors, problems);
+            previous.clone()
+        }
+    }
+}
+
+/// `themes/<name>.toml` from `dir`, else the built-in theme of that name;
+/// the built-in default when there is neither or the file is bad.
+pub(crate) fn load_theme(dir: &Path, name: &str, problems: &mut Vec<String>) -> Theme {
+    if Path::new(name).file_name().and_then(|n| n.to_str()) != Some(name) {
+        problems.push(format!(
+            "theme {name:?} is not a file name, using {DEFAULT_THEME}"
+        ));
+        return Theme::default();
+    }
+    let path = dir.join(THEMES_DIR).join(format!("{name}.toml"));
+    let builtin = ThemeFile::builtin(name).map(|file| file.resolve());
+    let parsed = match read(&path) {
+        Ok(Some(source)) => ThemeFile::parse(&source, &path).map_err(|e| vec![e.to_string()]),
+        Ok(None) => {
+            return builtin.unwrap_or_else(|| {
+                problems.push(format!("no theme named {name}, using {DEFAULT_THEME}"));
+                Theme::default()
+            });
+        }
+        Err(problem) => Err(vec![problem]),
+    };
+    match parsed {
+        Ok(file) => file.resolve(),
+        Err(errors) => {
+            reject(&path, "theme", errors, problems);
+            builtin.unwrap_or_default()
+        }
+    }
+}
+
+/// `languages.toml` over the built-in languages, or `previous` if the
+/// file is bad.
+pub(crate) fn load_languages(
+    dir: &Path,
+    previous: &Languages,
+    problems: &mut Vec<String>,
+) -> Languages {
+    let path = dir.join(LANGUAGES_FILE);
+    let names = GRAMMARS.map(Grammar::name);
+    let user = match read(&path) {
+        Ok(None) => Ok(Languages::default()),
+        Ok(Some(source)) => Languages::parse(&source, &path, &names).map_err(lines),
+        Err(problem) => Err(vec![problem]),
+    };
+    match user {
+        Ok(user) => Languages::builtin().merged(&user),
+        Err(errors) => {
+            reject(&path, "languages", errors, problems);
             previous.clone()
         }
     }
@@ -136,7 +228,9 @@ mod tests {
     fn missing_files_give_defaults_and_no_problem() {
         let dir = TestDir::new("config");
         let loaded = load_from(&dir);
-        assert_eq!(loaded.config, Config::defaults());
+        assert_eq!(loaded.settings, Settings::defaults());
+        assert_eq!(loaded.settings.config, Config::defaults());
+        assert_eq!(loaded.languages, Languages::builtin());
         assert_eq!(
             loaded.keymap,
             builtin_keymap(Editor::with_builtin_commands().registry())
@@ -152,10 +246,11 @@ mod tests {
             Some(&dir.path().join("absent")),
             Editor::with_builtin_commands().registry(),
         );
-        assert_eq!(loaded.config, Config::defaults());
+        assert_eq!(loaded.settings, Settings::defaults());
         assert_eq!(loaded.problems, Vec::<String>::new());
         let loaded = load(None, Editor::with_builtin_commands().registry());
-        assert_eq!(loaded.config, Config::defaults());
+        assert_eq!(loaded.settings, Settings::defaults());
+        assert_eq!(loaded.languages, Languages::builtin());
         assert!(!loaded.keymap.is_empty());
     }
 
@@ -165,7 +260,7 @@ mod tests {
         write(&dir, CONFIG_FILE, "log-level = \"debug\"\n");
         write(&dir, KEYMAP_FILE, "[normal]\nu = \"redo\"\n");
         let loaded = load_from(&dir);
-        assert_eq!(loaded.config.log_level, LogLevel::Debug);
+        assert_eq!(loaded.settings.config.log_level, LogLevel::Debug);
         assert_eq!(
             loaded.keymap.lookup(Mode::Normal, &keys("u")),
             Lookup::Command("redo")
@@ -227,13 +322,16 @@ mod tests {
     fn bad_config_keeps_the_previous_one() {
         let dir = TestDir::new("config");
         write(&dir, CONFIG_FILE, "log-level = \"loud\"\n");
-        let previous = Config {
-            log_level: LogLevel::Trace,
-            ..Config::defaults()
+        let previous = Settings {
+            config: Config {
+                log_level: LogLevel::Trace,
+                ..Config::defaults()
+            },
+            syntax: BTreeMap::new(),
         };
         let mut problems = Vec::new();
-        let config = load_config(dir.path(), &previous, &mut problems);
-        assert_eq!(config, previous);
+        let settings = load_config(dir.path(), &previous, &mut problems);
+        assert_eq!(settings, previous);
         let path = dir.path().join(CONFIG_FILE);
         let path = path.display();
         assert_eq!(
@@ -270,13 +368,151 @@ mod tests {
         let dir = TestDir::new("config");
         assert!(fs::create_dir(dir.path().join(CONFIG_FILE)).is_ok());
         let loaded = load_from(&dir);
-        assert_eq!(loaded.config, Config::defaults());
+        assert_eq!(loaded.settings, Settings::defaults());
         assert_eq!(loaded.problems.len(), 2);
         let path = dir.path().join(CONFIG_FILE);
         assert!(
             loaded.problems[0].starts_with(&format!("cannot read {}: ", path.display())),
             "{:?}",
             loaded.problems
+        );
+    }
+
+    fn themes(dir: &TestDir) -> std::path::PathBuf {
+        let themes = dir.path().join(THEMES_DIR);
+        assert!(fs::create_dir_all(&themes).is_ok());
+        themes
+    }
+
+    #[test]
+    fn the_default_settings_are_mocha_with_its_syntax_colors() {
+        let settings = Settings::defaults();
+        assert_eq!(settings.config, Config::defaults());
+        assert_eq!(
+            settings.syntax.get("keyword"),
+            Some(&Color::rgb(0xcb, 0xa6, 0xf7))
+        );
+    }
+
+    #[test]
+    fn colors_apply_over_the_named_theme() {
+        let dir = TestDir::new("config");
+        write(
+            &dir,
+            CONFIG_FILE,
+            "theme = \"mine\"\n[colors]\ncursor = \"#010203\"\n",
+        );
+        let themes = themes(&dir);
+        assert!(
+            fs::write(
+                themes.join("mine.toml"),
+                "[ui]\nbackground = \"#000000\"\ncursor = \"#ffffff\"\n[syntax]\nkeyword = \"#ff0000\"\n"
+            )
+            .is_ok()
+        );
+        let loaded = load_from(&dir);
+        assert_eq!(loaded.problems, Vec::<String>::new());
+        let colors = loaded.settings.config.colors;
+        assert_eq!(colors.background, Color::rgb(0, 0, 0));
+        assert_eq!(colors.cursor, Color::rgb(1, 2, 3));
+        assert_eq!(colors.foreground, Config::defaults().colors.foreground);
+        assert_eq!(
+            loaded.settings.syntax,
+            BTreeMap::from([("keyword".to_owned(), Color::rgb(0xff, 0, 0))])
+        );
+    }
+
+    #[test]
+    fn a_user_theme_wins_over_the_builtin_of_its_name() {
+        let dir = TestDir::new("config");
+        let themes = themes(&dir);
+        assert!(
+            fs::write(
+                themes.join("catppuccin-mocha.toml"),
+                "[syntax]\nstring = \"#00ff00\"\n"
+            )
+            .is_ok()
+        );
+        let loaded = load_from(&dir);
+        assert_eq!(
+            loaded.settings.syntax,
+            BTreeMap::from([("string".to_owned(), Color::rgb(0, 0xff, 0))])
+        );
+    }
+
+    #[test]
+    fn unknown_or_bad_themes_fall_back_with_a_problem() {
+        let dir = TestDir::new("config");
+        write(&dir, CONFIG_FILE, "theme = \"nope\"\n");
+        let loaded = load_from(&dir);
+        assert_eq!(
+            loaded.problems,
+            ["no theme named nope, using catppuccin-mocha"]
+        );
+        assert_eq!(loaded.settings.syntax, Settings::defaults().syntax);
+        assert_eq!(loaded.settings.config.theme, "nope");
+
+        let themes = themes(&dir);
+        assert!(fs::write(themes.join("nope.toml"), "[ui]\ncaret = \"#000000\"\n").is_ok());
+        let loaded = load_from(&dir);
+        let path = themes.join("nope.toml");
+        assert_eq!(loaded.problems.len(), 2, "{:?}", loaded.problems);
+        assert!(
+            loaded.problems[0]
+                .starts_with(&format!("{}:2: ui: unknown field `caret`", path.display()))
+        );
+        assert_eq!(
+            loaded.problems[1],
+            format!("{} not applied, keeping the previous theme", path.display())
+        );
+        assert_eq!(loaded.settings.syntax, Settings::defaults().syntax);
+
+        let mut problems = Vec::new();
+        let theme = load_theme(dir.path(), "../x", &mut problems);
+        assert_eq!(theme, Theme::default());
+        assert_eq!(
+            problems,
+            ["theme \"../x\" is not a file name, using catppuccin-mocha"]
+        );
+    }
+
+    #[test]
+    fn languages_file_adds_and_bad_one_keeps_the_previous() {
+        let dir = TestDir::new("config");
+        write(
+            &dir,
+            LANGUAGES_FILE,
+            "[[language]]\nname = \"jsonc\"\ngrammar = \"json\"\nfile-types = [\"jsonc\"]\n",
+        );
+        let loaded = load_from(&dir);
+        assert_eq!(loaded.problems, Vec::<String>::new());
+        let found = loaded
+            .languages
+            .language_for(Path::new("a.jsonc"))
+            .map(|language| language.grammar.as_str());
+        assert_eq!(found, Some("json"));
+
+        write(
+            &dir,
+            LANGUAGES_FILE,
+            "[[language]]\nname = \"py\"\ngrammar = \"python\"\n",
+        );
+        let mut problems = Vec::new();
+        let kept = load_languages(dir.path(), &loaded.languages, &mut problems);
+        assert_eq!(kept, loaded.languages);
+        let path = dir.path().join(LANGUAGES_FILE);
+        assert_eq!(
+            problems,
+            [
+                format!(
+                    "{}:3: py: no built-in grammar \"python\", use one of json, rust, toml",
+                    path.display()
+                ),
+                format!(
+                    "{} not applied, keeping the previous languages",
+                    path.display()
+                ),
+            ]
         );
     }
 

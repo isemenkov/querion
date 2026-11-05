@@ -1,0 +1,33 @@
+# Catppuccin Mocha, after the Catppuccin style guide (MIT).
+
+[ui]
+background = "#1e1e2e"
+foreground = "#cdd6f4"
+current-line = "#313244"
+selection = "#9399b240"
+search-hit = "#f9e2af33"
+cursor = "#585b70"
+secondary-cursor = "#45475a"
+status-background = "#181825"
+status-foreground = "#bac2de"
+
+[syntax]
+attribute = "#f9e2af"
+comment = "#9399b2"
+constant = "#fab387"
+constructor = "#94e2d5"
+escape = "#f5c2e7"
+function = "#89b4fa"
+"function.macro" = "#f5e0dc"
+keyword = "#cba6f7"
+label = "#74c7ec"
+number = "#fab387"
+operator = "#89dceb"
+property = "#b4befe"
+punctuation = "#9399b2"
+string = "#a6e3a1"
+"string.special" = "#94e2d5"
+"string.special.key" = "#89b4fa"
+type = "#f9e2af"
+"variable.builtin" = "#f38ba8"
+"variable.parameter" = "#eba0ac"

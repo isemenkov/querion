@@ -1,7 +1,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use glyph_core::{History, Revision, Rope, RopeSlice};
+use glyph_core::{ChangeSet, History, Revision, Rope, RopeSlice};
+use glyph_syntax::{Grammar, Syntax, input_edits};
 
 /// Documents larger than this many bytes get no whole-file features
 /// (highlighting, LSP).
@@ -112,6 +113,9 @@ pub struct Document {
     pub(crate) encoding: Encoding,
     pub(crate) read_only: Option<ReadOnly>,
     pub(crate) saved: Option<Revision>,
+    pub(crate) syntax: Option<Syntax>,
+    /// The version the last parse was asked for at.
+    pub(crate) parse_asked: Option<u64>,
 }
 
 impl Document {
@@ -128,6 +132,8 @@ impl Document {
             encoding: file.encoding,
             read_only: file.read_only,
             saved: Some(Revision::ROOT),
+            syntax: None,
+            parse_asked: None,
             rope,
             path,
             version: 0,
@@ -191,6 +197,35 @@ impl Document {
     #[must_use]
     pub const fn read_only(&self) -> Option<ReadOnly> {
         self.read_only
+    }
+
+    /// The grammar and tree; `None` for documents of no known language
+    /// and without whole-file features.
+    #[must_use]
+    pub const fn syntax(&self) -> Option<&Syntax> {
+        self.syntax.as_ref()
+    }
+
+    /// Starts over with `grammar`'s syntax unless the document has it
+    /// already; nothing without whole-file features.
+    pub(crate) fn set_grammar(&mut self, grammar: Option<Grammar>) {
+        let grammar = grammar.filter(|_| self.whole_file);
+        if self.syntax.as_ref().map(Syntax::grammar) != grammar {
+            self.syntax = grammar.map(Syntax::new);
+            self.parse_asked = None;
+        }
+    }
+
+    /// The text before an edit, for `edit_syntax`; `None` without syntax.
+    pub(crate) fn before_edit(&self) -> Option<Rope> {
+        self.syntax.as_ref().map(|_| self.rope.clone())
+    }
+
+    /// Moves the tree with `changes`, which turned `before` into the text.
+    pub(crate) fn edit_syntax(&mut self, before: Option<Rope>, changes: &ChangeSet) {
+        if let (Some(syntax), Some(before)) = (&mut self.syntax, before) {
+            syntax.edit(&input_edits(changes, &before));
+        }
     }
 
     /// Whether the text differs from the revision last opened, saved or
@@ -259,6 +294,22 @@ mod tests {
         assert_eq!(doc.line_ending(), LineEnding::Crlf);
         assert_eq!(doc.text(), "a\r\n");
         assert!(!doc.is_modified());
+    }
+
+    #[test]
+    fn syntax_needs_whole_file_features() {
+        let mut doc = Document::new(Rope::new(), None);
+        doc.set_grammar(Some(Grammar::Rust));
+        assert_eq!(doc.syntax().map(Syntax::grammar), Some(Grammar::Rust));
+        doc.parse_asked = Some(0);
+        doc.set_grammar(Some(Grammar::Rust));
+        assert_eq!(doc.parse_asked, Some(0));
+        doc.set_grammar(Some(Grammar::Json));
+        assert_eq!(doc.parse_asked, None);
+        doc.whole_file = false;
+        doc.set_grammar(Some(Grammar::Rust));
+        assert!(doc.syntax().is_none());
+        assert!(doc.before_edit().is_none());
     }
 
     #[test]

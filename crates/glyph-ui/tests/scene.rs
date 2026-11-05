@@ -1,5 +1,6 @@
 mod common;
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use common::Case;
@@ -7,7 +8,8 @@ use std::time::Instant;
 
 use glyph_core::{Range, Rope, Selection};
 use glyph_editor::{Encoding, FileText, Mode, ReadOnly};
-use glyph_ui::{Minibuffer, StatusBar};
+use glyph_render::Rgba;
+use glyph_ui::{Minibuffer, StatusBar, Theme};
 use insta::assert_snapshot;
 
 const CODE: &str = "fn main() {\n    body();\n}\n";
@@ -15,6 +17,22 @@ const CODE: &str = "fn main() {\n    body();\n}\n";
 #[test]
 fn empty_scratch() {
     assert_snapshot!(Case::new("", None).snapshot(true));
+}
+
+#[test]
+fn highlighted_rust_under_a_selection() {
+    let theme = Theme {
+        syntax: BTreeMap::from([
+            ("keyword".to_owned(), Rgba::rgb(0xcb, 0xa6, 0xf7)),
+            ("function".to_owned(), Rgba::rgb(0x89, 0xb4, 0xfa)),
+            ("punctuation".to_owned(), Rgba::rgb(0x93, 0x99, 0xb2)),
+        ]),
+        ..Theme::default()
+    };
+    let mut case = Case::themed(CODE, Some("main.rs"), common::SIZE, theme)
+        .parsed()
+        .select(Selection::single(3, 17));
+    assert_snapshot!(case.snapshot(true));
 }
 
 #[test]

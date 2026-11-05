@@ -242,11 +242,22 @@ Decided by spike K3 (change 013). Module `glyph_render::text`
 ### Layout: shape the visible lines only (option B)
 
 - The text lives once, in the rope. Each frame the caller passes the
-  visible lines as `(line index, &str)` to `TextSystem::shape_visible`;
-  `glyph-render` has no rope type.
+  visible lines as `(line index, &str)` or `(line index, &str,
+  &[ColorSpan])` to `TextSystem::shape_visible`; `glyph-render` has no
+  rope type.
 - Line cache: one shaped and laid-out `cosmic-text` `BufferLine` per
-  distinct line text, keyed by a hash of the text plus family, size,
-  line height, tab width and ligatures; a hit also compares the text.
+  distinct line text and colors, keyed by a hash of the text, the color
+  spans plus family, size, line height, tab width and ligatures; a hit
+  also compares the text and the spans.
+- Syntax colors (change
+  [032](../plans/changes/032-tree-sitter-highlighting.md)): each
+  `ColorSpan { bytes, color }` becomes an `Attrs::color` span in the
+  line's `AttrsList`; `glyphon` draws a glyph in its `color_opt` and
+  the rest in the run's color. Color does not split shaping runs
+  (`Attrs::compatible` compares family, stretch, style and weight
+  only), so a ligature across a color change stays one glyph in the
+  first char's color. A recolored line (a new parse) misses the cache
+  and is shaped again.
   Least recently used entries go once the cache holds more than
   `max(256, 3 × visible lines)`. Equal lines (blank lines, `}`) share
   one entry. Scrolling one line shapes one line.
@@ -348,7 +359,8 @@ What the fonts did (dev image, JetBrains Mono 14 px):
   rebuild from source with a different hash, so it is not the copy
   bundled. `TextSystem::bundled_only` loads only it: unit and PNG tests
   use it, so they do not depend on the image's font packages. Only
-  Regular is bundled; bold and italic come with themes (S20).
+  Regular is bundled; bold and italic theme styles are deferred (change
+  [032](../plans/changes/032-tree-sitter-highlighting.md)).
 - `TextSystem::cell_width()` (change 015): the advance of `0` in the
   family in use at the current size, measured on every settings
   change. The editor pane uses it for a block cursor on a line break

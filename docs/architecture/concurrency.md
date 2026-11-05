@@ -71,6 +71,17 @@ The terminal blueprint's `tokio` is not used.
   drops one that is not the last asked for or whose document moved on.
   At most one runs (`find::Finder`); a newer request waits in place of
   any older waiting one, so typing in a large file never stacks scans.
+- **Parses** (change
+  [032](../plans/changes/032-tree-sitter-highlighting.md),
+  [syntax.md](syntax.md#parsing)): every Tree-sitter parse is a
+  blocking job with a fresh `Parser` over the rope clone and the edited
+  old tree a `Request::Parse` carries. `take_requests` asks once per
+  document version whose tree is behind the text. At most one parse
+  runs per document (`parse::Parses`), a newer request waits in place
+  of an older waiting one, and `Editor::parse_result` drops a tree for
+  an old version; the UI thread only applies `Tree::edit`s. Worker
+  results are followed by `take_requests`, so a file opened or a parse
+  dropped as stale asks for its parse without waiting for a key.
 - **Clipboard** (change
   [023](../plans/changes/023-clipboard-and-primary-selection.md),
   [render.md](render.md#platform-integration)): a `glyph-clipboard`

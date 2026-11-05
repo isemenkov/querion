@@ -1,0 +1,15 @@
+[[language]]
+name = "json"
+grammar = "json"
+file-types = ["json"]
+
+[[language]]
+name = "rust"
+grammar = "rust"
+file-types = ["rs"]
+
+[[language]]
+name = "toml"
+grammar = "toml"
+file-types = ["toml"]
+file-names = ["Cargo.lock"]
