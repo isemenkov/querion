@@ -182,7 +182,7 @@ impl Picker {
 }
 
 impl Component for Picker {
-    fn size(&self, _frame: &Frame<'_>) -> Size {
+    fn size(&self, _editor: &Editor, _frame: &Frame<'_>) -> Size {
         Size::Overlay
     }
 

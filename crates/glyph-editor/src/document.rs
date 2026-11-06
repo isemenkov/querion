@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use glyph_core::{ChangeSet, History, Revision, Rope, RopeSlice};
+use glyph_core::{ChangeSet, History, Revision, Rope, RopeSlice, Selection};
 use glyph_syntax::{Grammar, Syntax, input_edits};
 
 use crate::diagnostic::{self, Diagnostic};
@@ -129,6 +129,11 @@ pub struct Document {
     pub(crate) synced: Option<Synced>,
     /// Sorted by start.
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// The `name` of the language picked for the path.
+    pub(crate) language: Option<String>,
+    /// The selection and top line of the view that showed the document
+    /// last, kept through edits since, for the next view to show it.
+    pub(crate) left: Option<(Selection, usize)>,
 }
 
 impl Document {
@@ -152,6 +157,8 @@ impl Document {
             server: None,
             synced: None,
             diagnostics: Vec::new(),
+            language: None,
+            left: None,
             rope,
             path,
             version: 0,
@@ -247,6 +254,13 @@ impl Document {
     #[must_use]
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics
+    }
+
+    /// The name of the document's language in `languages.toml`; `None`
+    /// for a path of no language or no path.
+    #[must_use]
+    pub fn language(&self) -> Option<&str> {
+        self.language.as_deref()
     }
 
     /// Whether the document's language names a server, which was asked

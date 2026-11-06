@@ -35,7 +35,7 @@ pub(crate) enum Placement {
     Replace,
 }
 
-const BUILTIN: [Command; 44] = [
+const BUILTIN: [Command; 47] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -205,6 +205,21 @@ const BUILTIN: [Command; 44] = [
         name: "buffer_picker",
         doc: "Pick an open document to show.",
         run: buffer_picker,
+    },
+    Command {
+        name: "buffer_next",
+        doc: "Show the next tab's document, or count tabs on.",
+        run: buffer_next,
+    },
+    Command {
+        name: "buffer_previous",
+        doc: "Show the previous tab's document, or count tabs back.",
+        run: buffer_previous,
+    },
+    Command {
+        name: "buffer_close",
+        doc: "Close the document; its views show another one.",
+        run: buffer_close,
     },
     Command {
         name: "command_palette",
@@ -1040,6 +1055,24 @@ fn file_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 fn buffer_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().buffer_picker();
     Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn buffer_next(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    let count = ctx.count();
+    ctx.editor_mut().step_tab(count, true);
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn buffer_previous(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    let count = ctx.count();
+    ctx.editor_mut().step_tab(count, false);
+    Ok(())
+}
+
+fn buffer_close(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().close_buffer(false)
 }
 
 #[allow(clippy::unnecessary_wraps)]

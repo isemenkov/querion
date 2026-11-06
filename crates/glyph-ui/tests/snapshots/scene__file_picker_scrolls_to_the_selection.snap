@@ -5,27 +5,35 @@ expression: case.snapshot(true)
 view top 0
 background #1e1e2eff
 layer 0
-  under 0.00 4.00 400.00 20.00 #313244ff
-  under 8.00 4.00 8.40 20.00 #585b70ff
+layer 1
+  under 0.00 4.00 46.00 20.00 #313244ff
+  under 46.00 4.00 354.00 20.00 #313244ff
+  under 46.00 4.00 8.40 20.00 #585b70ff
   under 0.00 152.00 400.00 24.00 #181825ff
-  text 0..4 at 8.00 4.00 clip 0.00 0.00 400.00 152.00 #cdd6f4ff
+  text 0..1 at 12.40 4.00 clip 0.00 0.00 46.00 152.00 #b4befeff
+    0 "  1"
+  text 1..4 at 12.40 24.00 clip 0.00 0.00 46.00 152.00 #45475aff
+    1 "  2"
+    2 "  3"
+    3 "  4"
+  text 4..8 at 46.00 4.00 clip 46.00 0.00 354.00 152.00 #cdd6f4ff
     0 "fn main() {"
     1 "    body();"
     2 "}"
     3 ""
-  text 4..5 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
+  text 8..9 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
     0 "NOR  [scratch]"
-  text 5..6 at 274.40 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
+  text 9..10 at 274.40 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
     1 "1:1  UTF-8  LF"
-layer 1
 layer 2
+layer 3
   under 20.00 26.40 360.00 123.20 #181825ff
   under 20.00 110.40 360.00 20.00 #9399b240
-  text 6..7 at 28.00 30.40 clip 20.00 26.40 302.00 123.20 #cdd6f4ff
+  text 10..11 at 28.00 30.40 clip 20.00 26.40 302.00 123.20 #cdd6f4ff
     0 "> "
-  text 7..8 at 330.00 30.40 clip 20.00 26.40 360.00 123.20 #bac2deff
+  text 11..12 at 330.00 30.40 clip 20.00 26.40 360.00 123.20 #bac2deff
     1 "20/20"
-  text 8..12 at 28.00 50.40 clip 20.00 26.40 360.00 123.20 #cdd6f4ff
+  text 12..16 at 28.00 50.40 clip 20.00 26.40 360.00 123.20 #cdd6f4ff
     16 "f16.rs"
     17 "f17.rs"
     18 "f18.rs"

@@ -396,7 +396,7 @@ fn open_of_an_open_path_shows_that_document() {
     typed(&mut editor, "o /tmp/a.txt");
     assert_eq!(editor.take_requests(), []);
     assert_eq!(editor.focused_view().document(), a);
-    assert!(editor.document(b).is_err());
+    assert!(editor.document(b).is_ok());
     assert_eq!(
         editor.document_at(PathBuf::from("/tmp/a.txt").as_path()),
         Some(a)

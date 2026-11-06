@@ -1,0 +1,38 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.snapshot(true)
+---
+view top 0
+background #1e1e2eff
+layer 0
+  under 0.00 0.00 300.00 24.00 #181825ff
+  under 84.00 0.00 1.00 24.00 #313244ff
+  under 177.40 0.00 1.00 24.00 #313244ff
+  under 178.40 0.00 84.00 24.00 #1e1e2eff
+  under 178.40 22.00 84.00 2.00 #b4befeff
+  under 262.40 0.00 1.00 24.00 #313244ff
+  text 0..1 at 8.40 2.00 clip 0.00 0.00 84.00 24.00 #7f849cff
+    0 "first.rs"
+  text 1..2 at 93.40 2.00 clip 85.00 0.00 92.40 24.00 #7f849cff
+    1 "second.rs"
+  text 2..3 at 186.80 2.00 clip 178.40 0.00 84.00 24.00 #bac2deff
+    2 "third.rs"
+  text 6..7 at 271.80 2.00 clip 0.00 0.00 300.00 24.00 #7f849cff
+    6 "…"
+layer 1
+  under 0.00 28.00 46.00 20.00 #313244ff
+  under 46.00 28.00 254.00 20.00 #313244ff
+  under 46.00 28.00 8.40 20.00 #585b70ff
+  under 0.00 152.00 300.00 24.00 #181825ff
+  text 7..8 at 12.40 28.00 clip 0.00 24.00 46.00 128.00 #b4befeff
+    0 "  1"
+  text 8..9 at 12.40 48.00 clip 0.00 24.00 46.00 128.00 #45475aff
+    1 "  2"
+  text 9..11 at 46.00 28.00 clip 46.00 24.00 254.00 128.00 #cdd6f4ff
+    0 "x"
+    1 ""
+  text 11..12 at 8.00 154.00 clip 0.00 152.00 300.00 24.00 #bac2deff
+    0 "NOR  third.rs"
+  text 12..13 at 124.00 154.00 clip 0.00 152.00 300.00 24.00 #bac2deff
+    1 "1:1  rust  UTF-8  LF"
+layer 2

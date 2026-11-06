@@ -44,10 +44,10 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .registry()
         .iter()
         .map(|c| c.name)
-        .filter(|&name| name != "insert_register" && name != "save_selection")
+        .filter(|&name| !matches!(name, "insert_register" | "save_selection" | "buffer_close"))
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 227);
+    assert_eq!(keymap.len(), 231);
 }
 
 #[test]
@@ -330,7 +330,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(120));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(122));
 }
 
 #[test]

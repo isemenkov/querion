@@ -123,6 +123,12 @@ mod tests {
                 ui.hint,
                 ui.picker_background,
                 ui.picker_match,
+                ui.line_number,
+                ui.line_number_current,
+                ui.mark,
+                ui.scrollbar,
+                ui.scrollbar_focused,
+                ui.scrollbar_hit,
             ]
             .iter()
             .all(Option::is_some)
@@ -166,7 +172,7 @@ mod tests {
         assert_eq!(
             parse("[ui]\ncaret = \"#123456\"\n").map(|_| ()),
             Err(format!(
-                "{FILE}:2: ui: unknown field `caret`, expected one of `background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`"
+                "{FILE}:2: ui: unknown field `caret`, expected one of `background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`"
             ))
         );
         assert_eq!(

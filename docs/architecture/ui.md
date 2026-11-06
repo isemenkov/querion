@@ -12,9 +12,12 @@ research, "Custom-Drawing UI Component Architecture".
   shaped in one `TextSystem::shape_visible` call (a run names lines of
   the last call, [render.md](render.md#text)), then each component
   renders into its own `Layer` of the `Scene`, in stack order.
-- Layout: a component's `size` is `Fill`, `Height(h)` or `Overlay`.
-  Fixed heights dock at the bottom, the later in the stack the lower;
-  `Fill` takes the rest; `Overlay` (change
+- Layout: a component's `size` is `Fill`, `Height(h)`, `Top(h)` or
+  `Overlay`. Fixed heights dock at the bottom, the later in the stack
+  the lower; `Top` heights (change
+  [046](../plans/changes/046-gutter-scrollbar-tab-bar.md), the tab bar)
+  dock at the top of what is left, the earlier the higher;
+  `Fill` takes the rest between; `Overlay` (change
   [037](../plans/changes/037-fuzzy-picker.md)) gets that same fill area
   without taking space from it and places its own box inside, drawing
   nothing when it has nothing to show. Since change
@@ -35,11 +38,16 @@ research, "Custom-Drawing UI Component Architecture".
 
 ## Component trait
 
-`size` (intrinsic size for layout), `viewports` (the views shown and
+`size` (intrinsic size for layout, given the editor since change 046
+so the tab bar can depend on the tab count), `viewports` (the views shown and
 their lines and columns, given the editor since change 039), `lines`
 (text to shape), `render` (quads and text runs into
 one `Layer`, with the lines shaped), all taking a `Frame` (window
-size, line height, cell width, cursor visibility, theme). `render`
+size, line height, cell width, cursor visibility, theme, and since
+change 046 the drawing `Options { line_numbers, tab_bar }` the binary
+fills from `config.toml` through `Compositor::set_options`;
+`glyph-ui` has its own `LineNumbers` and `TabBarMode` since it does
+not depend on `glyph-config`). `render`
 is split from `lines` because x positions exist only after the shared
 shaping pass. `caret` (default `None`) gives the focused view's
 primary cursor rectangle after `render`; `Compositor::caret()` keeps
@@ -55,8 +63,9 @@ state, scroll position and prompt input included, comes from
 `glyph-editor`, which `glyph-ui` reads but does not change. `EditorPane` draws the scroll position its
 `View` holds.
 
-`EditorPane` (since change 015): text from the view's top line, 8 px
-left and 4 px top padding, clipped to the pane; current-line highlight
+`EditorPane` (since change 015): text from the view's top line, 4 px
+top padding (the 8 px left padding went with change 046, the gutter
+is left of the text), clipped to the text area; current-line highlight
 on the primary cursor's line; the search hits of the view's document
 in the visible lines (`Hits::overlapping`, a binary search on the
 sorted ranges) as `search-hit` quads under the selections, one-grapheme
@@ -73,21 +82,17 @@ Since change 039 a pane has a `focused` flag; an unfocused pane draws
 text, highlights, hits, diagnostics and selections, but no current
 line, and every cursor as a block in `secondary-cursor` that does not
 blink, whatever the mode. `caret` comes from the focused pane only.
-Text columns (`EditorPane::columns`) are whole cells right of the left
-padding and the sign column.
+Text columns (`EditorPane::columns`) are whole cells of the text
+area: the pane right of its gutter (the scrollbar lies over the text
+and takes no column).
 
 Diagnostics (change [034](../plans/changes/034-lsp-foundation.md)):
-the pane has a sign column left of the text for a document with a
-language server or with diagnostics: one cell plus a 4 px gap, so the
-text starts after it. The most severe diagnostic starting on a line
-draws `●` there in its severity color (`gutter::signs`; the signs are
-extra shaped lines after the text lines, one text run each). Each
-diagnostic in the visible lines draws a 2 px quad at the bottom of the
-line box under its text in the severity color, line by line; an empty
-one, or one covering only a line break, underlines one cell. The
-column is part of `EditorPane`, not a component of its own: the
-compositor lays out only docked rows and the fill, so a side-by-side
-`Gutter` waits for the layout tree (line numbers with S30).
+each diagnostic in the visible lines draws a 2 px quad at the bottom
+of the line box under its text in the severity color, line by line;
+an empty one, or one covering only a line break, underlines one cell.
+Their signs are the gutter's ([gutter](#gutter)); until change 046 a
+one-cell sign column inside `EditorPane` showed them, only for a
+document with a language server or diagnostics.
 
 `StatusBar` (since change 015; one per view since change 039,
 `StatusBar::new(view)`, `texts(editor, view)`): left the mode (`NOR` / `SEL` /
@@ -103,7 +108,9 @@ primary range is the third hit, `12` otherwise, `100000+` when capped,
 `…` while the hits are provisional), then with
 more than one range the primary's place and the range count (`2/5`,
 1-based, since change 027), then `line:column` of the primary cursor (1-based, column in graphemes),
-the encoding (`UTF-8` / `UTF-8 BOM`, change 021) and `LF` / `CRLF`,
+the name of the document's language in `languages.toml` when it has
+one (`rust`, change 046, from `Document::language()`), the encoding
+(`UTF-8` / `UTF-8 BOM`, change 021) and `LF` / `CRLF`,
 for the focused view. Since change 022 the message is in the
 minibuffer row below. The line of a view without focus shows only the
 file name with `[+]` and `[RO]` on the left and its own primary
@@ -117,15 +124,81 @@ in place of a single pane and status bar. Each frame it floors the
 fill area to whole logical pixels and lays it out with
 `editor.layout().areas(fill, Gaps { vertical: 1, horizontal: 0 })`;
 the remainder pixels go to the first panes. In each area the view's
-`EditorPane` takes the top and its `StatusBar` the bottom row (line
-height plus 4 px); an area shorter than that is all status line,
-clipped, and the text gets 0 rows. A 1 px quad in `separator` fills
+`StatusBar` takes the bottom row (line height plus 4 px), and above it
+the view's `Gutter` the left and its `EditorPane` the rest (change
+046), with the scrollbar over the text's right edge; an area shorter
+than the status row is all status line, clipped, and the text gets 0
+rows; one narrower than the gutter is all gutter. A 1 px quad in `separator` fills
 each vertical gap over the panes' full height, status lines included;
 stacked panes have no gap, the status line between them separates
 them. With one view the quads and text runs are those of the single
 pane and status bar before, in one layer. The picker overlay is
 centered over the whole fill area, status lines included. Each pane
 shapes its own visible lines.
+
+### Gutter
+
+`Gutter::new(view, focused)` (change
+[046](../plans/changes/046-gutter-scrollbar-tab-bar.md)), drawn by
+`Panes` left of each text area, as tall as it. From the left: 4 px,
+the sign cell (one cell, always there, so a first diagnostic or mark
+does not move the text), the number column, one cell of gap. The
+number column has `max(3, digits of the line count)` cells
+(`Gutter::number_cells`, so the text moves one cell right when a
+document reaches 1000 lines) and none with `line-numbers = "off"`;
+numbers are right aligned, one shaped line per visible line, rows
+below the last line show nothing. `absolute` numbers each line from
+1; `relative` shows the distance to the primary cursor's line and
+that line its own number, in normal and select mode; insert mode
+shows absolute numbers (counts are typed outside insert mode, as in
+Helix). Numbers are `line-number`, the focused pane's primary cursor
+line `line-number-current`; an unfocused pane numbers from its own
+primary cursor, relative as in normal mode, all in `line-number`. The
+focused pane's current-line highlight spans gutter and text. The sign
+cell: the most severe diagnostic starting on the line draws `●` in
+its severity color (`gutter::signs`), else a mark whose primary cursor
+is on the line (`Editor::marks_on(document, lines)`, `a`–`z` before
+`A`–`Z`, the first wins) draws its letter in `mark`. A mark of a
+closed document has no sign until the document opens again. VCS
+signs (Phase 5) get a column after the numbers.
+
+### Scrollbar
+
+Drawn by `Panes` over the right edge of each text area (change 046),
+in the layer's `over` quads, taking no column: 6 px wide, 2 px from the
+edge, no track, only when the document has more lines than the view
+rows and the view has at least two rows. With `total = max(lines, top
++ rows)` the thumb is `max(rows / total × height, 2 × line height)`
+tall, capped to the area, its top at `top / (total − rows)` of the
+free height (`scrollbar::thumb`); `scrollbar-focused` in the focused
+pane, else `scrollbar`. Under it, ticks 2 px tall across the bar at
+`line / total × height`: one per pixel row, the most important there
+winning, diagnostics by severity in their colors, then search hits in
+`scrollbar-hit`; hits only for the view's document and not while they
+are provisional. The tick list is built once per (view, document
+version, `Hits::serial()`, total, height) and kept in `Panes`'
+`TickCache`, so a large hit set costs one pass, not one per frame.
+Click and drag come with mouse input (S31).
+
+### Tab bar
+
+`TabBar` (change 046), first in the stack, `Size::Top(line height +
+4 px)` when shown, else `Top(0)`: `tab-bar = "multiple"` (default,
+with two or more tabs), `"always"` or `"never"`. One tab per document
+of `Editor::tabs()` ([editing-model.md](editing-model.md#tabs)), in
+open order: the file name, and for files of the same name the fewest
+parent directories that tell them apart (`core/mod.rs`, `ui/mod.rs`);
+`[scratch]` without a path; ` [+]` when modified. A name over 32
+cells is cut at the left after `…` on a grapheme boundary. One cell
+of padding on each side of the label, a 1 px `separator` between
+tabs, the row on `status-background`. The focused view's document is
+on `background` with a 2 px `line-number-current` bar on its bottom
+edge; documents a view shows are in `status-foreground`, the rest in
+`status-inactive-foreground`. Tabs wider than the row start at the
+first one that keeps the focused view's tab fully in view, with a
+`…` cell at an edge where tabs are hidden (`tab_bar::window`). Showing
+or hiding the bar changes the fill height, so the views' rows change
+as on any resize.
 
 `Minibuffer` (since change 022): one row under the panes, line
 height plus 4 px, on the window background. While a prompt is open it
@@ -167,15 +240,15 @@ picker's state (query, items, ranking, selection, scroll) lives in
 
 | Component | Shows |
 |---|---|
-| `Panes` | Every view of the layout tree, each an `EditorPane` over its `StatusBar`, separators between side-by-side ones (change 039) |
-| `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits; the diagnostic sign column (change 034); drawn by `Panes` |
-| `Gutter` | Line numbers, diagnostic and mark signs (signs drawn by `EditorPane` until the layout tree) |
-| `Scrollbar` | Thumb sized to the visible part; click and drag |
-| `StatusBar` | One view's status line: mode, file, search hit count, position, encoding; file and position when unfocused |
+| `Panes` | Every view of the layout tree, each a `Gutter` and an `EditorPane` with the scrollbar over its right edge, above its `StatusBar`, separators between side-by-side ones (change 039, gutter and scrollbar since 046) |
+| `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits; drawn by `Panes` |
+| `Gutter` | Sign cell (diagnostics, marks) and line numbers left of a view's text (change 046); drawn by `Panes` |
+| Scrollbar | Thumb sized to the visible part, diagnostic and search hit ticks (change 046, `scrollbar` module drawn by `Panes`); click and drag with S31 |
+| `StatusBar` | One view's status line: mode, file, search hit count, position, language, encoding; file and position when unfocused |
 | `Minibuffer` | Prompt line with input, or the message |
 | `Picker` | Fuzzy list over the panes: files and buffers (change 037), commands (change 038); symbols later |
 | `Popup` | Hover, completion, signature help, positioned at a document point |
-| `TabBar` | Open buffers |
+| `TabBar` | One tab per open document over the panes (change 046); clicks with S31 |
 
 Splits are the editor's layout tree, drawn by `Panes` (change 039).
 
@@ -190,7 +263,9 @@ foreground, current line, selection, search hit (change
 cursor, status bar background and foreground, the dimmed status
 foreground of unfocused views and the split separator (change 039),
 the four diagnostic
-severities (`Theme::severity`, change 034), and `syntax`, highlight
+severities (`Theme::severity`, change 034), line numbers, the current
+line's number, mark signs, the scrollbar thumb unfocused and focused
+and its search hit ticks (change 046), and `syntax`, highlight
 names to text colors. `Theme::syntax_color(name)` takes the longest
 dotted prefix the table has (`function.method`, else `function`);
 `None` draws the foreground. The binary converts

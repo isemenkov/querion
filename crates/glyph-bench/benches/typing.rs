@@ -5,19 +5,23 @@ use std::env;
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 use std::hint::black_box;
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use divan::Bencher;
 use glyph_config::keymap::defaults;
 use glyph_config::{Key, KeyCode, KeymapFile, Modifiers};
+use glyph_core::search::{Query, find_all};
 use glyph_core::{Rope, Selection};
-use glyph_editor::{Editor, KeyPress, Keymap, Mode};
+use glyph_editor::{Editor, HIT_CAP, KeyPress, Keymap, Mode, Request};
 use glyph_render::{
     Gpu, Layer, OffscreenTarget, Quad, Rect, Renderer, Scene, TextRun, TextSettings, TextSystem,
     Viewport,
 };
-use glyph_ui::{Compositor, FrameInput, Minibuffer, Panes, Theme, Viewport as PaneViewport};
+use glyph_ui::{
+    Compositor, FrameInput, Minibuffer, Panes, TabBar, Theme, Viewport as PaneViewport,
+};
 use wgpu::{
     BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, CommandEncoderDescriptor,
     Extent3d, LoadOp, MapMode, Operations, PollType, RenderPassColorAttachment,
@@ -101,7 +105,8 @@ fn document() -> String {
 }
 
 /// The editor as the binary starts it, the document in place of the
-/// sample, with the binary's components.
+/// sample, with the binary's components: a second document open so the
+/// tab bar shows, and the hits of a search ticked on the scrollbar.
 fn editor_and_compositor() -> (Editor, Compositor) {
     let mut editor = Editor::with_builtin_commands();
     let keymap = Keymap::resolve(&defaults(), &KeymapFile::default(), editor.registry())
@@ -111,10 +116,49 @@ fn editor_and_compositor() -> (Editor, Compositor) {
     let document = editor.open_document(Rope::from_str(&document()), None);
     editor.open_view(document).expect("a view");
     editor.close_document(empty).expect("closed scratch");
+    editor.open_document(Rope::from_str("other\n"), Some(PathBuf::from("other.rs")));
+    search(&mut editor, "fn ");
     let mut compositor = Compositor::new(Theme::default());
+    compositor.push(Box::new(TabBar::new()));
     compositor.push(Box::new(Panes::new()));
     compositor.push(Box::new(Minibuffer::new()));
     (editor, compositor)
+}
+
+/// Searches for `pattern` and takes the hits as the binary's worker
+/// would give them, then leaves the cursor where it was.
+fn search(editor: &mut Editor, pattern: &str) {
+    let view = editor.focused();
+    let selection = editor.focused_view().selection().clone();
+    let press = |code| KeyPress {
+        key: Key::new(code, Modifiers::NONE),
+        fallback: None,
+        text: None,
+    };
+    editor
+        .key(&press(KeyCode::Char('/')), Instant::now())
+        .expect("search prompt");
+    editor
+        .insert_text(pattern, Instant::now())
+        .expect("pattern");
+    editor
+        .key(&press(KeyCode::Enter), Instant::now())
+        .expect("search");
+    for request in editor.take_requests() {
+        if let Request::FindAll {
+            document,
+            version,
+            generation,
+            pattern,
+            text,
+        } = request
+        {
+            let query = Query::new(&pattern).expect("a pattern");
+            let all = find_all(text.slice(..), &query, usize::MAX, HIT_CAP);
+            editor.search_result(document, version, generation, all.ranges, all.capped);
+        }
+    }
+    editor.set_selection(view, selection).expect("selection");
 }
 
 /// A drawn quad or text line with where it covers the screen.

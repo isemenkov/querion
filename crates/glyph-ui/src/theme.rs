@@ -25,12 +25,18 @@ pub struct Theme {
     pub hint: Rgba,
     pub picker_background: Rgba,
     pub picker_match: Rgba,
+    pub line_number: Rgba,
+    pub line_number_current: Rgba,
+    pub mark: Rgba,
+    pub scrollbar: Rgba,
+    pub scrollbar_focused: Rgba,
+    pub scrollbar_hit: Rgba,
     /// Highlight names such as `function.method` to text colors.
     pub syntax: BTreeMap<String, Rgba>,
 }
 
 impl Theme {
-    /// Underlines and gutter signs of diagnostics.
+    /// Underlines, gutter signs and scrollbar ticks of diagnostics.
     #[must_use]
     pub const fn severity(&self, severity: Severity) -> Rgba {
         match severity {
@@ -75,6 +81,12 @@ impl Default for Theme {
             hint: Rgba::rgb(0x94, 0xe2, 0xd5),
             picker_background: Rgba::rgb(0x18, 0x18, 0x25),
             picker_match: Rgba::rgb(0x89, 0xb4, 0xfa),
+            line_number: Rgba::rgb(0x45, 0x47, 0x5a),
+            line_number_current: Rgba::rgb(0xb4, 0xbe, 0xfe),
+            mark: Rgba::rgb(0xcb, 0xa6, 0xf7),
+            scrollbar: Rgba::new(0x6c, 0x70, 0x86, 0x66),
+            scrollbar_focused: Rgba::new(0x93, 0x99, 0xb2, 0x99),
+            scrollbar_hit: Rgba::rgb(0xf9, 0xe2, 0xaf),
             syntax: BTreeMap::new(),
         }
     }

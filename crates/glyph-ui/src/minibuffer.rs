@@ -65,7 +65,7 @@ impl Minibuffer {
 }
 
 impl Component for Minibuffer {
-    fn size(&self, frame: &Frame<'_>) -> Size {
+    fn size(&self, _editor: &Editor, frame: &Frame<'_>) -> Size {
         Size::Height(frame.line_height + 2.0 * PADDING.1)
     }
 

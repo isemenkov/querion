@@ -4,6 +4,41 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-11-06 (untagged)
+
+### Added
+
+- A gutter left of every view's text with line numbers and a sign
+  cell: the most severe diagnostic starting on the line shows `●` in
+  its color, else a mark on the line shows its letter.
+  `line-numbers = "absolute" | "relative" | "off"` in `config.toml`
+  (default `absolute`); relative numbers count from the cursor line
+  outside insert mode.
+- A scrollbar over the right edge of each view when its file is taller
+  than the view, with ticks where diagnostics and search hits are.
+- A tab bar over the views with one tab per open file: same-name files
+  show the directories that tell them apart, `[+]` marks modified ones.
+  `tab-bar = "multiple" | "always" | "never"` (default `multiple`, shown
+  with two or more tabs).
+- `g n` / `g p` and `:bn` / `:bp` (`:buffer-next`, `:buffer-previous`)
+  show the next or previous tab's file; a count steps that many.
+- `:bc` (`:buffer-close`) closes the file in the view, which then shows
+  the file shown before it; `:bc!` closes a modified one.
+- A file shown again comes back with the cursor and scroll where it was
+  left.
+- The status line shows the file's language before the encoding.
+- Colors `line-number`, `line-number-current`, `mark`, `scrollbar`,
+  `scrollbar-focused`, `scrollbar-hit`.
+
+### Changed
+
+- **Breaking:** opening another file in a view keeps the one it
+  replaces open as a tab; only an unmodified scratch without a file
+  still closes. `:bc` closes a file.
+- The diagnostic sign cell is always there, so a first diagnostic no
+  longer moves the text; the text starts after the gutter.
+- The current-line highlight covers the gutter too.
+
 ## [0.2.5] - 2026-11-06 (untagged)
 
 ### Added

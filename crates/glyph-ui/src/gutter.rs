@@ -1,22 +1,133 @@
+use std::fmt::Write;
 use std::ops::Range;
 
 use glyph_core::RopeSlice;
-use glyph_editor::{Diagnostic, Document, Severity};
+use glyph_editor::{Diagnostic, Editor, Mode, Severity, ViewId, cursor_position};
+use glyph_render::{Layer, Rect, Rgba, TextRun};
+
+use crate::component::{Component, Frame, LineNumbers, Size, is_empty, push_clipped};
+use crate::lines::{Lines, Shaped};
+use crate::pane::{document_of, line_y, shown_lines};
 
 /// Drawn in the severity's color on a line where a diagnostic starts.
 pub(crate) const SIGN: &str = "●";
 
-/// Between the sign column and the text.
-const GAP: f32 = 4.0;
+/// Left of the sign cell.
+const PADDING: f32 = 4.0;
 
-/// The sign column's width with its gap: one cell for a document with a
-/// language server or diagnostics, none otherwise.
-pub(crate) fn width(document: &Document, cell_width: f32) -> f32 {
-    if document.has_language_server() || !document.diagnostics().is_empty() {
-        cell_width + GAP
-    } else {
-        0.0
+/// The fewest cells the number column takes.
+const MIN_NUMBER_CELLS: usize = 3;
+
+/// What the sign cell of a line shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sign {
+    Diagnostic(Severity),
+    Mark(char),
+}
+
+/// Left of a view's text: 4 px, the sign cell, the line numbers right
+/// aligned, one cell of gap. The sign cell shows `●` in the color of the
+/// most severe diagnostic starting on the line, else the letter of a mark
+/// whose primary cursor is on it. Focused, the primary cursor's line has
+/// the current line under it and its number in `line-number-current`.
+#[derive(Debug, Clone, Copy)]
+pub struct Gutter {
+    view: ViewId,
+    focused: bool,
+}
+
+impl Gutter {
+    #[must_use]
+    pub const fn new(view: ViewId, focused: bool) -> Self {
+        Self { view, focused }
     }
+
+    /// The cells of the number column for a text of `lines` lines: as many
+    /// as its digits, at least three; none with numbers off.
+    #[must_use]
+    pub fn number_cells(lines: usize, numbers: LineNumbers) -> usize {
+        match numbers {
+            LineNumbers::Off => 0,
+            LineNumbers::Absolute | LineNumbers::Relative => {
+                let digits = lines.max(1).ilog10() as usize + 1;
+                digits.max(MIN_NUMBER_CELLS)
+            }
+        }
+    }
+
+    /// The gutter's width for a text of `lines` lines.
+    #[must_use]
+    #[allow(clippy::cast_precision_loss)]
+    pub fn width(lines: usize, numbers: LineNumbers, cell_width: f32) -> f32 {
+        PADDING + cell_width * (Self::number_cells(lines, numbers) + 2) as f32
+    }
+
+    /// The gutter's width for the view's document.
+    pub(crate) fn width_for(editor: &Editor, view: ViewId, frame: &Frame<'_>) -> f32 {
+        let lines = document_of(editor, view).map_or(1, |doc| doc.text().len_lines());
+        Self::width(lines, frame.options.line_numbers, frame.cell_width)
+    }
+
+    /// Whether the numbers are distances to the primary cursor's line:
+    /// relative numbers outside insert mode, or in a pane without focus.
+    fn relative(self, editor: &Editor, frame: &Frame<'_>) -> bool {
+        frame.options.line_numbers == LineNumbers::Relative
+            && (!self.focused || editor.mode() != Mode::Insert)
+    }
+
+    /// The visible lines, the primary cursor's line and whether numbers
+    /// are relative.
+    fn layout(
+        self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+    ) -> Option<(Range<usize>, usize, bool)> {
+        let view = editor.view(self.view).ok()?;
+        let text = document_of(editor, self.view)?.text().slice(..);
+        let shown = shown_lines(area, frame.line_height, view.top(), text.len_lines());
+        let primary = text.char_to_line(cursor_position(text, view.selection().primary()));
+        Some((shown, primary, self.relative(editor, frame)))
+    }
+
+    fn signs(self, editor: &Editor, lines: Range<usize>) -> Vec<(usize, Sign)> {
+        let Some(document) = document_of(editor, self.view) else {
+            return Vec::new();
+        };
+        let text = document.text().slice(..);
+        let id = editor.view(self.view).map(glyph_editor::View::document);
+        let marks = id.map_or_else(|_| Vec::new(), |id| editor.marks_on(id, lines.clone()));
+        merge(&signs(text, document.diagnostics(), lines), &marks)
+    }
+}
+
+/// What the line shows in the number column: its 1-based number, or
+/// with `relative` its distance to `primary`, which shows its own.
+pub(crate) const fn number(line: usize, primary: usize, relative: bool) -> usize {
+    if relative && line != primary {
+        line.abs_diff(primary)
+    } else {
+        line + 1
+    }
+}
+
+/// Diagnostic signs over mark signs, one per line, in line order.
+pub(crate) fn merge(
+    diagnostics: &[(usize, Severity)],
+    marks: &[(usize, char)],
+) -> Vec<(usize, Sign)> {
+    let mut out: Vec<(usize, Sign)> = diagnostics
+        .iter()
+        .map(|&(line, severity)| (line, Sign::Diagnostic(severity)))
+        .chain(
+            marks
+                .iter()
+                .filter(|(line, _)| diagnostics.binary_search_by_key(line, |d| d.0).is_err())
+                .map(|&(line, name)| (line, Sign::Mark(name))),
+        )
+        .collect();
+    out.sort_by_key(|&(line, _)| line);
+    out
 }
 
 /// The lines of `lines` where a diagnostic starts, each with the most
@@ -49,6 +160,99 @@ pub(crate) fn signs(
         }
     }
     out
+}
+
+impl Component for Gutter {
+    fn size(&self, _editor: &Editor, _frame: &Frame<'_>) -> Size {
+        Size::Fill
+    }
+
+    fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
+        if is_empty(area) {
+            return;
+        }
+        let Some((shown, primary, relative)) = self.layout(editor, area, frame) else {
+            return;
+        };
+        let cells = document_of(editor, self.view).map_or(0, |doc| {
+            Self::number_cells(doc.text().len_lines(), frame.options.line_numbers)
+        });
+        if cells > 0 {
+            let mut label = String::new();
+            for line in shown.clone() {
+                label.clear();
+                let _ = write!(label, "{:>cells$}", number(line, primary, relative));
+                lines.push(line, &label);
+            }
+        }
+        for (line, sign) in self.signs(editor, shown) {
+            match sign {
+                Sign::Diagnostic(_) => lines.push(line, SIGN),
+                Sign::Mark(name) => lines.push(line, name.encode_utf8(&mut [0; 4])),
+            }
+        }
+    }
+
+    fn render(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+        layer: &mut Layer,
+    ) {
+        if is_empty(area) {
+            return;
+        }
+        let Some((shown, primary, _)) = self.layout(editor, area, frame) else {
+            return;
+        };
+        let y = |line: usize| line_y(area, frame.line_height, line - shown.start);
+        if self.focused && shown.contains(&primary) {
+            let rect = Rect::new(area.x, y(primary), area.width, frame.line_height);
+            push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
+        }
+        let first = shaped.lines().start;
+        let signs = self.signs(editor, shown.clone());
+        let numbers = shaped.len().saturating_sub(signs.len()).min(shown.len());
+        let theme = frame.theme;
+        let x = area.x + PADDING + frame.cell_width;
+        let mut run = |lines: Range<usize>, color: Rgba| {
+            if !lines.is_empty() {
+                layer.text.push(TextRun {
+                    origin: (x, y(shown.start + lines.start)),
+                    lines: first + lines.start..first + lines.end,
+                    clip: area,
+                    color,
+                });
+            }
+        };
+        let current = primary.checked_sub(shown.start).filter(|&n| n < numbers);
+        match current.filter(|_| self.focused) {
+            Some(n) => {
+                run(0..n, theme.line_number);
+                run(n..n + 1, theme.line_number_current);
+                run(n + 1..numbers, theme.line_number);
+            }
+            None => run(0..numbers, theme.line_number),
+        }
+        for (n, (line, sign)) in signs.into_iter().enumerate() {
+            let at = first + numbers + n;
+            if at >= shaped.lines().end {
+                break;
+            }
+            let color = match sign {
+                Sign::Diagnostic(severity) => theme.severity(severity),
+                Sign::Mark(_) => theme.mark,
+            };
+            layer.text.push(TextRun {
+                lines: at..at + 1,
+                origin: (area.x + PADDING, y(line)),
+                clip: area,
+                color,
+            });
+        }
+    }
 }
 
 #[cfg(test)]
@@ -93,5 +297,46 @@ mod tests {
         assert_eq!(signs(text, &items, 3..9), [(3, Severity::Warning)]);
         assert_eq!(signs(text, &items, 4..9), []);
         assert_eq!(signs(text, &[], 0..4), []);
+    }
+
+    #[test]
+    fn a_mark_under_a_diagnostic_is_hidden() {
+        let diagnostics = [(1, Severity::Error), (4, Severity::Hint)];
+        let marks = [(0, 'a'), (1, 'b'), (3, 'C'), (4, 'd')];
+        assert_eq!(
+            merge(&diagnostics, &marks),
+            [
+                (0, Sign::Mark('a')),
+                (1, Sign::Diagnostic(Severity::Error)),
+                (3, Sign::Mark('C')),
+                (4, Sign::Diagnostic(Severity::Hint)),
+            ]
+        );
+        assert_eq!(merge(&[], &[]), []);
+    }
+
+    #[test]
+    fn relative_numbers_count_from_the_primary_line() {
+        assert_eq!(number(0, 0, false), 1);
+        assert_eq!(number(9, 0, false), 10);
+        assert_eq!(number(4, 4, true), 5);
+        assert_eq!(number(0, 4, true), 4);
+        assert_eq!(number(9, 4, true), 5);
+        assert_eq!(number(5, 4, true), 1);
+        assert_eq!(number(0, 0, true), 1);
+        assert_eq!(number(99, 0, true), 99);
+    }
+
+    #[test]
+    fn the_number_column_fits_the_line_count() {
+        let cells = |lines| Gutter::number_cells(lines, LineNumbers::Absolute);
+        assert_eq!(
+            [0, 1, 9, 99, 999, 1000, 99_999, 100_000].map(cells),
+            [3, 3, 3, 3, 3, 4, 5, 6]
+        );
+        assert_eq!(Gutter::number_cells(1000, LineNumbers::Relative), 4);
+        assert_eq!(Gutter::number_cells(1000, LineNumbers::Off), 0);
+        assert!((Gutter::width(10, LineNumbers::Absolute, 10.0) - 54.0).abs() < f32::EPSILON);
+        assert!((Gutter::width(10, LineNumbers::Off, 10.0) - 24.0).abs() < f32::EPSILON);
     }
 }

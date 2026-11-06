@@ -258,7 +258,7 @@ fn ret_opens_a_file_or_shows_it_when_open() {
     keys(&mut editor, "down ret");
     assert_eq!(editor.focused_view().document(), a);
     assert_eq!(editor.take_requests(), []);
-    assert!(editor.document(b).is_err());
+    assert!(editor.document(b).is_ok());
 }
 
 #[test]
@@ -354,7 +354,10 @@ fn space_b_lists_the_most_recently_shown_first() {
     keys(&mut editor, "down down ret");
     assert_eq!(editor.focused_view().document(), a);
     keys(&mut editor, "space b");
-    assert_eq!(rows(&editor), ["a.rs [+]", "src/b.rs [+]", "[scratch]"]);
+    assert_eq!(
+        rows(&editor),
+        ["a.rs [+]", "/elsewhere/c.rs", "src/b.rs [+]", "[scratch]"]
+    );
     keys(&mut editor, "esc");
     keys(&mut editor, "space b");
     keys(&mut editor, "up");
@@ -777,9 +780,12 @@ fn space_j_lists_the_jumps_newest_first() {
     assert!(editor.picker().is_some());
     assert_eq!(rows(&editor), Vec::<String>::new());
     keys(&mut editor, "esc i h i esc");
-    open(&mut editor, "/w/a.rs", "zero\n  one\ntwo\n");
+    let a = open(&mut editor, "/w/a.rs", "zero\n  one\ntwo\n");
     keys(&mut editor, "2 G");
     open(&mut editor, "/w/b.rs", "b\n");
+    editor
+        .close_document(a)
+        .unwrap_or_else(|err| panic!("{err}"));
     keys(&mut editor, "space j");
     assert_eq!(rows(&editor), ["a.rs:2:1", "a.rs:1:1", "[scratch]:1:2  hi"]);
     assert_eq!(editor.picker().map(Picker::kind), Some(&PickerKind::Jumps));
@@ -795,7 +801,7 @@ fn space_j_lists_the_jumps_newest_first() {
     open(&mut editor, "/w/a.rs", "zero\n  one\ntwo\n");
     assert_eq!(cursor_line(&editor), 1);
     keys(&mut editor, "space j");
-    assert_eq!(rows(&editor)[0], "b.rs:1:1");
+    assert_eq!(rows(&editor)[0], "b.rs:1:1  b");
 }
 
 #[test]

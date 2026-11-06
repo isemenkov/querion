@@ -6,6 +6,33 @@ use glyph_render::{Layer, Quad, Rect, Rgba};
 use crate::lines::{Lines, Shaped};
 use crate::theme::Theme;
 
+/// What the gutter numbers each line with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LineNumbers {
+    #[default]
+    Absolute,
+    /// The distance to the primary cursor's line, absolute in insert mode.
+    Relative,
+    Off,
+}
+
+/// When the tab bar is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TabBarMode {
+    /// With two or more tabs.
+    #[default]
+    Multiple,
+    Always,
+    Never,
+}
+
+/// The settings that change only how the window is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Options {
+    pub line_numbers: LineNumbers,
+    pub tab_bar: TabBarMode,
+}
+
 /// What every component sees of the frame being built.
 #[derive(Debug, Clone, Copy)]
 pub struct Frame<'a> {
@@ -15,6 +42,7 @@ pub struct Frame<'a> {
     pub cell_width: f32,
     pub cursor_visible: bool,
     pub theme: &'a Theme,
+    pub options: Options,
 }
 
 /// A view's text area in whole lines and cells, for
@@ -33,6 +61,8 @@ pub enum Size {
     Fill,
     /// Docked at the bottom with this height in logical pixels.
     Height(f32),
+    /// Docked at the top with this height in logical pixels.
+    Top(f32),
     /// Drawn over the area `Fill` components get, taking none of it.
     Overlay,
 }
@@ -42,7 +72,7 @@ pub enum Size {
 /// A frame asks every component for its `lines`, shapes them all in one
 /// pass, then lets each `render` into its own layer with its lines shaped.
 pub trait Component: fmt::Debug {
-    fn size(&self, frame: &Frame<'_>) -> Size;
+    fn size(&self, editor: &Editor, frame: &Frame<'_>) -> Size;
 
     /// Pushes the views this component shows in `area` with the lines
     /// and cells that fit them.

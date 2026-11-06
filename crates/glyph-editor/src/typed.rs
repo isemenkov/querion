@@ -40,7 +40,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 12] = [
+const TYPED: [TypedCommand; 15] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -148,6 +148,33 @@ const TYPED: [TypedCommand; 12] = [
         bang: false,
         delimited: false,
         run: lsp_restart,
+    },
+    TypedCommand {
+        name: "buffer-next",
+        aliases: &["bn"],
+        doc: "Show the next tab's document.",
+        args: ArgKind::None,
+        bang: false,
+        delimited: false,
+        run: buffer_next,
+    },
+    TypedCommand {
+        name: "buffer-previous",
+        aliases: &["bp"],
+        doc: "Show the previous tab's document.",
+        args: ArgKind::None,
+        bang: false,
+        delimited: false,
+        run: buffer_previous,
+    },
+    TypedCommand {
+        name: "buffer-close",
+        aliases: &["bc"],
+        doc: "Close the document, its views showing another one; ! closes it unsaved.",
+        args: ArgKind::None,
+        bang: true,
+        delimited: false,
+        run: buffer_close,
     },
 ];
 
@@ -301,6 +328,22 @@ fn replace(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
         Some(argument) => search::replace(ctx, argument),
         None => Ok(()),
     }
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn buffer_next(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().step_tab(1, true);
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn buffer_previous(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().step_tab(1, false);
+    Ok(())
+}
+
+fn buffer_close(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().close_buffer(line.bang)
 }
 
 fn lsp_restart(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {

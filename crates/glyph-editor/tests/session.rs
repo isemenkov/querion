@@ -442,14 +442,19 @@ fn a_non_utf8_path_is_kept_exactly() {
 #[test]
 fn closed_spots_are_kept_and_scratch_ones_dropped() {
     let mut editor = editor();
-    open(&mut editor, B, &text(10));
+    let b = open(&mut editor, B, &text(10));
     keys(&mut editor, "g e");
-    open(&mut editor, A, &text(10));
+    let a = open(&mut editor, A, &text(10));
     keys(&mut editor, "g e");
     let scratch = editor.open_document(Rope::from_str("s\ns\n"), None);
     editor
         .show_document(scratch)
         .unwrap_or_else(|err| panic!("{err}"));
+    for document in [a, b] {
+        editor
+            .close_document(document)
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
     keys(&mut editor, "g e");
     editor
         .split_view(Axis::Vertical)

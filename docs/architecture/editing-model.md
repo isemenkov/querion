@@ -60,8 +60,10 @@ commands. It builds on `glyph-core` for text and transactions,
   `Some(Binary)`) and the saved revision.
 - **Files** (change 021). `Editor::open_file(path, FileText { text,
   encoding, read_only })` shows the file in the focused view, cursor
-  at 0, and closes the document shown there before if it is unmodified
-  and no other view shows it. `mark_saved(document, revision)` records
+  at 0. Since change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)
+  the document shown there before stays open (a [tab](#tabs)) unless it
+  has no path, is unmodified and no other view shows it (the start-up
+  scratch or sample); until then every unmodified one closed. `mark_saved(document, revision)` records
   the revision on disk; `mark_unsaved` records none (file deleted).
   `reload(document, version, &ChangeSet, &FileText)` applies the
   change as one sealed revision (undo takes it back), maps every
@@ -143,6 +145,30 @@ commands. It builds on `glyph-core` for text and transactions,
   target, seq }` since change 023 ([registers](#registers)); the
   language server requests since change 034 ([below](#language-servers));
   `ListFiles` and `RankPicker` since change 037 ([pickers](#pickers)).
+
+## Tabs
+
+Change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md).
+`Editor::tabs()` lists the documents the [tab bar](ui.md#tab-bar)
+shows, in open order (`DocumentId`): every open document but one
+without a path, unmodified and in no view, which holds nothing to go
+back to. Showing a document in a view keeps the one it replaces open
+(only an unmodified document without a path in no other view
+closes), and the document keeps where its last view left it
+(`Document::left`, selection and top line, mapped through edits made
+since); showing it again in any view (`show`: tabs, the buffer picker,
+`:open` of an open path) lands there, clamped to the text, or at 0
+the first time. Showing a document the focused view already shows
+changes nothing. `buffer_next` / `buffer_previous` step `count` tabs
+from the focused view's, wrapping, through `show` with a jump pushed
+as the buffer picker does. `buffer_close` (`:bc`) closes the focused
+view's document; every view showing it shows the most recently shown
+other tab instead (a new scratch when there is none), and spots on it
+close as with any closed document ([jumps](#jumps-and-marks)).
+`Editor::marks_on(document, lines)` gives the marks whose primary
+cursor is on those lines, one per line, `a`–`z` before `A`–`Z`, for
+the gutter. Open documents no view shows are not kept in the
+[session](#sessions).
 
 ## Splits
 
@@ -227,8 +253,8 @@ selection }`.
   preview), `] d`, `[ d`, `' <c>`, a jump or mark picker row; and every
   other document shown in a view (`:open`, the file and buffer
   pickers, `open_file`, a split showing a document pushes in the new
-  view), pushed before `show` closes the document left so the entry
-  keeps its path. Not jumps: word, find, paragraph, bracket and
+  view), pushed before `show` replaces the document left, so the entry
+  keeps its path if that one closes. Not jumps: word, find, paragraph, bracket and
   vertical motions, `*`, selection edits, text objects.
   `save_selection` (no key) pushes on demand.
 - **Going to a spot.** `go_to_spot` in the focused view, pushing
@@ -456,6 +482,8 @@ key bindings are in the [keymap](#keymap) section.
 | `save_selection` | Push the present selection on the jump list; no default key | |
 | `set_mark`, `goto_mark` | Wait for a letter, then keep the selection under it / go to the one kept there ([marks](#jumps-and-marks)) | |
 | `jump_picker`, `marks_picker` | Pick a jump list entry (newest first) / a mark ([pickers](#pickers)) | |
+| `buffer_next`, `buffer_previous` | Show the next / previous [tab](#tabs)'s document in the focused view, wrapping; nothing with one tab (change 046) | tabs |
+| `buffer_close` | Close the focused view's document; no default key ([tabs](#tabs)) | |
 | `match_brackets` | On `(` `)` `[` `]` `{` `}`, go to the matching one, nested pairs of the same kind counted, plain text (no syntax tree yet, quotes not matched); ranges not on a bracket with a match stay, and when no range has one: `no matching bracket` | |
 | `search`, `rsearch`, `search_next`, `search_prev`, `search_selection_detect_word_boundaries`, `search_selection`, `select_regex`, `split_selection`, `keep_selections`, `remove_selections` | [Search](#search) | `n` `N`: matches |
 | `expand_selection` | Each range becomes the smallest named syntax node strictly containing it (an equal node gives way to its parent); the selections it replaced are kept in the view while the selection stays the one it left and the text does not change (change [033](../plans/changes/033-syntax-text-objects.md)). Without a grammar: `no syntax tree for this file`; before the first parse: `the syntax tree is not ready yet`; an edited tree waiting for its re-parse is used as it is | steps |
@@ -808,6 +836,8 @@ unless the mode is insert.
 | `recover` | `Request::ScanRecovery` (change [024](../plans/changes/024-crash-recovery.md)) |
 | `replace` / `s` `<d><regex><d><replacement>[<d>]` | [Replace](#search) in every range |
 | `lsp-restart` | `Request::RestartLanguageServer` for the focused document: the server starts again, its crash count reset, also after it stopped; without a server for the file `no language server for this file` (change [034](../plans/changes/034-lsp-foundation.md)) |
+| `buffer-next` / `bn`, `buffer-previous` / `bp` | `buffer_next` / `buffer_previous` (change 046) |
+| `buffer-close` / `bc` | `buffer_close`; a modified document is refused with `the document has unsaved changes, add ! to close it`, `!` closes it unsaved (change 046) |
 | `goto` / `g` `<line number>` | The cursors to the first grapheme of the 1-based line (`0` as `1`, past the end the last line), as `G` with a count; select mode extends; anything but a whole number is `not a line number: <arg>` (change [028](../plans/changes/028-motions.md)) |
 
 **Quit question.** `Editor::modified_documents()` lists the modified
@@ -1149,6 +1179,7 @@ one (registry commands also run from the `:` line by name):
 | normal | `C-o` / `C-i`, `tab` | `jump_backward` / `jump_forward` ([jumps and marks](#jumps-and-marks), change [044](../plans/changes/044-marks-and-jump-list.md)) |
 | normal | `M` / `'` | `set_mark` / `goto_mark` |
 | normal | `space j` / `space '` | `jump_picker` / `marks_picker` |
+| normal | `g n` / `g p` | `buffer_next` / `buffer_previous` ([tabs](#tabs), change 046, Helix's keys) |
 | normal | `C-w v` / `C-w s` | `vsplit` / `hsplit` ([splits](#splits), change [039](../plans/changes/039-splits.md)); each `C-w` row also with the second key held with `C-` (`C-w C-v`) |
 | normal | `C-w q`, `C-w o`, `C-w w` | `wclose`, `wonly`, `rotate_view` |
 | normal | `C-w h` `j` `k` `l` | `jump_view_left`, `jump_view_down`, `jump_view_up`, `jump_view_right` |

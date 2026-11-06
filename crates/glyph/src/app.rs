@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use glyph_config::{Color, Colors, Config};
+use glyph_config::{Color, Colors, Config, LineNumbers, TabBar};
 use glyph_core::Rope;
 use glyph_editor::{
     Editor, Keymap, Mode, PasteError, Picker, PickerId, Place, PromptKind, Request,
@@ -18,7 +18,8 @@ use glyph_render::{
     Drawn, Gpu, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
 };
 use glyph_ui::{
-    Compositor, FrameInput, Minibuffer, Panes, Picker as PickerBox, Theme, Viewport as PaneViewport,
+    Compositor, FrameInput, LineNumbers as UiLineNumbers, Minibuffer, Options, Panes,
+    Picker as PickerBox, TabBar as TabBarBox, TabBarMode, Theme, Viewport as PaneViewport,
 };
 use log::{debug, info, warn};
 use wayland_client::Connection;
@@ -90,7 +91,8 @@ pub(crate) fn run(
     )?;
     let opening = file.is_some();
     let theme = theme(&config.colors, &settings.syntax);
-    let (editor, compositor) = start_editor(editor, keymap, theme, file, workspace);
+    let (editor, mut compositor) = start_editor(editor, keymap, theme, file, workspace);
+    compositor.set_options(options(config));
     let mut app = App {
         started,
         forced,
@@ -241,14 +243,36 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
         hint: rgba(colors.hint),
         picker_background: rgba(colors.picker_background),
         picker_match: rgba(colors.picker_match),
+        line_number: rgba(colors.line_number),
+        line_number_current: rgba(colors.line_number_current),
+        mark: rgba(colors.mark),
+        scrollbar: rgba(colors.scrollbar),
+        scrollbar_focused: rgba(colors.scrollbar_focused),
+        scrollbar_hit: rgba(colors.scrollbar_hit),
     }
 }
 
-/// The views shown by the panes, each with its status line, above the
-/// minibuffer, with the picker over them. With a file it keeps the empty
-/// scratch and queues the file's opening; else with a workspace it
-/// restores it; else it shows the compiled-in sample as a scratch
-/// document.
+/// The drawing settings of `config.toml`.
+pub(crate) const fn options(config: &Config) -> Options {
+    Options {
+        line_numbers: match config.line_numbers {
+            LineNumbers::Absolute => UiLineNumbers::Absolute,
+            LineNumbers::Relative => UiLineNumbers::Relative,
+            LineNumbers::Off => UiLineNumbers::Off,
+        },
+        tab_bar: match config.tab_bar {
+            TabBar::Multiple => TabBarMode::Multiple,
+            TabBar::Always => TabBarMode::Always,
+            TabBar::Never => TabBarMode::Never,
+        },
+    }
+}
+
+/// The tab bar over the views shown by the panes, each with its status
+/// line, above the minibuffer, with the picker over them. With a file it
+/// keeps the empty scratch and queues the file's opening, which replaces
+/// it; else with a workspace it restores it; else it shows the
+/// compiled-in sample as a scratch document.
 fn start_editor(
     mut editor: Editor,
     keymap: Keymap,
@@ -280,6 +304,7 @@ fn start_editor(
         debug_assert!(closed.is_ok(), "{closed:?}");
     }
     let mut compositor = Compositor::new(theme);
+    compositor.push(Box::new(TabBarBox::new()));
     compositor.push(Box::new(Panes::new()));
     compositor.push(Box::new(Minibuffer::new()));
     compositor.push(Box::new(PickerBox::new()));
@@ -1230,7 +1255,7 @@ impl App {
                 warn!("{error}");
             }
         }
-        if let Some(rows) = self.compositor.picker_rows(text, input) {
+        if let Some(rows) = self.compositor.picker_rows(&self.editor, text, input) {
             self.editor.set_picker_height(rows);
         }
         let scene = self.compositor.frame(&self.editor, text, input);
@@ -1455,6 +1480,43 @@ mod tests {
     }
 
     #[test]
+    fn drawing_options_come_from_the_config() {
+        assert_eq!(options(&Config::defaults()), Options::default());
+        let config = Config {
+            line_numbers: LineNumbers::Relative,
+            tab_bar: TabBar::Always,
+            ..Config::defaults()
+        };
+        assert_eq!(
+            options(&config),
+            Options {
+                line_numbers: UiLineNumbers::Relative,
+                tab_bar: TabBarMode::Always,
+            }
+        );
+        let config = Config {
+            line_numbers: LineNumbers::Off,
+            tab_bar: TabBar::Never,
+            ..Config::defaults()
+        };
+        assert_eq!(
+            options(&config),
+            Options {
+                line_numbers: UiLineNumbers::Off,
+                tab_bar: TabBarMode::Never,
+            }
+        );
+        assert_eq!(
+            options(&Config {
+                tab_bar: TabBar::Multiple,
+                line_numbers: LineNumbers::Absolute,
+                ..Config::defaults()
+            }),
+            Options::default()
+        );
+    }
+
+    #[test]
     fn syntax_colors_map_by_name() {
         let syntax = BTreeMap::from([("keyword".to_owned(), Color::rgba(1, 2, 3, 4))]);
         let theme = theme(&Colors::default(), &syntax);
@@ -1485,6 +1547,12 @@ mod tests {
             hint: Color::rgba(13, 0, 0, 13),
             picker_background: Color::rgba(14, 0, 0, 14),
             picker_match: Color::rgba(15, 0, 0, 15),
+            line_number: Color::rgba(18, 0, 0, 18),
+            line_number_current: Color::rgba(19, 0, 0, 19),
+            mark: Color::rgba(20, 0, 0, 20),
+            scrollbar: Color::rgba(21, 0, 0, 21),
+            scrollbar_focused: Color::rgba(22, 0, 0, 22),
+            scrollbar_hit: Color::rgba(23, 0, 0, 23),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -1506,6 +1574,12 @@ mod tests {
                 hint: Rgba::new(13, 0, 0, 13),
                 picker_background: Rgba::new(14, 0, 0, 14),
                 picker_match: Rgba::new(15, 0, 0, 15),
+                line_number: Rgba::new(18, 0, 0, 18),
+                line_number_current: Rgba::new(19, 0, 0, 19),
+                mark: Rgba::new(20, 0, 0, 20),
+                scrollbar: Rgba::new(21, 0, 0, 21),
+                scrollbar_focused: Rgba::new(22, 0, 0, 22),
+                scrollbar_hit: Rgba::new(23, 0, 0, 23),
                 syntax: BTreeMap::new(),
             }
         );

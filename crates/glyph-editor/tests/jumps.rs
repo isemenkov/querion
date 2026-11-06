@@ -22,6 +22,13 @@ fn open(editor: &mut Editor, path: &str, text: &str) -> DocumentId {
     editor.open_file(PathBuf::from(path), file(text), Place::Focused)
 }
 
+/// Closes a document no view shows, as `buffer_close` would have.
+fn close(editor: &mut Editor, document: DocumentId) {
+    editor
+        .close_document(document)
+        .unwrap_or_else(|err| panic!("{err}"));
+}
+
 /// `/t/a.txt` holding `TEXT` in the only view, nothing in its jump list.
 fn editor() -> (Editor, DocumentId) {
     let mut editor = Editor::with_builtin_commands();
@@ -336,20 +343,23 @@ fn another_open_document_is_shown_again() {
     assert_eq!(editor.focused_view().document(), a);
     assert_eq!(line(&editor), 5);
     assert_eq!(editor.take_requests(), []);
-    assert!(editor.document(b).is_err());
+    assert!(editor.document(b).is_ok());
     keys(&mut editor, "C-i");
-    assert_eq!(open_requests(&mut editor), [PathBuf::from("/t/b.txt")]);
+    assert_eq!(editor.focused_view().document(), b);
+    assert_eq!(editor.take_requests(), []);
 }
 
 #[test]
 fn a_closed_document_is_opened_again_and_its_selection_lands() {
-    let (mut editor, _) = editor();
+    let (mut editor, a) = editor();
     go(&mut editor, 5);
     editor
         .run_typed("open /t/b.txt", Instant::now())
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(open_requests(&mut editor), [PathBuf::from("/t/b.txt")]);
-    open(&mut editor, "/t/b.txt", "b\nbb\n");
+    let b = open(&mut editor, "/t/b.txt", "b\nbb\n");
+    assert!(editor.document(a).is_ok());
+    close(&mut editor, a);
     assert_eq!(editor.document_at(&PathBuf::from("/t/a.txt")), None);
     let entries = editor.focused_view().jumps().entries();
     assert!(
@@ -363,14 +373,16 @@ fn a_closed_document_is_opened_again_and_its_selection_lands() {
     assert_eq!(line(&editor), 5);
     assert_eq!(jumps(&editor), [5, 0]);
     keys(&mut editor, "C-i");
-    assert_eq!(open_requests(&mut editor), [PathBuf::from("/t/b.txt")]);
+    assert_eq!(editor.focused_view().document(), b);
+    assert_eq!(open_requests(&mut editor), Vec::<PathBuf>::new());
 }
 
 #[test]
 fn a_shorter_file_clamps_the_landing() {
-    let (mut editor, _) = editor();
+    let (mut editor, a) = editor();
     go(&mut editor, 5);
     open(&mut editor, "/t/b.txt", "b\n");
+    close(&mut editor, a);
     keys(&mut editor, "C-o");
     open(&mut editor, "/t/a.txt", "zero\none");
     assert_eq!(state(&editor), "zero\non#[e|]#");
@@ -378,9 +390,10 @@ fn a_shorter_file_clamps_the_landing() {
 
 #[test]
 fn an_answer_for_another_path_or_view_does_not_land() {
-    let (mut editor, _) = editor();
+    let (mut editor, a) = editor();
     go(&mut editor, 5);
     open(&mut editor, "/t/b.txt", "b\n");
+    close(&mut editor, a);
     keys(&mut editor, "C-o");
     open(&mut editor, "/t/c.txt", TEXT);
     assert_eq!(line(&editor), 0);
@@ -395,9 +408,10 @@ fn an_answer_for_another_path_or_view_does_not_land() {
 
 /// `editor` after `/t/b.txt` replaced `a.txt` at line 5.
 fn editor_on_b() -> (Editor, DocumentId) {
-    let (mut editor, _) = editor();
+    let (mut editor, a) = editor();
     go(&mut editor, 5);
     let b = open(&mut editor, "/t/b.txt", "b\n");
+    close(&mut editor, a);
     (editor, b)
 }
 
@@ -514,16 +528,18 @@ fn a_mark_follows_edits_from_another_view() {
 
 #[test]
 fn a_mark_in_a_closed_file_opens_it() {
-    let (mut editor, _) = editor();
+    let (mut editor, a) = editor();
     go(&mut editor, 5);
     keys(&mut editor, "M a");
-    open(&mut editor, "/t/b.txt", "b\n");
+    let b = open(&mut editor, "/t/b.txt", "b\n");
+    close(&mut editor, a);
     keys(&mut editor, "' a");
     assert_eq!(open_requests(&mut editor), [PathBuf::from("/t/a.txt")]);
     open(&mut editor, "/t/a.txt", TEXT);
     assert_eq!(line(&editor), 5);
     keys(&mut editor, "C-o");
-    assert_eq!(open_requests(&mut editor), [PathBuf::from("/t/b.txt")]);
+    assert_eq!(editor.focused_view().document(), b);
+    assert_eq!(open_requests(&mut editor), Vec::<PathBuf>::new());
 }
 
 #[test]

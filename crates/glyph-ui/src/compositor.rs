@@ -3,7 +3,7 @@ use std::ops::Range;
 use glyph_editor::Editor;
 use glyph_render::{Layer, Rect, Scene, ShapeStats, TextSystem};
 
-use crate::component::{Component, Frame, Size, Viewport};
+use crate::component::{Component, Frame, Options, Size, Viewport};
 use crate::lines::{Lines, Shaped};
 use crate::theme::Theme;
 
@@ -21,6 +21,7 @@ pub struct FrameInput {
 pub struct Compositor {
     components: Vec<Box<dyn Component>>,
     theme: Theme,
+    options: Options,
     lines: Lines,
     ranges: Vec<Range<usize>>,
     stats: ShapeStats,
@@ -45,6 +46,15 @@ impl Compositor {
         &self.theme
     }
 
+    pub const fn set_options(&mut self, options: Options) {
+        self.options = options;
+    }
+
+    #[must_use]
+    pub const fn options(&self) -> Options {
+        self.options
+    }
+
     /// What the last `frame` shaped.
     #[must_use]
     pub const fn stats(&self) -> ShapeStats {
@@ -67,9 +77,9 @@ impl Compositor {
         text: &TextSystem,
         input: FrameInput,
     ) -> Vec<Viewport> {
-        let frame = frame_for(&self.theme, text, input);
+        let frame = frame_for(&self.theme, self.options, text, input);
         let mut out = Vec::new();
-        for (component, area) in self.components.iter().zip(self.layout(&frame)) {
+        for (component, area) in self.components.iter().zip(self.layout(editor, &frame)) {
             component.viewports(editor, area, &frame, &mut out);
         }
         out
@@ -78,11 +88,16 @@ impl Compositor {
     /// How many rows the picker shows in this layout, if a component
     /// draws it.
     #[must_use]
-    pub fn picker_rows(&self, text: &TextSystem, input: FrameInput) -> Option<usize> {
-        let frame = frame_for(&self.theme, text, input);
+    pub fn picker_rows(
+        &self,
+        editor: &Editor,
+        text: &TextSystem,
+        input: FrameInput,
+    ) -> Option<usize> {
+        let frame = frame_for(&self.theme, self.options, text, input);
         self.components
             .iter()
-            .zip(self.layout(&frame))
+            .zip(self.layout(editor, &frame))
             .find_map(|(component, area)| component.picker_rows(area, &frame))
     }
 
@@ -90,8 +105,8 @@ impl Compositor {
     /// `TextSystem::shape_visible` call and renders one layer per
     /// component.
     pub fn frame(&mut self, editor: &Editor, text: &mut TextSystem, input: FrameInput) -> Scene {
-        let frame = frame_for(&self.theme, text, input);
-        let areas = self.layout(&frame);
+        let frame = frame_for(&self.theme, self.options, text, input);
+        let areas = self.layout(editor, &frame);
         self.lines.clear();
         self.ranges.clear();
         for (component, &area) in self.components.iter().zip(&areas) {
@@ -123,25 +138,36 @@ impl Compositor {
         }
     }
 
-    fn layout(&self, frame: &Frame<'_>) -> Vec<Rect> {
-        let sizes: Vec<Size> = self.components.iter().map(|c| c.size(frame)).collect();
+    fn layout(&self, editor: &Editor, frame: &Frame<'_>) -> Vec<Rect> {
+        let sizes: Vec<Size> = self
+            .components
+            .iter()
+            .map(|c| c.size(editor, frame))
+            .collect();
         layout(frame.size, &sizes)
     }
 }
 
-fn frame_for<'a>(theme: &'a Theme, text: &TextSystem, input: FrameInput) -> Frame<'a> {
+fn frame_for<'a>(
+    theme: &'a Theme,
+    options: Options,
+    text: &TextSystem,
+    input: FrameInput,
+) -> Frame<'a> {
     Frame {
         size: input.size,
         line_height: text.settings().line_height,
         cell_width: text.cell_width(),
         cursor_visible: input.cursor_visible,
         theme,
+        options,
     }
 }
 
 /// Fixed-height components dock at the bottom, the later in the stack
-/// the lower; `Fill` ones share what is left above them, and `Overlay`
-/// ones lie over that same area.
+/// the lower, then `Top` ones at the top, the earlier the higher, in
+/// what the bottom ones leave; `Fill` ones share what is left between,
+/// and `Overlay` ones lie over that same area.
 pub(crate) fn layout((width, height): (f32, f32), sizes: &[Size]) -> Vec<Rect> {
     let mut bottom = height.max(0.0);
     let mut areas = vec![Rect::default(); sizes.len()];
@@ -152,9 +178,17 @@ pub(crate) fn layout((width, height): (f32, f32), sizes: &[Size]) -> Vec<Rect> {
             *area = Rect::new(0.0, bottom, width, taken);
         }
     }
+    let mut top = 0.0;
+    for (area, size) in areas.iter_mut().zip(sizes) {
+        if let Size::Top(wanted) = *size {
+            let taken = wanted.clamp(0.0, bottom - top);
+            *area = Rect::new(0.0, top, width, taken);
+            top += taken;
+        }
+    }
     for (area, size) in areas.iter_mut().zip(sizes) {
         if matches!(size, Size::Fill | Size::Overlay) {
-            *area = Rect::new(0.0, 0.0, width, bottom);
+            *area = Rect::new(0.0, top, width, bottom - top);
         }
     }
     areas
@@ -192,6 +226,42 @@ mod tests {
                 Rect::new(0.0, 0.0, 300.0, 180.0),
                 Rect::new(0.0, 180.0, 300.0, 20.0),
                 Rect::new(0.0, 0.0, 300.0, 180.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn top_bars_dock_above_the_fill_and_the_overlay() {
+        let areas = layout(
+            (300.0, 200.0),
+            &[
+                Size::Top(24.0),
+                Size::Fill,
+                Size::Top(0.0),
+                Size::Height(20.0),
+                Size::Overlay,
+            ],
+        );
+        assert_eq!(
+            areas,
+            [
+                Rect::new(0.0, 0.0, 300.0, 24.0),
+                Rect::new(0.0, 24.0, 300.0, 156.0),
+                Rect::new(0.0, 24.0, 300.0, 0.0),
+                Rect::new(0.0, 180.0, 300.0, 20.0),
+                Rect::new(0.0, 24.0, 300.0, 156.0),
+            ]
+        );
+        let short = layout(
+            (300.0, 30.0),
+            &[Size::Top(24.0), Size::Fill, Size::Height(20.0)],
+        );
+        assert_eq!(
+            short,
+            [
+                Rect::new(0.0, 0.0, 300.0, 10.0),
+                Rect::new(0.0, 10.0, 300.0, 0.0),
+                Rect::new(0.0, 10.0, 300.0, 20.0),
             ]
         );
     }

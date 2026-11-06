@@ -166,6 +166,7 @@ pub struct Editor {
     hits_on: bool,
     wanted: Option<Wanted>,
     generation: u64,
+    hits_serial: u64,
     scan_limit: usize,
     pub(crate) registers: Registers,
     waiting: Option<Waiting>,
@@ -230,6 +231,7 @@ impl Editor {
             hits_on: false,
             wanted: None,
             generation: 0,
+            hits_serial: 0,
             scan_limit: WHOLE_FILE_LIMIT,
             registers: Registers::default(),
             waiting: None,
@@ -340,8 +342,8 @@ impl Editor {
     }
 
     /// Shows the file's text at `place`, cursor at 0. In the focused view
-    /// the document shown there before is closed if it is unmodified and
-    /// no other view shows it. A split without room leaves the document
+    /// the document shown there before stays open, unless it is a scratch
+    /// without a path, unmodified and in no other view. A split without room leaves the document
     /// open in no view and says so in the message.
     ///
     /// A jump waiting for this path in the focused view lands its
@@ -406,9 +408,8 @@ impl Editor {
         Ok(())
     }
 
-    /// Shows an open document in the focused view, cursor at 0, closing
-    /// the one shown before as `open_file` does. Nothing when it is shown
-    /// there already.
+    /// Shows an open document in the focused view where it was left, as
+    /// `open_file` does. Nothing when it is shown there already.
     ///
     /// # Errors
     ///
@@ -466,6 +467,7 @@ impl Editor {
         let grammar = language
             .as_ref()
             .and_then(|language| Grammar::from_name(&language.grammar));
+        let name = language.as_ref().map(|language| language.name.clone());
         let server = language
             .filter(|language| language.language_server.is_some())
             .filter(|_| doc.whole_file_features())
@@ -481,6 +483,7 @@ impl Editor {
             return;
         };
         doc.set_grammar(grammar);
+        doc.language = name;
         if changed && let Some((language, path)) = server {
             doc.server = wanted;
             self.requests.push(Request::LanguageServer {
@@ -545,6 +548,13 @@ impl Editor {
     fn map_spots(&mut self, document: DocumentId, changes: &ChangeSet) {
         if changes.is_identity() {
             return;
+        }
+        if let Some((selection, _)) = self
+            .documents
+            .get_mut(&document)
+            .and_then(|doc| doc.left.as_mut())
+        {
+            *selection = selection.map(changes);
         }
         let spots = self
             .views
@@ -843,8 +853,10 @@ impl Editor {
         modified
     }
 
-    /// Shows the document in the focused view, cursor at 0; with `push`
-    /// the place left joins the view's jump list first.
+    /// Shows the document in the focused view where it was left (see
+    /// `landing`); with `push` the place left joins the view's jump list
+    /// first. The document shown before stays open unless it has no path,
+    /// is unmodified and no other view shows it.
     fn show(&mut self, id: DocumentId, push: bool) {
         self.seal_focused();
         self.restoring.forget(self.focused);
@@ -854,7 +866,8 @@ impl Editor {
         }
         let focused = self.focused;
         let left = self.focused_spot();
-        if push && (left.at != Where::Open(id) || left.selection != Selection::point(0)) {
+        let landing = self.landing(focused, id);
+        if push && (left.at != Where::Open(id) || left.selection != landing.0) {
             self.push_spot(focused, left);
         }
         if self
@@ -865,26 +878,168 @@ impl Editor {
             self.pending_jump = None;
         }
         let previous = self.focused_view().document;
-        if let Some(view) = self.views.get_mut(&focused) {
-            *view = View {
-                height: view.height,
-                width: view.width,
-                focused_at: view.focused_at,
-                jumps: std::mem::take(&mut view.jumps),
-                ..View::new(id)
-            };
-        }
+        self.put(focused, id, landing);
         self.pending.clear();
         let shown = self.views.values().any(|view| view.document == previous);
         if !shown
             && self
                 .documents
                 .get(&previous)
-                .is_some_and(|doc| !doc.is_modified())
+                .is_some_and(|doc| doc.path().is_none() && !doc.is_modified())
         {
             self.remove_document(previous);
         }
         self.settle_view(focused);
+        self.scroll_to_cursor(focused);
+    }
+
+    /// Where `id` opens in `view`: where the view is when it shows `id`
+    /// already, else where the document was left, clamped to its text,
+    /// else at 0.
+    fn landing(&self, view: ViewId, id: DocumentId) -> (Selection, usize) {
+        if let Some(v) = self.views.get(&view)
+            && v.document == id
+        {
+            return (v.selection.clone(), v.top);
+        }
+        self.documents
+            .get(&id)
+            .and_then(|doc| {
+                let (selection, top) = doc.left.as_ref()?;
+                let text = doc.rope.slice(..);
+                let top = (*top).min(text.len_lines().saturating_sub(1));
+                Some((jump::clamp(text, selection), top))
+            })
+            .unwrap_or((Selection::point(0), 0))
+    }
+
+    /// Shows `id` in `view` at `landing`, keeping the view's size, focus
+    /// stamp and jump list; the document left keeps the view's place.
+    fn put(&mut self, view: ViewId, id: DocumentId, (selection, top): (Selection, usize)) {
+        let Some(v) = self.views.get_mut(&view) else {
+            return;
+        };
+        let next = View {
+            height: v.height,
+            width: v.width,
+            focused_at: v.focused_at,
+            jumps: std::mem::take(&mut v.jumps),
+            selection,
+            top,
+            ..View::new(id)
+        };
+        let replaced = std::mem::replace(v, next);
+        if replaced.document != id
+            && let Some(doc) = self.documents.get_mut(&replaced.document)
+        {
+            doc.left = Some((replaced.selection, replaced.top));
+        }
+    }
+
+    /// The marks on `document` whose primary cursor is on a line of
+    /// `lines`, one per line in line order, `a`–`z` before `A`–`Z`.
+    #[must_use]
+    pub fn marks_on(&self, document: DocumentId, lines: ops::Range<usize>) -> Vec<(usize, char)> {
+        let Some(doc) = self.documents.get(&document) else {
+            return Vec::new();
+        };
+        let text = doc.rope.slice(..);
+        let mut out: Vec<(usize, char)> = self
+            .marks
+            .iter()
+            .filter(|(_, spot)| spot.at == Where::Open(document))
+            .map(|(name, spot)| {
+                let pos = cursor::cursor_position(text, spot.selection.primary());
+                (text.char_to_line(pos.min(text.len_chars())), name)
+            })
+            .filter(|(line, _)| lines.contains(line))
+            .collect();
+        out.sort_by_key(|&(line, _)| line);
+        out.dedup_by_key(|&mut (line, _)| line);
+        out
+    }
+
+    /// The documents the tab bar lists, in open order: every open one
+    /// but a document without a path, unmodified and in no view, which
+    /// holds nothing to switch to.
+    #[must_use]
+    pub fn tabs(&self) -> Vec<DocumentId> {
+        self.documents
+            .iter()
+            .filter(|&(id, doc)| {
+                doc.path().is_some()
+                    || doc.is_modified()
+                    || self.views.values().any(|view| view.document == *id)
+            })
+            .map(|(&id, _)| id)
+            .collect()
+    }
+
+    /// Shows the tab `count` after (`forward`) or before the focused
+    /// view's in the focused view, wrapping; nothing with one tab.
+    pub(crate) fn step_tab(&mut self, count: usize, forward: bool) {
+        let tabs = self.tabs();
+        let current = self.focused_view().document;
+        let Some(at) = tabs.iter().position(|&id| id == current) else {
+            return;
+        };
+        let step = count % tabs.len();
+        let to = if forward {
+            (at + step) % tabs.len()
+        } else {
+            (at + tabs.len() - step) % tabs.len()
+        };
+        if to != at {
+            self.show(tabs[to], true);
+        }
+    }
+
+    /// Closes the focused view's document; every view showing it shows
+    /// the most recently shown other tab instead, or a new scratch.
+    ///
+    /// # Errors
+    ///
+    /// `Unsaved` for a modified document without `force`; nothing
+    /// changes then.
+    pub(crate) fn close_buffer(&mut self, force: bool) -> Result<(), EditorError> {
+        let id = self.focused_view().document;
+        if !force && self.documents.get(&id).is_some_and(Document::is_modified) {
+            return Err(EditorError::Unsaved);
+        }
+        let next = self
+            .tabs()
+            .into_iter()
+            .filter(|&tab| tab != id)
+            .max_by_key(|tab| (self.documents[tab].shown, std::cmp::Reverse(*tab)));
+        let next = next.unwrap_or_else(|| self.open_document(Rope::new(), None));
+        self.seal_focused();
+        let on: Vec<ViewId> = self
+            .views
+            .iter()
+            .filter(|(_, view)| view.document == id)
+            .map(|(&view, _)| view)
+            .collect();
+        for view in on {
+            self.restoring.forget(view);
+            if self
+                .pending_jump
+                .as_ref()
+                .is_some_and(|pending| pending.view == view)
+            {
+                self.pending_jump = None;
+            }
+            let landing = self.landing(view, next);
+            self.put(view, next, landing);
+            if let Some(doc) = self.documents.get_mut(&next) {
+                doc.shown = self.next_shown;
+                self.next_shown += 1;
+            }
+            self.settle_view(view);
+            self.scroll_to_cursor(view);
+        }
+        self.pending.clear();
+        self.remove_document(id);
+        Ok(())
     }
 
     /// Records that `revision` of the document is the text on disk now.
@@ -1191,12 +1346,14 @@ impl Editor {
         if !wanted || !self.is_current(document, version) {
             return false;
         }
+        self.hits_serial += 1;
         self.hits = Some(Hits {
             document,
             version,
             ranges: ranges.into(),
             capped,
             provisional: false,
+            serial: self.hits_serial,
         });
         true
     }
@@ -1888,7 +2045,11 @@ impl Editor {
         let Some(heir) = self.layout.remove(id) else {
             return;
         };
-        self.views.remove(&id);
+        if let Some(view) = self.views.remove(&id)
+            && let Some(doc) = self.documents.get_mut(&view.document)
+        {
+            doc.left = Some((view.selection, view.top));
+        }
         self.restoring.forget(id);
         if self
             .preview
@@ -3010,9 +3171,11 @@ impl Editor {
                 .filter(|hits| hits.document == document && hits.version == doc.version);
             doc.version += 1;
             if let Some(hits) = mapped {
+                self.hits_serial += 1;
                 hits.ranges = search::map_hits(&hits.ranges, changes).into();
                 hits.version = doc.version;
                 hits.provisional = true;
+                hits.serial = self.hits_serial;
             }
         }
     }

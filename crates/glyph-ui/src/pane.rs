@@ -1,3 +1,5 @@
+use std::ops;
+
 use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::position::line_content_len;
 use glyph_core::{Range, RopeSlice};
@@ -5,16 +7,16 @@ use glyph_editor::{Diagnostic, Document, Editor, Mode, ViewId, cursor_position};
 use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
 
 use crate::component::{Component, Frame, Size, Viewport, clipped, is_empty, push_clipped};
-use crate::gutter;
 use crate::lines::{Lines, Shaped};
 
-const PADDING: (f32, f32) = (8.0, 4.0);
+/// Above the first line; the gutter left of the text keeps it off the
+/// pane's edge.
+pub(crate) const TOP_PADDING: f32 = 4.0;
 const BAR_WIDTH: f32 = 2.0;
 const UNDERLINE: f32 = 2.0;
 
 /// A view's text, search hits, selections, diagnostics and cursors from
-/// the top line the view holds, with the diagnostic sign column on the
-/// left. Unfocused, it draws no current line and its cursors as steady
+/// the top line the view holds. Unfocused, it draws no current line and its cursors as steady
 /// blocks in the secondary cursor color.
 #[derive(Debug, Clone, Copy)]
 pub struct EditorPane {
@@ -39,25 +41,21 @@ impl EditorPane {
         rows_in(area, line_height, f32::floor)
     }
 
-    /// Whole cells that fit `area` right of the padding and the document's
-    /// sign column.
+    /// Whole cells that fit `area`.
     #[must_use]
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    pub fn columns(area: Rect, document: &Document, cell_width: f32) -> usize {
+    pub fn columns(area: Rect, cell_width: f32) -> usize {
         if cell_width <= 0.0 {
             return 0;
         }
-        let room = area.width - PADDING.0 - gutter::width(document, cell_width);
-        (room / cell_width).max(0.0).floor() as usize
+        (area.width / cell_width).max(0.0).floor() as usize
     }
 
-    pub(crate) fn viewport(self, editor: &Editor, area: Rect, frame: &Frame<'_>) -> Viewport {
+    pub(crate) fn viewport(self, area: Rect, frame: &Frame<'_>) -> Viewport {
         Viewport {
             view: self.view,
             rows: Self::rows(area, frame.line_height),
-            columns: document_of(editor, self.view).map_or(0, |document| {
-                Self::columns(area, document, frame.cell_width)
-            }),
+            columns: Self::columns(area, frame.cell_width),
         }
     }
 }
@@ -67,16 +65,36 @@ fn rows_in(area: Rect, line_height: f32, round: fn(f32) -> f32) -> usize {
     if line_height <= 0.0 {
         return 0;
     }
-    round(((area.height - PADDING.1) / line_height).max(0.0)) as usize
+    round(((area.height - TOP_PADDING) / line_height).max(0.0)) as usize
+}
+
+/// The lines from `top` drawn in `area`, the last one maybe cut, within
+/// the `len` lines of the text.
+pub(crate) fn shown_lines(
+    area: Rect,
+    line_height: f32,
+    top: usize,
+    len: usize,
+) -> ops::Range<usize> {
+    let end = top
+        .saturating_add(rows_in(area, line_height, f32::ceil))
+        .min(len);
+    top.min(end)..end
+}
+
+/// The y of the `n`th line drawn in `area`.
+#[allow(clippy::cast_precision_loss)]
+pub(crate) fn line_y(area: Rect, line_height: f32, n: usize) -> f32 {
+    area.y + TOP_PADDING + n as f32 * line_height
 }
 
 impl Component for EditorPane {
-    fn size(&self, _frame: &Frame<'_>) -> Size {
+    fn size(&self, _editor: &Editor, _frame: &Frame<'_>) -> Size {
         Size::Fill
     }
 
-    fn viewports(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, out: &mut Vec<Viewport>) {
-        out.push(self.viewport(editor, area, frame));
+    fn viewports(&self, _editor: &Editor, area: Rect, frame: &Frame<'_>, out: &mut Vec<Viewport>) {
+        out.push(self.viewport(area, frame));
     }
 
     fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
@@ -86,8 +104,7 @@ impl Component for EditorPane {
         let Ok(view) = editor.view(self.view) else {
             return;
         };
-        let shown = rows_in(area, frame.line_height, f32::ceil);
-        let end = view.top().saturating_add(shown).min(text.len_lines());
+        let end = shown_lines(area, frame.line_height, view.top(), text.len_lines()).end;
         let spans = editor.highlights(self.view, view.top()..end);
         let mut next = 0;
         for line in view.top()..end {
@@ -109,11 +126,6 @@ impl Component for EditorPane {
                 });
             lines.push_colored(line, slice, colors);
         }
-        if let Some(document) = document_of(editor, self.view) {
-            for (line, _) in gutter::signs(text, document.diagnostics(), view.top()..end) {
-                lines.push(line, gutter::SIGN);
-            }
-        }
     }
 
     fn render(
@@ -132,7 +144,7 @@ impl Component for EditorPane {
         if is_empty(area) {
             return;
         }
-        let rows = Rows::new(text, shaped, view.top(), document, area, frame);
+        let rows = Rows::new(text, shaped, view.top(), area, frame);
         let selection = view.selection();
         let primary_line = text.char_to_line(cursor_position(text, selection.primary()));
         if self.focused
@@ -167,19 +179,6 @@ impl Component for EditorPane {
                 clip: area,
                 color: frame.theme.foreground,
             });
-        }
-        let end = view.top() + rows.count;
-        let signs = gutter::signs(text, document.diagnostics(), view.top()..end);
-        for (n, (line, severity)) in signs.into_iter().enumerate() {
-            if let Some(y) = rows.y(line) {
-                let at = first + rows.count + n;
-                layer.text.push(TextRun {
-                    lines: at..at + 1,
-                    origin: (area.x + PADDING.0, y),
-                    clip: area,
-                    color: frame.theme.severity(severity),
-                });
-            }
         }
         if self.focused && !frame.cursor_visible {
             return;
@@ -224,7 +223,7 @@ impl Component for EditorPane {
         let document = document_of(editor, self.view)?;
         let text = document.text().slice(..);
         let view = editor.view(self.view).ok()?;
-        let rows = Rows::new(text, shaped, view.top(), document, area, frame);
+        let rows = Rows::new(text, shaped, view.top(), area, frame);
         let pos = cursor_position(text, view.selection().primary());
         let rect = if editor.mode() == Mode::Insert {
             rows.bar(pos)
@@ -239,7 +238,7 @@ fn text_of(editor: &Editor, view: ViewId) -> Option<RopeSlice<'_>> {
     document_of(editor, view).map(|document| document.text().slice(..))
 }
 
-fn document_of(editor: &Editor, view: ViewId) -> Option<&Document> {
+pub(crate) fn document_of(editor: &Editor, view: ViewId) -> Option<&Document> {
     let view = editor.view(view).ok()?;
     editor.document(view.document()).ok()
 }
@@ -249,7 +248,6 @@ struct Rows<'a> {
     text: RopeSlice<'a>,
     shaped: &'a Shaped<'a>,
     top: usize,
-    /// The shaped lines that are text lines; the sign lines follow them.
     count: usize,
     origin: (f32, f32),
     line_height: f32,
@@ -277,20 +275,16 @@ impl<'a> Rows<'a> {
         text: RopeSlice<'a>,
         shaped: &'a Shaped<'a>,
         top: usize,
-        document: &Document,
         area: Rect,
         frame: &Frame<'_>,
     ) -> Self {
-        let end = top
-            .saturating_add(rows_in(area, frame.line_height, f32::ceil))
-            .min(text.len_lines());
-        let gutter = gutter::width(document, frame.cell_width);
+        let shown = shown_lines(area, frame.line_height, top, text.len_lines());
         Self {
             text,
             shaped,
             top,
-            count: end.saturating_sub(top).min(shaped.len()),
-            origin: (area.x + PADDING.0 + gutter, area.y + PADDING.1),
+            count: shown.len().min(shaped.len()),
+            origin: (area.x, line_y(area, frame.line_height, 0)),
             line_height: frame.line_height,
             clip: area,
         }

@@ -60,6 +60,8 @@ pub enum EditorError {
     ExperimentOff(String),
     NotAMarkName(char),
     NoMark(char),
+    /// Closing a modified document without `!`.
+    Unsaved,
 }
 
 impl fmt::Display for EditorError {
@@ -109,6 +111,7 @@ impl fmt::Display for EditorError {
             }
             Self::NotAMarkName(c) => write!(f, "not a mark name: {c}"),
             Self::NoMark(c) => write!(f, "no mark {c}"),
+            Self::Unsaved => write!(f, "the document has unsaved changes, add ! to close it"),
         }
     }
 }

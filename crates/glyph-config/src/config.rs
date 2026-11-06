@@ -44,6 +44,66 @@ impl TryFrom<String> for LogLevel {
     }
 }
 
+/// What the gutter numbers each line with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize)]
+#[serde(try_from = "String")]
+pub enum LineNumbers {
+    #[default]
+    Absolute,
+    /// The distance to the primary cursor's line, outside insert mode.
+    Relative,
+    Off,
+}
+
+const LINE_NUMBERS: [(&str, LineNumbers); 3] = [
+    ("absolute", LineNumbers::Absolute),
+    ("relative", LineNumbers::Relative),
+    ("off", LineNumbers::Off),
+];
+
+impl TryFrom<String> for LineNumbers {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        LINE_NUMBERS
+            .iter()
+            .find(|(name, _)| *name == text)
+            .map(|(_, value)| *value)
+            .ok_or_else(|| {
+                format!("{text:?} is not a line number style, use absolute, relative or off")
+            })
+    }
+}
+
+/// When the tab bar is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize)]
+#[serde(try_from = "String")]
+pub enum TabBar {
+    /// With two or more tabs.
+    #[default]
+    Multiple,
+    Always,
+    Never,
+}
+
+const TAB_BARS: [(&str, TabBar); 3] = [
+    ("multiple", TabBar::Multiple),
+    ("always", TabBar::Always),
+    ("never", TabBar::Never),
+];
+
+impl TryFrom<String> for TabBar {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        TAB_BARS
+            .iter()
+            .find(|(name, _)| *name == text)
+            .map(|(_, value)| *value)
+            .ok_or_else(|| format!("{text:?} is not a tab bar mode, use multiple, always or never"))
+    }
+}
+
 pub const FONT_SIZE_MIN: f32 = 6.0;
 pub const FONT_SIZE_MAX: f32 = 72.0;
 
@@ -100,6 +160,16 @@ pub struct Colors {
     pub picker_background: Color,
     /// The chars of a picker row the query matched.
     pub picker_match: Color,
+    pub line_number: Color,
+    /// The primary cursor's line number in the focused view.
+    pub line_number_current: Color,
+    /// Mark letters in the gutter.
+    pub mark: Color,
+    /// The scrollbar thumb of a view without focus.
+    pub scrollbar: Color,
+    pub scrollbar_focused: Color,
+    /// Search hit ticks on the scrollbar.
+    pub scrollbar_hit: Color,
 }
 
 impl Default for Colors {
@@ -122,6 +192,12 @@ impl Default for Colors {
             hint: Color::rgb(0x94, 0xe2, 0xd5),
             picker_background: Color::rgb(0x18, 0x18, 0x25),
             picker_match: Color::rgb(0x89, 0xb4, 0xfa),
+            line_number: Color::rgb(0x45, 0x47, 0x5a),
+            line_number_current: Color::rgb(0xb4, 0xbe, 0xfe),
+            mark: Color::rgb(0xcb, 0xa6, 0xf7),
+            scrollbar: Color::rgba(0x6c, 0x70, 0x86, 0x66),
+            scrollbar_focused: Color::rgba(0x93, 0x99, 0xb2, 0x99),
+            scrollbar_hit: Color::rgb(0xf9, 0xe2, 0xaf),
         }
     }
 }
@@ -144,6 +220,8 @@ pub struct Config {
     /// Whether a start without a file brings back the project's last
     /// layout.
     pub restore_session: bool,
+    pub line_numbers: LineNumbers,
+    pub tab_bar: TabBar,
     /// The theme file's name, without `.toml`.
     pub theme: String,
     pub colors: Colors,
@@ -161,6 +239,8 @@ impl Config {
             primary_selection: true,
             auto_pairs: true,
             restore_session: true,
+            line_numbers: LineNumbers::Absolute,
+            tab_bar: TabBar::Multiple,
             theme: DEFAULT_THEME.to_owned(),
             colors: Colors::default(),
             experimental: Experiments::default(),
@@ -185,6 +265,8 @@ pub struct UserConfig {
     pub primary_selection: Option<bool>,
     pub auto_pairs: Option<bool>,
     pub restore_session: Option<bool>,
+    pub line_numbers: Option<LineNumbers>,
+    pub tab_bar: Option<TabBar>,
     pub theme: Option<String>,
     pub colors: Option<UserColors>,
     /// Unlike every other table, unknown names in it are warnings.
@@ -212,6 +294,12 @@ pub struct UserColors {
     pub hint: Option<Color>,
     pub picker_background: Option<Color>,
     pub picker_match: Option<Color>,
+    pub line_number: Option<Color>,
+    pub line_number_current: Option<Color>,
+    pub mark: Option<Color>,
+    pub scrollbar: Option<Color>,
+    pub scrollbar_focused: Option<Color>,
+    pub scrollbar_hit: Option<Color>,
 }
 
 impl UserColors {
@@ -237,6 +325,14 @@ impl UserColors {
             hint: self.hint.unwrap_or(below.hint),
             picker_background: self.picker_background.unwrap_or(below.picker_background),
             picker_match: self.picker_match.unwrap_or(below.picker_match),
+            line_number: self.line_number.unwrap_or(below.line_number),
+            line_number_current: self
+                .line_number_current
+                .unwrap_or(below.line_number_current),
+            mark: self.mark.unwrap_or(below.mark),
+            scrollbar: self.scrollbar.unwrap_or(below.scrollbar),
+            scrollbar_focused: self.scrollbar_focused.unwrap_or(below.scrollbar_focused),
+            scrollbar_hit: self.scrollbar_hit.unwrap_or(below.scrollbar_hit),
         }
     }
 }
@@ -280,6 +376,8 @@ impl UserConfig {
             primary_selection: self.primary_selection.unwrap_or(below.primary_selection),
             auto_pairs: self.auto_pairs.unwrap_or(below.auto_pairs),
             restore_session: self.restore_session.unwrap_or(below.restore_session),
+            line_numbers: self.line_numbers.unwrap_or(below.line_numbers),
+            tab_bar: self.tab_bar.unwrap_or(below.tab_bar),
             theme: self.theme.clone().unwrap_or_else(|| below.theme.clone()),
             colors: self
                 .colors
@@ -353,8 +451,8 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `restore-session`, `theme`, `colors`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `restore-session`, `line-numbers`, `tab-bar`, `theme`, `colors`, `experimental`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {
@@ -490,6 +588,8 @@ mod tests {
         assert!(config.primary_selection);
         assert!(config.auto_pairs);
         assert!(config.restore_session);
+        assert_eq!(config.line_numbers, LineNumbers::Absolute);
+        assert_eq!(config.tab_bar, TabBar::Multiple);
         assert_eq!(config.theme, "catppuccin-mocha");
         assert_eq!(Config::default(), config);
     }
@@ -515,6 +615,12 @@ mod tests {
             colors.hint,
             colors.picker_background,
             colors.picker_match,
+            colors.line_number,
+            colors.line_number_current,
+            colors.mark,
+            colors.scrollbar,
+            colors.scrollbar_focused,
+            colors.scrollbar_hit,
         ]
         .map(|color| color.to_string());
         assert_eq!(
@@ -537,6 +643,12 @@ mod tests {
                 "#94e2d5ff",
                 "#181825ff",
                 "#89b4faff",
+                "#45475aff",
+                "#b4befeff",
+                "#cba6f7ff",
+                "#6c708666",
+                "#9399b299",
+                "#f9e2afff",
             ]
         );
     }
@@ -578,6 +690,12 @@ mod tests {
             "hint",
             "picker-background",
             "picker-match",
+            "line-number",
+            "line-number-current",
+            "mark",
+            "scrollbar",
+            "scrollbar-focused",
+            "scrollbar-hit",
         ];
         let red = Color::rgb(0xff, 0, 0);
         for key in keys {
@@ -604,6 +722,12 @@ mod tests {
                 colors.hint,
                 colors.picker_background,
                 colors.picker_match,
+                colors.line_number,
+                colors.line_number_current,
+                colors.mark,
+                colors.scrollbar,
+                colors.scrollbar_focused,
+                colors.scrollbar_hit,
             ];
             let set: Vec<_> = keys
                 .iter()
@@ -778,6 +902,46 @@ mod tests {
             parse("\n\nrestore-session = 1\n"),
             Err(format!(
                 "{FILE}:3: restore-session: invalid type: integer `1`, expected a boolean"
+            ))
+        );
+    }
+
+    #[test]
+    fn every_line_numbers_value() {
+        for (text, value) in LINE_NUMBERS {
+            let user = parse(&format!("line-numbers = \"{text}\"\n"));
+            assert_eq!(
+                user.map(|user| user.apply(&Config::defaults()).line_numbers),
+                Ok(value)
+            );
+        }
+        assert_eq!(
+            parse("\nline-numbers = \"hybrid\"\n"),
+            Err(format!(
+                "{FILE}:2: line-numbers: \"hybrid\" is not a line number style, use absolute, relative or off"
+            ))
+        );
+        assert_eq!(
+            parse("line-numbers = false\n"),
+            Err(format!(
+                "{FILE}:1: line-numbers: invalid type: boolean `false`, expected a string"
+            ))
+        );
+    }
+
+    #[test]
+    fn every_tab_bar_value() {
+        for (text, value) in TAB_BARS {
+            let user = parse(&format!("tab-bar = \"{text}\"\n"));
+            assert_eq!(
+                user.map(|user| user.apply(&Config::defaults()).tab_bar),
+                Ok(value)
+            );
+        }
+        assert_eq!(
+            parse("log-level = \"warn\"\ntab-bar = \"Always\"\n"),
+            Err(format!(
+                "{FILE}:2: tab-bar: \"Always\" is not a tab bar mode, use multiple, always or never"
             ))
         );
     }

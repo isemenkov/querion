@@ -14,8 +14,8 @@ const PADDING: (f32, f32) = (8.0, 2.0);
 /// read-only on the left; error and warning counts (`E2 W1`), pending
 /// keys, the search hit count (`3/12` on a hit, `12` off one, `100000+`
 /// when capped, `…` while stale), the primary range and the range count
-/// (`2/5`) when there is more than one range, cursor position, encoding
-/// and line ending on the right. For another view only the file with its
+/// (`2/5`) when there is more than one range, cursor position, the
+/// language's name, encoding and line ending on the right. For another view only the file with its
 /// marks and the cursor position, dimmed.
 #[derive(Debug, Clone, Copy)]
 pub struct StatusBar {
@@ -68,7 +68,7 @@ impl StatusBar {
         let ending = document.line_ending().name();
         let encoding = document.encoding().name();
         let pending = editor.pending();
-        let mut parts = Vec::with_capacity(6);
+        let mut parts = Vec::with_capacity(8);
         if let Some(counts) = counts(document.diagnostics()) {
             parts.push(counts);
         }
@@ -86,6 +86,9 @@ impl StatusBar {
             ));
         }
         parts.push(format!("{line}:{column}"));
+        if let Some(language) = document.language() {
+            parts.push(language.to_owned());
+        }
         parts.push(encoding.to_owned());
         parts.push(ending.to_owned());
         (format!("{mode}  {file}{marks}"), parts.join("  "))
@@ -127,7 +130,7 @@ fn hit_count(hits: &Hits, primary: Range) -> String {
 }
 
 impl Component for StatusBar {
-    fn size(&self, frame: &Frame<'_>) -> Size {
+    fn size(&self, _editor: &Editor, frame: &Frame<'_>) -> Size {
         Size::Height(Self::height(frame.line_height))
     }
 

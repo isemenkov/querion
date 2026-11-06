@@ -68,3 +68,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [043](plans/changes/043-experimental-features.md) | Experimental features | implemented | 0.2.2 (untagged) |
 | [044](plans/changes/044-marks-and-jump-list.md) | Marks and jump list (S28) | implemented, check on Locus pending | 0.2.4 (untagged) |
 | [045](plans/changes/045-sessions.md) | Sessions (S29) | implemented, check on Locus pending | 0.2.5 (untagged) |
+| [046](plans/changes/046-gutter-scrollbar-tab-bar.md) | Gutter, scrollbar, tab bar, full status bar (S30) | implemented, check on Locus pending | 0.3.0 (untagged) |

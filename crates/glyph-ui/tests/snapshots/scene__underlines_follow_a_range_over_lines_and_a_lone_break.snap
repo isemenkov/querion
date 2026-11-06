@@ -5,21 +5,29 @@ expression: case.snapshot(false)
 view top 0
 background #1e1e2eff
 layer 0
-  under 0.00 4.00 400.00 20.00 #313244ff
-  under 37.20 22.00 8.40 2.00 #94e2d5ff
-  under 87.60 22.00 25.20 2.00 #f38ba8ff
-  under 20.40 42.00 50.40 2.00 #f38ba8ff
-  under 112.80 22.00 8.40 2.00 #f9e2afff
+layer 1
+  under 0.00 4.00 46.00 20.00 #313244ff
+  under 46.00 4.00 354.00 20.00 #313244ff
+  under 62.80 22.00 8.40 2.00 #94e2d5ff
+  under 113.20 22.00 25.20 2.00 #f38ba8ff
+  under 46.00 42.00 50.40 2.00 #f38ba8ff
+  under 138.40 22.00 8.40 2.00 #f9e2afff
   under 0.00 152.00 400.00 24.00 #181825ff
-  text 0..4 at 20.40 4.00 clip 0.00 0.00 400.00 152.00 #cdd6f4ff
+  text 0..1 at 12.40 4.00 clip 0.00 0.00 46.00 152.00 #b4befeff
+    0 "  1"
+  text 1..4 at 12.40 24.00 clip 0.00 0.00 46.00 152.00 #45475aff
+    1 "  2"
+    2 "  3"
+    3 "  4"
+  text 4..5 at 4.00 4.00 clip 0.00 0.00 46.00 152.00 #f38ba8ff
+    0 "●"
+  text 5..9 at 46.00 4.00 clip 46.00 0.00 354.00 152.00 #cdd6f4ff
     0 "fn main() {"
     1 "    body();"
     2 "}"
     3 ""
-  text 4..5 at 8.00 4.00 clip 0.00 0.00 400.00 152.00 #f38ba8ff
-    0 "●"
-  text 5..6 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
+  text 9..10 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
     0 "NOR  main.rs"
-  text 6..7 at 215.60 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
-    1 "E1 W1  1:1  UTF-8  LF"
-layer 1
+  text 10..11 at 165.20 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
+    1 "E1 W1  1:1  rust  UTF-8  LF"
+layer 2

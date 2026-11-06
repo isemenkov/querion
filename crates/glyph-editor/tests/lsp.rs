@@ -259,15 +259,23 @@ fn closing_tells_the_server() {
 }
 
 #[test]
-fn showing_another_file_closes_the_unmodified_one() {
+fn a_document_replaced_in_its_view_stays_open_until_closed() {
     let mut editor = file_editor(N, "#[a|]#\n", "/w/a.rs");
     let doc = focused(&editor);
     lsp_requests(&mut editor);
-    editor.open_file(
+    let other = editor.open_file(
         PathBuf::from("/w/b.txt"),
         glyph_editor::FileText::new(Rope::new()),
         Place::Focused,
     );
+    assert_eq!(lsp_requests(&mut editor), []);
+    editor
+        .show_document(doc)
+        .unwrap_or_else(|err| panic!("{err}"));
+    editor
+        .run_typed("bc", std::time::Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(focused(&editor), other);
     assert_eq!(
         lsp_requests(&mut editor),
         [Request::DidClose { document: doc }]

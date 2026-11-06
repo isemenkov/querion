@@ -3,12 +3,14 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use glyph_config::keymap::{self, KeymapFile};
-use glyph_config::{KeySequence, Languages};
+use glyph_config::{KeyCode, KeySequence, Languages};
 use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
 use glyph_editor::{Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Place, Request};
 use glyph_render::{Quad, Rect, Rgba, Scene, ShapedLine, TextSettings, TextSystem};
-use glyph_ui::{Compositor, FrameInput, Minibuffer, Panes, Picker, Theme, Viewport};
+use glyph_ui::{
+    Compositor, FrameInput, Minibuffer, Options, Panes, Picker, TabBar, Theme, Viewport,
+};
 
 pub(crate) const SIZE: (f32, f32) = (400.0, 200.0);
 
@@ -76,6 +78,7 @@ impl Case {
 
     fn show(editor: Editor, size: (f32, f32), theme: Theme) -> Self {
         let mut compositor = Compositor::new(theme);
+        compositor.push(Box::new(TabBar::new()));
         compositor.push(Box::new(Panes::new()));
         compositor.push(Box::new(Minibuffer::new()));
         let text = TextSystem::bundled_only(TextSettings {
@@ -133,8 +136,15 @@ impl Case {
         };
         (
             self.compositor.viewports(&self.editor, &self.text, input),
-            self.compositor.picker_rows(&self.text, input),
+            self.compositor.picker_rows(&self.editor, &self.text, input),
         )
+    }
+
+    /// Draws with `options`, the views sized again for them.
+    pub(crate) fn options(mut self, options: Options) -> Self {
+        self.compositor.set_options(options);
+        self.resize();
+        self
     }
 
     pub(crate) fn mode(mut self, mode: Mode) -> Self {
@@ -153,8 +163,17 @@ impl Case {
         self.editor.set_keymap(keymap);
         let sequence = KeySequence::parse(keys).unwrap_or_else(|err| panic!("{err}"));
         for &key in sequence.keys() {
+            let text = match key.code {
+                KeyCode::Char(c) if key.mods.is_empty() => Some(c.to_string()),
+                _ => None,
+            };
+            let press = KeyPress {
+                key,
+                fallback: None,
+                text,
+            };
             self.editor
-                .key(&KeyPress::new(key), Instant::now())
+                .key(&press, Instant::now())
                 .unwrap_or_else(|err| panic!("{err}"));
         }
         self
@@ -220,7 +239,7 @@ impl Case {
             size: self.size,
             cursor_visible,
         };
-        if let Some(rows) = self.compositor.picker_rows(&self.text, input) {
+        if let Some(rows) = self.compositor.picker_rows(&self.editor, &self.text, input) {
             self.editor.set_picker_height(rows);
         }
         self.compositor.frame(&self.editor, &mut self.text, input)

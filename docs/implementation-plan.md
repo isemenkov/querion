@@ -101,7 +101,7 @@ Goal: open a file in a window, move, insert, delete, undo/redo, save.
 | S28 | Marks and jump list |
 | S29 | Sessions (`$XDG_STATE_HOME/glyph/`) |
 | S30 | Full status bar, gutter signs, scrollbar, tab bar |
-| S31 | Mouse: click, drag-select, scroll, hit testing |
+| S31 | Mouse: click, drag-select, scroll, hit testing; scrollbar click and drag, tab clicks |
 | S32 | LSP popups: hover, completion, signature help, diagnostics |
 | S33 | LSP navigation: go-to-definition, references, formatting, code actions, rename |
 | S34 | Config and theme reload |

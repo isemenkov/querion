@@ -45,6 +45,8 @@ error.
 | `primary-selection` | `true`, `false`; `true` makes a selection longer than one grapheme the primary selection other apps paste with a middle click ([editing-model.md](editing-model.md#registers)); `"*y` works either way | `true` |
 | `auto-pairs` | `true`, `false`; `true` makes typing an opening bracket or quote in insert mode also insert its closer, with the rules in [editing-model.md](editing-model.md#auto-pairs) (change [040](../plans/changes/040-auto-pairs.md)); `false` turns every pair rule off, whatever the language says | `true` |
 | `restore-session` | `true`, `false`; `true` makes a start without a file bring back the project's last layout, views, jump lists and marks, and keeps them at quit ([files.md](files.md#sessions), change [045](../plans/changes/045-sessions.md)); `false` neither restores nor writes the workspace. Prompt history, registers and palette commands are kept either way | `true` |
+| `line-numbers` | `absolute`, `relative`, `off`; the [gutter](ui.md#gutter)'s numbers: each line's own, or the distance to the primary cursor's line outside insert mode, or none (the sign cell stays) (change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)) | `absolute` |
+| `tab-bar` | `multiple`, `always`, `never`; when the [tab bar](ui.md#tab-bar) is shown: with two or more tabs, always, or never (change 046) | `multiple` |
 | `theme` | name of a [theme](#themes) without `.toml` (change [032](../plans/changes/032-tree-sitter-highlighting.md)) | `catppuccin-mocha` |
 | `[colors]` | table of the color keys in [Colors](#colors); each is optional, over the theme's `[ui]` | the theme's |
 | `[experimental]` | table of [experiment](#experimental-features) name to `true` / `false` (change [043](../plans/changes/043-experimental-features.md)) | every one off |
@@ -61,7 +63,9 @@ source, and put before the message unless the message already names it:
 `config.toml:2: log-level: invalid type: integer `3`, expected a
 string`. A range check is a `try_from` on the value's type
 (`FontSize`), so it reports the same way: `config.toml:3: font-size:
-must be between 6 and 72, got 200`. A key in a table gets its dotted
+must be between 6 and 72, got 200`; a word outside its list names the
+list (`config.toml:1: line-numbers: "hybrid" is not a line number
+style, use absolute, relative or off`). A key in a table gets its dotted
 path (`colors.cursor: …`). The span of a `[table]` header ends at the
 header, so tables are searched by their keys first. When serde's
 message already names the key, only the table path goes before it:
@@ -138,6 +142,12 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `hint` | hint diagnostics | teal `#94e2d5` |
 | `picker-background` | the picker's box (change [037](../plans/changes/037-fuzzy-picker.md)) | mantle `#181825` |
 | `picker-match` | chars of a picker row the query matched | blue `#89b4fa` |
+| `line-number` | gutter line numbers (change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)) | surface1 `#45475a` |
+| `line-number-current` | the focused view's primary cursor line number; the bar under the focused tab | lavender `#b4befe` |
+| `mark` | mark letters in the gutter's sign cell | mauve `#cba6f7` |
+| `scrollbar` | scrollbar thumb of a view without focus | overlay0 at 40 % `#6c708666` |
+| `scrollbar-focused` | scrollbar thumb of the focused view | overlay2 at 60 % `#9399b299` |
+| `scrollbar-hit` | search hit ticks on the scrollbar (diagnostic ticks take their severity's color) | yellow `#f9e2af` |
 
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. `glyph_config::Color`

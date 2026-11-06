@@ -1,0 +1,354 @@
+use std::cell::RefCell;
+
+use glyph_core::RopeSlice;
+use glyph_editor::{Diagnostic, Document, DocumentId, Hits, Severity, ViewId};
+use glyph_render::{Quad, Rect};
+
+use crate::component::{Frame, push_clipped};
+use crate::theme::Theme;
+
+pub(crate) const WIDTH: f32 = 6.0;
+/// Between the bar and the text area's right edge.
+pub(crate) const MARGIN: f32 = 2.0;
+pub(crate) const TICK: f32 = 2.0;
+
+/// The thumb's top and height on a track `track` pixels tall, for a view
+/// of `rows` rows from line `top` over `lines` lines; `None` when the
+/// text fits the view or the view is under two rows.
+#[must_use]
+#[allow(clippy::cast_precision_loss)]
+pub(crate) fn thumb(
+    lines: usize,
+    rows: usize,
+    top: usize,
+    track: f32,
+    line_height: f32,
+) -> Option<(f32, f32)> {
+    if lines <= rows || rows < 2 || track <= 0.0 {
+        return None;
+    }
+    let total = lines.max(top + rows) as f32;
+    let height = (rows as f32 / total * track)
+        .max(2.0 * line_height)
+        .min(track);
+    let free = track - height;
+    let scrolled = top as f32 / (total - rows as f32);
+    Some((free * scrolled.min(1.0), height))
+}
+
+/// What a tick on the scrollbar marks; the first is the most important.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Tick {
+    Diagnostic(Severity),
+    Hit,
+}
+
+/// The pixel row on a track `track` pixels tall of `line` among `total`.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn row_of(line: usize, total: usize, track: u32) -> u32 {
+    let last = track.saturating_sub(TICK as u32);
+    let at = (line as f64 / total.max(1) as f64 * f64::from(track)).floor() as u32;
+    at.min(last)
+}
+
+/// One tick per pixel row of a track `track` pixels tall, the most
+/// important of the lines there winning, in row order.
+pub(crate) fn ticks(
+    text: RopeSlice<'_>,
+    total: usize,
+    track: u32,
+    diagnostics: &[Diagnostic],
+    hits: &[glyph_core::Range],
+) -> Vec<(u32, Tick)> {
+    let len = text.len_chars();
+    let line = |pos: usize| text.char_to_line(pos.min(len));
+    let mut out: Vec<(u32, Tick)> = diagnostics
+        .iter()
+        .map(|item| {
+            (
+                row_of(line(item.start), total, track),
+                Tick::Diagnostic(item.severity),
+            )
+        })
+        .collect();
+    let mut last = None;
+    for hit in hits {
+        let row = row_of(line(hit.from()), total, track);
+        if last != Some(row) {
+            out.push((row, Tick::Hit));
+            last = Some(row);
+        }
+    }
+    out.sort_unstable();
+    out.dedup_by_key(|(row, _)| *row);
+    out
+}
+
+/// Ticks of one kind whose 2 px boxes touch, as one `(row, height,
+/// tick)` each, so a dense hit set draws a few quads, not one per row.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub(crate) fn runs(ticks: &[(u32, Tick)]) -> Vec<(u32, u32, Tick)> {
+    let tick = TICK as u32;
+    let mut out: Vec<(u32, u32, Tick)> = Vec::new();
+    for &(row, kind) in ticks {
+        match out.last_mut() {
+            Some((start, height, last)) if *last == kind && row <= *start + *height => {
+                *height = row + tick - *start;
+            }
+            _ => out.push((row, tick, kind)),
+        }
+    }
+    out
+}
+
+/// What a tick list was built from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Key {
+    document: DocumentId,
+    version: u64,
+    hits: Option<u64>,
+    total: usize,
+    track: u32,
+}
+
+/// A view's ticks with what they were built from.
+type Entry = (ViewId, Key, Vec<(u32, u32, Tick)>);
+
+/// Every pane's ticks, rebuilt only when what they come from changes.
+#[derive(Debug, Default)]
+pub(crate) struct TickCache {
+    entries: RefCell<Vec<Entry>>,
+    #[cfg(test)]
+    builds: std::cell::Cell<usize>,
+}
+
+impl TickCache {
+    /// Drops the entries of views not in `views`.
+    pub(crate) fn keep(&self, views: &[ViewId]) {
+        self.entries
+            .borrow_mut()
+            .retain(|(view, _, _)| views.contains(view));
+    }
+
+    /// Calls `f` with the view's ticks for these inputs.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn with(
+        &self,
+        view: ViewId,
+        id: DocumentId,
+        document: &Document,
+        hits: Option<&Hits>,
+        total: usize,
+        track: u32,
+        f: impl FnOnce(&[(u32, u32, Tick)]),
+    ) {
+        let key = Key {
+            document: id,
+            version: document.version(),
+            hits: hits.map(Hits::serial),
+            total,
+            track,
+        };
+        let mut entries = self.entries.borrow_mut();
+        let at = entries.iter().position(|(v, _, _)| *v == view);
+        let fresh = at.is_some_and(|at| entries[at].1 == key);
+        if !fresh {
+            #[cfg(test)]
+            self.builds.set(self.builds.get() + 1);
+            let list = runs(&ticks(
+                document.text().slice(..),
+                total,
+                track,
+                document.diagnostics(),
+                hits.map_or(&[], Hits::ranges),
+            ));
+            match at {
+                Some(at) => entries[at] = (view, key, list),
+                None => entries.push((view, key, list)),
+            }
+        }
+        let at = at.unwrap_or(entries.len() - 1);
+        f(&entries[at].2);
+    }
+}
+
+/// The bar over the right edge of `text`, a view `rows` rows tall from
+/// line `top`: ticks, then the thumb over them.
+#[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
+pub(crate) fn draw(
+    cache: &TickCache,
+    view: ViewId,
+    id: DocumentId,
+    document: &Document,
+    hits: Option<&Hits>,
+    (rows, top): (usize, usize),
+    focused: bool,
+    text: Rect,
+    frame: &Frame<'_>,
+    quads: &mut Vec<Quad>,
+) {
+    let lines = document.text().len_lines();
+    let Some((thumb_top, height)) = thumb(lines, rows, top, text.height, frame.line_height) else {
+        return;
+    };
+    let x = text.x + text.width - MARGIN - WIDTH;
+    let total = lines.max(top + rows);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let track = text.height.max(0.0).floor() as u32;
+    let theme: &Theme = frame.theme;
+    let hits = hits.filter(|hits| !hits.provisional());
+    cache.with(view, id, document, hits, total, track, |ticks| {
+        for &(row, height, tick) in ticks {
+            let color = match tick {
+                Tick::Diagnostic(severity) => theme.severity(severity),
+                Tick::Hit => theme.scrollbar_hit,
+            };
+            let rect = Rect::new(x, text.y + row as f32, WIDTH, height as f32);
+            push_clipped(quads, rect, color, text);
+        }
+    });
+    let color = if focused {
+        theme.scrollbar_focused
+    } else {
+        theme.scrollbar
+    };
+    let rect = Rect::new(x, text.y + thumb_top, WIDTH, height);
+    push_clipped(quads, rect, color, text);
+}
+
+#[cfg(test)]
+mod tests {
+    use glyph_core::{Range, Rope};
+
+    use super::*;
+
+    fn close(a: Option<(f32, f32)>, b: (f32, f32)) -> bool {
+        a.is_some_and(|a| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3)
+    }
+
+    #[test]
+    fn the_thumb_follows_the_view() {
+        assert_eq!(thumb(10, 10, 0, 200.0, 20.0), None);
+        assert_eq!(thumb(5, 10, 0, 200.0, 20.0), None);
+        assert_eq!(thumb(100, 1, 0, 200.0, 20.0), None);
+        assert_eq!(thumb(100, 10, 0, 0.0, 20.0), None);
+        assert!(close(thumb(100, 10, 0, 200.0, 5.0), (0.0, 20.0)));
+        assert!(close(thumb(100, 10, 45, 200.0, 5.0), (90.0, 20.0)));
+        assert!(close(thumb(100, 10, 90, 200.0, 5.0), (180.0, 20.0)));
+        assert!(close(thumb(1000, 10, 0, 200.0, 20.0), (0.0, 40.0)));
+        assert!(close(thumb(1000, 10, 990, 200.0, 20.0), (160.0, 40.0)));
+        assert!(close(thumb(100, 10, 95, 200.0, 5.0), (180.952, 19.048)));
+        assert!(close(thumb(11, 10, 0, 30.0, 20.0), (0.0, 30.0)));
+    }
+
+    fn diagnostic(start: usize, severity: Severity) -> Diagnostic {
+        Diagnostic {
+            start,
+            end: start + 1,
+            severity,
+            message: String::new(),
+            source: None,
+            code: None,
+        }
+    }
+
+    fn lines(n: usize) -> Rope {
+        Rope::from_str(&"x\n".repeat(n))
+    }
+
+    #[test]
+    fn ticks_keep_the_most_important_per_row() {
+        let rope = lines(100);
+        let text = rope.slice(..);
+        let at = |line: usize| text.line_to_char(line);
+        let diagnostics = [
+            diagnostic(at(10), Severity::Hint),
+            diagnostic(at(10), Severity::Error),
+            diagnostic(at(50), Severity::Warning),
+        ];
+        let hits = [
+            Range::new(at(10), at(10) + 1),
+            Range::new(at(30), at(30) + 1),
+            Range::new(at(31), at(31) + 1),
+            Range::new(at(99), at(99) + 1),
+        ];
+        assert_eq!(
+            ticks(text, 101, 101, &diagnostics, &hits),
+            [
+                (10, Tick::Diagnostic(Severity::Error)),
+                (30, Tick::Hit),
+                (31, Tick::Hit),
+                (50, Tick::Diagnostic(Severity::Warning)),
+                (99, Tick::Hit),
+            ]
+        );
+        assert_eq!(
+            ticks(text, 101, 50, &[], &hits),
+            [
+                (4, Tick::Hit),
+                (14, Tick::Hit),
+                (15, Tick::Hit),
+                (48, Tick::Hit)
+            ]
+        );
+        assert_eq!(ticks(text, 101, 0, &diagnostics, &[]).len(), 1);
+    }
+
+    #[test]
+    fn touching_ticks_of_one_kind_merge() {
+        let error = Tick::Diagnostic(Severity::Error);
+        assert_eq!(
+            runs(&[
+                (0, Tick::Hit),
+                (1, Tick::Hit),
+                (2, Tick::Hit),
+                (3, error),
+                (4, Tick::Hit),
+                (7, Tick::Hit),
+                (9, Tick::Hit),
+                (12, Tick::Hit),
+            ]),
+            [
+                (0, 4, Tick::Hit),
+                (3, 2, error),
+                (4, 2, Tick::Hit),
+                (7, 4, Tick::Hit),
+                (12, 2, Tick::Hit),
+            ]
+        );
+        assert_eq!(runs(&[]), []);
+    }
+
+    #[test]
+    fn the_cache_rebuilds_only_when_its_inputs_change() {
+        use glyph_editor::Editor;
+
+        let mut editor = Editor::new();
+        let id = editor.open_document(lines(100), None);
+        editor
+            .show_document(id)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let view = editor.focused();
+        let cache = TickCache::default();
+        let build = |editor: &Editor, total, track| {
+            let document = editor.document(id).unwrap_or_else(|err| panic!("{err}"));
+            cache.with(view, id, document, None, total, track, |_| {});
+            cache.builds.get()
+        };
+        assert_eq!(build(&editor, 101, 100), 1);
+        assert_eq!(build(&editor, 101, 100), 1);
+        assert_eq!(build(&editor, 101, 90), 2);
+        assert_eq!(build(&editor, 110, 90), 3);
+        editor.set_mode(glyph_editor::Mode::Insert);
+        editor
+            .insert_text("y", std::time::Instant::now())
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(build(&editor, 110, 90), 4);
+        cache.keep(&[]);
+        assert_eq!(build(&editor, 110, 90), 5);
+    }
+}

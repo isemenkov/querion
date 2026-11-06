@@ -5,6 +5,7 @@ expression: case.snapshot(true)
 view top 0
 background #1e1e2eff
 layer 0
+layer 1
   under 0.00 0.00 400.00 22.00 #181825ff
   under 0.00 22.00 400.00 22.00 #181825ff
   under 0.00 44.00 400.00 22.00 #181825ff
@@ -20,4 +21,4 @@ layer 0
     0 "NOR  [scratch]"
   text 5..6 at 274.40 46.00 clip 0.00 44.00 400.00 22.00 #bac2deff
     1 "1:1  UTF-8  LF"
-layer 1
+layer 2

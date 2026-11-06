@@ -84,9 +84,17 @@ pub struct Hits {
     pub(crate) ranges: Arc<[Range]>,
     pub(crate) capped: bool,
     pub(crate) provisional: bool,
+    pub(crate) serial: u64,
 }
 
 impl Hits {
+    /// Different for every set of ranges the editor took or mapped, so a
+    /// cache built from one set can tell it is still current.
+    #[must_use]
+    pub const fn serial(&self) -> u64 {
+        self.serial
+    }
+
     #[must_use]
     pub const fn document(&self) -> DocumentId {
         self.document
@@ -621,6 +629,7 @@ mod tests {
             ranges: ranges.into(),
             capped: false,
             provisional: false,
+            serial: 0,
         }
     }
 
