@@ -4,7 +4,7 @@
 use std::error::Error;
 use std::fmt;
 
-use regex_cursor::engines::meta::Regex;
+use regex_cursor::engines::meta::{Cache, Regex};
 use regex_cursor::regex_automata::util::interpolate;
 use regex_cursor::regex_automata::util::syntax;
 use regex_cursor::regex_automata::{Match, PatternID};
@@ -141,16 +141,78 @@ fn input(text: RopeSlice<'_>, start: usize, end: usize) -> Input<RopeyCursor<'_>
     input
 }
 
+/// Where the next search of a scan over `..end` starts. Each search gets
+/// a fresh input: `regex-cursor` 0.1.5's own iterators reuse one cursor
+/// and in some texts lose a match starting right at the previous one's
+/// end, such as `"\u{301}é\u{301}"` twice in a row.
+struct Scan<'a> {
+    text: RopeSlice<'a>,
+    at: Option<usize>,
+    end: usize,
+}
+
+impl<'a> Scan<'a> {
+    const fn new(text: RopeSlice<'a>, start: usize, end: usize) -> Self {
+        Self {
+            text,
+            at: Some(start),
+            end,
+        }
+    }
+
+    fn input(&self) -> Option<Input<RopeyCursor<'a>>> {
+        self.at.map(|at| input(self.text, at, self.end))
+    }
+
+    /// Moves past what the last search found, one char on after an empty
+    /// match; the match unless it is empty.
+    fn pass(&mut self, found: Option<Match>) -> Option<Match> {
+        match found {
+            Some(m) if !m.is_empty() => {
+                self.at = Some(m.end());
+                return found;
+            }
+            Some(m) if m.end() < self.end => {
+                let next = self.text.char_to_byte(self.text.byte_to_char(m.end()) + 1);
+                self.at = Some(next).filter(|&next| next <= self.end);
+            }
+            _ => self.at = None,
+        }
+        None
+    }
+}
+
+struct Matches<'a> {
+    scan: Scan<'a>,
+    regex: &'a Regex,
+    cache: Cache,
+}
+
+impl Iterator for Matches<'_> {
+    type Item = Match;
+
+    fn next(&mut self) -> Option<Match> {
+        loop {
+            let mut input = self.scan.input()?;
+            let found = self.regex.search_with(&mut self.cache, &mut input);
+            if let Some(m) = self.scan.pass(found) {
+                return Some(m);
+            }
+        }
+    }
+}
+
 fn matches<'a>(
     text: RopeSlice<'a>,
     query: &'a Query,
     start: usize,
     end: usize,
 ) -> impl Iterator<Item = Match> + 'a {
-    query
-        .regex
-        .find_iter(input(text, start, end))
-        .filter(|m| !m.is_empty())
+    Matches {
+        scan: Scan::new(text, start, end),
+        regex: &query.regex,
+        cache: query.regex.create_cache(),
+    }
 }
 
 fn widen(text: RopeSlice<'_>, m: Match) -> Range {
@@ -301,8 +363,14 @@ pub fn replacements(
 ) -> Vec<Edit> {
     let (start, end) = (byte_of(text, range.from()), byte_of(text, range.to()));
     let mut edits = Vec::new();
-    for caps in query.regex.captures_iter(input(text, start, end)) {
-        let Some(m) = caps.get_match().filter(|m| !m.is_empty()) else {
+    let mut scan = Scan::new(text, start, end);
+    let mut cache = query.regex.create_cache();
+    let mut caps = query.regex.create_captures();
+    while let Some(mut input) = scan.input() {
+        query
+            .regex
+            .search_captures_with(&mut cache, &mut input, &mut caps);
+        let Some(m) = scan.pass(caps.get_match()) else {
             continue;
         };
         let mut value = String::new();
@@ -543,6 +611,35 @@ mod tests {
         let edits = replacements(rope.slice(..), &query("e"), r(0, 2), "a");
         assert_eq!(edits, [Edit::replace(0, 1, "a")]);
         assert!(ChangeSet::from_edits(2, edits).is_ok());
+    }
+
+    #[test]
+    fn a_match_right_at_the_previous_end_is_found() {
+        let text = "\u{301}é\u{301}\u{301}é\u{301}";
+        let pattern = "\u{301}é\u{301}";
+        assert_eq!(all(text, pattern), [(0, 6)]);
+        assert_eq!(next(text, pattern, 0), Some((0, 4, false)));
+        assert_eq!(next(text, pattern, 3), Some((1, 6, false)));
+        assert_eq!(prev(text, pattern, 6), Some((1, 6, false)));
+        let rope = Rope::from_str(text);
+        let slice = rope.slice(..);
+        let q = query(pattern);
+        assert_eq!(matches_in(slice, &q, r(0, 6)), [r(0, 6)]);
+        assert_eq!(
+            replacements(slice, &q, r(0, 6), "x"),
+            [Edit::replace(0, 3, "x"), Edit::replace(3, 6, "x")]
+        );
+    }
+
+    #[test]
+    fn empty_matches_step_one_char() {
+        assert_eq!(all("éaé", "a?"), [(1, 2)]);
+        let rope = Rope::from_str("éaé");
+        let edits = replacements(rope.slice(..), &query("a?"), r(0, 3), "x");
+        assert_eq!(edits, [Edit::replace(1, 2, "x")]);
+        let rope = Rope::from_str("aéa");
+        let all = find_all(rope.slice(..), &query("a?"), 2, ALL);
+        assert_eq!(all.ranges, [r(0, 1)]);
     }
 
     #[test]

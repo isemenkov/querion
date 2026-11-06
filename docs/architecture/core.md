@@ -78,7 +78,13 @@ smart case: case-insensitive unless a literal of the parsed pattern is
 an uppercase letter (`\W`, `\p{Greek}` do not count); `SearchError`
 carries the parser's one-line message (`unclosed group`). Every match
 is non-empty and widened to grapheme boundaries (`e` in `e` + U+0301
-selects the cluster), offsets in chars:
+selects the cluster), offsets in chars. The module iterates matches
+itself: each search runs on a fresh `Input` from the previous match's
+end (one char on after an empty match), since `regex-cursor` 0.1.5's
+`find_iter` / `captures_iter` reuse one cursor and lose a match that
+starts right at the previous one's end in some texts (change
+[048](../plans/changes/048-adjacent-search-matches.md)); a cost of
+under 10 % on `find_all` over 100 MB of dense hits.
 
 - `find_next(text, query, from, bound)`: the first match starting at
   or after `from`, else wrapped from the text start; `find_prev` the

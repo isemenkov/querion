@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-11-06 (untagged)
+
+### Fixed
+
+- Search, select-all-matches and replace find a match that starts right
+  where the previous one ends; in some texts with combining marks it
+  was skipped.
+
 ## [0.3.0] - 2026-11-06 (untagged)
 
 ### Added
