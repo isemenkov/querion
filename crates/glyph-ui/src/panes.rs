@@ -421,6 +421,30 @@ impl Component for Panes {
         drawn.pos(editor, text, clamp_into(drawn.text, point)?)
     }
 
+    #[allow(clippy::cast_precision_loss)]
+    fn place(&self, editor: &Editor, text: &TextSystem, view: ViewId, pos: usize) -> Option<Rect> {
+        let drawn = self.drawn(view)?;
+        if !drawn.current(editor) {
+            return None;
+        }
+        let document = editor.document(drawn.document).ok()?;
+        let rope = document.text().slice(..);
+        if pos > rope.len_chars() {
+            return None;
+        }
+        let line = rope.char_to_line(pos);
+        let n = line.checked_sub(drawn.top)?;
+        if n >= drawn.rows.len() {
+            return None;
+        }
+        let carets = text.visible_line(drawn.rows.start + n)?.carets();
+        let x = drawn.text.x + carets.x(pos - rope.line_to_char(line));
+        let y = drawn.text.y + TOP_PADDING + n as f32 * drawn.line_height;
+        let cell = text.cell_width();
+        (x < drawn.text.x + drawn.text.width && y < drawn.text.y + drawn.text.height)
+            .then(|| Rect::new(x, y, cell, drawn.line_height))
+    }
+
     fn text_area(&self, view: ViewId) -> Option<Rect> {
         self.drawn(view).map(|drawn| drawn.text)
     }

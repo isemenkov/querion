@@ -6,6 +6,7 @@ use glyph_syntax::{Grammar, Syntax, input_edits};
 
 use crate::diagnostic::{self, Diagnostic};
 use crate::indent::IndentUnit;
+use crate::popup::ServerFeatures;
 use crate::sync::{self, Synced};
 
 /// Documents larger than this many bytes get no whole-file features
@@ -127,6 +128,8 @@ pub struct Document {
     /// asked for with.
     pub(crate) server: Option<(String, PathBuf)>,
     pub(crate) synced: Option<Synced>,
+    /// What the server answers, once it runs.
+    pub(crate) features: Option<ServerFeatures>,
     /// Sorted by start.
     pub(crate) diagnostics: Vec<Diagnostic>,
     /// The `name` of the language picked for the path.
@@ -156,6 +159,7 @@ impl Document {
             parse_asked: None,
             server: None,
             synced: None,
+            features: None,
             diagnostics: Vec::new(),
             language: None,
             left: None,

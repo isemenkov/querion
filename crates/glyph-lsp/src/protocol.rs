@@ -9,6 +9,10 @@ use serde_json::Value;
 use serde_json::value::RawValue;
 
 pub const METHOD_NOT_FOUND: i64 = -32601;
+/// The server dropped a request because the client cancelled it.
+pub const REQUEST_CANCELLED: i64 = -32800;
+/// The server dropped a request because the document changed under it.
+pub const CONTENT_MODIFIED: i64 = -32801;
 
 /// A request id: a number or a string.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -185,6 +189,76 @@ pub struct GeneralClientCapabilities {
 pub struct TextDocumentClientCapabilities {
     pub synchronization: SynchronizationCapabilities,
     pub publish_diagnostics: PublishDiagnosticsCapabilities,
+    pub hover: HoverCapabilities,
+    pub completion: CompletionCapabilities,
+    pub signature_help: SignatureHelpCapabilities,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HoverCapabilities {
+    pub content_format: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionCapabilities {
+    pub completion_item: CompletionItemCapabilities,
+    pub context_support: bool,
+    pub completion_list: CompletionListCapabilities,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)]
+pub struct CompletionItemCapabilities {
+    pub snippet_support: bool,
+    pub documentation_format: Vec<String>,
+    pub deprecated_support: bool,
+    pub preselect_support: bool,
+    pub tag_support: ValueSet,
+    pub insert_replace_support: bool,
+    pub label_details_support: bool,
+    pub resolve_support: ResolveSupport,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ValueSet {
+    pub value_set: Vec<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolveSupport {
+    pub properties: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionListCapabilities {
+    pub item_defaults: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureHelpCapabilities {
+    pub signature_information: SignatureInformationCapabilities,
+    pub context_support: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureInformationCapabilities {
+    pub documentation_format: Vec<String>,
+    pub parameter_information: ParameterInformationCapabilities,
+    pub active_parameter_support: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParameterInformationCapabilities {
+    pub label_offset_support: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -252,6 +326,31 @@ pub struct ServerCapabilities {
     pub position_encoding: Option<String>,
     #[serde(default)]
     pub text_document_sync: Option<TextDocumentSync>,
+    /// `true`, `false` or `HoverOptions`.
+    #[serde(default)]
+    pub hover_provider: Option<Value>,
+    #[serde(default)]
+    pub completion_provider: Option<CompletionOptions>,
+    #[serde(default)]
+    pub signature_help_provider: Option<SignatureHelpOptions>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionOptions {
+    #[serde(default)]
+    pub trigger_characters: Option<Vec<String>>,
+    #[serde(default)]
+    pub resolve_provider: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureHelpOptions {
+    #[serde(default)]
+    pub trigger_characters: Option<Vec<String>>,
+    #[serde(default)]
+    pub retrigger_characters: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -409,6 +508,301 @@ pub struct ConfigurationParams {
     pub items: Vec<Value>,
 }
 
+/// A JSON value kept as the server wrote it, written back unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawJson(pub String);
+
+impl<'de> Deserialize<'de> for RawJson {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = Box::<RawValue>::deserialize(deserializer)?;
+        Ok(Self(raw.get().to_owned()))
+    }
+}
+
+impl Serialize for RawJson {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let raw = RawValue::from_string(self.0.clone()).map_err(serde::ser::Error::custom)?;
+        raw.serialize(serializer)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextDocumentPositionParams {
+    pub text_document: TextDocumentIdentifier,
+    pub position: Position,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionParams {
+    pub text_document: TextDocumentIdentifier,
+    pub position: Position,
+    pub context: CompletionContext,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionContext {
+    /// 1 invoked, 2 trigger character, 3 re-asked for an incomplete list.
+    pub trigger_kind: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger_character: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureHelpParams {
+    pub text_document: TextDocumentIdentifier,
+    pub position: Position,
+    pub context: SignatureHelpContext,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureHelpContext {
+    /// 1 invoked, 2 trigger character, 3 content change.
+    pub trigger_kind: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger_character: Option<String>,
+    pub is_retrigger: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_signature_help: Option<SignatureHelp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CancelParams {
+    pub id: i64,
+}
+
+/// `MarkupContent`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkupContent {
+    /// `markdown` or `plaintext`.
+    pub kind: String,
+    pub value: String,
+}
+
+/// The deprecated `MarkedString`: markdown, or code in a language.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum MarkedString {
+    Markdown(String),
+    Code { language: String, value: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum HoverContents {
+    Markup(MarkupContent),
+    Marked(MarkedString),
+    Many(Vec<MarkedString>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct HoverResult {
+    pub contents: HoverContents,
+}
+
+/// A string, read as plain text, or `MarkupContent`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Documentation {
+    Plain(String),
+    Markup(MarkupContent),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextEdit {
+    pub range: Range,
+    pub new_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InsertReplaceEdit {
+    pub new_text: String,
+    pub insert: Range,
+    pub replace: Range,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CompletionTextEdit {
+    Edit(TextEdit),
+    InsertReplace(InsertReplaceEdit),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CompletionItemLabelDetails {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// Unknown fields are dropped; what `completionItem/resolve` needs back
+/// is kept, `data` as the server wrote it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionItem {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_details: Option<CompletionItemLabelDetails>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<i64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documentation: Option<Documentation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deprecated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preselect: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insert_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insert_text_format: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_edit: Option<CompletionTextEdit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_edit_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub additional_text_edits: Option<Vec<TextEdit>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<RawJson>,
+}
+
+/// `editRange` of `itemDefaults`: one range, or insert and replace.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum EditRange {
+    Range(Range),
+    InsertReplace { insert: Range, replace: Range },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionItemDefaults {
+    #[serde(default)]
+    pub edit_range: Option<EditRange>,
+    #[serde(default)]
+    pub insert_text_format: Option<i64>,
+    #[serde(default)]
+    pub data: Option<RawJson>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionList {
+    #[serde(default)]
+    pub is_incomplete: bool,
+    #[serde(default)]
+    pub item_defaults: Option<CompletionItemDefaults>,
+    pub items: Vec<CompletionItem>,
+}
+
+/// Not an untagged enum: those buffer the value, and `RawJson` cannot be
+/// read back from the buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompletionResponse {
+    Items(Vec<CompletionItem>),
+    List(CompletionList),
+}
+
+impl CompletionResponse {
+    /// An array or a `CompletionList`; `None` for `null`.
+    ///
+    /// # Errors
+    ///
+    /// Anything else, or an item that does not decode.
+    pub fn decode(raw: &str) -> Result<Option<Self>, serde_json::Error> {
+        match raw.trim_start().as_bytes().first() {
+            Some(b'[') => serde_json::from_str(raw).map(|items| Some(Self::Items(items))),
+            Some(b'{') => serde_json::from_str(raw).map(|list| Some(Self::List(list))),
+            _ => serde_json::from_str::<()>(raw).map(|()| None),
+        }
+    }
+}
+
+/// A string found in the signature's label, or a `[start, end)` pair of
+/// code units of the negotiated encoding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ParameterLabel {
+    Text(String),
+    Offsets([u32; 2]),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParameterInformation {
+    pub label: ParameterLabel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documentation: Option<Documentation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureInformation {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documentation: Option<Documentation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<Vec<ParameterInformation>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_parameter: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureHelp {
+    pub signatures: Vec<SignatureInformation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_signature: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_parameter: Option<u32>,
+}
+
+/// What `text_document_capabilities` serialises to, in the
+/// specification's names.
+#[cfg(test)]
+pub(crate) fn text_document_json() -> Value {
+    serde_json::json!({
+        "synchronization": {"didSave": true},
+        "publishDiagnostics": {"versionSupport": true},
+        "hover": {"contentFormat": ["markdown", "plaintext"]},
+        "completion": {
+            "completionItem": {
+                "snippetSupport": false,
+                "documentationFormat": ["markdown", "plaintext"],
+                "deprecatedSupport": true,
+                "preselectSupport": true,
+                "tagSupport": {"valueSet": [1]},
+                "insertReplaceSupport": true,
+                "labelDetailsSupport": true,
+                "resolveSupport": {"properties": ["documentation", "detail"]}
+            },
+            "contextSupport": true,
+            "completionList": {"itemDefaults": ["editRange", "insertTextFormat", "data"]}
+        },
+        "signatureHelp": {
+            "signatureInformation": {
+                "documentationFormat": ["markdown", "plaintext"],
+                "parameterInformation": {"labelOffsetSupport": true},
+                "activeParameterSupport": true
+            },
+            "contextSupport": true
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -472,12 +866,7 @@ mod tests {
                 general: GeneralClientCapabilities {
                     position_encodings: vec!["utf-8".to_owned()],
                 },
-                text_document: TextDocumentClientCapabilities {
-                    synchronization: SynchronizationCapabilities { did_save: true },
-                    publish_diagnostics: PublishDiagnosticsCapabilities {
-                        version_support: true,
-                    },
-                },
+                text_document: crate::client::text_document_capabilities(),
             },
             workspace_folders: Some(vec![WorkspaceFolder {
                 uri: "file:///p".to_owned(),
@@ -492,10 +881,7 @@ mod tests {
                 "rootUri": "file:///p",
                 "capabilities": {
                     "general": {"positionEncodings": ["utf-8"]},
-                    "textDocument": {
-                        "synchronization": {"didSave": true},
-                        "publishDiagnostics": {"versionSupport": true}
-                    }
+                    "textDocument": text_document_json()
                 },
                 "workspaceFolders": [{"uri": "file:///p", "name": "p"}]
             }))

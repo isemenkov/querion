@@ -11,15 +11,15 @@ use std::time::{Duration, Instant};
 use glyph_config::{Color, Colors, Config, LineNumbers, TabBar};
 use glyph_core::Rope;
 use glyph_editor::{
-    Editor, EditorError, Keymap, Mode, PasteError, Picker, PickerId, Place, PromptKind, Request,
-    SelectionTarget, Unit, Workspace, grapheme_column,
+    CompletionSettings, Editor, EditorError, Keymap, Mode, PasteError, Picker, PickerId, Place,
+    PromptKind, Request, SelectionTarget, Unit, Workspace, grapheme_column,
 };
 use glyph_render::{
     Drawn, Gpu, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
 };
 use glyph_ui::{
     Bar, Compositor, FrameInput, Hit, LineNumbers as UiLineNumbers, Minibuffer, Options, Panes,
-    Picker as PickerBox, TabBar as TabBarBox, TabBarMode, Theme, Viewport as PaneViewport,
+    Picker as PickerBox, Popup, TabBar as TabBarBox, TabBarMode, Theme, Viewport as PaneViewport,
 };
 use log::{debug, info, warn};
 use wayland_client::Connection;
@@ -84,6 +84,7 @@ pub(crate) fn run(
     let config = &settings.config;
     editor.set_primary_selection(config.primary_selection);
     editor.set_auto_pairs(config.auto_pairs);
+    editor.set_completion_settings(completion_settings(config));
     let pointer_on = config.mouse;
     let scroll_lines = config.scroll_lines;
     editor.set_experiments(config.experimental.clone());
@@ -223,6 +224,14 @@ pub(crate) fn parse_present_mode(value: Option<&OsStr>) -> Result<Option<Present
     }
 }
 
+fn completion_settings(config: &Config) -> CompletionSettings {
+    CompletionSettings {
+        auto: config.auto_completion,
+        trigger_len: usize::from(config.completion_trigger_len),
+        delay: Duration::from_millis(u64::from(config.completion_delay)),
+    }
+}
+
 pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme {
     const fn rgba(Color(channels): Color) -> Rgba {
         Rgba(channels)
@@ -255,6 +264,12 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
         scrollbar: rgba(colors.scrollbar),
         scrollbar_focused: rgba(colors.scrollbar_focused),
         scrollbar_hit: rgba(colors.scrollbar_hit),
+        popup_background: rgba(colors.popup_background),
+        popup_border: rgba(colors.popup_border),
+        markup_heading: rgba(colors.markup_heading),
+        markup_code: rgba(colors.markup_code),
+        markup_link: rgba(colors.markup_link),
+        signature_active: rgba(colors.signature_active),
     }
 }
 
@@ -313,6 +328,7 @@ fn start_editor(
     compositor.push(Box::new(TabBarBox::new()));
     compositor.push(Box::new(Panes::new()));
     compositor.push(Box::new(Minibuffer::new()));
+    compositor.push(Box::new(Popup::new()));
     compositor.push(Box::new(PickerBox::new()));
     (editor, compositor)
 }
@@ -1024,7 +1040,11 @@ impl App {
                 | Request::DidChange { .. }
                 | Request::DidSave { .. }
                 | Request::DidClose { .. }
-                | Request::RestartLanguageServer { .. }) => {
+                | Request::RestartLanguageServer { .. }
+                | Request::Hover { .. }
+                | Request::Completion { .. }
+                | Request::Resolve { .. }
+                | Request::SignatureHelp { .. }) => {
                     self.lsp.request(&mut self.editor, &self.workers, request);
                 }
             }
@@ -1352,17 +1372,20 @@ impl App {
         };
         let count = self.pointer.clicks.press(now, at, button);
         let hit = self.hit();
-        let changed = match button {
-            MouseButton::Left => self.left_press(hit, count),
-            MouseButton::Middle => match hit {
-                Hit::Tab { document } => {
-                    let closed = self.editor.close_tab(document);
-                    self.report(closed)
-                }
+        let closed = self.editor.popups().is_open();
+        self.editor.close_popups();
+        let changed = closed
+            | match button {
+                MouseButton::Left => self.left_press(hit, count),
+                MouseButton::Middle => match hit {
+                    Hit::Tab { document } => {
+                        let closed = self.editor.close_tab(document);
+                        self.report(closed)
+                    }
+                    _ => false,
+                },
                 _ => false,
-            },
-            _ => false,
-        };
+            };
         if changed {
             self.after_input(now);
         }
@@ -1390,7 +1413,7 @@ impl App {
             Hit::Tab { document } | Hit::TabEdge { document, .. } => {
                 (self.editor.click_tab(document), None)
             }
-            Hit::Minibuffer | Hit::Picker | Hit::None => (Ok(false), None),
+            Hit::Minibuffer | Hit::Picker | Hit::Popup | Hit::None => (Ok(false), None),
         };
         let keep = match result {
             Ok(true) => true,
@@ -1405,6 +1428,10 @@ impl App {
 
     fn pointer_wheel(&mut self, delta: MouseScrollDelta, now: Instant) {
         if !self.pointer_on {
+            return;
+        }
+        if self.hit() == Hit::Popup {
+            self.popup_wheel(delta, now);
             return;
         }
         let (Hit::Text { view, .. }
@@ -1430,6 +1457,24 @@ impl App {
         }
         let scrolled = self.editor.scroll_view(view, lines);
         if self.report(scrolled) {
+            self.after_input(now);
+        }
+    }
+
+    /// The wheel over a popup scrolls it, in steps of the focused view's
+    /// wheel count.
+    fn popup_wheel(&mut self, delta: MouseScrollDelta, now: Instant) {
+        let (Some(text), Some(running)) = (&self.text, &self.running) else {
+            return;
+        };
+        let line_height = text.settings().line_height;
+        let scale = running.scale;
+        let view = self.editor.focused();
+        let lines = self
+            .pointer
+            .wheel
+            .lines(view, delta, self.scroll_lines, line_height, scale);
+        if lines != 0 && self.editor.scroll_popup(lines) {
             self.after_input(now);
         }
     }
@@ -1487,6 +1532,9 @@ impl App {
         }
         if let Some(rows) = self.compositor.picker_rows(&self.editor, text, input) {
             self.editor.set_picker_height(rows);
+        }
+        if let Some((columns, rows)) = self.compositor.popup_size(&self.editor, text, input) {
+            self.editor.set_popup_size(columns, rows);
         }
         let scene = self.compositor.frame(&self.editor, text, input);
         let caret = self.compositor.caret();
@@ -1662,6 +1710,11 @@ impl ApplicationHandler<Wake> for App {
         self.write_recovery(now);
         self.write_session(now);
         self.lsp.tick(&mut self.editor, &self.workers, now);
+        if self.editor.deadline().is_some_and(|due| due <= now) {
+            self.editor.tick(now);
+            self.requests();
+            self.redraw_soon();
+        }
         let paste = self.paste_deadline.map(|(_, at)| at);
         let deadline = [
             self.blink.next_deadline(),
@@ -1669,6 +1722,7 @@ impl ApplicationHandler<Wake> for App {
             self.recovery.deadline(),
             self.saver.deadline(),
             self.lsp.deadline(),
+            self.editor.deadline(),
             self.pointer.autoscroll,
         ]
         .into_iter()
@@ -1800,6 +1854,12 @@ mod tests {
             scrollbar: Color::rgba(21, 0, 0, 21),
             scrollbar_focused: Color::rgba(22, 0, 0, 22),
             scrollbar_hit: Color::rgba(23, 0, 0, 23),
+            popup_background: Color::rgba(24, 0, 0, 24),
+            popup_border: Color::rgba(25, 0, 0, 25),
+            markup_heading: Color::rgba(26, 0, 0, 26),
+            markup_code: Color::rgba(27, 0, 0, 27),
+            markup_link: Color::rgba(28, 0, 0, 28),
+            signature_active: Color::rgba(29, 0, 0, 29),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -1827,6 +1887,12 @@ mod tests {
                 scrollbar: Rgba::new(21, 0, 0, 21),
                 scrollbar_focused: Rgba::new(22, 0, 0, 22),
                 scrollbar_hit: Rgba::new(23, 0, 0, 23),
+                popup_background: Rgba::new(24, 0, 0, 24),
+                popup_border: Rgba::new(25, 0, 0, 25),
+                markup_heading: Rgba::new(26, 0, 0, 26),
+                markup_code: Rgba::new(27, 0, 0, 27),
+                markup_link: Rgba::new(28, 0, 0, 28),
+                signature_active: Rgba::new(29, 0, 0, 29),
                 syntax: BTreeMap::new(),
             }
         );

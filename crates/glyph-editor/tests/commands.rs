@@ -16,7 +16,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 98] = [
+const NAMES: [&str; 101] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -48,6 +48,7 @@ const NAMES: [&str; 98] = [
     "write",
     "command_mode",
     "command_palette",
+    "completion",
     "collapse_selection",
     "flip_selections",
     "keep_primary_selection",
@@ -71,6 +72,7 @@ const NAMES: [&str; 98] = [
     "goto_next_paragraph",
     "goto_prev_diagnostic",
     "goto_prev_paragraph",
+    "hover",
     "goto_file_start",
     "goto_line",
     "goto_last_line",
@@ -89,6 +91,7 @@ const NAMES: [&str; 98] = [
     "remove_selections",
     "expand_selection",
     "shrink_selection",
+    "signature_help",
     "select_textobject_inner",
     "select_textobject_around",
     "surround_add",

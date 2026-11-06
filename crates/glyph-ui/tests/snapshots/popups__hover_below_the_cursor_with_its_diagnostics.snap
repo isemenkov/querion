@@ -1,0 +1,17 @@
+---
+source: crates/glyph-ui/tests/popups.rs
+expression: case.layer(LAYER)
+---
+background #1e1e2eff
+layer 0
+  under 62.40 44.00 337.60 110.00 #45475aff
+  under 63.40 45.00 335.60 108.00 #181825ff
+  text 12..17 at 67.40 49.00 clip 67.40 49.00 327.60 100.00 #cdd6f4ff
+    0 "error: cannot find `body` (rustc E0425)"
+      0..5 #f38ba8ff
+      25..39 #7f849cff
+    1 ""
+    2 "───────────────────────────────────────"
+      0..117 #7f849cff
+    3 ""
+    4 "fn body()"

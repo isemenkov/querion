@@ -505,3 +505,331 @@ fn rust_analyzer_reports_and_clears_a_type_error() {
         started.elapsed()
     );
 }
+
+const FEATURED: &str = r#"{"positionEncoding":"utf-16","textDocumentSync":2,"hoverProvider":true,"completionProvider":{"triggerCharacters":["."],"resolveProvider":true},"signatureHelpProvider":{"triggerCharacters":["("]}}"#;
+
+/// Reads the request id of `$body` into `$id`.
+const ID: &str = r#"
+id_of() { id=$(printf '%s' "$body" | sed -n 's/^{"jsonrpc":"2.0","id":\([0-9]*\),.*/\1/p'); }
+answer() { send '{"jsonrpc":"2.0","id":'"$id"',"result":'"$1"'}'; }
+"#;
+
+impl Fixture {
+    /// As `new`, the server offering hover, completion with resolve and
+    /// signature help.
+    fn featured(name: &str, rest: &str) -> Self {
+        let caps = r#"{"positionEncoding":"utf-16","textDocumentSync":2}"#;
+        let prelude = PRELUDE.replace(caps, FEATURED);
+        let dir = TestDir::new(name);
+        let script = dir.path().join("server.sh");
+        fs::write(&script, format!("{prelude}{ID}{rest}")).unwrap_or_else(|e| panic!("{e}"));
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        Self::with_command(dir, &script.display().to_string())
+    }
+
+    fn run(&mut self, command: &str) {
+        self.editor
+            .run(command, glyph_editor::Invocation::new(Instant::now()))
+            .unwrap_or_else(|e| panic!("{command}: {e}"));
+        self.requests();
+    }
+
+    fn at(&mut self, pos: usize) {
+        let view = self.editor.focused();
+        self.editor
+            .set_selection(view, glyph_core::Selection::point(pos))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    fn typed(&mut self, text: &str) {
+        self.editor
+            .insert_text(text, Instant::now())
+            .unwrap_or_else(|e| panic!("{e}"));
+        self.requests();
+    }
+
+    fn served(&self, doc: DocumentId) -> bool {
+        self.editor.document(doc).is_ok_and(|d| d.version() == 0) && self.ready() && {
+            let features = &self.server().features;
+            features.hover && features.completion.is_some()
+        }
+    }
+
+    fn text(&self) -> String {
+        self.editor.focused_document().text().to_string()
+    }
+
+    fn menu_labels(&self) -> Vec<String> {
+        self.editor.popups().menu().map_or_else(Vec::new, |menu| {
+            (0..menu.len())
+                .filter_map(|n| menu.item(n).map(|item| item.label.clone()))
+                .collect()
+        })
+    }
+}
+
+#[test]
+fn hover_completion_and_signature_answers_land_on_the_right_chars() {
+    let rest = r#"
+dir=$(dirname "$0")
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received"
+  id_of
+  case "$body" in
+    *'"textDocument/hover"'*) answer '{"contents":{"kind":"markdown","value":"**hi** there"}}' ;;
+    *'"textDocument/completion"'*) answer '{"isIncomplete":false,"items":[{"label":"abc","kind":2,"textEdit":{"range":{"start":{"line":0,"character":2},"end":{"line":0,"character":4}},"newText":"abc"},"additionalTextEdits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"x"}],"data":{"b":[1, 2],"a":"x"}}]}' ;;
+    *'"completionItem/resolve"'*) answer '{"label":"abc","documentation":"Resolved docs."}' ;;
+    *'"textDocument/signatureHelp"'*) answer '{"signatures":[{"label":"f(é, b)","parameters":[{"label":[2,3]},{"label":[5,6]}]}],"activeParameter":1}' ;;
+  esac
+done
+"#;
+    let mut fixture = Fixture::featured("lsp-popups", rest);
+    let doc = fixture.open("a.rs", "é.ab\n");
+    fixture.until("the server", |f| f.served(doc));
+    fixture.at(0);
+    fixture.run("hover");
+    fixture.until("hover", |f| f.editor.popups().hover().is_some());
+    let shown = fixture
+        .editor
+        .popups()
+        .hover()
+        .map(|hover| hover.markup().rows(40)[0].text.clone());
+    assert_eq!(shown.as_deref(), Some("hi there"));
+    fixture.editor.set_mode(glyph_editor::Mode::Insert);
+    fixture.at(4);
+    fixture.run("completion");
+    fixture.until("the menu", |f| f.editor.popups().menu().is_some());
+    assert_eq!(fixture.menu_labels(), ["abc"]);
+    let received = fixture.file("received");
+    assert!(
+        received.contains(r#""position":{"line":0,"character":4}"#),
+        "{received}"
+    );
+    fixture.editor.tick(Instant::now() + Duration::from_secs(1));
+    fixture.requests();
+    fixture.until("the resolve", |f| {
+        f.file("received").contains("completionItem/resolve")
+    });
+    let received = fixture.file("received");
+    assert!(
+        received.contains(r#""data":{"b":[1, 2],"a":"x"}"#),
+        "{received}"
+    );
+    fixture.until("the documentation", |f| {
+        f.editor
+            .popups()
+            .menu()
+            .is_some_and(|menu| menu.doc().is_some())
+    });
+    let tab = glyph_editor::KeyPress::new(glyph_config::Key::new(
+        glyph_config::KeyCode::Tab,
+        glyph_config::Modifiers::NONE,
+    ));
+    fixture
+        .editor
+        .key(&tab, Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fixture.text(), "xé.abc\n");
+    fixture.requests();
+    fixture.at(7);
+    fixture.typed("(");
+    fixture.until("the signature", |f| f.editor.popups().signature().is_some());
+    let row = fixture
+        .editor
+        .popups()
+        .signature()
+        .map(|signature| signature.markup().rows(40)[0].clone())
+        .unwrap_or_default();
+    assert_eq!(row.text, "f(é, b)");
+    let active: Vec<&str> = row
+        .spans
+        .iter()
+        .filter(|span| span.role == glyph_editor::Role::Active)
+        .map(|span| &row.text[span.bytes.clone()])
+        .collect();
+    assert_eq!(active, ["b"]);
+}
+
+#[test]
+fn a_late_completion_lands_mapped_and_a_late_hover_is_dropped() {
+    let rest = r#"
+dir=$(dirname "$0")
+changes=0
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received"
+  case "$body" in
+    *'"textDocument/completion"'*) id_of; completion=$id ;;
+    *'"textDocument/hover"'*) id_of; hover=$id ;;
+    *didChange*)
+      changes=$((changes + 1))
+      if [ "$changes" -eq 2 ] && [ -n "$completion" ]; then
+        id=$completion
+        answer '{"isIncomplete":false,"items":[{"label":"foobar","textEdit":{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":6}},"newText":"foobar"}}]}'
+      fi
+      if [ -n "$hover" ]; then
+        id=$hover
+        answer '{"contents":"late"}'
+        hover=
+      fi ;;
+  esac
+done
+"#;
+    let mut fixture = Fixture::featured("lsp-late", rest);
+    let doc = fixture.open("a.rs", "x = fo\n");
+    fixture.until("the server", |f| f.served(doc));
+    fixture.editor.set_mode(glyph_editor::Mode::Insert);
+    fixture.at(6);
+    fixture.run("completion");
+    fixture.typed("o");
+    fixture.typed("b");
+    fixture.until("the menu", |f| f.editor.popups().menu().is_some());
+    assert_eq!(fixture.menu_labels(), ["foobar"]);
+    let tab = glyph_editor::KeyPress::new(glyph_config::Key::new(
+        glyph_config::KeyCode::Tab,
+        glyph_config::Modifiers::NONE,
+    ));
+    fixture
+        .editor
+        .key(&tab, Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fixture.text(), "x = foobar\n");
+    fixture.editor.set_mode(glyph_editor::Mode::Normal);
+    fixture.at(0);
+    fixture.run("hover");
+    let view = fixture.editor.focused();
+    let tx = glyph_core::Transaction::new(
+        glyph_core::ChangeSet::from_edits(11, [glyph_core::Edit::insert(0, "y")])
+            .unwrap_or_else(|e| panic!("{e}")),
+    );
+    fixture
+        .editor
+        .apply(view, &tx, Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    fixture.requests();
+    fixture.until("the late hover", |f| {
+        f.file("received").matches("didChange").count() >= 4
+    });
+    thread::sleep(Duration::from_millis(200));
+    for result in fixture.workers.take() {
+        fixture
+            .lsp
+            .finished(&mut fixture.editor, &fixture.workers, result);
+    }
+    assert!(fixture.editor.popups().hover().is_none());
+    assert_eq!(fixture.editor.message(), None);
+}
+
+#[test]
+fn a_superseded_completion_is_cancelled_on_the_wire() {
+    let rest = r#"
+dir=$(dirname "$0")
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received"
+done
+"#;
+    let mut fixture = Fixture::featured("lsp-cancel", rest);
+    let doc = fixture.open("a.rs", "ab\n");
+    fixture.until("the server", |f| f.served(doc));
+    fixture.editor.set_mode(glyph_editor::Mode::Insert);
+    fixture.at(2);
+    fixture.run("completion");
+    fixture.run("completion");
+    fixture.until("the cancel", |f| {
+        f.file("received").contains("$/cancelRequest")
+    });
+    let received = fixture.file("received");
+    let first = received
+        .lines()
+        .find(|line| line.contains("textDocument/completion"))
+        .and_then(|line| {
+            line.split(r#""id":"#)
+                .nth(1)
+                .and_then(|rest| rest.split(',').next())
+        })
+        .unwrap_or_else(|| panic!("{received}"));
+    assert!(
+        received.contains(&format!(
+            r#""method":"$/cancelRequest","params":{{"id":{first}}}"#
+        )),
+        "{received}"
+    );
+}
+
+/// rust-analyzer answers hover with a ` ```rust ` fence and completes a
+/// method once its workspace is loaded, so both are asked again until
+/// they come.
+#[test]
+fn rust_analyzer_hovers_and_completes() {
+    let dir = TestDir::new("lsp-ra-popups");
+    fs::create_dir_all(dir.path().join("src")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let text = "fn helper() -> u32 {\n    1\n}\n\nfn main() {\n    let s = String::new();\n    s.le\n    helper();\n}\n";
+    fs::write(dir.path().join("src/main.rs"), text).unwrap_or_else(|e| panic!("{e}"));
+    let mut fixture = Fixture::with_args(dir, "rust-analyzer", "");
+    let doc = fixture.open("src/main.rs", text);
+    fixture.until_within(Duration::from_secs(60), "the server", |f| f.served(doc));
+    let call = text.find("helper();").unwrap_or_default();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let hovered = |f: &Fixture| {
+        f.editor.popups().hover().is_some_and(|hover| {
+            hover
+                .markup()
+                .rows(80)
+                .iter()
+                .any(|row| row.text.contains("fn helper() -> u32"))
+        })
+    };
+    while !hovered(&fixture) {
+        assert!(Instant::now() < deadline, "no hover");
+        fixture.at(call);
+        fixture.run("hover");
+        fixture.until_within(Duration::from_secs(2), "a hover answer", |_| true);
+        thread::sleep(Duration::from_millis(500));
+        for result in fixture.workers.take() {
+            fixture
+                .lsp
+                .finished(&mut fixture.editor, &fixture.workers, result);
+        }
+    }
+    let rows = fixture
+        .editor
+        .popups()
+        .hover()
+        .map(|hover| hover.markup().rows(80).to_vec())
+        .unwrap_or_default();
+    let fence = rows
+        .iter()
+        .find(|row| row.text.contains("fn helper() -> u32"))
+        .unwrap_or_else(|| panic!("{rows:?}"));
+    assert!(
+        fence
+            .spans
+            .iter()
+            .any(|span| matches!(span.role, glyph_editor::Role::Syntax(_))),
+        "{fence:?}"
+    );
+    fixture.editor.close_popups();
+    fixture.editor.set_mode(glyph_editor::Mode::Insert);
+    let after = text.find("s.le").unwrap_or_default() + 4;
+    while !fixture
+        .menu_labels()
+        .iter()
+        .any(|label| label.starts_with("len"))
+    {
+        assert!(Instant::now() < deadline, "no completion");
+        fixture.at(after);
+        fixture.run("completion");
+        thread::sleep(Duration::from_millis(500));
+        for result in fixture.workers.take() {
+            fixture
+                .lsp
+                .finished(&mut fixture.editor, &fixture.workers, result);
+        }
+        fixture.requests();
+    }
+}

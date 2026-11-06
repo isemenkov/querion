@@ -18,6 +18,7 @@ use crate::mode::Mode;
 use crate::motion;
 use crate::object;
 use crate::pairs;
+use crate::popup;
 use crate::prompt::{Prompt, PromptKind};
 use crate::register::{CLIPBOARD, DEFAULT_REGISTER, SelectionTarget, is_register};
 use crate::search;
@@ -283,6 +284,7 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(surround::BUILTIN)
         .chain(diagnostic::BUILTIN)
         .chain(jump::BUILTIN)
+        .chain(popup::BUILTIN)
 }
 
 /// One edit at the cursor position of every range, at most one per

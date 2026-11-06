@@ -2,7 +2,9 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::framer::Framer;
-use crate::protocol::Position;
+use crate::protocol::{
+    CompletionItem, CompletionResponse, CompletionTextEdit, Position, SignatureHelp,
+};
 
 fn init() -> Init {
     Init {
@@ -77,10 +79,7 @@ fn initialize_offers_encodings_sync_and_diagnostics() {
                 "initializationOptions": {"check": {"command": "clippy"}},
                 "capabilities": {
                     "general": {"positionEncodings": ["utf-8", "utf-16"]},
-                    "textDocument": {
-                        "synchronization": {"didSave": true},
-                        "publishDiagnostics": {"versionSupport": true}
-                    }
+                    "textDocument": crate::protocol::text_document_json()
                 },
                 "workspaceFolders": [{"uri": "file:///w", "name": "w"}]
             }
@@ -103,6 +102,7 @@ fn documents_wait_for_the_handshake() {
             encoding: PositionEncoding::Utf8,
             sync: Sync::Incremental,
             server: None,
+            features: Features::default(),
         }]
     );
     assert!(client.is_ready());
@@ -506,4 +506,490 @@ fn encoding_names() {
     assert_eq!(PositionEncoding::Utf16.name(), "utf-16");
     assert_eq!(PositionEncoding::Utf32.name(), "utf-32");
     assert_eq!(PositionEncoding::from_name("utf-9"), None);
+}
+
+const FEATURES: &str = r#"{"positionEncoding": "utf-16", "textDocumentSync": 2, "hoverProvider": true, "completionProvider": {"triggerCharacters": [".", ":"], "resolveProvider": true}, "signatureHelpProvider": {"triggerCharacters": ["(", ","], "retriggerCharacters": [")"]}}"#;
+
+fn featured() -> Client {
+    ready(&serde_json::from_str(FEATURES).unwrap_or_default())
+}
+
+fn answer(client: &mut Client, id: i64, result: &Value) -> Vec<Event> {
+    receive(
+        client,
+        &json!({"jsonrpc": "2.0", "id": id, "result": result}),
+    )
+}
+
+fn request_id(message: &Value) -> i64 {
+    message["id"].as_i64().unwrap_or_default()
+}
+
+#[test]
+fn features_come_from_the_server_capabilities() {
+    let mut client = Client::new(init());
+    sent(&mut client);
+    let events = answer_initialize(
+        &mut client,
+        &serde_json::from_str(FEATURES).unwrap_or_default(),
+    );
+    let expected = Features {
+        hover: true,
+        completion: Some(CompletionFeature {
+            triggers: vec![".".to_owned(), ":".to_owned()],
+            resolve: true,
+        }),
+        signature: Some(SignatureFeature {
+            triggers: vec!["(".to_owned(), ",".to_owned()],
+            retriggers: vec![")".to_owned()],
+        }),
+    };
+    assert!(matches!(&events[..], [Event::Ready { features, .. }] if *features == expected));
+    assert_eq!(client.features(), &expected);
+    for (hover, on) in [
+        (json!(true), true),
+        (json!({"workDoneProgress": false}), true),
+        (json!(false), false),
+    ] {
+        let client = ready(&json!({"hoverProvider": hover, "completionProvider": {}}));
+        assert_eq!(client.features().hover, on, "{hover}");
+        assert_eq!(
+            client.features().completion,
+            Some(CompletionFeature::default())
+        );
+        assert_eq!(client.features().signature, None);
+    }
+    assert_eq!(ready(&json!({})).features(), &Features::default());
+}
+
+#[test]
+fn requests_before_the_handshake_or_without_the_feature_are_refused() {
+    let mut early = Client::new(init());
+    sent(&mut early);
+    let at = Position::new(0, 1);
+    assert_eq!(early.hover("file:///w/a.rs", at), None);
+    assert_eq!(
+        early.completion("file:///w/a.rs", at, CompletionTrigger::Invoked),
+        None
+    );
+    assert_eq!(
+        early.signature_help("file:///w/a.rs", at, SignatureTrigger::Invoked, None),
+        None
+    );
+    assert_eq!(early.resolve(&CompletionItem::default()), None);
+    assert_eq!(sent(&mut early), Vec::<Value>::new());
+    let mut bare = ready(&incremental());
+    assert_eq!(bare.hover("file:///w/a.rs", at), None);
+    assert_eq!(
+        bare.completion("file:///w/a.rs", at, CompletionTrigger::Invoked),
+        None
+    );
+    assert_eq!(
+        bare.signature_help("file:///w/a.rs", at, SignatureTrigger::Invoked, None),
+        None
+    );
+    let mut unresolving = ready(&json!({"completionProvider": {}}));
+    assert_eq!(unresolving.resolve(&CompletionItem::default()), None);
+    assert_eq!(sent(&mut bare), Vec::<Value>::new());
+}
+
+#[test]
+fn requests_are_framed_with_their_params() {
+    let mut client = featured();
+    let at = Position::new(2, 5);
+    let hover = client.hover("file:///w/a.rs", at);
+    let typed = client.completion(
+        "file:///w/a.rs",
+        at,
+        CompletionTrigger::Character(".".to_owned()),
+    );
+    let again = client.completion("file:///w/a.rs", at, CompletionTrigger::Incomplete);
+    let invoked = client.completion("file:///w/a.rs", at, CompletionTrigger::Invoked);
+    let help = SignatureHelp {
+        signatures: vec![protocol::SignatureInformation {
+            label: "f(a)".to_owned(),
+            documentation: None,
+            parameters: None,
+            active_parameter: None,
+        }],
+        active_signature: Some(0),
+        active_parameter: None,
+    };
+    let signature = client.signature_help(
+        "file:///w/a.rs",
+        at,
+        SignatureTrigger::Character("(".to_owned()),
+        None,
+    );
+    let retrigger = client.signature_help(
+        "file:///w/a.rs",
+        at,
+        SignatureTrigger::ContentChange,
+        Some(help),
+    );
+    let messages = sent(&mut client);
+    assert_eq!(
+        methods(&messages),
+        [
+            "textDocument/hover",
+            "textDocument/completion",
+            "textDocument/completion",
+            "textDocument/completion",
+            "textDocument/signatureHelp",
+            "textDocument/signatureHelp"
+        ]
+    );
+    let ids: Vec<Option<RequestId>> = messages
+        .iter()
+        .map(|message| Some(RequestId(request_id(message))))
+        .collect();
+    assert_eq!(ids, [hover, typed, again, invoked, signature, retrigger]);
+    let document = json!({"uri": "file:///w/a.rs"});
+    let position = json!({"line": 2, "character": 5});
+    assert_eq!(
+        messages[0]["params"],
+        json!({"textDocument": document, "position": position})
+    );
+    assert_eq!(
+        messages[1]["params"],
+        json!({"textDocument": document, "position": position, "context": {"triggerKind": 2, "triggerCharacter": "."}})
+    );
+    assert_eq!(messages[2]["params"]["context"], json!({"triggerKind": 3}));
+    assert_eq!(messages[3]["params"]["context"], json!({"triggerKind": 1}));
+    assert_eq!(
+        messages[4]["params"]["context"],
+        json!({"triggerKind": 2, "triggerCharacter": "(", "isRetrigger": false})
+    );
+    assert_eq!(
+        messages[5]["params"]["context"],
+        json!({"triggerKind": 3, "isRetrigger": true, "activeSignatureHelp": {"signatures": [{"label": "f(a)"}], "activeSignature": 0}})
+    );
+}
+
+#[test]
+fn answers_go_to_their_request_by_id() {
+    let mut client = featured();
+    let at = Position::new(0, 0);
+    let hover = client.hover("file:///w/a.rs", at);
+    let completion = client.completion("file:///w/a.rs", at, CompletionTrigger::Invoked);
+    sent(&mut client);
+    let (Some(hover), Some(completion)) = (hover, completion) else {
+        panic!("not asked");
+    };
+    let events = answer(
+        &mut client,
+        completion.0,
+        &json!([{"label": "len", "kind": 2}]),
+    );
+    assert_eq!(
+        events,
+        [Event::Completion {
+            id: completion,
+            incomplete: false,
+            items: vec![CompletionItem {
+                label: "len".to_owned(),
+                kind: Some(2),
+                ..CompletionItem::default()
+            }],
+        }]
+    );
+    let events = answer(
+        &mut client,
+        hover.0,
+        &json!({"contents": {"kind": "markdown", "value": "**x**"}}),
+    );
+    assert_eq!(
+        events,
+        [Event::Hover {
+            id: hover,
+            contents: Some(Markup {
+                markdown: true,
+                text: "**x**".to_owned()
+            }),
+        }]
+    );
+    let again = answer(&mut client, hover.0, &Value::Null);
+    assert!(matches!(
+        &again[..],
+        [Event::Log {
+            level: Level::Debug,
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn cancel_frames_cancel_request_and_drops_the_answer() {
+    let mut client = featured();
+    let Some(id) = client.hover("file:///w/a.rs", Position::new(0, 0)) else {
+        panic!("not asked");
+    };
+    sent(&mut client);
+    client.cancel(id);
+    let messages = sent(&mut client);
+    assert_eq!(
+        messages,
+        [json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": id.0}})]
+    );
+    client.cancel(id);
+    assert_eq!(sent(&mut client), Vec::<Value>::new());
+    let events = answer(&mut client, id.0, &json!({"contents": "x"}));
+    assert!(matches!(
+        &events[..],
+        [Event::Log {
+            level: Level::Debug,
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn cancellation_errors_give_no_event_and_others_fail_the_request() {
+    let mut client = featured();
+    let at = Position::new(0, 0);
+    let ids: Vec<RequestId> = (0..3)
+        .filter_map(|_| client.hover("file:///w/a.rs", at))
+        .collect();
+    sent(&mut client);
+    let error = |id: RequestId, code: i64| json!({"jsonrpc": "2.0", "id": id.0, "error": {"code": code, "message": "no"}});
+    assert_eq!(receive(&mut client, &error(ids[0], -32800)), []);
+    assert_eq!(receive(&mut client, &error(ids[1], -32801)), []);
+    assert_eq!(
+        receive(&mut client, &error(ids[2], -32603)),
+        [Event::RequestFailed {
+            id: ids[2],
+            message: "no".to_owned()
+        }]
+    );
+}
+
+#[test]
+fn hover_contents_in_every_form() {
+    let mut client = featured();
+    let mut hover = |contents: Value| {
+        let Some(id) = client.hover("file:///w/a.rs", Position::new(0, 0)) else {
+            panic!("not asked");
+        };
+        match &answer(&mut client, id.0, &contents)[..] {
+            [Event::Hover { contents, .. }] => contents.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let markdown = |text: &str| {
+        Some(Markup {
+            markdown: true,
+            text: text.to_owned(),
+        })
+    };
+    assert_eq!(
+        hover(json!({"contents": {"kind": "plaintext", "value": "a\nb"}})),
+        Some(Markup {
+            markdown: false,
+            text: "a\nb".to_owned()
+        })
+    );
+    assert_eq!(hover(json!({"contents": "*a*"})), markdown("*a*"));
+    assert_eq!(
+        hover(json!({"contents": {"language": "rust", "value": "fn a()"}})),
+        markdown("```rust\nfn a()\n```")
+    );
+    assert_eq!(
+        hover(json!({"contents": ["one", {"language": "c", "value": "x"}, ""]})),
+        markdown("one\n\n---\n\n```c\nx\n```")
+    );
+    assert_eq!(hover(json!({"contents": []})), None);
+    assert_eq!(hover(json!({"contents": "  "})), None);
+    assert_eq!(hover(Value::Null), None);
+    let Some(id) = client.hover("file:///w/a.rs", Position::new(0, 0)) else {
+        panic!("not asked");
+    };
+    assert!(matches!(
+        &answer(&mut client, id.0, &json!({"contents": 3}))[..],
+        [Event::RequestFailed { message, .. }] if message.starts_with("unreadable answer")
+    ));
+}
+
+/// A `textDocument/completion` answer of rust-analyzer, cut to three
+/// items.
+const RUST_ANALYZER_COMPLETION: &str = r#"{"isIncomplete":true,"items":[{"label":"len()","kind":2,"detail":"fn(&self) -> usize","documentation":{"kind":"markdown","value":"Returns the length."},"sortText":"7fffffff","filterText":"len","textEdit":{"range":{"start":{"line":3,"character":6},"end":{"line":3,"character":8}},"newText":"len()"},"additionalTextEdits":[],"data":{"position":{"textDocument":{"uri":"file:///w/src/main.rs"},"position":{"line":3,"character":8}},"imports":[],"version":4,"trigger_character":null,"for_ref":false,"hash":"Ab1/"}},{"label":"HashMap","labelDetails":{"description":"std::collections::HashMap"},"kind":22,"deprecated":false,"preselect":true,"textEdit":{"insert":{"start":{"line":3,"character":6},"end":{"line":3,"character":8}},"replace":{"start":{"line":3,"character":6},"end":{"line":3,"character":10}},"newText":"HashMap"},"additionalTextEdits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"use std::collections::HashMap;\n"}],"tags":[1]},{"label":"loop","kind":14,"insertTextFormat":2,"insertText":"loop {\n    $0\n}","weird":1}]}"#;
+
+#[test]
+fn completion_lists_and_rust_analyzer_items_decode() {
+    let mut client = featured();
+    let Some(id) = client.completion(
+        "file:///w/a.rs",
+        Position::new(3, 8),
+        CompletionTrigger::Invoked,
+    ) else {
+        panic!("not asked");
+    };
+    let body = format!(
+        r#"{{"jsonrpc":"2.0","id":{},"result":{RUST_ANALYZER_COMPLETION}}}"#,
+        id.0
+    );
+    let events = client.receive(body.as_bytes());
+    let [
+        Event::Completion {
+            incomplete, items, ..
+        },
+    ] = &events[..]
+    else {
+        panic!("{events:?}");
+    };
+    assert!(*incomplete);
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0].filter_text.as_deref(), Some("len"));
+    assert!(matches!(
+        &items[0].text_edit,
+        Some(CompletionTextEdit::Edit(edit)) if edit.new_text == "len()"
+    ));
+    assert_eq!(
+        items[1]
+            .label_details
+            .as_ref()
+            .and_then(|d| d.description.as_deref()),
+        Some("std::collections::HashMap")
+    );
+    assert!(matches!(
+        &items[1].text_edit,
+        Some(CompletionTextEdit::InsertReplace(edit)) if edit.insert.end.character == 8 && edit.replace.end.character == 10
+    ));
+    assert_eq!(
+        items[1].additional_text_edits.as_ref().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(items[1].tags, Some(vec![1]));
+    assert_eq!(items[1].preselect, Some(true));
+    assert_eq!(items[2].insert_text_format, Some(2));
+    assert_eq!(
+        items[0].data.as_ref().map(|data| data.0.as_str()),
+        Some(
+            r#"{"position":{"textDocument":{"uri":"file:///w/src/main.rs"},"position":{"line":3,"character":8}},"imports":[],"version":4,"trigger_character":null,"for_ref":false,"hash":"Ab1/"}"#
+        )
+    );
+    let Some(resolve) = client.resolve(&items[0]) else {
+        panic!("not resolved");
+    };
+    let out = String::from_utf8(client.outgoing()).unwrap_or_default();
+    assert!(
+        out.contains(r#""method":"completionItem/resolve""#),
+        "{out}"
+    );
+    let last = out;
+    assert!(last.contains(r#""data":{"position":{"textDocument":{"uri":"file:///w/src/main.rs"},"position":{"line":3,"character":8}},"imports":[],"version":4,"trigger_character":null,"for_ref":false,"hash":"Ab1/"}"#), "{last}");
+    let events = answer(
+        &mut client,
+        resolve.0,
+        &json!({"label": "len()", "documentation": "Length."}),
+    );
+    assert!(matches!(
+        &events[..],
+        [Event::Resolved { id, item }] if *id == resolve && item.documentation == Some(protocol::Documentation::Plain("Length.".to_owned()))
+    ));
+}
+
+#[test]
+fn item_defaults_fill_what_items_leave_out() {
+    let mut client = featured();
+    let mut complete = |result: Value| {
+        let Some(id) = client.completion(
+            "file:///w/a.rs",
+            Position::new(0, 0),
+            CompletionTrigger::Invoked,
+        ) else {
+            panic!("not asked");
+        };
+        match answer(&mut client, id.0, &result).pop() {
+            Some(Event::Completion { items, .. }) => items,
+            other => panic!("{other:?}"),
+        }
+    };
+    let range = json!({"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 3}});
+    let items = complete(json!({
+        "isIncomplete": false,
+        "itemDefaults": {"editRange": range, "insertTextFormat": 2, "data": {"d": 1}},
+        "items": [
+            {"label": "a"},
+            {"label": "b", "textEditText": "bb", "insertTextFormat": 1, "data": [2]},
+            {"label": "c", "textEdit": {"range": range, "newText": "cc"}}
+        ]
+    }));
+    let edit = |item: &CompletionItem| match &item.text_edit {
+        Some(CompletionTextEdit::Edit(edit)) => {
+            Some((edit.range.start.character, edit.new_text.clone()))
+        }
+        _ => None,
+    };
+    assert_eq!(edit(&items[0]), Some((1, "a".to_owned())));
+    assert_eq!(edit(&items[1]), Some((1, "bb".to_owned())));
+    assert_eq!(edit(&items[2]), Some((1, "cc".to_owned())));
+    assert_eq!(items[0].insert_text_format, Some(2));
+    assert_eq!(items[1].insert_text_format, Some(1));
+    assert_eq!(
+        items[0].data.as_ref().map(|d| d.0.as_str()),
+        Some(r#"{"d":1}"#)
+    );
+    assert!(CompletionResponse::decode("3").is_err());
+    assert_eq!(items[1].data.as_ref().map(|d| d.0.as_str()), Some("[2]"));
+    let insert = json!({"start": {"line": 0, "character": 1}, "end": {"line": 0, "character": 2}});
+    let items = complete(json!({
+        "items": [{"label": "a"}],
+        "itemDefaults": {"editRange": {"insert": insert, "replace": range}}
+    }));
+    assert!(matches!(
+        &items[0].text_edit,
+        Some(CompletionTextEdit::InsertReplace(edit)) if edit.insert.end.character == 2
+    ));
+    assert_eq!(complete(Value::Null), []);
+    assert_eq!(
+        complete(json!([{"label": "x", "kind": 99}]))[0].kind,
+        Some(99)
+    );
+}
+
+/// A `textDocument/signatureHelp` answer of rust-analyzer.
+const RUST_ANALYZER_SIGNATURE: &str = r#"{"signatures":[{"label":"fn push(&mut self, value: T)","documentation":{"kind":"markdown","value":"Appends an element."},"parameters":[{"label":[8,17]},{"label":[19,27]}],"activeParameter":1}],"activeSignature":0,"activeParameter":1}"#;
+
+#[test]
+fn signature_help_decodes_offset_and_string_labels() {
+    let mut client = featured();
+    let mut help = |result: Value| {
+        let Some(id) = client.signature_help(
+            "file:///w/a.rs",
+            Position::new(0, 0),
+            SignatureTrigger::Invoked,
+            None,
+        ) else {
+            panic!("not asked");
+        };
+        match answer(&mut client, id.0, &result).pop() {
+            Some(Event::SignatureHelp { help, .. }) => help,
+            other => panic!("{other:?}"),
+        }
+    };
+    let Some(rust) = help(serde_json::from_str(RUST_ANALYZER_SIGNATURE).unwrap_or_default()) else {
+        panic!("no help");
+    };
+    let signature = &rust.signatures[0];
+    assert_eq!(signature.active_parameter, Some(1));
+    assert_eq!(
+        signature.parameters.as_ref().map(|p| p[1].label.clone()),
+        Some(protocol::ParameterLabel::Offsets([19, 27]))
+    );
+    assert_eq!(rust.active_parameter, Some(1));
+    let Some(text) = help(
+        json!({"signatures": [{"label": "f(a, b)", "parameters": [{"label": "a"}, {"label": "b", "documentation": "B."}]}]}),
+    ) else {
+        panic!("no help");
+    };
+    assert_eq!(
+        text.signatures[0]
+            .parameters
+            .as_ref()
+            .map(|p| p[1].label.clone()),
+        Some(protocol::ParameterLabel::Text("b".to_owned()))
+    );
+    assert_eq!(text.active_signature, None);
+    assert_eq!(help(Value::Null), None);
+    assert_eq!(help(json!({"signatures": []})), None);
 }

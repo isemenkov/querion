@@ -5,15 +5,22 @@ use serde_json::Value;
 
 use crate::framer::frame;
 use crate::protocol::{
-    self, ClientCapabilities, ClientInfo, ConfigurationParams, DidChangeTextDocumentParams,
-    DidCloseTextDocumentParams, DidSaveTextDocumentParams, GeneralClientCapabilities, Id,
-    InitializeParams, InitializeResult, METHOD_NOT_FOUND, Message, MessageParams, MessageType,
-    PublishDiagnosticsCapabilities, PublishDiagnosticsParams, ResponseError, SaveOption, SyncKind,
-    SynchronizationCapabilities, TextDocumentClientCapabilities, TextDocumentContentChangeEvent,
-    TextDocumentIdentifier, TextDocumentSync, VersionedTextDocumentIdentifier, WorkspaceFolder,
+    self, CONTENT_MODIFIED, CancelParams, ClientCapabilities, ClientInfo, CompletionCapabilities,
+    CompletionContext, CompletionItem, CompletionItemCapabilities, CompletionListCapabilities,
+    CompletionParams, CompletionResponse, ConfigurationParams, DidChangeTextDocumentParams,
+    DidCloseTextDocumentParams, DidSaveTextDocumentParams, EditRange, GeneralClientCapabilities,
+    HoverCapabilities, HoverContents, HoverResult, Id, InitializeParams, InitializeResult,
+    InsertReplaceEdit, METHOD_NOT_FOUND, MarkedString, Message, MessageParams, MessageType,
+    ParameterInformationCapabilities, Position, PublishDiagnosticsCapabilities,
+    PublishDiagnosticsParams, REQUEST_CANCELLED, ResolveSupport, ResponseError, SaveOption,
+    ServerCapabilities, SignatureHelp, SignatureHelpCapabilities, SignatureHelpContext,
+    SignatureHelpParams, SignatureInformationCapabilities, SyncKind, SynchronizationCapabilities,
+    TextDocumentClientCapabilities, TextDocumentContentChangeEvent, TextDocumentIdentifier,
+    TextDocumentPositionParams, TextDocumentSync, TextEdit, ValueSet,
+    VersionedTextDocumentIdentifier, WorkspaceFolder,
 };
 
-use crate::protocol::{Diagnostic, Range};
+use crate::protocol::{CompletionTextEdit, Diagnostic, Range};
 
 /// The code unit positions are counted in, as the server chose it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,6 +58,57 @@ pub enum Sync {
     Incremental,
 }
 
+/// The id of a request the client made, for telling its answer apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RequestId(pub i64);
+
+/// What the server offers beyond document sync and diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Features {
+    pub hover: bool,
+    pub completion: Option<CompletionFeature>,
+    pub signature: Option<SignatureFeature>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CompletionFeature {
+    /// Typing one of these asks at once.
+    pub triggers: Vec<String>,
+    /// Whether `completionItem/resolve` is answered.
+    pub resolve: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SignatureFeature {
+    pub triggers: Vec<String>,
+    /// Typing one of these asks again while the help is shown.
+    pub retriggers: Vec<String>,
+}
+
+/// Hover text or documentation: markdown, or plain text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Markup {
+    pub markdown: bool,
+    pub text: String,
+}
+
+/// Why completion is asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompletionTrigger {
+    Invoked,
+    Character(String),
+    /// Again, for a list the server marked incomplete.
+    Incomplete,
+}
+
+/// Why signature help is asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignatureTrigger {
+    Invoked,
+    Character(String),
+    ContentChange,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
     Error,
@@ -68,6 +126,32 @@ pub enum Event {
         sync: Sync,
         /// The server's name and version, as it gave them.
         server: Option<String>,
+        features: Features,
+    },
+    /// `None` when the server has nothing there.
+    Hover {
+        id: RequestId,
+        contents: Option<Markup>,
+    },
+    /// Every item has its list's `itemDefaults` filled in.
+    Completion {
+        id: RequestId,
+        incomplete: bool,
+        items: Vec<CompletionItem>,
+    },
+    Resolved {
+        id: RequestId,
+        item: Box<CompletionItem>,
+    },
+    SignatureHelp {
+        id: RequestId,
+        help: Option<SignatureHelp>,
+    },
+    /// The server answered a request with an error other than a
+    /// cancellation.
+    RequestFailed {
+        id: RequestId,
+        message: String,
     },
     Diagnostics {
         uri: String,
@@ -117,6 +201,10 @@ enum State {
 enum Pending {
     Initialize,
     Shutdown,
+    Hover,
+    Completion,
+    Resolve,
+    SignatureHelp,
 }
 
 /// One server's side of the conversation: message bodies in, framed
@@ -132,6 +220,7 @@ pub struct Client {
     encoding: PositionEncoding,
     sync: Sync,
     save: bool,
+    features: Features,
 }
 
 const ENCODINGS: [PositionEncoding; 2] = [PositionEncoding::Utf8, PositionEncoding::Utf16];
@@ -149,6 +238,7 @@ impl Client {
             encoding: PositionEncoding::Utf16,
             sync: Sync::Full,
             save: true,
+            features: Features::default(),
         };
         let params = InitializeParams {
             process_id: init.process_id,
@@ -165,12 +255,7 @@ impl Client {
                         .map(|encoding| encoding.name().to_owned())
                         .collect(),
                 },
-                text_document: TextDocumentClientCapabilities {
-                    synchronization: SynchronizationCapabilities { did_save: true },
-                    publish_diagnostics: PublishDiagnosticsCapabilities {
-                        version_support: true,
-                    },
-                },
+                text_document: text_document_capabilities(),
             },
             workspace_folders: Some(vec![WorkspaceFolder {
                 uri: init.root_uri,
@@ -200,6 +285,117 @@ impl Client {
     #[must_use]
     pub const fn sync(&self) -> Sync {
         self.sync
+    }
+
+    /// Nothing until the handshake is done.
+    #[must_use]
+    pub const fn features(&self) -> &Features {
+        &self.features
+    }
+
+    /// `textDocument/hover`; `None` before the handshake or when the
+    /// server has no hover.
+    pub fn hover(&mut self, uri: &str, position: Position) -> Option<RequestId> {
+        if !self.is_ready() || !self.features.hover {
+            return None;
+        }
+        let params = TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier {
+                uri: uri.to_owned(),
+            },
+            position,
+        };
+        Some(self.request(Pending::Hover, "textDocument/hover", &params))
+    }
+
+    /// `textDocument/completion`; `None` before the handshake or when the
+    /// server has no completion.
+    pub fn completion(
+        &mut self,
+        uri: &str,
+        position: Position,
+        trigger: CompletionTrigger,
+    ) -> Option<RequestId> {
+        if !self.is_ready() || self.features.completion.is_none() {
+            return None;
+        }
+        let (trigger_kind, trigger_character) = match trigger {
+            CompletionTrigger::Invoked => (1, None),
+            CompletionTrigger::Character(c) => (2, Some(c)),
+            CompletionTrigger::Incomplete => (3, None),
+        };
+        let params = CompletionParams {
+            text_document: TextDocumentIdentifier {
+                uri: uri.to_owned(),
+            },
+            position,
+            context: CompletionContext {
+                trigger_kind,
+                trigger_character,
+            },
+        };
+        Some(self.request(Pending::Completion, "textDocument/completion", &params))
+    }
+
+    /// `completionItem/resolve` with the item as the server gave it;
+    /// `None` when the server does not resolve.
+    pub fn resolve(&mut self, item: &CompletionItem) -> Option<RequestId> {
+        let resolves = self
+            .features
+            .completion
+            .as_ref()
+            .is_some_and(|completion| completion.resolve);
+        if !self.is_ready() || !resolves {
+            return None;
+        }
+        Some(self.request(Pending::Resolve, "completionItem/resolve", item))
+    }
+
+    /// `textDocument/signatureHelp`; `active` is the help shown now, for a
+    /// retrigger. `None` before the handshake or without signature help.
+    pub fn signature_help(
+        &mut self,
+        uri: &str,
+        position: Position,
+        trigger: SignatureTrigger,
+        active: Option<SignatureHelp>,
+    ) -> Option<RequestId> {
+        if !self.is_ready() || self.features.signature.is_none() {
+            return None;
+        }
+        let (trigger_kind, trigger_character) = match trigger {
+            SignatureTrigger::Invoked => (1, None),
+            SignatureTrigger::Character(c) => (2, Some(c)),
+            SignatureTrigger::ContentChange => (3, None),
+        };
+        let params = SignatureHelpParams {
+            text_document: TextDocumentIdentifier {
+                uri: uri.to_owned(),
+            },
+            position,
+            context: SignatureHelpContext {
+                trigger_kind,
+                trigger_character,
+                is_retrigger: active.is_some(),
+                active_signature_help: active,
+            },
+        };
+        Some(self.request(
+            Pending::SignatureHelp,
+            "textDocument/signatureHelp",
+            &params,
+        ))
+    }
+
+    /// `$/cancelRequest` for a request still waiting; its answer, if one
+    /// still comes, gives no event.
+    pub fn cancel(&mut self, id: RequestId) {
+        if self.pending.remove(&id.0).is_some() && self.is_ready() {
+            self.out.extend(frame(&protocol::notification(
+                "$/cancelRequest",
+                Some(&CancelParams { id: id.0 }),
+            )));
+        }
     }
 
     /// `text` comes in pieces, such as a rope's chunks, and is escaped
@@ -326,12 +522,18 @@ impl Client {
         }
     }
 
-    fn request<P: serde::Serialize>(&mut self, kind: Pending, method: &str, params: &P) {
+    fn request<P: serde::Serialize>(
+        &mut self,
+        kind: Pending,
+        method: &str,
+        params: &P,
+    ) -> RequestId {
         let id = self.next_id;
         self.next_id += 1;
         self.pending.insert(id, kind);
         self.out
             .extend(frame(&protocol::request(&Id::Number(id), method, params)));
+        RequestId(id)
     }
 
     fn document(&mut self, body: Vec<u8>) {
@@ -406,6 +608,15 @@ impl Client {
             let id = id.map_or_else(|| "null".to_owned(), ToString::to_string);
             return vec![log(Level::Debug, format!("answer to unknown request {id}"))];
         };
+        if let (
+            Pending::Hover | Pending::Completion | Pending::Resolve | Pending::SignatureHelp,
+            Some(Id::Number(n)),
+        ) = (kind, id)
+        {
+            return answer(kind, RequestId(*n), result, error.as_ref())
+                .into_iter()
+                .collect();
+        }
         match (kind, error) {
             (Pending::Initialize, Some(error)) => {
                 self.state = State::Failed;
@@ -439,6 +650,10 @@ impl Client {
                 events.extend(self.exit());
                 events
             }
+            (
+                Pending::Hover | Pending::Completion | Pending::Resolve | Pending::SignatureHelp,
+                _,
+            ) => Vec::new(),
         }
     }
 
@@ -462,6 +677,7 @@ impl Client {
         };
         self.sync = sync;
         self.save = save;
+        self.features = features_of(capabilities);
         self.state = State::Ready;
         self.out.extend(frame(&protocol::notification(
             "initialized",
@@ -478,8 +694,213 @@ impl Client {
                 Some(version) => format!("{} {version}", info.name),
                 None => info.name.clone(),
             }),
+            features: self.features.clone(),
         }
     }
+}
+
+/// What the client offers for documents.
+#[must_use]
+pub fn text_document_capabilities() -> TextDocumentClientCapabilities {
+    let formats = || vec!["markdown".to_owned(), "plaintext".to_owned()];
+    TextDocumentClientCapabilities {
+        synchronization: SynchronizationCapabilities { did_save: true },
+        publish_diagnostics: PublishDiagnosticsCapabilities {
+            version_support: true,
+        },
+        hover: HoverCapabilities {
+            content_format: formats(),
+        },
+        completion: CompletionCapabilities {
+            completion_item: CompletionItemCapabilities {
+                snippet_support: false,
+                documentation_format: formats(),
+                deprecated_support: true,
+                preselect_support: true,
+                tag_support: ValueSet { value_set: vec![1] },
+                insert_replace_support: true,
+                label_details_support: true,
+                resolve_support: ResolveSupport {
+                    properties: vec!["documentation".to_owned(), "detail".to_owned()],
+                },
+            },
+            context_support: true,
+            completion_list: CompletionListCapabilities {
+                item_defaults: vec![
+                    "editRange".to_owned(),
+                    "insertTextFormat".to_owned(),
+                    "data".to_owned(),
+                ],
+            },
+        },
+        signature_help: SignatureHelpCapabilities {
+            signature_information: SignatureInformationCapabilities {
+                documentation_format: formats(),
+                parameter_information: ParameterInformationCapabilities {
+                    label_offset_support: true,
+                },
+                active_parameter_support: true,
+            },
+            context_support: true,
+        },
+    }
+}
+
+fn features_of(capabilities: &ServerCapabilities) -> Features {
+    let strings = |list: Option<&Vec<String>>| list.cloned().unwrap_or_default();
+    Features {
+        hover: capabilities
+            .hover_provider
+            .as_ref()
+            .is_some_and(|hover| !matches!(hover, Value::Bool(false) | Value::Null)),
+        completion: capabilities
+            .completion_provider
+            .as_ref()
+            .map(|options| CompletionFeature {
+                triggers: strings(options.trigger_characters.as_ref()),
+                resolve: options.resolve_provider.unwrap_or(false),
+            }),
+        signature: capabilities
+            .signature_help_provider
+            .as_ref()
+            .map(|options| SignatureFeature {
+                triggers: strings(options.trigger_characters.as_ref()),
+                retriggers: strings(options.retrigger_characters.as_ref()),
+            }),
+    }
+}
+
+/// The event for an answer to a hover, completion, resolve or signature
+/// request; `None` drops it.
+fn answer(
+    kind: Pending,
+    id: RequestId,
+    result: Option<&serde_json::value::RawValue>,
+    error: Option<&ResponseError>,
+) -> Option<Event> {
+    if let Some(error) = error {
+        return (error.code != REQUEST_CANCELLED && error.code != CONTENT_MODIFIED).then(|| {
+            Event::RequestFailed {
+                id,
+                message: error.message.clone(),
+            }
+        });
+    }
+    let raw = result.map_or("null", serde_json::value::RawValue::get);
+    let failed = |err: &serde_json::Error| Event::RequestFailed {
+        id,
+        message: format!("unreadable answer: {err}"),
+    };
+    Some(match kind {
+        Pending::Hover => match serde_json::from_str::<Option<HoverResult>>(raw) {
+            Ok(hover) => Event::Hover {
+                id,
+                contents: hover.and_then(|hover| hover_markup(hover.contents)),
+            },
+            Err(err) => failed(&err),
+        },
+        Pending::Completion => match CompletionResponse::decode(raw) {
+            Ok(None) => Event::Completion {
+                id,
+                incomplete: false,
+                items: Vec::new(),
+            },
+            Ok(Some(CompletionResponse::Items(items))) => Event::Completion {
+                id,
+                incomplete: false,
+                items,
+            },
+            Ok(Some(CompletionResponse::List(list))) => {
+                let defaults = list.item_defaults.unwrap_or_default();
+                Event::Completion {
+                    id,
+                    incomplete: list.is_incomplete,
+                    items: list
+                        .items
+                        .into_iter()
+                        .map(|item| with_defaults(item, &defaults))
+                        .collect(),
+                }
+            }
+            Err(err) => failed(&err),
+        },
+        Pending::Resolve => match serde_json::from_str::<CompletionItem>(raw) {
+            Ok(item) => Event::Resolved {
+                id,
+                item: Box::new(item),
+            },
+            Err(err) => failed(&err),
+        },
+        Pending::SignatureHelp => match serde_json::from_str::<Option<SignatureHelp>>(raw) {
+            Ok(help) => Event::SignatureHelp {
+                id,
+                help: help.filter(|help| !help.signatures.is_empty()),
+            },
+            Err(err) => failed(&err),
+        },
+        Pending::Initialize | Pending::Shutdown => return None,
+    })
+}
+
+/// Hover contents as one text: every `MarkedString` as markdown, code in
+/// a fence, the parts between rules. `None` when empty.
+fn hover_markup(contents: HoverContents) -> Option<Markup> {
+    let marked = |part: MarkedString| match part {
+        MarkedString::Markdown(text) => text,
+        MarkedString::Code { language, value } => format!("```{language}\n{value}\n```"),
+    };
+    let markup = match contents {
+        HoverContents::Markup(content) => Markup {
+            markdown: content.kind != "plaintext",
+            text: content.value,
+        },
+        HoverContents::Marked(part) => Markup {
+            markdown: true,
+            text: marked(part),
+        },
+        HoverContents::Many(parts) => Markup {
+            markdown: true,
+            text: parts
+                .into_iter()
+                .map(marked)
+                .filter(|part| !part.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n---\n\n"),
+        },
+    };
+    (!markup.text.trim().is_empty()).then_some(markup)
+}
+
+/// The list's defaults where the item has no value of its own.
+fn with_defaults(
+    mut item: CompletionItem,
+    defaults: &protocol::CompletionItemDefaults,
+) -> CompletionItem {
+    if item.text_edit.is_none()
+        && let Some(range) = &defaults.edit_range
+    {
+        let new_text = item
+            .text_edit_text
+            .clone()
+            .unwrap_or_else(|| item.label.clone());
+        item.text_edit = Some(match *range {
+            EditRange::Range(range) => CompletionTextEdit::Edit(TextEdit { range, new_text }),
+            EditRange::InsertReplace { insert, replace } => {
+                CompletionTextEdit::InsertReplace(InsertReplaceEdit {
+                    new_text,
+                    insert,
+                    replace,
+                })
+            }
+        });
+    }
+    if item.insert_text_format.is_none() {
+        item.insert_text_format = defaults.insert_text_format;
+    }
+    if item.data.is_none() {
+        item.data.clone_from(&defaults.data);
+    }
+    item
 }
 
 const fn sync_of(kind: SyncKind) -> Sync {

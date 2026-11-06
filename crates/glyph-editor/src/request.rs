@@ -3,12 +3,14 @@ use std::fmt;
 use std::path::PathBuf;
 
 use glyph_config::Language;
+use glyph_core::position::LineCol;
 use glyph_core::{Revision, Rope};
 use glyph_syntax::{Grammar, Tree};
 
 use crate::document::DocumentId;
 use crate::layout::Axis;
 use crate::picker::{Items, PickerId, PickerKind};
+use crate::popup::{CompletionTrigger, SignatureTrigger};
 use crate::register::{ClipText, SelectionTarget};
 use crate::sync::TextChange;
 use crate::view::ViewId;
@@ -106,6 +108,46 @@ pub enum Request {
     /// Start the document's server again, crashed or not.
     RestartLanguageServer {
         document: DocumentId,
+    },
+    /// Hover at `position`, in code units of the synced encoding, in
+    /// `text`, the document's text at `version`; the answer goes to
+    /// `Editor::hover_result` with `seq`. A newer request of the same
+    /// kind replaces this one.
+    Hover {
+        document: DocumentId,
+        version: u64,
+        seq: u64,
+        position: LineCol,
+        text: Rope,
+    },
+    /// Completion as `Hover`; ranges in the answer are chars of `text`.
+    /// The answer goes to `Editor::completion_result`.
+    Completion {
+        document: DocumentId,
+        version: u64,
+        seq: u64,
+        position: LineCol,
+        text: Rope,
+        trigger: CompletionTrigger,
+    },
+    /// The detail and documentation of item `item` of the completion
+    /// answer `list`; the answer goes to `Editor::resolve_result`.
+    Resolve {
+        document: DocumentId,
+        seq: u64,
+        list: u64,
+        item: usize,
+    },
+    /// Signature help as `Hover`; `retrigger` while help is shown, which
+    /// the server gets back. The answer goes to `Editor::signature_result`.
+    SignatureHelp {
+        document: DocumentId,
+        version: u64,
+        seq: u64,
+        position: LineCol,
+        text: Rope,
+        trigger: SignatureTrigger,
+        retrigger: bool,
     },
     /// The files under `root` for the file picker, as paths relative to
     /// it; the answers go to `Editor::picker_items` and

@@ -1,0 +1,462 @@
+use std::cell::RefCell;
+use std::ops::Range;
+
+use glyph_core::RopeSlice;
+use glyph_core::grapheme::snap_to_grapheme_prev;
+use glyph_editor::completion::matched_all;
+use glyph_editor::{Editor, MarkupRow, Menu, Role};
+use glyph_render::{ColorSpan, Layer, Rect, Rgba, TextRun, TextSystem};
+
+use crate::component::{Component, Frame, Places, Size, is_empty, push_clipped};
+use crate::hit::{Hit, contains};
+use crate::lines::{Lines, Shaped};
+use crate::theme::Theme;
+
+const PADDING: f32 = 4.0;
+const BORDER: f32 = 1.0;
+const MAX_CELLS: usize = 80;
+const HEIGHT_SHARE: f32 = 0.6;
+const DOC_CELLS: usize = 60;
+
+/// The hover popup, the completion menu with the selected item's
+/// documentation beside it, and the signature help box of the focused
+/// view, each a box on `popup-background` with a `popup-border` line,
+/// anchored where the panes drew the anchor char in this frame: below
+/// its line, above when there is no room, pushed left to stay in the
+/// window. Nothing is drawn for an anchor out of view.
+#[derive(Debug, Default)]
+pub struct Popup {
+    parts: RefCell<Parts>,
+    boxes: RefCell<Vec<Rect>>,
+}
+
+/// The component's lines of each box, and the cells each is wide.
+#[derive(Debug, Default, Clone)]
+struct Parts {
+    hover: Part,
+    menu: Part,
+    doc: Part,
+    signature: Part,
+}
+
+#[derive(Debug, Default, Clone)]
+struct Part {
+    lines: Range<usize>,
+    cells: usize,
+}
+
+impl Popup {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The columns and rows a popup may take in `area`.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn room(area: Rect, frame: &Frame<'_>) -> (usize, usize) {
+        let inset = 2.0 * (PADDING + BORDER);
+        let columns = if frame.cell_width > 0.0 {
+            ((area.width - inset) / frame.cell_width).floor().max(0.0) as usize
+        } else {
+            0
+        };
+        let rows = if frame.line_height > 0.0 {
+            ((frame.size.1 * HEIGHT_SHARE - inset) / frame.line_height)
+                .floor()
+                .max(0.0) as usize
+        } else {
+            0
+        };
+        (columns.min(MAX_CELLS), rows)
+    }
+}
+
+/// The box for `cells` by `rows` of text.
+#[allow(clippy::cast_precision_loss)]
+fn box_size(cells: usize, rows: usize, frame: &Frame<'_>) -> (f32, f32) {
+    let inset = 2.0 * (PADDING + BORDER);
+    (
+        cells as f32 * frame.cell_width + inset,
+        rows as f32 * frame.line_height + inset,
+    )
+}
+
+/// A box of `size` at `anchor`'s line: below it, or above when `above`,
+/// on the other side when only that has room, the text starting at the
+/// anchor's left edge, pushed left to stay in `area`.
+fn place(anchor: Rect, (width, height): (f32, f32), area: Rect, above: bool) -> Rect {
+    let below_y = anchor.y + anchor.height;
+    let above_y = anchor.y - height;
+    let bottom = area.y + area.height;
+    let fits_below = below_y + height <= bottom;
+    let fits_above = above_y >= area.y;
+    let y = match (above, fits_above, fits_below) {
+        (true, true, _) | (false, true, false) => above_y,
+        (false, _, true) | (true, false, true) => below_y,
+        (_, false, false) => {
+            if anchor.y - area.y > bottom - below_y {
+                above_y
+            } else {
+                below_y
+            }
+        }
+    };
+    let right = area.x + area.width;
+    let mut x = anchor.x - PADDING - BORDER;
+    if x + width > right {
+        x = right - width;
+    }
+    Rect::new(x.max(area.x), y, width, height)
+}
+
+fn cells(text: &str) -> usize {
+    text.chars().count()
+}
+
+/// `text` in at most `room` chars, cut at the right with `…`.
+fn cut(text: &str, room: usize) -> String {
+    if cells(text) <= room {
+        return text.to_owned();
+    }
+    if room == 0 {
+        return String::new();
+    }
+    let kept = snap_to_grapheme_prev(RopeSlice::from(text), room - 1);
+    let mut out: String = text.chars().take(kept).collect();
+    out.push('…');
+    out
+}
+
+pub(crate) fn role_color(theme: &Theme, role: Role) -> Option<Rgba> {
+    match role {
+        Role::Text => None,
+        Role::Heading => Some(theme.markup_heading),
+        Role::Code => Some(theme.markup_code),
+        Role::Link => Some(theme.markup_link),
+        Role::Emphasis => Some(theme.mark),
+        Role::Dim => Some(theme.status_inactive_foreground),
+        Role::Severity(severity) => Some(theme.severity(severity)),
+        Role::Active => Some(theme.signature_active),
+        Role::Syntax(name) => theme.syntax_color(name),
+    }
+}
+
+fn push_rows(rows: &[MarkupRow], theme: &Theme, lines: &mut Lines) -> Part {
+    let start = lines.len();
+    let mut widest = 0;
+    for (n, row) in rows.iter().enumerate() {
+        widest = widest.max(cells(&row.text));
+        let colors = row.spans.iter().filter_map(|span| {
+            role_color(theme, span.role).map(|color| ColorSpan {
+                bytes: span.bytes.clone(),
+                color,
+            })
+        });
+        lines.push_colored(n, RopeSlice::from(row.text.as_str()), colors);
+    }
+    Part {
+        lines: start..lines.len(),
+        cells: widest,
+    }
+}
+
+/// A menu row: the kind, the label with its matched chars, the detail
+/// at the right, in `width` cells.
+fn menu_row(
+    menu: &Menu,
+    n: usize,
+    indices: &[u32],
+    width: usize,
+    theme: &Theme,
+) -> (String, Vec<ColorSpan>) {
+    let Some(item) = menu.item(n) else {
+        return (String::new(), Vec::new());
+    };
+    let kind = item.kind_tag();
+    let mut row = format!("{kind:<2} ");
+    let dim = theme.status_inactive_foreground;
+    let mut spans = Vec::new();
+    if !kind.trim().is_empty() {
+        spans.push(ColorSpan {
+            bytes: 0..kind.len(),
+            color: dim,
+        });
+    }
+    let room = width.saturating_sub(3);
+    let label = cut(&item.label, room);
+    let label_start = row.len();
+    row.push_str(&label);
+    if item.deprecated {
+        spans.push(ColorSpan {
+            bytes: label_start..row.len(),
+            color: dim,
+        });
+    }
+    let kept = cells(&label) - usize::from(label.ends_with('…') && label != item.label);
+    for (n, (at, c)) in label.char_indices().enumerate() {
+        if n < kept && u32::try_from(n).is_ok_and(|n| indices.binary_search(&n).is_ok()) {
+            let at = label_start + at;
+            spans.push(ColorSpan {
+                bytes: at..at + c.len_utf8(),
+                color: theme.picker_match,
+            });
+        }
+    }
+    let left = room.saturating_sub(cells(&label));
+    if let Some(detail) = item.shown_detail()
+        && left > 1
+    {
+        let detail = cut(detail, left - 1);
+        let pad = left - cells(&detail);
+        row.extend(std::iter::repeat_n(' ', pad));
+        let start = row.len();
+        row.push_str(&detail);
+        spans.push(ColorSpan {
+            bytes: start..row.len(),
+            color: dim,
+        });
+    }
+    spans.sort_by_key(|span| span.bytes.start);
+    let mut kept: Vec<ColorSpan> = Vec::new();
+    for span in spans {
+        match kept.last_mut() {
+            Some(last) if span.bytes.start < last.bytes.end => {
+                if span.color == theme.picker_match {
+                    let end = last.bytes.end;
+                    last.bytes.end = span.bytes.start;
+                    let tail = span.bytes.end..end;
+                    let color = last.color;
+                    kept.push(span);
+                    if !tail.is_empty() {
+                        kept.push(ColorSpan { bytes: tail, color });
+                    }
+                }
+            }
+            _ => kept.push(span),
+        }
+    }
+    kept.retain(|span| !span.bytes.is_empty());
+    (row, kept)
+}
+
+impl Component for Popup {
+    fn size(&self, _editor: &Editor, _frame: &Frame<'_>) -> Size {
+        Size::Overlay
+    }
+
+    fn popup_size(&self, area: Rect, frame: &Frame<'_>) -> Option<(usize, usize)> {
+        Some(Self::room(area, frame))
+    }
+
+    fn lines(&self, editor: &Editor, _area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
+        let mut parts = Parts::default();
+        let popups = editor.popups();
+        let (columns, rows) = popups.size();
+        let focused = editor.focused();
+        let theme = frame.theme;
+        if let Some(hover) = popups.hover().filter(|h| h.view() == focused) {
+            let all = hover.markup().rows(columns);
+            let end = hover.scroll().saturating_add(rows).min(all.len());
+            parts.hover = push_rows(&all[hover.scroll().min(end)..end], theme, lines);
+        }
+        if let Some(menu) = popups.menu().filter(|m| m.view() == focused) {
+            let width = menu.width().min(columns).max(4);
+            let shown = menu.scroll()
+                ..menu
+                    .scroll()
+                    .saturating_add(popups.menu_rows())
+                    .min(menu.len());
+            let labels: Vec<&str> = shown
+                .clone()
+                .filter_map(|n| menu.item(n).map(|item| item.label.as_str()))
+                .collect();
+            let indices = matched_all(labels, menu.query());
+            let start = lines.len();
+            for (n, indices) in shown.zip(&indices) {
+                let (row, spans) = menu_row(menu, n, indices, width, theme);
+                lines.push_colored(n, RopeSlice::from(row.as_str()), spans);
+            }
+            parts.menu = Part {
+                lines: start..lines.len(),
+                cells: width,
+            };
+            if let Some(doc) = menu.doc() {
+                let all = doc.rows(DOC_CELLS.min(columns));
+                parts.doc = push_rows(&all[..rows.min(all.len())], theme, lines);
+            }
+        }
+        if let Some(signature) = popups.signature().filter(|s| s.view() == focused) {
+            let all = signature.markup().rows(columns);
+            parts.signature = push_rows(&all[..rows.min(all.len())], theme, lines);
+        }
+        *self.parts.borrow_mut() = parts;
+    }
+
+    fn render(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+        layer: &mut Layer,
+    ) {
+        let mut boxes = self.boxes.borrow_mut();
+        boxes.clear();
+        if is_empty(area) {
+            return;
+        }
+        let parts = self.parts.borrow();
+        let ours = shaped.lines();
+        let Places {
+            hover,
+            menu,
+            cursor,
+        } = frame.places;
+        let mut draw = |part: &Part, at: Rect, selected: Option<usize>, layer: &mut Layer| {
+            push_clipped(&mut layer.under, at, frame.theme.popup_border, area);
+            let inner = Rect::new(
+                at.x + BORDER,
+                at.y + BORDER,
+                at.width - 2.0 * BORDER,
+                at.height - 2.0 * BORDER,
+            );
+            push_clipped(&mut layer.under, inner, frame.theme.popup_background, area);
+            let text = Rect::new(
+                inner.x + PADDING,
+                inner.y + PADDING,
+                inner.width - 2.0 * PADDING,
+                inner.height - 2.0 * PADDING,
+            );
+            if let Some(n) = selected {
+                #[allow(clippy::cast_precision_loss)]
+                let row = Rect::new(
+                    inner.x,
+                    text.y + n as f32 * frame.line_height,
+                    inner.width,
+                    frame.line_height,
+                );
+                push_clipped(&mut layer.under, row, frame.theme.selection, inner);
+            }
+            let clip = crate::component::clipped(text, area).unwrap_or_default();
+            debug_assert!(part.lines.start >= ours.start && part.lines.end <= ours.end);
+            layer.text.push(TextRun {
+                lines: part.lines.clone(),
+                origin: (text.x, text.y),
+                clip,
+                color: frame.theme.foreground,
+            });
+            boxes.push(at);
+        };
+        if let Some(anchor) = hover
+            && !parts.hover.lines.is_empty()
+        {
+            let size = box_size(parts.hover.cells, parts.hover.lines.len(), frame);
+            draw(&parts.hover, place(anchor, size, area, false), None, layer);
+        }
+        let mut menu_above = false;
+        if let Some(anchor) = menu
+            && let Some(open) = editor.popups().menu()
+            && !parts.menu.lines.is_empty()
+        {
+            let size = box_size(parts.menu.cells, parts.menu.lines.len(), frame);
+            let at = place(anchor, size, area, false);
+            menu_above = at.y < anchor.y;
+            let selected = open.selected().checked_sub(open.scroll());
+            draw(&parts.menu, at, selected, layer);
+            if !parts.doc.lines.is_empty() {
+                let (width, height) = box_size(parts.doc.cells, parts.doc.lines.len(), frame);
+                let right = area.x + area.width;
+                let x = if at.x + at.width + width <= right {
+                    Some(at.x + at.width)
+                } else if at.x - width >= area.x {
+                    Some(at.x - width)
+                } else {
+                    None
+                };
+                if let Some(x) = x {
+                    let y = if menu_above {
+                        at.y + at.height - height
+                    } else {
+                        at.y
+                    };
+                    draw(&parts.doc, Rect::new(x, y, width, height), None, layer);
+                }
+            }
+        }
+        if let Some(anchor) = cursor
+            && !parts.signature.lines.is_empty()
+        {
+            let size = box_size(parts.signature.cells, parts.signature.lines.len(), frame);
+            let above = !menu_above;
+            draw(
+                &parts.signature,
+                place(anchor, size, area, above),
+                None,
+                layer,
+            );
+        }
+    }
+
+    fn hit(
+        &self,
+        _editor: &Editor,
+        _area: Rect,
+        _frame: &Frame<'_>,
+        _text: &TextSystem,
+        point: (f32, f32),
+    ) -> Option<Hit> {
+        self.boxes
+            .borrow()
+            .iter()
+            .any(|&at| contains(at, point))
+            .then_some(Hit::Popup)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boxes_go_below_and_flip_above_without_room() {
+        let area = Rect::new(0.0, 0.0, 200.0, 100.0);
+        let anchor = Rect::new(50.0, 20.0, 8.0, 20.0);
+        assert_eq!(
+            place(anchor, (60.0, 30.0), area, false),
+            Rect::new(45.0, 40.0, 60.0, 30.0)
+        );
+        assert_eq!(
+            place(anchor, (60.0, 70.0), area, false),
+            Rect::new(45.0, 40.0, 60.0, 70.0)
+        );
+        let low = Rect::new(50.0, 70.0, 8.0, 20.0);
+        assert_eq!(
+            place(low, (60.0, 30.0), area, false),
+            Rect::new(45.0, 40.0, 60.0, 30.0)
+        );
+        assert_eq!(
+            place(low, (60.0, 30.0), area, true),
+            Rect::new(45.0, 40.0, 60.0, 30.0)
+        );
+        assert_eq!(
+            place(anchor, (60.0, 30.0), area, true),
+            Rect::new(45.0, 40.0, 60.0, 30.0)
+        );
+        let right = Rect::new(190.0, 20.0, 8.0, 20.0);
+        assert_eq!(
+            place(right, (60.0, 30.0), area, false),
+            Rect::new(140.0, 40.0, 60.0, 30.0)
+        );
+        assert_eq!(
+            place(right, (300.0, 30.0), area, false),
+            Rect::new(0.0, 40.0, 300.0, 30.0)
+        );
+    }
+
+    #[test]
+    fn text_is_cut_with_an_ellipsis() {
+        assert_eq!(cut("abc", 3), "abc");
+        assert_eq!(cut("abcd", 3), "ab…");
+        assert_eq!(cut("abcd", 0), "");
+    }
+}

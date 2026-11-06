@@ -14,8 +14,17 @@ use std::time::{Duration, Instant};
 use glyph_config::{Language, LanguageServer};
 use glyph_core::position::{Encoding, line_content_len};
 use glyph_core::{Rope, RopeSlice};
-use glyph_editor::{Diagnostic, DocumentId, Editor, Request, Severity, TextChange};
-use glyph_lsp::{Client, Event, Framer, Init, Level, Position, PositionEncoding, Sync};
+use glyph_editor::completion::TextEdit as ItemEdit;
+use glyph_editor::signature::{Parameter, ParameterLabel, Signature, SignatureHelp};
+use glyph_editor::{
+    CompletionItem, CompletionTrigger, Diagnostic, Doc as PopupDoc, DocumentId, Editor, Request,
+    ServerFeatures, Severity, SignatureTrigger, TextChange,
+};
+use glyph_lsp::protocol::{self, CompletionTextEdit, Documentation};
+use glyph_lsp::{
+    Client, Event, Features, Framer, Init, Level, Markup, Position, PositionEncoding, RequestId,
+    Sync,
+};
 use log::{debug, info, log, warn};
 use rustix::process::{Pid, Signal, kill_process_group};
 use smol::channel::{self, Receiver, Sender};
@@ -122,7 +131,65 @@ enum Command {
     Close {
         uri: String,
     },
+    Hover {
+        document: DocumentId,
+        uri: String,
+        seq: u64,
+        position: Position,
+        text: Rope,
+    },
+    Completion {
+        document: DocumentId,
+        uri: String,
+        seq: u64,
+        position: Position,
+        text: Rope,
+        trigger: glyph_lsp::CompletionTrigger,
+    },
+    Resolve {
+        document: DocumentId,
+        seq: u64,
+        list: u64,
+        item: usize,
+    },
+    Signature {
+        document: DocumentId,
+        uri: String,
+        seq: u64,
+        position: Position,
+        text: Rope,
+        trigger: glyph_lsp::SignatureTrigger,
+        retrigger: bool,
+    },
     Shutdown,
+}
+
+/// A server's answer to a popup request, its ranges in chars of the text
+/// the request was made on.
+#[derive(Debug)]
+pub(crate) enum Answer {
+    Hover {
+        document: DocumentId,
+        seq: u64,
+        contents: Option<PopupDoc>,
+    },
+    Completion {
+        document: DocumentId,
+        seq: u64,
+        incomplete: bool,
+        items: Vec<CompletionItem>,
+    },
+    Resolved {
+        document: DocumentId,
+        seq: u64,
+        detail: Option<String>,
+        documentation: Option<PopupDoc>,
+    },
+    Signature {
+        document: DocumentId,
+        seq: u64,
+        help: Option<SignatureHelp>,
+    },
 }
 
 /// How a server's task ended.
@@ -149,6 +216,11 @@ pub(crate) enum LspDone {
         generation: u64,
         event: Event,
     },
+    Answer {
+        key: ServerKey,
+        generation: u64,
+        answer: Answer,
+    },
     Ended {
         key: ServerKey,
         generation: u64,
@@ -171,6 +243,8 @@ enum State {
 #[derive(Debug)]
 struct Server {
     config: LanguageServer,
+    /// What the running server answers, from its handshake.
+    features: ServerFeatures,
     generation: u64,
     state: State,
     crashes: VecDeque<Instant>,
@@ -266,6 +340,10 @@ impl Lsp {
                     self.send(&doc.key, Command::Close { uri: doc.uri });
                 }
             }
+            request @ (Request::Hover { .. }
+            | Request::Completion { .. }
+            | Request::Resolve { .. }
+            | Request::SignatureHelp { .. }) => self.popup_request(request),
             Request::RestartLanguageServer { document } => {
                 let Some(key) = self.documents.get(&document).map(|doc| doc.key.clone()) else {
                     editor.set_message("the language server has not started yet");
@@ -298,6 +376,15 @@ impl Lsp {
                     self.event(editor, &key, event);
                 }
             }
+            LspDone::Answer {
+                key,
+                generation,
+                answer,
+            } => {
+                if self.current(&key, generation) {
+                    answered(editor, answer);
+                }
+            }
             LspDone::Ended {
                 key,
                 generation,
@@ -308,6 +395,88 @@ impl Lsp {
                 }
             }
         }
+    }
+
+    /// A hover, completion, resolve or signature help request, sent to
+    /// the document's server.
+    fn popup_request(&self, request: Request) {
+        match request {
+            Request::Hover {
+                document,
+                seq,
+                position,
+                text,
+                ..
+            } => self.ask(document, |uri| Command::Hover {
+                document,
+                uri,
+                seq,
+                position: lsp_position(position.line, position.col),
+                text,
+            }),
+            Request::Completion {
+                document,
+                seq,
+                position,
+                text,
+                trigger,
+                ..
+            } => self.ask(document, |uri| Command::Completion {
+                document,
+                uri,
+                seq,
+                position: lsp_position(position.line, position.col),
+                text,
+                trigger: match trigger {
+                    CompletionTrigger::Invoked => glyph_lsp::CompletionTrigger::Invoked,
+                    CompletionTrigger::Character(c) => glyph_lsp::CompletionTrigger::Character(c),
+                    CompletionTrigger::Incomplete => glyph_lsp::CompletionTrigger::Incomplete,
+                },
+            }),
+            Request::Resolve {
+                document,
+                seq,
+                list,
+                item,
+            } => self.ask(document, |_| Command::Resolve {
+                document,
+                seq,
+                list,
+                item,
+            }),
+            Request::SignatureHelp {
+                document,
+                seq,
+                position,
+                text,
+                trigger,
+                retrigger,
+                ..
+            } => self.ask(document, |uri| Command::Signature {
+                document,
+                uri,
+                seq,
+                position: lsp_position(position.line, position.col),
+                text,
+                trigger: match trigger {
+                    SignatureTrigger::Invoked => glyph_lsp::SignatureTrigger::Invoked,
+                    SignatureTrigger::Character(c) => glyph_lsp::SignatureTrigger::Character(c),
+                    SignatureTrigger::ContentChange => glyph_lsp::SignatureTrigger::ContentChange,
+                },
+                retrigger,
+            }),
+            _ => {}
+        }
+    }
+
+    /// Sends the command `make` builds from the document's URI to its
+    /// server, once the document is open there.
+    fn ask(&self, document: DocumentId, make: impl FnOnce(String) -> Command) {
+        let Some(doc) = self.documents.get(&document).filter(|doc| doc.open) else {
+            return;
+        };
+        let key = doc.key.clone();
+        self.send(&key, make(doc.uri.clone()));
     }
 
     /// When the next waiting server is due to start again.
@@ -412,6 +581,7 @@ impl Lsp {
                     key.clone(),
                     Server {
                         config,
+                        features: ServerFeatures::default(),
                         generation: 0,
                         state: State::Stopped,
                         crashes: VecDeque::new(),
@@ -506,7 +676,9 @@ impl Lsp {
                 encoding,
                 sync,
                 server: name,
+                features,
             } => {
+                server.features = server_features(&features);
                 let ready = (core_encoding(encoding), sync);
                 if let State::Running { ready: slot, .. } = &mut server.state {
                     *slot = Some(ready);
@@ -538,7 +710,12 @@ impl Lsp {
                 server.state = State::Stopped;
                 self.forget_documents(editor, key);
             }
-            Event::Exited => {}
+            Event::Hover { .. }
+            | Event::Completion { .. }
+            | Event::Resolved { .. }
+            | Event::SignatureHelp { .. }
+            | Event::RequestFailed { .. }
+            | Event::Exited => {}
         }
     }
 
@@ -549,6 +726,11 @@ impl Lsp {
         key: &ServerKey,
         (encoding, sync): (Encoding, Sync),
     ) {
+        let features = self
+            .servers
+            .get(key)
+            .map(|server| server.features.clone())
+            .unwrap_or_default();
         let mut opens = Vec::new();
         for (&id, doc) in &mut self.documents {
             if &doc.key != key || doc.open {
@@ -559,6 +741,7 @@ impl Lsp {
             };
             if sync != Sync::None {
                 editor.sync(id, encoding).ok();
+                editor.set_server_features(id, features.clone()).ok();
             }
             doc.open = true;
             doc.version += 1;
@@ -774,6 +957,333 @@ pub(crate) fn char_at(text: RopeSlice<'_>, pos: Position, encoding: Encoding) ->
     }
 }
 
+fn server_features(features: &Features) -> ServerFeatures {
+    ServerFeatures {
+        hover: features.hover,
+        completion: features
+            .completion
+            .as_ref()
+            .map(|completion| completion.triggers.clone()),
+        resolve: features
+            .completion
+            .as_ref()
+            .is_some_and(|completion| completion.resolve),
+        signature: features
+            .signature
+            .as_ref()
+            .map(|signature| (signature.triggers.clone(), signature.retriggers.clone())),
+    }
+}
+
+/// An answer handed to the editor.
+fn answered(editor: &mut Editor, answer: Answer) {
+    match answer {
+        Answer::Hover {
+            document,
+            seq,
+            contents,
+        } => {
+            editor.hover_result(document, seq, contents);
+        }
+        Answer::Completion {
+            document,
+            seq,
+            incomplete,
+            items,
+        } => {
+            editor.completion_result(document, seq, incomplete, items, Instant::now());
+        }
+        Answer::Resolved {
+            document,
+            seq,
+            detail,
+            documentation,
+        } => {
+            editor.resolve_result(document, seq, detail, documentation);
+        }
+        Answer::Signature {
+            document,
+            seq,
+            help,
+        } => {
+            editor.signature_result(document, seq, help);
+        }
+    }
+}
+
+fn doc_of(markup: Markup) -> PopupDoc {
+    PopupDoc {
+        markdown: markup.markdown,
+        text: markup.text,
+    }
+}
+
+fn documentation(doc: &Documentation) -> PopupDoc {
+    match doc {
+        Documentation::Plain(text) => PopupDoc {
+            markdown: false,
+            text: text.clone(),
+        },
+        Documentation::Markup(content) => PopupDoc {
+            markdown: content.kind != "plaintext",
+            text: content.value.clone(),
+        },
+    }
+}
+
+fn item_edit(
+    text: RopeSlice<'_>,
+    range: glyph_lsp::Range,
+    new: &str,
+    encoding: Encoding,
+) -> ItemEdit {
+    ItemEdit {
+        start: char_at(text, range.start, encoding),
+        end: char_at(text, range.end, encoding),
+        text: new.to_owned(),
+    }
+}
+
+/// A completion item with its ranges in chars of `text`; an
+/// `InsertReplaceEdit` gives its insert range.
+fn completion_item(
+    text: RopeSlice<'_>,
+    item: &protocol::CompletionItem,
+    encoding: Encoding,
+) -> CompletionItem {
+    let label_detail = item.label_details.as_ref().and_then(|details| {
+        let joined = [details.detail.as_deref(), details.description.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        (!joined.is_empty()).then_some(joined)
+    });
+    CompletionItem {
+        label: item.label.clone(),
+        kind: item.kind.and_then(|kind| u32::try_from(kind).ok()),
+        label_detail,
+        detail: item.detail.clone(),
+        documentation: item.documentation.as_ref().map(documentation),
+        deprecated: item.deprecated == Some(true)
+            || item.tags.as_ref().is_some_and(|tags| tags.contains(&1)),
+        preselect: item.preselect == Some(true),
+        sort_text: item.sort_text.clone(),
+        filter_text: item.filter_text.clone(),
+        insert_text: item.insert_text.clone(),
+        snippet: item.insert_text_format == Some(2),
+        edit: item.text_edit.as_ref().map(|edit| match edit {
+            CompletionTextEdit::Edit(edit) => item_edit(text, edit.range, &edit.new_text, encoding),
+            CompletionTextEdit::InsertReplace(edit) => {
+                item_edit(text, edit.insert, &edit.new_text, encoding)
+            }
+        }),
+        additional: item
+            .additional_text_edits
+            .iter()
+            .flatten()
+            .map(|edit| item_edit(text, edit.range, &edit.new_text, encoding))
+            .collect(),
+    }
+}
+
+fn signature_help(help: &protocol::SignatureHelp) -> SignatureHelp {
+    let index = |n: Option<u32>| n.map(|n| n as usize);
+    SignatureHelp {
+        signatures: help
+            .signatures
+            .iter()
+            .map(|signature| Signature {
+                label: signature.label.clone(),
+                documentation: signature.documentation.as_ref().map(documentation),
+                parameters: signature
+                    .parameters
+                    .iter()
+                    .flatten()
+                    .map(|parameter| Parameter {
+                        label: match &parameter.label {
+                            protocol::ParameterLabel::Text(text) => {
+                                ParameterLabel::Text(text.clone())
+                            }
+                            protocol::ParameterLabel::Offsets([start, end]) => {
+                                ParameterLabel::Offsets(*start, *end)
+                            }
+                        },
+                        documentation: parameter.documentation.as_ref().map(documentation),
+                    })
+                    .collect(),
+                active_parameter: index(signature.active_parameter),
+            })
+            .collect(),
+        active_signature: index(help.active_signature),
+        active_parameter: index(help.active_parameter),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Hover,
+    Completion,
+    Resolve,
+    Signature,
+}
+
+impl Kind {
+    const fn slot(self) -> usize {
+        match self {
+            Self::Hover => 0,
+            Self::Completion => 1,
+            Self::Resolve => 2,
+            Self::Signature => 3,
+        }
+    }
+}
+
+/// A popup request waiting for its answer.
+#[derive(Debug)]
+struct Waiting {
+    kind: Kind,
+    seq: u64,
+    document: DocumentId,
+    /// The text it was made on, for the answer's ranges.
+    text: Option<Rope>,
+}
+
+/// A server task's popup requests: the newest of each kind, the last
+/// completion list for resolving its items and the help shown last.
+#[derive(Debug, Default)]
+struct Asked {
+    waiting: BTreeMap<RequestId, Waiting>,
+    latest: [Option<RequestId>; 4],
+    list: Option<(u64, Vec<protocol::CompletionItem>)>,
+    help: Option<protocol::SignatureHelp>,
+}
+
+impl Asked {
+    /// Remembers a new request of its kind, cancelling the one it
+    /// replaces if still unanswered.
+    fn sent(&mut self, client: &mut Client, id: Option<RequestId>, waiting: Waiting) {
+        let slot = waiting.kind.slot();
+        if let Some(old) = self.latest[slot].take()
+            && self.waiting.remove(&old).is_some()
+        {
+            client.cancel(old);
+        }
+        if let Some(id) = id {
+            self.latest[slot] = Some(id);
+            self.waiting.insert(id, waiting);
+        }
+    }
+
+    /// The editor's answer to a request answered in `event`; the event
+    /// back when it is not an answer.
+    fn answer(
+        &mut self,
+        event: Event,
+        encoding: Encoding,
+        name: &str,
+    ) -> Result<Option<Answer>, Event> {
+        let id = match &event {
+            Event::Hover { id, .. }
+            | Event::Completion { id, .. }
+            | Event::Resolved { id, .. }
+            | Event::SignatureHelp { id, .. }
+            | Event::RequestFailed { id, .. } => *id,
+            _ => return Err(event),
+        };
+        let Some(waiting) = self.waiting.remove(&id) else {
+            return Ok(None);
+        };
+        let slot = waiting.kind.slot();
+        if self.latest[slot] == Some(id) {
+            self.latest[slot] = None;
+        }
+        let Waiting {
+            kind,
+            seq,
+            document,
+            text,
+        } = waiting;
+        Ok(Some(match (kind, event) {
+            (Kind::Hover, Event::Hover { contents, .. }) => Answer::Hover {
+                document,
+                seq,
+                contents: contents.map(doc_of),
+            },
+            (
+                Kind::Completion,
+                Event::Completion {
+                    incomplete, items, ..
+                },
+            ) => {
+                let converted = text.map_or_else(Vec::new, |text| {
+                    items
+                        .iter()
+                        .map(|item| completion_item(text.slice(..), item, encoding))
+                        .collect()
+                });
+                self.list = Some((seq, items));
+                Answer::Completion {
+                    document,
+                    seq,
+                    incomplete,
+                    items: converted,
+                }
+            }
+            (Kind::Resolve, Event::Resolved { item, .. }) => Answer::Resolved {
+                document,
+                seq,
+                detail: item.detail.clone(),
+                documentation: item.documentation.as_ref().map(documentation),
+            },
+            (Kind::Signature, Event::SignatureHelp { help, .. }) => {
+                let converted = help.as_ref().map(signature_help);
+                self.help = help;
+                Answer::Signature {
+                    document,
+                    seq,
+                    help: converted,
+                }
+            }
+            (kind, event) => {
+                if let Event::RequestFailed { message, .. } = &event {
+                    warn!(target: "glyph::lsp", "{name}: {message}");
+                }
+                empty_answer(kind, document, seq)
+            }
+        }))
+    }
+}
+
+fn empty_answer(kind: Kind, document: DocumentId, seq: u64) -> Answer {
+    match kind {
+        Kind::Hover => Answer::Hover {
+            document,
+            seq,
+            contents: None,
+        },
+        Kind::Completion => Answer::Completion {
+            document,
+            seq,
+            incomplete: false,
+            items: Vec::new(),
+        },
+        Kind::Resolve => Answer::Resolved {
+            document,
+            seq,
+            detail: None,
+            documentation: None,
+        },
+        Kind::Signature => Answer::Signature {
+            document,
+            seq,
+            help: None,
+        },
+    }
+}
+
 fn diagnostic(text: RopeSlice<'_>, item: &glyph_lsp::Diagnostic, encoding: Encoding) -> Diagnostic {
     let severity = match item.severity {
         None | Some(glyph_lsp::Severity::Error) => Severity::Error,
@@ -821,6 +1331,14 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
             key: self.key.clone(),
             generation: self.generation,
             event,
+        }));
+    }
+
+    fn deliver_answer(&self, answer: Answer) {
+        self.events.deliver(T::from(LspDone::Answer {
+            key: self.key.clone(),
+            generation: self.generation,
+            answer,
         }));
     }
 
@@ -904,6 +1422,7 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
             initialization_options: self.config.initialization_options.clone(),
         });
         let mut exited = false;
+        let mut asked = Asked::default();
         loop {
             let out = client.outgoing();
             if !out.is_empty() {
@@ -923,13 +1442,18 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
                 Step::Body(Some(body)) => client.receive(&body),
                 Step::Command(None | Some(Command::Shutdown)) => client.shutdown(),
                 Step::Command(Some(command)) => {
-                    apply(&mut client, command);
+                    apply(&mut client, command, &mut asked);
                     Vec::new()
                 }
             };
+            let encoding = core_encoding(client.encoding());
             for event in events {
                 exited |= event == Event::Exited;
-                self.deliver(event);
+                match asked.answer(event, encoding, &self.config.command) {
+                    Ok(Some(answer)) => self.deliver_answer(answer),
+                    Ok(None) => {}
+                    Err(event) => self.deliver(event),
+                }
             }
         }
     }
@@ -960,7 +1484,7 @@ async fn read_bodies(
     }
 }
 
-fn apply(client: &mut Client, command: Command) {
+fn apply(client: &mut Client, command: Command, asked: &mut Asked) {
     match command {
         Command::Open {
             uri,
@@ -978,6 +1502,78 @@ fn apply(client: &mut Client, command: Command) {
         }
         Command::Save { uri } => client.did_save(&uri),
         Command::Close { uri } => client.did_close(&uri),
+        Command::Hover {
+            document,
+            uri,
+            seq,
+            position,
+            text,
+        } => {
+            let id = client.hover(&uri, position);
+            let waiting = Waiting {
+                kind: Kind::Hover,
+                seq,
+                document,
+                text: Some(text),
+            };
+            asked.sent(client, id, waiting);
+        }
+        Command::Completion {
+            document,
+            uri,
+            seq,
+            position,
+            text,
+            trigger,
+        } => {
+            let id = client.completion(&uri, position, trigger);
+            let waiting = Waiting {
+                kind: Kind::Completion,
+                seq,
+                document,
+                text: Some(text),
+            };
+            asked.sent(client, id, waiting);
+        }
+        Command::Resolve {
+            document,
+            seq,
+            list,
+            item,
+        } => {
+            let id = asked
+                .list
+                .as_ref()
+                .filter(|(asked_seq, _)| *asked_seq == list)
+                .and_then(|(_, items)| items.get(item))
+                .and_then(|item| client.resolve(item));
+            let waiting = Waiting {
+                kind: Kind::Resolve,
+                seq,
+                document,
+                text: None,
+            };
+            asked.sent(client, id, waiting);
+        }
+        Command::Signature {
+            document,
+            uri,
+            seq,
+            position,
+            text,
+            trigger,
+            retrigger,
+        } => {
+            let active = if retrigger { asked.help.clone() } else { None };
+            let id = client.signature_help(&uri, position, trigger, active);
+            let waiting = Waiting {
+                kind: Kind::Signature,
+                seq,
+                document,
+                text: Some(text),
+            };
+            asked.sent(client, id, waiting);
+        }
         Command::Shutdown => {}
     }
 }

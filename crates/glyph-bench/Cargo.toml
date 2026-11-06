@@ -45,3 +45,7 @@ harness = false
 [[bench]]
 name = "syntax"
 harness = false
+
+[[bench]]
+name = "popups"
+harness = false

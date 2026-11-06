@@ -55,7 +55,15 @@ shaping pass. `caret` (default `None`) gives the focused view's
 primary cursor rectangle after `render`; `Compositor::caret()` keeps
 the last frame's for the input method's cursor area. Since change 049 `hit`, `text_at`, `text_area` and `scrollbar_top`
 (default `None`) answer [pointer questions](#hit-testing) about the
-last frame. There is no
+last frame. Since change [050](../plans/changes/050-lsp-popups.md)
+`popup_size` gives the columns and rows a popup may take
+(`Compositor::popup_size`, passed to `Editor::set_popup_size`, as the
+picker rows are), and `place(editor, text, view, pos)` the rectangle
+the char `pos` was drawn at in this frame (`Panes`, from the same
+record hit testing uses; `None` out of view). Before each component
+renders, the compositor asks the components before it to place the
+popups' anchors (the hover anchor, the completed word's start, the
+primary cursor) and hands them in `Frame::places`. There is no
 `handle_event` yet: the binary sends keys to `Editor::key`
 ([editing-model.md](editing-model.md#keymap)). The minibuffer's input
 text, cursor and history live in `glyph-editor` too
@@ -120,6 +128,33 @@ minibuffer row below. The line of a view without focus shows only the
 file name with `[+]` and `[RO]` on the left and its own primary
 `line:column` on the right, in `status-inactive-foreground` on
 `status-background`.
+
+### Popup
+
+Change [050](../plans/changes/050-lsp-popups.md). An `Overlay` after
+the minibuffer and before the picker, so pickers lie over it. It draws
+the editor's popups of the focused view only (`Editor::popups()`): the
+hover popup, the completion menu with the selected item's
+documentation beside it, and the signature box, each a box of 1 px
+`popup-border` around `popup-background` with 4 px padding and its
+lines on top. A box goes below the anchor's line, above it when there
+is no room below (the side with more room when neither fits), its text
+starting at the anchor's left edge, pushed left to stay in the window;
+at most 80 cells wide and 60 % of the window high (the room
+`popup_size` reports, which the editor wraps and scrolls to). An
+anchor out of view draws nothing. The menu sits under the cursor line
+at the word's start, as wide as `Menu::width` (kind, label and detail,
+at most 60 cells); a row is the two-letter kind dimmed, the label with
+the matched chars in `picker-match` (dimmed when deprecated) and the
+detail dimmed at the right, cut with `…`; the selected row is on the
+selection color. The documentation box (wrapped at 60 cells) goes
+right of the menu, else left, else is not drawn. The signature box
+goes above the cursor line, below when the menu went above. Markup
+roles map to colors: headings `markup-heading`, code `markup-code`,
+links `markup-link`, emphasis `mark`, dimmed text
+`status-inactive-foreground`, severities their colors, the active
+parameter `signature-active`, fence highlights the syntax table
+(`foreground` for a name it lacks). Cells are chars, as in the picker.
 
 ### Panes
 
@@ -263,6 +298,7 @@ it costs no shaping and lands on the pixels shown.
 - `Picker`: `Hit::Picker` over its box while a picker is open, which
   takes the pointer from what is under it; elsewhere it lets the
   panes answer.
+- `Popup`: `Hit::Popup` over any box it drew (change 050).
 - `Minibuffer`: `Hit::Minibuffer` over its row.
 - `Panes`: `render` keeps each pane's rects, view, document, version
   and top line, its rows among the frame's shaped lines and its thumb.
@@ -296,7 +332,7 @@ over a 4K frame of two panes costs about 6 µs (`glyph-bench`
 | `StatusBar` | One view's status line: mode, file, search hit count, position, language, encoding; file and position when unfocused |
 | `Minibuffer` | Prompt line with input, or the message |
 | `Picker` | Fuzzy list over the panes: files and buffers (change 037), commands (change 038); symbols later |
-| `Popup` | Hover, completion, signature help, positioned at a document point |
+| `Popup` | Hover with diagnostics, the completion menu and its documentation, signature help, anchored at a document position (change 050) |
 | `TabBar` | One tab per open document over the panes (change 046); click shows, middle click closes (change 049) |
 
 Splits are the editor's layout tree, drawn by `Panes` (change 039).
@@ -314,7 +350,9 @@ foreground of unfocused views and the split separator (change 039),
 the four diagnostic
 severities (`Theme::severity`, change 034), line numbers, the current
 line's number, mark signs, the scrollbar thumb unfocused and focused
-and its search hit ticks (change 046), and `syntax`, highlight
+and its search hit ticks (change 046), the popup box and border, the
+markup heading, code and link colors and the active signature
+parameter (change 050), and `syntax`, highlight
 names to text colors. `Theme::syntax_color(name)` takes the longest
 dotted prefix the table has (`function.method`, else `function`);
 `None` draws the foreground. The binary converts

@@ -1,5 +1,6 @@
 mod command;
 pub mod commands;
+pub mod completion;
 mod cursor;
 mod diagnostic;
 mod document;
@@ -11,6 +12,7 @@ mod jump;
 mod keymap;
 mod layout;
 mod line;
+pub mod markup;
 mod mode;
 mod motion;
 mod mouse;
@@ -18,12 +20,14 @@ mod object;
 mod pairs;
 pub mod path_text;
 pub mod picker;
+pub mod popup;
 mod prompt;
 mod register;
 mod request;
 mod search;
 mod select;
 mod session;
+pub mod signature;
 mod surround;
 mod sync;
 mod tag;
@@ -31,6 +35,7 @@ mod typed;
 mod view;
 
 pub use command::{Command, Context, Invocation, Registry};
+pub use completion::CompletionItem;
 pub use cursor::{cursor_position, grapheme_column};
 pub use diagnostic::{Diagnostic, Severity};
 pub use document::{
@@ -43,10 +48,15 @@ pub use input::{INSERT_REGISTER, KeyPress, MAX_COUNT, Pending, REGISTER_PREFIX};
 pub use jump::{JUMP_LIMIT, JumpList, Spot, Where};
 pub use keymap::{Keymap, Lookup};
 pub use layout::{Area, Axis, Direction, Gaps, Layout};
+pub use markup::{Markup, MarkupRow, Role, RoleSpan};
 pub use mode::Mode;
 pub use mouse::{ClickKind, Unit};
 pub use picker::{
     CommandEntry, Item, Items, Picker, PickerId, PickerKind, RANK_CAP, Ranked, Row, Run, Target,
+};
+pub use popup::{
+    CompletionSettings, CompletionTrigger, Doc, HoverPopup, MENU_CELLS, MENU_ROWS, Menu, Popups,
+    ServerFeatures, SignaturePopup, SignatureTrigger,
 };
 pub use prompt::{HISTORY_LEN, Prompt, PromptKind, SearchKind, TagAction};
 pub use register::{

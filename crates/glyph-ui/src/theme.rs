@@ -31,6 +31,12 @@ pub struct Theme {
     pub scrollbar: Rgba,
     pub scrollbar_focused: Rgba,
     pub scrollbar_hit: Rgba,
+    pub popup_background: Rgba,
+    pub popup_border: Rgba,
+    pub markup_heading: Rgba,
+    pub markup_code: Rgba,
+    pub markup_link: Rgba,
+    pub signature_active: Rgba,
     /// Highlight names such as `function.method` to text colors.
     pub syntax: BTreeMap<String, Rgba>,
 }
@@ -87,6 +93,12 @@ impl Default for Theme {
             scrollbar: Rgba::new(0x6c, 0x70, 0x86, 0x66),
             scrollbar_focused: Rgba::new(0x93, 0x99, 0xb2, 0x99),
             scrollbar_hit: Rgba::rgb(0xf9, 0xe2, 0xaf),
+            popup_background: Rgba::rgb(0x18, 0x18, 0x25),
+            popup_border: Rgba::rgb(0x45, 0x47, 0x5a),
+            markup_heading: Rgba::rgb(0x89, 0xb4, 0xfa),
+            markup_code: Rgba::rgb(0xfa, 0xb3, 0x87),
+            markup_link: Rgba::rgb(0x74, 0xc7, 0xec),
+            signature_active: Rgba::rgb(0xf9, 0xe2, 0xaf),
             syntax: BTreeMap::new(),
         }
     }

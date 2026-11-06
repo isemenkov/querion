@@ -164,6 +164,63 @@ impl TryFrom<i64> for ScrollLines {
     }
 }
 
+pub const TRIGGER_LEN_MIN: u8 = 1;
+pub const TRIGGER_LEN_MAX: u8 = 10;
+
+/// Word chars before the cursor that start completion, within
+/// `TRIGGER_LEN_MIN..=TRIGGER_LEN_MAX`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "i64")]
+pub struct TriggerLen(u8);
+
+impl TriggerLen {
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl TryFrom<i64> for TriggerLen {
+    type Error = String;
+
+    fn try_from(value: i64) -> Result<Self, String> {
+        u8::try_from(value)
+            .ok()
+            .filter(|len| (TRIGGER_LEN_MIN..=TRIGGER_LEN_MAX).contains(len))
+            .map(Self)
+            .ok_or_else(|| {
+                format!("must be between {TRIGGER_LEN_MIN} and {TRIGGER_LEN_MAX}, got {value}")
+            })
+    }
+}
+
+pub const COMPLETION_DELAY_MAX: u16 = 2000;
+
+/// Milliseconds without a key before completion asks, at most
+/// `COMPLETION_DELAY_MAX`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "i64")]
+pub struct CompletionDelay(u16);
+
+impl CompletionDelay {
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl TryFrom<i64> for CompletionDelay {
+    type Error = String;
+
+    fn try_from(value: i64) -> Result<Self, String> {
+        u16::try_from(value)
+            .ok()
+            .filter(|delay| *delay <= COMPLETION_DELAY_MAX)
+            .map(Self)
+            .ok_or_else(|| format!("must be between 0 and {COMPLETION_DELAY_MAX}, got {value}"))
+    }
+}
+
 /// The colors the UI draws with; the defaults are Catppuccin Mocha.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Colors {
@@ -200,6 +257,18 @@ pub struct Colors {
     pub scrollbar_focused: Color,
     /// Search hit ticks on the scrollbar.
     pub scrollbar_hit: Color,
+    /// The box of a popup.
+    pub popup_background: Color,
+    /// The line around a popup's box.
+    pub popup_border: Color,
+    /// Headings in hover text and documentation.
+    pub markup_heading: Color,
+    /// Code in hover text and documentation.
+    pub markup_code: Color,
+    /// Links in hover text and documentation.
+    pub markup_link: Color,
+    /// The active parameter of a signature.
+    pub signature_active: Color,
 }
 
 impl Default for Colors {
@@ -228,6 +297,12 @@ impl Default for Colors {
             scrollbar: Color::rgba(0x6c, 0x70, 0x86, 0x66),
             scrollbar_focused: Color::rgba(0x93, 0x99, 0xb2, 0x99),
             scrollbar_hit: Color::rgb(0xf9, 0xe2, 0xaf),
+            popup_background: Color::rgb(0x18, 0x18, 0x25),
+            popup_border: Color::rgb(0x45, 0x47, 0x5a),
+            markup_heading: Color::rgb(0x89, 0xb4, 0xfa),
+            markup_code: Color::rgb(0xfa, 0xb3, 0x87),
+            markup_link: Color::rgb(0x74, 0xc7, 0xec),
+            signature_active: Color::rgb(0xf9, 0xe2, 0xaf),
         }
     }
 }
@@ -251,6 +326,13 @@ pub struct Config {
     pub mouse: bool,
     /// Lines one wheel notch scrolls.
     pub scroll_lines: u8,
+    /// Whether typing in insert mode asks the language server for
+    /// completions by itself.
+    pub auto_completion: bool,
+    /// Word chars before the cursor that start completion.
+    pub completion_trigger_len: u8,
+    /// Milliseconds without a key before completion asks.
+    pub completion_delay: u16,
     /// Whether a start without a file brings back the project's last
     /// layout.
     pub restore_session: bool,
@@ -274,6 +356,9 @@ impl Config {
             auto_pairs: true,
             mouse: true,
             scroll_lines: 3,
+            auto_completion: true,
+            completion_trigger_len: 2,
+            completion_delay: 250,
             restore_session: true,
             line_numbers: LineNumbers::Absolute,
             tab_bar: TabBar::Multiple,
@@ -302,6 +387,9 @@ pub struct UserConfig {
     pub auto_pairs: Option<bool>,
     pub mouse: Option<bool>,
     pub scroll_lines: Option<ScrollLines>,
+    pub auto_completion: Option<bool>,
+    pub completion_trigger_len: Option<TriggerLen>,
+    pub completion_delay: Option<CompletionDelay>,
     pub restore_session: Option<bool>,
     pub line_numbers: Option<LineNumbers>,
     pub tab_bar: Option<TabBar>,
@@ -338,6 +426,12 @@ pub struct UserColors {
     pub scrollbar: Option<Color>,
     pub scrollbar_focused: Option<Color>,
     pub scrollbar_hit: Option<Color>,
+    pub popup_background: Option<Color>,
+    pub popup_border: Option<Color>,
+    pub markup_heading: Option<Color>,
+    pub markup_code: Option<Color>,
+    pub markup_link: Option<Color>,
+    pub signature_active: Option<Color>,
 }
 
 impl UserColors {
@@ -371,6 +465,12 @@ impl UserColors {
             scrollbar: self.scrollbar.unwrap_or(below.scrollbar),
             scrollbar_focused: self.scrollbar_focused.unwrap_or(below.scrollbar_focused),
             scrollbar_hit: self.scrollbar_hit.unwrap_or(below.scrollbar_hit),
+            popup_background: self.popup_background.unwrap_or(below.popup_background),
+            popup_border: self.popup_border.unwrap_or(below.popup_border),
+            markup_heading: self.markup_heading.unwrap_or(below.markup_heading),
+            markup_code: self.markup_code.unwrap_or(below.markup_code),
+            markup_link: self.markup_link.unwrap_or(below.markup_link),
+            signature_active: self.signature_active.unwrap_or(below.signature_active),
         }
     }
 }
@@ -417,6 +517,13 @@ impl UserConfig {
             scroll_lines: self
                 .scroll_lines
                 .map_or(below.scroll_lines, ScrollLines::get),
+            auto_completion: self.auto_completion.unwrap_or(below.auto_completion),
+            completion_trigger_len: self
+                .completion_trigger_len
+                .map_or(below.completion_trigger_len, TriggerLen::get),
+            completion_delay: self
+                .completion_delay
+                .map_or(below.completion_delay, CompletionDelay::get),
             restore_session: self.restore_session.unwrap_or(below.restore_session),
             line_numbers: self.line_numbers.unwrap_or(below.line_numbers),
             tab_bar: self.tab_bar.unwrap_or(below.tab_bar),
@@ -493,8 +600,8 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `restore-session`, `line-numbers`, `tab-bar`, `theme`, `colors`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `line-numbers`, `tab-bar`, `theme`, `colors`, `experimental`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {
@@ -973,6 +1080,56 @@ mod tests {
                 "{FILE}:1: scroll-lines: invalid type: floating point `2.5`, expected i64"
             ))
         );
+    }
+
+    #[test]
+    fn completion_keys_have_their_ranges() {
+        let defaults = Config::defaults();
+        assert!(defaults.auto_completion);
+        assert_eq!(
+            (defaults.completion_trigger_len, defaults.completion_delay),
+            (2, 250)
+        );
+        let user =
+            parse("auto-completion = false\ncompletion-trigger-len = 10\ncompletion-delay = 0\n");
+        assert_eq!(
+            user.map(|user| {
+                let config = user.apply(&defaults);
+                (
+                    config.auto_completion,
+                    config.completion_trigger_len,
+                    config.completion_delay,
+                )
+            }),
+            Ok((false, 10, 0))
+        );
+        assert_eq!(
+            parse("completion-delay = 2000\n").map(|user| user.apply(&defaults).completion_delay),
+            Ok(2000)
+        );
+        for (source, error) in [
+            (
+                "completion-trigger-len = 0",
+                "completion-trigger-len: must be between 1 and 10, got 0",
+            ),
+            (
+                "completion-trigger-len = 11",
+                "completion-trigger-len: must be between 1 and 10, got 11",
+            ),
+            (
+                "completion-delay = 2001",
+                "completion-delay: must be between 0 and 2000, got 2001",
+            ),
+            (
+                "completion-delay = -1",
+                "completion-delay: must be between 0 and 2000, got -1",
+            ),
+        ] {
+            assert_eq!(
+                parse(&format!("{source}\n")),
+                Err(format!("{FILE}:1: {error}"))
+            );
+        }
     }
 
     #[test]

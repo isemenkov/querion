@@ -1,0 +1,338 @@
+#[allow(dead_code)]
+mod common;
+
+use std::time::Instant;
+
+use common::Case;
+use glyph_core::Selection;
+use glyph_core::position::Encoding;
+use glyph_editor::completion::TextEdit;
+use glyph_editor::signature::{Parameter, ParameterLabel, Signature, SignatureHelp};
+use glyph_editor::{CompletionItem, Diagnostic, Doc, Mode, Request, ServerFeatures, Severity};
+use glyph_render::Rect;
+use glyph_ui::{Hit, Theme};
+use insta::assert_snapshot;
+
+/// The popups' layer: after the tab bar, the panes and the minibuffer.
+const LAYER: usize = 3;
+
+fn served(text: &str, size: (f32, f32)) -> Case {
+    let mut case = Case::sized(text, Some("main.rs"), size).with_popups();
+    let doc = case.editor.focused_view().document();
+    case.editor
+        .sync(doc, Encoding::Utf16)
+        .unwrap_or_else(|err| panic!("{err}"));
+    case.editor
+        .set_server_features(
+            doc,
+            ServerFeatures {
+                hover: true,
+                completion: Some(vec![".".to_owned()]),
+                resolve: false,
+                signature: Some((vec!["(".to_owned()], Vec::new())),
+            },
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    case
+}
+
+fn at(mut case: Case, pos: usize) -> Case {
+    let view = case.editor.focused();
+    case.editor
+        .set_selection(view, Selection::point(pos))
+        .unwrap_or_else(|err| panic!("{err}"));
+    case.scene(true);
+    case
+}
+
+fn borders(case: &mut Case) -> Vec<Rect> {
+    case.boxes(LAYER, Theme::default().popup_border)
+}
+
+fn caret(case: &mut Case) -> Rect {
+    let caret = case.caret().unwrap_or_else(|| panic!("no caret"));
+    let parts: Vec<f32> = caret
+        .split(' ')
+        .map(|part| part.parse().unwrap_or_else(|err| panic!("{err}")))
+        .collect();
+    Rect::new(parts[0], parts[1], parts[2], parts[3])
+}
+
+/// The request the editor made last, as its seq.
+fn last_seq(case: &mut Case) -> u64 {
+    case.editor
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::Hover { seq, .. }
+            | Request::Completion { seq, .. }
+            | Request::SignatureHelp { seq, .. } => Some(seq),
+            _ => None,
+        })
+        .next_back()
+        .unwrap_or_else(|| panic!("nothing asked"))
+}
+
+fn hover(mut case: Case, text: &str) -> Case {
+    case = case.keys("space k");
+    let seq = last_seq(&mut case);
+    let doc = case.editor.focused_view().document();
+    let doc_text = Doc {
+        markdown: true,
+        text: text.to_owned(),
+    };
+    assert!(case.editor.hover_result(doc, seq, Some(doc_text)));
+    case
+}
+
+fn menu(mut case: Case, items: Vec<CompletionItem>) -> Case {
+    case = case.mode(Mode::Insert).keys("C-x");
+    let seq = last_seq(&mut case);
+    let doc = case.editor.focused_view().document();
+    assert!(
+        case.editor
+            .completion_result(doc, seq, false, items, Instant::now())
+    );
+    case
+}
+
+fn item(label: &str, kind: u32, detail: Option<&str>) -> CompletionItem {
+    CompletionItem {
+        label: label.to_owned(),
+        kind: Some(kind),
+        detail: detail.map(str::to_owned),
+        ..CompletionItem::default()
+    }
+}
+
+const CODE: &str = "fn main() {\n    body();\n}\n";
+
+#[test]
+fn hover_below_the_cursor_with_its_diagnostics() {
+    let mut case = at(served(CODE, common::SIZE), 16);
+    let doc = case.editor.focused_view().document();
+    case.editor
+        .set_diagnostics(
+            doc,
+            vec![Diagnostic {
+                start: 16,
+                end: 20,
+                severity: Severity::Error,
+                message: "cannot find `body`".to_owned(),
+                source: Some("rustc".to_owned()),
+                code: Some("E0425".to_owned()),
+            }],
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut case = hover(case, "```rust\nfn body()\n```\n\nRuns the *body*.");
+    let cursor = caret(&mut case);
+    let boxes = borders(&mut case);
+    assert_eq!(boxes.len(), 1);
+    assert!(
+        (boxes[0].y - (cursor.y + cursor.height)).abs() < 0.01,
+        "{boxes:?} {cursor:?}"
+    );
+    assert_snapshot!(case.layer(LAYER));
+}
+
+#[test]
+fn hover_flips_above_at_the_bottom_row() {
+    let text = (0..30)
+        .map(|n| format!("line {n}\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    let end = text.chars().count() - 1;
+    let case = at(served(&text, common::SIZE), end);
+    let mut case = hover(case, "one\n\ntwo");
+    let cursor = caret(&mut case);
+    let boxes = borders(&mut case);
+    assert_eq!(boxes.len(), 1);
+    assert!(
+        (boxes[0].y + boxes[0].height - cursor.y).abs() < 0.01,
+        "{boxes:?} {cursor:?}"
+    );
+}
+
+#[test]
+fn hover_is_pushed_left_at_the_right_edge() {
+    let line = "x".repeat(40);
+    let case = at(served(&format!("{line}\n"), common::SIZE), 39);
+    let mut case = hover(case, "a hover text that is fairly long");
+    let boxes = borders(&mut case);
+    assert_eq!(boxes.len(), 1);
+    let right = boxes[0].x + boxes[0].width;
+    assert!((right - common::SIZE.0).abs() < 0.01, "{boxes:?}");
+}
+
+#[test]
+fn a_scrolled_hover_shows_its_later_rows() {
+    let text = (1..=20)
+        .map(|n| format!("row {n}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let case = at(served(CODE, common::SIZE), 0);
+    let mut case = hover(case, &text);
+    let before = case.layer(LAYER);
+    let mut case = case.keys("C-d");
+    let after = case.layer(LAYER);
+    assert!(before.contains("\"row 1\""), "{before}");
+    assert!(!after.contains("\"row 1\""), "{after}");
+    assert!(after.contains("\"row 3\""), "{after}");
+}
+
+#[test]
+fn completion_rows_with_matched_chars_and_cut_details() {
+    let case = at(served("fn a() {\n    it\n}\n", (500.0, 300.0)), 15);
+    let mut case = menu(
+        case,
+        vec![
+            item("iter", 2, Some("fn(&self) -> Iter<'_, T>")),
+            item(
+                "into_iter",
+                2,
+                Some("fn(self) -> IntoIter<T, A> where A: Allocator + a very long tail"),
+            ),
+            CompletionItem {
+                deprecated: true,
+                ..item("item_old", 3, None)
+            },
+            item("len", 2, None),
+        ],
+    );
+    assert_snapshot!(case.layer(LAYER));
+}
+
+#[test]
+fn the_doc_box_goes_right_then_left_then_nowhere() {
+    let documented = |label: &str| CompletionItem {
+        documentation: Some(Doc {
+            markdown: false,
+            text: "Some documentation of this item.".to_owned(),
+        }),
+        ..item(label, 3, None)
+    };
+    let mut left = at(served("ab\n", (600.0, 300.0)), 0);
+    left = menu(left, vec![documented("abc")]);
+    let boxes = borders(&mut left);
+    assert_eq!(boxes.len(), 2, "{boxes:?}");
+    assert!(
+        boxes[1].x >= boxes[0].x + boxes[0].width - 0.01,
+        "{boxes:?}"
+    );
+    let line = format!("{}ab\n", " ".repeat(60));
+    let mut right = at(served(&line, (600.0, 300.0)), 60);
+    right = menu(right, vec![documented("abc")]);
+    let boxes = borders(&mut right);
+    assert_eq!(boxes.len(), 2, "{boxes:?}");
+    assert!(
+        boxes[1].x + boxes[1].width <= boxes[0].x + 0.01,
+        "{boxes:?}"
+    );
+    let mut narrow = at(served("ab\n", (200.0, 300.0)), 0);
+    narrow = menu(narrow, vec![documented("abc")]);
+    assert_eq!(borders(&mut narrow).len(), 1);
+}
+
+#[test]
+fn signature_above_with_the_menu_below() {
+    let case = at(served("\n\n\nfn a() {\n    f\n}\n", (500.0, 300.0)), 17);
+    let mut case = case.mode(Mode::Insert);
+    case.editor
+        .insert_text("(", Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    let seq = last_seq(&mut case);
+    let doc = case.editor.focused_view().document();
+    let help = SignatureHelp {
+        signatures: vec![Signature {
+            label: "fn f(a: u8, b: u8)".to_owned(),
+            documentation: None,
+            parameters: vec![
+                Parameter {
+                    label: ParameterLabel::Offsets(5, 10),
+                    documentation: None,
+                },
+                Parameter {
+                    label: ParameterLabel::Offsets(12, 17),
+                    documentation: None,
+                },
+            ],
+            active_parameter: None,
+        }],
+        active_signature: None,
+        active_parameter: Some(1),
+    };
+    assert!(case.editor.signature_result(doc, seq, Some(help)));
+    let mut case = menu(case, vec![item("alpha", 6, None), item("beta", 6, None)]);
+    let cursor = caret(&mut case);
+    let boxes = borders(&mut case);
+    assert_eq!(boxes.len(), 2, "{boxes:?}");
+    assert!(
+        boxes[0].y >= cursor.y + cursor.height - 0.01,
+        "menu {boxes:?}"
+    );
+    assert!(
+        boxes[1].y + boxes[1].height <= cursor.y + 0.01,
+        "signature {boxes:?}"
+    );
+    assert_snapshot!(case.layer(LAYER));
+}
+
+#[test]
+fn an_anchor_scrolled_out_of_view_draws_nothing() {
+    let text = (0..40)
+        .map(|n| format!("line {n}\n"))
+        .collect::<Vec<_>>()
+        .concat();
+    let case = at(served(&text, common::SIZE), 0);
+    let mut case = hover(case, "docs");
+    assert_eq!(borders(&mut case).len(), 1);
+    let view = case.editor.focused();
+    case.editor
+        .scroll_view_to(view, 20)
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(case.editor.popups().hover().is_some());
+    assert_eq!(borders(&mut case), []);
+}
+
+#[test]
+fn popups_take_the_pointer_and_the_picker_lies_over_them() {
+    let case = at(served(CODE, common::SIZE), 0);
+    let mut case = hover(case, "docs here");
+    let boxes = borders(&mut case);
+    let inside = (boxes[0].x + 4.0, boxes[0].y + 4.0);
+    assert_eq!(case.hit(inside), Hit::Popup);
+    let below = (boxes[0].x + 4.0, boxes[0].y + boxes[0].height + 2.0);
+    assert_ne!(case.hit(below), Hit::Popup);
+    let mut menu_case = menu(
+        at(served("ab\n", common::SIZE), 2),
+        vec![item("abc", 3, None)],
+    );
+    let boxes = borders(&mut menu_case);
+    assert_eq!(
+        menu_case.hit((boxes[0].x + 2.0, boxes[0].y + 2.0)),
+        Hit::Popup
+    );
+    let mut picked = at(served(CODE, common::SIZE), 0).with_picker();
+    picked = hover(picked, "docs");
+    picked = picked.keys("space f");
+    let scene = picked.scene(true);
+    assert_eq!(scene.layers.len(), 5);
+    assert_ne!(scene.layers[LAYER + 1].under, []);
+}
+
+#[test]
+fn additional_edit_items_render_like_others() {
+    let case = at(served("x\n", common::SIZE), 1);
+    let mut case = menu(
+        case,
+        vec![CompletionItem {
+            additional: vec![TextEdit {
+                start: 0,
+                end: 0,
+                text: "use x;\n".to_owned(),
+            }],
+            ..item("xy", 22, Some("struct"))
+        }],
+    );
+    assert_eq!(borders(&mut case).len(), 2, "the menu and its detail");
+}

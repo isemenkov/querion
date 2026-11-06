@@ -1,9 +1,9 @@
 use std::ops::Range;
 
-use glyph_editor::{Editor, ViewId};
+use glyph_editor::{Editor, ViewId, cursor_position};
 use glyph_render::{Layer, Rect, Scene, ShapeStats, TextSystem};
 
-use crate::component::{Component, Frame, Options, Size, Viewport};
+use crate::component::{Component, Frame, Options, Places, Size, Viewport};
 use crate::hit::Hit;
 use crate::lines::{Lines, Shaped};
 use crate::theme::Theme;
@@ -104,6 +104,58 @@ impl Compositor {
             .find_map(|(component, area)| component.picker_rows(area, &frame))
     }
 
+    /// The columns and rows a popup may take in this layout, if a
+    /// component draws the popups.
+    #[must_use]
+    pub fn popup_size(
+        &self,
+        editor: &Editor,
+        text: &TextSystem,
+        input: FrameInput,
+    ) -> Option<(usize, usize)> {
+        let frame = frame_for(&self.theme, self.options, text, input);
+        self.components
+            .iter()
+            .zip(self.layout(editor, &frame))
+            .find_map(|(component, area)| component.popup_size(area, &frame))
+    }
+
+    /// Where the components before `upto` drew the popups' anchors.
+    fn places(&self, editor: &Editor, text: &TextSystem, upto: usize) -> Places {
+        let popups = editor.popups();
+        if !popups.is_open() {
+            return Places::default();
+        }
+        let view = editor.focused();
+        let ask = |pos: usize| {
+            self.components[..upto]
+                .iter()
+                .find_map(|component| component.place(editor, text, view, pos))
+        };
+        let cursor = editor.view(view).ok().and_then(|v| {
+            let doc = editor.document(v.document()).ok()?;
+            Some(cursor_position(
+                doc.text().slice(..),
+                v.selection().primary(),
+            ))
+        });
+        Places {
+            hover: popups
+                .hover()
+                .filter(|hover| hover.view() == view)
+                .and_then(|hover| ask(hover.anchor())),
+            menu: popups
+                .menu()
+                .filter(|menu| menu.view() == view)
+                .and_then(|menu| ask(menu.anchor())),
+            cursor: popups
+                .signature()
+                .filter(|signature| signature.view() == view)
+                .and(cursor)
+                .and_then(ask),
+        }
+    }
+
     /// Lays out, collects every component's lines, shapes them in one
     /// `TextSystem::shape_visible` call and renders one layer per
     /// component.
@@ -119,14 +171,20 @@ impl Compositor {
         }
         self.stats = text.shape_visible(self.lines.iter());
         let mut caret = None;
+        let text = &*text;
         let layers = self
             .components
             .iter()
             .zip(&areas)
             .zip(&self.ranges)
-            .map(|((component, &area), range)| {
+            .enumerate()
+            .map(|(n, ((component, &area), range))| {
                 let mut layer = Layer::default();
                 let shaped = Shaped::new(text, range.clone());
+                let frame = Frame {
+                    places: self.places(editor, text, n),
+                    ..frame
+                };
                 component.render(editor, area, &frame, &shaped, &mut layer);
                 if caret.is_none() {
                     caret = component.caret(editor, area, &frame, &shaped);
@@ -215,6 +273,7 @@ fn frame_for<'a>(
         cursor_visible: input.cursor_visible,
         theme,
         options,
+        places: Places::default(),
     }
 }
 

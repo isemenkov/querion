@@ -35,6 +35,8 @@ pub enum Hit {
     Minibuffer,
     /// The picker's box, which takes the pointer from what is under it.
     Picker,
+    /// A popup's box, over the panes.
+    Popup,
     /// Nothing that takes the pointer: a separator, empty space, or a
     /// pane drawn before its text or top line changed.
     None,

@@ -351,7 +351,86 @@ is in [lsp.md](lsp.md).
   gutter, `Editor::diagnostic_at_cursor()` (the most severe one
   covering the primary cursor) for the minibuffer.
 - **Commands.** `goto_next_diagnostic` / `goto_prev_diagnostic` and
-  `:lsp-restart` (below).
+  `:lsp-restart` (below); `hover`, `completion` and `signature_help`
+  ([popups](#popups)).
+
+## Popups
+
+Change [050](../plans/changes/050-lsp-popups.md); the server side is
+in [lsp.md](lsp.md), the boxes in [ui.md](ui.md#popup). The editor
+keeps every popup's state (`Editor::popups()`), so keys, stale answers
+and wrapping are tested without a window.
+
+- **Requests.** `Request::Hover`, `Completion`, `Resolve` and
+  `SignatureHelp` carry the document, its version, a sequence number,
+  the primary cursor as an LSP position in the synced encoding and the
+  rope it was made on; a `DidChange` for edits before it goes first.
+  Only a synced document whose server has the feature asks
+  (`Editor::set_server_features`, cleared by `unsync`). An answer
+  whose sequence is not the latest of its kind is dropped; hover and
+  signature answers also when the document changed since.
+- **Markup** (`glyph_editor::markup`). Markdown (`pulldown-cmark`, with
+  tables) or plain text, parsed once per answer into blocks: paragraphs,
+  headings, nested lists hanging under their text, quotes behind `│ `,
+  rules, tables as cells joined by two spaces, code fences highlighted
+  by `glyph-syntax` when their info string names a language of
+  `languages.toml` by name or file type (other code in the code role),
+  HTML as text. `Markup::rows(width)` lays them out in cells (one char,
+  one cell, cut on grapheme boundaries): prose wraps at spaces, a word
+  wider than the row is cut by grapheme, code is cut with `…`, a rule
+  is as wide as the widest other row; the rows of the last width are
+  cached. Rows carry role spans (heading, code, link, emphasis, dim,
+  severity, active parameter, highlight name); the UI picks colors.
+  `Editor::set_popup_size(columns, rows)` gives the room.
+- **Hover** (`hover`, `space k`, normal and select mode). The popup
+  shows the diagnostics covering the primary cursor at once, most
+  severe first, each its severity, full message and `(source code)`;
+  the server's documentation comes after a rule when it arrives.
+  Without diagnostics it opens with the answer; with neither the
+  message `no hover information`. `C-d` / `C-u` scroll half a box; any
+  other key closes it and then does what it does; an edit closes it.
+- **Completion** (insert mode). With `auto-completion` on, typing a
+  server trigger character asks at once; a word char with at least
+  `completion-trigger-len` word chars before the cursor asks after
+  `completion-delay` without another key (`Editor::deadline` /
+  `tick`); `completion` (`C-x`) asks at once. Only the primary cursor
+  asks. The answer's items are ranked against the text from the first
+  item's edit start (else the word start) to the cursor with
+  `nucleo-matcher` (fuzzy atoms), by score, then sort text (an order
+  computed once per answer), then server order, preselected items
+  first while the filter is empty; no match closes the menu. A list
+  marked incomplete is asked again on each typed word char, its rows
+  kept and filtered until the answer. Keys while the menu is open:
+  `down` / `C-n`, `up` / `C-p` select (wrapping), `tab` accepts, `ret`
+  accepts only after a row was chosen with a key (else it closes the
+  menu and inserts the line break), `esc` closes it and leaves insert
+  mode; other keys close or refilter it and do what they do. The
+  cursor leaving the word, leaving insert mode, an undo, a click or a
+  change from another view closes it. The selected item's detail and
+  documentation are asked with `completionItem/resolve` 100 ms after
+  the selection settles when it has none and the server resolves.
+- **Late answers.** While a completion is asked or open, every
+  transaction from its view that edits only inside its word (typing,
+  `backspace`) is composed into a `ChangeSet` from the request's text
+  to the current one and the word start mapped through it; anything
+  else drops it. Item ranges are chars of the request's text, mapped
+  through that change set on accept.
+- **Accept.** One transaction, in the insert's undo step: the item's
+  edit from its mapped start to the primary cursor (so chars typed
+  while the answer was on its way are replaced), else `insertText` or
+  the label over the word; the same at every other cursor whose text
+  before it equals the primary's replaced text (Helix); the additional
+  edits (imports) where they overlap none. Snippet text is made plain
+  (tabstops dropped, placeholders and variables by their default, a
+  choice by its first option, the cursor at `$0`, else at the end).
+- **Signature help** (insert mode). A server trigger character asks;
+  while shown, a retrigger character or any other edit asks again as a
+  retrigger. The box shows the active signature's label with the active
+  parameter (a string's first match, or offsets in code units of the
+  synced encoding), `n/m` with several, then the signature's and the
+  parameter's documentation. `A-n` / `A-p` step through signatures,
+  wrapping; `esc`, leaving insert mode or a null answer close it.
+  `signature_help` asks by hand (no default key).
 
 ## Mouse
 
@@ -538,6 +617,7 @@ key bindings are in the [keymap](#keymap) section.
 | `expand_selection` | Each range becomes the smallest named syntax node strictly containing it (an equal node gives way to its parent); the selections it replaced are kept in the view while the selection stays the one it left and the text does not change (change [033](../plans/changes/033-syntax-text-objects.md)). Without a grammar: `no syntax tree for this file`; before the first parse: `the syntax tree is not ready yet`; an edited tree waiting for its re-parse is used as it is | steps |
 | `shrink_selection` | Back to the selection the last expand replaced; without one, each range becomes the first named child inside it of the smallest node covering it. Same errors | steps |
 | `select_textobject_inner`, `select_textobject_around` | Wait for a character, then select the [text object](#text-objects) around each range; ranges without one stay, and when no range has one: `no <object> here`; another character: `unknown text object: <c>` | |
+| `hover`, `completion`, `signature_help` | The hover popup at the primary cursor; ask for completion now; ask for signature help now (the last two in insert mode only; [popups](#popups), change [050](../plans/changes/050-lsp-popups.md)) | |
 | `surround_add`, `surround_delete`, `surround_replace` | Wait for a character (replace for two), then wrap each range in its pair, delete the pair around each range, or replace it with the second character's ([surround](#surround)) | delete, replace: the count-th pair |
 
 Split commands (change [039](../plans/changes/039-splits.md),
@@ -1191,7 +1271,8 @@ until the next key completes or cancels them.
 
 Built-in bindings (`crates/glyph-config/src/default_keymap.toml`); a
 test checks they resolve against `Editor::with_builtin_commands()` and
-that every built-in command but `insert_register` (read by input) has
+that every built-in command but `insert_register` (read by input),
+`save_selection`, `buffer_close` and `signature_help` has
 one (registry commands also run from the `:` line by name):
 
 | Mode | Keys | Command |
@@ -1228,6 +1309,7 @@ one (registry commands also run from the `:` line by name):
 | normal | `C-o` / `C-i`, `tab` | `jump_backward` / `jump_forward` ([jumps and marks](#jumps-and-marks), change [044](../plans/changes/044-marks-and-jump-list.md)) |
 | normal | `M` / `'` | `set_mark` / `goto_mark` |
 | normal | `space j` / `space '` | `jump_picker` / `marks_picker` |
+| normal | `space k` | `hover` ([popups](#popups), change [050](../plans/changes/050-lsp-popups.md)) |
 | normal | `g n` / `g p` | `buffer_next` / `buffer_previous` ([tabs](#tabs), change 046, Helix's keys) |
 | normal | `C-w v` / `C-w s` | `vsplit` / `hsplit` ([splits](#splits), change [039](../plans/changes/039-splits.md)); each `C-w` row also with the second key held with `C-` (`C-w C-v`) |
 | normal | `C-w q`, `C-w o`, `C-w w` | `wclose`, `wonly`, `rotate_view` |
@@ -1240,6 +1322,7 @@ one (registry commands also run from the `:` line by name):
 | insert | `ret` | `insert_newline` |
 | insert | `left` `down` `up` `right` | `move_char_left`, `move_line_down`, `move_line_up`, `move_char_right` |
 | insert | `home` / `end` | `goto_line_start` / `goto_line_end` |
+| insert | `C-x` | `completion` |
 | select | every normal binding, then `v` | `normal_mode` |
 
 Motion keys follow Helix; `f` and `t` search past the line end, as in

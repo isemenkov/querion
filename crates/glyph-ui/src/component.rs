@@ -34,6 +34,16 @@ pub struct Options {
     pub tab_bar: TabBarMode,
 }
 
+/// Where the panes drew the popups' anchors in this frame, for the
+/// components after them: the hover anchor, the start of the word being
+/// completed, the primary cursor. `None` for an anchor out of view.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Places {
+    pub hover: Option<Rect>,
+    pub menu: Option<Rect>,
+    pub cursor: Option<Rect>,
+}
+
 /// What every component sees of the frame being built.
 #[derive(Debug, Clone, Copy)]
 pub struct Frame<'a> {
@@ -44,6 +54,8 @@ pub struct Frame<'a> {
     pub cursor_visible: bool,
     pub theme: &'a Theme,
     pub options: Options,
+    /// Empty until a component that draws the anchors rendered.
+    pub places: Places,
 }
 
 /// A view's text area in whole lines and cells, for
@@ -89,6 +101,25 @@ pub trait Component: fmt::Debug {
     /// How many picker rows fit `area`, for `Editor::set_picker_height`,
     /// if this component draws the picker.
     fn picker_rows(&self, _area: Rect, _frame: &Frame<'_>) -> Option<usize> {
+        None
+    }
+
+    /// The columns and rows a popup may take in `area`, for
+    /// `Editor::set_popup_size`, if this component draws the popups.
+    fn popup_size(&self, _area: Rect, _frame: &Frame<'_>) -> Option<(usize, usize)> {
+        None
+    }
+
+    /// Where the char `pos` of `view`'s text was drawn in this frame,
+    /// one cell wide and a line high; `None` when this component does
+    /// not show it or it is out of view.
+    fn place(
+        &self,
+        _editor: &Editor,
+        _text: &TextSystem,
+        _view: ViewId,
+        _pos: usize,
+    ) -> Option<Rect> {
         None
     }
 

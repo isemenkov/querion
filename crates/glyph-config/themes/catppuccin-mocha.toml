@@ -24,6 +24,12 @@ mark = "#cba6f7"
 scrollbar = "#6c708666"
 scrollbar-focused = "#9399b299"
 scrollbar-hit = "#f9e2af"
+popup-background = "#181825"
+popup-border = "#45475a"
+markup-heading = "#89b4fa"
+markup-code = "#fab387"
+markup-link = "#74c7ec"
+signature-active = "#f9e2af"
 
 [syntax]
 attribute = "#f9e2af"

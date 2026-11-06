@@ -1,0 +1,1392 @@
+//! The popups a language server's answers fill: hover with the
+//! diagnostics under the cursor, the completion menu and signature help.
+//! Each request carries a sequence number; an answer that is not the
+//! latest of its kind is dropped, as are hover and signature answers
+//! for a changed text. A completion answer survives typing inside the
+//! word it was asked in: its ranges are mapped through the changes since.
+
+use std::time::{Duration, Instant};
+
+use glyph_config::{Key, KeyCode, Languages, Modifiers};
+use glyph_core::grapheme::snap_to_grapheme_next;
+use glyph_core::position::Encoding as PositionEncoding;
+use glyph_core::{Assoc, ChangeSet, Operation, Range, Transaction};
+
+use crate::command::{Command, Context};
+use crate::commands;
+use crate::completion::{self, CompletionItem, is_word, word_start};
+use crate::cursor;
+use crate::document::DocumentId;
+use crate::editor::Editor;
+use crate::error::EditorError;
+use crate::input::KeyPress;
+use crate::markup::{Markup, Role};
+use crate::mode::Mode;
+use crate::motion::{Class, class_of};
+use crate::request::Request;
+use crate::signature::SignatureHelp;
+use crate::sync;
+use crate::view::ViewId;
+
+pub(crate) const BUILTIN: [Command; 3] = [
+    Command {
+        name: "hover",
+        doc: "Show the diagnostics and the language server's documentation under the cursor.",
+        run: hover,
+    },
+    Command {
+        name: "completion",
+        doc: "Ask the language server for completions at the cursor. Insert mode only.",
+        run: completion,
+    },
+    Command {
+        name: "signature_help",
+        doc: "Show the signature of the call around the cursor. Insert mode only.",
+        run: signature_help,
+    },
+];
+
+/// Rows the completion menu shows at most.
+pub const MENU_ROWS: usize = 10;
+/// Cells the completion menu is wide at most.
+pub const MENU_CELLS: usize = 60;
+const RESOLVE_DELAY: Duration = Duration::from_millis(100);
+
+/// Hover text or documentation as a server sent it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Doc {
+    pub markdown: bool,
+    pub text: String,
+}
+
+impl Doc {
+    #[must_use]
+    pub fn markup(&self, languages: &Languages) -> Markup {
+        if self.markdown {
+            Markup::markdown(&self.text, languages)
+        } else {
+            Markup::plain(&self.text)
+        }
+    }
+}
+
+/// What a document's language server answers beyond sync.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ServerFeatures {
+    pub hover: bool,
+    /// Trigger strings, when the server completes.
+    pub completion: Option<Vec<String>>,
+    pub resolve: bool,
+    /// Trigger and retrigger strings, when the server has signature help.
+    pub signature: Option<(Vec<String>, Vec<String>)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompletionTrigger {
+    Invoked,
+    Character(String),
+    /// Again, for a list the server marked incomplete.
+    Incomplete,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignatureTrigger {
+    Invoked,
+    Character(String),
+    ContentChange,
+}
+
+/// When completion asks by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompletionSettings {
+    pub auto: bool,
+    /// Word chars before the cursor needed to ask.
+    pub trigger_len: usize,
+    /// Time without another key before asking.
+    pub delay: Duration,
+}
+
+impl Default for CompletionSettings {
+    fn default() -> Self {
+        Self {
+            auto: true,
+            trigger_len: 2,
+            delay: Duration::from_millis(250),
+        }
+    }
+}
+
+/// The hover popup: the diagnostics under the cursor, then the server's
+/// documentation once it comes.
+#[derive(Debug, Clone)]
+pub struct HoverPopup {
+    view: ViewId,
+    document: DocumentId,
+    anchor: usize,
+    markup: Markup,
+    diagnostics: bool,
+    scroll: usize,
+}
+
+impl HoverPopup {
+    #[must_use]
+    pub const fn view(&self) -> ViewId {
+        self.view
+    }
+
+    /// The char the popup is anchored at.
+    #[must_use]
+    pub const fn anchor(&self) -> usize {
+        self.anchor
+    }
+
+    #[must_use]
+    pub const fn markup(&self) -> &Markup {
+        &self.markup
+    }
+
+    /// The first row shown.
+    #[must_use]
+    pub const fn scroll(&self) -> usize {
+        self.scroll
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Asking {
+    seq: u64,
+    view: ViewId,
+    document: DocumentId,
+    /// Where the word asked for starts in the text now.
+    start: usize,
+    /// From the text the request was made on to the text now.
+    since: ChangeSet,
+    incomplete: bool,
+}
+
+/// The completion menu.
+#[derive(Debug, Clone)]
+pub struct Menu {
+    view: ViewId,
+    document: DocumentId,
+    seq: u64,
+    start: usize,
+    since: ChangeSet,
+    items: Vec<CompletionItem>,
+    /// Each item's place by sort text.
+    order: Vec<u32>,
+    incomplete: bool,
+    /// Indices into `items`, best first.
+    ranked: Vec<usize>,
+    query: String,
+    selected: usize,
+    /// Whether a key chose the selected row.
+    chosen: bool,
+    scroll: usize,
+    width: usize,
+    doc: Option<Markup>,
+    version: u64,
+}
+
+impl Menu {
+    #[must_use]
+    pub const fn view(&self) -> ViewId {
+        self.view
+    }
+
+    /// The char the menu's left edge is at: the start of the word.
+    #[must_use]
+    pub const fn anchor(&self) -> usize {
+        self.start
+    }
+
+    /// The matching items.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.ranked.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.ranked.is_empty()
+    }
+
+    #[must_use]
+    pub const fn selected(&self) -> usize {
+        self.selected
+    }
+
+    #[must_use]
+    pub const fn scroll(&self) -> usize {
+        self.scroll
+    }
+
+    /// The text the items are filtered with.
+    #[must_use]
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// The `n`th matching item.
+    #[must_use]
+    pub fn item(&self, n: usize) -> Option<&CompletionItem> {
+        self.ranked.get(n).and_then(|&i| self.items.get(i))
+    }
+
+    /// Cells of the widest row: kind, label and detail, at most
+    /// `MENU_CELLS`.
+    #[must_use]
+    pub const fn width(&self) -> usize {
+        self.width
+    }
+
+    /// The selected item's detail and documentation.
+    #[must_use]
+    pub const fn doc(&self) -> Option<&Markup> {
+        self.doc.as_ref()
+    }
+
+    /// Where the filter starts: the first item's edit, else the word.
+    fn query_start(&self) -> usize {
+        self.items
+            .first()
+            .and_then(|item| item.edit.as_ref())
+            .map_or(self.start, |edit| {
+                self.since.map_pos(edit.start, Assoc::Before)
+            })
+    }
+
+    fn refilter(&mut self, query: String) {
+        self.ranked = completion::rank(&self.items, &self.order, &query);
+        self.query = query;
+        self.selected = 0;
+        self.scroll = 0;
+        self.chosen = false;
+        self.width = self
+            .ranked
+            .iter()
+            .filter_map(|&n| self.items.get(n))
+            .map(|item| {
+                let detail = item.shown_detail().map_or(0, |d| d.chars().count() + 1);
+                3 + item.label.chars().count() + detail
+            })
+            .max()
+            .unwrap_or(0)
+            .min(MENU_CELLS);
+    }
+
+    fn step(&mut self, forward: bool, rows: usize) {
+        let len = self.ranked.len();
+        if len == 0 {
+            return;
+        }
+        self.selected = if forward {
+            (self.selected + 1) % len
+        } else {
+            (self.selected + len - 1) % len
+        };
+        self.chosen = true;
+        let rows = rows.max(1);
+        if self.selected < self.scroll {
+            self.scroll = self.selected;
+        } else if self.selected >= self.scroll + rows {
+            self.scroll = self.selected + 1 - rows;
+        }
+    }
+}
+
+/// The signature help box.
+#[derive(Debug, Clone)]
+pub struct SignaturePopup {
+    view: ViewId,
+    document: DocumentId,
+    help: SignatureHelp,
+    active: usize,
+    markup: Markup,
+}
+
+impl SignaturePopup {
+    #[must_use]
+    pub const fn view(&self) -> ViewId {
+        self.view
+    }
+
+    #[must_use]
+    pub const fn markup(&self) -> &Markup {
+        &self.markup
+    }
+
+    #[must_use]
+    pub const fn help(&self) -> &SignatureHelp {
+        &self.help
+    }
+
+    /// The signature shown.
+    #[must_use]
+    pub const fn active(&self) -> usize {
+        self.active
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SignatureAsk {
+    seq: u64,
+    document: DocumentId,
+    version: u64,
+    view: ViewId,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct HoverAsk {
+    seq: u64,
+    document: DocumentId,
+    version: u64,
+}
+
+/// Every popup and the requests waiting for answers.
+#[derive(Debug, Default)]
+pub struct Popups {
+    seq: u64,
+    settings: CompletionSettings,
+    /// Columns and rows a popup may take.
+    size: (usize, usize),
+    hover: Option<HoverPopup>,
+    hover_ask: Option<HoverAsk>,
+    menu: Option<Menu>,
+    asking: Option<Asking>,
+    /// When a delayed completion request is due, for the view and
+    /// document it was typed in.
+    due: Option<(Instant, ViewId, DocumentId)>,
+    resolve_due: Option<Instant>,
+    resolving: Option<(u64, u64, usize)>,
+    signature: Option<SignaturePopup>,
+    signature_ask: Option<SignatureAsk>,
+}
+
+impl Popups {
+    #[must_use]
+    pub const fn hover(&self) -> Option<&HoverPopup> {
+        self.hover.as_ref()
+    }
+
+    #[must_use]
+    pub const fn menu(&self) -> Option<&Menu> {
+        self.menu.as_ref()
+    }
+
+    #[must_use]
+    pub const fn signature(&self) -> Option<&SignaturePopup> {
+        self.signature.as_ref()
+    }
+
+    /// The columns and rows a popup may take, as last set.
+    #[must_use]
+    pub const fn size(&self) -> (usize, usize) {
+        self.size
+    }
+
+    /// Rows the menu shows.
+    #[must_use]
+    pub fn menu_rows(&self) -> usize {
+        MENU_ROWS.min(self.size.1.max(1))
+    }
+
+    #[must_use]
+    pub const fn settings(&self) -> CompletionSettings {
+        self.settings
+    }
+
+    /// Whether anything is shown.
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        self.hover.is_some() || self.menu.is_some() || self.signature.is_some()
+    }
+
+    fn next_seq(&mut self) -> u64 {
+        self.seq += 1;
+        self.seq
+    }
+
+    fn close_completion(&mut self) {
+        self.menu = None;
+        self.asking = None;
+        self.due = None;
+        self.resolve_due = None;
+        self.resolving = None;
+    }
+
+    fn close_signature(&mut self) {
+        self.signature = None;
+        self.signature_ask = None;
+    }
+
+    fn close_hover(&mut self) {
+        self.hover = None;
+        self.hover_ask = None;
+    }
+
+    fn hover_rows(&self) -> usize {
+        self.hover
+            .as_ref()
+            .map_or(0, |hover| hover.markup.rows(self.size.0).len())
+    }
+
+    fn clamp_hover(&mut self) {
+        let total = self.hover_rows();
+        let shown = total.min(self.size.1);
+        if let Some(hover) = &mut self.hover {
+            hover.scroll = hover.scroll.min(total - shown);
+        }
+    }
+}
+
+/// Whether the changes edit inside `start..=end` and nowhere across its
+/// edges: typing and deleting inside the word.
+fn edits_within(changes: &ChangeSet, start: usize, end: usize) -> bool {
+    let mut pos = 0;
+    let mut inside = false;
+    for op in changes.ops() {
+        let span = match op {
+            Operation::Retain(n) => {
+                pos += n;
+                continue;
+            }
+            Operation::Delete(n) => {
+                let span = (pos, pos + n);
+                pos += n;
+                span
+            }
+            Operation::Insert(_) => (pos, pos),
+        };
+        if span.0 >= start && span.1 <= end {
+            inside = true;
+        } else if span.0 < end && start < span.1 {
+            return false;
+        }
+    }
+    inside
+}
+
+fn is_key(press: &KeyPress, code: KeyCode, mods: Modifiers) -> bool {
+    let key = Key::new(code, mods);
+    press.key == key || press.fallback == Some(key)
+}
+
+impl Editor {
+    #[must_use]
+    pub const fn popups(&self) -> &Popups {
+        &self.popups
+    }
+
+    /// The columns and rows a popup may take, from the layout; markup is
+    /// wrapped to the columns and the hover scroll kept inside the rows.
+    pub fn set_popup_size(&mut self, columns: usize, rows: usize) {
+        self.popups.size = (columns, rows);
+        self.popups.clamp_hover();
+    }
+
+    pub const fn set_completion_settings(&mut self, settings: CompletionSettings) {
+        self.popups.settings = settings;
+    }
+
+    /// What the document's server answers; set once it runs, cleared by
+    /// `unsync`.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownDocument`.
+    pub fn set_server_features(
+        &mut self,
+        document: DocumentId,
+        features: ServerFeatures,
+    ) -> Result<(), EditorError> {
+        self.documents
+            .get_mut(&document)
+            .ok_or(EditorError::UnknownDocument(document))?
+            .features = Some(features);
+        Ok(())
+    }
+
+    /// Scrolls the hover popup, or else the completion menu's rows, by
+    /// `lines`, as the wheel over it does; false when nothing moved.
+    pub fn scroll_popup(&mut self, lines: isize) -> bool {
+        let (columns, rows) = self.popups.size;
+        if let Some(hover) = &mut self.popups.hover {
+            let total = hover.markup.rows(columns).len();
+            let max = total - total.min(rows);
+            let scroll = hover.scroll.saturating_add_signed(lines).min(max);
+            let moved = scroll != hover.scroll;
+            hover.scroll = scroll;
+            return moved;
+        }
+        let shown = self.popups.menu_rows();
+        if let Some(menu) = &mut self.popups.menu {
+            let max = menu.len() - menu.len().min(shown);
+            let scroll = menu.scroll.saturating_add_signed(lines).min(max);
+            let moved = scroll != menu.scroll;
+            menu.scroll = scroll;
+            return moved;
+        }
+        false
+    }
+
+    /// Closes every popup; answers still on their way are dropped.
+    pub fn close_popups(&mut self) {
+        self.popups.close_hover();
+        self.popups.close_completion();
+        self.popups.close_signature();
+    }
+
+    /// When `tick` has something to do: a delayed completion request or
+    /// the selected item's documentation.
+    #[must_use]
+    pub fn deadline(&self) -> Option<Instant> {
+        [
+            self.popups.due.map(|(at, _, _)| at),
+            self.popups.resolve_due,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// Asks for what is due at `now`.
+    pub fn tick(&mut self, now: Instant) {
+        if let Some((at, view, document)) = self.popups.due
+            && at <= now
+        {
+            self.popups.due = None;
+            let focused = self.focused_view();
+            if view == self.focused && focused.document() == document && self.mode == Mode::Insert {
+                self.ask_completion(CompletionTrigger::Invoked);
+            }
+        }
+        if self.popups.resolve_due.is_some_and(|at| at <= now) {
+            self.popups.resolve_due = None;
+            self.ask_resolve();
+        }
+    }
+
+    fn features(&self, document: DocumentId) -> Option<(&ServerFeatures, PositionEncoding)> {
+        let doc = self.documents.get(&document)?;
+        Some((doc.features.as_ref()?, doc.synced.as_ref()?.encoding))
+    }
+
+    fn primary_cursor(&self) -> usize {
+        let view = self.focused_view();
+        cursor::cursor_position(
+            self.focused_document().text().slice(..),
+            view.selection().primary(),
+        )
+    }
+
+    /// The hover popup at the primary cursor: the diagnostics there at
+    /// once, the server's documentation when it comes.
+    pub(crate) fn open_hover(&mut self) {
+        self.popups.close_hover();
+        let view = self.focused;
+        let document = self.focused_view().document();
+        let pos = self.primary_cursor();
+        let doc = self.focused_document();
+        let mut covering: Vec<_> = doc
+            .diagnostics()
+            .iter()
+            .filter(|item| item.covers(pos))
+            .collect();
+        covering.sort_by_key(|item| item.severity);
+        let mut markup = Markup::default();
+        for item in &covering {
+            let mut pieces = vec![
+                (
+                    item.severity.name().to_owned(),
+                    Role::Severity(item.severity),
+                ),
+                (": ".to_owned(), Role::Text),
+                (item.message.clone(), Role::Text),
+            ];
+            let origin: Vec<&str> = [item.source.as_deref(), item.code.as_deref()]
+                .into_iter()
+                .flatten()
+                .collect();
+            if !origin.is_empty() {
+                pieces.push((format!(" ({})", origin.join(" ")), Role::Dim));
+            }
+            markup.push_paragraph(pieces);
+        }
+        let diagnostics = !markup.is_empty();
+        let asked = match self.features(document) {
+            Some((features, encoding)) if features.hover => Some(encoding),
+            _ => None,
+        };
+        if let Some(encoding) = asked {
+            self.flush_changes(document);
+            let seq = self.popups.next_seq();
+            let doc = self.focused_document();
+            let text = doc.text().clone();
+            let version = doc.version();
+            self.popups.hover_ask = Some(HoverAsk {
+                seq,
+                document,
+                version,
+            });
+            self.requests.push(Request::Hover {
+                document,
+                version,
+                seq,
+                position: sync::position(text.slice(..), pos, encoding),
+                text,
+            });
+        } else if !diagnostics {
+            self.set_message("no hover information");
+            return;
+        }
+        if diagnostics {
+            self.popups.hover = Some(HoverPopup {
+                view,
+                document,
+                anchor: pos,
+                markup,
+                diagnostics,
+                scroll: 0,
+            });
+        }
+    }
+
+    /// The answer to `Request::Hover`; dropped unless it is the latest
+    /// one asked and the text is unchanged. True when taken.
+    pub fn hover_result(&mut self, document: DocumentId, seq: u64, contents: Option<Doc>) -> bool {
+        let Some(ask) = self.popups.hover_ask else {
+            return false;
+        };
+        if ask.seq != seq || ask.document != document || !self.is_current(document, ask.version) {
+            return false;
+        }
+        self.popups.hover_ask = None;
+        let contents = contents.map(|doc| doc.markup(&self.languages));
+        let contents = contents.filter(|markup| !markup.is_empty());
+        match (&mut self.popups.hover, contents) {
+            (Some(hover), Some(contents)) => {
+                if hover.diagnostics {
+                    hover.markup.push_rule();
+                }
+                hover.markup.append(contents);
+            }
+            (None, Some(markup)) => {
+                if self.focused_view().document() != document {
+                    return true;
+                }
+                let anchor = self.primary_cursor();
+                self.popups.hover = Some(HoverPopup {
+                    view: self.focused,
+                    document,
+                    anchor,
+                    markup,
+                    diagnostics: false,
+                    scroll: 0,
+                });
+            }
+            (Some(_), None) => {}
+            (None, None) => self.set_message("no hover information"),
+        }
+        self.popups.clamp_hover();
+        true
+    }
+
+    /// Asks the focused document's server for completion at the primary
+    /// cursor; nothing outside insert mode or without completion.
+    pub(crate) fn ask_completion(&mut self, trigger: CompletionTrigger) {
+        if self.mode != Mode::Insert {
+            return;
+        }
+        let view = self.focused;
+        let document = self.focused_view().document();
+        let Some((features, encoding)) = self.features(document) else {
+            return;
+        };
+        if features.completion.is_none() {
+            return;
+        }
+        let pos = self.primary_cursor();
+        let text = self.focused_document().text().clone();
+        let incomplete = trigger == CompletionTrigger::Incomplete;
+        let start = match (&self.popups.menu, &self.popups.asking) {
+            (Some(menu), _) if incomplete => menu.start,
+            (_, Some(asking)) if incomplete => asking.start,
+            _ => word_start(text.slice(..), pos),
+        };
+        if !incomplete {
+            self.popups.menu = None;
+        }
+        self.flush_changes(document);
+        let seq = self.popups.next_seq();
+        let version = self.focused_document().version();
+        self.popups.due = None;
+        self.popups.asking = Some(Asking {
+            seq,
+            view,
+            document,
+            start,
+            since: ChangeSet::identity(text.len_chars()),
+            incomplete,
+        });
+        self.requests.push(Request::Completion {
+            document,
+            version,
+            seq,
+            position: sync::position(text.slice(..), pos, encoding),
+            text,
+            trigger,
+        });
+    }
+
+    /// The answer to `Request::Completion`; dropped unless it is the
+    /// latest asked and the cursor is still in the word. True when taken.
+    pub fn completion_result(
+        &mut self,
+        document: DocumentId,
+        seq: u64,
+        incomplete: bool,
+        items: Vec<CompletionItem>,
+        now: Instant,
+    ) -> bool {
+        let Some(asking) = self
+            .popups
+            .asking
+            .take_if(|a| a.seq == seq && a.document == document)
+        else {
+            return false;
+        };
+        if items.is_empty() {
+            self.popups.close_completion();
+            return true;
+        }
+        let mut menu = Menu {
+            view: asking.view,
+            document,
+            seq,
+            start: asking.start,
+            since: asking.since,
+            order: completion::sort_order(&items),
+            items,
+            incomplete,
+            ranked: Vec::new(),
+            query: String::new(),
+            selected: 0,
+            chosen: false,
+            scroll: 0,
+            width: 0,
+            doc: None,
+            version: 0,
+        };
+        let kept = self
+            .popups
+            .menu
+            .as_ref()
+            .filter(|_| asking.incomplete)
+            .map(|old| (old.selected, old.scroll));
+        menu.version = u64::MAX;
+        self.popups.menu = Some(menu);
+        self.refilter_menu();
+        if let (Some((selected, scroll)), Some(menu)) = (kept, &mut self.popups.menu)
+            && selected < menu.len()
+        {
+            menu.selected = selected;
+            menu.scroll = scroll.min(selected);
+        }
+        self.selected_changed(now);
+        true
+    }
+
+    /// The menu filtered by the text from its query start to the cursor;
+    /// closed when that is no word or nothing matches.
+    fn refilter_menu(&mut self) {
+        let Some(menu) = &self.popups.menu else {
+            return;
+        };
+        let version = self.focused_document().version();
+        if menu.version == version {
+            return;
+        }
+        let text = self.focused_document().text().slice(..);
+        let pos = self.primary_cursor();
+        let start = menu.query_start();
+        let from = start.min(pos);
+        let query: String = text.slice(from..pos).chars().collect();
+        let Some(menu) = &mut self.popups.menu else {
+            return;
+        };
+        menu.version = version;
+        menu.refilter(query);
+        if menu.is_empty() {
+            self.popups.close_completion();
+        } else {
+            self.refresh_doc();
+        }
+    }
+
+    fn refresh_doc(&mut self) {
+        let languages = &self.languages;
+        if let Some(menu) = &mut self.popups.menu {
+            menu.doc = menu.item(menu.selected).and_then(|item| {
+                let mut markup = Markup::default();
+                if let Some(detail) = item.detail.as_deref().filter(|d| !d.is_empty()) {
+                    markup.push_paragraph(vec![(detail.to_owned(), Role::Code)]);
+                }
+                if let Some(doc) = &item.documentation {
+                    markup.append(doc.markup(languages));
+                }
+                (!markup.is_empty()).then_some(markup)
+            });
+        }
+    }
+
+    fn selected_changed(&mut self, now: Instant) {
+        self.refresh_doc();
+        self.popups.resolving = None;
+        let Some(menu) = &self.popups.menu else {
+            return;
+        };
+        let resolves = self
+            .features(menu.document)
+            .is_some_and(|(features, _)| features.resolve);
+        let undocumented = menu
+            .item(menu.selected)
+            .is_some_and(|item| item.documentation.is_none());
+        self.popups.resolve_due = (resolves && undocumented).then_some(now + RESOLVE_DELAY);
+    }
+
+    fn ask_resolve(&mut self) {
+        let Some(menu) = &self.popups.menu else {
+            return;
+        };
+        let Some(&item) = menu.ranked.get(menu.selected) else {
+            return;
+        };
+        let (document, list) = (menu.document, menu.seq);
+        let seq = self.popups.next_seq();
+        self.popups.resolving = Some((seq, list, item));
+        self.requests.push(Request::Resolve {
+            document,
+            seq,
+            list,
+            item,
+        });
+    }
+
+    /// The answer to `Request::Resolve`: the item's detail and
+    /// documentation, where given. True when taken.
+    pub fn resolve_result(
+        &mut self,
+        document: DocumentId,
+        seq: u64,
+        detail: Option<String>,
+        documentation: Option<Doc>,
+    ) -> bool {
+        let Some((asked, list, index)) = self.popups.resolving else {
+            return false;
+        };
+        let Some(menu) = &mut self.popups.menu else {
+            return false;
+        };
+        if asked != seq || menu.seq != list || menu.document != document {
+            return false;
+        }
+        self.popups.resolving = None;
+        if let Some(item) = menu.items.get_mut(index) {
+            if detail.is_some() {
+                item.detail = detail;
+            }
+            if documentation.is_some() {
+                item.documentation = documentation;
+            }
+        }
+        self.refresh_doc();
+        true
+    }
+
+    /// Asks for signature help at the primary cursor, passing the help
+    /// shown now when `retrigger`.
+    pub(crate) fn ask_signature(&mut self, trigger: SignatureTrigger) {
+        if self.mode != Mode::Insert {
+            return;
+        }
+        let view = self.focused;
+        let document = self.focused_view().document();
+        let Some((features, encoding)) = self.features(document) else {
+            return;
+        };
+        if features.signature.is_none() {
+            return;
+        }
+        self.flush_changes(document);
+        let pos = self.primary_cursor();
+        let doc = self.focused_document();
+        let (text, version) = (doc.text().clone(), doc.version());
+        let retrigger = self.popups.signature.is_some();
+        let seq = self.popups.next_seq();
+        self.popups.signature_ask = Some(SignatureAsk {
+            seq,
+            document,
+            version,
+            view,
+        });
+        self.requests.push(Request::SignatureHelp {
+            document,
+            version,
+            seq,
+            position: sync::position(text.slice(..), pos, encoding),
+            text,
+            trigger,
+            retrigger,
+        });
+    }
+
+    /// The answer to `Request::SignatureHelp`; dropped unless it is the
+    /// latest asked and the text is unchanged; `None` closes the box.
+    /// True when taken.
+    pub fn signature_result(
+        &mut self,
+        document: DocumentId,
+        seq: u64,
+        help: Option<SignatureHelp>,
+    ) -> bool {
+        let Some(ask) = self.popups.signature_ask else {
+            return false;
+        };
+        if ask.seq != seq || ask.document != document || !self.is_current(document, ask.version) {
+            return false;
+        }
+        self.popups.signature_ask = None;
+        let help = help.filter(|help| !help.signatures.is_empty());
+        let Some(help) = help else {
+            self.popups.signature = None;
+            return true;
+        };
+        if self.mode != Mode::Insert || self.focused != ask.view {
+            return true;
+        }
+        let active = help
+            .active_signature
+            .unwrap_or(0)
+            .min(help.signatures.len() - 1);
+        self.popups.signature = Some(SignaturePopup {
+            view: ask.view,
+            document,
+            markup: Markup::default(),
+            help,
+            active,
+        });
+        self.refresh_signature();
+        true
+    }
+
+    fn refresh_signature(&mut self) {
+        let Some(signature) = &self.popups.signature else {
+            return;
+        };
+        let encoding = self
+            .documents
+            .get(&signature.document)
+            .and_then(|doc| doc.synced.as_ref())
+            .map_or(PositionEncoding::Utf16, |synced| synced.encoding);
+        let markup = signature
+            .help
+            .markup(signature.active, encoding, &self.languages);
+        if let Some(signature) = &mut self.popups.signature {
+            signature.markup = markup;
+        }
+    }
+
+    /// A key a popup takes, before the keymap; `None` lets the keymap
+    /// have it, after closing what the key closes.
+    pub(crate) fn popup_key(
+        &mut self,
+        press: &KeyPress,
+        now: Instant,
+    ) -> Option<Result<(), EditorError>> {
+        if self.popups.hover.is_some() {
+            let down = is_key(press, KeyCode::Char('d'), Modifiers::CTRL);
+            if down || is_key(press, KeyCode::Char('u'), Modifiers::CTRL) {
+                let total = self.popups.hover_rows();
+                let shown = total.min(self.popups.size.1);
+                let half = (shown / 2).max(1);
+                if let Some(hover) = &mut self.popups.hover {
+                    hover.scroll = if down {
+                        (hover.scroll + half).min(total - shown)
+                    } else {
+                        hover.scroll.saturating_sub(half)
+                    };
+                }
+                return Some(Ok(()));
+            }
+            self.popups.close_hover();
+        }
+        if self.mode != Mode::Insert {
+            return None;
+        }
+        if self.popups.menu.is_some() {
+            let rows = self.popups.menu_rows();
+            let next = is_key(press, KeyCode::Down, Modifiers::NONE)
+                || is_key(press, KeyCode::Char('n'), Modifiers::CTRL);
+            let prev = is_key(press, KeyCode::Up, Modifiers::NONE)
+                || is_key(press, KeyCode::Char('p'), Modifiers::CTRL);
+            if next || prev {
+                if let Some(menu) = &mut self.popups.menu {
+                    menu.step(next, rows);
+                }
+                self.selected_changed(now);
+                return Some(Ok(()));
+            }
+            if is_key(press, KeyCode::Tab, Modifiers::NONE) {
+                return Some(self.accept_completion(now));
+            }
+            if is_key(press, KeyCode::Enter, Modifiers::NONE) {
+                if self.popups.menu.as_ref().is_some_and(|menu| menu.chosen) {
+                    return Some(self.accept_completion(now));
+                }
+                self.popups.close_completion();
+                return None;
+            }
+            if is_key(press, KeyCode::Esc, Modifiers::NONE) {
+                self.popups.close_completion();
+            }
+        }
+        if self.popups.signature.is_some() {
+            let next = is_key(press, KeyCode::Char('n'), Modifiers::ALT);
+            if next || is_key(press, KeyCode::Char('p'), Modifiers::ALT) {
+                if let Some(signature) = &mut self.popups.signature {
+                    let len = signature.help.signatures.len();
+                    signature.active = if next {
+                        (signature.active + 1) % len
+                    } else {
+                        (signature.active + len - 1) % len
+                    };
+                }
+                self.refresh_signature();
+                return Some(Ok(()));
+            }
+            if is_key(press, KeyCode::Esc, Modifiers::NONE) {
+                self.popups.close_signature();
+            }
+        }
+        None
+    }
+
+    /// Inserts the selected item at the primary cursor and at every other
+    /// cursor with the same text before it, with its additional edits, in
+    /// the insert's undo step.
+    fn accept_completion(&mut self, now: Instant) -> Result<(), EditorError> {
+        let Some(menu) = self.popups.menu.take() else {
+            return Ok(());
+        };
+        self.popups.close_completion();
+        let Some(item) = menu.item(menu.selected).cloned() else {
+            return Ok(());
+        };
+        let view = self.focused;
+        let text = self.focused_document().text().clone();
+        let slice = text.slice(..);
+        let selection = self.focused_view().selection().clone();
+        let primary = cursor::cursor_position(slice, selection.primary());
+        let start = item
+            .edit
+            .as_ref()
+            .map_or(menu.start, |edit| {
+                menu.since.map_pos(edit.start, Assoc::Before)
+            })
+            .min(primary);
+        let (new_text, offset) = if item.snippet {
+            completion::plain_snippet(item.new_text())
+        } else {
+            (item.new_text().to_owned(), None)
+        };
+        let offset = offset.unwrap_or_else(|| new_text.chars().count());
+        let additional: Vec<completion::TextEdit> = item
+            .additional
+            .iter()
+            .map(|edit| {
+                let start = menu.since.map_pos(edit.start, Assoc::Before);
+                let end = if edit.end == edit.start {
+                    start
+                } else {
+                    menu.since.map_pos(edit.end, Assoc::After)
+                };
+                completion::TextEdit {
+                    start,
+                    end,
+                    text: edit.text.clone(),
+                }
+            })
+            .collect();
+        let cursors: Vec<usize> = selection
+            .iter()
+            .map(|&range| cursor::cursor_position(slice, range))
+            .collect();
+        let (edits, mains) =
+            completion::accept_edits(slice, start, primary, &cursors, &new_text, &additional);
+        let landing: Vec<(usize, usize)> = mains
+            .iter()
+            .filter_map(|&n| edits.get(n).map(|edit| (edit.from, edit.to)))
+            .collect();
+        let changes = ChangeSet::from_edits(text.len_chars(), edits)
+            .map_err(glyph_core::HistoryError::from)?;
+        let after = selection.transform(|range| {
+            let pos = cursor::cursor_position(slice, range);
+            match landing.iter().find(|&&(_, to)| to == pos) {
+                Some(&(from, _)) => Range::point(changes.map_pos(from, Assoc::Before) + offset),
+                None => Range::point(changes.map_pos(pos, Assoc::After)),
+            }
+        });
+        let tx = Transaction::new(changes).with_selection(after);
+        self.apply(view, &tx, now)?;
+        let settled = commands::settle(
+            self.focused_document().text().slice(..),
+            self.focused_view().selection(),
+            self.mode,
+            snap_to_grapheme_next,
+        );
+        if let Some(selection) = settled {
+            self.set_selection(view, selection)?;
+        }
+        Ok(())
+    }
+
+    /// After `text` was typed in insert mode: completion and signature
+    /// help asked for as their triggers say.
+    pub(crate) fn popups_typed(&mut self, text: &str, now: Instant) {
+        let document = self.focused_view().document();
+        let Some((features, _)) = self.features(document) else {
+            return;
+        };
+        let completion = features.completion.clone();
+        let signature = features.signature.clone();
+        let Some(c) = text.chars().last() else {
+            return;
+        };
+        let word = class_of(c) == Class::Word;
+        if let Some(triggers) = completion {
+            let settings = self.popups.settings;
+            let incomplete = self
+                .popups
+                .menu
+                .as_ref()
+                .is_some_and(|menu| menu.incomplete)
+                || self.popups.asking.as_ref().is_some_and(|a| a.incomplete);
+            if triggers.iter().any(|t| t == text) {
+                self.ask_completion(CompletionTrigger::Character(text.to_owned()));
+            } else if word && incomplete {
+                self.ask_completion(CompletionTrigger::Incomplete);
+            } else if word
+                && settings.auto
+                && self.popups.menu.is_none()
+                && self.popups.asking.is_none()
+            {
+                let pos = self.primary_cursor();
+                let start = word_start(self.focused_document().text().slice(..), pos);
+                if pos - start >= settings.trigger_len {
+                    self.popups.due = Some((now + settings.delay, self.focused, document));
+                }
+            } else if !word {
+                self.popups.due = None;
+            }
+        }
+        if let Some((triggers, retriggers)) = signature {
+            if triggers.iter().any(|t| t == text) {
+                self.ask_signature(SignatureTrigger::Character(text.to_owned()));
+            } else if self.popups.signature.is_some() {
+                if retriggers.iter().any(|t| t == text) {
+                    self.ask_signature(SignatureTrigger::Character(text.to_owned()));
+                } else {
+                    self.ask_signature(SignatureTrigger::ContentChange);
+                }
+            }
+        }
+    }
+
+    /// After an insert-mode command other than typing changed the text,
+    /// such as `backspace`.
+    pub(crate) fn popups_edited(&mut self) {
+        let incomplete = self
+            .popups
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.incomplete);
+        if incomplete {
+            self.ask_completion(CompletionTrigger::Incomplete);
+        }
+        if self.popups.signature.is_some() {
+            self.ask_signature(SignatureTrigger::ContentChange);
+        }
+        self.popups.due = None;
+    }
+
+    /// Before `changes` made from `view` land in the document: the
+    /// completion survives typing inside its word, its ranges mapped;
+    /// anything else closes it, as a change closes the hover popup.
+    pub(crate) fn popups_land(&mut self, view: ViewId, document: DocumentId, changes: &ChangeSet) {
+        if changes.is_identity() {
+            return;
+        }
+        if self
+            .popups
+            .hover
+            .as_ref()
+            .is_some_and(|h| h.document == document)
+            || self
+                .popups
+                .hover_ask
+                .is_some_and(|h| h.document == document)
+        {
+            self.popups.close_hover();
+        }
+        let cursor = self.views.get(&view).map(|v| v.selection().primary().head);
+        let ours = |v: ViewId, d: DocumentId| v == view && d == document;
+        let keep = |start: usize| {
+            cursor.is_some_and(|cursor| {
+                self.mode == Mode::Insert && edits_within(changes, start, cursor)
+            })
+        };
+        let asking = self
+            .popups
+            .asking
+            .as_ref()
+            .map(|a| (a.view, a.document, a.start));
+        if let Some((v, d, start)) = asking
+            && d == document
+        {
+            if ours(v, d) && keep(start) {
+                if let Some(asking) = &mut self.popups.asking {
+                    asking.start = changes.map_pos(asking.start, Assoc::Before);
+                    match asking.since.compose(changes) {
+                        Ok(since) => asking.since = since,
+                        Err(_) => self.popups.asking = None,
+                    }
+                }
+            } else {
+                self.popups.close_completion();
+            }
+        }
+        let menu = self
+            .popups
+            .menu
+            .as_ref()
+            .map(|m| (m.view, m.document, m.start));
+        if let Some((v, d, start)) = menu
+            && d == document
+        {
+            if ours(v, d) && keep(start) {
+                if let Some(menu) = &mut self.popups.menu {
+                    menu.start = changes.map_pos(menu.start, Assoc::Before);
+                    match menu.since.compose(changes) {
+                        Ok(since) => menu.since = since,
+                        Err(_) => self.popups.menu = None,
+                    }
+                }
+            } else {
+                self.popups.close_completion();
+            }
+        }
+        if let Some(signature) = &self.popups.signature
+            && signature.document == document
+            && signature.view != view
+        {
+            self.popups.close_signature();
+        }
+    }
+
+    /// After a key, typed text or a command: popups whose view lost focus
+    /// or whose mode ended close, the completion closes once the cursor
+    /// left its word and is filtered by what is typed now.
+    pub(crate) fn settle_popups(&mut self) {
+        if self
+            .popups
+            .hover
+            .as_ref()
+            .is_some_and(|hover| hover.view != self.focused)
+        {
+            self.popups.close_hover();
+        }
+        if self.mode != Mode::Insert {
+            self.popups.close_completion();
+            self.popups.close_signature();
+            return;
+        }
+        if self
+            .popups
+            .signature
+            .as_ref()
+            .is_some_and(|s| s.view != self.focused)
+        {
+            self.popups.close_signature();
+        }
+        let focused = (self.focused, self.focused_view().document());
+        let pos = self.primary_cursor();
+        let text = self.focused_document().text().slice(..);
+        let in_word = |view: ViewId, document: DocumentId, start: usize| {
+            (view, document) == focused && start <= pos && is_word(text, start, pos)
+        };
+        let asking_ok = self
+            .popups
+            .asking
+            .as_ref()
+            .is_none_or(|a| in_word(a.view, a.document, a.start));
+        let menu_ok = self
+            .popups
+            .menu
+            .as_ref()
+            .is_none_or(|m| in_word(m.view, m.document, m.start));
+        if !asking_ok || !menu_ok {
+            self.popups.close_completion();
+            return;
+        }
+        self.refilter_menu();
+    }
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn hover(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().open_hover();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn completion(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().ask_completion(CompletionTrigger::Invoked);
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn signature_help(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().ask_signature(SignatureTrigger::Invoked);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn changes(len: usize, edits: Vec<glyph_core::Edit>) -> ChangeSet {
+        ChangeSet::from_edits(len, edits).unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    #[test]
+    fn edits_inside_the_word_are_typing() {
+        use glyph_core::Edit;
+        assert!(edits_within(&changes(10, vec![Edit::insert(5, "x")]), 3, 5));
+        assert!(edits_within(&changes(10, vec![Edit::delete(4, 5)]), 3, 5));
+        assert!(edits_within(&changes(10, vec![Edit::insert(3, "x")]), 3, 3));
+        assert!(!edits_within(&changes(10, vec![Edit::delete(2, 3)]), 3, 5));
+        assert!(!edits_within(&changes(10, vec![Edit::delete(2, 4)]), 3, 5));
+        assert!(!edits_within(
+            &changes(10, vec![Edit::insert(8, "x")]),
+            3,
+            5
+        ));
+        assert!(edits_within(
+            &changes(10, vec![Edit::insert(5, "x"), Edit::insert(8, "x")]),
+            3,
+            5
+        ));
+        assert!(!edits_within(&changes(10, vec![Edit::delete(4, 7)]), 3, 5));
+    }
+}

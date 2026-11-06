@@ -9,7 +9,7 @@ use glyph_core::{Rope, Selection};
 use glyph_editor::{Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Place, Request, ViewId};
 use glyph_render::{Quad, Rect, Rgba, Scene, ShapedLine, TextSettings, TextSystem};
 use glyph_ui::{
-    Compositor, FrameInput, Hit, Minibuffer, Options, Panes, Picker, TabBar, Theme, Viewport,
+    Compositor, FrameInput, Hit, Minibuffer, Options, Panes, Picker, Popup, TabBar, Theme, Viewport,
 };
 
 pub(crate) const SIZE: (f32, f32) = (400.0, 200.0);
@@ -242,6 +242,9 @@ impl Case {
         if let Some(rows) = self.compositor.picker_rows(&self.editor, &self.text, input) {
             self.editor.set_picker_height(rows);
         }
+        if let Some((columns, rows)) = self.compositor.popup_size(&self.editor, &self.text, input) {
+            self.editor.set_popup_size(columns, rows);
+        }
         self.compositor.frame(&self.editor, &mut self.text, input)
     }
 
@@ -249,6 +252,44 @@ impl Case {
         let scene = self.scene(cursor_visible);
         let top = self.editor.focused_view().top();
         format!("view top {top}\n{}", dump(&scene, &self.text))
+    }
+}
+
+/// Only the popup tests use these.
+#[allow(dead_code)]
+impl Case {
+    /// Adds the popups over the panes, as the binary does before the
+    /// picker.
+    pub(crate) fn with_popups(mut self) -> Self {
+        self.compositor.push(Box::new(Popup::new()));
+        self
+    }
+
+    /// The `n`th layer of a frame, dumped.
+    pub(crate) fn layer(&mut self, n: usize) -> String {
+        let scene = self.scene(true);
+        let layer = Scene {
+            background: scene.background,
+            layers: scene.layers.into_iter().skip(n).take(1).collect(),
+        };
+        dump(&layer, &self.text)
+    }
+
+    /// The boxes the `n`th layer of a frame draws: its quads in `color`.
+    pub(crate) fn boxes(&mut self, n: usize, color: Rgba) -> Vec<Rect> {
+        let scene = self.scene(true);
+        scene
+            .layers
+            .get(n)
+            .map(|layer| {
+                layer
+                    .under
+                    .iter()
+                    .filter(|quad| quad.color == color)
+                    .map(|quad| quad.rect)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }
 

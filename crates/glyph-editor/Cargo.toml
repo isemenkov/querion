@@ -13,6 +13,7 @@ glyph-core.workspace = true
 glyph-syntax.workspace = true
 glyph-config.workspace = true
 nucleo-matcher.workspace = true
+pulldown-cmark.workspace = true
 serde.workspace = true
 
 [lints]

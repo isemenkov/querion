@@ -35,6 +35,7 @@ use crate::pairs;
 use crate::picker::{
     CommandEntry, Item, Items, KeyResult, Picker, PickerId, PickerKind, Ranked, Run, Target,
 };
+use crate::popup::Popups;
 use crate::prompt::{self, Prompt, PromptKind, SearchKind, TagAction};
 use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Place, Request};
@@ -183,7 +184,8 @@ pub struct Editor {
     offered: Option<(DocumentId, u64, Range)>,
     auto_pairs: bool,
     experiments: Experiments,
-    languages: Languages,
+    pub(crate) languages: Languages,
+    pub(crate) popups: Popups,
     pub(crate) marks: Marks,
     pub(crate) pending_jump: Option<PendingJump>,
     pub(crate) restoring: Restoring,
@@ -249,6 +251,7 @@ impl Editor {
             auto_pairs: true,
             experiments: Experiments::default(),
             languages: Languages::builtin(),
+            popups: Popups::default(),
             marks: Marks::default(),
             pending_jump: None,
             restoring: Restoring::default(),
@@ -720,6 +723,7 @@ impl Editor {
     pub fn unsync(&mut self, document: DocumentId) {
         if let Some(doc) = self.documents.get_mut(&document) {
             doc.synced = None;
+            doc.features = None;
         }
     }
 
@@ -755,7 +759,7 @@ impl Editor {
     }
 
     /// A `DidChange` with the document's pending changes, if any.
-    fn flush_changes(&mut self, document: DocumentId) {
+    pub(crate) fn flush_changes(&mut self, document: DocumentId) {
         let Some(doc) = self.documents.get_mut(&document) else {
             return;
         };
@@ -2301,6 +2305,7 @@ impl Editor {
             return waiting.hold(Held::Key(press.clone(), now));
         }
         let result = self.dispatch_key(press, now);
+        self.settle_popups();
         self.offer_primary();
         self.open_offer();
         result
@@ -2309,6 +2314,7 @@ impl Editor {
     fn dispatch_key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
         self.message = None;
         if self.picker.is_some() {
+            self.close_popups();
             return self.picker_key(press, now);
         }
         if let Some(kind) = self.prompt.as_ref().map(|prompt| prompt.kind().clone()) {
@@ -2323,6 +2329,15 @@ impl Editor {
                 }
             };
         }
+        if self.pending.is_empty()
+            && let Some(result) = self.popup_key(press, now)
+        {
+            return result;
+        }
+        let before = (
+            self.focused_view().document(),
+            self.focused_document().version(),
+        );
         match self.pending.feed(&self.keymap, self.mode, press) {
             Action::Run {
                 name,
@@ -2342,6 +2357,13 @@ impl Editor {
                     },
                 );
                 self.pending.forget_ran();
+                let after = (
+                    self.focused_view().document(),
+                    self.focused_document().version(),
+                );
+                if self.mode == Mode::Insert && after.0 == before.0 && after != before {
+                    self.popups_edited();
+                }
                 result
             }
             Action::Type(text) => self.type_text(text, now).map(|_| ()),
@@ -2777,6 +2799,7 @@ impl Editor {
                 .map(|()| true);
         }
         let typed = self.type_text(text, now);
+        self.settle_popups();
         self.offer_primary();
         typed
     }
@@ -2828,6 +2851,7 @@ impl Editor {
         if let Some(selection) = settled {
             self.set_selection(view, selection)?;
         }
+        self.popups_typed(text, now);
         Ok(true)
     }
 
@@ -3160,6 +3184,7 @@ impl Editor {
         let Some(tx) = tx else {
             return false;
         };
+        self.close_popups();
         let after = tx
             .selection()
             .cloned()
@@ -3172,6 +3197,7 @@ impl Editor {
     /// selection and scrolls it to its cursor, maps the other views on the
     /// document and keeps their top line, raises the version.
     fn land(&mut self, view: ViewId, document: DocumentId, changes: &ChangeSet, after: Selection) {
+        self.popups_land(view, document, changes);
         let last = self
             .documents
             .get(&document)

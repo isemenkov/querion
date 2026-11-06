@@ -4,6 +4,26 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.3] - 2026-11-06 (untagged)
+
+### Added
+
+- `space k` shows a popup with the diagnostics under the cursor, in
+  full, and the language server's documentation there; `C-d` / `C-u`
+  scroll it, any other key closes it.
+- A completion menu in insert mode: it opens as you type (after a
+  server's trigger character, or after a pause once two word chars
+  are typed) or with `C-x`, filters as the word grows and shows the
+  selected item's documentation beside it. `C-n` / `C-p` or the
+  arrows choose, `tab` accepts, `ret` accepts a chosen row. Imports
+  the server adds come with the accepted item, in the same undo step.
+- Signature help on `(` and `,` with the current parameter marked;
+  `A-n` / `A-p` step through the signatures.
+- `auto-completion`, `completion-trigger-len` and `completion-delay`
+  in `config.toml`.
+- The colors `popup-background`, `popup-border`, `markup-heading`,
+  `markup-code`, `markup-link` and `signature-active`.
+
 ## [0.3.2] - 2026-11-06 (untagged)
 
 ### Added

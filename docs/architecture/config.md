@@ -46,6 +46,9 @@ error.
 | `auto-pairs` | `true`, `false`; `true` makes typing an opening bracket or quote in insert mode also insert its closer, with the rules in [editing-model.md](editing-model.md#auto-pairs) (change [040](../plans/changes/040-auto-pairs.md)); `false` turns every pair rule off, whatever the language says | `true` |
 | `mouse` | `true`, `false`; `false` makes pointer buttons and the wheel do nothing, for touchpads that click by accident ([editing-model.md](editing-model.md#mouse), change [049](../plans/changes/049-mouse.md)); the pointer shape still follows | `true` |
 | `scroll-lines` | integer 1 to 100; lines one wheel notch scrolls (touchpads scroll by their travel, one line per line height) (change 049) | `3` |
+| `auto-completion` | `true`, `false`; `true` makes typing in insert mode ask the language server for completions by itself: at once after a trigger character of the server, after `completion-delay` without a key once `completion-trigger-len` word chars are before the cursor ([editing-model.md](editing-model.md#popups), change [050](../plans/changes/050-lsp-popups.md)); `C-x` asks either way | `true` |
+| `completion-trigger-len` | integer 1 to 10; word chars before the cursor that start completion (change 050) | `2` |
+| `completion-delay` | integer 0 to 2000; milliseconds without a key before completion asks (change 050) | `250` |
 | `restore-session` | `true`, `false`; `true` makes a start without a file bring back the project's last layout, views, jump lists and marks, and keeps them at quit ([files.md](files.md#sessions), change [045](../plans/changes/045-sessions.md)); `false` neither restores nor writes the workspace. Prompt history, registers and palette commands are kept either way | `true` |
 | `line-numbers` | `absolute`, `relative`, `off`; the [gutter](ui.md#gutter)'s numbers: each line's own, or the distance to the primary cursor's line outside insert mode, or none (the sign cell stays) (change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)) | `absolute` |
 | `tab-bar` | `multiple`, `always`, `never`; when the [tab bar](ui.md#tab-bar) is shown: with two or more tabs, always, or never (change 046) | `multiple` |
@@ -150,6 +153,12 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `scrollbar` | scrollbar thumb of a view without focus | overlay0 at 40 % `#6c708666` |
 | `scrollbar-focused` | scrollbar thumb of the focused view | overlay2 at 60 % `#9399b299` |
 | `scrollbar-hit` | search hit ticks on the scrollbar (diagnostic ticks take their severity's color) | yellow `#f9e2af` |
+| `popup-background` | the box of the hover popup, the completion menu and its documentation, signature help (change [050](../plans/changes/050-lsp-popups.md)) | mantle `#181825` |
+| `popup-border` | the 1 px line around a popup's box | surface1 `#45475a` |
+| `markup-heading` | headings in hover text and documentation | blue `#89b4fa` |
+| `markup-code` | code in hover text and documentation (highlighted fences take the syntax colors) | peach `#fab387` |
+| `markup-link` | links in hover text and documentation | sapphire `#74c7ec` |
+| `signature-active` | the active parameter in signature help | yellow `#f9e2af` |
 
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. `glyph_config::Color`

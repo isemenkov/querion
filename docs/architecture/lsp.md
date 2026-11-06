@@ -2,7 +2,9 @@
 
 Built-in client, sans-io. Source: custom-drawn research, "Advanced
 Tooling". Since change
-[034](../plans/changes/034-lsp-foundation.md): diagnostics.
+[034](../plans/changes/034-lsp-foundation.md): diagnostics; since
+change [050](../plans/changes/050-lsp-popups.md): hover, completion
+and signature help.
 
 ## `glyph-lsp`
 
@@ -23,13 +25,30 @@ owns no sockets and depends on no Glyph crate; `serde` and
   known. Reading is lenient: unknown fields are ignored, unknown enum
   numbers kept (`Severity::Other(n)`, shown as information), and a
   payload that does not decode is logged with its method and skipped.
-  Later changes add the types of their requests. `lsp-types` is not
+  Later changes add the types of their requests: change 050 adds
+  hover (`MarkupContent`, the deprecated `MarkedString` forms),
+  completion (`CompletionItem` with `labelDetails`, both `textEdit`
+  forms, `itemDefaults`), `completionItem/resolve`, signature help
+  (string and offset parameter labels) and `$/cancelRequest`. An
+  item's `data` is kept as the server wrote it (`RawJson`, a
+  `RawValue` copy) and written back unchanged; since `RawValue` cannot
+  be read from serde's buffered untagged content, a completion answer
+  is told apart by its first byte (`[` array, `{` list) instead of an
+  untagged enum. `lsp-types` is not
   used (see [workspace.md](workspace.md#crates-not-taken)).
 - `Client`, one per server: `new(Init)` queues `initialize` (client
   info, root URI and one workspace folder, `initializationOptions`,
   capabilities `general.positionEncodings: ["utf-8", "utf-16"]`,
   `textDocument.synchronization.didSave`,
-  `textDocument.publishDiagnostics.versionSupport`); `outgoing()`
+  `textDocument.publishDiagnostics.versionSupport`, and since change
+  050 `hover.contentFormat` (markdown, plaintext), `completion` with
+  `snippetSupport: false`, documentation formats, deprecated, preselect
+  and tag support, `insertReplaceSupport`, `labelDetailsSupport`,
+  `resolveSupport.properties: ["documentation", "detail"]` (so imports
+  come with the list), `contextSupport` and `completionList.itemDefaults`
+  (`editRange`, `insertTextFormat`, `data`), and `signatureHelp` with
+  documentation formats, `labelOffsetSupport`,
+  `activeParameterSupport` and `contextSupport`); `outgoing()`
   drains the framed bytes, `receive(body)` returns `Event`s. After the
   answer it sends `initialized` and the document notifications held
   until then. It tracks the negotiated encoding (UTF-16 when the
@@ -40,14 +59,32 @@ owns no sockets and depends on no Glyph crate; `serde` and
   count up; an answer to an unknown id is logged and dropped.
   `shutdown()` sends `shutdown`, then `exit` once answered (at once
   during the handshake).
+- Requests (change 050): `hover(uri, position)`, `completion(uri,
+  position, trigger)` (`Invoked`, `Character(c)`, `Incomplete` as
+  `triggerKind` 1, 2, 3), `resolve(&item)` and `signature_help(uri,
+  position, trigger, active)` (`isRetrigger` when `active` carries the
+  help shown) return a `RequestId`, or `None` before the handshake
+  (the position would be stale by the answer) and for a feature the
+  server lacks. `cancel(id)` frames `$/cancelRequest` for a request
+  still waiting; its answer then gives no event. A list's
+  `itemDefaults` are filled into every item that leaves them out
+  (`editRange` as a `textEdit` with `textEditText` or the label).
 - Server requests are answered so no server waits:
   `window/workDoneProgress/create` and `client/registerCapability` with
   `null`, `workspace/configuration` with one `null` per item, anything
   else with `MethodNotFound`.
-- Events: `Ready { encoding, sync, server }`, `Diagnostics { uri,
-  version, items }`, `Log { level, text }` (`window/logMessage` and
+- Events: `Ready { encoding, sync, server, features }`, `Diagnostics {
+  uri, version, items }`, `Log { level, text }` (`window/logMessage` and
   `window/showMessage`), `Failed(reason)` (initialize refused),
-  `Exited` (`exit` sent).
+  `Exited` (`exit` sent). `Features { hover, completion: { triggers,
+  resolve }, signature: { triggers, retriggers } }` comes from the
+  server's capabilities (`hoverProvider` as `true` or options). Answers
+  (change 050): `Hover { id, contents }` (one `Markup`, the parts of a
+  `MarkedString` array as markdown between rules, code in a fence;
+  `None` for null or empty), `Completion { id, incomplete, items }`,
+  `Resolved { id, item }`, `SignatureHelp { id, help }` (`None` for no
+  signatures) and `RequestFailed { id, message }`; `RequestCancelled`
+  (-32800) and `ContentModified` (-32801) give none.
 - `uri_from_path` / `path_from_uri`: `file` URIs (RFC 8089) with every
   byte outside the unreserved set and `/` percent-encoded (RFC 3986);
   an empty or `localhost` authority, other schemes and relative paths
@@ -89,6 +126,22 @@ owns no sockets and depends on no Glyph crate; `serde` and
   the end, a column past the line's end to the line end, one inside a
   char to its start. A set with a `version` older than the last
   `didChange` is dropped. A missing severity reads as error.
+- Popup requests (change 050): `Request::Hover`, `Completion`,
+  `Resolve` and `SignatureHelp` become task commands carrying the
+  request's rope (a cheap clone). The task keeps a map of request id
+  to (kind, editor sequence number, document, rope) and the newest id
+  of each kind; a newer request of a kind cancels the older one with
+  `$/cancelRequest` when it is unanswered. Answer ranges become chars
+  of the request's rope with `char_at`, off the UI thread, and go back
+  as `LspDone::Answer` (an `InsertReplaceEdit` gives its insert range;
+  a deprecated tag or flag, a snippet `insertTextFormat`,
+  `labelDetails` joined). The task keeps the last completion list
+  (for `completionItem/resolve`, which sends the item as the server
+  gave it, `data` byte for byte) and the last signature help (sent
+  back as `activeSignatureHelp` on a retrigger). A failed request is
+  logged at `warn` and answered empty. On `Ready` the server's
+  `Features` reach the editor with `Editor::set_server_features`
+  next to `sync`.
 - Crash or exit: the server's documents lose their diagnostics and are
   unsynced; restart after 1, 2, 4, 8, 16 s; a sixth crash within 3
   minutes stops it with `<command> stopped after 5 crashes` until
@@ -106,10 +159,12 @@ owns no sockets and depends on no Glyph crate; `serde` and
 
 ## Features
 
-By priority: diagnostics (change 034), go-to-definition, references,
-hover, completion, formatting, signature help, code actions, rename,
-semantic tokens (on top of Tree-sitter highlights). Pull diagnostics,
-progress, `relatedInformation` and tags are not read yet.
+By priority: diagnostics (change 034), hover, completion and signature
+help (change 050), go-to-definition, references, formatting, code
+actions, rename, semantic tokens (on top of Tree-sitter highlights).
+Pull diagnostics, progress, `relatedInformation`, diagnostic tags,
+completion `commitCharacters`, item `command`s and `insertTextMode`
+are not read yet.
 
 ## Tests
 
@@ -120,8 +175,14 @@ tests. The binary's process tests run `sh` scripts as servers: spawn,
 handshake, `didOpen` and `didChange` received, diagnostics converted,
 crash and backoff, the crash limit and `:lsp-restart`, a missing
 command, and the group (script and a `sleep` child) gone after
-shutdown and after a kill. One test runs the real `rust-analyzer` of
+shutdown and after a kill. Since change 050 scripts also answer hover,
+completion (with `additionalTextEdits`, resolved with its `data` byte
+for byte) and signature help in UTF-16 onto the right chars; a
+completion answer held until two chars were typed lands mapped; a
+hover answer after an edit is dropped; a superseded completion is
+cancelled on the wire. One test runs the real `rust-analyzer` of
 the dev image on a temporary crate: a type error arrives on the right
 chars and clears after the fix is saved, and the server exits on
-shutdown (in every `make ci` since change
+shutdown; a second one hovers a function (markdown with a highlighted
+` ```rust ` fence) and completes `len` on a `String` (in every `make ci` since change
 [036](../plans/changes/036-run-the-rust-analyzer-test.md)).
