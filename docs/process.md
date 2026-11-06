@@ -100,6 +100,22 @@ naming the item, the evidence and the proposal. Never silently follow
 it or silently change it. The fix needs approval and goes through a
 plan like any other change.
 
+## Choosing between options
+
+When a plan or an implementation chooses between options (a
+behaviour, a default, a data structure, an edge case handled or
+not), take the best one for the users within the step's scope,
+not the simplest: correct in the edge cases, fitting the
+architecture, holding up as the code grows. Cost and complexity
+weigh in, but less code or fewer cases alone never decides. The
+rule chooses within the scope; it does not widen it, and work
+outside it goes to the plan's deferral table. A `Decisions` row
+says why its pick beats the others. When it is not clear which
+option is best, ask the maintainer, naming the options, the
+trade-off and a recommendation, instead of falling back to the
+simple one. A request for a minimal or quick change wins over
+this rule.
+
 ## Dependencies
 
 - The standard library and crates already in `[workspace.dependencies]`

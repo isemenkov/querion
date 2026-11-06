@@ -36,6 +36,13 @@ contradicting a doc, or a clearly better option: stop and ask, naming
 the item, evidence and proposal. Never silently follow or silently
 change it. The fix needs approval and a plan.
 
+## Best option, not simplest
+
+Between options, take the best for users within the step's
+scope, not the simplest; less code alone never decides. Do not
+widen the scope. Unsure which is best: ask, with the options and
+a recommendation. A request for a minimal change wins.
+
 ## Git
 
 Never commit or push unless explicitly asked to commit the current
