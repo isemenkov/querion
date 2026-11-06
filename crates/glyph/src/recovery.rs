@@ -1,10 +1,9 @@
 use std::backtrace::Backtrace;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::panic;
 use std::path::{Path, PathBuf};
@@ -15,7 +14,7 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use glyph_core::{ChangeSet, Rope};
-use glyph_editor::{DocumentId, Editor, Encoding, FileText};
+use glyph_editor::{DocumentId, Editor, Encoding, FileText, path_text};
 use log::{debug, warn};
 
 use crate::file::{self, Stamp};
@@ -50,7 +49,7 @@ impl Header {
         let mut out = format!("{MAGIC}\npath ").into_bytes();
         match &self.path {
             None => out.push(b'-'),
-            Some(path) => encode_path(path.as_os_str().as_bytes(), &mut out),
+            Some(path) => out.extend_from_slice(path_text::encode(path).as_bytes()),
         }
         out.extend_from_slice(
             format!(
@@ -80,7 +79,7 @@ impl Header {
         let path_line = line("the path")?;
         let path = match field(&path_line, "path")? {
             b"-" => None,
-            encoded => Some(PathBuf::from(OsString::from_vec(decode_path(encoded)?))),
+            encoded => Some(path_text::decode(encoded).map_err(|err| invalid(err.to_string()))?),
         };
         let encoding_line = line("the encoding")?;
         let encoding = match field(&encoding_line, "encoding")? {
@@ -113,45 +112,6 @@ fn field<'a>(line: &'a [u8], name: &str) -> io::Result<&'a [u8]> {
 
 fn invalid(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
-}
-
-/// Bytes outside printable ASCII and `%` as `%XX`; a lone `-` too, which
-/// means no path.
-fn encode_path(bytes: &[u8], out: &mut Vec<u8>) {
-    if bytes == b"-" {
-        out.extend_from_slice(b"%2D");
-        return;
-    }
-    for &byte in bytes {
-        if (0x20..=0x7E).contains(&byte) && byte != b'%' {
-            out.push(byte);
-        } else {
-            out.extend_from_slice(format!("%{byte:02X}").as_bytes());
-        }
-    }
-}
-
-fn decode_path(encoded: &[u8]) -> io::Result<Vec<u8>> {
-    let hex = |byte: u8| char::from(byte).to_digit(16);
-    let mut out = Vec::with_capacity(encoded.len());
-    let mut bytes = encoded.iter().copied();
-    while let Some(byte) = bytes.next() {
-        if byte != b'%' {
-            out.push(byte);
-            continue;
-        }
-        let high = bytes.next().and_then(hex);
-        let low = bytes.next().and_then(hex);
-        match (high, low) {
-            #[allow(clippy::cast_possible_truncation)]
-            (Some(high), Some(low)) => out.push((high * 16 + low) as u8),
-            _ => return Err(invalid("bad escape in the path".to_owned())),
-        }
-    }
-    if out.is_empty() {
-        return Err(invalid("empty path".to_owned()));
-    }
-    Ok(out)
 }
 
 fn now_ms() -> u64 {

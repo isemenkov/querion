@@ -15,12 +15,14 @@ mod mode;
 mod motion;
 mod object;
 mod pairs;
+pub mod path_text;
 pub mod picker;
 mod prompt;
 mod register;
 mod request;
 mod search;
 mod select;
+mod session;
 mod surround;
 mod sync;
 mod tag;
@@ -51,6 +53,10 @@ pub use register::{
 };
 pub use request::{PasteError, Place, Request};
 pub use search::{HIT_CAP, Hits};
+pub use session::{
+    History, RECENT_COMMANDS, REGISTER_CAP, RunHistory, SESSION_VERSION, SavedAxis, SavedLayout,
+    SavedSelection, SavedSpot, SavedView, VersionError, Versioned, Workspace, is_kept_register,
+};
 pub use sync::TextChange;
 pub use typed::{ArgKind, Line, TypedCommand, typed_commands};
 pub use view::{View, ViewId};

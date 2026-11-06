@@ -828,3 +828,57 @@ fn space_quote_lists_the_marks_in_letter_order() {
     editor.focus(first).unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(cursor_line(&editor), 0);
 }
+
+#[test]
+fn commands_run_from_the_palette_come_first_newest_first() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "abc\n");
+    keys(&mut editor, "space ?");
+    let plain = rows(&editor);
+    keys(&mut editor, "esc");
+    pick(&mut editor, "select_all");
+    pick(&mut editor, "collapse_selection");
+    pick(&mut editor, "select_all");
+    keys(&mut editor, "space ?");
+    let shown = rows(&editor);
+    assert_eq!(shown[..2], ["select_all", "collapse_selection"]);
+    assert_eq!(shown.len(), plain.len());
+    let rest: Vec<&String> = plain
+        .iter()
+        .filter(|label| !["select_all", "collapse_selection"].contains(&label.as_str()))
+        .collect();
+    assert_eq!(shown[2..].iter().collect::<Vec<_>>(), rest);
+    assert_eq!(selected(&editor).as_deref(), Some("select_all"));
+    assert_eq!(
+        editor.history_state().history.palette,
+        ["select_all", "collapse_selection"]
+    );
+    keys(&mut editor, "down");
+    assert_eq!(selected(&editor).as_deref(), Some("collapse_selection"));
+    type_text(&mut editor, "select");
+    answer(&mut editor);
+    let mut fresh = self::editor();
+    keys(&mut fresh, "space ?");
+    type_text(&mut fresh, "select");
+    answer(&mut fresh);
+    assert_eq!(rows(&editor), rows(&fresh));
+}
+
+#[test]
+fn recent_commands_come_from_the_history() {
+    let mut editor = editor();
+    editor.seed_history(glyph_editor::History {
+        version: glyph_editor::SESSION_VERSION,
+        palette: vec![
+            ":write".to_owned(),
+            "no_such_command".to_owned(),
+            "undo".to_owned(),
+            ":write".to_owned(),
+        ],
+        ..glyph_editor::History::default()
+    });
+    keys(&mut editor, "space ?");
+    let shown = rows(&editor);
+    assert_eq!(shown[..2], [":write", "undo"]);
+    assert_eq!(shown.iter().filter(|label| *label == ":write").count(), 1);
+}

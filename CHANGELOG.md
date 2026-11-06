@@ -4,6 +4,26 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.5] - 2026-11-06 (untagged)
+
+### Added
+
+- Sessions: started without a file in a project it was quit in before,
+  Glyph comes back with the same files in the same splits, each view
+  at its selection and scroll with its jump list, and the marks. Files
+  that are gone close their views, with one message counting them.
+  Started with a file, the saved layout is neither restored nor
+  replaced. `restore-session = false` in `config.toml` turns this off.
+  The layout is also kept a few seconds after typing stops, so a
+  logout keeps it.
+- The `:` and search history, the registers `a`–`z` and `"` (values up
+  to 64 KiB) and the commands run from the palette are kept across
+  runs, in any project; two Glyphs merge their history. Registers are
+  kept as typed in `$XDG_STATE_HOME/glyph/history.json` (mode `0600`),
+  passwords included.
+- The command palette lists the commands run from it first, newest
+  first, until something is typed.
+
 ## [0.2.4] - 2026-11-06 (untagged)
 
 ### Added

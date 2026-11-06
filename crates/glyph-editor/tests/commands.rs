@@ -804,40 +804,8 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
         Step::Type(text) => {
             editor.insert_text(text, now)?;
         }
-        Step::Pattern(name, ref pattern) => {
-            editor.close_prompt();
-            editor.run(name, Invocation::new(now))?;
-            let searching = editor
-                .prompt()
-                .is_some_and(|prompt| matches!(prompt.kind(), PromptKind::Search(_)));
-            if searching {
-                editor.insert_text(pattern, now)?;
-                let enter = KeyPress::new(Key::new(KeyCode::Enter, Modifiers::NONE));
-                match editor.key(&enter, now) {
-                    Err(EditorError::EmptyRegister(_)) => {}
-                    result => result?,
-                }
-            }
-        }
-        Step::Picker(name, ref keys, esc) => {
-            editor.close_prompt();
-            let mode = editor.mode();
-            let before = (editor.focused(), editor.focused_view().selection().clone());
-            editor.run(name, Invocation::new(now))?;
-            prop_assert_eq!(editor.picker().is_some(), mode != Mode::Insert);
-            if editor.picker().is_none() {
-                return Ok(());
-            }
-            for key in keys {
-                editor.key(&press(key), now)?;
-            }
-            let cancel = if esc { "esc" } else { "C-c" };
-            editor.key(&press(cancel), now)?;
-            prop_assert!(editor.picker().is_none());
-            prop_assert_eq!(editor.mode(), mode);
-            let after = (editor.focused(), editor.focused_view().selection().clone());
-            prop_assert_eq!(after, before);
-        }
+        Step::Pattern(name, ref pattern) => search(editor, name, pattern, now)?,
+        Step::Picker(name, ref keys, esc) => cancelled_picker(editor, name, keys, esc, now)?,
         Step::Mark(name, c) => {
             let mut invocation = Invocation::new(now);
             invocation.char = Some(c);
@@ -863,6 +831,57 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
             prop_assert!(editor.picker().is_none());
         }
     }
+    Ok(())
+}
+
+fn search(
+    editor: &mut Editor,
+    name: &'static str,
+    pattern: &str,
+    now: Instant,
+) -> Result<(), TestCaseError> {
+    editor.close_prompt();
+    editor.run(name, Invocation::new(now))?;
+    let searching = editor
+        .prompt()
+        .is_some_and(|prompt| matches!(prompt.kind(), PromptKind::Search(_)));
+    if searching {
+        editor.insert_text(pattern, now)?;
+        let enter = KeyPress::new(Key::new(KeyCode::Enter, Modifiers::NONE));
+        match editor.key(&enter, now) {
+            Err(EditorError::EmptyRegister(_)) => {}
+            result => result?,
+        }
+    }
+    Ok(())
+}
+
+/// Opens the picker, types `keys` and closes it with `esc` or `C-c`;
+/// focus, selection and mode stay as they were.
+fn cancelled_picker(
+    editor: &mut Editor,
+    name: &'static str,
+    keys: &[&str],
+    esc: bool,
+    now: Instant,
+) -> Result<(), TestCaseError> {
+    editor.close_prompt();
+    let mode = editor.mode();
+    let before = (editor.focused(), editor.focused_view().selection().clone());
+    editor.run(name, Invocation::new(now))?;
+    prop_assert_eq!(editor.picker().is_some(), mode != Mode::Insert);
+    if editor.picker().is_none() {
+        return Ok(());
+    }
+    for key in keys {
+        editor.key(&press(key), now)?;
+    }
+    let cancel = if esc { "esc" } else { "C-c" };
+    editor.key(&press(cancel), now)?;
+    prop_assert!(editor.picker().is_none());
+    prop_assert_eq!(editor.mode(), mode);
+    let after = (editor.focused(), editor.focused_view().selection().clone());
+    prop_assert_eq!(after, before);
     Ok(())
 }
 

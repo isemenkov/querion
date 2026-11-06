@@ -116,9 +116,11 @@ fn g_g_then_c_o_goes_back_and_c_i_forward() {
     assert_eq!(line(&editor), 0);
 }
 
+type Case = (&'static str, fn(&mut Editor));
+
 #[test]
 fn far_moves_push_once() {
-    let mut cases: Vec<(&str, fn(&mut Editor))> = vec![
+    let mut cases: Vec<Case> = vec![
         ("3 G", |e| keys(e, "3 G")),
         ("G", |e| keys(e, "G")),
         ("g e", |e| keys(e, "g e")),
@@ -429,8 +431,7 @@ fn a_split_copies_the_list_and_then_goes_its_own_way() {
     let first = editor
         .views()
         .find(|(id, _)| *id != editor.focused())
-        .map(|(id, _)| id)
-        .unwrap_or_else(|| panic!("no other view"));
+        .map_or_else(|| panic!("no other view"), |(id, _)| id);
     assert_eq!(jumps(&editor), [5]);
     keys(&mut editor, "g e");
     assert_eq!(jumps(&editor), [5, 0]);

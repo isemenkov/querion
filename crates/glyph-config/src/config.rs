@@ -129,6 +129,7 @@ impl Default for Colors {
 /// Settings in effect: the built-in defaults with the user's values over
 /// them.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Config {
     pub log_level: LogLevel,
     pub font_family: String,
@@ -140,6 +141,9 @@ pub struct Config {
     pub primary_selection: bool,
     /// Whether typing an opening bracket or quote also types its closer.
     pub auto_pairs: bool,
+    /// Whether a start without a file brings back the project's last
+    /// layout.
+    pub restore_session: bool,
     /// The theme file's name, without `.toml`.
     pub theme: String,
     pub colors: Colors,
@@ -156,6 +160,7 @@ impl Config {
             ligatures: true,
             primary_selection: true,
             auto_pairs: true,
+            restore_session: true,
             theme: DEFAULT_THEME.to_owned(),
             colors: Colors::default(),
             experimental: Experiments::default(),
@@ -179,6 +184,7 @@ pub struct UserConfig {
     pub ligatures: Option<bool>,
     pub primary_selection: Option<bool>,
     pub auto_pairs: Option<bool>,
+    pub restore_session: Option<bool>,
     pub theme: Option<String>,
     pub colors: Option<UserColors>,
     /// Unlike every other table, unknown names in it are warnings.
@@ -273,6 +279,7 @@ impl UserConfig {
             ligatures: self.ligatures.unwrap_or(below.ligatures),
             primary_selection: self.primary_selection.unwrap_or(below.primary_selection),
             auto_pairs: self.auto_pairs.unwrap_or(below.auto_pairs),
+            restore_session: self.restore_session.unwrap_or(below.restore_session),
             theme: self.theme.clone().unwrap_or_else(|| below.theme.clone()),
             colors: self
                 .colors
@@ -346,7 +353,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `theme`, `colors`, `experimental`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `restore-session`, `theme`, `colors`, `experimental`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -482,6 +489,7 @@ mod tests {
         assert!(config.ligatures);
         assert!(config.primary_selection);
         assert!(config.auto_pairs);
+        assert!(config.restore_session);
         assert_eq!(config.theme, "catppuccin-mocha");
         assert_eq!(Config::default(), config);
     }
@@ -755,6 +763,21 @@ mod tests {
             parse("\nprimary-selection = \"no\"\n"),
             Err(format!(
                 "{FILE}:2: primary-selection: invalid type: string \"no\", expected a boolean"
+            ))
+        );
+    }
+
+    #[test]
+    fn restore_session_can_be_turned_off() {
+        let user = parse("restore-session = false\n");
+        assert_eq!(
+            user.map(|user| user.apply(&Config::defaults()).restore_session),
+            Ok(false)
+        );
+        assert_eq!(
+            parse("\n\nrestore-session = 1\n"),
+            Err(format!(
+                "{FILE}:3: restore-session: invalid type: integer `1`, expected a boolean"
             ))
         );
     }

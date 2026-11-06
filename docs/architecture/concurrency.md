@@ -135,6 +135,16 @@ The terminal blueprint's `tokio` is not used.
   `App` and with it `Workers` drop, then the session dir is removed
   (or kept when a save was cut short); a writer job still running
   finds the session closed and writes nothing more.
+- **Sessions** (change [045](../plans/changes/045-sessions.md),
+  [files.md](files.md#sessions)): the idle write of the workspace and
+  history is a blocking job, at most one at a time, on recovery's
+  deadline rule; the snapshot is built and serialized on the UI thread.
+  At quit `exit()` takes the last snapshot and `run` writes it on the
+  UI thread once the event loop is gone. Blocking jobs are detached
+  threads that dropping `Workers` does not join, so every write holds
+  one shared `Mutex` with the newest written sequence number: the quit
+  write waits for a running idle job, and an idle job that runs after
+  it writes nothing.
 - **Language servers** (change
   [034](../plans/changes/034-lsp-foundation.md),
   [lsp.md](lsp.md#servers-in-the-binary)): the

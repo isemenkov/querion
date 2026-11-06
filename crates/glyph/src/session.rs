@@ -1,0 +1,312 @@
+//! The session files in the state dir: one workspace per project under
+//! `sessions/`, one `history.json` for every run. Read once at start,
+//! written when idle after input and at quit.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write as _};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
+
+use glyph_editor::{Editor, History, RunHistory, Versioned, Workspace};
+use log::{debug, warn};
+use serde::de::DeserializeOwned;
+
+use crate::paths::{Paths, create_private_dir};
+use crate::recovery;
+
+/// The FNV-1a 64-bit hash of the root's bytes in 16 hex digits.
+pub(crate) fn key(root: &Path) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &byte in root.as_os_str().as_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// The files this run reads and writes: always the history; the
+/// workspace of `root` too when it is restored and kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Files {
+    pub(crate) history: PathBuf,
+    /// The workspace file and the project root it must name.
+    pub(crate) workspace: Option<(PathBuf, PathBuf)>,
+}
+
+impl Files {
+    /// The workspace is kept with `restore` on, no file given and a known
+    /// project root.
+    pub(crate) fn new(paths: &Paths, root: Option<&Path>, restore: bool, file_given: bool) -> Self {
+        let workspace = root.filter(|_| restore && !file_given).map(|root| {
+            let file = paths.sessions_dir().join(format!("{}.json", key(root)));
+            (file, root.to_path_buf())
+        });
+        Self {
+            history: paths.history_file(),
+            workspace,
+        }
+    }
+}
+
+/// What the files held, and what could not be read, as messages.
+#[derive(Debug, Default)]
+pub(crate) struct Loaded {
+    pub(crate) history: Option<History>,
+    pub(crate) workspace: Option<Workspace>,
+    pub(crate) problems: Vec<String>,
+}
+
+/// Reads both files; a missing one is no problem, a workspace of another
+/// root is none.
+pub(crate) fn load(files: &Files) -> Loaded {
+    let mut loaded = Loaded::default();
+    match read::<History>(&files.history) {
+        Ok(history) => loaded.history = history,
+        Err(err) => {
+            warn!("cannot read {}: {err}", files.history.display());
+            loaded
+                .problems
+                .push(format!("cannot read the saved history: {err}"));
+        }
+    }
+    let Some((file, root)) = &files.workspace else {
+        return loaded;
+    };
+    match read::<Workspace>(file) {
+        Ok(Some(workspace)) if workspace.root == *root => {
+            debug!("restoring the session in {}", file.display());
+            loaded.workspace = Some(workspace);
+        }
+        Ok(Some(workspace)) => debug!(
+            "{} is the session of {}, not {}",
+            file.display(),
+            workspace.root.display(),
+            root.display()
+        ),
+        Ok(None) => {}
+        Err(err) => {
+            warn!("cannot read {}: {err}", file.display());
+            loaded
+                .problems
+                .push(format!("cannot read the saved session: {err}"));
+        }
+    }
+    loaded
+}
+
+/// The file's value; `None` when there is no file.
+fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.to_string()),
+    };
+    let versioned: Versioned = serde_json::from_slice(&bytes).map_err(|err| err.to_string())?;
+    versioned.check().map_err(|err| err.to_string())?;
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|err| err.to_string())
+}
+
+/// `.<name>.<pid>` next to `file`, written, synced and renamed over it,
+/// mode `0600` in a `0700` dir; the temp goes on failure.
+fn write_atomic(file: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else {
+        return Err(io::Error::other("no directory to write in"));
+    };
+    create_private_dir(dir)?;
+    let temp = dir.join(format!(".{}.{}", name.to_string_lossy(), process::id()));
+    fs::remove_file(&temp).ok();
+    let written = (|| {
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)?;
+        out.write_all(bytes)?;
+        out.sync_all()?;
+        fs::rename(&temp, file)?;
+        File::open(dir)?.sync_all()
+    })();
+    if written.is_err() {
+        fs::remove_file(&temp).ok();
+    }
+    written
+}
+
+fn remove(file: &Path) -> io::Result<()> {
+    match fs::remove_file(file) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
+}
+
+/// What a write does to the workspace file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Plan {
+    Leave,
+    Remove,
+    Write(Vec<u8>),
+}
+
+/// What one write puts on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Snapshot {
+    workspace: Plan,
+    history: RunHistory,
+}
+
+/// One write of both files. Jobs share a lock holding the newest written
+/// sequence number, so an older job that runs late writes nothing.
+#[derive(Debug, Clone)]
+pub(crate) struct SessionWrite {
+    written: Arc<Mutex<u64>>,
+    seq: u64,
+    history_file: PathBuf,
+    history: RunHistory,
+    workspace: Option<(PathBuf, Plan)>,
+}
+
+impl SessionWrite {
+    /// The history is merged with the file's as it is now.
+    pub(crate) fn run(&self) -> io::Result<()> {
+        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+        if *written >= self.seq {
+            return Ok(());
+        }
+        match &self.workspace {
+            Some((file, Plan::Write(bytes))) => write_atomic(file, bytes)?,
+            Some((file, Plan::Remove)) => remove(file)?,
+            Some((_, Plan::Leave)) | None => {}
+        }
+        let on_disk = read::<History>(&self.history_file).ok().flatten();
+        let merged = self.history.merge(on_disk.as_ref());
+        let bytes = serde_json::to_vec_pretty(&merged).map_err(io::Error::other)?;
+        write_atomic(&self.history_file, &bytes)?;
+        *written = self.seq;
+        Ok(())
+    }
+}
+
+/// When the session is written while Glyph runs: at the recovery
+/// deadline after input, only when it changed, one job at a time; a
+/// failure is told once.
+#[derive(Debug)]
+pub(crate) struct Saver {
+    files: Option<Files>,
+    written: Arc<Mutex<u64>>,
+    seq: u64,
+    last_input: Option<Instant>,
+    /// The first input since the last job started.
+    first: Option<Instant>,
+    running: Option<Snapshot>,
+    done: Option<Snapshot>,
+    told: bool,
+}
+
+impl Saver {
+    /// Without files nothing is ever written.
+    pub(crate) fn new(files: Option<Files>) -> Self {
+        Self {
+            files,
+            written: Arc::default(),
+            seq: 0,
+            last_input: None,
+            first: None,
+            running: None,
+            done: None,
+            told: false,
+        }
+    }
+
+    pub(crate) fn input(&mut self, now: Instant) {
+        if self.files.is_some() {
+            self.last_input = Some(now);
+            self.first.get_or_insert(now);
+        }
+    }
+
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        recovery::due(self.last_input, self.first, self.running.is_some(), false)
+    }
+
+    /// The idle write due at `now`, unless the session is as last
+    /// written.
+    pub(crate) fn start(&mut self, editor: &Editor, now: Instant) -> Option<SessionWrite> {
+        if self.deadline().is_none_or(|at| at > now) {
+            return None;
+        }
+        self.first = None;
+        let snapshot = self.snapshot(editor)?;
+        if self.done.as_ref() == Some(&snapshot) {
+            return None;
+        }
+        self.job(snapshot)
+    }
+
+    /// The write at quit, run after every other job.
+    pub(crate) fn quit(&mut self, editor: &Editor) -> Option<SessionWrite> {
+        let snapshot = self.snapshot(editor)?;
+        self.job(snapshot)
+    }
+
+    fn snapshot(&self, editor: &Editor) -> Option<Snapshot> {
+        let files = self.files.as_ref()?;
+        let workspace = match files.workspace.as_ref().map(|_| editor.session()) {
+            None => Plan::Leave,
+            Some(None) => Plan::Remove,
+            Some(Some(workspace)) => match serde_json::to_vec_pretty(&workspace) {
+                Ok(bytes) => Plan::Write(bytes),
+                Err(err) => {
+                    warn!("cannot write the session: {err}");
+                    Plan::Leave
+                }
+            },
+        };
+        Some(Snapshot {
+            workspace,
+            history: editor.history_state(),
+        })
+    }
+
+    fn job(&mut self, snapshot: Snapshot) -> Option<SessionWrite> {
+        let files = self.files.as_ref()?;
+        self.seq += 1;
+        let workspace = files
+            .workspace
+            .as_ref()
+            .map(|(file, _)| (file.clone(), snapshot.workspace.clone()));
+        let job = SessionWrite {
+            written: Arc::clone(&self.written),
+            seq: self.seq,
+            history_file: files.history.clone(),
+            history: snapshot.history.clone(),
+            workspace,
+        };
+        self.running = Some(snapshot);
+        Some(job)
+    }
+
+    /// The running job ended; a message the first time one fails.
+    pub(crate) fn finish(&mut self, result: Result<(), String>) -> Option<String> {
+        let snapshot = self.running.take();
+        match result {
+            Ok(()) => {
+                self.done = snapshot;
+                None
+            }
+            Err(err) => {
+                warn!("cannot save the session: {err}");
+                (!std::mem::replace(&mut self.told, true))
+                    .then(|| format!("cannot save the session: {err}"))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -109,7 +109,8 @@ pub(crate) struct Disk {
 
 impl Disk {
     /// Shows a read file, or an empty new one for a missing file, at
-    /// `place`; any other error becomes the message.
+    /// `place`; any other error becomes the message. A restored file that
+    /// cannot be read closes the views waiting for it instead.
     pub(crate) fn opened(
         &mut self,
         editor: &mut Editor,
@@ -137,6 +138,13 @@ impl Disk {
                 }
                 let document = editor.open_file(path, file, place);
                 self.stamps.insert(document, Some(stamp));
+            }
+            Err(err) if place == Place::Restored => {
+                warn!(
+                    "cannot open {} from the last session: {err}",
+                    path.display()
+                );
+                editor.restore_failed(&path);
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 info!("new file {}", path.display());
@@ -649,6 +657,65 @@ mod tests {
         let message = format!("cannot open {}: not a regular file", dir.path().display());
         assert_eq!(editor.message(), Some(message.as_str()));
         assert_eq!(editor.focused_view().document(), scratch);
+    }
+
+    #[test]
+    fn a_missing_restored_file_closes_its_views_instead_of_opening_empty() {
+        use glyph_editor::{
+            SESSION_VERSION, SavedAxis, SavedLayout, SavedSelection, SavedView, Workspace,
+        };
+
+        let dir = TestDir::new("disk");
+        let there = dir.path().join("there.txt");
+        let gone = dir.path().join("gone.txt");
+        fs::write(&there, "x\n").unwrap_or_else(|err| panic!("{err}"));
+        let view = |path: &Path| {
+            SavedLayout::View(SavedView {
+                path: path.to_path_buf(),
+                selection: SavedSelection {
+                    ranges: vec![[0, 0]],
+                    primary: 0,
+                },
+                top: 0,
+                jumps: Vec::new(),
+                jump_position: 0,
+            })
+        };
+        let mut editor = Editor::with_builtin_commands();
+        editor.restore_session(
+            Workspace {
+                version: SESSION_VERSION,
+                root: dir.path().to_path_buf(),
+                layout: SavedLayout::Split {
+                    axis: SavedAxis::Vertical,
+                    children: vec![view(&there), view(&gone)],
+                },
+                focused: 1,
+                marks: std::collections::BTreeMap::new(),
+            },
+            Rope::from_str("fresh"),
+        );
+        let mut disk = Disk::default();
+        disk.opened(
+            &mut editor,
+            gone.clone(),
+            Place::Restored,
+            file::read(&gone),
+        );
+        assert_eq!(editor.layout().leaves().len(), 1);
+        assert_eq!(editor.message(), None);
+        disk.opened(
+            &mut editor,
+            there.clone(),
+            Place::Restored,
+            file::read(&there),
+        );
+        assert_eq!(editor.document_at(&gone), None);
+        assert_eq!(editor.focused_document().path(), Some(there.as_path()));
+        assert_eq!(
+            editor.message(),
+            Some("1 file from the last session could not be opened")
+        );
     }
 
     #[test]

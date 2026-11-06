@@ -63,6 +63,13 @@ enum Node {
     Split { axis: Axis, children: Vec<Self> },
 }
 
+/// A layout's tree with anything at its leaves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Shape<T> {
+    Leaf(T),
+    Split(Axis, Vec<Self>),
+}
+
 /// The views of the window as a tree of splits, children sharing their
 /// parent's space equally.
 ///
@@ -78,6 +85,25 @@ impl Layout {
         Self {
             root: Node::View(view),
         }
+    }
+
+    pub(crate) fn shape(&self) -> Shape<ViewId> {
+        shape_of(&self.root)
+    }
+
+    /// The layout of `shape` with the invariants restored: splits without
+    /// leaves dropped, one-child splits replaced by their child, splits
+    /// merged into a parent of their axis. `None` without a leaf or with a
+    /// view on two leaves.
+    pub(crate) fn from_shape(shape: Shape<ViewId>) -> Option<Self> {
+        let mut root = node_of(shape)?;
+        normalize(&mut root);
+        let layout = Self { root };
+        let mut leaves = layout.leaves();
+        leaves.sort_unstable();
+        let count = leaves.len();
+        leaves.dedup();
+        (leaves.len() == count).then_some(layout)
     }
 
     /// In order: left to right, top to bottom within each split.
@@ -158,6 +184,25 @@ impl Layout {
         let leaves = self.leaves();
         let at = leaves.iter().position(|&id| id == view)?;
         Some(leaves[(at + 1) % leaves.len()])
+    }
+}
+
+fn shape_of(node: &Node) -> Shape<ViewId> {
+    match node {
+        Node::View(view) => Shape::Leaf(*view),
+        Node::Split { axis, children } => {
+            Shape::Split(*axis, children.iter().map(shape_of).collect())
+        }
+    }
+}
+
+fn node_of(shape: Shape<ViewId>) -> Option<Node> {
+    match shape {
+        Shape::Leaf(view) => Some(Node::View(view)),
+        Shape::Split(axis, children) => {
+            let children: Vec<Node> = children.into_iter().filter_map(node_of).collect();
+            (!children.is_empty()).then_some(Node::Split { axis, children })
+        }
     }
 }
 
@@ -460,6 +505,30 @@ mod tests {
         assert_eq!(layout.candidates(v(2), Direction::Left), [(v(0), half)]);
         assert_eq!(layout.candidates(v(3), Direction::Right), []);
         assert_eq!(layout.candidates(v(9), Direction::Right), []);
+    }
+
+    #[test]
+    fn shapes_round_trip_and_are_normalized() {
+        let layout = build(&[(0, 1, H), (1, 2, V), (2, 3, H)]);
+        assert_eq!(Layout::from_shape(layout.shape()), Some(layout));
+        let shape = Shape::Split(
+            V,
+            vec![
+                Shape::Leaf(v(0)),
+                Shape::Split(H, vec![]),
+                Shape::Split(
+                    H,
+                    vec![Shape::Split(V, vec![Shape::Leaf(v(1)), Shape::Leaf(v(2))])],
+                ),
+            ],
+        );
+        let normalized = Layout::from_shape(shape).map(|layout| layout.root);
+        assert_eq!(normalized, Some(split(V, vec![leaf(0), leaf(1), leaf(2)])));
+        assert_eq!(Layout::from_shape(Shape::Split(V, vec![])), None);
+        let twice = Shape::Split(H, vec![Shape::Leaf(v(4)), Shape::Leaf(v(4))]);
+        assert_eq!(Layout::from_shape(twice), None);
+        let one = Shape::Split(H, vec![Shape::Leaf(v(4))]);
+        assert_eq!(Layout::from_shape(one), Some(Layout::new(v(4))));
     }
 
     #[test]

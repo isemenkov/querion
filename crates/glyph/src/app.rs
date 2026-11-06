@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use glyph_config::{Color, Colors, Config};
 use glyph_core::Rope;
 use glyph_editor::{
-    Editor, Keymap, Mode, PasteError, Picker, PickerId, Place, PromptKind, Request, SelectionTarget,
+    Editor, Keymap, Mode, PasteError, Picker, PickerId, Place, PromptKind, Request,
+    SelectionTarget, Workspace,
 };
 use glyph_render::{
     Drawn, Gpu, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
@@ -38,6 +39,7 @@ use crate::find::{FindDone, FindJob, Latest};
 use crate::lsp::{Groups, Lsp, LspDone};
 use crate::parse::{ParseDone, ParseJob, Parses};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
+use crate::session::{self, Saver, SessionWrite};
 use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
 use crate::workers::{self, WakeFn, Workers};
 use crate::{keys, paths, sample};
@@ -62,6 +64,8 @@ pub(crate) fn run(
         log,
         recovery: shared,
         groups,
+        session,
+        workspace,
     } = state;
     let event_loop = EventLoop::<Wake>::with_user_event()
         .build()
@@ -86,7 +90,7 @@ pub(crate) fn run(
     )?;
     let opening = file.is_some();
     let theme = theme(&config.colors, &settings.syntax);
-    let (editor, compositor) = start_editor(editor, keymap, theme, file);
+    let (editor, compositor) = start_editor(editor, keymap, theme, file, workspace);
     let mut app = App {
         started,
         forced,
@@ -115,6 +119,8 @@ pub(crate) fn run(
         walk: None,
         parses: Parses::default(),
         lsp: Lsp::new(groups),
+        saver: Saver::new(session),
+        quit_write: None,
     };
     app.requests();
     app.scan_recovery(false);
@@ -124,10 +130,16 @@ pub(crate) fn run(
     app.stop_servers();
     let saving = app.disk.busy();
     let fatal = app.fatal.take();
+    let quit_write = app.quit_write.take();
     drop(app);
     ran?;
     if let Some(message) = fatal {
         return Err(message);
+    }
+    if let Some(job) = quit_write
+        && let Err(err) = job.run()
+    {
+        warn!("cannot save the session: {err}");
     }
     if let Some(shared) = shared {
         end_session(&shared, saving);
@@ -135,13 +147,16 @@ pub(crate) fn run(
     Ok(())
 }
 
-/// Where the log goes and the recovery session, both in the state dir,
-/// and the language servers' process groups the panic hook kills.
+/// Where the log goes, the recovery session and the session files, all
+/// in the state dir, the workspace read to restore, and the language
+/// servers' process groups the panic hook kills.
 #[derive(Debug)]
 pub(crate) struct StateFiles {
     pub(crate) log: Option<PathBuf>,
     pub(crate) recovery: Option<Arc<Shared>>,
     pub(crate) groups: Groups,
+    pub(crate) session: Option<session::Files>,
+    pub(crate) workspace: Option<Workspace>,
 }
 
 /// A quit removes the session's recovery files, unless a save was cut
@@ -230,21 +245,33 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
 }
 
 /// The views shown by the panes, each with its status line, above the
-/// minibuffer, with the picker over them. Without a file it shows the compiled-in sample as a scratch document; with one it keeps
-/// the empty scratch and queues the file's opening.
+/// minibuffer, with the picker over them. With a file it keeps the empty
+/// scratch and queues the file's opening; else with a workspace it
+/// restores it; else it shows the compiled-in sample as a scratch
+/// document.
 fn start_editor(
     mut editor: Editor,
     keymap: Keymap,
     theme: Theme,
     file: Option<PathBuf>,
+    workspace: Option<Workspace>,
 ) -> (Editor, Compositor) {
     editor.set_keymap(keymap);
-    if let Some(path) = file {
-        editor.request(Request::Open {
-            path,
-            place: Place::Focused,
-        });
-    } else {
+    let started = match (file, workspace) {
+        (Some(path), _) => {
+            editor.request(Request::Open {
+                path,
+                place: Place::Focused,
+            });
+            true
+        }
+        (None, Some(workspace)) => {
+            editor.restore_session(workspace, Rope::from_str(&sample::text()));
+            editor.is_restoring()
+        }
+        (None, None) => false,
+    };
+    if !started {
         let empty = editor.focused_view().document();
         let document = editor.open_document(Rope::from_str(&sample::text()), None);
         let view = editor.open_view(document);
@@ -291,6 +318,7 @@ enum Outcome {
     Ranked(RankDone),
     Parsed(ParseDone),
     Lsp(LspDone),
+    SessionWritten(Result<(), String>),
 }
 
 impl From<LspDone> for Outcome {
@@ -340,6 +368,9 @@ struct App {
     walk: Option<(PickerId, Arc<AtomicBool>)>,
     parses: Parses,
     lsp: Lsp,
+    saver: Saver,
+    /// The session write taken at quit, run once the event loop is gone.
+    quit_write: Option<SessionWrite>,
 }
 
 /// What the window was last told about the input method.
@@ -412,11 +443,8 @@ impl App {
                 result,
             } => {
                 self.disk.opened(&mut self.editor, path, place, result);
-                if std::mem::take(&mut self.opening)
-                    && let Some(found) = self.held_offer.take()
-                {
-                    self.offer(found);
-                }
+                self.opening = false;
+                self.release_offer();
                 self.redraw_soon();
             }
             Outcome::Saved(done) => {
@@ -448,7 +476,7 @@ impl App {
                 }
             }
             Outcome::Scanned { manual, found } => {
-                if !manual && self.opening {
+                if !manual && self.waiting_opens() {
                     self.held_offer = Some(found).filter(|found| !found.is_empty());
                 } else if manual || !found.is_empty() {
                     self.offer(found);
@@ -479,6 +507,43 @@ impl App {
                 self.lsp.finished(&mut self.editor, &self.workers, done);
                 self.redraw_soon();
             }
+            Outcome::SessionWritten(result) => {
+                if let Some(message) = self.saver.finish(result) {
+                    self.editor.set_message(message);
+                    self.redraw_soon();
+                }
+            }
+        }
+    }
+
+    /// Whether the start-up file or restored files are still being read.
+    fn waiting_opens(&self) -> bool {
+        self.opening || self.editor.is_restoring()
+    }
+
+    /// Makes the recovery offer held for the start-up opens once they are
+    /// answered.
+    fn release_offer(&mut self) {
+        if !self.waiting_opens()
+            && let Some(found) = self.held_offer.take()
+        {
+            self.offer(found);
+        }
+    }
+
+    /// Writes the session on a worker when its time has come.
+    fn write_session(&mut self, now: Instant) {
+        let Some(job) = self.saver.start(&self.editor, now) else {
+            return;
+        };
+        let started = self.workers.blocking(
+            move || Outcome::SessionWritten(job.run().map_err(|err| err.to_string())),
+            |message| Outcome::SessionWritten(Err(message)),
+        );
+        if let Err(message) = started
+            && let Some(message) = self.saver.finish(Err(message))
+        {
+            self.editor.set_message(message);
         }
     }
 
@@ -938,8 +1003,13 @@ impl App {
             Ok(path) => path,
             Err(err) => {
                 warn!("cannot open {}: {err}", typed.display());
-                self.editor
-                    .set_message(format!("cannot open {}: {err}", typed.display()));
+                if place == Place::Restored {
+                    self.editor.restore_failed(typed);
+                    self.release_offer();
+                } else {
+                    self.editor
+                        .set_message(format!("cannot open {}: {err}", typed.display()));
+                }
                 return;
             }
         };
@@ -950,6 +1020,7 @@ impl App {
             return;
         }
         let failed = path.clone();
+        let restored = path.clone();
         let started = self.workers.blocking(
             move || {
                 let result = file_io::read(&path);
@@ -967,7 +1038,12 @@ impl App {
         );
         if let Err(message) = started {
             warn!("{message}");
-            self.editor.set_message(message);
+            if place == Place::Restored {
+                self.editor.restore_failed(&restored);
+                self.release_offer();
+            } else {
+                self.editor.set_message(message);
+            }
         }
     }
 
@@ -991,6 +1067,7 @@ impl App {
 
     fn exit(&mut self, event_loop: &ActiveEventLoop) {
         info!("quit");
+        self.quit_write = self.saver.quit(&self.editor);
         self.quitting = None;
         self.running = None;
         event_loop.exit();
@@ -1106,6 +1183,7 @@ impl App {
         self.requests();
         self.check_walk();
         self.recovery.sync(&self.editor, now, true);
+        self.saver.input(now);
         self.key_at.get_or_insert(now);
         self.blink.on_input(now);
         let Some(running) = &self.running else {
@@ -1311,12 +1389,14 @@ impl ApplicationHandler<Wake> for App {
             running.window.request_redraw();
         }
         self.write_recovery(now);
+        self.write_session(now);
         self.lsp.tick(&mut self.editor, &self.workers, now);
         let paste = self.paste_deadline.map(|(_, at)| at);
         let deadline = [
             self.blink.next_deadline(),
             paste,
             self.recovery.deadline(),
+            self.saver.deadline(),
             self.lsp.deadline(),
         ]
         .into_iter()
@@ -1436,7 +1516,8 @@ mod tests {
         let editor = Editor::with_builtin_commands();
         let keymap = crate::config_files::builtin_keymap(editor.registry());
         let path = PathBuf::from("/tmp/a.txt");
-        let (mut editor, _) = start_editor(editor, keymap, Theme::default(), Some(path.clone()));
+        let (mut editor, _) =
+            start_editor(editor, keymap, Theme::default(), Some(path.clone()), None);
         assert_eq!(editor.focused_document().text().len_chars(), 0);
         assert_eq!(
             editor.take_requests(),
@@ -1451,7 +1532,7 @@ mod tests {
     fn sample_editor_shows_the_sample_in_a_scratch_view() {
         let editor = Editor::with_builtin_commands();
         let keymap = crate::config_files::builtin_keymap(editor.registry());
-        let (mut editor, compositor) = start_editor(editor, keymap, Theme::default(), None);
+        let (mut editor, compositor) = start_editor(editor, keymap, Theme::default(), None, None);
         assert_eq!(editor.take_requests(), Vec::new());
         assert_eq!(compositor.theme(), &Theme::default());
         assert!(!editor.keymap().is_empty());
@@ -1461,6 +1542,57 @@ mod tests {
         assert!(document.path().is_none());
         assert!(document.text().len_lines() > 300);
         assert_eq!(editor.focused_view().top(), 0);
+    }
+
+    fn saved_workspace(path: &str) -> Workspace {
+        let mut saved = Editor::with_builtin_commands();
+        saved.set_directories(PathBuf::from("/p"), PathBuf::from("/p"));
+        saved.open_file(
+            PathBuf::from(path),
+            glyph_editor::FileText::new(Rope::from_str("a\n")),
+            Place::Focused,
+        );
+        saved.session().unwrap_or_else(|| panic!("no workspace"))
+    }
+
+    #[test]
+    fn a_workspace_is_restored_instead_of_the_sample() {
+        let editor = Editor::with_builtin_commands();
+        let keymap = crate::config_files::builtin_keymap(editor.registry());
+        let workspace = saved_workspace("/p/a.txt");
+        let (mut editor, _) = start_editor(editor, keymap, Theme::default(), None, Some(workspace));
+        assert!(editor.is_restoring());
+        assert_eq!(editor.focused_document().text().len_chars(), 0);
+        assert_eq!(
+            editor.take_requests(),
+            [Request::Open {
+                path: PathBuf::from("/p/a.txt"),
+                place: Place::Restored
+            }]
+        );
+    }
+
+    #[test]
+    fn a_file_on_the_command_line_wins_over_the_workspace() {
+        let editor = Editor::with_builtin_commands();
+        let keymap = crate::config_files::builtin_keymap(editor.registry());
+        let workspace = saved_workspace("/p/a.txt");
+        let path = PathBuf::from("/tmp/b.txt");
+        let (mut editor, _) = start_editor(
+            editor,
+            keymap,
+            Theme::default(),
+            Some(path.clone()),
+            Some(workspace),
+        );
+        assert!(!editor.is_restoring());
+        assert_eq!(
+            editor.take_requests(),
+            [Request::Open {
+                path,
+                place: Place::Focused
+            }]
+        );
     }
 
     #[test]

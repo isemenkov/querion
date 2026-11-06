@@ -59,10 +59,11 @@ canonicalized, so the status bar shows the name typed and a symlink
 stays a symlink). `--` ends options so a file may start with `-`; any
 other `-…` argument or a second path prints the error and
 `usage: glyph [--] [FILE]` to stderr and exits with code 2. Without a
-path the compiled-in sample is the scratch document. With one the
-scratch stays empty and `Request::Open` is queued before the event
-loop; the read runs on a worker, so the first frame does not wait for
-it.
+path the project's saved workspace is restored ([sessions](#sessions)),
+or, without one, the compiled-in sample is the scratch document. With
+a path the scratch stays empty and `Request::Open` is queued before the
+event loop; the read runs on a worker, so the first frame does not wait
+for it.
 
 ## Reading files
 
@@ -323,6 +324,85 @@ synced, so a second crash in between loses nothing.
 **Discard** (`n`) removes the offered files, and each dead dir left
 with nothing but its lock.
 
+## Sessions
+
+Change [045](../plans/changes/045-sessions.md), `crates/glyph/src/session.rs`
+(files, writes) and `glyph_editor::session` (the saved types, snapshot,
+restore and history merge, pure).
+
+**Files.** Both JSON (`serde_json`, pretty), mode `0600` in dirs
+`0700`, starting with `"version": 1`:
+
+- **Workspace**, one per project: `<state dir>/sessions/<key>.json`,
+  `<key>` the FNV-1a 64-bit hash (basis `0xcbf29ce484222325`, prime
+  `0x100000001b3`; `std`'s `DefaultHasher` is not stable across
+  releases) of the project root's bytes, the root `walk::project_root`
+  gives the file picker, in 16 hex digits. The file names the root
+  again; another root reads as no workspace. It holds the layout tree
+  (`{"split": {"axis", "children"}}` / `{"view": …}`), the focused
+  view's index in leaf order, per view its path, selection (ranges as
+  `[anchor, head]` char offsets and the primary's index), top line and
+  jump list (entries and position), and the marks; every spot as path,
+  selection, line and grapheme column.
+- **History**, one for every project: `<state dir>/history.json`. The
+  `:` and search histories (100 lines each), the registers `a`–`z`
+  and `"` (one string per range; none over 64 KiB in all; `_`, `+`,
+  `*` and `/` never), and up to 50 palette labels of commands run from
+  the palette, newest first. Registers land in the file as typed, so a
+  yanked password does too, as with Vim's `viminfo`.
+- Paths are stored exactly as recovery headers write them (bytes
+  outside printable ASCII and `%` as `%XX`, `glyph_editor::path_text`,
+  shared with recovery), so non-UTF-8 paths survive and the JSON stays
+  ASCII.
+- A file of another version, invalid JSON or a wrong shape is not
+  used: logged at `warn`, shown once at start as `cannot read the saved
+  session: <error>` (or `… history …`), left on disk, replaced by the
+  next write.
+
+**What is kept.** Views on documents without a path (scratch, the
+sample) are left out as if closed (`Layout::remove`, so their splits
+collapse); with no view left the workspace file is removed. Jump
+entries and marks on such documents go too. A view still waiting for a
+restored file is kept as saved. Undo history and unsaved text are not
+kept; recovery keeps unsaved text.
+
+**Writing.** One blocking job writes both files: per file a temp
+`.<name>.<pid>`, write, `sync_all`, rename, dir `sync_all`; the temp
+goes on failure. `Saver` starts one when idle, at recovery's deadline
+(4 s after the last input, at most 60 s under steady input), only when
+the snapshot differs from the last one written; no input, no deadline,
+so an idle Glyph never wakes for it. At quit (`Request::Quit`, the
+window close) `exit()` takes the snapshot and `run` writes it after the
+event loop is gone, ordered after any idle job by a shared sequence
+number ([concurrency.md](concurrency.md)). A fatal error or a crash
+leaves the last idle write. A failure is logged at `warn` and shown
+once per run as `cannot save the session: <error>`; the next try waits
+for input.
+
+**Two Glyphs.** The workspace is last writer wins. The history file is
+read again at every write and merged: per list the file's lines not in
+this run's, then this run's, one of each line (the newest), the oldest
+cut past the cap; registers this run set take its value (or go when
+it emptied them or they grew past 64 KiB), the others keep the file's.
+Merging the result again gives the same, so idle writes repeat it
+safely.
+
+**Restoring.** `main` reads both files after the config, before the
+window. The history always seeds the editor (`seed_history`), so `up`
+in a prompt and `"ap` work from the first key. The workspace is read
+only when Glyph starts without a file and `restore-session` is on
+([config.md](config.md)); with a file it is neither restored nor
+written, so `glyph notes.txt` never replaces the project's layout.
+`Editor::restore_session` rebuilds the layout with every view on one
+empty scratch, the saved view focused, jump entries and marks as
+closed spots, then queues one `Request::Open { place: Place::Restored }`
+per path. A path that fails to open (missing, unreadable, a directory)
+closes its views instead of opening `new file`; the last view stays
+on the sample. After the last answer: `<n> files from the last session
+could not be opened` (`1 file …`), each logged with its error. The
+start-up recovery offer waits for every restored open, so a crashed
+document meets the document the workspace reopened at its path.
+
 ## Logging
 
 Facade: `log`. Only the binary depends on it now; other crates add the
@@ -385,6 +465,12 @@ mode ([render.md](render.md#frame-pacing)); unset or empty means `Fifo`.
   writes to a logger thread.
 - Two instances rotating at once may lose a few lines; the pid shows
   which instance wrote a line.
+- A session snapshot is built and serialized on the UI thread at each
+  idle write; cheap for a few views, not measured for many splits with
+  full jump lists. If it shows in a profile, a change counter in
+  `Editor` can skip unchanged builds.
+- Session files are not locked between two Glyphs: the workspace is
+  last writer wins, the history is merged.
 
 ## Planned
 

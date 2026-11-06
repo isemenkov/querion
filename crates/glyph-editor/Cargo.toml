@@ -13,9 +13,11 @@ glyph-core.workspace = true
 glyph-syntax.workspace = true
 glyph-config.workspace = true
 nucleo-matcher.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+serde_json.workspace = true

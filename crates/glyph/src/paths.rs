@@ -50,6 +50,16 @@ impl Paths {
         self.state.join("recovery")
     }
 
+    /// Where each project's workspace is kept.
+    pub(crate) fn sessions_dir(&self) -> PathBuf {
+        self.state.join("sessions")
+    }
+
+    /// The prompt history, registers and palette commands of every run.
+    pub(crate) fn history_file(&self) -> PathBuf {
+        self.state.join("history.json")
+    }
+
     pub(crate) fn ensure_state_dir(&self) -> io::Result<()> {
         create_private_dir(&self.state)
     }
@@ -272,6 +282,13 @@ mod tests {
             paths("/c", "/s/glyph", "/k").recovery_dir(),
             PathBuf::from("/s/glyph/recovery")
         );
+    }
+
+    #[test]
+    fn session_files_are_in_the_state_dir() {
+        let paths = paths("/c", "/s/glyph", "/k");
+        assert_eq!(paths.sessions_dir(), PathBuf::from("/s/glyph/sessions"));
+        assert_eq!(paths.history_file(), PathBuf::from("/s/glyph/history.json"));
     }
 
     #[test]

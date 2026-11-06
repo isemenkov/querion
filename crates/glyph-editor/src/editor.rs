@@ -38,6 +38,7 @@ use crate::prompt::{self, Prompt, PromptKind, SearchKind, TagAction};
 use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Place, Request};
 use crate::search::{self, Hits};
+use crate::session::{RECENT_COMMANDS, Restoring};
 use crate::surround;
 use crate::sync::Synced;
 use crate::typed::{self, ArgKind};
@@ -104,10 +105,10 @@ struct Wanted {
 
 /// A jump to a closed document, waiting for `view` to show `path` again.
 #[derive(Debug)]
-struct PendingJump {
-    view: ViewId,
-    path: PathBuf,
-    selection: Selection,
+pub(crate) struct PendingJump {
+    pub(crate) view: ViewId,
+    pub(crate) path: PathBuf,
+    pub(crate) selection: Selection,
 }
 
 impl Waiting {
@@ -127,17 +128,17 @@ impl Waiting {
 /// leaves are the views.
 #[derive(Debug)]
 pub struct Editor {
-    documents: BTreeMap<DocumentId, Document>,
-    views: BTreeMap<ViewId, View>,
-    layout: Layout,
-    focused: ViewId,
+    pub(crate) documents: BTreeMap<DocumentId, Document>,
+    pub(crate) views: BTreeMap<ViewId, View>,
+    pub(crate) layout: Layout,
+    pub(crate) focused: ViewId,
     /// Raised each time a view gets focus.
     focus_count: u64,
-    mode: Mode,
+    pub(crate) mode: Mode,
     registry: Registry,
     keymap: Keymap,
     pending: Pending,
-    requests: Vec<Request>,
+    pub(crate) requests: Vec<Request>,
     message: Option<String>,
     prompt: Option<Prompt>,
     picker: Option<Picker>,
@@ -147,14 +148,16 @@ pub struct Editor {
     /// The working directory buffer labels are relative to.
     working_dir: PathBuf,
     /// The directory the file picker lists.
-    project_root: PathBuf,
+    pub(crate) project_root: PathBuf,
     /// Given to the document shown next, so the buffer picker lists the
     /// most recently shown first.
     next_shown: u64,
     /// The recovery question, waiting for an open prompt to close.
     offer: Option<String>,
-    history: VecDeque<String>,
-    search_history: VecDeque<String>,
+    pub(crate) history: VecDeque<String>,
+    pub(crate) search_history: VecDeque<String>,
+    /// Palette labels of the commands run from it, newest first.
+    pub(crate) recent_commands: VecDeque<String>,
     preview: Option<Preview>,
     /// The pattern compiled last.
     query: Option<Query>,
@@ -164,7 +167,7 @@ pub struct Editor {
     wanted: Option<Wanted>,
     generation: u64,
     scan_limit: usize,
-    registers: Registers,
+    pub(crate) registers: Registers,
     waiting: Option<Waiting>,
     next_paste: u64,
     primary_selection: bool,
@@ -175,10 +178,11 @@ pub struct Editor {
     experiments: Experiments,
     languages: Languages,
     pub(crate) marks: Marks,
-    pending_jump: Option<PendingJump>,
+    pub(crate) pending_jump: Option<PendingJump>,
+    pub(crate) restoring: Restoring,
     highlighted: RefCell<Option<Highlighted>>,
     next_document: u32,
-    next_view: u32,
+    pub(crate) next_view: u32,
 }
 
 impl Default for Editor {
@@ -219,6 +223,7 @@ impl Editor {
             offer: None,
             history: VecDeque::new(),
             search_history: VecDeque::new(),
+            recent_commands: VecDeque::new(),
             preview: None,
             query: None,
             hits: None,
@@ -236,6 +241,7 @@ impl Editor {
             languages: Languages::builtin(),
             marks: Marks::default(),
             pending_jump: None,
+            restoring: Restoring::default(),
             highlighted: RefCell::new(None),
             next_document: 1,
             next_view: 1,
@@ -340,7 +346,8 @@ impl Editor {
     ///
     /// A jump waiting for this path in the focused view lands its
     /// selection instead, and the document left is not added to the jump
-    /// list.
+    /// list. `Place::Restored` fills the views a restored session left
+    /// waiting for the path.
     pub fn open_file(&mut self, path: PathBuf, file: FileText, place: Place) -> DocumentId {
         let focused = self.focused;
         let landing = self.pending_jump.take_if(|pending| {
@@ -352,6 +359,10 @@ impl Editor {
             .insert(id, Document::from_file(file, Some(path)));
         self.pick_language(id);
         self.reopen_spots(id);
+        if place == Place::Restored {
+            self.fill_restored(id);
+            return id;
+        }
         if let Err(err) = self.show_at(id, place, landing.is_none()) {
             self.set_message(err.to_string());
         }
@@ -390,6 +401,7 @@ impl Editor {
                 self.split_view(axis)?;
                 self.show(id, push);
             }
+            Place::Restored => self.fill_restored(id),
         }
         Ok(())
     }
@@ -493,7 +505,7 @@ impl Editor {
 
     /// Removes the document, telling its server first. Spots on it keep
     /// its path, or go with a document without one.
-    fn remove_document(&mut self, id: DocumentId) {
+    pub(crate) fn remove_document(&mut self, id: DocumentId) {
         self.detach(id);
         let Some(doc) = self.documents.remove(&id) else {
             return;
@@ -602,6 +614,13 @@ impl Editor {
             .forward(&present, count, |a, b| same_place(documents, a, b))
     }
 
+    /// `show` without a jump, unless the focused view shows it already.
+    pub(crate) fn show_restored(&mut self, id: DocumentId) {
+        if self.focused_view().document != id {
+            self.show(id, false);
+        }
+    }
+
     /// Shows the spot in the focused view without adding to its jump
     /// list. A spot in a closed document opens it; the selection lands
     /// once it is shown in this view.
@@ -617,6 +636,13 @@ impl Editor {
             Where::Closed { path, .. } => {
                 if let Some(id) = self.document_at(path) {
                     id
+                } else if self.restoring.contains(path) {
+                    self.pending_jump = Some(PendingJump {
+                        view: self.focused,
+                        path: path.clone(),
+                        selection: spot.selection,
+                    });
+                    return Ok(());
                 } else {
                     let path = path.clone();
                     self.open_path(path.clone(), Place::Focused)?;
@@ -637,7 +663,7 @@ impl Editor {
     }
 
     /// Gives the view `selection` fitted to its text and the mode.
-    fn land_spot(&mut self, view: ViewId, selection: &Selection) {
+    pub(crate) fn land_spot(&mut self, view: ViewId, selection: &Selection) {
         let Some(v) = self.views.get(&view) else {
             return;
         };
@@ -821,6 +847,7 @@ impl Editor {
     /// the place left joins the view's jump list first.
     fn show(&mut self, id: DocumentId, push: bool) {
         self.seal_focused();
+        self.restoring.forget(self.focused);
         if let Some(doc) = self.documents.get_mut(&id) {
             doc.shown = self.next_shown;
             self.next_shown += 1;
@@ -1314,7 +1341,9 @@ impl Editor {
 
     /// The command palette: every registered command in name order with
     /// the keys bound to it in the current mode, then every `:` command
-    /// with its aliases. The chosen one gets `count` and `register`.
+    /// with its aliases; while the query is empty the ones run from it
+    /// come first, newest first. The chosen one gets `count` and
+    /// `register`.
     pub(crate) fn command_palette(&mut self, count: Option<NonZeroUsize>, register: Option<char>) {
         if self.mode == Mode::Insert {
             return;
@@ -1354,8 +1383,26 @@ impl Editor {
                 doc: command.doc,
             }),
         });
-        let items = registered.chain(typed).collect();
-        self.open_picker(PickerKind::Commands { count, register }, items, false);
+        let items: Vec<Item> = registered.chain(typed).collect();
+        let mut first = vec![false; items.len()];
+        let mut order = Vec::with_capacity(items.len());
+        for recent in &self.recent_commands {
+            if let Some(n) = items.iter().position(|item| item.label == *recent)
+                && !first[n]
+            {
+                first[n] = true;
+                order.push(n);
+            }
+        }
+        order.extend((0..items.len()).filter(|&n| !first[n]));
+        let items = items.into_iter().collect();
+        if self
+            .open_picker(PickerKind::Commands { count, register }, items, false)
+            .is_some()
+            && let Some(picker) = &mut self.picker
+        {
+            picker.set_order(order);
+        }
     }
 
     /// The document's name in `document_name`; ` [+]` when modified.
@@ -1556,6 +1603,10 @@ impl Editor {
         let Some(target) = picker.target().cloned() else {
             return Ok(());
         };
+        let label = picker
+            .selected()
+            .and_then(|n| picker.row(n))
+            .map(|(item, _)| item.label.clone());
         if matches!(target, Target::Command(_)) && place != Place::Focused {
             return Ok(());
         }
@@ -1569,6 +1620,9 @@ impl Editor {
         match target {
             Target::Command(entry) => {
                 self.picker = None;
+                if let Some(label) = label {
+                    self.note_command(label);
+                }
                 let invocation = Invocation {
                     count,
                     register,
@@ -1607,6 +1661,13 @@ impl Editor {
         }
         self.scroll_to_cursor(self.focused);
         Ok(())
+    }
+
+    /// Puts a palette label first among the recent commands.
+    fn note_command(&mut self, label: String) {
+        self.recent_commands.retain(|recent| *recent != label);
+        self.recent_commands.push_front(label);
+        self.recent_commands.truncate(RECENT_COMMANDS);
     }
 
     /// A `:` command runs as if its name was typed on the `:` line,
@@ -1678,6 +1739,15 @@ impl Editor {
                 return Ok(());
             }
             return self.show_at(id, place, true);
+        }
+        if place == Place::Focused && self.restoring.contains(&path) {
+            self.push_jump(self.focused);
+            self.pending_jump = Some(PendingJump {
+                view: self.focused,
+                path,
+                selection: Selection::point(0),
+            });
+            return Ok(());
         }
         if let Place::Split { from, axis } = place {
             self.room(from, axis)?;
@@ -1814,11 +1884,12 @@ impl Editor {
     /// Removes the view from the views and the layout; when it had focus
     /// the view taking its space gets it, its cursors settled into the
     /// mode. A pattern prompt's preview of it is dropped.
-    fn remove_view(&mut self, id: ViewId) {
+    pub(crate) fn remove_view(&mut self, id: ViewId) {
         let Some(heir) = self.layout.remove(id) else {
             return;
         };
         self.views.remove(&id);
+        self.restoring.forget(id);
         if self
             .preview
             .as_ref()
@@ -1841,7 +1912,7 @@ impl Editor {
         }
     }
 
-    fn stamp_focus(&mut self) {
+    pub(crate) fn stamp_focus(&mut self) {
         self.focus_count += 1;
         let count = self.focus_count;
         if let Some(view) = self.views.get_mut(&self.focused) {

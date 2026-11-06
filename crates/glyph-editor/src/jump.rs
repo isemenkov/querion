@@ -171,6 +171,15 @@ pub struct JumpList {
 }
 
 impl JumpList {
+    /// `entries` oldest first with `position` into them, the oldest past
+    /// `JUMP_LIMIT` dropped and the position clamped to the present place.
+    pub(crate) fn from_entries(mut entries: Vec<Spot>, position: usize) -> Self {
+        let over = entries.len().saturating_sub(JUMP_LIMIT);
+        entries.drain(..over);
+        let position = position.saturating_sub(over).min(entries.len());
+        Self { entries, position }
+    }
+
     #[must_use]
     pub fn entries(&self) -> &[Spot] {
         &self.entries
@@ -556,6 +565,21 @@ mod tests {
         list.push(at(7), same);
         assert_eq!(lines(&list), [1, 2, 7]);
         assert_eq!(list.position(), 3);
+    }
+
+    #[test]
+    fn from_entries_keeps_the_newest_and_clamps_the_position() {
+        let list = JumpList::from_entries(vec![at(1), at(2)], 1);
+        assert_eq!((lines(&list), list.position()), (vec![1, 2], 1));
+        let list = JumpList::from_entries(vec![at(1)], 9);
+        assert_eq!(list.position(), 1);
+        let many: Vec<Spot> = (0..JUMP_LIMIT + 2).map(at).collect();
+        let list = JumpList::from_entries(many.clone(), 3);
+        assert_eq!(lines(&list)[0], 2);
+        assert_eq!(list.entries().len(), JUMP_LIMIT);
+        assert_eq!(list.position(), 1);
+        let list = JumpList::from_entries(many, 1);
+        assert_eq!(list.position(), 0);
     }
 
     #[test]

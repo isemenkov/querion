@@ -12,6 +12,7 @@ mod parse;
 mod paths;
 mod recovery;
 mod sample;
+mod session;
 #[cfg(test)]
 mod test_dir;
 mod walk;
@@ -87,14 +88,24 @@ fn main() {
     }
     debug!("keymap has {} bindings", loaded.keymap.len());
     editor.set_languages(loaded.languages);
-    match env::current_dir() {
+    let root = match env::current_dir() {
         Ok(dir) => {
             let root = walk::project_root(&dir);
             debug!("project root {}", root.display());
-            editor.set_directories(dir, root);
+            editor.set_directories(dir, root.clone());
+            Some(root)
         }
-        Err(err) => warn!("cannot read the working directory: {err}"),
-    }
+        Err(err) => {
+            warn!("cannot read the working directory: {err}");
+            None
+        }
+    };
+    let restore = loaded.settings.config.restore_session;
+    let session_files = paths
+        .as_ref()
+        .ok()
+        .map(|paths| session::Files::new(paths, root.as_deref(), restore, file.is_some()));
+    let workspace = load_session(session_files.as_ref(), &mut editor);
     let forced = match app::parse_present_mode(env::var_os("GLYPH_PRESENT_MODE").as_deref()) {
         Ok(mode) => mode,
         Err(value) => {
@@ -113,6 +124,8 @@ fn main() {
             log: log_path,
             recovery: shared.clone(),
             groups,
+            session: session_files,
+            workspace,
         },
     );
     if let Err(message) = run {
@@ -122,6 +135,27 @@ fn main() {
         log::logger().flush();
         process::exit(1);
     }
+}
+
+/// Seeds the editor with the saved history and returns the workspace to
+/// restore; what could not be read joins the start-up message.
+fn load_session(
+    files: Option<&session::Files>,
+    editor: &mut Editor,
+) -> Option<glyph_editor::Workspace> {
+    let loaded = session::load(files?);
+    if let Some(history) = loaded.history {
+        editor.seed_history(history);
+    }
+    if !loaded.problems.is_empty() {
+        let problems = loaded.problems.join("; ");
+        let message = match editor.message() {
+            Some(before) => format!("{before}; {problems}"),
+            None => problems,
+        };
+        editor.set_message(message);
+    }
+    loaded.workspace
 }
 
 /// After a fatal error: writes what the snapshot has not written yet and

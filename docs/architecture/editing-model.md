@@ -188,7 +188,9 @@ together.
   fails to open leaves no empty split. A path already open is shown
   in the new split at once (`show_document_at`). Without room the
   request is not queued; if room is gone when the text arrives the
-  document stays open in no view with the message.
+  document stays open in no view with the message. `Place::Restored`
+  fills the views a restored session left waiting for the path
+  ([sessions](#sessions)).
 
 ## Jumps and marks
 
@@ -249,6 +251,46 @@ selection }`.
   usual keys; from the `:` line too). Errors: `not a mark name: <c>`,
   `no mark <c>`; nothing changes then. Marks follow edits, closing and
   reopening as jump entries do.
+
+## Sessions
+
+Change [045](../plans/changes/045-sessions.md), module
+`glyph_editor::session`: plain types with `serde` derives the binary
+writes as JSON ([files.md](files.md#sessions)), and the editor's side
+of keeping and restoring them.
+
+- **Workspace.** `Editor::session()` is the layout tree (`SavedLayout`),
+  the focused view's index in leaf order, per view its path, selection
+  (`SavedSelection`: `[anchor, head]` per range and the primary), top
+  line and jump list, and the marks (`SavedSpot`: path, selection,
+  line, column). Views on documents without a path are removed from a
+  copy of the layout first, so their splits collapse; jump entries and
+  marks on such documents go, the position staying on its entry or the
+  next. `None` with no view left.
+- **Restore.** `restore_session(workspace, fresh)` on a fresh editor
+  builds the layout with new views on its empty scratch document,
+  focuses the saved view, puts jump entries and marks in as
+  `Where::Closed` spots (they reopen through the usual rule as files
+  arrive) and queues one `Request::Open { path, place: Place::Restored }`
+  per distinct path. `open_file` with `Place::Restored` (or
+  `show_document_at` for a path already open) shows the document in
+  every view waiting for it, each at its saved selection fitted as a
+  spot lands (`jump::fit`) with its top line clamped; no jump is
+  pushed and focus stays. A view that shows another document or closes
+  first stops waiting. A document no view takes is closed again.
+  `restore_failed(path)` closes the views waiting for it, but the last
+  view, which shows `fresh` (the sample). Once nothing waits
+  (`is_restoring`), the scratch closes if no view shows it, and failures
+  are counted in one message.
+- **Jumps meanwhile.** A jump or `:open` to a path still being
+  restored does not open it a second time: it becomes the pending jump
+  and lands when the restored open arrives.
+- **History.** `history_state()` is a `RunHistory`: the `:` and search
+  histories, the kept registers (`is_kept_register`: `a`–`z` and `"`,
+  none over `REGISTER_CAP`, 64 KiB), the recent palette commands, and
+  the registers set since start (seeded values do not count).
+  `RunHistory::merge(file)` is the merge of [files.md](files.md#sessions).
+  `seed_history(history)` takes a saved history as this run's start.
 
 ## Language servers
 
@@ -699,6 +741,10 @@ the last search pattern ([search](#search)); `is_register`. A command reads `Inv
   (`SetSelection { Primary }`) and kept in `*`;
   `set_primary_selection(false)` (config `primary-selection`) turns it
   off. `"*y` works either way.
+- **Across runs** (change [045](../plans/changes/045-sessions.md)).
+  `"` and `a`–`z` are kept in the history file
+  ([files.md](files.md#sessions)) and seeded at start, values over 64
+  KiB in all left out; `_`, `+`, `*` and `/` never.
 
 ## Prompt
 
@@ -729,8 +775,9 @@ Control keys are also tried through the key's `fallback`, so `C-w`
 works on a non-Latin layout. History: the last 100 accepted lines of
 the session (`HISTORY_LEN`), no blank lines and no repeat of the
 newest; `Editor::history()`. Pattern prompts keep their own history
-(`Editor::search_history()`) and `tab` does nothing there. Kept across
-sessions with S29. The surround tag prompt keeps no history: `up`,
+(`Editor::search_history()`) and `tab` does nothing there. Both are
+kept across runs since change [045](../plans/changes/045-sessions.md)
+([sessions](#sessions)). The surround tag prompt keeps no history: `up`,
 `down` and `tab` do nothing, and `ret` makes the surround edit instead
 of running a line.
 
@@ -858,6 +905,10 @@ do nothing.
   whose experiment is off, see
   [experimental commands](#experimental-commands)), then every `:` command
   in table order as `:name`; only the label is matched, not the doc.
+  While the query is empty the commands run from the palette come
+  first, newest first (`Picker::set_order`, at most 50, kept across
+  runs; change [045](../plans/changes/045-sessions.md)); with a query
+  the ranking is the matcher's alone.
   `keys` is computed when the palette opens: for a registry command
   every sequence bound to it in the mode it opened in (select includes
   what it inherits from normal), in key order, `, `-joined, in the

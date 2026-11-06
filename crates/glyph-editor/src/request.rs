@@ -135,6 +135,10 @@ pub enum Place {
         from: ViewId,
         axis: Axis,
     },
+    /// In the views a restored session left waiting for this path, at
+    /// their saved selections; focus stays and no jump is added. A file
+    /// that cannot be opened closes those views instead of opening empty.
+    Restored,
 }
 
 /// Why a system paste brought no text.

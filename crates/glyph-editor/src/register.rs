@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use glyph_core::Rope;
@@ -105,6 +105,8 @@ pub const fn is_register(name: char) -> bool {
 #[derive(Debug, Clone, Default)]
 pub struct Registers {
     values: BTreeMap<char, Vec<Rope>>,
+    /// The registers set since start, not counting seeded ones.
+    changed: BTreeSet<char>,
     owned: [bool; 2],
     available: bool,
     told_unavailable: bool,
@@ -124,7 +126,27 @@ impl Registers {
     pub(crate) fn set(&mut self, name: char, values: Vec<Rope>) {
         if name != BLACK_HOLE && is_register(name) {
             self.values.insert(name, values);
+            self.changed.insert(name);
         }
+    }
+
+    /// `set` for a value kept from an earlier run: not counted as changed.
+    pub(crate) fn seed(&mut self, name: char, values: Vec<Rope>) {
+        if name != BLACK_HOLE && is_register(name) {
+            self.values.insert(name, values);
+        }
+    }
+
+    /// The registers with a value.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (char, &[Rope])> {
+        self.values
+            .iter()
+            .filter(|(_, values)| !values.is_empty())
+            .map(|(&name, values)| (name, values.as_slice()))
+    }
+
+    pub(crate) const fn changed(&self) -> &BTreeSet<char> {
+        &self.changed
     }
 
     /// Whether Glyph holds `target` now, so its kept value is what other
@@ -190,6 +212,20 @@ mod tests {
         assert_eq!(registers.get('b'), Some(ropes(&["y", "z"]).as_slice()));
         registers.set('a', Vec::new());
         assert_eq!(registers.get('a'), None);
+    }
+
+    #[test]
+    fn seeded_values_are_not_changed_ones() {
+        let mut registers = Registers::default();
+        registers.seed('a', ropes(&["x"]));
+        registers.seed('_', ropes(&["x"]));
+        assert_eq!(registers.get('a'), Some(ropes(&["x"]).as_slice()));
+        assert_eq!(registers.get('_'), None);
+        assert!(registers.changed().is_empty());
+        registers.set('b', ropes(&["y"]));
+        registers.set('_', ropes(&["y"]));
+        registers.set('A', ropes(&["y"]));
+        assert_eq!(registers.changed(), &BTreeSet::from(['b']));
     }
 
     #[test]

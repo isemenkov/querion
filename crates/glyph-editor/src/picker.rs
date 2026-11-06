@@ -232,6 +232,9 @@ pub struct Picker {
     kind: PickerKind,
     input: LineInput,
     items: Items,
+    /// The items in the order an empty query shows them, as indices;
+    /// empty for item order.
+    order: Vec<usize>,
     walking: bool,
     /// The ranking taken last and the generation it was asked for.
     ranked: Option<(u64, Ranked)>,
@@ -251,6 +254,7 @@ impl Picker {
             kind,
             input: LineInput::default(),
             items,
+            order: Vec::new(),
             walking,
             ranked: None,
             selected: 0,
@@ -341,15 +345,45 @@ impl Picker {
                 let row = ranked.rows.get(n)?;
                 Some((self.items.get(row.item)?, row.indices.as_slice()))
             }
-            None => Some((self.items.get(n)?, &[])),
+            None => Some((self.items.get(self.plain_item(n)?)?, &[])),
         }
     }
 
     fn item_of(&self, n: usize) -> Option<usize> {
         match self.ranking() {
             Some(ranked) => ranked.rows.get(n).map(|row| row.item),
-            None => (n < self.items.len()).then_some(n),
+            None => self.plain_item(n),
         }
+    }
+
+    /// The item on row `n` with an empty query.
+    fn plain_item(&self, n: usize) -> Option<usize> {
+        let item = self.order.get(n).copied().unwrap_or(n);
+        (item < self.items.len()).then_some(item)
+    }
+
+    /// The row of `item` with an empty query.
+    fn plain_row(&self, item: usize) -> Option<usize> {
+        if item >= self.items.len() {
+            return None;
+        }
+        Some(self.order.iter().position(|&n| n == item).unwrap_or(item))
+    }
+
+    /// Shows the items in `order`, a permutation of their indices, while
+    /// the query is empty; the first row is selected.
+    pub(crate) fn set_order(&mut self, order: Vec<usize>) {
+        debug_assert!(
+            order.len() == self.items.len() && {
+                let mut sorted = order.clone();
+                sorted.sort_unstable();
+                sorted.iter().enumerate().all(|(n, &item)| n == item)
+            },
+            "{order:?} is not a permutation of the items"
+        );
+        self.order = order;
+        self.selected = 0;
+        self.scroll = 0;
     }
 
     /// The selected row; `None` without rows.
@@ -376,7 +410,7 @@ impl Picker {
         change(self);
         let row = item.and_then(|item| match self.ranking() {
             Some(ranked) => ranked.rows.iter().position(|row| row.item == item),
-            None => (item < self.items.len()).then_some(item),
+            None => self.plain_row(item),
         });
         self.selected = row.unwrap_or(0);
         self.show_selected();
