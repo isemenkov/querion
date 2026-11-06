@@ -171,6 +171,31 @@ not the version is tagged:
   `README.md`; no code, config or doc comments in `crates/`) skip the
   bump and the changelog.
 
+## Experimental features
+
+A feature the maintainer wants to try in daily use before deciding to
+keep it can land on `master` as an experiment: off by default, turned
+on with `[experimental] <name> = true` in `config.toml`, and outside
+the compatibility promise. How it works in code:
+[config.md](architecture/config.md#experimental-features).
+
+- A plan marks its feature experimental in `Decisions`, naming the
+  experiment (lower-case letters, digits, `_`) and what decides
+  keeping it.
+- Its commands are named `exp_<name>` or `exp_<name>_<action>`; the
+  default keymap binds none.
+- Adding one is a patch (a new feature, off by default). Changing or
+  removing one is a patch at any version, never **Breaking:**.
+  Promoting one (dropping the gate, a real config key if it stays
+  switchable, `exp_` commands renamed) is a patch before 1.0 and a
+  minor from 1.0.
+- Changelog entries of an experiment start with **Experimental:**.
+- Removal deletes the code and its `EXPERIMENTS` entry; the plan that
+  added it gets roadmap status `removed in NNN`.
+- [config.md](architecture/config.md#experimental-features) keeps a
+  table of current experiments (name, change, what it does);
+  promotion or removal deletes the row.
+
 ## Commit messages
 
 Short and plain, readable by someone who has not seen the change:

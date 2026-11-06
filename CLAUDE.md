@@ -113,6 +113,19 @@ fact itself. Code comments may cite docs.
   changed and why. No file lists or implementation narrative.
 - Planned changes end the body with `Change NNN.`; trailers go last.
 
+## Experimental features
+
+A feature being tried lands off by default behind `[experimental]
+<name> = true` in `config.toml`; its commands are `exp_<name>` or
+`exp_<name>_<action>`, bound by no default key. The plan names the
+experiment in `Decisions` and what decides keeping it. Adding: patch.
+Changing or removing: patch at any version, never **Breaking:**.
+Promoting: patch before 1.0, minor from 1.0. Changelog entries start
+with **Experimental:**. Removal deletes the code and the `EXPERIMENTS`
+entry and marks the adding plan `removed in NNN` in the roadmap; the
+experiment table in `docs/architecture/config.md` loses its row on
+promotion or removal.
+
 ## Every change bumps the version
 
 The workspace version lives once, in `[workspace.package] version` of the

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use glyph_config::{Key, KeyCode, Languages, Modifiers};
+use glyph_config::{EXPERIMENTAL_PREFIX, Experiments, Key, KeyCode, Languages, Modifiers};
 use glyph_core::change::{keep_breaks, map_kept};
 use glyph_core::grapheme::{next_grapheme_boundary, snap_to_grapheme_next, snap_to_grapheme_prev};
 use glyph_core::position::Encoding as PositionEncoding;
@@ -160,6 +160,7 @@ pub struct Editor {
     /// and version.
     offered: Option<(DocumentId, u64, Range)>,
     auto_pairs: bool,
+    experiments: Experiments,
     languages: Languages,
     highlighted: RefCell<Option<Highlighted>>,
     next_document: u32,
@@ -217,6 +218,7 @@ impl Editor {
             primary_selection: true,
             offered: None,
             auto_pairs: true,
+            experiments: Experiments::default(),
             languages: Languages::builtin(),
             highlighted: RefCell::new(None),
             next_document: 1,
@@ -1124,17 +1126,21 @@ impl Editor {
         for (keys, name) in self.keymap.bindings(self.mode) {
             bound.entry(name).or_default().push(keys.to_string());
         }
-        let registered = self.registry.iter().map(|command| Item {
-            label: command.name.to_owned(),
-            target: Target::Command(CommandEntry {
-                run: Run::Registered(command.name),
-                keys: bound
-                    .get(command.name)
-                    .map(|keys| keys.join(", "))
-                    .unwrap_or_default(),
-                doc: command.doc,
-            }),
-        });
+        let registered = self
+            .registry
+            .iter()
+            .filter(|command| self.command_on(command.name))
+            .map(|command| Item {
+                label: command.name.to_owned(),
+                target: Target::Command(CommandEntry {
+                    run: Run::Registered(command.name),
+                    keys: bound
+                        .get(command.name)
+                        .map(|keys| keys.join(", "))
+                        .unwrap_or_default(),
+                    doc: command.doc,
+                }),
+            });
         let typed = typed::typed_commands().iter().map(|command| Item {
             label: format!(":{}", command.name),
             target: Target::Command(CommandEntry {
@@ -1928,6 +1934,11 @@ impl Editor {
             .registry
             .get(name)
             .ok_or_else(|| EditorError::UnknownCommand(name.to_owned()))?;
+        if !self.command_on(command.name) {
+            let rest = &command.name[EXPERIMENTAL_PREFIX.len()..];
+            let experiment = self.experiments.of_command(command.name).unwrap_or(rest);
+            return Err(EditorError::ExperimentOff(experiment.to_owned()));
+        }
         let result = (command.run)(&mut Context::new(self, Some(command.name), invocation));
         self.after_command(result)
     }
@@ -1985,6 +1996,7 @@ impl Editor {
             history,
             search_history,
             registry,
+            experiments,
             ..
         } = self
         else {
@@ -2043,7 +2055,12 @@ impl Editor {
                 let names = typed::typed_commands()
                     .iter()
                     .map(|command| command.name)
-                    .chain(registry.iter().map(|command| command.name));
+                    .chain(
+                        registry
+                            .iter()
+                            .map(|command| command.name)
+                            .filter(|name| command_on(experiments, name)),
+                    );
                 prompt.complete(names, !plain);
             }
             _ => return None,
@@ -2294,6 +2311,26 @@ impl Editor {
     /// Whether typing pairs brackets and quotes in insert mode.
     pub const fn set_auto_pairs(&mut self, on: bool) {
         self.auto_pairs = on;
+    }
+
+    /// The experimental features that are on.
+    pub fn set_experiments(&mut self, experiments: Experiments) {
+        self.experiments = experiments;
+    }
+
+    /// Whether the experiment `name` is on.
+    ///
+    /// # Panics
+    ///
+    /// In debug builds, when `name` is not a known experiment.
+    #[must_use]
+    pub fn experiment(&self, name: &str) -> bool {
+        self.experiments.is_on(name)
+    }
+
+    /// False for an `exp_` command whose experiment is off or unknown.
+    fn command_on(&self, name: &str) -> bool {
+        command_on(&self.experiments, name)
     }
 
     /// The pairs typing in `doc` uses: its language's, none while
@@ -2600,6 +2637,13 @@ impl Editor {
 
 /// `glyph_syntax::highlights` over the lines, skipping lines over
 /// `HIGHLIGHT_LINE_LIMIT` bytes.
+fn command_on(experiments: &Experiments, name: &str) -> bool {
+    !name.starts_with(EXPERIMENTAL_PREFIX)
+        || experiments
+            .of_command(name)
+            .is_some_and(|experiment| experiments.is_on(experiment))
+}
+
 fn highlight_lines(syntax: &Syntax, text: &Rope, lines: ops::Range<usize>) -> Vec<Span> {
     let mut spans = Vec::new();
     let mut run: Option<ops::Range<usize>> = None;

@@ -1,6 +1,7 @@
 mod color;
 mod config;
 mod error;
+mod experimental;
 pub mod key;
 pub mod keymap;
 mod languages;
@@ -11,6 +12,7 @@ pub use config::{
     Colors, Config, FONT_SIZE_MAX, FONT_SIZE_MIN, FontSize, LogLevel, UserColors, UserConfig,
 };
 pub use error::{ConfigError, Location};
+pub use experimental::{EXPERIMENTAL_PREFIX, EXPERIMENTS, Experiments, UserExperiments};
 pub use key::{Key, KeyCode, KeyError, KeySequence, Modifiers};
 pub use keymap::{Binding, KeymapFile, ModeBindings};
 pub use languages::{DEFAULT_PAIRS, Language, LanguageServer, Languages, Pairs};

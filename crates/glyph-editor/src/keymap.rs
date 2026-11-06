@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::ops::Bound;
 
-use glyph_config::{Binding, ConfigError, Key, KeySequence, KeymapFile, Location};
+use glyph_config::{
+    Binding, ConfigError, EXPERIMENTAL_PREFIX, Key, KeySequence, KeymapFile, Location,
+};
 
 use crate::command::Registry;
 use crate::input::{count_digit, register_prefix};
@@ -47,10 +49,26 @@ struct Entry {
 }
 
 impl Keymap {
-    /// `user` merged over `defaults`, every mode and command name checked.
-    /// The select-mode map is the resolved normal-mode map with the
-    /// `[select]` bindings of `defaults`, then of `user`, over it per
-    /// sequence; an empty command there unbinds an inherited sequence.
+    /// `user` merged over `defaults`, every mode and command name checked;
+    /// `resolve_with_warnings` without the warnings.
+    ///
+    /// # Errors
+    ///
+    /// As `resolve_with_warnings`.
+    pub fn resolve(
+        defaults: &KeymapFile,
+        user: &KeymapFile,
+        registry: &Registry,
+    ) -> Result<Self, Vec<ConfigError>> {
+        Self::resolve_with_warnings(defaults, user, registry).map(|(keymap, _)| keymap)
+    }
+
+    /// `user` merged over `defaults`, every mode and command name checked,
+    /// with a warning for every binding to an unregistered `exp_` command,
+    /// which is left out. The select-mode map is the resolved normal-mode
+    /// map with the `[select]` bindings of `defaults`, then of `user`, over
+    /// it per sequence; an empty command there unbinds an inherited
+    /// sequence.
     ///
     /// # Errors
     ///
@@ -59,12 +77,13 @@ impl Keymap {
     /// that starts with `C-r`, and every select-mode binding that overlaps
     /// an inherited one, with the file and line it is on, in file and line
     /// order; nothing is resolved then.
-    pub fn resolve(
+    pub fn resolve_with_warnings(
         defaults: &KeymapFile,
         user: &KeymapFile,
         registry: &Registry,
-    ) -> Result<Self, Vec<ConfigError>> {
-        let merged = defaults.merge(user);
+    ) -> Result<(Self, Vec<ConfigError>), Vec<ConfigError>> {
+        let (user, mut warnings) = without_gone_experiments(user, registry);
+        let merged = defaults.merge(&user);
         let default_normal = defaults.modes.iter().find(|m| m.mode == "normal");
         let mut keymap = Self::default();
         let mut errors = Vec::new();
@@ -107,9 +126,10 @@ impl Keymap {
                 }
             }
         }
-        keymap.select = select_map(normal, defaults, user, registry, &mut errors);
+        keymap.select = select_map(normal, defaults, &user, registry, &mut errors);
         if errors.is_empty() {
-            Ok(keymap)
+            warnings.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
+            Ok((keymap, warnings))
         } else {
             errors.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
             Err(errors)
@@ -205,6 +225,31 @@ fn check(
         .get(name)
         .map(|command| command.name)
         .ok_or_else(|| ConfigError::at(&binding.at, format!("no command named {name}")))
+}
+
+/// `user` without its bindings to unregistered `exp_` commands, such as
+/// those of a removed experiment, with a warning for each.
+fn without_gone_experiments(
+    user: &KeymapFile,
+    registry: &Registry,
+) -> (KeymapFile, Vec<ConfigError>) {
+    let mut kept = user.clone();
+    let mut warnings = Vec::new();
+    for table in &mut kept.modes {
+        table.bindings.retain(|binding| {
+            let gone = binding.command.as_deref().filter(|name| {
+                name.starts_with(EXPERIMENTAL_PREFIX) && registry.get(name).is_none()
+            });
+            if let Some(name) = gone {
+                warnings.push(ConfigError::at(
+                    &binding.at,
+                    format!("no command named {name}, ignored"),
+                ));
+            }
+            gone.is_none()
+        });
+    }
+    (kept, warnings)
 }
 
 fn overlap(a: &KeySequence, b: &KeySequence) -> bool {

@@ -46,6 +46,7 @@ error.
 | `auto-pairs` | `true`, `false`; `true` makes typing an opening bracket or quote in insert mode also insert its closer, with the rules in [editing-model.md](editing-model.md#auto-pairs) (change [040](../plans/changes/040-auto-pairs.md)); `false` turns every pair rule off, whatever the language says | `true` |
 | `theme` | name of a [theme](#themes) without `.toml` (change [032](../plans/changes/032-tree-sitter-highlighting.md)) | `catppuccin-mocha` |
 | `[colors]` | table of the color keys in [Colors](#colors); each is optional, over the theme's `[ui]` | the theme's |
+| `[experimental]` | table of [experiment](#experimental-features) name to `true` / `false` (change [043](../plans/changes/043-experimental-features.md)) | every one off |
 
 The font keys are read since change 014; line height follows the size
 (`round(font-size × 1.43)`), and tab width stays a constant until an
@@ -68,6 +69,46 @@ message already names the key, only the table path goes before it:
 (`Config::defaults()` with the theme's colors). The same lookup also
 searches arrays of tables, so a `[[language]]` error reads
 `language.grammar: …`.
+
+### Experimental features
+
+Since change [043](../plans/changes/043-experimental-features.md), a
+feature still being tried lands off by default behind
+`[experimental] <name> = true`; the rules for adding, changing,
+promoting and removing one are in
+[process.md](../process.md#experimental-features). Current experiments:
+
+| Name | Change | What it does |
+|---|---|---|
+| none yet | | |
+
+- `EXPERIMENTS: &[&str]` in `glyph-config` lists the known names
+  (lower-case letters, digits, `_`). `Config::experimental` is an
+  `Experiments`: the known list and the enabled names among it.
+  `Experiments::is_on(name)` with a name not in the list fails a
+  `debug_assert`, so a typo in code fails the tests. Tests build
+  their own lists with `Experiments::none(known)` and `set`.
+- `[experimental]` is the one exception to `deny_unknown_fields`: it
+  is read as a map of name to `Spanned<bool>`, and a name not in the
+  list is a warning with its line, not an error
+  (`config.toml:7: no experimental feature named foo, ignored`); the
+  rest of the file applies, so a removed or renamed experiment never
+  rejects a config. `UserConfig::parse` returns the warnings beside
+  the values; the binary logs them with the other config problems
+  (the first one is also the startup message). A non-boolean value is
+  an error as usual (`experimental.foo: invalid type: integer `1`,
+  expected a boolean`).
+- Experimental commands are named `exp_<name>` or
+  `exp_<name>_<action>` (`Experiments::of_command` takes the longest
+  matching name); the default keymap binds none. In `keymap.toml` a
+  binding to an unregistered `exp_` command is a warning
+  (`keymap.toml:3: no command named exp_gone, ignored`) and is left
+  out before the merge, so the default binding of its keys stays; any
+  other unknown command still rejects the keymap. Hiding and running
+  them: [editing-model.md](editing-model.md#experimental-commands).
+- An experiment is switched at start; reloading the config (S34) will
+  cover the table with the rest. There is no Cargo feature per
+  experiment: one binary, and `make ci` builds one feature set.
 
 ### Colors
 
@@ -246,7 +287,9 @@ u = ""
   to `Mode` and checks every command name; unknown ones are reported
   with their file and line (`keymap.toml:12: no command named
   move_wrod`) and the keymap is rejected
-  ([editing-model.md](editing-model.md#keymap)).
+  ([editing-model.md](editing-model.md#keymap)), except bindings to
+  unregistered `exp_` commands, which `resolve_with_warnings` returns
+  as warnings ([experimental features](#experimental-features)).
 
 ### Key notation
 

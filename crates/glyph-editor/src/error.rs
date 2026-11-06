@@ -56,6 +56,8 @@ pub enum EditorError {
     /// or one lies where another range's edit goes.
     SurroundOverlap,
     NotATagName(String),
+    /// An experimental command whose experiment is off.
+    ExperimentOff(String),
 }
 
 impl fmt::Display for EditorError {
@@ -100,6 +102,9 @@ impl fmt::Display for EditorError {
             Self::NoSurround(name) => write!(f, "no surrounding {name} here"),
             Self::SurroundOverlap => write!(f, "surround pairs overlap"),
             Self::NotATagName(input) => write!(f, "not a tag name: {input}"),
+            Self::ExperimentOff(name) => {
+                write!(f, "{name} is an experimental feature that is off")
+            }
         }
     }
 }
@@ -267,6 +272,10 @@ mod tests {
             ),
             (EditorError::SurroundOverlap, "surround pairs overlap"),
             (EditorError::NotATagName("1a".into()), "not a tag name: 1a"),
+            (
+                EditorError::ExperimentOff("demo".into()),
+                "demo is an experimental feature that is off",
+            ),
         ];
         for (err, text) in cases {
             assert_eq!(err.to_string(), text);

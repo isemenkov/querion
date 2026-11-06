@@ -80,7 +80,12 @@ pub(crate) fn load_config(dir: &Path, previous: &Settings, problems: &mut Vec<St
     let path = dir.join(CONFIG_FILE);
     let parsed = match read(&path) {
         Ok(None) => Ok(UserConfig::default()),
-        Ok(Some(source)) => UserConfig::parse(&source, &path).map_err(|e| vec![e.to_string()]),
+        Ok(Some(source)) => UserConfig::parse(&source, &path)
+            .map(|(user, warnings)| {
+                problems.extend(lines(warnings));
+                user
+            })
+            .map_err(|e| vec![e.to_string()]),
         Err(problem) => Err(vec![problem]),
     };
     match parsed {
@@ -162,10 +167,14 @@ pub(crate) fn load_keymap(
         Ok(Some(source)) => keymap::parse(&source, &path).map_err(lines),
         Err(problem) => Err(vec![problem]),
     };
-    let resolved =
-        user.and_then(|user| Keymap::resolve(&keymap::defaults(), &user, registry).map_err(lines));
+    let resolved = user.and_then(|user| {
+        Keymap::resolve_with_warnings(&keymap::defaults(), &user, registry).map_err(lines)
+    });
     match resolved {
-        Ok(keymap) => keymap,
+        Ok((keymap, warnings)) => {
+            problems.extend(lines(warnings));
+            keymap
+        }
         Err(errors) => {
             reject(&path, "keymap", errors, problems);
             previous.clone()
@@ -266,6 +275,48 @@ mod tests {
             Lookup::Command("redo")
         );
         assert_eq!(loaded.problems, Vec::<String>::new());
+    }
+
+    #[test]
+    fn gone_experiments_are_warnings_and_the_files_apply() {
+        let dir = TestDir::new("config");
+        write(
+            &dir,
+            CONFIG_FILE,
+            "log-level = \"debug\"\n\n[experimental]\ngone = true\n",
+        );
+        write(
+            &dir,
+            KEYMAP_FILE,
+            "[normal]\nu = \"redo\"\nx = \"exp_gone\"\n[select]\ny = \"exp_gone_run\"\n",
+        );
+        let loaded = load_from(&dir);
+        let config = dir.path().join(CONFIG_FILE);
+        let keymap = dir.path().join(KEYMAP_FILE);
+        assert_eq!(
+            loaded.problems,
+            [
+                format!(
+                    "{}:4: no experimental feature named gone, ignored",
+                    config.display()
+                ),
+                format!("{}:3: no command named exp_gone, ignored", keymap.display()),
+                format!(
+                    "{}:5: no command named exp_gone_run, ignored",
+                    keymap.display()
+                ),
+            ]
+        );
+        assert_eq!(loaded.settings.config.log_level, LogLevel::Debug);
+        assert_eq!(
+            loaded.keymap.lookup(Mode::Normal, &keys("u")),
+            Lookup::Command("redo")
+        );
+        assert_eq!(
+            loaded.keymap.lookup(Mode::Normal, &keys("x")),
+            builtin_keymap(Editor::with_builtin_commands().registry())
+                .lookup(Mode::Normal, &keys("x"))
+        );
     }
 
     #[test]

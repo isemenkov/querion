@@ -7,6 +7,7 @@ use toml::de::{DeTable, DeValue};
 
 use crate::color::Color;
 use crate::error::ConfigError;
+use crate::experimental::{EXPERIMENTS, Experiments, UserExperiments};
 use crate::theme::DEFAULT_THEME;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -142,6 +143,7 @@ pub struct Config {
     /// The theme file's name, without `.toml`.
     pub theme: String,
     pub colors: Colors,
+    pub experimental: Experiments,
 }
 
 impl Config {
@@ -156,6 +158,7 @@ impl Config {
             auto_pairs: true,
             theme: DEFAULT_THEME.to_owned(),
             colors: Colors::default(),
+            experimental: Experiments::default(),
         }
     }
 }
@@ -178,6 +181,8 @@ pub struct UserConfig {
     pub auto_pairs: Option<bool>,
     pub theme: Option<String>,
     pub colors: Option<UserColors>,
+    /// Unlike every other table, unknown names in it are warnings.
+    pub experimental: Option<UserExperiments>,
 }
 
 /// The `[colors]` table; unset keys keep the color below.
@@ -231,14 +236,29 @@ impl UserColors {
 }
 
 impl UserConfig {
-    /// `file` only labels the error.
+    /// The file's values with its warnings: every `[experimental]` name
+    /// that is no experiment, with its line. `file` only labels them.
     ///
     /// # Errors
     ///
     /// The first syntax error, unknown key or bad value, with its line
     /// and key.
-    pub fn parse(source: &str, file: &Path) -> Result<Self, ConfigError> {
-        parse_toml(source, file)
+    pub fn parse(source: &str, file: &Path) -> Result<(Self, Vec<ConfigError>), ConfigError> {
+        Self::parse_known(source, file, EXPERIMENTS)
+    }
+
+    fn parse_known(
+        source: &str,
+        file: &Path,
+        known: &[&str],
+    ) -> Result<(Self, Vec<ConfigError>), ConfigError> {
+        let user: Self = parse_toml(source, file)?;
+        let warnings = user
+            .experimental
+            .as_ref()
+            .map(|table| table.unknown(known, source, file))
+            .unwrap_or_default();
+        Ok((user, warnings))
     }
 
     #[must_use]
@@ -257,6 +277,10 @@ impl UserConfig {
             colors: self
                 .colors
                 .map_or(below.colors, |colors| colors.apply(&below.colors)),
+            experimental: self.experimental.as_ref().map_or_else(
+                || below.experimental.clone(),
+                |table| table.apply(&below.experimental),
+            ),
         }
     }
 }
@@ -322,11 +346,131 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `theme`, `colors`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `theme`, `colors`, `experimental`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
-        UserConfig::parse(source, Path::new(FILE)).map_err(|e| e.to_string())
+        match UserConfig::parse(source, Path::new(FILE)) {
+            Ok((user, warnings)) => {
+                assert_eq!(warnings, [], "{source}");
+                Ok(user)
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    const KNOWN: &[&str] = &["a", "b"];
+
+    fn parse_known(source: &str) -> Result<(Config, Vec<String>), String> {
+        let below = Config {
+            experimental: Experiments::none(KNOWN),
+            ..Config::defaults()
+        };
+        UserConfig::parse_known(source, Path::new(FILE), KNOWN)
+            .map(|(user, warnings)| {
+                (
+                    user.apply(&below),
+                    warnings.iter().map(ToString::to_string).collect(),
+                )
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    fn experiments_on(names: &[&str]) -> Experiments {
+        let mut experiments = Experiments::none(KNOWN);
+        for name in names {
+            experiments.set(name, true);
+        }
+        experiments
+    }
+
+    #[test]
+    fn experiments_are_off_by_default() {
+        assert_eq!(Config::defaults().experimental, Experiments::default());
+        let (config, warnings) = parse_known("").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.experimental, Experiments::none(KNOWN));
+        assert_eq!(warnings, Vec::<String>::new());
+        let (config, warnings) = parse_known("[experimental]\n").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.experimental, Experiments::none(KNOWN));
+        assert_eq!(warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn experimental_names_turn_experiments_on_and_off() {
+        let (config, warnings) =
+            parse_known("[experimental]\na = true\nb = false\n").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.experimental, experiments_on(&["a"]));
+        assert!(config.experimental.is_on("a"));
+        assert!(!config.experimental.is_on("b"));
+        assert_eq!(warnings, Vec::<String>::new());
+        let (config, _) = parse_known("experimental.b = true\n").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(config.experimental, experiments_on(&["b"]));
+    }
+
+    #[test]
+    fn unknown_experiments_are_warnings_and_the_rest_applies() {
+        let source = "font-size = 20\n\n[experimental]\nz = true\na = true\ny = false\n\n[colors]\ncursor = \"#ff0000\"\n";
+        let (config, warnings) = parse_known(source).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            warnings,
+            [
+                format!("{FILE}:4: no experimental feature named z, ignored"),
+                format!("{FILE}:6: no experimental feature named y, ignored"),
+            ]
+        );
+        assert_eq!(
+            config,
+            Config {
+                font_size: 20.0,
+                colors: Colors {
+                    cursor: Color::rgb(0xff, 0, 0),
+                    ..Colors::default()
+                },
+                experimental: experiments_on(&["a"]),
+                ..Config::defaults()
+            }
+        );
+    }
+
+    #[test]
+    fn parse_checks_names_against_the_known_list() {
+        let name = "no_such_experiment";
+        assert!(!EXPERIMENTS.contains(&name));
+        let (user, warnings) =
+            UserConfig::parse(&format!("[experimental]\n{name} = true\n"), Path::new(FILE))
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            [format!(
+                "{FILE}:2: no experimental feature named {name}, ignored"
+            )]
+        );
+        assert_eq!(
+            user.apply(&Config::defaults()).experimental,
+            Experiments::default()
+        );
+    }
+
+    #[test]
+    fn experiment_values_must_be_booleans() {
+        assert_eq!(
+            parse_known("log-level = \"warn\"\n[experimental]\na = 1\n"),
+            Err(format!(
+                "{FILE}:3: experimental.a: invalid type: integer `1`, expected a boolean"
+            ))
+        );
+        assert_eq!(
+            parse_known("[experimental]\nz = \"yes\"\n"),
+            Err(format!(
+                "{FILE}:2: experimental.z: invalid type: string \"yes\", expected a boolean"
+            ))
+        );
+        assert_eq!(
+            parse_known("experimental = 3\n"),
+            Err(format!(
+                "{FILE}:1: experimental: invalid type: integer `3`, expected a map"
+            ))
+        );
     }
 
     #[test]

@@ -4,6 +4,20 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-11-06 (untagged)
+
+### Added
+
+- An `[experimental]` table in `config.toml` turns features still
+  being tried on by name (`[experimental] <name> = true`); each is off
+  by default, and changing or removing one is never a breaking
+  change. A name that is no experiment is logged as a warning and the
+  rest of the file applies; a `keymap.toml` binding to an experimental
+  command (`exp_…`) that no longer exists is a warning and leaves the
+  key's default binding. An experimental command whose feature is off
+  is left out of the command palette and `:` completion and says so
+  when run. No experiment exists yet.
+
 ## [0.2.1] - 2026-11-05 (untagged)
 
 ### Added

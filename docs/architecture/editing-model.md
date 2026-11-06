@@ -544,6 +544,20 @@ Pairing is plain text: strings and comments pair too, and there is no
 wrapping of a selection (insert mode has gaps only; `m s` wraps, see
 [surround](#surround)).
 
+### Experimental commands
+
+Since change [043](../plans/changes/043-experimental-features.md), a
+command of an [experimental feature](config.md#experimental-features)
+is named `exp_<name>` or `exp_<name>_<action>` and registered like any
+other. The binary hands the enabled experiments over with
+`Editor::set_experiments(Experiments)`, as `set_auto_pairs`; a command
+asks with `ctx.editor().experiment(name)`. While its experiment is off
+(or the name matches no known experiment) an `exp_` command is left
+out of the command palette and of `:` completion, and `Editor::run`
+returns `ExperimentOff`, shown as `<name> is an experimental feature
+that is off`, without running it; that covers a binding, the palette
+and `:exp_…` alike. The default keymap binds no `exp_` command.
+
 ## Registers
 
 `register` module (change
@@ -748,7 +762,9 @@ do nothing.
   modified.
 - **Commands** (`command_palette`, `space ?`, change
   [038](../plans/changes/038-command-palette.md)). Every registry
-  command in name order, labelled by its name, then every `:` command
+  command in name order, labelled by its name (but `exp_` commands
+  whose experiment is off, see
+  [experimental commands](#experimental-commands)), then every `:` command
   in table order as `:name`; only the label is matched, not the doc.
   `keys` is computed when the palette opens: for a registry command
   every sequence bound to it in the mode it opened in (select includes

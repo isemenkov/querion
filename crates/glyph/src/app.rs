@@ -78,6 +78,7 @@ pub(crate) fn run(
     let config = &settings.config;
     editor.set_primary_selection(config.primary_selection);
     editor.set_auto_pairs(config.auto_pairs);
+    editor.set_experiments(config.experimental.clone());
     let text = text_settings(config);
     workers.blocking(
         move || Outcome::Fonts(Ok(Box::new(TextSystem::new(text)))),
