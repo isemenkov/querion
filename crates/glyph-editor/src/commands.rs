@@ -12,6 +12,7 @@ use crate::document::{LineEnding, WHOLE_FILE_LIMIT};
 use crate::error::EditorError;
 use crate::indent;
 use crate::input::INSERT_REGISTER_COMMAND;
+use crate::jump;
 use crate::layout::{Axis, Direction as ViewDirection};
 use crate::mode::Mode;
 use crate::motion;
@@ -266,6 +267,7 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(object::BUILTIN)
         .chain(surround::BUILTIN)
         .chain(diagnostic::BUILTIN)
+        .chain(jump::BUILTIN)
 }
 
 /// One edit at the cursor position of every range, at most one per

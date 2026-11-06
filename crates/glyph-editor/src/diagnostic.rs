@@ -4,6 +4,7 @@ use glyph_core::{Assoc, ChangeSet, Selection};
 use crate::command::{Command, Context};
 use crate::cursor;
 use crate::error::EditorError;
+use crate::jump::jumping;
 
 pub(crate) const BUILTIN: [Command; 2] = [
     Command {
@@ -157,11 +158,11 @@ fn goto(ctx: &mut Context<'_>, forward: bool) -> Result<(), EditorError> {
 }
 
 fn goto_next_diagnostic(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    goto(ctx, true)
+    jumping(ctx, |ctx| goto(ctx, true))
 }
 
 fn goto_prev_diagnostic(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    goto(ctx, false)
+    jumping(ctx, |ctx| goto(ctx, false))
 }
 
 #[cfg(test)]

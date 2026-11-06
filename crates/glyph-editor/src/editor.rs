@@ -26,6 +26,7 @@ use crate::document::{
 use crate::error::EditorError;
 use crate::indent::IndentUnit;
 use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
+use crate::jump::{self, Marks, Spot, Where};
 use crate::keymap::Keymap;
 use crate::layout::{Axis, Direction, Layout};
 use crate::mode::Mode;
@@ -52,6 +53,9 @@ const MIN_SPLIT_COLUMNS: usize = 10;
 
 /// Keys and text held while a system paste is read; more are dropped.
 pub const MAX_HELD: usize = 1024;
+
+/// Chars of a line shown in a jump or mark picker row.
+const SPOT_TEXT_CHARS: usize = 120;
 
 /// A system paste asked for; input waits for it.
 #[derive(Debug)]
@@ -96,6 +100,14 @@ struct Wanted {
     version: u64,
     pattern: String,
     generation: u64,
+}
+
+/// A jump to a closed document, waiting for `view` to show `path` again.
+#[derive(Debug)]
+struct PendingJump {
+    view: ViewId,
+    path: PathBuf,
+    selection: Selection,
 }
 
 impl Waiting {
@@ -162,6 +174,8 @@ pub struct Editor {
     auto_pairs: bool,
     experiments: Experiments,
     languages: Languages,
+    pub(crate) marks: Marks,
+    pending_jump: Option<PendingJump>,
     highlighted: RefCell<Option<Highlighted>>,
     next_document: u32,
     next_view: u32,
@@ -220,6 +234,8 @@ impl Editor {
             auto_pairs: true,
             experiments: Experiments::default(),
             languages: Languages::builtin(),
+            marks: Marks::default(),
+            pending_jump: None,
             highlighted: RefCell::new(None),
             next_document: 1,
             next_view: 1,
@@ -313,6 +329,7 @@ impl Editor {
         self.next_document += 1;
         self.documents.insert(id, Document::new(rope, path));
         self.pick_language(id);
+        self.reopen_spots(id);
         id
     }
 
@@ -320,14 +337,26 @@ impl Editor {
     /// the document shown there before is closed if it is unmodified and
     /// no other view shows it. A split without room leaves the document
     /// open in no view and says so in the message.
+    ///
+    /// A jump waiting for this path in the focused view lands its
+    /// selection instead, and the document left is not added to the jump
+    /// list.
     pub fn open_file(&mut self, path: PathBuf, file: FileText, place: Place) -> DocumentId {
+        let focused = self.focused;
+        let landing = self.pending_jump.take_if(|pending| {
+            place == Place::Focused && pending.view == focused && pending.path == path
+        });
         let id = DocumentId(self.next_document);
         self.next_document += 1;
         self.documents
             .insert(id, Document::from_file(file, Some(path)));
         self.pick_language(id);
-        if let Err(err) = self.show_at(id, place) {
+        self.reopen_spots(id);
+        if let Err(err) = self.show_at(id, place, landing.is_none()) {
             self.set_message(err.to_string());
+        }
+        if let Some(landing) = landing {
+            self.land_spot(self.focused, &landing.selection);
         }
         id
     }
@@ -340,14 +369,14 @@ impl Editor {
     /// `UnknownDocument`; `NoRoom` for a split. Nothing changes then.
     pub fn show_document_at(&mut self, id: DocumentId, place: Place) -> Result<(), EditorError> {
         self.document(id)?;
-        self.show_at(id, place)
+        self.show_at(id, place, true)
     }
 
-    fn show_at(&mut self, id: DocumentId, place: Place) -> Result<(), EditorError> {
+    fn show_at(&mut self, id: DocumentId, place: Place, push: bool) -> Result<(), EditorError> {
         match place {
             Place::Focused => {
                 if self.focused_view().document != id {
-                    self.show(id);
+                    self.show(id, push);
                 }
             }
             Place::Split { from, axis } => {
@@ -359,7 +388,7 @@ impl Editor {
                 self.room(from, axis)?;
                 self.focus(from)?;
                 self.split_view(axis)?;
-                self.show(id);
+                self.show(id, push);
             }
         }
         Ok(())
@@ -375,7 +404,7 @@ impl Editor {
     pub fn show_document(&mut self, id: DocumentId) -> Result<(), EditorError> {
         self.document(id)?;
         if self.focused_view().document != id {
-            self.show(id);
+            self.show(id, true);
         }
         Ok(())
     }
@@ -397,6 +426,7 @@ impl Editor {
     pub fn set_path(&mut self, document: DocumentId, path: PathBuf) -> Result<(), EditorError> {
         self.document_mut(document)?.path = Some(path);
         self.pick_language(document);
+        self.reopen_spots(document);
         Ok(())
     }
 
@@ -461,10 +491,164 @@ impl Editor {
         }
     }
 
-    /// Removes the document, telling its server first.
+    /// Removes the document, telling its server first. Spots on it keep
+    /// its path, or go with a document without one.
     fn remove_document(&mut self, id: DocumentId) {
         self.detach(id);
-        self.documents.remove(&id);
+        let Some(doc) = self.documents.remove(&id) else {
+            return;
+        };
+        let (path, text) = (doc.path(), doc.rope.slice(..));
+        for view in self.views.values_mut() {
+            view.jumps.retain_map(|spot| spot.close(id, path, text));
+        }
+        self.marks.retain_map(|spot| spot.close(id, path, text));
+    }
+
+    /// Points the spots on the document's path at it again.
+    fn reopen_spots(&mut self, id: DocumentId) {
+        let Self {
+            documents,
+            views,
+            marks,
+            ..
+        } = self;
+        let Some(doc) = documents.get(&id) else {
+            return;
+        };
+        let Some(path) = doc.path() else {
+            return;
+        };
+        let text = doc.rope.slice(..);
+        let spots = views
+            .values_mut()
+            .flat_map(|view| view.jumps.spots_mut())
+            .chain(marks.spots_mut());
+        for spot in spots {
+            spot.reopen(path, id, text);
+        }
+    }
+
+    /// Moves the spots on the document through `changes` to its text.
+    fn map_spots(&mut self, document: DocumentId, changes: &ChangeSet) {
+        if changes.is_identity() {
+            return;
+        }
+        let spots = self
+            .views
+            .values_mut()
+            .flat_map(|view| view.jumps.spots_mut())
+            .chain(self.marks.spots_mut());
+        for spot in spots {
+            spot.map(document, changes);
+        }
+    }
+
+    /// The focused view's document and selection.
+    pub(crate) fn focused_spot(&self) -> Spot {
+        let view = self.focused_view();
+        Spot {
+            at: Where::Open(view.document),
+            selection: view.selection.clone(),
+        }
+    }
+
+    /// Adds the view's present spot to its jump list.
+    pub(crate) fn push_jump(&mut self, view: ViewId) {
+        let Some(v) = self.views.get(&view) else {
+            return;
+        };
+        let spot = Spot {
+            at: Where::Open(v.document),
+            selection: v.selection.clone(),
+        };
+        self.push_spot(view, spot);
+    }
+
+    pub(crate) fn push_spot(&mut self, view: ViewId, spot: Spot) {
+        let Self {
+            views, documents, ..
+        } = self;
+        if let Some(v) = views.get_mut(&view) {
+            v.jumps.push(spot, |a, b| same_place(documents, a, b));
+        }
+    }
+
+    /// The spot `count` back in the view's jump list, which moves there.
+    pub(crate) fn jump_back(&mut self, view: ViewId, count: usize) -> Option<Spot> {
+        let Self {
+            views, documents, ..
+        } = self;
+        let v = views.get_mut(&view)?;
+        let present = Spot {
+            at: Where::Open(v.document),
+            selection: v.selection.clone(),
+        };
+        v.jumps
+            .back(present, count, |a, b| same_place(documents, a, b))
+    }
+
+    /// The spot `count` forward in the view's jump list, which moves there.
+    pub(crate) fn jump_ahead(&mut self, view: ViewId, count: usize) -> Option<Spot> {
+        let Self {
+            views, documents, ..
+        } = self;
+        let v = views.get_mut(&view)?;
+        let present = Spot {
+            at: Where::Open(v.document),
+            selection: v.selection.clone(),
+        };
+        v.jumps
+            .forward(&present, count, |a, b| same_place(documents, a, b))
+    }
+
+    /// Shows the spot in the focused view without adding to its jump
+    /// list. A spot in a closed document opens it; the selection lands
+    /// once it is shown in this view.
+    ///
+    /// # Errors
+    ///
+    /// As `open_path`; opening the file may still fail in the binary,
+    /// which leaves the view as it is.
+    pub(crate) fn go_to_spot(&mut self, spot: Spot) -> Result<(), EditorError> {
+        let id = match &spot.at {
+            Where::Open(id) if self.documents.contains_key(id) => *id,
+            Where::Open(_) => return Ok(()),
+            Where::Closed { path, .. } => {
+                if let Some(id) = self.document_at(path) {
+                    id
+                } else {
+                    let path = path.clone();
+                    self.open_path(path.clone(), Place::Focused)?;
+                    self.pending_jump = Some(PendingJump {
+                        view: self.focused,
+                        path,
+                        selection: spot.selection,
+                    });
+                    return Ok(());
+                }
+            }
+        };
+        if self.focused_view().document != id {
+            self.show(id, false);
+        }
+        self.land_spot(self.focused, &spot.selection);
+        Ok(())
+    }
+
+    /// Gives the view `selection` fitted to its text and the mode.
+    fn land_spot(&mut self, view: ViewId, selection: &Selection) {
+        let Some(v) = self.views.get(&view) else {
+            return;
+        };
+        let Some(doc) = self.documents.get(&v.document) else {
+            return;
+        };
+        let fitted = jump::fit(doc.rope.slice(..), selection, self.mode);
+        if let Some(v) = self.views.get_mut(&view) {
+            v.selection = fitted;
+        }
+        self.scroll_to_cursor(view);
     }
 
     /// Keeps the document in step with its server from now on: every edit
@@ -633,19 +817,33 @@ impl Editor {
         modified
     }
 
-    fn show(&mut self, id: DocumentId) {
+    /// Shows the document in the focused view, cursor at 0; with `push`
+    /// the place left joins the view's jump list first.
+    fn show(&mut self, id: DocumentId, push: bool) {
         self.seal_focused();
         if let Some(doc) = self.documents.get_mut(&id) {
             doc.shown = self.next_shown;
             self.next_shown += 1;
         }
         let focused = self.focused;
+        let left = self.focused_spot();
+        if push && (left.at != Where::Open(id) || left.selection != Selection::point(0)) {
+            self.push_spot(focused, left);
+        }
+        if self
+            .pending_jump
+            .as_ref()
+            .is_some_and(|pending| pending.view == focused)
+        {
+            self.pending_jump = None;
+        }
         let previous = self.focused_view().document;
         if let Some(view) = self.views.get_mut(&focused) {
             *view = View {
                 height: view.height,
                 width: view.width,
                 focused_at: view.focused_at,
+                jumps: std::mem::take(&mut view.jumps),
                 ..View::new(id)
             };
         }
@@ -735,6 +933,7 @@ impl Editor {
             doc.version += 1;
         }
         let last = doc.rope.len_lines() - 1;
+        self.map_spots(document, changes);
         let ids: Vec<ViewId> = self
             .views
             .iter()
@@ -890,11 +1089,9 @@ impl Editor {
         };
         let query = self.query(&pattern)?;
         self.set_search_pattern(&pattern);
-        let result = search::run(
-            &mut Context::new(self, None, Invocation::new(now)),
-            kind,
-            &query,
-        );
+        let result = jump::jumping(&mut Context::new(self, None, Invocation::new(now)), |ctx| {
+            search::run(ctx, kind, &query)
+        });
         self.after_command(result)
     }
 
@@ -1161,21 +1358,84 @@ impl Editor {
         self.open_picker(PickerKind::Commands { count, register }, items, false);
     }
 
-    /// The path relative to the working directory when under it, else as
-    /// it is; ` [+]` when modified.
+    /// The document's name in `document_name`; ` [+]` when modified.
     fn buffer_label(&self, doc: &Document) -> String {
-        let mut label = match doc.path() {
-            Some(path) => path
-                .strip_prefix(&self.working_dir)
-                .unwrap_or(path)
-                .display()
-                .to_string(),
-            None => doc.name(),
-        };
+        let mut label = self.document_name(doc);
         if doc.is_modified() {
             label.push_str(" [+]");
         }
         label
+    }
+
+    /// The path relative to the working directory when under it, else as
+    /// it is; the scratch name without a path.
+    fn document_name(&self, doc: &Document) -> String {
+        doc.path()
+            .map_or_else(|| doc.name(), |path| self.relative(path))
+    }
+
+    fn relative(&self, path: &Path) -> String {
+        path.strip_prefix(&self.working_dir)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    }
+
+    /// `<name>:<line>:<column>  <line text>` of the primary cursor, one-based,
+    /// or `<path>:<line>:<column>` in a closed document.
+    fn spot_label(&self, spot: &Spot) -> String {
+        match &spot.at {
+            Where::Open(id) => {
+                let Some(doc) = self.documents.get(id) else {
+                    return String::new();
+                };
+                let text = doc.rope.slice(..);
+                let pos = cursor::cursor_position(text, spot.selection.primary());
+                let line = text.char_to_line(pos);
+                let column = cursor::grapheme_column(text, pos);
+                let shown: String = text.line(line).chars().take(SPOT_TEXT_CHARS).collect();
+                let label = format!(
+                    "{}:{}:{}  {}",
+                    self.document_name(doc),
+                    line + 1,
+                    column + 1,
+                    shown.trim()
+                );
+                label.trim_end().to_owned()
+            }
+            Where::Closed { path, line, column } => {
+                format!("{}:{}:{}", self.relative(path), line + 1, column + 1)
+            }
+        }
+    }
+
+    /// A picker of the focused view's jump list, the newest first.
+    pub(crate) fn jump_picker(&mut self) {
+        let items = self
+            .focused_view()
+            .jumps
+            .entries()
+            .iter()
+            .rev()
+            .map(|spot| Item {
+                label: self.spot_label(spot),
+                target: Target::Spot(spot.clone()),
+            })
+            .collect();
+        self.open_picker(PickerKind::Jumps, items, false);
+    }
+
+    /// A picker of the set marks, `a`–`z` then `A`–`Z`.
+    pub(crate) fn marks_picker(&mut self) {
+        let items = self
+            .marks
+            .iter()
+            .map(|(name, spot)| Item {
+                label: format!("{name}  {}", self.spot_label(spot)),
+                target: Target::Spot(spot.clone()),
+            })
+            .collect();
+        self.open_picker(PickerKind::Marks, items, false);
     }
 
     pub fn close_picker(&mut self) {
@@ -1301,7 +1561,10 @@ impl Editor {
         }
         let (count, register) = match *picker.kind() {
             PickerKind::Commands { count, register } => (count, register),
-            PickerKind::Files { .. } | PickerKind::Buffers => (None, None),
+            PickerKind::Files { .. }
+            | PickerKind::Buffers
+            | PickerKind::Jumps
+            | PickerKind::Marks => (None, None),
         };
         match target {
             Target::Command(entry) => {
@@ -1325,6 +1588,21 @@ impl Editor {
                     Err(EditorError::UnknownDocument(_)) => self.set_message("buffer closed"),
                     result => result?,
                 }
+            }
+            Target::Spot(spot) => {
+                self.close_picker();
+                if let Place::Split { from, axis } = place {
+                    let from = if self.views.contains_key(&from) {
+                        from
+                    } else {
+                        self.focused
+                    };
+                    self.room(from, axis)?;
+                    self.focus(from)?;
+                    self.split_view(axis)?;
+                }
+                self.push_jump(self.focused);
+                self.go_to_spot(spot)?;
             }
         }
         self.scroll_to_cursor(self.focused);
@@ -1396,14 +1674,15 @@ impl Editor {
     pub(crate) fn open_path(&mut self, path: PathBuf, place: Place) -> Result<(), EditorError> {
         if let Some(id) = self.document_at(&path) {
             if place == Place::Focused {
-                self.show(id);
+                self.show(id, true);
                 return Ok(());
             }
-            return self.show_at(id, place);
+            return self.show_at(id, place, true);
         }
         if let Place::Split { from, axis } = place {
             self.room(from, axis)?;
         }
+        self.pending_jump = None;
         self.request(Request::Open { path, place });
         Ok(())
     }
@@ -1498,6 +1777,7 @@ impl Editor {
             top: old.top,
             height: old.height,
             width: old.width,
+            jumps: old.jumps.clone(),
             ..View::new(old.document)
         };
         let id = self.insert_view(view, axis);
@@ -1545,6 +1825,13 @@ impl Editor {
             .is_some_and(|preview| preview.view == id)
         {
             self.preview = None;
+        }
+        if self
+            .pending_jump
+            .as_ref()
+            .is_some_and(|pending| pending.view == id)
+        {
+            self.pending_jump = None;
         }
         if id == self.focused {
             self.focused = heir;
@@ -2173,7 +2460,8 @@ impl Editor {
             self.next_document += 1;
             self.documents.insert(id, doc);
             self.pick_language(id);
-            self.show(id);
+            self.reopen_spots(id);
+            self.show(id, true);
             return Ok(id);
         };
         let before = self
@@ -2191,6 +2479,7 @@ impl Editor {
             doc.version += 1;
         }
         let last = doc.rope.len_lines() - 1;
+        self.map_spots(id, changes);
         let ids: Vec<ViewId> = self
             .views
             .iter()
@@ -2639,6 +2928,7 @@ impl Editor {
         if let Some(v) = self.views.get_mut(&view) {
             v.selection = after;
         }
+        self.map_spots(document, changes);
         self.scroll_to_cursor(view);
         if !changes.is_identity()
             && let Some(doc) = self.documents.get_mut(&document)
@@ -2657,8 +2947,27 @@ impl Editor {
     }
 }
 
-/// `glyph_syntax::highlights` over the lines, skipping lines over
-/// `HIGHLIGHT_LINE_LIMIT` bytes.
+/// Whether two spots are on the same document with their primary
+/// cursors on the same line.
+fn same_place(documents: &BTreeMap<DocumentId, Document>, a: &Spot, b: &Spot) -> bool {
+    let line = |spot: &Spot| match &spot.at {
+        Where::Open(id) => documents.get(id).map(|doc| {
+            let text = doc.rope.slice(..);
+            cursor::line_of(
+                text,
+                cursor::cursor_position(text, spot.selection.primary()),
+            )
+        }),
+        Where::Closed { line, .. } => Some(*line),
+    };
+    let same_document = match (&a.at, &b.at) {
+        (Where::Open(x), Where::Open(y)) => x == y,
+        (Where::Closed { path: x, .. }, Where::Closed { path: y, .. }) => x == y,
+        _ => false,
+    };
+    same_document && line(a) == line(b)
+}
+
 fn command_on(experiments: &Experiments, name: &str) -> bool {
     !name.starts_with(EXPERIMENTAL_PREFIX)
         || experiments
@@ -2666,6 +2975,8 @@ fn command_on(experiments: &Experiments, name: &str) -> bool {
             .is_some_and(|experiment| experiments.is_on(experiment))
 }
 
+/// `glyph_syntax::highlights` over the lines, skipping lines over
+/// `HIGHLIGHT_LINE_LIMIT` bytes.
 fn highlight_lines(syntax: &Syntax, text: &Rope, lines: ops::Range<usize>) -> Vec<Span> {
     let mut spans = Vec::new();
     let mut run: Option<ops::Range<usize>> = None;

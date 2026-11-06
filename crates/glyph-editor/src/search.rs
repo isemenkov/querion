@@ -9,6 +9,7 @@ use crate::command::{Command, Context};
 use crate::commands;
 use crate::document::DocumentId;
 use crate::error::EditorError;
+use crate::jump::jumping;
 use crate::mode::Mode;
 use crate::motion::{Class, class_of};
 use crate::prompt::SearchKind;
@@ -475,7 +476,7 @@ fn repeat(ctx: &mut Context<'_>, kind: SearchKind) -> Result<(), EditorError> {
         .ok_or(EditorError::EmptyRegister(SEARCH_REGISTER))?;
     let query = ctx.editor_mut().query(&pattern)?;
     ctx.editor_mut().show_hits();
-    run(ctx, kind, &query)
+    jumping(ctx, |ctx| run(ctx, kind, &query))
 }
 
 /// Gives the focused view the selection `kind` makes with `query`, with

@@ -244,6 +244,12 @@ impl<'a> Context<'a> {
         self.editor.request(request);
     }
 
+    /// Adds the focused view's document and selection to its jump list.
+    pub fn push_jump(&mut self) {
+        let view = self.editor.focused();
+        self.editor.push_jump(view);
+    }
+
     /// Remembers the wanted grapheme column of each range of `selection`,
     /// the one a vertical motion just left; `None` forgets it.
     pub(crate) fn set_sticky(&mut self, sticky: Option<(Selection, Vec<usize>)>) {

@@ -16,7 +16,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 88] = [
+const NAMES: [&str; 95] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -105,9 +105,28 @@ const NAMES: [&str; 88] = [
     "jump_view_down",
     "jump_view_up",
     "jump_view_right",
+    "jump_backward",
+    "jump_forward",
+    "save_selection",
+    "set_mark",
+    "goto_mark",
+    "jump_picker",
+    "marks_picker",
 ];
 
-const PICKERS: [&str; 3] = ["file_picker", "buffer_picker", "command_palette"];
+const PICKERS: [&str; 5] = [
+    "file_picker",
+    "buffer_picker",
+    "command_palette",
+    "jump_picker",
+    "marks_picker",
+];
+
+const MARKS: [&str; 2] = ["set_mark", "goto_mark"];
+
+const MARK_CHARS: [char; 4] = ['a', 'b', 'Z', '1'];
+
+const SPOT_PICKERS: [&str; 2] = ["jump_picker", "marks_picker"];
 
 const PICKER_KEYS: [&str; 10] = [
     "a",
@@ -655,6 +674,11 @@ enum Step {
     Pattern(&'static str, String),
     /// A picker opened, given keys, then cancelled with `esc` or `C-c`.
     Picker(&'static str, Vec<&'static str>, bool),
+    /// A mark command given its letter.
+    Mark(&'static str, char),
+    /// A jump or mark picker opened, moved down, then its row taken, or
+    /// cancelled when empty.
+    Pick(&'static str, usize),
 }
 
 const PIECES: [&str; 22] = [
@@ -688,7 +712,7 @@ fn piece() -> impl Strategy<Value = &'static str> {
 
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
-        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write" && !FINDS.contains(&name) && !OBJECTS.contains(&name) && !SURROUNDS.contains(&name) && !PICKERS.contains(&name)).collect::<Vec<_>>()), 1..4_usize)
+        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write" && !FINDS.contains(&name) && !OBJECTS.contains(&name) && !SURROUNDS.contains(&name) && !PICKERS.contains(&name) && !MARKS.contains(&name)).collect::<Vec<_>>()), 1..4_usize)
             .prop_map(|(name, count)| Step::Run(name, count)),
         1 => (prop::sample::select(FINDS.to_vec()), 1..4_usize, prop::sample::select(FIND_CHARS.to_vec()))
             .prop_map(|(name, count, c)| Step::Find(name, count, c)),
@@ -701,6 +725,10 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(|(name, pieces)| Step::Pattern(name, escape(&pieces.concat()))),
         1 => (prop::sample::select(PICKERS.to_vec()), prop::collection::vec(prop::sample::select(PICKER_KEYS.to_vec()), 0..6), any::<bool>())
             .prop_map(|(name, keys, esc)| Step::Picker(name, keys, esc)),
+        1 => (prop::sample::select(MARKS.to_vec()), prop::sample::select(MARK_CHARS.to_vec()))
+            .prop_map(|(name, c)| Step::Mark(name, c)),
+        1 => (prop::sample::select(SPOT_PICKERS.to_vec()), 0..3_usize)
+            .prop_map(|(name, down)| Step::Pick(name, down)),
     ]
 }
 
@@ -809,6 +837,30 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
             prop_assert_eq!(editor.mode(), mode);
             let after = (editor.focused(), editor.focused_view().selection().clone());
             prop_assert_eq!(after, before);
+        }
+        Step::Mark(name, c) => {
+            let mut invocation = Invocation::new(now);
+            invocation.char = Some(c);
+            match editor.run(name, invocation) {
+                Err(EditorError::NotAMarkName(_) | EditorError::NoMark(_)) => {}
+                result => result?,
+            }
+        }
+        Step::Pick(name, down) => {
+            editor.close_prompt();
+            editor.run(name, Invocation::new(now))?;
+            if editor.picker().is_none() {
+                return Ok(());
+            }
+            for _ in 0..down {
+                editor.key(&press("down"), now)?;
+            }
+            let rows = editor.picker().map_or(0, glyph_editor::Picker::len);
+            editor.key(&press("ret"), now)?;
+            if rows == 0 {
+                editor.key(&press("esc"), now)?;
+            }
+            prop_assert!(editor.picker().is_none());
         }
     }
     Ok(())

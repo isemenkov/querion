@@ -11,6 +11,7 @@ use crate::commands::{motion, span_motion};
 use crate::cursor;
 use crate::document::WHOLE_FILE_LIMIT;
 use crate::error::EditorError;
+use crate::jump::jumping;
 use crate::mode::Mode;
 
 pub(crate) const BUILTIN: [Command; 16] = [
@@ -584,16 +585,16 @@ fn goto_prev_paragraph(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 
 fn goto_file_start(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let line = ctx.count_given().map_or(0, |n| n.get() - 1);
-    goto_line_index(ctx, line)
+    jumping(ctx, |ctx| goto_line_index(ctx, line))
 }
 
 fn goto_line(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let line = ctx.count_given().map_or(usize::MAX, |n| n.get() - 1);
-    goto_line_index(ctx, line)
+    jumping(ctx, |ctx| goto_line_index(ctx, line))
 }
 
 fn goto_last_line(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    goto_line_index(ctx, usize::MAX)
+    jumping(ctx, |ctx| goto_line_index(ctx, usize::MAX))
 }
 
 /// Ranges on a bracket move to its match, the others stay; an error when

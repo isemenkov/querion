@@ -4,6 +4,23 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-11-06 (untagged)
+
+### Added
+
+- A jump list per view: going to the file start or end, a line, a
+  search hit (`n`, `N`, `/` and `?` accepted with `ret`), a diagnostic
+  or a mark, or showing another document, remembers the place left.
+  `C-o` goes back through those places and `C-i` / `tab` forward again,
+  with a count; places on the present line are skipped. A place in a
+  file that was closed since opens the file again. `save_selection`
+  (no default key) adds the present place, and `space j` lists the
+  places in a picker. Splits start with a copy of the list.
+- Marks: `M` then a letter keeps the selection under that letter
+  (`a`–`z` and `A`–`Z`, one set for the editor), `'` then the letter
+  goes back to it from any view, opening its file if it was closed.
+  Marks follow edits to their text. `space '` lists them in a picker.
+
 ## [0.2.3] - 2026-11-06 (untagged)
 
 ### Fixed

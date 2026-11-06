@@ -10,8 +10,9 @@ use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{Key, KeyCode, Languages, Modifiers};
 use glyph_core::Rope;
 use glyph_editor::{
-    Axis, CommandEntry, DocumentId, Editor, FileText, KeyPress, Keymap, Mode, PickerId, PickerKind,
-    Place, PromptKind, RANK_CAP, Ranked, ReadOnly, Request, Run, Target, picker, typed_commands,
+    Axis, CommandEntry, DocumentId, Editor, FileText, KeyPress, Keymap, Mode, Picker, PickerId,
+    PickerKind, Place, PromptKind, RANK_CAP, Ranked, ReadOnly, Request, Run, Target, picker,
+    typed_commands,
 };
 
 const ROOT: &str = "/w";
@@ -761,4 +762,69 @@ fn split_keys_without_a_row_or_on_a_command_change_nothing() {
     keys(&mut editor, "C-v");
     assert!(editor.picker().is_some());
     assert_eq!(editor.views().count(), 1);
+}
+
+fn cursor_line(editor: &Editor) -> usize {
+    let text = editor.focused_document().text().slice(..);
+    let primary = editor.focused_view().selection().primary();
+    text.char_to_line(glyph_editor::cursor_position(text, primary))
+}
+
+#[test]
+fn space_j_lists_the_jumps_newest_first() {
+    let mut editor = editor();
+    keys(&mut editor, "space j");
+    assert!(editor.picker().is_some());
+    assert_eq!(rows(&editor), Vec::<String>::new());
+    keys(&mut editor, "esc i h i esc");
+    open(&mut editor, "/w/a.rs", "zero\n  one\ntwo\n");
+    keys(&mut editor, "2 G");
+    open(&mut editor, "/w/b.rs", "b\n");
+    keys(&mut editor, "space j");
+    assert_eq!(rows(&editor), ["a.rs:2:1", "a.rs:1:1", "[scratch]:1:2  hi"]);
+    assert_eq!(editor.picker().map(Picker::kind), Some(&PickerKind::Jumps));
+    keys(&mut editor, "ret");
+    assert!(editor.picker().is_none());
+    assert_eq!(
+        editor.take_requests(),
+        [Request::Open {
+            path: PathBuf::from("/w/a.rs"),
+            place: Place::Focused,
+        }]
+    );
+    open(&mut editor, "/w/a.rs", "zero\n  one\ntwo\n");
+    assert_eq!(cursor_line(&editor), 1);
+    keys(&mut editor, "space j");
+    assert_eq!(rows(&editor)[0], "b.rs:1:1");
+}
+
+#[test]
+fn space_quote_lists_the_marks_in_letter_order() {
+    let mut editor = editor();
+    let a = open(&mut editor, "/w/a.rs", "zero\n\tone\ntwo\nthree\n");
+    keys(&mut editor, "2 G M b g e M C g g l M a");
+    keys(&mut editor, "space '");
+    assert_eq!(
+        rows(&editor),
+        [
+            "a  a.rs:1:2  zero",
+            "b  a.rs:2:1  one",
+            "C  a.rs:4:1  three"
+        ]
+    );
+    assert_eq!(editor.picker().map(Picker::kind), Some(&PickerKind::Marks));
+    keys(&mut editor, "down ret");
+    assert_eq!(cursor_line(&editor), 1);
+    keys(&mut editor, "C-o");
+    assert_eq!(cursor_line(&editor), 0);
+    let first = editor.focused();
+    keys(&mut editor, "space ' down down C-v");
+    assert_eq!(editor.views().count(), 2);
+    assert_ne!(editor.focused(), first);
+    assert_eq!(editor.focused_view().document(), a);
+    assert_eq!(cursor_line(&editor), 3);
+    keys(&mut editor, "C-o");
+    assert_eq!(cursor_line(&editor), 0);
+    editor.focus(first).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(cursor_line(&editor), 0);
 }

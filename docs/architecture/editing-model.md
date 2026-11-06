@@ -89,7 +89,11 @@ commands. It builds on `glyph-core` for text and transactions,
   vertical motions ([cursor model](#cursor-model)); since change
   [039](../plans/changes/039-splits.md) `width` (text columns, 0 until
   set) and `focused_at`, the editor's focus count when it last got
-  focus. `Editor::set_view_size(view, rows, columns)` sets both sizes
+  focus; since change
+  [044](../plans/changes/044-marks-and-jump-list.md) its jump list
+  ([jumps and marks](#jumps-and-marks)), copied by a split and kept
+  when the view shows another document.
+  `Editor::set_view_size(view, rows, columns)` sets both sizes
   from the layout each frame. Two views of one
   document scroll independently, and page down or "keep the cursor
   visible" run without a window.
@@ -185,6 +189,66 @@ together.
   in the new split at once (`show_document_at`). Without room the
   request is not queued; if room is gone when the text arrives the
   document stays open in no view with the message.
+
+## Jumps and marks
+
+Change [044](../plans/changes/044-marks-and-jump-list.md), module
+`glyph_editor::jump`. Each view keeps a jump list of the places far
+moves left; the editor keeps 52 named marks. Both hold `Spot { at,
+selection }`.
+
+- **Spots.** `at` is `Where::Open(document)`, or `Where::Closed { path,
+  line, column }` once that document closed (line and grapheme column
+  of the primary cursor then, zero-based, for labels and the same-place
+  rule). While open, the selection maps through every change to the
+  text as other views' selections do: `apply`, `undo`, `redo`, `reload`
+  and `restore` call one helper. Closing a document turns its spots
+  into its path; a document without a path takes them with it. A
+  document opened, restored or saved at a path (compared as written,
+  as `document_at`) takes the spots on that path back, their selections
+  clamped to its text. Two spots are the same place when they are on
+  one document (or path) with their primary cursors on the same line.
+- **Jump list.** `JumpList { entries, position }`, oldest first,
+  `position` in `0..=len` (`len`: at the present place). A push drops
+  the entries after the position and an older entry that is the same
+  place (Vim), appends the spot, drops the oldest past `JUMP_LIMIT`
+  (30) and moves to `len`. `jump_backward` (`C-o`) from `len` pushes
+  the present spot first, then moves `count` entries back, entries that
+  are the same place as the present one not counted, clamped to the
+  oldest; `jump_forward` (`C-i`, `tab`) moves forward by the same rule,
+  clamped to the newest. Nothing moves without such an entry; going
+  back or forward pushes nothing. When entries go with a closed
+  document the position stays on its entry, or the next one.
+- **What pushes.** The spot before the move, when the command succeeds
+  and the selection changed: `g g`, `G`, `g e`, `:goto`, `n`, `N`, a
+  search accepted with `ret` (from where the prompt opened, not its
+  preview), `] d`, `[ d`, `' <c>`, a jump or mark picker row; and every
+  other document shown in a view (`:open`, the file and buffer
+  pickers, `open_file`, a split showing a document pushes in the new
+  view), pushed before `show` closes the document left so the entry
+  keeps its path. Not jumps: word, find, paragraph, bracket and
+  vertical motions, `*`, selection edits, text objects.
+  `save_selection` (no key) pushes on demand.
+- **Going to a spot.** `go_to_spot` in the focused view, pushing
+  nothing: another open document is shown without pushing (the one
+  left closed by the usual rule); then the selection is clamped to the
+  text, cut to grapheme boundaries (never between `\r` and `\n`) and
+  fitted to the mode (blocks of at most one grapheme in normal mode,
+  ranges kept in select mode) and scrolled into view. A closed
+  document is opened through `open_path`; the selection waits as the
+  editor's one pending jump (view, path, selection) and lands when
+  `open_file` brings that path into that view, without pushing the
+  document left. A newer jump or open replaces it; the view showing
+  another document or closing drops it. A failed open leaves the view
+  and the entry as they are.
+- **Marks.** Letters `a`–`z` and `A`–`Z`, one table for the editor.
+  `set_mark` (`M <c>`) keeps the focused view's document and whole
+  selection under `<c>`, replacing the old one; `goto_mark` (`' <c>`)
+  pushes a jump, then goes to the mark's spot. Both wait for the
+  character as `f` does (shown as `M` / `'`, cancelled by `esc` and the
+  usual keys; from the `:` line too). Errors: `not a mark name: <c>`,
+  `no mark <c>`; nothing changes then. Marks follow edits, closing and
+  reopening as jump entries do.
 
 ## Language servers
 
@@ -346,6 +410,10 @@ key bindings are in the [keymap](#keymap) section.
 | `goto_next_paragraph`, `goto_prev_paragraph` | Select to the start of the next paragraph / back to the start of this one (or of the one before on its first grapheme); a paragraph is a run of non-blank lines and the blank lines after it, a blank line one with no content (Helix) | paragraphs |
 | `goto_file_start` | First grapheme of the first line, or of line `count` | line |
 | `goto_line`, `goto_last_line` | First grapheme of line `count`, or of the last line; a count past the end and the last line are the last line with content when the text ends with a break (Helix) | line |
+| `jump_backward`, `jump_forward` | Back / forward through the view's [jump list](#jumps-and-marks), entries on the present line skipped, clamped to the oldest / newest | entries |
+| `save_selection` | Push the present selection on the jump list; no default key | |
+| `set_mark`, `goto_mark` | Wait for a letter, then keep the selection under it / go to the one kept there ([marks](#jumps-and-marks)) | |
+| `jump_picker`, `marks_picker` | Pick a jump list entry (newest first) / a mark ([pickers](#pickers)) | |
 | `match_brackets` | On `(` `)` `[` `]` `{` `}`, go to the matching one, nested pairs of the same kind counted, plain text (no syntax tree yet, quotes not matched); ranges not on a bracket with a match stay, and when no range has one: `no matching bracket` | |
 | `search`, `rsearch`, `search_next`, `search_prev`, `search_selection_detect_word_boundaries`, `search_selection`, `select_regex`, `split_selection`, `keep_selections`, `remove_selections` | [Search](#search) | `n` `N`: matches |
 | `expand_selection` | Each range becomes the smallest named syntax node strictly containing it (an equal node gives way to its parent); the selections it replaced are kept in the view while the selection stays the one it left and the text does not change (change [033](../plans/changes/033-syntax-text-objects.md)). Without a grammar: `no syntax tree for this file`; before the first parse: `the syntax tree is not ready yet`; an edited tree waiting for its re-parse is used as it is | steps |
@@ -736,15 +804,17 @@ do nothing.
 - **State.** `Picker { id, kind, query, items, walking, ranking,
   selection, scroll }`. `PickerId` comes from a per-editor counter,
   never reused, so answers for a closed picker are dropped. `kind` is
-  `Files { root }`, `Buffers` or `Commands { count, register }`
-  (change [038](../plans/changes/038-command-palette.md)). `Item {
-  label, target }` with `Target::Path` (absolute), `Target::Document`
-  or `Target::Command(CommandEntry { run, keys, doc })`. `Items` keeps
+  `Files { root }`, `Buffers`, `Commands { count, register }`
+  (change [038](../plans/changes/038-command-palette.md)), `Jumps` or
+  `Marks` (change [044](../plans/changes/044-marks-and-jump-list.md)).
+  `Item { label, target }` with `Target::Path` (absolute),
+  `Target::Document`, `Target::Command(CommandEntry { run, keys, doc
+  })` or `Target::Spot(Spot)`. `Items` keeps
   append-only chunks (`Arc<[Item]>`), so a copy for a worker is a few
   `Arc`s and indices stay valid while files stream in.
 - **Ranking.** `picker::rank(items, query, kind, cap)` (pure, on a
   worker): `nucleo_matcher` with path bonuses for files, the default
-  config for buffers and commands; the query parsed as fzf atoms (words matched
+  config for the other kinds; the query parsed as fzf atoms (words matched
   separately, `'` exact, `^` prefix, `$` suffix, `!` negation), smart
   case and smart normalization. Every item is scored; the best
   `RANK_CAP` (1000) are kept in order of score, then shorter label,
@@ -774,6 +844,14 @@ do nothing.
   counter); label the path relative to the working directory when
   under it, else the path, `[scratch]` without one, ` [+]` when
   modified.
+- **Jumps** (`jump_picker`, `space j`) and **marks** (`marks_picker`,
+  `space '`), change [044](../plans/changes/044-marks-and-jump-list.md).
+  The focused view's entries newest first; the set marks `a`–`z` then
+  `A`–`Z`, each row starting with its letter. Label
+  `<name>:<line>:<column>  <line text>` for an open document (`<name>`
+  as the buffer label without ` [+]`, the line's first 120 chars
+  trimmed), `<path>:<line>:<column>` for a closed one, one-based, of
+  the primary cursor.
 - **Commands** (`command_palette`, `space ?`, change
   [038](../plans/changes/038-command-palette.md)). Every registry
   command in name order, labelled by its name (but `exp_` commands
@@ -805,8 +883,8 @@ do nothing.
 | `backspace` `del`, `left` `right`, `home` / `C-a`, `end` / `C-e`, `C-u`, `C-w` | Edit the query as in the [prompt](#prompt); `backspace` on an empty query does nothing |
 | `down` / `C-n` / `tab`, `up` / `C-p` / `S-tab` | Next / previous row, wrapping |
 | `pagedown` / `pageup` | By the rows shown, stopping at the last / first row |
-| `ret` | Close and open the selected row: a path through `open_path` (shows the document open at it, else `Request::Open`), a document through `show_document` (`buffer closed` when it is gone), a command as under Commands; nothing without a row |
-| `C-v` / `C-s` | As `ret`, into a new view right of / below the focused one (`Place::Split`): a path queued or shown, a document shown at once; nothing on a command row or without a row (change [039](../plans/changes/039-splits.md)) |
+| `ret` | Close and open the selected row: a path through `open_path` (shows the document open at it, else `Request::Open`), a document through `show_document` (`buffer closed` when it is gone), a command as under Commands, a spot by pushing a jump and going there ([jumps and marks](#jumps-and-marks)); nothing without a row |
+| `C-v` / `C-s` | As `ret`, into a new view right of / below the focused one (`Place::Split`): a path queued or shown, a document shown at once, a spot gone to in the new view (pushing there); nothing on a command row or without a row (change [039](../plans/changes/039-splits.md)) |
 | `esc` / `C-c` | Close |
 
 Control keys are also tried through the key's `fallback`. The scroll
@@ -1017,6 +1095,9 @@ one (registry commands also run from the `:` line by name):
 | normal | `space y`, `space p` / `space P` | `yank_to_clipboard`, `paste_clipboard_after` / `paste_clipboard_before` |
 | normal | `space f` / `space b` | `file_picker` / `buffer_picker` ([pickers](#pickers), change [037](../plans/changes/037-fuzzy-picker.md)) |
 | normal | `space ?` | `command_palette` ([pickers](#pickers), change [038](../plans/changes/038-command-palette.md)) |
+| normal | `C-o` / `C-i`, `tab` | `jump_backward` / `jump_forward` ([jumps and marks](#jumps-and-marks), change [044](../plans/changes/044-marks-and-jump-list.md)) |
+| normal | `M` / `'` | `set_mark` / `goto_mark` |
+| normal | `space j` / `space '` | `jump_picker` / `marks_picker` |
 | normal | `C-w v` / `C-w s` | `vsplit` / `hsplit` ([splits](#splits), change [039](../plans/changes/039-splits.md)); each `C-w` row also with the second key held with `C-` (`C-w C-v`) |
 | normal | `C-w q`, `C-w o`, `C-w w` | `wclose`, `wonly`, `rotate_view` |
 | normal | `C-w h` `j` `k` `l` | `jump_view_left`, `jump_view_down`, `jump_view_up`, `jump_view_right` |

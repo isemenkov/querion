@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use crate::command::Context;
 use crate::error::EditorError;
+use crate::jump;
 use crate::layout::Axis;
 use crate::motion;
 use crate::request::{Place, Request};
@@ -318,7 +319,9 @@ fn goto(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     let number: usize = argument
         .parse()
         .map_err(|_| EditorError::NotALineNumber(argument.to_owned()))?;
-    motion::goto_line_index(ctx, number.saturating_sub(1))
+    jump::jumping(ctx, |ctx| {
+        motion::goto_line_index(ctx, number.saturating_sub(1))
+    })
 }
 
 #[cfg(test)]

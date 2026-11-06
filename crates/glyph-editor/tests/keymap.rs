@@ -44,10 +44,10 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .registry()
         .iter()
         .map(|c| c.name)
-        .filter(|&name| name != "insert_register")
+        .filter(|&name| name != "insert_register" && name != "save_selection")
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 213);
+    assert_eq!(keymap.len(), 227);
 }
 
 #[test]
@@ -58,6 +58,18 @@ fn builtin_bindings() {
     assert_eq!(n("h"), Lookup::Command("move_char_left"));
     assert_eq!(n("g h"), Lookup::Command("goto_line_start"));
     assert_eq!(n("home"), Lookup::Command("goto_line_start"));
+    assert_eq!(n("C-o"), Lookup::Command("jump_backward"));
+    assert_eq!(n("C-i"), Lookup::Command("jump_forward"));
+    assert_eq!(n("tab"), Lookup::Command("jump_forward"));
+    assert_eq!(n("M"), Lookup::Command("set_mark"));
+    assert_eq!(n("'"), Lookup::Command("goto_mark"));
+    assert_eq!(n("space j"), Lookup::Command("jump_picker"));
+    assert_eq!(n("space '"), Lookup::Command("marks_picker"));
+    assert_eq!(
+        keymap.lookup(Mode::Select, &keys("C-o")),
+        Lookup::Command("jump_backward")
+    );
+    assert_eq!(i("C-o"), Lookup::None);
     assert_eq!(n("g l"), Lookup::Command("goto_line_end"));
     assert_eq!(n("end"), Lookup::Command("goto_line_end"));
     assert_eq!(n("U"), Lookup::Command("redo"));
@@ -318,7 +330,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(113));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(120));
 }
 
 #[test]

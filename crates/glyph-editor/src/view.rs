@@ -3,6 +3,7 @@ use std::fmt;
 use glyph_core::Selection;
 
 use crate::document::DocumentId;
+use crate::jump::JumpList;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ViewId(pub(crate) u32);
@@ -30,6 +31,7 @@ pub struct View {
     /// before it replaced, oldest first, kept while the selection stays
     /// that one and the text does not change.
     pub(crate) expansions: Option<(Selection, Vec<Selection>)>,
+    pub(crate) jumps: JumpList,
 }
 
 impl View {
@@ -43,6 +45,7 @@ impl View {
             focused_at: 0,
             sticky: None,
             expansions: None,
+            jumps: JumpList::default(),
         }
     }
 
@@ -78,6 +81,12 @@ impl View {
             .as_ref()
             .filter(|(selection, _)| *selection == self.selection)
             .map(|(_, before)| before.as_slice())
+    }
+
+    /// The places this view jumped from.
+    #[must_use]
+    pub const fn jumps(&self) -> &JumpList {
+        &self.jumps
     }
 
     /// Visible lines; 0 until the UI sets it.

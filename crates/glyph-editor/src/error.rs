@@ -58,6 +58,8 @@ pub enum EditorError {
     NotATagName(String),
     /// An experimental command whose experiment is off.
     ExperimentOff(String),
+    NotAMarkName(char),
+    NoMark(char),
 }
 
 impl fmt::Display for EditorError {
@@ -105,6 +107,8 @@ impl fmt::Display for EditorError {
             Self::ExperimentOff(name) => {
                 write!(f, "{name} is an experimental feature that is off")
             }
+            Self::NotAMarkName(c) => write!(f, "not a mark name: {c}"),
+            Self::NoMark(c) => write!(f, "no mark {c}"),
         }
     }
 }
@@ -272,6 +276,8 @@ mod tests {
             ),
             (EditorError::SurroundOverlap, "surround pairs overlap"),
             (EditorError::NotATagName("1a".into()), "not a tag name: 1a"),
+            (EditorError::NotAMarkName('1'), "not a mark name: 1"),
+            (EditorError::NoMark('b'), "no mark b"),
             (
                 EditorError::ExperimentOff("demo".into()),
                 "demo is an experimental feature that is off",

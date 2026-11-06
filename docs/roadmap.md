@@ -66,3 +66,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [041](plans/changes/041-surround.md) | Surround (S27) | implemented, check on Locus pending | 0.2.1 (untagged) |
 | [042](plans/changes/042-leave-select-block.md) | Leaving select mode keeps valid blocks | implemented | 0.2.3 (untagged) |
 | [043](plans/changes/043-experimental-features.md) | Experimental features | implemented | 0.2.2 (untagged) |
+| [044](plans/changes/044-marks-and-jump-list.md) | Marks and jump list (S28) | implemented, check on Locus pending | 0.2.4 (untagged) |

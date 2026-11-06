@@ -9,6 +9,7 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 use crate::document::DocumentId;
+use crate::jump::Spot;
 use crate::layout::Axis;
 use crate::line::LineInput;
 
@@ -39,6 +40,10 @@ pub enum PickerKind {
         count: Option<NonZeroUsize>,
         register: Option<char>,
     },
+    /// The focused view's jump list, newest first.
+    Jumps,
+    /// The set marks.
+    Marks,
 }
 
 /// What choosing an item opens.
@@ -48,6 +53,8 @@ pub enum Target {
     Path(PathBuf),
     Document(DocumentId),
     Command(CommandEntry),
+    /// A jump list entry or a mark.
+    Spot(Spot),
 }
 
 /// A command palette row beside its label.
@@ -152,7 +159,10 @@ pub struct Ranked {
 pub fn rank(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> Ranked {
     let config = match kind {
         PickerKind::Files { .. } => Config::DEFAULT.match_paths(),
-        PickerKind::Buffers | PickerKind::Commands { .. } => Config::DEFAULT,
+        PickerKind::Buffers
+        | PickerKind::Commands { .. }
+        | PickerKind::Jumps
+        | PickerKind::Marks => Config::DEFAULT,
     };
     let mut matcher = Matcher::new(config);
     let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
