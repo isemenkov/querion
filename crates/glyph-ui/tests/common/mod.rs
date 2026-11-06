@@ -6,10 +6,10 @@ use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{KeyCode, KeySequence, Languages};
 use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
-use glyph_editor::{Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Place, Request};
+use glyph_editor::{Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Place, Request, ViewId};
 use glyph_render::{Quad, Rect, Rgba, Scene, ShapedLine, TextSettings, TextSystem};
 use glyph_ui::{
-    Compositor, FrameInput, Minibuffer, Options, Panes, Picker, TabBar, Theme, Viewport,
+    Compositor, FrameInput, Hit, Minibuffer, Options, Panes, Picker, TabBar, Theme, Viewport,
 };
 
 pub(crate) const SIZE: (f32, f32) = (400.0, 200.0);
@@ -249,6 +249,30 @@ impl Case {
         let scene = self.scene(cursor_visible);
         let top = self.editor.focused_view().top();
         format!("view top {top}\n{}", dump(&scene, &self.text))
+    }
+}
+
+/// Only the hit tests use these.
+#[allow(dead_code)]
+impl Case {
+    /// What the last frame has under `point`.
+    pub(crate) fn hit(&self, point: (f32, f32)) -> Hit {
+        self.compositor.hit(&self.editor, &self.text, point)
+    }
+
+    pub(crate) fn text_at(&self, view: ViewId, point: (f32, f32)) -> Option<usize> {
+        self.compositor
+            .text_at(&self.editor, &self.text, view, point)
+    }
+
+    pub(crate) fn text_area(&self, view: ViewId) -> Rect {
+        self.compositor
+            .text_area(view)
+            .unwrap_or_else(|| panic!("view {view} not drawn"))
+    }
+
+    pub(crate) fn scrollbar_top(&self, view: ViewId, y: f32, grab: f32) -> Option<usize> {
+        self.compositor.scrollbar_top(view, y, grab)
     }
 }
 

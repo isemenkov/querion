@@ -4,6 +4,26 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-11-06 (untagged)
+
+### Added
+
+- Mouse: a click in a view's text places the cursor and focuses the
+  view, `shift` + click extends the selection, `alt` + click adds a
+  cursor; a double click selects a word, a triple click the line.
+  Dragging selects, and scrolls the view while held above or below
+  it. A click on the line numbers selects the line, dragging there
+  selects lines.
+- The wheel and the touchpad scroll the view under the pointer; the
+  cursor stays in view.
+- The scrollbar thumb can be dragged; a click beside it jumps there.
+- A click on a tab shows its file, a middle click closes it; a click
+  on a `…` shows the first hidden tab there.
+- The pointer is an I-beam over text.
+- `mouse = false` in `config.toml` turns pointer buttons and the
+  wheel off; `scroll-lines` (1 to 100, default 3) sets the lines one
+  wheel notch scrolls.
+
 ## [0.3.1] - 2026-11-06 (untagged)
 
 ### Fixed

@@ -1,12 +1,14 @@
+use std::cell::RefCell;
 use std::ops::Range;
 use std::path::{Component as PathPart, Path};
 
 use glyph_core::RopeSlice;
 use glyph_core::grapheme::snap_to_grapheme_next;
 use glyph_editor::{DocumentId, Editor};
-use glyph_render::{Layer, Rect, Rgba, TextRun};
+use glyph_render::{Layer, Rect, Rgba, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Size, TabBarMode, is_empty, push_clipped};
+use crate::hit::{Hit, Side, contains};
 use crate::lines::{Lines, Shaped};
 
 const PADDING_Y: f32 = 2.0;
@@ -24,13 +26,18 @@ const MORE: &str = "…";
 /// are bright, the rest dim. Tabs wider than the row start at the first
 /// one that keeps the focused view's fully in view, with `…` at an edge
 /// where tabs are hidden.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct TabBar;
+#[derive(Debug, Default)]
+pub struct TabBar {
+    /// What each span of the last drawn row's x took the pointer to.
+    spans: RefCell<Vec<(f32, f32, Hit)>>,
+}
 
 impl TabBar {
     #[must_use]
     pub const fn new() -> Self {
-        Self
+        Self {
+            spans: RefCell::new(Vec::new()),
+        }
     }
 
     #[must_use]
@@ -210,6 +217,8 @@ impl Component for TabBar {
         shaped: &Shaped<'_>,
         layer: &mut Layer,
     ) {
+        let mut spans = self.spans.borrow_mut();
+        spans.clear();
         if is_empty(area) {
             return;
         }
@@ -240,10 +249,20 @@ impl Component for TabBar {
         };
         if shown.start > 0 {
             mark(x, layer);
+            let document = tabs[shown.start - 1];
+            spans.push((
+                x,
+                x + more + SEPARATOR,
+                Hit::TabEdge {
+                    side: Side::Left,
+                    document,
+                },
+            ));
             x += more + SEPARATOR;
         }
         for n in shown.clone() {
             let rect = Rect::new(x, area.y, widths[n], area.height);
+            spans.push((x, x + widths[n] + SEPARATOR, Hit::Tab { document: tabs[n] }));
             if tabs[n] == focused {
                 push_clipped(&mut layer.under, rect, frame.theme.background, area);
                 let bar = Rect::new(x, area.y + area.height - UNDERLINE, widths[n], UNDERLINE);
@@ -264,7 +283,34 @@ impl Component for TabBar {
         }
         if shown.end < tabs.len() {
             mark(x, layer);
+            spans.push((
+                x,
+                x + more,
+                Hit::TabEdge {
+                    side: Side::Right,
+                    document: tabs[shown.end],
+                },
+            ));
         }
+    }
+
+    fn hit(
+        &self,
+        _editor: &Editor,
+        area: Rect,
+        _frame: &Frame<'_>,
+        _text: &TextSystem,
+        point: (f32, f32),
+    ) -> Option<Hit> {
+        if !contains(area, point) {
+            return None;
+        }
+        let spans = self.spans.borrow();
+        let hit = spans
+            .iter()
+            .find(|(left, right, _)| *left <= point.0 && point.0 < *right)
+            .map_or(Hit::None, |&(_, _, hit)| hit);
+        Some(hit)
     }
 }
 

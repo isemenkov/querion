@@ -1,7 +1,8 @@
 use glyph_editor::Editor;
-use glyph_render::{Layer, Rect, TextRun};
+use glyph_render::{Layer, Rect, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
+use crate::hit::{Hit, contains};
 use crate::lines::{Lines, Shaped};
 
 const PADDING: (f32, f32) = (8.0, 2.0);
@@ -67,6 +68,17 @@ impl Minibuffer {
 impl Component for Minibuffer {
     fn size(&self, _editor: &Editor, frame: &Frame<'_>) -> Size {
         Size::Height(frame.line_height + 2.0 * PADDING.1)
+    }
+
+    fn hit(
+        &self,
+        _editor: &Editor,
+        area: Rect,
+        _frame: &Frame<'_>,
+        _text: &TextSystem,
+        point: (f32, f32),
+    ) -> Option<Hit> {
+        contains(area, point).then_some(Hit::Minibuffer)
     }
 
     fn lines(&self, editor: &Editor, area: Rect, _frame: &Frame<'_>, lines: &mut Lines) {

@@ -353,6 +353,55 @@ is in [lsp.md](lsp.md).
 - **Commands.** `goto_next_diagnostic` / `goto_prev_diagnostic` and
   `:lsp-restart` (below).
 
+## Mouse
+
+Change [049](../plans/changes/049-mouse.md), module `mouse`. The
+binary hit-tests the pointer ([ui.md](ui.md#hit-testing)) and calls
+the editor with views, char offsets and lines; nothing here knows
+pixels, so every rule is tested without a window.
+
+- `click(view, pos, unit, kind)`: focuses the view, seals its
+  history (a click mid-insert ends the undo step as a motion does),
+  drops pending keys and the message, keeps the mode. `Unit` is what
+  the click count selects (`Unit::of_clicks`: 1 grapheme, 2 word, 3
+  line, then again): the cursor of the mode (a block in normal and
+  select mode, a gap in insert mode, placed as `place` does, so right
+  of a line's text it is the last grapheme), the word, punctuation or
+  space run under it (the `w` object's rule; on a line break the
+  cursor instead), or the line with its break. `ClickKind::Replace`
+  leaves that one range; `Extend` (`shift`) extends the primary to the
+  click from its anchor block, as select mode's motions do; `Add`
+  (`alt`, Helix's binding) adds the range and makes it primary, or
+  makes an equal range there primary. `click_line(view, line, kind)`
+  is a gutter press: the line unit.
+- `drag(view, pos)` until `release()`: the primary range spans from
+  the press's unit range to the unit under `pos` (forward when that
+  does not start before the press's, else backward from the press
+  unit's end), so dragging left after a double click keeps the first
+  word whole; after a `shift` press it extends the old primary again.
+  No mode change; normal mode keeps the longer range, as `x` does. A
+  drag in another view, after the text changed or while input is
+  refused does nothing. `drag_lines(view, lines, column)` is
+  autoscroll: the drag goes `lines` lines on from the primary cursor's
+  line, to grapheme `column`, and the view scrolls to follow; the
+  binary steps it every 50 ms while the pointer is past the text, one
+  line more per line height further out, up to 8. `release` offers
+  the selection as the primary selection, once.
+- `scroll_view(view, lines)` / `scroll_view_to(view, top)`: the wheel,
+  the touchpad and the scrollbar, focus unchanged. The top stops at
+  the last line less the scroll-off (the last line stays inside the
+  band). When the primary cursor would leave the scroll-off band it
+  moves to the nearest line inside it at its wanted column (the
+  vertical motions' sticky column is kept, so scrolling back restores
+  it); in select mode its range extends there; other ranges stay. So
+  a view still shows its primary cursor, as after any command.
+- `click_status(view)` focuses; `click_tab(document)` shows it in the
+  focused view as `g n` does (a jump pushed); `close_tab(document)`
+  closes it as `:bc` does, `Unsaved` for a modified one.
+- While a prompt, a picker or a system paste has the input, clicks,
+  drags and tab clicks return `false` and change nothing (they would
+  change what the prompt acts on); scrolling still works.
+
 ## Cursor model
 
 `cursor` module of `glyph-editor` (change

@@ -8,6 +8,7 @@ mod find;
 mod keys;
 mod log_file;
 mod lsp;
+mod mouse;
 mod parse;
 mod paths;
 mod recovery;

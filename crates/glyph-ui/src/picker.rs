@@ -1,9 +1,10 @@
 use glyph_core::RopeSlice;
 use glyph_core::grapheme::{snap_to_grapheme_next, snap_to_grapheme_prev};
 use glyph_editor::{CommandEntry, Editor, Items, Target};
-use glyph_render::{ColorSpan, Layer, Rect, TextRun};
+use glyph_render::{ColorSpan, Layer, Rect, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
+use crate::hit::{Hit, contains};
 use crate::lines::{Lines, Shaped};
 
 const PADDING: (f32, f32) = (8.0, 4.0);
@@ -184,6 +185,18 @@ impl Picker {
 impl Component for Picker {
     fn size(&self, _editor: &Editor, _frame: &Frame<'_>) -> Size {
         Size::Overlay
+    }
+
+    fn hit(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        _text: &TextSystem,
+        point: (f32, f32),
+    ) -> Option<Hit> {
+        (editor.picker().is_some() && contains(Self::frame_box(area, frame), point))
+            .then_some(Hit::Picker)
     }
 
     fn picker_rows(&self, area: Rect, frame: &Frame<'_>) -> Option<usize> {

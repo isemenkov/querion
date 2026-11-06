@@ -134,6 +134,36 @@ impl TryFrom<f64> for FontSize {
     }
 }
 
+pub const SCROLL_LINES_MIN: u8 = 1;
+pub const SCROLL_LINES_MAX: u8 = 100;
+
+/// Lines one wheel notch scrolls, within
+/// `SCROLL_LINES_MIN..=SCROLL_LINES_MAX`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "i64")]
+pub struct ScrollLines(u8);
+
+impl ScrollLines {
+    #[must_use]
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl TryFrom<i64> for ScrollLines {
+    type Error = String;
+
+    fn try_from(value: i64) -> Result<Self, String> {
+        u8::try_from(value)
+            .ok()
+            .filter(|lines| (SCROLL_LINES_MIN..=SCROLL_LINES_MAX).contains(lines))
+            .map(Self)
+            .ok_or_else(|| {
+                format!("must be between {SCROLL_LINES_MIN} and {SCROLL_LINES_MAX}, got {value}")
+            })
+    }
+}
+
 /// The colors the UI draws with; the defaults are Catppuccin Mocha.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Colors {
@@ -217,6 +247,10 @@ pub struct Config {
     pub primary_selection: bool,
     /// Whether typing an opening bracket or quote also types its closer.
     pub auto_pairs: bool,
+    /// Whether pointer buttons and the wheel do anything.
+    pub mouse: bool,
+    /// Lines one wheel notch scrolls.
+    pub scroll_lines: u8,
     /// Whether a start without a file brings back the project's last
     /// layout.
     pub restore_session: bool,
@@ -238,6 +272,8 @@ impl Config {
             ligatures: true,
             primary_selection: true,
             auto_pairs: true,
+            mouse: true,
+            scroll_lines: 3,
             restore_session: true,
             line_numbers: LineNumbers::Absolute,
             tab_bar: TabBar::Multiple,
@@ -264,6 +300,8 @@ pub struct UserConfig {
     pub ligatures: Option<bool>,
     pub primary_selection: Option<bool>,
     pub auto_pairs: Option<bool>,
+    pub mouse: Option<bool>,
+    pub scroll_lines: Option<ScrollLines>,
     pub restore_session: Option<bool>,
     pub line_numbers: Option<LineNumbers>,
     pub tab_bar: Option<TabBar>,
@@ -375,6 +413,10 @@ impl UserConfig {
             ligatures: self.ligatures.unwrap_or(below.ligatures),
             primary_selection: self.primary_selection.unwrap_or(below.primary_selection),
             auto_pairs: self.auto_pairs.unwrap_or(below.auto_pairs),
+            mouse: self.mouse.unwrap_or(below.mouse),
+            scroll_lines: self
+                .scroll_lines
+                .map_or(below.scroll_lines, ScrollLines::get),
             restore_session: self.restore_session.unwrap_or(below.restore_session),
             line_numbers: self.line_numbers.unwrap_or(below.line_numbers),
             tab_bar: self.tab_bar.unwrap_or(below.tab_bar),
@@ -451,7 +493,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `restore-session`, `line-numbers`, `tab-bar`, `theme`, `colors`, `experimental`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `restore-session`, `line-numbers`, `tab-bar`, `theme`, `colors`, `experimental`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -887,6 +929,48 @@ mod tests {
             parse("\nprimary-selection = \"no\"\n"),
             Err(format!(
                 "{FILE}:2: primary-selection: invalid type: string \"no\", expected a boolean"
+            ))
+        );
+    }
+
+    #[test]
+    fn mouse_can_be_turned_off() {
+        let user = parse("mouse = false\n");
+        assert_eq!(
+            user.map(|user| user.apply(&Config::defaults()).mouse),
+            Ok(false)
+        );
+        assert!(Config::defaults().mouse);
+        assert_eq!(
+            parse("mouse = 1\n"),
+            Err(format!(
+                "{FILE}:1: mouse: invalid type: integer `1`, expected a boolean"
+            ))
+        );
+    }
+
+    #[test]
+    fn scroll_lines_takes_one_to_a_hundred() {
+        assert_eq!(Config::defaults().scroll_lines, 3);
+        for lines in [1, 7, 100] {
+            let user = parse(&format!("scroll-lines = {lines}\n"));
+            assert_eq!(
+                user.map(|user| user.apply(&Config::defaults()).scroll_lines),
+                Ok(lines)
+            );
+        }
+        for (text, got) in [("0", "0"), ("101", "101"), ("-1", "-1"), ("300", "300")] {
+            assert_eq!(
+                parse(&format!("\nscroll-lines = {text}\n")),
+                Err(format!(
+                    "{FILE}:2: scroll-lines: must be between 1 and 100, got {got}"
+                ))
+            );
+        }
+        assert_eq!(
+            parse("scroll-lines = 2.5\n"),
+            Err(format!(
+                "{FILE}:1: scroll-lines: invalid type: floating point `2.5`, expected i64"
             ))
         );
     }

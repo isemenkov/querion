@@ -14,7 +14,7 @@ use glyph_config::keymap::defaults;
 use glyph_config::{Key, KeyCode, KeymapFile, Modifiers};
 use glyph_core::search::{Query, find_all};
 use glyph_core::{Rope, Selection};
-use glyph_editor::{Editor, HIT_CAP, KeyPress, Keymap, Mode, Request};
+use glyph_editor::{Axis, Editor, HIT_CAP, KeyPress, Keymap, Mode, Request};
 use glyph_render::{
     Gpu, Layer, OffscreenTarget, Quad, Rect, Renderer, Scene, TextRun, TextSettings, TextSystem,
     Viewport,
@@ -774,6 +774,58 @@ fn diff_4k(bencher: Bencher, case: &str) {
         black_box(damage(&previous, &next))
     });
     eprintln!("diff {case} 4k: {} items", next.len());
+}
+
+/// Hit tests over a 4K frame of two side-by-side panes, one point in
+/// each pane's text, gutter, scrollbar and status line and the tab bar,
+/// per iteration.
+#[divan::bench]
+#[allow(clippy::cast_precision_loss)]
+fn hit_4k(bencher: Bencher) {
+    let mut text = TextSystem::bundled_only(TextSettings {
+        family: FAMILY.to_owned(),
+        font_size: FONT_SIZE,
+        line_height: LINE_HEIGHT,
+        tab_width: TAB_WIDTH,
+        ligatures: true,
+    });
+    let (mut editor, mut compositor) = editor_and_compositor();
+    editor.split_view(Axis::Vertical).expect("a split");
+    let input = FrameInput {
+        size: (UHD.0 as f32, UHD.1 as f32),
+        cursor_visible: true,
+    };
+    for PaneViewport {
+        view,
+        rows,
+        columns,
+    } in compositor.viewports(&editor, &text, input)
+    {
+        editor
+            .set_view_size(view, rows, columns)
+            .expect("view size");
+    }
+    compositor.frame(&editor, &mut text, input);
+    let (width, height) = input.size;
+    let half = width / 2.0;
+    let points: Vec<(f32, f32)> = [0.0, half]
+        .into_iter()
+        .flat_map(|left| {
+            [
+                (left + 400.0, 900.0),
+                (left + 1500.0, 30.0),
+                (left + 5.0, 600.0),
+                (left + half - 5.0, 1000.0),
+                (left + 300.0, height - 40.0),
+            ]
+        })
+        .chain([(200.0, 5.0)])
+        .collect();
+    bencher.bench_local(|| {
+        for &point in &points {
+            black_box(compositor.hit(&editor, &text, point));
+        }
+    });
 }
 
 /// The whole-texture copy of the damage path alone, no pass.

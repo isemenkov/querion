@@ -9,8 +9,8 @@ mod theme;
 
 pub use color::Color;
 pub use config::{
-    Colors, Config, FONT_SIZE_MAX, FONT_SIZE_MIN, FontSize, LineNumbers, LogLevel, TabBar,
-    UserColors, UserConfig,
+    Colors, Config, FONT_SIZE_MAX, FONT_SIZE_MIN, FontSize, LineNumbers, LogLevel,
+    SCROLL_LINES_MAX, SCROLL_LINES_MIN, ScrollLines, TabBar, UserColors, UserConfig,
 };
 pub use error::{ConfigError, Location};
 pub use experimental::{EXPERIMENTAL_PREFIX, EXPERIMENTS, Experiments, UserExperiments};

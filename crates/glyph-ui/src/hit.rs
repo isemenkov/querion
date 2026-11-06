@@ -1,0 +1,100 @@
+use glyph_editor::{DocumentId, ViewId};
+use glyph_render::Rect;
+
+/// What lies under a point of the last drawn frame, for the binary to
+/// act on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Hit {
+    /// A char offset in the view's document: the grapheme boundary
+    /// nearest the point on its row, the line's end right of its text,
+    /// the text's end below its last line.
+    Text {
+        view: ViewId,
+        pos: usize,
+    },
+    Gutter {
+        view: ViewId,
+        line: usize,
+    },
+    Scrollbar {
+        view: ViewId,
+        part: Bar,
+    },
+    Status {
+        view: ViewId,
+    },
+    Tab {
+        document: DocumentId,
+    },
+    /// The `…` at an edge of the tab bar with tabs hidden past it, and
+    /// the first hidden tab there.
+    TabEdge {
+        side: Side,
+        document: DocumentId,
+    },
+    Minibuffer,
+    /// The picker's box, which takes the pointer from what is under it.
+    Picker,
+    /// Nothing that takes the pointer: a separator, empty space, or a
+    /// pane drawn before its text or top line changed.
+    None,
+}
+
+/// Where on a scrollbar a press landed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Bar {
+    /// The thumb, `grab` pixels below its top.
+    Thumb { grab: f32 },
+    /// The free track: `top` puts the thumb's middle there, `grab` is
+    /// half its height.
+    Track { top: usize, grab: f32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// Whether `rect` holds `point`, its right and bottom edges excluded.
+pub(crate) fn contains(rect: Rect, (x, y): (f32, f32)) -> bool {
+    rect.x <= x && x < rect.x + rect.width && rect.y <= y && y < rect.y + rect.height
+}
+
+/// `point` moved to the nearest place inside `rect`; `None` for an empty
+/// rect.
+pub(crate) fn clamp_into(rect: Rect, (x, y): (f32, f32)) -> Option<(f32, f32)> {
+    if rect.width <= 0.0 || rect.height <= 0.0 {
+        return None;
+    }
+    let inside = |value: f32, start: f32, len: f32| value.clamp(start, start + len - 0.5);
+    Some((
+        inside(x, rect.x, rect.width),
+        inside(y, rect.y, rect.height),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rects_hold_their_top_left_edges_only() {
+        let rect = Rect::new(10.0, 20.0, 30.0, 40.0);
+        assert!(contains(rect, (10.0, 20.0)));
+        assert!(contains(rect, (39.9, 59.9)));
+        assert!(!contains(rect, (40.0, 30.0)));
+        assert!(!contains(rect, (20.0, 60.0)));
+        assert!(!contains(rect, (9.9, 30.0)));
+        assert!(!contains(Rect::new(0.0, 0.0, 0.0, 10.0), (0.0, 5.0)));
+    }
+
+    #[test]
+    fn points_clamp_into_a_rect() {
+        let rect = Rect::new(10.0, 20.0, 30.0, 40.0);
+        assert_eq!(clamp_into(rect, (0.0, 0.0)), Some((10.0, 20.0)));
+        assert_eq!(clamp_into(rect, (100.0, 100.0)), Some((39.5, 59.5)));
+        assert_eq!(clamp_into(rect, (15.0, 25.0)), Some((15.0, 25.0)));
+        assert_eq!(clamp_into(Rect::new(0.0, 0.0, 0.0, 5.0), (1.0, 1.0)), None);
+    }
+}

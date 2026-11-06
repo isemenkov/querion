@@ -1,9 +1,10 @@
 use std::ops::Range;
 
-use glyph_editor::Editor;
+use glyph_editor::{Editor, ViewId};
 use glyph_render::{Layer, Rect, Scene, ShapeStats, TextSystem};
 
 use crate::component::{Component, Frame, Options, Size, Viewport};
+use crate::hit::Hit;
 use crate::lines::{Lines, Shaped};
 use crate::theme::Theme;
 
@@ -26,6 +27,8 @@ pub struct Compositor {
     ranges: Vec<Range<usize>>,
     stats: ShapeStats,
     caret: Option<Rect>,
+    /// The last frame's input and component areas, for hit tests.
+    drawn: Option<(FrameInput, Vec<Rect>)>,
 }
 
 impl Compositor {
@@ -132,10 +135,61 @@ impl Compositor {
             })
             .collect();
         self.caret = caret;
+        self.drawn = Some((input, areas));
         Scene {
             background: self.theme.background,
             layers,
         }
+    }
+
+    /// What lies under `point`, in logical pixels, in the last `frame`,
+    /// asking the top component first; `text` must still hold that
+    /// frame's shaped lines. `Hit::None` before any frame.
+    #[must_use]
+    pub fn hit(&self, editor: &Editor, text: &TextSystem, point: (f32, f32)) -> Hit {
+        let Some((input, areas)) = &self.drawn else {
+            return Hit::None;
+        };
+        let frame = frame_for(&self.theme, self.options, text, *input);
+        self.components
+            .iter()
+            .zip(areas)
+            .rev()
+            .find_map(|(component, &area)| component.hit(editor, area, &frame, text, point))
+            .unwrap_or(Hit::None)
+    }
+
+    /// The char offset in `view`'s text nearest `point` moved inside its
+    /// text area, as the last frame drew it; `None` when that frame no
+    /// longer matches the view's text or top line.
+    #[must_use]
+    pub fn text_at(
+        &self,
+        editor: &Editor,
+        text: &TextSystem,
+        view: ViewId,
+        point: (f32, f32),
+    ) -> Option<usize> {
+        self.components
+            .iter()
+            .find_map(|component| component.text_at(editor, text, view, point))
+    }
+
+    /// `view`'s text area in the last frame.
+    #[must_use]
+    pub fn text_area(&self, view: ViewId) -> Option<Rect> {
+        self.components
+            .iter()
+            .find_map(|component| component.text_area(view))
+    }
+
+    /// The top line that puts the top of `view`'s scrollbar thumb at
+    /// `y - grab` in the last frame.
+    #[must_use]
+    pub fn scrollbar_top(&self, view: ViewId, y: f32, grab: f32) -> Option<usize> {
+        self.components
+            .iter()
+            .find_map(|component| component.scrollbar_top(view, y, grab))
     }
 
     fn layout(&self, editor: &Editor, frame: &Frame<'_>) -> Vec<Rect> {

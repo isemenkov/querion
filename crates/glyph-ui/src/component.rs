@@ -1,8 +1,9 @@
 use std::fmt;
 
 use glyph_editor::{Editor, ViewId};
-use glyph_render::{Layer, Quad, Rect, Rgba};
+use glyph_render::{Layer, Quad, Rect, Rgba, TextSystem};
 
+use crate::hit::Hit;
 use crate::lines::{Lines, Shaped};
 use crate::theme::Theme;
 
@@ -112,6 +113,45 @@ pub trait Component: fmt::Debug {
         _frame: &Frame<'_>,
         _shaped: &Shaped<'_>,
     ) -> Option<Rect> {
+        None
+    }
+
+    /// What lies under `point` as the last frame drew it in `area`;
+    /// `None` lets the components below answer. `text` still holds that
+    /// frame's shaped lines.
+    fn hit(
+        &self,
+        _editor: &Editor,
+        _area: Rect,
+        _frame: &Frame<'_>,
+        _text: &TextSystem,
+        _point: (f32, f32),
+    ) -> Option<Hit> {
+        None
+    }
+
+    /// The char offset in `view`'s text nearest `point` moved inside the
+    /// view's text area as last drawn, for a drag that left it; `None`
+    /// when this component does not show the view or drew it before its
+    /// text or top line changed.
+    fn text_at(
+        &self,
+        _editor: &Editor,
+        _text: &TextSystem,
+        _view: ViewId,
+        _point: (f32, f32),
+    ) -> Option<usize> {
+        None
+    }
+
+    /// The view's text area as last drawn.
+    fn text_area(&self, _view: ViewId) -> Option<Rect> {
+        None
+    }
+
+    /// The top line that puts the top of `view`'s scrollbar thumb at
+    /// `y - grab`, as last drawn.
+    fn scrollbar_top(&self, _view: ViewId, _y: f32, _grab: f32) -> Option<usize> {
         None
     }
 }

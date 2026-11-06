@@ -36,6 +36,30 @@ pub(crate) fn thumb(
     Some((free * scrolled.min(1.0), height))
 }
 
+/// The bar's left edge over the right of `text`.
+pub(crate) fn bar_x(text: Rect) -> f32 {
+    text.x + text.width - MARGIN - WIDTH
+}
+
+/// The top line that puts the thumb's top `at` pixels down its track,
+/// `free` pixels of which the thumb leaves, for `lines` lines shown
+/// `rows` at a time: the first line at the track's top, the last place
+/// at its bottom. `None` when the thumb fills the track.
+#[must_use]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+pub(crate) fn top_at(lines: usize, rows: usize, free: f32, at: f32) -> Option<usize> {
+    if free <= 0.0 {
+        return None;
+    }
+    let most = lines.saturating_sub(rows);
+    let share = f64::from((at / free).clamp(0.0, 1.0));
+    Some(((share * most as f64).round() as usize).min(most))
+}
+
 /// What a tick on the scrollbar marks; the first is the most important.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Tick {
@@ -195,7 +219,7 @@ pub(crate) fn draw(
     let Some((thumb_top, height)) = thumb(lines, rows, top, text.height, frame.line_height) else {
         return;
     };
-    let x = text.x + text.width - MARGIN - WIDTH;
+    let x = bar_x(text);
     let total = lines.max(top + rows);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let track = text.height.max(0.0).floor() as u32;
@@ -243,6 +267,25 @@ mod tests {
         assert!(close(thumb(1000, 10, 990, 200.0, 20.0), (160.0, 40.0)));
         assert!(close(thumb(100, 10, 95, 200.0, 5.0), (180.952, 19.048)));
         assert!(close(thumb(11, 10, 0, 30.0, 20.0), (0.0, 30.0)));
+    }
+
+    #[test]
+    fn the_thumb_maps_back_to_the_top_line() {
+        assert_eq!(top_at(100, 10, 180.0, 0.0), Some(0));
+        assert_eq!(top_at(100, 10, 180.0, -30.0), Some(0));
+        assert_eq!(top_at(100, 10, 180.0, 90.0), Some(45));
+        assert_eq!(top_at(100, 10, 180.0, 180.0), Some(90));
+        assert_eq!(top_at(100, 10, 180.0, 500.0), Some(90));
+        assert_eq!(top_at(100, 10, 0.0, 50.0), None);
+        let huge = 10_000_000;
+        assert_eq!(top_at(huge, 40, 600.0, 600.0), Some(huge - 40));
+        assert_eq!(top_at(huge, 40, 600.0, 0.4), Some(6667));
+        for top in [0, 17, 45, 90] {
+            let Some((at, height)) = thumb(100, 10, top, 200.0, 5.0) else {
+                panic!("no thumb");
+            };
+            assert_eq!(top_at(100, 10, 200.0 - height, at), Some(top));
+        }
     }
 
     fn diagnostic(start: usize, severity: Severity) -> Diagnostic {

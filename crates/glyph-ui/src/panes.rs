@@ -1,13 +1,15 @@
 use std::cell::RefCell;
 use std::ops::Range;
 
-use glyph_editor::{Area, Editor, Gaps, ViewId};
-use glyph_render::{Layer, Rect};
+use glyph_core::position::line_content_len;
+use glyph_editor::{Area, DocumentId, Editor, Gaps, ViewId};
+use glyph_render::{Layer, Rect, TextSystem};
 
 use crate::component::{Component, Frame, Size, Viewport, push_clipped};
 use crate::gutter::Gutter;
+use crate::hit::{Bar, Hit, clamp_into, contains};
 use crate::lines::{Lines, Shaped};
-use crate::pane::EditorPane;
+use crate::pane::{EditorPane, TOP_PADDING};
 use crate::scrollbar::{self, TickCache};
 use crate::status_bar::StatusBar;
 
@@ -29,6 +31,122 @@ pub struct Panes {
     /// The frame lines each pane pushed last.
     ranges: RefCell<Vec<PaneLines>>,
     ticks: TickCache,
+    /// Each pane as the last frame drew it.
+    drawn: RefCell<Vec<Drawn>>,
+}
+
+/// A pane as drawn: its places, what its text showed, its thumb.
+#[derive(Debug, Clone)]
+struct Drawn {
+    view: ViewId,
+    document: DocumentId,
+    version: u64,
+    top: usize,
+    area: Rect,
+    gutter: Rect,
+    text: Rect,
+    status: Rect,
+    /// The frame's shaped lines of the text rows.
+    rows: Range<usize>,
+    line_height: f32,
+    thumb: Option<Thumb>,
+}
+
+/// A scrollbar thumb as drawn, with the lines and rows it stood for.
+#[derive(Debug, Clone, Copy)]
+struct Thumb {
+    rect: Rect,
+    bar: Rect,
+    lines: usize,
+    rows: usize,
+}
+
+impl Thumb {
+    fn free(&self) -> f32 {
+        self.bar.height - self.rect.height
+    }
+
+    fn top_at(&self, y: f32, grab: f32) -> Option<usize> {
+        scrollbar::top_at(self.lines, self.rows, self.free(), y - grab - self.bar.y)
+    }
+}
+
+impl Drawn {
+    /// Whether the view still shows what was drawn.
+    fn current(&self, editor: &Editor) -> bool {
+        editor.view(self.view).is_ok_and(|view| {
+            view.document() == self.document
+                && view.top() == self.top
+                && editor
+                    .document(self.document)
+                    .is_ok_and(|doc| doc.version() == self.version)
+        })
+    }
+
+    /// The text row under `y`, the top padding counted to the first.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn row(&self, y: f32) -> usize {
+        if self.line_height <= 0.0 {
+            return 0;
+        }
+        ((y - self.text.y - TOP_PADDING) / self.line_height)
+            .floor()
+            .max(0.0) as usize
+    }
+
+    /// The char offset nearest `point` inside the text area.
+    fn pos(&self, editor: &Editor, shaped: &TextSystem, (x, y): (f32, f32)) -> Option<usize> {
+        let document = editor.document(self.document).ok()?;
+        let text = document.text().slice(..);
+        let line = self.top + self.row(y);
+        if line >= text.len_lines() {
+            return Some(text.len_chars());
+        }
+        let n = (line - self.top).min(self.rows.len().checked_sub(1)?);
+        let line = self.top + n;
+        let carets = shaped.visible_line(self.rows.start + n)?.carets();
+        let len = line_content_len(text, line).unwrap_or_default();
+        Some(text.line_to_char(line) + carets.offset(x - self.text.x).min(len))
+    }
+
+    fn hit(&self, editor: &Editor, shaped: &TextSystem, point: (f32, f32)) -> Hit {
+        let view = self.view;
+        if !self.current(editor) {
+            return Hit::None;
+        }
+        if let Some(thumb) = self.thumb
+            && contains(thumb.bar, point)
+        {
+            let part = if contains(thumb.rect, point) {
+                Bar::Thumb {
+                    grab: point.1 - thumb.rect.y,
+                }
+            } else {
+                let grab = thumb.rect.height / 2.0;
+                Bar::Track {
+                    top: thumb.top_at(point.1, grab).unwrap_or(self.top),
+                    grab,
+                }
+            };
+            return Hit::Scrollbar { view, part };
+        }
+        if contains(self.text, point) {
+            return self
+                .pos(editor, shaped, point)
+                .map_or(Hit::None, |pos| Hit::Text { view, pos });
+        }
+        if contains(self.gutter, point) {
+            let lines = editor
+                .document(self.document)
+                .map_or(1, |doc| doc.text().len_lines());
+            let line = (self.top + self.row(point.1)).min(lines - 1);
+            return Hit::Gutter { view, line };
+        }
+        if contains(self.status, point) {
+            return Hit::Status { view };
+        }
+        Hit::None
+    }
 }
 
 /// One pane's place in the window.
@@ -59,6 +177,58 @@ impl Panes {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn drawn(&self, view: ViewId) -> Option<Drawn> {
+        self.drawn
+            .borrow()
+            .iter()
+            .find(|drawn| drawn.view == view)
+            .cloned()
+    }
+
+    fn record(
+        editor: &Editor,
+        pane: &Pane,
+        rows: Range<usize>,
+        frame: &Frame<'_>,
+    ) -> Option<Drawn> {
+        let view = editor.view(pane.view).ok()?;
+        let document = editor.document(view.document()).ok()?;
+        let lines = document.text().len_lines();
+        let shown = EditorPane::rows(pane.text, frame.line_height);
+        let thumb = scrollbar::thumb(
+            lines,
+            shown,
+            view.top(),
+            pane.text.height,
+            frame.line_height,
+        )
+        .map(|(at, height)| {
+            let x = scrollbar::bar_x(pane.text);
+            let left = x - scrollbar::MARGIN;
+            let right = pane.text.x + pane.text.width;
+            Thumb {
+                rect: Rect::new(left, pane.text.y + at, right - left, height),
+                bar: Rect::new(left, pane.text.y, right - left, pane.text.height),
+                lines,
+                rows: shown,
+            }
+        });
+        let count = crate::pane::shown_lines(pane.text, frame.line_height, view.top(), lines).len();
+        Some(Drawn {
+            view: pane.view,
+            document: view.document(),
+            version: document.version(),
+            top: view.top(),
+            area: pane.area,
+            gutter: pane.gutter,
+            text: pane.text,
+            status: pane.status,
+            rows: rows.start..rows.start + count.min(rows.len()),
+            line_height: frame.line_height,
+            thumb,
+        })
     }
 
     /// The panes in layout order over `area` floored to whole pixels; a
@@ -187,6 +357,15 @@ impl Component for Panes {
         let views: Vec<ViewId> = panes.iter().map(|pane| pane.view).collect();
         self.ticks.keep(&views);
         let ranges = self.ranges.borrow();
+        let mut drawn = self.drawn.borrow_mut();
+        drawn.clear();
+        drawn.extend(
+            panes
+                .iter()
+                .zip(ranges.iter())
+                .filter_map(|(pane, (_, text, _))| Self::record(editor, pane, text.clone(), frame)),
+        );
+        drop(drawn);
         for (pane, (gutter, text, status)) in panes.iter().zip(ranges.iter()) {
             pane.gutter().render(
                 editor,
@@ -210,6 +389,44 @@ impl Component for Panes {
         for line in separators(&panes, right) {
             push_clipped(&mut layer.under, line, frame.theme.separator, area);
         }
+    }
+
+    fn hit(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        _frame: &Frame<'_>,
+        text: &TextSystem,
+        point: (f32, f32),
+    ) -> Option<Hit> {
+        if !contains(area, point) {
+            return None;
+        }
+        let drawn = self.drawn.borrow();
+        let pane = drawn.iter().find(|drawn| contains(drawn.area, point));
+        Some(pane.map_or(Hit::None, |pane| pane.hit(editor, text, point)))
+    }
+
+    fn text_at(
+        &self,
+        editor: &Editor,
+        text: &TextSystem,
+        view: ViewId,
+        point: (f32, f32),
+    ) -> Option<usize> {
+        let drawn = self.drawn(view)?;
+        if !drawn.current(editor) {
+            return None;
+        }
+        drawn.pos(editor, text, clamp_into(drawn.text, point)?)
+    }
+
+    fn text_area(&self, view: ViewId) -> Option<Rect> {
+        self.drawn(view).map(|drawn| drawn.text)
+    }
+
+    fn scrollbar_top(&self, view: ViewId, y: f32, grab: f32) -> Option<usize> {
+        self.drawn(view)?.thumb?.top_at(y, grab)
     }
 
     fn caret(

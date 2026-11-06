@@ -32,7 +32,9 @@ research, "Custom-Drawing UI Component Architecture".
   way `Compositor::picker_rows` gives the rows the picker box has room
   for, passed to `Editor::set_picker_height` (change 037).
 - Input: keyboard goes to the focused component (normally the editor
-  pane); mouse events are hit-tested top layer first.
+  pane); pointer events are hit-tested top layer first against the
+  last drawn frame ([hit testing](#hit-testing), change
+  [049](../plans/changes/049-mouse.md)).
 - Components return actions (`SwitchView`, `Open(path)`, …) to the
   editor instead of changing editor state themselves.
 
@@ -51,7 +53,9 @@ not depend on `glyph-config`). `render`
 is split from `lines` because x positions exist only after the shared
 shaping pass. `caret` (default `None`) gives the focused view's
 primary cursor rectangle after `render`; `Compositor::caret()` keeps
-the last frame's for the input method's cursor area. There is no
+the last frame's for the input method's cursor area. Since change 049 `hit`, `text_at`, `text_area` and `scrollbar_top`
+(default `None`) answer [pointer questions](#hit-testing) about the
+last frame. There is no
 `handle_event` yet: the binary sends keys to `Editor::key`
 ([editing-model.md](editing-model.md#keymap)). The minibuffer's input
 text, cursor and history live in `glyph-editor` too
@@ -178,7 +182,12 @@ winning, diagnostics by severity in their colors, then search hits in
 are provisional. The tick list is built once per (view, document
 version, `Hits::serial()`, total, height) and kept in `Panes`'
 `TickCache`, so a large hit set costs one pass, not one per frame.
-Click and drag come with mouse input (S31).
+A press on the bar (the 6 px bar with its 2 px margin on each side,
+over the text's height) is `Bar::Thumb { grab }` on the thumb, else
+`Bar::Track { top, grab }` with the top line that centres the thumb
+there; a drag maps the thumb's new top over the free height back to a
+top line (`scrollbar::top_at`: 0 at the track's top, `lines − rows` at
+its bottom, exactly), change 049.
 
 ### Tab bar
 
@@ -198,7 +207,10 @@ edge; documents a view shows are in `status-foreground`, the rest in
 first one that keeps the focused view's tab fully in view, with a
 `…` cell at an edge where tabs are hidden (`tab_bar::window`). Showing
 or hiding the bar changes the fill height, so the views' rows change
-as on any resize.
+as on any resize. Since change 049 `render` keeps each tab's x span
+(with its separator) and each `…` cell's, so a hit is `Hit::Tab {
+document }`, or `Hit::TabEdge { side, document }` with the first tab
+hidden past that edge.
 
 `Minibuffer` (since change 022): one row under the panes, line
 height plus 4 px, on the window background. While a prompt is open it
@@ -236,6 +248,43 @@ returns `None` then, so the input method follows the query. The
 picker's state (query, items, ranking, selection, scroll) lives in
 `glyph-editor` ([editing-model.md](editing-model.md#pickers)).
 
+## Hit testing
+
+Change [049](../plans/changes/049-mouse.md). `Compositor::hit(editor,
+text, point)` asks the components from the top of the stack down,
+with the areas and frame input of the last `frame`, and returns the
+first answer as plain data (`Hit`), so `glyph-ui` stays read-only and
+the binary calls the editor; `Hit::None` before any frame and where
+nothing answers. `text` must still hold that frame's shaped lines
+(the binary hit-tests between frames): a text hit reads one row's
+`Carets` from it (`Carets::offset`, [render.md](render.md#text)), so
+it costs no shaping and lands on the pixels shown.
+
+- `Picker`: `Hit::Picker` over its box while a picker is open, which
+  takes the pointer from what is under it; elsewhere it lets the
+  panes answer.
+- `Minibuffer`: `Hit::Minibuffer` over its row.
+- `Panes`: `render` keeps each pane's rects, view, document, version
+  and top line, its rows among the frame's shaped lines and its thumb.
+  In order: the scrollbar (`Hit::Scrollbar`), the text (`Hit::Text {
+  view, pos }`: the grapheme boundary nearest the x on the row, the
+  line's end right of its text, the text's end below its last line,
+  the 4 px top padding counted to the first row), the gutter
+  (`Hit::Gutter { view, line }`), the status line (`Hit::Status`); a
+  separator or empty space is `Hit::None`. A pane whose view changed
+  document, version or top line since it was drawn answers
+  `Hit::None`, so a press between an edit and the next frame is
+  dropped, not mapped through old rows.
+- `TabBar`: the tab or `…` under the x, else `Hit::None`.
+
+For a drag the binary asks again with the view it pressed on:
+`Compositor::text_at(view, point)` moves the point inside that view's
+text area first (`None` when stale), `text_area(view)` tells how far
+past its top or bottom the pointer is (autoscroll), and
+`scrollbar_top(view, y, grab)` maps a thumb drag to a top line. A hit
+over a 4K frame of two panes costs about 6 µs (`glyph-bench`
+`typing::hit_4k`, eleven points in 66 µs).
+
 ## Components
 
 | Component | Shows |
@@ -243,12 +292,12 @@ picker's state (query, items, ranking, selection, scroll) lives in
 | `Panes` | Every view of the layout tree, each a `Gutter` and an `EditorPane` with the scrollbar over its right edge, above its `StatusBar`, separators between side-by-side ones (change 039, gutter and scrollbar since 046) |
 | `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits; drawn by `Panes` |
 | `Gutter` | Sign cell (diagnostics, marks) and line numbers left of a view's text (change 046); drawn by `Panes` |
-| Scrollbar | Thumb sized to the visible part, diagnostic and search hit ticks (change 046, `scrollbar` module drawn by `Panes`); click and drag with S31 |
+| Scrollbar | Thumb sized to the visible part, diagnostic and search hit ticks (change 046, `scrollbar` module drawn by `Panes`); thumb drag and track click (change 049) |
 | `StatusBar` | One view's status line: mode, file, search hit count, position, language, encoding; file and position when unfocused |
 | `Minibuffer` | Prompt line with input, or the message |
 | `Picker` | Fuzzy list over the panes: files and buffers (change 037), commands (change 038); symbols later |
 | `Popup` | Hover, completion, signature help, positioned at a document point |
-| `TabBar` | One tab per open document over the panes (change 046); clicks with S31 |
+| `TabBar` | One tab per open document over the panes (change 046); click shows, middle click closes (change 049) |
 
 Splits are the editor's layout tree, drawn by `Panes` (change 039).
 

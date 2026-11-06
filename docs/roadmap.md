@@ -71,3 +71,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [046](plans/changes/046-gutter-scrollbar-tab-bar.md) | Gutter, scrollbar, tab bar, full status bar (S30) | implemented, check on Locus pending | 0.3.0 (untagged) |
 | [047](plans/changes/047-best-option-over-simplest.md) | Best option over simplest (rule) | implemented | — (docs-only) |
 | [048](plans/changes/048-adjacent-search-matches.md) | Adjacent search matches on the rope | implemented | 0.3.1 (untagged) |
+| [049](plans/changes/049-mouse.md) | Mouse (S31) | implemented, mutation run pending | 0.3.2 (untagged) |

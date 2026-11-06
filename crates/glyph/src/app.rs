@@ -11,14 +11,14 @@ use std::time::{Duration, Instant};
 use glyph_config::{Color, Colors, Config, LineNumbers, TabBar};
 use glyph_core::Rope;
 use glyph_editor::{
-    Editor, Keymap, Mode, PasteError, Picker, PickerId, Place, PromptKind, Request,
-    SelectionTarget, Workspace,
+    Editor, EditorError, Keymap, Mode, PasteError, Picker, PickerId, Place, PromptKind, Request,
+    SelectionTarget, Unit, Workspace, grapheme_column,
 };
 use glyph_render::{
     Drawn, Gpu, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
 };
 use glyph_ui::{
-    Compositor, FrameInput, LineNumbers as UiLineNumbers, Minibuffer, Options, Panes,
+    Bar, Compositor, FrameInput, Hit, LineNumbers as UiLineNumbers, Minibuffer, Options, Panes,
     Picker as PickerBox, TabBar as TabBarBox, TabBarMode, Theme, Viewport as PaneViewport,
 };
 use log::{debug, info, warn};
@@ -26,10 +26,10 @@ use wayland_client::Connection;
 use wgpu::PresentMode;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::event::{ElementState, Ime, KeyEvent, WindowEvent};
+use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::ModifiersState;
-use winit::window::{Window, WindowId};
+use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::blink::Blink;
 use crate::clipboard::{Clipboard, ClipboardEvent, PASTE_TIMEOUT};
@@ -38,6 +38,7 @@ use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
 use crate::find::{FindDone, FindJob, Latest};
 use crate::lsp::{Groups, Lsp, LspDone};
+use crate::mouse::{self, Held, Pointer};
 use crate::parse::{ParseDone, ParseJob, Parses};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
 use crate::session::{self, Saver, SessionWrite};
@@ -83,6 +84,8 @@ pub(crate) fn run(
     let config = &settings.config;
     editor.set_primary_selection(config.primary_selection);
     editor.set_auto_pairs(config.auto_pairs);
+    let pointer_on = config.mouse;
+    let scroll_lines = config.scroll_lines;
     editor.set_experiments(config.experimental.clone());
     let text = text_settings(config);
     workers.blocking(
@@ -103,6 +106,9 @@ pub(crate) fn run(
         editor,
         compositor,
         modifiers: ModifiersState::empty(),
+        pointer: Pointer::default(),
+        pointer_on,
+        scroll_lines,
         ime: ImeState::default(),
         key_at: None,
         first_frame_shown: false,
@@ -369,6 +375,10 @@ struct App {
     editor: Editor,
     compositor: Compositor,
     modifiers: ModifiersState,
+    pointer: Pointer,
+    /// Whether pointer buttons and the wheel do anything.
+    pointer_on: bool,
+    scroll_lines: u8,
     ime: ImeState,
     key_at: Option<Instant>,
     first_frame_shown: bool,
@@ -1204,6 +1214,226 @@ impl App {
         }
     }
 
+    /// What the last frame has under the pointer.
+    fn hit(&self) -> Hit {
+        match (&self.text, self.pointer.at) {
+            (Some(text), Some(at)) => self.compositor.hit(&self.editor, text, at),
+            _ => Hit::None,
+        }
+    }
+
+    fn report(&mut self, result: Result<bool, EditorError>) -> bool {
+        result.unwrap_or_else(|error| {
+            warn!("pointer: {error}");
+            self.editor.set_message(error.to_string());
+            true
+        })
+    }
+
+    fn set_text_shape(&mut self, text: bool) {
+        if text != self.pointer.text_shape
+            && let Some(running) = &self.running
+        {
+            running.window.set_cursor(if text {
+                CursorIcon::Text
+            } else {
+                CursorIcon::Default
+            });
+            self.pointer.text_shape = text;
+        }
+    }
+
+    fn pointer_moved(&mut self, at: (f32, f32), now: Instant) {
+        self.pointer.at = Some(at);
+        let Some(held) = self.pointer.held else {
+            let over_text = matches!(self.hit(), Hit::Text { .. });
+            self.set_text_shape(over_text);
+            return;
+        };
+        if self.drag(held, at) {
+            self.after_input(now);
+        }
+        self.pointer.autoscroll = match held {
+            Held::Text { view, .. } if self.past_text(view, at).is_some() => {
+                self.pointer.autoscroll.or(Some(now))
+            }
+            Held::Text { .. } | Held::Thumb { .. } => None,
+        };
+    }
+
+    /// The held drag follows the pointer at `at`.
+    fn drag(&mut self, held: Held, at: (f32, f32)) -> bool {
+        let Some(text) = &self.text else {
+            return false;
+        };
+        match held {
+            Held::Text { view, .. } => {
+                let Some(pos) = self.compositor.text_at(&self.editor, text, view, at) else {
+                    return false;
+                };
+                if let Ok(v) = self.editor.view(view)
+                    && let Ok(doc) = self.editor.document(v.document())
+                {
+                    let column = grapheme_column(doc.text().slice(..), pos);
+                    self.pointer.held = Some(Held::Text { view, column });
+                }
+                let dragged = self.editor.drag(view, pos);
+                self.report(dragged)
+            }
+            Held::Thumb { view, grab } => {
+                let Some(top) = self.compositor.scrollbar_top(view, at.1, grab) else {
+                    return false;
+                };
+                let scrolled = self.editor.scroll_view_to(view, top);
+                self.report(scrolled)
+            }
+        }
+    }
+
+    /// How far above (negative) or below the view's text the pointer is.
+    fn past_text(&self, view: glyph_editor::ViewId, (_, y): (f32, f32)) -> Option<f32> {
+        let area = self.compositor.text_area(view)?;
+        if y < area.y {
+            Some(y - area.y)
+        } else if y >= area.y + area.height {
+            Some(y - (area.y + area.height) + 1.0)
+        } else {
+            None
+        }
+    }
+
+    /// One autoscroll step when it is due.
+    fn autoscroll(&mut self, now: Instant) {
+        let (Some(due), Some(Held::Text { view, column }), Some(at)) =
+            (self.pointer.autoscroll, self.pointer.held, self.pointer.at)
+        else {
+            self.pointer.autoscroll = None;
+            return;
+        };
+        if now < due {
+            return;
+        }
+        let Some(past) = self.past_text(view, at) else {
+            self.pointer.autoscroll = None;
+            return;
+        };
+        let line_height = self
+            .text
+            .as_ref()
+            .map_or(0.0, |text| text.settings().line_height);
+        let lines = mouse::autoscroll_lines(past.abs(), line_height);
+        #[allow(clippy::cast_possible_wrap)]
+        let lines = if past < 0.0 {
+            -(lines as isize)
+        } else {
+            lines as isize
+        };
+        let dragged = self.editor.drag_lines(view, lines, column);
+        if self.report(dragged) {
+            self.after_input(now);
+        }
+        self.pointer.autoscroll = Some(now + mouse::AUTOSCROLL_STEP);
+    }
+
+    fn pointer_button(&mut self, button: MouseButton, state: ElementState, now: Instant) {
+        if !self.pointer_on {
+            return;
+        }
+        if state == ElementState::Released {
+            if button == MouseButton::Left && self.pointer.held.take().is_some() {
+                self.pointer.autoscroll = None;
+                self.editor.release();
+                self.after_input(now);
+            }
+            return;
+        }
+        let Some(at) = self.pointer.at else {
+            return;
+        };
+        let count = self.pointer.clicks.press(now, at, button);
+        let hit = self.hit();
+        let changed = match button {
+            MouseButton::Left => self.left_press(hit, count),
+            MouseButton::Middle => match hit {
+                Hit::Tab { document } => {
+                    let closed = self.editor.close_tab(document);
+                    self.report(closed)
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if changed {
+            self.after_input(now);
+        }
+    }
+
+    fn left_press(&mut self, hit: Hit, count: u32) -> bool {
+        let kind = mouse::click_kind(self.modifiers);
+        let (result, held) = match hit {
+            Hit::Text { view, pos } => (
+                self.editor.click(view, pos, Unit::of_clicks(count), kind),
+                Some(Held::Text { view, column: 0 }),
+            ),
+            Hit::Gutter { view, line } => (
+                self.editor.click_line(view, line, kind),
+                Some(Held::Text { view, column: 0 }),
+            ),
+            Hit::Scrollbar { view, part } => {
+                let (result, grab) = match part {
+                    Bar::Thumb { grab } => (Ok(false), grab),
+                    Bar::Track { top, grab } => (self.editor.scroll_view_to(view, top), grab),
+                };
+                (result, Some(Held::Thumb { view, grab }))
+            }
+            Hit::Status { view } => (self.editor.click_status(view), None),
+            Hit::Tab { document } | Hit::TabEdge { document, .. } => {
+                (self.editor.click_tab(document), None)
+            }
+            Hit::Minibuffer | Hit::Picker | Hit::None => (Ok(false), None),
+        };
+        let keep = match result {
+            Ok(true) => true,
+            Ok(false) => matches!(held, Some(Held::Thumb { .. })),
+            Err(_) => false,
+        };
+        if keep {
+            self.pointer.held = held;
+        }
+        self.report(result)
+    }
+
+    fn pointer_wheel(&mut self, delta: MouseScrollDelta, now: Instant) {
+        if !self.pointer_on {
+            return;
+        }
+        let (Hit::Text { view, .. }
+        | Hit::Gutter { view, .. }
+        | Hit::Scrollbar { view, .. }
+        | Hit::Status { view }) = self.hit()
+        else {
+            return;
+        };
+        let (Some(text), Some(running)) = (&self.text, &self.running) else {
+            return;
+        };
+        let line_height = text.settings().line_height;
+        let scale = running.scale;
+        let editor = &self.editor;
+        self.pointer.wheel.keep(|view| editor.view(view).is_ok());
+        let lines = self
+            .pointer
+            .wheel
+            .lines(view, delta, self.scroll_lines, line_height, scale);
+        if lines == 0 {
+            return;
+        }
+        let scrolled = self.editor.scroll_view(view, lines);
+        if self.report(scrolled) {
+            self.after_input(now);
+        }
+    }
+
     fn after_input(&mut self, now: Instant) {
         self.requests();
         self.check_walk();
@@ -1380,6 +1610,21 @@ impl ApplicationHandler<Wake> for App {
                 }
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(running) = &self.running {
+                    let at = mouse::logical(position, running.scale);
+                    self.pointer_moved(at, Instant::now());
+                }
+            }
+            WindowEvent::CursorLeft { .. } => {
+                if self.pointer.held.is_none() {
+                    self.pointer.at = None;
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                self.pointer_button(button, state, Instant::now());
+            }
+            WindowEvent::MouseWheel { delta, .. } => self.pointer_wheel(delta, Instant::now()),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let now = Instant::now();
                 self.key(&event, now);
@@ -1408,6 +1653,7 @@ impl ApplicationHandler<Wake> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
         self.paste_timed_out(now);
+        self.autoscroll(now);
         if self.blink.on_time(now)
             && let Some(running) = &self.running
         {
@@ -1423,6 +1669,7 @@ impl ApplicationHandler<Wake> for App {
             self.recovery.deadline(),
             self.saver.deadline(),
             self.lsp.deadline(),
+            self.pointer.autoscroll,
         ]
         .into_iter()
         .flatten()

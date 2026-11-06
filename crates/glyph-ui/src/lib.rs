@@ -1,6 +1,7 @@
 mod component;
 mod compositor;
 mod gutter;
+mod hit;
 mod lines;
 mod minibuffer;
 mod pane;
@@ -14,6 +15,7 @@ mod theme;
 pub use component::{Component, Frame, LineNumbers, Options, Size, TabBarMode, Viewport};
 pub use compositor::{Compositor, FrameInput};
 pub use gutter::Gutter;
+pub use hit::{Bar, Hit, Side};
 pub use lines::{Lines, Shaped};
 pub use minibuffer::Minibuffer;
 pub use pane::EditorPane;

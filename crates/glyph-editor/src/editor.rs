@@ -30,6 +30,7 @@ use crate::jump::{self, Marks, Spot, Where};
 use crate::keymap::Keymap;
 use crate::layout::{Axis, Direction, Layout};
 use crate::mode::Mode;
+use crate::mouse::Drag;
 use crate::pairs;
 use crate::picker::{
     CommandEntry, Item, Items, KeyResult, Picker, PickerId, PickerKind, Ranked, Run, Target,
@@ -47,6 +48,11 @@ use crate::view::{View, ViewId};
 /// Lines kept visible above and below the primary cursor, fewer in views
 /// too short for them.
 const SCROLL_OFF: usize = 3;
+
+/// The scroll-off of a view `height` lines tall, more than zero.
+pub(crate) fn scroll_off(height: usize) -> usize {
+    SCROLL_OFF.min(height.saturating_sub(1) / 2)
+}
 
 /// The smallest half a split may leave, in text rows and columns.
 const MIN_SPLIT_ROWS: usize = 2;
@@ -181,6 +187,8 @@ pub struct Editor {
     pub(crate) marks: Marks,
     pub(crate) pending_jump: Option<PendingJump>,
     pub(crate) restoring: Restoring,
+    /// The pointer press a drag extends from.
+    pub(crate) drag: Option<Drag>,
     highlighted: RefCell<Option<Highlighted>>,
     next_document: u32,
     pub(crate) next_view: u32,
@@ -244,6 +252,7 @@ impl Editor {
             marks: Marks::default(),
             pending_jump: None,
             restoring: Restoring::default(),
+            drag: None,
             highlighted: RefCell::new(None),
             next_document: 1,
             next_view: 1,
@@ -1002,7 +1011,19 @@ impl Editor {
     /// `Unsaved` for a modified document without `force`; nothing
     /// changes then.
     pub(crate) fn close_buffer(&mut self, force: bool) -> Result<(), EditorError> {
-        let id = self.focused_view().document;
+        self.close_buffer_of(self.focused_view().document, force)
+    }
+
+    /// `close_buffer` for any open document.
+    ///
+    /// # Errors
+    ///
+    /// As `close_buffer`.
+    pub(crate) fn close_buffer_of(
+        &mut self,
+        id: DocumentId,
+        force: bool,
+    ) -> Result<(), EditorError> {
         if !force && self.documents.get(&id).is_some_and(Document::is_modified) {
             return Err(EditorError::Unsaved);
         }
@@ -1142,6 +1163,10 @@ impl Editor {
 
     pub fn set_message(&mut self, message: impl Into<String>) {
         self.message = Some(message.into());
+    }
+
+    pub(crate) fn clear_message(&mut self) {
+        self.message = None;
     }
 
     /// The line being read in the minibuffer, if any.
@@ -2203,6 +2228,10 @@ impl Editor {
         self.pending.clear();
     }
 
+    pub(crate) fn clear_pending(&mut self) {
+        self.pending.clear();
+    }
+
     /// The count and keys typed so far towards a binding.
     #[must_use]
     pub const fn pending(&self) -> &Pending {
@@ -3001,7 +3030,7 @@ impl Editor {
 
     /// Offers the focused primary range as the primary selection when it
     /// is longer than one grapheme and not the one offered last.
-    fn offer_primary(&mut self) {
+    pub(crate) fn offer_primary(&mut self) {
         if !self.primary_selection || self.waiting.is_some() {
             return;
         }
@@ -3114,7 +3143,7 @@ impl Editor {
         }
     }
 
-    fn scroll_to_cursor(&mut self, view: ViewId) {
+    pub(crate) fn scroll_to_cursor(&mut self, view: ViewId) {
         let Some(v) = self.views.get(&view) else {
             return;
         };
@@ -3240,7 +3269,7 @@ fn scrolled_top(text: RopeSlice<'_>, selection: &Selection, top: usize, height: 
         return top;
     }
     let line = cursor::line_of(text, cursor::cursor_position(text, selection.primary()));
-    let off = SCROLL_OFF.min((height - 1) / 2);
+    let off = scroll_off(height);
     if line < top + off {
         return line.saturating_sub(off);
     }

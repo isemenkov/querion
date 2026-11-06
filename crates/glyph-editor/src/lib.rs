@@ -13,6 +13,7 @@ mod layout;
 mod line;
 mod mode;
 mod motion;
+mod mouse;
 mod object;
 mod pairs;
 pub mod path_text;
@@ -43,6 +44,7 @@ pub use jump::{JUMP_LIMIT, JumpList, Spot, Where};
 pub use keymap::{Keymap, Lookup};
 pub use layout::{Area, Axis, Direction, Gaps, Layout};
 pub use mode::Mode;
+pub use mouse::{ClickKind, Unit};
 pub use picker::{
     CommandEntry, Item, Items, Picker, PickerId, PickerKind, RANK_CAP, Ranked, Row, Run, Target,
 };

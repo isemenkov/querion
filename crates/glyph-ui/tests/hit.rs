@@ -1,0 +1,269 @@
+#[allow(dead_code)]
+mod common;
+
+use std::time::Instant;
+
+use common::Case;
+use glyph_core::Selection;
+use glyph_core::grapheme::next_grapheme_boundary;
+use glyph_editor::{Axis, Invocation, Mode};
+use glyph_render::Rect;
+use glyph_ui::{Bar, Hit, Side};
+
+fn middle(rect: Rect) -> f32 {
+    rect.y + rect.height / 2.0
+}
+
+/// The primary cursor's block after a frame with it at `pos`.
+fn block_at(case: &mut Case, pos: usize) -> Rect {
+    let view = case.editor.focused();
+    let text = case.editor.focused_document().text().slice(..);
+    let end = next_grapheme_boundary(text, pos);
+    case.editor
+        .set_selection(view, Selection::single(pos, end))
+        .unwrap_or_else(|err| panic!("{err}"));
+    case.scene(true);
+    case.editor.set_mode(Mode::Normal);
+    let caret = case.caret().unwrap_or_else(|| panic!("no caret at {pos}"));
+    let parts: Vec<f32> = caret
+        .split(' ')
+        .map(|part| part.parse().unwrap_or_else(|err| panic!("{err}")))
+        .collect();
+    Rect::new(parts[0], parts[1], parts[2], parts[3])
+}
+
+#[test]
+fn no_frame_hits_nothing() {
+    let case = Case::new("text", None);
+    assert_eq!(case.hit((50.0, 10.0)), Hit::None);
+}
+
+#[test]
+fn every_grapheme_is_hit_at_its_left_and_right_half() {
+    let line = "ab 中文 e\u{301}x a->b\tz != y";
+    let mut case = Case::new(&format!("{line}\nnext\n"), None);
+    let view = case.editor.focused();
+    let text = case.editor.focused_document().text().clone();
+    let end = line.chars().count();
+    let mut pos = 0;
+    while pos < end {
+        let next = next_grapheme_boundary(text.slice(..), pos);
+        let block = block_at(&mut case, pos);
+        let left = (block.x + block.width * 0.25, middle(block));
+        let right = (block.x + block.width * 0.75, middle(block));
+        assert_eq!(case.hit(left), Hit::Text { view, pos }, "left of {pos}");
+        assert_eq!(
+            case.hit(right),
+            Hit::Text { view, pos: next },
+            "right of {pos}"
+        );
+        pos = next;
+    }
+}
+
+#[test]
+fn past_the_text_hits_line_and_text_ends() {
+    let mut case = Case::new("one\ntwo three\nlast", None);
+    case.scene(true);
+    let view = case.editor.focused();
+    let area = case.text_area(view);
+    let row = |n: f32| area.y + 4.0 + 20.0 * n + 10.0;
+    let right = area.x + area.width - 20.0;
+    assert_eq!(case.hit((right, row(0.0))), Hit::Text { view, pos: 3 });
+    assert_eq!(case.hit((right, row(1.0))), Hit::Text { view, pos: 13 });
+    assert_eq!(case.hit((right, row(2.0))), Hit::Text { view, pos: 18 });
+    assert_eq!(
+        case.hit((area.x + 1.0, row(5.0))),
+        Hit::Text { view, pos: 18 }
+    );
+    assert_eq!(
+        case.hit((area.x + 1.0, area.y + 1.0)),
+        Hit::Text { view, pos: 0 }
+    );
+    assert_eq!(
+        case.hit((area.x - 0.5, row(1.0))),
+        Hit::Gutter { view, line: 1 }
+    );
+    assert_eq!(case.hit((1.0, row(6.0))), Hit::Gutter { view, line: 2 });
+    let status = area.y + area.height + 2.0;
+    assert_eq!(case.hit((area.x + 30.0, status)), Hit::Status { view });
+    assert_eq!(case.hit((10.0, 190.0)), Hit::Minibuffer);
+    assert_eq!(case.hit((500.0, 50.0)), Hit::None);
+}
+
+#[test]
+fn a_scrolled_view_hits_from_its_top_line() {
+    let text: String = (0..100).fold(String::new(), |text, n| text + &format!("{n}\n"));
+    let mut case = Case::new(&text, None);
+    let view = case.editor.focused();
+    let at = case.editor.focused_document().text().line_to_char(50);
+    case = case.select(Selection::single(at, at + 1));
+    case.scene(true);
+    let top = case.editor.focused_view().top();
+    assert!(top > 0);
+    let area = case.text_area(view);
+    let line = case.editor.focused_document().text().line_to_char(top + 1);
+    assert_eq!(
+        case.hit((area.x + 1.0, area.y + 4.0 + 25.0)),
+        Hit::Text { view, pos: line }
+    );
+}
+
+#[test]
+fn the_scrollbar_has_a_thumb_and_a_track() {
+    let text = "x\n".repeat(100);
+    let mut case = Case::new(&text, None);
+    case.scene(true);
+    let view = case.editor.focused();
+    let area = case.text_area(view);
+    let x = area.x + area.width - 4.0;
+    assert_eq!(
+        case.hit((x, area.y + 3.0)),
+        Hit::Scrollbar {
+            view,
+            part: Bar::Thumb { grab: 3.0 }
+        }
+    );
+    let Hit::Scrollbar {
+        part: Bar::Track { top, grab },
+        ..
+    } = case.hit((x, area.y + area.height - 1.0))
+    else {
+        panic!("no track");
+    };
+    let rows = case.editor.focused_view().height();
+    assert_eq!(top, 101 - rows);
+    assert!(grab > 0.0);
+    assert_eq!(case.scrollbar_top(view, area.y + 3.0, 3.0), Some(0));
+    assert_eq!(case.scrollbar_top(view, area.y - 50.0, 3.0), Some(0));
+    assert_eq!(
+        case.scrollbar_top(view, area.y + 500.0, 3.0),
+        Some(101 - rows)
+    );
+    assert_eq!(
+        case.hit((x - 10.0, area.y + 3.0)),
+        Hit::Text { view, pos: 1 }
+    );
+}
+
+#[test]
+fn a_short_text_has_no_scrollbar() {
+    let mut case = Case::new("one\ntwo", None);
+    case.scene(true);
+    let view = case.editor.focused();
+    let area = case.text_area(view);
+    assert_eq!(
+        case.hit((area.x + area.width - 4.0, area.y + 10.0)),
+        Hit::Text { view, pos: 3 }
+    );
+    assert_eq!(case.scrollbar_top(view, 50.0, 0.0), None);
+}
+
+#[test]
+fn split_panes_hit_their_own_view_and_the_separator_nothing() {
+    let mut case = Case::new("left\n", None);
+    let first = case.editor.focused();
+    let second = case
+        .editor
+        .split_view(Axis::Vertical)
+        .unwrap_or_else(|err| panic!("{err}"));
+    case.resize();
+    case.scene(true);
+    let a = case.text_area(first);
+    let b = case.text_area(second);
+    assert!(b.x > a.x + a.width);
+    assert_eq!(
+        case.hit((b.x + 1.0, b.y + 10.0)),
+        Hit::Text {
+            view: second,
+            pos: 0
+        }
+    );
+    assert_eq!(
+        case.hit((a.x + 1.0, a.y + 10.0)),
+        Hit::Text {
+            view: first,
+            pos: 0
+        }
+    );
+    assert_eq!(case.hit((a.x + a.width + 0.5, a.y + 10.0)), Hit::None);
+    assert_eq!(case.text_at(first, (b.x + 50.0, -40.0)), Some(4));
+    assert_eq!(case.text_at(second, (0.0, 500.0)), Some(5));
+}
+
+#[test]
+fn a_hit_after_an_edit_or_scroll_waits_for_the_next_frame() {
+    let mut case = Case::new(&"line\n".repeat(50), None);
+    case.scene(true);
+    let view = case.editor.focused();
+    let area = case.text_area(view);
+    let point = (area.x + 1.0, area.y + 10.0);
+    assert_eq!(case.hit(point), Hit::Text { view, pos: 0 });
+    assert_eq!(case.editor.scroll_view(view, 2), Ok(true));
+    assert_eq!(case.hit(point), Hit::None);
+    assert_eq!(case.text_at(view, point), None);
+    case.scene(true);
+    assert_eq!(case.hit(point), Hit::Text { view, pos: 10 });
+    case.editor.set_mode(Mode::Insert);
+    case.editor
+        .insert_text("x", Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(case.hit(point), Hit::None);
+}
+
+#[test]
+fn tabs_are_hit_and_hidden_ones_behind_their_edge() {
+    let mut case = Case::new("a", Some("/w/first.txt"));
+    let first = case.editor.focused_view().document();
+    let second = case
+        .editor
+        .open_document(glyph_core::Rope::new(), Some("/w/second.txt".into()));
+    case.resize();
+    case.scene(true);
+    assert_eq!(case.hit((5.0, 5.0)), Hit::Tab { document: first });
+    assert_eq!(case.hit((150.0, 5.0)), Hit::Tab { document: second });
+    assert_eq!(case.hit((390.0, 5.0)), Hit::None);
+    let mut many = Case::new("a", Some("/w/a_long_file_name_00.txt"));
+    let documents: Vec<_> = (1..8)
+        .map(|n| {
+            many.editor.open_document(
+                glyph_core::Rope::new(),
+                Some(format!("/w/a_long_file_name_{n:02}.txt").into()),
+            )
+        })
+        .collect();
+    many.editor
+        .show_document(documents[6])
+        .unwrap_or_else(|err| panic!("{err}"));
+    many.resize();
+    many.scene(true);
+    let Hit::TabEdge { side, document } = many.hit((3.0, 5.0)) else {
+        panic!("no edge");
+    };
+    assert_eq!(side, Side::Left);
+    assert!(documents.contains(&document));
+    assert_eq!(
+        many.hit((100.0, 5.0)),
+        Hit::Tab {
+            document: documents[6]
+        }
+    );
+}
+
+#[test]
+fn the_picker_takes_the_pointer_over_its_box_only() {
+    let mut case = Case::new("one\ntwo\n", None).with_picker();
+    case.scene(true);
+    let view = case.editor.focused();
+    let area = case.text_area(view);
+    assert_eq!(case.hit((200.0, 90.0)), Hit::Text { view, pos: 8 });
+    case.editor
+        .run("buffer_picker", Invocation::new(Instant::now()))
+        .unwrap_or_else(|err| panic!("{err}"));
+    case.scene(true);
+    assert_eq!(case.hit((200.0, 90.0)), Hit::Picker);
+    assert_eq!(
+        case.hit((area.x + 1.0, area.y + 10.0)),
+        Hit::Text { view, pos: 0 }
+    );
+}
