@@ -920,6 +920,28 @@ fn check(editor: &Editor) -> Result<(), TestCaseError> {
     Ok(())
 }
 
+/// The case the cursor-model proptest found after surround, whose seed
+/// was not kept: select mode leaving a block on the line break of `()`.
+#[test]
+fn yank_from_select_mode_keeps_the_cursor_model() -> Result<(), TestCaseError> {
+    let mut editor = start("", &[0])?;
+    let steps = [
+        Step::Surround("surround_add", 1, '(', '(', false),
+        Step::Run("open_below", 1),
+        Step::Run("normal_mode", 1),
+        Step::Run("select_mode", 1),
+        Step::Run("goto_prev_paragraph", 1),
+        Step::Run("goto_next_paragraph", 1),
+        Step::Run("yank", 1),
+    ];
+    for (step, now) in steps.iter().zip(times()) {
+        apply(&mut editor, step, now)?;
+        check(&editor)?;
+    }
+    prop_assert_eq!(state(&editor), "(#[)|]#\n");
+    Ok(())
+}
+
 fn times() -> impl Iterator<Item = Instant> {
     let start = Instant::now();
     (1..).map(move |n| start + STEP * n)

@@ -120,6 +120,69 @@ fn leaving_select_mode_keeps_the_ranges() {
     check("#[a|]#bcd", "v l l v l", "abc#[d|]#", N);
 }
 
+/// The state and mode after typing `typed` on `before` in select mode.
+fn check_select(before: &str, typed: &str, expected: &str, mode: Mode) {
+    let mut editor = editor(S, before);
+    keys(&mut editor, typed);
+    assert_eq!(
+        (state(&editor), editor.mode()),
+        (expected.to_owned(), mode),
+        "{typed} on {before:?}"
+    );
+}
+
+#[test]
+fn leaving_select_mode_fits_a_block_on_a_line_break() {
+    check("()\n#[|]#", "v [ p ] p y", "(#[)|]#\n", N);
+    check("()\n#[|]#", "v [ p ] p space y", "(#[)|]#\n", N);
+    check_select("ab#[\n|]#cd", "space y", "a#[b|]#\ncd", N);
+    check("()\n#[|]#", "v [ p ] p esc", "(#[)|]#\n", N);
+    check("()\n#[|]#", "v [ p ] p v", "(#[)|]#\n", N);
+    check_select("ab#[\n|]#cd", "y", "a#[b|]#\ncd", N);
+    check_select("ab#[|\n]#cd", "esc", "a#[b|]#\ncd", N);
+    check_select("ab#[\n|]#cd#(\n|)#", "y", "a#[b|]#\nc#(d|)#\n", N);
+}
+
+#[test]
+fn leaving_select_mode_keeps_valid_ranges() {
+    check_select("a\n#[\n|]#b", "y", "a\n#[\n|]#b", N);
+    check_select("a\n#[|\n]#b", "esc", "a\n#[|\n]#b", N);
+    check_select("a#[b\n|]#cd", "y", "a#[b\n|]#cd", N);
+    check_select("a#[|b\n]#cd", "v", "a#[|b\n]#cd", N);
+    check_select("ab\n#[|]#", "y", "ab\n#[|]#", N);
+    check_select("ab#[\n|]#c#(d|)#", "y", "a#[b|]#\nc#(d|)#", N);
+    check_select("#[|a]#b\n#(\n|)#c", "esc", "#[|a]#b\n#(\n|)#c", N);
+}
+
+#[test]
+fn a_selected_line_break_is_acted_on() {
+    let mut yanked = editor(S, "ab#[\n|]#cd");
+    keys(&mut yanked, "y");
+    assert_eq!(register(&yanked, '"').as_deref(), Some("\n"));
+    check_select("ab#[\n|]#cd", "d", "ab#[c|]#d", N);
+    check_select("ab#[\n|]#cd", "A-d", "ab#[c|]#d", N);
+    check("#[x|]#b\n", "y j v [ p ] p R", "xb#[x|]#", N);
+}
+
+#[test]
+fn leaving_select_mode_without_an_edit_fits() {
+    let mut pasted = editor(S, "ab#[\n|]#cd");
+    let result = try_keys(&mut pasted, "p");
+    assert_eq!(result, Err(EditorError::EmptyRegister('"')));
+    assert_eq!(
+        (state(&pasted), pasted.mode()),
+        ("a#[b|]#\ncd".to_owned(), N)
+    );
+    check_select("ab#[\n|]#cd", ": s / z / y / ret", "a#[b|]#\ncd", N);
+    let mut deleted = editor(S, "ab#[\n|]#cd");
+    let result = try_keys(&mut deleted, "\" ? d");
+    assert_eq!(result, Err(EditorError::UnknownRegister('?')));
+    assert_eq!(
+        (state(&deleted), deleted.mode()),
+        ("ab#[\n|]#cd".to_owned(), S)
+    );
+}
+
 #[test]
 fn actions_return_to_normal_mode() {
     let mut editor = editor(N, "#[a|]#bcd");

@@ -2430,6 +2430,7 @@ impl Editor {
             }
             Err(err) => Err(EditorError::Paste(err)),
         };
+        self.fit_focused();
         let replayed = self.replay(waiting.held);
         self.offer_primary();
         pasted.and(replayed)
@@ -2446,6 +2447,7 @@ impl Editor {
         let Some(waiting) = self.waiting.take_if(|waiting| waiting.seq == seq) else {
             return Ok(());
         };
+        self.fit_focused();
         self.replay(waiting.held).ok();
         self.offer_primary();
         Err(EditorError::Paste(PasteError::TimedOut))
@@ -2455,6 +2457,7 @@ impl Editor {
         let Some(waiting) = self.waiting.take() else {
             return Ok(());
         };
+        self.fit_focused();
         let replayed = self.replay(waiting.held);
         self.offer_primary();
         replayed
@@ -2559,6 +2562,25 @@ impl Editor {
         let settled = commands::settle(doc.rope.slice(..), &view.selection, self.mode, snap);
         if let Some(selection) = settled
             && let Some(view) = self.views.get_mut(&id)
+        {
+            view.selection = selection;
+        }
+    }
+
+    /// The focused view's ranges fitted to normal mode, for a system
+    /// paste that left select mode and pasted nothing.
+    fn fit_focused(&mut self) {
+        if self.mode != Mode::Normal {
+            return;
+        }
+        let Some(view) = self.views.get(&self.focused) else {
+            return;
+        };
+        let Some(doc) = self.documents.get(&view.document) else {
+            return;
+        };
+        if let Some(selection) = commands::fitted(doc.rope.slice(..), &view.selection)
+            && let Some(view) = self.views.get_mut(&self.focused)
         {
             view.selection = selection;
         }

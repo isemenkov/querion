@@ -286,6 +286,19 @@ is a line (as in LSP and Tree-sitter), reachable with `j`.
   it for inserts, before it for deletes. Select mode keeps each range,
   its `from` snapped back and `to` forward to grapheme boundaries; an
   empty range becomes the block at its position.
+- **Leaving select mode** (change
+  [042](../plans/changes/042-leave-select-block.md)). Select-mode ranges
+  may be a lone line break (`[ p ] p` from the end cursor). A command
+  that returns to normal mode acts on the ranges as shown (`d` on a
+  selected break deletes it), then `commands::fit_selection` fits them:
+  a range of at most one grapheme becomes the block at its start
+  (`commands::fit`), so a block on the break of a line with content
+  moves to its last content grapheme; longer ranges, valid blocks (in
+  either direction) and the end cursor stay. `normal_mode` from select
+  mode and the yanks call it; the pastes call it when nothing was
+  pasted (an empty register, a system paste that failed, timed out or
+  was cancelled), `:s` when nothing matched; the other actions settle
+  or set the selection themselves.
 
 ## Built-in commands
 
@@ -301,7 +314,7 @@ key bindings are in the [keymap](#keymap) section.
 | `goto_line_start`, `goto_line_end` | First grapheme; last content grapheme (normal) or content end (insert) | |
 | `insert_mode`, `append_mode` | Gap at the range start / end; append on a one-grapheme block over a line break or the end cursor stays before it | |
 | `open_below` | The line ending at the content end of each cursor's line and the new line's [indentation](#indentation), gap after it, insert mode; merges with the typing after it into one undo step | |
-| `normal_mode` | `Esc` as above; from select mode the ranges stay as they are; in normal mode itself it hides the [search hits](#search) until the next search | |
+| `normal_mode` | `Esc` as above; from select mode the ranges stay, [fitted](#cursor-model) to normal mode; in normal mode itself it hides the [search hits](#search) until the next search | |
 | `select_mode` | Enter select mode (from insert mode the gaps become blocks first) | |
 | `delete_selection` | Yank each range into the register (default `"`), then delete it, block at its start; on an empty line this joins lines | |
 | `delete_selection_noyank` | Delete without yanking | |
@@ -350,7 +363,8 @@ count.
 
 **Select mode** (change
 [027](../plans/changes/027-multiple-selections-and-select-mode.md)).
-`v` enters it, `v` or `esc` leaves it with the ranges kept; count,
+`v` enters it, `v` or `esc` leaves it with the ranges kept (a lone line
+break of a line with content becomes the block before it); count,
 register prefix and pending keys work as in normal mode, and mode
 changes seal the history as always. Goto and `m m` extend there too;
 expand, shrink and the text objects replace the ranges as in normal mode, and surround edits them as in normal mode, staying in select mode. `d`, `A-d`, `y`, `p`, `P`, `R`,

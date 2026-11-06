@@ -428,11 +428,39 @@ fn vertical_motion(ctx: &mut Context<'_>, direction: Direction) -> Result<(), Ed
 }
 
 /// Back to normal mode before an action in select mode, keeping the
-/// ranges.
+/// ranges; a command that does not set the selection afterwards fits it
+/// with `fit_selection`.
 pub(crate) fn leave_select(ctx: &mut Context<'_>) {
     if ctx.mode() == Mode::Select {
         ctx.set_mode(Mode::Normal);
     }
+}
+
+/// In normal mode, every range of at most one grapheme made the block at
+/// its start, so a range select mode left on the line break of a line
+/// with content moves to its last content grapheme.
+pub(crate) fn fit_selection(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    if ctx.mode() != Mode::Normal {
+        return Ok(());
+    }
+    match fitted(ctx.text().slice(..), ctx.selection()) {
+        Some(selection) => ctx.set_selection(selection),
+        None => Ok(()),
+    }
+}
+
+/// `selection` with every range put through `fit` for normal mode, a
+/// range whose span it keeps left as it is; `None` when nothing changes.
+pub(crate) fn fitted(text: RopeSlice<'_>, selection: &Selection) -> Option<Selection> {
+    let fitted = selection.transform(|range| {
+        let fit = fit(text, range, Mode::Normal);
+        if (fit.from(), fit.to()) == (range.from(), range.to()) {
+            range
+        } else {
+            fit
+        }
+    });
+    (fitted != *selection).then_some(fitted)
 }
 
 fn move_char_left(ctx: &mut Context<'_>) -> Result<(), EditorError> {
@@ -539,7 +567,7 @@ fn normal_mode(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     }
     if ctx.mode() == Mode::Select {
         ctx.set_mode(Mode::Normal);
-        return Ok(());
+        return fit_selection(ctx);
     }
     ctx.set_mode(Mode::Normal);
     settle_cursors(ctx, snap_to_grapheme_prev)
@@ -555,7 +583,6 @@ fn select_mode(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 
 fn delete_selection(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.check_writable()?;
-    leave_select(ctx);
     yank_to(ctx, ctx.register().unwrap_or(DEFAULT_REGISTER))?;
     delete_selection_noyank(ctx)
 }
@@ -619,11 +646,13 @@ fn select_all(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 }
 
 fn yank(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    yank_to(ctx, ctx.register().unwrap_or(DEFAULT_REGISTER))
+    yank_to(ctx, ctx.register().unwrap_or(DEFAULT_REGISTER))?;
+    fit_selection(ctx)
 }
 
 fn yank_to_clipboard(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    yank_to(ctx, CLIPBOARD)
+    yank_to(ctx, CLIPBOARD)?;
+    fit_selection(ctx)
 }
 
 fn yank_to(ctx: &mut Context<'_>, name: char) -> Result<(), EditorError> {
@@ -686,7 +715,7 @@ fn replace_with_yanked(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 /// joined by line breaks at every range. For a system register Glyph
 /// does not hold, asks for its text and waits. In insert mode the text
 /// goes in at the cursor; in select mode the paste returns to normal
-/// mode.
+/// mode, the selection fitted when nothing is pasted.
 fn paste_from(ctx: &mut Context<'_>, name: char, placement: Placement) -> Result<(), EditorError> {
     let placement = match ctx.mode() {
         Mode::Insert => Placement::Cursor,
@@ -697,7 +726,6 @@ fn paste_from(ctx: &mut Context<'_>, name: char, placement: Placement) -> Result
     }
     ctx.check_writable()?;
     leave_select(ctx);
-    let ranges = ctx.selection().len();
     let count = ctx.count_given();
     let editor = ctx.editor_mut();
     if let Some(target) = SelectionTarget::of_register(name) {
@@ -708,7 +736,20 @@ fn paste_from(ctx: &mut Context<'_>, name: char, placement: Placement) -> Result
         }
         editor.tell_unavailable();
     }
-    let values = editor
+    let pasted = paste_register(ctx, name, placement);
+    let fitted = fit_selection(ctx);
+    pasted.and(fitted)
+}
+
+/// The register's values pasted as `paste_from` describes.
+fn paste_register(
+    ctx: &mut Context<'_>,
+    name: char,
+    placement: Placement,
+) -> Result<(), EditorError> {
+    let ranges = ctx.selection().len();
+    let values = ctx
+        .editor()
         .registers()
         .get(name)
         .ok_or(EditorError::EmptyRegister(name))?;

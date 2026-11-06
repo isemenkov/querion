@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-11-06 (untagged)
+
+### Fixed
+
+- Leaving select mode with a lone line break selected (`esc`, `v`,
+  `y`, `space y`, or a paste or `:s` that changes nothing) no longer
+  leaves the normal-mode cursor on the break of a line with content; it
+  moves to the line's last character, as `esc` from insert mode does.
+  `d` and `R` still act on the selected break.
+
 ## [0.2.2] - 2026-11-06 (untagged)
 
 ### Added

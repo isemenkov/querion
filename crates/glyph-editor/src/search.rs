@@ -548,6 +548,19 @@ pub(crate) fn replace(ctx: &mut Context<'_>, argument: &str) -> Result<(), Edito
     };
     let query = ctx.editor_mut().query(&pattern)?;
     commands::leave_select(ctx);
+    let replaced = replace_in_ranges(ctx, &pattern, &query, &replacement);
+    let fitted = commands::fit_selection(ctx);
+    replaced.and(fitted)
+}
+
+/// Every match of `query` inside every range replaced by `replacement`,
+/// as `replace` describes.
+fn replace_in_ranges(
+    ctx: &mut Context<'_>,
+    pattern: &str,
+    query: &Query,
+    replacement: &str,
+) -> Result<(), EditorError> {
     let text = ctx.text().slice(..);
     let selection = ctx.selection();
     check_size(text, selection, ctx.editor().scan_limit())?;
@@ -556,7 +569,7 @@ pub(crate) fn replace(ctx: &mut Context<'_>, argument: &str) -> Result<(), Edito
     let mut shift: isize = 0;
     for &range in selection {
         let from = range.from().saturating_add_signed(shift);
-        for edit in core_search::replacements(text, &query, range, &replacement) {
+        for edit in core_search::replacements(text, query, range, replacement) {
             let inserted = edit.text.as_deref().map_or(0, |text| text.chars().count());
             shift += inserted.cast_signed() - (edit.to - edit.from).cast_signed();
             edits.push(edit);
@@ -569,7 +582,7 @@ pub(crate) fn replace(ctx: &mut Context<'_>, argument: &str) -> Result<(), Edito
         });
     }
     if edits.is_empty() {
-        ctx.editor_mut().set_message(no_match(&pattern));
+        ctx.editor_mut().set_message(no_match(pattern));
         return Ok(());
     }
     let count = edits.len();
