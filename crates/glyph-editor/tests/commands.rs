@@ -109,7 +109,7 @@ const NAMES: [&str; 112] = [
     "file_picker",
     "buffer_picker",
     "project_picker",
-    "exp_dashboard",
+    "dashboard",
     "buffer_next",
     "buffer_previous",
     "buffer_close",
@@ -730,7 +730,7 @@ fn piece() -> impl Strategy<Value = &'static str> {
 
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
-        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write" && name != "buffer_close" && !name.starts_with("exp_") && !FINDS.contains(&name) && !OBJECTS.contains(&name) && !SURROUNDS.contains(&name) && !PICKERS.contains(&name) && !MARKS.contains(&name)).collect::<Vec<_>>()), 1..4_usize)
+        4 => (prop::sample::select(NAMES.into_iter().filter(|&name| name != "write" && name != "buffer_close" && name != "dashboard" && !name.starts_with("exp_") && !FINDS.contains(&name) && !OBJECTS.contains(&name) && !SURROUNDS.contains(&name) && !PICKERS.contains(&name) && !MARKS.contains(&name)).collect::<Vec<_>>()), 1..4_usize)
             .prop_map(|(name, count)| Step::Run(name, count)),
         1 => (prop::sample::select(FINDS.to_vec()), 1..4_usize, prop::sample::select(FIND_CHARS.to_vec()))
             .prop_map(|(name, count, c)| Step::Find(name, count, c)),

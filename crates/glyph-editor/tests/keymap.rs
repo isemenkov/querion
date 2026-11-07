@@ -53,6 +53,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
                         | "buffer_close"
                         | "signature_help"
                         | "format"
+                        | "dashboard"
                 )
         })
         .collect();

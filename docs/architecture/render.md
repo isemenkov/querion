@@ -111,7 +111,8 @@ through the compositor ([ui.md](ui.md#compositor)): `j` / `k` move the
 cursor and the view follows it, `i` / `Esc` switch modes and insert
 mode types text; since change 016 (S11) keys go through the keymap
 ([editing-model.md](editing-model.md#keymap)), key repeats like
-presses.
+presses. Since change 054 the sample is gone: a bare start shows the
+dashboard over an empty scratch.
 
 - Draws only on `WindowEvent::RedrawRequested`; anything that changes
   the picture calls `request_redraw`. `ControlFlow::Wait`, or

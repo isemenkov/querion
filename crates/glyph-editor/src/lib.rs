@@ -75,9 +75,8 @@ pub use register::{
 pub use request::{PasteError, Place, Request};
 pub use search::{HIT_CAP, Hits};
 pub use session::{
-    Fresh, History, RECENT_COMMANDS, REGISTER_CAP, RunHistory, SESSION_VERSION, SavedAxis,
-    SavedLayout, SavedSelection, SavedSpot, SavedView, VersionError, Versioned, Workspace,
-    is_kept_register,
+    History, RECENT_COMMANDS, REGISTER_CAP, RunHistory, SESSION_VERSION, SavedAxis, SavedLayout,
+    SavedSelection, SavedSpot, SavedView, VersionError, Versioned, Workspace, is_kept_register,
 };
 pub use sync::TextChange;
 pub use typed::{ArgKind, Line, TypedCommand, typed_commands};

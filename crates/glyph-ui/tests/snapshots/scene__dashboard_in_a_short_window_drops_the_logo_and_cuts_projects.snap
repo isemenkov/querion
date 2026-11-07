@@ -35,9 +35,9 @@ layer 2
       20..27 #bac2deff
     4 "n  New file"
       0..1 #89b4faff
-    5 "q  Quit             :q"
+    5 "q  Quit             :qa"
       0..1 #89b4faff
-      20..22 #bac2deff
+      20..23 #bac2deff
     6 ""
 layer 3
 layer 4

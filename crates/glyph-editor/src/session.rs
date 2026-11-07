@@ -246,22 +246,12 @@ pub(crate) struct Waiting {
     top: usize,
 }
 
-/// What a fresh start shows: a scratch document of this text, or the
-/// dashboard over an empty one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Fresh {
-    Text(Rope),
-    Dashboard,
-}
-
 /// A session restore in progress: the views waiting per path, how many
-/// paths failed, the text a fresh start shows and the empty scratch the
-/// waiting views show.
+/// paths failed and the empty scratch the waiting views show.
 #[derive(Debug, Default)]
 pub(crate) struct Restoring {
     waiting: BTreeMap<PathBuf, Vec<Waiting>>,
     failed: usize,
-    fresh: Option<Fresh>,
     scratch: Option<DocumentId>,
 }
 
@@ -489,10 +479,10 @@ impl Editor {
     /// Rebuilds `workspace` in a fresh editor: its layout with every view
     /// on the focused view's empty scratch document, the saved view
     /// focused, jump lists and marks as spots in closed documents; then
-    /// one `Request::Open` with `Place::Restored` per path. `fresh` is
-    /// what the last view shows when every file fails to open. Nothing
-    /// changes for a workspace without views.
-    pub fn restore_session(&mut self, workspace: Workspace, fresh: Fresh) {
+    /// one `Request::Open` with `Place::Restored` per path. When every file
+    /// fails to open, the last view shows the dashboard over an empty
+    /// scratch. Nothing changes for a workspace without views.
+    pub fn restore_session(&mut self, workspace: Workspace) {
         let scratch = self.focused_view().document;
         let mut leaves = Vec::new();
         let mut next_view = self.next_view;
@@ -509,7 +499,6 @@ impl Editor {
         self.views.clear();
         self.pending_jump = None;
         let mut restoring = Restoring {
-            fresh: Some(fresh),
             scratch: Some(scratch),
             ..Restoring::default()
         };
@@ -601,7 +590,7 @@ impl Editor {
 
     /// The file at `path` of a restored session could not be opened: the
     /// views waiting for it close, except the last view, which shows the
-    /// fresh start.
+    /// dashboard over an empty scratch.
     pub fn restore_failed(&mut self, path: &Path) {
         let Some(waiting) = self.restoring.waiting.remove(path) else {
             return;
@@ -617,16 +606,9 @@ impl Editor {
                 self.remove_view(view);
                 continue;
             }
-            let text = match self.restoring.fresh.take() {
-                Some(Fresh::Text(text)) => text,
-                Some(Fresh::Dashboard) => {
-                    dashboard = true;
-                    Rope::new()
-                }
-                None => Rope::new(),
-            };
-            let document = self.open_document(text, None);
+            let document = self.open_document(Rope::new(), None);
             self.show_restored(document);
+            dashboard = true;
         }
         self.restore_answered();
         if dashboard {

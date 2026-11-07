@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use glyph_config::keymap::{self, KeymapFile};
-use glyph_config::{Experiments, KeyCode, KeySequence, Languages};
+use glyph_config::{KeyCode, KeySequence, Languages};
 use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
 use glyph_editor::{
@@ -91,9 +91,6 @@ impl Case {
         )
         .unwrap_or_else(|err| panic!("{err:?}"));
         editor.set_keymap(keymap);
-        let mut experiments = Experiments::default();
-        assert!(experiments.set("dashboard", true));
-        editor.set_experiments(experiments);
         editor.set_directories(PathBuf::from("/w"), PathBuf::from("/w"));
         editor.set_home(Some(PathBuf::from("/home/u")));
         let mut recent = RecentProjects::default();

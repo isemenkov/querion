@@ -63,7 +63,7 @@ commands. It builds on `glyph-core` for text and transactions,
   at 0. Since change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)
   the document shown there before stays open (a [tab](#tabs)) unless it
   has no path, is unmodified and no other view shows it (the start-up
-  scratch or sample); until then every unmodified one closed. `mark_saved(document, revision)` records
+  scratch); until then every unmodified one closed. `mark_saved(document, revision)` records
   the revision on disk; `mark_unsaved` records none (file deleted).
   `reload(document, version, &ChangeSet, &FileText)` applies the
   change as one sealed revision (undo takes it back), maps every
@@ -307,7 +307,9 @@ of keeping and restoring them.
   pushed and focus stays. A view that shows another document or closes
   first stops waiting. A document no view takes is closed again.
   `restore_failed(path)` closes the views waiting for it, but the last
-  view, which shows `fresh` (the sample). Once nothing waits
+  view, which shows a new empty scratch under the
+  [dashboard](#dashboard) (change
+  [054](../plans/changes/054-dashboard-core.md)). Once nothing waits
   (`is_restoring`), the scratch closes if no view shows it, and failures
   are counted in one message.
 - **Jumps meanwhile.** A jump or `:open` to a path still being
@@ -943,8 +945,9 @@ and `:exp_…` alike. The default keymap binds no `exp_` command.
 
 ## Dashboard
 
-Change [053](../plans/changes/053-start-dashboard.md), experiment
-`dashboard`, module `glyph_editor::dashboard`. The start dashboard is
+Change [053](../plans/changes/053-start-dashboard.md), an experiment
+until change [054](../plans/changes/054-dashboard-core.md), module
+`glyph_editor::dashboard`. The start dashboard is
 editor state drawn over the panes ([ui.md](ui.md#dashboard)), not a
 document: it never shows up in the buffer picker, the tabs, a split
 or a session, and the views under it keep their documents. Neovim's
@@ -956,14 +959,16 @@ their code hiding it; this avoids that.
   `selected()`. A `DashboardRow` is its key on the dashboard, its
   label, the keys that run it elsewhere and a `DashboardAction`: a
   palette `Run`, a project root or `NewFile`.
-- `show_dashboard` (the binary at start, `exp_dashboard`, a restore
-  whose every file failed with `Fresh::Dashboard`) leaves select or
+- `show_dashboard` (the binary at start, the `dashboard` command, bound
+  by no default key, and a restore whose every file failed) leaves select or
   insert mode for normal, closes the popups and builds the rows:
   `f` Find file (`file_picker`), `o` Recent projects
   (`project_picker`), `p` Command palette (`command_palette`), `n` New
-  file, `q` Quit (`:quit`). Each command's keys are its normal-mode
-  binding in the live keymap with the fewest keys (empty when unbound,
-  so a rebinding shows), a `:` command's its shortest name (`:q`). Up
+  file, `q` Quit (`:quit-all`, so it quits over splits too and asks
+  first when documents are unsaved). Each command's keys are its
+  normal-mode binding in the live keymap with the fewest keys (empty
+  when unbound, so a rebinding shows), a `:` command's its shortest
+  name (`:qa`). Up
   to `DASHBOARD_PROJECTS` (9) recent projects follow, keyed `1`–`9`,
   as the project picker lists them (newest first, the current root
   and roots gone at start left out, `~` for `$HOME`).
@@ -1230,8 +1235,8 @@ do nothing.
   `root`, stdin, stdout and stderr null, in a process group of its own,
   `XDG_ACTIVATION_TOKEN` set when a token came; one start at a time. A
   thread of its own waits for the child, so it never stays a zombie.
-  When no document has a path and none is modified (only the scratch
-  or the sample) this Glyph then quits, as `:quit` would; otherwise it
+  When no document has a path and none is modified (only the scratch)
+  this Glyph then quits, as `:quit` would; otherwise it
   says `started Glyph in <root>` and both stay open. A failed start
   says `cannot start Glyph in <root>: <error>`. At start Glyph takes
   `XDG_ACTIVATION_TOKEN` out of its environment before any thread

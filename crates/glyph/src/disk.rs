@@ -692,19 +692,16 @@ mod tests {
             })
         };
         let mut editor = Editor::with_builtin_commands();
-        editor.restore_session(
-            Workspace {
-                version: SESSION_VERSION,
-                root: dir.path().to_path_buf(),
-                layout: SavedLayout::Split {
-                    axis: SavedAxis::Vertical,
-                    children: vec![view(&there), view(&gone)],
-                },
-                focused: 1,
-                marks: std::collections::BTreeMap::new(),
+        editor.restore_session(Workspace {
+            version: SESSION_VERSION,
+            root: dir.path().to_path_buf(),
+            layout: SavedLayout::Split {
+                axis: SavedAxis::Vertical,
+                children: vec![view(&there), view(&gone)],
             },
-            glyph_editor::Fresh::Text(Rope::from_str("fresh")),
-        );
+            focused: 1,
+            marks: std::collections::BTreeMap::new(),
+        });
         let mut disk = Disk::default();
         disk.opened(
             &mut editor,

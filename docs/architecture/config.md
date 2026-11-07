@@ -87,11 +87,10 @@ Since change [043](../plans/changes/043-experimental-features.md), a
 feature still being tried lands off by default behind
 `[experimental] <name> = true`; the rules for adding, changing,
 promoting and removing one are in
-[process.md](../process.md#experimental-features). Current experiments:
-
-| Name | Change | What it does |
-|---|---|---|
-| `dashboard` | [053](../plans/changes/053-start-dashboard.md) | A start dashboard (logo, version, menu with keys, recent projects) when Glyph starts with no file and no workspace to restore, over an empty scratch instead of the sample; `exp_dashboard` shows it at any time. Kept if, after daily use, it is the start screen the maintainer wants and its pass-through keys never surprise |
+[process.md](../process.md#experimental-features). Current
+experiments: none. The start dashboard of change
+[053](../plans/changes/053-start-dashboard.md) was promoted in change
+[054](../plans/changes/054-dashboard-core.md).
 
 - `EXPERIMENTS: &[&str]` in `glyph-config` lists the known names
   (lower-case letters, digits, `_`). `Config::experimental` is an

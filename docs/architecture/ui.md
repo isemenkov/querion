@@ -288,8 +288,9 @@ picker's state (query, items, ranking, selection, scroll) lives in
 
 ### Dashboard
 
-Change [053](../plans/changes/053-start-dashboard.md), experiment
-`dashboard` ([editing-model.md](editing-model.md#dashboard)).
+Change [053](../plans/changes/053-start-dashboard.md), an experiment
+until change [054](../plans/changes/054-dashboard-core.md)
+([editing-model.md](editing-model.md#dashboard)).
 `DashboardBox` is an `Overlay` pushed right after `Panes`, so the
 minibuffer, popups and the picker draw over it. While
 `Editor::dashboard()` is `Some` it fills the panes' area with the
@@ -372,7 +373,7 @@ over a 4K frame of two panes costs about 6 µs (`glyph-bench`
 | `Picker` | Fuzzy list over the panes: files and buffers (change 037), commands (change 038); symbols later |
 | `Popup` | Hover with diagnostics, the completion menu and its documentation, signature help, anchored at a document position (change 050) |
 | `TabBar` | One tab per open document over the panes (change 046); click shows, middle click closes (change 049) |
-| `DashboardBox` | The start dashboard over the panes: logo, version, menu, recent projects; hover selects, click runs (change 053, experiment `dashboard`) |
+| `DashboardBox` | The start dashboard over the panes: logo, version, menu, recent projects; hover selects, click runs (changes 053, 054) |
 
 Splits are the editor's layout tree, drawn by `Panes` (change 039).
 

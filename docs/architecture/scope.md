@@ -34,7 +34,8 @@ feature priorities and phasing. Overridden there:
 - **Could:** DAP, file tree panel, embedded terminal, snippets, pipe
   selection through shell commands, recent projects (change
   [052](../plans/changes/052-recent-projects.md)), a start dashboard
-  (change [053](../plans/changes/053-start-dashboard.md), experiment).
+  (changes [053](../plans/changes/053-start-dashboard.md),
+  [054](../plans/changes/054-dashboard-core.md)).
 - **Not:** scripting/plugin runtime, embedded AI tools.
 
 Settled: no scripting; both research docs agree (custom-drawn research,

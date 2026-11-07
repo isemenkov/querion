@@ -4,6 +4,28 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.7] - 2026-11-07 (untagged)
+
+### Changed
+
+- The start dashboard is no longer experimental: Glyph shows it
+  whenever it starts with no file and no session to restore, or when
+  every file of the restored session fails to open, without
+  `[experimental] dashboard = true`. That setting now warns that no
+  such experimental feature exists.
+- `exp_dashboard` is now `dashboard` (palette and `:dashboard`), bound
+  by no default key; a key bound to `exp_dashboard` warns and is
+  ignored.
+
+### Removed
+
+- The built-in sample text shown at a bare start.
+
+### Fixed
+
+- The dashboard's Quit row quits Glyph with splits open instead of
+  closing one view; it shows `:qa`.
+
 ## [0.3.6] - 2026-11-07 (untagged)
 
 ### Added

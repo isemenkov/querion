@@ -170,7 +170,7 @@ const MENU: [(char, &str, Menu); 5] = [
     ('o', "Recent projects", Menu::Registered("project_picker")),
     ('p', "Command palette", Menu::Registered("command_palette")),
     ('n', "New file", Menu::NewFile),
-    ('q', "Quit", Menu::Typed("quit")),
+    ('q', "Quit", Menu::Typed("quit-all")),
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -460,6 +460,7 @@ mod tests {
     #[test]
     fn typed_commands_show_their_shortest_name() {
         assert_eq!(typed_keys("quit"), ":q");
+        assert_eq!(typed_keys("quit-all"), ":qa");
         assert_eq!(typed_keys("log"), ":log");
         assert_eq!(typed_keys("no-such"), ":no-such");
     }

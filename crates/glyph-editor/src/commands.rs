@@ -216,9 +216,9 @@ const BUILTIN: [Command; 49] = [
         run: project_picker,
     },
     Command {
-        name: "exp_dashboard",
+        name: "dashboard",
         doc: "Show the start dashboard over the panes.",
-        run: exp_dashboard,
+        run: dashboard,
     },
     Command {
         name: "buffer_next",
@@ -1082,7 +1082,7 @@ fn project_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_dashboard(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn dashboard(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().show_dashboard();
     Ok(())
 }

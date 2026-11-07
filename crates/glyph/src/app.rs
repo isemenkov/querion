@@ -9,10 +9,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use glyph_config::{Color, Colors, Config, LineNumbers, TabBar};
-use glyph_core::Rope;
 use glyph_editor::{
-    CompletionSettings, Editor, EditorError, Fresh, Keymap, Mode, PasteError, Picker, PickerId,
-    Place, PromptKind, Request, SelectionTarget, Unit, Workspace, grapheme_column,
+    CompletionSettings, Editor, EditorError, Keymap, Mode, PasteError, Picker, PickerId, Place,
+    PromptKind, Request, SelectionTarget, Unit, Workspace, grapheme_column,
 };
 use glyph_render::{
     Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
@@ -47,7 +46,7 @@ use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, Writ
 use crate::session::{self, Saver, SessionWrite};
 use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
 use crate::workers::{self, WakeFn, Workers};
-use crate::{keys, paths, project, sample};
+use crate::{keys, paths, project};
 
 const LINE_HEIGHT_FACTOR: f32 = 1.43;
 const TAB_WIDTH: u16 = 4;
@@ -304,8 +303,7 @@ pub(crate) const fn options(config: &Config) -> Options {
 /// the popups and the picker over them. With a file it keeps the empty
 /// scratch and queues the file's opening, which replaces it; else with a
 /// workspace it restores it; else, and when every restored file fails,
-/// it shows the dashboard over the empty scratch when that experiment
-/// is on, the compiled-in sample as a scratch document when it is off.
+/// it shows the dashboard over the empty scratch.
 fn start_editor(
     mut editor: Editor,
     keymap: Keymap,
@@ -314,7 +312,6 @@ fn start_editor(
     workspace: Option<Workspace>,
 ) -> (Editor, Compositor) {
     editor.set_keymap(keymap);
-    let dashboard = editor.experiment("dashboard");
     let started = match (file, workspace) {
         (Some(path), _) => {
             editor.request(Request::Open {
@@ -324,25 +321,13 @@ fn start_editor(
             true
         }
         (None, Some(workspace)) => {
-            let fresh = if dashboard {
-                Fresh::Dashboard
-            } else {
-                Fresh::Text(Rope::from_str(&sample::text()))
-            };
-            editor.restore_session(workspace, fresh);
+            editor.restore_session(workspace);
             editor.is_restoring()
         }
         (None, None) => false,
     };
-    if !started && dashboard {
+    if !started {
         editor.show_dashboard();
-    } else if !started {
-        let empty = editor.focused_view().document();
-        let document = editor.open_document(Rope::from_str(&sample::text()), None);
-        let view = editor.open_view(document);
-        debug_assert!(view.is_ok(), "{view:?}");
-        let closed = editor.close_document(empty);
-        debug_assert!(closed.is_ok(), "{closed:?}");
     }
     let mut compositor = Compositor::new(theme);
     compositor.push(Box::new(TabBarBox::new()));
@@ -1910,6 +1895,7 @@ impl ApplicationHandler<Wake> for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glyph_core::Rope;
 
     #[test]
     fn line_height_is_derived_from_the_font_size() {
@@ -2071,7 +2057,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_on_the_command_line_is_opened_instead_of_the_sample() {
+    fn a_file_on_the_command_line_is_opened_instead_of_the_dashboard() {
         let editor = Editor::with_builtin_commands();
         let keymap = crate::config_files::builtin_keymap(editor.registry());
         let path = PathBuf::from("/tmp/a.txt");
@@ -2088,10 +2074,11 @@ mod tests {
     }
 
     #[test]
-    fn sample_editor_shows_the_sample_in_a_scratch_view() {
+    fn a_bare_start_shows_the_dashboard_over_an_empty_scratch() {
         let editor = Editor::with_builtin_commands();
         let keymap = crate::config_files::builtin_keymap(editor.registry());
         let (mut editor, compositor) = start_editor(editor, keymap, Theme::default(), None, None);
+        assert!(editor.dashboard().is_some());
         assert_eq!(editor.take_requests(), Vec::new());
         assert_eq!(compositor.theme(), &Theme::default());
         assert!(!editor.keymap().is_empty());
@@ -2099,8 +2086,7 @@ mod tests {
         assert_eq!(editor.layout().leaves(), [editor.focused()]);
         let document = editor.focused_document();
         assert!(document.path().is_none());
-        assert!(document.text().len_lines() > 300);
-        assert_eq!(editor.focused_view().top(), 0);
+        assert_eq!(document.text().len_chars(), 0);
     }
 
     fn saved_workspace(path: &str) -> Workspace {
@@ -2115,7 +2101,7 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_is_restored_instead_of_the_sample() {
+    fn a_workspace_is_restored_instead_of_the_dashboard() {
         let editor = Editor::with_builtin_commands();
         let keymap = crate::config_files::builtin_keymap(editor.registry());
         let workspace = saved_workspace("/p/a.txt");
@@ -2154,41 +2140,14 @@ mod tests {
         );
     }
 
-    fn dashboard_on(mut editor: Editor) -> Editor {
-        let mut experiments = glyph_config::Experiments::default();
-        assert!(experiments.set("dashboard", true));
-        editor.set_experiments(experiments);
-        editor
-    }
-
-    #[test]
-    fn with_the_experiment_a_bare_start_shows_the_dashboard_over_an_empty_scratch() {
-        let editor = dashboard_on(Editor::with_builtin_commands());
-        let keymap = crate::config_files::builtin_keymap(editor.registry());
-        let (mut editor, _) = start_editor(editor, keymap, Theme::default(), None, None);
-        assert!(editor.dashboard().is_some());
-        assert_eq!(editor.take_requests(), Vec::new());
-        assert_eq!(editor.documents().count(), 1);
-        assert_eq!(editor.focused_document().text().len_chars(), 0);
-        assert!(editor.focused_document().path().is_none());
-    }
-
-    #[test]
-    fn without_the_experiment_no_dashboard_shows() {
-        let editor = Editor::with_builtin_commands();
-        let keymap = crate::config_files::builtin_keymap(editor.registry());
-        let (editor, _) = start_editor(editor, keymap, Theme::default(), None, None);
-        assert!(editor.dashboard().is_none());
-    }
-
     #[test]
     fn a_file_or_a_workspace_shows_no_dashboard() {
-        let editor = dashboard_on(Editor::with_builtin_commands());
+        let editor = Editor::with_builtin_commands();
         let keymap = crate::config_files::builtin_keymap(editor.registry());
         let path = PathBuf::from("/tmp/a.txt");
         let (editor, _) = start_editor(editor, keymap, Theme::default(), Some(path), None);
         assert!(editor.dashboard().is_none());
-        let editor = dashboard_on(Editor::with_builtin_commands());
+        let editor = Editor::with_builtin_commands();
         let keymap = crate::config_files::builtin_keymap(editor.registry());
         let workspace = saved_workspace("/p/a.txt");
         let (mut editor, _) = start_editor(editor, keymap, Theme::default(), None, Some(workspace));

@@ -10,7 +10,7 @@ use common::keys;
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_core::{Range, Rope, Selection};
 use glyph_editor::{
-    Axis, DocumentId, Editor, FileText, Fresh, History, Keymap, Place, Request, SESSION_VERSION,
+    Axis, DocumentId, Editor, FileText, History, Keymap, Place, Request, SESSION_VERSION,
     SavedLayout, SavedSelection, SavedSpot, SavedView, Where, Workspace,
 };
 
@@ -96,7 +96,7 @@ fn answer(editor: &mut Editor, path: &str, text: &str) {
 fn restore(workspace: Workspace) -> (Editor, Vec<PathBuf>) {
     let mut editor = editor();
     editor.take_requests();
-    editor.restore_session(workspace, Fresh::Text(Rope::from_str("fresh\n")));
+    editor.restore_session(workspace);
     let opens = restored_opens(&mut editor);
     (editor, opens)
 }
@@ -288,7 +288,8 @@ fn a_file_that_fails_closes_its_views_and_is_counted() {
     editor.restore_failed(Path::new(A));
     editor.restore_failed(Path::new(B));
     assert_eq!(editor.layout().leaves().len(), 1);
-    assert_eq!(editor.focused_document().text(), "fresh\n");
+    assert_eq!(editor.focused_document().text().len_chars(), 0);
+    assert!(editor.dashboard().is_some());
     assert!(editor.focused_document().path().is_none());
     assert_eq!(editor.documents().count(), 1);
     assert_eq!(

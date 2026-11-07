@@ -35,9 +35,9 @@ layer 2
       16..23 #bac2deff
     4 "n  New file"
       0..1 #89b4faff
-    5 "q  Quit       :q"
+    5 "q  Quit       :qa"
       0..1 #89b4faff
-      14..16 #bac2deff
+      14..17 #bac2deff
     6 ""
     7 "Recent projects"
       0..15 #bac2deff

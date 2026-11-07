@@ -6,22 +6,16 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use common::keys;
-use glyph_config::keymap;
-use glyph_config::{Experiments, Languages};
+use glyph_config::keymap::{self, KeymapFile};
+use glyph_config::{KeySequence, Languages};
 use glyph_core::Rope;
 use glyph_editor::{
-    Axis, DashboardAction, Editor, EditorError, FileText, Fresh, Invocation, Keymap, Mode, Place,
+    Axis, DashboardAction, Editor, EditorError, FileText, Invocation, Keymap, Mode, Place,
     PromptKind, RecentProjects, Request, Run, SESSION_VERSION, SavedLayout, SavedSelection,
     SavedView, Workspace,
 };
 
 const ROOT: &str = "/w";
-
-fn experiments(on: bool) -> Experiments {
-    let mut experiments = Experiments::default();
-    assert!(experiments.set("dashboard", on));
-    experiments
-}
 
 fn editor_with(user: &str) -> Editor {
     let mut editor = Editor::with_builtin_commands();
@@ -32,7 +26,6 @@ fn editor_with(user: &str) -> Editor {
     editor.set_keymap(keymap);
     editor.set_directories(PathBuf::from(ROOT), PathBuf::from(ROOT));
     editor.set_languages(Languages::default());
-    editor.set_experiments(experiments(true));
     let mut projects = RecentProjects::default();
     for (n, root) in ["/old", "/home/u/code/x", "/w", "/gone"]
         .into_iter()
@@ -94,7 +87,7 @@ fn rows_are_the_menu_with_its_keys_then_the_projects() {
             row('o', "Recent projects", "space o"),
             row('p', "Command palette", "space ?"),
             row('n', "New file", ""),
-            row('q', "Quit", ":q"),
+            row('q', "Quit", ":qa"),
             row('1', "~/code/x", ""),
             row('2', "/old", ""),
         ]
@@ -166,7 +159,7 @@ fn esc_closes_and_leaves_the_panes_as_they_were() {
     let layout = editor.layout().clone();
     let focused = editor.focused();
     editor
-        .run("exp_dashboard", Invocation::new(Instant::now()))
+        .run("dashboard", Invocation::new(Instant::now()))
         .unwrap_or_else(|err| panic!("{err}"));
     assert!(editor.dashboard().is_some());
     keys(&mut editor, "esc");
@@ -176,14 +169,51 @@ fn esc_closes_and_leaves_the_panes_as_they_were() {
 }
 
 #[test]
-fn exp_dashboard_needs_its_experiment() {
+fn the_colon_line_shows_it() {
     let mut editor = editor();
-    editor.set_experiments(experiments(false));
+    editor
+        .run_typed("dashboard", Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(editor.dashboard().is_some());
+}
+
+#[test]
+fn exp_dashboard_is_gone() {
+    let mut editor = editor();
     assert_eq!(
         editor.run("exp_dashboard", Invocation::new(Instant::now())),
-        Err(EditorError::ExperimentOff("dashboard".to_owned()))
+        Err(EditorError::UnknownCommand("exp_dashboard".to_owned()))
     );
     assert!(editor.dashboard().is_none());
+}
+
+#[test]
+fn a_binding_to_exp_dashboard_warns_and_is_ignored() {
+    let editor = Editor::with_builtin_commands();
+    let user = keymap::parse(
+        "[normal]\nF = \"exp_dashboard\"\n",
+        Path::new("keymap.toml"),
+    )
+    .unwrap_or_else(|err| panic!("{err:?}"));
+    let resolved = Keymap::resolve_with_warnings(&keymap::defaults(), &user, editor.registry());
+    let Ok((keymap, warnings)) = resolved else {
+        panic!("{resolved:?}");
+    };
+    assert_eq!(
+        warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        ["keymap.toml:2: no command named exp_dashboard, ignored"]
+    );
+    let builtin = Keymap::resolve(
+        &keymap::defaults(),
+        &KeymapFile::default(),
+        editor.registry(),
+    )
+    .unwrap_or_else(|err| panic!("{err:?}"));
+    let f = KeySequence::parse("F").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        keymap.lookup(Mode::Normal, f.keys()),
+        builtin.lookup(Mode::Normal, f.keys())
+    );
 }
 
 #[test]
@@ -319,6 +349,19 @@ fn q_quits() {
 }
 
 #[test]
+fn q_quits_over_splits() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "a\n");
+    editor
+        .split_view(Axis::Vertical)
+        .unwrap_or_else(|err| panic!("{err}"));
+    editor.show_dashboard();
+    keys(&mut editor, "q");
+    assert_eq!(editor.views().count(), 2);
+    assert_eq!(editor.take_requests(), [Request::Quit { force: false }]);
+}
+
+#[test]
 fn hover_selects_and_a_click_runs() {
     let mut editor = shown();
     assert!(editor.hover_dashboard(4));
@@ -379,7 +422,7 @@ fn workspace(paths: &[&str]) -> Workspace {
 #[test]
 fn every_restored_file_failing_shows_the_dashboard() {
     let mut editor = editor();
-    editor.restore_session(workspace(&["/w/a.rs", "/w/b.rs"]), Fresh::Dashboard);
+    editor.restore_session(workspace(&["/w/a.rs", "/w/b.rs"]));
     editor.take_requests();
     editor.restore_failed(Path::new("/w/a.rs"));
     assert!(editor.dashboard().is_none());
@@ -397,7 +440,7 @@ fn every_restored_file_failing_shows_the_dashboard() {
 #[test]
 fn a_restored_file_opening_shows_no_dashboard() {
     let mut editor = editor();
-    editor.restore_session(workspace(&["/w/a.rs", "/w/b.rs"]), Fresh::Dashboard);
+    editor.restore_session(workspace(&["/w/a.rs", "/w/b.rs"]));
     editor.take_requests();
     editor.restore_failed(Path::new("/w/a.rs"));
     editor.open_file(

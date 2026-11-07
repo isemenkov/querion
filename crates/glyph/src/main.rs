@@ -15,7 +15,6 @@ mod parse;
 mod paths;
 mod project;
 mod recovery;
-mod sample;
 mod session;
 #[cfg(test)]
 mod test_dir;

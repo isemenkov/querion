@@ -10,7 +10,7 @@ use crate::error::{ConfigError, Location, line_of};
 /// The experimental features `[experimental]` can turn on. A name is
 /// lower-case letters, digits and `_`; its commands are named
 /// `exp_<name>` or `exp_<name>_<action>`.
-pub const EXPERIMENTS: &[&str] = &["dashboard"];
+pub const EXPERIMENTS: &[&str] = &[];
 
 /// What every experimental command's name starts with.
 pub const EXPERIMENTAL_PREFIX: &str = "exp_";

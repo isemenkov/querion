@@ -76,3 +76,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [051](plans/changes/051-lsp-navigation.md) | LSP navigation and edits: go to, references, rename, code actions, formatting (S33) | implemented, mutation run and Locus check pending | 0.3.6 (untagged) |
 | [052](plans/changes/052-recent-projects.md) | Recent projects: kept across runs, `project_picker`, open in a new Glyph | implemented, Locus focus check pending | 0.3.4 (untagged) |
 | [053](plans/changes/053-start-dashboard.md) | Start dashboard: logo, version, menu, recent projects (experiment) | implemented | 0.3.5 (untagged) |
+| [054](plans/changes/054-dashboard-core.md) | Dashboard as a core feature: no experiment, `dashboard` command, sample removed | implemented | 0.3.7 (untagged) |
