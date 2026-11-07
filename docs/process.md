@@ -118,9 +118,17 @@ this rule.
 
 ## Dependencies
 
-- The standard library and crates already in `[workspace.dependencies]`
-  first. Add a crate only when they cannot do the job reasonably, and
-  record why in [architecture/workspace.md](architecture/workspace.md)
+- A dependency is an option like any other and is chosen by
+  [Choosing between options](#choosing-between-options): the one
+  that serves users best wins, weighing correctness, fit,
+  maintenance, size and build time. Std or a crate already in
+  `[workspace.dependencies]` wins when it is as good, not because it
+  is already there. A crate banned in `deny.toml`, one adding a
+  duplicate version, or a second async runtime is a cost to name in
+  the plan's `Decisions` row, not a veto; a plan that picks a banned
+  crate lifts the ban in the same change and says why. License,
+  advisory and source checks stay blocking. Record why each new
+  crate is used in [architecture/workspace.md](architecture/workspace.md)
   or the topic file that uses it, in the same change.
 - Every dependency goes through `[workspace.dependencies]` with an
   explicit version; `cargo deny` (license, advisories, duplicates,

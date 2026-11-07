@@ -77,3 +77,31 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [052](plans/changes/052-recent-projects.md) | Recent projects: kept across runs, `project_picker`, open in a new Glyph | implemented, Locus focus check pending | 0.3.4 (untagged) |
 | [053](plans/changes/053-start-dashboard.md) | Start dashboard: logo, version, menu, recent projects (experiment) | implemented | 0.3.5 (untagged) |
 | [054](plans/changes/054-dashboard-core.md) | Dashboard as a core feature: no experiment, `dashboard` command, sample removed | implemented | 0.3.7 (untagged) |
+| [055](plans/changes/055-phase-5-git.md) | Phase 5: Git, replacing 009 (docs) | planned | — (docs-only) |
+| [056](plans/changes/056-git-backend.md) | Git backend, base text and git-dir watcher (S36) | planned | 0.3.8 (untagged) |
+| [057](plans/changes/057-shape-pipeline.md) | Shape pipeline: anti-aliased lines, curves, circles, rounded boxes (S43) | planned | 0.3.9 (untagged) |
+| [058](plans/changes/058-commit-graph-layout.md) | Commit graph layout (S44) | planned | 0.3.10 (untagged) |
+| [059](plans/changes/059-git-log-view.md) | Git log view: drawn graph, branch picker, details popup, copy hash (S45, experiment) | planned | 0.3.11 (untagged) |
+| [060](plans/changes/060-diff-hunks.md) | Line diff (`imara-diff`) and hunk model (S37, experiment) | planned | 0.3.12 (untagged) |
+| [061](plans/changes/061-diff-signs.md) | Diff signs in the gutter and scrollbar (S38, experiment) | planned | 0.3.13 (untagged) |
+| [062](plans/changes/062-hunk-commands.md) | Hunk commands: go to, select, revert (S39, experiment) | planned | 0.3.14 (untagged) |
+| [063](plans/changes/063-copy-location.md) | Copy location reference `path:line` (S40) | planned | 0.3.15 (untagged) |
+| [064](plans/changes/064-virtual-rows.md) | Virtual rows between lines (S41a) | planned | 0.3.16 (untagged) |
+| [065](plans/changes/065-inline-changes.md) | Inline changes and `exp_git_diff_toggle` (S41b, experiment) | planned | 0.3.17 (untagged) |
+| [066](plans/changes/066-stage-hunks.md) | Stage and unstage hunks (S42, experiment) | planned | 0.3.18 (untagged) |
+| [067](plans/changes/067-git-status-picker.md) | Git status picker: changed files, stage and unstage files (S46, experiment) | planned | 0.3.19 (untagged) |
+| [068](plans/changes/068-git-commit.md) | Commit and amend (S47, experiment) | planned | 0.3.20 (untagged) |
+| [069](plans/changes/069-git-sync.md) | Push, pull, fetch with credential prompts (S48, experiment) | planned | 0.3.21 (untagged) |
+| [070](plans/changes/070-git-branches.md) | Switch and create branches, branch in the status line (S49, experiment) | planned | 0.3.22 (untagged) |
+| [071](plans/changes/071-git-conflicts.md) | Conflict resolution inline, continue and abort (S50, experiment) | planned | 0.3.23 (untagged) |
+| [072](plans/changes/072-hex-view.md) | Hex view for binary files, `exp_hex_toggle` (experiment) | planned | next patch (untagged) |
+| [073](plans/changes/073-file-explorer.md) | File explorer: one column, filter, deep search, preview, marks (experiment) | planned | next patch (untagged) |
+| [074](plans/changes/074-file-operations.md) | File operations: create, rename, move, copy, trash, `:` commands, LSP file events (experiment) | planned | next patch (untagged) |
+| [075](plans/changes/075-nerd-font-icons.md) | Nerd Font icons: bundled codicon subset, gutter, tabs, status bar, completion kinds, `icons` key | planned | next patch (untagged) |
+| [076](plans/changes/076-ssh-remote.md) | Remote projects over SSH: OpenSSH + SFTP, open, save, picker, askpass prompts (experiment) | planned | next patch (untagged) |
+| [077](plans/changes/077-dependency-choice.md) | Dependencies chosen as options: bans and duplicates are costs, not vetoes (process) | implemented | — (docs-only) |
+| [078](plans/changes/078-phase-6-databases.md) | Phase 6: Databases: helper process, credentials, SQL console, result grid, schema tree, SSH tunnel (docs) | planned | — (docs-only) |
+| [079](plans/changes/079-symbol-picker.md) | Symbol outline picker: tree with icons, details, live follow, folds, kind filter, workspace search; LSP with Tree-sitter fallback (experiment) | planned | next patch (untagged) |
+| [080](plans/changes/080-panels.md) | Panels: left, right and bottom docks, Problems, Locations (`C-q`, `] q`), `[panel]` keys, `[panels]` config | planned | next patch (untagged) |
+| [081](plans/changes/081-picker-foundation.md) | Picker foundation: cell rows, split preview, actions and hint row, marks (`tab`, breaking), resume, query history, recent files first, mouse | planned | next minor (untagged) |
+| [082](plans/changes/082-picker-grep-and-prefixes.md) | Project grep (`space /`, live, freeze), quick-open prefixes (`>` `/` `:` `?`), field filters (`%path:`) | planned | next patch (untagged) |

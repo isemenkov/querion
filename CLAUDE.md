@@ -89,9 +89,13 @@ mutants go to follow-up changes; equivalent ones to `exclude_re` in
 
 ## Dependencies
 
-Std and existing `[workspace.dependencies]` first. A new crate only when
-they cannot do the job; record why in `docs/architecture/workspace.md`
-or the topic file using it. Every dependency is declared once in
+Pick dependencies like any option: the best for users wins. Std
+and existing `[workspace.dependencies]` win only when as good. A
+`deny.toml` ban, a duplicate version or a second runtime is a
+cost named in the plan, not a veto; picking a banned crate lifts
+its ban in that change. License, advisory and source checks stay
+blocking. Record why in `docs/architecture/workspace.md` or the
+topic file using it. Every dependency is declared once in
 `[workspace.dependencies]` with an explicit version; `cargo deny` must
 pass. Adding or bumping one is a change with a plan.
 
