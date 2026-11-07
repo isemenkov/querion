@@ -45,6 +45,10 @@ pub enum Request {
         force: bool,
     },
     OpenLog,
+    /// Start a Glyph in the recent project at `root`.
+    OpenProject {
+        root: PathBuf,
+    },
     /// Offer `text` to other apps as `target`.
     SetSelection {
         target: SelectionTarget,

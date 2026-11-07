@@ -95,6 +95,8 @@ fn job(dir: &TestDir, seq: u64, commands: &[&str], workspace: Plan) -> SessionWr
         seq,
         history_file: files.history.clone(),
         history: run_history(commands),
+        projects_file: files.projects.clone(),
+        projects: RunProjects::default(),
         workspace: Some((workspace_file(&files), workspace)),
     }
 }
@@ -406,4 +408,101 @@ fn a_file_argument_writes_the_history_only() {
         .unwrap_or_else(|err| panic!("{err}"));
     assert!(paths.history_file().exists());
     assert!(!paths.sessions_dir().exists());
+}
+
+fn recent(entries: &[(&str, u64)]) -> RecentProjects {
+    let mut projects = RecentProjects::default();
+    for &(root, time) in entries.iter().rev() {
+        projects.touch(PathBuf::from(root), time);
+    }
+    projects
+}
+
+fn projects_job(dir: &TestDir, run: &RunProjects) -> SessionWrite {
+    SessionWrite {
+        projects: run.clone(),
+        ..job(dir, 1, &[], Plan::Leave)
+    }
+}
+
+#[test]
+fn the_projects_are_written_private_even_with_a_file_argument() {
+    let dir = TestDir::new("session");
+    let paths = paths(&dir);
+    let files = Files::new(&paths, Some(Path::new("/p")), true, true);
+    assert_eq!(files.projects, paths.state.join("projects.json"));
+    let mut editor = editor_on("/p/a.txt");
+    editor.touch_project(PathBuf::from("/p"), 7);
+    Saver::new(Some(files.clone()))
+        .quit(&editor)
+        .unwrap_or_else(|| panic!("no job"))
+        .run()
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(mode(&paths.state), 0o700);
+    assert_eq!(mode(&files.projects), 0o600);
+    assert_eq!(names(&paths.state), ["history.json", "projects.json"]);
+    let loaded = load(&files);
+    assert_eq!(loaded.projects, Some(recent(&[("/p", 7)])));
+}
+
+#[test]
+fn no_projects_write_no_file() {
+    let dir = TestDir::new("session");
+    projects_job(&dir, &RunProjects::default())
+        .run()
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(!files(&dir).projects.exists());
+}
+
+#[test]
+fn the_projects_merge_with_what_another_glyph_wrote() {
+    let dir = TestDir::new("session");
+    let files = files(&dir);
+    let theirs = recent(&[("/b", 30), ("/a", 5)]);
+    let bytes = serde_json::to_vec(&theirs).unwrap_or_else(|err| panic!("{err}"));
+    write(&files.projects, &String::from_utf8_lossy(&bytes));
+    let ours = RunProjects {
+        projects: recent(&[("/a", 20), ("/c", 10)]),
+        ..RunProjects::default()
+    };
+    projects_job(&dir, &ours)
+        .run()
+        .unwrap_or_else(|err| panic!("{err}"));
+    let merged: RecentProjects = written(&files.projects);
+    assert_eq!(merged, recent(&[("/b", 30), ("/a", 20), ("/c", 10)]));
+    projects_job(&dir, &ours)
+        .run()
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(written::<RecentProjects>(&files.projects), merged);
+}
+
+#[test]
+fn a_bad_projects_file_is_told_left_and_replaced() {
+    let dir = TestDir::new("session");
+    let files = files(&dir);
+    write(&files.projects, r#"{"version":2,"projects":[]}"#);
+    let loaded = load(&files);
+    assert_eq!(loaded.projects, None);
+    assert_eq!(
+        loaded.problems,
+        ["cannot read the recent projects: version 2 is not 1"]
+    );
+    write(
+        &files.projects,
+        r#"{"version":1,"projects":[{"root":"/a"}]}"#,
+    );
+    let loaded = load(&files);
+    assert!(
+        loaded.problems[0].starts_with("cannot read the recent projects: missing field"),
+        "{:?}",
+        loaded.problems
+    );
+    assert!(files.projects.exists());
+    projects_job(&dir, &RunProjects::default())
+        .run()
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        written::<RecentProjects>(&files.projects),
+        RecentProjects::default()
+    );
 }

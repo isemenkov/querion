@@ -60,6 +60,11 @@ impl Paths {
         self.state.join("history.json")
     }
 
+    /// The projects every run worked in.
+    pub(crate) fn projects_file(&self) -> PathBuf {
+        self.state.join("projects.json")
+    }
+
     pub(crate) fn ensure_state_dir(&self) -> io::Result<()> {
         create_private_dir(&self.state)
     }

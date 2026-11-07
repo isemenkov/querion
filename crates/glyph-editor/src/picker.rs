@@ -44,6 +44,8 @@ pub enum PickerKind {
     Jumps,
     /// The set marks.
     Marks,
+    /// The recent projects, newest first.
+    Projects,
 }
 
 /// What choosing an item opens.
@@ -55,6 +57,8 @@ pub enum Target {
     Command(CommandEntry),
     /// A jump list entry or a mark.
     Spot(Spot),
+    /// A recent project's root, to start a Glyph in.
+    Project(PathBuf),
 }
 
 /// A command palette row beside its label.
@@ -158,7 +162,7 @@ pub struct Ranked {
 #[must_use]
 pub fn rank(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> Ranked {
     let config = match kind {
-        PickerKind::Files { .. } => Config::DEFAULT.match_paths(),
+        PickerKind::Files { .. } | PickerKind::Projects => Config::DEFAULT.match_paths(),
         PickerKind::Buffers
         | PickerKind::Commands { .. }
         | PickerKind::Jumps

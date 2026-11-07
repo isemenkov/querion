@@ -144,7 +144,9 @@ commands. It builds on `glyph-core` for text and transactions,
   since change 022; `SetSelection { target, text }` and `Paste {
   target, seq }` since change 023 ([registers](#registers)); the
   language server requests since change 034 ([below](#language-servers));
-  `ListFiles` and `RankPicker` since change 037 ([pickers](#pickers)).
+  `ListFiles` and `RankPicker` since change 037 ([pickers](#pickers));
+  `OpenProject { root }` since change
+  [052](../plans/changes/052-recent-projects.md) ([pickers](#pickers)).
 
 ## Tabs
 
@@ -610,6 +612,7 @@ key bindings are in the [keymap](#keymap) section.
 | `save_selection` | Push the present selection on the jump list; no default key | |
 | `set_mark`, `goto_mark` | Wait for a letter, then keep the selection under it / go to the one kept there ([marks](#jumps-and-marks)) | |
 | `jump_picker`, `marks_picker` | Pick a jump list entry (newest first) / a mark ([pickers](#pickers)) | |
+| `project_picker` | Pick a recent project to open in a new Glyph ([pickers](#pickers), change [052](../plans/changes/052-recent-projects.md)) | |
 | `buffer_next`, `buffer_previous` | Show the next / previous [tab](#tabs)'s document in the focused view, wrapping; nothing with one tab (change 046) | tabs |
 | `buffer_close` | Close the focused view's document; no default key ([tabs](#tabs)) | |
 | `match_brackets` | On `(` `)` `[` `]` `{` `}`, go to the matching one, nested pairs of the same kind counted, plain text (no syntax tree yet, quotes not matched); ranges not on a bracket with a match stay, and when no range has one: `no matching bracket` | |
@@ -1011,15 +1014,16 @@ do nothing.
   selection, scroll }`. `PickerId` comes from a per-editor counter,
   never reused, so answers for a closed picker are dropped. `kind` is
   `Files { root }`, `Buffers`, `Commands { count, register }`
-  (change [038](../plans/changes/038-command-palette.md)), `Jumps` or
-  `Marks` (change [044](../plans/changes/044-marks-and-jump-list.md)).
+  (change [038](../plans/changes/038-command-palette.md)), `Jumps`,
+  `Marks` (change [044](../plans/changes/044-marks-and-jump-list.md)) or
+  `Projects` (change [052](../plans/changes/052-recent-projects.md)).
   `Item { label, target }` with `Target::Path` (absolute),
   `Target::Document`, `Target::Command(CommandEntry { run, keys, doc
-  })` or `Target::Spot(Spot)`. `Items` keeps
+  })`, `Target::Spot(Spot)` or `Target::Project(root)`. `Items` keeps
   append-only chunks (`Arc<[Item]>`), so a copy for a worker is a few
   `Arc`s and indices stay valid while files stream in.
 - **Ranking.** `picker::rank(items, query, kind, cap)` (pure, on a
-  worker): `nucleo_matcher` with path bonuses for files, the default
+  worker): `nucleo_matcher` with path bonuses for files and projects, the default
   config for the other kinds; the query parsed as fzf atoms (words matched
   separately, `'` exact, `^` prefix, `$` suffix, `!` negation), smart
   case and smart normalization. Every item is scored; the best
@@ -1058,6 +1062,32 @@ do nothing.
   as the buffer label without ` [+]`, the line's first 120 chars
   trimmed), `<path>:<line>:<column>` for a closed one, one-based, of
   the primary cursor.
+- **Projects** (`project_picker`, `space o`, change
+  [052](../plans/changes/052-recent-projects.md)). The recent projects
+  ([files.md](files.md#sessions)) newest first, without the current
+  project root and without those whose directory was gone when the
+  list was read; label the root, `~` for `$HOME` given by
+  `Editor::set_home`. `ret` closes the picker and queues
+  `Request::OpenProject { root }`; `C-v` / `C-s` do nothing. The
+  binary checks the root is still a directory, else
+  `Editor::project_gone` says `<root> no longer exists` and drops it
+  from the list. Otherwise it asks the compositor for an activation
+  token (`xdg_activation_v1`, winit's `request_activation_token`) and,
+  on `WindowEvent::ActivationTokenDone` or without one after 500 ms,
+  starts `std::env::current_exe()` with no arguments, working dir
+  `root`, stdin, stdout and stderr null, in a process group of its own,
+  `XDG_ACTIVATION_TOKEN` set when a token came; one start at a time. A
+  thread of its own waits for the child, so it never stays a zombie.
+  When no document has a path and none is modified (only the scratch
+  or the sample) this Glyph then quits, as `:quit` would; otherwise it
+  says `started Glyph in <root>` and both stay open. A failed start
+  says `cannot start Glyph in <root>: <error>`. At start Glyph takes
+  `XDG_ACTIVATION_TOKEN` out of its environment before any thread
+  starts (`project::take_activation_token`, winit's
+  `reset_activation_token_env`) and opens its window with it
+  (`with_activation_token`), so a launcher's or a parent Glyph's token
+  focuses the window and is not handed to language servers or later
+  children.
 - **Commands** (`command_palette`, `space ?`, change
   [038](../plans/changes/038-command-palette.md)). Every registry
   command in name order, labelled by its name (but `exp_` commands
@@ -1093,8 +1123,8 @@ do nothing.
 | `backspace` `del`, `left` `right`, `home` / `C-a`, `end` / `C-e`, `C-u`, `C-w` | Edit the query as in the [prompt](#prompt); `backspace` on an empty query does nothing |
 | `down` / `C-n` / `tab`, `up` / `C-p` / `S-tab` | Next / previous row, wrapping |
 | `pagedown` / `pageup` | By the rows shown, stopping at the last / first row |
-| `ret` | Close and open the selected row: a path through `open_path` (shows the document open at it, else `Request::Open`), a document through `show_document` (`buffer closed` when it is gone), a command as under Commands, a spot by pushing a jump and going there ([jumps and marks](#jumps-and-marks)); nothing without a row |
-| `C-v` / `C-s` | As `ret`, into a new view right of / below the focused one (`Place::Split`): a path queued or shown, a document shown at once, a spot gone to in the new view (pushing there); nothing on a command row or without a row (change [039](../plans/changes/039-splits.md)) |
+| `ret` | Close and open the selected row: a path through `open_path` (shows the document open at it, else `Request::Open`), a document through `show_document` (`buffer closed` when it is gone), a command as under Commands, a spot by pushing a jump and going there ([jumps and marks](#jumps-and-marks)), a project as under Projects; nothing without a row |
+| `C-v` / `C-s` | As `ret`, into a new view right of / below the focused one (`Place::Split`): a path queued or shown, a document shown at once, a spot gone to in the new view (pushing there); nothing on a command or project row or without a row (change [039](../plans/changes/039-splits.md)) |
 | `esc` / `C-c` | Close |
 
 Control keys are also tried through the key's `fallback`. The scroll
@@ -1309,6 +1339,7 @@ one (registry commands also run from the `:` line by name):
 | normal | `C-o` / `C-i`, `tab` | `jump_backward` / `jump_forward` ([jumps and marks](#jumps-and-marks), change [044](../plans/changes/044-marks-and-jump-list.md)) |
 | normal | `M` / `'` | `set_mark` / `goto_mark` |
 | normal | `space j` / `space '` | `jump_picker` / `marks_picker` |
+| normal | `space o` | `project_picker` ([pickers](#pickers), change [052](../plans/changes/052-recent-projects.md)) |
 | normal | `space k` | `hover` ([popups](#popups), change [050](../plans/changes/050-lsp-popups.md)) |
 | normal | `g n` / `g p` | `buffer_next` / `buffer_previous` ([tabs](#tabs), change 046, Helix's keys) |
 | normal | `C-w v` / `C-w s` | `vsplit` / `hsplit` ([splits](#splits), change [039](../plans/changes/039-splits.md)); each `C-w` row also with the second key held with `C-` (`C-w C-v`) |

@@ -36,7 +36,7 @@ pub(crate) enum Placement {
     Replace,
 }
 
-const BUILTIN: [Command; 47] = [
+const BUILTIN: [Command; 48] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -206,6 +206,11 @@ const BUILTIN: [Command; 47] = [
         name: "buffer_picker",
         doc: "Pick an open document to show.",
         run: buffer_picker,
+    },
+    Command {
+        name: "project_picker",
+        doc: "Open a recent project in a new Glyph.",
+        run: project_picker,
     },
     Command {
         name: "buffer_next",
@@ -1056,6 +1061,12 @@ fn file_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 #[allow(clippy::unnecessary_wraps)]
 fn buffer_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().buffer_picker();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn project_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().project_picker();
     Ok(())
 }
 

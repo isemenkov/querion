@@ -78,7 +78,9 @@ impl Picker {
                 Target::Command(entry) => {
                     Some((item.label.chars().count(), entry.keys.chars().count()))
                 }
-                Target::Path(_) | Target::Document(_) | Target::Spot(_) => None,
+                Target::Path(_) | Target::Document(_) | Target::Spot(_) | Target::Project(_) => {
+                    None
+                }
             })
             .fold((0, 0), |(name, keys), (n, k)| (name.max(n), keys.max(k)));
         (name.min(NAME_CELLS), keys.min(KEYS_CELLS))
@@ -228,7 +230,7 @@ impl Component for Picker {
                 Target::Command(entry) => {
                     Self::command_row(&item.label, entry, indices, columns, room, frame)
                 }
-                Target::Path(_) | Target::Document(_) | Target::Spot(_) => {
+                Target::Path(_) | Target::Document(_) | Target::Spot(_) | Target::Project(_) => {
                     Self::label(&item.label, indices, room, frame)
                 }
             };

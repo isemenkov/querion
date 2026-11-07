@@ -32,7 +32,8 @@ feature priorities and phasing. Overridden there:
 - **Should:** LSP (diagnostics, hover, go-to-definition, completion),
   auto-pairs, surround, marks, sessions.
 - **Could:** DAP, file tree panel, embedded terminal, snippets, pipe
-  selection through shell commands.
+  selection through shell commands, recent projects (change
+  [052](../plans/changes/052-recent-projects.md)).
 - **Not:** scripting/plugin runtime, embedded AI tools.
 
 Settled: no scripting; both research docs agree (custom-drawn research,

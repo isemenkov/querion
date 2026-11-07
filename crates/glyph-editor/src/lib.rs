@@ -21,6 +21,7 @@ mod pairs;
 pub mod path_text;
 pub mod picker;
 pub mod popup;
+mod projects;
 mod prompt;
 mod register;
 mod request;
@@ -58,6 +59,7 @@ pub use popup::{
     CompletionSettings, CompletionTrigger, Doc, HoverPopup, MENU_CELLS, MENU_ROWS, Menu, Popups,
     ServerFeatures, SignaturePopup, SignatureTrigger,
 };
+pub use projects::{Project, RECENT_PROJECTS, RecentProjects, RunProjects};
 pub use prompt::{HISTORY_LEN, Prompt, PromptKind, SearchKind, TagAction};
 pub use register::{
     BLACK_HOLE, CLIPBOARD, ClipText, DEFAULT_REGISTER, PRIMARY, Registers, SEARCH_REGISTER,

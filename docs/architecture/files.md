@@ -328,9 +328,11 @@ with nothing but its lock.
 
 Change [045](../plans/changes/045-sessions.md), `crates/glyph/src/session.rs`
 (files, writes) and `glyph_editor::session` (the saved types, snapshot,
-restore and history merge, pure).
+restore and history merge, pure); the recent projects since change
+[052](../plans/changes/052-recent-projects.md) (`glyph_editor::projects`,
+`crates/glyph/src/project.rs`).
 
-**Files.** Both JSON (`serde_json`, pretty), mode `0600` in dirs
+**Files.** All JSON (`serde_json`, pretty), mode `0600` in dirs
 `0700`, starting with `"version": 1`:
 
 - **Workspace**, one per project: `<state dir>/sessions/<key>.json`,
@@ -350,14 +352,27 @@ restore and history merge, pure).
   `*` and `/` never), and up to 50 palette labels of commands run from
   the palette, newest first. Registers land in the file as typed, so a
   yanked password does too, as with Vim's `viminfo`.
+- **Recent projects**, one for every project: `<state dir>/projects.json`,
+  `{"version": 1, "projects": [{"root": …, "last-used": …}]}`, newest
+  first, each root once, at most 50, `last-used` in Unix seconds. A
+  project is recorded when a document with a path opens (start-up
+  file, `:open`, pickers, restored session; not a document that was
+  already open, not recovery): the binary finds, on the read worker,
+  the file's nearest ancestor holding `.git` (a dir or a worktree's
+  file), else takes the session's project root when the file lies
+  under it and the root is neither `/` nor `$HOME`
+  (`project::recorded_root`); a file outside both records nothing.
+  `Editor::touch_project(root, now)` puts the root first; when another
+  root's time is not older than `now`, one second past that, so the
+  order survives a merge however the clock moved.
 - Paths are stored exactly as recovery headers write them (bytes
   outside printable ASCII and `%` as `%XX`, `glyph_editor::path_text`,
   shared with recovery), so non-UTF-8 paths survive and the JSON stays
   ASCII.
 - A file of another version, invalid JSON or a wrong shape is not
   used: logged at `warn`, shown once at start as `cannot read the saved
-  session: <error>` (or `… history …`), left on disk, replaced by the
-  next write.
+  session: <error>` (or `… history …`, `cannot read the recent
+  projects: <error>`), left on disk, replaced by the next write.
 
 **What is kept.** Views on documents without a path (scratch, the
 sample) are left out as if closed (`Layout::remove`, so their splits
@@ -366,7 +381,7 @@ entries and marks on such documents go too. A view still waiting for a
 restored file is kept as saved. Undo history and unsaved text are not
 kept; recovery keeps unsaved text.
 
-**Writing.** One blocking job writes both files: per file a temp
+**Writing.** One blocking job writes the files: per file a temp
 `.<name>.<pid>`, write, `sync_all`, rename, dir `sync_all`; the temp
 goes on failure. `Saver` starts one when idle, at recovery's deadline
 (4 s after the last input, at most 60 s under steady input), only when
@@ -377,7 +392,9 @@ event loop is gone, ordered after any idle job by a shared sequence
 number ([concurrency.md](concurrency.md)). A fatal error or a crash
 leaves the last idle write. A failure is logged at `warn` and shown
 once per run as `cannot save the session: <error>`; the next try waits
-for input.
+for input. The projects file is written also when Glyph started with a
+file, and only when the merge changes what is on disk (no file is made
+for an empty list).
 
 **Two Glyphs.** The workspace is last writer wins. The history file is
 read again at every write and merged: per list the file's lines not in
@@ -385,11 +402,18 @@ this run's, then this run's, one of each line (the newest), the oldest
 cut past the cap; registers this run set take its value (or go when
 it emptied them or they grew past 64 KiB), the others keep the file's.
 Merging the result again gives the same, so idle writes repeat it
-safely.
+safely. The projects file is merged too: union by root, the newer
+`last-used` kept, newest first (ties by root), cut to 50; the same
+whichever side is which. A root this run dropped (chosen and found
+gone) stays off unless the file's entry for it is newer than the time
+it had when dropped (`RunProjects::forget`).
 
-**Restoring.** `main` reads both files after the config, before the
+**Restoring.** `main` reads the files after the config, before the
 window. The history always seeds the editor (`seed_history`), so `up`
-in a prompt and `"ap` work from the first key. The workspace is read
+in a prompt and `"ap` work from the first key. The recent projects
+seed it too (`seed_projects`), each root checked with `is_dir` then;
+the gone ones stay in the list and the file but out of the picker
+until a document of theirs opens again. The workspace is read
 only when Glyph starts without a file and `restore-session` is on
 ([config.md](config.md)); with a file it is neither restored nor
 written, so `glyph notes.txt` never replaces the project's layout.

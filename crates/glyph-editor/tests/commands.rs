@@ -16,7 +16,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 101] = [
+const NAMES: [&str; 102] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -99,6 +99,7 @@ const NAMES: [&str; 101] = [
     "surround_replace",
     "file_picker",
     "buffer_picker",
+    "project_picker",
     "buffer_next",
     "buffer_previous",
     "buffer_close",
@@ -120,9 +121,10 @@ const NAMES: [&str; 101] = [
     "marks_picker",
 ];
 
-const PICKERS: [&str; 5] = [
+const PICKERS: [&str; 6] = [
     "file_picker",
     "buffer_picker",
+    "project_picker",
     "command_palette",
     "jump_picker",
     "marks_picker",

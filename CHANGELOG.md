@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.4] - 2026-11-07 (untagged)
+
+### Added
+
+- Glyph remembers the projects it worked in (a file's git repository,
+  or the directory it was started in), across runs and instances.
+- `space o` (`project_picker`) lists the recent projects, newest
+  first; choosing one starts Glyph there in a new window. A Glyph with
+  no file open closes itself, so it feels like switching.
+- A window started by a launcher or by Glyph takes the focus.
+
 ## [0.3.3] - 2026-11-06 (untagged)
 
 ### Added

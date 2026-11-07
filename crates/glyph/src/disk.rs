@@ -109,15 +109,16 @@ pub(crate) struct Disk {
 
 impl Disk {
     /// Shows a read file, or an empty new one for a missing file, at
-    /// `place`; any other error becomes the message. A restored file that
-    /// cannot be read closes the views waiting for it instead.
+    /// `place`, and says whether a document opened; any other error
+    /// becomes the message. A restored file that cannot be read closes
+    /// the views waiting for it instead.
     pub(crate) fn opened(
         &mut self,
         editor: &mut Editor,
         path: PathBuf,
         place: Place,
         result: io::Result<Loaded>,
-    ) {
+    ) -> bool {
         match result {
             Ok(Loaded { file, stamp, stale }) => {
                 info!("opened {}", path.display());
@@ -138,6 +139,7 @@ impl Disk {
                 }
                 let document = editor.open_file(path, file, place);
                 self.stamps.insert(document, Some(stamp));
+                true
             }
             Err(err) if place == Place::Restored => {
                 warn!(
@@ -145,16 +147,19 @@ impl Disk {
                     path.display()
                 );
                 editor.restore_failed(&path);
+                false
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 info!("new file {}", path.display());
                 let document = editor.open_file(path, FileText::new(Rope::new()), place);
                 self.stamps.insert(document, None);
                 editor.set_message("new file");
+                true
             }
             Err(err) => {
                 warn!("cannot open {}: {err}", path.display());
                 editor.set_message(format!("cannot open {}: {err}", path.display()));
+                false
             }
         }
     }

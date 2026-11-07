@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 use std::ops;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,7 @@ use crate::picker::{
     CommandEntry, Item, Items, KeyResult, Picker, PickerId, PickerKind, Ranked, Run, Target,
 };
 use crate::popup::Popups;
+use crate::projects::RunProjects;
 use crate::prompt::{self, Prompt, PromptKind, SearchKind, TagAction};
 use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Place, Request};
@@ -156,6 +157,11 @@ pub struct Editor {
     working_dir: PathBuf,
     /// The directory the file picker lists.
     pub(crate) project_root: PathBuf,
+    /// Shown as `~` in project labels.
+    home: Option<PathBuf>,
+    pub(crate) projects: RunProjects,
+    /// Roots whose directory was gone when the list was read.
+    pub(crate) hidden_projects: BTreeSet<PathBuf>,
     /// Given to the document shown next, so the buffer picker lists the
     /// most recently shown first.
     next_shown: u64,
@@ -230,6 +236,9 @@ impl Editor {
             picker_height: 0,
             working_dir: PathBuf::new(),
             project_root: PathBuf::new(),
+            home: None,
+            projects: RunProjects::default(),
+            hidden_projects: BTreeSet::new(),
             next_shown: 1,
             offer: None,
             history: VecDeque::new(),
@@ -1476,6 +1485,27 @@ impl Editor {
         self.project_root = root;
     }
 
+    /// The directory the file picker lists; empty until set.
+    #[must_use]
+    pub fn project_root(&self) -> &Path {
+        &self.project_root
+    }
+
+    /// The home directory project labels show as `~`.
+    pub fn set_home(&mut self, home: Option<PathBuf>) {
+        self.home = home.filter(|home| home.is_absolute());
+    }
+
+    /// The root as shown: under the home directory with `~` for it.
+    #[must_use]
+    pub fn root_label(&self, root: &Path) -> String {
+        match self.home.as_deref().map(|home| root.strip_prefix(home)) {
+            Some(Ok(rest)) if rest.as_os_str().is_empty() => "~".to_owned(),
+            Some(Ok(rest)) => format!("~/{}", rest.display()),
+            _ => root.display().to_string(),
+        }
+    }
+
     /// The picker drawn over the panes, if one is open.
     #[must_use]
     pub const fn picker(&self) -> Option<&Picker> {
@@ -1671,6 +1701,23 @@ impl Editor {
         self.open_picker(PickerKind::Marks, items, false);
     }
 
+    /// A picker of the recent projects, newest first, without the
+    /// current one and those gone when the list was read.
+    pub(crate) fn project_picker(&mut self) {
+        let items = self
+            .projects
+            .projects
+            .listed(&self.project_root, |root| {
+                !self.hidden_projects.contains(root)
+            })
+            .map(|root| Item {
+                label: self.root_label(root),
+                target: Target::Project(root.to_path_buf()),
+            })
+            .collect();
+        self.open_picker(PickerKind::Projects, items, false);
+    }
+
     pub fn close_picker(&mut self) {
         self.picker = None;
         self.open_offer();
@@ -1793,7 +1840,7 @@ impl Editor {
             .selected()
             .and_then(|n| picker.row(n))
             .map(|(item, _)| item.label.clone());
-        if matches!(target, Target::Command(_)) && place != Place::Focused {
+        if matches!(target, Target::Command(_) | Target::Project(_)) && place != Place::Focused {
             return Ok(());
         }
         let (count, register) = match *picker.kind() {
@@ -1801,7 +1848,8 @@ impl Editor {
             PickerKind::Files { .. }
             | PickerKind::Buffers
             | PickerKind::Jumps
-            | PickerKind::Marks => (None, None),
+            | PickerKind::Marks
+            | PickerKind::Projects => (None, None),
         };
         match target {
             Target::Command(entry) => {
@@ -1828,6 +1876,11 @@ impl Editor {
                     Err(EditorError::UnknownDocument(_)) => self.set_message("buffer closed"),
                     result => result?,
                 }
+            }
+            Target::Project(root) => {
+                self.close_picker();
+                self.requests.push(Request::OpenProject { root });
+                return Ok(());
             }
             Target::Spot(spot) => {
                 self.close_picker();

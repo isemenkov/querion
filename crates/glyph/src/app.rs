@@ -27,9 +27,10 @@ use wgpu::PresentMode;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, AsyncRequestSerial, ControlFlow, EventLoop};
 use winit::keyboard::ModifiersState;
-use winit::window::{CursorIcon, Window, WindowId};
+use winit::platform::startup_notify::{WindowAttributesExtStartupNotify, WindowExtStartupNotify};
+use winit::window::{ActivationToken, CursorIcon, Window, WindowId};
 
 use crate::blink::Blink;
 use crate::clipboard::{Clipboard, ClipboardEvent, PASTE_TIMEOUT};
@@ -44,7 +45,7 @@ use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, Writ
 use crate::session::{self, Saver, SessionWrite};
 use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
 use crate::workers::{self, WakeFn, Workers};
-use crate::{keys, paths, sample};
+use crate::{keys, paths, project, sample};
 
 const LINE_HEIGHT_FACTOR: f32 = 1.43;
 const TAB_WIDTH: u16 = 4;
@@ -68,6 +69,7 @@ pub(crate) fn run(
         groups,
         session,
         workspace,
+        activation,
     } = state;
     let event_loop = EventLoop::<Wake>::with_user_event()
         .build()
@@ -130,6 +132,8 @@ pub(crate) fn run(
         lsp: Lsp::new(groups),
         saver: Saver::new(session),
         quit_write: None,
+        activation,
+        launch: None,
     };
     app.requests();
     app.scan_recovery(false);
@@ -157,8 +161,9 @@ pub(crate) fn run(
 }
 
 /// Where the log goes, the recovery session and the session files, all
-/// in the state dir, the workspace read to restore, and the language
-/// servers' process groups the panic hook kills.
+/// in the state dir, the workspace read to restore, the language
+/// servers' process groups the panic hook kills, and the activation
+/// token the window takes the focus with.
 #[derive(Debug)]
 pub(crate) struct StateFiles {
     pub(crate) log: Option<PathBuf>,
@@ -166,6 +171,7 @@ pub(crate) struct StateFiles {
     pub(crate) groups: Groups,
     pub(crate) session: Option<session::Files>,
     pub(crate) workspace: Option<Workspace>,
+    pub(crate) activation: Option<ActivationToken>,
 }
 
 /// A quit removes the session's recovery files, unless a save was cut
@@ -345,10 +351,12 @@ struct Wake;
 #[derive(Debug)]
 enum Outcome {
     Fonts(Result<Box<TextSystem>, String>),
+    /// `project` is the root the document records once it opens.
     Opened {
         path: PathBuf,
         place: Place,
         result: io::Result<Loaded>,
+        project: Option<PathBuf>,
     },
     Saved(SaveDone),
     Checked(Vec<Checked>),
@@ -422,6 +430,19 @@ struct App {
     saver: Saver,
     /// The session write taken at quit, run once the event loop is gone.
     quit_write: Option<SessionWrite>,
+    /// Given to the window when it opens.
+    activation: Option<ActivationToken>,
+    /// A Glyph to start once the compositor's token arrives.
+    launch: Option<Launch>,
+}
+
+/// A project waiting for the activation token asked for it, until
+/// `deadline`.
+#[derive(Debug)]
+struct Launch {
+    root: PathBuf,
+    serial: AsyncRequestSerial,
+    deadline: Instant,
 }
 
 /// What the window was last told about the input method.
@@ -447,9 +468,13 @@ impl App {
         event_loop.exit();
     }
 
-    fn open(&self, event_loop: &ActiveEventLoop) -> Result<Running, String> {
+    fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<Running, String> {
+        let mut attributes = Window::default_attributes().with_title("Glyph");
+        if let Some(token) = self.activation.take() {
+            attributes = attributes.with_activation_token(token);
+        }
         let window = event_loop
-            .create_window(Window::default_attributes().with_title("Glyph"))
+            .create_window(attributes)
             .map_err(|e| format!("cannot open a window: {e}"))?;
         let window = Arc::new(window);
         let size = window.inner_size();
@@ -492,8 +517,13 @@ impl App {
                 path,
                 place,
                 result,
+                project,
             } => {
-                self.disk.opened(&mut self.editor, path, place, result);
+                if self.disk.opened(&mut self.editor, path, place, result)
+                    && let Some(root) = project
+                {
+                    self.editor.touch_project(root, project::now());
+                }
                 self.opening = false;
                 self.release_offer();
                 self.redraw_soon();
@@ -964,6 +994,7 @@ impl App {
                 Request::Quit { force } => {
                     self.quitting = Some(force || self.quitting.unwrap_or(false));
                 }
+                Request::OpenProject { root } => self.open_project(root),
                 Request::OpenLog => match self.log.clone() {
                     Some(path) => self.open_file(&path, Place::Focused),
                     None => self.editor.set_message("no log file, logging to stderr"),
@@ -1076,19 +1107,24 @@ impl App {
         }
         let failed = path.clone();
         let restored = path.clone();
+        let session_root = self.editor.project_root().to_path_buf();
+        let home = env::var_os("HOME").map(PathBuf::from);
         let started = self.workers.blocking(
             move || {
                 let result = file_io::read(&path);
+                let project = project::recorded_root(&path, &session_root, home.as_deref());
                 Outcome::Opened {
                     path,
                     place,
                     result,
+                    project,
                 }
             },
             move |message| Outcome::Opened {
                 path: failed,
                 place,
                 result: Err(io::Error::other(message)),
+                project: None,
             },
         );
         if let Err(message) = started {
@@ -1100,6 +1136,72 @@ impl App {
                 self.editor.set_message(message);
             }
         }
+    }
+
+    /// Starts a Glyph in `root` once the compositor gave a token to focus
+    /// it with, or at once without a window or token support; one start
+    /// at a time.
+    fn open_project(&mut self, root: PathBuf) {
+        if !root.is_dir() {
+            info!("{} no longer exists", root.display());
+            self.editor.project_gone(&root);
+            return;
+        }
+        if self.launch.is_some() {
+            return;
+        }
+        let asked = self.running.as_ref().map(|running| {
+            running
+                .window
+                .request_activation_token()
+                .inspect_err(|err| debug!("no activation token: {err}"))
+        });
+        match asked {
+            Some(Ok(serial)) => {
+                self.launch = Some(Launch {
+                    root,
+                    serial,
+                    deadline: Instant::now() + project::TOKEN_WAIT,
+                });
+            }
+            Some(Err(_)) | None => self.launch(&root, None),
+        }
+    }
+
+    fn token_done(&mut self, serial: AsyncRequestSerial, token: ActivationToken) {
+        if let Some(launch) = self.launch.take_if(|launch| launch.serial == serial) {
+            self.launch(&launch.root, Some(&token.into_raw()));
+        }
+    }
+
+    fn token_timed_out(&mut self, now: Instant) {
+        if let Some(launch) = self.launch.take_if(|launch| launch.deadline <= now) {
+            debug!("no activation token in time");
+            self.launch(&launch.root, None);
+        }
+    }
+
+    /// This Glyph quits after the start when nothing would be lost by it.
+    fn launch(&mut self, root: &std::path::Path, token: Option<&str>) {
+        let started =
+            env::current_exe().and_then(|exe| project::start(project::command(&exe, root, token)));
+        let label = self.editor.root_label(root);
+        match started {
+            Ok(()) => {
+                info!("started Glyph in {}", root.display());
+                if project::replaced(&self.editor) {
+                    self.quitting = Some(self.quitting.unwrap_or(false));
+                } else {
+                    self.editor.set_message(format!("started Glyph in {label}"));
+                }
+            }
+            Err(err) => {
+                warn!("cannot start Glyph in {}: {err}", root.display());
+                self.editor
+                    .set_message(format!("cannot start Glyph in {label}: {err}"));
+            }
+        }
+        self.redraw_soon();
     }
 
     /// Exits for a pending quit once no save runs, unless it is not forced
@@ -1686,6 +1788,7 @@ impl ApplicationHandler<Wake> for App {
                 }
                 self.after_input(now);
             }
+            WindowEvent::ActivationTokenDone { serial, token } => self.token_done(serial, token),
             WindowEvent::Occluded(occluded) => debug!("window occluded {occluded}"),
             WindowEvent::Focused(focused) => {
                 debug!("window focused {focused}");
@@ -1707,6 +1810,8 @@ impl ApplicationHandler<Wake> for App {
         {
             running.window.request_redraw();
         }
+        self.token_timed_out(now);
+        self.settle_quit(event_loop);
         self.write_recovery(now);
         self.write_session(now);
         self.lsp.tick(&mut self.editor, &self.workers, now);
@@ -1724,6 +1829,7 @@ impl ApplicationHandler<Wake> for App {
             self.lsp.deadline(),
             self.editor.deadline(),
             self.pointer.autoscroll,
+            self.launch.as_ref().map(|launch| launch.deadline),
         ]
         .into_iter()
         .flatten()

@@ -11,6 +11,7 @@ mod lsp;
 mod mouse;
 mod parse;
 mod paths;
+mod project;
 mod recovery;
 mod sample;
 mod session;
@@ -37,6 +38,7 @@ const USAGE: &str = "usage: glyph [--] [FILE]";
 
 fn main() {
     let started = Instant::now();
+    let activation = project::take_activation_token();
     let file = match parse_args(env::args_os().skip(1)) {
         Ok(file) => file,
         Err(message) => {
@@ -89,18 +91,8 @@ fn main() {
     }
     debug!("keymap has {} bindings", loaded.keymap.len());
     editor.set_languages(loaded.languages);
-    let root = match env::current_dir() {
-        Ok(dir) => {
-            let root = walk::project_root(&dir);
-            debug!("project root {}", root.display());
-            editor.set_directories(dir, root.clone());
-            Some(root)
-        }
-        Err(err) => {
-            warn!("cannot read the working directory: {err}");
-            None
-        }
-    };
+    editor.set_home(env::var_os("HOME").map(PathBuf::from));
+    let root = set_directories(&mut editor);
     let restore = loaded.settings.config.restore_session;
     let session_files = paths
         .as_ref()
@@ -127,6 +119,7 @@ fn main() {
             groups,
             session: session_files,
             workspace,
+            activation,
         },
     );
     if let Err(message) = run {
@@ -138,8 +131,26 @@ fn main() {
     }
 }
 
-/// Seeds the editor with the saved history and returns the workspace to
-/// restore; what could not be read joins the start-up message.
+/// The working directory and its project root given to the editor; the
+/// root, unless the working directory cannot be read.
+fn set_directories(editor: &mut Editor) -> Option<PathBuf> {
+    match env::current_dir() {
+        Ok(dir) => {
+            let root = walk::project_root(&dir);
+            debug!("project root {}", root.display());
+            editor.set_directories(dir, root.clone());
+            Some(root)
+        }
+        Err(err) => {
+            warn!("cannot read the working directory: {err}");
+            None
+        }
+    }
+}
+
+/// Seeds the editor with the saved history and recent projects, those
+/// whose directory is gone hidden, and returns the workspace to restore;
+/// what could not be read joins the start-up message.
 fn load_session(
     files: Option<&session::Files>,
     editor: &mut Editor,
@@ -147,6 +158,15 @@ fn load_session(
     let loaded = session::load(files?);
     if let Some(history) = loaded.history {
         editor.seed_history(history);
+    }
+    if let Some(projects) = loaded.projects {
+        let hidden = projects
+            .projects
+            .iter()
+            .filter(|project| !project.root.is_dir())
+            .map(|project| project.root.clone())
+            .collect();
+        editor.seed_projects(&projects, hidden);
     }
     if !loaded.problems.is_empty() {
         let problems = loaded.problems.join("; ");

@@ -1,6 +1,6 @@
 //! The session files in the state dir: one workspace per project under
-//! `sessions/`, one `history.json` for every run. Read once at start,
-//! written when idle after input and at quit.
+//! `sessions/`, one `history.json` and one `projects.json` for every
+//! run. Read once at start, written when idle after input and at quit.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
@@ -11,7 +11,9 @@ use std::process;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use glyph_editor::{Editor, History, RunHistory, Versioned, Workspace};
+use glyph_editor::{
+    Editor, History, RecentProjects, RunHistory, RunProjects, Versioned, Workspace,
+};
 use log::{debug, warn};
 use serde::de::DeserializeOwned;
 
@@ -28,11 +30,13 @@ pub(crate) fn key(root: &Path) -> String {
     format!("{hash:016x}")
 }
 
-/// The files this run reads and writes: always the history; the
-/// workspace of `root` too when it is restored and kept.
+/// The files this run reads and writes: always the history and the
+/// recent projects; the workspace of `root` too when it is restored and
+/// kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Files {
     pub(crate) history: PathBuf,
+    pub(crate) projects: PathBuf,
     /// The workspace file and the project root it must name.
     pub(crate) workspace: Option<(PathBuf, PathBuf)>,
 }
@@ -47,6 +51,7 @@ impl Files {
         });
         Self {
             history: paths.history_file(),
+            projects: paths.projects_file(),
             workspace,
         }
     }
@@ -56,11 +61,12 @@ impl Files {
 #[derive(Debug, Default)]
 pub(crate) struct Loaded {
     pub(crate) history: Option<History>,
+    pub(crate) projects: Option<RecentProjects>,
     pub(crate) workspace: Option<Workspace>,
     pub(crate) problems: Vec<String>,
 }
 
-/// Reads both files; a missing one is no problem, a workspace of another
+/// Reads the files; a missing one is no problem, a workspace of another
 /// root is none.
 pub(crate) fn load(files: &Files) -> Loaded {
     let mut loaded = Loaded::default();
@@ -71,6 +77,15 @@ pub(crate) fn load(files: &Files) -> Loaded {
             loaded
                 .problems
                 .push(format!("cannot read the saved history: {err}"));
+        }
+    }
+    match read::<RecentProjects>(&files.projects) {
+        Ok(projects) => loaded.projects = projects,
+        Err(err) => {
+            warn!("cannot read {}: {err}", files.projects.display());
+            loaded
+                .problems
+                .push(format!("cannot read the recent projects: {err}"));
         }
     }
     let Some((file, root)) = &files.workspace else {
@@ -158,9 +173,10 @@ enum Plan {
 struct Snapshot {
     workspace: Plan,
     history: RunHistory,
+    projects: RunProjects,
 }
 
-/// One write of both files. Jobs share a lock holding the newest written
+/// One write of the files. Jobs share a lock holding the newest written
 /// sequence number, so an older job that runs late writes nothing.
 #[derive(Debug, Clone)]
 pub(crate) struct SessionWrite {
@@ -168,11 +184,14 @@ pub(crate) struct SessionWrite {
     seq: u64,
     history_file: PathBuf,
     history: RunHistory,
+    projects_file: PathBuf,
+    projects: RunProjects,
     workspace: Option<(PathBuf, Plan)>,
 }
 
 impl SessionWrite {
-    /// The history is merged with the file's as it is now.
+    /// The history and the projects are merged with the files' as they
+    /// are now; the projects file is written only when that changes it.
     pub(crate) fn run(&self) -> io::Result<()> {
         let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
         if *written >= self.seq {
@@ -187,6 +206,19 @@ impl SessionWrite {
         let merged = self.history.merge(on_disk.as_ref());
         let bytes = serde_json::to_vec_pretty(&merged).map_err(io::Error::other)?;
         write_atomic(&self.history_file, &bytes)?;
+        let on_disk = read::<RecentProjects>(&self.projects_file);
+        let merged = self
+            .projects
+            .merge(on_disk.as_ref().ok().and_then(Option::as_ref));
+        let unchanged = match &on_disk {
+            Ok(Some(file)) => *file == merged,
+            Ok(None) => merged.projects.is_empty(),
+            Err(_) => false,
+        };
+        if !unchanged {
+            let bytes = serde_json::to_vec_pretty(&merged).map_err(io::Error::other)?;
+            write_atomic(&self.projects_file, &bytes)?;
+        }
         *written = self.seq;
         Ok(())
     }
@@ -270,6 +302,7 @@ impl Saver {
         Some(Snapshot {
             workspace,
             history: editor.history_state(),
+            projects: editor.projects_state(),
         })
     }
 
@@ -285,6 +318,8 @@ impl Saver {
             seq: self.seq,
             history_file: files.history.clone(),
             history: snapshot.history.clone(),
+            projects_file: files.projects.clone(),
+            projects: snapshot.projects.clone(),
             workspace,
         };
         self.running = Some(snapshot);

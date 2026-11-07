@@ -145,6 +145,15 @@ The terminal blueprint's `tokio` is not used.
   one shared `Mutex` with the newest written sequence number: the quit
   write waits for a running idle job, and an idle job that runs after
   it writes nothing.
+- **Started Glyphs** (change
+  [052](../plans/changes/052-recent-projects.md)): opening a recent
+  project spawns a Glyph on the UI thread and hands the `Child` to a
+  detached `glyph-child` thread that only `wait()`s, so the child never
+  stays a zombie (no `SIGCHLD` handling exists). If this Glyph quits
+  first the thread dies with it and init reaps the child. The
+  activation token is taken out of the environment at the top of
+  `main`, before any thread starts, since changing the environment
+  races `getenv` in other threads.
 - **Language servers** (change
   [034](../plans/changes/034-lsp-foundation.md),
   [lsp.md](lsp.md#servers-in-the-binary)): the
