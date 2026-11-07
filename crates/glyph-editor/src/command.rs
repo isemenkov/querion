@@ -275,9 +275,7 @@ impl<'a> Context<'a> {
     /// As `Editor::save_request`.
     pub(crate) fn save(&mut self, to: Option<PathBuf>, force: bool) -> Result<(), EditorError> {
         let document = self.view().document();
-        let request = self.editor.save_request(document, to, force)?;
-        self.editor.request(request);
-        Ok(())
+        self.editor.save_document(document, to, force, self.now)
     }
 
     /// # Errors

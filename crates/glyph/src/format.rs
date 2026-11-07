@@ -1,0 +1,207 @@
+//! Running a language's external formatter: the text on stdin, the
+//! formatted text on stdout, in its own process group so a hung one and
+//! its children can be killed.
+
+use std::io::{self, Read, Write};
+use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+use glyph_core::{ChangeSet, Rope, diff};
+use rustix::process::{Pid, Signal, kill_process_group};
+
+use crate::lsp::Groups;
+
+/// How long a formatter may take.
+pub(crate) const FORMAT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Output past this is not read.
+const MAX_OUTPUT: usize = 64 * 1024 * 1024;
+
+/// The change from `text` to what `command` writes for it, run in `dir`.
+///
+/// # Errors
+///
+/// The message to show: the command missing or failing with its first
+/// stderr line, output that is not UTF-8 or too long, or no answer in
+/// `timeout`.
+pub(crate) fn external(
+    command: &str,
+    args: &[String],
+    dir: &Path,
+    text: &Rope,
+    groups: &Groups,
+    timeout: Duration,
+) -> Result<ChangeSet, String> {
+    let mut child = Command::new(command)
+        .args(args)
+        .current_dir(dir)
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| match err.kind() {
+            io::ErrorKind::NotFound => format!("{command} not found"),
+            _ => format!("{command} failed to start: {err}"),
+        })?;
+    let pid = i32::try_from(child.id()).unwrap_or(i32::MAX);
+    groups.add(pid);
+    let (Some(mut stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        kill(pid);
+        groups.remove(pid);
+        child.wait().ok();
+        return Err(format!("{command} failed to start: no pipes"));
+    };
+    let input = text.clone();
+    let writer = thread::spawn(move || {
+        for chunk in input.chunks() {
+            if stdin.write_all(chunk.as_bytes()).is_err() {
+                break;
+            }
+        }
+    });
+    let errors = thread::spawn(move || {
+        let mut out = Vec::new();
+        stderr.take(64 * 1024).read_to_end(&mut out).ok();
+        out
+    });
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut out = Vec::new();
+        let read = stdout.take(MAX_OUTPUT as u64 + 1).read_to_end(&mut out);
+        sender.send(read.map(|_| out)).ok();
+    });
+    let output = receiver.recv_timeout(timeout);
+    if output.is_err() {
+        kill(pid);
+    }
+    let status = child.wait();
+    kill(pid);
+    groups.remove(pid);
+    writer.join().ok();
+    let errors = errors.join().unwrap_or_default();
+    let Ok(output) = output else {
+        return Err(format!("{command} timed out"));
+    };
+    let status = status.map_err(|err| format!("{command} failed: {err}"))?;
+    if !status.success() {
+        let errors = String::from_utf8_lossy(&errors);
+        let first = errors.lines().find(|line| !line.trim().is_empty());
+        return Err(match first {
+            Some(line) => format!("{command} failed: {}", line.trim()),
+            None => format!("{command} failed: {status}"),
+        });
+    }
+    let unreadable = || format!("{command} gave unreadable output");
+    let output = output.map_err(|_| unreadable())?;
+    if output.len() > MAX_OUTPUT {
+        return Err(unreadable());
+    }
+    let formatted = String::from_utf8(output).map_err(|_| unreadable())?;
+    Ok(diff::diff(&text.to_string(), &formatted))
+}
+
+fn kill(pid: i32) {
+    if let Some(pid) = Pid::from_raw(pid) {
+        kill_process_group(pid, Signal::KILL).ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    fn run(script: &str, args: &[&str], text: &str, timeout: Duration) -> Result<String, String> {
+        let dir = std::env::temp_dir();
+        let mut all = vec!["-c".to_owned(), script.to_owned(), "fmt".to_owned()];
+        all.extend(args.iter().map(|arg| (*arg).to_owned()));
+        let rope = Rope::from_str(text);
+        let groups = Groups::default();
+        let changes = external("sh", &all, &dir, &rope, &groups, timeout)?;
+        assert_eq!(groups.pids(), Vec::<i32>::new());
+        let mut formatted = rope;
+        changes
+            .apply(&mut formatted)
+            .unwrap_or_else(|err| panic!("{err}"));
+        Ok(formatted.to_string())
+    }
+
+    #[test]
+    fn the_output_replaces_the_text() {
+        assert_eq!(
+            run("tr a-z A-Z", &[], "fn a() {}\n", FORMAT_TIMEOUT),
+            Ok("FN A() {}\n".to_owned())
+        );
+        assert_eq!(
+            run(
+                "cat; printf '%s\\n' \"$1\"",
+                &["/w/a.rs"],
+                "x\n",
+                FORMAT_TIMEOUT
+            ),
+            Ok("x\n/w/a.rs\n".to_owned())
+        );
+    }
+
+    #[test]
+    fn failures_give_the_first_stderr_line() {
+        assert_eq!(
+            run(
+                "cat >/dev/null; echo '' >&2; echo 'error: bad' >&2; echo more >&2; exit 2",
+                &[],
+                "x",
+                FORMAT_TIMEOUT
+            ),
+            Err("sh failed: error: bad".to_owned())
+        );
+        assert_eq!(
+            run("cat >/dev/null; exit 3", &[], "x", FORMAT_TIMEOUT),
+            Err("sh failed: exit status: 3".to_owned())
+        );
+        assert_eq!(
+            run("cat >/dev/null; printf '\\377'", &[], "x", FORMAT_TIMEOUT),
+            Err("sh gave unreadable output".to_owned())
+        );
+        let groups = Groups::default();
+        assert_eq!(
+            external(
+                "glyph-no-such-formatter",
+                &[],
+                &std::env::temp_dir(),
+                &Rope::new(),
+                &groups,
+                FORMAT_TIMEOUT
+            )
+            .err(),
+            Some("glyph-no-such-formatter not found".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_hung_formatter_and_its_child_are_killed() {
+        let marker = std::env::temp_dir().join(format!("glyph-fmt-{}", std::process::id()));
+        let script = format!("sleep 30 & echo $! > {}; wait", marker.display());
+        let started = Instant::now();
+        assert_eq!(
+            run(&script, &[], "x", Duration::from_secs(2)),
+            Err("sh timed out".to_owned())
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let child = std::fs::read_to_string(&marker).unwrap_or_default();
+        std::fs::remove_file(&marker).ok();
+        let pid = child.trim().parse::<i32>().unwrap_or_default();
+        assert!(pid > 0);
+        let alive = Path::new(&format!("/proc/{pid}")).exists()
+            && !std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .unwrap_or_default()
+                .contains(") Z ");
+        assert!(!alive, "child {pid} still runs");
+    }
+}

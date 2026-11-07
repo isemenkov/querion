@@ -354,7 +354,103 @@ is in [lsp.md](lsp.md).
   covering the primary cursor) for the minibuffer.
 - **Commands.** `goto_next_diagnostic` / `goto_prev_diagnostic` and
   `:lsp-restart` (below); `hover`, `completion` and `signature_help`
-  ([popups](#popups)).
+  ([popups](#popups)); the go-to, rename, code action and format
+  commands ([navigation and workspace edits](#navigation-and-workspace-edits),
+  [formatting](#formatting)).
+
+## Navigation and workspace edits
+
+Change [051](../plans/changes/051-lsp-navigation.md); the binary's
+side is in [lsp.md](lsp.md).
+
+- **Features.** `ServerFeatures` gains `definition`, `declaration`,
+  `type_definition`, `implementation`, `references`, `rename:
+  Option<bool>` (whether it prepares), `code_action`, `formatting`,
+  `range_formatting`. A command on a document without a synced server
+  says `no language server for this file`; one whose server lacks the
+  feature `the language server has no <feature>`.
+- **Asks.** Each request flushes the document's changes and carries a
+  sequence number; the editor keeps the ask (document, version,
+  focused view, primary range). An answer is dropped unless it is the
+  latest of its kind and the user is still there: same text, same
+  focused view, same primary range.
+- **Go to** (`goto_definition` `g d`, `goto_declaration` `g D`,
+  `goto_type_definition` `g y`, `goto_implementation` `g i`,
+  `goto_references` `g r`; normal and select mode).
+  `Request::Goto { kind: GotoKind }` at the primary cursor; the answer
+  is `Editor::goto_result(seq, Result<Vec<Location>, String>)`.
+  `Location { path, document, range, line, column, text }` comes from
+  `Location::in_text` / `from_units`, or `line_only` for a file that
+  could not be read. One place (not references): a jump is pushed and
+  the focused view goes there as `go_to_spot` does (a closed file
+  opens through the pending jump; a line-only place lands at the start
+  of its line). Several, and references always: a `Locations { title
+  }` picker, rows `<name>:<line>:<column>  <line text>` or
+  `<name>:<line>`, `Target::Spot`. None: `no <feature> found`, `no
+  references found`; a server error is shown as its message.
+- **Rename** (`rename_symbol`, `space r`). With `prepare`,
+  `Request::PrepareRename` first: `prepare_rename_result(seq,
+  Result<Option<Prepared>, String>)`; `None` is `cannot rename here`.
+  The prompt `rename to: ` (`PromptKind::Rename`) opens with the
+  placeholder, else the prepared range's text, else the word under the
+  cursor, the cursor at its end; `ret` sends `Request::Rename` unless
+  the name is empty or unchanged (and `not renamed: the document
+  changed` after a reload). `rename_result` applies the edit,
+  `nothing to rename` for null, a server error as its message.
+- **Code actions** (`code_action`, `space a`). `Request::CodeActions`
+  for the primary range; `code_actions_result(seq, rows)` opens a
+  `CodeActions` picker of `ActionRow { title, preferred, disabled }`,
+  preferred first, a disabled one as `<title> (<reason>)`; empty: `no
+  code actions here`. Choosing (`Target::Action`) a disabled row shows
+  its reason, an enabled one sends `Request::ChooseAction`; its edit
+  comes back through `action_edit(seq, ..)`.
+- **Workspace edits.** `WorkspaceEdit { token, encoding, files:
+  Vec<FileEdit { path, edits: Vec<LspEdit> }> }`, from rename, code
+  actions or the server (`apply_edit`). One waits at a time (`another
+  edit is being applied`); an edit answering a request whose document
+  changed since is refused (`not applied: the document changed`).
+  Files not open are opened with `Request::Open { place:
+  Place::Hidden }` (a document in no view); one that cannot be opened
+  (`hidden_open_failed`) refuses the edit with `cannot open <name>:
+  <reason>` and the documents opened for it close again. Then every
+  document is checked (read-only, overlapping edits: `the server sent
+  overlapping edits for <name>`) before any is changed, and each gets
+  one sealed transaction of its own, positions converted with
+  `clamped_char` in the edit's encoding; views, spots, marks and
+  diagnostics map through it as for any edit. Message `changed <n>
+  file(s)` with `, <m> unsaved` when more than the focused document
+  changed. Every edit with a token ends in `Request::EditDone { token,
+  result }`.
+- **`:write-all` / `:wa`** saves every modified document with a file
+  as `write` does each (formatting first where on); the others are
+  named: `<n> documents not saved: <name> …`.
+
+## Formatting
+
+Change [051](../plans/changes/051-lsp-navigation.md).
+
+- **Source.** `format` (`:format` / `:fmt`, no key) formats the
+  focused document with its language's `formatter`
+  ([config.md](config.md#languagestoml)), else the server, else `no
+  formatter for this file`; `format_selections` (`=`) asks the server
+  for each range (`the language server cannot format a range`).
+  `Request::Format { document, version, seq, text, source:
+  FormatSource }`, `Server { ranges, tab_size, insert_spaces }` from
+  the indent unit, or `External { command, args, dir }` with `%{path}`
+  replaced (`the formatter needs a file path` without one).
+- **Result.** `format_result(document, seq, Result<ChangeSet, String>,
+  now)`: applied as one sealed undo step while the document is at the
+  request's version, else `not formatted: the document changed`; an
+  identity change makes no step; an error is shown.
+- **Format on save.** `Editor::set_auto_format` sets the global
+  default, a language's `auto_format` wins. When on and a formatter is
+  there, `write`, `:write <path>`, `write-quit`, `:write-all` and the
+  quit question's save all prepare the save at once and hold it with
+  the format (one per document, a newer one replacing it). The
+  formatted text is saved when the format lands on unchanged text;
+  otherwise, on an error, or after `FORMAT_SAVE_WAIT` (5 s, through
+  `tick`) the held save goes out as prepared with the reason as
+  message. A quit asked meanwhile waits for the held saves.
 
 ## Popups
 
@@ -621,6 +717,9 @@ key bindings are in the [keymap](#keymap) section.
 | `shrink_selection` | Back to the selection the last expand replaced; without one, each range becomes the first named child inside it of the smallest node covering it. Same errors | steps |
 | `select_textobject_inner`, `select_textobject_around` | Wait for a character, then select the [text object](#text-objects) around each range; ranges without one stay, and when no range has one: `no <object> here`; another character: `unknown text object: <c>` | |
 | `hover`, `completion`, `signature_help` | The hover popup at the primary cursor; ask for completion now; ask for signature help now (the last two in insert mode only; [popups](#popups), change [050](../plans/changes/050-lsp-popups.md)) | |
+| `goto_definition`, `goto_declaration`, `goto_type_definition`, `goto_implementation`, `goto_references` | Go to the symbol's definition and kin, or pick from its references ([navigation](#navigation-and-workspace-edits), change [051](../plans/changes/051-lsp-navigation.md)) | |
+| `rename_symbol`, `code_action` | Rename the symbol in every file; pick a code action (change 051) | |
+| `format`, `format_selections` | Format the document, or each range through the server ([formatting](#formatting), change 051) | |
 | `surround_add`, `surround_delete`, `surround_replace` | Wait for a character (replace for two), then wrap each range in its pair, delete the pair around each range, or replace it with the second character's ([surround](#surround)) | delete, replace: the count-th pair |
 
 Split commands (change [039](../plans/changes/039-splits.md),
@@ -1012,6 +1111,8 @@ unless the mode is insert.
 | `quit` / `q` | With other views: close the focused one, its document staying open (change 039). On the last view: `Quit { force: false }` with nothing modified, else the quit question; `!` → `Quit { force: true }` |
 | `quit-all` / `qa` | As `quit` on the last view, whatever the views; closing the window runs it (change 039) |
 | `write-quit` / `wq` | `write`, then as `quit`; `!` forces both |
+| `write-all` / `wa` | [Save every modified document](#navigation-and-workspace-edits) with a file; `!` sets `force` (change [051](../plans/changes/051-lsp-navigation.md)) |
+| `format` / `fmt` | [Format](#formatting) the document (change 051) |
 | `log` | `Request::OpenLog` |
 | `recover` | `Request::ScanRecovery` (change [024](../plans/changes/024-crash-recovery.md)) |
 | `replace` / `s` `<d><regex><d><replacement>[<d>]` | [Replace](#search) in every range |
@@ -1064,7 +1165,10 @@ do nothing.
   `Files { root }`, `Buffers`, `Commands { count, register }`
   (change [038](../plans/changes/038-command-palette.md)), `Jumps`,
   `Marks` (change [044](../plans/changes/044-marks-and-jump-list.md)) or
-  `Projects` (change [052](../plans/changes/052-recent-projects.md)).
+  `Projects` (change [052](../plans/changes/052-recent-projects.md)),
+  `Locations { title }` or `CodeActions` (change
+  [051](../plans/changes/051-lsp-navigation.md), with `Target::Action
+  { seq, index, disabled }`).
   `Item { label, target }` with `Target::Path` (absolute),
   `Target::Document`, `Target::Command(CommandEntry { run, keys, doc
   })`, `Target::Spot(Spot)` or `Target::Project(root)`. `Items` keeps
@@ -1350,7 +1454,7 @@ until the next key completes or cancels them.
 Built-in bindings (`crates/glyph-config/src/default_keymap.toml`); a
 test checks they resolve against `Editor::with_builtin_commands()` and
 that every built-in command but `insert_register` (read by input),
-`save_selection`, `buffer_close` and `signature_help` has
+`save_selection`, `buffer_close`, `signature_help` and `format` has
 one (registry commands also run from the `:` line by name):
 
 | Mode | Keys | Command |
@@ -1389,6 +1493,9 @@ one (registry commands also run from the `:` line by name):
 | normal | `space j` / `space '` | `jump_picker` / `marks_picker` |
 | normal | `space o` | `project_picker` ([pickers](#pickers), change [052](../plans/changes/052-recent-projects.md)) |
 | normal | `space k` | `hover` ([popups](#popups), change [050](../plans/changes/050-lsp-popups.md)) |
+| normal | `g d` / `g D` / `g y` / `g i` / `g r` | `goto_definition` / `goto_declaration` / `goto_type_definition` / `goto_implementation` / `goto_references` ([navigation](#navigation-and-workspace-edits), change [051](../plans/changes/051-lsp-navigation.md), Helix's keys) |
+| normal | `space r` / `space a` | `rename_symbol` / `code_action` (change 051) |
+| normal | `=` | `format_selections` ([formatting](#formatting), change 051) |
 | normal | `g n` / `g p` | `buffer_next` / `buffer_previous` ([tabs](#tabs), change 046, Helix's keys) |
 | normal | `C-w v` / `C-w s` | `vsplit` / `hsplit` ([splits](#splits), change [039](../plans/changes/039-splits.md)); each `C-w` row also with the second key held with `C-` (`C-w C-v`) |
 | normal | `C-w q`, `C-w o`, `C-w w` | `wclose`, `wonly`, `rotate_view` |

@@ -50,6 +50,26 @@ checked and returns `PositionError` instead of panicking.
   negotiated LSP `PositionEncodingKind`. A column inside a char (a UTF-8
   continuation byte or between surrogates) is an error; LSP clamping
   rules are layered on top in S22.
+- `clamped_char(text, line, col, encoding)` (change
+  [051](../plans/changes/051-lsp-navigation.md)): the forgiving LSP
+  reading, a line past the end the text end, a column past the line's
+  end its end, a column inside a char that char's start. Columns up to
+  256 units are found by walking the line, faster than the rope's
+  unit conversions on lines of code.
+
+## Diff
+
+`diff::diff(old, new)` (change
+[051](../plans/changes/051-lsp-navigation.md)): the change from one
+text to another for formatting results, so cursors and marks stay on
+their text and the undo step is small. `similar` (Myers) compares lines
+first; each changed run of at most `CHAR_DIFF_LINES` (200) lines is
+compared again by chars, a longer one replaced whole. `DIFF_DEADLINE`
+(500 ms) caps the work, after which the runs found so far are replaced
+whole. `similar` 2.7.0 gives an insert after an equal run a wrong old
+index, so ops are placed by the end of the op before. Property test:
+the old text with the changes is the new one. A 10 000-line file with
+100 changed lines diffs in about 5 ms (`glyph-bench`, `navigation`).
 
 ## Graphemes
 

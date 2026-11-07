@@ -10,12 +10,14 @@ use crate::cursor;
 use crate::diagnostic;
 use crate::document::{LineEnding, WHOLE_FILE_LIMIT};
 use crate::error::EditorError;
+use crate::format;
 use crate::indent;
 use crate::input::INSERT_REGISTER_COMMAND;
 use crate::jump;
 use crate::layout::{Axis, Direction as ViewDirection};
 use crate::mode::Mode;
 use crate::motion;
+use crate::navigate;
 use crate::object;
 use crate::pairs;
 use crate::popup;
@@ -24,6 +26,7 @@ use crate::register::{CLIPBOARD, DEFAULT_REGISTER, SelectionTarget, is_register}
 use crate::search;
 use crate::select;
 use crate::surround;
+use crate::workspace_edit;
 
 /// Where a paste goes relative to each range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,6 +298,9 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(diagnostic::BUILTIN)
         .chain(jump::BUILTIN)
         .chain(popup::BUILTIN)
+        .chain(navigate::BUILTIN)
+        .chain(workspace_edit::BUILTIN)
+        .chain(format::BUILTIN)
 }
 
 /// One edit at the cursor position of every range, at most one per

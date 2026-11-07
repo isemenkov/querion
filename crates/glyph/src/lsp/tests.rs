@@ -34,6 +34,8 @@ struct Fixture {
     editor: Editor,
     workers: Workers<LspDone>,
     lsp: Lsp,
+    /// The requests the language servers do not take, opens aside.
+    others: Vec<Request>,
 }
 
 impl Fixture {
@@ -61,12 +63,14 @@ impl Fixture {
             .unwrap_or_else(|e| panic!("{e:?}"));
         let mut editor = Editor::with_builtin_commands();
         editor.set_languages(Languages::builtin().merged(&user));
+        editor.set_directories(dir.path().to_path_buf(), dir.path().to_path_buf());
         let workers = Workers::new(2, Arc::new(|| {})).unwrap_or_else(|e| panic!("{e}"));
         Self {
             dir,
             editor,
             workers,
             lsp: Lsp::new(Groups::default()),
+            others: Vec::new(),
         }
     }
 
@@ -79,15 +83,52 @@ impl Fixture {
         doc
     }
 
+    /// Opens are read at once, as the app reads them on a worker.
     fn requests(&mut self) {
-        for request in self.editor.take_requests() {
-            self.lsp.request(&mut self.editor, &self.workers, request);
+        loop {
+            let requests = self.editor.take_requests();
+            if requests.is_empty() {
+                return;
+            }
+            for request in requests {
+                match request {
+                    Request::Open { path, place } => match crate::file::read(&path) {
+                        Ok(loaded) => {
+                            self.editor.open_file(path, loaded.file, place);
+                        }
+                        Err(err) => {
+                            self.editor.hidden_open_failed(&path, &err.to_string());
+                        }
+                    },
+                    request @ (Request::Save { .. } | Request::Quit { .. }) => {
+                        self.others.push(request);
+                    }
+                    request => self.lsp.request(&mut self.editor, &self.workers, request),
+                }
+            }
         }
     }
 
     /// Takes results until `done` holds.
     fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
         self.until_within(LIMIT, what, done);
+    }
+
+    /// Takes results until `done` holds or `limit` passes; whether it
+    /// holds.
+    fn wait(&mut self, limit: Duration, done: impl Fn(&Self) -> bool) -> bool {
+        let deadline = Instant::now() + limit;
+        while !done(self) {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            for result in self.workers.take() {
+                self.lsp.finished(&mut self.editor, &self.workers, result);
+            }
+            self.requests();
+            thread::sleep(Duration::from_millis(5));
+        }
+        true
     }
 
     fn until_within(&mut self, limit: Duration, what: &str, done: impl Fn(&Self) -> bool) {
@@ -832,4 +873,433 @@ fn rust_analyzer_hovers_and_completes() {
         }
         fixture.requests();
     }
+}
+
+const NAVIGATING: &str = r#"{"positionEncoding":"utf-16","textDocumentSync":2,"definitionProvider":true,"referencesProvider":true,"renameProvider":true,"codeActionProvider":{"resolveProvider":true},"executeCommandProvider":{"commands":["x.apply"]},"documentFormattingProvider":true,"documentRangeFormattingProvider":true}"#;
+
+impl Fixture {
+    /// As `new`, the server offering navigation, rename, code actions
+    /// with resolve, the command `x.apply` and formatting.
+    fn navigating(name: &str, rest: &str) -> Self {
+        let caps = r#"{"positionEncoding":"utf-16","textDocumentSync":2}"#;
+        let prelude = PRELUDE.replace(caps, NAVIGATING);
+        let dir = TestDir::new(name);
+        let script = dir.path().join("server.sh");
+        fs::write(&script, format!("{prelude}{ID}{rest}")).unwrap_or_else(|e| panic!("{e}"));
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        Self::with_command(dir, &script.display().to_string())
+    }
+
+    fn navigable(&self, doc: DocumentId) -> bool {
+        self.ready()
+            && self.editor.document(doc).is_ok()
+            && self.server().features.definition
+            && self.lsp.documents.get(&doc).is_some_and(|d| d.open)
+    }
+
+    fn uri(&self, name: &str) -> String {
+        glyph_lsp::uri_from_path(&self.dir.path().join(name)).unwrap_or_default()
+    }
+
+    /// Writes the URI of `name` to the file `key` the script reads.
+    fn tell(&self, key: &str, name: &str) {
+        fs::write(self.dir.path().join(key), self.uri(name)).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    fn text_of(&self, path: &str) -> Option<String> {
+        let id = self.editor.document_at(&self.dir.path().join(path))?;
+        self.editor
+            .document(id)
+            .ok()
+            .map(|doc| doc.text().to_string())
+    }
+
+    fn picker_labels(&self) -> Vec<String> {
+        let Some(picker) = self.editor.picker() else {
+            return Vec::new();
+        };
+        (0..)
+            .map_while(|n| picker.row(n).map(|(item, _)| item.label.clone()))
+            .collect()
+    }
+}
+
+#[test]
+fn definitions_land_on_utf16_ranges_and_references_read_closed_files() {
+    let rest = r#"
+dir=$(dirname "$0")
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received"
+  id_of
+  a=$(cat "$dir/uri_a"); c=$(cat "$dir/uri_c")
+  case "$body" in
+    *'"textDocument/definition"'*) answer '[{"targetUri":"'"$a"'","targetRange":{"start":{"line":0,"character":0},"end":{"line":0,"character":9}},"targetSelectionRange":{"start":{"line":0,"character":5},"end":{"line":0,"character":6}}}]' ;;
+    *'"textDocument/references"'*) answer '[{"uri":"'"$a"'","range":{"start":{"line":1,"character":0},"end":{"line":1,"character":1}}},{"uri":"'"$c"'","range":{"start":{"line":1,"character":3},"end":{"line":1,"character":4}}},{"uri":"'"$c"'","range":{"start":{"line":1,"character":3},"end":{"line":1,"character":4}}}]' ;;
+  esac
+done
+"#;
+    let mut fixture = Fixture::navigating("lsp-goto", rest);
+    fixture.tell("uri_a", "a.rs");
+    fixture.tell("uri_c", "c.rs");
+    fs::write(fixture.dir.path().join("c.rs"), "//\n😀 b();\n").unwrap_or_else(|e| panic!("{e}"));
+    let doc = fixture.open("a.rs", "fn 😀b() {}\nb();\n");
+    fixture.until("the server", |f| f.navigable(doc));
+    fixture.at(13);
+    fixture.run("goto_definition");
+    fixture.until("the jump", |f| {
+        f.editor.focused_view().selection().primary().from() == 4
+    });
+    fixture.run("goto_references");
+    fixture.until("the picker", |f| f.editor.picker().is_some());
+    assert_eq!(
+        fixture.picker_labels(),
+        ["a.rs:2:1  b();", "c.rs:2:3  😀 b();"]
+    );
+}
+
+#[test]
+fn a_rename_edits_an_open_document_and_a_closed_file() {
+    let rest = r#"
+dir=$(dirname "$0")
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received"
+  id_of
+  a=$(cat "$dir/uri_a"); c=$(cat "$dir/uri_c"); v=$(cat "$dir/version" 2>/dev/null || echo 1)
+  case "$body" in
+    *'"textDocument/rename"'*) answer '{"documentChanges":[{"textDocument":{"uri":"'"$a"'","version":'"$v"'},"edits":[{"range":{"start":{"line":0,"character":5},"end":{"line":0,"character":6}},"newText":"z"}]},{"textDocument":{"uri":"'"$c"'","version":null},"edits":[{"range":{"start":{"line":1,"character":3},"end":{"line":1,"character":4}},"newText":"z"}]}]}' ;;
+  esac
+done
+"#;
+    let mut fixture = Fixture::navigating("lsp-rename", rest);
+    fixture.tell("uri_a", "a.rs");
+    fixture.tell("uri_c", "c.rs");
+    fs::write(fixture.dir.path().join("c.rs"), "//\n😀 b();\n").unwrap_or_else(|e| panic!("{e}"));
+    let doc = fixture.open("a.rs", "fn 😀b() {}\nb();\n");
+    fixture.until("the server", |f| f.navigable(doc));
+    fixture.at(4);
+    fixture.run("rename_symbol");
+    for key in ["backspace", "z", "ret"] {
+        let press = glyph_editor::KeyPress {
+            key: glyph_config::Key::parse(key).unwrap_or_else(|e| panic!("{e}")),
+            fallback: None,
+            text: (key == "z").then(|| "z".to_owned()),
+        };
+        fixture
+            .editor
+            .key(&press, Instant::now())
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    fixture.requests();
+    fixture.until("the rename", |f| {
+        f.text_of("c.rs").is_some_and(|t| t.contains('z'))
+    });
+    assert_eq!(
+        fixture.text_of("a.rs").as_deref(),
+        Some("fn 😀z() {}\nb();\n")
+    );
+    assert_eq!(fixture.text_of("c.rs").as_deref(), Some("//\n😀 z();\n"));
+    assert_eq!(fixture.editor.message(), Some("changed 2 files, 2 unsaved"));
+    assert_eq!(fixture.file("c.rs"), "//\n😀 b();\n");
+    fs::write(fixture.dir.path().join("version"), "99").unwrap_or_else(|e| panic!("{e}"));
+    fixture.at(4);
+    fixture.run("rename_symbol");
+    let typed_q = glyph_editor::KeyPress {
+        text: Some("q".to_owned()),
+        ..glyph_editor::KeyPress::new(glyph_config::Key::new(
+            glyph_config::KeyCode::Char('q'),
+            glyph_config::Modifiers::NONE,
+        ))
+    };
+    fixture
+        .editor
+        .key(&typed_q, Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let enter = glyph_editor::KeyPress::new(glyph_config::Key::new(
+        glyph_config::KeyCode::Enter,
+        glyph_config::Modifiers::NONE,
+    ));
+    fixture
+        .editor
+        .key(&enter, Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    fixture.requests();
+    fixture.until("the refusal", |f| {
+        f.editor
+            .message()
+            .is_some_and(|m| m.contains("changed since the server made this edit"))
+    });
+    assert_eq!(
+        fixture.editor.message(),
+        Some("a.rs changed since the server made this edit")
+    );
+    assert_eq!(
+        fixture.text_of("a.rs").as_deref(),
+        Some("fn 😀z() {}\nb();\n")
+    );
+}
+
+#[test]
+fn a_code_action_resolves_runs_its_command_and_the_server_edit_is_answered() {
+    let rest = r#"
+dir=$(dirname "$0")
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received"
+  id_of
+  a=$(cat "$dir/uri_a")
+  case "$body" in
+    *'"textDocument/codeAction"'*) answer '[{"title":"Run","command":"x.run"},{"title":"Fix","isPreferred":true,"data":{"n":[1, 2]}}]' ;;
+    *'"codeAction/resolve"'*) answer '{"title":"Fix","edit":{"changes":{"'"$a"'":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"// fixed\n"}]}},"command":{"title":"Apply","command":"x.apply","arguments":[7]}}' ;;
+    *'"workspace/executeCommand"'*)
+      answer 'null'
+      send '{"jsonrpc":"2.0","id":"ae1","method":"workspace/applyEdit","params":{"edit":{"changes":{"'"$a"'":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"// applied\n"}]}}}}' ;;
+  esac
+done
+"#;
+    let mut fixture = Fixture::navigating("lsp-actions", rest);
+    fixture.tell("uri_a", "a.rs");
+    let doc = fixture.open("a.rs", "fn a() {}\n");
+    fixture.until("the server", |f| f.navigable(doc));
+    fixture.at(3);
+    fixture.run("code_action");
+    fixture.until("the actions", |f| f.editor.picker().is_some());
+    assert_eq!(fixture.picker_labels(), ["Fix", "Run"]);
+    let enter = glyph_editor::KeyPress::new(glyph_config::Key::new(
+        glyph_config::KeyCode::Enter,
+        glyph_config::Modifiers::NONE,
+    ));
+    fixture
+        .editor
+        .key(&enter, Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    fixture.requests();
+    fixture.until("the answer to applyEdit", |f| {
+        f.file("received").contains(r#""id":"ae1""#)
+    });
+    assert_eq!(
+        fixture.text_of("a.rs").as_deref(),
+        Some("// applied\n// fixed\nfn a() {}\n")
+    );
+    let received = fixture.file("received");
+    assert!(
+        received.contains(r#""params":{"title":"Fix","isPreferred":true,"data":{"n":[1, 2]}}"#),
+        "{received}"
+    );
+    assert!(
+        received.contains(r#""params":{"command":"x.apply","arguments":[7]}"#),
+        "{received}"
+    );
+    assert!(
+        received.contains(r#""id":"ae1","result":{"applied":true}"#),
+        "{received}"
+    );
+    fixture.run("code_action");
+    fixture.until("the actions", |f| f.editor.picker().is_some());
+    let down = glyph_editor::KeyPress::new(glyph_config::Key::new(
+        glyph_config::KeyCode::Down,
+        glyph_config::Modifiers::NONE,
+    ));
+    for press in [&down, &enter] {
+        fixture
+            .editor
+            .key(press, Instant::now())
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    fixture.requests();
+    fixture.until("the message", |f| f.editor.message().is_some());
+    assert_eq!(fixture.editor.message(), Some("x.run is not supported"));
+}
+
+#[test]
+fn formatting_answers_are_diffed_and_ranges_gathered() {
+    let rest = r#"
+dir=$(dirname "$0")
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received"
+  id_of
+  case "$body" in
+    *'"textDocument/formatting"'*) answer '[{"range":{"start":{"line":0,"character":0},"end":{"line":2,"character":0}},"newText":"fn a() {\n    1\n}\n"}]' ;;
+    *'"textDocument/rangeFormatting"'*'"line":0'*) answer '[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"A"}]' ;;
+    *'"textDocument/rangeFormatting"'*) answer '[{"range":{"start":{"line":2,"character":0},"end":{"line":2,"character":0}},"newText":"C"}]' ;;
+  esac
+done
+"#;
+    let mut fixture = Fixture::navigating("lsp-format", rest);
+    let doc = fixture.open("a.rs", "fn a() {\n1}\n");
+    fixture.until("the server", |f| f.navigable(doc));
+    fixture
+        .editor
+        .run_typed("format", Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    fixture.requests();
+    fixture.until("the format", |f| f.text().contains("    1"));
+    assert_eq!(fixture.text(), "fn a() {\n    1\n}\n");
+    let view = fixture.editor.focused();
+    let ranges = glyph_core::Selection::new(
+        vec![glyph_core::Range::new(0, 2), glyph_core::Range::new(15, 16)],
+        0,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    fixture
+        .editor
+        .set_selection(view, ranges)
+        .unwrap_or_else(|e| panic!("{e}"));
+    fixture.run("format_selections");
+    fixture.until("the ranges", |f| f.text().contains('C'));
+    assert_eq!(fixture.text(), "Afn a() {\n    1\nC}\n");
+}
+
+#[test]
+fn format_on_save_saves_unformatted_when_the_server_never_answers() {
+    let rest = "
+while recv; do :; done
+";
+    let mut fixture = Fixture::navigating("lsp-format-wait", rest);
+    fixture.editor.set_auto_format(true);
+    let doc = fixture.open("a.rs", "fn a(){}\n");
+    fixture.until("the server", |f| f.navigable(doc));
+    let now = Instant::now();
+    fixture
+        .editor
+        .run_typed("write", now)
+        .unwrap_or_else(|e| panic!("{e}"));
+    fixture.requests();
+    assert_eq!(fixture.others, []);
+    fixture.editor.tick(now + glyph_editor::FORMAT_SAVE_WAIT);
+    fixture.requests();
+    assert!(matches!(
+        fixture.others.as_slice(),
+        [Request::Save { document, text, .. }] if *document == doc && *text == "fn a(){}\n"
+    ));
+}
+
+#[test]
+fn an_external_formatter_formats_with_the_path() {
+    let dir = TestDir::new("lsp-external-format");
+    let script = dir.path().join("fmt.sh");
+    fs::write(&script, "#!/bin/sh\ntr a-z A-Z; printf '%s\\n' \"$1\"\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let source = format!(
+        "[[language]]\nname = \"rust\"\ngrammar = \"rust\"\nfile-types = [\"rs\"]\nformatter = {{ command = {:?}, args = [\"%{{path}}\"] }}\n",
+        script.display().to_string()
+    );
+    let user = Languages::parse(&source, Path::new("languages.toml"), &["rust"])
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let mut fixture = Fixture::with_command(dir, "glyph-no-server");
+    fixture
+        .editor
+        .set_languages(Languages::builtin().merged(&user));
+    fixture.open("a.rs", "ab\n");
+    fixture
+        .editor
+        .run_typed("format", Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    fixture.requests();
+    let path = fixture.dir.path().join("a.rs").display().to_string();
+    fixture.until("the formatter", |f| f.text().starts_with("AB"));
+    assert_eq!(fixture.text(), format!("AB\n{path}\n"));
+}
+
+#[test]
+fn rust_analyzer_goes_to_a_definition_renames_and_formats() {
+    let dir = TestDir::new("lsp-ra-navigate");
+    fs::create_dir_all(dir.path().join("src")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        dir.path().join("src/lib.rs"),
+        "pub fn helper() -> u32 {\n    1\n}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let text = "fn main() {\n    let _ = probe::helper();\n}\n";
+    fs::write(dir.path().join("src/main.rs"), text).unwrap_or_else(|e| panic!("{e}"));
+    let mut fixture = Fixture::with_args(dir, "rust-analyzer", "");
+    let doc = fixture.open("src/main.rs", text);
+    fixture.until_within(Duration::from_secs(60), "the server", |f| {
+        f.ready()
+            && f.server().features.definition
+            && f.lsp.documents.get(&doc).is_some_and(|d| d.open)
+    });
+    let call = text.find("helper").unwrap_or_default() + 1;
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let lib = fixture.dir.path().join("src/lib.rs");
+    let in_lib = |f: &Fixture| f.editor.focused_document().path() == Some(lib.as_path());
+    while !in_lib(&fixture) {
+        assert!(Instant::now() < deadline, "no definition");
+        fixture.editor.set_message("");
+        fixture.at(call);
+        fixture.run("goto_definition");
+        fixture.wait(Duration::from_secs(5), |f| {
+            in_lib(f) || f.editor.message() != Some("")
+        });
+        thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(
+        fixture.editor.focused_view().selection().primary().from(),
+        7
+    );
+    let lib_doc = fixture.editor.focused_view().document();
+    fixture.until_within(Duration::from_secs(30), "lib.rs synced", |f| {
+        f.lsp.documents.get(&lib_doc).is_some_and(|d| d.open)
+    });
+    fixture.run("rename_symbol");
+    fixture.until_within(Duration::from_secs(30), "the prompt", |f| {
+        f.editor.prompt().is_some()
+    });
+    assert_eq!(
+        fixture.editor.prompt().map(|p| p.input().to_owned()),
+        Some("helper".to_owned())
+    );
+    for c in "2".chars() {
+        fixture
+            .editor
+            .insert_text(&c.to_string(), Instant::now())
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let enter = glyph_editor::KeyPress::new(glyph_config::Key::new(
+        glyph_config::KeyCode::Enter,
+        glyph_config::Modifiers::NONE,
+    ));
+    fixture
+        .editor
+        .key(&enter, Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    fixture.requests();
+    fixture.until_within(Duration::from_secs(60), "the rename", |f| {
+        f.text_of("src/main.rs")
+            .is_some_and(|t| t.contains("helper2"))
+    });
+    assert!(
+        fixture
+            .text_of("src/lib.rs")
+            .is_some_and(|t| t.contains("pub fn helper2"))
+    );
+    let view = fixture.editor.focused();
+    let len = fixture.editor.focused_document().text().len_chars();
+    let squash = glyph_core::Transaction::new(
+        glyph_core::ChangeSet::from_edits(
+            len,
+            [glyph_core::Edit::insert(len, "pub fn   other( )->u32{2}\n")],
+        )
+        .unwrap_or_else(|e| panic!("{e}")),
+    );
+    fixture
+        .editor
+        .apply(view, &squash, Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    fixture.requests();
+    let formatted = "pub fn helper2() -> u32 {\n    1\n}\npub fn other() -> u32 {\n    2\n}\n";
+    fixture
+        .editor
+        .run_typed("format", Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    fixture.requests();
+    fixture.until_within(Duration::from_secs(60), "the format", |f| {
+        f.text_of("src/lib.rs").as_deref() == Some(formatted)
+    });
 }

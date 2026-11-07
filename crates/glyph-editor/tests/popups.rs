@@ -18,6 +18,7 @@ fn features() -> ServerFeatures {
         completion: Some(vec![".".to_owned()]),
         resolve: true,
         signature: Some((vec!["(".to_owned()], vec![")".to_owned()])),
+        ..ServerFeatures::default()
     }
 }
 

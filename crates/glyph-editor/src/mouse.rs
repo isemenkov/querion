@@ -69,7 +69,7 @@ enum From {
 
 /// The run of the word class under `pos` on its line, `w`'s inner word;
 /// `None` on a line break and at the text end.
-fn word_at(text: RopeSlice<'_>, pos: usize) -> Option<Range> {
+pub(crate) fn word_at(text: RopeSlice<'_>, pos: usize) -> Option<Range> {
     let (class, _) = motion::step(text, pos, glyph_core::Direction::Forward)?;
     if class == Class::Break {
         return None;

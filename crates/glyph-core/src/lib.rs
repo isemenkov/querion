@@ -1,4 +1,5 @@
 pub mod change;
+pub mod diff;
 pub mod grapheme;
 pub mod history;
 pub mod position;

@@ -46,6 +46,10 @@ pub enum PickerKind {
     Marks,
     /// The recent projects, newest first.
     Projects,
+    /// Places a language server named: definitions, references, ….
+    Locations { title: &'static str },
+    /// The language server's code actions, the preferred ones first.
+    CodeActions,
 }
 
 /// What choosing an item opens.
@@ -59,6 +63,13 @@ pub enum Target {
     Spot(Spot),
     /// A recent project's root, to start a Glyph in.
     Project(PathBuf),
+    /// Code action `index` of the list asked for with `seq`; a disabled
+    /// one says why instead.
+    Action {
+        seq: u64,
+        index: usize,
+        disabled: Option<String>,
+    },
 }
 
 /// A command palette row beside its label.
@@ -166,7 +177,9 @@ pub fn rank(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> Ranked
         PickerKind::Buffers
         | PickerKind::Commands { .. }
         | PickerKind::Jumps
-        | PickerKind::Marks => Config::DEFAULT,
+        | PickerKind::Marks
+        | PickerKind::Locations { .. }
+        | PickerKind::CodeActions => Config::DEFAULT,
     };
     let mut matcher = Matcher::new(config);
     let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);

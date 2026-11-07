@@ -40,7 +40,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 15] = [
+const TYPED: [TypedCommand; 17] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -58,6 +58,24 @@ const TYPED: [TypedCommand; 15] = [
         bang: true,
         delimited: false,
         run: write,
+    },
+    TypedCommand {
+        name: "write-all",
+        aliases: &["wa"],
+        doc: "Save every modified document with a file; ! saves over files changed on disk.",
+        args: ArgKind::None,
+        bang: true,
+        delimited: false,
+        run: write_all,
+    },
+    TypedCommand {
+        name: "format",
+        aliases: &["fmt"],
+        doc: "Format the document with its language's formatter or its language server.",
+        args: ArgKind::None,
+        bang: false,
+        delimited: false,
+        run: format,
     },
     TypedCommand {
         name: "vsplit",
@@ -282,6 +300,19 @@ fn write(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     ctx.save(line.argument.map(PathBuf::from), line.bang)
 }
 
+#[allow(clippy::unnecessary_wraps)]
+fn write_all(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+    let now = ctx.now();
+    ctx.editor_mut().write_all(line.bang, now);
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn format(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().format_focused(false);
+    Ok(())
+}
+
 /// Closes the focused view while there are others; quits on the last.
 fn quit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     if ctx.editor().views().nth(1).is_some() {
@@ -307,7 +338,7 @@ fn write_quit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> 
         let view = ctx.editor().focused();
         return ctx.editor_mut().close_view(view);
     }
-    ctx.request(Request::Quit { force: line.bang });
+    ctx.editor_mut().quit_after_saves(line.bang);
     Ok(())
 }
 

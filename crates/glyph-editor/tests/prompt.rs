@@ -323,6 +323,8 @@ fn tab_completes_the_common_prefix_then_cycles() {
     key(&mut editor, "tab");
     assert_eq!(input(&editor).0, "write");
     key(&mut editor, "tab");
+    assert_eq!(input(&editor).0, "write-all");
+    key(&mut editor, "tab");
     assert_eq!(input(&editor).0, "write-quit");
     key(&mut editor, "C-u");
     type_text(&mut editor, "wr");
@@ -342,7 +344,7 @@ fn completion_lists_typed_and_registered_commands() {
     key(&mut editor, "tab");
     assert_eq!(input(&editor).0, "goto");
     key(&mut editor, "tab");
-    assert_eq!(input(&editor).0, "goto_file_start");
+    assert_eq!(input(&editor).0, "goto_declaration");
 }
 
 #[test]

@@ -32,6 +32,7 @@ use crate::keymap::Keymap;
 use crate::layout::{Axis, Direction, Layout};
 use crate::mode::Mode;
 use crate::mouse::Drag;
+use crate::navigate::Asks;
 use crate::pairs;
 use crate::picker::{
     CommandEntry, Item, Items, KeyResult, Picker, PickerId, PickerKind, Ranked, Run, Target,
@@ -118,6 +119,18 @@ pub(crate) struct PendingJump {
     pub(crate) view: ViewId,
     pub(crate) path: PathBuf,
     pub(crate) selection: Selection,
+    /// For a spot known by its line alone: lands at that line's start.
+    pub(crate) line: Option<usize>,
+}
+
+impl PendingJump {
+    /// The selection to land in `text`, the opened document's.
+    pub(crate) fn landing(&self, text: RopeSlice<'_>) -> Selection {
+        match self.line {
+            Some(line) => Selection::point(text.line_to_char(line.min(text.len_lines() - 1))),
+            None => self.selection.clone(),
+        }
+    }
 }
 
 impl Waiting {
@@ -136,6 +149,7 @@ impl Waiting {
 /// view's document exists and its selection fits the text. The layout's
 /// leaves are the views.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Editor {
     pub(crate) documents: BTreeMap<DocumentId, Document>,
     pub(crate) views: BTreeMap<ViewId, View>,
@@ -155,7 +169,7 @@ pub struct Editor {
     /// The picker rows the layout has room for.
     picker_height: usize,
     /// The working directory buffer labels are relative to.
-    working_dir: PathBuf,
+    pub(crate) working_dir: PathBuf,
     /// The directory the file picker lists.
     pub(crate) project_root: PathBuf,
     /// Shown as `~` in project labels.
@@ -199,6 +213,9 @@ pub struct Editor {
     /// The pointer press a drag extends from.
     pub(crate) drag: Option<Drag>,
     pub(crate) dashboard: Option<Shown>,
+    pub(crate) asks: Asks,
+    /// Whether saving formats first in a language that does not say.
+    pub(crate) auto_format: bool,
     highlighted: RefCell<Option<Highlighted>>,
     next_document: u32,
     pub(crate) next_view: u32,
@@ -268,6 +285,8 @@ impl Editor {
             restoring: Restoring::default(),
             drag: None,
             dashboard: None,
+            asks: Asks::default(),
+            auto_format: false,
             highlighted: RefCell::new(None),
             next_document: 1,
             next_view: 1,
@@ -385,6 +404,12 @@ impl Editor {
             .insert(id, Document::from_file(file, Some(path)));
         self.pick_language(id);
         self.reopen_spots(id);
+        if place == Place::Hidden {
+            if let Some(path) = self.documents.get(&id).and_then(|doc| doc.path.clone()) {
+                self.hidden_opened(id, &path, true);
+            }
+            return id;
+        }
         if place == Place::Restored {
             self.fill_restored(id);
             return id;
@@ -393,7 +418,8 @@ impl Editor {
             self.set_message(err.to_string());
         }
         if let Some(landing) = landing {
-            self.land_spot(self.focused, &landing.selection);
+            let selection = landing.landing(self.documents[&id].rope.slice(..));
+            self.land_spot(self.focused, &selection);
         }
         id
     }
@@ -428,6 +454,11 @@ impl Editor {
                 self.show(id, push);
             }
             Place::Restored => self.fill_restored(id),
+            Place::Hidden => {
+                if let Some(path) = self.documents.get(&id).and_then(|doc| doc.path.clone()) {
+                    self.hidden_opened(id, &path, false);
+                }
+            }
         }
         Ok(())
     }
@@ -513,7 +544,7 @@ impl Editor {
             self.requests.push(Request::LanguageServer {
                 document: id,
                 path,
-                language,
+                language: Box::new(language),
             });
         }
     }
@@ -569,7 +600,7 @@ impl Editor {
     }
 
     /// Moves the spots on the document through `changes` to its text.
-    fn map_spots(&mut self, document: DocumentId, changes: &ChangeSet) {
+    pub(crate) fn map_spots(&mut self, document: DocumentId, changes: &ChangeSet) {
         if changes.is_identity() {
             return;
         }
@@ -667,23 +698,20 @@ impl Editor {
         let id = match &spot.at {
             Where::Open(id) if self.documents.contains_key(id) => *id,
             Where::Open(_) => return Ok(()),
-            Where::Closed { path, .. } => {
+            Where::Closed { path, line, .. } => {
                 if let Some(id) = self.document_at(path) {
                     id
-                } else if self.restoring.contains(path) {
-                    self.pending_jump = Some(PendingJump {
-                        view: self.focused,
-                        path: path.clone(),
-                        selection: spot.selection,
-                    });
-                    return Ok(());
                 } else {
+                    let line = (spot.selection == Selection::point(0)).then_some(*line);
                     let path = path.clone();
-                    self.open_path(path.clone(), Place::Focused)?;
+                    if !self.restoring.contains(&path) {
+                        self.open_path(path.clone(), Place::Focused)?;
+                    }
                     self.pending_jump = Some(PendingJump {
                         view: self.focused,
                         path,
                         selection: spot.selection,
+                        line,
                     });
                     return Ok(());
                 }
@@ -1516,7 +1544,12 @@ impl Editor {
     }
 
     /// Opens a picker in place of any open prompt; nothing in insert mode.
-    fn open_picker(&mut self, kind: PickerKind, items: Items, walking: bool) -> Option<PickerId> {
+    pub(crate) fn open_picker(
+        &mut self,
+        kind: PickerKind,
+        items: Items,
+        walking: bool,
+    ) -> Option<PickerId> {
         if self.mode == Mode::Insert {
             return None;
         }
@@ -1640,7 +1673,16 @@ impl Editor {
             .map_or_else(|| doc.name(), |path| self.relative(path))
     }
 
-    fn relative(&self, path: &Path) -> String {
+    /// The document's path relative to the working directory, or its
+    /// name without one.
+    pub(crate) fn document_label(&self, document: DocumentId) -> String {
+        self.documents
+            .get(&document)
+            .map(|doc| self.document_name(doc))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn relative(&self, path: &Path) -> String {
         path.strip_prefix(&self.working_dir)
             .unwrap_or(path)
             .display()
@@ -1843,7 +1885,11 @@ impl Editor {
             .selected()
             .and_then(|n| picker.row(n))
             .map(|(item, _)| item.label.clone());
-        if matches!(target, Target::Command(_) | Target::Project(_)) && place != Place::Focused {
+        if matches!(
+            target,
+            Target::Command(_) | Target::Project(_) | Target::Action { .. }
+        ) && place != Place::Focused
+        {
             return Ok(());
         }
         let (count, register) = match *picker.kind() {
@@ -1852,7 +1898,9 @@ impl Editor {
             | PickerKind::Buffers
             | PickerKind::Jumps
             | PickerKind::Marks
-            | PickerKind::Projects => (None, None),
+            | PickerKind::Projects
+            | PickerKind::Locations { .. }
+            | PickerKind::CodeActions => (None, None),
         };
         match target {
             Target::Command(entry) => {
@@ -1883,6 +1931,15 @@ impl Editor {
             Target::Project(root) => {
                 self.close_picker();
                 self.requests.push(Request::OpenProject { root });
+                return Ok(());
+            }
+            Target::Action {
+                seq,
+                index,
+                disabled,
+            } => {
+                self.close_picker();
+                self.choose_action(seq, index, disabled);
                 return Ok(());
             }
             Target::Spot(spot) => {
@@ -1992,6 +2049,7 @@ impl Editor {
                 view: self.focused,
                 path,
                 selection: Selection::point(0),
+                line: None,
             });
             return Ok(());
         }
@@ -2380,9 +2438,10 @@ impl Editor {
         }
         if let Some(kind) = self.prompt.as_ref().map(|prompt| prompt.kind().clone()) {
             return match kind {
-                PromptKind::Command | PromptKind::Search(_) | PromptKind::SurroundTag(_) => {
-                    self.line_key(press, now)
-                }
+                PromptKind::Command
+                | PromptKind::Search(_)
+                | PromptKind::SurroundTag(_)
+                | PromptKind::Rename => self.line_key(press, now),
                 PromptKind::Quit { save } => self.quit_key(press, save),
                 PromptKind::Recover => {
                     self.recover_key(press);
@@ -2641,12 +2700,14 @@ impl Editor {
             PromptKind::Command
             | PromptKind::Quit { .. }
             | PromptKind::Recover
-            | PromptKind::SurroundTag(_) => None,
+            | PromptKind::SurroundTag(_)
+            | PromptKind::Rename => None,
         };
         let tag = match *prompt.kind() {
             PromptKind::SurroundTag(action) => Some(action),
             _ => None,
         };
+        let rename = *prompt.kind() == PromptKind::Rename;
         let history = if search.is_some() {
             search_history
         } else {
@@ -2658,6 +2719,10 @@ impl Editor {
             KeyCode::Enter if plain => {
                 let line = prompt.input().to_owned();
                 self.prompt = None;
+                if rename {
+                    self.accept_rename(&line);
+                    return Some(Ok(()));
+                }
                 if let Some(action) = tag {
                     return Some(self.accept_tag(action, &line, now));
                 }
@@ -2681,7 +2746,7 @@ impl Editor {
             KeyCode::Char('e') if ctrl => prompt.end(),
             KeyCode::Char('u') if ctrl => prompt.clear_to_start(),
             KeyCode::Char('w') if ctrl => prompt.delete_word_back(),
-            KeyCode::Up | KeyCode::Down | KeyCode::Tab if tag.is_some() => {}
+            KeyCode::Up | KeyCode::Down | KeyCode::Tab if tag.is_some() || rename => {}
             KeyCode::Up if plain => prompt.browse(history, true),
             KeyCode::Down if plain => prompt.browse(history, false),
             KeyCode::Tab if search.is_some() => {}
@@ -2741,12 +2806,12 @@ impl Editor {
             if let Some(yes) = answer(key) {
                 self.prompt = None;
                 if yes {
+                    let now = Instant::now();
                     for document in self.modified_documents() {
-                        let request = self.save_request(document, None, false)?;
-                        self.request(request);
+                        self.save_document(document, None, false, now)?;
                     }
                 }
-                self.request(Request::Quit { force: !yes });
+                self.quit_after_saves(!yes);
                 return Ok(());
             }
         }
@@ -2879,7 +2944,10 @@ impl Editor {
         if let Some(prompt) = &mut self.prompt {
             let line = matches!(
                 prompt.kind(),
-                PromptKind::Command | PromptKind::Search(_) | PromptKind::SurroundTag(_)
+                PromptKind::Command
+                    | PromptKind::Search(_)
+                    | PromptKind::SurroundTag(_)
+                    | PromptKind::Rename
             );
             let typed = line && printable(Some(text)).is_some();
             if typed {
@@ -3186,7 +3254,7 @@ impl Editor {
     }
 
     /// Puts the view's cursors back into the model of the mode.
-    fn settle_view(&mut self, id: ViewId) {
+    pub(crate) fn settle_view(&mut self, id: ViewId) {
         let Some(view) = self.views.get(&id) else {
             return;
         };
@@ -3260,7 +3328,13 @@ impl Editor {
     /// After `changes` went into the document's rope: gives `view` its
     /// selection and scrolls it to its cursor, maps the other views on the
     /// document and keeps their top line, raises the version.
-    fn land(&mut self, view: ViewId, document: DocumentId, changes: &ChangeSet, after: Selection) {
+    pub(crate) fn land(
+        &mut self,
+        view: ViewId,
+        document: DocumentId,
+        changes: &ChangeSet,
+        after: Selection,
+    ) {
         self.popups_land(view, document, changes);
         let last = self
             .documents

@@ -63,6 +63,8 @@ pub enum PromptKind {
     Recover,
     /// The tag of a surround command: its name and attributes.
     SurroundTag(TagAction),
+    /// The new name of the symbol `rename_symbol` renames.
+    Rename,
 }
 
 /// One line of input read in the minibuffer: a label, the text typed after

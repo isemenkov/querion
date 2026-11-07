@@ -12,18 +12,23 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use glyph_config::{Language, LanguageServer};
-use glyph_core::position::{Encoding, line_content_len};
-use glyph_core::{Rope, RopeSlice};
+use glyph_core::position::{Encoding, LineCol, clamped_char};
+use glyph_core::{ChangeSet, Edit, Rope, RopeSlice, diff};
 use glyph_editor::completion::TextEdit as ItemEdit;
 use glyph_editor::signature::{Parameter, ParameterLabel, Signature, SignatureHelp};
 use glyph_editor::{
-    CompletionItem, CompletionTrigger, Diagnostic, Doc as PopupDoc, DocumentId, Editor, Request,
-    ServerFeatures, Severity, SignatureTrigger, TextChange,
+    ActionRow, CompletionItem, CompletionTrigger, Diagnostic, Doc as PopupDoc, DocumentId, Editor,
+    FileEdit, FormatSource, GotoKind, Location as NavLocation, LspEdit, Prepared, Request,
+    ServerFeatures, Severity, SignatureTrigger, TextChange, WHOLE_FILE_LIMIT,
+    WorkspaceEdit as EditorEdit,
 };
-use glyph_lsp::protocol::{self, CompletionTextEdit, Documentation};
+use glyph_lsp::protocol::{
+    self, CodeActionItem, CompletionTextEdit, DocumentChange, Documentation, FormattingOptions, Id,
+    RawJson,
+};
 use glyph_lsp::{
-    Client, Event, Features, Framer, Init, Level, Markup, Position, PositionEncoding, RequestId,
-    Sync,
+    Client, Event, Features, Framer, Goto, Init, Level, Markup, Position, PositionEncoding,
+    RequestId, Sync,
 };
 use log::{debug, info, log, warn};
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -55,13 +60,13 @@ const MARKER_STOP: &str = ".git";
 pub(crate) struct Groups(Arc<Mutex<BTreeSet<i32>>>);
 
 impl Groups {
-    fn add(&self, pid: i32) {
+    pub(crate) fn add(&self, pid: i32) {
         if let Ok(mut groups) = self.0.lock() {
             groups.insert(pid);
         }
     }
 
-    fn remove(&self, pid: i32) {
+    pub(crate) fn remove(&self, pid: i32) {
         if let Ok(mut groups) = self.0.lock() {
             groups.remove(&pid);
         }
@@ -83,7 +88,7 @@ impl Groups {
     }
 
     #[cfg(test)]
-    fn pids(&self) -> Vec<i32> {
+    pub(crate) fn pids(&self) -> Vec<i32> {
         self.0
             .lock()
             .map(|groups| groups.iter().copied().collect())
@@ -161,6 +166,54 @@ enum Command {
         trigger: glyph_lsp::SignatureTrigger,
         retrigger: bool,
     },
+    Goto {
+        document: DocumentId,
+        uri: String,
+        seq: u64,
+        kind: GotoKind,
+        position: Position,
+    },
+    PrepareRename {
+        document: DocumentId,
+        uri: String,
+        seq: u64,
+        position: Position,
+        text: Rope,
+    },
+    Rename {
+        document: DocumentId,
+        uri: String,
+        seq: u64,
+        position: Position,
+        new_name: String,
+    },
+    CodeActions {
+        document: DocumentId,
+        uri: String,
+        seq: u64,
+        range: glyph_lsp::Range,
+    },
+    ChooseAction {
+        document: DocumentId,
+        seq: u64,
+        index: usize,
+    },
+    Execute {
+        document: DocumentId,
+        command: protocol::Command,
+    },
+    Format {
+        document: DocumentId,
+        uri: String,
+        seq: u64,
+        text: Rope,
+        ranges: Option<Vec<glyph_lsp::Range>>,
+        options: FormattingOptions,
+    },
+    AnswerApplyEdit {
+        id: Id,
+        result: Result<(), String>,
+    },
     Shutdown,
 }
 
@@ -190,6 +243,46 @@ pub(crate) enum Answer {
         seq: u64,
         help: Option<SignatureHelp>,
     },
+    Locations {
+        seq: u64,
+        result: Result<Vec<protocol::Location>, String>,
+    },
+    Prepared {
+        seq: u64,
+        result: Result<Option<Prepared>, String>,
+    },
+    Renamed {
+        seq: u64,
+        result: Result<Option<protocol::WorkspaceEdit>, String>,
+    },
+    Actions {
+        seq: u64,
+        result: Result<Vec<ActionRow>, String>,
+    },
+    /// The chosen code action's edit and command, resolved.
+    Chosen {
+        seq: u64,
+        result: Result<(Option<protocol::WorkspaceEdit>, Option<protocol::Command>), String>,
+    },
+    Executed {
+        result: Result<(), String>,
+    },
+    Formatted {
+        document: DocumentId,
+        seq: u64,
+        result: Result<ChangeSet, String>,
+    },
+}
+
+/// What to do once the editor applied or refused a workspace edit.
+#[derive(Debug)]
+struct Follow {
+    key: ServerKey,
+    generation: u64,
+    /// A `workspace/applyEdit` to answer.
+    apply: Option<Id>,
+    /// A code action's command to run after its edit.
+    command: Option<(DocumentId, protocol::Command)>,
 }
 
 /// How a server's task ended.
@@ -226,6 +319,17 @@ pub(crate) enum LspDone {
         generation: u64,
         ended: Ended,
     },
+    /// The locations of a go-to answer, files read where needed.
+    Located {
+        seq: u64,
+        locations: Vec<NavLocation>,
+    },
+    /// An external formatter's answer.
+    Formatted {
+        document: DocumentId,
+        seq: u64,
+        result: Result<ChangeSet, String>,
+    },
 }
 
 #[derive(Debug)]
@@ -245,6 +349,8 @@ struct Server {
     config: LanguageServer,
     /// What the running server answers, from its handshake.
     features: ServerFeatures,
+    /// The commands `workspace/executeCommand` runs there.
+    commands: Vec<String>,
     generation: u64,
     state: State,
     crashes: VecDeque<Instant>,
@@ -259,6 +365,8 @@ struct Doc {
     language: String,
     /// The version of the last `didOpen` or `didChange`.
     version: i32,
+    /// The editor's version of the text the server has.
+    editor_version: u64,
     open: bool,
 }
 
@@ -269,6 +377,8 @@ pub(crate) struct Lsp {
     documents: BTreeMap<DocumentId, Doc>,
     groups: Groups,
     quitting: bool,
+    follows: BTreeMap<u64, Follow>,
+    next_token: u64,
 }
 
 impl Lsp {
@@ -298,7 +408,7 @@ impl Lsp {
                         T::from(LspDone::Root {
                             document,
                             path: job_path,
-                            language,
+                            language: *language,
                             root,
                         })
                     },
@@ -323,10 +433,10 @@ impl Lsp {
             }
             Request::DidChange {
                 document,
+                version,
                 changes,
                 text,
-                ..
-            } => self.change(document, changes, text),
+            } => self.change(document, version, changes, text),
             Request::DidSave { document } => {
                 if let Some(doc) = self.documents.get(&document).filter(|doc| doc.open) {
                     let uri = doc.uri.clone();
@@ -351,7 +461,203 @@ impl Lsp {
                 };
                 self.restart(editor, workers, &key);
             }
+            request @ (Request::Goto { .. }
+            | Request::PrepareRename { .. }
+            | Request::Rename { .. }
+            | Request::CodeActions { .. }
+            | Request::ChooseAction { .. }) => self.edit_request(editor, request),
+            Request::Format {
+                document,
+                seq,
+                text,
+                source,
+                ..
+            } => self.format(workers, document, seq, text, source),
+            Request::EditDone { token, result } => self.edit_done(editor, token, &result),
             _ => {}
+        }
+    }
+
+    /// A navigation, rename or code action request, sent to the
+    /// document's server.
+    fn edit_request(&self, editor: &Editor, request: Request) {
+        match request {
+            Request::Goto {
+                document,
+                seq,
+                kind,
+                position,
+                ..
+            } => self.ask(document, |uri| Command::Goto {
+                document,
+                uri,
+                seq,
+                kind,
+                position: lsp_position(position.line, position.col),
+            }),
+            Request::PrepareRename {
+                document,
+                seq,
+                position,
+                ..
+            } => {
+                let Ok(text) = editor.document(document).map(|doc| doc.text().clone()) else {
+                    return;
+                };
+                self.ask(document, |uri| Command::PrepareRename {
+                    document,
+                    uri,
+                    seq,
+                    position: lsp_position(position.line, position.col),
+                    text,
+                });
+            }
+            Request::Rename {
+                document,
+                seq,
+                position,
+                new_name,
+                ..
+            } => self.ask(document, |uri| Command::Rename {
+                document,
+                uri,
+                seq,
+                position: lsp_position(position.line, position.col),
+                new_name,
+            }),
+            Request::CodeActions {
+                document,
+                seq,
+                start,
+                end,
+                ..
+            } => self.ask(document, |uri| Command::CodeActions {
+                document,
+                uri,
+                seq,
+                range: lsp_range(start, end),
+            }),
+            Request::ChooseAction {
+                document,
+                seq,
+                index,
+            } => self.ask(document, |_| Command::ChooseAction {
+                document,
+                seq,
+                index,
+            }),
+            _ => {}
+        }
+    }
+
+    /// Formats through the document's server, or runs its external
+    /// formatter on the workers.
+    fn format<T>(
+        &self,
+        workers: &Workers<T>,
+        document: DocumentId,
+        seq: u64,
+        text: Rope,
+        source: FormatSource,
+    ) where
+        T: From<LspDone> + Send + 'static,
+    {
+        match source {
+            FormatSource::Server {
+                ranges,
+                tab_size,
+                insert_spaces,
+            } => self.ask(document, |uri| Command::Format {
+                document,
+                uri,
+                seq,
+                text,
+                ranges: ranges.map(|ranges| {
+                    ranges
+                        .into_iter()
+                        .map(|(start, end)| lsp_range(start, end))
+                        .collect()
+                }),
+                options: FormattingOptions {
+                    tab_size,
+                    insert_spaces,
+                },
+            }),
+            FormatSource::External { command, args, dir } => {
+                let groups = self.groups.clone();
+                let started = workers.blocking(
+                    move || {
+                        let result = crate::format::external(
+                            &command,
+                            &args,
+                            &dir,
+                            &text,
+                            &groups,
+                            crate::format::FORMAT_TIMEOUT,
+                        );
+                        T::from(LspDone::Formatted {
+                            document,
+                            seq,
+                            result,
+                        })
+                    },
+                    move |message| {
+                        T::from(LspDone::Formatted {
+                            document,
+                            seq,
+                            result: Err(message),
+                        })
+                    },
+                );
+                if let Err(message) = started {
+                    warn!("{message}");
+                }
+            }
+        }
+    }
+
+    /// The editor applied or refused the edit given `token`: the server
+    /// that asked for it is answered, or the code action's command runs.
+    fn edit_done(&mut self, editor: &mut Editor, token: u64, result: &Result<(), String>) {
+        let Some(follow) = self.follows.remove(&token) else {
+            return;
+        };
+        if !self.current(&follow.key, follow.generation) {
+            return;
+        }
+        if let Some(id) = follow.apply {
+            self.send(
+                &follow.key,
+                Command::AnswerApplyEdit {
+                    id,
+                    result: result.clone(),
+                },
+            );
+        }
+        if result.is_ok()
+            && let Some((document, command)) = follow.command
+        {
+            self.run_command(editor, &follow.key, document, command);
+        }
+    }
+
+    /// `workspace/executeCommand` for a command the server lists; any
+    /// other is said to be unsupported.
+    fn run_command(
+        &self,
+        editor: &mut Editor,
+        key: &ServerKey,
+        document: DocumentId,
+        command: protocol::Command,
+    ) {
+        let listed = self
+            .servers
+            .get(key)
+            .is_some_and(|server| server.commands.contains(&command.command));
+        if listed {
+            self.send(key, Command::Execute { document, command });
+        } else {
+            editor.set_message(format!("{} is not supported", command.command));
         }
     }
 
@@ -382,7 +688,7 @@ impl Lsp {
                 answer,
             } => {
                 if self.current(&key, generation) {
-                    answered(editor, answer);
+                    self.answered(editor, workers, &key, generation, answer);
                 }
             }
             LspDone::Ended {
@@ -393,6 +699,16 @@ impl Lsp {
                 if self.current(&key, generation) {
                     self.ended(editor, &key, &ended);
                 }
+            }
+            LspDone::Located { seq, locations } => {
+                editor.goto_result(seq, Ok(locations));
+            }
+            LspDone::Formatted {
+                document,
+                seq,
+                result,
+            } => {
+                editor.format_result(document, seq, result, Instant::now());
             }
         }
     }
@@ -572,6 +888,7 @@ impl Lsp {
                 path: path.to_path_buf(),
                 language: language.name,
                 version: 0,
+                editor_version: 0,
                 open: false,
             },
         );
@@ -582,6 +899,7 @@ impl Lsp {
                     Server {
                         config,
                         features: ServerFeatures::default(),
+                        commands: Vec::new(),
                         generation: 0,
                         state: State::Stopped,
                         crashes: VecDeque::new(),
@@ -679,6 +997,7 @@ impl Lsp {
                 features,
             } => {
                 server.features = server_features(&features);
+                server.commands.clone_from(&features.commands);
                 let ready = (core_encoding(encoding), sync);
                 if let State::Running { ready: slot, .. } = &mut server.state {
                     *slot = Some(ready);
@@ -697,6 +1016,7 @@ impl Lsp {
                 uri,
                 version,
                 items,
+                ..
             } => self.diagnostics(editor, key, &uri, version, &items),
             Event::Log { level, text } => {
                 log!(target: "glyph::lsp", log_level(level), "{command}: {text}");
@@ -710,12 +1030,251 @@ impl Lsp {
                 server.state = State::Stopped;
                 self.forget_documents(editor, key);
             }
-            Event::Hover { .. }
-            | Event::Completion { .. }
-            | Event::Resolved { .. }
-            | Event::SignatureHelp { .. }
-            | Event::RequestFailed { .. }
-            | Event::Exited => {}
+            Event::ApplyEdit { id, edit } => {
+                let generation = server.generation;
+                match self.editor_edit(editor, key, edit) {
+                    Ok(mut edit) => {
+                        edit.token = Some(self.follow(Follow {
+                            key: key.clone(),
+                            generation,
+                            apply: Some(id),
+                            command: None,
+                        }));
+                        editor.apply_edit(edit);
+                    }
+                    Err(message) => {
+                        editor.set_message(message.clone());
+                        self.send(
+                            key,
+                            Command::AnswerApplyEdit {
+                                id,
+                                result: Err(message),
+                            },
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn follow(&mut self, follow: Follow) -> u64 {
+        self.next_token += 1;
+        self.follows.insert(self.next_token, follow);
+        self.next_token
+    }
+
+    /// The server's edit for the editor: every document's edits, checked
+    /// against the version the server named and the changes not sent to
+    /// it yet.
+    fn editor_edit(
+        &self,
+        editor: &Editor,
+        key: &ServerKey,
+        edit: protocol::WorkspaceEdit,
+    ) -> Result<EditorEdit, String> {
+        let Some(State::Running {
+            ready: Some((encoding, _)),
+            ..
+        }) = self.servers.get(key).map(|server| &server.state)
+        else {
+            return Err("the language server is not running".to_owned());
+        };
+        let entries: Vec<(String, Option<i32>, Vec<protocol::TextEdit>)> =
+            match (edit.document_changes, edit.changes) {
+                (Some(changes), _) => changes
+                    .into_iter()
+                    .map(|change| match change {
+                        DocumentChange::Edit(edit) => Ok((
+                            edit.text_document.uri,
+                            edit.text_document.version,
+                            edit.edits,
+                        )),
+                        DocumentChange::Operation(_) => {
+                            Err("file operations are not supported".to_owned())
+                        }
+                    })
+                    .collect::<Result<_, _>>()?,
+                (None, Some(changes)) => changes
+                    .into_iter()
+                    .map(|(uri, edits)| (uri, None, edits))
+                    .collect(),
+                (None, None) => Vec::new(),
+            };
+        let mut files: Vec<FileEdit> = Vec::new();
+        for (uri, version, edits) in entries {
+            let path = glyph_lsp::path_from_uri(&uri)
+                .ok_or_else(|| format!("cannot edit {uri}: not a file"))?;
+            let open = self
+                .documents
+                .iter()
+                .find(|(_, doc)| &doc.key == key && doc.open && doc.path == path);
+            let current = match (version, open) {
+                (Some(version), Some((&id, doc))) => {
+                    doc.version == version && editor.is_current(id, doc.editor_version)
+                }
+                (Some(_), None) => false,
+                (None, Some((&id, doc))) => editor.is_current(id, doc.editor_version),
+                (None, None) => true,
+            };
+            if !current {
+                return Err(format!(
+                    "{} changed since the server made this edit",
+                    shown(editor, &path)
+                ));
+            }
+            let edits = edits.into_iter().map(|edit| LspEdit {
+                start: line_col(edit.range.start),
+                end: line_col(edit.range.end),
+                text: edit.new_text,
+            });
+            match files.iter_mut().find(|file| file.path == path) {
+                Some(file) => file.edits.extend(edits),
+                None => files.push(FileEdit {
+                    path,
+                    edits: edits.collect(),
+                }),
+            }
+        }
+        Ok(EditorEdit {
+            token: None,
+            encoding: *encoding,
+            files,
+        })
+    }
+
+    /// A server's answer handed to the editor.
+    fn answered<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        key: &ServerKey,
+        generation: u64,
+        answer: Answer,
+    ) where
+        T: From<LspDone> + Send + 'static,
+    {
+        match answer {
+            Answer::Locations { seq, result } => match result {
+                Ok(locations) => self.locate(editor, workers, key, seq, locations),
+                Err(message) => {
+                    editor.goto_result(seq, Err(message));
+                }
+            },
+            Answer::Prepared { seq, result } => {
+                editor.prepare_rename_result(seq, result);
+            }
+            Answer::Renamed { seq, result } => {
+                let result = match result {
+                    Ok(Some(edit)) => self.editor_edit(editor, key, edit).map(Some),
+                    Ok(None) => Ok(None),
+                    Err(message) => Err(message),
+                };
+                editor.rename_result(seq, result);
+            }
+            Answer::Actions { seq, result } => {
+                editor.code_actions_result(seq, result);
+            }
+            Answer::Chosen { seq, result } => {
+                let document = editor.focused_view().document();
+                match result {
+                    Err(message) => editor.set_message(message),
+                    Ok((Some(edit), command)) => {
+                        let result = self.editor_edit(editor, key, edit).map(|mut edit| {
+                            edit.token = Some(self.follow(Follow {
+                                key: key.clone(),
+                                generation,
+                                apply: None,
+                                command: command.map(|command| (document, command)),
+                            }));
+                            edit
+                        });
+                        editor.action_edit(seq, result);
+                    }
+                    Ok((None, Some(command))) => {
+                        self.run_command(editor, key, document, command);
+                    }
+                    Ok((None, None)) => {}
+                }
+            }
+            Answer::Executed { result } => {
+                if let Err(message) = result {
+                    editor.set_message(message);
+                }
+            }
+            Answer::Formatted {
+                document,
+                seq,
+                result,
+            } => {
+                editor.format_result(document, seq, result, Instant::now());
+            }
+            popup => answered(editor, popup),
+        }
+    }
+
+    /// Go-to locations in chars: open documents converted against their
+    /// text now, closed files read on the workers, each once.
+    fn locate<T>(
+        &self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        key: &ServerKey,
+        seq: u64,
+        locations: Vec<protocol::Location>,
+    ) where
+        T: From<LspDone> + Send + 'static,
+    {
+        let Some(State::Running {
+            ready: Some((encoding, _)),
+            ..
+        }) = self.servers.get(key).map(|server| &server.state)
+        else {
+            return;
+        };
+        let encoding = *encoding;
+        let mut found: Vec<Option<NavLocation>> = Vec::new();
+        let mut closed: Vec<(usize, PathBuf, glyph_lsp::Range)> = Vec::new();
+        for location in locations {
+            let Some(path) = glyph_lsp::path_from_uri(&location.uri) else {
+                continue;
+            };
+            if let Some(id) = editor.document_at(&path)
+                && let Ok(text) = editor.document(id).map(|doc| doc.text().clone())
+            {
+                found.push(Some(nav_location(
+                    path,
+                    Some(id),
+                    &text,
+                    location.range,
+                    encoding,
+                )));
+            } else {
+                closed.push((found.len(), path, location.range));
+                found.push(None);
+            }
+        }
+        if closed.is_empty() {
+            editor.goto_result(seq, Ok(found.into_iter().flatten().collect()));
+            return;
+        }
+        let started = workers.blocking(
+            move || {
+                T::from(LspDone::Located {
+                    seq,
+                    locations: read_locations(found, closed, encoding),
+                })
+            },
+            move |message| {
+                warn!("cannot read the locations: {message}");
+                T::from(LspDone::Located {
+                    seq,
+                    locations: Vec::new(),
+                })
+            },
+        );
+        if let Err(message) = started {
+            editor.goto_result(seq, Err(message));
         }
     }
 
@@ -745,6 +1304,9 @@ impl Lsp {
             }
             doc.open = true;
             doc.version += 1;
+            doc.editor_version = editor
+                .document(id)
+                .map_or(0, glyph_editor::Document::version);
             opens.push(Command::Open {
                 uri: doc.uri.clone(),
                 language: doc.language.clone(),
@@ -757,7 +1319,13 @@ impl Lsp {
         }
     }
 
-    fn change(&mut self, document: DocumentId, changes: Vec<TextChange>, text: Rope) {
+    fn change(
+        &mut self,
+        document: DocumentId,
+        editor_version: u64,
+        changes: Vec<TextChange>,
+        text: Rope,
+    ) {
         let Some(doc) = self.documents.get_mut(&document).filter(|doc| doc.open) else {
             return;
         };
@@ -769,6 +1337,7 @@ impl Lsp {
             return;
         };
         doc.version += 1;
+        doc.editor_version = editor_version;
         let (uri, version) = (doc.uri.clone(), doc.version);
         let command = match sync {
             Sync::None => return,
@@ -933,33 +1502,90 @@ fn lsp_change(change: TextChange) -> glyph_lsp::TextChange {
     }
 }
 
+fn lsp_range(start: LineCol, end: LineCol) -> glyph_lsp::Range {
+    glyph_lsp::Range {
+        start: lsp_position(start.line, start.col),
+        end: lsp_position(end.line, end.col),
+    }
+}
+
+const fn line_col(pos: Position) -> LineCol {
+    LineCol::new(pos.line as usize, pos.character as usize)
+}
+
+/// The path as messages show it: under the project root relative to it.
+fn shown(editor: &Editor, path: &Path) -> String {
+    path.strip_prefix(editor.project_root())
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
 /// The char at an LSP position: a line past the end is the end of the
 /// text, a column past the line's end its end, a column inside a char
 /// that char's start.
 pub(crate) fn char_at(text: RopeSlice<'_>, pos: Position, encoding: Encoding) -> usize {
-    let line = pos.line as usize;
-    if line >= text.len_lines() {
-        return text.len_chars();
-    }
-    let start = text.line_to_char(line);
-    let end = start + line_content_len(text, line).unwrap_or_default();
-    let col = pos.character as usize;
-    match encoding {
-        Encoding::Utf8 => {
-            let byte = text.char_to_byte(start).saturating_add(col);
-            text.byte_to_char(byte.min(text.char_to_byte(end)))
+    clamped_char(text, pos.line as usize, pos.character as usize, encoding)
+}
+
+fn nav_location(
+    path: PathBuf,
+    document: Option<DocumentId>,
+    text: &Rope,
+    range: glyph_lsp::Range,
+    encoding: Encoding,
+) -> NavLocation {
+    NavLocation::from_units(
+        path,
+        document,
+        text.slice(..),
+        line_col(range.start),
+        line_col(range.end),
+        encoding,
+    )
+}
+
+/// `found` with the `closed` places filled from their files, each read
+/// once; a file that cannot be read, or is too large for whole-file
+/// features, gives its places by line alone.
+fn read_locations(
+    mut found: Vec<Option<NavLocation>>,
+    closed: Vec<(usize, PathBuf, glyph_lsp::Range)>,
+    encoding: Encoding,
+) -> Vec<NavLocation> {
+    let mut read: BTreeMap<PathBuf, Option<Rope>> = BTreeMap::new();
+    for (at, path, range) in closed {
+        let text = read
+            .entry(path.clone())
+            .or_insert_with(|| {
+                crate::file::read(&path)
+                    .ok()
+                    .map(|loaded| loaded.file.text)
+                    .filter(|text| text.len_bytes() <= WHOLE_FILE_LIMIT)
+            })
+            .as_ref();
+        if let Some(slot) = found.get_mut(at) {
+            *slot = Some(match text {
+                Some(text) => nav_location(path, None, text, range, encoding),
+                None => NavLocation::line_only(path, range.start.line as usize),
+            });
         }
-        Encoding::Utf16 => {
-            let unit = text.char_to_utf16_cu(start).saturating_add(col);
-            text.utf16_cu_to_char(unit.min(text.char_to_utf16_cu(end)))
-        }
-        Encoding::Utf32 => start.saturating_add(col).min(end),
     }
+    found.into_iter().flatten().collect()
 }
 
 fn server_features(features: &Features) -> ServerFeatures {
     ServerFeatures {
         hover: features.hover,
+        definition: features.definition,
+        declaration: features.declaration,
+        type_definition: features.type_definition,
+        implementation: features.implementation,
+        references: features.references,
+        rename: features.rename.map(|rename| rename.prepare),
+        code_action: features.code_action.is_some(),
+        formatting: features.formatting,
+        range_formatting: features.range_formatting,
         completion: features
             .completion
             .as_ref()
@@ -1008,6 +1634,7 @@ fn answered(editor: &mut Editor, answer: Answer) {
         } => {
             editor.signature_result(document, seq, help);
         }
+        _ => {}
     }
 }
 
@@ -1128,20 +1755,42 @@ enum Kind {
     Completion,
     Resolve,
     Signature,
+    Navigate,
+    PrepareRename,
+    Rename,
+    Actions,
+    ResolveAction,
+    Execute,
+    Format,
 }
 
 impl Kind {
-    const fn slot(self) -> usize {
+    /// The kinds a newer request replaces share a slot; `None` for the
+    /// ones that all run.
+    const fn slot(self) -> Option<usize> {
         match self {
-            Self::Hover => 0,
-            Self::Completion => 1,
-            Self::Resolve => 2,
-            Self::Signature => 3,
+            Self::Hover => Some(0),
+            Self::Completion => Some(1),
+            Self::Resolve => Some(2),
+            Self::Signature => Some(3),
+            Self::Navigate => Some(4),
+            Self::PrepareRename | Self::Rename => Some(5),
+            Self::Actions => Some(6),
+            Self::ResolveAction | Self::Execute | Self::Format => None,
         }
+    }
+
+    const fn popup(self) -> bool {
+        matches!(
+            self,
+            Self::Hover | Self::Completion | Self::Resolve | Self::Signature
+        )
     }
 }
 
-/// A popup request waiting for its answer.
+const SLOTS: usize = 7;
+
+/// A request waiting for its answer.
 #[derive(Debug)]
 struct Waiting {
     kind: Kind,
@@ -1149,36 +1798,80 @@ struct Waiting {
     document: DocumentId,
     /// The text it was made on, for the answer's ranges.
     text: Option<Rope>,
+    /// A code action's command, for one being resolved.
+    command: Option<protocol::Command>,
 }
 
-/// A server task's popup requests: the newest of each kind, the last
-/// completion list for resolving its items and the help shown last.
+impl Waiting {
+    const fn new(kind: Kind, seq: u64, document: DocumentId, text: Option<Rope>) -> Self {
+        Self {
+            kind,
+            seq,
+            document,
+            text,
+            command: None,
+        }
+    }
+}
+
+/// A format asked as one request per range, its edits gathered until
+/// every range is answered.
+#[derive(Debug)]
+struct FormatGroup {
+    document: DocumentId,
+    text: Rope,
+    left: usize,
+    edits: Vec<protocol::TextEdit>,
+    failed: Option<String>,
+}
+
+/// A server task's requests: the newest of each kind that replaces
+/// older ones, the last completion list for resolving its items, the
+/// help shown last, the code actions listed last and each document's
+/// diagnostics as the server published them.
 #[derive(Debug, Default)]
 struct Asked {
     waiting: BTreeMap<RequestId, Waiting>,
-    latest: [Option<RequestId>; 4],
+    latest: [Option<RequestId>; SLOTS],
     list: Option<(u64, Vec<protocol::CompletionItem>)>,
     help: Option<protocol::SignatureHelp>,
+    actions: Option<(u64, Vec<CodeActionItem>)>,
+    diagnostics: BTreeMap<String, Vec<(glyph_lsp::Range, RawJson)>>,
+    formats: BTreeMap<u64, FormatGroup>,
 }
 
 impl Asked {
     /// Remembers a new request of its kind, cancelling the one it
     /// replaces if still unanswered.
     fn sent(&mut self, client: &mut Client, id: Option<RequestId>, waiting: Waiting) {
-        let slot = waiting.kind.slot();
-        if let Some(old) = self.latest[slot].take()
+        if let Some(slot) = waiting.kind.slot()
+            && let Some(old) = self.latest[slot].take()
             && self.waiting.remove(&old).is_some()
         {
             client.cancel(old);
         }
         if let Some(id) = id {
-            self.latest[slot] = Some(id);
+            if let Some(slot) = waiting.kind.slot() {
+                self.latest[slot] = Some(id);
+            }
             self.waiting.insert(id, waiting);
         }
     }
 
+    /// The published diagnostics of `uri` overlapping `range`.
+    fn diagnostics_at(&self, uri: &str, range: glyph_lsp::Range) -> Vec<RawJson> {
+        self.diagnostics
+            .get(uri)
+            .into_iter()
+            .flatten()
+            .filter(|(at, _)| at.start <= range.end && range.start <= at.end)
+            .map(|(_, raw)| raw.clone())
+            .collect()
+    }
+
     /// The editor's answer to a request answered in `event`; the event
     /// back when it is not an answer.
+    #[allow(clippy::result_large_err)]
     fn answer(
         &mut self,
         event: Event,
@@ -1190,21 +1883,33 @@ impl Asked {
             | Event::Completion { id, .. }
             | Event::Resolved { id, .. }
             | Event::SignatureHelp { id, .. }
+            | Event::Locations { id, .. }
+            | Event::PrepareRename { id, .. }
+            | Event::Rename { id, .. }
+            | Event::CodeActions { id, .. }
+            | Event::ResolvedAction { id, .. }
+            | Event::Executed { id }
+            | Event::Formatting { id, .. }
             | Event::RequestFailed { id, .. } => *id,
             _ => return Err(event),
         };
         let Some(waiting) = self.waiting.remove(&id) else {
             return Ok(None);
         };
-        let slot = waiting.kind.slot();
-        if self.latest[slot] == Some(id) {
+        if let Some(slot) = waiting.kind.slot()
+            && self.latest[slot] == Some(id)
+        {
             self.latest[slot] = None;
+        }
+        if !waiting.kind.popup() {
+            return Ok(self.edit_answer(waiting, event, encoding, name));
         }
         let Waiting {
             kind,
             seq,
             document,
             text,
+            ..
         } = waiting;
         Ok(Some(match (kind, event) {
             (Kind::Hover, Event::Hover { contents, .. }) => Answer::Hover {
@@ -1257,6 +1962,173 @@ impl Asked {
     }
 }
 
+impl Asked {
+    /// The answer to a navigation, rename, code action or format
+    /// request; `None` while a format waits for more ranges.
+    fn edit_answer(
+        &mut self,
+        waiting: Waiting,
+        event: Event,
+        encoding: Encoding,
+        name: &str,
+    ) -> Option<Answer> {
+        let Waiting {
+            kind,
+            seq,
+            document,
+            text,
+            command,
+        } = waiting;
+        if let Event::RequestFailed { message, .. } = &event {
+            warn!(target: "glyph::lsp", "{name}: {message}");
+        }
+        let failed = match &event {
+            Event::RequestFailed { message, .. } => Some(message.clone()),
+            _ => None,
+        };
+        Some(match (kind, event) {
+            (Kind::Format, event) => return self.format_answer(seq, event, failed, encoding),
+            (Kind::Navigate, Event::Locations { locations, .. }) => Answer::Locations {
+                seq,
+                result: Ok(locations),
+            },
+            (Kind::Navigate, _) => Answer::Locations {
+                seq,
+                result: Err(failed.unwrap_or_default()),
+            },
+            (Kind::PrepareRename, Event::PrepareRename { prepared, .. }) => Answer::Prepared {
+                seq,
+                result: Ok(prepared.map(|prepared| match prepared {
+                    glyph_lsp::Prepared::Default => Prepared::Default,
+                    glyph_lsp::Prepared::Range { range, placeholder } => {
+                        let text = text.unwrap_or_default();
+                        let text = text.slice(..);
+                        Prepared::Range {
+                            start: char_at(text, range.start, encoding),
+                            end: char_at(text, range.end, encoding),
+                            placeholder,
+                        }
+                    }
+                })),
+            },
+            (Kind::PrepareRename, _) => Answer::Prepared {
+                seq,
+                result: Err(failed.unwrap_or_default()),
+            },
+            (Kind::Rename, Event::Rename { edit, .. }) => Answer::Renamed {
+                seq,
+                result: Ok(edit),
+            },
+            (Kind::Rename, _) => Answer::Renamed {
+                seq,
+                result: Err(failed.unwrap_or_default()),
+            },
+            (Kind::Actions, Event::CodeActions { actions, .. }) => {
+                let rows = actions
+                    .iter()
+                    .map(|item| ActionRow {
+                        title: item.action.title.clone(),
+                        preferred: item.action.is_preferred == Some(true),
+                        disabled: item.action.disabled.as_ref().map(|d| d.reason.clone()),
+                    })
+                    .collect();
+                self.actions = Some((seq, actions));
+                Answer::Actions {
+                    seq,
+                    result: Ok(rows),
+                }
+            }
+            (Kind::Actions, _) => Answer::Actions {
+                seq,
+                result: Err(failed.unwrap_or_default()),
+            },
+            (Kind::ResolveAction, Event::ResolvedAction { action, .. }) => Answer::Chosen {
+                seq,
+                result: Ok((action.edit, action.command.or(command))),
+            },
+            (Kind::ResolveAction, _) => Answer::Chosen {
+                seq,
+                result: Err(failed.unwrap_or_default()),
+            },
+            (Kind::Execute, Event::Executed { .. }) => Answer::Executed { result: Ok(()) },
+            (Kind::Execute, _) => Answer::Executed {
+                result: Err(failed.unwrap_or_default()),
+            },
+            (Kind::Hover | Kind::Completion | Kind::Resolve | Kind::Signature, _) => {
+                empty_answer(kind, document, seq)
+            }
+        })
+    }
+}
+
+impl Asked {
+    /// One range's formatting answer; the change once every range of
+    /// the group is answered.
+    fn format_answer(
+        &mut self,
+        seq: u64,
+        event: Event,
+        failed: Option<String>,
+        encoding: Encoding,
+    ) -> Option<Answer> {
+        let group = self.formats.get_mut(&seq)?;
+        match event {
+            Event::Formatting { edits, .. } => group.edits.extend(edits),
+            _ => {
+                group
+                    .failed
+                    .get_or_insert_with(|| failed.unwrap_or_default());
+            }
+        }
+        group.left = group.left.saturating_sub(1);
+        if group.left > 0 {
+            return None;
+        }
+        let group = self.formats.remove(&seq)?;
+        Some(Answer::Formatted {
+            document: group.document,
+            seq,
+            result: match group.failed {
+                Some(message) => Err(message),
+                None => formatted(&group.text, group.edits, encoding),
+            },
+        })
+    }
+}
+
+/// Formatting edits as a change from `text`: an edit of the whole text
+/// is diffed against it, others applied as given.
+fn formatted(
+    text: &Rope,
+    edits: Vec<protocol::TextEdit>,
+    encoding: Encoding,
+) -> Result<ChangeSet, String> {
+    let slice = text.slice(..);
+    let mut converted: Vec<Edit> = edits
+        .into_iter()
+        .map(|edit| {
+            let from = char_at(slice, edit.range.start, encoding);
+            let to = char_at(slice, edit.range.end, encoding).max(from);
+            Edit::replace(from, to, edit.new_text)
+        })
+        .collect();
+    if let [whole] = converted.as_slice()
+        && whole.from == 0
+        && whole.to == text.len_chars()
+    {
+        return Ok(diff::diff(
+            &text.to_string(),
+            whole.text.as_deref().unwrap_or_default(),
+        ));
+    }
+    converted.sort_by_key(|edit| edit.from);
+    if converted.windows(2).any(|pair| pair[1].from < pair[0].to) {
+        return Err("the language server sent overlapping edits".to_owned());
+    }
+    ChangeSet::from_edits(text.len_chars(), converted)
+        .map_err(|_| "the language server sent overlapping edits".to_owned())
+}
+
 fn empty_answer(kind: Kind, document: DocumentId, seq: u64) -> Answer {
     match kind {
         Kind::Hover => Answer::Hover {
@@ -1276,7 +2148,7 @@ fn empty_answer(kind: Kind, document: DocumentId, seq: u64) -> Answer {
             detail: None,
             documentation: None,
         },
-        Kind::Signature => Answer::Signature {
+        _ => Answer::Signature {
             document,
             seq,
             help: None,
@@ -1442,13 +2314,26 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
                 Step::Body(Some(body)) => client.receive(&body),
                 Step::Command(None | Some(Command::Shutdown)) => client.shutdown(),
                 Step::Command(Some(command)) => {
-                    apply(&mut client, command, &mut asked);
+                    if let Some(answer) = apply(&mut client, command, &mut asked) {
+                        self.deliver_answer(answer);
+                    }
                     Vec::new()
                 }
             };
             let encoding = core_encoding(client.encoding());
-            for event in events {
+            for mut event in events {
                 exited |= event == Event::Exited;
+                if let Event::Diagnostics {
+                    uri, items, raw, ..
+                } = &mut event
+                {
+                    let kept = items
+                        .iter()
+                        .map(|item| item.range)
+                        .zip(std::mem::take(raw))
+                        .collect();
+                    asked.diagnostics.insert(uri.clone(), kept);
+                }
                 match asked.answer(event, encoding, &self.config.command) {
                     Ok(Some(answer)) => self.deliver_answer(answer),
                     Ok(None) => {}
@@ -1484,7 +2369,8 @@ async fn read_bodies(
     }
 }
 
-fn apply(client: &mut Client, command: Command, asked: &mut Asked) {
+/// Carries out a command; an answer known at once comes back.
+fn apply(client: &mut Client, command: Command, asked: &mut Asked) -> Option<Answer> {
     match command {
         Command::Open {
             uri,
@@ -1501,7 +2387,10 @@ fn apply(client: &mut Client, command: Command, asked: &mut Asked) {
             client.did_change_full(&uri, version, text.chunks());
         }
         Command::Save { uri } => client.did_save(&uri),
-        Command::Close { uri } => client.did_close(&uri),
+        Command::Close { uri } => {
+            asked.diagnostics.remove(&uri);
+            client.did_close(&uri);
+        }
         Command::Hover {
             document,
             uri,
@@ -1510,12 +2399,7 @@ fn apply(client: &mut Client, command: Command, asked: &mut Asked) {
             text,
         } => {
             let id = client.hover(&uri, position);
-            let waiting = Waiting {
-                kind: Kind::Hover,
-                seq,
-                document,
-                text: Some(text),
-            };
+            let waiting = Waiting::new(Kind::Hover, seq, document, Some(text));
             asked.sent(client, id, waiting);
         }
         Command::Completion {
@@ -1527,12 +2411,7 @@ fn apply(client: &mut Client, command: Command, asked: &mut Asked) {
             trigger,
         } => {
             let id = client.completion(&uri, position, trigger);
-            let waiting = Waiting {
-                kind: Kind::Completion,
-                seq,
-                document,
-                text: Some(text),
-            };
+            let waiting = Waiting::new(Kind::Completion, seq, document, Some(text));
             asked.sent(client, id, waiting);
         }
         Command::Resolve {
@@ -1547,12 +2426,7 @@ fn apply(client: &mut Client, command: Command, asked: &mut Asked) {
                 .filter(|(asked_seq, _)| *asked_seq == list)
                 .and_then(|(_, items)| items.get(item))
                 .and_then(|item| client.resolve(item));
-            let waiting = Waiting {
-                kind: Kind::Resolve,
-                seq,
-                document,
-                text: None,
-            };
+            let waiting = Waiting::new(Kind::Resolve, seq, document, None);
             asked.sent(client, id, waiting);
         }
         Command::Signature {
@@ -1566,16 +2440,174 @@ fn apply(client: &mut Client, command: Command, asked: &mut Asked) {
         } => {
             let active = if retrigger { asked.help.clone() } else { None };
             let id = client.signature_help(&uri, position, trigger, active);
-            let waiting = Waiting {
-                kind: Kind::Signature,
-                seq,
-                document,
-                text: Some(text),
-            };
+            let waiting = Waiting::new(Kind::Signature, seq, document, Some(text));
             asked.sent(client, id, waiting);
         }
-        Command::Shutdown => {}
+        command => return apply_edit_command(client, command, asked),
     }
+    None
+}
+
+/// The chosen code action resolved first when it has no edit and the
+/// server resolves; at once otherwise.
+fn choose_action(
+    client: &mut Client,
+    asked: &mut Asked,
+    document: DocumentId,
+    seq: u64,
+    index: usize,
+) -> Option<Answer> {
+    let item = asked
+        .actions
+        .as_ref()
+        .filter(|(listed, _)| *listed == seq)
+        .and_then(|(_, actions)| actions.get(index))
+        .cloned()?;
+    let action = item.action;
+    if action.edit.is_none()
+        && let Some(raw) = &item.raw
+        && let Some(id) = client.resolve_code_action(raw)
+    {
+        let waiting = Waiting {
+            command: action.command,
+            ..Waiting::new(Kind::ResolveAction, seq, document, None)
+        };
+        asked.sent(client, Some(id), waiting);
+        return None;
+    }
+    Some(Answer::Chosen {
+        seq,
+        result: Ok((action.edit, action.command)),
+    })
+}
+
+/// Waits for the formatting requests `ids` as one group.
+fn format_group(
+    client: &mut Client,
+    asked: &mut Asked,
+    document: DocumentId,
+    seq: u64,
+    text: Rope,
+    ids: Vec<RequestId>,
+) -> Option<Answer> {
+    if ids.is_empty() {
+        return Some(Answer::Formatted {
+            document,
+            seq,
+            result: Err("the language server cannot format this".to_owned()),
+        });
+    }
+    asked.formats.insert(
+        seq,
+        FormatGroup {
+            document,
+            text,
+            left: ids.len(),
+            edits: Vec::new(),
+            failed: None,
+        },
+    );
+    for id in ids {
+        asked.sent(
+            client,
+            Some(id),
+            Waiting::new(Kind::Format, seq, document, None),
+        );
+    }
+    None
+}
+
+fn apply_edit_command(client: &mut Client, command: Command, asked: &mut Asked) -> Option<Answer> {
+    match command {
+        Command::Goto {
+            document,
+            uri,
+            seq,
+            kind,
+            position,
+        } => {
+            let id = match kind {
+                GotoKind::Definition => client.goto(Goto::Definition, &uri, position),
+                GotoKind::Declaration => client.goto(Goto::Declaration, &uri, position),
+                GotoKind::TypeDefinition => client.goto(Goto::TypeDefinition, &uri, position),
+                GotoKind::Implementation => client.goto(Goto::Implementation, &uri, position),
+                GotoKind::References => client.references(&uri, position),
+            };
+            asked.sent(
+                client,
+                id,
+                Waiting::new(Kind::Navigate, seq, document, None),
+            );
+        }
+        Command::PrepareRename {
+            document,
+            uri,
+            seq,
+            position,
+            text,
+        } => {
+            let id = client.prepare_rename(&uri, position);
+            let waiting = Waiting::new(Kind::PrepareRename, seq, document, Some(text));
+            asked.sent(client, id, waiting);
+        }
+        Command::Rename {
+            document,
+            uri,
+            seq,
+            position,
+            new_name,
+        } => {
+            let id = client.rename(&uri, position, &new_name);
+            asked.sent(client, id, Waiting::new(Kind::Rename, seq, document, None));
+        }
+        Command::CodeActions {
+            document,
+            uri,
+            seq,
+            range,
+        } => {
+            let diagnostics = asked.diagnostics_at(&uri, range);
+            let id = client.code_action(&uri, range, diagnostics);
+            asked.sent(client, id, Waiting::new(Kind::Actions, seq, document, None));
+        }
+        Command::ChooseAction {
+            document,
+            seq,
+            index,
+        } => return choose_action(client, asked, document, seq, index),
+        Command::Execute { document, command } => {
+            let Some(id) = client.execute_command(&command) else {
+                return Some(Answer::Executed {
+                    result: Err(format!("{} is not supported", command.command)),
+                });
+            };
+            asked.sent(
+                client,
+                Some(id),
+                Waiting::new(Kind::Execute, 0, document, None),
+            );
+        }
+        Command::Format {
+            document,
+            uri,
+            seq,
+            text,
+            ranges,
+            options,
+        } => {
+            let ids: Vec<RequestId> = match ranges {
+                None => client.formatting(&uri, options).into_iter().collect(),
+                Some(ranges) => ranges
+                    .into_iter()
+                    .filter_map(|range| client.range_formatting(&uri, range, options))
+                    .collect(),
+            };
+            return format_group(client, asked, document, seq, text, ids);
+        }
+        Command::AnswerApplyEdit { id, result } => client.answer_apply_edit(&id, result),
+        _ => {}
+    }
+    None
 }
 
 #[cfg(test)]

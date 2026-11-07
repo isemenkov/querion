@@ -8,7 +8,9 @@ use glyph_core::{Revision, Rope};
 use glyph_syntax::{Grammar, Tree};
 
 use crate::document::DocumentId;
+use crate::format::FormatSource;
 use crate::layout::Axis;
+use crate::navigate::GotoKind;
 use crate::picker::{Items, PickerId, PickerKind};
 use crate::popup::{CompletionTrigger, SignatureTrigger};
 use crate::register::{ClipText, SelectionTarget};
@@ -92,7 +94,7 @@ pub enum Request {
     LanguageServer {
         document: DocumentId,
         path: PathBuf,
-        language: Language,
+        language: Box<Language>,
     },
     /// The edits since the last `DidChange`, in order; `text` is the
     /// document's text at `version`, after them.
@@ -153,6 +155,63 @@ pub enum Request {
         trigger: SignatureTrigger,
         retrigger: bool,
     },
+    /// Go to or list `kind` at `position` as `Hover` asks; the answer
+    /// goes to `Editor::goto_result` with `seq`.
+    Goto {
+        document: DocumentId,
+        version: u64,
+        seq: u64,
+        kind: GotoKind,
+        position: LineCol,
+    },
+    /// `textDocument/prepareRename` as `Hover` asks; the answer goes to
+    /// `Editor::prepare_rename_result`, its range in chars of the
+    /// document's text at `version`.
+    PrepareRename {
+        document: DocumentId,
+        version: u64,
+        seq: u64,
+        position: LineCol,
+    },
+    /// The answer goes to `Editor::rename_result`.
+    Rename {
+        document: DocumentId,
+        version: u64,
+        seq: u64,
+        position: LineCol,
+        new_name: String,
+    },
+    /// The code actions for `start..end`; the answer goes to
+    /// `Editor::code_actions_result`.
+    CodeActions {
+        document: DocumentId,
+        version: u64,
+        seq: u64,
+        start: LineCol,
+        end: LineCol,
+    },
+    /// Run action `index` of the list `seq`: its edit goes to
+    /// `Editor::action_edit`, then its command runs.
+    ChooseAction {
+        document: DocumentId,
+        seq: u64,
+        index: usize,
+    },
+    /// `text`, the document's text at `version`, formatted by `source`;
+    /// the answer, a change from `text`, goes to `Editor::format_result`.
+    Format {
+        document: DocumentId,
+        version: u64,
+        seq: u64,
+        text: Rope,
+        source: FormatSource,
+    },
+    /// The workspace edit given `token` was applied, or refused for the
+    /// reason given.
+    EditDone {
+        token: u64,
+        result: Result<(), String>,
+    },
     /// The files under `root` for the file picker, as paths relative to
     /// it; the answers go to `Editor::picker_items` and
     /// `Editor::picker_error` with `picker`.
@@ -185,6 +244,9 @@ pub enum Place {
     /// their saved selections; focus stays and no jump is added. A file
     /// that cannot be opened closes those views instead of opening empty.
     Restored,
+    /// In no view, for a workspace edit; a file that cannot be opened
+    /// goes to `Editor::hidden_open_failed`.
+    Hidden,
 }
 
 /// Why a system paste brought no text.

@@ -176,6 +176,62 @@ pub struct WorkspaceFolder {
 pub struct ClientCapabilities {
     pub general: GeneralClientCapabilities,
     pub text_document: TextDocumentClientCapabilities,
+    pub workspace: WorkspaceClientCapabilities,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceClientCapabilities {
+    pub apply_edit: bool,
+    pub workspace_edit: WorkspaceEditCapabilities,
+    pub execute_command: Empty,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceEditCapabilities {
+    pub document_changes: bool,
+    pub resource_operations: Vec<String>,
+    pub failure_handling: String,
+}
+
+/// A capability offered with no options: `{}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct Empty {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkCapabilities {
+    pub link_support: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameCapabilities {
+    pub prepare_support: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)]
+pub struct CodeActionCapabilities {
+    pub code_action_literal_support: CodeActionLiteralSupport,
+    pub is_preferred_support: bool,
+    pub disabled_support: bool,
+    pub data_support: bool,
+    pub resolve_support: ResolveSupport,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeActionLiteralSupport {
+    pub code_action_kind: KindSet,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KindSet {
+    pub value_set: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -192,6 +248,15 @@ pub struct TextDocumentClientCapabilities {
     pub hover: HoverCapabilities,
     pub completion: CompletionCapabilities,
     pub signature_help: SignatureHelpCapabilities,
+    pub definition: LinkCapabilities,
+    pub declaration: LinkCapabilities,
+    pub type_definition: LinkCapabilities,
+    pub implementation: LinkCapabilities,
+    pub references: Empty,
+    pub rename: RenameCapabilities,
+    pub code_action: CodeActionCapabilities,
+    pub formatting: Empty,
+    pub range_formatting: Empty,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -333,6 +398,33 @@ pub struct ServerCapabilities {
     pub completion_provider: Option<CompletionOptions>,
     #[serde(default)]
     pub signature_help_provider: Option<SignatureHelpOptions>,
+    /// The providers below are `true`, `false` or their options.
+    #[serde(default)]
+    pub definition_provider: Option<Value>,
+    #[serde(default)]
+    pub declaration_provider: Option<Value>,
+    #[serde(default)]
+    pub type_definition_provider: Option<Value>,
+    #[serde(default)]
+    pub implementation_provider: Option<Value>,
+    #[serde(default)]
+    pub references_provider: Option<Value>,
+    #[serde(default)]
+    pub rename_provider: Option<Value>,
+    #[serde(default)]
+    pub code_action_provider: Option<Value>,
+    #[serde(default)]
+    pub document_formatting_provider: Option<Value>,
+    #[serde(default)]
+    pub document_range_formatting_provider: Option<Value>,
+    #[serde(default)]
+    pub execute_command_provider: Option<ExecuteCommandOptions>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+pub struct ExecuteCommandOptions {
+    #[serde(default)]
+    pub commands: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -469,6 +561,16 @@ impl fmt::Display for Code {
             Self::String(s) => f.write_str(s),
         }
     }
+}
+
+/// `publishDiagnostics` with each diagnostic also kept as the server
+/// wrote it, for sending back in a code action request.
+#[derive(Debug, Deserialize)]
+pub struct RawPublishDiagnostics {
+    pub uri: String,
+    #[serde(default)]
+    pub version: Option<i32>,
+    pub diagnostics: Vec<Box<RawValue>>,
 }
 
 /// `window/logMessage` and `window/showMessage`.
@@ -770,6 +872,291 @@ pub struct SignatureHelp {
     pub active_parameter: Option<u32>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Location {
+    pub uri: String,
+    pub range: Range,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocationLink {
+    pub target_uri: String,
+    pub target_range: Range,
+    pub target_selection_range: Range,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum LocationOrLink {
+    Link(LocationLink),
+    Location(Location),
+}
+
+/// The answer to the go-to requests.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum GotoResponse {
+    One(Location),
+    Many(Vec<LocationOrLink>),
+}
+
+impl GotoResponse {
+    /// Every location, a link as its target's selection range, equal
+    /// ones once, in the server's order.
+    #[must_use]
+    pub fn locations(self) -> Vec<Location> {
+        let all = match self {
+            Self::One(location) => vec![location],
+            Self::Many(items) => items
+                .into_iter()
+                .map(|item| match item {
+                    LocationOrLink::Location(location) => location,
+                    LocationOrLink::Link(link) => Location {
+                        uri: link.target_uri,
+                        range: link.target_selection_range,
+                    },
+                })
+                .collect(),
+        };
+        let mut seen = std::collections::HashSet::new();
+        all.into_iter()
+            .filter(|location| seen.insert(location.clone()))
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferenceParams {
+    pub text_document: TextDocumentIdentifier,
+    pub position: Position,
+    pub context: ReferenceContext,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferenceContext {
+    pub include_declaration: bool,
+}
+
+/// `PrepareRenameResult`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum PrepareRenameResponse {
+    Placeholder {
+        range: Range,
+        placeholder: String,
+    },
+    Default {
+        #[serde(rename = "defaultBehavior")]
+        default_behavior: bool,
+    },
+    Range(Range),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameParams {
+    pub text_document: TextDocumentIdentifier,
+    pub position: Position,
+    pub new_name: String,
+}
+
+/// `OptionalVersionedTextDocumentIdentifier`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct OptionalVersionedDocument {
+    pub uri: String,
+    #[serde(default)]
+    pub version: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextDocumentEdit {
+    pub text_document: OptionalVersionedDocument,
+    /// `TextEdit`s; an `AnnotatedTextEdit` reads as its `TextEdit`.
+    pub edits: Vec<TextEdit>,
+}
+
+/// A create, rename or delete file operation, by its `kind`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ResourceOperation {
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum DocumentChange {
+    Edit(TextDocumentEdit),
+    Operation(ResourceOperation),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceEdit {
+    #[serde(default)]
+    pub changes: Option<std::collections::BTreeMap<String, Vec<TextEdit>>>,
+    #[serde(default)]
+    pub document_changes: Option<Vec<DocumentChange>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ApplyWorkspaceEditParams {
+    #[serde(default)]
+    pub label: Option<String>,
+    pub edit: WorkspaceEdit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyWorkspaceEditResult {
+    pub applied: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Command {
+    pub title: String,
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<RawJson>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecuteCommandParams {
+    pub command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<RawJson>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Disabled {
+    pub reason: String,
+}
+
+/// A `CodeAction`; a bare `Command` reads as one with only its title and
+/// command.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeAction {
+    pub title: String,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub is_preferred: Option<bool>,
+    #[serde(default)]
+    pub disabled: Option<Disabled>,
+    #[serde(default)]
+    pub edit: Option<WorkspaceEdit>,
+    #[serde(default)]
+    pub command: Option<Command>,
+    #[serde(default)]
+    pub data: Option<RawJson>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CommandProbe {
+    #[serde(default)]
+    command: Option<Value>,
+}
+
+/// One row of a code action answer: the action and, for a `CodeAction`,
+/// the JSON the server wrote, sent back unchanged to resolve it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeActionItem {
+    pub action: CodeAction,
+    pub raw: Option<RawJson>,
+}
+
+/// A code action answer: `Command`s and `CodeAction`s in the server's
+/// order; `null` reads as none. Decoded item by item, as `RawJson`
+/// cannot be read from an untagged enum's buffer.
+///
+/// # Errors
+///
+/// Anything but an array or `null`, or an item that does not decode.
+pub fn decode_code_actions(raw: &str) -> Result<Vec<CodeActionItem>, serde_json::Error> {
+    let Some(items) = serde_json::from_str::<Option<Vec<Box<RawValue>>>>(raw)? else {
+        return Ok(Vec::new());
+    };
+    items
+        .iter()
+        .map(|item| {
+            let probe: CommandProbe = serde_json::from_str(item.get())?;
+            if matches!(probe.command, Some(Value::String(_))) {
+                let command: Command = serde_json::from_str(item.get())?;
+                Ok(CodeActionItem {
+                    action: CodeAction {
+                        title: command.title.clone(),
+                        command: Some(command),
+                        ..CodeAction::default()
+                    },
+                    raw: None,
+                })
+            } else {
+                Ok(CodeActionItem {
+                    action: serde_json::from_str(item.get())?,
+                    raw: Some(RawJson(item.get().to_owned())),
+                })
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeActionParams {
+    pub text_document: TextDocumentIdentifier,
+    pub range: Range,
+    pub context: CodeActionContext,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeActionContext {
+    pub diagnostics: Vec<RawJson>,
+    /// 1 invoked.
+    pub trigger_kind: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormattingOptions {
+    pub tab_size: u32,
+    pub insert_spaces: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentFormattingParams {
+    pub text_document: TextDocumentIdentifier,
+    pub options: FormattingOptions,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentRangeFormattingParams {
+    pub text_document: TextDocumentIdentifier,
+    pub range: Range,
+    pub options: FormattingOptions,
+}
+
+/// The code action kinds of LSP 3.17.
+pub const CODE_ACTION_KINDS: [&str; 9] = [
+    "",
+    "quickfix",
+    "refactor",
+    "refactor.extract",
+    "refactor.inline",
+    "refactor.rewrite",
+    "source",
+    "source.organizeImports",
+    "source.fixAll",
+];
+
 /// What `text_document_capabilities` serialises to, in the
 /// specification's names.
 #[cfg(test)]
@@ -799,7 +1186,36 @@ pub(crate) fn text_document_json() -> Value {
                 "activeParameterSupport": true
             },
             "contextSupport": true
-        }
+        },
+        "definition": {"linkSupport": true},
+        "declaration": {"linkSupport": true},
+        "typeDefinition": {"linkSupport": true},
+        "implementation": {"linkSupport": true},
+        "references": {},
+        "rename": {"prepareSupport": true},
+        "codeAction": {
+            "codeActionLiteralSupport": {"codeActionKind": {"valueSet": CODE_ACTION_KINDS}},
+            "isPreferredSupport": true,
+            "disabledSupport": true,
+            "dataSupport": true,
+            "resolveSupport": {"properties": ["edit"]}
+        },
+        "formatting": {},
+        "rangeFormatting": {}
+    })
+}
+
+/// What `workspace_capabilities` serialises to.
+#[cfg(test)]
+pub(crate) fn workspace_json() -> Value {
+    serde_json::json!({
+        "applyEdit": true,
+        "workspaceEdit": {
+            "documentChanges": true,
+            "resourceOperations": [],
+            "failureHandling": "transactional"
+        },
+        "executeCommand": {}
     })
 }
 
@@ -867,6 +1283,7 @@ mod tests {
                     position_encodings: vec!["utf-8".to_owned()],
                 },
                 text_document: crate::client::text_document_capabilities(),
+                workspace: crate::client::workspace_capabilities(),
             },
             workspace_folders: Some(vec![WorkspaceFolder {
                 uri: "file:///p".to_owned(),
@@ -881,7 +1298,8 @@ mod tests {
                 "rootUri": "file:///p",
                 "capabilities": {
                     "general": {"positionEncodings": ["utf-8"]},
-                    "textDocument": text_document_json()
+                    "textDocument": text_document_json(),
+                    "workspace": workspace_json()
                 },
                 "workspaceFolders": [{"uri": "file:///p", "name": "p"}]
             }))

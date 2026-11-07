@@ -50,6 +50,7 @@ error.
 | `completion-trigger-len` | integer 1 to 10; word chars before the cursor that start completion (change 050) | `2` |
 | `completion-delay` | integer 0 to 2000; milliseconds without a key before completion asks (change 050) | `250` |
 | `restore-session` | `true`, `false`; `true` makes a start without a file bring back the project's last layout, views, jump lists and marks, and keeps them at quit ([files.md](files.md#sessions), change [045](../plans/changes/045-sessions.md)); `false` neither restores nor writes the workspace. Prompt history, registers and palette commands are kept either way | `true` |
+| `auto-format` | `true`, `false`; `true` makes saving format the document first, with its language's `formatter` or its language server ([editing-model.md](editing-model.md#formatting), change [051](../plans/changes/051-lsp-navigation.md)); a language's own `auto-format` in `languages.toml` wins | `false` |
 | `line-numbers` | `absolute`, `relative`, `off`; the [gutter](ui.md#gutter)'s numbers: each line's own, or the distance to the primary cursor's line outside insert mode, or none (the sign cell stays) (change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)) | `absolute` |
 | `tab-bar` | `multiple`, `always`, `never`; when the [tab bar](ui.md#tab-bar) is shown: with two or more tabs, always, or never (change 046) | `multiple` |
 | `theme` | name of a [theme](#themes) without `.toml` (change [032](../plans/changes/032-tree-sitter-highlighting.md)) | `catppuccin-mocha` |
@@ -214,6 +215,8 @@ file-types = ["jsonc"]      # extensions without the dot; "d.ts" works
 file-names = [".babelrc"]   # whole file names
 roots = ["package.json"]    # file names marking a project root
 auto-pairs = { "(" = ")", "[" = "]", "{" = "}", '"' = '"' }   # or false
+formatter = { command = "prettier", args = ["--stdin-filepath", "%{path}"] }
+auto-format = true          # format on save; left out: config.toml's auto-format
 
 [language.language-server]  # the server of the [[language]] above
 command = "vscode-json-language-server"   # in PATH, or a path
@@ -259,7 +262,21 @@ provideFormatter = false
   `Language::auto_pairs` is `None` (default pairs), `Some(empty)` (off)
   or the pairs in file order; the toml crate reads tables sorted, so
   the entries are put back in order by their spans.
-- Formatters join the table with S33.
+- Since change [051](../plans/changes/051-lsp-navigation.md):
+  `formatter = { command, args }` formats the language's documents
+  instead of its language server: the text on stdin, the formatted
+  text on stdout ([editing-model.md](editing-model.md#formatting)).
+  `command` is required and not blank (`a: the formatter command is
+  empty`); `%{path}` in an argument becomes the document's absolute
+  path, any other `%{…}` is an error at the table's line (`a: unknown
+  placeholder %{file} in a formatter argument, use %{path}`). A value
+  that is not a table reads `language.formatter: invalid type: …,
+  expected a table such as { command = "rustfmt", args = [] }`.
+  `auto-format = true` / `false` formats before every save of the
+  language's documents, or never; left out, the global `auto-format`
+  of `config.toml` applies (`Language::auto_format` is `Option<bool>`,
+  the editor resolves it). Both are read at start; the built-in
+  languages set neither.
 
 ## `keymap.toml`
 

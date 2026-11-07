@@ -42,7 +42,23 @@ pub struct Language {
     pub language_server: Option<LanguageServer>,
     /// `None` for the default pairs, empty when pairing is off.
     pub auto_pairs: Option<Pairs>,
+    /// Formats instead of the language server.
+    pub formatter: Option<Formatter>,
+    /// Whether saving formats first; `None` takes the global setting.
+    pub auto_format: Option<bool>,
 }
+
+/// A `formatter`: a program given the text on stdin that writes the
+/// formatted text to stdout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Formatter {
+    pub command: String,
+    /// `%{path}` in one stands for the document's absolute path.
+    pub args: Vec<String>,
+}
+
+/// The placeholder a formatter argument may hold.
+pub const PATH_PLACEHOLDER: &str = "%{path}";
 
 /// A `[language.language-server]`: the program Glyph starts for the
 /// language's documents.
@@ -81,6 +97,70 @@ struct Entry {
     roots: Vec<String>,
     language_server: Option<ServerEntry>,
     auto_pairs: Option<Spanned<PairsEntry>>,
+    formatter: Option<FormatterEntry>,
+    auto_format: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(
+    deny_unknown_fields,
+    expecting = "a table such as { command = \"rustfmt\", args = [] }"
+)]
+struct FormatterEntry {
+    command: Spanned<String>,
+    #[serde(default)]
+    args: Vec<Spanned<String>>,
+}
+
+/// The formatter of language `name`, or what is wrong with it.
+fn checked_formatter(
+    name: &str,
+    entry: FormatterEntry,
+    locate: &impl Fn(usize) -> Location,
+) -> Result<Formatter, Vec<ConfigError>> {
+    let command_at = locate(entry.command.span().start);
+    let command = entry.command.into_inner();
+    if command.trim().is_empty() {
+        return Err(vec![ConfigError::at(
+            &command_at,
+            format!("{name}: the formatter command is empty"),
+        )]);
+    }
+    let mut errors = Vec::new();
+    let mut args = Vec::new();
+    for arg in entry.args {
+        let at = locate(arg.span().start);
+        let arg = arg.into_inner();
+        if let Some(unknown) = unknown_placeholder(&arg) {
+            errors.push(ConfigError::at(
+                &at,
+                format!("{name}: unknown placeholder {unknown} in a formatter argument, use {PATH_PLACEHOLDER}"),
+            ));
+        }
+        args.push(arg);
+    }
+    if errors.is_empty() {
+        Ok(Formatter { command, args })
+    } else {
+        Err(errors)
+    }
+}
+
+/// The first `%{…}` in `arg` that is not `%{path}`, or an unclosed `%{`.
+fn unknown_placeholder(arg: &str) -> Option<String> {
+    let mut rest = arg;
+    while let Some(start) = rest.find("%{") {
+        let after = &rest[start..];
+        let Some(end) = after.find('}') else {
+            return Some(after.to_owned());
+        };
+        let placeholder = &after[..=end];
+        if placeholder != PATH_PLACEHOLDER {
+            return Some(placeholder.to_owned());
+        }
+        rest = &after[end + 1..];
+    }
+    None
 }
 
 #[derive(Debug)]
@@ -282,6 +362,17 @@ impl Languages {
                 }
                 None => None,
             };
+            let formatter = match entry
+                .formatter
+                .map(|formatter| checked_formatter(&name, formatter, &locate))
+                .transpose()
+            {
+                Ok(formatter) => formatter,
+                Err(found) => {
+                    errors.extend(found);
+                    continue;
+                }
+            };
             let auto_pairs = match entry
                 .auto_pairs
                 .map(|pairs| checked_pairs(&name, pairs, &locate))
@@ -302,6 +393,8 @@ impl Languages {
                     roots: entry.roots,
                     language_server,
                     auto_pairs,
+                    formatter,
+                    auto_format: entry.auto_format,
                 },
                 at.line,
             ));
@@ -454,7 +547,7 @@ mod tests {
         assert_eq!(
             parse("[[language]]\nname = \"a\"\ngrammar = \"rust\"\nserver = \"x\"\n"),
             Err(vec![format!(
-                "{FILE}:4: language: unknown field `server`, expected one of `name`, `grammar`, `file-types`, `file-names`, `roots`, `language-server`, `auto-pairs`"
+                "{FILE}:4: language: unknown field `server`, expected one of `name`, `grammar`, `file-types`, `file-names`, `roots`, `language-server`, `auto-pairs`, `formatter`, `auto-format`"
             )])
         );
         assert_eq!(
@@ -571,6 +664,102 @@ mod tests {
             Err(vec![format!(
                 "{FILE}:6: language.language-server: unknown field `env`, expected one of `command`, `args`, `initialization-options`"
             )])
+        );
+    }
+
+    fn language<'a>(languages: &'a Languages, name: &str) -> Option<&'a Language> {
+        languages.iter().find(|language| language.name == name)
+    }
+
+    #[test]
+    fn formatters_take_a_command_and_args() {
+        let languages = parse(
+            "[[language]]\nname = \"a\"\ngrammar = \"rust\"\nformatter = { command = \"prettier\", args = [\"--stdin-filepath\", \"%{path}\"] }\nauto-format = true\n\n[[language]]\nname = \"b\"\ngrammar = \"rust\"\nformatter = { command = \"rustfmt\" }\nauto-format = false\n\n[[language]]\nname = \"c\"\ngrammar = \"rust\"\n",
+        );
+        let Ok(languages) = languages else {
+            panic!("{languages:?}");
+        };
+        let a = language(&languages, "a");
+        assert_eq!(
+            a.and_then(|a| a.formatter.clone()),
+            Some(Formatter {
+                command: "prettier".to_owned(),
+                args: vec!["--stdin-filepath".to_owned(), "%{path}".to_owned()],
+            })
+        );
+        assert_eq!(a.and_then(|a| a.auto_format), Some(true));
+        let b = language(&languages, "b");
+        assert_eq!(
+            b.and_then(|b| b.formatter.clone()),
+            Some(Formatter {
+                command: "rustfmt".to_owned(),
+                args: Vec::new(),
+            })
+        );
+        assert_eq!(b.and_then(|b| b.auto_format), Some(false));
+        let c = language(&languages, "c");
+        assert_eq!(
+            c.map(|c| (c.formatter.is_none(), c.auto_format)),
+            Some((true, None))
+        );
+    }
+
+    #[test]
+    fn bad_formatters_have_a_line() {
+        let entry = |formatter: &str| {
+            parse(&format!(
+                "[[language]]\nname = \"a\"\ngrammar = \"rust\"\nformatter = {formatter}\n"
+            ))
+        };
+        assert_eq!(
+            entry("{ command = \" \" }"),
+            Err(vec![format!("{FILE}:4: a: the formatter command is empty")])
+        );
+        assert_eq!(
+            entry("{ command = \"f\", args = [\"%{file}\", \"x%{path}%{dir}\", \"%{path\"] }"),
+            Err(vec![
+                format!(
+                    "{FILE}:4: a: unknown placeholder %{{file}} in a formatter argument, use %{{path}}"
+                ),
+                format!(
+                    "{FILE}:4: a: unknown placeholder %{{dir}} in a formatter argument, use %{{path}}"
+                ),
+                format!(
+                    "{FILE}:4: a: unknown placeholder %{{path in a formatter argument, use %{{path}}"
+                ),
+            ])
+        );
+        assert_eq!(
+            entry("\"rustfmt\""),
+            Err(vec![format!(
+                "{FILE}:4: language.formatter: invalid type: string \"rustfmt\", expected a table such as {{ command = \"rustfmt\", args = [] }}"
+            )])
+        );
+        assert_eq!(
+            parse("[[language]]\nname = \"a\"\ngrammar = \"rust\"\nauto-format = \"yes\"\n"),
+            Err(vec![format!(
+                "{FILE}:4: language.auto-format: invalid type: string \"yes\", expected a boolean"
+            )])
+        );
+    }
+
+    #[test]
+    fn a_user_entry_replaces_the_formatter_and_auto_format() {
+        let user = parse(
+            "[[language]]\nname = \"rust\"\ngrammar = \"rust\"\nfile-types = [\"rs\"]\nformatter = { command = \"rustfmt\", args = [\"--edition\", \"2024\"] }\nauto-format = true\n",
+        );
+        let Ok(user) = user else {
+            panic!("{user:?}");
+        };
+        let builtin = Languages::builtin();
+        assert_eq!(language(&builtin, "rust").and_then(|r| r.auto_format), None);
+        let merged = builtin.merged(&user);
+        let rust = language(&merged, "rust");
+        assert_eq!(rust.and_then(|r| r.auto_format), Some(true));
+        assert_eq!(
+            rust.and_then(|r| r.formatter.as_ref())
+                .map(|f| f.args.len()),
+            Some(2)
         );
     }
 

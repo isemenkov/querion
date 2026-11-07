@@ -141,6 +141,11 @@ impl Disk {
                 self.stamps.insert(document, Some(stamp));
                 true
             }
+            Err(err) if place == Place::Hidden => {
+                warn!("cannot open {} for an edit: {err}", path.display());
+                editor.hidden_open_failed(&path, &err.to_string());
+                false
+            }
             Err(err) if place == Place::Restored => {
                 warn!(
                     "cannot open {} from the last session: {err}",

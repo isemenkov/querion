@@ -7,6 +7,7 @@ mod diagnostic;
 mod document;
 mod editor;
 mod error;
+pub mod format;
 mod indent;
 mod input;
 mod jump;
@@ -17,6 +18,7 @@ pub mod markup;
 mod mode;
 mod motion;
 mod mouse;
+pub mod navigate;
 mod object;
 mod pairs;
 pub mod path_text;
@@ -35,6 +37,7 @@ mod sync;
 mod tag;
 mod typed;
 mod view;
+pub mod workspace_edit;
 
 pub use command::{Command, Context, Invocation, Registry};
 pub use completion::CompletionItem;
@@ -46,6 +49,7 @@ pub use document::{
 };
 pub use editor::{Editor, MAX_HELD};
 pub use error::EditorError;
+pub use format::{FORMAT_SAVE_WAIT, FormatSource};
 pub use indent::IndentUnit;
 pub use input::{INSERT_REGISTER, KeyPress, MAX_COUNT, Pending, REGISTER_PREFIX};
 pub use jump::{JUMP_LIMIT, JumpList, Spot, Where};
@@ -54,6 +58,7 @@ pub use layout::{Area, Axis, Direction, Gaps, Layout};
 pub use markup::{Markup, MarkupRow, Role, RoleSpan};
 pub use mode::Mode;
 pub use mouse::{ClickKind, Unit};
+pub use navigate::{GotoKind, Location};
 pub use picker::{
     CommandEntry, Item, Items, Picker, PickerId, PickerKind, RANK_CAP, Ranked, Row, Run, Target,
 };
@@ -77,5 +82,6 @@ pub use session::{
 pub use sync::TextChange;
 pub use typed::{ArgKind, Line, TypedCommand, typed_commands};
 pub use view::{View, ViewId};
+pub use workspace_edit::{ActionRow, FileEdit, LspEdit, Prepared, WorkspaceEdit};
 
 pub use glyph_syntax::{Grammar, HIGHLIGHT_LINE_LIMIT, Highlight, Span, Syntax, Tree};

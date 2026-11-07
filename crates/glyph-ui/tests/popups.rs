@@ -30,6 +30,7 @@ fn served(text: &str, size: (f32, f32)) -> Case {
                 completion: Some(vec![".".to_owned()]),
                 resolve: false,
                 signature: Some((vec!["(".to_owned()], Vec::new())),
+                ..ServerFeatures::default()
             },
         )
         .unwrap_or_else(|err| panic!("{err}"));

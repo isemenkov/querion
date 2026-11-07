@@ -187,6 +187,51 @@ pub fn encoded_to_line_col(
     }
 }
 
+/// The char at `line` and `col` code units of `encoding`, as language
+/// servers mean it but forgiving: a line past the end is the end of the
+/// text, a column past the line's end its end, a column inside a char
+/// that char's start.
+#[must_use]
+pub fn clamped_char(text: RopeSlice<'_>, line: usize, col: usize, encoding: Encoding) -> usize {
+    if line >= text.len_lines() {
+        return text.len_chars();
+    }
+    let start = text.line_to_char(line);
+    if col <= SCAN_UNITS {
+        return start + scanned(text.line(line), col, encoding);
+    }
+    let end = start + line_content_len(text, line).unwrap_or_default();
+    let units = units_before(text, start, encoding).saturating_add(col);
+    char_at_units(text, units.min(units_before(text, end, encoding)), encoding)
+}
+
+/// Columns up to this many units are found by walking the line's chars,
+/// which beats the rope's unit conversions on the short lines of code.
+const SCAN_UNITS: usize = 256;
+
+/// The chars of `line` before `col` units, stopping at its break and
+/// before a char `col` falls inside.
+fn scanned(line: RopeSlice<'_>, col: usize, encoding: Encoding) -> usize {
+    let mut units = 0;
+    let mut chars = 0;
+    for c in line.chars() {
+        if c == '\n' || c == '\r' {
+            break;
+        }
+        let width = match encoding {
+            Encoding::Utf8 => c.len_utf8(),
+            Encoding::Utf16 => c.len_utf16(),
+            Encoding::Utf32 => 1,
+        };
+        if units + width > col {
+            break;
+        }
+        units += width;
+        chars += 1;
+    }
+    chars
+}
+
 fn units_before(text: RopeSlice<'_>, char_idx: usize, encoding: Encoding) -> usize {
     match encoding {
         Encoding::Utf8 => text.char_to_byte(char_idx),
@@ -229,6 +274,25 @@ fn check_line(text: RopeSlice<'_>, line: usize) -> Result<(), PositionError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clamped_chars_forgive_positions_off_the_text() {
+        let rope = crate::text::Rope::from_str("aé😀b\nxy\r\nz");
+        let text = rope.slice(..);
+        let at = |line, col, encoding| clamped_char(text, line, col, encoding);
+        assert_eq!(at(0, 3, Encoding::Utf8), 2);
+        assert_eq!(at(0, 4, Encoding::Utf8), 2);
+        assert_eq!(at(0, 7, Encoding::Utf8), 3);
+        assert_eq!(at(0, 3, Encoding::Utf16), 2);
+        assert_eq!(at(0, 4, Encoding::Utf16), 3);
+        assert_eq!(at(0, 2, Encoding::Utf32), 2);
+        assert_eq!(at(0, 99, Encoding::Utf16), 4);
+        assert_eq!(at(1, 9, Encoding::Utf32), 7);
+        assert_eq!(at(2, 0, Encoding::Utf8), 9);
+        assert_eq!(at(3, 0, Encoding::Utf8), rope.len_chars());
+        assert_eq!(at(usize::MAX, 0, Encoding::Utf8), rope.len_chars());
+        assert_eq!(at(0, usize::MAX, Encoding::Utf8), 4);
+    }
     use crate::text::Rope;
 
     fn lc(line: usize, col: usize) -> LineCol {

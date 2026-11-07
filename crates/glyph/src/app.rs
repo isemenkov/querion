@@ -88,6 +88,7 @@ pub(crate) fn run(
     let config = &settings.config;
     editor.set_primary_selection(config.primary_selection);
     editor.set_auto_pairs(config.auto_pairs);
+    editor.set_auto_format(config.auto_format);
     editor.set_completion_settings(completion_settings(config));
     let pointer_on = config.mouse;
     let scroll_lines = config.scroll_lines;
@@ -1116,15 +1117,7 @@ impl App {
                         self.start_rank(job);
                     }
                 }
-                request @ (Request::LanguageServer { .. }
-                | Request::DidChange { .. }
-                | Request::DidSave { .. }
-                | Request::DidClose { .. }
-                | Request::RestartLanguageServer { .. }
-                | Request::Hover { .. }
-                | Request::Completion { .. }
-                | Request::Resolve { .. }
-                | Request::SignatureHelp { .. }) => {
+                request => {
                     self.lsp.request(&mut self.editor, &self.workers, request);
                 }
             }
@@ -1141,6 +1134,8 @@ impl App {
                 if place == Place::Restored {
                     self.editor.restore_failed(typed);
                     self.release_offer();
+                } else if place == Place::Hidden {
+                    self.editor.hidden_open_failed(typed, &err.to_string());
                 } else {
                     self.editor
                         .set_message(format!("cannot open {}: {err}", typed.display()));
@@ -1161,7 +1156,9 @@ impl App {
         let started = self.workers.blocking(
             move || {
                 let result = file_io::read(&path);
-                let project = project::recorded_root(&path, &session_root, home.as_deref());
+                let project = (place != Place::Hidden)
+                    .then(|| project::recorded_root(&path, &session_root, home.as_deref()))
+                    .flatten();
                 Outcome::Opened {
                     path,
                     place,
@@ -1181,6 +1178,8 @@ impl App {
             if place == Place::Restored {
                 self.editor.restore_failed(&restored);
                 self.release_offer();
+            } else if place == Place::Hidden {
+                self.editor.hidden_open_failed(&restored, &message);
             } else {
                 self.editor.set_message(message);
             }

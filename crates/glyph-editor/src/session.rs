@@ -584,7 +584,8 @@ impl Editor {
             .take_if(|pending| pending.path == path && pending.view == focused)
         {
             self.show_restored(id);
-            self.land_spot(focused, &pending.selection);
+            let selection = pending.landing(self.documents[&id].rope.slice(..));
+            self.land_spot(focused, &selection);
         }
         let shown = self.views.values().any(|view| view.document == id);
         if !shown

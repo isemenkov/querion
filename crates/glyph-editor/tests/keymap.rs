@@ -48,12 +48,16 @@ fn builtin_keymap_resolves_against_builtin_commands() {
             !name.starts_with("exp_")
                 && !matches!(
                     name,
-                    "insert_register" | "save_selection" | "buffer_close" | "signature_help"
+                    "insert_register"
+                        | "save_selection"
+                        | "buffer_close"
+                        | "signature_help"
+                        | "format"
                 )
         })
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 236);
+    assert_eq!(keymap.len(), 252);
 }
 
 #[test]
@@ -336,7 +340,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(125));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(133));
 }
 
 #[test]

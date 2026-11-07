@@ -11,16 +11,24 @@ use crate::protocol::{
     DidCloseTextDocumentParams, DidSaveTextDocumentParams, EditRange, GeneralClientCapabilities,
     HoverCapabilities, HoverContents, HoverResult, Id, InitializeParams, InitializeResult,
     InsertReplaceEdit, METHOD_NOT_FOUND, MarkedString, Message, MessageParams, MessageType,
-    ParameterInformationCapabilities, Position, PublishDiagnosticsCapabilities,
-    PublishDiagnosticsParams, REQUEST_CANCELLED, ResolveSupport, ResponseError, SaveOption,
-    ServerCapabilities, SignatureHelp, SignatureHelpCapabilities, SignatureHelpContext,
-    SignatureHelpParams, SignatureInformationCapabilities, SyncKind, SynchronizationCapabilities,
+    ParameterInformationCapabilities, Position, PublishDiagnosticsCapabilities, REQUEST_CANCELLED,
+    ResolveSupport, ResponseError, SaveOption, ServerCapabilities, SignatureHelp,
+    SignatureHelpCapabilities, SignatureHelpContext, SignatureHelpParams,
+    SignatureInformationCapabilities, SyncKind, SynchronizationCapabilities,
     TextDocumentClientCapabilities, TextDocumentContentChangeEvent, TextDocumentIdentifier,
     TextDocumentPositionParams, TextDocumentSync, TextEdit, ValueSet,
     VersionedTextDocumentIdentifier, WorkspaceFolder,
 };
 
-use crate::protocol::{CompletionTextEdit, Diagnostic, Range};
+use crate::protocol::{
+    ApplyWorkspaceEditParams, ApplyWorkspaceEditResult, CODE_ACTION_KINDS, CodeAction,
+    CodeActionCapabilities, CodeActionContext, CodeActionItem, CodeActionLiteralSupport,
+    CodeActionParams, Command, CompletionTextEdit, Diagnostic, DocumentFormattingParams,
+    DocumentRangeFormattingParams, Empty, ExecuteCommandParams, FormattingOptions, GotoResponse,
+    KindSet, LinkCapabilities, Location, PrepareRenameResponse, Range, RawJson,
+    RawPublishDiagnostics, ReferenceContext, ReferenceParams, RenameCapabilities, RenameParams,
+    WorkspaceClientCapabilities, WorkspaceEdit, WorkspaceEditCapabilities,
+};
 
 /// The code unit positions are counted in, as the server chose it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -64,10 +72,76 @@ pub struct RequestId(pub i64);
 
 /// What the server offers beyond document sync and diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Features {
     pub hover: bool,
     pub completion: Option<CompletionFeature>,
     pub signature: Option<SignatureFeature>,
+    pub definition: bool,
+    pub declaration: bool,
+    pub type_definition: bool,
+    pub implementation: bool,
+    pub references: bool,
+    pub rename: Option<RenameFeature>,
+    pub code_action: Option<CodeActionFeature>,
+    /// The commands `workspace/executeCommand` runs.
+    pub commands: Vec<String>,
+    pub formatting: bool,
+    pub range_formatting: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RenameFeature {
+    /// Whether `textDocument/prepareRename` is answered.
+    pub prepare: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CodeActionFeature {
+    /// Whether `codeAction/resolve` is answered.
+    pub resolve: bool,
+}
+
+/// Where a go-to request goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Goto {
+    Definition,
+    Declaration,
+    TypeDefinition,
+    Implementation,
+}
+
+impl Goto {
+    const fn method(self) -> &'static str {
+        match self {
+            Self::Definition => "textDocument/definition",
+            Self::Declaration => "textDocument/declaration",
+            Self::TypeDefinition => "textDocument/typeDefinition",
+            Self::Implementation => "textDocument/implementation",
+        }
+    }
+
+    const fn offered(self, features: &Features) -> bool {
+        match self {
+            Self::Definition => features.definition,
+            Self::Declaration => features.declaration,
+            Self::TypeDefinition => features.type_definition,
+            Self::Implementation => features.implementation,
+        }
+    }
+}
+
+/// What `textDocument/prepareRename` found at the position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Prepared {
+    /// The range to rename, with the text to offer when the server gave
+    /// one.
+    Range {
+        range: Range,
+        placeholder: Option<String>,
+    },
+    /// The server leaves the range to the client.
+    Default,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -147,16 +221,56 @@ pub enum Event {
         id: RequestId,
         help: Option<SignatureHelp>,
     },
+    /// The answer to a go-to or references request: equal locations
+    /// once, a link as its target's selection range.
+    Locations {
+        id: RequestId,
+        locations: Vec<Location>,
+    },
+    /// `None`: nothing to rename there.
+    PrepareRename {
+        id: RequestId,
+        prepared: Option<Prepared>,
+    },
+    /// The answer to `textDocument/rename`; `None` for null.
+    Rename {
+        id: RequestId,
+        edit: Option<WorkspaceEdit>,
+    },
+    CodeActions {
+        id: RequestId,
+        actions: Vec<CodeActionItem>,
+    },
+    ResolvedAction {
+        id: RequestId,
+        action: Box<CodeAction>,
+    },
+    /// `workspace/executeCommand` answered.
+    Executed {
+        id: RequestId,
+    },
+    /// Formatting edits, empty for null.
+    Formatting {
+        id: RequestId,
+        edits: Vec<TextEdit>,
+    },
+    /// `workspace/applyEdit`; answer it with `answer_apply_edit`.
+    ApplyEdit {
+        id: Id,
+        edit: WorkspaceEdit,
+    },
     /// The server answered a request with an error other than a
     /// cancellation.
     RequestFailed {
         id: RequestId,
         message: String,
     },
+    /// `raw` holds each item as the server wrote it.
     Diagnostics {
         uri: String,
         version: Option<i32>,
         items: Vec<Diagnostic>,
+        raw: Vec<RawJson>,
     },
     Log {
         level: Level,
@@ -205,6 +319,20 @@ enum Pending {
     Completion,
     Resolve,
     SignatureHelp,
+    Locations,
+    PrepareRename,
+    Rename,
+    CodeActions,
+    ResolveAction,
+    Execute,
+    Formatting,
+}
+
+impl Pending {
+    /// Whether the answer goes to the caller as an event.
+    const fn answered(self) -> bool {
+        !matches!(self, Self::Initialize | Self::Shutdown)
+    }
 }
 
 /// One server's side of the conversation: message bodies in, framed
@@ -221,6 +349,8 @@ pub struct Client {
     sync: Sync,
     save: bool,
     features: Features,
+    /// `workspace/applyEdit` requests not answered yet.
+    applying: Vec<Id>,
 }
 
 const ENCODINGS: [PositionEncoding; 2] = [PositionEncoding::Utf8, PositionEncoding::Utf16];
@@ -239,6 +369,7 @@ impl Client {
             sync: Sync::Full,
             save: true,
             features: Features::default(),
+            applying: Vec::new(),
         };
         let params = InitializeParams {
             process_id: init.process_id,
@@ -256,6 +387,7 @@ impl Client {
                         .collect(),
                 },
                 text_document: text_document_capabilities(),
+                workspace: workspace_capabilities(),
             },
             workspace_folders: Some(vec![WorkspaceFolder {
                 uri: init.root_uri,
@@ -387,6 +519,165 @@ impl Client {
         ))
     }
 
+    /// `kind`'s request at `position`; `None` before the handshake or
+    /// when the server lacks it.
+    pub fn goto(&mut self, kind: Goto, uri: &str, position: Position) -> Option<RequestId> {
+        if !self.is_ready() || !kind.offered(&self.features) {
+            return None;
+        }
+        let params = position_params(uri, position);
+        Some(self.request(Pending::Locations, kind.method(), &params))
+    }
+
+    /// `textDocument/references` with the declaration included.
+    pub fn references(&mut self, uri: &str, position: Position) -> Option<RequestId> {
+        if !self.is_ready() || !self.features.references {
+            return None;
+        }
+        let params = ReferenceParams {
+            text_document: TextDocumentIdentifier {
+                uri: uri.to_owned(),
+            },
+            position,
+            context: ReferenceContext {
+                include_declaration: true,
+            },
+        };
+        Some(self.request(Pending::Locations, "textDocument/references", &params))
+    }
+
+    /// `textDocument/prepareRename`; `None` when the server renames
+    /// without it.
+    pub fn prepare_rename(&mut self, uri: &str, position: Position) -> Option<RequestId> {
+        let prepares = self.features.rename.is_some_and(|rename| rename.prepare);
+        if !self.is_ready() || !prepares {
+            return None;
+        }
+        let params = position_params(uri, position);
+        Some(self.request(
+            Pending::PrepareRename,
+            "textDocument/prepareRename",
+            &params,
+        ))
+    }
+
+    pub fn rename(&mut self, uri: &str, position: Position, new_name: &str) -> Option<RequestId> {
+        if !self.is_ready() || self.features.rename.is_none() {
+            return None;
+        }
+        let params = RenameParams {
+            text_document: TextDocumentIdentifier {
+                uri: uri.to_owned(),
+            },
+            position,
+            new_name: new_name.to_owned(),
+        };
+        Some(self.request(Pending::Rename, "textDocument/rename", &params))
+    }
+
+    /// `textDocument/codeAction`, invoked, with `diagnostics` as the
+    /// server published them.
+    pub fn code_action(
+        &mut self,
+        uri: &str,
+        range: Range,
+        diagnostics: Vec<RawJson>,
+    ) -> Option<RequestId> {
+        if !self.is_ready() || self.features.code_action.is_none() {
+            return None;
+        }
+        let params = CodeActionParams {
+            text_document: TextDocumentIdentifier {
+                uri: uri.to_owned(),
+            },
+            range,
+            context: CodeActionContext {
+                diagnostics,
+                trigger_kind: 1,
+            },
+        };
+        Some(self.request(Pending::CodeActions, "textDocument/codeAction", &params))
+    }
+
+    /// `codeAction/resolve` with the action as the server wrote it;
+    /// `None` when the server does not resolve.
+    pub fn resolve_code_action(&mut self, raw: &RawJson) -> Option<RequestId> {
+        let resolves = self
+            .features
+            .code_action
+            .is_some_and(|action| action.resolve);
+        if !self.is_ready() || !resolves {
+            return None;
+        }
+        Some(self.request(Pending::ResolveAction, "codeAction/resolve", raw))
+    }
+
+    /// `workspace/executeCommand`; `None` for a command the server does
+    /// not list.
+    pub fn execute_command(&mut self, command: &Command) -> Option<RequestId> {
+        if !self.is_ready() || !self.features.commands.contains(&command.command) {
+            return None;
+        }
+        let params = ExecuteCommandParams {
+            command: command.command.clone(),
+            arguments: command.arguments.clone(),
+        };
+        Some(self.request(Pending::Execute, "workspace/executeCommand", &params))
+    }
+
+    pub fn formatting(&mut self, uri: &str, options: FormattingOptions) -> Option<RequestId> {
+        if !self.is_ready() || !self.features.formatting {
+            return None;
+        }
+        let params = DocumentFormattingParams {
+            text_document: TextDocumentIdentifier {
+                uri: uri.to_owned(),
+            },
+            options,
+        };
+        Some(self.request(Pending::Formatting, "textDocument/formatting", &params))
+    }
+
+    pub fn range_formatting(
+        &mut self,
+        uri: &str,
+        range: Range,
+        options: FormattingOptions,
+    ) -> Option<RequestId> {
+        if !self.is_ready() || !self.features.range_formatting {
+            return None;
+        }
+        let params = DocumentRangeFormattingParams {
+            text_document: TextDocumentIdentifier {
+                uri: uri.to_owned(),
+            },
+            range,
+            options,
+        };
+        Some(self.request(Pending::Formatting, "textDocument/rangeFormatting", &params))
+    }
+
+    /// Answers a `workspace/applyEdit` given as `Event::ApplyEdit`;
+    /// nothing for one answered already.
+    pub fn answer_apply_edit(&mut self, id: &Id, result: Result<(), String>) {
+        let Some(at) = self.applying.iter().position(|waiting| waiting == id) else {
+            return;
+        };
+        self.applying.remove(at);
+        let answer = match result {
+            Ok(()) => ApplyWorkspaceEditResult {
+                applied: true,
+                failure_reason: None,
+            },
+            Err(reason) => ApplyWorkspaceEditResult {
+                applied: false,
+                failure_reason: Some(reason),
+            },
+        };
+        let value = serde_json::to_value(answer).unwrap_or(Value::Null);
+        self.out.extend(frame(&protocol::response(id, &Ok(value))));
+    }
+
     /// `$/cancelRequest` for a request still waiting; its answer, if one
     /// still comes, gives no event.
     pub fn cancel(&mut self, id: RequestId) {
@@ -493,6 +784,9 @@ impl Client {
     /// Queues `shutdown`, then `exit` once it is answered. A server still
     /// in the handshake or one that failed it gets `exit` at once.
     pub fn shutdown(&mut self) -> Vec<Event> {
+        for id in self.applying.clone() {
+            self.answer_apply_edit(&id, Err("the client is shutting down".to_owned()));
+        }
         match self.state {
             State::Ready => {
                 self.state = State::ShuttingDown;
@@ -511,10 +805,10 @@ impl Client {
             Err(err) => return vec![log(Level::Warn, format!("unreadable message: {err}"))],
         };
         match (message.id, message.method) {
-            (Some(id), Some(method)) => {
-                self.answer_request(&id, &method, message.params.as_deref());
-                Vec::new()
-            }
+            (Some(id), Some(method)) => self
+                .answer_request(&id, &method, message.params.as_deref())
+                .into_iter()
+                .collect(),
             (None, Some(method)) => Self::notification(&method, message.params.as_deref())
                 .into_iter()
                 .collect(),
@@ -558,7 +852,24 @@ impl Client {
         id: &Id,
         method: &str,
         params: Option<&serde_json::value::RawValue>,
-    ) {
+    ) -> Option<Event> {
+        if method == "workspace/applyEdit" {
+            let decoded = params.map_or_else(
+                || serde_json::from_str::<ApplyWorkspaceEditParams>("null"),
+                decode::<ApplyWorkspaceEditParams>,
+            );
+            self.applying.push(id.clone());
+            return match decoded {
+                Ok(params) => Some(Event::ApplyEdit {
+                    id: id.clone(),
+                    edit: params.edit,
+                }),
+                Err(err) => {
+                    self.answer_apply_edit(id, Err(format!("unreadable edit: {err}")));
+                    Some(skipped(method, &err))
+                }
+            };
+        }
         let result = match method {
             "window/workDoneProgress/create" | "client/registerCapability" => Ok(Value::Null),
             "workspace/configuration" => {
@@ -573,17 +884,14 @@ impl Client {
             }),
         };
         self.out.extend(frame(&protocol::response(id, &result)));
+        None
     }
 
     fn notification(method: &str, params: Option<&serde_json::value::RawValue>) -> Option<Event> {
         let params = params?;
         match method {
-            "textDocument/publishDiagnostics" => match decode::<PublishDiagnosticsParams>(params) {
-                Ok(params) => Some(Event::Diagnostics {
-                    uri: params.uri,
-                    version: params.version,
-                    items: params.diagnostics,
-                }),
+            "textDocument/publishDiagnostics" => match diagnostics_of(params) {
+                Ok(event) => Some(event),
                 Err(err) => Some(skipped(method, &err)),
             },
             "window/logMessage" | "window/showMessage" => match decode::<MessageParams>(params) {
@@ -608,11 +916,7 @@ impl Client {
             let id = id.map_or_else(|| "null".to_owned(), ToString::to_string);
             return vec![log(Level::Debug, format!("answer to unknown request {id}"))];
         };
-        if let (
-            Pending::Hover | Pending::Completion | Pending::Resolve | Pending::SignatureHelp,
-            Some(Id::Number(n)),
-        ) = (kind, id)
-        {
+        if let (true, Some(Id::Number(n))) = (kind.answered(), id) {
             return answer(kind, RequestId(*n), result, error.as_ref())
                 .into_iter()
                 .collect();
@@ -650,10 +954,7 @@ impl Client {
                 events.extend(self.exit());
                 events
             }
-            (
-                Pending::Hover | Pending::Completion | Pending::Resolve | Pending::SignatureHelp,
-                _,
-            ) => Vec::new(),
+            (_, _) => Vec::new(),
         }
     }
 
@@ -743,16 +1044,112 @@ pub fn text_document_capabilities() -> TextDocumentClientCapabilities {
             },
             context_support: true,
         },
+        definition: LinkCapabilities { link_support: true },
+        declaration: LinkCapabilities { link_support: true },
+        type_definition: LinkCapabilities { link_support: true },
+        implementation: LinkCapabilities { link_support: true },
+        references: Empty {},
+        rename: RenameCapabilities {
+            prepare_support: true,
+        },
+        code_action: CodeActionCapabilities {
+            code_action_literal_support: CodeActionLiteralSupport {
+                code_action_kind: KindSet {
+                    value_set: CODE_ACTION_KINDS.map(str::to_owned).to_vec(),
+                },
+            },
+            is_preferred_support: true,
+            disabled_support: true,
+            data_support: true,
+            resolve_support: ResolveSupport {
+                properties: vec!["edit".to_owned()],
+            },
+        },
+        formatting: Empty {},
+        range_formatting: Empty {},
     }
+}
+
+/// What the client offers for the workspace: edits it applies when
+/// asked, all or nothing and without file operations, and commands.
+#[must_use]
+pub fn workspace_capabilities() -> WorkspaceClientCapabilities {
+    WorkspaceClientCapabilities {
+        apply_edit: true,
+        workspace_edit: WorkspaceEditCapabilities {
+            document_changes: true,
+            resource_operations: Vec::new(),
+            failure_handling: "transactional".to_owned(),
+        },
+        execute_command: Empty {},
+    }
+}
+
+/// Whether a provider is offered: `true` or options, not `false`.
+fn offered(provider: Option<&Value>) -> bool {
+    provider.is_some_and(|value| !matches!(value, Value::Bool(false) | Value::Null))
+}
+
+/// A boolean option of a provider given as options; false for `true`.
+fn option(provider: Option<&Value>, name: &str) -> bool {
+    provider
+        .and_then(|value| value.get(name))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn position_params(uri: &str, position: Position) -> TextDocumentPositionParams {
+    TextDocumentPositionParams {
+        text_document: TextDocumentIdentifier {
+            uri: uri.to_owned(),
+        },
+        position,
+    }
+}
+
+fn diagnostics_of(params: &serde_json::value::RawValue) -> Result<Event, serde_json::Error> {
+    let params: RawPublishDiagnostics = decode(params)?;
+    let items = params
+        .diagnostics
+        .iter()
+        .map(|item| decode::<Diagnostic>(item))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Event::Diagnostics {
+        uri: params.uri,
+        version: params.version,
+        items,
+        raw: params
+            .diagnostics
+            .iter()
+            .map(|item| RawJson(item.get().to_owned()))
+            .collect(),
+    })
 }
 
 fn features_of(capabilities: &ServerCapabilities) -> Features {
     let strings = |list: Option<&Vec<String>>| list.cloned().unwrap_or_default();
+    let rename = capabilities.rename_provider.as_ref();
+    let code_action = capabilities.code_action_provider.as_ref();
     Features {
-        hover: capabilities
-            .hover_provider
+        hover: offered(capabilities.hover_provider.as_ref()),
+        definition: offered(capabilities.definition_provider.as_ref()),
+        declaration: offered(capabilities.declaration_provider.as_ref()),
+        type_definition: offered(capabilities.type_definition_provider.as_ref()),
+        implementation: offered(capabilities.implementation_provider.as_ref()),
+        references: offered(capabilities.references_provider.as_ref()),
+        rename: offered(rename).then(|| RenameFeature {
+            prepare: option(rename, "prepareProvider"),
+        }),
+        code_action: offered(code_action).then(|| CodeActionFeature {
+            resolve: option(code_action, "resolveProvider"),
+        }),
+        commands: capabilities
+            .execute_command_provider
             .as_ref()
-            .is_some_and(|hover| !matches!(hover, Value::Bool(false) | Value::Null)),
+            .map(|options| options.commands.clone())
+            .unwrap_or_default(),
+        formatting: offered(capabilities.document_formatting_provider.as_ref()),
+        range_formatting: offered(capabilities.document_range_formatting_provider.as_ref()),
         completion: capabilities
             .completion_provider
             .as_ref()
@@ -770,8 +1167,8 @@ fn features_of(capabilities: &ServerCapabilities) -> Features {
     }
 }
 
-/// The event for an answer to a hover, completion, resolve or signature
-/// request; `None` drops it.
+/// The event for an answer to a request made for the caller; `None`
+/// drops it.
 fn answer(
     kind: Pending,
     id: RequestId,
@@ -839,6 +1236,71 @@ fn answer(
             Err(err) => failed(&err),
         },
         Pending::Initialize | Pending::Shutdown => return None,
+        kind => return edit_answer(kind, id, raw),
+    })
+}
+
+/// The event for an answer to a navigation, edit or formatting request.
+fn edit_answer(kind: Pending, id: RequestId, raw: &str) -> Option<Event> {
+    let failed = |err: &serde_json::Error| Event::RequestFailed {
+        id,
+        message: format!("unreadable answer: {err}"),
+    };
+    Some(match kind {
+        Pending::Locations => match serde_json::from_str::<Option<GotoResponse>>(raw) {
+            Ok(response) => Event::Locations {
+                id,
+                locations: response.map(GotoResponse::locations).unwrap_or_default(),
+            },
+            Err(err) => failed(&err),
+        },
+        Pending::PrepareRename => {
+            match serde_json::from_str::<Option<PrepareRenameResponse>>(raw) {
+                Ok(response) => Event::PrepareRename {
+                    id,
+                    prepared: response.and_then(|response| match response {
+                        PrepareRenameResponse::Range(range) => Some(Prepared::Range {
+                            range,
+                            placeholder: None,
+                        }),
+                        PrepareRenameResponse::Placeholder { range, placeholder } => {
+                            Some(Prepared::Range {
+                                range,
+                                placeholder: Some(placeholder),
+                            })
+                        }
+                        PrepareRenameResponse::Default { default_behavior } => {
+                            default_behavior.then_some(Prepared::Default)
+                        }
+                    }),
+                },
+                Err(err) => failed(&err),
+            }
+        }
+        Pending::Rename => match serde_json::from_str::<Option<WorkspaceEdit>>(raw) {
+            Ok(edit) => Event::Rename { id, edit },
+            Err(err) => failed(&err),
+        },
+        Pending::CodeActions => match protocol::decode_code_actions(raw) {
+            Ok(actions) => Event::CodeActions { id, actions },
+            Err(err) => failed(&err),
+        },
+        Pending::ResolveAction => match serde_json::from_str::<CodeAction>(raw) {
+            Ok(action) => Event::ResolvedAction {
+                id,
+                action: Box::new(action),
+            },
+            Err(err) => failed(&err),
+        },
+        Pending::Execute => Event::Executed { id },
+        Pending::Formatting => match serde_json::from_str::<Option<Vec<TextEdit>>>(raw) {
+            Ok(edits) => Event::Formatting {
+                id,
+                edits: edits.unwrap_or_default(),
+            },
+            Err(err) => failed(&err),
+        },
+        _ => return None,
     })
 }
 

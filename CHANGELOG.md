@@ -4,6 +4,28 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.6] - 2026-11-07 (untagged)
+
+### Added
+
+- Go to the definition, declaration, type definition and
+  implementation of the symbol under the cursor with `g d`, `g D`,
+  `g y` and `g i`; several places open a picker. `g r` lists the
+  references.
+- `space r` renames the symbol in every file through the language
+  server. Files that are not open are opened in the background and
+  left modified; nothing is saved.
+- `space a` lists the language server's code actions at the selection,
+  the preferred ones first.
+- `:format` (`:fmt`) formats the document, `=` each selected range.
+- `formatter = { command, args }` in `languages.toml` formats a
+  language with an external program instead of its language server;
+  `%{path}` in an argument is the document's path.
+- Format on save: `auto-format = true` in `config.toml`, or per
+  language in `languages.toml`; off by default. A save waits at most
+  5 s for the formatting.
+- `:write-all` (`:wa`) saves every modified document with a file.
+
 ## [0.3.5] - 2026-11-07 (untagged)
 
 ### Added

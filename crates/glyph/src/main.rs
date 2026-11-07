@@ -5,6 +5,7 @@ mod config_files;
 mod disk;
 mod file;
 mod find;
+mod format;
 mod keys;
 mod log_file;
 mod logo;

@@ -167,6 +167,15 @@ never race saves to one file. `:log` opens the log file through the
 same path; with logging on stderr the message is `no log file, logging
 to stderr`.
 
+**Format on save** (change
+[051](../plans/changes/051-lsp-navigation.md)). With `auto-format` on
+for the document's language, the save is prepared at the command and
+held while the document is formatted; it goes out with the formatted
+text, or as prepared after a failure, a changed text or 5 s
+([editing-model.md](editing-model.md#formatting)). Documents an edit
+opened in the background (`Place::Hidden`) save like any other; they
+are in no view, so sessions do not restore them.
+
 **One save per document at a time.** `Disk` runs at most one save job
 per document; a `write` while one runs is held, a newer held one
 replaces it, and when the running one finishes the held one starts

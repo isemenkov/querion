@@ -336,6 +336,9 @@ pub struct Config {
     /// Whether a start without a file brings back the project's last
     /// layout.
     pub restore_session: bool,
+    /// Whether saving formats the document first; a language's own
+    /// `auto-format` wins.
+    pub auto_format: bool,
     pub line_numbers: LineNumbers,
     pub tab_bar: TabBar,
     /// The theme file's name, without `.toml`.
@@ -360,6 +363,7 @@ impl Config {
             completion_trigger_len: 2,
             completion_delay: 250,
             restore_session: true,
+            auto_format: false,
             line_numbers: LineNumbers::Absolute,
             tab_bar: TabBar::Multiple,
             theme: DEFAULT_THEME.to_owned(),
@@ -391,6 +395,7 @@ pub struct UserConfig {
     pub completion_trigger_len: Option<TriggerLen>,
     pub completion_delay: Option<CompletionDelay>,
     pub restore_session: Option<bool>,
+    pub auto_format: Option<bool>,
     pub line_numbers: Option<LineNumbers>,
     pub tab_bar: Option<TabBar>,
     pub theme: Option<String>,
@@ -525,6 +530,7 @@ impl UserConfig {
                 .completion_delay
                 .map_or(below.completion_delay, CompletionDelay::get),
             restore_session: self.restore_session.unwrap_or(below.restore_session),
+            auto_format: self.auto_format.unwrap_or(below.auto_format),
             line_numbers: self.line_numbers.unwrap_or(below.line_numbers),
             tab_bar: self.tab_bar.unwrap_or(below.tab_bar),
             theme: self.theme.clone().unwrap_or_else(|| below.theme.clone()),
@@ -600,7 +606,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `line-numbers`, `tab-bar`, `theme`, `colors`, `experimental`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `auto-format`, `line-numbers`, `tab-bar`, `theme`, `colors`, `experimental`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -1183,6 +1189,22 @@ mod tests {
             parse("log-level = \"warn\"\ntab-bar = \"Always\"\n"),
             Err(format!(
                 "{FILE}:2: tab-bar: \"Always\" is not a tab bar mode, use multiple, always or never"
+            ))
+        );
+    }
+
+    #[test]
+    fn auto_format_is_off_until_turned_on() {
+        assert!(!Config::defaults().auto_format);
+        let user = parse("auto-format = true\n");
+        assert_eq!(
+            user.map(|user| user.apply(&Config::defaults()).auto_format),
+            Ok(true)
+        );
+        assert_eq!(
+            parse("auto-format = 1\n"),
+            Err(format!(
+                "{FILE}:1: auto-format: invalid type: integer `1`, expected a boolean"
             ))
         );
     }

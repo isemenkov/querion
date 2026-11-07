@@ -4,9 +4,9 @@ pub mod protocol;
 mod uri;
 
 pub use client::{
-    Client, CompletionFeature, CompletionTrigger, Event, Features, Init, Level, Markup,
-    PositionEncoding, RequestId, SignatureFeature, SignatureTrigger, Sync, TextChange,
-    text_document_capabilities,
+    Client, CodeActionFeature, CompletionFeature, CompletionTrigger, Event, Features, Goto, Init,
+    Level, Markup, PositionEncoding, Prepared, RenameFeature, RequestId, SignatureFeature,
+    SignatureTrigger, Sync, TextChange, text_document_capabilities, workspace_capabilities,
 };
 pub use framer::{FrameError, Framer, MAX_BODY, frame};
 pub use protocol::{Code, Diagnostic, Position, Range, Severity};

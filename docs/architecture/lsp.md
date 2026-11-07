@@ -4,7 +4,9 @@ Built-in client, sans-io. Source: custom-drawn research, "Advanced
 Tooling". Since change
 [034](../plans/changes/034-lsp-foundation.md): diagnostics; since
 change [050](../plans/changes/050-lsp-popups.md): hover, completion
-and signature help.
+and signature help; since change
+[051](../plans/changes/051-lsp-navigation.md): go to, references,
+rename, code actions, workspace edits and formatting.
 
 ## `glyph-lsp`
 
@@ -69,6 +71,30 @@ owns no sockets and depends on no Glyph crate; `serde` and
   still waiting; its answer then gives no event. A list's
   `itemDefaults` are filled into every item that leaves them out
   (`editRange` as a `textEdit` with `textEditText` or the label).
+- Requests (change 051): `goto(kind, uri, position)` (`Goto::{Definition,
+  Declaration, TypeDefinition, Implementation}`), `references`
+  (`includeDeclaration: true`), `prepare_rename` (only with
+  `prepareProvider`), `rename`, `code_action(uri, range, diagnostics)`
+  (`triggerKind` 1, the diagnostics as the server published them),
+  `resolve_code_action(raw)` (the action's JSON sent back unchanged,
+  only with `resolveProvider`), `execute_command` (only for a command
+  in `executeCommandProvider.commands`), `formatting` and
+  `range_formatting` (`tabSize`, `insertSpaces`). Capabilities offered
+  with them: `definition`, `declaration`, `typeDefinition`,
+  `implementation` with `linkSupport`, `references`, `rename` with
+  `prepareSupport`, `codeAction` with `codeActionLiteralSupport` (every
+  3.17 kind), `isPreferredSupport`, `disabledSupport`, `dataSupport`,
+  `resolveSupport.properties: ["edit"]`, `formatting`,
+  `rangeFormatting`; `workspace.applyEdit`, `workspace.workspaceEdit`
+  (`documentChanges: true`, `resourceOperations: []`,
+  `failureHandling: "transactional"`) and `workspace.executeCommand`.
+  A code action answer mixes `Command`s and `CodeAction`s, told apart
+  by `command` being a string; each item is decoded on its own, as
+  `RawJson` cannot be read through an untagged enum.
+- `workspace/applyEdit` from the server becomes `Event::ApplyEdit { id,
+  edit }` and waits for `answer_apply_edit(id, result)` (`{ applied }`,
+  `failureReason` on refusal); one that does not decode is refused at
+  once, and `shutdown` refuses every one still waiting.
 - Server requests are answered so no server waits:
   `window/workDoneProgress/create` and `client/registerCapability` with
   `null`, `workspace/configuration` with one `null` per item, anything
@@ -82,6 +108,12 @@ owns no sockets and depends on no Glyph crate; `serde` and
   (change 050): `Hover { id, contents }` (one `Markup`, the parts of a
   `MarkedString` array as markdown between rules, code in a fence;
   `None` for null or empty), `Completion { id, incomplete, items }`,
+  (change 051) `Locations` (a link as its `targetSelectionRange`,
+  equal ones once, server order), `PrepareRename` (`Prepared::Range {
+  range, placeholder }` or `Default`; `None` for null and
+  `defaultBehavior: false`), `Rename`, `CodeActions`,
+  `ResolvedAction`, `Executed`, `Formatting` (empty for null);
+  `Diagnostics` also carries each item's raw JSON;
   `Resolved { id, item }`, `SignatureHelp { id, help }` (`None` for no
   signatures) and `RequestFailed { id, message }`; `RequestCancelled`
   (-32800) and `ContentModified` (-32801) give none.
@@ -142,6 +174,43 @@ owns no sockets and depends on no Glyph crate; `serde` and
   logged at `warn` and answered empty. On `Ready` the server's
   `Features` reach the editor with `Editor::set_server_features`
   next to `sync`.
+- Navigation and edits (change 051): `Request::Goto`, `PrepareRename`,
+  `Rename`, `CodeActions`, `ChooseAction` and server `Format` become task
+  commands. Go-to and references share one slot, rename and its
+  prepare another, code actions a third: a newer request cancels an
+  unanswered older one; formats and resolves all run. The task keeps
+  each URI's published diagnostics raw (replaced on publish, dropped on
+  close) and sends the ones overlapping the range with a code action
+  request, and keeps the last code action list: choosing an action
+  without an edit resolves it first. Formatting edits become a
+  `ChangeSet` on the task against the request's rope: a single edit of
+  the whole text is diffed (`glyph_core::diff`), others applied as
+  given (overlapping ones refused); a range format sends one request
+  per range and answers once all are in. Locations in open documents
+  are converted on the UI thread when the answer lands
+  (`Location::from_units`, the line read once); closed files are read
+  by one blocking job, each file once, a file that cannot be read or
+  is over `WHOLE_FILE_LIMIT` giving its places by line alone.
+- Workspace edits (rename, code actions, `applyEdit`): `documentChanges`
+  over `changes`; a file operation refuses the edit (`file operations are
+  not supported`). Each document's edits are checked on the UI thread:
+  a versioned one must name the server's version of an open document
+  whose editor version is still the one last sent to the server, so an
+  edit made before changes still queued is refused too (`<name> changed
+  since the server made this edit`); an unversioned one for an open
+  document is checked the same way. The edit then goes to the editor
+  with a token; `Request::EditDone { token, result }` answers the
+  server's `applyEdit` or runs the code action's command
+  (`workspace/executeCommand` when the server lists it, else `<command>
+  is not supported`).
+- External formatters (`crates/glyph/src/format.rs`): a blocking job
+  runs the command in the document's directory with `process_group(0)`
+  (its group joins `Groups`), the text on stdin from a thread, stdout
+  read up to 64 MiB on another; no output within 5 s kills the group
+  (`<command> timed out`). A non-zero exit gives `<command> failed:
+  <first stderr line>`, output that is not UTF-8 or too long `<command>
+  gave unreadable output`, a missing program `<command> not found`. The
+  output is diffed against the text on the worker.
 - Crash or exit: the server's documents lose their diagnostics and are
   unsynced; restart after 1, 2, 4, 8, 16 s; a sixth crash within 3
   minutes stops it with `<command> stopped after 5 crashes` until
@@ -160,8 +229,10 @@ owns no sockets and depends on no Glyph crate; `serde` and
 ## Features
 
 By priority: diagnostics (change 034), hover, completion and signature
-help (change 050), go-to-definition, references, formatting, code
-actions, rename, semantic tokens (on top of Tree-sitter highlights).
+help (change 050), go to, references, formatting, code actions, rename
+(change 051), semantic tokens (on top of Tree-sitter highlights).
+Change annotations, file operations in edits, symbols, call and type
+hierarchy, inlay hints and code lens are not done.
 Pull diagnostics, progress, `relatedInformation`, diagnostic tags,
 completion `commitCharacters`, item `command`s and `insertTextMode`
 are not read yet.
@@ -175,7 +246,12 @@ tests. The binary's process tests run `sh` scripts as servers: spawn,
 handshake, `didOpen` and `didChange` received, diagnostics converted,
 crash and backoff, the crash limit and `:lsp-restart`, a missing
 command, and the group (script and a `sleep` child) gone after
-shutdown and after a kill. Since change 050 scripts also answer hover,
+shutdown and after a kill. Since change 051 scripts also answer
+definitions and references (UTF-16, a closed non-ASCII file), a rename
+across an open document and a closed file and one with a stale version,
+a code action resolved and its command run with the server's
+`applyEdit` answered, and formatting by range; an external formatter
+gets `%{path}`, and format on save gives up after 5 s. Since change 050 scripts also answer hover,
 completion (with `additionalTextEdits`, resolved with its `data` byte
 for byte) and signature help in UTF-16 onto the right chars; a
 completion answer held until two chars were typed lands mapped; a
@@ -184,5 +260,7 @@ cancelled on the wire. One test runs the real `rust-analyzer` of
 the dev image on a temporary crate: a type error arrives on the right
 chars and clears after the fix is saved, and the server exits on
 shutdown; a second one hovers a function (markdown with a highlighted
-` ```rust ` fence) and completes `len` on a `String` (in every `make ci` since change
+` ```rust ` fence) and completes `len` on a `String`; a third (change 051)
+goes to a definition in another file of the crate, renames it in both
+files and formats one through rustfmt (in every `make ci` since change
 [036](../plans/changes/036-run-the-rust-analyzer-test.md)).

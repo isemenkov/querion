@@ -49,3 +49,7 @@ harness = false
 [[bench]]
 name = "popups"
 harness = false
+
+[[bench]]
+name = "navigation"
+harness = false

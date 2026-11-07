@@ -72,6 +72,7 @@ impl Doc {
 
 /// What a document's language server answers beyond sync.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct ServerFeatures {
     pub hover: bool,
     /// Trigger strings, when the server completes.
@@ -79,6 +80,16 @@ pub struct ServerFeatures {
     pub resolve: bool,
     /// Trigger and retrigger strings, when the server has signature help.
     pub signature: Option<(Vec<String>, Vec<String>)>,
+    pub definition: bool,
+    pub declaration: bool,
+    pub type_definition: bool,
+    pub implementation: bool,
+    pub references: bool,
+    /// Whether the server prepares a rename first, when it renames.
+    pub rename: Option<bool>,
+    pub code_action: bool,
+    pub formatting: bool,
+    pub range_formatting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -537,13 +548,15 @@ impl Editor {
         self.popups.close_signature();
     }
 
-    /// When `tick` has something to do: a delayed completion request or
-    /// the selected item's documentation.
+    /// When `tick` has something to do: a delayed completion request,
+    /// the selected item's documentation or a save giving up on its
+    /// formatting.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
         [
             self.popups.due.map(|(at, _, _)| at),
             self.popups.resolve_due,
+            self.held_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -565,6 +578,7 @@ impl Editor {
             self.popups.resolve_due = None;
             self.ask_resolve();
         }
+        self.release_held_saves(now);
     }
 
     fn features(&self, document: DocumentId) -> Option<(&ServerFeatures, PositionEncoding)> {

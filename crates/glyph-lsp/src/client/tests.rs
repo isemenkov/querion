@@ -3,7 +3,9 @@ use serde_json::{Value, json};
 use super::*;
 use crate::framer::Framer;
 use crate::protocol::{
-    CompletionItem, CompletionResponse, CompletionTextEdit, Position, SignatureHelp,
+    Command, CompletionItem, CompletionResponse, CompletionTextEdit, Disabled, DocumentChange,
+    FormattingOptions, Location, OptionalVersionedDocument, Position, Range, RawJson,
+    ResourceOperation, SignatureHelp, TextDocumentEdit, TextEdit, WorkspaceEdit,
 };
 
 fn init() -> Init {
@@ -79,7 +81,8 @@ fn initialize_offers_encodings_sync_and_diagnostics() {
                 "initializationOptions": {"check": {"command": "clippy"}},
                 "capabilities": {
                     "general": {"positionEncodings": ["utf-8", "utf-16"]},
-                    "textDocument": crate::protocol::text_document_json()
+                    "textDocument": crate::protocol::text_document_json(),
+                    "workspace": crate::protocol::workspace_json()
                 },
                 "workspaceFolders": [{"uri": "file:///w", "name": "w"}]
             }
@@ -225,7 +228,7 @@ fn every_server_request_is_answered() {
         json!({"jsonrpc": "2.0", "id": "r", "method": "client/registerCapability", "params": {"registrations": []}}),
         json!({"jsonrpc": "2.0", "id": 6, "method": "workspace/configuration", "params": {"items": [{"section": "a"}, {}]}}),
         json!({"jsonrpc": "2.0", "id": 7, "method": "workspace/configuration"}),
-        json!({"jsonrpc": "2.0", "id": 8, "method": "workspace/applyEdit", "params": {}}),
+        json!({"jsonrpc": "2.0", "id": 8, "method": "workspace/codeLens/refresh"}),
     ] {
         assert_eq!(receive(&mut client, &request), []);
     }
@@ -236,7 +239,7 @@ fn every_server_request_is_answered() {
             json!({"jsonrpc": "2.0", "id": "r", "result": null}),
             json!({"jsonrpc": "2.0", "id": 6, "result": [null, null]}),
             json!({"jsonrpc": "2.0", "id": 7, "result": []}),
-            json!({"jsonrpc": "2.0", "id": 8, "error": {"code": -32601, "message": "workspace/applyEdit is not supported"}}),
+            json!({"jsonrpc": "2.0", "id": 8, "error": {"code": -32601, "message": "workspace/codeLens/refresh is not supported"}}),
         ]
     );
 }
@@ -256,6 +259,7 @@ fn notifications_become_events() {
             uri,
             version,
             items,
+            raw,
         },
     ] = events.as_slice()
     else {
@@ -264,6 +268,16 @@ fn notifications_become_events() {
     assert_eq!(
         (uri.as_str(), *version, items.len()),
         ("file:///w/a.rs", Some(2), 1)
+    );
+    let kept: Vec<Value> = raw
+        .iter()
+        .map(|item| serde_json::from_str(&item.0).unwrap_or_default())
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            json!({"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "severity": 1, "message": "bad"})
+        ]
     );
     assert_eq!(
         receive(
@@ -543,6 +557,7 @@ fn features_come_from_the_server_capabilities() {
             triggers: vec!["(".to_owned(), ",".to_owned()],
             retriggers: vec![")".to_owned()],
         }),
+        ..Features::default()
     };
     assert!(matches!(&events[..], [Event::Ready { features, .. }] if *features == expected));
     assert_eq!(client.features(), &expected);
@@ -992,4 +1007,501 @@ fn signature_help_decodes_offset_and_string_labels() {
     assert_eq!(text.active_signature, None);
     assert_eq!(help(Value::Null), None);
     assert_eq!(help(json!({"signatures": []})), None);
+}
+
+const NAVIGATING: &str = r#"{"positionEncoding": "utf-16", "textDocumentSync": 2, "definitionProvider": true, "declarationProvider": {"id": "d"}, "typeDefinitionProvider": true, "implementationProvider": {}, "referencesProvider": true, "renameProvider": {"prepareProvider": true}, "codeActionProvider": {"codeActionKinds": ["quickfix"], "resolveProvider": true}, "executeCommandProvider": {"commands": ["rust-analyzer.applyFix"]}, "documentFormattingProvider": true, "documentRangeFormattingProvider": true}"#;
+
+fn navigating() -> Client {
+    ready(&serde_json::from_str(NAVIGATING).unwrap_or_default())
+}
+
+const URI: &str = "file:///w/a.rs";
+
+fn range(start: (u32, u32), end: (u32, u32)) -> Range {
+    Range {
+        start: Position::new(start.0, start.1),
+        end: Position::new(end.0, end.1),
+    }
+}
+
+fn text_edit(start: (u32, u32), end: (u32, u32), text: &str) -> TextEdit {
+    TextEdit {
+        range: range(start, end),
+        new_text: text.to_owned(),
+    }
+}
+
+#[test]
+fn navigation_features_come_from_the_providers() {
+    let client = navigating();
+    let features = client.features();
+    assert!(features.definition && features.declaration && features.type_definition);
+    assert!(features.implementation && features.references);
+    assert_eq!(features.rename, Some(RenameFeature { prepare: true }));
+    assert_eq!(
+        features.code_action,
+        Some(CodeActionFeature { resolve: true })
+    );
+    assert_eq!(features.commands, ["rust-analyzer.applyFix"]);
+    assert!(features.formatting && features.range_formatting);
+    let plain = ready(&json!({
+        "renameProvider": true,
+        "codeActionProvider": true,
+        "definitionProvider": false,
+        "documentFormattingProvider": {"workDoneProgress": true}
+    }));
+    let features = plain.features();
+    assert_eq!(features.rename, Some(RenameFeature { prepare: false }));
+    assert_eq!(
+        features.code_action,
+        Some(CodeActionFeature { resolve: false })
+    );
+    assert!(!features.definition && features.formatting && !features.range_formatting);
+    assert_eq!(features.commands, Vec::<String>::new());
+    let none = ready(&json!({"renameProvider": false, "codeActionProvider": false}));
+    assert_eq!(none.features().rename, None);
+    assert_eq!(none.features().code_action, None);
+}
+
+#[test]
+fn navigation_requests_wait_for_the_handshake_and_the_feature() {
+    let at = Position::new(0, 1);
+    let options = FormattingOptions {
+        tab_size: 4,
+        insert_spaces: true,
+    };
+    let command = Command {
+        title: "fix".to_owned(),
+        command: "rust-analyzer.applyFix".to_owned(),
+        arguments: None,
+    };
+    let raw = RawJson("{}".to_owned());
+    let mut early = Client::new(init());
+    sent(&mut early);
+    let mut bare = ready(&incremental());
+    for client in [&mut early, &mut bare] {
+        for kind in [
+            Goto::Definition,
+            Goto::Declaration,
+            Goto::TypeDefinition,
+            Goto::Implementation,
+        ] {
+            assert_eq!(client.goto(kind, URI, at), None);
+        }
+        assert_eq!(client.references(URI, at), None);
+        assert_eq!(client.prepare_rename(URI, at), None);
+        assert_eq!(client.rename(URI, at, "b"), None);
+        assert_eq!(
+            client.code_action(URI, range((0, 0), (0, 1)), Vec::new()),
+            None
+        );
+        assert_eq!(client.resolve_code_action(&raw), None);
+        assert_eq!(client.execute_command(&command), None);
+        assert_eq!(client.formatting(URI, options), None);
+        assert_eq!(
+            client.range_formatting(URI, range((0, 0), (1, 0)), options),
+            None
+        );
+        assert_eq!(sent(client), Vec::<Value>::new());
+    }
+    let mut renames = ready(&json!({"renameProvider": true}));
+    assert_eq!(renames.prepare_rename(URI, at), None);
+    assert!(renames.rename(URI, at, "b").is_some());
+    let mut client = navigating();
+    let other = Command {
+        command: "rust-analyzer.runSingle".to_owned(),
+        ..command
+    };
+    assert_eq!(client.execute_command(&other), None);
+}
+
+#[test]
+fn navigation_requests_are_framed_with_their_params() {
+    let mut client = navigating();
+    let at = Position::new(2, 5);
+    let position = json!({"textDocument": {"uri": URI}, "position": {"line": 2, "character": 5}});
+    for (kind, method) in [
+        (Goto::Definition, "textDocument/definition"),
+        (Goto::Declaration, "textDocument/declaration"),
+        (Goto::TypeDefinition, "textDocument/typeDefinition"),
+        (Goto::Implementation, "textDocument/implementation"),
+    ] {
+        let id = client.goto(kind, URI, at);
+        let messages = sent(&mut client);
+        assert_eq!(methods(&messages), [method]);
+        assert_eq!(messages[0]["params"], position);
+        assert_eq!(id, Some(RequestId(request_id(&messages[0]))));
+    }
+    client.references(URI, at);
+    client.prepare_rename(URI, at);
+    client.rename(URI, at, "renamed");
+    let diagnostic = RawJson(r#"{"range":{"start":{"line":2,"character":0},"end":{"line":2,"character":3}},"message":"m","data":{"k":[1, 2]}}"#.to_owned());
+    client.code_action(URI, range((2, 0), (2, 9)), vec![diagnostic]);
+    let action = RawJson(r#"{"title":"Import","data":{"id":7,"x":[1, 2.50]}}"#.to_owned());
+    client.resolve_code_action(&action);
+    client.execute_command(&Command {
+        title: "fix".to_owned(),
+        command: "rust-analyzer.applyFix".to_owned(),
+        arguments: Some(RawJson(r#"[{"a":1}]"#.to_owned())),
+    });
+    let options = FormattingOptions {
+        tab_size: 2,
+        insert_spaces: false,
+    };
+    client.formatting(URI, options);
+    client.range_formatting(URI, range((1, 0), (3, 0)), options);
+    let out = client.outgoing();
+    let text = String::from_utf8_lossy(&out);
+    assert!(text.contains(r#""data":{"id":7,"x":[1, 2.50]}"#), "{text}");
+    assert!(text.contains(r#""data":{"k":[1, 2]}"#), "{text}");
+    let messages: Vec<Value> = Framer::new()
+        .feed(&out)
+        .into_iter()
+        .map(|body| serde_json::from_slice(&body.unwrap_or_default()).unwrap_or_default())
+        .collect();
+    assert_eq!(
+        methods(&messages),
+        [
+            "textDocument/references",
+            "textDocument/prepareRename",
+            "textDocument/rename",
+            "textDocument/codeAction",
+            "codeAction/resolve",
+            "workspace/executeCommand",
+            "textDocument/formatting",
+            "textDocument/rangeFormatting"
+        ]
+    );
+    assert_eq!(
+        messages[0]["params"],
+        json!({"textDocument": {"uri": URI}, "position": {"line": 2, "character": 5}, "context": {"includeDeclaration": true}})
+    );
+    assert_eq!(messages[1]["params"], position);
+    assert_eq!(messages[2]["params"]["newName"], "renamed");
+    assert_eq!(
+        messages[3]["params"],
+        json!({
+            "textDocument": {"uri": URI},
+            "range": {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 9}},
+            "context": {
+                "diagnostics": [{"range": {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 3}}, "message": "m", "data": {"k": [1, 2]}}],
+                "triggerKind": 1
+            }
+        })
+    );
+    assert_eq!(
+        messages[5]["params"],
+        json!({"command": "rust-analyzer.applyFix", "arguments": [{"a": 1}]})
+    );
+    assert_eq!(
+        messages[6]["params"],
+        json!({"textDocument": {"uri": URI}, "options": {"tabSize": 2, "insertSpaces": false}})
+    );
+    assert_eq!(
+        messages[7]["params"]["range"],
+        json!({"start": {"line": 1, "character": 0}, "end": {"line": 3, "character": 0}})
+    );
+}
+
+fn asked(client: &mut Client, ask: impl FnOnce(&mut Client) -> Option<RequestId>) -> i64 {
+    let id = ask(client).map_or(0, |id| id.0);
+    sent(client);
+    id
+}
+
+fn location(uri: &str, start: (u32, u32), end: (u32, u32)) -> Location {
+    Location {
+        uri: uri.to_owned(),
+        range: range(start, end),
+    }
+}
+
+#[test]
+fn goto_answers_in_every_form() {
+    let mut client = navigating();
+    let at = Position::new(0, 0);
+    let goto = |client: &mut Client, result: Value| {
+        let id = asked(client, |c| c.goto(Goto::Definition, URI, at));
+        answer(client, id, &result)
+    };
+    let one = json!({"uri": "file:///w/b.rs", "range": {"start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 4}}});
+    let events = goto(&mut client, one.clone());
+    assert!(matches!(&events[..], [Event::Locations { locations, .. }]
+        if *locations == [location("file:///w/b.rs", (1, 2), (1, 4))]));
+    let events = goto(
+        &mut client,
+        json!([one, one, {"uri": URI, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}]),
+    );
+    assert!(matches!(&events[..], [Event::Locations { locations, .. }]
+        if *locations == [location("file:///w/b.rs", (1, 2), (1, 4)), location(URI, (0, 0), (0, 1))]));
+    let links = json!([{
+        "originSelectionRange": {"start": {"line": 4, "character": 8}, "end": {"line": 4, "character": 11}},
+        "targetUri": "file:///w/src/lib.rs",
+        "targetRange": {"start": {"line": 0, "character": 0}, "end": {"line": 2, "character": 1}},
+        "targetSelectionRange": {"start": {"line": 0, "character": 7}, "end": {"line": 0, "character": 10}}
+    }]);
+    let events = goto(&mut client, links);
+    assert!(matches!(&events[..], [Event::Locations { locations, .. }]
+        if *locations == [location("file:///w/src/lib.rs", (0, 7), (0, 10))]));
+    let events = goto(&mut client, Value::Null);
+    assert!(matches!(&events[..], [Event::Locations { locations, .. }] if locations.is_empty()));
+    let events = goto(&mut client, json!(7));
+    assert!(matches!(&events[..], [Event::RequestFailed { .. }]));
+    let id = asked(&mut client, |c| c.references(URI, at));
+    let events = answer(&mut client, id, &json!([]));
+    assert!(
+        matches!(&events[..], [Event::Locations { id: got, locations }] if got.0 == id && locations.is_empty())
+    );
+}
+
+#[test]
+fn prepare_rename_in_its_three_forms() {
+    let mut client = navigating();
+    let at = Position::new(0, 0);
+    let cases = [
+        (
+            json!({"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 6}}),
+            Some(Prepared::Range {
+                range: range((0, 3), (0, 6)),
+                placeholder: None,
+            }),
+        ),
+        (
+            json!({"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 2}}, "placeholder": "ab"}),
+            Some(Prepared::Range {
+                range: range((1, 0), (1, 2)),
+                placeholder: Some("ab".to_owned()),
+            }),
+        ),
+        (json!({"defaultBehavior": true}), Some(Prepared::Default)),
+        (json!({"defaultBehavior": false}), None),
+        (Value::Null, None),
+    ];
+    for (result, expected) in cases {
+        let id = asked(&mut client, |c| c.prepare_rename(URI, at));
+        let events = answer(&mut client, id, &result);
+        assert!(
+            matches!(&events[..], [Event::PrepareRename { prepared, .. }] if *prepared == expected),
+            "{result}: {events:?}"
+        );
+    }
+}
+
+#[test]
+fn rename_answers_decode_changes_and_document_changes() {
+    let mut client = navigating();
+    let at = Position::new(0, 0);
+    let id = asked(&mut client, |c| c.rename(URI, at, "b"));
+    let events = answer(
+        &mut client,
+        id,
+        &json!({"changes": {URI: [{"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 4}}, "newText": "b"}]}}),
+    );
+    let expected = WorkspaceEdit {
+        changes: Some(std::collections::BTreeMap::from([(
+            URI.to_owned(),
+            vec![text_edit((0, 3), (0, 4), "b")],
+        )])),
+        document_changes: None,
+    };
+    assert!(matches!(&events[..], [Event::Rename { edit: Some(edit), .. }] if *edit == expected));
+    let id = asked(&mut client, |c| c.rename(URI, at, "b"));
+    let events = answer(
+        &mut client,
+        id,
+        &json!({"documentChanges": [
+            {"textDocument": {"uri": URI, "version": 3}, "edits": [{"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 4}}, "newText": "b", "annotationId": "x"}]},
+            {"textDocument": {"uri": "file:///w/c.rs", "version": null}, "edits": []},
+            {"kind": "rename", "oldUri": "file:///w/m.rs", "newUri": "file:///w/n.rs"}
+        ]}),
+    );
+    let [
+        Event::Rename {
+            edit: Some(edit), ..
+        },
+    ] = &events[..]
+    else {
+        panic!("{events:?}");
+    };
+    let changes = edit.document_changes.clone().unwrap_or_default();
+    assert_eq!(
+        changes,
+        [
+            DocumentChange::Edit(TextDocumentEdit {
+                text_document: OptionalVersionedDocument {
+                    uri: URI.to_owned(),
+                    version: Some(3),
+                },
+                edits: vec![text_edit((0, 3), (0, 4), "b")],
+            }),
+            DocumentChange::Edit(TextDocumentEdit {
+                text_document: OptionalVersionedDocument {
+                    uri: "file:///w/c.rs".to_owned(),
+                    version: None,
+                },
+                edits: Vec::new(),
+            }),
+            DocumentChange::Operation(ResourceOperation {
+                kind: "rename".to_owned()
+            }),
+        ]
+    );
+    let id = asked(&mut client, |c| c.rename(URI, at, "b"));
+    let events = answer(&mut client, id, &Value::Null);
+    assert!(matches!(&events[..], [Event::Rename { edit: None, .. }]));
+}
+
+#[test]
+fn code_actions_mix_commands_and_actions_and_resolve_keeps_data() {
+    let mut client = navigating();
+    let id = asked(&mut client, |c| {
+        c.code_action(URI, range((0, 0), (0, 1)), Vec::new())
+    });
+    let body = r#"{"jsonrpc":"2.0","id":ID,"result":[{"title":"Run","command":"rust-analyzer.runSingle","arguments":[{"label":"t"}]},{"title":"Import `HashMap`","kind":"quickfix","isPreferred":true,"data":{"codeActionParams":{"x":1},"id":"auto_import:0","version":3}},{"title":"Extract","kind":"refactor.extract","disabled":{"reason":"select an expression"}}]}"#
+        .replace("ID", &id.to_string());
+    let events = client.receive(body.as_bytes());
+    let [Event::CodeActions { actions, .. }] = &events[..] else {
+        panic!("{events:?}");
+    };
+    assert_eq!(actions.len(), 3);
+    assert_eq!(actions[0].raw, None);
+    assert_eq!(
+        actions[0].action.command,
+        Some(Command {
+            title: "Run".to_owned(),
+            command: "rust-analyzer.runSingle".to_owned(),
+            arguments: Some(RawJson(r#"[{"label":"t"}]"#.to_owned())),
+        })
+    );
+    assert_eq!(actions[0].action.title, "Run");
+    assert_eq!(actions[1].action.is_preferred, Some(true));
+    assert_eq!(actions[1].action.kind.as_deref(), Some("quickfix"));
+    assert_eq!(
+        actions[1].action.data,
+        Some(RawJson(
+            r#"{"codeActionParams":{"x":1},"id":"auto_import:0","version":3}"#.to_owned()
+        ))
+    );
+    assert_eq!(
+        actions[2].action.disabled,
+        Some(Disabled {
+            reason: "select an expression".to_owned()
+        })
+    );
+    let Some(raw) = actions[1].raw.clone() else {
+        panic!("no raw action");
+    };
+    client.resolve_code_action(&raw);
+    let out = String::from_utf8_lossy(&client.outgoing()).into_owned();
+    assert!(
+        out.contains(r#""params":{"title":"Import `HashMap`","kind":"quickfix","isPreferred":true,"data":{"codeActionParams":{"x":1},"id":"auto_import:0","version":3}}"#),
+        "{out}"
+    );
+    let resolve = id + 1;
+    let events = answer(
+        &mut client,
+        resolve,
+        &json!({"title": "Import `HashMap`", "edit": {"changes": {URI: [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "use std::collections::HashMap;\n"}]}}}),
+    );
+    let [Event::ResolvedAction { action, .. }] = &events[..] else {
+        panic!("{events:?}");
+    };
+    assert!(
+        action
+            .edit
+            .as_ref()
+            .is_some_and(|edit| edit.changes.is_some())
+    );
+    let id = asked(&mut client, |c| {
+        c.code_action(URI, range((0, 0), (0, 1)), Vec::new())
+    });
+    let events = answer(&mut client, id, &Value::Null);
+    assert!(matches!(&events[..], [Event::CodeActions { actions, .. }] if actions.is_empty()));
+    let id = asked(&mut client, |c| {
+        c.execute_command(&Command {
+            title: "f".to_owned(),
+            command: "rust-analyzer.applyFix".to_owned(),
+            arguments: None,
+        })
+    });
+    let events = answer(&mut client, id, &Value::Null);
+    assert!(matches!(&events[..], [Event::Executed { id: got }] if got.0 == id));
+}
+
+#[test]
+fn formatting_answers_are_edits() {
+    let mut client = navigating();
+    let options = FormattingOptions {
+        tab_size: 4,
+        insert_spaces: true,
+    };
+    let id = asked(&mut client, |c| c.formatting(URI, options));
+    let events = answer(
+        &mut client,
+        id,
+        &json!([{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 9, "character": 0}}, "newText": "fn a() {}\n"}]),
+    );
+    assert!(matches!(&events[..], [Event::Formatting { edits, .. }]
+        if *edits == [text_edit((0, 0), (9, 0), "fn a() {}\n")]));
+    let id = asked(&mut client, |c| {
+        c.range_formatting(URI, range((0, 0), (1, 0)), options)
+    });
+    let events = answer(&mut client, id, &Value::Null);
+    assert!(matches!(&events[..], [Event::Formatting { edits, .. }] if edits.is_empty()));
+}
+
+#[test]
+fn apply_edit_waits_for_its_answer() {
+    let mut client = navigating();
+    let events = receive(
+        &mut client,
+        &json!({"jsonrpc": "2.0", "id": "e1", "method": "workspace/applyEdit", "params": {"label": "fix", "edit": {"changes": {}}}}),
+    );
+    let id = Id::String("e1".to_owned());
+    assert!(matches!(&events[..], [Event::ApplyEdit { id: got, edit }]
+        if *got == id && edit.changes == Some(std::collections::BTreeMap::new())));
+    assert_eq!(sent(&mut client), Vec::<Value>::new());
+    client.answer_apply_edit(&id, Ok(()));
+    assert_eq!(
+        sent(&mut client),
+        [json!({"jsonrpc": "2.0", "id": "e1", "result": {"applied": true}})]
+    );
+    client.answer_apply_edit(&id, Ok(()));
+    assert_eq!(sent(&mut client), Vec::<Value>::new());
+    receive(
+        &mut client,
+        &json!({"jsonrpc": "2.0", "id": 9, "method": "workspace/applyEdit", "params": {"edit": {}}}),
+    );
+    client.answer_apply_edit(&Id::Number(9), Err("a.rs changed".to_owned()));
+    assert_eq!(
+        sent(&mut client),
+        [
+            json!({"jsonrpc": "2.0", "id": 9, "result": {"applied": false, "failureReason": "a.rs changed"}})
+        ]
+    );
+    let events = receive(
+        &mut client,
+        &json!({"jsonrpc": "2.0", "id": 10, "method": "workspace/applyEdit", "params": {"edit": 3}}),
+    );
+    assert!(matches!(
+        &events[..],
+        [Event::Log {
+            level: Level::Warn,
+            ..
+        }]
+    ));
+    let messages = sent(&mut client);
+    assert_eq!(messages[0]["id"], 10);
+    assert_eq!(messages[0]["result"]["applied"], false);
+    receive(
+        &mut client,
+        &json!({"jsonrpc": "2.0", "id": 11, "method": "workspace/applyEdit", "params": {"edit": {}}}),
+    );
+    client.shutdown();
+    let messages = sent(&mut client);
+    assert_eq!(
+        messages[0],
+        json!({"jsonrpc": "2.0", "id": 11, "result": {"applied": false, "failureReason": "the client is shutting down"}})
+    );
+    assert_eq!(messages[1]["method"], "shutdown");
 }
