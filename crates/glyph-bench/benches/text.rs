@@ -209,6 +209,7 @@ mod frame {
             background: Rgba::rgb(0, 0, 0),
             layers: vec![Layer {
                 under,
+                images: Vec::new(),
                 text: vec![TextRun {
                     lines: 0..VISIBLE,
                     origin: (0.0, 0.0),

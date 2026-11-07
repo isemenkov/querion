@@ -4,6 +4,20 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.5] - 2026-11-07 (untagged)
+
+### Added
+
+- **Experimental:** a start dashboard (`[experimental] dashboard =
+  true`). When Glyph starts with no file and no session to restore, it
+  shows the Glyph logo, the version, a menu (find file, recent
+  projects, command palette, new file, quit) with each command's keys,
+  and up to nine recent projects, over an empty document instead of
+  the sample. `j` / `k` choose, `ret` or a row's key runs it, `esc`
+  closes it; any other key works as usual and the dashboard goes away
+  once the view under it changes. Rows follow the mouse and run on a
+  click. `exp_dashboard` shows it at any time.
+
 ## [0.3.4] - 2026-11-07 (untagged)
 
 ### Added

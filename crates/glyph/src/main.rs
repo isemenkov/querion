@@ -7,6 +7,7 @@ mod file;
 mod find;
 mod keys;
 mod log_file;
+mod logo;
 mod lsp;
 mod mouse;
 mod parse;

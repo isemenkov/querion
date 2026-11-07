@@ -3,6 +3,7 @@ use std::fmt;
 use wgpu::{RenderPass, TextureFormat};
 
 use crate::gpu::Gpu;
+use crate::image::{Image, ImageId, ImagePass};
 use crate::quad::QuadPass;
 use crate::scene::{Scene, TextRun};
 use crate::text::TextSystem;
@@ -43,11 +44,13 @@ impl From<TextDrawError> for RenderError {
     }
 }
 
-/// Draws a `Scene`: per layer the quads under the text, the text, then
-/// the quads over it. Quads are drawn even when text fails.
+/// Draws a `Scene`: per layer the quads under the text, the images, the
+/// text, then the quads over it. Quads and images are drawn even when
+/// text fails.
 #[derive(Debug)]
 pub struct Renderer {
     quads: QuadPass,
+    images: ImagePass,
     text: TextPass,
     layers: usize,
     text_ready: bool,
@@ -58,10 +61,22 @@ impl Renderer {
     pub fn new(gpu: &Gpu, format: TextureFormat) -> Self {
         Self {
             quads: QuadPass::new(gpu, format),
+            images: ImagePass::new(gpu, format),
             text: TextPass::new(gpu, format),
             layers: 0,
             text_ready: false,
         }
+    }
+
+    /// Uploads `image` as a texture with its mip levels, for
+    /// `ImageDraw`s until `remove_image`.
+    pub fn add_image(&mut self, gpu: &Gpu, image: &Image) -> ImageId {
+        self.images.add(gpu, image)
+    }
+
+    /// Frees the image's texture; later draws of it are left out.
+    pub fn remove_image(&mut self, image: ImageId) {
+        self.images.remove(image);
     }
 
     /// Uploads `scene`; its text runs name lines of the last
@@ -88,6 +103,12 @@ impl Renderer {
                 .iter()
                 .flat_map(|layer| [layer.under.as_slice(), layer.over.as_slice()]),
         );
+        self.images.prepare(
+            gpu,
+            viewport.size,
+            viewport.scale,
+            scene.layers.iter().map(|layer| layer.images.as_slice()),
+        );
         let runs: Vec<&[TextRun]> = scene
             .layers
             .iter()
@@ -110,6 +131,7 @@ impl Renderer {
         let mut result = Ok(());
         for layer in 0..self.layers {
             self.quads.render(pass, 2 * layer);
+            self.images.render(pass, layer);
             if self.text_ready
                 && let Err(error) = self.text.render(pass, layer)
             {

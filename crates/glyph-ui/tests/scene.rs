@@ -878,3 +878,61 @@ fn overflowing_tabs_keep_the_current_one_in_view() {
     let mut case = tabs(&paths, (300.0, 200.0), TabBarMode::Multiple).keys("g n g n g n");
     assert_snapshot!(case.snapshot(true));
 }
+
+const PROJECTS: [&str; 3] = ["/home/u/code/glyph", "/srv/www", "/home/u"];
+
+/// The frame's dump with the version written `<version>`, so a bump
+/// leaves the snapshots alone.
+fn versionless(case: &mut Case) -> String {
+    case.snapshot(true)
+        .replace(env!("CARGO_PKG_VERSION"), "<version>")
+}
+
+/// The logo as the renderer holds it, when a GPU adapter is there.
+fn logo() -> Option<glyph_render::ImageId> {
+    let gpu = glyph_render::Gpu::offscreen().ok()?;
+    let mut renderer = glyph_render::Renderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let image = glyph_render::Image::new(48, 50, vec![255; 48 * 50 * 4])?;
+    Some(renderer.add_image(&gpu, &image))
+}
+
+#[test]
+fn dashboard_with_logo_menu_and_projects() {
+    let Some(logo) = logo() else {
+        println!("skipped: no GPU adapter");
+        return;
+    };
+    let mut case = Case::dashboard((800.0, 640.0), &PROJECTS).logo(Some(logo));
+    assert_snapshot!(versionless(&mut case));
+}
+
+#[test]
+fn dashboard_keeps_the_logo_space_until_the_image_is_there() {
+    let mut case = Case::dashboard((800.0, 640.0), &PROJECTS);
+    let scene = case.scene(true);
+    assert_eq!(scene.layers[2].images, []);
+    let version = scene.layers[2].text[0].origin.1;
+    assert!(version >= 9.0 * 20.0, "{version}");
+}
+
+#[test]
+fn dashboard_in_a_short_window_drops_the_logo_and_cuts_projects() {
+    let mut case = Case::dashboard((400.0, 200.0), &PROJECTS);
+    assert_snapshot!(versionless(&mut case));
+}
+
+#[test]
+fn dashboard_without_projects_has_no_heading() {
+    let mut case = Case::dashboard((400.0, 300.0), &[]);
+    assert_snapshot!(versionless(&mut case));
+}
+
+#[test]
+fn dashboard_in_a_narrow_window_cuts_long_paths() {
+    let mut case = Case::dashboard(
+        (200.0, 300.0),
+        &["/srv/projects/a/very/long/path/to/a/project", "/tmp"],
+    )
+    .keys("j j j j j j");
+    assert_snapshot!(versionless(&mut case));
+}

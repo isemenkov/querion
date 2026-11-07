@@ -37,6 +37,11 @@ pub enum Hit {
     Picker,
     /// A popup's box, over the panes.
     Popup,
+    /// The dashboard over the panes; `row` is the row under the point,
+    /// as an index into its rows.
+    Dashboard {
+        row: Option<usize>,
+    },
     /// Nothing that takes the pointer: a separator, empty space, or a
     /// pane drawn before its text or top line changed.
     None,

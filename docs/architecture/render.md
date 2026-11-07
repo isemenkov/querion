@@ -193,8 +193,9 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`,
 `renderer`; `text_draw` draws the text runs.
 
 - A frame is a `Scene { background, layers }` in logical pixels. Each
-  `Layer` holds `under` quads, `text` runs and `over` quads, drawn in
-  that order; later layers cover earlier ones. No z-index sort:
+  `Layer` holds `under` quads, `images` (since change
+  [053](../plans/changes/053-start-dashboard.md)), `text` runs and
+  `over` quads, drawn in that order; later layers cover earlier ones. No z-index sort:
   selections and the current line go under text, a bar cursor over it,
   popups and pickers are later layers. The types are plain data with no
   GPU types, so `glyph-ui` builds and snapshots scenes without a
@@ -230,6 +231,34 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`,
   glyph cache. `prepare` moves each run's lines from the line cache
   into its buffer and back; a line in two runs moves into the first and
   is cloned for the other.
+- Images (change [053](../plans/changes/053-start-dashboard.md), the
+  dashboard's logo): `Image` is width, height and straight-alpha sRGB
+  RGBA8 pixels, no file format, so the crate stays format-free and the
+  binary decodes. `Renderer::add_image(gpu, &Image) -> ImageId` makes
+  one texture with its whole mip chain, built on the CPU with an
+  area-weighted box filter (odd sizes keep their mean) in
+  premultiplied colour: linear light in `Rgba16Float` (packed with a
+  round-to-nearest-even `f16` conversion; `f16` is not stable on the
+  pinned toolchain) for an sRGB target, the sRGB values in
+  `Rgba8Unorm` for another. Premultiplying before filtering keeps
+  transparent edges from darkening, and filtering in linear light keeps
+  scaled-down art from going dark. `ImageId` carries the image's size
+  so the UI can keep its aspect. `remove_image` frees the texture;
+  draws of an id the renderer no longer holds are left out. A layer's
+  `ImageDraw { image, rect }`s are drawn after its `under` quads by
+  their own pipeline (one instance per draw, a viewport uniform, one
+  bind group per image, a linear sampler with linear mipmaps,
+  premultiplied blending), the rect snapped to physical pixels like a
+  quad. No clip: the UI fits the rect.
+- The logo assets: `assets/glyph_logo_on_dark.png` (light letters) and
+  `assets/glyph_logo_on_light.png` (dark letters) are the source art,
+  1229 × 1280 RGBA on transparent, named by the background they suit.
+  The binary compiles in only the on-dark one, the theme being dark:
+  `crates/glyph/assets/logo.png`, a 512 px high copy (512 px covers
+  12 lines at scale 2 on a 4K screen), made with `magick
+  assets/glyph_logo_on_dark.png -resize x512 -strip
+  crates/glyph/assets/logo.png` (about 109 KiB). The on-light art waits
+  for a light theme.
 - Tests: `crates/glyph-render/tests/png.rs` renders scenes on lavapipe
   into an `Rgba8UnormSrgb` target and compares with PNGs in
   `tests/png/` ([testing](testing.md#png-references)).

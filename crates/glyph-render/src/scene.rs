@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+use crate::image::ImageId;
+
 /// An sRGB color with straight (not premultiplied) alpha.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Rgba(pub [u8; 4]);
@@ -111,10 +113,20 @@ pub struct TextRun {
     pub color: Rgba,
 }
 
-/// Drawn in field order: `under`, then `text`, then `over`.
+/// An image stretched over `rect`, its edges snapped to physical
+/// pixels as a quad's are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageDraw {
+    pub image: ImageId,
+    pub rect: Rect,
+}
+
+/// Drawn in field order: `under`, then `images`, then `text`, then
+/// `over`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layer {
     pub under: Vec<Quad>,
+    pub images: Vec<ImageDraw>,
     pub text: Vec<TextRun>,
     pub over: Vec<Quad>,
 }

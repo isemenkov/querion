@@ -10,7 +10,7 @@ use common::keys;
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_core::{Range, Rope, Selection};
 use glyph_editor::{
-    Axis, DocumentId, Editor, FileText, History, Keymap, Place, Request, SESSION_VERSION,
+    Axis, DocumentId, Editor, FileText, Fresh, History, Keymap, Place, Request, SESSION_VERSION,
     SavedLayout, SavedSelection, SavedSpot, SavedView, Where, Workspace,
 };
 
@@ -96,7 +96,7 @@ fn answer(editor: &mut Editor, path: &str, text: &str) {
 fn restore(workspace: Workspace) -> (Editor, Vec<PathBuf>) {
     let mut editor = editor();
     editor.take_requests();
-    editor.restore_session(workspace, Rope::from_str("fresh\n"));
+    editor.restore_session(workspace, Fresh::Text(Rope::from_str("fresh\n")));
     let opens = restored_opens(&mut editor);
     (editor, opens)
 }

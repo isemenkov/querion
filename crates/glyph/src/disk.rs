@@ -698,7 +698,7 @@ mod tests {
                 focused: 1,
                 marks: std::collections::BTreeMap::new(),
             },
-            Rope::from_str("fresh"),
+            glyph_editor::Fresh::Text(Rope::from_str("fresh")),
         );
         let mut disk = Disk::default();
         disk.opened(

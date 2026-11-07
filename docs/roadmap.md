@@ -74,3 +74,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [049](plans/changes/049-mouse.md) | Mouse (S31) | implemented, mutation run pending | 0.3.2 (untagged) |
 | [050](plans/changes/050-lsp-popups.md) | LSP popups: hover, diagnostics, completion, signature help (S32) | implemented, mutation run and Locus check pending | 0.3.3 (untagged) |
 | [052](plans/changes/052-recent-projects.md) | Recent projects: kept across runs, `project_picker`, open in a new Glyph | implemented, Locus focus check pending | 0.3.4 (untagged) |
+| [053](plans/changes/053-start-dashboard.md) | Start dashboard: logo, version, menu, recent projects (experiment) | implemented | 0.3.5 (untagged) |

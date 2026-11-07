@@ -2,6 +2,7 @@ mod command;
 pub mod commands;
 pub mod completion;
 mod cursor;
+pub mod dashboard;
 mod diagnostic;
 mod document;
 mod editor;
@@ -38,6 +39,7 @@ mod view;
 pub use command::{Command, Context, Invocation, Registry};
 pub use completion::CompletionItem;
 pub use cursor::{cursor_position, grapheme_column};
+pub use dashboard::{DASHBOARD_PROJECTS, Dashboard, DashboardAction, DashboardRow};
 pub use diagnostic::{Diagnostic, Severity};
 pub use document::{
     Document, DocumentId, Encoding, FileText, LineEnding, ReadOnly, WHOLE_FILE_LIMIT,
@@ -68,8 +70,9 @@ pub use register::{
 pub use request::{PasteError, Place, Request};
 pub use search::{HIT_CAP, Hits};
 pub use session::{
-    History, RECENT_COMMANDS, REGISTER_CAP, RunHistory, SESSION_VERSION, SavedAxis, SavedLayout,
-    SavedSelection, SavedSpot, SavedView, VersionError, Versioned, Workspace, is_kept_register,
+    Fresh, History, RECENT_COMMANDS, REGISTER_CAP, RunHistory, SESSION_VERSION, SavedAxis,
+    SavedLayout, SavedSelection, SavedSpot, SavedView, VersionError, Versioned, Workspace,
+    is_kept_register,
 };
 pub use sync::TextChange;
 pub use typed::{ArgKind, Line, TypedCommand, typed_commands};

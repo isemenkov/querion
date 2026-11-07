@@ -1,7 +1,7 @@
 use std::fmt;
 
 use glyph_editor::{Editor, ViewId};
-use glyph_render::{Layer, Quad, Rect, Rgba, TextSystem};
+use glyph_render::{ImageId, Layer, Quad, Rect, Rgba, TextSystem};
 
 use crate::hit::Hit;
 use crate::lines::{Lines, Shaped};
@@ -56,6 +56,8 @@ pub struct Frame<'a> {
     pub options: Options,
     /// Empty until a component that draws the anchors rendered.
     pub places: Places,
+    /// The dashboard's logo, once the renderer holds it.
+    pub logo: Option<ImageId>,
 }
 
 /// A view's text area in whole lines and cells, for

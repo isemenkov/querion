@@ -1,0 +1,320 @@
+use glyph_core::RopeSlice;
+use glyph_core::grapheme::snap_to_grapheme_next;
+use glyph_editor::{Dashboard, DashboardRow, Editor};
+use glyph_render::{ColorSpan, ImageDraw, Layer, Rect, TextRun, TextSystem};
+
+use crate::component::{Component, Frame, Size, is_empty, push_clipped};
+use crate::hit::{Hit, contains};
+use crate::lines::{Lines, Shaped};
+
+const VERSION: &str = concat!("Glyph ", env!("CARGO_PKG_VERSION"));
+const HEADING: &str = "Recent projects";
+const GAP: &str = "  ";
+const LOGO_LINES: usize = 12;
+const LOGO_SHARE: f32 = 0.3;
+/// Fewer lines than this leave the logo out.
+const LOGO_MIN_LINES: usize = 24;
+/// Cells the selection reaches past the rows on each side.
+const MARGIN: usize = 1;
+
+/// The dashboard over the panes, centred in their area on the window's
+/// background: the logo when the area has `LOGO_MIN_LINES` lines (at
+/// most `LOGO_LINES` and `LOGO_SHARE` of them; its space kept while the
+/// image is not there yet), the version, the menu, then the recent
+/// projects under a heading. A row is its key in `picker-match`, its
+/// label and its keys in the status text color; the selected row lies on
+/// the selection color. Lines that do not fit are cut from the bottom, a
+/// label too long for the window from the left after a `…`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DashboardBox;
+
+/// Where the parts go in an area, in lines from the top of the content.
+#[derive(Debug, Clone, PartialEq)]
+struct Plan {
+    /// The logo's box, a whole number of lines high.
+    logo: Option<Rect>,
+    version_y: f32,
+    /// The rows' text column and the y of the first row line.
+    x: f32,
+    rows_y: f32,
+    /// Row lines that fit: the menu rows, then a blank line, the heading
+    /// and the project rows when there are projects.
+    lines: usize,
+    /// The cells a label is drawn in and those of the keys column.
+    label_cells: usize,
+    keys_cells: usize,
+    width: f32,
+}
+
+/// A line of the rows' block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Line {
+    Row(usize),
+    Blank,
+    Heading,
+}
+
+fn block(dashboard: &Dashboard) -> Vec<Line> {
+    let menu = dashboard.menu().len();
+    let mut lines: Vec<Line> = (0..menu).map(Line::Row).collect();
+    if !dashboard.projects().is_empty() {
+        lines.push(Line::Blank);
+        lines.push(Line::Heading);
+        lines.extend((menu..dashboard.rows().len()).map(Line::Row));
+    }
+    lines
+}
+
+impl DashboardBox {
+    #[must_use]
+    pub const fn new() -> Self {
+        Self
+    }
+
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    fn plan(dashboard: &Dashboard, area: Rect, frame: &Frame<'_>) -> Option<Plan> {
+        let line_height = frame.line_height;
+        if is_empty(area) || line_height <= 0.0 {
+            return None;
+        }
+        let fit = (area.height / line_height).floor() as usize;
+        let logo_lines = if fit >= LOGO_MIN_LINES {
+            LOGO_LINES.min((fit as f32 * LOGO_SHARE).floor() as usize)
+        } else {
+            0
+        };
+        let block = block(dashboard);
+        let head = if logo_lines > 0 { logo_lines + 1 } else { 0 };
+        let total = head + 2 + block.len();
+        let top = area.y + (fit.saturating_sub(total) / 2) as f32 * line_height;
+        let logo = (logo_lines > 0).then(|| {
+            let height = logo_lines as f32 * line_height;
+            let width = frame.logo.map_or(height, |image| {
+                let (w, h) = image.size();
+                height * w as f32 / h.max(1) as f32
+            });
+            let (width, height) = if width > area.width {
+                (area.width, height * area.width / width)
+            } else {
+                (width, height)
+            };
+            let x = area.x + ((area.width - width) / 2.0).floor();
+            let y = top + (logo_lines as f32 * line_height - height) / 2.0;
+            Rect::new(x, y, width, height)
+        });
+        let version_y = top + head as f32 * line_height;
+        let rows_y = version_y + 2.0 * line_height;
+        let lines = block.len().min(fit.saturating_sub(head + 2));
+        let keys_cells = dashboard
+            .rows()
+            .iter()
+            .map(|row| row.keys.chars().count())
+            .max()
+            .unwrap_or(0);
+        let longest = dashboard
+            .rows()
+            .iter()
+            .map(|row| row.label.chars().count())
+            .chain([HEADING.chars().count()])
+            .max()
+            .unwrap_or(0);
+        let fixed = 1 + 2 * GAP.len() + keys_cells;
+        let room = if frame.cell_width > 0.0 {
+            ((area.width / frame.cell_width).floor() as usize).saturating_sub(2 * MARGIN)
+        } else {
+            usize::MAX
+        };
+        let label_cells = longest.min(room.saturating_sub(fixed)).max(1);
+        let cells = fixed + label_cells;
+        let width = cells as f32 * frame.cell_width;
+        let x = area.x + ((area.width - width) / 2.0).max(0.0).floor();
+        Some(Plan {
+            logo,
+            version_y,
+            x,
+            rows_y,
+            lines,
+            label_cells,
+            keys_cells,
+            width,
+        })
+    }
+
+    /// The box a row's selection fills, before clipping.
+    #[allow(clippy::cast_precision_loss)]
+    fn row_rect(plan: &Plan, line: usize, frame: &Frame<'_>) -> Rect {
+        let margin = MARGIN as f32 * frame.cell_width;
+        Rect::new(
+            plan.x - margin,
+            plan.rows_y + line as f32 * frame.line_height,
+            plan.width + 2.0 * margin,
+            frame.line_height,
+        )
+    }
+
+    fn row_text(row: &DashboardRow, plan: &Plan, frame: &Frame<'_>) -> (String, Vec<ColorSpan>) {
+        let mut text = String::new();
+        text.push(row.key);
+        let mut spans = vec![ColorSpan {
+            bytes: 0..text.len(),
+            color: frame.theme.picker_match,
+        }];
+        text.push_str(GAP);
+        let label = cut_left(&row.label, plan.label_cells);
+        let len = label.chars().count();
+        text.push_str(&label);
+        if !row.keys.is_empty() {
+            text.extend(std::iter::repeat_n(
+                ' ',
+                plan.label_cells.saturating_sub(len),
+            ));
+            text.push_str(GAP);
+            let start = text.len();
+            text.push_str(&row.keys);
+            spans.push(ColorSpan {
+                bytes: start..text.len(),
+                color: frame.theme.status_foreground,
+            });
+        }
+        (text, spans)
+    }
+}
+
+impl Component for DashboardBox {
+    fn size(&self, _editor: &Editor, _frame: &Frame<'_>) -> Size {
+        Size::Overlay
+    }
+
+    fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
+        let Some(dashboard) = editor.dashboard() else {
+            return;
+        };
+        let Some(plan) = Self::plan(dashboard, area, frame) else {
+            return;
+        };
+        lines.push(0, VERSION);
+        for (n, line) in block(dashboard).into_iter().take(plan.lines).enumerate() {
+            match line {
+                Line::Row(row) => {
+                    let (text, spans) = Self::row_text(&dashboard.rows()[row], &plan, frame);
+                    lines.push_colored(n + 1, RopeSlice::from(text.as_str()), spans);
+                }
+                Line::Blank => lines.push(n + 1, ""),
+                Line::Heading => {
+                    let spans = [ColorSpan {
+                        bytes: 0..HEADING.len(),
+                        color: frame.theme.status_foreground,
+                    }];
+                    lines.push_colored(n + 1, RopeSlice::from(HEADING), spans);
+                }
+            }
+        }
+    }
+
+    fn render(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+        layer: &mut Layer,
+    ) {
+        let Some(dashboard) = editor.dashboard() else {
+            return;
+        };
+        let Some(plan) = Self::plan(dashboard, area, frame) else {
+            return;
+        };
+        push_clipped(&mut layer.under, area, frame.theme.background, area);
+        if let (Some(rect), Some(image)) = (plan.logo, frame.logo) {
+            layer.images.push(ImageDraw { image, rect });
+        }
+        let first = shaped.lines().start;
+        let Some(version) = shaped.get(0) else {
+            return;
+        };
+        let version_x = area.x + ((area.width - version.width()) / 2.0).max(0.0).floor();
+        layer.text.push(TextRun {
+            lines: first..first + 1,
+            origin: (version_x, plan.version_y),
+            clip: area,
+            color: frame.theme.foreground,
+        });
+        if let Some(line) = block(dashboard)
+            .iter()
+            .take(plan.lines)
+            .position(|&line| line == Line::Row(dashboard.selected()))
+        {
+            push_clipped(
+                &mut layer.under,
+                Self::row_rect(&plan, line, frame),
+                frame.theme.selection,
+                area,
+            );
+        }
+        if shaped.len() > 1 {
+            layer.text.push(TextRun {
+                lines: first + 1..first + shaped.len(),
+                origin: (plan.x, plan.rows_y),
+                clip: area,
+                color: frame.theme.foreground,
+            });
+        }
+    }
+
+    fn hit(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        _text: &TextSystem,
+        point: (f32, f32),
+    ) -> Option<Hit> {
+        let dashboard = editor.dashboard()?;
+        if !contains(area, point) {
+            return None;
+        }
+        let row = Self::plan(dashboard, area, frame).and_then(|plan| {
+            block(dashboard)
+                .into_iter()
+                .take(plan.lines)
+                .enumerate()
+                .find_map(|(n, line)| match line {
+                    Line::Row(row) if contains(Self::row_rect(&plan, n, frame), point) => Some(row),
+                    Line::Row(_) | Line::Blank | Line::Heading => None,
+                })
+        });
+        Some(Hit::Dashboard { row })
+    }
+}
+
+/// `text` in at most `cells` chars, cut at the left after a `…`.
+fn cut_left(text: &str, cells: usize) -> String {
+    let len = text.chars().count();
+    if len <= cells {
+        return text.to_owned();
+    }
+    if cells <= 1 {
+        return "…".to_owned();
+    }
+    let cut = snap_to_grapheme_next(RopeSlice::from(text), len - (cells - 1));
+    let rest: String = text.chars().skip(cut).collect();
+    format!("…{rest}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_are_cut_at_the_left() {
+        assert_eq!(cut_left("/a/b/c", 6), "/a/b/c");
+        assert_eq!(cut_left("/a/b/c", 4), "…b/c");
+        assert_eq!(cut_left("/a/b/c", 1), "…");
+        assert_eq!(cut_left("ae\u{301}bc", 3), "…bc");
+    }
+}

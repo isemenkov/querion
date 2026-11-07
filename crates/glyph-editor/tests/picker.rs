@@ -486,16 +486,14 @@ fn space_question_lists_every_command_then_every_typed_one() {
     let registered: Vec<String> = editor
         .registry()
         .iter()
+        .filter(|command| !command.name.starts_with("exp_"))
         .map(|command| command.name.to_owned())
         .collect();
     let typed: Vec<String> = typed_commands()
         .iter()
         .map(|command| format!(":{}", command.name))
         .collect();
-    assert_eq!(
-        labels.len(),
-        editor.registry().len() + typed_commands().len()
-    );
+    assert_eq!(labels.len(), registered.len() + typed_commands().len());
     assert_eq!(labels[..registered.len()], registered[..]);
     assert_eq!(labels[registered.len()..], typed[..]);
     assert!(labels.contains(&"write".to_owned()) && labels.contains(&":write".to_owned()));

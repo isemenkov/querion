@@ -842,6 +842,54 @@ returns `ExperimentOff`, shown as `<name> is an experimental feature
 that is off`, without running it; that covers a binding, the palette
 and `:exp_…` alike. The default keymap binds no `exp_` command.
 
+## Dashboard
+
+Change [053](../plans/changes/053-start-dashboard.md), experiment
+`dashboard`, module `glyph_editor::dashboard`. The start dashboard is
+editor state drawn over the panes ([ui.md](ui.md#dashboard)), not a
+document: it never shows up in the buffer picker, the tabs, a split
+or a session, and the views under it keep their documents. Neovim's
+dashboard plugins fake one as a read-only buffer and spend most of
+their code hiding it; this avoids that.
+
+- `Editor::dashboard()` is `Option<&Dashboard>`: `rows()` (the menu
+  rows, then the project rows; `menu()`, `projects()`) and
+  `selected()`. A `DashboardRow` is its key on the dashboard, its
+  label, the keys that run it elsewhere and a `DashboardAction`: a
+  palette `Run`, a project root or `NewFile`.
+- `show_dashboard` (the binary at start, `exp_dashboard`, a restore
+  whose every file failed with `Fresh::Dashboard`) leaves select or
+  insert mode for normal, closes the popups and builds the rows:
+  `f` Find file (`file_picker`), `o` Recent projects
+  (`project_picker`), `p` Command palette (`command_palette`), `n` New
+  file, `q` Quit (`:quit`). Each command's keys are its normal-mode
+  binding in the live keymap with the fewest keys (empty when unbound,
+  so a rebinding shows), a `:` command's its shortest name (`:q`). Up
+  to `DASHBOARD_PROJECTS` (9) recent projects follow, keyed `1`–`9`,
+  as the project picker lists them (newest first, the current root
+  and roots gone at start left out, `~` for `$HOME`).
+- Keys: `dispatch_key` asks the dashboard after an open picker, prompt
+  and popup, before the keymap, and only with no keys pending (so `f`
+  after `space` is still `space f`). `j` / `down` / `tab` and `k` /
+  `up` / `S-tab` move the selection, wrapping; `ret` runs the selected
+  row; a row's key runs it; `esc` closes. Any other key goes to the
+  keymap as if the dashboard were not there: `:` and `space f` work,
+  a digit with no project row is a count.
+- Running a row: a command runs as from the palette (`run_entry`), so
+  a picker, the palette or the `:` line opens over the dashboard; a
+  project row queues `Request::OpenProject`; New file closes the
+  dashboard, showing a new empty scratch unless the focused document
+  already is one.
+- Closing: the dashboard remembers the panes under it (focused view,
+  its document and that document's version, the layout, the mode).
+  `settle_dashboard` closes it when they differ: `key` calls it after
+  every key, the binary after landing worker results and after pointer
+  input. So a file opened from the picker closes it once it opens, `i`
+  closes it, the palette or a prompt over it does not. A motion moves
+  the hidden cursor without closing it.
+- Mouse: `hover_dashboard(row)` selects the row under the pointer,
+  `click_dashboard(row, now)` selects and runs it.
+
 ## Registers
 
 `register` module (change

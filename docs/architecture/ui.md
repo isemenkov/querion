@@ -6,7 +6,8 @@ research, "Custom-Drawing UI Component Architecture".
 ## Compositor
 
 - A stack of layers; higher layers draw on top (the panes with their
-  status lines, then the minibuffer, then popups and pickers).
+  status lines, the dashboard over them, then the minibuffer, then
+  popups and pickers).
 - Each frame (`Compositor::frame`, since change 015): layout, then
   every component pushes the text lines it shows, all of them are
   shaped in one `TextSystem::shape_visible` call (a run names lines of
@@ -63,7 +64,9 @@ the char `pos` was drawn at in this frame (`Panes`, from the same
 record hit testing uses; `None` out of view). Before each component
 renders, the compositor asks the components before it to place the
 popups' anchors (the hover anchor, the completed word's start, the
-primary cursor) and hands them in `Frame::places`. There is no
+primary cursor) and hands them in `Frame::places`. Since change
+[053](../plans/changes/053-start-dashboard.md) `Frame::logo` is the
+dashboard's logo image, if the renderer holds it. There is no
 `handle_event` yet: the binary sends keys to `Editor::key`
 ([editing-model.md](editing-model.md#keymap)). The minibuffer's input
 text, cursor and history live in `glyph-editor` too
@@ -283,6 +286,37 @@ returns `None` then, so the input method follows the query. The
 picker's state (query, items, ranking, selection, scroll) lives in
 `glyph-editor` ([editing-model.md](editing-model.md#pickers)).
 
+### Dashboard
+
+Change [053](../plans/changes/053-start-dashboard.md), experiment
+`dashboard` ([editing-model.md](editing-model.md#dashboard)).
+`DashboardBox` is an `Overlay` pushed right after `Panes`, so the
+minibuffer, popups and the picker draw over it. While
+`Editor::dashboard()` is `Some` it fills the panes' area with the
+theme background, which hides the panes (the tab bar above and the
+minibuffer below stay), and centres in it, top to bottom:
+
+- the logo (`Frame::logo`, an `ImageId` the binary sets with
+  `Compositor::set_logo`), in a box of whole lines: at most 12 lines
+  and 30 % of the lines that fit, left out when fewer than 24 fit,
+  then a blank line. The box is kept while the image is not there yet
+  (decoding, or a decode that failed), so nothing moves when it
+  lands. The image keeps its aspect and shrinks to the area's width;
+- `Glyph <version>` (`CARGO_PKG_VERSION`), centred on its own;
+- a blank line, then the menu rows, then, with projects, a blank line,
+  `Recent projects` in the status text color and the project rows.
+
+A row is its key in `picker-match`, two spaces, its label padded to
+the longest label, two spaces and its keys in the status text color.
+The rows' column is centred as a block; a label wider than the window
+allows is cut from the left after a `…` (paths keep their end). The
+selected row lies on the selection color, one cell past the column on
+each side. Lines that do not fit are cut from the bottom; the content
+starts at the top of the area then. The logo's colours are fixed: the
+compiled-in art has light letters for the dark theme; a light theme
+would compile in `assets/glyph_logo_on_light.png` instead
+([render.md](render.md#renderer)).
+
 ## Hit testing
 
 Change [049](../plans/changes/049-mouse.md). `Compositor::hit(editor,
@@ -299,6 +333,10 @@ it costs no shaping and lands on the pixels shown.
   takes the pointer from what is under it; elsewhere it lets the
   panes answer.
 - `Popup`: `Hit::Popup` over any box it drew (change 050).
+- `DashboardBox` (change 053): while the dashboard shows, the whole
+  panes' area is `Hit::Dashboard { row }`, `row` the index into
+  `Dashboard::rows` of the row box under the point (the selection's
+  box), `None` between rows; the panes under it get nothing.
 - `Minibuffer`: `Hit::Minibuffer` over its row.
 - `Panes`: `render` keeps each pane's rects, view, document, version
   and top line, its rows among the frame's shaped lines and its thumb.
@@ -334,6 +372,7 @@ over a 4K frame of two panes costs about 6 µs (`glyph-bench`
 | `Picker` | Fuzzy list over the panes: files and buffers (change 037), commands (change 038); symbols later |
 | `Popup` | Hover with diagnostics, the completion menu and its documentation, signature help, anchored at a document position (change 050) |
 | `TabBar` | One tab per open document over the panes (change 046); click shows, middle click closes (change 049) |
+| `DashboardBox` | The start dashboard over the panes: logo, version, menu, recent projects; hover selects, click runs (change 053, experiment `dashboard`) |
 
 Splits are the editor's layout tree, drawn by `Panes` (change 039).
 

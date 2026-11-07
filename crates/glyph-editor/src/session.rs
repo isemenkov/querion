@@ -246,6 +246,14 @@ pub(crate) struct Waiting {
     top: usize,
 }
 
+/// What a fresh start shows: a scratch document of this text, or the
+/// dashboard over an empty one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fresh {
+    Text(Rope),
+    Dashboard,
+}
+
 /// A session restore in progress: the views waiting per path, how many
 /// paths failed, the text a fresh start shows and the empty scratch the
 /// waiting views show.
@@ -253,7 +261,7 @@ pub(crate) struct Waiting {
 pub(crate) struct Restoring {
     waiting: BTreeMap<PathBuf, Vec<Waiting>>,
     failed: usize,
-    fresh: Option<Rope>,
+    fresh: Option<Fresh>,
     scratch: Option<DocumentId>,
 }
 
@@ -484,7 +492,7 @@ impl Editor {
     /// one `Request::Open` with `Place::Restored` per path. `fresh` is
     /// what the last view shows when every file fails to open. Nothing
     /// changes for a workspace without views.
-    pub fn restore_session(&mut self, workspace: Workspace, fresh: Rope) {
+    pub fn restore_session(&mut self, workspace: Workspace, fresh: Fresh) {
         let scratch = self.focused_view().document;
         let mut leaves = Vec::new();
         let mut next_view = self.next_view;
@@ -599,6 +607,7 @@ impl Editor {
         };
         self.restoring.failed += 1;
         self.pending_jump.take_if(|pending| pending.path == path);
+        let mut dashboard = false;
         for Waiting { view, .. } in waiting {
             if !self.views.contains_key(&view) {
                 continue;
@@ -607,11 +616,21 @@ impl Editor {
                 self.remove_view(view);
                 continue;
             }
-            let fresh = self.restoring.fresh.take().unwrap_or_default();
-            let document = self.open_document(fresh, None);
+            let text = match self.restoring.fresh.take() {
+                Some(Fresh::Text(text)) => text,
+                Some(Fresh::Dashboard) => {
+                    dashboard = true;
+                    Rope::new()
+                }
+                None => Rope::new(),
+            };
+            let document = self.open_document(text, None);
             self.show_restored(document);
         }
         self.restore_answered();
+        if dashboard {
+            self.show_dashboard();
+        }
     }
 
     /// Once nothing waits: closes the empty scratch if no view shows it

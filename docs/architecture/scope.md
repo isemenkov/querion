@@ -33,7 +33,8 @@ feature priorities and phasing. Overridden there:
   auto-pairs, surround, marks, sessions.
 - **Could:** DAP, file tree panel, embedded terminal, snippets, pipe
   selection through shell commands, recent projects (change
-  [052](../plans/changes/052-recent-projects.md)).
+  [052](../plans/changes/052-recent-projects.md)), a start dashboard
+  (change [053](../plans/changes/053-start-dashboard.md), experiment).
 - **Not:** scripting/plugin runtime, embedded AI tools.
 
 Settled: no scripting; both research docs agree (custom-drawn research,

@@ -19,6 +19,7 @@ use glyph_syntax::{Grammar, HIGHLIGHT_LINE_LIMIT, Span, Syntax, Tree};
 use crate::command::{Command, Context, Invocation, Registry};
 use crate::commands::{self, Placement};
 use crate::cursor;
+use crate::dashboard::Shown;
 use crate::diagnostic::{self, Diagnostic};
 use crate::document::{
     Document, DocumentId, Encoding, FileText, WHOLE_FILE_LIMIT, detect_line_ending,
@@ -197,6 +198,7 @@ pub struct Editor {
     pub(crate) restoring: Restoring,
     /// The pointer press a drag extends from.
     pub(crate) drag: Option<Drag>,
+    pub(crate) dashboard: Option<Shown>,
     highlighted: RefCell<Option<Highlighted>>,
     next_document: u32,
     pub(crate) next_view: u32,
@@ -265,6 +267,7 @@ impl Editor {
             pending_jump: None,
             restoring: Restoring::default(),
             drag: None,
+            dashboard: None,
             highlighted: RefCell::new(None),
             next_document: 1,
             next_view: 1,
@@ -1912,7 +1915,11 @@ impl Editor {
     /// A `:` command runs as if its name was typed on the `:` line,
     /// without joining the history; one needing an argument opens the line
     /// with its name typed instead.
-    fn run_entry(&mut self, run: Run, invocation: Invocation) -> Result<(), EditorError> {
+    pub(crate) fn run_entry(
+        &mut self,
+        run: Run,
+        invocation: Invocation,
+    ) -> Result<(), EditorError> {
         match run {
             Run::Registered(name) => self.run(name, invocation),
             Run::Typed {
@@ -2358,6 +2365,7 @@ impl Editor {
             return waiting.hold(Held::Key(press.clone(), now));
         }
         let result = self.dispatch_key(press, now);
+        self.settle_dashboard();
         self.settle_popups();
         self.offer_primary();
         self.open_offer();
@@ -2385,6 +2393,9 @@ impl Editor {
         if self.pending.is_empty()
             && let Some(result) = self.popup_key(press, now)
         {
+            return result;
+        }
+        if let Some(result) = self.dashboard_key(press.key, now) {
             return result;
         }
         let before = (

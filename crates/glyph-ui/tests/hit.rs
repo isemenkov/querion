@@ -267,3 +267,59 @@ fn the_picker_takes_the_pointer_over_its_box_only() {
         Hit::Text { view, pos: 0 }
     );
 }
+
+fn dashboard_case() -> Case {
+    let mut case = Case::dashboard((400.0, 300.0), &["/srv/a", "/srv/b"]);
+    case.scene(true);
+    case
+}
+
+/// The y of the middle of the dashboard text line `n`, the version
+/// line being 0, from where the frame drew the version.
+fn dashboard_line(case: &mut Case, n: u8) -> f32 {
+    let scene = case.scene(true);
+    let version = scene.layers[2].text[0].origin.1;
+    version + 20.0 * f32::from(n) + 10.0
+}
+
+#[test]
+fn dashboard_rows_take_the_pointer() {
+    let mut case = dashboard_case();
+    let first = dashboard_line(&mut case, 2);
+    assert_eq!(case.hit((200.0, first)), Hit::Dashboard { row: Some(0) });
+    let quit = dashboard_line(&mut case, 6);
+    assert_eq!(case.hit((200.0, quit)), Hit::Dashboard { row: Some(4) });
+    let project = dashboard_line(&mut case, 10);
+    assert_eq!(case.hit((200.0, project)), Hit::Dashboard { row: Some(6) });
+}
+
+#[test]
+fn dashboard_space_between_rows_hits_no_row() {
+    let mut case = dashboard_case();
+    for n in [0, 1, 7, 8, 11] {
+        let y = dashboard_line(&mut case, n);
+        assert_eq!(
+            case.hit((200.0, y)),
+            Hit::Dashboard { row: None },
+            "line {n}"
+        );
+    }
+    let first = dashboard_line(&mut case, 2);
+    assert_eq!(case.hit((2.0, first)), Hit::Dashboard { row: None });
+    assert_eq!(case.hit((200.0, 290.0)), Hit::Minibuffer);
+}
+
+#[test]
+fn a_picker_over_the_dashboard_takes_the_pointer() {
+    let case = dashboard_case().keys("f");
+    let mut case = case;
+    case.scene(true);
+    assert_eq!(case.hit((200.0, 140.0)), Hit::Picker);
+}
+
+#[test]
+fn no_dashboard_hits_the_panes() {
+    let mut case = dashboard_case().keys("esc");
+    case.scene(true);
+    assert!(matches!(case.hit((200.0, 50.0)), Hit::Text { .. }));
+}

@@ -90,7 +90,7 @@ promoting and removing one are in
 
 | Name | Change | What it does |
 |---|---|---|
-| none yet | | |
+| `dashboard` | [053](../plans/changes/053-start-dashboard.md) | A start dashboard (logo, version, menu with keys, recent projects) when Glyph starts with no file and no workspace to restore, over an empty scratch instead of the sample; `exp_dashboard` shows it at any time. Kept if, after daily use, it is the start screen the maintainer wants and its pass-through keys never surprise |
 
 - `EXPERIMENTS: &[&str]` in `glyph-config` lists the known names
   (lower-case letters, digits, `_`). `Config::experimental` is an

@@ -11,15 +11,16 @@ use std::time::{Duration, Instant};
 use glyph_config::{Color, Colors, Config, LineNumbers, TabBar};
 use glyph_core::Rope;
 use glyph_editor::{
-    CompletionSettings, Editor, EditorError, Keymap, Mode, PasteError, Picker, PickerId, Place,
-    PromptKind, Request, SelectionTarget, Unit, Workspace, grapheme_column,
+    CompletionSettings, Editor, EditorError, Fresh, Keymap, Mode, PasteError, Picker, PickerId,
+    Place, PromptKind, Request, SelectionTarget, Unit, Workspace, grapheme_column,
 };
 use glyph_render::{
-    Drawn, Gpu, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
+    Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
 };
 use glyph_ui::{
-    Bar, Compositor, FrameInput, Hit, LineNumbers as UiLineNumbers, Minibuffer, Options, Panes,
-    Picker as PickerBox, Popup, TabBar as TabBarBox, TabBarMode, Theme, Viewport as PaneViewport,
+    Bar, Compositor, DashboardBox, FrameInput, Hit, LineNumbers as UiLineNumbers, Minibuffer,
+    Options, Panes, Picker as PickerBox, Popup, TabBar as TabBarBox, TabBarMode, Theme,
+    Viewport as PaneViewport,
 };
 use log::{debug, info, warn};
 use wayland_client::Connection;
@@ -38,6 +39,7 @@ use crate::config_files::Settings;
 use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
 use crate::find::{FindDone, FindJob, Latest};
+use crate::logo::{self, Logo};
 use crate::lsp::{Groups, Lsp, LspDone};
 use crate::mouse::{self, Held, Pointer};
 use crate::parse::{ParseDone, ParseJob, Parses};
@@ -134,6 +136,7 @@ pub(crate) fn run(
         quit_write: None,
         activation,
         launch: None,
+        logo: Logo::default(),
     };
     app.requests();
     app.scan_recovery(false);
@@ -296,10 +299,12 @@ pub(crate) const fn options(config: &Config) -> Options {
 }
 
 /// The tab bar over the views shown by the panes, each with its status
-/// line, above the minibuffer, with the picker over them. With a file it
-/// keeps the empty scratch and queues the file's opening, which replaces
-/// it; else with a workspace it restores it; else it shows the
-/// compiled-in sample as a scratch document.
+/// line, above the minibuffer, with the dashboard over the panes and
+/// the popups and the picker over them. With a file it keeps the empty
+/// scratch and queues the file's opening, which replaces it; else with a
+/// workspace it restores it; else, and when every restored file fails,
+/// it shows the dashboard over the empty scratch when that experiment
+/// is on, the compiled-in sample as a scratch document when it is off.
 fn start_editor(
     mut editor: Editor,
     keymap: Keymap,
@@ -308,6 +313,7 @@ fn start_editor(
     workspace: Option<Workspace>,
 ) -> (Editor, Compositor) {
     editor.set_keymap(keymap);
+    let dashboard = editor.experiment("dashboard");
     let started = match (file, workspace) {
         (Some(path), _) => {
             editor.request(Request::Open {
@@ -317,12 +323,19 @@ fn start_editor(
             true
         }
         (None, Some(workspace)) => {
-            editor.restore_session(workspace, Rope::from_str(&sample::text()));
+            let fresh = if dashboard {
+                Fresh::Dashboard
+            } else {
+                Fresh::Text(Rope::from_str(&sample::text()))
+            };
+            editor.restore_session(workspace, fresh);
             editor.is_restoring()
         }
         (None, None) => false,
     };
-    if !started {
+    if !started && dashboard {
+        editor.show_dashboard();
+    } else if !started {
         let empty = editor.focused_view().document();
         let document = editor.open_document(Rope::from_str(&sample::text()), None);
         let view = editor.open_view(document);
@@ -333,6 +346,7 @@ fn start_editor(
     let mut compositor = Compositor::new(theme);
     compositor.push(Box::new(TabBarBox::new()));
     compositor.push(Box::new(Panes::new()));
+    compositor.push(Box::new(DashboardBox::new()));
     compositor.push(Box::new(Minibuffer::new()));
     compositor.push(Box::new(Popup::new()));
     compositor.push(Box::new(PickerBox::new()));
@@ -374,6 +388,7 @@ enum Outcome {
     Parsed(ParseDone),
     Lsp(LspDone),
     SessionWritten(Result<(), String>),
+    Logo(Result<Image, String>),
 }
 
 impl From<LspDone> for Outcome {
@@ -434,6 +449,7 @@ struct App {
     activation: Option<ActivationToken>,
     /// A Glyph to start once the compositor's token arrives.
     launch: Option<Launch>,
+    logo: Logo,
 }
 
 /// A project waiting for the activation token asked for it, until
@@ -593,6 +609,39 @@ impl App {
                     self.editor.set_message(message);
                     self.redraw_soon();
                 }
+            }
+            Outcome::Logo(result) => {
+                self.logo.decoded(result);
+                self.redraw_soon();
+            }
+        }
+    }
+
+    /// Starts decoding the logo when the dashboard shows, hands it to the
+    /// renderer once decoded and frees it when the dashboard closes.
+    fn sync_logo(&mut self) {
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        match self.logo.step(self.editor.dashboard().is_some()) {
+            logo::Step::Nothing => {}
+            logo::Step::Decode => {
+                let started = self.workers.blocking(
+                    || Outcome::Logo(logo::builtin()),
+                    |message| Outcome::Logo(Err(message)),
+                );
+                if let Err(message) = started {
+                    self.logo.decoded(Err(message));
+                }
+            }
+            logo::Step::Upload(image) => {
+                let id = running.renderer.add_image(&running.gpu, &image);
+                self.logo.uploaded(id);
+                self.compositor.set_logo(Some(id));
+            }
+            logo::Step::Remove(id) => {
+                running.renderer.remove_image(id);
+                self.compositor.set_logo(None);
             }
         }
     }
@@ -1368,8 +1417,13 @@ impl App {
     fn pointer_moved(&mut self, at: (f32, f32), now: Instant) {
         self.pointer.at = Some(at);
         let Some(held) = self.pointer.held else {
-            let over_text = matches!(self.hit(), Hit::Text { .. });
-            self.set_text_shape(over_text);
+            let hit = self.hit();
+            self.set_text_shape(matches!(hit, Hit::Text { .. }));
+            if let Hit::Dashboard { row: Some(row) } = hit
+                && self.editor.hover_dashboard(row)
+            {
+                self.redraw_soon();
+            }
             return;
         };
         if self.drag(held, at) {
@@ -1478,7 +1532,7 @@ impl App {
         self.editor.close_popups();
         let changed = closed
             | match button {
-                MouseButton::Left => self.left_press(hit, count),
+                MouseButton::Left => self.left_press(hit, count, now),
                 MouseButton::Middle => match hit {
                     Hit::Tab { document } => {
                         let closed = self.editor.close_tab(document);
@@ -1493,7 +1547,7 @@ impl App {
         }
     }
 
-    fn left_press(&mut self, hit: Hit, count: u32) -> bool {
+    fn left_press(&mut self, hit: Hit, count: u32, now: Instant) -> bool {
         let kind = mouse::click_kind(self.modifiers);
         let (result, held) = match hit {
             Hit::Text { view, pos } => (
@@ -1515,7 +1569,12 @@ impl App {
             Hit::Tab { document } | Hit::TabEdge { document, .. } => {
                 (self.editor.click_tab(document), None)
             }
-            Hit::Minibuffer | Hit::Picker | Hit::Popup | Hit::None => (Ok(false), None),
+            Hit::Dashboard { row: Some(row) } => (self.editor.click_dashboard(row, now), None),
+            Hit::Minibuffer
+            | Hit::Picker
+            | Hit::Popup
+            | Hit::Dashboard { row: None }
+            | Hit::None => (Ok(false), None),
         };
         let keep = match result {
             Ok(true) => true,
@@ -1582,6 +1641,7 @@ impl App {
     }
 
     fn after_input(&mut self, now: Instant) {
+        self.editor.settle_dashboard();
         self.requests();
         self.check_walk();
         self.recovery.sync(&self.editor, now, true);
@@ -1610,6 +1670,7 @@ impl App {
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
+        self.sync_logo();
         let cursor_visible = self.blink.visible();
         let (Some(running), Some(text)) = (&mut self.running, &mut self.text) else {
             return;
@@ -1722,6 +1783,12 @@ impl ApplicationHandler<Wake> for App {
             self.finished(event_loop, outcome);
         }
         self.requests();
+        if self.editor.dashboard().is_some() {
+            self.editor.settle_dashboard();
+            if self.editor.dashboard().is_none() {
+                self.redraw_soon();
+            }
+        }
         self.recovery.sync(&self.editor, Instant::now(), false);
         self.settle_quit(event_loop);
     }
@@ -2086,6 +2153,51 @@ mod tests {
                 place: Place::Focused
             }]
         );
+    }
+
+    fn dashboard_on(mut editor: Editor) -> Editor {
+        let mut experiments = glyph_config::Experiments::default();
+        assert!(experiments.set("dashboard", true));
+        editor.set_experiments(experiments);
+        editor
+    }
+
+    #[test]
+    fn with_the_experiment_a_bare_start_shows_the_dashboard_over_an_empty_scratch() {
+        let editor = dashboard_on(Editor::with_builtin_commands());
+        let keymap = crate::config_files::builtin_keymap(editor.registry());
+        let (mut editor, _) = start_editor(editor, keymap, Theme::default(), None, None);
+        assert!(editor.dashboard().is_some());
+        assert_eq!(editor.take_requests(), Vec::new());
+        assert_eq!(editor.documents().count(), 1);
+        assert_eq!(editor.focused_document().text().len_chars(), 0);
+        assert!(editor.focused_document().path().is_none());
+    }
+
+    #[test]
+    fn without_the_experiment_no_dashboard_shows() {
+        let editor = Editor::with_builtin_commands();
+        let keymap = crate::config_files::builtin_keymap(editor.registry());
+        let (editor, _) = start_editor(editor, keymap, Theme::default(), None, None);
+        assert!(editor.dashboard().is_none());
+    }
+
+    #[test]
+    fn a_file_or_a_workspace_shows_no_dashboard() {
+        let editor = dashboard_on(Editor::with_builtin_commands());
+        let keymap = crate::config_files::builtin_keymap(editor.registry());
+        let path = PathBuf::from("/tmp/a.txt");
+        let (editor, _) = start_editor(editor, keymap, Theme::default(), Some(path), None);
+        assert!(editor.dashboard().is_none());
+        let editor = dashboard_on(Editor::with_builtin_commands());
+        let keymap = crate::config_files::builtin_keymap(editor.registry());
+        let workspace = saved_workspace("/p/a.txt");
+        let (mut editor, _) = start_editor(editor, keymap, Theme::default(), None, Some(workspace));
+        assert!(editor.dashboard().is_none());
+        editor.take_requests();
+        editor.restore_failed(std::path::Path::new("/p/a.txt"));
+        assert!(editor.dashboard().is_some());
+        assert_eq!(editor.focused_document().text().len_chars(), 0);
     }
 
     #[test]

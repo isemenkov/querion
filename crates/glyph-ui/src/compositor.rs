@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use glyph_editor::{Editor, ViewId, cursor_position};
-use glyph_render::{Layer, Rect, Scene, ShapeStats, TextSystem};
+use glyph_render::{ImageId, Layer, Rect, Scene, ShapeStats, TextSystem};
 
 use crate::component::{Component, Frame, Options, Places, Size, Viewport};
 use crate::hit::Hit;
@@ -23,6 +23,7 @@ pub struct Compositor {
     components: Vec<Box<dyn Component>>,
     theme: Theme,
     options: Options,
+    logo: Option<ImageId>,
     lines: Lines,
     ranges: Vec<Range<usize>>,
     stats: ShapeStats,
@@ -58,6 +59,17 @@ impl Compositor {
         self.options
     }
 
+    /// The image the dashboard draws as its logo; `None` keeps its space
+    /// empty.
+    pub const fn set_logo(&mut self, logo: Option<ImageId>) {
+        self.logo = logo;
+    }
+
+    #[must_use]
+    pub const fn logo(&self) -> Option<ImageId> {
+        self.logo
+    }
+
     /// What the last `frame` shaped.
     #[must_use]
     pub const fn stats(&self) -> ShapeStats {
@@ -80,7 +92,7 @@ impl Compositor {
         text: &TextSystem,
         input: FrameInput,
     ) -> Vec<Viewport> {
-        let frame = frame_for(&self.theme, self.options, text, input);
+        let frame = frame_for(&self.theme, self.options, self.logo, text, input);
         let mut out = Vec::new();
         for (component, area) in self.components.iter().zip(self.layout(editor, &frame)) {
             component.viewports(editor, area, &frame, &mut out);
@@ -97,7 +109,7 @@ impl Compositor {
         text: &TextSystem,
         input: FrameInput,
     ) -> Option<usize> {
-        let frame = frame_for(&self.theme, self.options, text, input);
+        let frame = frame_for(&self.theme, self.options, self.logo, text, input);
         self.components
             .iter()
             .zip(self.layout(editor, &frame))
@@ -113,7 +125,7 @@ impl Compositor {
         text: &TextSystem,
         input: FrameInput,
     ) -> Option<(usize, usize)> {
-        let frame = frame_for(&self.theme, self.options, text, input);
+        let frame = frame_for(&self.theme, self.options, self.logo, text, input);
         self.components
             .iter()
             .zip(self.layout(editor, &frame))
@@ -160,7 +172,7 @@ impl Compositor {
     /// `TextSystem::shape_visible` call and renders one layer per
     /// component.
     pub fn frame(&mut self, editor: &Editor, text: &mut TextSystem, input: FrameInput) -> Scene {
-        let frame = frame_for(&self.theme, self.options, text, input);
+        let frame = frame_for(&self.theme, self.options, self.logo, text, input);
         let areas = self.layout(editor, &frame);
         self.lines.clear();
         self.ranges.clear();
@@ -208,7 +220,7 @@ impl Compositor {
         let Some((input, areas)) = &self.drawn else {
             return Hit::None;
         };
-        let frame = frame_for(&self.theme, self.options, text, *input);
+        let frame = frame_for(&self.theme, self.options, self.logo, text, *input);
         self.components
             .iter()
             .zip(areas)
@@ -263,6 +275,7 @@ impl Compositor {
 fn frame_for<'a>(
     theme: &'a Theme,
     options: Options,
+    logo: Option<ImageId>,
     text: &TextSystem,
     input: FrameInput,
 ) -> Frame<'a> {
@@ -274,6 +287,7 @@ fn frame_for<'a>(
         theme,
         options,
         places: Places::default(),
+        logo,
     }
 }
 

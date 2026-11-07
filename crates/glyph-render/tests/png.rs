@@ -4,8 +4,8 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
 use glyph_render::{
-    ColorSpan, Gpu, Layer, OffscreenTarget, Quad, Rect, RenderError, Renderer, Rgba, Scene,
-    TextDrawError, TextRun, TextSettings, TextSystem, Viewport,
+    ColorSpan, Gpu, Image, ImageDraw, Layer, OffscreenTarget, Quad, Rect, RenderError, Renderer,
+    Rgba, Scene, TextDrawError, TextRun, TextSettings, TextSystem, Viewport,
 };
 use wgpu::TextureFormat;
 
@@ -63,9 +63,26 @@ fn draw(
     logical: (f32, f32),
     scale: f32,
 ) -> (u32, u32, Vec<u8>, Result<(), RenderError>) {
+    draw_with(
+        gpu,
+        text,
+        &mut Renderer::new(gpu, FORMAT),
+        scene,
+        logical,
+        scale,
+    )
+}
+
+fn draw_with(
+    gpu: &Gpu,
+    text: &mut TextSystem,
+    renderer: &mut Renderer,
+    scene: &Scene,
+    logical: (f32, f32),
+    scale: f32,
+) -> (u32, u32, Vec<u8>, Result<(), RenderError>) {
     let size = physical(logical, scale);
     let target = OffscreenTarget::new(gpu, size, FORMAT);
-    let mut renderer = Renderer::new(gpu, FORMAT);
     let prepared = renderer.prepare(gpu, text, scene, Viewport { size, scale });
     let mut render_result = Ok(());
     gpu.draw(target.view(), FORMAT, scene.background, |pass| {
@@ -204,11 +221,13 @@ fn quads_scene() -> Scene {
                     quad(30.3, 2.0, 2.2, 24.0, Rgba::rgb(90, 200, 220)),
                     quad(33.6, 2.0, 0.6, 24.0, Rgba::rgb(240, 240, 240)),
                 ],
+                images: Vec::new(),
                 text: Vec::new(),
                 over: vec![quad(16.0, 3.0, 6.0, 6.0, Rgba::new(240, 220, 40, 128))],
             },
             Layer {
                 under: vec![quad(6.0, 10.0, 12.0, 16.0, Rgba::new(60, 200, 90, 200))],
+                images: Vec::new(),
                 text: Vec::new(),
                 over: Vec::new(),
             },
@@ -358,4 +377,161 @@ fn run_past_the_shaped_lines_fails_but_quads_draw() {
         "text drawn although prepare failed"
     );
     assert_eq!(text.visible_line(0).map(|line| line.text()), Some("x"));
+}
+
+const IMAGE_SIZE: (f32, f32) = (32.0, 32.0);
+
+/// A 16 × 16 checker of 4 px cells in two opaque colors.
+fn checker() -> Image {
+    let mut pixels = Vec::new();
+    for y in 0..16u32 {
+        for x in 0..16u32 {
+            let cell = (x / 4 + y / 4) % 2 == 0;
+            pixels.extend(if cell {
+                [240, 200, 40, 255]
+            } else {
+                [40, 90, 200, 255]
+            });
+        }
+    }
+    Image::new(16, 16, pixels).unwrap_or_else(|| panic!("bad image"))
+}
+
+/// 8 × 8: a white 4 × 4 square in a ring of transparent black.
+fn white_square() -> Image {
+    let mut pixels = Vec::new();
+    for y in 0..8u32 {
+        for x in 0..8u32 {
+            let inside = (2..6).contains(&x) && (2..6).contains(&y);
+            pixels.extend(if inside { [255; 4] } else { [0; 4] });
+        }
+    }
+    Image::new(8, 8, pixels).unwrap_or_else(|| panic!("bad image"))
+}
+
+fn image_scene(
+    renderer: &mut Renderer,
+    gpu: &Gpu,
+    image: &Image,
+    rect: Rect,
+    under: Vec<Quad>,
+) -> Scene {
+    let image = renderer.add_image(gpu, image);
+    Scene {
+        background: BACKGROUND,
+        layers: vec![Layer {
+            under,
+            images: vec![ImageDraw { image, rect }],
+            ..Layer::default()
+        }],
+    }
+}
+
+fn draw_image(image: &Image, rect: Rect, under: Vec<Quad>) -> Option<(u32, u32, Vec<u8>)> {
+    let gpu = open()?;
+    let mut text = text_system();
+    text.shape_visible::<(usize, &str)>([]);
+    let mut renderer = Renderer::new(&gpu, FORMAT);
+    let scene = image_scene(&mut renderer, &gpu, image, rect, under);
+    let (width, height, pixels, result) =
+        draw_with(&gpu, &mut text, &mut renderer, &scene, IMAGE_SIZE, 1.0);
+    assert_eq!(result, Ok(()));
+    Some((width, height, pixels))
+}
+
+#[test]
+fn image_at_its_own_size() {
+    let checker = checker();
+    let Some((width, height, pixels)) =
+        draw_image(&checker, Rect::new(8.0, 8.0, 16.0, 16.0), Vec::new())
+    else {
+        return;
+    };
+    let at = |x: u32, y: u32| {
+        let n = ((y * width + x) * 4) as usize;
+        [pixels[n], pixels[n + 1], pixels[n + 2]]
+    };
+    assert_eq!(at(8, 8), [240, 200, 40]);
+    assert_eq!(at(12, 8), [40, 90, 200]);
+    assert_eq!(at(23, 23), [240, 200, 40]);
+    check("image_1", (width, height, &pixels));
+}
+
+#[test]
+fn image_at_half_size_uses_its_mips() {
+    let Some((width, height, pixels)) =
+        draw_image(&checker(), Rect::new(12.0, 12.0, 8.0, 8.0), Vec::new())
+    else {
+        return;
+    };
+    check("image_half", (width, height, &pixels));
+}
+
+#[test]
+fn transparent_edges_blend_without_a_dark_fringe() {
+    let red = Rgba::rgb(220, 60, 60);
+    let Some((width, height, pixels)) = draw_image(
+        &white_square(),
+        Rect::new(4.0, 4.0, 24.0, 24.0),
+        vec![quad(0.0, 0.0, 32.0, 32.0, red)],
+    ) else {
+        return;
+    };
+    for pixel in pixels.as_chunks::<4>().0 {
+        for (got, floor) in pixel.iter().zip(red.0) {
+            assert!(
+                got.saturating_add(TOLERANCE) >= floor,
+                "{pixel:?} darker than the red under it"
+            );
+        }
+    }
+    let n = ((16 * width + 16) * 4) as usize;
+    assert_eq!(&pixels[n..n + 3], &[255, 255, 255]);
+    check("image_edges", (width, height, &pixels));
+}
+
+#[test]
+fn images_lie_between_the_under_quads_and_the_text() {
+    let Some(gpu) = open() else { return };
+    let mut text = text_system();
+    text.shape_visible(LINES.iter().copied().enumerate());
+    let mut renderer = Renderer::new(&gpu, FORMAT);
+    let mut scene = image_scene(
+        &mut renderer,
+        &gpu,
+        &checker(),
+        Rect::new(10.0, 2.0, 40.0, 40.0),
+        vec![quad(0.0, 0.0, 30.0, 48.0, Rgba::rgb(70, 90, 150))],
+    );
+    let layer = &mut scene.layers[0];
+    layer.text = text_scene(full_clip()).layers.remove(0).text;
+    layer.over = vec![quad(40.0, 0.0, 4.0, 48.0, Rgba::rgb(255, 0, 0))];
+    let (width, height, pixels, result) =
+        draw_with(&gpu, &mut text, &mut renderer, &scene, TEXT_SIZE, 1.0);
+    assert_eq!(result, Ok(()));
+    check("image_and_text", (width, height, &pixels));
+}
+
+#[test]
+fn a_removed_image_is_left_out() {
+    let Some(gpu) = open() else { return };
+    let mut text = text_system();
+    text.shape_visible::<(usize, &str)>([]);
+    let mut renderer = Renderer::new(&gpu, FORMAT);
+    let scene = image_scene(
+        &mut renderer,
+        &gpu,
+        &checker(),
+        Rect::new(0.0, 0.0, 32.0, 32.0),
+        Vec::new(),
+    );
+    renderer.remove_image(scene.layers[0].images[0].image);
+    let (_, _, pixels, result) = draw_with(&gpu, &mut text, &mut renderer, &scene, IMAGE_SIZE, 1.0);
+    assert_eq!(result, Ok(()));
+    assert!(pixels.as_chunks::<4>().0.iter().all(|pixel| {
+        pixel
+            .iter()
+            .zip(BACKGROUND.0)
+            .all(|(got, want)| got.abs_diff(want) <= TOLERANCE)
+    }));
 }

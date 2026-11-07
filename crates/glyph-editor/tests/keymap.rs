@@ -45,10 +45,11 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .iter()
         .map(|c| c.name)
         .filter(|&name| {
-            !matches!(
-                name,
-                "insert_register" | "save_selection" | "buffer_close" | "signature_help"
-            )
+            !name.starts_with("exp_")
+                && !matches!(
+                    name,
+                    "insert_register" | "save_selection" | "buffer_close" | "signature_help"
+                )
         })
         .collect();
     assert_eq!(bound, commands);

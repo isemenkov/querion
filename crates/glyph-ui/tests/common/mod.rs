@@ -3,13 +3,16 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use glyph_config::keymap::{self, KeymapFile};
-use glyph_config::{KeyCode, KeySequence, Languages};
+use glyph_config::{Experiments, KeyCode, KeySequence, Languages};
 use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
-use glyph_editor::{Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Place, Request, ViewId};
-use glyph_render::{Quad, Rect, Rgba, Scene, ShapedLine, TextSettings, TextSystem};
+use glyph_editor::{
+    Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Place, RecentProjects, Request, ViewId,
+};
+use glyph_render::{ImageId, Quad, Rect, Rgba, Scene, ShapedLine, TextSettings, TextSystem};
 use glyph_ui::{
-    Compositor, FrameInput, Hit, Minibuffer, Options, Panes, Picker, Popup, TabBar, Theme, Viewport,
+    Compositor, DashboardBox, FrameInput, Hit, Minibuffer, Options, Panes, Picker, Popup, TabBar,
+    Theme, Viewport,
 };
 
 pub(crate) const SIZE: (f32, f32) = (400.0, 200.0);
@@ -74,6 +77,46 @@ impl Case {
         editor.set_languages(without_servers());
         editor.open_file(PathBuf::from(path), file, Place::Focused);
         Self::show(editor, SIZE, Theme::default())
+    }
+
+    /// An empty scratch under the dashboard listing `projects`, newest
+    /// first, drawn as the binary draws it, with the picker over it.
+    pub(crate) fn dashboard(size: (f32, f32), projects: &[&str]) -> Self {
+        let mut editor = Editor::with_builtin_commands();
+        editor.set_languages(without_servers());
+        let keymap = Keymap::resolve(
+            &keymap::defaults(),
+            &KeymapFile::default(),
+            editor.registry(),
+        )
+        .unwrap_or_else(|err| panic!("{err:?}"));
+        editor.set_keymap(keymap);
+        let mut experiments = Experiments::default();
+        assert!(experiments.set("dashboard", true));
+        editor.set_experiments(experiments);
+        editor.set_directories(PathBuf::from("/w"), PathBuf::from("/w"));
+        editor.set_home(Some(PathBuf::from("/home/u")));
+        let mut recent = RecentProjects::default();
+        for (n, root) in projects.iter().rev().enumerate() {
+            recent.touch(PathBuf::from(root), n as u64);
+        }
+        editor.seed_projects(&recent, std::collections::BTreeSet::new());
+        editor.show_dashboard();
+        let mut case = Self::show(editor, size, Theme::default());
+        let mut compositor = Compositor::new(Theme::default());
+        compositor.push(Box::new(TabBar::new()));
+        compositor.push(Box::new(Panes::new()));
+        compositor.push(Box::new(DashboardBox::new()));
+        compositor.push(Box::new(Minibuffer::new()));
+        compositor.push(Box::new(Picker::new()));
+        case.compositor = compositor;
+        case.resize();
+        case
+    }
+
+    pub(crate) fn logo(mut self, logo: Option<ImageId>) -> Self {
+        self.compositor.set_logo(logo);
+        self
     }
 
     fn show(editor: Editor, size: (f32, f32), theme: Theme) -> Self {
@@ -370,6 +413,10 @@ pub(crate) fn dump(scene: &Scene, text: &TextSystem) -> String {
     for (n, layer) in scene.layers.iter().enumerate() {
         let _ = writeln!(out, "layer {n}");
         quads(&mut out, "under", &layer.under);
+        for draw in &layer.images {
+            let (width, height) = draw.image.size();
+            let _ = writeln!(out, "  image {} {width}x{height}", rect(draw.rect));
+        }
         for run in &layer.text {
             let _ = writeln!(
                 out,

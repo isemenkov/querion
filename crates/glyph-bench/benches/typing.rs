@@ -252,7 +252,7 @@ fn intersection(a: Rect, b: Rect) -> Option<Rect> {
 }
 
 /// What `scene` draws inside `damage`: the background as the first quad,
-/// the quads that reach into it and the text lines whose band reaches
+/// the quads and images that reach into it and the text lines whose band reaches
 /// within one line of it, so glyphs overhanging a band are drawn too.
 #[allow(
     clippy::cast_precision_loss,
@@ -294,6 +294,12 @@ fn reduced(scene: &Scene, damage: Rect, line_height: f32) -> Scene {
                 .collect();
             Layer {
                 under,
+                images: layer
+                    .images
+                    .iter()
+                    .filter(|draw| intersection(draw.rect, damage).is_some())
+                    .copied()
+                    .collect(),
                 text,
                 over: layer.over.iter().filter(reaches).copied().collect(),
             }

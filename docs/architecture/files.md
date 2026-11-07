@@ -60,7 +60,11 @@ stays a symlink). `--` ends options so a file may start with `-`; any
 other `-…` argument or a second path prints the error and
 `usage: glyph [--] [FILE]` to stderr and exits with code 2. Without a
 path the project's saved workspace is restored ([sessions](#sessions)),
-or, without one, the compiled-in sample is the scratch document. With
+or, without one, the compiled-in sample is the scratch document; with
+the `dashboard` experiment on (change
+[053](../plans/changes/053-start-dashboard.md)) the scratch stays empty
+and the [dashboard](editing-model.md#dashboard) shows over it instead.
+With
 a path the scratch stays empty and `Request::Open` is queued before the
 event loop; the read runs on a worker, so the first frame does not wait
 for it.
@@ -422,7 +426,9 @@ empty scratch, the saved view focused, jump entries and marks as
 closed spots, then queues one `Request::Open { place: Place::Restored }`
 per path. A path that fails to open (missing, unreadable, a directory)
 closes its views instead of opening `new file`; the last view stays
-on the sample. After the last answer: `<n> files from the last session
+on the sample (`Fresh::Text`), or with the `dashboard` experiment on
+on an empty scratch under the dashboard (`Fresh::Dashboard`, shown
+after the last answer). After the last answer: `<n> files from the last session
 could not be opened` (`1 file …`), each logged with its error. The
 start-up recovery offer waits for every restored open, so a crashed
 document meets the document the workspace reopened at its path.
