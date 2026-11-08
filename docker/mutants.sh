@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# cargo mutants over the pure crates, run by `make mutants` in the
+# mutants compose service. Arguments go to cargo mutants.
+set -euo pipefail
+
+crates=(glyph-core glyph-editor glyph-config glyph-lsp glyph-syntax)
+mib=1048576
+# One worker over glyph-editor (2026-11-04): memory.peak and its /tmp
+# copy with target dir, each plus 25 %.
+worker_memory=$((3200 * mib))
+worker_disk=$((1600 * mib))
+reserve=$((2048 * mib))
+floor=$((1024 * mib))
+max_jobs=8
+cpus_per_job=4
+cgroup=/sys/fs/cgroup
+
+gib() {
+    awk -v b="$1" 'BEGIN { printf "%.1f GiB", b / 1073741824 }'
+}
+
+free_bytes() {
+    df -Pk -- "$1" | awk 'NR == 2 { printf "%d", $4 * 1024 }'
+}
+
+no_limit=false
+user_jobs=""
+lists=false
+args=()
+prev=""
+for arg in "$@"; do
+    case "$prev" in
+        --jobs | -j) user_jobs=$arg ;;
+    esac
+    case "$arg" in
+        --no-memory-limit) no_limit=true; prev=$arg; continue ;;
+        --list | --list-files) lists=true ;;
+        --jobs=*) user_jobs=${arg#--jobs=} ;;
+        -j?*) user_jobs=${arg#-j} ;;
+    esac
+    args+=("$arg")
+    prev=$arg
+done
+
+limit=$(cat "$cgroup/memory.max" 2>/dev/null || echo max)
+case "$limit" in
+    '' | max | 0)
+        if [ "$no_limit" = false ]; then
+            echo "mutants runs only with a memory limit: run it with make mutants, or pass --no-memory-limit" >&2
+            exit 1
+        fi
+        memory=$(awk '/^MemTotal:/ { printf "%d", $2 * 1024 }' /proc/meminfo)
+        echo "no memory limit; $(gib "$memory") of memory"
+        ;;
+    *)
+        memory=$limit
+        echo "memory limit $(gib "$memory")"
+        ;;
+esac
+
+tmp=${TMPDIR:-/tmp}
+free=$(free_bytes "$tmp")
+cpus=$(nproc)
+jobs_args=()
+if [ -n "$user_jobs" ]; then
+    jobs=$user_jobs
+    case "$jobs" in '' | *[!0-9]* | 0) jobs=1 ;; esac
+else
+    spare=$((free > reserve ? free - reserve : 0))
+    jobs=$((cpus / cpus_per_job))
+    jobs=$((memory / worker_memory < jobs ? memory / worker_memory : jobs))
+    jobs=$((spare / worker_disk < jobs ? spare / worker_disk : jobs))
+    jobs=$((jobs > max_jobs ? max_jobs : jobs))
+    jobs=$((jobs < 1 ? 1 : jobs))
+    jobs_args=(--jobs "$jobs")
+fi
+
+if [ "$lists" = false ]; then
+    needed=$((jobs * worker_disk + reserve))
+    if [ "$free" -lt "$needed" ]; then
+        echo "$jobs jobs need $(gib "$needed") free in $tmp ($(gib "$worker_disk") per job and $(gib "$reserve") to spare), $(gib "$free") is free" >&2
+        exit 1
+    fi
+fi
+
+threads=$((cpus / jobs > 1 ? cpus / jobs : 1))
+echo "$(gib "$free") free in $tmp; jobs: $jobs, test threads per job: $threads"
+
+command=(cargo mutants)
+for crate in "${crates[@]}"; do
+    command+=(-p "$crate")
+done
+command+=("${jobs_args[@]}" "${args[@]}")
+echo "\$ ${command[*]}"
+
+# Parallel workers sharing one target dir test each other's builds: each
+# copy of the tree needs its own.
+env -u CARGO_TARGET_DIR NEXTEST_PROFILE=mutants NEXTEST_TEST_THREADS="$threads" \
+    "${command[@]}" &
+pid=$!
+
+low_disk=false
+watch() {
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$(free_bytes "$tmp")" -lt "$floor" ]; then
+            # cargo-mutants stops its workers and keeps mutants.out/ on SIGINT.
+            kill -INT "$pid" 2>/dev/null || true
+            echo low > "$tmp/glyph-mutants-low-disk"
+            return
+        fi
+        sleep 5
+    done
+}
+rm -f "$tmp/glyph-mutants-low-disk"
+watch &
+watcher=$!
+trap 'kill -INT "$pid" 2>/dev/null || true' INT TERM
+
+status=0
+wait "$pid" || status=$?
+kill "$watcher" 2>/dev/null || true
+wait "$watcher" 2>/dev/null || true
+if [ -e "$tmp/glyph-mutants-low-disk" ]; then
+    low_disk=true
+    rm -f "$tmp/glyph-mutants-low-disk"
+fi
+
+kills=$(awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory.events" 2>/dev/null || true)
+if [ -n "$kills" ] && [ "$kills" -gt 0 ]; then
+    echo "the memory limit killed $kills processes; their mutants show as caught or unviable"
+fi
+if [ "$low_disk" = true ]; then
+    echo "stopped: less than $(gib "$floor") free for the mutants' copies; mutants.out/ keeps the mutants tested so far" >&2
+    exit 1
+fi
+case "$status" in
+    0) ;;
+    2) echo "some mutants were missed; see mutants.out/missed.txt" >&2 ;;
+    3) echo "some mutants timed out; see mutants.out/timeout.txt" >&2 ;;
+    4) echo "the tests fail without mutations; see mutants.out/log/baseline.log" >&2 ;;
+    *) echo "${command[*]} failed (exit $status)" >&2 ;;
+esac
+exit "$status"
