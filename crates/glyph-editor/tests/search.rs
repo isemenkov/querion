@@ -680,10 +680,9 @@ fn esc_in_normal_mode_clears_the_hits_until_the_next_search() {
 
 #[test]
 fn no_hits_without_whole_file_features() {
-    let chunk = "ab\n".repeat(1 << 18);
-    let mut rope = Rope::new();
+    let mut rope = Rope::from_str(&"ab\n".repeat(1 << 18));
     while rope.len_bytes() <= glyph_editor::WHOLE_FILE_LIMIT {
-        rope.append(Rope::from_str(&chunk));
+        rope.append(rope.clone());
     }
     let mut e = editor("#[x|]#");
     e.open_file(PathBuf::from("/big"), FileText::new(rope), Place::Focused);

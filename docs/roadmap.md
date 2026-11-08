@@ -105,3 +105,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [080](plans/changes/080-panels.md) | Panels: left, right and bottom docks, Problems, Locations (`C-q`, `] q`), `[panel]` keys, `[panels]` config | planned | next patch (untagged) |
 | [081](plans/changes/081-picker-foundation.md) | Picker foundation: cell rows, split preview, actions and hint row, marks (`tab`, breaking), resume, query history, recent files first, mouse | planned | next minor (untagged) |
 | [082](plans/changes/082-picker-grep-and-prefixes.md) | Project grep (`space /`, live, freeze), quick-open prefixes (`>` `/` `:` `?`), field filters (`%path:`) | planned | next patch (untagged) |
+| [083](plans/changes/083-fast-big-file-search-test.md) | Fast big-file search test: shared rope nodes, mutants baseline passes | landed | 0.3.8 (untagged) |
