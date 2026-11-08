@@ -1,10 +1,7 @@
-#[allow(dead_code)]
-mod common;
-
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use common::{case, parse, run, setup, state};
+use crate::common::{case, parse, run, setup, state};
 use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_core::grapheme::is_grapheme_boundary;
 use glyph_core::{ChangeSet, Edit, Revision, Rope, Selection};

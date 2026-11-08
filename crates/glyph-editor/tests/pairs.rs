@@ -1,10 +1,7 @@
-#[allow(dead_code)]
-mod common;
-
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use common::{file_editor, keys, parse, state};
+use crate::common::{file_editor, keys, parse, state};
 use glyph_config::Languages;
 use glyph_core::Rope;
 use glyph_editor::{Editor, EditorError, FileText, Mode, Place, ReadOnly};

@@ -1,9 +1,6 @@
-#[allow(dead_code)]
-mod common;
-
 use std::time::Instant;
 
-use common::{run, setup, state};
+use crate::common::{run, setup, state};
 use glyph_core::{Rope, Selection};
 use glyph_editor::{ClickKind, Editor, EditorError, Mode, Unit, cursor_position};
 use proptest::prelude::*;

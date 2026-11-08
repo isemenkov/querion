@@ -7,6 +7,11 @@ Source: both research docs, "Testing" and "Risk" sections.
 - `make ci`: fmt check, clippy (`-D warnings`, pedantic), nextest, doc
   tests, `cargo deny`. Which changes run it, and which run less or
   nothing: [process.md](../process.md#building-and-testing).
+- `glyph-editor`'s integration tests build as one binary, `editor`,
+  rooted at `tests/main.rs` (`autotests = false`, change
+  [084](../plans/changes/084-one-editor-test-binary.md)): a new
+  `tests/<name>.rs` needs a `mod <name>;` line there, or it is not
+  built. Its tests run as `glyph-editor::editor <file>::<test>`.
 
 ## By layer
 

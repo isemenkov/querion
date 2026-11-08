@@ -1,12 +1,9 @@
-#[allow(dead_code)]
-mod common;
-
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
-use common::keys;
+use crate::common::keys;
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_core::{Range, Rope, Selection};
 use glyph_editor::{

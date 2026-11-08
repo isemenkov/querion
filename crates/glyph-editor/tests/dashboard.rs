@@ -1,11 +1,8 @@
-#[allow(dead_code)]
-mod common;
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use common::keys;
+use crate::common::keys;
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{KeySequence, Languages};
 use glyph_core::Rope;

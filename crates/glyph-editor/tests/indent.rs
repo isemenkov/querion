@@ -1,7 +1,4 @@
-#[allow(dead_code)]
-mod common;
-
-use common::{file_editor, keys, state};
+use crate::common::{file_editor, keys, state};
 use glyph_editor::{IndentUnit, Mode};
 
 const N: Mode = Mode::Normal;

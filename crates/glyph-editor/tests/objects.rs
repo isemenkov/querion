@@ -1,7 +1,4 @@
-#[allow(dead_code)]
-mod common;
-
-use common::{file_editor, keys, parse_trees, state, try_keys};
+use crate::common::{file_editor, keys, parse_trees, state, try_keys};
 use glyph_editor::{EditorError, Mode};
 
 const N: Mode = Mode::Normal;
@@ -105,7 +102,7 @@ fn an_edited_tree_is_used_before_its_parse() {
 
 #[test]
 fn before_the_first_parse_the_tree_is_not_ready() {
-    let (text, selection) = common::parse("fn #[f|]#() {}\n");
+    let (text, selection) = crate::common::parse("fn #[f|]#() {}\n");
     let mut editor = glyph_editor::Editor::with_builtin_commands();
     let doc = editor.open_document(
         glyph_core::Rope::from_str(&text),

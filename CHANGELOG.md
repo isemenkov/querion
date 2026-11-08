@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.9] - 2026-11-08 (untagged)
+
+### Changed
+
+- `glyph-editor`'s integration tests build as one test binary instead
+  of 27: a test build after an edit to the crate takes about 43 % less
+  CPU time, and an incremental one about half the time.
+
 ## [0.3.8] - 2026-11-08 (untagged)
 
 ### Fixed

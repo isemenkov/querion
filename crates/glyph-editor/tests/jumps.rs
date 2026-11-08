@@ -1,10 +1,7 @@
-#[allow(dead_code)]
-mod common;
-
 use std::path::PathBuf;
 use std::time::Instant;
 
-use common::{keys, try_keys};
+use crate::common::{keys, try_keys};
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_core::{ChangeSet, Edit, Range, Rope, Selection, Transaction};
 use glyph_editor::{
@@ -466,7 +463,7 @@ fn save_selection_adds_the_present_place() {
 }
 
 fn state(editor: &Editor) -> String {
-    common::state(editor)
+    crate::common::state(editor)
 }
 
 #[test]

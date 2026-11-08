@@ -1,10 +1,7 @@
-#[allow(dead_code)]
-mod common;
-
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use common::{case, case_n, parse, print, run, setup, state};
+use crate::common::{case, case_n, parse, print, run, setup, state};
 use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_core::grapheme::{is_grapheme_boundary, next_grapheme_boundary, snap_to_grapheme_prev};
 use glyph_core::position::line_content_len;

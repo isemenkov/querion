@@ -1,10 +1,7 @@
-#[allow(dead_code)]
-mod common;
-
 use std::path::PathBuf;
 use std::time::Instant;
 
-use common::setup;
+use crate::common::setup;
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_core::{Revision, Rope};

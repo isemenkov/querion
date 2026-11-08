@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+autotests = false
 
 [dependencies]
 glyph-core.workspace = true
@@ -22,3 +23,7 @@ workspace = true
 [dev-dependencies]
 proptest.workspace = true
 serde_json.workspace = true
+
+[[test]]
+name = "editor"
+path = "tests/main.rs"

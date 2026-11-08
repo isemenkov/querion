@@ -1,12 +1,9 @@
-#[allow(dead_code)]
-mod common;
-
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use common::keys;
+use crate::common::keys;
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{Key, KeyCode, Languages, Modifiers};
 use glyph_core::Rope;
@@ -470,7 +467,7 @@ fn choose(editor: &mut Editor, query: &str) -> Result<(), glyph_editor::EditorEr
     type_text(editor, query);
     answer(editor);
     assert_eq!(selected(editor).as_deref(), Some(query));
-    common::try_keys(editor, "ret")
+    crate::common::try_keys(editor, "ret")
 }
 
 fn pick(editor: &mut Editor, query: &str) {
@@ -573,7 +570,7 @@ fn ret_runs_the_command_and_closes_the_palette() {
     let doc = open(&mut editor, "/w/a.rs", "abc\n");
     pick(&mut editor, "select_all");
     assert!(editor.picker().is_none());
-    assert_eq!(common::state(&editor), "#[abc\n|]#");
+    assert_eq!(crate::common::state(&editor), "#[abc\n|]#");
     pick(&mut editor, "insert_mode");
     assert_eq!(editor.mode(), Mode::Insert);
     keys(&mut editor, "esc");
@@ -592,7 +589,7 @@ fn a_command_waiting_for_a_char_takes_the_next_key() {
     pick(&mut editor, "find_next_char");
     assert!(editor.picker().is_none());
     keys(&mut editor, "x");
-    assert_eq!(common::state(&editor), "#[abcx|]#d\n");
+    assert_eq!(crate::common::state(&editor), "#[abcx|]#d\n");
 }
 
 #[test]
@@ -608,9 +605,9 @@ fn the_count_and_register_go_to_the_chosen_command() {
         })
     );
     choose(&mut editor, "move_line_down").unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(common::state(&editor), "a\nb\nc\n#[d|]#\ne\n");
+    assert_eq!(crate::common::state(&editor), "a\nb\nc\n#[d|]#\ne\n");
     pick(&mut editor, "move_line_down");
-    assert_eq!(common::state(&editor), "a\nb\nc\nd\n#[e|]#\n");
+    assert_eq!(crate::common::state(&editor), "a\nb\nc\nd\n#[e|]#\n");
     keys(&mut editor, "\" a space ?");
     choose(&mut editor, "yank").unwrap_or_else(|err| panic!("{err}"));
     let yanked = editor
@@ -704,7 +701,7 @@ fn esc_closes_the_palette_and_insert_mode_does_not_open_it() {
     open(&mut editor, "/w/a.rs", "a\n");
     keys(&mut editor, "space ? esc");
     assert!(editor.picker().is_none());
-    assert_eq!(common::state(&editor), "#[a|]#\n");
+    assert_eq!(crate::common::state(&editor), "#[a|]#\n");
     editor.set_mode(Mode::Insert);
     editor
         .run(

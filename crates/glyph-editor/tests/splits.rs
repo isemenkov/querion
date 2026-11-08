@@ -1,12 +1,9 @@
 #![allow(clippy::many_single_char_names)]
 
-#[allow(dead_code)]
-mod common;
-
 use std::path::PathBuf;
 use std::time::Instant;
 
-use common::{keys, try_keys};
+use crate::common::{keys, try_keys};
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_core::{Rope, Selection};
 use glyph_editor::{
