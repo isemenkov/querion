@@ -108,3 +108,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [083](plans/changes/083-fast-big-file-search-test.md) | Fast big-file search test: shared rope nodes, mutants baseline passes | landed | 0.3.8 (untagged) |
 | [084](plans/changes/084-one-editor-test-binary.md) | One glyph-editor integration test binary: faster mutation and CI builds | landed | 0.3.9 (untagged) |
 | [085](plans/changes/085-missed-mutants-2026-11-08.md) | Missed mutants of the 2026-11-08 run: 65 killed by tests, 8 removed by simplifications, 14 equivalent ones excluded | landed | 0.3.10 (untagged) |
+| [086](plans/changes/086-line-breaks-at-cursors-in-one-gap.md) | Line breaks at several cursors in one whitespace gap: one break each instead of an overlap error | planned | 0.3.11 (untagged) |
