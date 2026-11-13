@@ -94,7 +94,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [069](plans/changes/069-git-sync.md) | Push, pull, fetch with credential prompts (S48, experiment) | planned | 0.3.21 (untagged) |
 | [070](plans/changes/070-git-branches.md) | Switch and create branches, branch in the status line (S49, experiment) | planned | 0.3.22 (untagged) |
 | [071](plans/changes/071-git-conflicts.md) | Conflict resolution inline, continue and abort (S50, experiment) | planned | 0.3.23 (untagged) |
-| [072](plans/changes/072-hex-view.md) | Hex view for binary files, `exp_hex_toggle` (experiment) | planned | next patch (untagged) |
+| [072](plans/changes/072-hex-view.md) | Hex view for binary files, `exp_hex_toggle` (experiment) | landed | 0.4.6 (untagged) |
 | [073](plans/changes/073-file-explorer.md) | File explorer: one column, filter, deep search, preview, marks (experiment) | landed | 0.4.5 (untagged) |
 | [074](plans/changes/074-file-operations.md) | File operations: create, rename, move, copy, trash, `:` commands, LSP file events (experiment) | planned | next patch (untagged) |
 | [075](plans/changes/075-nerd-font-icons.md) | Nerd Font icons: bundled codicon subset, gutter, tabs, status bar, completion kinds, `icons` key | landed | 0.4.4 (untagged) |
@@ -112,3 +112,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [087](plans/changes/087-preview-parse-cap-research.md) | Preview parse cap research: parse cost by size and grammar, cancel and time-budget parses, walk simulation, recommendation (plain first + cancel, asked) | landed | 0.4.2 (untagged) |
 | [088](plans/changes/088-experiments-listed-in-config.md) | Experiments listed in config.toml: Glyph creates the file and adds each experiment as `name = false` | landed | 0.4.1 (untagged) |
 | [089](plans/changes/089-preview-plain-first-cancel.md) | Preview: plain text first, then colors; a newer selection or closing the picker stops the parse | landed | 0.4.3 (untagged) |
+| [090](plans/changes/090-dashboard-explorer-row.md) | Dashboard row `e` File explorer while the `explorer` experiment is on (experiment) | planned | next patch (untagged) |

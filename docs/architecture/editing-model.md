@@ -973,7 +973,11 @@ their code hiding it; this avoids that.
 - `show_dashboard` (the binary at start, the `dashboard` command, bound
   by no default key, and a restore whose every file failed) leaves select or
   insert mode for normal, closes the popups and builds the rows:
-  `f` Find file (`file_picker`), `o` Recent projects
+  `f` Find file (`file_picker`), `e` File explorer
+  (`exp_explorer_root`, only while the experiment `explorer` is on,
+  change [090](../plans/changes/090-dashboard-explorer-row.md): a
+  `Menu::Experimental` row is left out while its experiment is off,
+  so the menu never offers a command `run` refuses), `o` Recent projects
   (`project_picker`), `p` Command palette (`command_palette`), `n` New
   file, `q` Quit (`:quit-all`, so it quits over splits too and asks
   first when documents are unsaved). Each command's keys are its

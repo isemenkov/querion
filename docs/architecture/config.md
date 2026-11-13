@@ -97,7 +97,7 @@ Current experiments:
 
 | Experiment | Change | What it does |
 |---|---|---|
-| `explorer` | [073](../plans/changes/073-file-explorer.md) | A file explorer over the panes: one directory at a time, filter, deep search, preview (`exp_explorer`, `exp_explorer_root`, [editing-model.md](editing-model.md#explorer)) |
+| `explorer` | [073](../plans/changes/073-file-explorer.md) | A file explorer over the panes: one directory at a time, filter, deep search, preview (`exp_explorer`, `exp_explorer_root`, the dashboard row `e` of [090](../plans/changes/090-dashboard-explorer-row.md), [editing-model.md](editing-model.md#explorer)) |
 
 - `EXPERIMENTS: &[Experiment]` in `glyph-config` lists the known
   experiments: `name` (lower-case letters, digits, `_`) and `about`,

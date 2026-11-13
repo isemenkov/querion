@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use crate::common::keys;
 use glyph_config::keymap::{self, KeymapFile};
-use glyph_config::{KeySequence, Languages};
+use glyph_config::{Experiments, KeySequence, Languages};
 use glyph_core::Rope;
 use glyph_editor::{
     Axis, DashboardAction, Editor, EditorError, FileText, Invocation, Keymap, Mode, Place,
@@ -109,6 +109,69 @@ fn an_unbound_command_shows_no_keys_and_a_rebound_one_its_new_keys() {
     let rows = labels(&editor);
     assert_eq!(rows[1], row('o', "Recent projects", ""));
     assert_eq!(rows[2], row('p', "Command palette", "F"));
+}
+
+fn explorer_on(editor: &mut Editor) {
+    let mut experiments = Experiments::default();
+    assert!(experiments.set("explorer", true));
+    editor.set_experiments(experiments);
+}
+
+#[test]
+fn the_explorer_row_is_left_out_while_its_experiment_is_off() {
+    let mut editor = shown();
+    let menu: String = editor
+        .dashboard()
+        .map(|d| d.menu().iter().map(|row| row.key).collect())
+        .unwrap_or_default();
+    assert_eq!(menu, "fopnq");
+    keys(&mut editor, "e");
+    assert!(editor.explorer().is_none());
+    assert!(editor.dashboard().is_some());
+}
+
+#[test]
+fn the_explorer_row_follows_find_file_while_its_experiment_is_on() {
+    let mut editor = editor();
+    explorer_on(&mut editor);
+    editor.show_dashboard();
+    let rows = labels(&editor);
+    assert_eq!(rows[0], row('f', "Find file", "space f"));
+    assert_eq!(rows[1], row('e', "File explorer", ""));
+    assert_eq!(rows[2], row('o', "Recent projects", "space o"));
+    let dashboard = editor.dashboard().unwrap_or_else(|| panic!("not shown"));
+    assert_eq!(dashboard.menu().len(), 6);
+    assert_eq!(
+        dashboard.menu()[1].action,
+        DashboardAction::Run(Run::Registered("exp_explorer_root"))
+    );
+}
+
+#[test]
+fn the_explorer_row_shows_its_binding() {
+    let mut editor = editor_with("[normal]\n\"space e\" = \"exp_explorer_root\"\n");
+    explorer_on(&mut editor);
+    editor.show_dashboard();
+    assert_eq!(labels(&editor)[1], row('e', "File explorer", "space e"));
+}
+
+#[test]
+fn e_opens_the_explorer_on_the_root_over_the_dashboard() {
+    let mut editor = editor();
+    explorer_on(&mut editor);
+    editor.show_dashboard();
+    keys(&mut editor, "e");
+    assert!(editor.explorer().is_some());
+    assert!(editor.dashboard().is_some());
+    let dirs: Vec<PathBuf> = editor
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::ListDir { dir, .. } => Some(dir),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dirs, [PathBuf::from(ROOT)]);
 }
 
 #[test]
