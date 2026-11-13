@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.11] - 2026-11-13 (untagged)
+
+### Added
+
+- The renderer draws anti-aliased lines, curves, circles, rings and
+  rounded boxes, crisp at any scale, for the upcoming git log graph.
+
 ## [0.4.10] - 2026-11-13 (untagged)
 
 ### Added

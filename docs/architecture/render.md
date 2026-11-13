@@ -190,13 +190,14 @@ Findings:
 
 ## Renderer
 
-Since change 014 (S09). Modules `glyph_render::scene`, `quad`,
+Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
 `renderer`; `text_draw` draws the text runs.
 
 - A frame is a `Scene { background, layers }` in logical pixels. Each
   `Layer` holds `under` quads, `images` (since change
-  [053](../plans/changes/053-start-dashboard.md)), `text` runs and
-  `over` quads, drawn in that order; later layers cover earlier ones. No z-index sort:
+  [053](../plans/changes/053-start-dashboard.md)), `shapes` (since
+  change [057](../plans/changes/057-shape-pipeline.md)), `text` runs
+  and `over` quads, drawn in that order; later layers cover earlier ones. No z-index sort:
   selections and the current line go under text, a bar cursor over it,
   popups and pickers are later layers. The types are plain data with no
   GPU types, so `glyph-ui` builds and snapshots scenes without a
@@ -211,7 +212,7 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`,
   `Gpu::draw` / `WindowSurface::draw` clear to the scene's background
   and run the pass callback. A text failure (glyph texture full, a run
   naming lines that were not shaped) is returned as
-  `RenderError::Text`; the quads are drawn regardless.
+  `RenderError::Text`; quads, images and shapes are drawn regardless.
 - Quads: own WGSL pipeline, one instance per rectangle (physical
   `[left, top, right, bottom]` and premultiplied color, 32 bytes,
   written with `f32::to_ne_bytes`), a 4-vertex triangle strip from
@@ -251,6 +252,35 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`,
   bind group per image, a linear sampler with linear mipmaps,
   premultiplied blending), the rect snapped to physical pixels like a
   quad. No clip: the UI fits the rect.
+- Shapes (change [057](../plans/changes/057-shape-pipeline.md), for
+  the git log graph): `Shape::Segment { from, to, width, color }` (round
+  caps), `Curve { from, c1, c2, to, width, color }` (a cubic Bézier),
+  `Circle { center, radius, ring: Option<f32>, color }` (a disc, or a
+  ring that wide centered on the radius) and `RoundBox { rect, radius,
+  color }` (radius at most half the shorter side), in logical pixels
+  with straight sRGB colour like `Quad`. Drawn after a layer's images
+  and before its text, so text lies over badges and lanes and `over`
+  quads stay on top. One WGSL pipeline from signed distance fields
+  (Inigo Quilez's segment, circle, ring, rounded box and quadratic
+  Bézier): one 68-byte instance per piece (physical bounds, three
+  points, half stroke, radius, premultiplied colour, kind), a quad
+  over the piece's bounds plus 1 px from `vertex_index`, coverage
+  `clamp(0.5 - d, 0, 1)` with `d` in physical pixels, so edges are
+  1 px soft at any scale. Premultiplied blending, a viewport uniform,
+  one instance buffer per frame grown by doubling, one draw per
+  non-empty layer. A cubic is split on the CPU into equal parameter
+  steps, each drawn as the quadratic closest at its middle: two steps,
+  more when `√3/36 · |p3 − 3p2 + 3p1 − p0| / n³` (the largest gap
+  between a cubic and that quadratic) exceeds 0.25 physical px, at
+  most 64. The quadratic distance refines its roots with two Newton
+  steps, since the closed form loses precision on curves close to
+  straight. Points are scaled and not rounded (rounding would bend
+  curves): a 1 px line is crisp only when centered on a pixel centre
+  (`x.5` at scale 1). Strokes thinner than half a physical pixel are
+  drawn half a pixel wide, so thin lines never vanish. Shapes with a
+  value that is not finite, a disc of no radius and a box of no area
+  are left out. No clip, as images: the UI keeps shapes inside its
+  area.
 - The logo assets: `assets/glyph_logo_on_dark.png` (light letters) and
   `assets/glyph_logo_on_light.png` (dark letters) are the source art,
   1229 × 1280 RGBA on transparent, named by the background they suit.
@@ -463,6 +493,7 @@ Allocation figures are `divan`'s `AllocProfiler`.
 | Startup to first frame with text | recorded | debug: RADV 496 ms, lavapipe 757 ms; release: RADV 127 ms, lavapipe 332 ms |
 | Max 2D texture size | atlas fits | 4K target and atlas fit on Oland (no limit hit) |
 | 4K frame with 200 quads (change 014): the frame above through `Renderer`, plus one quad of 1280 × 10.8 px at alpha 160 under each line | under 4 ms on RADV | 2026-11-03: RADV 4.6–5.0 ms median over runs, of which `prepare` 2.7 ms; lavapipe 42.7 ms, `prepare` 3.3 ms |
+| 10 000 shapes at 4K, no text (change 057, `shapes_4k`): lane segments, fork curves, dots, rings and 36 × 16 px badges in turn, 40 px cells in rows 8 px apart (about 5 × overdraw), alpha 220 | recorded | 2026-11-13: RADV 3.7 ms median, of which `prepare` 1.9 ms; lavapipe 31 ms, `prepare` 2.6 ms |
 
 Key to frame submitted and startup were measured as in K2 (Locus
 0.5.28, `Fifo`, keys from `wtype`: 20 presses of `j` 300 ms apart, a

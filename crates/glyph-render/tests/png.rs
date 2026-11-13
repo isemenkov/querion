@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use glyph_render::{
     ColorSpan, Gpu, Image, ImageDraw, Layer, OffscreenTarget, Quad, Rect, RenderError, Renderer,
-    Rgba, Scene, TextDrawError, TextRun, TextSettings, TextSystem, Viewport,
+    Rgba, Scene, Shape, TextDrawError, TextRun, TextSettings, TextSystem, Viewport,
 };
 use wgpu::TextureFormat;
 
@@ -222,12 +222,14 @@ fn quads_scene() -> Scene {
                     quad(33.6, 2.0, 0.6, 24.0, Rgba::rgb(240, 240, 240)),
                 ],
                 images: Vec::new(),
+                shapes: Vec::new(),
                 text: Vec::new(),
                 over: vec![quad(16.0, 3.0, 6.0, 6.0, Rgba::new(240, 220, 40, 128))],
             },
             Layer {
                 under: vec![quad(6.0, 10.0, 12.0, 16.0, Rgba::new(60, 200, 90, 200))],
                 images: Vec::new(),
+                shapes: Vec::new(),
                 text: Vec::new(),
                 over: Vec::new(),
             },
@@ -534,4 +536,181 @@ fn a_removed_image_is_left_out() {
             .zip(BACKGROUND.0)
             .all(|(got, want)| got.abs_diff(want) <= TOLERANCE)
     }));
+}
+
+const SHAPES_SIZE: (f32, f32) = (64.0, 40.0);
+const THIN_SIZE: (f32, f32) = (40.0, 20.0);
+const DISC: Rgba = Rgba::rgb(220, 60, 60);
+
+fn segment(from: (f32, f32), to: (f32, f32), width: f32, color: Rgba) -> Shape {
+    Shape::Segment {
+        from,
+        to,
+        width,
+        color,
+    }
+}
+
+fn shapes_scene() -> Scene {
+    let thirty = (4.0 + 24.0 * 3.0f32.sqrt() / 2.0, 22.0);
+    Scene {
+        background: BACKGROUND,
+        layers: vec![Layer {
+            shapes: vec![
+                segment((4.5, 4.5), (28.5, 4.5), 1.0, FOREGROUND),
+                segment((4.0, 10.0), thirty, 1.5, Rgba::rgb(90, 200, 220)),
+                segment((32.0, 4.0), (32.0, 36.0), 2.0, Rgba::rgb(240, 220, 40)),
+                Shape::Curve {
+                    from: (38.0, 4.0),
+                    c1: (38.0, 20.0),
+                    c2: (50.0, 20.0),
+                    to: (50.0, 36.0),
+                    width: 1.5,
+                    color: Rgba::rgb(60, 200, 90),
+                },
+                Shape::Circle {
+                    center: (12.0, 30.0),
+                    radius: 5.0,
+                    ring: None,
+                    color: DISC,
+                },
+                Shape::Circle {
+                    center: (24.0, 32.0),
+                    radius: 5.0,
+                    ring: Some(1.5),
+                    color: Rgba::rgb(203, 166, 247),
+                },
+                Shape::RoundBox {
+                    rect: Rect::new(52.0, 4.0, 10.0, 14.0),
+                    radius: 4.0,
+                    color: Rgba::new(60, 90, 220, 200),
+                },
+            ],
+            ..Layer::default()
+        }],
+    }
+}
+
+fn thin_scene() -> Scene {
+    let white = FOREGROUND;
+    Scene {
+        background: BACKGROUND,
+        layers: vec![Layer {
+            shapes: vec![
+                segment((2.0, 3.0), (20.0, 3.0), 1.0, white),
+                segment((2.0, 6.5), (20.0, 6.5), 1.0, white),
+                segment((2.0, 10.0), (20.0, 17.0), 1.0, white),
+                segment((24.0, 2.0), (24.0, 18.0), 1.0, white),
+                segment((28.3, 2.0), (28.3, 18.0), 1.0, white),
+                segment((33.0, 2.0), (33.0, 18.0), 0.2, white),
+                Shape::Curve {
+                    from: (36.0, 2.0),
+                    c1: (36.0, 10.0),
+                    c2: (39.0, 10.0),
+                    to: (39.0, 18.0),
+                    width: 1.0,
+                    color: white,
+                },
+            ],
+            ..Layer::default()
+        }],
+    }
+}
+
+fn draw_shapes(scene: &Scene, logical: (f32, f32), scale: f32) -> Option<(u32, u32, Vec<u8>)> {
+    let gpu = open()?;
+    let mut text = text_system();
+    text.shape_visible::<(usize, &str)>([]);
+    let (width, height, pixels, result) = draw(&gpu, &mut text, scene, logical, scale);
+    assert_eq!(result, Ok(()));
+    Some((width, height, pixels))
+}
+
+fn pixel(pixels: &[u8], width: u32, (x, y): (u32, u32)) -> [u8; 4] {
+    let n = ((y * width + x) * 4) as usize;
+    [pixels[n], pixels[n + 1], pixels[n + 2], pixels[n + 3]]
+}
+
+fn near(got: [u8; 4], want: Rgba) -> bool {
+    got.iter()
+        .zip(want.0)
+        .all(|(got, want)| got.abs_diff(want) <= TOLERANCE)
+}
+
+#[test]
+fn shapes_at_scale_1() {
+    let Some((width, height, pixels)) = draw_shapes(&shapes_scene(), SHAPES_SIZE, 1.0) else {
+        return;
+    };
+    assert!(near(pixel(&pixels, width, (11, 29)), DISC));
+    assert!(near(pixel(&pixels, width, (2, 36)), BACKGROUND));
+    let edge = pixel(&pixels, width, (16, 29));
+    assert!(
+        !near(edge, DISC) && !near(edge, BACKGROUND),
+        "{edge:?} is not soft"
+    );
+    check("shapes_1", (width, height, &pixels));
+}
+
+#[test]
+fn shapes_at_scale_2() {
+    let Some((width, height, pixels)) = draw_shapes(&shapes_scene(), SHAPES_SIZE, 2.0) else {
+        return;
+    };
+    assert!(near(pixel(&pixels, width, (24, 60)), DISC));
+    check("shapes_2", (width, height, &pixels));
+}
+
+#[test]
+fn thin_lines_at_scale_1_25() {
+    let Some((width, height, pixels)) = draw_shapes(&thin_scene(), THIN_SIZE, 1.25) else {
+        return;
+    };
+    let column = 41;
+    let lit = (0..height)
+        .filter(|&y| !near(pixel(&pixels, width, (column, y)), BACKGROUND))
+        .count();
+    assert!(lit > 15, "the 0.2 px line lit {lit} rows");
+    check("shapes_thin_1_25", (width, height, &pixels));
+}
+
+#[test]
+fn shapes_lie_between_images_and_text() {
+    let Some(gpu) = open() else { return };
+    let mut text = text_system();
+    text.shape_visible(LINES.iter().copied().enumerate());
+    let mut renderer = Renderer::new(&gpu, FORMAT);
+    let mut scene = image_scene(
+        &mut renderer,
+        &gpu,
+        &checker(),
+        Rect::new(80.0, 4.0, 16.0, 16.0),
+        vec![quad(0.0, 24.0, TEXT_SIZE.0, 20.0, Rgba::rgb(40, 46, 60))],
+    );
+    let layer = &mut scene.layers[0];
+    layer.text = text_scene(full_clip()).layers.remove(0).text;
+    layer.shapes = vec![
+        Shape::RoundBox {
+            rect: Rect::new(20.0, 4.0, 34.0, 20.0),
+            radius: 6.0,
+            color: Rgba::rgb(70, 90, 150),
+        },
+        Shape::Circle {
+            center: (88.0, 12.0),
+            radius: 6.0,
+            ring: None,
+            color: DISC,
+        },
+        segment((2.0, 34.0), (110.0, 34.0), 3.0, Rgba::rgb(60, 200, 90)),
+    ];
+    layer.over = vec![quad(54.0, 4.0, 2.0, 40.0, Rgba::rgb(255, 200, 0))];
+    let (width, height, pixels, result) =
+        draw_with(&gpu, &mut text, &mut renderer, &scene, TEXT_SIZE, 1.0);
+    assert_eq!(result, Ok(()));
+    assert!(near(pixel(&pixels, width, (88, 12)), DISC));
+    assert!(near(
+        pixel(&pixels, width, (54, 34)),
+        Rgba::rgb(255, 200, 0)
+    ));
+    check("shapes_and_text", (width, height, &pixels));
 }

@@ -6,6 +6,7 @@ use crate::gpu::Gpu;
 use crate::image::{Image, ImageId, ImagePass};
 use crate::quad::QuadPass;
 use crate::scene::{Scene, TextRun};
+use crate::shape::ShapePass;
 use crate::text::TextSystem;
 use crate::text_draw::{TextDrawError, TextPass};
 
@@ -45,12 +46,13 @@ impl From<TextDrawError> for RenderError {
 }
 
 /// Draws a `Scene`: per layer the quads under the text, the images, the
-/// text, then the quads over it. Quads and images are drawn even when
-/// text fails.
+/// shapes, the text, then the quads over it. Quads, images and shapes
+/// are drawn even when text fails.
 #[derive(Debug)]
 pub struct Renderer {
     quads: QuadPass,
     images: ImagePass,
+    shapes: ShapePass,
     text: TextPass,
     layers: usize,
     text_ready: bool,
@@ -62,6 +64,7 @@ impl Renderer {
         Self {
             quads: QuadPass::new(gpu, format),
             images: ImagePass::new(gpu, format),
+            shapes: ShapePass::new(gpu, format),
             text: TextPass::new(gpu, format),
             layers: 0,
             text_ready: false,
@@ -109,6 +112,12 @@ impl Renderer {
             viewport.scale,
             scene.layers.iter().map(|layer| layer.images.as_slice()),
         );
+        self.shapes.prepare(
+            gpu,
+            viewport.size,
+            viewport.scale,
+            scene.layers.iter().map(|layer| layer.shapes.as_slice()),
+        );
         let runs: Vec<&[TextRun]> = scene
             .layers
             .iter()
@@ -132,6 +141,7 @@ impl Renderer {
         for layer in 0..self.layers {
             self.quads.render(pass, 2 * layer);
             self.images.render(pass, layer);
+            self.shapes.render(pass, layer);
             if self.text_ready
                 && let Err(error) = self.text.render(pass, layer)
             {

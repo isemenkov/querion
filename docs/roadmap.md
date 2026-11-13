@@ -85,7 +85,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [054](plans/changes/054-dashboard-core.md) | Dashboard as a core feature: no experiment, `dashboard` command, sample removed | implemented | 0.3.7 (untagged) |
 | [055](plans/changes/055-phase-5-git.md) | Phase 5: Git, replacing 009 (docs) | landed | — (docs-only) |
 | [056](plans/changes/056-git-backend.md) | Git backend, base text and git-dir watcher (S36, experiment) | implemented | 0.4.10 (untagged) |
-| [057](plans/changes/057-shape-pipeline.md) | Shape pipeline: anti-aliased lines, curves, circles, rounded boxes (S43) | planned | 0.3.9 (untagged) |
+| [057](plans/changes/057-shape-pipeline.md) | Shape pipeline: anti-aliased lines, curves, circles, rounded boxes (S43) | implemented | 0.4.11 (untagged) |
 | [058](plans/changes/058-commit-graph-layout.md) | Commit graph layout (S44) | planned | 0.3.10 (untagged) |
 | [059](plans/changes/059-git-log-view.md) | Git log view: drawn graph, branch picker, details popup, copy hash (S45, experiment) | planned | 0.3.11 (untagged) |
 | [060](plans/changes/060-diff-hunks.md) | Line diff (`imara-diff`) and hunk model (S37, experiment) | planned | 0.3.12 (untagged) |

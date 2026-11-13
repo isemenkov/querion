@@ -300,6 +300,7 @@ fn reduced(scene: &Scene, damage: Rect, line_height: f32) -> Scene {
                     .filter(|draw| intersection(draw.rect, damage).is_some())
                     .copied()
                     .collect(),
+                shapes: layer.shapes.clone(),
                 text,
                 over: layer.over.iter().filter(reaches).copied().collect(),
             }

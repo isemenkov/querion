@@ -169,19 +169,21 @@ mod whole_buffer {
 /// quad under each line (`FRAME_QUADS` in all). Lavapipe unless
 /// `GLYPH_BENCH_GPU=hardware`. 200 lines do not fit 2160 px at 20 px, so
 /// lines are 10.8 px apart; glyph size and count are those of 14 px text.
+/// `shapes_4k`: `FRAME_SHAPES` shapes and no text into the same target.
 mod frame {
     use std::env;
 
     use divan::Bencher;
     use glyph_render::{
-        Gpu, Layer, OffscreenTarget, Quad, Rect, Renderer, Rgba, Scene, TextRun, TextSettings,
-        TextSystem, Viewport,
+        Gpu, Layer, OffscreenTarget, Quad, Rect, Renderer, Rgba, Scene, Shape, TextRun,
+        TextSettings, TextSystem, Viewport,
     };
     use wgpu::{PollType, TextureFormat};
 
     use super::{FRAME, FRAME_COLUMNS, GPU_ENV, VISIBLE, file_lines, numbered, settings};
 
     const FRAME_QUADS: usize = 200;
+    const FRAME_SHAPES: usize = 10_000;
 
     struct Setup {
         gpu: Gpu,
@@ -210,6 +212,7 @@ mod frame {
             layers: vec![Layer {
                 under,
                 images: Vec::new(),
+                shapes: Vec::new(),
                 text: vec![TextRun {
                     lines: 0..VISIBLE,
                     origin: (0.0, 0.0),
@@ -221,10 +224,87 @@ mod frame {
         }
     }
 
-    fn setup() -> Setup {
+    /// `FRAME_SHAPES` shapes in a grid of 40 px cells over the frame,
+    /// cycling through a lane segment, a fork curve, a dot, a ring and a
+    /// badge.
+    #[allow(clippy::cast_precision_loss)]
+    fn shape_scene() -> Scene {
+        let columns = FRAME.0 as usize / 40;
+        let color = Rgba::new(90, 200, 220, 220);
+        let shapes = (0..FRAME_SHAPES)
+            .map(|n| {
+                let x = (n % columns) as f32 * 40.0;
+                let y = (n / columns) as f32 * 8.0;
+                match n % 5 {
+                    0 => Shape::Segment {
+                        from: (x + 4.5, y),
+                        to: (x + 4.5, y + 40.0),
+                        width: 1.5,
+                        color,
+                    },
+                    1 => Shape::Curve {
+                        from: (x + 4.0, y),
+                        c1: (x + 4.0, y + 20.0),
+                        c2: (x + 36.0, y + 20.0),
+                        to: (x + 36.0, y + 40.0),
+                        width: 1.5,
+                        color,
+                    },
+                    2 => Shape::Circle {
+                        center: (x + 20.0, y + 20.0),
+                        radius: 4.0,
+                        ring: None,
+                        color,
+                    },
+                    3 => Shape::Circle {
+                        center: (x + 20.0, y + 20.0),
+                        radius: 5.0,
+                        ring: Some(1.5),
+                        color,
+                    },
+                    _ => Shape::RoundBox {
+                        rect: Rect::new(x + 2.0, y + 12.0, 36.0, 16.0),
+                        radius: 4.0,
+                        color,
+                    },
+                }
+            })
+            .collect();
+        Scene {
+            background: Rgba::rgb(0, 0, 0),
+            layers: vec![Layer {
+                shapes,
+                ..Layer::default()
+            }],
+        }
+    }
+
+    fn gpu(name: &str) -> Gpu {
         let hardware = env::var(GPU_ENV).is_ok_and(|value| value == "hardware");
         let gpu = Gpu::headless(!hardware).expect("a headless GPU adapter");
-        eprintln!("frame_4k on {}", gpu.adapter_info().name);
+        eprintln!("{name} on {}", gpu.adapter_info().name);
+        gpu
+    }
+
+    fn shape_setup() -> Setup {
+        let gpu = gpu("shapes_4k");
+        let mut text = TextSystem::new(settings());
+        text.shape_visible::<(usize, &str)>([]);
+        let target = OffscreenTarget::new(&gpu, FRAME, TextureFormat::Rgba8UnormSrgb);
+        let renderer = Renderer::new(&gpu, target.format());
+        let mut setup = Setup {
+            gpu,
+            text,
+            target,
+            renderer,
+            scene: shape_scene(),
+        };
+        setup.draw();
+        setup
+    }
+
+    fn setup() -> Setup {
+        let gpu = gpu("frame_4k");
         #[allow(clippy::cast_precision_loss)]
         let line_height = FRAME.1 as f32 / VISIBLE as f32;
         let mut text = TextSystem::new(TextSettings {
@@ -299,6 +379,18 @@ mod frame {
     #[divan::bench(sample_count = 20)]
     fn prepare_4k(bencher: Bencher) {
         let mut setup = setup();
+        bencher.bench_local(|| setup.prepare());
+    }
+
+    #[divan::bench(sample_count = 20)]
+    fn shapes_4k(bencher: Bencher) {
+        let mut setup = shape_setup();
+        bencher.bench_local(|| setup.draw());
+    }
+
+    #[divan::bench(sample_count = 20)]
+    fn prepare_shapes_4k(bencher: Bencher) {
+        let mut setup = shape_setup();
         bencher.bench_local(|| setup.prepare());
     }
 }

@@ -121,12 +121,51 @@ pub struct ImageDraw {
     pub rect: Rect,
 }
 
-/// Drawn in field order: `under`, then `images`, then `text`, then
-/// `over`.
+/// An anti-aliased vector shape in logical pixels, its edges 1 physical
+/// pixel soft. Points are not snapped to physical pixels; a stroke
+/// thinner than half a physical pixel is drawn half a pixel wide.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    /// A line `width` wide with round caps.
+    Segment {
+        from: (f32, f32),
+        to: (f32, f32),
+        width: f32,
+        color: Rgba,
+    },
+    /// A cubic Bézier `width` wide with round caps.
+    Curve {
+        from: (f32, f32),
+        c1: (f32, f32),
+        c2: (f32, f32),
+        to: (f32, f32),
+        width: f32,
+        color: Rgba,
+    },
+    /// A disc, or with `ring` a circle stroked that wide, centered on
+    /// `radius`.
+    Circle {
+        center: (f32, f32),
+        radius: f32,
+        ring: Option<f32>,
+        color: Rgba,
+    },
+    /// A filled rectangle with corners rounded by `radius`, at most half
+    /// its shorter side.
+    RoundBox {
+        rect: Rect,
+        radius: f32,
+        color: Rgba,
+    },
+}
+
+/// Drawn in field order: `under`, then `images`, then `shapes`, then
+/// `text`, then `over`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layer {
     pub under: Vec<Quad>,
     pub images: Vec<ImageDraw>,
+    pub shapes: Vec<Shape>,
     pub text: Vec<TextRun>,
     pub over: Vec<Quad>,
 }
