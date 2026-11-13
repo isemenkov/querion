@@ -6,12 +6,17 @@ repository and the `HEAD` and index text of every open file, kept
 current for the diff steps that follow. All of it is the experiment
 `git_diff` ([config.md](config.md#experimental-features)): off by
 default, and off no `git` process runs and no directory is watched.
+Change [058](../plans/changes/058-commit-graph-layout.md) adds the
+pure part of the upcoming git log: reading `git log` and laying out the
+commit graph ([Log and graph](#log-and-graph)).
 
 ## Layers
 
 - `glyph-git` (pure): argument lists, batch-check input lines, the
   parsing of `rev-parse` and `cat-file --batch-check` output, the
-  failure classes of stderr and the text rules for blob bytes.
+  failure classes of stderr and the text rules for blob bytes; the
+  log's arguments and parser and the commit graph layout (`log.rs`,
+  `graph.rs`).
 - `glyph-editor`: `Document::git_repo`, `git_base` and
   `git_base_generation`; `Editor::set_git_repo` and `set_git_base`
   store answers, `Request::GitRepo { document, path }` and
@@ -110,6 +115,114 @@ changes are shown` once per run and logs it at `warn`; no further call
 is made until restart. Any other failure logs at `warn` with stderr's
 first line, and the document keeps the base it has.
 
+## Log and graph
+
+Change 058; nothing runs it until the git log view (change
+[059](../plans/changes/059-git-log-view.md)).
+
+### Log format
+
+`log_args(order, scope)`: `git log --topo-order` (or `--date-order`)
+`-z --no-show-signature --no-color --decorate=full
+--format=%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s`, then `--exclude=refs/stash
+--all --` or `--end-of-options <ref> --`. Records end in NUL, fields
+are split by the unit separator; a subject holding one keeps it (the
+last field takes the rest). `LogReader` takes stdout in chunks cut
+anywhere; a record with fewer fields, a bad id or time is skipped and
+counted (`skipped()`), for the caller to log. Author and subject are
+read lossily as UTF-8.
+
+`%D` with `--decorate=full` names refs in full, so `feature/x` (local)
+and `origin/x` (remote) are told apart: `HEAD -> refs/heads/main` is
+`Ref { Head, "main" }`, a detached `HEAD` is `Ref { Head, "HEAD" }`,
+`refs/heads/`, `refs/remotes/` and `tag: refs/tags/` give `Local`,
+`Remote` and `Tag` with the prefix dropped; other refs (notes, pull
+request refs) are left out. Ref names hold no space, so `, ` splits
+them.
+
+`HEAD_CHAIN_ARGS` is `git rev-list --first-parent HEAD --`, read with
+`IdReader`, a line per id.
+
+### Layout
+
+`Graph::new(head_chain)`, `push(&[Commit]) -> Vec<Row>`, `finish()`.
+A row has the dot's `lane` and `color`, its `kind` (`Head` over
+`Merge` over `Normal`), `segments` and `cuts`. A segment runs from the
+top of the row at `from_lane` to its middle at `to_lane` (`Top`), from
+the middle to the bottom (`Bottom`) or straight through (`Through`);
+equal lanes draw straight, others as an S-curve. Rows come out in log
+order and are final when returned, but `push` holds the last `UP_ROWS`
+(2) back, since a cut line may still come back in them; `finish` ends
+the log and returns them.
+
+1. A lane holds the id of the commit it waits for. A commit takes the
+   leftmost lane waiting for it; the others waiting curve into it and
+   free.
+2. Its first parent takes over its lane. Each other parent joins the
+   lane already waiting for it (a curve from the dot), else forks to
+   the leftmost free lane, else is cut at once (below).
+3. Lane 0 is the trunk: the first-parent chain of `HEAD`. It is kept
+   free until the chain's first commit in the log, which lands there;
+   from there first parents keep the chain in lane 0, so only that
+   first id of the chain is used, and the set is dropped. After the
+   trunk's root, lane 0 is free for others. With no `HEAD`, no lane is
+   kept.
+4. A lane's color index is fixed where it starts: 0 for the trunk and
+   for `HEAD`; at another tip from the name of its first local branch,
+   else of its first ref (FNV-1a), else from the lane number, as 1 to
+   7; a fork from its lane number. First parents keep it. 059 maps the
+   8 indices to theme colors.
+5. A free lane is taken leftmost, one without a cut arrow in the row
+   above first, so a new line does not start under an arrow.
+
+### Cuts
+
+- A lane passing `CUT_ROWS` (64) rows without its commit is cut: its
+  line ends in the middle of that row with a `Down` arrow, and the
+  lane is free.
+- A fork past `LANE_CAP` (12) lanes, or toward a commit a cut line
+  already waits for, is cut at once: a `Down` arrow at the dot.
+- A dot with no free lane frees one: the line of the row above with
+  the fewest edges ending there that waited longest is cut in that row
+  (the trunk never), so no row uses more than 12 lanes.
+- A cut line comes back `UP_ROWS` rows above its commit with an `Up`
+  arrow, in the dot's lane or the leftmost one free in those rows, and
+  runs into the dot. With no such lane (or a cut less than 3 rows
+  above), the `Up` arrow is drawn in the commit's row at the dot.
+- Lines still waiting at `finish` end with `Fade` in the last row:
+  their commit is not in the log.
+
+### Ancestry
+
+`ancestors(row) -> RowSet` holds the row and every row it reaches
+through any parent, among the rows laid out, in one pass down the
+rows (a parent is always below its child). Each segment and cut
+carries an `Edge`: the edges from one row, or a join of two when a
+parent joins a lane already waiting for it, so `contains_edge` tells
+exactly whether a line carries an edge from the set, also below a
+join. Parents are resolved to rows as they arrive, from the edges the
+lanes carry, so no id map is kept.
+
+### Measurements
+
+`make bench ARGS="--bench git_graph"`, a generated history of 1 000 000
+commits (a trunk with up to 8 feature branches at a time, one in 50
+long-lived, merged back), in batches of 2 000 (2026-11-13, dev
+container):
+
+| What | Result |
+|---|---|
+| Whole layout | 0.84 s (0.84 µs per commit) |
+| One batch of 2 000 at the middle | 1.1 ms |
+| `ancestors` of the first row | 3.4 ms |
+| Rows | 128.5 MiB (about 10 segments per row, 10 lanes at most) |
+| Rows and graph resident | 166 MiB |
+
+Segments stay stored per row: the plan's risk of hundreds of MiB, which
+would have meant storing lanes per row and deriving segments when
+drawn, did not show. Rows leave the graph with their vectors shrunk to
+fit (175 MiB before).
+
 ## Known limits
 
 - A slow smudge filter of `.gitattributes` hits the 5 s timeout and
@@ -122,3 +235,9 @@ first line, and the document keeps the base it has.
   gain.
 - A repository with thousands of ref directories uses one watch each;
   past the user's limit the fallback applies.
+- A line cut toward a commit that never comes (filtered or missing)
+  keeps its `Down` arrow; only lines still open at the end fade.
+- A log of one ref that holds no commit of `HEAD`'s chain leaves lane
+  0 empty.
+- When a dot frees a lane, it sits right under the arrow of the line
+  cut there.

@@ -3,10 +3,19 @@
 //! plain data in, plain data out.
 
 mod blob;
+mod graph;
+mod log;
 mod repo;
 
 pub use blob::{
     CHECK_ARGS, Check, ObjectId, Rev, TEXT_HEAD, check_line, parse_check, read_args, text,
+};
+pub use graph::{
+    COLORS, CUT_ROWS, Cut, CutKind, Edge, Graph, Half, LANE_CAP, Row, RowKind, RowSet, Segment,
+    UP_ROWS,
+};
+pub use log::{
+    Commit, HEAD_CHAIN_ARGS, IdReader, LogReader, Order, Ref, RefKind, Scope, log_args, parse_refs,
 };
 pub use repo::{DISCOVER_ARGS, Failure, Repo, classify, parse_discover};
 

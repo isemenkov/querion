@@ -17,6 +17,7 @@ divan.workspace = true
 glyph-config.workspace = true
 glyph-core.workspace = true
 glyph-editor.workspace = true
+glyph-git.workspace = true
 glyph-render.workspace = true
 glyph-syntax.workspace = true
 glyph-ui.workspace = true
@@ -64,4 +65,8 @@ harness = false
 
 [[bench]]
 name = "panels"
+harness = false
+
+[[bench]]
+name = "git_graph"
 harness = false

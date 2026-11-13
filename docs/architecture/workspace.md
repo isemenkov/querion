@@ -16,7 +16,7 @@ and the dev image. One version for all crates in `[workspace.package]`.
 | `glyph-render` | `wgpu` surface, scene and renderer (quad and image pipelines), `cosmic-text` shaping and line cache, `glyphon` glyph drawing, bundled font | no |
 | `glyph-ui` | Compositor and components (pane, status bar, picker, popup) | no |
 | `glyph` | Binary: `winit` event loop, worker pool, wiring | no |
-| `glyph-bench` | Benchmarks of `glyph-core`, rendering, typing and `glyph-syntax` on large inputs (`make bench`); bench targets only, no library | no |
+| `glyph-bench` | Benchmarks of `glyph-core`, rendering, typing, `glyph-syntax` and the commit graph layout on large inputs (`make bench`); bench targets only, no library | no |
 
 Pure crates do no I/O, spawn no threads and never depend on
 `glyph-render`, `glyph-ui` or windowing crates; they are unit-, property-
@@ -33,7 +33,7 @@ glyph-core    → (none)
 glyph-config  → (none)
 glyph-lsp     → (none)
 glyph-git     → (none)
-glyph-bench   → glyph-core, glyph-editor, glyph-config, glyph-render, glyph-ui, glyph-syntax (dev)
+glyph-bench   → glyph-core, glyph-editor, glyph-config, glyph-render, glyph-ui, glyph-syntax, glyph-git (dev)
 glyph-render  → (none)
 ```
 
