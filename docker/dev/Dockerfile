@@ -31,6 +31,7 @@ RUN curl -fsSL "https://github.com/cargo-bins/cargo-binstall/releases/download/v
 RUN groupadd -g "$GID" dev \
  && useradd -m -u "$UID" -g "$GID" -s /bin/bash dev \
  && install -d -o dev -g dev /usr/local/cargo/registry /usr/local/cargo/git /home/dev/target /workspace \
+ && install -d -o dev -g dev /home/dev/.config /home/dev/.local /home/dev/.local/state \
  && install -d -o dev -g dev -m 700 "/run/user/$UID"
 
 USER dev

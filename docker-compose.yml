@@ -32,6 +32,8 @@ services:
       - VK_ICD_FILENAMES
     volumes:
       - ${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY:-wayland-0}:/run/host-wayland
+      - ./.dev/config:/home/dev/.config/glyph
+      - ./.dev/state:/home/dev/.local/state/glyph
     devices:
       - /dev/dri:/dev/dri
 
