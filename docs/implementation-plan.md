@@ -114,6 +114,54 @@ DAP, snippets, pipe selections through shell commands (worker with
 timeout, one transaction, dropped if the document moved), file tree
 panel, embedded terminal. Each gets a step when picked.
 
+## Phase 5 — Git
+
+Replaces the phase 5 "VCS basics" of change 009 (superseded); planned
+by change [055](plans/changes/055-phase-5-git.md).
+
+| Step | What | Crates, deps | Done when |
+|---|---|---|---|
+| S36 | Git backend and base text | New pure `glyph-git` (args and parsing), `glyph` (processes) | Change [056](plans/changes/056-git-backend.md): repository of an opened file, HEAD and index text of it read on a worker, refreshed on open, save, focus and changes in the git dir (inotify through `rustix`); no repository, untracked, binary or too large gives no base and no error; `git` missing gives one message |
+| S37 | Line diff and hunk model | Pure code (place decided here), `imara-diff` | Change [060](plans/changes/060-diff-hunks.md): Hunks of a base vs the current text on a worker over a rope clone, debounced after edits, stale results dropped; property test: applying the hunks to the base gives the current text |
+| S38 | Diff signs in the gutter | `glyph-ui` | Change [061](plans/changes/061-diff-signs.md): Added / changed / deleted markers in the gutter beside diagnostic and mark signs, staged and unstaged told apart (decided here); scrollbar ticks; theme keys; scene snapshots |
+| S39 | Hunk commands | Editor crate | Change [062](plans/changes/062-hunk-commands.md): Next / previous / first / last hunk, select hunk, revert hunk(s) under the selections as one undoable transaction; `exp_git_diff_` names, no default bindings while experimental; tests as text + selections + command → text + selections |
+| S40 | Copy location reference | Editor crate, `glyph` | Change [063](plans/changes/063-copy-location.md): `path:line` or `path:start-end` of each selection, path relative to the repository root (or the working directory outside one), to the clipboard |
+| S41 | Inline changes | Editor crate, `glyph-ui` | Changes [064](plans/changes/064-virtual-rows.md) (virtual rows, generic) and [065](plans/changes/065-inline-changes.md) (the diff on them): Virtual rows (drawn, not in the rope; cursor and hit testing skip them) carry a hunk's deleted lines above it, highlighted by the document's language; changed words marked in deleted and added lines; `exp_git_diff_toggle` shows or hides them per view; scrolling, the scrollbar and line numbers count the rows right; scene snapshots |
+| S42 | Stage and unstage hunk | `glyph-git`, `glyph` | Change [066](plans/changes/066-stage-hunks.md): Hunk(s) under the selections staged or unstaged by writing the new index blob (`hash-object`, `update-index --cacheinfo`) after checking the index did not change; the shown text is staged, saved or not; base refreshed after; failures shown as a message |
+| S43 | Shape pipeline | `glyph-render` | Change [057](plans/changes/057-shape-pipeline.md): anti-aliased segments, curves, circles, rounded boxes from signed distance fields; PNG references; bench |
+| S44 | Commit graph layout | `glyph-git` | Change [058](plans/changes/058-commit-graph-layout.md): `git log` parsing, lanes, forks, merges, HEAD chain in lane 0, colors, cut lines, lane cap; property tests on random histories |
+| S45 | Git log view | `glyph-editor`, `glyph-ui`, `glyph` | Change [059](plans/changes/059-git-log-view.md): log tab with the drawn graph, branch picker (jump, filter), details popup on command, copy hash; read-only |
+| S46 | Git status picker | `glyph-git`, `glyph-editor`, `glyph` | Change [067](plans/changes/067-git-status-picker.md): changed files with staged / unstaged marks, untracked included; open; stage / unstage a file or everything |
+| S47 | Commit and amend | `glyph-git`, `glyph` | Change [068](plans/changes/068-git-commit.md): message document in `COMMIT_EDITMSG`, saving it commits; hooks and signing through `git` |
+| S48 | Push, pull, fetch | `glyph-git`, `glyph` | Change [069](plans/changes/069-git-sync.md): background jobs with progress, pull fast-forward only, credential prompts in the minibuffer through askpass |
+| S49 | Switch and create branches | `glyph-git`, `glyph-editor`, `glyph` | Change [070](plans/changes/070-git-branches.md): switch by the refs picker, create with a name prompt, branch in the status line |
+| S50 | Conflict resolution | `glyph-editor`, `glyph-ui`, `glyph` | Change [071](plans/changes/071-git-conflicts.md): conflict blocks inline, take ours / theirs / both / base, staged on save without markers, merge / rebase state in the status line, continue and abort |
+
+Depends on: S12 (workers), S13 (open, save, focus check), S15
+(clipboard), S20 (themes), S30 (gutter signs, scrollbar ticks), K1
+(size limit).
+
+Open items (no step ids yet, discussed next):
+
+- Review of all changes: one view over every changed file's hunks
+  (Zed's project diff), also for a commit from the log.
+- Panels: settled by change [080](plans/changes/080-panels.md) (left, right and
+  bottom docks); the status list and the log can become panels in
+  their own changes on it.
+- File explorer: landed in change
+  [073](plans/changes/073-file-explorer.md); git marks in it are a
+  later change.
+- Not in the minimum flow: discard of whole files, merge and rebase
+  commands, stash, force push, pull with merge or rebase, branch
+  delete and rename.
+
+Steps S36–S39, S41 and S42 are the experiment `git_diff` (off by
+default); S44 and S45 are the experiment `git_log`; S46–S50 the
+experiment `git`; S40 and S43 are
+not experiments. Promoting either is its own change.
+
+**Phase 5 exit:** full mutation run; risk review.
+
 ## Blocked outside Glyph
 
 | Item | Waits for |

@@ -12,6 +12,12 @@ becomes one or more change requests with a plan. Step order:
 3. **Polish:** surround, marks, sessions, status bar, completion and
    diagnostics popups, profiling.
 4. **Optional:** DAP, snippets, pipe to shell commands.
+5. **Git:** diff signs and hunks against HEAD and the index, inline
+   changes, stage and unstage hunks, copy location reference, a drawn
+   read-only log, and the minimum flow without a terminal (status,
+   commit, sync, branches, conflicts); experiments `git_diff`,
+   `git_log` and `git` (change
+   [055](plans/changes/055-phase-5-git.md)).
 
 Open validation questions (accessibility, huge files) from the
 research get a spike change each before the phase that depends on
@@ -31,7 +37,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [006](plans/changes/006-large-file-benchmark.md) | Large-file benchmark (K1) | landed | 0.1.6 (untagged) |
 | [007](plans/changes/007-editor-documents-views-modes.md) | Editor, documents, views, modes (S06) | implemented, mutation run pending | 0.1.7 (untagged) |
 | [008](plans/changes/008-phase-1-commands.md) | Phase 1 commands (S07) | implemented, mutation run pending | 0.1.8 (untagged) |
-| [009](plans/changes/009-phase-5-vcs-basics.md) | Phase 5: VCS basics (docs) | planned | — (docs-only) |
+| [009](plans/changes/009-phase-5-vcs-basics.md) | Phase 5: VCS basics (docs) | superseded by 055 | — (docs-only) |
 | [010](plans/changes/010-config-and-keymap.md) | Config and keymap loading (S08) | implemented, mutation run pending | 0.1.9 (untagged) |
 | [011](plans/changes/011-window-and-frame-pacing.md) | Window and frame pacing spike (K2) | landed | 0.1.10 (untagged) |
 | [012](plans/changes/012-locus-0-5-28-protocols.md) | Locus 0.5.28 protocols in the docs | landed | — (docs-only) |
@@ -77,7 +83,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [052](plans/changes/052-recent-projects.md) | Recent projects: kept across runs, `project_picker`, open in a new Glyph | implemented, Locus focus check pending | 0.3.4 (untagged) |
 | [053](plans/changes/053-start-dashboard.md) | Start dashboard: logo, version, menu, recent projects (experiment) | implemented | 0.3.5 (untagged) |
 | [054](plans/changes/054-dashboard-core.md) | Dashboard as a core feature: no experiment, `dashboard` command, sample removed | implemented | 0.3.7 (untagged) |
-| [055](plans/changes/055-phase-5-git.md) | Phase 5: Git, replacing 009 (docs) | planned | — (docs-only) |
+| [055](plans/changes/055-phase-5-git.md) | Phase 5: Git, replacing 009 (docs) | landed | — (docs-only) |
 | [056](plans/changes/056-git-backend.md) | Git backend, base text and git-dir watcher (S36) | planned | 0.3.8 (untagged) |
 | [057](plans/changes/057-shape-pipeline.md) | Shape pipeline: anti-aliased lines, curves, circles, rounded boxes (S43) | planned | 0.3.9 (untagged) |
 | [058](plans/changes/058-commit-graph-layout.md) | Commit graph layout (S44) | planned | 0.3.10 (untagged) |
