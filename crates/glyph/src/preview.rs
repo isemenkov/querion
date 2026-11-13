@@ -6,7 +6,7 @@ use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use glyph_core::Rope;
-use glyph_editor::{Grammar, PREVIEW_BYTES, PREVIEW_PARSE_BYTES, PickerId, PreviewFile, Syntax};
+use glyph_editor::{Grammar, PREVIEW_BYTES, PickerId, PreviewFile, Syntax, wants_colors};
 
 use crate::file::{BOM, HEAD};
 
@@ -16,7 +16,15 @@ pub(crate) struct PreviewJob {
     pub(crate) picker: PickerId,
     pub(crate) generation: u64,
     pub(crate) path: PathBuf,
-    pub(crate) grammar: Option<Grammar>,
+    pub(crate) work: PreviewWork,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum PreviewWork {
+    /// Read the file, then parse it with the grammar when it wants colors.
+    Read(Option<Grammar>),
+    /// Parse the kept text of the file.
+    Colors(Grammar, Rope),
 }
 
 #[derive(Debug)]
@@ -24,32 +32,77 @@ pub(crate) struct PreviewDone {
     pub(crate) picker: PickerId,
     pub(crate) generation: u64,
     pub(crate) path: PathBuf,
-    pub(crate) file: PreviewFile,
+    pub(crate) answer: PreviewAnswer,
+    /// No other answer follows for the job.
+    pub(crate) last: bool,
+}
+
+#[derive(Debug)]
+pub(crate) enum PreviewAnswer {
+    File(PreviewFile),
+    /// The parse, `None` when stopped or failed.
+    Colors(Option<Syntax>),
 }
 
 impl PreviewJob {
-    pub(crate) fn run(self) -> PreviewDone {
-        let file = read(&self.path, self.grammar);
-        self.done(file)
+    /// Reads the file and hands its text to `send` when a parse follows,
+    /// then parses until `stop` says true; the last answer is returned.
+    pub(crate) fn run(
+        self,
+        send: impl FnOnce(PreviewDone),
+        stop: impl FnMut() -> bool,
+    ) -> PreviewDone {
+        let (grammar, text) = match &self.work {
+            PreviewWork::Read(grammar) => {
+                let file = read(&self.path);
+                let text = match (&file, *grammar) {
+                    (PreviewFile::Text { text, .. }, Some(grammar))
+                        if wants_colors(text, Some(grammar)) =>
+                    {
+                        (grammar, text.clone())
+                    }
+                    _ => return self.answer(PreviewAnswer::File(file), true),
+                };
+                send(self.answer(PreviewAnswer::File(file), false));
+                text
+            }
+            PreviewWork::Colors(grammar, text) => (*grammar, text.clone()),
+        };
+        self.answer(PreviewAnswer::Colors(colors(grammar, &text, stop)), true)
     }
 
-    pub(crate) fn done(self, file: PreviewFile) -> PreviewDone {
+    /// Whether the editor gets a text answer before the colors.
+    pub(crate) const fn reads(&self) -> bool {
+        matches!(self.work, PreviewWork::Read(_))
+    }
+
+    pub(crate) fn answer(&self, answer: PreviewAnswer, last: bool) -> PreviewDone {
         PreviewDone {
             picker: self.picker,
             generation: self.generation,
-            path: self.path,
-            file,
+            path: self.path.clone(),
+            answer,
+            last,
         }
     }
 }
 
+fn colors(grammar: Grammar, text: &Rope, mut stop: impl FnMut() -> bool) -> Option<Syntax> {
+    if stop() {
+        return None;
+    }
+    let tree = glyph_syntax::parse_until(grammar, text, stop)?;
+    let mut syntax = Syntax::new(grammar);
+    syntax.set_tree(tree);
+    Some(syntax)
+}
+
 /// The file's text as `open` reads it (without its byte order mark,
-/// invalid UTF-8 decoded lossily), parsed with `grammar` when at most
-/// `PREVIEW_PARSE_BYTES`; a message for a binary file (a NUL in its
-/// head), one over `PREVIEW_BYTES` or one that cannot be read.
-pub(crate) fn read(path: &Path, grammar: Option<Grammar>) -> PreviewFile {
+/// invalid UTF-8 decoded lossily); a message for a binary file (a NUL in
+/// its head), one over `PREVIEW_BYTES` or one that cannot be read.
+pub(crate) fn read(path: &Path) -> PreviewFile {
     match bytes(path) {
-        Ok(Some(bytes)) => decode(&bytes, grammar),
+        Ok(Some(bytes)) => decode(&bytes),
         Ok(None) => PreviewFile::Message("file too large to preview".to_owned()),
         Err(err) => PreviewFile::Message(format!("cannot read the file: {err}")),
     }
@@ -74,7 +127,7 @@ fn bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
     Ok((bytes.len() <= PREVIEW_BYTES).then_some(bytes))
 }
 
-fn decode(bytes: &[u8], grammar: Option<Grammar>) -> PreviewFile {
+fn decode(bytes: &[u8]) -> PreviewFile {
     if bytes[..bytes.len().min(HEAD)].contains(&0) {
         return PreviewFile::Message("binary file".to_owned());
     }
@@ -83,26 +136,22 @@ fn decode(bytes: &[u8], grammar: Option<Grammar>) -> PreviewFile {
         Ok(text) => Rope::from_str(text),
         Err(_) => Rope::from_str(&String::from_utf8_lossy(body)),
     };
-    let syntax = grammar
-        .filter(|_| text.len_bytes() <= PREVIEW_PARSE_BYTES)
-        .and_then(|grammar| {
-            let tree = glyph_syntax::parse(grammar, &text, None)?;
-            let mut syntax = Syntax::new(grammar);
-            syntax.set_tree(tree);
-            Some(syntax)
-        });
-    PreviewFile::Text { text, syntax }
+    PreviewFile::Text { text, syntax: None }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    use glyph_editor::{Editor, Invocation, PREVIEW_PARSE_BYTES, Request};
+
     use super::*;
     use crate::test_dir::TestDir;
 
-    fn preview(dir: &TestDir, name: &str, bytes: &[u8], grammar: Option<Grammar>) -> PreviewFile {
+    fn preview(dir: &TestDir, name: &str, bytes: &[u8]) -> PreviewFile {
         let path = dir.path().join(name);
         fs::write(&path, bytes).unwrap_or_else(|err| panic!("{err}"));
-        read(&path, grammar)
+        read(&path)
     }
 
     fn text(file: &PreviewFile) -> Option<(String, bool)> {
@@ -119,59 +168,180 @@ mod tests {
         }
     }
 
+    fn picker() -> PickerId {
+        let mut editor = Editor::with_builtin_commands();
+        editor
+            .run("file_picker", Invocation::new(Instant::now()))
+            .unwrap_or_else(|err| panic!("{err}"));
+        editor
+            .take_requests()
+            .into_iter()
+            .find_map(|request| match request {
+                Request::ListFiles { picker, .. } => Some(picker),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no ListFiles"))
+    }
+
+    fn job(path: PathBuf, work: PreviewWork) -> PreviewJob {
+        PreviewJob {
+            picker: picker(),
+            generation: 4,
+            path,
+            work,
+        }
+    }
+
+    /// The answers of `job` in order, as `(text and parsed, or colored;
+    /// last)`.
+    fn answers(job: PreviewJob, stop: impl FnMut() -> bool) -> Vec<(String, bool)> {
+        let mut sent = Vec::new();
+        let done = job.run(|first| sent.push(first), stop);
+        sent.push(done);
+        sent.into_iter()
+            .map(|done| {
+                assert_eq!(done.generation, 4);
+                let what = match done.answer {
+                    PreviewAnswer::File(file) => match text(&file) {
+                        Some((text, parsed)) => format!("text {text:?} {parsed}"),
+                        None => "message".to_owned(),
+                    },
+                    PreviewAnswer::Colors(syntax) => format!("colors {}", syntax.is_some()),
+                };
+                (what, done.last)
+            })
+            .collect()
+    }
+
+    fn rust(len: usize) -> Vec<u8> {
+        let mut bytes = b"fn a() { let b = [1, 2, 3]; }\n".repeat(len / 30 + 1);
+        bytes.truncate(len);
+        bytes
+    }
+
     #[test]
-    fn text_loses_its_bom_and_gets_its_grammar() {
+    fn text_loses_its_bom() {
         let dir = TestDir::new("preview");
-        let rust = preview(
-            &dir,
-            "a.rs",
-            b"\xEF\xBB\xBFfn main() {}\n",
-            Some(Grammar::Rust),
-        );
-        assert_eq!(text(&rust), Some(("fn main() {}\n".to_owned(), true)));
-        let plain = preview(&dir, "a.unknown", b"x\n", None);
-        assert_eq!(text(&plain), Some(("x\n".to_owned(), false)));
+        let rust = preview(&dir, "a.rs", b"\xEF\xBB\xBFfn main() {}\n");
+        assert_eq!(text(&rust), Some(("fn main() {}\n".to_owned(), false)));
     }
 
     #[test]
     fn invalid_utf8_is_lossy() {
         let dir = TestDir::new("preview");
-        let file = preview(&dir, "bad.txt", b"a\xFFb", None);
+        let file = preview(&dir, "bad.txt", b"a\xFFb");
         assert_eq!(text(&file), Some(("a\u{fffd}b".to_owned(), false)));
     }
 
     #[test]
     fn a_nul_in_the_head_is_binary_and_past_it_text() {
         let dir = TestDir::new("preview");
-        let file = preview(&dir, "bin", b"ab\0cd", None);
+        let file = preview(&dir, "bin", b"ab\0cd");
         assert_eq!(message(&file), Some("binary file"));
         let mut late = vec![b'a'; HEAD];
         late.push(0);
-        let file = preview(&dir, "late", &late, None);
+        let file = preview(&dir, "late", &late);
         assert!(text(&file).is_some());
     }
 
     #[test]
-    fn over_the_caps() {
+    fn over_the_cap_is_a_message() {
         let dir = TestDir::new("preview");
         let big = vec![b'a'; PREVIEW_BYTES + 1];
-        let file = preview(&dir, "big.txt", &big, None);
+        let file = preview(&dir, "big.txt", &big);
         assert_eq!(message(&file), Some("file too large to preview"));
-        let mut parse = b"fn a() {}\n".repeat(PREVIEW_PARSE_BYTES / 10 + 1);
-        parse.truncate(PREVIEW_PARSE_BYTES + 1);
-        let file = preview(&dir, "big.rs", &parse, Some(Grammar::Rust));
-        assert_eq!(text(&file).map(|(_, parsed)| parsed), Some(false));
     }
 
     #[test]
     fn a_missing_file_or_directory_says_why() {
         let dir = TestDir::new("preview");
-        let gone = read(&dir.path().join("gone"), None);
+        let gone = read(&dir.path().join("gone"));
         assert!(message(&gone).is_some_and(|m| m.starts_with("cannot read the file: ")));
-        let not_file = read(dir.path(), None);
+        let not_file = read(dir.path());
         assert_eq!(
             message(&not_file),
             Some("cannot read the file: not a regular file")
         );
+    }
+
+    #[test]
+    fn a_file_with_colors_answers_its_text_then_its_tree() {
+        let dir = TestDir::new("preview");
+        let path = dir.path().join("a.rs");
+        fs::write(&path, b"fn main() {}\n").unwrap_or_else(|err| panic!("{err}"));
+        let work = PreviewWork::Read(Some(Grammar::Rust));
+        assert_eq!(
+            answers(job(path, work), || false),
+            [
+                ("text \"fn main() {}\\n\" false".to_owned(), false),
+                ("colors true".to_owned(), true),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_without_colors_answers_once() {
+        let dir = TestDir::new("preview");
+        let plain = dir.path().join("a.txt");
+        fs::write(&plain, b"x\n").unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(
+            answers(job(plain, PreviewWork::Read(None)), || false),
+            [("text \"x\\n\" false".to_owned(), true)]
+        );
+        let big = dir.path().join("big.rs");
+        fs::write(&big, rust(PREVIEW_PARSE_BYTES + 1)).unwrap_or_else(|err| panic!("{err}"));
+        let work = PreviewWork::Read(Some(Grammar::Rust));
+        let got = answers(job(big, work), || panic!("no parse"));
+        assert_eq!(got.len(), 1);
+        assert!(got[0].1);
+        let binary = dir.path().join("bin.rs");
+        fs::write(&binary, b"\0").unwrap_or_else(|err| panic!("{err}"));
+        let work = PreviewWork::Read(Some(Grammar::Rust));
+        assert_eq!(
+            answers(job(binary, work), || panic!("no parse")),
+            [("message".to_owned(), true)]
+        );
+    }
+
+    #[test]
+    fn a_raised_stop_ends_the_parse_early() {
+        let text =
+            Rope::from_str(&String::from_utf8(rust(PREVIEW_PARSE_BYTES)).unwrap_or_default());
+        let started = Instant::now();
+        let whole = colors(Grammar::Rust, &text, || false);
+        let parse = started.elapsed();
+        assert!(whole.is_some());
+        let mut asked = 0;
+        let started = Instant::now();
+        let stopped = colors(Grammar::Rust, &text, || {
+            asked += 1;
+            asked > 2
+        });
+        assert!(stopped.is_none());
+        assert!(
+            started.elapsed() < parse / 2 + Duration::from_millis(5),
+            "{parse:?}"
+        );
+        let dir = TestDir::new("preview");
+        let path = dir.path().join("a.rs");
+        fs::write(&path, b"fn main() {}\n").unwrap_or_else(|err| panic!("{err}"));
+        let work = PreviewWork::Read(Some(Grammar::Rust));
+        let got = answers(job(path, work), || true);
+        assert_eq!(
+            got,
+            [
+                ("text \"fn main() {}\\n\" false".to_owned(), false),
+                ("colors false".to_owned(), true),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_colors_job_parses_the_text_it_was_given() {
+        let dir = TestDir::new("preview");
+        let work = PreviewWork::Colors(Grammar::Rust, Rope::from_str("fn main() {}\n"));
+        let job = job(dir.path().join("gone.rs"), work);
+        assert!(!job.reads());
+        assert_eq!(answers(job, || false), [("colors true".to_owned(), true)]);
     }
 }

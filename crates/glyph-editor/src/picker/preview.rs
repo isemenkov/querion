@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use glyph_core::Rope;
-use glyph_syntax::{Span, Syntax};
+use glyph_syntax::{Grammar, Span, Syntax};
 
 use crate::document::DocumentId;
 
@@ -14,6 +14,13 @@ pub const PREVIEW_BYTES: usize = 8 * 1024 * 1024;
 pub const PREVIEW_PARSE_BYTES: usize = 1024 * 1024;
 /// Closed files whose previews are kept.
 pub const PREVIEW_CACHE: usize = 16;
+
+/// Whether a closed file's preview text gets colors: it has a grammar and
+/// is at most `PREVIEW_PARSE_BYTES`.
+#[must_use]
+pub fn wants_colors(text: &Rope, grammar: Option<Grammar>) -> bool {
+    grammar.is_some() && text.len_bytes() <= PREVIEW_PARSE_BYTES
+}
 
 /// What the preview of a row shows: its line placed a third from the top,
 /// `range` (chars of the text) marked.
@@ -39,8 +46,7 @@ pub enum Preview {
 /// A closed file as read for its preview.
 #[derive(Debug, Clone)]
 pub enum PreviewFile {
-    /// The text with its syntax, parsed when the file has a language and
-    /// is small enough.
+    /// The text, with its syntax once parsed.
     Text { text: Rope, syntax: Option<Syntax> },
     /// Why there is no text to show.
     Message(String),
@@ -74,6 +80,20 @@ impl Cache {
         self.entries.retain(|(kept, _)| *kept != path);
         self.entries.push_front((path, Arc::new(file)));
         self.entries.truncate(PREVIEW_CACHE);
+    }
+
+    /// Gives the kept text of `path` its syntax; false when there is none.
+    pub(crate) fn color(&mut self, path: &Path, syntax: Syntax) -> bool {
+        let Some((_, file)) = self.entries.iter_mut().find(|(kept, _)| kept == path) else {
+            return false;
+        };
+        match Arc::make_mut(file) {
+            PreviewFile::Text { syntax: slot, .. } => {
+                *slot = Some(syntax);
+                true
+            }
+            PreviewFile::Message(_) => false,
+        }
     }
 
     pub(crate) fn clear(&mut self) {

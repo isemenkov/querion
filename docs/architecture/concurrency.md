@@ -92,11 +92,20 @@ The terminal blueprint's `tokio` is not used.
   (`preview::PreviewJob`) reading a closed file for the picker's
   preview: at most `PREVIEW_BYTES` (8 MiB) of a regular file, `file too
   large to preview` above, `binary file` for a NUL in its first 8 KiB,
-  the text as `open` decodes it (BOM dropped, invalid UTF-8 lossy) and
-  parsed with the grammar the request names when at most 1 MiB. At
-  most one runs (`Latest<PreviewJob>`), the newest waiting in place of
-  older ones; `Editor::preview_result` drops an answer for a closed
-  picker or one not the newest asked.
+  the text as `open` decodes it (BOM dropped, invalid UTF-8 lossy).
+  When `wants_colors` (a grammar named, at most 1 MiB) the job answers
+  twice (change [089](../plans/changes/089-preview-plain-first-cancel.md)):
+  the plain text at once through `Spawner::deliver`, then the tree of
+  `parse_until`, `None` when stopped. The stop is an `AtomicU64` in
+  `App` holding the newest preview generation asked, stored before
+  `Latest::request`, and 0 once that request's picker is gone
+  (`check_walk`); a job stops when the value is not its generation.
+  `Request::PreviewColors` parses kept plain text without a read. At
+  most one runs (`Latest<PreviewJob>`), freed on a job's last answer,
+  the newest waiting in place of older ones; `Editor::preview_result`
+  and `Editor::preview_colors` drop an answer for a closed picker or
+  one not the newest asked. A panic after the text answer delivers a
+  stopped parse, before it the `cannot read the file` message.
   `nucleo`'s own thread pool is not used.
 - **Parses** (change
   [032](../plans/changes/032-tree-sitter-highlighting.md),

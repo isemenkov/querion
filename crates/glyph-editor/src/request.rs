@@ -229,13 +229,24 @@ pub enum Request {
         items: Items,
     },
     /// The closed file at `path` for the preview of `picker`'s selected
-    /// row, parsed with `grammar` when small enough; the answer goes to
-    /// `Editor::preview_result` with `picker` and `generation`.
+    /// row; the text goes to `Editor::preview_result` with `picker` and
+    /// `generation` and, when `wants_colors` says so, its parse with
+    /// `grammar` then to `Editor::preview_colors`.
     Preview {
         picker: PickerId,
         generation: u64,
         path: PathBuf,
         grammar: Option<Grammar>,
+    },
+    /// The parse with `grammar` of `text`, the kept preview of `path`
+    /// whose earlier parse was stopped; the answer goes to
+    /// `Editor::preview_colors` with `picker` and `generation`.
+    PreviewColors {
+        picker: PickerId,
+        generation: u64,
+        path: PathBuf,
+        grammar: Grammar,
+        text: Rope,
     },
 }
 

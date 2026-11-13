@@ -43,8 +43,9 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   asks `stop` through Tree-sitter's progress callback, about every
   0.02 ms; `None` once it says true, within about 5 ms at 1 MiB
   (change [087](../plans/changes/087-preview-parse-cap-research.md)).
-  Unused by the editor so far: it is for stopping a stale picker
-  preview's parse.
+  The picker preview's parse uses it, stopping once a newer preview is
+  asked or the picker closes (change
+  [089](../plans/changes/089-preview-plain-first-cancel.md)).
 - Every parse runs on a worker
   ([concurrency.md](concurrency.md)): `Editor::take_requests` yields a
   `Request::Parse { document, version, grammar, text, old }` once per

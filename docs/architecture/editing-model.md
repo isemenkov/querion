@@ -1373,7 +1373,14 @@ do nothing.
   preview)`), the path is not kept and was not the one asked last;
   `Editor::preview_result` keeps the newest generation's answer
   (`PreviewFile::Text { text, syntax }` or `Message`) in a cache of
-  the 16 newest paths, emptied when the picker closes. Commands preview
+  the 16 newest paths, emptied when the picker closes. Text that
+  `wants_colors` comes plain first and waits for its colors
+  (`coloring`, change [089](../plans/changes/089-preview-plain-first-cancel.md)):
+  `Editor::preview_colors` puts the tree into the kept entry when the
+  picker, generation and path are the ones awaited, and a stopped
+  parse leaves it plain. Coming back to a kept plain entry that wants
+  colors and is not awaited asks `Request::PreviewColors { picker,
+  generation, path, grammar, text }` with a new generation. Commands preview
   their doc, then `keys: <keys>`. The body is `Text { text, syntax,
   top, line, range }` with `line` a third from the top, `Plain`,
   `Message` or `Loading` (title alone). `S-up` / `S-down` scroll it a

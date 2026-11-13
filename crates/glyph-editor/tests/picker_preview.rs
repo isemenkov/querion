@@ -1,10 +1,12 @@
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::common::keys;
 use crate::picker::{editor, listed, open};
 use glyph_core::Rope;
-use glyph_editor::{Editor, Grammar, PickerId, PreviewBody, PreviewFile, Request};
+use glyph_editor::{
+    Editor, Grammar, PREVIEW_PARSE_BYTES, PickerId, PreviewBody, PreviewFile, Request, Syntax,
+};
 
 /// The preview reads asked for, as `(picker, generation, path, grammar)`.
 fn previews(editor: &mut Editor) -> Vec<(PickerId, u64, PathBuf, Option<Grammar>)> {
@@ -182,4 +184,105 @@ fn the_palette_previews_the_doc_and_projects_none() {
     keys(&mut editor, "esc space o");
     assert!(editor.picker_preview().is_none());
     assert!(!editor.picker_shows_preview());
+}
+
+/// The colors asked for, as `(picker, generation, path, text)`.
+fn colors_asked(requests: &[Request]) -> Vec<(PickerId, u64, PathBuf, String)> {
+    requests
+        .iter()
+        .filter_map(|request| match request {
+            Request::PreviewColors {
+                picker,
+                generation,
+                path,
+                grammar: Grammar::Rust,
+                text,
+            } => Some((*picker, *generation, path.clone(), text.to_string())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn colored(editor: &Editor) -> Option<bool> {
+    match editor.picker_preview()?.body {
+        PreviewBody::Text { syntax, .. } => Some(syntax.is_some()),
+        _ => None,
+    }
+}
+
+fn rust() -> Syntax {
+    Syntax::new(Grammar::Rust)
+}
+
+#[test]
+fn plain_text_shows_at_once_and_its_colors_follow() {
+    let mut editor = roomy();
+    let picker = listed(&mut editor, &["a.rs", "b.rs"], true);
+    let a = PathBuf::from("/w/a.rs");
+    let asked = previews(&mut editor);
+    assert!(editor.preview_result(picker, asked[0].1, a.clone(), text("fn a")));
+    assert_eq!(colored(&editor), Some(false));
+    assert!(!editor.preview_colors(picker, asked[0].1 - 1, &a, Some(rust())));
+    assert!(!editor.preview_colors(picker, asked[0].1, Path::new("/w/b.rs"), Some(rust())));
+    assert!(editor.preview_colors(picker, asked[0].1, &a, Some(rust())));
+    assert_eq!(colored(&editor), Some(true));
+    assert!(!editor.preview_colors(picker, asked[0].1, &a, Some(rust())));
+    keys(&mut editor, "down up");
+    let requests = editor.take_requests();
+    assert_eq!(colors_asked(&requests), []);
+}
+
+#[test]
+fn a_stopped_parse_is_asked_again_on_coming_back() {
+    let mut editor = roomy();
+    let picker = listed(&mut editor, &["a.rs", "b.txt"], true);
+    let a = PathBuf::from("/w/a.rs");
+    let asked = previews(&mut editor);
+    assert!(editor.preview_result(picker, asked[0].1, a.clone(), text("fn a")));
+    keys(&mut editor, "down");
+    let b = previews(&mut editor);
+    assert!(!editor.preview_colors(picker, asked[0].1, &a, None));
+    assert!(editor.preview_result(picker, b[0].1, PathBuf::from("/w/b.txt"), text("bee")));
+    keys(&mut editor, "up");
+    let again = colors_asked(&editor.take_requests());
+    assert_eq!(again, [(picker, b[0].1 + 1, a.clone(), "fn a".to_owned())]);
+    assert_eq!(colored(&editor), Some(false));
+    keys(&mut editor, "down up");
+    assert_eq!(colors_asked(&editor.take_requests()), []);
+    assert!(editor.preview_colors(picker, again[0].1, &a, Some(rust())));
+    assert_eq!(colored(&editor), Some(true));
+}
+
+#[test]
+fn files_without_colors_never_ask_for_them() {
+    let mut editor = roomy();
+    let picker = listed(&mut editor, &["a.rs", "b.txt", "bin.rs"], true);
+    let big = "x".repeat(PREVIEW_PARSE_BYTES + 1);
+    let mut answers = vec![
+        text(&big),
+        text("bee"),
+        PreviewFile::Message("binary file".to_owned()),
+    ];
+    let paths = ["/w/a.rs", "/w/b.txt", "/w/bin.rs"];
+    for path in paths {
+        let asked = previews(&mut editor);
+        let file = answers.remove(0);
+        assert!(editor.preview_result(picker, asked[0].1, PathBuf::from(path), file));
+        assert!(!editor.preview_colors(picker, asked[0].1, Path::new(path), Some(rust())));
+        keys(&mut editor, "down");
+    }
+    keys(&mut editor, "up up up");
+    assert_eq!(colors_asked(&editor.take_requests()), []);
+}
+
+#[test]
+fn closing_the_picker_drops_the_colors_asked() {
+    let mut editor = roomy();
+    let picker = listed(&mut editor, &["a.rs"], true);
+    let a = PathBuf::from("/w/a.rs");
+    let asked = previews(&mut editor);
+    assert!(editor.preview_result(picker, asked[0].1, a.clone(), text("fn a")));
+    keys(&mut editor, "esc");
+    assert!(!editor.preview_colors(picker, asked[0].1, &a, Some(rust())));
+    assert!(editor.picker_preview().is_none());
 }

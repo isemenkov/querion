@@ -15,7 +15,7 @@ pub use item::{Cell, CellStyle, Column, CommandEntry, Cut, GAP, Item, Items, Run
 pub(crate) use preview::{Cache, clamp_scroll, top};
 pub use preview::{
     PREVIEW_BYTES, PREVIEW_CACHE, PREVIEW_PARSE_BYTES, Preview, PreviewBody, PreviewFile,
-    PreviewPane,
+    PreviewPane, wants_colors,
 };
 pub use rank::{CellChar, RANK_CAP, Ranked, Row, rank};
 

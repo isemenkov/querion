@@ -65,7 +65,7 @@ pub use navigate::{GotoKind, Location};
 pub use picker::{
     Action, ActionId, Cell, CellChar, CellStyle, Column, CommandEntry, Cut, Item, Items, Marks,
     PREVIEW_BYTES, PREVIEW_PARSE_BYTES, Picker, PickerId, PickerKind, Preview, PreviewBody,
-    PreviewFile, PreviewPane, RANK_CAP, Ranked, Row, Run, Target,
+    PreviewFile, PreviewPane, RANK_CAP, Ranked, Row, Run, Target, wants_colors,
 };
 pub use popup::{
     CompletionSettings, CompletionTrigger, Doc, HoverPopup, MENU_CELLS, MENU_ROWS, Menu, Popups,

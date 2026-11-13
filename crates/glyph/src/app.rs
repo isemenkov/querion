@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -42,7 +42,7 @@ use crate::logo::{self, Logo};
 use crate::lsp::{Groups, Lsp, LspDone};
 use crate::mouse::{self, Held, Pointer};
 use crate::parse::{ParseDone, ParseJob, Parses};
-use crate::preview::{PreviewDone, PreviewJob};
+use crate::preview::{PreviewAnswer, PreviewDone, PreviewJob, PreviewWork};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
 use crate::session::{self, Saver, SessionWrite};
 use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
@@ -132,6 +132,7 @@ pub(crate) fn run(
         finder: Latest::default(),
         ranker: Latest::default(),
         previewer: Latest::default(),
+        preview_stop: (None, Arc::new(AtomicU64::new(0))),
         walk: None,
         parses: Parses::default(),
         lsp: Lsp::new(groups),
@@ -430,6 +431,9 @@ struct App {
     finder: Latest<FindJob>,
     ranker: Latest<RankJob>,
     previewer: Latest<PreviewJob>,
+    /// The picker of the newest preview asked for, and its generation,
+    /// 0 once that picker is gone; a running parse for another one stops.
+    preview_stop: (Option<PickerId>, Arc<AtomicU64>),
     /// The running file listing's picker and its stop flag.
     walk: Option<(PickerId, Arc<AtomicBool>)>,
     parses: Parses,
@@ -741,32 +745,70 @@ impl App {
         }
     }
 
-    /// Hands a closed file's preview to the picker and starts the waiting
-    /// one.
+    /// Hands a closed file's preview to the picker and, after the job's
+    /// last answer, starts the waiting one.
     fn previewed(&mut self, done: PreviewDone) {
-        if self
-            .editor
-            .preview_result(done.picker, done.generation, done.path, done.file)
-        {
+        let taken = match done.answer {
+            PreviewAnswer::File(file) => {
+                self.editor
+                    .preview_result(done.picker, done.generation, done.path, file)
+            }
+            PreviewAnswer::Colors(syntax) => {
+                self.editor
+                    .preview_colors(done.picker, done.generation, &done.path, syntax)
+            }
+        };
+        if taken {
             self.redraw_soon();
         }
-        if let Some(next) = self.previewer.finished() {
+        if done.last
+            && let Some(next) = self.previewer.finished()
+        {
             self.start_preview(next);
         }
     }
 
-    /// Reads a preview on a worker; one that cannot start lets the
-    /// waiting one try.
+    /// Asks for a preview, stopping the parse of an older one.
+    fn request_preview(&mut self, job: PreviewJob) {
+        self.preview_stop.0 = Some(job.picker);
+        self.preview_stop.1.store(job.generation, Ordering::Relaxed);
+        if let Some(job) = self.previewer.request(job) {
+            self.start_preview(job);
+        }
+    }
+
+    /// Reads and parses a preview on a worker; one that cannot start lets
+    /// the waiting one try. A panic after the text was sent leaves it
+    /// plain.
     fn start_preview(&mut self, job: PreviewJob) {
         let mut next = Some(job);
         while let Some(job) = next.take() {
             let failed = job.clone();
+            let sent = Arc::new(AtomicBool::new(!job.reads()));
+            let was_sent = Arc::clone(&sent);
+            let stop = Arc::clone(&self.preview_stop.1);
+            let spawner = self.workers.spawner();
             let started = self.workers.blocking(
-                move || Outcome::Previewed(job.run()),
+                move || {
+                    let generation = job.generation;
+                    let done = job.run(
+                        |text| {
+                            sent.store(true, Ordering::Relaxed);
+                            spawner.deliver(Outcome::Previewed(text));
+                        },
+                        || stop.load(Ordering::Relaxed) != generation,
+                    );
+                    Outcome::Previewed(done)
+                },
                 move |message| {
-                    Outcome::Previewed(failed.done(PreviewFile::Message(format!(
-                        "cannot read the file: {message}"
-                    ))))
+                    let answer = if was_sent.load(Ordering::Relaxed) {
+                        PreviewAnswer::Colors(None)
+                    } else {
+                        PreviewAnswer::File(PreviewFile::Message(format!(
+                            "cannot read the file: {message}"
+                        )))
+                    };
+                    Outcome::Previewed(failed.answer(answer, true))
                 },
             );
             match started {
@@ -779,11 +821,20 @@ impl App {
         }
     }
 
-    /// Stops the file listing once the open picker is no longer its own.
+    /// Stops the file listing and the preview parse once the open picker
+    /// is no longer their own.
     fn check_walk(&mut self) {
         let open = self.editor.picker().map(Picker::id);
         if let Some((_, stop)) = self.walk.take_if(|(picker, _)| Some(*picker) != open) {
             stop.store(true, Ordering::Relaxed);
+        }
+        if self
+            .preview_stop
+            .0
+            .is_some_and(|picker| Some(picker) != open)
+        {
+            self.preview_stop.0 = None;
+            self.preview_stop.1.store(0, Ordering::Relaxed);
         }
     }
 
@@ -1100,7 +1151,8 @@ impl App {
                 | Request::Parse { .. }
                 | Request::ListFiles { .. }
                 | Request::RankPicker { .. }
-                | Request::Preview { .. }) => self.job(request),
+                | Request::Preview { .. }
+                | Request::PreviewColors { .. }) => self.job(request),
                 request => {
                     self.lsp.request(&mut self.editor, &self.workers, request);
                 }
@@ -1172,17 +1224,24 @@ impl App {
                 generation,
                 path,
                 grammar,
-            } => {
-                let job = PreviewJob {
-                    picker,
-                    generation,
-                    path,
-                    grammar,
-                };
-                if let Some(job) = self.previewer.request(job) {
-                    self.start_preview(job);
-                }
-            }
+            } => self.request_preview(PreviewJob {
+                picker,
+                generation,
+                path,
+                work: PreviewWork::Read(grammar),
+            }),
+            Request::PreviewColors {
+                picker,
+                generation,
+                path,
+                grammar,
+                text,
+            } => self.request_preview(PreviewJob {
+                picker,
+                generation,
+                path,
+                work: PreviewWork::Colors(grammar, text),
+            }),
             _ => {}
         }
     }

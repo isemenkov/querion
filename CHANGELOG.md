@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.3] - 2026-11-13 (untagged)
+
+### Changed
+
+- The picker previews a closed file at once and colors it when its
+  parse ends; moving to another row or closing the picker stops the
+  parse, so the next preview no longer waits behind a big file.
+
 ## [0.4.2] - 2026-11-13 (untagged)
 
 ### Changed

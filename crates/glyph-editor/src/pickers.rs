@@ -20,7 +20,7 @@ use crate::mode::Mode;
 use crate::picker::{
     ActionId, Cache, Cell, CellStyle, CommandEntry, Item, Items, KeyResult, Marks, Picker,
     PickerId, PickerKind, Preview, PreviewBody, PreviewFile, PreviewPane, Ranked, Run, Target,
-    clamp_scroll, top,
+    clamp_scroll, top, wants_colors,
 };
 use crate::prompt::{self, HISTORY_LEN, Prompt, PromptKind};
 use crate::request::{Place, Request};
@@ -50,6 +50,9 @@ pub(crate) struct PickerState {
     /// The closed file whose preview was asked for last, and the
     /// generation it was asked with.
     asked: Option<(PathBuf, u64)>,
+    /// The kept closed file whose colors were asked for last, and the
+    /// generation they were asked with.
+    coloring: Option<(PathBuf, u64)>,
     generation: u64,
     last: Option<Resume>,
     /// The accepted queries of each kind, oldest first.
@@ -68,6 +71,7 @@ impl Default for PickerState {
             preview_rows: None,
             cache: Cache::default(),
             asked: None,
+            coloring: None,
             generation: 0,
             last: None,
             history: BTreeMap::new(),
@@ -142,6 +146,7 @@ impl Editor {
         let picker = self.picker.take()?;
         self.pickers.cache.clear();
         self.pickers.asked = None;
+        self.pickers.coloring = None;
         self.pickers.last = Some(Resume {
             kind: picker.kind().clone(),
             query: picker.query().to_owned(),
@@ -1058,7 +1063,8 @@ impl Editor {
     }
 
     /// Asks for the selected row's closed file when the preview shows and
-    /// has room, the file is not kept and was not asked for last.
+    /// has room, the file is not kept and was not asked for last; for the
+    /// colors of a kept plain file whose parse was stopped.
     pub(crate) fn queue_preview(&mut self) {
         let Some(picker) = &self.picker else {
             return;
@@ -1073,8 +1079,14 @@ impl Editor {
         else {
             return;
         };
-        if self.pickers.cache.get(&path).is_some() {
+        let id = picker.id();
+        if let Some(file) = self.pickers.cache.get(&path) {
+            let text = match file.as_ref() {
+                PreviewFile::Text { text, syntax: None } => Some(text.clone()),
+                PreviewFile::Text { .. } | PreviewFile::Message(_) => None,
+            };
             self.pickers.cache.touch(&path);
+            self.queue_colors(id, path, text);
             return;
         }
         if self
@@ -1087,21 +1099,55 @@ impl Editor {
         }
         self.pickers.generation += 1;
         let generation = self.pickers.generation;
-        let grammar = self
-            .languages
-            .language_for(&path)
-            .and_then(|language| crate::Grammar::from_name(&language.grammar));
+        let grammar = self.preview_grammar(&path);
         self.pickers.asked = Some((path.clone(), generation));
         self.requests.push(Request::Preview {
-            picker: picker.id(),
+            picker: id,
             generation,
             path,
             grammar,
         });
     }
 
-    /// The answer to `Request::Preview`: kept when `picker` is open and
-    /// the request is the newest. True when taken.
+    fn preview_grammar(&self, path: &Path) -> Option<crate::Grammar> {
+        self.languages
+            .language_for(path)
+            .and_then(|language| crate::Grammar::from_name(&language.grammar))
+    }
+
+    /// Asks for the colors of `path`'s kept plain `text` when it wants
+    /// them and they are not being parsed.
+    fn queue_colors(&mut self, picker: PickerId, path: PathBuf, text: Option<glyph_core::Rope>) {
+        let Some(text) = text else {
+            return;
+        };
+        let Some(grammar) = self.preview_grammar(&path) else {
+            return;
+        };
+        if !wants_colors(&text, Some(grammar))
+            || self
+                .pickers
+                .coloring
+                .as_ref()
+                .is_some_and(|(coloring, _)| *coloring == path)
+        {
+            return;
+        }
+        self.pickers.generation += 1;
+        let generation = self.pickers.generation;
+        self.pickers.coloring = Some((path.clone(), generation));
+        self.requests.push(Request::PreviewColors {
+            picker,
+            generation,
+            path,
+            grammar,
+            text,
+        });
+    }
+
+    /// The text answer to `Request::Preview`: kept when `picker` is open
+    /// and the request is the newest; its colors are then awaited when it
+    /// wants them. True when taken.
     pub fn preview_result(
         &mut self,
         picker: PickerId,
@@ -1119,8 +1165,37 @@ impl Editor {
             return false;
         }
         self.pickers.asked = None;
+        if let PreviewFile::Text { text, syntax: None } = &file
+            && wants_colors(text, self.preview_grammar(&path))
+        {
+            self.pickers.coloring = Some((path.clone(), generation));
+        }
         self.pickers.cache.put(path, file);
         true
+    }
+
+    /// The colors answer to `Request::Preview` or `Request::PreviewColors`,
+    /// `None` when the parse was stopped: given to the kept text when
+    /// `picker` is open and they are the colors asked for last. True when
+    /// the text got them.
+    pub fn preview_colors(
+        &mut self,
+        picker: PickerId,
+        generation: u64,
+        path: &Path,
+        syntax: Option<crate::Syntax>,
+    ) -> bool {
+        if self.open_picker_id(picker).is_none()
+            || self
+                .pickers
+                .coloring
+                .as_ref()
+                .is_none_or(|(coloring, asked)| *asked != generation || coloring != path)
+        {
+            return false;
+        }
+        self.pickers.coloring = None;
+        syntax.is_some_and(|syntax| self.pickers.cache.color(path, syntax))
     }
 
     /// Opens the `:` line with `name ` typed; a `:` command needing no

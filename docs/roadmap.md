@@ -111,4 +111,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [086](plans/changes/086-line-breaks-at-cursors-in-one-gap.md) | Line breaks at several cursors in one whitespace gap: one break each instead of an overlap error | landed | 0.3.11 (untagged) |
 | [087](plans/changes/087-preview-parse-cap-research.md) | Preview parse cap research: parse cost by size and grammar, cancel and time-budget parses, walk simulation, recommendation (plain first + cancel, asked) | landed | 0.4.2 (untagged) |
 | [088](plans/changes/088-experiments-listed-in-config.md) | Experiments listed in config.toml: Glyph creates the file and adds each experiment as `name = false` | landed | 0.4.1 (untagged) |
-| [089](plans/changes/089-preview-plain-first-cancel.md) | Preview: plain text first, then colors; a newer selection or closing the picker stops the parse | planned | next patch (untagged) |
+| [089](plans/changes/089-preview-plain-first-cancel.md) | Preview: plain text first, then colors; a newer selection or closing the picker stops the parse | landed | 0.4.3 (untagged) |
