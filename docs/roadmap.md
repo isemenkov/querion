@@ -96,7 +96,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [071](plans/changes/071-git-conflicts.md) | Conflict resolution inline, continue and abort (S50, experiment) | planned | 0.3.23 (untagged) |
 | [072](plans/changes/072-hex-view.md) | Hex view for binary files, `exp_hex_toggle` (experiment) | landed | 0.4.6 (untagged) |
 | [073](plans/changes/073-file-explorer.md) | File explorer: one column, filter, deep search, preview, marks (experiment) | landed | 0.4.5 (untagged) |
-| [074](plans/changes/074-file-operations.md) | File operations: create, rename, move, copy, trash, `:` commands, LSP file events (experiment) | planned | next patch (untagged) |
+| [074](plans/changes/074-file-operations.md) | File operations: create, rename, move, copy, trash, `:` commands, LSP file events (experiment) | implemented | 0.4.7 (untagged) |
 | [075](plans/changes/075-nerd-font-icons.md) | Nerd Font icons: bundled codicon subset, gutter, tabs, status bar, completion kinds, `icons` key | landed | 0.4.4 (untagged) |
 | [076](plans/changes/076-ssh-remote.md) | Remote projects over SSH: OpenSSH + SFTP, open, save, picker, askpass prompts (experiment) | planned | next patch (untagged) |
 | [077](plans/changes/077-dependency-choice.md) | Dependencies chosen as options: bans and duplicates are costs, not vetoes (process) | implemented | — (docs-only) |

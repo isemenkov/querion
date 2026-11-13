@@ -8,6 +8,7 @@ mod document;
 mod editor;
 mod error;
 pub mod explorer;
+pub mod file_ops;
 pub mod format;
 pub mod frecency;
 mod indent;
@@ -53,6 +54,7 @@ pub use document::{
 pub use editor::{Editor, MAX_HELD};
 pub use error::EditorError;
 pub use explorer::{DirEntry, EntryKind, Explorer, ExplorerMode};
+pub use file_ops::{FileOp, FileOpFailure, FileOpsOutcome, Followed};
 pub use format::{FORMAT_SAVE_WAIT, FormatSource};
 pub use frecency::Visit;
 pub use indent::IndentUnit;

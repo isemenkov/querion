@@ -112,6 +112,9 @@ pub(crate) struct PendingEdit {
     waiting: BTreeSet<PathBuf>,
     /// Opened for this edit, closed again if it is refused.
     opened: Vec<DocumentId>,
+    /// A server's edit for a file rename, which goes ahead once it is
+    /// applied or refused.
+    for_files: bool,
 }
 
 #[allow(clippy::unnecessary_wraps)]
@@ -421,6 +424,25 @@ impl Editor {
     /// Opens the files the edit needs in the background, then applies it;
     /// at once when they are open already.
     fn begin_edit(&mut self, edit: WorkspaceEdit, origin: Option<(DocumentId, u64)>) {
+        self.begin_any_edit(edit, origin, false);
+    }
+
+    /// A server's edit for the renames of a file operation; the operation
+    /// goes on once it is applied or refused.
+    pub(crate) fn begin_file_edit(&mut self, edit: WorkspaceEdit) {
+        if self.asks.edit.is_some() {
+            self.file_edit_done(0);
+            return;
+        }
+        self.begin_any_edit(edit, None, true);
+    }
+
+    fn begin_any_edit(
+        &mut self,
+        edit: WorkspaceEdit,
+        origin: Option<(DocumentId, u64)>,
+        for_files: bool,
+    ) {
         if self.asks.edit.is_some() {
             self.refuse(edit.token, "another edit is being applied".to_owned());
             return;
@@ -448,6 +470,7 @@ impl Editor {
             origin,
             waiting,
             opened: Vec::new(),
+            for_files,
         });
         self.settle_edit(Instant::now());
     }
@@ -505,7 +528,11 @@ impl Editor {
                 self.remove_document(id);
             }
         }
+        let for_files = pending.for_files;
         self.refuse(pending.edit.token, message);
+        if for_files {
+            self.file_edit_done(0);
+        }
     }
 
     /// Applies the waiting edit once every file it needs is open.
@@ -578,6 +605,9 @@ impl Editor {
                 token,
                 result: Ok(()),
             });
+        }
+        if pending.for_files {
+            self.file_edit_done(changed);
         }
     }
 

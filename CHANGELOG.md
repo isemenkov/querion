@@ -4,6 +4,18 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.7] - 2026-11-13 (untagged)
+
+### Added
+
+- **Experimental:** with `[experimental] explorer = true`, the file
+  explorer creates, renames, copies, moves and trashes files and
+  directories, `exp_explorer_move`, `exp_explorer_copy`,
+  `exp_explorer_delete` and `exp_explorer_new` do the same for the
+  focused file, open buffers follow their files and language servers
+  are told about renames. The `explorer-error` color draws a name that
+  cannot be used.
+
 ## [0.4.6] - 2026-11-13 (untagged)
 
 ### Added

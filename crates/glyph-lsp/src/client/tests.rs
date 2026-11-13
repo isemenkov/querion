@@ -1505,3 +1505,102 @@ fn apply_edit_waits_for_its_answer() {
     );
     assert_eq!(messages[1]["method"], "shutdown");
 }
+
+const FILE_OPERATIONS: &str = r#"{"textDocumentSync": 2, "workspace": {"fileOperations": {
+    "willRename": {"filters": [
+        {"scheme": "file", "pattern": {"glob": "**/*.rs", "matches": "file"}},
+        {"scheme": "file", "pattern": {"glob": "**", "matches": "folder"}}
+    ]},
+    "didCreate": {"filters": [{"pattern": {"glob": "**/*.RS", "options": {"ignoreCase": true}}}]}
+}}}"#;
+
+#[test]
+fn file_operation_filters_come_from_the_handshake() {
+    let capabilities = serde_json::from_str(FILE_OPERATIONS).unwrap_or_default();
+    let client = ready(&capabilities);
+    let operations = &client.features().file_operations;
+    assert_eq!(operations.will_rename.len(), 2);
+    assert!(crate::any_matches(
+        &operations.will_rename,
+        "/w/a.rs",
+        false
+    ));
+    assert!(crate::any_matches(&operations.will_rename, "/w/src", true));
+    assert!(!crate::any_matches(
+        &operations.will_rename,
+        "/w/a.md",
+        false
+    ));
+    assert!(crate::any_matches(&operations.did_create, "/w/a.rs", false));
+    assert!(operations.did_rename.is_empty() && operations.did_delete.is_empty());
+    assert!(ready(&incremental()).features().file_operations == FileOperations::default());
+}
+
+#[test]
+fn will_rename_files_asks_and_its_edit_comes_back() {
+    let mut client = ready(&incremental());
+    let files = vec![FileRename {
+        old_uri: "file:///w/a.rs".to_owned(),
+        new_uri: "file:///w/b.rs".to_owned(),
+    }];
+    assert_eq!(client.will_rename_files(Vec::new()), None);
+    let id = client.will_rename_files(files).map_or(0, |id| id.0);
+    let messages = sent(&mut client);
+    assert_eq!(methods(&messages), ["workspace/willRenameFiles"]);
+    assert_eq!(
+        messages[0]["params"],
+        json!({"files": [{"oldUri": "file:///w/a.rs", "newUri": "file:///w/b.rs"}]})
+    );
+    let events = receive(
+        &mut client,
+        &json!({"jsonrpc": "2.0", "id": id, "result": {"changes": {"file:///w/lib.rs": []}}}),
+    );
+    assert!(matches!(
+        &events[..],
+        [Event::WillRename { edit: Some(_), .. }]
+    ));
+    let id = client
+        .will_rename_files(vec![FileRename {
+            old_uri: "file:///w/c.rs".to_owned(),
+            new_uri: "file:///w/d.rs".to_owned(),
+        }])
+        .map_or(0, |id| id.0);
+    sent(&mut client);
+    let events = receive(
+        &mut client,
+        &json!({"jsonrpc": "2.0", "id": id, "result": null}),
+    );
+    assert!(matches!(
+        &events[..],
+        [Event::WillRename { edit: None, .. }]
+    ));
+}
+
+#[test]
+fn file_notifications_name_each_file() {
+    let mut client = ready(&incremental());
+    client.did_create_files(vec!["file:///w/n.rs".to_owned()]);
+    client.did_rename_files(vec![FileRename {
+        old_uri: "file:///w/a.rs".to_owned(),
+        new_uri: "file:///w/b.rs".to_owned(),
+    }]);
+    client.did_delete_files(vec!["file:///w/old.rs".to_owned()]);
+    client.did_delete_files(Vec::new());
+    let messages = sent(&mut client);
+    assert_eq!(
+        methods(&messages),
+        [
+            "workspace/didCreateFiles",
+            "workspace/didRenameFiles",
+            "workspace/didDeleteFiles"
+        ]
+    );
+    assert_eq!(
+        messages[0]["params"],
+        json!({"files": [{"uri": "file:///w/n.rs"}]})
+    );
+    assert_eq!(
+        messages[2]["params"],
+        json!({"files": [{"uri": "file:///w/old.rs"}]})
+    );
+}

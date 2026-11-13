@@ -119,6 +119,15 @@ The terminal blueprint's `tokio` is not used.
   preview's `Latest<PreviewJob>` (`PreviewWork::List`), so a directory
   preview and a file preview never run together; the preview stop
   follows `Editor::overlay_id`, the open picker or explorer.
+- **File operations** (change
+  [074](../plans/changes/074-file-operations.md),
+  [files.md](files.md#file-operations)): `Request::ResolveFileOps` and
+  `Request::FileOp` are blocking jobs, one batch at a time (the editor
+  refuses a second while one runs or waits for servers); the batch job
+  also stats the moved documents' new paths. `Request::WillRenameFiles`
+  goes to the language server tasks; the UI side ends the wait at its
+  deadline in `Lsp::tick`. Answers carry the batch id, so a stale one
+  is dropped.
 - **Parses** (change
   [032](../plans/changes/032-tree-sitter-highlighting.md),
   [syntax.md](syntax.md#parsing)): every Tree-sitter parse is a

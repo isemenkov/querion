@@ -168,6 +168,7 @@ pub struct Editor {
     pub(crate) pickers: PickerState,
     pub(crate) explorer: Option<Explorer>,
     pub(crate) explorer_state: ExplorerState,
+    pub(crate) file_ops: crate::file_ops::FileOps,
     /// The working directory buffer labels are relative to.
     pub(crate) working_dir: PathBuf,
     /// The directory the file picker lists.
@@ -256,6 +257,7 @@ impl Editor {
             pickers: PickerState::default(),
             explorer: None,
             explorer_state: ExplorerState::default(),
+            file_ops: crate::file_ops::FileOps::default(),
             working_dir: PathBuf::new(),
             project_root: PathBuf::new(),
             home: None,
@@ -1587,6 +1589,10 @@ impl Editor {
             return Ok(());
         };
         if let Some(command) = typed::find(line.name) {
+            if !self.command_on(command.name) {
+                let experiment = self.experiments.of_command(command.name).unwrap_or("");
+                return Err(EditorError::ExperimentOff(experiment.to_owned()));
+            }
             typed::check(command, line)?;
             let result = (command.run)(&mut Context::new(self, None, Invocation::new(now)), line);
             return self.after_command(result);
@@ -2023,6 +2029,10 @@ impl Editor {
                     self.recover_key(press);
                     Ok(())
                 }
+                PromptKind::FileQuestion => {
+                    self.file_question_key(press);
+                    Ok(())
+                }
             };
         }
         if self.pending.is_empty()
@@ -2276,6 +2286,7 @@ impl Editor {
             PromptKind::Command
             | PromptKind::Quit { .. }
             | PromptKind::Recover
+            | PromptKind::FileQuestion
             | PromptKind::SurroundTag(_)
             | PromptKind::Rename => None,
         };
@@ -2330,6 +2341,7 @@ impl Editor {
                 let names = typed::typed_commands()
                     .iter()
                     .map(|command| command.name)
+                    .filter(|name| command_on(experiments, name))
                     .chain(
                         registry
                             .iter()
@@ -2392,6 +2404,15 @@ impl Editor {
             }
         }
         Ok(())
+    }
+
+    /// `y` answers yes; any other key but a lone modifier no.
+    fn file_question_key(&mut self, press: &KeyPress) {
+        self.prompt = None;
+        let yes = std::iter::once(press.key)
+            .chain(press.fallback)
+            .any(|key| key.code == KeyCode::Char('y') && key.mods.is_empty());
+        self.answer_file_question(yes);
     }
 
     fn recover_key(&mut self, press: &KeyPress) {

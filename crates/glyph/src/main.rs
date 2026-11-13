@@ -4,6 +4,7 @@ mod clipboard;
 mod config_files;
 mod disk;
 mod file;
+mod file_op;
 mod find;
 mod format;
 mod keys;
@@ -20,6 +21,7 @@ mod recovery;
 mod session;
 #[cfg(test)]
 mod test_dir;
+mod trash;
 mod walk;
 mod workers;
 

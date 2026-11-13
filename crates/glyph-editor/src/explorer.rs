@@ -4,13 +4,14 @@
 //! and their diagnostics.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 
 use glyph_config::{Key, KeyCode, Modifiers};
 
 use crate::editor::Editor;
 use crate::error::EditorError;
+use crate::file_ops::{FileOp, Plan, check_name, extension_start, free_name};
 use crate::input::{KeyPress, has_command_modifier, printable};
 use crate::layout::Axis;
 use crate::line::LineInput;
@@ -37,13 +38,28 @@ pub const EXPLORER_KEYS: &[(&str, &str)] = &[
     ("/", "filter: ret keeps it, esc clears it"),
     ("tab", "search every file below"),
     ("v  A-p", "preview"),
+    ("a", "new file; a name ending in / makes a directory"),
+    (
+        "r  R",
+        "rename, the caret before the extension / at the end",
+    ),
+    ("space  A-a", "mark the row / every row shown"),
+    (
+        "y  x",
+        "take the marked rows, else the row, to copy / to move",
+    ),
+    ("p", "paste what was taken into this directory"),
+    ("d", "trash the marked rows, else the row"),
     ("S-up S-down  S-pageup S-pagedown", "scroll the preview"),
     (".", "hidden and ignored entries"),
     (
         "~  -  _",
         "home, the document's directory, the project root",
     ),
-    ("q  esc  C-c", "close"),
+    (
+        "q  esc  C-c",
+        "close; esc first leaves an edit, a filter, what was taken",
+    ),
 ];
 
 /// The cells of a row: `▸` for a directory, the name, a symlink's
@@ -164,11 +180,50 @@ enum Listing {
     Replacing,
 }
 
-/// Whether row keys or the filter line get the keys.
+/// Whether row keys, the filter line or a row's name get the keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExplorerMode {
     Rows,
     Filter,
+    /// A new entry's or a renamed one's name is typed in its row.
+    Edit,
+}
+
+/// What the row being edited makes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EditKind {
+    Create,
+    Rename {
+        from: PathBuf,
+    },
+    /// A taken entry pasted under another name, its own being taken here.
+    Paste {
+        from: PathBuf,
+        copy: bool,
+    },
+}
+
+/// A name typed in a row, and why it cannot be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RowEdit {
+    input: LineInput,
+    kind: EditKind,
+    error: Option<String>,
+}
+
+/// The row being edited as the explorer draws it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditRow<'a> {
+    pub text: &'a str,
+    /// In chars from the start of `text`.
+    pub cursor: usize,
+    /// The row number: the selected row for a rename, the new row's for
+    /// a new or pasted entry.
+    pub row: usize,
+    /// Whether the row is a new one under the selected row.
+    pub inserted: bool,
+    /// Why the name cannot be used.
+    pub error: Option<&'a str>,
 }
 
 /// What a key asks of the editor.
@@ -187,6 +242,15 @@ enum Step {
     ToggleHidden,
     PreviewLines(isize),
     PreviewPages(isize),
+    Create,
+    Rename { end: bool },
+    Apply,
+    Take { copy: bool },
+    Paste,
+    Delete,
+    Escape,
+    Answer(bool),
+    Edited,
     Other,
 }
 
@@ -222,6 +286,12 @@ pub struct Explorer {
     keep: Option<PathBuf>,
     /// The preview's scroll and the item it is for.
     preview: Option<(usize, isize)>,
+    /// The marked entries and whether each is a directory, kept through
+    /// filters and listings.
+    marks: BTreeMap<PathBuf, bool>,
+    edit: Option<RowEdit>,
+    /// The question the next key answers, shown in the hint row.
+    question: Option<String>,
 }
 
 impl Explorer {
@@ -249,6 +319,183 @@ impl Explorer {
             g: false,
             keep: None,
             preview: None,
+            marks: BTreeMap::new(),
+            edit: None,
+            question: None,
+        }
+    }
+
+    /// Whether the item at `item` is marked.
+    #[must_use]
+    pub fn is_marked(&self, item: usize) -> bool {
+        match self.items.get(item).map(|item| &item.target) {
+            Some(Target::Path(path)) => self.marks.contains_key(path),
+            _ => false,
+        }
+    }
+
+    #[must_use]
+    pub fn marked_count(&self) -> usize {
+        self.marks.len()
+    }
+
+    /// The question the next key answers: `y` for yes.
+    #[must_use]
+    pub fn question(&self) -> Option<&str> {
+        self.question.as_deref()
+    }
+
+    pub(crate) fn set_question(&mut self, question: Option<String>) {
+        self.question = question;
+    }
+
+    /// The row whose name is being typed.
+    #[must_use]
+    pub fn edit_row(&self) -> Option<EditRow<'_>> {
+        let edit = self.edit.as_ref()?;
+        let inserted = !matches!(edit.kind, EditKind::Rename { .. });
+        let row = match (inserted, self.selected()) {
+            (false, Some(row)) => row,
+            (false, None) => return None,
+            (true, Some(row)) => row + 1,
+            (true, None) => 0,
+        };
+        Some(EditRow {
+            text: edit.input.text(),
+            cursor: edit.input.cursor(),
+            row,
+            inserted,
+            error: edit.error.as_deref(),
+        })
+    }
+
+    fn path_of(&self, item: usize) -> Option<&Path> {
+        match &self.items.get(item)?.target {
+            Target::Path(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    /// The marked entries in order, else the selected one, each with
+    /// whether it is a directory.
+    fn chosen(&self) -> Vec<(PathBuf, bool)> {
+        if self.marks.is_empty() {
+            self.selected_path()
+                .map(|(path, dir)| vec![(path.to_path_buf(), dir)])
+                .unwrap_or_default()
+        } else {
+            self.marks
+                .iter()
+                .map(|(path, &dir)| (path.clone(), dir))
+                .collect()
+        }
+    }
+
+    fn toggle_mark(&mut self) {
+        let Some((path, dir)) = self
+            .selected_path()
+            .map(|(path, dir)| (path.to_path_buf(), dir))
+        else {
+            return;
+        };
+        if self.marks.remove(&path).is_none() {
+            self.marks.insert(path, dir);
+        }
+        self.step_by(1);
+    }
+
+    fn mark_all(&mut self) {
+        let shown: Vec<(PathBuf, bool)> = (0..self.len())
+            .filter_map(|n| self.item_of(n))
+            .filter_map(|item| Some((self.path_of(item)?.to_path_buf(), self.is_dir(item))))
+            .collect();
+        if shown.iter().all(|(path, _)| self.marks.contains_key(path)) {
+            for (path, _) in &shown {
+                self.marks.remove(path);
+            }
+        } else {
+            self.marks.extend(shown);
+        }
+    }
+
+    pub(crate) fn clear_marks(&mut self) {
+        self.marks.clear();
+    }
+
+    pub(crate) fn clear_marks_of<'a>(&mut self, paths: impl Iterator<Item = &'a Path>) {
+        for path in paths {
+            self.marks.remove(path);
+        }
+    }
+
+    /// Whether an entry named `name` is listed.
+    fn listed(&self, name: &str) -> Option<bool> {
+        (0..self.items.len()).find_map(|item| {
+            let path = self.path_of(item)?;
+            (path.file_name()? == name).then(|| self.is_dir(item))
+        })
+    }
+
+    fn start_edit(&mut self, kind: EditKind, text: &str, cursor: Option<usize>) {
+        let mut input = LineInput::default();
+        input.set(text.to_owned());
+        if let Some(cursor) = cursor {
+            input.home();
+            for _ in 0..cursor {
+                input.right();
+            }
+        }
+        self.edit = Some(RowEdit {
+            input,
+            kind,
+            error: None,
+        });
+        self.mode = ExplorerMode::Edit;
+        self.check_edit();
+        self.show_selected();
+    }
+
+    fn end_edit(&mut self) {
+        self.edit = None;
+        self.mode = ExplorerMode::Rows;
+        self.show_selected();
+    }
+
+    fn edit_line(&mut self, change: impl FnOnce(&mut LineInput)) {
+        if let Some(edit) = &mut self.edit {
+            change(&mut edit.input);
+        }
+        self.check_edit();
+    }
+
+    /// Checks the typed name against the rules and the listed entries.
+    fn check_edit(&mut self) {
+        let Some(edit) = &self.edit else {
+            return;
+        };
+        let text = edit.input.text().to_owned();
+        let own = match &edit.kind {
+            EditKind::Rename { from } => from.file_name().and_then(|name| name.to_str()),
+            EditKind::Create | EditKind::Paste { .. } => None,
+        }
+        .map(str::to_owned);
+        let error = check_name(&text).err().or_else(|| {
+            if own.as_deref() == Some(text.as_str()) {
+                return None;
+            }
+            let trimmed = text.trim_end_matches('/');
+            let (first, below) = match trimmed.split_once('/') {
+                Some((first, _)) => (first, true),
+                None => (trimmed, false),
+            };
+            match self.listed(first) {
+                Some(_) if !below => Some(format!("{first} already exists")),
+                Some(false) => Some(format!("{first} is not a directory")),
+                _ => None,
+            }
+        });
+        if let Some(edit) = &mut self.edit {
+            edit.error = error;
         }
     }
 
@@ -413,8 +660,13 @@ impl Explorer {
     /// row left out.
     #[must_use]
     pub fn height(&self) -> usize {
+        let inserted = self
+            .edit
+            .as_ref()
+            .is_some_and(|edit| !matches!(edit.kind, EditKind::Rename { .. }));
         self.room
             .saturating_sub(usize::from(self.filter.is_some()))
+            .saturating_sub(usize::from(inserted))
             .max(1)
     }
 
@@ -527,6 +779,8 @@ impl Explorer {
         self.scroll = 0;
         self.keep = keep;
         self.preview = None;
+        self.edit = None;
+        self.question = None;
     }
 
     /// The request listing the directory for the rows.
@@ -550,6 +804,16 @@ impl Explorer {
             .or_else(|| self.keep.take());
         let request = self.list();
         self.listing = Listing::Replacing;
+        request
+    }
+
+    /// Lists the directory again with the selection on `select` once
+    /// listed, or on its path.
+    pub(crate) fn relist_on(&mut self, select: Option<PathBuf>) -> Request {
+        let request = self.relist();
+        if select.is_some() {
+            self.keep = select;
+        }
         request
     }
 
@@ -655,8 +919,10 @@ impl Explorer {
     }
 
     pub(crate) fn insert(&mut self, text: &str) {
-        if self.mode == ExplorerMode::Filter {
-            self.edit_filter(|filter| filter.insert(text));
+        match self.mode {
+            ExplorerMode::Filter => self.edit_filter(|filter| filter.insert(text)),
+            ExplorerMode::Edit => self.edit_line(|line| line.insert(text)),
+            ExplorerMode::Rows => {}
         }
     }
 
@@ -676,6 +942,12 @@ impl Explorer {
         let plain = key.mods.is_empty();
         let was_help = std::mem::take(&mut self.help);
         let g = std::mem::take(&mut self.g);
+        if self.question.is_some() {
+            return Step::Answer(plain && key.code == KeyCode::Char('y'));
+        }
+        if self.mode == ExplorerMode::Edit {
+            return self.edit_key(key);
+        }
         match key.code {
             KeyCode::Char('c') if ctrl => return Step::Close,
             KeyCode::Char('p') if alt => return Step::TogglePreview,
@@ -700,6 +972,7 @@ impl Explorer {
                 return match self.mode {
                     ExplorerMode::Rows => self.row_key(key, was_help, g),
                     ExplorerMode::Filter => self.filter_key(key),
+                    ExplorerMode::Edit => self.edit_key(key),
                 };
             }
         }
@@ -707,12 +980,25 @@ impl Explorer {
     }
 
     fn row_key(&mut self, key: Key, was_help: bool, g: bool) -> Step {
+        if key.mods == Modifiers::ALT && key.code == KeyCode::Char('a') {
+            self.mark_all();
+            return Step::Done;
+        }
         if !key.mods.is_empty() {
             return Step::Other;
         }
         match key.code {
             KeyCode::Esc if self.filter.is_some() => self.clear_filter(),
-            KeyCode::Esc | KeyCode::Char('q') => return Step::Close,
+            KeyCode::Esc => return Step::Escape,
+            KeyCode::Char('q') => return Step::Close,
+            KeyCode::Char(' ') => self.toggle_mark(),
+            KeyCode::Char('a') => return Step::Create,
+            KeyCode::Char('r') => return Step::Rename { end: false },
+            KeyCode::Char('R') => return Step::Rename { end: true },
+            KeyCode::Char('y') => return Step::Take { copy: true },
+            KeyCode::Char('x') => return Step::Take { copy: false },
+            KeyCode::Char('p') => return Step::Paste,
+            KeyCode::Char('d') => return Step::Delete,
             KeyCode::Char('j') => self.step_by(1),
             KeyCode::Char('k') => self.step_by(-1),
             KeyCode::Char('g') if g => self.go_to(0),
@@ -767,6 +1053,30 @@ impl Explorer {
         }
         Step::Done
     }
+
+    /// A key while a row's name is typed: `ret` applies it, `esc` puts
+    /// the row back.
+    fn edit_key(&mut self, key: Key) -> Step {
+        let ctrl = key.mods == Modifiers::CTRL;
+        let plain = key.mods.is_empty();
+        match key.code {
+            KeyCode::Char('c') if ctrl => self.end_edit(),
+            KeyCode::Esc if plain => self.end_edit(),
+            KeyCode::Enter if plain => return Step::Apply,
+            KeyCode::Backspace if plain => self.edit_line(LineInput::backspace),
+            KeyCode::Delete if plain => self.edit_line(LineInput::delete),
+            KeyCode::Left if plain => self.edit_line(LineInput::left),
+            KeyCode::Right if plain => self.edit_line(LineInput::right),
+            KeyCode::Home if plain => self.edit_line(LineInput::home),
+            KeyCode::Char('a') if ctrl => self.edit_line(LineInput::home),
+            KeyCode::End if plain => self.edit_line(LineInput::end),
+            KeyCode::Char('e') if ctrl => self.edit_line(LineInput::end),
+            KeyCode::Char('u') if ctrl => self.edit_line(LineInput::clear_to_start),
+            KeyCode::Char('w') if ctrl => self.edit_line(LineInput::delete_word_back),
+            _ => return Step::Other,
+        }
+        Step::Edited
+    }
 }
 
 fn widen(widths: &mut Vec<usize>, items: &[Item]) {
@@ -813,15 +1123,33 @@ fn first_name(dir: &Path, path: &Path) -> Option<String> {
     }
 }
 
+/// Entries taken with `y` or `x` for a paste.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Taken {
+    /// Each with whether it is a directory.
+    paths: Vec<(PathBuf, bool)>,
+    copy: bool,
+}
+
 /// What the explorer keeps between openings in this run.
 #[derive(Debug, Default)]
 pub(crate) struct ExplorerState {
     hidden: bool,
+    taken: Option<Taken>,
     /// Per project root, the directory left last and the row selected.
     last: HashMap<PathBuf, (PathBuf, Option<PathBuf>)>,
 }
 
 impl Editor {
+    /// The entries taken for a paste and whether they are copied.
+    #[must_use]
+    pub fn explorer_taken(&self) -> Option<(usize, bool)> {
+        self.explorer_state
+            .taken
+            .as_ref()
+            .map(|taken| (taken.paths.len(), taken.copy))
+    }
+
     /// The explorer drawn over the panes, if one is open.
     #[must_use]
     pub const fn explorer(&self) -> Option<&Explorer> {
@@ -1194,11 +1522,12 @@ impl Editor {
         };
         let mut step = explorer.key(press.key);
         if step == Step::Other {
-            if explorer.mode == ExplorerMode::Filter
+            if matches!(explorer.mode, ExplorerMode::Filter | ExplorerMode::Edit)
                 && !has_command_modifier(press.key)
                 && let Some(text) = printable(press.text.as_deref())
             {
                 explorer.insert(text);
+                self.say_edit_error();
                 return Ok(());
             }
             if let Some(fallback) = press.fallback {
@@ -1257,8 +1586,249 @@ impl Editor {
                 let rows = isize::try_from(rows).unwrap_or(isize::MAX);
                 self.scroll_picker_preview(pages.saturating_mul(rows));
             }
+            Step::Create => self.explorer_create(),
+            Step::Rename { end } => self.explorer_rename(end),
+            Step::Apply => self.explorer_apply(),
+            Step::Edited => self.say_edit_error(),
+            Step::Take { copy } => self.explorer_take(copy),
+            Step::Paste => self.explorer_paste(),
+            Step::Delete => self.explorer_delete(),
+            Step::Answer(yes) => self.answer_file_question(yes),
+            Step::Escape => {
+                let marked = self
+                    .explorer
+                    .as_ref()
+                    .is_some_and(|explorer| explorer.marked_count() > 0);
+                if marked || self.explorer_state.taken.is_some() {
+                    self.explorer_state.taken = None;
+                    if let Some(explorer) = &mut self.explorer {
+                        explorer.clear_marks();
+                    }
+                } else {
+                    self.close_explorer();
+                }
+            }
         }
         Ok(())
+    }
+
+    /// The status bar says why the typed name cannot be used.
+    fn say_edit_error(&mut self) {
+        let error = self
+            .explorer
+            .as_ref()
+            .and_then(Explorer::edit_row)
+            .and_then(|row| row.error)
+            .map(str::to_owned);
+        if let Some(error) = error {
+            self.set_message(error);
+        }
+    }
+
+    /// Whether a file operation can start here; says why not.
+    fn explorer_ready(&mut self) -> bool {
+        let Some(explorer) = &self.explorer else {
+            return false;
+        };
+        if explorer.deep() {
+            self.set_message("leave the deep search first");
+            return false;
+        }
+        if self.file_ops_running() {
+            self.set_message("another file operation is running");
+            return false;
+        }
+        true
+    }
+
+    fn explorer_create(&mut self) {
+        if !self.explorer_ready() {
+            return;
+        }
+        if let Some(explorer) = &mut self.explorer {
+            explorer.start_edit(EditKind::Create, "", None);
+        }
+    }
+
+    fn explorer_rename(&mut self, end: bool) {
+        if !self.explorer_ready() {
+            return;
+        }
+        let Some(explorer) = &mut self.explorer else {
+            return;
+        };
+        let Some((path, dir)) = explorer
+            .selected_path()
+            .map(|(path, dir)| (path.to_path_buf(), dir))
+        else {
+            return;
+        };
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            return;
+        };
+        let name = name.to_owned();
+        let cursor = (!end && !dir).then(|| extension_start(&name));
+        explorer.start_edit(EditKind::Rename { from: path }, &name, cursor);
+    }
+
+    /// `ret` in a row edit: the entry is made, renamed or pasted under
+    /// the typed name; a name that cannot be used is refused.
+    fn explorer_apply(&mut self) {
+        let Some(explorer) = &mut self.explorer else {
+            return;
+        };
+        let Some(edit) = explorer.edit.clone() else {
+            return;
+        };
+        if let Some(error) = edit.error {
+            self.set_message(error);
+            return;
+        }
+        let text = edit.input.text().to_owned();
+        let dir = explorer.dir.clone();
+        let trimmed = text.trim_end_matches('/');
+        let target = dir.join(trimmed);
+        let first = trimmed.split('/').next().unwrap_or(trimmed);
+        let select = Some(dir.join(first));
+        let op = match edit.kind {
+            EditKind::Create => FileOp::Create {
+                path: target,
+                dir: text.ends_with('/'),
+            },
+            EditKind::Rename { from } if from == target => {
+                explorer.end_edit();
+                return;
+            }
+            EditKind::Rename { from } if trimmed.contains('/') => FileOp::Move { from, to: target },
+            EditKind::Rename { from } => FileOp::Rename { from, to: target },
+            EditKind::Paste { from, copy: true } => FileOp::Copy { from, to: target },
+            EditKind::Paste { from, copy: false } => FileOp::Move { from, to: target },
+        };
+        explorer.end_edit();
+        self.start_file_ops(Plan {
+            ops: vec![op],
+            select,
+            ..Plan::default()
+        });
+    }
+
+    fn explorer_take(&mut self, copy: bool) {
+        let Some(explorer) = &self.explorer else {
+            return;
+        };
+        let paths = explorer.chosen();
+        if paths.is_empty() {
+            return;
+        }
+        self.explorer_state.taken = Some(Taken { paths, copy });
+    }
+
+    /// Pastes the taken entries into the directory shown: a name taken
+    /// there gets the next free suffix, or for one entry the suffixed
+    /// name to edit first.
+    fn explorer_paste(&mut self) {
+        if !self.explorer_ready() {
+            return;
+        }
+        let Some(taken) = self.explorer_state.taken.clone() else {
+            self.set_message("nothing taken; y or x takes the marked rows");
+            return;
+        };
+        let Some(explorer) = &mut self.explorer else {
+            return;
+        };
+        let dir = explorer.dir.clone();
+        let mut ops = Vec::new();
+        let mut notes = Vec::new();
+        let mut used: Vec<String> = Vec::new();
+        let mut here = Vec::new();
+        for (from, is_dir) in &taken.paths {
+            let is_dir = *is_dir;
+            let Some(name) = from.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if !taken.copy && from.parent() == Some(dir.as_path()) {
+                here.push(name.to_owned());
+                continue;
+            }
+            let busy = |candidate: &str| {
+                explorer.listed(candidate).is_some() || used.iter().any(|used| used == candidate)
+            };
+            let name = if busy(name) {
+                let free = free_name(name, is_dir, busy);
+                if taken.paths.len() == 1 {
+                    explorer.start_edit(
+                        EditKind::Paste {
+                            from: from.clone(),
+                            copy: taken.copy,
+                        },
+                        &free,
+                        Some(extension_start(&free).min(free.chars().count())),
+                    );
+                    self.explorer_state.taken = None;
+                    explorer.clear_marks();
+                    return;
+                }
+                notes.push(format!("{name} as {free}"));
+                free
+            } else {
+                name.to_owned()
+            };
+            used.push(name.clone());
+            let to = dir.join(&name);
+            ops.push(if taken.copy {
+                FileOp::Copy {
+                    from: from.clone(),
+                    to,
+                }
+            } else {
+                FileOp::Move {
+                    from: from.clone(),
+                    to,
+                }
+            });
+        }
+        if ops.is_empty() {
+            if let Some(name) = here.first() {
+                self.set_message(format!("{name} is already here"));
+            }
+            return;
+        }
+        let select = ops.first().map(|op| op.target().to_path_buf());
+        explorer.clear_marks();
+        self.explorer_state.taken = None;
+        self.start_file_ops(Plan {
+            ops,
+            notes,
+            select,
+            ..Plan::default()
+        });
+    }
+
+    /// Asks before trashing the marked rows, else the selected one; the
+    /// row after them is selected once they are gone.
+    fn explorer_delete(&mut self) {
+        if self.file_ops_running() {
+            self.set_message("another file operation is running");
+            return;
+        }
+        let Some(explorer) = &self.explorer else {
+            return;
+        };
+        let paths: Vec<PathBuf> = explorer
+            .chosen()
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        let select = explorer.selected().and_then(|selected| {
+            (selected..explorer.len())
+                .chain((0..selected).rev())
+                .filter_map(|n| explorer.item_of(n))
+                .filter_map(|item| explorer.path_of(item))
+                .find(|path| !paths.iter().any(|gone| path.starts_with(gone)))
+                .map(Path::to_path_buf)
+        });
+        self.ask_trash(paths, select);
     }
 
     /// Closes the explorer and opens `path` in the focused view, or in a
@@ -1306,9 +1876,11 @@ impl Editor {
         let Some(explorer) = &mut self.explorer else {
             return false;
         };
-        let typed = explorer.mode == ExplorerMode::Filter && printable(Some(text)).is_some();
+        let typed = matches!(explorer.mode, ExplorerMode::Filter | ExplorerMode::Edit)
+            && printable(Some(text)).is_some();
         if typed {
             explorer.insert(text);
+            self.say_edit_error();
         }
         typed
     }

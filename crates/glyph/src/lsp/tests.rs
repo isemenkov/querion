@@ -103,6 +103,15 @@ impl Fixture {
                     request @ (Request::Save { .. } | Request::Quit { .. }) => {
                         self.others.push(request);
                     }
+                    Request::ResolveFileOps { op, ops } => {
+                        self.editor
+                            .file_ops_resolved(op, crate::file_op::resolve(ops));
+                    }
+                    Request::WillRenameFiles { op, files } => {
+                        self.lsp
+                            .will_rename(&mut self.editor, op, &files, Instant::now());
+                    }
+                    request @ Request::FileOp { .. } => self.others.push(request),
                     request => self.lsp.request(&mut self.editor, &self.workers, request),
                 }
             }
@@ -1302,4 +1311,153 @@ fn rust_analyzer_goes_to_a_definition_renames_and_formats() {
     fixture.until_within(Duration::from_secs(60), "the format", |f| {
         f.text_of("src/lib.rs").as_deref() == Some(formatted)
     });
+}
+
+const FILE_OPERATIONS: &str = r#"{"positionEncoding":"utf-16","textDocumentSync":2,"workspace":{"fileOperations":{"willRename":{"filters":[{"scheme":"file","pattern":{"glob":"**/*.rs","matches":"file"}}]},"didRename":{"filters":[{"pattern":{"glob":"**/*.rs"}}]},"didCreate":{"filters":[{"pattern":{"glob":"**/*.rs"}}]}}}}"#;
+
+impl Fixture {
+    /// As `new`, the server registering for renames and creations of
+    /// Rust files.
+    fn file_operations(name: &str, rest: &str) -> Self {
+        let caps = r#"{"positionEncoding":"utf-16","textDocumentSync":2}"#;
+        let prelude = PRELUDE.replace(caps, FILE_OPERATIONS);
+        let dir = TestDir::new(name);
+        let script = dir.path().join("server.sh");
+        fs::write(&script, format!("{prelude}{ID}{rest}")).unwrap_or_else(|e| panic!("{e}"));
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mut fixture = Self::with_command(dir, &script.display().to_string());
+        let mut experiments = glyph_config::Experiments::default();
+        assert!(experiments.set("explorer", true));
+        fixture.editor.set_experiments(experiments);
+        fixture
+    }
+
+    fn batch(&self) -> Option<(u64, Vec<FileOp>)> {
+        self.others.iter().find_map(|request| match request {
+            Request::FileOp { op, ops } => Some((*op, ops.clone())),
+            _ => None,
+        })
+    }
+
+    fn received(&self) -> String {
+        self.file("received")
+    }
+}
+
+#[test]
+fn a_rename_edit_lands_before_the_move_and_did_messages_follow_the_filters() {
+    let rest = r#"
+dir=$(dirname "$0")
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received"
+  id_of
+  lib=$(cat "$dir/uri_lib")
+  case "$body" in
+    *'"workspace/willRenameFiles"'*) answer '{"changes":{"'"$lib"'":[{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":5}},"newText":"b"}]}}' ;;
+  esac
+done
+"#;
+    let mut fixture = Fixture::file_operations("lsp-file-ops", rest);
+    fixture.tell("uri_lib", "lib.rs");
+    let lib = fixture.open("lib.rs", "mod a;\n");
+    fs::write(fixture.dir.path().join("a.rs"), "").unwrap_or_else(|e| panic!("{e}"));
+    fixture.open("a.rs", "");
+    fixture.until("the server", |f| {
+        f.ready() && f.lsp.documents.get(&lib).is_some_and(|d| d.open)
+    });
+    fixture
+        .editor
+        .run_typed("exp_explorer_move b.rs", Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    fixture.requests();
+    fixture.until("the move", |f| f.batch().is_some());
+    assert_eq!(fixture.text_of("lib.rs").as_deref(), Some("mod b;\n"));
+    let (op, ops) = fixture.batch().unwrap_or_else(|| panic!("no batch"));
+    let from = fixture.dir.path().join("a.rs");
+    let to = fixture.dir.path().join("b.rs");
+    assert_eq!(
+        ops,
+        [FileOp::Move {
+            from: from.clone(),
+            to: to.clone()
+        }]
+    );
+    let received = fixture.received();
+    let asked = format!(
+        r#""files":[{{"oldUri":"{}","newUri":"{}"}}]"#,
+        fixture.uri("a.rs"),
+        fixture.uri("b.rs")
+    );
+    assert!(
+        received.contains("workspace/willRenameFiles") && received.contains(&asked),
+        "{received}"
+    );
+    let done = vec![
+        FileOp::Move { from, to },
+        FileOp::Create {
+            path: fixture.dir.path().join("notes.md"),
+            dir: false,
+        },
+        FileOp::Create {
+            path: fixture.dir.path().join("x.rs"),
+            dir: false,
+        },
+    ];
+    fixture.editor.file_ops_done(
+        op,
+        glyph_editor::FileOpsOutcome {
+            done: done[..1].to_vec(),
+            ..glyph_editor::FileOpsOutcome::default()
+        },
+    );
+    assert_eq!(
+        fixture.editor.message(),
+        Some("moved a.rs to b.rs, 1 file updated")
+    );
+    fixture.lsp.did_file_ops(&done);
+    fixture.until("the notifications", |f| {
+        let received = f.received();
+        received.contains("workspace/didCreateFiles")
+            && received.contains("workspace/didRenameFiles")
+    });
+    let received = fixture.received();
+    assert!(received.contains("workspace/didRenameFiles"), "{received}");
+    assert!(received.contains(&fixture.uri("x.rs")), "{received}");
+    assert!(!received.contains(&fixture.uri("notes.md")), "{received}");
+}
+
+#[test]
+fn a_server_that_does_not_answer_a_rename_in_time_is_left_behind() {
+    let rest = r#"
+while recv; do :; done
+"#;
+    let mut fixture = Fixture::file_operations("lsp-file-ops-late", rest);
+    let doc = fixture.open("a.rs", "");
+    fixture.until("the server", |f| {
+        f.ready() && f.lsp.documents.get(&doc).is_some_and(|d| d.open)
+    });
+    fixture
+        .editor
+        .run_typed("exp_explorer_move b.rs", Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    fixture.requests();
+    let started = Instant::now();
+    while fixture.batch().is_none() {
+        assert!(started.elapsed() < LIMIT, "no batch");
+        if fixture
+            .lsp
+            .tick(&mut fixture.editor, &fixture.workers, Instant::now())
+        {
+            fixture.requests();
+        }
+        for result in fixture.workers.take() {
+            fixture
+                .lsp
+                .finished(&mut fixture.editor, &fixture.workers, result);
+        }
+        fixture.requests();
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(started.elapsed() >= WILL_RENAME_WAIT - Duration::from_millis(50));
 }

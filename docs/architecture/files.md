@@ -220,6 +220,73 @@ save started on since:
   modified and its next save creates the file.
 - Edited since the check: nothing; the next focus checks again.
 
+## File operations
+
+Change [074](../plans/changes/074-file-operations.md), experiment
+`explorer`. The explorer's keys and the `exp_explorer_move`,
+`exp_explorer_copy`, `exp_explorer_delete` and `exp_explorer_new`
+commands ([editing-model.md](editing-model.md#explorer)) build a batch
+of `glyph_editor::FileOp`s: `Create { path, dir }`, `Rename`, `Copy`,
+`Move { from, to }`, `Trash { path }`, `Remove { path }`. One batch
+runs at a time (`another file operation is running`).
+
+- Its way: `Request::ResolveFileOps` (only for `:` commands: a target
+  that is an existing directory, other than the source, takes the
+  source's name inside it; looked up on a worker), then
+  `Request::WillRenameFiles` when it renames or moves (the servers'
+  edits are applied one after another before anything moves,
+  [lsp.md](lsp.md#file-operations)), then `Request::FileOp`, carried
+  out by `file_op::FileOpJob` on a blocking job and answered with
+  `Editor::file_ops_done(op, FileOpsOutcome)`: the operations done in
+  order, special files a copy left out, and the error that stopped the
+  rest (`moved 2 of 3; cannot move target: permission denied`).
+- Never written over: files with `create_new`, directories with
+  `mkdir`, renames and moves with `renameat2(RENAME_NOREPLACE)`. A file
+  system without it (`EINVAL`, `ENOSYS`, `ENOTSUP`) moves a file with
+  `link` + `unlink` and refuses a directory; plain `rename` is never
+  used. Missing parents of a target are made. A directory into itself
+  or below itself is refused, a move into the directory it is in is
+  said as such.
+- Across file systems (`EXDEV`) a move copies, then removes the source
+  only once the whole copy is made. A copy that fails removes what it
+  made (only entries it created, never one that existed), and a source
+  holding sockets, devices or pipes stays where it is, since the copy
+  cannot carry them.
+- Copies: directories recursively, links as links (never followed,
+  dangling ones too), file permissions kept, data synced; sockets,
+  devices and pipes are left out and named (`skipped 1 special file:
+  sock`).
+- Refused while a save of a document under a source runs (`a.rs is
+  being saved`).
+- Open documents follow on the UI thread: a document at or below a
+  moved path takes its new path through `Editor::set_path` (language,
+  server closed and opened again under the new URI), unsaved text
+  stays unsaved, jumps and marks follow (closed spots too); `Disk`
+  takes the new file's stamp, stat on the worker after the move
+  (renames change `ctime`); the recovery file is written again with the
+  new path; the session writes it next time. A trashed or deleted
+  document reads as [deleted on disk](#changes-on-disk): modified, its
+  stamp gone, the next save makes the file again.
+- The explorer lists its directory again and selects the result.
+
+## Trash
+
+`crates/glyph/src/trash.rs` over the `trash` crate
+([workspace.md](workspace.md#dependencies)), one entry per call so a
+batch knows what was done. The crate picks the home trash
+(`$XDG_DATA_HOME/Trash`, else `~/.local/share/Trash`) or the mount's
+`$topdir/.Trash/$uid` / `.Trash-$uid`, writes the `.trashinfo`
+(percent-encoded `Path`, local-time `DeletionDate`) with `create_new`
+and moves the entry in under a free name (`a.rs`, `a.rs.2`, …). Before
+the call Glyph refuses the root, a mount point (a directory on another
+device than its parent) and the trash itself, and treats a directory
+holding special files whose device differs from the home trash's as
+taken by no trash, since the crate's fallback would copy it across
+file systems. An error about a trash folder rather than the entry
+means no trash takes it: the question `cannot trash <name>: <reason>;
+delete it for good?  y / n` follows, and `y` sends `Remove` for that
+entry and goes on with the rest. Restoring from the trash is not done.
+
 ## Known limits
 
 - The stat-then-rename window: another writer between the check and

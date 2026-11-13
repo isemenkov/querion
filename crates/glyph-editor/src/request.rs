@@ -8,6 +8,7 @@ use glyph_core::{Revision, Rope};
 use glyph_syntax::{Grammar, Tree};
 
 use crate::document::DocumentId;
+use crate::file_ops::FileOp;
 use crate::format::FormatSource;
 use crate::layout::Axis;
 use crate::navigate::GotoKind;
@@ -246,6 +247,28 @@ pub enum Request {
         generation: u64,
         path: PathBuf,
         hidden: bool,
+    },
+    /// The operations of batch `op` with each target that is a directory
+    /// taken as the place in it under the source's name; the answer goes
+    /// to `Editor::file_ops_resolved`.
+    ResolveFileOps {
+        op: u64,
+        ops: Vec<FileOp>,
+    },
+    /// Ask the language servers whose filters match about the renames of
+    /// batch `op`, as `(from, to)`; their edits go to
+    /// `Editor::will_rename_result`, without the servers that did not
+    /// answer in time.
+    WillRenameFiles {
+        op: u64,
+        files: Vec<(PathBuf, PathBuf)>,
+    },
+    /// Carry out batch `op` in order, stopping at the first error, never
+    /// writing over an entry; the outcome goes to `Editor::file_ops_done`
+    /// and the matching language servers hear of what was done.
+    FileOp {
+        op: u64,
+        ops: Vec<FileOp>,
     },
     /// The closed file at `path` for the preview of `picker`'s selected
     /// row; the text goes to `Editor::preview_result` with `picker` and

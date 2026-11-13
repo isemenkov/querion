@@ -40,7 +40,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 18] = [
+const TYPED: [TypedCommand; 22] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -202,6 +202,42 @@ const TYPED: [TypedCommand; 18] = [
         bang: false,
         delimited: false,
         run: picker_resume,
+    },
+    TypedCommand {
+        name: "exp_explorer_move",
+        aliases: &[],
+        doc: "Move or rename the file; into a directory that exists keeping its name, missing parents made.",
+        args: ArgKind::Required("path"),
+        bang: false,
+        delimited: false,
+        run: explorer_move,
+    },
+    TypedCommand {
+        name: "exp_explorer_copy",
+        aliases: &[],
+        doc: "Copy the file as saved on disk; into a directory that exists keeping its name.",
+        args: ArgKind::Required("path"),
+        bang: false,
+        delimited: false,
+        run: explorer_copy,
+    },
+    TypedCommand {
+        name: "exp_explorer_delete",
+        aliases: &[],
+        doc: "Move the file to the trash after a question; the document stays open.",
+        args: ArgKind::None,
+        bang: false,
+        delimited: false,
+        run: explorer_delete,
+    },
+    TypedCommand {
+        name: "exp_explorer_new",
+        aliases: &[],
+        doc: "Create an empty file and open it, or a directory for a path ending in /.",
+        args: ArgKind::Required("path"),
+        bang: false,
+        delimited: false,
+        run: explorer_new,
     },
 ];
 
@@ -398,6 +434,27 @@ fn lsp_restart(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
         return Err(EditorError::NoLanguageServer);
     }
     ctx.request(Request::RestartLanguageServer { document });
+    Ok(())
+}
+
+fn explorer_move(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+    let typed = line.argument.unwrap_or_default();
+    ctx.editor_mut().move_focused_file(typed, false)
+}
+
+fn explorer_copy(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+    let typed = line.argument.unwrap_or_default();
+    ctx.editor_mut().move_focused_file(typed, true)
+}
+
+fn explorer_delete(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().delete_focused_file()
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn explorer_new(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+    let typed = line.argument.unwrap_or_default();
+    ctx.editor_mut().new_file(typed);
     Ok(())
 }
 

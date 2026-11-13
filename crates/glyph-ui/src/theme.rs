@@ -38,6 +38,7 @@ pub struct Theme {
     pub markup_link: Rgba,
     pub signature_active: Rgba,
     pub explorer_dir: Rgba,
+    pub explorer_error: Rgba,
     /// Highlight names such as `function.method` to text colors.
     pub syntax: BTreeMap<String, Rgba>,
 }
@@ -101,6 +102,7 @@ impl Default for Theme {
             markup_link: Rgba::rgb(0x74, 0xc7, 0xec),
             signature_active: Rgba::rgb(0xf9, 0xe2, 0xaf),
             explorer_dir: Rgba::rgb(0xb4, 0xbe, 0xfe),
+            explorer_error: Rgba::rgb(0xf3, 0x8b, 0xa8),
             syntax: BTreeMap::new(),
         }
     }

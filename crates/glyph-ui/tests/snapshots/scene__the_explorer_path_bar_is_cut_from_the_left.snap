@@ -1,6 +1,6 @@
 ---
 source: crates/glyph-ui/tests/scene.rs
-assertion_line: 1220
+assertion_line: 1236
 expression: layer
 ---
 background #1e1e2eff
@@ -14,6 +14,6 @@ layer 0
   text 11..12 at 251.80 30.40 clip 15.00 26.40 270.00 123.20 #bac2deff
     1 "1/1"
   text 12..13 at 23.00 50.40 clip 15.00 50.40 270.00 60.00 #cdd6f4ff
-    0 "x"
+    0 "  x"
   text 13..14 at 23.00 110.40 clip 15.00 26.40 270.00 123.20 #bac2deff
     0 "ret open  h up  / filter  tab…"

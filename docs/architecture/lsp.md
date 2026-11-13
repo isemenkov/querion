@@ -226,12 +226,39 @@ owns no sockets and depends on no Glyph crate; `serde` and
   `try_lock`). Glyph killed with `SIGKILL` runs no hook: servers see
   end of input on stdin ([risks](risks.md)).
 
+## File operations
+
+Change [074](../plans/changes/074-file-operations.md). The client
+announces `workspace.fileOperations` (`willRename`, `didRename`,
+`didCreate`, `didDelete`, no dynamic registration). A server's
+`workspace.fileOperations` filters become `Features::file_operations`
+(`glyph_lsp::file_ops`): scheme `file` or none, a `globset` glob over
+the absolute path with `/` literal (`**`, `{a,b}`, `[!x]`), `matches`
+`file` / `folder`, `ignoreCase`; a glob that does not parse takes
+nothing.
+
+- Before a rename or move (`Request::WillRenameFiles`) every ready
+  server gets `Command::WillRename`; its task sends
+  `workspace/willRenameFiles` with the renames its filters take, or
+  answers at once without any. The UI side waits at most 1 s
+  (`WILL_RENAME_WAIT`, in `Lsp::deadline`); a server that does not
+  answer in time, fails or ends is left behind (logged). Each edit is
+  checked as a rename's (`editor_edit`) and applied before anything
+  moves, so it lands at the old paths as the specification intends;
+  the message adds `, <n> files updated`.
+- After a batch, `Command::FileOps` sends `didRenameFiles`,
+  `didCreateFiles` (a copy counts as a creation) and `didDeleteFiles`
+  (trash counts as delete; a deleted entry is matched as file and
+  folder, being gone) for what each server's filters take.
+- Moved documents are closed on their server and opened under the new
+  URI by `Editor::set_path`.
+
 ## Features
 
 By priority: diagnostics (change 034), hover, completion and signature
 help (change 050), go to, references, formatting, code actions, rename
 (change 051), semantic tokens (on top of Tree-sitter highlights).
-Change annotations, file operations in edits, symbols, call and type
+Change annotations, file operations inside workspace edits, symbols, call and type
 hierarchy, inlay hints and code lens are not done.
 Pull diagnostics, progress, `relatedInformation`, diagnostic tags,
 completion `commitCharacters`, item `command`s and `insertTextMode`

@@ -1,6 +1,7 @@
 use glyph_core::RopeSlice;
 use glyph_core::grapheme::{snap_to_grapheme_next, snap_to_grapheme_prev};
 use glyph_core::position::line_content_len;
+use glyph_editor::explorer::EditRow;
 use glyph_editor::explorer::{EXPLORER_COLUMNS, EXPLORER_HINTS, EXPLORER_KEYS};
 use glyph_editor::picker::{GAP, layout};
 use glyph_editor::{
@@ -46,10 +47,13 @@ impl<'a> Shown<'a> {
             .or_else(|| editor.explorer().map(Self::Explorer))
     }
 
+    /// The rows, a new one being named counted.
     fn len(self) -> usize {
         match self {
             Self::Picker(picker) => picker.len(),
-            Self::Explorer(explorer) => explorer.len(),
+            Self::Explorer(explorer) => {
+                explorer.len() + usize::from(explorer.edit_row().is_some_and(|edit| edit.inserted))
+            }
         }
     }
 
@@ -64,7 +68,10 @@ impl<'a> Shown<'a> {
         match self {
             Self::Picker(picker) => picker.selected(),
             Self::Explorer(explorer) if explorer.help() => None,
-            Self::Explorer(explorer) => explorer.selected(),
+            Self::Explorer(explorer) => explorer
+                .edit_row()
+                .map(|edit| edit.row)
+                .or_else(|| explorer.selected()),
         }
     }
 
@@ -89,6 +96,9 @@ impl<'a> Shown<'a> {
                     .map(|(keys, does)| ((*keys).to_owned(), Some((*does).to_owned())))
                     .collect(),
             );
+        }
+        if explorer.edit_row().is_some() {
+            return None;
         }
         if let Some(error) = explorer.error() {
             return Some(vec![(error.to_owned(), None)]);
@@ -185,8 +195,13 @@ impl Picker {
     /// is wide enough.
     #[allow(clippy::cast_precision_loss)]
     fn geometry(area: Rect, frame: &Frame<'_>, preview: bool) -> Geometry {
+        Self::geometry_with(area, frame, preview, frame.options.picker_hints)
+    }
+
+    /// As `geometry`, with the hint row shown when `hints`.
+    #[allow(clippy::cast_precision_loss)]
+    fn geometry_with(area: Rect, frame: &Frame<'_>, preview: bool, hints: bool) -> Geometry {
         let frame_box = Self::frame_box(area, frame);
-        let hints = frame.options.picker_hints;
         let rows = Self::rows(frame_box, frame.line_height, hints);
         let top = frame_box.y + PADDING.1 + frame.line_height;
         let height = rows as f32 * frame.line_height;
@@ -249,7 +264,8 @@ impl Picker {
     }
 
     fn geometry_for(editor: &Editor, area: Rect, frame: &Frame<'_>) -> Geometry {
-        Self::geometry(area, frame, editor.picker_shows_preview())
+        let hints = frame.options.picker_hints || editor.file_question().is_some();
+        Self::geometry_with(area, frame, editor.picker_shows_preview(), hints)
     }
 
     /// The query's caret bar, before clipping.
@@ -267,6 +283,25 @@ impl Picker {
                 FILTER.chars().count() + explorer.filter_cursor(),
                 frame.line_height,
             ),
+            Shown::Explorer(explorer) if explorer.mode() == ExplorerMode::Edit => {
+                let edit = explorer.edit_row()?;
+                let shown = edit.row.checked_sub(explorer.scroll())?;
+                let geometry = Self::geometry_for(editor, area, frame);
+                let offset = usize::from(explorer.filter().is_some());
+                let line = 2 + offset + shown;
+                let x = shaped
+                    .get(line)?
+                    .carets()
+                    .x(edit_prefix(explorer, geometry.room) + edit.cursor);
+                #[allow(clippy::cast_precision_loss)]
+                let y = geometry.list.y + (offset + shown) as f32 * frame.line_height;
+                return Some(Rect::new(
+                    frame_box.x + PADDING.0 + x,
+                    y,
+                    BAR_WIDTH,
+                    frame.line_height,
+                ));
+            }
             Shown::Explorer(_) => return None,
         };
         let x = shaped.get(line)?.carets().x(chars);
@@ -278,7 +313,7 @@ impl Picker {
         ))
     }
 
-    fn count(shown: Shown<'_>) -> String {
+    fn count(editor: &Editor, shown: Shown<'_>) -> String {
         match shown {
             Shown::Picker(picker) => {
                 let stale = if picker.is_stale() { "…" } else { "" };
@@ -295,8 +330,17 @@ impl Picker {
             Shown::Explorer(explorer) => {
                 let stale = if explorer.is_stale() { "…" } else { "" };
                 let deep = if explorer.deep() { "deep · " } else { "" };
+                let taken = match editor.explorer_taken() {
+                    Some((n, true)) => format!("{n} to copy · "),
+                    Some((n, false)) => format!("{n} to move · "),
+                    None => String::new(),
+                };
+                let marked = match explorer.marked_count() {
+                    0 => String::new(),
+                    n => format!("{n} marked · "),
+                };
                 format!(
-                    "{deep}{}/{}{stale}",
+                    "{taken}{marked}{deep}{}/{}{stale}",
                     explorer.matched(),
                     explorer.items().len()
                 )
@@ -434,7 +478,7 @@ impl Component for Picker {
         if is_empty(geometry.frame_box) {
             return;
         }
-        let count = Self::count(shown);
+        let count = Self::count(editor, shown);
         match shown {
             Shown::Picker(picker) => lines.push(0, &format!("{PROMPT}{}", picker.query())),
             Shown::Explorer(_) => {
@@ -471,32 +515,55 @@ impl Component for Picker {
                     picker.widths(),
                     picker.kind().marks(),
                 ),
-                Shown::Explorer(explorer) => (&EXPLORER_COLUMNS[..], explorer.widths(), false),
+                Shown::Explorer(explorer) => (&EXPLORER_COLUMNS[..], explorer.widths(), true),
             };
             let room = geometry
                 .room
                 .saturating_sub(if marks { MARK.chars().count() } else { 0 });
             let widths = layout(columns, widths, room);
-            for n in shown.scroll()..shown.scroll() + rows {
+            for d in shown.scroll()..shown.scroll() + rows {
+                let edit = match shown {
+                    Shown::Explorer(explorer) => explorer.edit_row(),
+                    Shown::Picker(_) => None,
+                };
+                let n = match edit {
+                    Some(edit) if edit.row == d => {
+                        let Shown::Explorer(explorer) = shown else {
+                            continue;
+                        };
+                        let (text, spans) = edit_text(explorer, &edit, &widths, frame);
+                        lines.push_colored(d, RopeSlice::from(text.as_str()), spans);
+                        continue;
+                    }
+                    Some(edit) if edit.inserted && d > edit.row => d - 1,
+                    _ => d,
+                };
                 let (row, marked) = match shown {
                     Shown::Picker(picker) => (
                         picker.row(n),
                         picker.item_of(n).is_some_and(|item| picker.is_marked(item)),
                     ),
-                    Shown::Explorer(explorer) => (explorer.row(n), false),
+                    Shown::Explorer(explorer) => (
+                        explorer.row(n),
+                        explorer
+                            .item_of(n)
+                            .is_some_and(|item| explorer.is_marked(item)),
+                    ),
                 };
                 let Some((item, indices)) = row else {
                     continue;
                 };
                 let (text, spans) = row_text(item, indices, &widths, columns, marks, marked, frame);
-                lines.push_colored(n, RopeSlice::from(text.as_str()), spans);
+                lines.push_colored(d, RopeSlice::from(text.as_str()), spans);
             }
         }
         let mut index = 0;
         if geometry.hints.is_some() {
             let hints = match shown {
                 Shown::Picker(picker) => picker.kind().hints(),
-                Shown::Explorer(_) => EXPLORER_HINTS.to_owned(),
+                Shown::Explorer(explorer) => explorer
+                    .question()
+                    .map_or_else(|| EXPLORER_HINTS.to_owned(), str::to_owned),
             };
             let room = Picker::cells(geometry.frame_box.width, frame);
             lines.push(index, &cut_right(&hints, room).0);
@@ -713,6 +780,68 @@ impl Component for Picker {
         }
         clipped(Self::caret_rect(editor, area, frame, shaped)?, frame_box)
     }
+}
+
+/// The chars before the name in an edited row: the mark cells, the icon
+/// column and the gap.
+fn edit_prefix(explorer: &Explorer, room: usize) -> usize {
+    let room = room.saturating_sub(MARK.chars().count());
+    let widths = layout(&EXPLORER_COLUMNS, explorer.widths(), room);
+    let icon = widths.first().copied().unwrap_or(0).max(1);
+    MARK.chars().count() + icon + GAP.chars().count()
+}
+
+/// A row whose name is typed: `+` for a new entry or the entry's icon,
+/// then the name; all of it in `explorer-error` while the name cannot be
+/// used.
+fn edit_text(
+    explorer: &Explorer,
+    edit: &EditRow<'_>,
+    widths: &[usize],
+    frame: &Frame<'_>,
+) -> (String, Vec<ColorSpan>) {
+    let icon_width = widths.first().copied().unwrap_or(0).max(1);
+    let icon = if edit.inserted {
+        "+".to_owned()
+    } else {
+        explorer
+            .row(edit.row)
+            .and_then(|(item, _)| item.cells.first())
+            .map_or_else(String::new, |cell| cell.text.to_string())
+    };
+    let mut text = UNMARKED.to_owned();
+    let icon_start = text.len();
+    text.push_str(&icon);
+    let icon_end = text.len();
+    let pad = icon_width.saturating_sub(icon.chars().count());
+    text.extend(std::iter::repeat_n(' ', pad));
+    text.push_str(GAP);
+    let name_start = text.len();
+    text.push_str(edit.text);
+    let mut spans = Vec::new();
+    if edit.error.is_some() {
+        spans.push(ColorSpan {
+            bytes: icon_start..text.len(),
+            color: frame.theme.explorer_error,
+        });
+    } else {
+        let icon_color = if edit.inserted {
+            frame.theme.status_foreground
+        } else {
+            frame.theme.explorer_dir
+        };
+        spans.push(ColorSpan {
+            bytes: icon_start..icon_end,
+            color: icon_color,
+        });
+        if name_start < text.len() {
+            spans.push(ColorSpan {
+                bytes: name_start..text.len(),
+                color: frame.theme.foreground,
+            });
+        }
+    }
+    (text, spans)
 }
 
 /// The list row under `y`, from the top of the rows shown.

@@ -18,7 +18,7 @@ use glyph_editor::completion::TextEdit as ItemEdit;
 use glyph_editor::signature::{Parameter, ParameterLabel, Signature, SignatureHelp};
 use glyph_editor::{
     ActionRow, CompletionItem, CompletionTrigger, Diagnostic, Doc as PopupDoc, DocumentId, Editor,
-    FileEdit, FormatSource, GotoKind, Location as NavLocation, LspEdit, Prepared, Request,
+    FileEdit, FileOp, FormatSource, GotoKind, Location as NavLocation, LspEdit, Prepared, Request,
     ServerFeatures, Severity, SignatureTrigger, TextChange, WHOLE_FILE_LIMIT,
     WorkspaceEdit as EditorEdit,
 };
@@ -214,6 +214,16 @@ enum Command {
         id: Id,
         result: Result<(), String>,
     },
+    /// `workspace/willRenameFiles` for those of `files` the server's
+    /// filters take, answered as `Answer::WillRenamed` with `op`.
+    WillRename {
+        op: u64,
+        files: Vec<(PathBuf, PathBuf)>,
+    },
+    /// The `did*` notifications for what a batch did, filtered as above.
+    FileOps {
+        done: Vec<FileOp>,
+    },
     Shutdown,
 }
 
@@ -272,7 +282,26 @@ pub(crate) enum Answer {
         seq: u64,
         result: Result<ChangeSet, String>,
     },
+    /// `None` when the server has no edit or no file was for it.
+    WillRenamed {
+        op: u64,
+        result: Result<Option<protocol::WorkspaceEdit>, String>,
+    },
 }
+
+/// The servers asked about the renames of a file operation batch and the
+/// edits gathered so far; the batch goes ahead at `deadline` without the
+/// ones that did not answer.
+#[derive(Debug)]
+struct RenameWait {
+    op: u64,
+    left: BTreeSet<ServerKey>,
+    edits: Vec<EditorEdit>,
+    deadline: Instant,
+}
+
+/// How long a server may take to answer `workspace/willRenameFiles`.
+const WILL_RENAME_WAIT: Duration = Duration::from_secs(1);
 
 /// What to do once the editor applied or refused a workspace edit.
 #[derive(Debug)]
@@ -379,6 +408,7 @@ pub(crate) struct Lsp {
     quitting: bool,
     follows: BTreeMap<u64, Follow>,
     next_token: u64,
+    renames: Option<RenameWait>,
 }
 
 impl Lsp {
@@ -803,11 +833,113 @@ impl Lsp {
                 State::Waiting { until } => Some(until),
                 State::Running { .. } | State::Stopped => None,
             })
+            .chain(self.renames.as_ref().map(|wait| wait.deadline))
             .min()
     }
 
+    /// Asks the ready servers about the renames of batch `op`; the
+    /// editor gets their edits once all answered or the wait is over, at
+    /// once when no server runs.
+    pub(crate) fn will_rename(
+        &mut self,
+        editor: &mut Editor,
+        op: u64,
+        files: &[(PathBuf, PathBuf)],
+        now: Instant,
+    ) {
+        if let Some(wait) = self.renames.take() {
+            editor.will_rename_result(wait.op, wait.edits);
+        }
+        let left: BTreeSet<ServerKey> = self
+            .servers
+            .iter()
+            .filter(|(_, server)| matches!(server.state, State::Running { ready: Some(_), .. }))
+            .map(|(key, _)| key.clone())
+            .collect();
+        if left.is_empty() {
+            editor.will_rename_result(op, Vec::new());
+            return;
+        }
+        for key in &left {
+            self.send(
+                key,
+                Command::WillRename {
+                    op,
+                    files: files.to_vec(),
+                },
+            );
+        }
+        self.renames = Some(RenameWait {
+            op,
+            left,
+            edits: Vec::new(),
+            deadline: now + WILL_RENAME_WAIT,
+        });
+    }
+
+    /// A server answered about the renames, or is gone.
+    fn renamed(
+        &mut self,
+        editor: &mut Editor,
+        key: &ServerKey,
+        op: u64,
+        result: Result<Option<protocol::WorkspaceEdit>, String>,
+    ) {
+        let edit = match result {
+            Ok(Some(edit)) => match self.editor_edit(editor, key, edit) {
+                Ok(edit) => Some(edit),
+                Err(message) => {
+                    warn!("{}: rename edit not applied: {message}", key.language);
+                    None
+                }
+            },
+            Ok(None) => None,
+            Err(message) => {
+                warn!("{}: willRenameFiles failed: {message}", key.language);
+                None
+            }
+        };
+        let Some(wait) = self.renames.as_mut().filter(|wait| wait.op == op) else {
+            return;
+        };
+        if !wait.left.remove(key) {
+            return;
+        }
+        wait.edits.extend(edit);
+        if wait.left.is_empty()
+            && let Some(wait) = self.renames.take()
+        {
+            editor.will_rename_result(wait.op, wait.edits);
+        }
+    }
+
+    /// The `did*` notifications of a finished batch to every ready
+    /// server; each keeps those its filters take.
+    pub(crate) fn did_file_ops(&self, done: &[FileOp]) {
+        if done.is_empty() {
+            return;
+        }
+        for (key, server) in &self.servers {
+            if matches!(server.state, State::Running { ready: Some(_), .. }) {
+                self.send(
+                    key,
+                    Command::FileOps {
+                        done: done.to_vec(),
+                    },
+                );
+            }
+        }
+    }
+
     /// Starts the waiting servers whose time has come.
-    pub(crate) fn tick<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, now: Instant)
+    /// Also ends the wait for rename edits past its deadline; true when
+    /// the editor got them.
+    pub(crate) fn tick<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        now: Instant,
+    ) -> bool
     where
         T: From<LspDone> + Send + 'static,
     {
@@ -820,6 +952,17 @@ impl Lsp {
         for key in due {
             self.start(editor, workers, &key);
         }
+        if let Some(wait) = self.renames.take_if(|wait| wait.deadline <= now) {
+            for key in &wait.left {
+                warn!(
+                    "{}: no answer to willRenameFiles in time; moving without its edit",
+                    key.language
+                );
+            }
+            editor.will_rename_result(wait.op, wait.edits);
+            return true;
+        }
+        false
     }
 
     /// Asks every server to shut down; nothing restarts after this.
@@ -1209,6 +1352,7 @@ impl Lsp {
             } => {
                 editor.format_result(document, seq, result, Instant::now());
             }
+            Answer::WillRenamed { op, result } => self.renamed(editor, key, op, result),
             popup => answered(editor, popup),
         }
     }
@@ -1392,6 +1536,9 @@ impl Lsp {
     }
 
     fn ended(&mut self, editor: &mut Editor, key: &ServerKey, ended: &Ended) {
+        if let Some(op) = self.renames.as_ref().map(|wait| wait.op) {
+            self.renamed(editor, key, op, Ok(None));
+        }
         self.forget_documents(editor, key);
         let quitting = self.quitting;
         let Some(server) = self.servers.get_mut(key) else {
@@ -1838,6 +1985,8 @@ struct Asked {
     actions: Option<(u64, Vec<CodeActionItem>)>,
     diagnostics: BTreeMap<String, Vec<(glyph_lsp::Range, RawJson)>>,
     formats: BTreeMap<u64, FormatGroup>,
+    /// `willRenameFiles` requests and the batch each is for.
+    renames: BTreeMap<RequestId, u64>,
 }
 
 impl Asked {
@@ -1878,6 +2027,20 @@ impl Asked {
         encoding: Encoding,
         name: &str,
     ) -> Result<Option<Answer>, Event> {
+        match &event {
+            Event::WillRename { id, .. } | Event::RequestFailed { id, .. }
+                if self.renames.contains_key(id) =>
+            {
+                let op = self.renames.remove(id).unwrap_or_default();
+                let result = match event {
+                    Event::WillRename { edit, .. } => Ok(edit),
+                    Event::RequestFailed { message, .. } => Err(message),
+                    _ => Ok(None),
+                };
+                return Ok(Some(Answer::WillRenamed { op, result }));
+            }
+            _ => {}
+        }
         let id = match &event {
             Event::Hover { id, .. }
             | Event::Completion { id, .. }
@@ -2605,9 +2768,85 @@ fn apply_edit_command(client: &mut Client, command: Command, asked: &mut Asked) 
             return format_group(client, asked, document, seq, text, ids);
         }
         Command::AnswerApplyEdit { id, result } => client.answer_apply_edit(&id, result),
+        Command::WillRename { op, files } => return will_rename(client, asked, op, &files),
+        Command::FileOps { done } => did_file_ops(client, &done),
         _ => {}
     }
     None
+}
+
+/// The renames the server's `willRename` filters take, as URIs.
+fn will_rename(
+    client: &mut Client,
+    asked: &mut Asked,
+    op: u64,
+    files: &[(PathBuf, PathBuf)],
+) -> Option<Answer> {
+    let filters = client.features().file_operations.will_rename.clone();
+    let renames: Vec<protocol::FileRename> = files
+        .iter()
+        .filter(|(from, _)| matches_path(&filters, from, from.is_dir()))
+        .filter_map(|(from, to)| file_rename(from, to))
+        .collect();
+    match client.will_rename_files(renames) {
+        Some(id) => {
+            asked.renames.insert(id, op);
+            None
+        }
+        None => Some(Answer::WillRenamed {
+            op,
+            result: Ok(None),
+        }),
+    }
+}
+
+/// `didCreateFiles`, `didRenameFiles` and `didDeleteFiles` for what the
+/// server's filters take; a deleted entry is matched as file and folder.
+fn did_file_ops(client: &mut Client, done: &[FileOp]) {
+    let operations = client.features().file_operations.clone();
+    let mut created = Vec::new();
+    let mut renamed = Vec::new();
+    let mut deleted = Vec::new();
+    for op in done {
+        match op {
+            FileOp::Create { path, dir } => {
+                if matches_path(&operations.did_create, path, *dir) {
+                    created.extend(glyph_lsp::uri_from_path(path));
+                }
+            }
+            FileOp::Rename { from, to } | FileOp::Move { from, to } => {
+                if matches_path(&operations.did_rename, from, to.is_dir()) {
+                    renamed.extend(file_rename(from, to));
+                }
+            }
+            FileOp::Trash { path } | FileOp::Remove { path } => {
+                let filters = &operations.did_delete;
+                if matches_path(filters, path, false) || matches_path(filters, path, true) {
+                    deleted.extend(glyph_lsp::uri_from_path(path));
+                }
+            }
+            FileOp::Copy { to, .. } => {
+                if matches_path(&operations.did_create, to, to.is_dir()) {
+                    created.extend(glyph_lsp::uri_from_path(to));
+                }
+            }
+        }
+    }
+    client.did_create_files(created);
+    client.did_rename_files(renamed);
+    client.did_delete_files(deleted);
+}
+
+fn matches_path(filters: &[glyph_lsp::FileFilter], path: &Path, dir: bool) -> bool {
+    path.to_str()
+        .is_some_and(|path| glyph_lsp::any_matches(filters, path, dir))
+}
+
+fn file_rename(from: &Path, to: &Path) -> Option<protocol::FileRename> {
+    Some(protocol::FileRename {
+        old_uri: glyph_lsp::uri_from_path(from)?,
+        new_uri: glyph_lsp::uri_from_path(to)?,
+    })
 }
 
 #[cfg(test)]

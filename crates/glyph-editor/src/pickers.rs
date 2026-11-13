@@ -274,24 +274,27 @@ impl Editor {
                     },
                 )
             });
-        let typed = typed::typed_commands().iter().map(|command| {
-            row(
-                format!(":{}", command.name),
-                CommandEntry {
-                    run: Run::Typed {
-                        name: command.name,
-                        needs_argument: matches!(command.args, ArgKind::Required(_)),
+        let typed = typed::typed_commands()
+            .iter()
+            .filter(|command| self.command_on(command.name))
+            .map(|command| {
+                row(
+                    format!(":{}", command.name),
+                    CommandEntry {
+                        run: Run::Typed {
+                            name: command.name,
+                            needs_argument: matches!(command.args, ArgKind::Required(_)),
+                        },
+                        keys: command
+                            .aliases
+                            .iter()
+                            .map(|alias| format!(":{alias}"))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        doc: command.doc,
                     },
-                    keys: command
-                        .aliases
-                        .iter()
-                        .map(|alias| format!(":{alias}"))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    doc: command.doc,
-                },
-            )
-        });
+                )
+            });
         let items: Vec<Item> = registered.chain(typed).collect();
         let front = self
             .recent_commands
@@ -1277,11 +1280,8 @@ impl Editor {
                 name,
                 needs_argument: true,
             } => {
-                self.open_prompt(Prompt::with_input(
-                    PromptKind::Command,
-                    ":",
-                    format!("{name} "),
-                ));
+                let input = self.typed_prefill(name);
+                self.open_prompt(Prompt::with_input(PromptKind::Command, ":", input));
                 Ok(())
             }
         }

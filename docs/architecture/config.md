@@ -97,7 +97,7 @@ Current experiments:
 
 | Experiment | Change | What it does |
 |---|---|---|
-| `explorer` | [073](../plans/changes/073-file-explorer.md) | A file explorer over the panes: one directory at a time, filter, deep search, preview (`exp_explorer`, `exp_explorer_root`, the dashboard row `e` of [090](../plans/changes/090-dashboard-explorer-row.md), [editing-model.md](editing-model.md#explorer)) |
+| `explorer` | [073](../plans/changes/073-file-explorer.md), [074](../plans/changes/074-file-operations.md) | A file explorer over the panes: one directory at a time, filter, deep search, preview (`exp_explorer`, `exp_explorer_root`, the dashboard row `e` of [090](../plans/changes/090-dashboard-explorer-row.md), [editing-model.md](editing-model.md#explorer)); create, rename, copy, move and trash from it and with `:exp_explorer_move`, `:exp_explorer_copy`, `:exp_explorer_delete`, `:exp_explorer_new` |
 
 - `EXPERIMENTS: &[Experiment]` in `glyph-config` lists the known
   experiments: `name` (lower-case letters, digits, `_`) and `about`,
@@ -197,6 +197,7 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `markup-link` | links in hover text and documentation | sapphire `#74c7ec` |
 | `signature-active` | the active parameter in signature help | yellow `#f9e2af` |
 | `explorer-dir` | directory names and `▸` in the file explorer (change [073](../plans/changes/073-file-explorer.md)) | lavender `#b4befe` |
+| `explorer-error` | a file explorer row whose typed name cannot be used (change [074](../plans/changes/074-file-operations.md)) | red `#f38ba8` |
 
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. `glyph_config::Color`

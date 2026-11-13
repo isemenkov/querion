@@ -5,6 +5,7 @@ mod dashboard;
 mod editor;
 mod experimental;
 mod explorer;
+mod file_ops;
 mod files;
 mod indent;
 mod jumps;

@@ -1243,3 +1243,36 @@ fn the_explorer_lists_its_keys_on_question_mark() {
     assert!(layer.contains("next / previous row"), "{layer}");
     assert!(!layer.contains("Cargo.toml"), "{layer}");
 }
+
+#[test]
+fn the_explorer_names_a_new_entry_in_a_row_under_the_selection() {
+    let mut case = explorer(Case::new(CODE, None), "/w", &ENTRIES).keys("j a n e w");
+    let caret = case.caret();
+    assert!(caret.is_some());
+    assert_snapshot!(case.layer(3));
+}
+
+#[test]
+fn the_explorer_draws_a_name_in_use_in_the_error_color() {
+    let mut case = explorer(Case::new(CODE, None), "/w", &ENTRIES).keys("j j R C-u d o c s");
+    assert_eq!(case.editor.message(), Some("docs already exists"));
+    let layer = case.layer(3);
+    assert!(layer.contains("#f38ba8ff"), "{layer}");
+    assert_snapshot!(layer);
+}
+
+#[test]
+fn the_explorer_marks_rows_and_counts_what_is_taken() {
+    let mut case = explorer(Case::new(CODE, None), "/w", &ENTRIES).keys("j space space y space");
+    let layer = case.layer(3);
+    assert!(layer.contains("2 to copy · 3 marked · "), "{layer}");
+    assert_snapshot!(layer);
+}
+
+#[test]
+fn the_explorer_asks_before_trashing_in_the_hint_row() {
+    let mut case = explorer(Case::new(CODE, None), "/w", &ENTRIES).keys("j d");
+    let layer = case.layer(3);
+    assert!(layer.contains("y / n"), "{layer}");
+    assert_snapshot!(layer);
+}

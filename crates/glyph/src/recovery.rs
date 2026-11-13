@@ -470,6 +470,15 @@ impl Recovery {
         }
     }
 
+    /// The documents took a new path: their recovery files are written
+    /// again with it.
+    pub(crate) fn moved(&mut self, documents: impl IntoIterator<Item = DocumentId>) {
+        for document in documents {
+            self.written.remove(&document);
+            self.full.remove(&document);
+        }
+    }
+
     pub(crate) fn shared(&self) -> Option<&Arc<Shared>> {
         self.shared.as_ref()
     }

@@ -61,6 +61,8 @@ pub enum PromptKind {
     /// Whether to restore the documents a crashed session left: `y`
     /// restores, `n` discards, `esc` keeps them for later.
     Recover,
+    /// Whether to delete files: `y` deletes, any other key keeps them.
+    FileQuestion,
     /// The tag of a surround command: its name and attributes.
     SurroundTag(TagAction),
     /// The new name of the symbol `rename_symbol` renames.

@@ -37,6 +37,7 @@ use crate::clipboard::{Clipboard, ClipboardEvent, PASTE_TIMEOUT};
 use crate::config_files::Settings;
 use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
+use crate::file_op::{self, FileOpDone, FileOpJob};
 use crate::find::{FindDone, FindJob, Latest};
 use crate::list_dir::{DirListed, ListDir};
 use crate::logo::{self, Logo};
@@ -285,6 +286,7 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
         markup_link: rgba(colors.markup_link),
         signature_active: rgba(colors.signature_active),
         explorer_dir: rgba(colors.explorer_dir),
+        explorer_error: rgba(colors.explorer_error),
     }
 }
 
@@ -385,6 +387,12 @@ enum Outcome {
     Lsp(LspDone),
     SessionWritten(Result<(), String>),
     Logo(Result<Image, String>),
+    /// A batch's operations with directory targets resolved.
+    FileOpsResolved {
+        op: u64,
+        ops: Vec<glyph_editor::FileOp>,
+    },
+    FileOps(FileOpDone),
 }
 
 impl From<LspDone> for Outcome {
@@ -604,7 +612,102 @@ impl App {
                 self.logo.decoded(result);
                 self.redraw_soon();
             }
+            Outcome::FileOpsResolved { op, ops } => {
+                self.editor.file_ops_resolved(op, ops);
+                self.requests();
+                self.redraw_soon();
+            }
+            Outcome::FileOps(done) => self.file_ops_done(done),
         }
+    }
+
+    /// Looks up the directory targets of a batch on a worker.
+    fn resolve_file_ops(&mut self, op: u64, ops: Vec<glyph_editor::FileOp>) {
+        let unresolved = ops.clone();
+        let started = self.workers.blocking(
+            move || Outcome::FileOpsResolved {
+                op,
+                ops: file_op::resolve(ops),
+            },
+            move |_| Outcome::FileOpsResolved {
+                op,
+                ops: unresolved,
+            },
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+            let failed = glyph_editor::FileOpsOutcome {
+                failed: Some(glyph_editor::FileOpFailure::new(message)),
+                ..glyph_editor::FileOpsOutcome::default()
+            };
+            self.editor.file_ops_done(op, failed);
+        }
+    }
+
+    /// Carries out a batch on a worker, unless a save of a document under
+    /// one of its sources runs.
+    fn start_file_ops(&mut self, op: u64, ops: Vec<glyph_editor::FileOp>) {
+        let docs: Vec<(glyph_editor::DocumentId, PathBuf)> = self
+            .editor
+            .documents()
+            .filter_map(|(id, doc)| Some((id, doc.path()?.to_path_buf())))
+            .collect();
+        let saving = docs
+            .iter()
+            .find(|(id, path)| {
+                self.disk.saving(*id)
+                    && ops
+                        .iter()
+                        .filter_map(glyph_editor::FileOp::source)
+                        .any(|source| path.starts_with(source))
+            })
+            .map(|(_, path)| path.clone());
+        let job = FileOpJob { op, ops, docs };
+        if let Some(path) = saving {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            self.file_ops_done(job.failed(format!("{name} is being saved")));
+            return;
+        }
+        info!("file operations: {:?}", job.ops);
+        let failed = job.clone();
+        let refused = job.clone();
+        let started = self.workers.blocking(
+            move || Outcome::FileOps(job.run()),
+            move |message| Outcome::FileOps(failed.failed(message)),
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+            self.file_ops_done(refused.failed(message));
+        }
+    }
+
+    /// The documents follow a finished batch, with their stamps and
+    /// recovery files, and the language servers hear of it.
+    fn file_ops_done(&mut self, done: FileOpDone) {
+        if let Some(failure) = &done.outcome.failed {
+            warn!("file operation failed: {}", failure.message);
+        }
+        let followed = self.editor.file_ops_done(done.op, done.outcome.clone());
+        for (id, path, stamp) in done.stamps {
+            let there = self
+                .editor
+                .document(id)
+                .is_ok_and(|doc| doc.path() == Some(path.as_path()));
+            if there {
+                self.disk.set_stamp(id, Some(stamp));
+            }
+        }
+        for &id in &followed.removed {
+            self.disk.set_stamp(id, None);
+        }
+        self.recovery
+            .moved(followed.moved.iter().map(|(id, _)| *id));
+        self.recovery.sync(&self.editor, Instant::now(), false);
+        self.lsp.did_file_ops(&done.outcome.done);
+        self.requests();
+        self.redraw_soon();
     }
 
     /// Hands a tree to the editor and starts the document's waiting
@@ -1196,6 +1299,12 @@ impl App {
                 },
                 Request::ScanRecovery => self.scan_recovery(true),
                 Request::Recover { restore } => self.recover(restore),
+                Request::ResolveFileOps { op, ops } => self.resolve_file_ops(op, ops),
+                Request::FileOp { op, ops } => self.start_file_ops(op, ops),
+                Request::WillRenameFiles { op, files } => {
+                    self.lsp
+                        .will_rename(&mut self.editor, op, &files, Instant::now());
+                }
                 request @ (Request::FindAll { .. }
                 | Request::Parse { .. }
                 | Request::ListFiles { .. }
@@ -2137,7 +2246,10 @@ impl ApplicationHandler<Wake> for App {
         self.settle_quit(event_loop);
         self.write_recovery(now);
         self.write_session(now);
-        self.lsp.tick(&mut self.editor, &self.workers, now);
+        if self.lsp.tick(&mut self.editor, &self.workers, now) {
+            self.requests();
+            self.redraw_soon();
+        }
         if self.editor.deadline().is_some_and(|due| due <= now) {
             self.editor.tick(now);
             self.requests();
@@ -2297,6 +2409,7 @@ mod tests {
             markup_link: Color::rgba(28, 0, 0, 28),
             signature_active: Color::rgba(29, 0, 0, 29),
             explorer_dir: Color::rgba(30, 0, 0, 30),
+            explorer_error: Color::rgba(31, 0, 0, 31),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -2331,6 +2444,7 @@ mod tests {
                 markup_link: Rgba::new(28, 0, 0, 28),
                 signature_active: Rgba::new(29, 0, 0, 29),
                 explorer_dir: Rgba::new(30, 0, 0, 30),
+                explorer_error: Rgba::new(31, 0, 0, 31),
                 syntax: BTreeMap::new(),
             }
         );

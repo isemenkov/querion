@@ -185,6 +185,19 @@ pub struct WorkspaceClientCapabilities {
     pub apply_edit: bool,
     pub workspace_edit: WorkspaceEditCapabilities,
     pub execute_command: Empty,
+    pub file_operations: FileOperationsCapabilities,
+}
+
+/// The file operation messages the client sends, registered statically.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(clippy::struct_excessive_bools)]
+pub struct FileOperationsCapabilities {
+    pub dynamic_registration: bool,
+    pub did_create: bool,
+    pub will_rename: bool,
+    pub did_rename: bool,
+    pub did_delete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -419,6 +432,83 @@ pub struct ServerCapabilities {
     pub document_range_formatting_provider: Option<Value>,
     #[serde(default)]
     pub execute_command_provider: Option<ExecuteCommandOptions>,
+    #[serde(default)]
+    pub workspace: Option<WorkspaceServerCapabilities>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceServerCapabilities {
+    #[serde(default)]
+    pub file_operations: Option<FileOperationsOptions>,
+}
+
+/// The file operations a server wants to hear of, each with its filters.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileOperationsOptions {
+    #[serde(default)]
+    pub did_create: Option<FileOperationRegistrationOptions>,
+    #[serde(default)]
+    pub will_rename: Option<FileOperationRegistrationOptions>,
+    #[serde(default)]
+    pub did_rename: Option<FileOperationRegistrationOptions>,
+    #[serde(default)]
+    pub did_delete: Option<FileOperationRegistrationOptions>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+pub struct FileOperationRegistrationOptions {
+    #[serde(default)]
+    pub filters: Vec<FileOperationFilter>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FileOperationFilter {
+    #[serde(default)]
+    pub scheme: Option<String>,
+    pub pattern: FileOperationPattern,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FileOperationPattern {
+    pub glob: String,
+    /// `file` or `folder`; both without it.
+    #[serde(default)]
+    pub matches: Option<String>,
+    #[serde(default)]
+    pub options: Option<FileOperationPatternOptions>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileOperationPatternOptions {
+    #[serde(default)]
+    pub ignore_case: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRename {
+    pub old_uri: String,
+    pub new_uri: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RenameFilesParams {
+    pub files: Vec<FileRename>,
+}
+
+/// One created or deleted file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileUri {
+    pub uri: String,
+}
+
+/// The params of `didCreateFiles` and `didDeleteFiles`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FilesParams {
+    pub files: Vec<FileUri>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -1215,7 +1305,14 @@ pub(crate) fn workspace_json() -> Value {
             "resourceOperations": [],
             "failureHandling": "transactional"
         },
-        "executeCommand": {}
+        "executeCommand": {},
+        "fileOperations": {
+            "dynamicRegistration": false,
+            "didCreate": true,
+            "willRename": true,
+            "didRename": true,
+            "didDelete": true
+        }
     })
 }
 

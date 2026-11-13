@@ -11,7 +11,7 @@ use glyph_editor::{
 use crate::common::{keys, try_keys};
 use crate::picker::{ROOT, editor, file_picker, open};
 
-fn on() -> Editor {
+pub(crate) fn on() -> Editor {
     let mut editor = editor();
     let mut experiments = Experiments::default();
     assert!(experiments.set("explorer", true));
@@ -21,14 +21,14 @@ fn on() -> Editor {
     editor
 }
 
-fn run(editor: &mut Editor, name: &str) {
+pub(crate) fn run(editor: &mut Editor, name: &str) {
     editor
         .run(name, Invocation::new(Instant::now()))
         .unwrap_or_else(|err| panic!("{name}: {err}"));
 }
 
 /// The `ListDir` requests asked for, as `(explorer, generation, dir, hidden)`.
-fn listings(editor: &mut Editor) -> Vec<(PickerId, u64, PathBuf, bool)> {
+pub(crate) fn listings(editor: &mut Editor) -> Vec<(PickerId, u64, PathBuf, bool)> {
     editor
         .take_requests()
         .into_iter()
@@ -45,7 +45,7 @@ fn listings(editor: &mut Editor) -> Vec<(PickerId, u64, PathBuf, bool)> {
 }
 
 /// The one listing asked for.
-fn listing(editor: &mut Editor) -> (PickerId, u64, PathBuf) {
+pub(crate) fn listing(editor: &mut Editor) -> (PickerId, u64, PathBuf) {
     let asked = listings(editor);
     let [(explorer, generation, dir, _)] = asked.as_slice() else {
         panic!("{asked:?}");
@@ -53,7 +53,7 @@ fn listing(editor: &mut Editor) -> (PickerId, u64, PathBuf) {
     (*explorer, *generation, dir.clone())
 }
 
-fn entry(name: &str) -> DirEntry {
+pub(crate) fn entry(name: &str) -> DirEntry {
     let (name, kind) = match name.strip_suffix('/') {
         Some(name) => (name, EntryKind::Dir),
         None => (name, EntryKind::File),
@@ -66,24 +66,24 @@ fn entry(name: &str) -> DirEntry {
 }
 
 /// Answers the listing asked for with `names`, a `/` after a directory's.
-fn answer(editor: &mut Editor, names: &[&str]) -> PathBuf {
+pub(crate) fn answer(editor: &mut Editor, names: &[&str]) -> PathBuf {
     let (explorer, generation, dir) = listing(editor);
     let entries = names.iter().map(|name| entry(name)).collect();
     assert!(editor.explorer_listed(explorer, generation, entries, true));
     dir
 }
 
-fn open_at(editor: &mut Editor, names: &[&str]) -> PathBuf {
+pub(crate) fn open_at(editor: &mut Editor, names: &[&str]) -> PathBuf {
     run(editor, "exp_explorer_root");
     answer(editor, names)
 }
 
-fn explorer(editor: &Editor) -> &Explorer {
+pub(crate) fn explorer(editor: &Editor) -> &Explorer {
     editor.explorer().unwrap_or_else(|| panic!("no explorer"))
 }
 
 /// The names of the rows shown.
-fn names(editor: &Editor) -> Vec<String> {
+pub(crate) fn names(editor: &Editor) -> Vec<String> {
     let explorer = explorer(editor);
     (0..explorer.len())
         .filter_map(|n| explorer.row(n))
@@ -91,7 +91,7 @@ fn names(editor: &Editor) -> Vec<String> {
         .collect()
 }
 
-fn selected_name(editor: &Editor) -> Option<String> {
+pub(crate) fn selected_name(editor: &Editor) -> Option<String> {
     let explorer = explorer(editor);
     let (item, _) = explorer.row(explorer.selected()?)?;
     Some(item.cells[1].text.to_string())

@@ -952,7 +952,10 @@ out of the command palette and of `:` completion, and `Editor::run`
 returns `ExperimentOff`, shown as `<name> is an experimental feature
 that is off`, without running it; that covers a binding, the palette
 and `:exp_…` alike. The default keymap binds no `exp_` command.
-Current: `exp_explorer`, `exp_explorer_root` ([explorer](#explorer)).
+`:` commands named `exp_…` are gated the same way (`ExperimentOff`,
+left out of completion and the palette). Current: `exp_explorer`,
+`exp_explorer_root`, `:exp_explorer_move`, `:exp_explorer_copy`,
+`:exp_explorer_delete`, `:exp_explorer_new` ([explorer](#explorer)).
 
 ## Dashboard
 
@@ -1480,8 +1483,49 @@ being a picker kind.
   directory as `Preview::Dir`, listed by `Request::PreviewDir` into the
   same cache as `PreviewFile::Listing` (names, `/` after a directory's,
   at most 1000).
-- Per run (`ExplorerState`): hidden entries on or off, and per project
-  root the directory left last and its row.
+- Per run (`ExplorerState`): hidden entries on or off, per project
+  root the directory left last and its row, and the entries taken for
+  a paste.
+- File operations (change [074](../plans/changes/074-file-operations.md),
+  [files.md](files.md#file-operations)): `a` adds an empty row under
+  the selection (`+` dimmed) and `r` / `R` make the selected name
+  editable in its row (`ExplorerMode::Edit`, a `LineInput` with the
+  filter's line keys), the caret before the extension (the last `.`
+  not at the start) or at the end. While typing the name is checked
+  (`file_ops::check_name`: not empty, no `.` / `..` / NUL, at most 255
+  bytes a component) and against the listed entries (`<name> already
+  exists`, `<name> is not a directory`); a bad name draws the row in
+  `explorer-error`, says why in the status bar and `ret` is refused. A
+  name ending in `/` makes a directory, a `/` inside goes into
+  subdirectories, missing ones made; a rename with a `/` is a move.
+  `esc` puts the row back.
+- `space` marks the selected row and steps, `A-a` marks every row
+  shown or none (marks are paths, kept through filters and listings;
+  `●` in the two mark cells, `<n> marked ·` before the count). `y` /
+  `x` take the marked rows, else the selected one, to copy / to move
+  (`<n> to copy ·` / `<n> to move ·` in the path bar); `p` pastes them
+  into the directory shown, in order. A taken name in use there gets
+  the next free `<stem> (<n>)<ext>` (`copied 3, lib.rs as lib (1).rs`);
+  with one taken entry the row edit opens on that name first. Marks
+  and taken entries are cleared by the paste.
+- `d` asks in the hint row (shown even with `picker-hints = false`):
+  `trash 2 items: editor.rs, keymap.rs?  y / n` (three names, then
+  `and <n> more`; `<name> has unsaved changes` for a modified open
+  document below them); `y` trashes, any other key keeps them
+  (`nothing deleted`). `a`, `r` and `p` wait for the deep search to be
+  left.
+- `:exp_explorer_move <path>` and `:exp_explorer_copy <path>` move or
+  copy the focused document's file, into a directory that exists
+  keeping its name (also for a path ending in `/`), missing parents
+  made; a copy takes the file as saved (`saving first is needed to
+  copy the changes`). `:exp_explorer_delete` asks the same question in
+  the minibuffer (`PromptKind::FileQuestion`), the document staying
+  open as deleted. `:exp_explorer_new <path>` makes an empty file and
+  opens it, or a directory for a path ending in `/`. Paths resolve
+  against the working directory, `~/` under home; a document without
+  a path says `no file name`. From the palette move and copy open the
+  `:` line holding the document's path relative to the working
+  directory.
 
 | Keys (fixed while open) | Does |
 |---|---|
@@ -1498,7 +1542,13 @@ being a picker kind.
 | `.` | Hidden and ignored entries on / off |
 | `~` / `-` / `_` | Home / the focused document's directory / the project root |
 | `?` | The key list in the rows until the next key |
-| `q` `esc` `C-c` | Close; `esc` clears a kept filter first |
+| `a` | New entry under the selection; a name ending in `/` makes a directory |
+| `r` / `R` | Rename, the caret before the extension / at the end |
+| `space`, `A-a` | Mark the row and step; mark every row shown, or none |
+| `y` / `x` | Take the marked rows, else the row, to copy / to move |
+| `p` | Paste what was taken into this directory |
+| `d` | Trash the marked rows, else the row, after a question |
+| `q` `esc` `C-c` | Close; `esc` first leaves a row edit, then clears a filter, then the taken entries and marks |
 
 Mouse as the picker's: a click selects, a double click is `ret`, the
 wheel scrolls the list or the preview, a click outside closes.

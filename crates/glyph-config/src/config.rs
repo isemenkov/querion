@@ -271,6 +271,8 @@ pub struct Colors {
     pub signature_active: Color,
     /// Directory names in the file explorer.
     pub explorer_dir: Color,
+    /// A file explorer row whose typed name cannot be used.
+    pub explorer_error: Color,
 }
 
 impl Default for Colors {
@@ -306,6 +308,7 @@ impl Default for Colors {
             markup_link: Color::rgb(0x74, 0xc7, 0xec),
             signature_active: Color::rgb(0xf9, 0xe2, 0xaf),
             explorer_dir: Color::rgb(0xb4, 0xbe, 0xfe),
+            explorer_error: Color::rgb(0xf3, 0x8b, 0xa8),
         }
     }
 }
@@ -453,6 +456,7 @@ pub struct UserColors {
     pub markup_link: Option<Color>,
     pub signature_active: Option<Color>,
     pub explorer_dir: Option<Color>,
+    pub explorer_error: Option<Color>,
 }
 
 impl UserColors {
@@ -493,6 +497,7 @@ impl UserColors {
             markup_link: self.markup_link.unwrap_or(below.markup_link),
             signature_active: self.signature_active.unwrap_or(below.signature_active),
             explorer_dir: self.explorer_dir.unwrap_or(below.explorer_dir),
+            explorer_error: self.explorer_error.unwrap_or(below.explorer_error),
         }
     }
 }
@@ -627,7 +632,7 @@ mod tests {
 
     const FILE: &str = "/c/glyph/config.toml";
     const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {

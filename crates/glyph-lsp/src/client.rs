@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::file_ops::FileOperations;
 use crate::framer::frame;
 use crate::protocol::{
     self, CONTENT_MODIFIED, CancelParams, ClientCapabilities, ClientInfo, CompletionCapabilities,
@@ -28,6 +29,9 @@ use crate::protocol::{
     KindSet, LinkCapabilities, Location, PrepareRenameResponse, Range, RawJson,
     RawPublishDiagnostics, ReferenceContext, ReferenceParams, RenameCapabilities, RenameParams,
     WorkspaceClientCapabilities, WorkspaceEdit, WorkspaceEditCapabilities,
+};
+use crate::protocol::{
+    FileOperationsCapabilities, FileRename, FileUri, FilesParams, RenameFilesParams,
 };
 
 /// The code unit positions are counted in, as the server chose it.
@@ -88,6 +92,8 @@ pub struct Features {
     pub commands: Vec<String>,
     pub formatting: bool,
     pub range_formatting: bool,
+    /// The file operations the server hears of.
+    pub file_operations: FileOperations,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -254,6 +260,11 @@ pub enum Event {
         id: RequestId,
         edits: Vec<TextEdit>,
     },
+    /// The answer to `workspace/willRenameFiles`; `None` for null.
+    WillRename {
+        id: RequestId,
+        edit: Option<WorkspaceEdit>,
+    },
     /// `workspace/applyEdit`; answer it with `answer_apply_edit`.
     ApplyEdit {
         id: Id,
@@ -326,6 +337,7 @@ enum Pending {
     ResolveAction,
     Execute,
     Formatting,
+    WillRename,
 }
 
 impl Pending {
@@ -655,6 +667,44 @@ impl Client {
             options,
         };
         Some(self.request(Pending::Formatting, "textDocument/rangeFormatting", &params))
+    }
+
+    /// `workspace/willRenameFiles`; `None` before the handshake or for
+    /// no files.
+    pub fn will_rename_files(&mut self, files: Vec<FileRename>) -> Option<RequestId> {
+        if !self.is_ready() || files.is_empty() {
+            return None;
+        }
+        let params = RenameFilesParams { files };
+        Some(self.request(Pending::WillRename, "workspace/willRenameFiles", &params))
+    }
+
+    pub fn did_rename_files(&mut self, files: Vec<FileRename>) {
+        if files.is_empty() {
+            return;
+        }
+        let params = RenameFilesParams { files };
+        let body = protocol::notification("workspace/didRenameFiles", Some(&params));
+        self.document(body);
+    }
+
+    pub fn did_create_files(&mut self, uris: Vec<String>) {
+        self.files_notification("workspace/didCreateFiles", uris);
+    }
+
+    pub fn did_delete_files(&mut self, uris: Vec<String>) {
+        self.files_notification("workspace/didDeleteFiles", uris);
+    }
+
+    fn files_notification(&mut self, method: &str, uris: Vec<String>) {
+        if uris.is_empty() {
+            return;
+        }
+        let params = FilesParams {
+            files: uris.into_iter().map(|uri| FileUri { uri }).collect(),
+        };
+        let body = protocol::notification(method, Some(&params));
+        self.document(body);
     }
 
     /// Answers a `workspace/applyEdit` given as `Event::ApplyEdit`;
@@ -1071,7 +1121,8 @@ pub fn text_document_capabilities() -> TextDocumentClientCapabilities {
 }
 
 /// What the client offers for the workspace: edits it applies when
-/// asked, all or nothing and without file operations, and commands.
+/// asked, all or nothing and without file operations, commands, and the
+/// file operation messages.
 #[must_use]
 pub fn workspace_capabilities() -> WorkspaceClientCapabilities {
     WorkspaceClientCapabilities {
@@ -1082,6 +1133,13 @@ pub fn workspace_capabilities() -> WorkspaceClientCapabilities {
             failure_handling: "transactional".to_owned(),
         },
         execute_command: Empty {},
+        file_operations: FileOperationsCapabilities {
+            dynamic_registration: false,
+            did_create: true,
+            will_rename: true,
+            did_rename: true,
+            did_delete: true,
+        },
     }
 }
 
@@ -1148,6 +1206,12 @@ fn features_of(capabilities: &ServerCapabilities) -> Features {
             .as_ref()
             .map(|options| options.commands.clone())
             .unwrap_or_default(),
+        file_operations: FileOperations::of(
+            capabilities
+                .workspace
+                .as_ref()
+                .and_then(|workspace| workspace.file_operations.as_ref()),
+        ),
         formatting: offered(capabilities.document_formatting_provider.as_ref()),
         range_formatting: offered(capabilities.document_range_formatting_provider.as_ref()),
         completion: capabilities
@@ -1293,6 +1357,10 @@ fn edit_answer(kind: Pending, id: RequestId, raw: &str) -> Option<Event> {
             Err(err) => failed(&err),
         },
         Pending::Execute => Event::Executed { id },
+        Pending::WillRename => match serde_json::from_str::<Option<WorkspaceEdit>>(raw) {
+            Ok(edit) => Event::WillRename { id, edit },
+            Err(err) => failed(&err),
+        },
         Pending::Formatting => match serde_json::from_str::<Option<Vec<TextEdit>>>(raw) {
             Ok(edits) => Event::Formatting {
                 id,
