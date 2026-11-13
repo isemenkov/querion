@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use glyph_config::{Key, KeyCode, Modifiers};
 
 pub use action::{Action, ActionId, Marks};
+pub(crate) use item::widen;
 pub use item::{Cell, CellStyle, Column, CommandEntry, Cut, GAP, Item, Items, Run, Target, layout};
 pub(crate) use preview::{Cache, clamp_scroll, top};
 pub use preview::{

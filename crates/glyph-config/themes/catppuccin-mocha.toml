@@ -30,6 +30,7 @@ markup-heading = "#89b4fa"
 markup-code = "#fab387"
 markup-link = "#74c7ec"
 signature-active = "#f9e2af"
+explorer-dir = "#b4befe"
 
 [syntax]
 attribute = "#f9e2af"

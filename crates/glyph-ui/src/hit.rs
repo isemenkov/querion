@@ -38,7 +38,11 @@ pub enum Hit {
     Picker {
         row: Option<usize>,
     },
-    /// The picker's preview pane.
+    /// The explorer's box, as `Picker`.
+    Explorer {
+        row: Option<usize>,
+    },
+    /// The picker's or explorer's preview pane.
     PickerPreview,
     /// A popup's box, over the panes.
     Popup,

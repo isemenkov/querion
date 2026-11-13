@@ -20,6 +20,8 @@ pub enum CellStyle {
     Info,
     Hint,
     Mark,
+    /// A directory's name in the explorer.
+    Dir,
 }
 
 /// One cell of a row; the query matches the `matched` cells.

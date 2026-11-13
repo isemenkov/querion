@@ -90,10 +90,14 @@ Since change [043](../plans/changes/043-experimental-features.md), a
 feature still being tried lands off by default behind
 `[experimental] <name> = true`; the rules for adding, changing,
 promoting and removing one are in
-[process.md](../process.md#experimental-features). Current
-experiments: none. The start dashboard of change
-[053](../plans/changes/053-start-dashboard.md) was promoted in change
-[054](../plans/changes/054-dashboard-core.md).
+[process.md](../process.md#experimental-features). The start
+dashboard of change [053](../plans/changes/053-start-dashboard.md) was
+promoted in change [054](../plans/changes/054-dashboard-core.md).
+Current experiments:
+
+| Experiment | Change | What it does |
+|---|---|---|
+| `explorer` | [073](../plans/changes/073-file-explorer.md) | A file explorer over the panes: one directory at a time, filter, deep search, preview (`exp_explorer`, `exp_explorer_root`, [editing-model.md](editing-model.md#explorer)) |
 
 - `EXPERIMENTS: &[Experiment]` in `glyph-config` lists the known
   experiments: `name` (lower-case letters, digits, `_`) and `about`,
@@ -192,6 +196,7 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `markup-code` | code in hover text and documentation (highlighted fences take the syntax colors) | peach `#fab387` |
 | `markup-link` | links in hover text and documentation | sapphire `#74c7ec` |
 | `signature-active` | the active parameter in signature help | yellow `#f9e2af` |
+| `explorer-dir` | directory names and `▸` in the file explorer (change [073](../plans/changes/073-file-explorer.md)) | lavender `#b4befe` |
 
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. `glyph_config::Color`

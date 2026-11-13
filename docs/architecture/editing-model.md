@@ -952,6 +952,7 @@ out of the command palette and of `:` completion, and `Editor::run`
 returns `ExperimentOff`, shown as `<name> is an experimental feature
 that is off`, without running it; that covers a binding, the palette
 and `:exp_…` alike. The default keymap binds no `exp_` command.
+Current: `exp_explorer`, `exp_explorer_root` ([explorer](#explorer)).
 
 ## Dashboard
 
@@ -1431,6 +1432,72 @@ Control keys are also tried through the key's `fallback`. The scroll
 offset keeps the selected row among the rows shown, set from
 `Editor::set_picker_room` (the layout's room, remembered for the next
 picker).
+
+## Explorer
+
+Change [073](../plans/changes/073-file-explorer.md), experiment
+`explorer`, module `glyph_editor::explorer`. `Editor::explorer()` is
+`Option<&Explorer>`: one directory's entries drawn in the picker's box
+([ui.md](ui.md#picker)). It is a third overlay beside prompt and
+picker; at most one of the three is open (opening one closes the
+others), the recovery offer waits for it, and over the start dashboard
+it takes keys first. It reuses the picker's `Items`, cells,
+`picker::rank`, `LineInput`, the file walk and the preview, without
+being a picker kind.
+
+- `exp_explorer` opens the focused document's directory with its row
+  on the document (the working directory for a document without a
+  path); `exp_explorer_root` opens where the explorer was left last
+  under the project root, else the root. Normal and select mode; in
+  insert mode nothing. No default key; `:exp_explorer` and the palette
+  run them.
+- Rows: `Request::ListDir` answers with `DirEntry`s (name, kind, a
+  symlink's target), directories first, each group in natural order
+  (`natural_cmp`: digit runs as numbers, `a2` before `a10`, case
+  folded). Cells `EXPLORER_COLUMNS`: `▸` on a directory
+  (`CellStyle::Dir`), the name (directories in `explorer-dir`), `→
+  target` dimmed for a symlink, `●` open or `●+` modified, `E<n>`
+  `W<n>` diagnostics. On a directory the marks are rolled up from the
+  open documents below it, computed once per listing. No git column
+  until change [056](../plans/changes/056-git-backend.md) lands.
+- Listings are tagged with a generation; an older one is dropped. A
+  listing asked again (`refresh_explorer`: window focus, a save into
+  the directory, `.`) keeps the rows until its first answer, then the
+  selection goes back to its path when still listed.
+- `/` starts the filter: keys edit the `LineInput` as the picker's,
+  ranked by `picker::rank` with path bonuses (`PickerKind::Files`
+  rooted at the directory); `ret` keeps the filter and gives the keys
+  back to the rows, `esc` clears it, `backspace` on an empty filter
+  too. `tab` toggles the deep search: `Request::ListFiles` rooted at
+  the directory under the explorer's own id, its labels relative to
+  it; `h` leaves it.
+- The preview is the picker's (`preview_on`, `picker-preview`, `v` or
+  `A-p`): a file as `Preview::File` / `Preview::Document`, a
+  directory as `Preview::Dir`, listed by `Request::PreviewDir` into the
+  same cache as `PreviewFile::Listing` (names, `/` after a directory's,
+  at most 1000).
+- Per run (`ExplorerState`): hidden entries on or off, and per project
+  root the directory left last and its row.
+
+| Keys (fixed while open) | Does |
+|---|---|
+| `j` `down` `C-n`, `k` `up` `C-p` | Next / previous row, no wrap |
+| `g g` `home`, `G` `end` | First / last row |
+| `C-d` / `C-u`, `pagedown` / `pageup` | Half page / page down, up |
+| `l` `right` `ret` | Enter a directory; open a file and close |
+| `C-v` / `C-s` | Open a file in a new view right of / below the focused one |
+| `h` `left` `backspace` | Up to the parent with the row on the directory left; out of the deep search; nothing at `/` |
+| `/` | Filter |
+| `tab` | Deep search on / off |
+| `v` `A-p` | Preview on / off |
+| `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview |
+| `.` | Hidden and ignored entries on / off |
+| `~` / `-` / `_` | Home / the focused document's directory / the project root |
+| `?` | The key list in the rows until the next key |
+| `q` `esc` `C-c` | Close; `esc` clears a kept filter first |
+
+Mouse as the picker's: a click selects, a double click is `ret`, the
+wheel scrolls the list or the preview, a click outside closes.
 
 ## Search
 

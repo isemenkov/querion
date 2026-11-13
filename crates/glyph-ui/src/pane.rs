@@ -216,6 +216,7 @@ impl Component for EditorPane {
             || editor.focused() != self.view
             || editor.prompt().is_some()
             || editor.picker().is_some()
+            || editor.explorer().is_some()
             || is_empty(area)
         {
             return None;

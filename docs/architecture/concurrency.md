@@ -107,6 +107,18 @@ The terminal blueprint's `tokio` is not used.
   one not the newest asked. A panic after the text answer delivers a
   stopped parse, before it the `cannot read the file` message.
   `nucleo`'s own thread pool is not used.
+- **Explorer** (change [073](../plans/changes/073-file-explorer.md)):
+  `Request::ListDir` is a blocking job (`list_dir::ListDir`) reading
+  one directory with `ignore`'s `WalkBuilder` at depth 1 (the file
+  picker's filters unless hidden entries are on), a `metadata` and
+  `read_link` per symlink, sorted, then delivered in chunks of 512, the
+  last as the job's result. Each runs on its own; the editor drops
+  answers of an older generation or a closed explorer. The deep search
+  is a `Request::ListFiles` walk under the explorer's id, stopped like
+  the picker's (`Editor::listing_id`). `Request::PreviewDir` rides the
+  preview's `Latest<PreviewJob>` (`PreviewWork::List`), so a directory
+  preview and a file preview never run together; the preview stop
+  follows `Editor::overlay_id`, the open picker or explorer.
 - **Parses** (change
   [032](../plans/changes/032-tree-sitter-highlighting.md),
   [syntax.md](syntax.md#parsing)): every Tree-sitter parse is a

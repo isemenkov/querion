@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use glyph_config::{Color, Colors, Config, LineNumbers, TabBar};
 use glyph_editor::{
-    CompletionSettings, Editor, EditorError, Keymap, Mode, PasteError, Picker, PickerId, Place,
-    PreviewFile, PromptKind, Request, SelectionTarget, Unit, Workspace, grapheme_column,
+    CompletionSettings, Editor, EditorError, ExplorerMode, Keymap, Mode, PasteError, PickerId,
+    Place, PreviewFile, PromptKind, Request, SelectionTarget, Unit, Workspace, grapheme_column,
 };
 use glyph_render::{
     Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
@@ -38,6 +38,7 @@ use crate::config_files::Settings;
 use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
 use crate::find::{FindDone, FindJob, Latest};
+use crate::list_dir::{DirListed, ListDir};
 use crate::logo::{self, Logo};
 use crate::lsp::{Groups, Lsp, LspDone};
 use crate::mouse::{self, Held, Pointer};
@@ -283,6 +284,7 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
         markup_code: rgba(colors.markup_code),
         markup_link: rgba(colors.markup_link),
         signature_active: rgba(colors.signature_active),
+        explorer_dir: rgba(colors.explorer_dir),
     }
 }
 
@@ -376,6 +378,7 @@ enum Outcome {
     Restored(Restored),
     Found(FindDone),
     Listed(Listed),
+    DirListed(DirListed),
     Ranked(RankDone),
     Previewed(PreviewDone),
     Parsed(ParseDone),
@@ -583,6 +586,7 @@ impl App {
             }
             Outcome::Found(done) => self.found(done),
             Outcome::Listed(listed) => self.listed(listed),
+            Outcome::DirListed(listed) => self.dir_listed(listed),
             Outcome::Ranked(done) => self.ranked(done),
             Outcome::Previewed(done) => self.previewed(done),
             Outcome::Parsed(done) => self.parsed(done),
@@ -732,6 +736,49 @@ impl App {
         self.check_walk();
     }
 
+    /// Hands a directory's entries to the explorer.
+    fn dir_listed(&mut self, listed: DirListed) {
+        let taken = match listed {
+            DirListed::Chunk {
+                explorer,
+                generation,
+                entries,
+                done,
+            } => self
+                .editor
+                .explorer_listed(explorer, generation, entries, done),
+            DirListed::Failed {
+                explorer,
+                generation,
+                message,
+            } => self
+                .editor
+                .explorer_list_failed(explorer, generation, &message),
+        };
+        if taken {
+            self.requests();
+            self.redraw_soon();
+        }
+    }
+
+    /// Lists a directory for the explorer on a worker.
+    fn start_list_dir(&mut self, job: ListDir) {
+        let failed = job.clone();
+        let refused = job.clone();
+        let spawner = self.workers.spawner();
+        let started = self.workers.blocking(
+            move || {
+                let last = job.run(|chunk| spawner.deliver(Outcome::DirListed(chunk)));
+                Outcome::DirListed(last)
+            },
+            move |message| Outcome::DirListed(failed.failed(message)),
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+            self.dir_listed(refused.failed(message));
+        }
+    }
+
     /// Hands a ranking to the picker and starts the waiting one.
     fn ranked(&mut self, done: RankDone) {
         if let Some(ranked) = done.ranked
@@ -825,10 +872,11 @@ impl App {
     /// Stops the file listing and the preview parse once the open picker
     /// is no longer their own.
     fn check_walk(&mut self) {
-        let open = self.editor.picker().map(Picker::id);
-        if let Some((_, stop)) = self.walk.take_if(|(picker, _)| Some(*picker) != open) {
+        let listing = self.editor.listing_id();
+        if let Some((_, stop)) = self.walk.take_if(|(picker, _)| Some(*picker) != listing) {
             stop.store(true, Ordering::Relaxed);
         }
+        let open = self.editor.overlay_id();
         if self
             .preview_stop
             .0
@@ -1151,8 +1199,10 @@ impl App {
                 request @ (Request::FindAll { .. }
                 | Request::Parse { .. }
                 | Request::ListFiles { .. }
+                | Request::ListDir { .. }
                 | Request::RankPicker { .. }
                 | Request::Preview { .. }
+                | Request::PreviewDir { .. }
                 | Request::PreviewColors { .. }) => self.job(request),
                 request => {
                     self.lsp.request(&mut self.editor, &self.workers, request);
@@ -1202,6 +1252,23 @@ impl App {
                 }
             }
             Request::ListFiles { picker, root } => self.start_walk(picker, root),
+            Request::ListDir {
+                explorer,
+                generation,
+                dir,
+                hidden,
+            } => self.start_list_dir(ListDir::new(explorer, generation, dir, hidden)),
+            Request::PreviewDir {
+                picker,
+                generation,
+                path,
+                hidden,
+            } => self.request_preview(PreviewJob {
+                picker,
+                generation,
+                path,
+                work: PreviewWork::List { hidden },
+            }),
             Request::RankPicker {
                 picker,
                 generation,
@@ -1681,6 +1748,17 @@ impl App {
             };
             return self.report(result);
         }
+        if self.editor.explorer().is_some() {
+            let result = match hit {
+                Hit::Explorer { row: Some(row) } => self.editor.click_explorer(row, count),
+                Hit::Explorer { row: None } | Hit::PickerPreview => Ok(false),
+                _ => {
+                    self.editor.close_explorer();
+                    Ok(true)
+                }
+            };
+            return self.report(result);
+        }
         let kind = mouse::click_kind(self.modifiers);
         let (result, held) = match hit {
             Hit::Text { view, pos } => (
@@ -1705,6 +1783,7 @@ impl App {
             Hit::Dashboard { row: Some(row) } => (self.editor.click_dashboard(row, now), None),
             Hit::Minibuffer
             | Hit::Picker { .. }
+            | Hit::Explorer { .. }
             | Hit::PickerPreview
             | Hit::Popup
             | Hit::Dashboard { row: None }
@@ -1730,7 +1809,7 @@ impl App {
                 self.popup_wheel(delta, now);
                 return;
             }
-            hit @ (Hit::Picker { .. } | Hit::PickerPreview) => {
+            hit @ (Hit::Picker { .. } | Hit::Explorer { .. } | Hit::PickerPreview) => {
                 self.picker_wheel(delta, hit == Hit::PickerPreview, now);
                 return;
             }
@@ -1822,8 +1901,14 @@ impl App {
                 PromptKind::Command | PromptKind::Search(_) | PromptKind::SurroundTag(_)
             )
         });
-        let allowed =
-            self.editor.mode() == Mode::Insert || prompting || self.editor.picker().is_some();
+        let filtering = self
+            .editor
+            .explorer()
+            .is_some_and(|explorer| explorer.mode() == ExplorerMode::Filter);
+        let allowed = self.editor.mode() == Mode::Insert
+            || prompting
+            || filtering
+            || self.editor.picker().is_some();
         if allowed != self.ime.allowed {
             running.window.set_ime_allowed(allowed);
             self.ime = ImeState {
@@ -2030,6 +2115,8 @@ impl ApplicationHandler<Wake> for App {
                 debug!("window focused {focused}");
                 if focused {
                     self.check_files();
+                    self.editor.refresh_explorer();
+                    self.requests();
                 }
             }
             _ => {}
@@ -2209,6 +2296,7 @@ mod tests {
             markup_code: Color::rgba(27, 0, 0, 27),
             markup_link: Color::rgba(28, 0, 0, 28),
             signature_active: Color::rgba(29, 0, 0, 29),
+            explorer_dir: Color::rgba(30, 0, 0, 30),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -2242,6 +2330,7 @@ mod tests {
                 markup_code: Rgba::new(27, 0, 0, 27),
                 markup_link: Rgba::new(28, 0, 0, 28),
                 signature_active: Rgba::new(29, 0, 0, 29),
+                explorer_dir: Rgba::new(30, 0, 0, 30),
                 syntax: BTreeMap::new(),
             }
         );

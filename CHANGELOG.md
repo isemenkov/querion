@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.5] - 2026-11-13 (untagged)
+
+### Added
+
+- **Experimental:** with `[experimental] explorer = true`,
+  `exp_explorer` and `exp_explorer_root` open a file explorer over the
+  panes: one directory at a time, `/` to filter, `tab` to search below
+  it, `v` to preview, marks for open files and diagnostics. The
+  `explorer-dir` color draws its directories.
+
 ## [0.4.4] - 2026-11-13 (untagged)
 
 ### Added

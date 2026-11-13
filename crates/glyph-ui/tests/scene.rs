@@ -1072,3 +1072,174 @@ fn dashboard_projects_after_the_folder_icon() {
     let mut case = Case::dashboard((400.0, 300.0), &PROJECTS).icons();
     assert_snapshot!(versionless(&mut case));
 }
+
+/// The explorer opened on `dir` as the project root, its listing
+/// answered with `names` (a `/` after a directory's).
+fn explorer(case: Case, dir: &str, names: &[&str]) -> Case {
+    let mut case = case.with_picker();
+    let mut experiments = glyph_config::Experiments::default();
+    assert!(experiments.set("explorer", true));
+    case.editor.set_experiments(experiments);
+    case.editor.set_home(Some("/home/u".into()));
+    case.editor.set_directories(dir.into(), dir.into());
+    case.editor
+        .run(
+            "exp_explorer_root",
+            glyph_editor::Invocation::new(Instant::now()),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    list_dir(case, names)
+}
+
+/// The newest listing the explorer asked for answered with `names`.
+fn list_dir(mut case: Case, names: &[&str]) -> Case {
+    let asked = case
+        .editor
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::ListDir {
+                explorer,
+                generation,
+                ..
+            } => Some((explorer, generation)),
+            _ => None,
+        })
+        .next_back();
+    let Some((id, generation)) = asked else {
+        panic!("no ListDir");
+    };
+    let entries = names
+        .iter()
+        .map(|name| {
+            let (name, kind) = match name.strip_suffix('/') {
+                Some(name) => (name, glyph_editor::EntryKind::Dir),
+                None => (*name, glyph_editor::EntryKind::File),
+            };
+            glyph_editor::DirEntry {
+                name: name.to_owned(),
+                kind,
+                link: (name == "link").then(|| "../target".to_owned()),
+            }
+        })
+        .collect();
+    assert!(case.editor.explorer_listed(id, generation, entries, true));
+    case
+}
+
+const ENTRIES: [&str; 5] = ["crates/", "docs/", "Cargo.toml", "link", "README.md"];
+
+#[test]
+fn the_explorer_lists_directories_first_under_its_path_bar() {
+    let mut case = explorer(Case::new(CODE, None), "/home/u/code/glyph", &ENTRIES).keys("j");
+    assert_snapshot!(case.layer(3));
+    assert_eq!(
+        case.hit((200.0, 75.0)),
+        glyph_ui::Hit::Explorer { row: Some(1) }
+    );
+    assert_eq!(
+        case.hit((200.0, 35.0)),
+        glyph_ui::Hit::Explorer { row: None }
+    );
+}
+
+#[test]
+fn the_explorer_filter_row_shows_under_the_path_bar() {
+    let case = explorer(Case::new(CODE, None), "/home/u/code/glyph", &ENTRIES).keys("/");
+    let mut case = rank_query(case, "rs");
+    assert!(case.caret().is_some());
+    assert_snapshot!(case.layer(3));
+}
+
+#[test]
+fn the_explorer_deep_search_counts_every_file_below() {
+    let mut case = explorer(Case::new(CODE, None), "/w", &ENTRIES).keys("tab");
+    let picker = case
+        .editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::ListFiles { picker, .. } => Some(picker),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no ListFiles"));
+    let labels = ["crates/a.rs", "docs/b.md"].map(str::to_owned).to_vec();
+    assert!(case.editor.picker_items(picker, labels, true));
+    let layer = case.layer(3);
+    assert!(layer.contains("deep · 2/2"), "{layer}");
+    assert_snapshot!(layer);
+}
+
+#[test]
+fn the_explorer_previews_the_selected_directory() {
+    let mut case = explorer(
+        Case::sized(CODE, None, (1000.0, 300.0)),
+        "/w",
+        &["src/", "a.rs"],
+    );
+    case.scene(true);
+    let asked = case
+        .editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::PreviewDir {
+                picker,
+                generation,
+                path,
+                ..
+            } => Some((picker, generation, path)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no PreviewDir"));
+    let listing = glyph_editor::PreviewFile::Listing("lib.rs\nmain.rs\n".to_owned());
+    assert!(
+        case.editor
+            .preview_result(asked.0, asked.1, asked.2, listing)
+    );
+    assert_snapshot!(case.layer(3));
+}
+
+#[test]
+fn the_explorer_says_when_a_directory_is_empty_or_unreadable() {
+    let mut case = explorer(Case::new(CODE, None), "/w", &[]);
+    let layer = case.layer(3);
+    assert!(layer.contains("empty"), "{layer}");
+    let mut case = case.keys("_");
+    let (id, generation) = case
+        .editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::ListDir {
+                explorer,
+                generation,
+                ..
+            } => Some((explorer, generation)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no ListDir"));
+    assert!(
+        case.editor
+            .explorer_list_failed(id, generation, "Permission denied")
+    );
+    assert_snapshot!(case.layer(3));
+}
+
+#[test]
+fn the_explorer_path_bar_is_cut_from_the_left() {
+    let dir = "/home/u/projects/a-long-directory-name/with/many/nested/levels/inside";
+    let mut case = explorer(Case::sized(CODE, None, (300.0, 200.0)), dir, &["x"]);
+    let layer = case.layer(3);
+    assert!(layer.contains("…"), "{layer}");
+    assert!(layer.contains("inside"), "{layer}");
+    assert_snapshot!(layer);
+}
+
+#[test]
+fn the_explorer_lists_its_keys_on_question_mark() {
+    let mut case = explorer(Case::new(CODE, None), "/w", &ENTRIES).keys("?");
+    let layer = case.layer(3);
+    assert!(layer.contains("next / previous row"), "{layer}");
+    assert!(!layer.contains("Cargo.toml"), "{layer}");
+}

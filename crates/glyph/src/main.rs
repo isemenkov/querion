@@ -7,6 +7,7 @@ mod file;
 mod find;
 mod format;
 mod keys;
+mod list_dir;
 mod log_file;
 mod logo;
 mod lsp;

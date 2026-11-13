@@ -25,6 +25,7 @@ use crate::document::{
     Document, DocumentId, Encoding, FileText, WHOLE_FILE_LIMIT, detect_line_ending,
 };
 use crate::error::EditorError;
+use crate::explorer::{Explorer, ExplorerState};
 use crate::indent::IndentUnit;
 use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::jump::{self, Marks, Spot, Where};
@@ -165,12 +166,14 @@ pub struct Editor {
     /// The picker rows the layout has room for.
     pub(crate) picker_height: usize,
     pub(crate) pickers: PickerState,
+    pub(crate) explorer: Option<Explorer>,
+    pub(crate) explorer_state: ExplorerState,
     /// The working directory buffer labels are relative to.
     pub(crate) working_dir: PathBuf,
     /// The directory the file picker lists.
     pub(crate) project_root: PathBuf,
     /// Shown as `~` in project labels.
-    home: Option<PathBuf>,
+    pub(crate) home: Option<PathBuf>,
     pub(crate) projects: RunProjects,
     /// Roots whose directory was gone when the list was read.
     pub(crate) hidden_projects: BTreeSet<PathBuf>,
@@ -251,6 +254,8 @@ impl Editor {
             next_picker: 1,
             picker_height: 0,
             pickers: PickerState::default(),
+            explorer: None,
+            explorer_state: ExplorerState::default(),
             working_dir: PathBuf::new(),
             project_root: PathBuf::new(),
             home: None,
@@ -1121,6 +1126,9 @@ impl Editor {
             self.flush_changes(document);
             self.requests.push(Request::DidSave { document });
         }
+        if let Some(path) = self.documents[&document].path().map(Path::to_path_buf) {
+            self.refresh_explorer_for(&path);
+        }
         Ok(())
     }
 
@@ -1223,6 +1231,7 @@ impl Editor {
     pub(crate) fn open_prompt(&mut self, prompt: Prompt) {
         self.end_preview();
         self.picker = None;
+        self.close_explorer_for_overlay();
         self.prompt = Some(prompt);
         self.message = None;
         self.pending.clear();
@@ -1502,6 +1511,7 @@ impl Editor {
     pub(crate) fn open_offer(&mut self) {
         if self.prompt.is_none()
             && self.picker.is_none()
+            && self.explorer.is_none()
             && let Some(question) = self.offer.take()
         {
             self.open_prompt(Prompt::new(PromptKind::Recover, question));
@@ -1997,6 +2007,10 @@ impl Editor {
         if self.picker.is_some() {
             self.close_popups();
             return self.picker_key(press, now);
+        }
+        if self.explorer.is_some() {
+            self.close_popups();
+            return self.explorer_key(press);
         }
         if let Some(kind) = self.prompt.as_ref().map(|prompt| prompt.kind().clone()) {
             return match kind {
@@ -2503,6 +2517,9 @@ impl Editor {
             }
             return Ok(typed);
         }
+        if self.explorer.is_some() {
+            return Ok(self.explorer_text(text));
+        }
         if let Some(prompt) = &mut self.prompt {
             let line = matches!(
                 prompt.kind(),
@@ -2786,6 +2803,7 @@ impl Editor {
         self.queue_parses();
         self.queue_find_all();
         self.queue_ranking();
+        self.queue_explorer_ranking();
         self.note_visit();
         self.queue_preview();
         let synced: Vec<DocumentId> = self

@@ -39,7 +39,7 @@ pub(crate) enum Placement {
     Replace,
 }
 
-const BUILTIN: [Command; 50] = [
+const BUILTIN: [Command; 52] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -219,6 +219,16 @@ const BUILTIN: [Command; 50] = [
         name: "picker_resume",
         doc: "Open the last closed picker again with its query, selection and marks.",
         run: picker_resume,
+    },
+    Command {
+        name: "exp_explorer",
+        doc: "Browse the focused document's directory in the file explorer.",
+        run: exp_explorer,
+    },
+    Command {
+        name: "exp_explorer_root",
+        doc: "Browse the project in the file explorer, where it was left last.",
+        run: exp_explorer_root,
     },
     Command {
         name: "dashboard",
@@ -1091,6 +1101,18 @@ fn project_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 #[allow(clippy::unnecessary_wraps)]
 fn picker_resume(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().resume_picker();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn exp_explorer(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().explorer_here();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn exp_explorer_root(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().explorer_root();
     Ok(())
 }
 

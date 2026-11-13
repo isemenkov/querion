@@ -228,6 +228,25 @@ pub enum Request {
         kind: PickerKind,
         items: Items,
     },
+    /// The entries of `dir` for the explorer `explorer`, sorted with
+    /// `explorer::sort_entries`, hidden and ignored ones left out unless
+    /// `hidden`; the answers go to `Editor::explorer_listed` and
+    /// `Editor::explorer_list_failed` with `explorer` and `generation`.
+    ListDir {
+        explorer: PickerId,
+        generation: u64,
+        dir: PathBuf,
+        hidden: bool,
+    },
+    /// The entries of the directory `path` for the explorer's preview,
+    /// one name per line; the answer goes to `Editor::preview_result` as
+    /// `PreviewFile::Listing`.
+    PreviewDir {
+        picker: PickerId,
+        generation: u64,
+        path: PathBuf,
+        hidden: bool,
+    },
     /// The closed file at `path` for the preview of `picker`'s selected
     /// row; the text goes to `Editor::preview_result` with `picker` and
     /// `generation` and, when `wants_colors` says so, its parse with

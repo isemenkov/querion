@@ -1,0 +1,20 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+assertion_line: 1160
+expression: layer
+---
+background #1e1e2eff
+layer 0
+  under 20.00 26.40 360.00 123.20 #181825ff
+  under 20.00 50.40 360.00 20.00 #9399b240
+  text 10..11 at 28.00 30.40 clip 20.00 26.40 260.00 123.20 #cdd6f4ff
+    0 "/ › w"
+      0..6 #bac2deff
+      6..7 #cdd6f4ff
+  text 11..12 at 288.00 30.40 clip 20.00 26.40 360.00 123.20 #bac2deff
+    1 "deep · 2/2"
+  text 12..14 at 28.00 50.40 clip 20.00 50.40 360.00 60.00 #cdd6f4ff
+    0 "crates/a.rs"
+    1 "docs/b.md"
+  text 14..15 at 28.00 110.40 clip 20.00 26.40 360.00 123.20 #bac2deff
+    0 "ret open  h up  / filter  tab deep  v p…"

@@ -332,6 +332,20 @@ returns `None` then, so the input method follows the query. The
 picker's state (query, items, ranking, selection, scroll) lives in
 `glyph-editor` ([editing-model.md](editing-model.md#pickers)).
 
+The same component draws the explorer (change
+[073](../plans/changes/073-file-explorer.md),
+[editing-model.md](editing-model.md#explorer)) while no picker is open,
+with the picker's box, rows (`row_text` over `EXPLORER_COLUMNS`),
+preview, hint row and geometry. The top row is the path bar: the
+directory with `~` for home split by ` › `, earlier segments in the
+status text color and the last in the text color (the renderer has no
+bold), cut from the left with `…`; on the right `deep · ` in the deep
+search, then `<matched>/<total>` and `…` while listing or ranking.
+Under it the filter row `/ <query>` while a filter is typed or kept,
+with the caret while typed. In place of the rows: the key list after
+`?` (keys in `picker-match`), `empty` or `cannot read <dir>: <error>`
+in the status text color. The hint row is `EXPLORER_HINTS`.
+
 ### Dashboard
 
 Change [053](../plans/changes/053-start-dashboard.md), an experiment
@@ -404,6 +418,9 @@ it costs no shaping and lands on the pixels shown.
   under the point among those shown (`None` off the rows), which take
   the pointer from what is under it; elsewhere it lets the panes
   answer (the binary closes the picker on a click there, change 081).
+  While the explorer is open the same, with `Hit::Explorer { row }`
+  (`None` on the path bar, the filter row and the key list, change
+  073).
 - `Popup`: `Hit::Popup` over any box it drew (change 050).
 - `DashboardBox` (change 053): while the dashboard shows, the whole
   panes' area is `Hit::Dashboard { row }`, `row` the index into
@@ -463,7 +480,8 @@ severities (`Theme::severity`, change 034), line numbers, the current
 line's number, mark signs, the scrollbar thumb unfocused and focused
 and its search hit ticks (change 046), the popup box and border, the
 markup heading, code and link colors and the active signature
-parameter (change 050), and `syntax`, highlight
+parameter (change 050), the explorer's directories (change 073), and
+`syntax`, highlight
 names to text colors. `Theme::syntax_color(name)` takes the longest
 dotted prefix the table has (`function.method`, else `function`);
 `None` draws the foreground. The binary converts

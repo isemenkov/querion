@@ -41,6 +41,10 @@ pub enum Preview {
         title: String,
         text: String,
     },
+    /// A directory's entries, listed on a worker.
+    Dir {
+        path: PathBuf,
+    },
 }
 
 /// A closed file as read for its preview.
@@ -50,6 +54,8 @@ pub enum PreviewFile {
     Text { text: Rope, syntax: Option<Syntax> },
     /// Why there is no text to show.
     Message(String),
+    /// A directory's entries, one per line.
+    Listing(String),
 }
 
 /// The newest previews of closed files, by path; the oldest go past
@@ -92,7 +98,7 @@ impl Cache {
                 *slot = Some(syntax);
                 true
             }
-            PreviewFile::Message(_) => false,
+            PreviewFile::Message(_) | PreviewFile::Listing(_) => false,
         }
     }
 

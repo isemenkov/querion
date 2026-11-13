@@ -12,6 +12,7 @@ use crate::cursor;
 use crate::document::{Document, DocumentId};
 use crate::editor::Editor;
 use crate::error::EditorError;
+use crate::explorer::Explorer;
 use crate::frecency::{self, Frecency};
 use crate::input::{KeyPress, has_command_modifier, printable};
 use crate::jump::{Spot, Where};
@@ -131,6 +132,7 @@ impl Editor {
         if self.picker.is_some() {
             self.take_picker();
         }
+        self.close_explorer_for_overlay();
         let id = PickerId(self.next_picker);
         self.next_picker += 1;
         let mut picker = Picker::new(id, kind, items, walking);
@@ -142,11 +144,9 @@ impl Editor {
     }
 
     /// Closes the picker, keeping it to resume.
-    fn take_picker(&mut self) -> Option<Picker> {
+    pub(crate) fn take_picker(&mut self) -> Option<Picker> {
         let picker = self.picker.take()?;
-        self.pickers.cache.clear();
-        self.pickers.asked = None;
-        self.pickers.coloring = None;
+        self.forget_previews();
         self.pickers.last = Some(Resume {
             kind: picker.kind().clone(),
             query: picker.query().to_owned(),
@@ -158,6 +158,14 @@ impl Editor {
             items: picker.items().clone(),
         });
         Some(picker)
+    }
+
+    /// Drops the kept previews and the answers awaited, so they are read
+    /// again.
+    pub(crate) fn forget_previews(&mut self) {
+        self.pickers.cache.clear();
+        self.pickers.asked = None;
+        self.pickers.coloring = None;
     }
 
     pub fn close_picker(&mut self) {
@@ -457,6 +465,9 @@ impl Editor {
         if let Some(picker) = &mut self.picker {
             picker.set_height(rows);
         }
+        if let Some(explorer) = &mut self.explorer {
+            explorer.set_room(rows);
+        }
         let before = self.requests.len();
         self.queue_preview();
         self.requests.len() > before
@@ -472,7 +483,7 @@ impl Editor {
     /// the query is empty, the focused document's last. True when taken.
     pub fn picker_items(&mut self, picker: PickerId, labels: Vec<String>, done: bool) -> bool {
         let Some(PickerKind::Files { root }) = self.open_picker_id(picker).map(Picker::kind) else {
-            return false;
+            return self.explorer_files(picker, labels, done);
         };
         let now = (self.pickers.clock)();
         let current = self.focused_document().path().map(Path::to_path_buf);
@@ -505,7 +516,7 @@ impl Editor {
     /// `picker` is open.
     pub fn picker_error(&mut self, picker: PickerId, message: &str) -> bool {
         if self.open_picker_id(picker).is_none() {
-            return false;
+            return self.explorer_files_failed(picker, message);
         }
         if let Some(open) = &mut self.picker {
             open.stop_walking();
@@ -519,7 +530,7 @@ impl Editor {
     pub fn picker_ranked(&mut self, picker: PickerId, generation: u64, ranked: Ranked) -> bool {
         match &mut self.picker {
             Some(open) if open.id() == picker => open.take_ranking(generation, ranked),
-            _ => false,
+            _ => self.explorer_ranked(picker, generation, ranked),
         }
     }
 
@@ -706,7 +717,7 @@ impl Editor {
     /// # Errors
     ///
     /// `NoRoom` for a split.
-    fn open_target(&mut self, target: Target, place: Place) -> Result<(), EditorError> {
+    pub(crate) fn open_target(&mut self, target: Target, place: Place) -> Result<(), EditorError> {
         match target {
             Target::Path(path) => self.open_path(path, place),
             Target::Document(id) => match self.show_document_at(id, place) {
@@ -918,7 +929,11 @@ impl Editor {
     /// The wheel over the list: scrolls it by `lines` rows.
     pub fn scroll_picker(&mut self, lines: isize) -> bool {
         let Some(picker) = &mut self.picker else {
-            return false;
+            return self.explorer.as_mut().is_some_and(|explorer| {
+                let before = (explorer.scroll(), explorer.selected());
+                explorer.scroll_by(lines);
+                (explorer.scroll(), explorer.selected()) != before
+            });
         };
         let before = (picker.scroll(), picker.selected());
         picker.scroll_by(lines);
@@ -934,12 +949,15 @@ impl Editor {
         }) else {
             return false;
         };
-        let Some(picker) = &mut self.picker else {
+        let Some((_, before, _)) = self.overlay_preview() else {
             return false;
         };
-        let before = picker.preview_scroll();
         let scroll = clamp_scroll(line, rows, before.saturating_add(lines), len);
-        picker.set_preview_scroll(scroll);
+        if let Some(picker) = &mut self.picker {
+            picker.set_preview_scroll(scroll);
+        } else if let Some(explorer) = &mut self.explorer {
+            explorer.set_preview_scroll(scroll);
+        }
         scroll != before
     }
 
@@ -998,27 +1016,50 @@ impl Editor {
         }
     }
 
-    /// Whether the open picker shows a preview pane: the preview is on
-    /// and its kind has previews.
+    /// What the open picker's or explorer's preview shows, its scroll and
+    /// the id its answers come with; `None` for a picker kind without
+    /// previews or without a row.
+    fn overlay_preview(&self) -> Option<(Preview, isize, PickerId)> {
+        if let Some(picker) = &self.picker {
+            if !picker.kind().previews() {
+                return None;
+            }
+            let preview = self.preview_of(picker.target()?)?;
+            return Some((preview, picker.preview_scroll(), picker.id()));
+        }
+        let explorer = self.explorer.as_ref()?;
+        let (path, dir) = explorer.selected_path()?;
+        let preview = if dir {
+            Preview::Dir {
+                path: path.to_path_buf(),
+            }
+        } else {
+            self.preview_of(&Target::Path(path.to_path_buf()))?
+        };
+        Some((preview, explorer.preview_scroll(), explorer.id()))
+    }
+
+    /// Whether the open picker or explorer shows a preview pane: the
+    /// preview is on and, for a picker, its kind has previews.
     #[must_use]
     pub fn picker_shows_preview(&self) -> bool {
         self.pickers.preview_on
-            && self
-                .picker
-                .as_ref()
-                .is_some_and(|picker| picker.kind().previews())
+            && (self.explorer.is_some()
+                || self
+                    .picker
+                    .as_ref()
+                    .is_some_and(|picker| picker.kind().previews()))
     }
 
-    /// The preview of the open picker's selected row, when it shows one.
+    /// The preview of the open picker's or explorer's selected row, when
+    /// it shows one.
     #[must_use]
     pub fn picker_preview(&self) -> Option<PreviewPane<'_>> {
-        let picker = self.picker.as_ref()?;
-        if !self.pickers.preview_on || !picker.kind().previews() {
+        if !self.pickers.preview_on {
             return None;
         }
         let rows = self.pickers.preview_rows.unwrap_or(0);
-        let scroll = picker.preview_scroll();
-        let preview = self.preview_of(picker.target()?)?;
+        let (preview, scroll, _) = self.overlay_preview()?;
         let title = |name: String, line: usize| format!("{name}:{}", line + 1);
         Some(match preview {
             Preview::Document { id, line, range } => {
@@ -1039,6 +1080,7 @@ impl Editor {
                 let body = match self.pickers.cache.get(&path).map(AsRef::as_ref) {
                     None => PreviewBody::Loading,
                     Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
+                    Some(PreviewFile::Listing(names)) => PreviewBody::Plain(names.clone()),
                     Some(PreviewFile::Text { text, syntax }) => {
                         let line = line.min(text.len_lines().saturating_sub(1));
                         PreviewBody::Text {
@@ -1059,6 +1101,20 @@ impl Editor {
                 title,
                 body: PreviewBody::Plain(text),
             },
+            Preview::Dir { path } => {
+                let body = match self.pickers.cache.get(&path).map(AsRef::as_ref) {
+                    None | Some(PreviewFile::Text { .. }) => PreviewBody::Loading,
+                    Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
+                    Some(PreviewFile::Listing(names)) if names.is_empty() => {
+                        PreviewBody::Message("empty")
+                    }
+                    Some(PreviewFile::Listing(names)) => PreviewBody::Plain(names.clone()),
+                };
+                PreviewPane {
+                    title: format!("{}/", self.relative(&path)),
+                    body,
+                }
+            }
         })
     }
 
@@ -1066,24 +1122,20 @@ impl Editor {
     /// has room, the file is not kept and was not asked for last; for the
     /// colors of a kept plain file whose parse was stopped.
     pub(crate) fn queue_preview(&mut self) {
-        let Some(picker) = &self.picker else {
-            return;
-        };
-        if !self.pickers.preview_on
-            || self.pickers.preview_rows.is_none()
-            || !picker.kind().previews()
-        {
+        if !self.pickers.preview_on || self.pickers.preview_rows.is_none() {
             return;
         }
-        let Some(Preview::File { path, .. }) = picker.target().and_then(|t| self.preview_of(t))
-        else {
-            return;
+        let (path, dir, id) = match self.overlay_preview() {
+            Some((Preview::File { path, .. }, _, id)) => (path, false, id),
+            Some((Preview::Dir { path }, _, id)) => (path, true, id),
+            _ => return,
         };
-        let id = picker.id();
         if let Some(file) = self.pickers.cache.get(&path) {
             let text = match file.as_ref() {
-                PreviewFile::Text { text, syntax: None } => Some(text.clone()),
-                PreviewFile::Text { .. } | PreviewFile::Message(_) => None,
+                PreviewFile::Text { text, syntax: None } if !dir => Some(text.clone()),
+                PreviewFile::Text { .. } | PreviewFile::Message(_) | PreviewFile::Listing(_) => {
+                    None
+                }
             };
             self.pickers.cache.touch(&path);
             self.queue_colors(id, path, text);
@@ -1099,8 +1151,18 @@ impl Editor {
         }
         self.pickers.generation += 1;
         let generation = self.pickers.generation;
-        let grammar = self.preview_grammar(&path);
         self.pickers.asked = Some((path.clone(), generation));
+        if dir {
+            let hidden = self.explorer.as_ref().is_some_and(Explorer::hidden);
+            self.requests.push(Request::PreviewDir {
+                picker: id,
+                generation,
+                path,
+                hidden,
+            });
+            return;
+        }
+        let grammar = self.preview_grammar(&path);
         self.requests.push(Request::Preview {
             picker: id,
             generation,
@@ -1155,7 +1217,7 @@ impl Editor {
         path: PathBuf,
         file: PreviewFile,
     ) -> bool {
-        if self.open_picker_id(picker).is_none()
+        if self.overlay_id() != Some(picker)
             || self
                 .pickers
                 .asked
@@ -1185,7 +1247,7 @@ impl Editor {
         path: &Path,
         syntax: Option<crate::Syntax>,
     ) -> bool {
-        if self.open_picker_id(picker).is_none()
+        if self.overlay_id() != Some(picker)
             || self
                 .pickers
                 .coloring

@@ -1,0 +1,1380 @@
+//! The file explorer of the `explorer` experiment: one directory at a
+//! time over the panes, `/` to filter it, `tab` to search every file
+//! below it, the picker's preview beside it and marks for open documents
+//! and their diagnostics.
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+
+use glyph_config::{Key, KeyCode, Modifiers};
+
+use crate::editor::Editor;
+use crate::error::EditorError;
+use crate::input::{KeyPress, has_command_modifier, printable};
+use crate::layout::Axis;
+use crate::line::LineInput;
+use crate::mode::Mode;
+use crate::picker::{
+    Cell, CellChar, CellStyle, Column, Cut, Item, Items, PickerId, PickerKind, Ranked, Target,
+};
+use crate::request::{Place, Request};
+
+/// The hint row.
+pub const EXPLORER_HINTS: &str = "ret open  h up  / filter  tab deep  v preview  ? keys";
+
+/// Every key, as `?` lists them in the rows: the keys, then what they do.
+pub const EXPLORER_KEYS: &[(&str, &str)] = &[
+    ("j k  down up  C-n C-p", "next / previous row"),
+    ("g g  G  home end", "first / last row"),
+    ("C-d C-u  pagedown pageup", "half page / page down, up"),
+    ("l  right  ret", "enter the directory, open the file"),
+    ("C-v  C-s", "open the file in a split right / below"),
+    (
+        "h  left  backspace",
+        "up to the parent, out of the deep search",
+    ),
+    ("/", "filter: ret keeps it, esc clears it"),
+    ("tab", "search every file below"),
+    ("v  A-p", "preview"),
+    ("S-up S-down  S-pageup S-pagedown", "scroll the preview"),
+    (".", "hidden and ignored entries"),
+    (
+        "~  -  _",
+        "home, the document's directory, the project root",
+    ),
+    ("q  esc  C-c", "close"),
+];
+
+/// The cells of a row: `▸` for a directory, the name, a symlink's
+/// target, `●` open or `●+` modified, errors and warnings counted.
+pub const EXPLORER_COLUMNS: [Column; 6] = [
+    Column {
+        max: Some(1),
+        cut: Cut::Right,
+        fill: false,
+    },
+    Column {
+        max: None,
+        cut: Cut::Left,
+        fill: true,
+    },
+    Column {
+        max: Some(32),
+        cut: Cut::Left,
+        fill: false,
+    },
+    Column {
+        max: Some(2),
+        cut: Cut::Right,
+        fill: false,
+    },
+    Column {
+        max: Some(6),
+        cut: Cut::Right,
+        fill: false,
+    },
+    Column {
+        max: Some(6),
+        cut: Cut::Right,
+        fill: false,
+    },
+];
+
+const DIR_MARK: &str = "▸";
+const LINK_ARROW: &str = "→ ";
+
+/// What a directory entry is; a symlink is what it points to, `Other`
+/// when that is gone or neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    Dir,
+    File,
+    Other,
+}
+
+/// One entry of a listed directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirEntry {
+    pub name: String,
+    pub kind: EntryKind,
+    /// A symlink's target as it reads.
+    pub link: Option<String>,
+}
+
+/// `a` against `b` with runs of digits compared as numbers, so `a2`
+/// comes before `a10`, and letters case folded; names equal that way
+/// keep their byte order.
+#[must_use]
+pub fn natural_cmp(left: &str, right: &str) -> Ordering {
+    let mut lefts = left.chars().peekable();
+    let mut rights = right.chars().peekable();
+    loop {
+        match (lefts.peek().copied(), rights.peek().copied()) {
+            (None, None) => return left.cmp(right),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(one), Some(other)) if one.is_ascii_digit() && other.is_ascii_digit() => {
+                let one = digits(&mut lefts);
+                let other = digits(&mut rights);
+                let one = one.trim_start_matches('0');
+                let other = other.trim_start_matches('0');
+                let order = one.len().cmp(&other.len()).then_with(|| one.cmp(other));
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            (Some(one), Some(other)) => {
+                lefts.next();
+                rights.next();
+                let order = one.to_lowercase().cmp(other.to_lowercase());
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+        }
+    }
+}
+
+fn digits(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
+    let mut run = String::new();
+    while let Some(c) = chars.next_if(char::is_ascii_digit) {
+        run.push(c);
+    }
+    run
+}
+
+/// Directories first, then the rest, each in `natural_cmp` order.
+pub fn sort_entries(entries: &mut [DirEntry]) {
+    entries.sort_by(|a, b| {
+        (b.kind == EntryKind::Dir)
+            .cmp(&(a.kind == EntryKind::Dir))
+            .then_with(|| natural_cmp(&a.name, &b.name))
+    });
+}
+
+/// Where the listing for the rows is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Listing {
+    Done,
+    /// More rows are coming.
+    Coming,
+    /// Asked again: the rows shown stay until the first answer replaces
+    /// them.
+    Replacing,
+}
+
+/// Whether row keys or the filter line get the keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExplorerMode {
+    Rows,
+    Filter,
+}
+
+/// What a key asks of the editor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Step {
+    Done,
+    Close,
+    Open(PathBuf, Option<Axis>),
+    Enter(PathBuf),
+    Up,
+    Home,
+    DocumentDir,
+    Root,
+    ToggleDeep,
+    TogglePreview,
+    ToggleHidden,
+    PreviewLines(isize),
+    PreviewPages(isize),
+    Other,
+}
+
+/// The open explorer: the directory listed, its rows and the filter.
+#[derive(Debug, Clone)]
+pub struct Explorer {
+    id: PickerId,
+    dir: PathBuf,
+    items: Items,
+    /// Per item, whether it is a directory.
+    dirs: Vec<bool>,
+    widths: Vec<usize>,
+    listing: Listing,
+    /// The generation of the newest `Request::ListDir` for the rows.
+    listed: u64,
+    error: Option<String>,
+    filter: Option<LineInput>,
+    mode: ExplorerMode,
+    /// The id of the deep search's `Request::ListFiles` while it shows.
+    deep: Option<PickerId>,
+    ranked: Option<(u64, Ranked)>,
+    generation: u64,
+    asked: u64,
+    selected: usize,
+    scroll: usize,
+    /// The rows under the path bar.
+    room: usize,
+    hidden: bool,
+    help: bool,
+    /// `g` was pressed, waiting for the second `g`.
+    g: bool,
+    /// The row to select when its item comes.
+    keep: Option<PathBuf>,
+    /// The preview's scroll and the item it is for.
+    preview: Option<(usize, isize)>,
+}
+
+impl Explorer {
+    fn new(id: PickerId, dir: PathBuf, hidden: bool, room: usize) -> Self {
+        Self {
+            id,
+            dir,
+            items: Items::default(),
+            dirs: Vec::new(),
+            widths: Vec::new(),
+            listing: Listing::Done,
+            listed: 0,
+            error: None,
+            filter: None,
+            mode: ExplorerMode::Rows,
+            deep: None,
+            ranked: None,
+            generation: 0,
+            asked: 0,
+            selected: 0,
+            scroll: 0,
+            room,
+            hidden,
+            help: false,
+            g: false,
+            keep: None,
+            preview: None,
+        }
+    }
+
+    #[must_use]
+    pub const fn id(&self) -> PickerId {
+        self.id
+    }
+
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    #[must_use]
+    pub const fn mode(&self) -> ExplorerMode {
+        self.mode
+    }
+
+    /// The filter typed or kept, shown in its row; `None` hides the row.
+    #[must_use]
+    pub fn filter(&self) -> Option<&str> {
+        self.filter.as_ref().map(LineInput::text)
+    }
+
+    /// In chars from the start of the filter.
+    #[must_use]
+    pub fn filter_cursor(&self) -> usize {
+        self.filter.as_ref().map_or(0, LineInput::cursor)
+    }
+
+    fn query(&self) -> &str {
+        self.filter().unwrap_or("")
+    }
+
+    /// Whether the rows are every file below the directory.
+    #[must_use]
+    pub const fn deep(&self) -> bool {
+        self.deep.is_some()
+    }
+
+    #[must_use]
+    pub const fn hidden(&self) -> bool {
+        self.hidden
+    }
+
+    /// Whether the rows show the key list.
+    #[must_use]
+    pub const fn help(&self) -> bool {
+        self.help
+    }
+
+    /// Why the directory could not be read.
+    #[must_use]
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    #[must_use]
+    pub const fn items(&self) -> &Items {
+        &self.items
+    }
+
+    /// The widest cell of each column, cut to its `max`.
+    #[must_use]
+    pub fn widths(&self) -> &[usize] {
+        &self.widths
+    }
+
+    /// Whether more rows are coming or those shown are not yet for the
+    /// filter.
+    #[must_use]
+    pub fn is_stale(&self) -> bool {
+        self.listing != Listing::Done
+            || (!self.query().is_empty() && self.shown_generation() < self.generation)
+    }
+
+    /// Whether the directory is listed and has no entries.
+    #[must_use]
+    pub fn is_empty_dir(&self) -> bool {
+        self.listing == Listing::Done && self.items.is_empty() && self.error.is_none()
+    }
+
+    fn shown_generation(&self) -> u64 {
+        self.ranked
+            .as_ref()
+            .map_or(0, |(generation, _)| *generation)
+    }
+
+    fn ranking(&self) -> Option<&Ranked> {
+        if self.query().is_empty() {
+            return None;
+        }
+        self.ranked.as_ref().map(|(_, ranked)| ranked)
+    }
+
+    /// The rows shown.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.ranking()
+            .map_or(self.items.len(), |ranked| ranked.rows.len())
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// How many items the rows come from: all the filter matched, or
+    /// every item.
+    #[must_use]
+    pub fn matched(&self) -> usize {
+        self.ranking()
+            .map_or(self.items.len(), |ranked| ranked.total)
+    }
+
+    /// Row `n`'s item and its matched chars.
+    #[must_use]
+    pub fn row(&self, n: usize) -> Option<(&Item, &[CellChar])> {
+        match self.ranking() {
+            Some(ranked) => {
+                let row = ranked.rows.get(n)?;
+                Some((self.items.get(row.item)?, row.indices.as_slice()))
+            }
+            None => Some((self.items.get(n)?, &[])),
+        }
+    }
+
+    /// The index in `items` of row `n`'s item.
+    #[must_use]
+    pub fn item_of(&self, n: usize) -> Option<usize> {
+        match self.ranking() {
+            Some(ranked) => ranked.rows.get(n).map(|row| row.item),
+            None => (n < self.items.len()).then_some(n),
+        }
+    }
+
+    fn row_of(&self, item: usize) -> Option<usize> {
+        match self.ranking() {
+            Some(ranked) => ranked.rows.iter().position(|row| row.item == item),
+            None => (item < self.items.len()).then_some(item),
+        }
+    }
+
+    /// Whether the item at `item` is a directory.
+    #[must_use]
+    pub fn is_dir(&self, item: usize) -> bool {
+        self.dirs.get(item).copied().unwrap_or(false)
+    }
+
+    /// The selected row; `None` without rows.
+    #[must_use]
+    pub fn selected(&self) -> Option<usize> {
+        (self.selected < self.len()).then_some(self.selected)
+    }
+
+    #[must_use]
+    pub const fn scroll(&self) -> usize {
+        self.scroll
+    }
+
+    /// The rows shown at once: the room under the path bar, the filter
+    /// row left out.
+    #[must_use]
+    pub fn height(&self) -> usize {
+        self.room
+            .saturating_sub(usize::from(self.filter.is_some()))
+            .max(1)
+    }
+
+    /// The selected row's path and whether it is a directory.
+    #[must_use]
+    pub fn selected_path(&self) -> Option<(&Path, bool)> {
+        let item = self.item_of(self.selected()?)?;
+        match &self.items.get(item)?.target {
+            Target::Path(path) => Some((path, self.is_dir(item))),
+            _ => None,
+        }
+    }
+
+    fn selected_item(&self) -> Option<usize> {
+        self.item_of(self.selected()?)
+    }
+
+    pub(crate) fn preview_scroll(&self) -> isize {
+        match (self.preview, self.selected_item()) {
+            (Some((item, scroll)), Some(selected)) if item == selected => scroll,
+            _ => 0,
+        }
+    }
+
+    pub(crate) fn set_preview_scroll(&mut self, scroll: isize) {
+        self.preview = self.selected_item().map(|item| (item, scroll));
+    }
+
+    pub(crate) fn set_room(&mut self, rows: usize) {
+        self.room = rows;
+        self.show_selected();
+    }
+
+    fn show_selected(&mut self) {
+        let height = self.height();
+        let last_top = self.len().saturating_sub(height);
+        if self.selected < self.scroll {
+            self.scroll = self.selected;
+        } else if self.selected >= self.scroll + height {
+            self.scroll = self.selected + 1 - height;
+        }
+        self.scroll = self.scroll.min(last_top);
+    }
+
+    fn keeping_selection(&mut self, change: impl FnOnce(&mut Self)) {
+        let item = self.selected_item();
+        change(self);
+        let row = item.and_then(|item| self.row_of(item));
+        self.selected = row.unwrap_or(0);
+        self.show_selected();
+    }
+
+    /// Selects row `n`, as a click does.
+    pub(crate) fn select(&mut self, n: usize) {
+        if n < self.len() {
+            self.keep = None;
+            self.selected = n;
+            self.show_selected();
+        }
+    }
+
+    /// Scrolls the rows by `lines`, the selection kept in view.
+    pub(crate) fn scroll_by(&mut self, lines: isize) {
+        let height = self.height();
+        let last_top = self.len().saturating_sub(height);
+        self.scroll = self.scroll.saturating_add_signed(lines).min(last_top);
+        if !self.is_empty() {
+            self.keep = None;
+            self.selected = self
+                .selected
+                .clamp(self.scroll, (self.scroll + height - 1).min(self.len() - 1));
+        }
+    }
+
+    fn go_to(&mut self, row: usize) {
+        if self.is_empty() {
+            return;
+        }
+        self.keep = None;
+        self.selected = row.min(self.len() - 1);
+        self.show_selected();
+    }
+
+    fn step_by(&mut self, by: isize) {
+        self.go_to(self.selected.saturating_add_signed(by));
+    }
+
+    fn half(&self) -> isize {
+        isize::try_from((self.height() / 2).max(1)).unwrap_or(isize::MAX)
+    }
+
+    fn page(&self) -> isize {
+        isize::try_from(self.height()).unwrap_or(isize::MAX)
+    }
+
+    /// Shows the directory `dir` with no rows until its listing comes;
+    /// `keep` is selected when it is listed.
+    fn reset(&mut self, dir: PathBuf, keep: Option<PathBuf>) {
+        self.dir = dir;
+        self.items = Items::default();
+        self.dirs.clear();
+        self.widths.clear();
+        self.error = None;
+        self.filter = None;
+        self.mode = ExplorerMode::Rows;
+        self.deep = None;
+        self.ranked = None;
+        self.generation += 1;
+        self.selected = 0;
+        self.scroll = 0;
+        self.keep = keep;
+        self.preview = None;
+    }
+
+    /// The request listing the directory for the rows.
+    fn list(&mut self) -> Request {
+        self.listed += 1;
+        self.listing = Listing::Coming;
+        Request::ListDir {
+            explorer: self.id,
+            generation: self.listed,
+            dir: self.dir.clone(),
+            hidden: self.hidden,
+        }
+    }
+
+    /// Lists the directory again; the rows stay until the answer and the
+    /// selection stays on its path.
+    fn relist(&mut self) -> Request {
+        self.keep = self
+            .selected_path()
+            .map(|(path, _)| path.to_path_buf())
+            .or_else(|| self.keep.take());
+        let request = self.list();
+        self.listing = Listing::Replacing;
+        request
+    }
+
+    /// Drops the rows a listing in `Listing::Replacing` showed until its
+    /// first answer.
+    fn replaced(&mut self) {
+        if self.listing != Listing::Replacing {
+            return;
+        }
+        self.listing = Listing::Coming;
+        self.items = Items::default();
+        self.dirs.clear();
+        self.widths.clear();
+        self.ranked = None;
+        self.selected = 0;
+        self.scroll = 0;
+        self.generation += 1;
+    }
+
+    /// Appends rows; the first answer of a listing again replaces the
+    /// rows shown until then.
+    fn append(&mut self, chunk: Vec<Item>, dirs: Vec<bool>, done: bool) {
+        let scroll = self.scroll;
+        self.replaced();
+        self.scroll = scroll;
+        let start = self.items.len();
+        let added = !chunk.is_empty();
+        widen(&mut self.widths, &chunk);
+        self.dirs.extend(dirs);
+        self.keeping_selection(|explorer| explorer.items.push(chunk));
+        if done {
+            self.listing = Listing::Done;
+        }
+        if added && !self.query().is_empty() {
+            self.generation += 1;
+        }
+        self.settle_keep(start);
+    }
+
+    fn settle_keep(&mut self, start: usize) {
+        let Some(keep) = &self.keep else {
+            return;
+        };
+        let found = (start..self.items.len()).find(|&n| {
+            self.items
+                .get(n)
+                .is_some_and(|item| item.target == Target::Path(keep.clone()))
+        });
+        if let Some(row) = found.and_then(|item| self.row_of(item)) {
+            self.keep = None;
+            self.selected = row;
+            self.show_selected();
+        } else if self.listing == Listing::Done {
+            self.keep = None;
+        }
+    }
+
+    fn failed(&mut self, message: String) {
+        self.replaced();
+        self.listing = Listing::Done;
+        self.keep = None;
+        self.error = Some(message);
+    }
+
+    fn take_ranking(&mut self, generation: u64, ranked: Ranked) -> bool {
+        if generation <= self.shown_generation() || generation > self.generation {
+            return false;
+        }
+        self.keeping_selection(|explorer| explorer.ranked = Some((generation, ranked)));
+        true
+    }
+
+    fn wanted_ranking(&mut self) -> Option<(u64, String)> {
+        if self.query().is_empty() || self.asked >= self.generation {
+            return None;
+        }
+        self.asked = self.generation;
+        Some((self.generation, self.query().to_owned()))
+    }
+
+    fn edit_filter(&mut self, edit: impl FnOnce(&mut LineInput)) {
+        let before = self.query().to_owned();
+        self.keeping_selection(|explorer| {
+            if let Some(filter) = &mut explorer.filter {
+                edit(filter);
+            }
+        });
+        if self.query() != before {
+            self.generation += 1;
+            self.selected = 0;
+            self.scroll = 0;
+        }
+    }
+
+    fn clear_filter(&mut self) {
+        let had = !self.query().is_empty();
+        self.keeping_selection(|explorer| explorer.filter = None);
+        self.mode = ExplorerMode::Rows;
+        if had {
+            self.generation += 1;
+        }
+        self.show_selected();
+    }
+
+    pub(crate) fn insert(&mut self, text: &str) {
+        if self.mode == ExplorerMode::Filter {
+            self.edit_filter(|filter| filter.insert(text));
+        }
+    }
+
+    /// The selected row opened: a directory entered, a file opened.
+    fn accept(&self, axis: Option<Axis>) -> Step {
+        match self.selected_path() {
+            Some((path, true)) if axis.is_none() => Step::Enter(path.to_path_buf()),
+            Some((path, false)) => Step::Open(path.to_path_buf(), axis),
+            _ => Step::Done,
+        }
+    }
+
+    fn key(&mut self, key: Key) -> Step {
+        let ctrl = key.mods == Modifiers::CTRL;
+        let alt = key.mods == Modifiers::ALT;
+        let shift = key.mods == Modifiers::SHIFT;
+        let plain = key.mods.is_empty();
+        let was_help = std::mem::take(&mut self.help);
+        let g = std::mem::take(&mut self.g);
+        match key.code {
+            KeyCode::Char('c') if ctrl => return Step::Close,
+            KeyCode::Char('p') if alt => return Step::TogglePreview,
+            KeyCode::Up if shift => return Step::PreviewLines(-1),
+            KeyCode::Down if shift => return Step::PreviewLines(1),
+            KeyCode::PageUp if shift => return Step::PreviewPages(-1),
+            KeyCode::PageDown if shift => return Step::PreviewPages(1),
+            KeyCode::Tab if plain => return Step::ToggleDeep,
+            KeyCode::Down if plain => self.step_by(1),
+            KeyCode::Char('n') if ctrl => self.step_by(1),
+            KeyCode::Up if plain => self.step_by(-1),
+            KeyCode::Char('p') if ctrl => self.step_by(-1),
+            KeyCode::PageDown if plain => self.step_by(self.page()),
+            KeyCode::PageUp if plain => self.step_by(-self.page()),
+            KeyCode::Char('d') if ctrl => self.step_by(self.half()),
+            KeyCode::Char('u') if ctrl && self.mode == ExplorerMode::Rows => {
+                self.step_by(-self.half());
+            }
+            KeyCode::Char('s') if ctrl => return self.accept(Some(Axis::Horizontal)),
+            KeyCode::Char('v') if ctrl => return self.accept(Some(Axis::Vertical)),
+            _ => {
+                return match self.mode {
+                    ExplorerMode::Rows => self.row_key(key, was_help, g),
+                    ExplorerMode::Filter => self.filter_key(key),
+                };
+            }
+        }
+        Step::Done
+    }
+
+    fn row_key(&mut self, key: Key, was_help: bool, g: bool) -> Step {
+        if !key.mods.is_empty() {
+            return Step::Other;
+        }
+        match key.code {
+            KeyCode::Esc if self.filter.is_some() => self.clear_filter(),
+            KeyCode::Esc | KeyCode::Char('q') => return Step::Close,
+            KeyCode::Char('j') => self.step_by(1),
+            KeyCode::Char('k') => self.step_by(-1),
+            KeyCode::Char('g') if g => self.go_to(0),
+            KeyCode::Char('g') => self.g = true,
+            KeyCode::Home => self.go_to(0),
+            KeyCode::Char('G') | KeyCode::End => self.go_to(usize::MAX),
+            KeyCode::Char('l') | KeyCode::Right | KeyCode::Enter => return self.accept(None),
+            KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace if self.deep.is_some() => {
+                return Step::ToggleDeep;
+            }
+            KeyCode::Char('h') | KeyCode::Left | KeyCode::Backspace => return Step::Up,
+            KeyCode::Char('/') => {
+                self.mode = ExplorerMode::Filter;
+                self.filter.get_or_insert_default().end();
+                self.show_selected();
+            }
+            KeyCode::Char('v') => return Step::TogglePreview,
+            KeyCode::Char('.') => return Step::ToggleHidden,
+            KeyCode::Char('~') => return Step::Home,
+            KeyCode::Char('-') => return Step::DocumentDir,
+            KeyCode::Char('_') => return Step::Root,
+            KeyCode::Char('?') => self.help = !was_help,
+            _ => return Step::Other,
+        }
+        Step::Done
+    }
+
+    fn filter_key(&mut self, key: Key) -> Step {
+        let ctrl = key.mods == Modifiers::CTRL;
+        let plain = key.mods.is_empty();
+        match key.code {
+            KeyCode::Esc if plain => self.clear_filter(),
+            KeyCode::Enter if plain => {
+                self.mode = ExplorerMode::Rows;
+                if self.query().is_empty() {
+                    self.filter = None;
+                }
+                self.show_selected();
+            }
+            KeyCode::Backspace if plain && self.query().is_empty() => self.clear_filter(),
+            KeyCode::Backspace if plain => self.edit_filter(LineInput::backspace),
+            KeyCode::Delete if plain => self.edit_filter(LineInput::delete),
+            KeyCode::Left if plain => self.edit_filter(LineInput::left),
+            KeyCode::Right if plain => self.edit_filter(LineInput::right),
+            KeyCode::Home if plain => self.edit_filter(LineInput::home),
+            KeyCode::Char('a') if ctrl => self.edit_filter(LineInput::home),
+            KeyCode::End if plain => self.edit_filter(LineInput::end),
+            KeyCode::Char('e') if ctrl => self.edit_filter(LineInput::end),
+            KeyCode::Char('u') if ctrl => self.edit_filter(LineInput::clear_to_start),
+            KeyCode::Char('w') if ctrl => self.edit_filter(LineInput::delete_word_back),
+            _ => return Step::Other,
+        }
+        Step::Done
+    }
+}
+
+fn widen(widths: &mut Vec<usize>, items: &[Item]) {
+    crate::picker::widen(widths, &EXPLORER_COLUMNS, items);
+}
+
+/// What the rows mark of the documents at or below one entry.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Marks {
+    modified: bool,
+    errors: usize,
+    warnings: usize,
+}
+
+fn counted(letter: char, n: usize, style: CellStyle) -> Cell {
+    let text = if n == 0 {
+        String::new()
+    } else {
+        format!("{letter}{n}")
+    };
+    Cell::styled(text, style)
+}
+
+fn mark_cells(marks: Option<Marks>) -> [Cell; 3] {
+    let open = match marks {
+        Some(Marks { modified: true, .. }) => Cell::styled("●+", CellStyle::Modified),
+        Some(_) => Cell::styled("●", CellStyle::Dim),
+        None => Cell::styled("", CellStyle::Normal),
+    };
+    let marks = marks.unwrap_or_default();
+    [
+        open,
+        counted('E', marks.errors, CellStyle::Error),
+        counted('W', marks.warnings, CellStyle::Warning),
+    ]
+}
+
+/// The name of the entry of `dir` that `path` is or lies under.
+fn first_name(dir: &Path, path: &Path) -> Option<String> {
+    let rest = path.strip_prefix(dir).ok()?;
+    match rest.components().next()? {
+        Component::Normal(name) => name.to_str().map(str::to_owned),
+        _ => None,
+    }
+}
+
+/// What the explorer keeps between openings in this run.
+#[derive(Debug, Default)]
+pub(crate) struct ExplorerState {
+    hidden: bool,
+    /// Per project root, the directory left last and the row selected.
+    last: HashMap<PathBuf, (PathBuf, Option<PathBuf>)>,
+}
+
+impl Editor {
+    /// The explorer drawn over the panes, if one is open.
+    #[must_use]
+    pub const fn explorer(&self) -> Option<&Explorer> {
+        self.explorer.as_ref()
+    }
+
+    /// The id of the open picker or explorer.
+    #[must_use]
+    pub fn overlay_id(&self) -> Option<PickerId> {
+        self.picker
+            .as_ref()
+            .map(crate::picker::Picker::id)
+            .or_else(|| self.explorer.as_ref().map(Explorer::id))
+    }
+
+    /// The id whose `Request::ListFiles` is still wanted: the open
+    /// picker's or the explorer's deep search.
+    #[must_use]
+    pub fn listing_id(&self) -> Option<PickerId> {
+        self.picker
+            .as_ref()
+            .map(crate::picker::Picker::id)
+            .or_else(|| self.explorer.as_ref().and_then(|explorer| explorer.deep))
+    }
+
+    fn next_id(&mut self) -> PickerId {
+        let id = PickerId(self.next_picker);
+        self.next_picker += 1;
+        id
+    }
+
+    /// Opens the explorer on `dir` in place of any prompt or picker, `keep`
+    /// selected once listed; nothing in insert mode.
+    fn open_explorer(&mut self, dir: PathBuf, keep: Option<PathBuf>) {
+        if self.mode == Mode::Insert {
+            return;
+        }
+        if self.prompt.is_some() {
+            self.prompt = None;
+            self.end_preview();
+        }
+        if self.picker.is_some() {
+            self.take_picker();
+        }
+        self.explorer = None;
+        let id = self.next_id();
+        let mut explorer = Explorer::new(id, dir, self.explorer_state.hidden, self.picker_height);
+        explorer.keep = keep;
+        let request = explorer.list();
+        self.explorer = Some(explorer);
+        self.requests.push(request);
+        self.message = None;
+        self.pending.clear();
+    }
+
+    /// `exp_explorer`: the focused document's directory, its row on the
+    /// document; the working directory for a document without a path.
+    pub(crate) fn explorer_here(&mut self) {
+        let (dir, keep) = self.document_dir();
+        self.open_explorer(dir, keep);
+    }
+
+    /// `exp_explorer_root`: where it was left last under the project
+    /// root, else the root.
+    pub(crate) fn explorer_root(&mut self) {
+        let root = self.project_root.clone();
+        let (dir, keep) = self
+            .explorer_state
+            .last
+            .get(&root)
+            .cloned()
+            .unwrap_or((root, None));
+        self.open_explorer(dir, keep);
+    }
+
+    fn document_dir(&self) -> (PathBuf, Option<PathBuf>) {
+        let path = self.focused_document().path();
+        match path.and_then(|path| Some((path.parent()?, path))) {
+            Some((dir, path)) => (dir.to_path_buf(), Some(path.to_path_buf())),
+            None => (self.working_dir.clone(), None),
+        }
+    }
+
+    /// Closes the explorer, remembering where it was for the project.
+    pub fn close_explorer(&mut self) {
+        self.take_explorer();
+        self.open_offer();
+    }
+
+    fn take_explorer(&mut self) {
+        let Some(explorer) = self.explorer.take() else {
+            return;
+        };
+        self.forget_previews();
+        self.explorer_state.hidden = explorer.hidden;
+        let selected = if explorer.deep() {
+            None
+        } else {
+            explorer.selected_path().map(|(path, _)| path.to_path_buf())
+        };
+        if explorer.dir.starts_with(&self.project_root) {
+            self.explorer_state
+                .last
+                .insert(self.project_root.clone(), (explorer.dir, selected));
+        }
+    }
+
+    /// Closes the explorer for a prompt or picker opening in its place.
+    pub(crate) fn close_explorer_for_overlay(&mut self) {
+        self.take_explorer();
+    }
+
+    /// Lists the directory again, its rows kept until the answer and the
+    /// selection on its path; the previews are read again. Nothing in a
+    /// deep search.
+    pub fn refresh_explorer(&mut self) {
+        let Some(explorer) = &mut self.explorer else {
+            return;
+        };
+        if explorer.deep() {
+            return;
+        }
+        let request = explorer.relist();
+        self.requests.push(request);
+        self.forget_previews();
+    }
+
+    /// Lists the directory again when `path` is in it or below it.
+    pub(crate) fn refresh_explorer_for(&mut self, path: &Path) {
+        if self
+            .explorer
+            .as_ref()
+            .is_some_and(|explorer| path.starts_with(&explorer.dir))
+        {
+            self.refresh_explorer();
+        }
+    }
+
+    fn explorer_enter(&mut self, dir: PathBuf, keep: Option<PathBuf>) {
+        let Some(explorer) = &mut self.explorer else {
+            return;
+        };
+        explorer.reset(dir, keep);
+        let request = explorer.list();
+        self.requests.push(request);
+    }
+
+    /// The marks of the open documents at or below each entry of `dir`
+    /// by its name, or by its path relative to `dir` in a deep search.
+    fn explorer_marks(&self, dir: &Path, deep: bool) -> HashMap<String, Marks> {
+        let mut marks: HashMap<String, Marks> = HashMap::new();
+        for doc in self.documents.values() {
+            let Some(path) = doc.path() else {
+                continue;
+            };
+            let key = if deep {
+                path.strip_prefix(dir)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .map(str::to_owned)
+            } else {
+                first_name(dir, path)
+            };
+            let Some(key) = key else {
+                continue;
+            };
+            let count = |severity| {
+                doc.diagnostics()
+                    .iter()
+                    .filter(|diagnostic| diagnostic.severity == severity)
+                    .count()
+            };
+            let entry = marks.entry(key).or_default();
+            entry.modified |= doc.is_modified();
+            entry.errors += count(crate::Severity::Error);
+            entry.warnings += count(crate::Severity::Warning);
+        }
+        marks
+    }
+
+    fn entry_items(&self, dir: &Path, entries: Vec<DirEntry>) -> (Vec<Item>, Vec<bool>) {
+        let marks = self.explorer_marks(dir, false);
+        entries
+            .into_iter()
+            .map(|entry| {
+                let is_dir = entry.kind == EntryKind::Dir;
+                let style = if is_dir {
+                    CellStyle::Dir
+                } else {
+                    CellStyle::Normal
+                };
+                let icon = if is_dir { DIR_MARK } else { "" };
+                let link = entry
+                    .link
+                    .as_ref()
+                    .map_or_else(String::new, |link| format!("{LINK_ARROW}{link}"));
+                let [open, errors, warnings] = mark_cells(marks.get(&entry.name).copied());
+                let path = dir.join(&entry.name);
+                let item = Item::new(
+                    [
+                        Cell::styled(icon, CellStyle::Dir),
+                        Cell::new(entry.name, style, true),
+                        Cell::styled(link, CellStyle::Dim),
+                        open,
+                        errors,
+                        warnings,
+                    ],
+                    Target::Path(path),
+                );
+                (item, is_dir)
+            })
+            .unzip()
+    }
+
+    /// Entries listed for `Request::ListDir`, in their order, added to the
+    /// open explorer's rows when they are its newest listing; `done` once
+    /// the listing ended. True when taken.
+    pub fn explorer_listed(
+        &mut self,
+        explorer: PickerId,
+        generation: u64,
+        entries: Vec<DirEntry>,
+        done: bool,
+    ) -> bool {
+        let Some(open) = &self.explorer else {
+            return false;
+        };
+        if open.id != explorer || open.listed != generation || open.deep() {
+            return false;
+        }
+        let dir = open.dir.clone();
+        let (items, dirs) = self.entry_items(&dir, entries);
+        if let Some(open) = &mut self.explorer {
+            open.append(items, dirs, done);
+        }
+        true
+    }
+
+    /// The directory of `Request::ListDir` could not be read. True when
+    /// taken.
+    pub fn explorer_list_failed(
+        &mut self,
+        explorer: PickerId,
+        generation: u64,
+        message: &str,
+    ) -> bool {
+        let Some(open) = &mut self.explorer else {
+            return false;
+        };
+        if open.id != explorer || open.listed != generation || open.deep() {
+            return false;
+        }
+        let dir = open.dir.display().to_string();
+        open.failed(format!("cannot read {dir}: {message}"));
+        true
+    }
+
+    /// Files listed for the deep search's `Request::ListFiles`, relative
+    /// to the directory. True when taken.
+    pub(crate) fn explorer_files(&mut self, id: PickerId, labels: Vec<String>, done: bool) -> bool {
+        let Some(open) = &self.explorer else {
+            return false;
+        };
+        if open.deep != Some(id) {
+            return false;
+        }
+        let dir = open.dir.clone();
+        let marks = self.explorer_marks(&dir, true);
+        let dirs = vec![false; labels.len()];
+        let items = labels
+            .into_iter()
+            .map(|label| {
+                let [open, errors, warnings] = mark_cells(marks.get(&label).copied());
+                let path = dir.join(&label);
+                Item::new(
+                    [
+                        Cell::styled("", CellStyle::Dir),
+                        Cell::matched(label),
+                        Cell::styled("", CellStyle::Dim),
+                        open,
+                        errors,
+                        warnings,
+                    ],
+                    Target::Path(path),
+                )
+            })
+            .collect();
+        if let Some(open) = &mut self.explorer {
+            open.append(items, dirs, done);
+        }
+        true
+    }
+
+    /// The deep search's listing failed; what it listed stays.
+    pub(crate) fn explorer_files_failed(&mut self, id: PickerId, message: &str) -> bool {
+        let Some(open) = &mut self.explorer else {
+            return false;
+        };
+        if open.deep != Some(id) {
+            return false;
+        }
+        open.listing = Listing::Done;
+        self.set_message(format!("cannot list files: {message}"));
+        true
+    }
+
+    pub(crate) fn explorer_ranked(
+        &mut self,
+        explorer: PickerId,
+        generation: u64,
+        ranked: Ranked,
+    ) -> bool {
+        match &mut self.explorer {
+            Some(open) if open.id == explorer => open.take_ranking(generation, ranked),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn queue_explorer_ranking(&mut self) {
+        let Some(explorer) = &mut self.explorer else {
+            return;
+        };
+        if let Some((generation, query)) = explorer.wanted_ranking() {
+            self.requests.push(Request::RankPicker {
+                picker: explorer.id,
+                generation,
+                query,
+                kind: PickerKind::Files {
+                    root: explorer.dir.clone(),
+                },
+                items: explorer.items.clone(),
+            });
+        }
+    }
+
+    fn toggle_deep(&mut self) {
+        let id = self.next_id();
+        let Some(explorer) = &mut self.explorer else {
+            return;
+        };
+        if explorer.deep.is_some() {
+            let dir = explorer.dir.clone();
+            let filter = explorer.filter.take();
+            let mode = explorer.mode;
+            explorer.reset(dir, None);
+            explorer.filter = filter;
+            explorer.mode = mode;
+            let request = explorer.list();
+            self.requests.push(request);
+            return;
+        }
+        let filter = explorer.filter.take();
+        let mode = explorer.mode;
+        let dir = explorer.dir.clone();
+        explorer.reset(dir.clone(), None);
+        explorer.filter = filter;
+        explorer.mode = mode;
+        explorer.deep = Some(id);
+        explorer.listing = Listing::Coming;
+        self.requests.push(Request::ListFiles {
+            picker: id,
+            root: dir,
+        });
+    }
+
+    /// A key while the explorer is open; the keymap is not used.
+    pub(crate) fn explorer_key(&mut self, press: &KeyPress) -> Result<(), EditorError> {
+        let Some(explorer) = &mut self.explorer else {
+            return Ok(());
+        };
+        let mut step = explorer.key(press.key);
+        if step == Step::Other {
+            if explorer.mode == ExplorerMode::Filter
+                && !has_command_modifier(press.key)
+                && let Some(text) = printable(press.text.as_deref())
+            {
+                explorer.insert(text);
+                return Ok(());
+            }
+            if let Some(fallback) = press.fallback {
+                step = explorer.key(fallback);
+            }
+        }
+        self.explorer_step(step)
+    }
+
+    fn explorer_step(&mut self, step: Step) -> Result<(), EditorError> {
+        match step {
+            Step::Done | Step::Other => {}
+            Step::Close => self.close_explorer(),
+            Step::Open(path, axis) => return self.explorer_open(path, axis),
+            Step::Enter(dir) => self.explorer_enter(dir, None),
+            Step::Up => {
+                let Some(explorer) = &self.explorer else {
+                    return Ok(());
+                };
+                let dir = explorer.dir.clone();
+                if let Some(parent) = dir.parent() {
+                    self.explorer_enter(parent.to_path_buf(), Some(dir));
+                }
+            }
+            Step::Home => {
+                if let Some(home) = self.home.clone() {
+                    self.explorer_enter(home, None);
+                }
+            }
+            Step::DocumentDir => {
+                let (dir, keep) = self.document_dir();
+                self.explorer_enter(dir, keep);
+            }
+            Step::Root => {
+                let root = self.project_root.clone();
+                self.explorer_enter(root, None);
+            }
+            Step::ToggleDeep => self.toggle_deep(),
+            Step::TogglePreview => self.pickers.preview_on = !self.pickers.preview_on,
+            Step::ToggleHidden => {
+                if let Some(explorer) = &mut self.explorer {
+                    explorer.hidden = !explorer.hidden;
+                    self.explorer_state.hidden = explorer.hidden;
+                    if !explorer.deep() {
+                        let request = explorer.relist();
+                        self.requests.push(request);
+                    }
+                    self.forget_previews();
+                }
+            }
+            Step::PreviewLines(lines) => {
+                self.scroll_picker_preview(lines);
+            }
+            Step::PreviewPages(pages) => {
+                let rows = self.pickers.preview_rows.unwrap_or(1).max(1);
+                let rows = isize::try_from(rows).unwrap_or(isize::MAX);
+                self.scroll_picker_preview(pages.saturating_mul(rows));
+            }
+        }
+        Ok(())
+    }
+
+    /// Closes the explorer and opens `path` in the focused view, or in a
+    /// split off it along `axis`.
+    ///
+    /// # Errors
+    ///
+    /// `NoRoom` for a split.
+    fn explorer_open(&mut self, path: PathBuf, axis: Option<Axis>) -> Result<(), EditorError> {
+        let place = axis.map_or(Place::Focused, |axis| Place::Split {
+            from: self.focused,
+            axis,
+        });
+        self.close_explorer();
+        self.open_target(Target::Path(path), place)?;
+        self.scroll_to_cursor(self.focused);
+        Ok(())
+    }
+
+    /// A click on row `row` of those shown; a double click opens it as
+    /// `ret` does.
+    ///
+    /// # Errors
+    ///
+    /// As `ret`.
+    pub fn click_explorer(&mut self, row: usize, count: u32) -> Result<bool, EditorError> {
+        let Some(explorer) = &mut self.explorer else {
+            return Ok(false);
+        };
+        let n = explorer.scroll() + row;
+        if n >= explorer.len() {
+            return Ok(false);
+        }
+        explorer.select(n);
+        if count >= 2 {
+            let step = explorer.accept(None);
+            self.explorer_step(step)?;
+        }
+        Ok(true)
+    }
+
+    /// The text typed while the explorer is open: the filter's when it is
+    /// being typed. True when typed.
+    pub(crate) fn explorer_text(&mut self, text: &str) -> bool {
+        let Some(explorer) = &mut self.explorer else {
+            return false;
+        };
+        let typed = explorer.mode == ExplorerMode::Filter && printable(Some(text)).is_some();
+        if typed {
+            explorer.insert(text);
+        }
+        typed
+    }
+
+    /// The directory as the path bar shows it: under the home directory
+    /// with `~` for it.
+    #[must_use]
+    pub fn explorer_label(&self) -> Option<String> {
+        self.explorer
+            .as_ref()
+            .map(|explorer| self.root_label(&explorer.dir))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str, kind: EntryKind) -> DirEntry {
+        DirEntry {
+            name: name.to_owned(),
+            kind,
+            link: None,
+        }
+    }
+
+    #[test]
+    fn names_sort_with_numbers_as_numbers_and_case_folded() {
+        assert_eq!(natural_cmp("a2", "a10"), Ordering::Less);
+        assert_eq!(natural_cmp("a10", "a2"), Ordering::Greater);
+        assert_eq!(natural_cmp("B", "a"), Ordering::Greater);
+        assert_eq!(natural_cmp("a", "B"), Ordering::Less);
+        assert_eq!(natural_cmp("a02", "a2"), Ordering::Less);
+        assert_eq!(natural_cmp("a", "a1"), Ordering::Less);
+        assert_eq!(natural_cmp("x9y", "x10"), Ordering::Less);
+        assert_eq!(natural_cmp("same", "same"), Ordering::Equal);
+        assert_eq!(natural_cmp("A", "a"), Ordering::Less);
+    }
+
+    #[test]
+    fn directories_come_first() {
+        let mut entries = vec![
+            entry("b.txt", EntryKind::File),
+            entry("src", EntryKind::Dir),
+            entry("a10", EntryKind::File),
+            entry("A2", EntryKind::Dir),
+            entry("a2", EntryKind::File),
+            entry("gone", EntryKind::Other),
+        ];
+        sort_entries(&mut entries);
+        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, ["A2", "src", "a2", "a10", "b.txt", "gone"]);
+    }
+
+    #[test]
+    fn first_names_are_under_the_directory() {
+        let dir = Path::new("/w");
+        assert_eq!(
+            first_name(dir, Path::new("/w/src/a.rs")).as_deref(),
+            Some("src")
+        );
+        assert_eq!(
+            first_name(dir, Path::new("/w/a.rs")).as_deref(),
+            Some("a.rs")
+        );
+        assert_eq!(first_name(dir, Path::new("/x/a.rs")), None);
+        assert_eq!(first_name(dir, Path::new("/w")), None);
+    }
+}

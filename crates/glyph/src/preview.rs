@@ -25,6 +25,8 @@ pub(crate) enum PreviewWork {
     Read(Option<Grammar>),
     /// Parse the kept text of the file.
     Colors(Grammar, Rope),
+    /// List the directory, hidden and ignored entries too when set.
+    List { hidden: bool },
 }
 
 #[derive(Debug)]
@@ -67,13 +69,17 @@ impl PreviewJob {
                 text
             }
             PreviewWork::Colors(grammar, text) => (*grammar, text.clone()),
+            PreviewWork::List { hidden } => {
+                let listing = crate::list_dir::listing(&self.path, *hidden);
+                return self.answer(PreviewAnswer::File(listing), true);
+            }
         };
         self.answer(PreviewAnswer::Colors(colors(grammar, &text, stop)), true)
     }
 
     /// Whether the editor gets a text answer before the colors.
     pub(crate) const fn reads(&self) -> bool {
-        matches!(self.work, PreviewWork::Read(_))
+        matches!(self.work, PreviewWork::Read(_) | PreviewWork::List { .. })
     }
 
     pub(crate) fn answer(&self, answer: PreviewAnswer, last: bool) -> PreviewDone {
@@ -157,14 +163,14 @@ mod tests {
     fn text(file: &PreviewFile) -> Option<(String, bool)> {
         match file {
             PreviewFile::Text { text, syntax } => Some((text.to_string(), syntax.is_some())),
-            PreviewFile::Message(_) => None,
+            PreviewFile::Message(_) | PreviewFile::Listing(_) => None,
         }
     }
 
     fn message(file: &PreviewFile) -> Option<&str> {
         match file {
             PreviewFile::Message(message) => Some(message),
-            PreviewFile::Text { .. } => None,
+            PreviewFile::Text { .. } | PreviewFile::Listing(_) => None,
         }
     }
 
