@@ -1,7 +1,8 @@
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use glyph_core::Rope;
-use tree_sitter::{InputEdit, Parser, Point};
+use tree_sitter::{InputEdit, ParseOptions, ParseState, Parser, Point};
 
 use crate::grammar::Grammar;
 
@@ -53,6 +54,32 @@ impl Eq for Tree {}
 /// reuses what did not change. `None` when the parser gives up.
 #[must_use]
 pub fn parse(grammar: Grammar, text: &Rope, old: Option<&Tree>) -> Option<Tree> {
+    run(grammar, text, old, None)
+}
+
+/// Parses `text` like `parse` without an old tree, asking `stop` every
+/// so often while it runs; `None` once `stop` says true. Tree-sitter asks
+/// about every hundred parse steps, so a parse that ends sooner never
+/// calls it.
+#[must_use]
+pub fn parse_until(grammar: Grammar, text: &Rope, mut stop: impl FnMut() -> bool) -> Option<Tree> {
+    let mut progress = |_: &ParseState| {
+        if stop() {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
+    let options = ParseOptions::new().progress_callback(&mut progress);
+    run(grammar, text, None, Some(options))
+}
+
+fn run(
+    grammar: Grammar,
+    text: &Rope,
+    old: Option<&Tree>,
+    options: Option<ParseOptions<'_>>,
+) -> Option<Tree> {
     let mut parser = Parser::new();
     parser.set_language(&grammar.language()).ok()?;
     let mut read = |byte: usize, _: Point| -> &[u8] {
@@ -63,7 +90,7 @@ pub fn parse(grammar: Grammar, text: &Rope, old: Option<&Tree>) -> Option<Tree> 
         &chunk.as_bytes()[byte - start..]
     };
     parser
-        .parse_with_options(&mut read, old.map(|tree| &tree.tree), None)
+        .parse_with_options(&mut read, old.map(|tree| &tree.tree), options)
         .map(Tree::new)
 }
 
@@ -200,6 +227,42 @@ mod tests {
         }]);
         assert!(syntax.needs_parse());
         assert_ne!(syntax.tree(), Some(&tree));
+    }
+
+    #[test]
+    fn parse_until_a_stop_that_never_fires_gives_the_same_tree() {
+        let text = Rope::from_str(&SAMPLES[0].1.repeat(200));
+        let full = parse(Grammar::Rust, &text, None).map(|tree| tree.to_sexp());
+        let mut asked = 0;
+        let until = parse_until(Grammar::Rust, &text, || {
+            asked += 1;
+            false
+        })
+        .map(|tree| tree.to_sexp());
+        assert!(full.is_some());
+        assert_eq!(until, full);
+        assert!(asked > 0);
+    }
+
+    #[test]
+    fn parse_until_a_stop_at_once_gives_no_tree() {
+        let text = Rope::from_str(&SAMPLES[2].1.repeat(200));
+        assert!(parse_until(Grammar::Json, &text, || true).is_none());
+    }
+
+    #[test]
+    fn parse_until_a_stop_after_some_checks_ends_big_parses_only() {
+        let after = |limit: usize| {
+            let mut asked = 0;
+            move || {
+                asked += 1;
+                asked > limit
+            }
+        };
+        let big = Rope::from_str(&SAMPLES[1].1.repeat(500));
+        assert!(parse_until(Grammar::Toml, &big, after(3)).is_none());
+        let tiny = Rope::from_str("{}");
+        assert!(parse_until(Grammar::Json, &tiny, after(3)).is_some());
     }
 
     #[test]

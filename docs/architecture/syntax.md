@@ -39,6 +39,12 @@ Pure: no threads, no I/O; the binary runs parses on workers.
 - `parse(grammar, &Rope, old)` gives the parser the rope chunk by chunk
   through `parse_with_options`; no copy of the text. A fresh `Parser`
   per call (cheap next to a parse).
+- `parse_until(grammar, &Rope, stop)` parses without an old tree and
+  asks `stop` through Tree-sitter's progress callback, about every
+  0.02 ms; `None` once it says true, within about 5 ms at 1 MiB
+  (change [087](../plans/changes/087-preview-parse-cap-research.md)).
+  Unused by the editor so far: it is for stopping a stale picker
+  preview's parse.
 - Every parse runs on a worker
   ([concurrency.md](concurrency.md)): `Editor::take_requests` yields a
   `Request::Parse { document, version, grammar, text, old }` once per
@@ -167,6 +173,16 @@ no `ERROR` nodes).
   it once per key.
 - The memory of a 100 MB tree was not measured; the trees live only in
   the documents and the parse jobs.
+
+Picker preview (change
+[087](../plans/changes/087-preview-parse-cap-research.md),
+`make bench ARGS="--bench preview_walk"`, and `--bench picker --
+preview`): a closed file's parse is the whole preview job (decode and
+rope under 1 %), linear at 4–7 MB/s: at 1 MiB 275 ms (Rust), 198 ms
+(JSON), 140 ms (TOML); 30 lines of highlights after it 0.06–0.4 ms.
+The progress callback's check costs nothing measurable. Per-size
+tables, the walk replay and the survey of file sizes are in the plan's
+Status.
 
 ## Later
 

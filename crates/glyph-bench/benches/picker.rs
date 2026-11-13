@@ -1,17 +1,21 @@
 #![allow(clippy::expect_used)]
 
+mod preview;
+
 use std::hint::black_box;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use divan::Bencher;
+use divan::counter::BytesCount;
 use glyph_core::Rope;
 use glyph_editor::{Cell, CellStyle, Item, Items, PickerKind, RANK_CAP, Target, picker};
-use glyph_syntax::{Grammar, Syntax, parse};
+use glyph_syntax::{Syntax, highlights, parse, parse_until};
+use preview::{INPUTS, frame, input};
 
 const FILES: usize = 100_000;
-/// Rust source repeated to 1 MiB, the most a preview parses.
-const SOURCE: &str = include_str!("../../glyph-editor/src/editor.rs");
-const PREVIEW: usize = 1024 * 1024;
+/// Few samples: the largest inputs parse in a quarter second.
+const PARSE_SAMPLES: u32 = 20;
 
 fn main() {
     divan::main();
@@ -67,26 +71,54 @@ fn rank_two_cells(bencher: Bencher, query: &str) {
     bencher.bench(|| black_box(picker::rank(&items, query, &PickerKind::Jumps, RANK_CAP)));
 }
 
-/// What the preview job does with a 1 MiB Rust file once read: decode
-/// and parse.
-#[divan::bench]
-fn preview_parse_1m(bencher: Bencher) {
-    let mut text = String::new();
-    while text.len() < PREVIEW {
-        text.push_str(SOURCE);
-    }
-    let cut = (0..=PREVIEW)
-        .rev()
-        .find(|&n| text.is_char_boundary(n))
-        .expect("a boundary");
-    text.truncate(cut);
-    let bytes = text.into_bytes();
-    bencher.bench(|| {
-        let text = std::str::from_utf8(&bytes).expect("UTF-8");
-        let rope = Rope::from_str(text);
-        let tree = parse(Grammar::Rust, &rope, None).expect("a tree");
-        let mut syntax = Syntax::new(Grammar::Rust);
-        syntax.set_tree(tree);
-        black_box((rope, syntax))
+/// The preview job's first step: the file's bytes checked as UTF-8.
+#[divan::bench(args = INPUTS)]
+fn preview_decode(bencher: Bencher, name: &str) {
+    let (_, bytes) = input(name);
+    bencher
+        .counter(BytesCount::new(bytes.len()))
+        .bench(|| black_box(std::str::from_utf8(&bytes).is_ok()));
+}
+
+#[divan::bench(args = INPUTS)]
+fn preview_rope(bencher: Bencher, name: &str) {
+    let (_, bytes) = input(name);
+    let text = String::from_utf8(bytes).expect("UTF-8");
+    bencher
+        .counter(BytesCount::new(text.len()))
+        .bench(|| black_box(Rope::from_str(&text)));
+}
+
+#[divan::bench(args = INPUTS, sample_count = PARSE_SAMPLES)]
+fn preview_parse(bencher: Bencher, name: &str) {
+    let (grammar, bytes) = input(name);
+    let rope = Rope::from_str(std::str::from_utf8(&bytes).expect("UTF-8"));
+    bencher
+        .counter(BytesCount::new(bytes.len()))
+        .bench(|| black_box(parse(grammar, &rope, None).expect("a tree")));
+}
+
+/// `parse_until` asked to stop when a newer preview generation comes,
+/// which never happens here: the cost of the check.
+#[divan::bench(args = INPUTS, sample_count = PARSE_SAMPLES)]
+fn preview_parse_until_newer(bencher: Bencher, name: &str) {
+    let (grammar, bytes) = input(name);
+    let rope = Rope::from_str(std::str::from_utf8(&bytes).expect("UTF-8"));
+    let latest = AtomicU64::new(1);
+    bencher.counter(BytesCount::new(bytes.len())).bench(|| {
+        black_box(
+            parse_until(grammar, &rope, || latest.load(Ordering::Relaxed) != 1).expect("a tree"),
+        )
     });
+}
+
+/// The highlights of the preview's first frame once the parse is in.
+#[divan::bench(args = INPUTS)]
+fn preview_first_frame(bencher: Bencher, name: &str) {
+    let (grammar, bytes) = input(name);
+    let rope = Rope::from_str(std::str::from_utf8(&bytes).expect("UTF-8"));
+    let mut syntax = Syntax::new(grammar);
+    syntax.set_tree(parse(grammar, &rope, None).expect("a tree"));
+    let lines = frame(&rope);
+    bencher.bench(|| black_box(highlights(&syntax, &rope, lines.clone())));
 }

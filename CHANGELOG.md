@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-11-13 (untagged)
+
+### Changed
+
+- Benchmarks of the picker preview: decode, rope, parse and first-frame
+  highlights of Rust, JSON and TOML files from 16 KiB to 1 MiB, a parse
+  that can be stopped while it runs, and a replay of walking down a
+  picker list under six ways of answering previews.
+
 ## [0.4.1] - 2026-11-13 (untagged)
 
 ### Added

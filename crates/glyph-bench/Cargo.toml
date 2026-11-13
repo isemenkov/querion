@@ -57,3 +57,7 @@ harness = false
 [[bench]]
 name = "picker"
 harness = false
+
+[[bench]]
+name = "preview_walk"
+harness = false
