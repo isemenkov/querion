@@ -1,12 +1,17 @@
 //! The change from one text to another as small edits, so selections
 //! and marks stay on the text they were on and undo takes back little.
 
+use std::borrow::Cow;
+use std::iter::{Map, Take};
 use std::ops;
 use std::time::{Duration, Instant};
 
+use imara_diff::{IndentHeuristic, IndentLevel, InternedInput, TokenSource};
+use ropey::iter::{Chunks, Lines};
 use similar::{Algorithm, DiffTag, TextDiff};
 
 use crate::change::{ChangeSet, Edit};
+use crate::text::{Rope, RopeSlice};
 
 /// A changed run of lines longer than this, before or after, is
 /// replaced whole instead of diffed by chars.
@@ -57,6 +62,155 @@ pub fn diff(old: &str, new: &str) -> ChangeSet {
     ChangeSet::from_edits(at, edits).unwrap_or_else(|_| unreachable!("diff edits are in order"))
 }
 
+/// Equal lines kept around the changed part of two texts, so hunk edges
+/// slide as they would over the whole texts: imara-diff's indent
+/// heuristic tries 100 positions and scores 20 lines around each.
+const SLIDE_CONTEXT: usize = 128;
+
+/// Lines `base` of one text replaced by lines `current` of another;
+/// one side may be empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineHunk {
+    pub base: ops::Range<usize>,
+    pub current: ops::Range<usize>,
+}
+
+/// The lines changed from `base` to `current`, sorted, as `git diff`
+/// gives them: Myers, then hunk edges slid by git's indent heuristic.
+/// Lines are compared with their line breaks, so a changed ending is a
+/// change. Line numbers are the rope's. Equal lines at both ends, but
+/// for `SLIDE_CONTEXT`, are left out before the diff, so a few changes
+/// in a large text are quick.
+#[must_use]
+pub fn lines(base: &Rope, current: &Rope) -> Vec<LineHunk> {
+    let (base, current) = (base.slice(..), current.slice(..));
+    let prefix = common(base.chunks(), current.chunks(), true);
+    let head = base
+        .byte_to_line(prefix)
+        .min(current.byte_to_line(prefix))
+        .saturating_sub(SLIDE_CONTEXT);
+    let rest = base.len_bytes().min(current.len_bytes()) - prefix;
+    let suffix = common(ends(base), ends(current), false).min(rest);
+    let tail_of = |text: RopeSlice<'_>| {
+        line_count(text).saturating_sub(text.byte_to_line(text.len_bytes() - suffix) + 1)
+    };
+    let tail = tail_of(base)
+        .min(tail_of(current))
+        .saturating_sub(SLIDE_CONTEXT);
+    let inner = |text: RopeSlice<'_>| -> (usize, usize) {
+        (
+            text.line_to_char(head),
+            text.line_to_char(line_count(text) - tail),
+        )
+    };
+    let (from, to) = inner(base);
+    let base_middle = base.slice(from..to);
+    let (from, to) = inner(current);
+    let current_middle = current.slice(from..to);
+    let input = InternedInput::new(TextLines(base_middle), TextLines(current_middle));
+    let mut diff = imara_diff::Diff::compute(imara_diff::Algorithm::Myers, &input);
+    diff.postprocess_with_heuristic(
+        &input,
+        IndentHeuristic::new(|token| IndentLevel::for_line(input.interner[token].chars(), 8)),
+    );
+    let at = |range: ops::Range<u32>| head + range.start as usize..head + range.end as usize;
+    diff.hunks()
+        .map(|hunk| LineHunk {
+            base: at(hunk.before),
+            current: at(hunk.after),
+        })
+        .collect()
+}
+
+/// The chunks of a text, last first.
+fn ends(text: RopeSlice<'_>) -> Chunks<'_> {
+    text.chunks_at_byte(text.len_bytes()).0.reversed()
+}
+
+/// The bytes the chunks of two texts share from their start, or from
+/// their end when not `forward` (the chunks then come last first).
+fn common<'a>(
+    mut a: impl Iterator<Item = &'a str>,
+    mut b: impl Iterator<Item = &'a str>,
+    forward: bool,
+) -> usize {
+    let (mut x, mut y): (&[u8], &[u8]) = (&[], &[]);
+    let mut same = 0;
+    loop {
+        if x.is_empty() {
+            match a.next() {
+                Some(chunk) => x = chunk.as_bytes(),
+                None => return same,
+            }
+            continue;
+        }
+        if y.is_empty() {
+            match b.next() {
+                Some(chunk) => y = chunk.as_bytes(),
+                None => return same,
+            }
+            continue;
+        }
+        let len = x.len().min(y.len());
+        let (xs, ys) = if forward {
+            (&x[..len], &y[..len])
+        } else {
+            (&x[x.len() - len..], &y[y.len() - len..])
+        };
+        if xs != ys {
+            let pairs = xs.iter().zip(ys);
+            return same
+                + if forward {
+                    pairs.take_while(|(p, q)| p == q).count()
+                } else {
+                    pairs.rev().take_while(|(p, q)| p == q).count()
+                };
+        }
+        same += len;
+        if forward {
+            (x, y) = (&x[len..], &y[len..]);
+        } else {
+            (x, y) = (&x[..x.len() - len], &y[..y.len() - len]);
+        }
+    }
+}
+
+/// The lines of a text with their breaks, without the empty line the
+/// rope counts after a final break.
+#[must_use]
+pub fn line_count(text: RopeSlice<'_>) -> usize {
+    let lines = text.len_lines();
+    if text.line(lines - 1).len_chars() == 0 {
+        lines - 1
+    } else {
+        lines
+    }
+}
+
+/// A line as a token: borrowed when it is in one chunk.
+fn token(line: RopeSlice<'_>) -> Cow<'_, str> {
+    line.as_str()
+        .map_or_else(|| Cow::Owned(line.to_string()), Cow::Borrowed)
+}
+
+struct TextLines<'a>(RopeSlice<'a>);
+
+impl<'a> TokenSource for TextLines<'a> {
+    type Token = Cow<'a, str>;
+    type Tokenizer = Map<Take<Lines<'a>>, fn(RopeSlice<'a>) -> Cow<'a, str>>;
+
+    fn tokenize(&self) -> Self::Tokenizer {
+        self.0
+            .lines()
+            .take(line_count(self.0))
+            .map(token as fn(RopeSlice<'a>) -> Cow<'a, str>)
+    }
+
+    fn estimate_tokens(&self) -> u32 {
+        u32::try_from(self.0.len_lines()).unwrap_or(u32::MAX)
+    }
+}
+
 /// The edits turning `old`, which starts at char `offset`, into `new`.
 fn char_edits(old: &str, new: &str, offset: usize, deadline: Instant) -> Vec<Edit> {
     let chars = TextDiff::configure()
@@ -101,7 +255,6 @@ mod tests {
 
     use super::*;
     use crate::change::Operation;
-    use crate::text::Rope;
 
     fn applied(old: &str, new: &str) -> String {
         let mut rope = Rope::from_str(old);
@@ -226,7 +379,103 @@ mod tests {
         );
     }
 
+    fn hunk(base: ops::Range<usize>, current: ops::Range<usize>) -> LineHunk {
+        LineHunk { base, current }
+    }
+
+    fn line_hunks(base: &str, current: &str) -> Vec<LineHunk> {
+        lines(&Rope::from_str(base), &Rope::from_str(current))
+    }
+
+    #[test]
+    fn line_hunks_match_git_diff() {
+        let cases: [(&str, &str, Vec<LineHunk>); 9] = [
+            (
+                "fn a() {\n    one();\n}\n\nfn c() {\n    three();\n}\n",
+                "fn a() {\n    one();\n}\n\nfn b() {\n    two();\n}\n\nfn c() {\n    three();\n}\n",
+                vec![hunk(4..4, 4..8)],
+            ),
+            (
+                "if x {\n    a();\n    if y {\n        b();\n    }\n}\n",
+                "if x {\n    a();\n    if y {\n        b();\n    }\n    if z {\n        c();\n    }\n}\n",
+                vec![hunk(5..5, 5..8)],
+            ),
+            (
+                "one\ntwo\nthree\nfour\nfive\n",
+                "one\n2\nthree\nfive\nsix\n",
+                vec![hunk(1..2, 1..2), hunk(3..4, 3..3), hunk(5..5, 4..5)],
+            ),
+            ("a\nb", "a\nb\n", vec![hunk(1..2, 1..2)]),
+            ("x\r\ny\r\n", "x\ny\r\n", vec![hunk(0..1, 0..1)]),
+            ("", "a\nb\n", vec![hunk(0..0, 0..2)]),
+            (
+                "{\n    a\n}\n{\n    b\n}\n",
+                "{\n    a\n}\n{\n    n\n}\n{\n    b\n}\n",
+                vec![hunk(3..3, 3..6)],
+            ),
+            ("a\nb\n", "", vec![hunk(0..2, 0..0)]),
+            ("a\nb\n", "a\nb\n", vec![]),
+        ];
+        for (base, current, expected) in cases {
+            assert_eq!(
+                line_hunks(base, current),
+                expected,
+                "{base:?} -> {current:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn line_count_leaves_out_the_line_after_a_final_break() {
+        for (text, count) in [
+            ("", 0),
+            ("a", 1),
+            ("a\n", 1),
+            ("a\nb", 2),
+            ("\n\n", 2),
+            ("a\r\n", 1),
+        ] {
+            assert_eq!(
+                line_count(Rope::from_str(text).slice(..)),
+                count,
+                "{text:?}"
+            );
+        }
+    }
+
+    fn rope_lines(text: &str) -> Vec<String> {
+        let rope = Rope::from_str(text);
+        rope.lines()
+            .take(line_count(rope.slice(..)))
+            .map(|line| line.to_string())
+            .collect()
+    }
+
     proptest! {
+        #[test]
+        fn base_with_the_line_hunks_is_current(
+            base in "[ab \n]{0,40}",
+            current in "[ab \n]{0,40}",
+        ) {
+            let found = line_hunks(&base, &current);
+            let base_lines = rope_lines(&base);
+            let current_lines = rope_lines(&current);
+            let mut rebuilt = Vec::new();
+            let mut at = 0;
+            let mut last_current = 0;
+            for hunk in &found {
+                prop_assert!(!hunk.base.is_empty() || !hunk.current.is_empty());
+                prop_assert!(hunk.base.start >= at);
+                prop_assert!(hunk.current.start >= last_current);
+                rebuilt.extend_from_slice(&base_lines[at..hunk.base.start]);
+                rebuilt.extend_from_slice(&current_lines[hunk.current.clone()]);
+                at = hunk.base.end;
+                last_current = hunk.current.end;
+            }
+            rebuilt.extend_from_slice(&base_lines[at..]);
+            prop_assert_eq!(rebuilt, current_lines);
+        }
+
         #[test]
         fn old_with_the_changes_is_new(
             old in "[ab\\n\\ré]{0,40}",

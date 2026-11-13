@@ -71,6 +71,20 @@ index, so ops are placed by the end of the op before. Property test:
 the old text with the changes is the new one. A 10 000-line file with
 100 changed lines diffs in about 5 ms (`glyph-bench`, `navigation`).
 
+`diff::lines(base, current) -> Vec<LineHunk>` (change
+[060](../plans/changes/060-diff-hunks.md)): the changed lines of the
+git signs, `LineHunk { base, current }` in rope lines, sorted.
+`imara-diff` 0.2: lines with their breaks are the tokens (borrowed
+`&str` when in one chunk), Myers, then `postprocess_with_heuristic`
+with the indent heuristic (tab width 8, as git's), so hunk edges match
+`git diff`. Equal lines at both ends, but for `SLIDE_CONTEXT` (128),
+are found by comparing chunks and left out first. `line_count` leaves
+out the empty line ropey counts after a final break, as git does.
+Tests: hunks recorded from `git diff --no-index -U0` for fixed pairs
+(sliders the indent heuristic moves included) and a property that the
+base with each hunk's lines replaced is the current text. Numbers in
+[git.md](git.md#diff-measurements).
+
 ## Graphemes
 
 `grapheme` module: `is_grapheme_boundary`, `next_` / `prev_` /

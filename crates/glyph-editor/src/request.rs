@@ -11,6 +11,7 @@ use glyph_syntax::{Grammar, Tree};
 use crate::document::DocumentId;
 use crate::file_ops::FileOp;
 use crate::format::FormatSource;
+use crate::git::Base;
 use crate::git_log::{LogStart, RefsFor, SharedGraph};
 use crate::layout::Axis;
 use crate::navigate::GotoKind;
@@ -123,6 +124,16 @@ pub enum Request {
     /// The document closed or lost its path; forget it.
     GitForget {
         document: DocumentId,
+    },
+    /// Compute the changes of `text`, the document at `version`, against
+    /// `base` of `generation`; the answer goes to
+    /// `Editor::set_git_changes`.
+    GitDiff {
+        document: DocumentId,
+        version: u64,
+        generation: u64,
+        base: Base,
+        text: Rope,
     },
     /// Load the git log from its top, in batches of `LOG_BATCH`
     /// commits laid out into `graph`; a load running stops.

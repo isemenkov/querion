@@ -3,7 +3,9 @@
 Phase 5 (change [055](../plans/changes/055-phase-5-git.md)). So far
 the backend of change [056](../plans/changes/056-git-backend.md): the
 repository and the `HEAD` and index text of every open file, kept
-current for the diff steps that follow. All of it is the experiment
+current for the diff steps that follow, and since change
+[060](../plans/changes/060-diff-hunks.md) the changed lines of each
+file against them ([Changed lines](#changed-lines)). All of it is the experiment
 `git_diff` ([config.md](config.md#experimental-features)): off by
 default, and off no `git` process runs and no directory is watched.
 Change [058](../plans/changes/058-commit-graph-layout.md) adds the
@@ -17,14 +19,17 @@ commit graph ([Log and graph](#log-and-graph)).
   failure classes of stderr and the text rules for blob bytes; the
   log's arguments and parser and the commit graph layout (`log.rs`,
   `graph.rs`).
+- `glyph-core`: `diff::lines`, the line diff ([core.md](core.md#diff)).
 - `glyph-editor`: `Document::git_repo`, `git_base` and
   `git_base_generation`; `Editor::set_git_repo` and `set_git_base`
   store answers, `Request::GitRepo { document, path }` and
   `Request::GitForget { document }` ask. `Base { head, index }` holds a
   `Side { oid, text }` per version present; `text` is `None` for a blob
-  that is not text.
-- `glyph` (`git.rs`, `watch.rs`): the runner, the jobs, the per
-  repository refresh state and the watcher.
+  that is not text. `git_diff.rs`: `Changes`, `Hunk`,
+  `Document::git_changes`, `Request::GitDiff` and
+  `Editor::set_git_changes`.
+- `glyph` (`git.rs`, `git_diff.rs`, `watch.rs`): the runner, the jobs,
+  the per repository refresh state, the diff jobs and the watcher.
 
 ## Calls
 
@@ -106,6 +111,70 @@ one. Each has a number; the editor applies a base only from a newer
 number than the last applied one, and the UI side drops results for a
 document that closed or moved. `git_base_generation` rises only when
 the base differs, and an edit does not touch the base.
+
+## Changed lines
+
+Change 060. `Changes { hunks, unstaged, version }` of a document with
+a base: `hunks` against `HEAD`, each `Hunk { base, current, kind,
+stage }` in lines (`base` at `HEAD`, `current` in the text), sorted;
+`unstaged`, the `LineHunk`s against the index, kept for revert and
+staging; `version`, the document version they were computed at.
+Nothing draws them yet.
+
+- **Lines**: `diff::lines` (`imara-diff` Myers, then git's slider
+  rules with the indent heuristic, so hunk edges are those of `git
+  diff`); lines compared with their breaks, so a changed line ending
+  is a change.
+- **Kind**: `Added` (no `HEAD` lines), `Deleted` (no current lines,
+  the hunk sits on a line boundary), else `Changed`.
+- **Stage**: `Staged` when no hunk of diff(index, text) touches the
+  hunk's current lines, `Unstaged` when no hunk of diff(`HEAD`, index)
+  touches its `HEAD` lines (none of it is in the index), else `Partly`.
+  Ranges touch when they share a line; an empty one, a boundary,
+  touches the lines on both sides. When the index blob is the `HEAD`
+  blob, diff(index, text) is the `HEAD` diff and is not run again.
+- **Missing sides**: no `HEAD` side (a file added to the index) diffs
+  against an empty text, so the file is one `Added` hunk, staged as
+  above. No index side (a conflict, or removed from the index): every
+  hunk `Unstaged`, `unstaged` empty. A side present without text
+  (binary, too large, LFS) gives no `Changes`; so does no base.
+- **When**: a `GitDiff` is asked at once when the base arrives or
+  changes (generation), and `DIFF_DEBOUNCE` (100 ms) after the last
+  edit (the deadline joins `about_to_wait`'s `WaitUntil` through
+  `Editor::deadline`). It carries rope clones of the text and the
+  base, the version and the base generation; the worker runs one diff
+  per document at a time, the newest request waiting in place of an
+  older one. `set_git_changes` drops a result for another version or
+  generation. A base gone drops the changes; a base changed keeps them
+  until the new result.
+- **Through edits**: until the next result, every edit moves the hunks
+  (`Document::edited`). Each run of a change set covers the lines it
+  replaced: just those for a run of whole lines, else the lines it
+  starts and ends in; runs sharing a line are one. Lines inserted or
+  removed before a hunk shift it. An edit touching hunks, adjacent
+  lines included, joins them into one `Unstaged` hunk covering the
+  edit; an edit away from every hunk becomes one. Kinds follow from
+  the ranges. The lines outside the hunks stay equal to the `HEAD`
+  lines they are paired with, so the hunks are a correct, if wider,
+  diff (property test), and the worker narrows them after the pause.
+
+### Diff measurements
+
+`make bench ARGS="--bench git_diff"` (2026-11-13, dev container),
+`diff::lines` of generated Rust-like lines against a copy with one
+line changed, with every tenth line changed and every 37th removed,
+and against itself:
+
+| Text | One change | Many changes | No change |
+|---|---|---|---|
+| 1 MiB | 0.17 ms | 10 ms | 0.18 ms |
+| 256 MiB (whole-file limit) | 66 ms | 3.5 s | 78 ms |
+
+Lines equal at both ends, but for 128 kept for the slider heuristic,
+are compared as bytes chunk by chunk before anything is interned;
+without that, the 256 MiB text against itself took 13 s. The worst
+case holds one worker for seconds while the hunks moved through edits
+stay shown, so there is no size cap.
 
 ## Watcher
 
@@ -259,3 +328,8 @@ fit (175 MiB before).
   0 empty.
 - When a dot frees a lane, it sits right under the arrow of the line
   cut there.
+- A hunk moved through an edit that touches it becomes `Unstaged`
+  until the next diff, even when the hunk was staged.
+- A line diff over lines that repeat for more than 128 lines can place
+  a hunk edge other than `git diff` does: the slider stops at the kept
+  lines.

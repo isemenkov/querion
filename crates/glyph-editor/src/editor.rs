@@ -2973,10 +2973,12 @@ impl Editor {
     /// Then a parse for every document whose tree is behind its text, a
     /// find-all for the hits of the focused document when they are stale,
     /// a ranking for the open picker when its newest query or items are
-    /// not ranked yet, and a `DidChange` for every synced document edited
-    /// since the last one.
+    /// not ranked yet, a `GitDiff` for every document whose git base
+    /// changed, and a `DidChange` for every synced document edited since
+    /// the last one.
     pub fn take_requests(&mut self) -> Vec<Request> {
         self.queue_parses();
+        self.queue_git_diffs();
         self.queue_find_all();
         self.queue_ranking();
         self.queue_explorer_ranking();

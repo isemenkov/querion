@@ -20,6 +20,7 @@ use log::{debug, warn};
 use rustix::process::{Pid, Signal, kill_process_group};
 
 use crate::find::Latest;
+use crate::git_diff::{DiffDone, DiffJob, Diffs};
 use crate::lsp::Groups;
 use crate::watch::{self, Changed, Dir, Spec, Watcher};
 use crate::workers::Workers;
@@ -286,6 +287,7 @@ pub(crate) enum GitDone {
         refresh: u64,
         result: Result<Vec<FileDone>, GitError>,
     },
+    Diffed(DiffDone),
 }
 
 /// The repository holding `path`; `None` outside one, inside a git dir,
@@ -574,6 +576,7 @@ pub(crate) struct Git {
     watcher_tried: bool,
     /// The git dir of the open git log's repository, watched for it.
     log_dir: Option<PathBuf>,
+    diffs: Diffs,
 }
 
 impl Git {
@@ -590,6 +593,7 @@ impl Git {
             watcher: None,
             watcher_tried: false,
             log_dir: None,
+            diffs: Diffs::default(),
         }
     }
 
@@ -619,7 +623,7 @@ impl Git {
         self.on && !self.missing
     }
 
-    /// `GitRepo` and `GitForget`.
+    /// `GitRepo`, `GitForget` and `GitDiff`.
     pub(crate) fn request<T>(&mut self, workers: &Workers<T>, request: Request)
     where
         T: From<GitDone> + Send + 'static,
@@ -661,7 +665,66 @@ impl Git {
                 }
             }
             Request::GitForget { document } => self.forget(document),
+            Request::GitDiff {
+                document,
+                version,
+                generation,
+                base,
+                text,
+            } => {
+                let job = DiffJob {
+                    document,
+                    version,
+                    generation,
+                    base,
+                    text,
+                };
+                if let Some(job) = self.diffs.request(job) {
+                    self.start_diff(workers, job);
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// Diffs on a worker; one that cannot start lets the document's
+    /// waiting one try.
+    fn start_diff<T>(&mut self, workers: &Workers<T>, job: DiffJob)
+    where
+        T: From<GitDone> + Send + 'static,
+    {
+        let mut next = Some(job);
+        while let Some(job) = next.take() {
+            let document = job.document;
+            let panicked = job.clone();
+            let started = workers.blocking(
+                move || T::from(GitDone::Diffed(job.run())),
+                move |message| T::from(GitDone::Diffed(panicked.done(Err(message)))),
+            );
+            match started {
+                Ok(()) => return,
+                Err(message) => {
+                    warn!("{message}");
+                    next = self.diffs.finished(document);
+                }
+            }
+        }
+    }
+
+    /// Hands the changes to the editor and starts the document's waiting
+    /// diff.
+    fn diffed<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, done: DiffDone)
+    where
+        T: From<GitDone> + Send + 'static,
+    {
+        match done.changes {
+            Ok(changes) => {
+                editor.set_git_changes(done.document, done.version, done.generation, changes);
+            }
+            Err(message) => warn!("cannot diff document {}: {message}", done.document),
+        }
+        if let Some(next) = self.diffs.finished(done.document) {
+            self.start_diff(workers, next);
         }
     }
 
@@ -702,6 +765,7 @@ impl Git {
                 refresh,
                 result,
             } => self.refreshed(editor, workers, &git_dir, refresh, result),
+            GitDone::Diffed(done) => self.diffed(editor, workers, done),
         }
     }
 

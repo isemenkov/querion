@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use glyph_config::Experiments;
 use glyph_core::{ChangeSet, Edit, Rope, Transaction};
 use glyph_editor::{
-    Base, DocumentId, Editor, FileText, GIT_DIFF, ObjectId, Place, Repo, Request, Side,
+    Base, Changes, DIFF_DEBOUNCE, DocumentId, Editor, FileText, GIT_DIFF, HunkKind, ObjectId,
+    Place, Repo, Request, Side, Stage,
 };
 
 fn on() -> Editor {
@@ -218,4 +219,198 @@ fn a_document_too_large_for_whole_file_features_is_not_asked_for() {
     }
     editor.open_document(big, Some(PathBuf::from("/r/big")));
     assert_eq!(git_requests(&mut editor), Vec::<String>::new());
+}
+
+/// The `GitDiff` requests as (document, version, generation, text).
+fn diff_requests(editor: &mut Editor) -> Vec<(DocumentId, u64, u64, Base, Rope)> {
+    editor
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::GitDiff {
+                document,
+                version,
+                generation,
+                base,
+                text,
+            } => Some((document, version, generation, base, text)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn with_base(editor: &mut Editor, text: &str, head: &str, index: &str) -> DocumentId {
+    let doc = editor.open_document(Rope::from_str(text), Some(PathBuf::from("/r/a.rs")));
+    assert!(editor.set_git_repo(doc, Path::new("/r/a.rs"), Some(repo("/r"))));
+    assert!(editor.set_git_base(doc, 1, Some(base(head, index))));
+    doc
+}
+
+fn answer(editor: &mut Editor) -> bool {
+    let requests = diff_requests(editor);
+    let [(document, version, generation, base, text)] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    let changes = Changes::compute(base, text, *version);
+    editor.set_git_changes(*document, *version, *generation, changes)
+}
+
+fn hunks(editor: &Editor, doc: DocumentId) -> Vec<(std::ops::Range<usize>, HunkKind, Stage)> {
+    let document = editor.document(doc).unwrap_or_else(|err| panic!("{err}"));
+    document
+        .git_changes()
+        .map(|changes| {
+            changes
+                .hunks
+                .iter()
+                .map(|hunk| (hunk.current.clone(), hunk.kind, hunk.stage))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn type_at(editor: &mut Editor, doc: DocumentId, at: usize, text: &str) {
+    let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+    let len = editor
+        .document(doc)
+        .unwrap_or_else(|err| panic!("{err}"))
+        .text()
+        .len_chars();
+    let changes = ChangeSet::from_edits(len, vec![Edit::insert(at, text)])
+        .unwrap_or_else(|err| panic!("{err}"));
+    editor
+        .apply(view, &Transaction::new(changes), Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+}
+
+#[test]
+fn a_base_asks_for_the_diff_at_once_and_the_answer_is_kept() {
+    let mut editor = on();
+    let doc = with_base(
+        &mut editor,
+        "a
+B
+c
+",
+        "a
+b
+c
+",
+        "a
+B
+c
+",
+    );
+    assert!(answer(&mut editor));
+    assert_eq!(
+        hunks(&editor, doc),
+        [(1..2, HunkKind::Changed, Stage::Staged)]
+    );
+    assert_eq!(diff_requests(&mut editor).len(), 0);
+    assert_eq!(editor.deadline(), None);
+}
+
+#[test]
+fn an_edit_moves_the_hunks_at_once_and_asks_after_the_pause() {
+    let mut editor = on();
+    let doc = with_base(
+        &mut editor,
+        "a
+b
+C
+",
+        "a
+b
+c
+",
+        "a
+b
+c
+",
+    );
+    assert!(answer(&mut editor));
+    type_at(
+        &mut editor,
+        doc,
+        0,
+        "x
+",
+    );
+    assert_eq!(
+        hunks(&editor, doc),
+        [
+            (0..1, HunkKind::Added, Stage::Unstaged),
+            (3..4, HunkKind::Changed, Stage::Unstaged)
+        ]
+    );
+    let before = Instant::now();
+    assert_eq!(diff_requests(&mut editor).len(), 0);
+    let due = editor.deadline().unwrap_or_else(|| panic!("no deadline"));
+    assert!(due >= before + DIFF_DEBOUNCE);
+    type_at(&mut editor, doc, 0, "y");
+    assert_eq!(diff_requests(&mut editor).len(), 0);
+    assert!(editor.deadline().is_some_and(|later| later >= due));
+    editor.tick(Instant::now());
+    assert_eq!(diff_requests(&mut editor).len(), 0);
+    editor.tick(Instant::now() + DIFF_DEBOUNCE + Duration::from_millis(1));
+    assert!(answer(&mut editor));
+    assert_eq!(
+        hunks(&editor, doc),
+        [
+            (0..1, HunkKind::Added, Stage::Unstaged),
+            (3..4, HunkKind::Changed, Stage::Unstaged)
+        ]
+    );
+    let document = editor.document(doc).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        document.git_changes().map(|changes| changes.version),
+        Some(document.version())
+    );
+    assert_eq!(editor.deadline(), None);
+}
+
+#[test]
+fn stale_diffs_are_dropped_by_version_and_base() {
+    let mut editor = on();
+    let doc = with_base(
+        &mut editor,
+        "a
+",
+        "b
+",
+        "b
+",
+    );
+    let requests = diff_requests(&mut editor);
+    let [(_, version, generation, base, text)] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    type_at(&mut editor, doc, 0, "x");
+    let changes = Changes::compute(base, text, *version);
+    assert!(!editor.set_git_changes(doc, *version, *generation, changes.clone()));
+    let now = editor
+        .document(doc)
+        .unwrap_or_else(|err| panic!("{err}"))
+        .version();
+    assert!(!editor.set_git_changes(doc, now, *generation + 1, changes.clone()));
+    assert!(editor.set_git_changes(doc, now, *generation, changes));
+    assert!(editor.set_git_base(
+        doc,
+        2,
+        Some(base_of(
+            "c
+"
+        ))
+    ));
+    let requests = diff_requests(&mut editor);
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].2, generation + 1);
+    assert!(!editor.set_git_changes(doc, now, *generation, None));
+    assert!(editor.set_git_base(doc, 3, None));
+    assert_eq!(hunks(&editor, doc), []);
+    assert_eq!(diff_requests(&mut editor).len(), 0);
+}
+
+fn base_of(text: &str) -> Base {
+    base(text, text)
 }

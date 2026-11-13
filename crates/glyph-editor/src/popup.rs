@@ -552,8 +552,8 @@ impl Editor {
     }
 
     /// When `tick` has something to do: a delayed completion request,
-    /// the selected item's documentation or a save giving up on its
-    /// formatting.
+    /// the selected item's documentation, a save giving up on its
+    /// formatting or the diff of an edited document.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
         [
@@ -561,6 +561,7 @@ impl Editor {
             self.popups.resolve_due,
             self.held_deadline(),
             self.log_deadline(),
+            self.git_diff_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -584,6 +585,7 @@ impl Editor {
         }
         self.release_held_saves(now);
         self.log_tick(now);
+        self.git_diff_tick(now);
     }
 
     /// `markup` in the hover popup at `anchor`, closed as hover is.

@@ -297,19 +297,24 @@ impl Document {
         self.server.is_some()
     }
 
-    /// The text before an edit, for `edited`; `None` without syntax and
-    /// not synced.
+    /// The text before an edit, for `edited`; `None` without syntax,
+    /// git changes and not synced.
     pub(crate) fn before_edit(&self) -> Option<Rope> {
-        (self.syntax.is_some() || self.synced.is_some()).then(|| self.rope.clone())
+        (self.syntax.is_some() || self.synced.is_some() || self.git.changes.is_some())
+            .then(|| self.rope.clone())
     }
 
-    /// After `changes` turned `before` into the text: moves the tree and
-    /// the diagnostics, and queues the changes for the server.
+    /// After `changes` turned `before` into the text: moves the tree,
+    /// the diagnostics and the git changes, and queues the changes for
+    /// the server.
     pub(crate) fn edited(&mut self, before: Option<Rope>, changes: &ChangeSet) {
         diagnostic::map_diagnostics(&mut self.diagnostics, changes);
         let Some(before) = before else {
             return;
         };
+        if let Some(git) = &mut self.git.changes {
+            git.map(changes, &before, &self.rope);
+        }
         if let Some(syntax) = &mut self.syntax {
             syntax.edit(&input_edits(changes, &before));
         }

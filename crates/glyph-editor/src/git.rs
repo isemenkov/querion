@@ -1,10 +1,12 @@
 use std::path::Path;
+use std::time::Instant;
 
 use glyph_core::Rope;
 pub use glyph_git::{ObjectId, Repo};
 
 use crate::document::{Document, DocumentId};
 use crate::editor::Editor;
+use crate::git_diff::Changes;
 use crate::request::Request;
 
 /// The experiment the git state belongs to.
@@ -47,11 +49,17 @@ impl Base {
 pub(crate) struct GitState {
     asked: bool,
     repo: Option<Repo>,
-    base: Option<Base>,
+    pub(crate) base: Option<Base>,
     /// The newest refresh applied.
     refresh: u64,
     /// Raised whenever `base` changes.
-    generation: u64,
+    pub(crate) generation: u64,
+    pub(crate) changes: Option<Changes>,
+    /// The document version and base generation the last diff was
+    /// asked for at.
+    pub(crate) diff_asked: Option<(u64, u64)>,
+    /// When the diff of an edited version is asked for.
+    pub(crate) diff_due: Option<(u64, Instant)>,
 }
 
 impl GitState {
@@ -60,6 +68,8 @@ impl GitState {
         if self.base.take().is_some() {
             self.generation += 1;
         }
+        self.changes = None;
+        self.diff_due = None;
     }
 }
 
@@ -141,8 +151,12 @@ impl Editor {
         }
         doc.git.refresh = refresh;
         if doc.git.base != base {
+            if base.is_none() {
+                doc.git.changes = None;
+            }
             doc.git.base = base;
             doc.git.generation += 1;
+            doc.git.diff_due = None;
         }
         true
     }

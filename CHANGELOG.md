@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.14] - 2026-11-13 (untagged)
+
+### Added
+
+- **Experimental:** `git_diff` computes the changed lines of each file
+  against `HEAD` and the index.
+
 ## [0.4.13] - 2026-11-13 (untagged)
 
 ### Added

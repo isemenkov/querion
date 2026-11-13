@@ -221,7 +221,12 @@ The terminal blueprint's `tokio` is not used.
   git-dir watcher is one async task on the executor owning the
   inotify fd (`smol::Async`); the UI thread sends it watch and unwatch
   commands over an unbounded channel and it delivers debounced changes
-  through a `Spawner`. It ends when `App` drops its handle.
+  through a `Spawner`. It ends when `App` drops its handle. Since
+  change [060](../plans/changes/060-diff-hunks.md) the changed lines
+  of a document are a blocking job over rope clones of its text and
+  base, at most one per document (`Diffs`, as parses), asked when the
+  base changes and 100 ms after the last edit; a result for another
+  version or base generation is dropped.
 - **Git log** (change [059](../plans/changes/059-git-log-view.md)),
   with the experiment `git_log` on only: at most one load runs, a
   blocking job that discovers the repository, reads the refs, starts

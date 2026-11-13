@@ -1397,7 +1397,9 @@ impl App {
                 Request::Recover { restore } => self.recover(restore),
                 Request::ResolveFileOps { op, ops } => self.resolve_file_ops(op, ops),
                 Request::FileOp { op, ops } => self.start_file_ops(op, ops),
-                request @ (Request::GitRepo { .. } | Request::GitForget { .. }) => {
+                request @ (Request::GitRepo { .. }
+                | Request::GitForget { .. }
+                | Request::GitDiff { .. }) => {
                     self.git.request(&self.workers, request);
                 }
                 request @ (Request::GitLogLoad { .. }

@@ -70,3 +70,7 @@ harness = false
 [[bench]]
 name = "git_graph"
 harness = false
+
+[[bench]]
+name = "git_diff"
+harness = false
