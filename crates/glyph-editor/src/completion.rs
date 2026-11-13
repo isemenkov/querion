@@ -394,10 +394,7 @@ pub fn accept_edits(
             kept.push((from, to));
         }
     }
-    let overlaps = |from: usize, to: usize| {
-        kept.iter()
-            .any(|&(a, b)| from < b && a < to || (from == to && a < from && from < b))
-    };
+    let overlaps = |from: usize, to: usize| kept.iter().any(|&(a, b)| from < b && a < to);
     let mut edits: Vec<(Edit, bool)> = kept
         .iter()
         .map(|&(from, to)| (Edit::replace(from, to, new_text), true))
@@ -496,10 +493,21 @@ mod tests {
 
     #[test]
     fn kinds_have_tags() {
-        assert_eq!(kind_tag(3), "fn");
-        assert_eq!(kind_tag(22), "st");
+        let tags: Vec<&str> = (0..=26).map(kind_tag).collect();
+        assert_eq!(
+            tags,
+            [
+                "  ", "tx", "md", "fn", "ct", "fd", "va", "cl", "if", "mo", "pr", "un", "vl", "en",
+                "kw", "sn", "co", "fi", "rf", "fo", "em", "cn", "st", "ev", "op", "tp", "  "
+            ]
+        );
         assert_eq!(kind_tag(99), "  ");
         assert_eq!(item("x").kind_tag(), "");
+        let field = CompletionItem {
+            kind: Some(5),
+            ..item("x")
+        };
+        assert_eq!(field.kind_tag(), "fd");
         let detailed = CompletionItem {
             detail: Some("fn()".to_owned()),
             ..item("x")
@@ -554,6 +562,18 @@ mod tests {
     }
 
     #[test]
+    fn snippet_edge_cases() {
+        assert_eq!(plain_snippet("a$1b"), ("ab".to_owned(), None));
+        assert_eq!(plain_snippet("a$0b$0c"), ("abc".to_owned(), Some(1)));
+        assert_eq!(plain_snippet(r"${1|a\,b,c|}"), ("a,b".to_owned(), None));
+        assert_eq!(plain_snippet("${1/a/b/}x"), ("x".to_owned(), None));
+        assert_eq!(
+            plain_snippet("${TM_FILENAME/a/b/}x"),
+            ("x".to_owned(), None)
+        );
+    }
+
+    #[test]
     fn accept_replaces_the_word_at_matching_cursors() {
         let rope = Rope::from_str("ab x ab y ac");
         let text = rope.slice(..);
@@ -585,5 +605,53 @@ mod tests {
             [Edit::insert(0, "use b;\n"), Edit::replace(7, 9, "foo")]
         );
         assert_eq!(mains, [1]);
+    }
+
+    #[test]
+    fn cursors_before_the_primary_word_are_skipped() {
+        let rope = Rope::from_str("x ab");
+        let (edits, mains) = accept_edits(rope.slice(..), 2, 4, &[1, 4], "abc", &[]);
+        assert_eq!(edits, [Edit::replace(2, 4, "abc")]);
+        assert_eq!(mains, [0]);
+    }
+
+    #[test]
+    fn additional_edits_touching_the_word_stay_and_overlapping_ones_go() {
+        let rope = Rope::from_str("abcdefghij");
+        let text = rope.slice(..);
+        let edit = |start, end| TextEdit {
+            start,
+            end,
+            text: "x".to_owned(),
+        };
+        let accept = |additional: &[TextEdit]| accept_edits(text, 4, 6, &[], "w", additional);
+        assert_eq!(
+            accept(&[edit(2, 4), edit(6, 8)]),
+            (
+                vec![
+                    Edit::replace(2, 4, "x"),
+                    Edit::replace(4, 6, "w"),
+                    Edit::replace(6, 8, "x")
+                ],
+                vec![1]
+            )
+        );
+        assert_eq!(
+            accept(&[edit(4, 4), edit(6, 6)]),
+            (
+                vec![
+                    Edit::insert(4, "x"),
+                    Edit::replace(4, 6, "w"),
+                    Edit::insert(6, "x")
+                ],
+                vec![1]
+            )
+        );
+        let only_the_word = (vec![Edit::replace(4, 6, "w")], vec![0]);
+        assert_eq!(accept(&[edit(3, 5)]), only_the_word);
+        assert_eq!(accept(&[edit(5, 7)]), only_the_word);
+        assert_eq!(accept(&[edit(5, 5)]), only_the_word);
+        assert_eq!(accept(&[edit(4, 6)]), only_the_word);
+        assert_eq!(accept(&[edit(7, 6)]), only_the_word);
     }
 }

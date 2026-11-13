@@ -438,7 +438,9 @@ mod tests {
     #[test]
     fn other_keys_pass() {
         let mut dashboard = dashboard();
-        for other in ["x", ":", "4", "space", "C-j", "A-f", "J", "C-ret"] {
+        for other in [
+            "x", ":", "4", "space", "C-j", "C-k", "C-up", "A-f", "J", "C-ret", "C-esc", "S-esc",
+        ] {
             assert_eq!(dashboard.key(key(other)), Step::Pass, "{other}");
         }
         assert_eq!(dashboard.selected(), 0);

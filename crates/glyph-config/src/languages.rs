@@ -158,7 +158,7 @@ fn unknown_placeholder(arg: &str) -> Option<String> {
         if placeholder != PATH_PLACEHOLDER {
             return Some(placeholder.to_owned());
         }
-        rest = &after[end + 1..];
+        rest = &after[placeholder.len()..];
     }
     None
 }

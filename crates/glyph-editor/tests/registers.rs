@@ -707,3 +707,10 @@ fn ctrl_r_with_as_many_values_as_cursors() {
     assert_eq!(state(&editor), "a#[|]#abc#(|)#cd");
     assert_eq!(editor.mode(), I);
 }
+
+#[test]
+fn a_paste_at_the_cursor_ends_after_the_cluster_it_completes() {
+    let mut editor = editor(N, "#[e|]#\n\u{301}");
+    keys(&mut editor, "y j i C-r \"");
+    assert_eq!(state(&editor), "e\ne\u{301}#[|]#");
+}

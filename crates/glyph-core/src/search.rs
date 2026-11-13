@@ -444,6 +444,9 @@ mod tests {
         assert_eq!(all("Ärger ärger", "Ärger"), [(0, 5)]);
         assert!(has_uppercase("a[B]"));
         assert!(!has_uppercase(r"\S\D\B\pL"));
+        assert!(has_uppercase("[A-z]"));
+        assert!(has_uppercase("[0-Z]"));
+        assert!(!has_uppercase("[0-z]"));
     }
 
     #[test]
@@ -640,6 +643,14 @@ mod tests {
         let rope = Rope::from_str("aéa");
         let all = find_all(rope.slice(..), &query("a?"), 2, ALL);
         assert_eq!(all.ranges, [r(0, 1)]);
+    }
+
+    #[test]
+    fn a_backward_window_does_not_cut_a_match_from_the_line_before() {
+        let rope = Rope::from_str("a\nb");
+        let found = find_prev_in(rope.slice(..), &query("a\nb|b"), 3, ALL, 1)
+            .map(|found| (found.range.from(), found.range.to(), found.wrapped));
+        assert_eq!(found, Some((0, 3, false)));
     }
 
     #[test]

@@ -428,6 +428,36 @@ mod tests {
     }
 
     #[test]
+    fn shrink_skips_zero_width_children() {
+        let source = "fn f() { a. }\n";
+        let text = Rope::from_str(source);
+        let syntax = syntax(Grammar::Rust, &text);
+        let dot = source.find('.').unwrap_or_default();
+        assert_eq!(shrink(&syntax, dot..dot + 1), None);
+    }
+
+    #[test]
+    fn inside_trims_whitespace_and_needs_brackets() {
+        use TextObject::Function;
+        assert_eq!(
+            rust("fn f() {  ^a  }\n", Function, false),
+            Some("fn f() {  [a]  }\n".to_owned())
+        );
+        assert_eq!(
+            rust("fn f() {\n    let g = |x| a[^x];\n}\n", Function, false),
+            Some("fn f() {\n    let g = |x| [a[x]];\n}\n".to_owned())
+        );
+    }
+
+    #[test]
+    fn inside_of_an_unclosed_empty_body_is_empty() {
+        assert_eq!(
+            rust("struct ^S {  \n", TextObject::Type, false),
+            Some("struct S {[]  \n".to_owned())
+        );
+    }
+
+    #[test]
     fn functions() {
         use TextObject::Function;
         let source = "fn f(a: u8) {\n    let g = |x| x + 1;\n    g(^a);\n}\n";

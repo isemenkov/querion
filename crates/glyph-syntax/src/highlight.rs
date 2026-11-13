@@ -256,6 +256,11 @@ mod tests {
     }
 
     #[test]
+    fn the_line_limit_is_4_kib() {
+        assert_eq!(HIGHLIGHT_LINE_LIMIT, 4096);
+    }
+
+    #[test]
     fn no_tree_no_highlights() {
         let text = Rope::from_str("fn a() {}");
         assert_eq!(highlights(&Syntax::new(Grammar::Rust), &text, 0..9), []);

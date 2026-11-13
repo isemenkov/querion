@@ -186,6 +186,20 @@ mod tests {
     }
 
     #[test]
+    fn ignored_nodes_end_at_their_delimiters() {
+        let rust = |marked| indent(Grammar::Rust, marked);
+        assert_eq!(rust("fn f() {\n    let s = |\"ab\";\n}\n"), at(0, false));
+        assert_eq!(rust("fn f() {\n    |/* a */\n}\n"), at(0, false));
+    }
+
+    #[test]
+    fn only_bracket_delimiters_open_an_indent() {
+        let rust = |marked| indent(Grammar::Rust, marked);
+        assert_eq!(rust("fn f() {\n    let S {| a } = s;\n}\n"), at(0, false));
+        assert_eq!(rust("fn f() {\n    g |(a);\n}\n"), at(0, false));
+    }
+
+    #[test]
     fn positions_across_rope_chunks() {
         let body = "    let abcdefghijklmnop = 1;\n".repeat(20);
         let source = format!("fn f() {{\n{body}    g(1, 2);\n}}\n");

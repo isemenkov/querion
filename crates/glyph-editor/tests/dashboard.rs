@@ -296,6 +296,34 @@ fn n_keeps_the_empty_scratch_focused() {
 }
 
 #[test]
+fn closing_hides_it() {
+    let mut editor = shown();
+    editor.close_dashboard();
+    assert!(editor.dashboard().is_none());
+}
+
+#[test]
+fn n_over_a_scratch_with_text_shows_a_new_scratch() {
+    let mut editor = editor();
+    keys(&mut editor, "i x esc");
+    let typed = editor.focused_view().document();
+    editor.show_dashboard();
+    keys(&mut editor, "n");
+    assert_ne!(editor.focused_view().document(), typed);
+    assert_eq!(editor.focused_document().text().len_chars(), 0);
+    assert_eq!(editor.documents().count(), 2);
+}
+
+#[test]
+fn n_over_an_empty_file_shows_a_new_scratch() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "");
+    editor.show_dashboard();
+    keys(&mut editor, "n");
+    assert!(editor.focused_document().path().is_none());
+}
+
+#[test]
 fn n_over_a_file_shows_a_new_scratch() {
     let mut editor = editor();
     open(&mut editor, "/w/a.rs", "a\n");

@@ -5,7 +5,8 @@ use crate::common::{keys, try_keys};
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_core::{Rope, Selection};
 use glyph_editor::{
-    Axis, DocumentId, Editor, EditorError, FileText, Keymap, Place, Where, cursor_position,
+    Axis, DocumentId, Editor, EditorError, FileText, Invocation, Keymap, Place, Where,
+    cursor_position,
 };
 
 const TEXT: &str = "zero\none\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n";
@@ -180,6 +181,38 @@ fn the_place_left_follows_edits_from_another_view() {
         .show_document(a)
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(line(&editor), 6);
+}
+
+#[test]
+fn a_tab_comes_back_at_its_scroll_position() {
+    let (mut editor, [a, _, c]) = three();
+    editor
+        .show_document(a)
+        .unwrap_or_else(|err| panic!("{err}"));
+    for name in ["move_line_down"; 9].into_iter().chain(["move_line_up"; 3]) {
+        editor
+            .run(name, Invocation::new(Instant::now()))
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+    let top = editor.focused_view().top();
+    assert!(top > 0);
+    editor
+        .show_document(c)
+        .unwrap_or_else(|err| panic!("{err}"));
+    editor
+        .show_document(a)
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!((line(&editor), editor.focused_view().top()), (6, top));
+}
+
+#[test]
+fn the_close_command_closes_the_shown_document() {
+    let (mut editor, [a, b, c]) = three();
+    editor
+        .run("buffer_close", Invocation::new(Instant::now()))
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(editor.document(c).is_err());
+    assert_eq!(editor.tabs(), [a, b]);
 }
 
 #[test]

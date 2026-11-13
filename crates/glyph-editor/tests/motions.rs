@@ -282,6 +282,11 @@ fn vertical_motion_keeps_the_column() {
 }
 
 #[test]
+fn cursors_merged_on_a_short_line_lose_their_columns() {
+    check("a#[b|]#c#(d|)#\nx\nabcd", "j j", "abcd\nx\n#[a|]#bcd");
+}
+
+#[test]
 fn an_edit_drops_the_column() {
     let mut editor = editor(N, "abc#[d|]#\nxy\nabcd");
     keys(&mut editor, "j d");

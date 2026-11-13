@@ -240,6 +240,23 @@ fn a_definition_in_a_closed_file_opens_it_and_lands_there() {
 }
 
 #[test]
+fn a_line_past_the_end_of_a_closed_file_lands_on_its_last_line() {
+    let (mut editor, _) = served(TEXT, 26);
+    keys(&mut editor, "g d");
+    let (seq, _, _) = goto_asked(&mut editor);
+    editor.goto_result(
+        seq,
+        Ok(vec![Location::line_only(PathBuf::from("/w/c.rs"), 41)]),
+    );
+    editor.open_file(
+        PathBuf::from("/w/c.rs"),
+        FileText::new(Rope::from_str("a\nbb\ncc")),
+        Place::Focused,
+    );
+    assert_eq!(primary(&editor).0, 5);
+}
+
+#[test]
 fn several_definitions_open_a_picker() {
     let (mut editor, _) = served(TEXT, 26);
     keys(&mut editor, "g d");

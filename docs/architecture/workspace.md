@@ -105,4 +105,4 @@ left.
 
 ## Dependency check
 
-Last checked: 2026-11-01
+Last checked: 2026-11-10

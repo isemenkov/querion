@@ -701,6 +701,24 @@ mod tests {
     }
 
     #[test]
+    fn a_jump_down_a_branch_changes_only_the_branch() {
+        let mut doc = Doc::new("");
+        doc.type_at(0, "a");
+        doc.history.seal();
+        doc.type_at(1, "b");
+        doc.history.seal();
+        doc.type_at(2, "d");
+        doc.undo();
+        doc.undo();
+        doc.type_at(1, "c");
+        assert_eq!((doc.rope.to_string(), doc.rev()), ("ac".into(), 4));
+        let tx = doc.jump(3).unwrap();
+        assert_eq!((doc.rope.to_string(), doc.rev()), ("abd".into(), 3));
+        let branch = ChangeSet::from_edits(2, [Edit::replace(1, 2, "bd")]).unwrap();
+        assert_eq!(tx.changes(), &branch);
+    }
+
+    #[test]
     fn earlier_and_later_walk_creation_order_and_clamp() {
         let mut doc = Doc::new("");
         doc.type_at(0, "a");

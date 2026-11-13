@@ -110,7 +110,7 @@ fn next_boundary_after(text: RopeSlice<'_>, byte: usize) -> usize {
 fn prev_boundary_before(text: RopeSlice<'_>, byte: usize) -> usize {
     let len = text.len_bytes();
     let mut from = byte;
-    while from > 0 {
+    loop {
         let mut cursor = GraphemeCursor::new(from, len, true);
         let chunk = Chunk::containing(text, from - 1);
         loop {
@@ -126,7 +126,6 @@ fn prev_boundary_before(text: RopeSlice<'_>, byte: usize) -> usize {
             return from;
         }
     }
-    0
 }
 
 fn provide_context(text: RopeSlice<'_>, cursor: &mut GraphemeCursor, end: usize) {

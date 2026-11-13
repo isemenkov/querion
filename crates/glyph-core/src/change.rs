@@ -1022,6 +1022,13 @@ mod tests {
     }
 
     #[test]
+    fn an_insert_after_a_final_cr_keeps_it() {
+        let (text, fix) = kept("a\r", vec![Edit::insert(2, "b")], "\n");
+        assert_eq!(text, "a\rb");
+        assert_eq!(fix, ChangeSet::identity(3));
+    }
+
+    #[test]
     fn keeping_breaks_checks_the_text_length() {
         let changes = ChangeSet::identity(4);
         assert_eq!(

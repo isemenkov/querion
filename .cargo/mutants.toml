@@ -3,4 +3,31 @@ test_workspace = false
 gitignore = true
 exclude_re = [
     "<impl (std::)?(fmt::)?Debug for ",
+    # Equivalent mutants. Each one leaves behaviour as it is.
+    # The short-column scan and the unit conversion find the same char; only speed differs.
+    'replace <= with > in clamped_char$',
+    # BACK_WINDOW is only the first window size: a smaller one doubles more often.
+    'glyph-core/src/search\.rs:\d+:\d+: replace \* with [/+]$',
+    # Ranges come sorted, so `from` equals the other's `to` only when both are one point, which `==` merges.
+    'selection\.rs:\d+:22: replace < with <= in Range::merges_with$',
+    # A selection always has a range; is_empty exists for clippy's len_without_is_empty.
+    'replace Selection::is_empty -> bool with false$',
+    # Inner ends that meet mean no text was inserted there, so the outer ends meet at the same point.
+    'replace < with <= in Selection::map$',
+    # A position at a retain's end maps to the same place through whatever op follows.
+    'replace < with <= in map_kept$',
+    # The early return only skips work: mapping through an identity change gives the same items.
+    'replace \|\| with && in map_diagnostics$',
+    # Callers fit the selection in normal mode afterwards, which makes a one-grapheme range the same block.
+    'replace \|\| with && in snap_pasted$',
+    # No typed command has an alias as long as its name.
+    'replace < with <= in typed_keys$',
+    # The high and low nibbles share no bits.
+    'replace \| with \^ in path_from_uri$',
+    # An empty capture fills no bytes.
+    'replace < with <= in highlights$',
+    # descendant_for_byte_range only gives nodes ending after the byte, and so their parents.
+    'indent\.rs:\d+:55: replace < with <= in indent_for_newline$',
+    # The first non-space byte after the opener stops the trim before `end` reaches `start`.
+    'replace > with >= in between_brackets$',
 ]

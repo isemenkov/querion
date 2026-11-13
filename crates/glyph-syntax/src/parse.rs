@@ -156,6 +156,18 @@ mod tests {
     }
 
     #[test]
+    fn sexp_lists_the_named_nodes() {
+        let tree =
+            parse(Grammar::Rust, &Rope::from_str("fn f() {}\n"), None).map(|tree| tree.to_sexp());
+        assert_eq!(
+            tree.as_deref(),
+            Some(
+                "(source_file (function_item name: (identifier) parameters: (parameters) body: (block)))"
+            )
+        );
+    }
+
+    #[test]
     fn broken_input_still_gives_a_tree_with_errors() {
         let tree = parse(Grammar::Json, &Rope::from_str("{ \"a\": "), None);
         assert!(tree.is_some_and(|tree| tree.has_error()));

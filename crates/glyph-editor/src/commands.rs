@@ -660,14 +660,13 @@ fn extend_line_below(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     }
     let count = ctx.count();
     let text = ctx.text().slice(..);
-    let last = text.len_lines() - 1;
-    let line_end = |line: usize| text.line_to_char((line + 1).min(text.len_lines()));
+    let line_end = |line: usize| text.line_to_char(line.saturating_add(1).min(text.len_lines()));
     let selection = ctx.selection().transform(|range| {
         let start = cursor::line_start(text, cursor::line_of(text, range.from()));
         let end_line = cursor::line_of(text, range.to().saturating_sub(1).max(range.from()));
         let whole = !range.is_empty() && range.from() == start && range.to() == line_end(end_line);
         let lines = if whole { count } else { count - 1 };
-        Range::new(start, line_end(end_line.saturating_add(lines).min(last)))
+        Range::new(start, line_end(end_line.saturating_add(lines)))
     });
     ctx.set_selection(selection)
 }

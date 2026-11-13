@@ -347,6 +347,22 @@ fn another_open_document_is_shown_again() {
 }
 
 #[test]
+fn showing_another_document_at_the_same_selection_pushes_a_jump() {
+    let (mut editor, a) = editor();
+    let b = open(&mut editor, "/t/b.txt", TEXT);
+    let before = jumps(&editor).len();
+    let on_b = editor.focused_view().selection().clone();
+    editor
+        .run_typed("open /t/a.txt", Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(editor.focused_view().document(), a);
+    assert_eq!(editor.focused_view().selection(), &on_b);
+    assert_eq!(jumps(&editor).len(), before + 1);
+    keys(&mut editor, "C-o");
+    assert_eq!(editor.focused_view().document(), b);
+}
+
+#[test]
 fn a_closed_document_is_opened_again_and_its_selection_lands() {
     let (mut editor, a) = editor();
     go(&mut editor, 5);

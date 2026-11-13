@@ -183,11 +183,17 @@ the text length at that step (`edits_from`). Failing cases go to
 ## Mutation testing
 
 `make mutants` (`cargo mutants`, nextest profile `mutants`, memory
-capped at 80% of the host's). Missed mutants are listed in
-`mutants.out/missed.txt`; equivalent ones get an `exclude_re` entry in
-`.cargo/mutants.toml`.
+capped at 90% of the host's). Missed mutants are listed in
+`mutants.out/missed.txt`. Each one is either killed by a test that
+checks the behaviour it breaks, removed by simplifying code that has
+no effect, or, when it cannot change behaviour, excluded by an
+`exclude_re` entry in `.cargo/mutants.toml` with the reason above it.
+An exclusion names the function, not the line, and adds the column
+only where the function has two such operators. Limits and constants
+are tested with literal values (`4096`, `67108864`), not the
+constant, which would move with the mutant.
 
-Last run: never
+Last run: 2026-11-08
 
 ## Open questions
 

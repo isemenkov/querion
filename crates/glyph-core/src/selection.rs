@@ -345,6 +345,8 @@ mod tests {
         assert_eq!(pairs(&sel(&[(3, 0), (2, 5)], 0)), [(0, 5)]);
         assert_eq!(pairs(&sel(&[(6, 0), (2, 5)], 0)), [(6, 0)]);
         assert_eq!(pairs(&sel(&[(0, 6), (5, 2)], 1)), [(0, 6)]);
+        assert_eq!(pairs(&sel(&[(0, 4), (4, 2)], 0)), [(0, 4)]);
+        assert_eq!(pairs(&sel(&[(4, 0), (2, 4)], 0)), [(4, 0)]);
     }
 
     #[test]

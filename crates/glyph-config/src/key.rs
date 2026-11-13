@@ -310,6 +310,17 @@ mod tests {
     }
 
     #[test]
+    fn modifier_sets_combine() {
+        assert!(Modifiers::NONE.is_empty());
+        assert!(!Modifiers::CTRL.is_empty());
+        assert!(!(Modifiers::ALT | Modifiers::SHIFT).is_empty());
+        assert_eq!(Modifiers::SHIFT | Modifiers::SHIFT, Modifiers::SHIFT);
+        let all = Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT;
+        assert_eq!(all | Modifiers::ALT, all);
+        assert_eq!(Modifiers::NONE | Modifiers::NONE, Modifiers::NONE);
+    }
+
+    #[test]
     fn chars_are_keys() {
         for c in ['a', 'A', '$', 'é', '-', 'f', 'C', 'S', '0'] {
             assert_eq!(Key::parse(&c.to_string()), Ok(plain(c)), "{c}");

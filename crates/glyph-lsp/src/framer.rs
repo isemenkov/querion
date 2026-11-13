@@ -252,6 +252,55 @@ mod tests {
     }
 
     #[test]
+    fn the_largest_body_is_64_mib() {
+        let mut framer = Framer::new();
+        assert_eq!(
+            bodies(&mut framer, b"Content-Length: 67108864\r\n\r\n"),
+            Vec::new()
+        );
+        let mut framer = Framer::new();
+        assert_eq!(
+            bodies(&mut framer, b"Content-Length: 67108865\r\n\r\n"),
+            vec![Err(FrameError::TooLarge(67_108_865))]
+        );
+    }
+
+    #[test]
+    fn a_header_of_8192_bytes_waits_for_its_end() {
+        let mut framer = Framer::new();
+        assert_eq!(bodies(&mut framer, &[b'x'; 8192]), Vec::new());
+        assert_eq!(framer.buffer.len(), 8192);
+        assert_eq!(
+            bodies(&mut framer, b"x"),
+            vec![Err(FrameError::HeaderTooLong)]
+        );
+    }
+
+    #[test]
+    fn a_short_bad_header_is_dropped_whole() {
+        let mut framer = Framer::new();
+        assert_eq!(
+            bodies(&mut framer, b"x\r\n\r\n"),
+            vec![Err(FrameError::BadHeader("x".to_owned()))]
+        );
+        assert_eq!(framer.buffer, Vec::<u8>::new());
+        assert_eq!(bodies(&mut framer, &frame(b"ok")), ok(&["ok"]));
+    }
+
+    #[test]
+    fn an_oversize_body_partly_present_is_skipped() {
+        let mut framer = Framer::new();
+        assert_eq!(
+            bodies(&mut framer, b"Content-Length: 67108865\r\n\r\n{{{{{"),
+            vec![Err(FrameError::TooLarge(67_108_865))]
+        );
+        assert_eq!(framer.buffer, Vec::<u8>::new());
+        let mut rest = vec![b'}'; 67_108_860];
+        rest.extend(frame(b"ok"));
+        assert_eq!(bodies(&mut framer, &rest), ok(&["ok"]));
+    }
+
+    #[test]
     fn errors_name_the_fact() {
         assert_eq!(
             FrameError::BadHeader("x".to_owned()).to_string(),
