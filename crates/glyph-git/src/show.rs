@@ -217,7 +217,7 @@ mod tests {
         let whole = parse_show(&bytes).map(|d| d.files.len());
         for cut in 0..=bytes.len() {
             let details = parse_show(&bytes[..cut]);
-            let header = bytes[..cut].iter().filter(|&&byte| byte == NUL).count() >= 5;
+            let header = bytes[..cut].split(|&byte| byte == NUL).count() > 5;
             assert_eq!(details.is_some(), header, "{cut}");
             if let Some(details) = details {
                 assert!(Some(details.files.len()) <= whole, "{cut}");

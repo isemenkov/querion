@@ -190,7 +190,7 @@ fn the_log_is_a_read_only_tab_kept_out_of_sessions_and_saves() {
         Err(EditorError::ReadOnly(_))
     ));
     assert!(editor.session().is_none(), "no view on a file is kept");
-    assert!(editor.modified_documents().is_empty());
+    assert_eq!(editor.modified_documents(), []);
     let scratch = editor.open_document(Rope::from("x"), None);
     editor
         .show_document(scratch)

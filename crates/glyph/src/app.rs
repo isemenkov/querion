@@ -683,19 +683,25 @@ impl App {
                 self.git.finished(&mut self.editor, &self.workers, done);
                 self.redraw_soon();
             }
-            Outcome::GitLog(done) => {
-                self.git_log.finished(&mut self.editor, done);
-                self.git
-                    .watch_log(&self.workers, self.editor.git_log_repo());
-                self.requests();
-                self.redraw_soon();
-            }
-            Outcome::Watched(changed) => {
-                if self.git.watched(&mut self.editor, &self.workers, changed) {
-                    self.editor.refresh_git_log();
-                    self.requests();
-                }
-            }
+            Outcome::GitLog(done) => self.git_log_done(done),
+            Outcome::Watched(changed) => self.watched(changed),
+        }
+    }
+
+    fn git_log_done(&mut self, done: LogDone) {
+        self.git_log.finished(&mut self.editor, done);
+        self.git
+            .watch_log(&self.workers, self.editor.git_log_repo());
+        self.requests();
+        self.redraw_soon();
+    }
+
+    /// A git dir changed; the git log reads its refs again when it is its
+    /// repository's.
+    fn watched(&mut self, changed: Changed<PathBuf>) {
+        if self.git.watched(&mut self.editor, &self.workers, changed) {
+            self.editor.refresh_git_log();
+            self.requests();
         }
     }
 

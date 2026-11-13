@@ -567,20 +567,18 @@ impl Editor {
             None => LOG_NAME.to_owned(),
         };
         let picker = log.picker.take();
-        let shown = log.document;
-        let document = match shown {
-            Some(document) => document,
-            None => {
-                let document = self.open_document(Rope::new(), None);
-                if let Some(doc) = self.documents.get_mut(&document) {
-                    doc.read_only = Some(ReadOnly::Generated);
-                }
-                if let Some(log) = &mut self.git_log {
-                    log.document = Some(document);
-                }
-                self.show_document(document).ok();
-                document
+        let document = if let Some(document) = log.document {
+            document
+        } else {
+            let document = self.open_document(Rope::new(), None);
+            if let Some(doc) = self.documents.get_mut(&document) {
+                doc.read_only = Some(ReadOnly::Generated);
             }
+            if let Some(log) = &mut self.git_log {
+                log.document = Some(document);
+            }
+            self.show_document(document).ok();
+            document
         };
         if let Some(doc) = self.documents.get_mut(&document) {
             doc.generated = Some(name);
@@ -588,19 +586,19 @@ impl Editor {
         let joined = text.join("\n");
         if first.is_some() {
             self.set_log_text(document, Rope::from(joined.as_str()));
-        } else if !joined.is_empty() {
-            if let Some(doc) = self.documents.get_mut(&document) {
-                let end = doc.rope.len_chars();
-                let joined = if end == 0 {
-                    joined
-                } else {
-                    format!("\n{joined}")
-                };
-                doc.rope.insert(end, &joined);
-                doc.history = glyph_core::History::new(doc.rope.len_chars());
-                doc.saved = Some(doc.history.current());
-                doc.version += 1;
-            }
+        } else if !joined.is_empty()
+            && let Some(doc) = self.documents.get_mut(&document)
+        {
+            let end = doc.rope.len_chars();
+            let joined = if end == 0 {
+                joined
+            } else {
+                format!("\n{joined}")
+            };
+            doc.rope.insert(end, &joined);
+            doc.history = glyph_core::History::new(doc.rope.len_chars());
+            doc.saved = Some(doc.history.current());
+            doc.version += 1;
         }
         if let Some(loading) = first {
             self.keep_log_cursors(document, &loading.keep);
@@ -1073,7 +1071,7 @@ impl Editor {
         };
         let text = self.documents[&document].rope.slice(..);
         let mut hashes: Vec<String> = Vec::new();
-        for range in self.focused_view().selection.iter() {
+        for range in &self.focused_view().selection {
             let line = text.char_to_line(cursor_position(text, *range));
             if let Some(row) = log.line(line) {
                 hashes.push(row.row.commit.id.to_string());
@@ -1171,7 +1169,7 @@ fn ref_items(state: &RefsState, filter: bool) -> Vec<Item> {
 pub fn details_markup(details: &Details) -> Markup {
     let mut markup = Markup::default();
     markup.push_paragraph(vec![(details.id.to_string(), Role::Code)]);
-    let parents: Vec<&str> = details.parents.iter().map(|p| short(p)).collect();
+    let parents: Vec<&str> = details.parents.iter().map(short).collect();
     if !parents.is_empty() {
         let label = if parents.len() == 1 {
             "parent "

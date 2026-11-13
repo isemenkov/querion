@@ -96,10 +96,8 @@ fn parse_track(field: &str) -> Option<(u32, u32)> {
     for part in field.split(", ") {
         if let Some(n) = part.strip_prefix("ahead ") {
             ahead = n.parse().ok()?;
-        } else if let Some(n) = part.strip_prefix("behind ") {
-            behind = n.parse().ok()?;
         } else {
-            return None;
+            behind = part.strip_prefix("behind ")?.parse().ok()?;
         }
     }
     Some((ahead, behind))

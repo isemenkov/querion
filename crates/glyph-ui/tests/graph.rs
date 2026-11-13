@@ -259,11 +259,11 @@ fn the_graph_gutter_at_scale_2_matches_its_reference() {
     let target = OffscreenTarget::new(&gpu, size, FORMAT);
     let prepared = renderer.prepare(&gpu, &mut text, &scene, Viewport { size, scale: 2.0 });
     assert!(prepared.is_ok(), "{prepared:?}");
-    let mut rendered = Ok(());
+    let mut drawn = Ok(());
     gpu.draw(target.view(), FORMAT, scene.background, |pass| {
-        rendered = renderer.render(pass);
+        drawn = renderer.render(pass);
     });
-    assert!(rendered.is_ok(), "{rendered:?}");
+    assert!(drawn.is_ok(), "{drawn:?}");
     let pixels = target
         .read(&gpu)
         .unwrap_or_else(|| panic!("read back failed"));

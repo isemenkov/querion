@@ -112,45 +112,7 @@ impl GitLogJobs {
                 order,
                 scope,
                 graph,
-            } => {
-                self.stop();
-                let (more, asked) = mpsc::sync_channel(1);
-                let stop = Arc::new(AtomicBool::new(false));
-                let pid = Arc::new(AtomicI32::new(0));
-                let job = LoadJob {
-                    load,
-                    start,
-                    order,
-                    scope,
-                    graph,
-                    batch: self.batch,
-                    asked,
-                    stop: Arc::clone(&stop),
-                    pid: Arc::clone(&pid),
-                };
-                let runner = self.runner.clone();
-                let spawner = workers.spawner();
-                let started = workers.blocking(
-                    move || T::from(job.run(&runner, &spawner)),
-                    move |message| {
-                        T::from(LogDone::Failed {
-                            load,
-                            message: format!("git log failed: {message}"),
-                        })
-                    },
-                );
-                match started {
-                    Ok(()) => {
-                        self.running = Some(Running {
-                            load,
-                            more,
-                            stop,
-                            pid,
-                        });
-                    }
-                    Err(message) => warn!("{message}"),
-                }
-            }
+            } => self.load(workers, load, start, order, scope, graph),
             Request::GitLogMore { load } => {
                 if let Some(running) = self.running.as_ref().filter(|r| r.load == load) {
                     running.more.try_send(()).ok();
@@ -208,6 +170,57 @@ impl GitLogJobs {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Starts load `load`, stopping the one running.
+    fn load<T>(
+        &mut self,
+        workers: &Workers<T>,
+        load: u64,
+        start: LogStart,
+        order: Order,
+        scope: Option<String>,
+        graph: SharedGraph,
+    ) where
+        T: From<LogDone> + Send + 'static,
+    {
+        self.stop();
+        let (more, asked) = mpsc::sync_channel(1);
+        let stop = Arc::new(AtomicBool::new(false));
+        let pid = Arc::new(AtomicI32::new(0));
+        let job = LoadJob {
+            load,
+            start,
+            order,
+            scope,
+            graph,
+            batch: self.batch,
+            asked,
+            stop: Arc::clone(&stop),
+            pid: Arc::clone(&pid),
+        };
+        let runner = self.runner.clone();
+        let spawner = workers.spawner();
+        let started = workers.blocking(
+            move || T::from(job.run(&runner, &spawner)),
+            move |message| {
+                T::from(LogDone::Failed {
+                    load,
+                    message: format!("git log failed: {message}"),
+                })
+            },
+        );
+        match started {
+            Ok(()) => {
+                self.running = Some(Running {
+                    load,
+                    more,
+                    stop,
+                    pid,
+                });
+            }
+            Err(message) => warn!("{message}"),
         }
     }
 
