@@ -1533,7 +1533,10 @@ fn file_operation_filters_come_from_the_handshake() {
     ));
     assert!(crate::any_matches(&operations.did_create, "/w/a.rs", false));
     assert!(operations.did_rename.is_empty() && operations.did_delete.is_empty());
-    assert!(ready(&incremental()).features().file_operations == FileOperations::default());
+    assert_eq!(
+        ready(&incremental()).features().file_operations,
+        FileOperations::default()
+    );
 }
 
 #[test]

@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.9] - 2026-11-13 (untagged)
+
+### Fixed
+
+- `make ci` passes again: the clippy warnings in the file operations
+  and panels code are fixed, with no change in behaviour.
+
 ## [0.4.8] - 2026-11-13 (untagged)
 
 ### Added

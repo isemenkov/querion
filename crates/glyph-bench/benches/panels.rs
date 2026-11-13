@@ -1,6 +1,9 @@
 //! The Problems panel's rebuild on a busy server and a 4K frame with the
 //! docks open, both on the UI thread.
 
+#![allow(clippy::expect_used)]
+
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use divan::{Bencher, black_box};
@@ -18,9 +21,10 @@ fn main() {
 }
 
 fn text() -> String {
-    (0..400)
-        .map(|n| format!("    let value_{n} = compute(input_{n}, {n});\n"))
-        .collect()
+    (0..400).fold(String::new(), |mut text, n| {
+        let _ = writeln!(text, "    let value_{n} = compute(input_{n}, {n});");
+        text
+    })
 }
 
 /// `files` open documents with `per_file` diagnostics each.

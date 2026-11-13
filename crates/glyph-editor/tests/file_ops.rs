@@ -4,8 +4,8 @@ use std::time::Instant;
 use glyph_core::position::{Encoding, LineCol};
 use glyph_editor::workspace_edit::{FileEdit, LspEdit, WorkspaceEdit};
 use glyph_editor::{
-    Editor, EditorError, ExplorerMode, FileOp, FileOpFailure, FileOpsOutcome, Prompt, PromptKind,
-    Request,
+    Document, Editor, EditorError, ExplorerMode, FileOp, FileOpFailure, FileOpsOutcome, Prompt,
+    PromptKind, Request,
 };
 
 use crate::common::keys;
@@ -280,7 +280,7 @@ fn d_asks_and_y_trashes_leaving_the_document_open_as_deleted() {
     );
     assert_eq!(followed.removed, [doc]);
     assert_eq!(message(&editor), Some("trashed b.rs"));
-    assert!(editor.document(doc).is_ok_and(|doc| doc.is_modified()));
+    assert!(editor.document(doc).is_ok_and(Document::is_modified));
     answer(&mut editor, &["a.rs", "c.rs"]);
     assert_eq!(selected_name(&editor).as_deref(), Some("c.rs"));
 }

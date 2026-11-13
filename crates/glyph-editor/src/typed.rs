@@ -463,18 +463,24 @@ fn lsp_restart(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
     Ok(())
 }
 
+#[allow(clippy::unnecessary_wraps)]
 fn explorer_move(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     let typed = line.argument.unwrap_or_default();
-    ctx.editor_mut().move_focused_file(typed, false)
+    ctx.editor_mut().move_focused_file(typed, false);
+    Ok(())
 }
 
+#[allow(clippy::unnecessary_wraps)]
 fn explorer_copy(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     let typed = line.argument.unwrap_or_default();
-    ctx.editor_mut().move_focused_file(typed, true)
+    ctx.editor_mut().move_focused_file(typed, true);
+    Ok(())
 }
 
+#[allow(clippy::unnecessary_wraps)]
 fn explorer_delete(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().delete_focused_file()
+    ctx.editor_mut().delete_focused_file();
+    Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]

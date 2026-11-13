@@ -495,68 +495,13 @@ impl Component for Picker {
         {
             lines.push(2, &format!("{FILTER}{filter}"));
         }
-        let rows = shown.shown_rows(geometry.rows);
-        if let Some(notes) = shown.notes() {
-            for (n, (first, second)) in notes.into_iter().take(rows).enumerate() {
-                let (text, color) = match &second {
-                    Some(second) => (format!("{first:<34}{second}"), frame.theme.picker_match),
-                    None => (first.clone(), frame.theme.status_foreground),
-                };
-                let spans = vec![ColorSpan {
-                    bytes: 0..first.len(),
-                    color,
-                }];
-                lines.push_colored(n, RopeSlice::from(text.as_str()), spans);
-            }
-        } else {
-            let (columns, widths, marks) = match shown {
-                Shown::Picker(picker) => (
-                    picker.kind().columns(),
-                    picker.widths(),
-                    picker.kind().marks(),
-                ),
-                Shown::Explorer(explorer) => (&EXPLORER_COLUMNS[..], explorer.widths(), true),
-            };
-            let room = geometry
-                .room
-                .saturating_sub(if marks { MARK.chars().count() } else { 0 });
-            let widths = layout(columns, widths, room);
-            for d in shown.scroll()..shown.scroll() + rows {
-                let edit = match shown {
-                    Shown::Explorer(explorer) => explorer.edit_row(),
-                    Shown::Picker(_) => None,
-                };
-                let n = match edit {
-                    Some(edit) if edit.row == d => {
-                        let Shown::Explorer(explorer) = shown else {
-                            continue;
-                        };
-                        let (text, spans) = edit_text(explorer, &edit, &widths, frame);
-                        lines.push_colored(d, RopeSlice::from(text.as_str()), spans);
-                        continue;
-                    }
-                    Some(edit) if edit.inserted && d > edit.row => d - 1,
-                    _ => d,
-                };
-                let (row, marked) = match shown {
-                    Shown::Picker(picker) => (
-                        picker.row(n),
-                        picker.item_of(n).is_some_and(|item| picker.is_marked(item)),
-                    ),
-                    Shown::Explorer(explorer) => (
-                        explorer.row(n),
-                        explorer
-                            .item_of(n)
-                            .is_some_and(|item| explorer.is_marked(item)),
-                    ),
-                };
-                let Some((item, indices)) = row else {
-                    continue;
-                };
-                let (text, spans) = row_text(item, indices, &widths, columns, marks, marked, frame);
-                lines.push_colored(d, RopeSlice::from(text.as_str()), spans);
-            }
-        }
+        list_lines(
+            shown,
+            shown.shown_rows(geometry.rows),
+            geometry.room,
+            frame,
+            lines,
+        );
         let mut index = 0;
         if geometry.hints.is_some() {
             let hints = match shown {
@@ -779,6 +724,69 @@ impl Component for Picker {
             return None;
         }
         clipped(Self::caret_rect(editor, area, frame, shaped)?, frame_box)
+    }
+}
+
+/// The list's lines: the notes, or else the rows from the scroll on.
+fn list_lines(shown: Shown<'_>, rows: usize, room: usize, frame: &Frame<'_>, lines: &mut Lines) {
+    if let Some(notes) = shown.notes() {
+        for (n, (first, second)) in notes.into_iter().take(rows).enumerate() {
+            let (text, color) = match &second {
+                Some(second) => (format!("{first:<34}{second}"), frame.theme.picker_match),
+                None => (first.clone(), frame.theme.status_foreground),
+            };
+            let spans = vec![ColorSpan {
+                bytes: 0..first.len(),
+                color,
+            }];
+            lines.push_colored(n, RopeSlice::from(text.as_str()), spans);
+        }
+    } else {
+        let (columns, widths, marks) = match shown {
+            Shown::Picker(picker) => (
+                picker.kind().columns(),
+                picker.widths(),
+                picker.kind().marks(),
+            ),
+            Shown::Explorer(explorer) => (&EXPLORER_COLUMNS[..], explorer.widths(), true),
+        };
+        let room = room.saturating_sub(if marks { MARK.chars().count() } else { 0 });
+        let widths = layout(columns, widths, room);
+        for d in shown.scroll()..shown.scroll() + rows {
+            let edit = match shown {
+                Shown::Explorer(explorer) => explorer.edit_row(),
+                Shown::Picker(_) => None,
+            };
+            let n = match edit {
+                Some(edit) if edit.row == d => {
+                    let Shown::Explorer(explorer) = shown else {
+                        continue;
+                    };
+                    let (text, spans) = edit_text(explorer, &edit, &widths, frame);
+                    lines.push_colored(d, RopeSlice::from(text.as_str()), spans);
+                    continue;
+                }
+                Some(edit) if edit.inserted && d > edit.row => d - 1,
+                _ => d,
+            };
+            let (row, marked) = match shown {
+                Shown::Picker(picker) => (
+                    picker.row(n),
+                    picker.item_of(n).is_some_and(|item| picker.is_marked(item)),
+                ),
+                Shown::Explorer(explorer) => (
+                    explorer.row(n),
+                    explorer
+                        .item_of(n)
+                        .is_some_and(|item| explorer.is_marked(item)),
+                ),
+            };
+            let Some((item, indices)) = row else {
+                continue;
+            };
+            let (text, spans) = row_text(item, indices, &widths, columns, marks, marked, frame);
+            lines.push_colored(d, RopeSlice::from(text.as_str()), spans);
+        }
     }
 }
 

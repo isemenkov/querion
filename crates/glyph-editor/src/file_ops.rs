@@ -5,6 +5,7 @@
 //! the open documents following their files.
 
 use std::collections::VecDeque;
+use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
 use crate::document::DocumentId;
@@ -208,7 +209,7 @@ pub fn suffixed(name: &str, n: usize, dir: bool) -> String {
 /// `name` with the first suffix `taken` does not hold.
 #[must_use]
 pub fn free_name(name: &str, dir: bool, taken: impl Fn(&str) -> bool) -> String {
-    (1..)
+    (1..=usize::MAX)
         .map(|n| suffixed(name, n, dir))
         .find(|candidate| !taken(candidate))
         .unwrap_or_else(|| name.to_owned())
@@ -673,15 +674,11 @@ impl Editor {
     /// `exp_explorer_move` and `exp_explorer_copy`: the focused document's
     /// file to `typed`, into it when it is a directory. A copy takes the
     /// file as saved.
-    pub(crate) fn move_focused_file(
-        &mut self,
-        typed: &str,
-        copy: bool,
-    ) -> Result<(), crate::error::EditorError> {
+    pub(crate) fn move_focused_file(&mut self, typed: &str, copy: bool) {
         let doc = self.focused_document();
         let Some(from) = doc.path().map(Path::to_path_buf) else {
             self.set_message("no file name");
-            return Ok(());
+            return;
         };
         let modified = doc.is_modified();
         let mut to = self.typed_path(typed);
@@ -705,22 +702,20 @@ impl Editor {
             into_dirs: true,
             ..Plan::default()
         });
-        Ok(())
     }
 
     /// `exp_explorer_delete`: asks, then trashes the focused document's
     /// file; the document stays open.
-    pub(crate) fn delete_focused_file(&mut self) -> Result<(), crate::error::EditorError> {
+    pub(crate) fn delete_focused_file(&mut self) {
         let Some(path) = self.focused_document().path().map(Path::to_path_buf) else {
             self.set_message("no file name");
-            return Ok(());
+            return;
         };
         if self.file_ops_running() {
             self.set_message("another file operation is running");
-            return Ok(());
+            return;
         }
         self.ask_trash(vec![path], None);
-        Ok(())
     }
 
     /// `exp_explorer_new`: an empty file, opened once made, or a
@@ -821,7 +816,7 @@ fn outcome_message(
     }
     if batch.updated > 0 && done > 0 {
         let files = if batch.updated == 1 { "file" } else { "files" };
-        message.push_str(&format!(", {} {files} updated", batch.updated));
+        let _ = write!(message, ", {} {files} updated", batch.updated);
     }
     if !outcome.skipped.is_empty() {
         let names: Vec<String> = outcome.skipped.iter().map(|path| name_of(path)).collect();
@@ -833,11 +828,12 @@ fn outcome_message(
         if !message.is_empty() {
             message.push_str("; ");
         }
-        message.push_str(&format!(
+        let _ = write!(
+            message,
             "skipped {} {what}: {}",
             names.len(),
             names.join(", ")
-        ));
+        );
     }
     if let Some(failure) = &outcome.failed {
         let failed = batch.ops.get(done);

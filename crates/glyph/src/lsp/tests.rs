@@ -1429,9 +1429,9 @@ done
 
 #[test]
 fn a_server_that_does_not_answer_a_rename_in_time_is_left_behind() {
-    let rest = r#"
+    let rest = r"
 while recv; do :; done
-"#;
+";
     let mut fixture = Fixture::file_operations("lsp-file-ops-late", rest);
     let doc = fixture.open("a.rs", "");
     fixture.until("the server", |f| {
@@ -1459,5 +1459,5 @@ while recv; do :; done
         fixture.requests();
         thread::sleep(Duration::from_millis(5));
     }
-    assert!(started.elapsed() >= WILL_RENAME_WAIT - Duration::from_millis(50));
+    assert!(started.elapsed() >= WILL_RENAME_WAIT.saturating_sub(Duration::from_millis(50)));
 }

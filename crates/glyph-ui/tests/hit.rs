@@ -357,8 +357,8 @@ fn dock_rows_tabs_and_the_edge_band_are_hit_before_the_text() {
         }
     );
     assert_eq!(case.hit((20.0, 200.0)), Hit::None);
-    let edges: Vec<f32> = (0..2000)
-        .map(|n| n as f32 / 4.0)
+    let edges: Vec<f32> = (0..2000_u16)
+        .map(|n| f32::from(n) / 4.0)
         .filter(|&x| {
             case.hit((x, 40.0))
                 == Hit::DockEdge {

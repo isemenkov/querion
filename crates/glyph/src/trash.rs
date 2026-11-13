@@ -1,4 +1,4 @@
-//! Moving entries to the trash of the FreeDesktop Trash specification
+//! Moving entries to the trash of the freedesktop.org Trash specification
 //! through the `trash` crate, one entry per call so a batch knows what
 //! was done. Before the call an entry is checked: a mount point, the
 //! trash itself and an entry whose trash would need a copy across file

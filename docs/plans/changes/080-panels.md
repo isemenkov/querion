@@ -446,6 +446,9 @@ Implemented 2026-11-13 as 0.4.8 (untagged). Tests (1871), doc tests
 and `cargo deny` pass; `make ci` fails at clippy on lints in change
 074's code (`file_ops.rs`, `glyph-lsp` client tests), which this
 change does not touch, so not landed. Not tried on Locus yet.
+Landed 2026-11-13 with change 091, which fixed those warnings and
+this change's own three in the panels bench and the hit test; `make
+ci` passes.
 
 | Deferred | Why | Where it would go |
 |---|---|---|
