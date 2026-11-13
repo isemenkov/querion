@@ -50,6 +50,13 @@ logging is up:
   (`Editor::with_builtin_commands()`); nothing uses it before the event
   loop (S11), so `main` only logs its size at `debug`.
 - If `Paths::resolve` fails, no file is read and the defaults hold.
+- `config.toml` is the one config file Glyph writes: after a good load
+  (or none) it creates it and adds every missing experiment as
+  `name = false` (change
+  [088](../plans/changes/088-experiments-listed-in-config.md), rules in
+  [config.md](config.md#experimental-features)), with `file::save_over`
+  so a crash leaves the old or the new file. This happens before any
+  document opens. `keymap.toml` and `languages.toml` are only read.
 
 ## Command line
 

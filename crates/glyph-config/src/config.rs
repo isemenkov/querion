@@ -7,7 +7,7 @@ use toml::de::{DeTable, DeValue};
 
 use crate::color::Color;
 use crate::error::ConfigError;
-use crate::experimental::{EXPERIMENTS, Experiments, UserExperiments};
+use crate::experimental::{EXPERIMENTS, Experiment, Experiments, UserExperiments};
 use crate::theme::DEFAULT_THEME;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -500,10 +500,10 @@ impl UserConfig {
         Self::parse_known(source, file, EXPERIMENTS)
     }
 
-    fn parse_known(
+    pub(crate) fn parse_known(
         source: &str,
         file: &Path,
-        known: &[&str],
+        known: &[Experiment],
     ) -> Result<(Self, Vec<ConfigError>), ConfigError> {
         let user: Self = parse_toml(source, file)?;
         let warnings = user
@@ -629,7 +629,16 @@ mod tests {
         }
     }
 
-    const KNOWN: &[&str] = &["a", "b"];
+    const KNOWN: &[Experiment] = &[
+        Experiment {
+            name: "a",
+            about: "A.",
+        },
+        Experiment {
+            name: "b",
+            about: "B.",
+        },
+    ];
 
     fn parse_known(source: &str) -> Result<(Config, Vec<String>), String> {
         let below = Config {
@@ -705,7 +714,7 @@ mod tests {
     #[test]
     fn parse_checks_names_against_the_known_list() {
         let name = "no_such_experiment";
-        assert!(!EXPERIMENTS.contains(&name));
+        assert!(EXPERIMENTS.iter().all(|e| e.name != name));
         let (user, warnings) =
             UserConfig::parse(&format!("[experimental]\n{name} = true\n"), Path::new(FILE))
                 .unwrap_or_else(|e| panic!("{e}"));

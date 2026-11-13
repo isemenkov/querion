@@ -129,7 +129,8 @@ fact itself. Code comments may cite docs.
 A feature being tried lands off by default behind `[experimental]
 <name> = true` in `config.toml`; its commands are `exp_<name>` or
 `exp_<name>_<action>`, bound by no default key. The plan names the
-experiment in `Decisions` and what decides keeping it. Adding: patch.
+experiment in `Decisions` with its one-line description (written
+above it in `config.toml`) and what decides keeping it. Adding: patch.
 Changing or removing: patch at any version, never **Breaking:**.
 Promoting: patch before 1.0, minor from 1.0. Changelog entries start
 with **Experimental:**. Removal deletes the code and the `EXPERIMENTS`

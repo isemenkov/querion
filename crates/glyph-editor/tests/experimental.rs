@@ -2,12 +2,15 @@ use std::path::Path;
 use std::time::Instant;
 
 use glyph_config::keymap::{self, KeymapFile};
-use glyph_config::{Experiments, KeyCode, KeySequence, Modifiers};
+use glyph_config::{Experiment, Experiments, KeyCode, KeySequence, Modifiers};
 use glyph_editor::{
     Command, Context, Editor, EditorError, Invocation, KeyPress, Keymap, Lookup, Mode,
 };
 
-const KNOWN: &[&str] = &["demo"];
+const KNOWN: &[Experiment] = &[Experiment {
+    name: "demo",
+    about: "Enter insert mode.",
+}];
 const USER: &str = "/c/glyph/keymap.toml";
 
 #[allow(clippy::unnecessary_wraps)]

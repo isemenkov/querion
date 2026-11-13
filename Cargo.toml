@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -38,6 +38,7 @@ similar = { version = "2.7.0", default-features = false, features = ["text"] }
 smol = "2.0.2"
 streaming-iterator = "0.1.9"
 toml = { version = "1.1.8", default-features = false, features = ["parse", "serde", "std"] }
+toml_edit = { version = "0.25.17", default-features = false, features = ["parse", "display"] }
 tree-sitter = "0.27.1"
 tree-sitter-json = "0.24.8"
 tree-sitter-rust = "0.24.2"

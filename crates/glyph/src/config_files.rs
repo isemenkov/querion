@@ -4,11 +4,14 @@ use std::io;
 use std::path::Path;
 
 use glyph_config::{
-    Color, Config, ConfigError, DEFAULT_THEME, KeymapFile, Languages, Theme, ThemeFile, UserConfig,
-    keymap,
+    Color, Config, ConfigError, DEFAULT_THEME, Experiment, KeymapFile, Languages, Synced, Theme,
+    ThemeFile, UserConfig, keymap,
 };
-use glyph_editor::{Keymap, Registry};
+use glyph_core::Rope;
+use glyph_editor::{Encoding, Keymap, Registry};
 use glyph_syntax::{GRAMMARS, Grammar};
+
+use crate::file;
 
 pub(crate) const CONFIG_FILE: &str = "config.toml";
 pub(crate) const KEYMAP_FILE: &str = "keymap.toml";
@@ -40,9 +43,19 @@ impl Settings {
     }
 }
 
+/// What `config.toml` held when it was loaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ConfigText {
+    Absent,
+    Parsed(String),
+    /// Bad, unreadable or without a config dir: never written.
+    Rejected,
+}
+
 #[derive(Debug)]
 pub(crate) struct Loaded {
     pub(crate) settings: Settings,
+    pub(crate) config_text: ConfigText,
     pub(crate) keymap: Keymap,
     pub(crate) languages: Languages,
     /// One line each, for the log.
@@ -54,16 +67,21 @@ pub(crate) struct Loaded {
 pub(crate) fn load(dir: Option<&Path>, registry: &Registry) -> Loaded {
     let mut problems = Vec::new();
     let builtin = builtin_keymap(registry);
-    let (settings, keymap, languages) = match dir {
+    let ((settings, config_text), keymap, languages) = match dir {
         Some(dir) => (
             load_config(dir, &Settings::defaults(), &mut problems),
             load_keymap(dir, registry, &builtin, &mut problems),
             load_languages(dir, &Languages::builtin(), &mut problems),
         ),
-        None => (Settings::defaults(), builtin, Languages::builtin()),
+        None => (
+            (Settings::defaults(), ConfigText::Rejected),
+            builtin,
+            Languages::builtin(),
+        ),
     };
     Loaded {
         settings,
+        config_text,
         keymap,
         languages,
         problems,
@@ -75,29 +93,91 @@ pub(crate) fn builtin_keymap(registry: &Registry) -> Keymap {
 }
 
 /// `config.toml` over the defaults and its theme, or `previous` if the
-/// file is bad.
-pub(crate) fn load_config(dir: &Path, previous: &Settings, problems: &mut Vec<String>) -> Settings {
+/// file is bad; with the text it parsed from.
+pub(crate) fn load_config(
+    dir: &Path,
+    previous: &Settings,
+    problems: &mut Vec<String>,
+) -> (Settings, ConfigText) {
     let path = dir.join(CONFIG_FILE);
     let parsed = match read(&path) {
-        Ok(None) => Ok(UserConfig::default()),
+        Ok(None) => Ok((UserConfig::default(), ConfigText::Absent)),
         Ok(Some(source)) => UserConfig::parse(&source, &path)
             .map(|(user, warnings)| {
                 problems.extend(lines(warnings));
-                user
+                (user, ConfigText::Parsed(source))
             })
             .map_err(|e| vec![e.to_string()]),
         Err(problem) => Err(vec![problem]),
     };
     match parsed {
-        Ok(user) => {
+        Ok((user, text)) => {
             let name = user.theme.as_deref().unwrap_or(DEFAULT_THEME);
-            Settings::over(&user, load_theme(dir, name, problems))
+            (Settings::over(&user, load_theme(dir, name, problems)), text)
         }
         Err(errors) => {
             reject(&path, "settings", errors, problems);
-            previous.clone()
+            (previous.clone(), ConfigText::Rejected)
         }
     }
+}
+
+/// Writes `config.toml` in `dir` with every experiment of `known` it
+/// lacks and without the gone ones set to `false`, creating `dir` when
+/// needed; the line for the log when it wrote. A rejected file is left
+/// alone.
+///
+/// # Errors
+///
+/// The line for the log when `dir` or the file cannot be written.
+pub(crate) fn sync_experiments(
+    dir: &Path,
+    text: &ConfigText,
+    known: &[Experiment],
+) -> Result<Option<String>, String> {
+    let source = match text {
+        ConfigText::Absent => None,
+        ConfigText::Parsed(source) => Some(source.as_str()),
+        ConfigText::Rejected => return Ok(None),
+    };
+    let Some(synced) = glyph_config::sync(source, known) else {
+        return Ok(None);
+    };
+    let path = dir.join(CONFIG_FILE);
+    fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+    file::save_over(&path, &Rope::from_str(&synced.text), Encoding::Utf8)
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    Ok(Some(format!(
+        "{}: {}",
+        path.display(),
+        synced_line(source.is_none(), &synced)
+    )))
+}
+
+fn synced_line(created: bool, synced: &Synced) -> String {
+    fn features(names: &[impl AsRef<str>]) -> String {
+        let list: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
+        let noun = if list.len() == 1 {
+            "feature"
+        } else {
+            "features"
+        };
+        format!("experimental {noun} {}", list.join(", "))
+    }
+    if created {
+        return "created with the experimental features list".to_owned();
+    }
+    let mut parts = Vec::new();
+    if !synced.added.is_empty() {
+        parts.push(format!("added {}", features(&synced.added)));
+    }
+    if !synced.removed.is_empty() {
+        parts.push(format!("removed {}", features(&synced.removed)));
+    }
+    if parts.is_empty() {
+        return "added the [experimental] table".to_owned();
+    }
+    parts.join("; ")
 }
 
 /// `themes/<name>.toml` from `dir`, else the built-in theme of that name;
@@ -381,8 +461,9 @@ mod tests {
             syntax: BTreeMap::new(),
         };
         let mut problems = Vec::new();
-        let settings = load_config(dir.path(), &previous, &mut problems);
+        let (settings, text) = load_config(dir.path(), &previous, &mut problems);
         assert_eq!(settings, previous);
+        assert_eq!(text, ConfigText::Rejected);
         let path = dir.path().join(CONFIG_FILE);
         let path = path.display();
         assert_eq!(
@@ -577,5 +658,131 @@ mod tests {
             startup_message(&three).as_deref(),
             Some("a:1: bad (2 more in the log)")
         );
+    }
+
+    const AB: &[Experiment] = &[
+        Experiment {
+            name: "a",
+            about: "about a",
+        },
+        Experiment {
+            name: "b",
+            about: "about b",
+        },
+    ];
+
+    fn sync_in(dir: &Path) -> Result<Option<String>, String> {
+        let (_, text) = load_config(dir, &Settings::defaults(), &mut Vec::new());
+        sync_experiments(dir, &text, AB)
+    }
+
+    fn read_config(dir: &Path) -> String {
+        fs::read_to_string(dir.join(CONFIG_FILE)).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn a_start_without_config_creates_it_and_the_next_one_keeps_it() {
+        let dir = TestDir::new("config");
+        let config = dir.path().join("glyph");
+        let path = config.join(CONFIG_FILE);
+        assert_eq!(
+            sync_in(&config),
+            Ok(Some(format!(
+                "{}: created with the experimental features list",
+                path.display()
+            )))
+        );
+        let created = read_config(&config);
+        assert_eq!(
+            created,
+            "[experimental]\n# about a\na = false\n# about b\nb = false\n"
+        );
+        assert_eq!(sync_in(&config), Ok(None));
+        assert_eq!(read_config(&config), created);
+    }
+
+    #[test]
+    fn missing_and_gone_experiments_are_reported() {
+        let dir = TestDir::new("config");
+        let path = dir.path().join(CONFIG_FILE);
+        write(&dir, CONFIG_FILE, "[experimental]\nz = false\ny = false\n");
+        assert_eq!(
+            sync_in(dir.path()),
+            Ok(Some(format!(
+                "{}: added experimental features a, b; removed experimental features z, y",
+                path.display()
+            )))
+        );
+        write(&dir, CONFIG_FILE, "[experimental]\nb = true\n");
+        assert_eq!(
+            sync_in(dir.path()),
+            Ok(Some(format!(
+                "{}: added experimental feature a",
+                path.display()
+            )))
+        );
+        assert_eq!(
+            synced_line(
+                false,
+                &Synced {
+                    text: String::new(),
+                    added: Vec::new(),
+                    removed: Vec::new(),
+                }
+            ),
+            "added the [experimental] table"
+        );
+    }
+
+    #[test]
+    fn a_bad_config_is_not_rewritten() {
+        let dir = TestDir::new("config");
+        write(&dir, CONFIG_FILE, "log-level = \"loud\"\n");
+        assert_eq!(sync_in(dir.path()), Ok(None));
+        assert_eq!(read_config(dir.path()), "log-level = \"loud\"\n");
+        assert_eq!(
+            sync_experiments(dir.path(), &ConfigText::Rejected, AB),
+            Ok(None)
+        );
+        assert_eq!(read_config(dir.path()), "log-level = \"loud\"\n");
+    }
+
+    #[test]
+    fn an_unwritable_dir_is_a_problem_and_nothing_else() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TestDir::new("config");
+        let set_mode = |mode| {
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(mode))
+                .unwrap_or_else(|e| panic!("{e}"));
+        };
+        set_mode(0o500);
+        let result = sync_in(dir.path());
+        let created = dir.path().join(CONFIG_FILE).exists();
+        set_mode(0o700);
+        let problem = result.err().unwrap_or_default();
+        assert!(
+            problem.starts_with(&format!(
+                "cannot write {}: ",
+                dir.path().join(CONFIG_FILE).display()
+            )),
+            "{problem}"
+        );
+        assert!(!created);
+    }
+
+    #[test]
+    fn loading_reports_what_config_toml_held() {
+        let dir = TestDir::new("config");
+        assert_eq!(load_from(&dir).config_text, ConfigText::Absent);
+        write(&dir, CONFIG_FILE, "log-level = \"debug\"\n");
+        assert_eq!(
+            load_from(&dir).config_text,
+            ConfigText::Parsed("log-level = \"debug\"\n".into())
+        );
+        assert_eq!(
+            load(None, Editor::with_builtin_commands().registry()).config_text,
+            ConfigText::Rejected
+        );
+        assert!(!dir.path().join(KEYMAP_FILE).exists());
     }
 }

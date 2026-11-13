@@ -29,6 +29,7 @@ use std::process;
 use std::thread;
 use std::time::Instant;
 
+use glyph_config::EXPERIMENTS;
 use glyph_editor::Editor;
 use log::{LevelFilter, Log, debug, error, info, warn};
 
@@ -90,6 +91,11 @@ fn main() {
             paths.state.display(),
             paths.cache.display()
         );
+        match config_files::sync_experiments(&paths.config, &loaded.config_text, EXPERIMENTS) {
+            Ok(Some(line)) => info!("{line}"),
+            Ok(None) => {}
+            Err(problem) => warn!("{problem}"),
+        }
     }
     debug!("keymap has {} bindings", loaded.keymap.len());
     editor.set_languages(loaded.languages);

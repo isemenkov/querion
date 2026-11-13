@@ -94,8 +94,10 @@ experiments: none. The start dashboard of change
 [053](../plans/changes/053-start-dashboard.md) was promoted in change
 [054](../plans/changes/054-dashboard-core.md).
 
-- `EXPERIMENTS: &[&str]` in `glyph-config` lists the known names
-  (lower-case letters, digits, `_`). `Config::experimental` is an
+- `EXPERIMENTS: &[Experiment]` in `glyph-config` lists the known
+  experiments: `name` (lower-case letters, digits, `_`) and `about`,
+  the one line on what it turns on that its plan gives and the
+  experiments table repeats. `Config::experimental` is an
   `Experiments`: the known list and the enabled names among it.
   `Experiments::is_on(name)` with a name not in the list fails a
   `debug_assert`, so a typo in code fails the tests. Tests build
@@ -118,6 +120,34 @@ experiments: none. The start dashboard of change
   out before the merge, so the default binding of its keys stays; any
   other unknown command still rejects the keymap. Hiding and running
   them: [editing-model.md](editing-model.md#experimental-commands).
+- Since change [088](../plans/changes/088-experiments-listed-in-config.md)
+  Glyph lists every experiment in `config.toml` itself, so the file
+  alone shows what can be switched. `glyph_config::sync(source,
+  known)` (pure, `toml_edit`, so comments, order and formatting stay)
+  returns the new text with the added and removed names, or nothing
+  when nothing changes:
+  - no file: `[experimental]` and, per experiment, `# <about>` above
+    `<name> = false`;
+  - a file without the table: the table appended after a blank line,
+    the rest byte for byte;
+  - missing names: added at the table's end in `EXPERIMENTS` order, in
+    the table's form (`[experimental]` lines with their comment,
+    `experimental.<name> = false` dotted lines with their comment, or
+    `, <name> = false` in an inline table, which has no comment);
+    existing lines never move or change;
+  - an unknown name set to `false` (a removed or renamed experiment)
+    is dropped with the comment lines above it; one set to `true` stays
+    and keeps its warning, since the user chose it.
+
+  `main` runs it once logging is set, through
+  `config_files::sync_experiments`, only when `config.toml` was absent
+  or parsed without errors (a rejected file is never touched); it
+  creates the config dir when needed, writes with `file::save_over`
+  (temp file and rename) and logs at `info`
+  (`…/config.toml: created with the experimental features list`,
+  `added experimental features a, b`, `removed experimental feature
+  c`). A write failure is a `warn` and start goes on. The `about`
+  comment is written once and never rewritten, so edits to it stay.
 - An experiment is switched at start; reloading the config (S34) will
   cover the table with the rest. There is no Cargo feature per
   experiment: one binary, and `make ci` builds one feature set.

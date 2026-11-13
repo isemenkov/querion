@@ -204,8 +204,9 @@ the compatibility promise. How it works in code:
 [config.md](architecture/config.md#experimental-features).
 
 - A plan marks its feature experimental in `Decisions`, naming the
-  experiment (lower-case letters, digits, `_`) and what decides
-  keeping it.
+  experiment (lower-case letters, digits, `_`), its one-line
+  description (the `about` of its `EXPERIMENTS` entry, which Glyph
+  writes above its line in `config.toml`) and what decides keeping it.
 - Its commands are named `exp_<name>` or `exp_<name>_<action>`; the
   default keymap binds none.
 - Adding one is a patch (a new feature, off by default). Changing or

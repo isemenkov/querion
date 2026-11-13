@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-11-13 (untagged)
+
+### Added
+
+- Glyph lists every experimental feature in `config.toml`: at start it
+  creates the file when there is none and adds each experiment missing
+  from `[experimental]` as `name = false` with a one-line description
+  above it, keeping the rest of the file as it is. A removed experiment
+  set to `false` is dropped; one set to `true` stays with its warning.
+  A file with errors is never rewritten.
+
 ## [0.4.0] - 2026-11-13 (untagged)
 
 ### Changed

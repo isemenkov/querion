@@ -14,7 +14,9 @@ pub use config::{
     TRIGGER_LEN_MIN, TabBar, TriggerLen, UserColors, UserConfig,
 };
 pub use error::{ConfigError, Location};
-pub use experimental::{EXPERIMENTAL_PREFIX, EXPERIMENTS, Experiments, UserExperiments};
+pub use experimental::{
+    EXPERIMENTAL_PREFIX, EXPERIMENTS, Experiment, Experiments, Synced, UserExperiments, sync,
+};
 pub use key::{Key, KeyCode, KeyError, KeySequence, Modifiers};
 pub use keymap::{Binding, KeymapFile, ModeBindings};
 pub use languages::{
