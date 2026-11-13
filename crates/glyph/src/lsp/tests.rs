@@ -920,7 +920,7 @@ impl Fixture {
             return Vec::new();
         };
         (0..)
-            .map_while(|n| picker.row(n).map(|(item, _)| item.label.clone()))
+            .map_while(|n| picker.row(n).map(|(item, _)| item.label()))
             .collect()
     }
 }

@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use glyph_core::{ChangeSet, Edit, Rope};
 use glyph_editor::{Encoding, FileText, ReadOnly};
 
-const BOM: &[u8] = b"\xEF\xBB\xBF";
+pub(crate) const BOM: &[u8] = b"\xEF\xBB\xBF";
 /// Bytes looked at for a byte order mark and a NUL.
-const HEAD: usize = 8 * 1024;
+pub(crate) const HEAD: usize = 8 * 1024;
 const WRITE_BUFFER: usize = 64 * 1024;
 const TEMP_TRIES: u32 = 100;
 

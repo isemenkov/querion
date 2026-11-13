@@ -1,0 +1,1173 @@
+//! The pickers the editor opens: their items per kind, the actions on
+//! their rows, the preview of the selected row, resuming the last one,
+//! query histories and the visits that put recent files first.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use crate::command::Invocation;
+use crate::cursor;
+use crate::document::{Document, DocumentId};
+use crate::editor::Editor;
+use crate::error::EditorError;
+use crate::frecency::{self, Frecency};
+use crate::input::{KeyPress, has_command_modifier, printable};
+use crate::jump::{Spot, Where};
+use crate::layout::Axis;
+use crate::mode::Mode;
+use crate::picker::{
+    ActionId, Cache, Cell, CellStyle, CommandEntry, Item, Items, KeyResult, Marks, Picker,
+    PickerId, PickerKind, Preview, PreviewBody, PreviewFile, PreviewPane, Ranked, Run, Target,
+    clamp_scroll, top,
+};
+use crate::prompt::{self, HISTORY_LEN, Prompt, PromptKind};
+use crate::request::{Place, Request};
+use crate::session::RECENT_COMMANDS;
+use crate::typed::{self, ArgKind};
+
+/// Chars of a line shown in a spot's row.
+const SPOT_TEXT_CHARS: usize = 120;
+/// The smallest part a split of several rows may leave.
+const MIN_SPLIT_ROWS: usize = 2;
+const MIN_SPLIT_COLUMNS: usize = 10;
+
+fn system_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// What the editor keeps about pickers beside the open one.
+#[derive(Debug)]
+pub(crate) struct PickerState {
+    /// Whether the preview is shown: `picker-preview`, toggled by `A-p`.
+    pub(crate) preview_on: bool,
+    /// The rows of the preview pane when the box has room for it.
+    pub(crate) preview_rows: Option<usize>,
+    pub(crate) cache: Cache,
+    /// The closed file whose preview was asked for last, and the
+    /// generation it was asked with.
+    asked: Option<(PathBuf, u64)>,
+    generation: u64,
+    last: Option<Resume>,
+    /// The accepted queries of each kind, oldest first.
+    pub(crate) history: BTreeMap<String, VecDeque<String>>,
+    pub(crate) frecency: Frecency,
+    /// The path of the focused document counted last.
+    visited: Option<PathBuf>,
+    /// Unix seconds now.
+    clock: fn() -> u64,
+}
+
+impl Default for PickerState {
+    fn default() -> Self {
+        Self {
+            preview_on: true,
+            preview_rows: None,
+            cache: Cache::default(),
+            asked: None,
+            generation: 0,
+            last: None,
+            history: BTreeMap::new(),
+            frecency: Frecency::default(),
+            visited: None,
+            clock: system_now,
+        }
+    }
+}
+
+/// A closed picker, to open again as it was.
+#[derive(Debug, Clone)]
+struct Resume {
+    kind: PickerKind,
+    query: String,
+    cursor: usize,
+    selected: Option<Target>,
+    scroll: usize,
+    marks: Vec<Target>,
+    preview_scroll: isize,
+    items: Items,
+}
+
+impl Editor {
+    /// The picker drawn over the panes, if one is open.
+    #[must_use]
+    pub const fn picker(&self) -> Option<&Picker> {
+        self.picker.as_ref()
+    }
+
+    /// Whether `picker-preview` shows the preview; `A-p` toggles it for
+    /// the run.
+    pub fn set_picker_preview(&mut self, on: bool) {
+        self.pickers.preview_on = on;
+    }
+
+    /// Unix seconds now, for the visits of files; the system clock
+    /// unless set.
+    pub fn set_wall_clock(&mut self, clock: fn() -> u64) {
+        self.pickers.clock = clock;
+    }
+
+    /// Opens a picker in place of any open prompt; nothing in insert mode.
+    pub(crate) fn open_picker(
+        &mut self,
+        kind: PickerKind,
+        items: Items,
+        walking: bool,
+    ) -> Option<PickerId> {
+        if self.mode == Mode::Insert {
+            return None;
+        }
+        if self.prompt.is_some() {
+            self.prompt = None;
+            self.end_preview();
+        }
+        if self.picker.is_some() {
+            self.take_picker();
+        }
+        let id = PickerId(self.next_picker);
+        self.next_picker += 1;
+        let mut picker = Picker::new(id, kind, items, walking);
+        picker.set_height(self.picker_height);
+        self.picker = Some(picker);
+        self.message = None;
+        self.pending.clear();
+        Some(id)
+    }
+
+    /// Closes the picker, keeping it to resume.
+    fn take_picker(&mut self) -> Option<Picker> {
+        let picker = self.picker.take()?;
+        self.pickers.cache.clear();
+        self.pickers.asked = None;
+        self.pickers.last = Some(Resume {
+            kind: picker.kind().clone(),
+            query: picker.query().to_owned(),
+            cursor: picker.cursor(),
+            selected: picker.target().cloned(),
+            scroll: picker.scroll(),
+            marks: picker.marked_targets(),
+            preview_scroll: picker.preview_scroll(),
+            items: picker.items().clone(),
+        });
+        Some(picker)
+    }
+
+    pub fn close_picker(&mut self) {
+        self.take_picker();
+        self.open_offer();
+    }
+
+    /// A picker of the files under the project root, listed by the
+    /// binary.
+    pub(crate) fn file_picker(&mut self) {
+        let root = self.project_root.clone();
+        let kind = PickerKind::Files { root: root.clone() };
+        if let Some(picker) = self.open_picker(kind, Items::default(), true) {
+            self.requests.push(Request::ListFiles { picker, root });
+        }
+    }
+
+    /// A picker of the open documents, the most recently shown first.
+    pub(crate) fn buffer_picker(&mut self) {
+        let items = self.buffer_items();
+        self.open_picker(PickerKind::Buffers, items, false);
+    }
+
+    fn buffer_items(&self) -> Items {
+        let mut documents: Vec<(&DocumentId, &Document)> = self.documents.iter().collect();
+        documents.sort_by_key(|(id, doc)| (std::cmp::Reverse(doc.shown), **id));
+        documents
+            .into_iter()
+            .map(|(&id, doc)| Item::new(self.buffer_cells(doc), Target::Document(id)))
+            .collect()
+    }
+
+    /// Its name, `[+]` when modified, its errors and warnings counted.
+    fn buffer_cells(&self, doc: &Document) -> [Cell; 4] {
+        let count = |severity| {
+            doc.diagnostics()
+                .iter()
+                .filter(|diagnostic| diagnostic.severity == severity)
+                .count()
+        };
+        let counted = |letter: char, n: usize, style| {
+            let text = if n == 0 {
+                String::new()
+            } else {
+                format!("{letter}{n}")
+            };
+            Cell::styled(text, style)
+        };
+        let modified = if doc.is_modified() { "[+]" } else { "" };
+        [
+            Cell::matched(self.document_name(doc)),
+            Cell::styled(modified, CellStyle::Modified),
+            counted('E', count(crate::Severity::Error), CellStyle::Error),
+            counted('W', count(crate::Severity::Warning), CellStyle::Warning),
+        ]
+    }
+
+    /// The command palette: every registered command in name order with
+    /// the keys bound to it in the current mode, then every `:` command
+    /// with its aliases; while the query is empty the ones run from it
+    /// come first, newest first. The chosen one gets `count` and
+    /// `register`.
+    pub(crate) fn command_palette(&mut self, count: Option<NonZeroUsize>, register: Option<char>) {
+        if self.mode == Mode::Insert {
+            return;
+        }
+        let (items, front) = self.command_items();
+        if self
+            .open_picker(PickerKind::Commands { count, register }, items, false)
+            .is_some()
+            && let Some(picker) = &mut self.picker
+        {
+            picker.set_front(front);
+        }
+    }
+
+    fn command_items(&self) -> (Items, Vec<usize>) {
+        let mut bound: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
+        for (keys, name) in self.keymap.bindings(self.mode) {
+            bound.entry(name).or_default().push(keys.to_string());
+        }
+        let row = |name: String, entry: CommandEntry| {
+            Item::new(
+                [
+                    Cell::matched(name),
+                    Cell::styled(entry.keys.as_str(), CellStyle::Dim),
+                    Cell::styled(entry.doc, CellStyle::Dim),
+                ],
+                Target::Command(entry),
+            )
+        };
+        let registered = self
+            .registry
+            .iter()
+            .filter(|command| self.command_on(command.name))
+            .map(|command| {
+                row(
+                    command.name.to_owned(),
+                    CommandEntry {
+                        run: Run::Registered(command.name),
+                        keys: bound
+                            .get(command.name)
+                            .map(|keys| keys.join(", "))
+                            .unwrap_or_default(),
+                        doc: command.doc,
+                    },
+                )
+            });
+        let typed = typed::typed_commands().iter().map(|command| {
+            row(
+                format!(":{}", command.name),
+                CommandEntry {
+                    run: Run::Typed {
+                        name: command.name,
+                        needs_argument: matches!(command.args, ArgKind::Required(_)),
+                    },
+                    keys: command
+                        .aliases
+                        .iter()
+                        .map(|alias| format!(":{alias}"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    doc: command.doc,
+                },
+            )
+        });
+        let items: Vec<Item> = registered.chain(typed).collect();
+        let front = self
+            .recent_commands
+            .iter()
+            .filter_map(|recent| {
+                items
+                    .iter()
+                    .position(|item| *item.cells[0].text == **recent)
+            })
+            .collect();
+        (items.into_iter().collect(), front)
+    }
+
+    /// The place `<name>:<line>:<column>` and the line's text of the
+    /// primary cursor, one-based; the place alone in a closed document.
+    fn spot_cells(&self, spot: &Spot) -> [Cell; 2] {
+        let (place, line) = match &spot.at {
+            Where::Open(id) => {
+                let Some(doc) = self.documents.get(id) else {
+                    return [Cell::matched(""), Cell::new("", CellStyle::Dim, true)];
+                };
+                let text = doc.rope.slice(..);
+                let pos = cursor::cursor_position(text, spot.selection.primary());
+                let line = text.char_to_line(pos);
+                let column = cursor::grapheme_column(text, pos);
+                let shown: String = text.line(line).chars().take(SPOT_TEXT_CHARS).collect();
+                (
+                    format!("{}:{}:{}", self.document_name(doc), line + 1, column + 1),
+                    shown.trim().to_owned(),
+                )
+            }
+            Where::Closed { path, line, column } => (
+                format!("{}:{}:{}", self.relative(path), line + 1, column + 1),
+                String::new(),
+            ),
+        };
+        [Cell::matched(place), Cell::new(line, CellStyle::Dim, true)]
+    }
+
+    /// A picker of the focused view's jump list, the newest first.
+    pub(crate) fn jump_picker(&mut self) {
+        let items = self.jump_items();
+        self.open_picker(PickerKind::Jumps, items, false);
+    }
+
+    fn jump_items(&self) -> Items {
+        self.focused_view()
+            .jumps
+            .entries()
+            .iter()
+            .rev()
+            .map(|spot| Item::new(self.spot_cells(spot), Target::Spot(spot.clone())))
+            .collect()
+    }
+
+    /// A picker of the set marks, `a`–`z` then `A`–`Z`.
+    pub(crate) fn marks_picker(&mut self) {
+        let items = self.mark_items();
+        self.open_picker(PickerKind::Marks, items, false);
+    }
+
+    fn mark_items(&self) -> Items {
+        self.marks
+            .iter()
+            .map(|(name, spot)| {
+                let [place, line] = self.spot_cells(spot);
+                Item::new(
+                    [Cell::styled(name.to_string(), CellStyle::Mark), place, line],
+                    Target::Mark {
+                        name,
+                        spot: spot.clone(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// A picker of the recent projects, newest first, without the
+    /// current one and those gone when the list was read.
+    pub(crate) fn project_picker(&mut self) {
+        let items = self.project_items();
+        self.open_picker(PickerKind::Projects, items, false);
+    }
+
+    fn project_items(&self) -> Items {
+        self.projects
+            .projects
+            .listed(&self.project_root, |root| {
+                !self.hidden_projects.contains(root)
+            })
+            .map(|root| {
+                Item::new(
+                    [Cell::matched(self.root_label(root))],
+                    Target::Project(root.to_path_buf()),
+                )
+            })
+            .collect()
+    }
+
+    /// The kind's items built again, with the rows to show first; `None`
+    /// for kinds whose items come from elsewhere.
+    fn rebuilt(&self, kind: &PickerKind) -> Option<(Items, Vec<usize>)> {
+        match kind {
+            PickerKind::Buffers => Some((self.buffer_items(), Vec::new())),
+            PickerKind::Commands { .. } => Some(self.command_items()),
+            PickerKind::Jumps => Some((self.jump_items(), Vec::new())),
+            PickerKind::Marks => Some((self.mark_items(), Vec::new())),
+            PickerKind::Projects => Some((self.project_items(), Vec::new())),
+            PickerKind::Files { .. } | PickerKind::Locations { .. } | PickerKind::CodeActions => {
+                None
+            }
+        }
+    }
+
+    /// Opens the last closed picker again with its query, selection,
+    /// scroll, marks and preview scroll, its items listed again; places a
+    /// language server named are kept as they were. Code actions are not
+    /// resumed: their edits are for the text they were asked for.
+    pub(crate) fn resume_picker(&mut self) {
+        let Some(resume) = self.pickers.last.clone() else {
+            self.set_message("nothing to resume");
+            return;
+        };
+        let opened = match &resume.kind {
+            PickerKind::CodeActions => {
+                self.set_message("nothing to resume");
+                return;
+            }
+            PickerKind::Files { root } => {
+                let root = root.clone();
+                let id = self.open_picker(resume.kind.clone(), resume.items.clone(), true);
+                if let (Some(id), Some(picker)) = (id, &mut self.picker) {
+                    picker.replace_on_next_chunk();
+                    self.requests.push(Request::ListFiles { picker: id, root });
+                }
+                id
+            }
+            PickerKind::Locations { .. } => {
+                self.open_picker(resume.kind.clone(), resume.items.clone(), false)
+            }
+            PickerKind::Commands { count, register } => {
+                self.command_palette(*count, *register);
+                self.picker.as_ref().map(Picker::id)
+            }
+            PickerKind::Buffers | PickerKind::Jumps | PickerKind::Marks | PickerKind::Projects => {
+                let items = self
+                    .rebuilt(&resume.kind)
+                    .map(|(items, _)| items)
+                    .unwrap_or_default();
+                self.open_picker(resume.kind.clone(), items, false)
+            }
+        };
+        if opened.is_none() {
+            return;
+        }
+        if let Some(picker) = &mut self.picker {
+            picker.set_query(&resume.query, resume.cursor);
+            picker.restore(resume.selected, resume.marks);
+            picker.set_scroll(resume.scroll);
+            picker.set_preview_scroll(resume.preview_scroll);
+        }
+    }
+
+    /// The rows the picker shows at once and the preview pane's rows when
+    /// the box has room for one, from the layout; the list scrolls to keep
+    /// the selected row among them. True when a preview is to be read
+    /// now.
+    pub fn set_picker_room(&mut self, rows: usize, preview: Option<usize>) -> bool {
+        self.picker_height = rows;
+        self.pickers.preview_rows = preview;
+        if let Some(picker) = &mut self.picker {
+            picker.set_height(rows);
+        }
+        let before = self.requests.len();
+        self.queue_preview();
+        self.requests.len() > before
+    }
+
+    fn open_picker_id(&self, picker: PickerId) -> Option<&Picker> {
+        self.picker.as_ref().filter(|open| open.id() == picker)
+    }
+
+    /// Files listed for `Request::ListFiles`, as paths relative to the
+    /// root, appended to the open picker if it is `picker`; `done` once
+    /// the listing ended. Files visited often and lately come first while
+    /// the query is empty, the focused document's last. True when taken.
+    pub fn picker_items(&mut self, picker: PickerId, labels: Vec<String>, done: bool) -> bool {
+        let Some(PickerKind::Files { root }) = self.open_picker_id(picker).map(Picker::kind) else {
+            return false;
+        };
+        let now = (self.pickers.clock)();
+        let current = self.focused_document().path().map(Path::to_path_buf);
+        let mut scores = Vec::new();
+        let items: Vec<Item> = labels
+            .into_iter()
+            .map(|label| {
+                let path = root.join(&label);
+                let score = self.pickers.frecency.score(&path, now);
+                scores.push((score, current.as_deref() == Some(path.as_path())));
+                let mut item = Item::new([Cell::matched(label)], Target::Path(path));
+                item.bonus = frecency::bonus(score);
+                item
+            })
+            .collect();
+        if let Some(open) = &mut self.picker {
+            let start = open.append(items, done);
+            for (n, (score, current)) in scores.into_iter().enumerate() {
+                if current {
+                    open.set_last(start + n);
+                } else if score > 0.0 {
+                    open.add_front(start + n, score);
+                }
+            }
+        }
+        true
+    }
+
+    /// The listing for `picker` failed; what it listed stays. True when
+    /// `picker` is open.
+    pub fn picker_error(&mut self, picker: PickerId, message: &str) -> bool {
+        if self.open_picker_id(picker).is_none() {
+            return false;
+        }
+        if let Some(open) = &mut self.picker {
+            open.stop_walking();
+        }
+        self.set_message(format!("cannot list files: {message}"));
+        true
+    }
+
+    /// The answer to `Request::RankPicker`; taken when `picker` is open
+    /// and `generation` is newer than the ranking shown. True when taken.
+    pub fn picker_ranked(&mut self, picker: PickerId, generation: u64, ranked: Ranked) -> bool {
+        match &mut self.picker {
+            Some(open) if open.id() == picker => open.take_ranking(generation, ranked),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn queue_ranking(&mut self) {
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        if let Some((generation, query)) = picker.wanted_ranking() {
+            self.requests.push(Request::RankPicker {
+                picker: picker.id(),
+                generation,
+                query,
+                kind: picker.kind().clone(),
+                items: picker.items().clone(),
+            });
+        }
+    }
+
+    /// Counts a visit of the focused document's file when it is not the
+    /// one counted last.
+    pub(crate) fn note_visit(&mut self) {
+        let Some(path) = self.focused_document().path() else {
+            return;
+        };
+        if self.pickers.visited.as_deref() == Some(path) {
+            return;
+        }
+        let path = path.to_path_buf();
+        let now = (self.pickers.clock)();
+        self.pickers.frecency.visit(&path, now);
+        self.pickers.visited = Some(path);
+    }
+
+    /// A key while a picker is open; the keymap is not used.
+    pub(crate) fn picker_key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
+        let Some(picker) = &mut self.picker else {
+            return Ok(());
+        };
+        let mut result = picker.key(press.key);
+        if result == KeyResult::Other {
+            if !has_command_modifier(press.key)
+                && let Some(text) = printable(press.text.as_deref())
+            {
+                picker.insert(text);
+                return Ok(());
+            }
+            if let Some(fallback) = press.fallback {
+                result = picker.key(fallback);
+            }
+        }
+        match result {
+            KeyResult::Action(id) => return self.picker_action(id, now),
+            KeyResult::Close => self.close_picker(),
+            KeyResult::TogglePreview => self.pickers.preview_on = !self.pickers.preview_on,
+            KeyResult::PreviewLines(lines) => {
+                self.scroll_picker_preview(lines);
+            }
+            KeyResult::PreviewPages(pages) => {
+                let rows = self.pickers.preview_rows.unwrap_or(1).max(1);
+                let rows = isize::try_from(rows).unwrap_or(isize::MAX);
+                self.scroll_picker_preview(pages.saturating_mul(rows));
+            }
+            KeyResult::History(back) => {
+                let name = picker.kind().name();
+                let history = self.pickers.history.get(name).cloned().unwrap_or_default();
+                picker.browse(&history, back);
+            }
+            KeyResult::Done | KeyResult::Other => {}
+        }
+        Ok(())
+    }
+
+    /// The targets the action applies to: the marked rows for one of
+    /// marked rows when some are marked, else the selected row.
+    fn action_targets(&self, marks: Marks) -> Vec<Target> {
+        let Some(picker) = &self.picker else {
+            return Vec::new();
+        };
+        if marks == Marks::Many && picker.marked_count() > 0 {
+            return picker.marked_targets();
+        }
+        picker.target().cloned().into_iter().collect()
+    }
+
+    /// Runs the open picker's action `id` on its rows.
+    ///
+    /// # Errors
+    ///
+    /// The command's own error; `NoRoom` for a split of one row.
+    fn picker_action(&mut self, id: ActionId, now: Instant) -> Result<(), EditorError> {
+        let Some(picker) = &self.picker else {
+            return Ok(());
+        };
+        let kind = picker.kind().clone();
+        let Some(action) = kind.actions().iter().find(|action| action.id == id) else {
+            return Ok(());
+        };
+        let targets = self.action_targets(action.marks);
+        if targets.is_empty() {
+            return Ok(());
+        }
+        if action.stays_open {
+            self.change_rows(id, &targets, now);
+            self.rebuild_picker();
+            return Ok(());
+        }
+        let selected = picker.target().cloned();
+        let query = picker.query().to_owned();
+        if !query.is_empty() {
+            let history = self
+                .pickers
+                .history
+                .entry(kind.name().to_owned())
+                .or_default();
+            prompt::remember(history, &query);
+        }
+        let place = match id {
+            ActionId::Split(axis) => Place::Split {
+                from: self.focused,
+                axis,
+            },
+            _ => Place::Focused,
+        };
+        if let [target] = targets.as_slice() {
+            return self.accept_target(&kind, target.clone(), place, now);
+        }
+        let first = selected
+            .filter(|target| targets.contains(target))
+            .unwrap_or_else(|| targets[0].clone());
+        self.close_picker();
+        if let Place::Split { axis, .. } = place {
+            self.open_in_splits(targets, axis);
+        } else {
+            let rest: Vec<Target> = targets.into_iter().filter(|t| *t != first).collect();
+            self.open_target(first, Place::Focused)?;
+            for target in rest {
+                self.open_target(target, Place::Tab)?;
+            }
+        }
+        self.scroll_to_cursor(self.focused);
+        Ok(())
+    }
+
+    /// Each target in a new split off the focused view while there is
+    /// room, the rest as tabs.
+    fn open_in_splits(&mut self, targets: Vec<Target>, axis: Axis) {
+        let from = self.focused;
+        let fit = self.splits_fitting(from, axis).min(targets.len());
+        let over = targets.len() - fit;
+        for (n, target) in targets.into_iter().enumerate() {
+            let place = if n < fit {
+                Place::Split { from, axis }
+            } else {
+                Place::Tab
+            };
+            if let Err(err) = self.open_target(target, place) {
+                self.set_message(err.to_string());
+            }
+        }
+        if over > 0 {
+            let splits = if over == 1 { "split" } else { "splits" };
+            self.set_message(format!("no room for {over} more {splits}; opened as tabs"));
+        }
+    }
+
+    /// How many splits along `axis` `view` takes, each leaving the parts
+    /// big enough to read; all of them while its size is not known.
+    fn splits_fitting(&self, view: crate::view::ViewId, axis: Axis) -> usize {
+        let Some(view) = self.views.get(&view) else {
+            return usize::MAX;
+        };
+        let (size, least) = match axis {
+            Axis::Horizontal => (view.height, MIN_SPLIT_ROWS),
+            Axis::Vertical => (view.width, MIN_SPLIT_COLUMNS),
+        };
+        if size == 0 {
+            return usize::MAX;
+        }
+        size / (2 * least)
+    }
+
+    /// Opens a path, document or spot at `place`.
+    ///
+    /// # Errors
+    ///
+    /// `NoRoom` for a split.
+    fn open_target(&mut self, target: Target, place: Place) -> Result<(), EditorError> {
+        match target {
+            Target::Path(path) => self.open_path(path, place),
+            Target::Document(id) => match self.show_document_at(id, place) {
+                Err(EditorError::UnknownDocument(_)) => {
+                    self.set_message("buffer closed");
+                    Ok(())
+                }
+                result => result,
+            },
+            Target::Spot(spot) | Target::Mark { spot, .. } => self.open_spot(spot, place),
+            Target::Command(_) | Target::Project(_) | Target::Action { .. } => Ok(()),
+        }
+    }
+
+    /// Goes to `spot` at `place`, pushing a jump; as a tab its document
+    /// is opened in no view.
+    fn open_spot(&mut self, spot: Spot, place: Place) -> Result<(), EditorError> {
+        match place {
+            Place::Tab => {
+                if let Where::Closed { path, .. } = spot.at {
+                    return self.open_path(path, Place::Tab);
+                }
+                return Ok(());
+            }
+            Place::Split { from, axis } => {
+                let from = if self.views.contains_key(&from) {
+                    from
+                } else {
+                    self.focused
+                };
+                self.room(from, axis)?;
+                self.focus(from)?;
+                self.split_view(axis)?;
+            }
+            Place::Focused | Place::Restored | Place::Hidden => {}
+        }
+        self.push_jump(self.focused);
+        self.go_to_spot(spot)
+    }
+
+    /// Opens one row's target at `place`, or runs its command, and closes
+    /// the picker.
+    ///
+    /// # Errors
+    ///
+    /// The command's own error; `NoRoom` for a split.
+    fn accept_target(
+        &mut self,
+        kind: &PickerKind,
+        target: Target,
+        place: Place,
+        now: Instant,
+    ) -> Result<(), EditorError> {
+        match target {
+            Target::Command(entry) => {
+                let name = self
+                    .picker
+                    .as_ref()
+                    .and_then(Picker::selected_item)
+                    .map(|item| item.cells[0].text.to_string());
+                self.take_picker();
+                if let Some(name) = name {
+                    self.note_command(name);
+                }
+                let (count, register) = match *kind {
+                    PickerKind::Commands { count, register } => (count, register),
+                    _ => (None, None),
+                };
+                let invocation = Invocation {
+                    count,
+                    register,
+                    char: None,
+                    second_char: None,
+                    now,
+                };
+                return self.run_entry(entry.run, invocation);
+            }
+            Target::Project(root) => {
+                self.close_picker();
+                self.requests.push(Request::OpenProject { root });
+                return Ok(());
+            }
+            Target::Action {
+                seq,
+                index,
+                disabled,
+            } => {
+                self.close_picker();
+                self.choose_action(seq, index, disabled);
+                return Ok(());
+            }
+            target @ (Target::Path(_)
+            | Target::Document(_)
+            | Target::Spot(_)
+            | Target::Mark { .. }) => {
+                self.close_picker();
+                self.open_target(target, place)?;
+            }
+        }
+        self.scroll_to_cursor(self.focused);
+        Ok(())
+    }
+
+    /// Puts a palette label first among the recent commands.
+    fn note_command(&mut self, label: String) {
+        self.recent_commands.retain(|recent| *recent != label);
+        self.recent_commands.push_front(label);
+        self.recent_commands.truncate(RECENT_COMMANDS);
+    }
+
+    /// An action that keeps the picker open, on `targets`.
+    fn change_rows(&mut self, id: ActionId, targets: &[Target], now: Instant) {
+        match id {
+            ActionId::CloseBuffer => {
+                let mut kept = 0;
+                for target in targets {
+                    let Target::Document(document) = target else {
+                        continue;
+                    };
+                    match self.close_buffer_of(*document, false) {
+                        Ok(()) => {}
+                        Err(EditorError::Unsaved) => kept += 1,
+                        Err(err) => self.set_message(err.to_string()),
+                    }
+                }
+                match kept {
+                    0 => {}
+                    1 => self.set_message("1 buffer has unsaved changes"),
+                    n => self.set_message(format!("{n} buffers have unsaved changes")),
+                }
+            }
+            ActionId::SaveBuffer => {
+                for target in targets {
+                    if let Target::Document(document) = target
+                        && let Err(err) = self.save_document(*document, None, false, now)
+                    {
+                        self.set_message(err.to_string());
+                    }
+                }
+            }
+            ActionId::RemoveJump => {
+                let focused = self.focused;
+                if let Some(view) = self.views.get_mut(&focused) {
+                    view.jumps.retain_map(|spot| {
+                        (!targets
+                            .iter()
+                            .any(|target| *target == Target::Spot(spot.clone())))
+                        .then_some(spot)
+                    });
+                }
+            }
+            ActionId::DeleteMark => {
+                for target in targets {
+                    if let Target::Mark { name, .. } = target {
+                        self.marks.remove(*name);
+                    }
+                }
+            }
+            ActionId::ForgetProject => {
+                for target in targets {
+                    if let Target::Project(root) = target {
+                        self.projects.forget(root);
+                    }
+                }
+            }
+            ActionId::Accept | ActionId::Split(_) => {}
+        }
+    }
+
+    /// The open picker's items built again, its query, selection and
+    /// marks kept on the same targets.
+    fn rebuild_picker(&mut self) {
+        let Some(kind) = self.picker.as_ref().map(|picker| picker.kind().clone()) else {
+            return;
+        };
+        let Some((items, _)) = self.rebuilt(&kind) else {
+            return;
+        };
+        if let Some(picker) = &mut self.picker {
+            picker.replace_items(items);
+        }
+    }
+
+    /// A click on row `row` of those shown; a double click accepts it.
+    ///
+    /// # Errors
+    ///
+    /// As `ret`.
+    pub fn click_picker(
+        &mut self,
+        row: usize,
+        count: u32,
+        now: Instant,
+    ) -> Result<bool, EditorError> {
+        let Some(picker) = &mut self.picker else {
+            return Ok(false);
+        };
+        let n = picker.scroll() + row;
+        if n >= picker.len() {
+            return Ok(false);
+        }
+        picker.select(n);
+        if count >= 2 {
+            self.picker_action(ActionId::Accept, now)?;
+        }
+        Ok(true)
+    }
+
+    /// The wheel over the list: scrolls it by `lines` rows.
+    pub fn scroll_picker(&mut self, lines: isize) -> bool {
+        let Some(picker) = &mut self.picker else {
+            return false;
+        };
+        let before = (picker.scroll(), picker.selected());
+        picker.scroll_by(lines);
+        (picker.scroll(), picker.selected()) != before
+    }
+
+    /// Scrolls the preview by `lines`, kept on the text's lines.
+    pub fn scroll_picker_preview(&mut self, lines: isize) -> bool {
+        let rows = self.pickers.preview_rows.unwrap_or(0);
+        let Some((line, len)) = self.picker_preview().and_then(|pane| match pane.body {
+            PreviewBody::Text { text, line, .. } => Some((line, text.len_lines())),
+            PreviewBody::Plain(_) | PreviewBody::Message(_) | PreviewBody::Loading => None,
+        }) else {
+            return false;
+        };
+        let Some(picker) = &mut self.picker else {
+            return false;
+        };
+        let before = picker.preview_scroll();
+        let scroll = clamp_scroll(line, rows, before.saturating_add(lines), len);
+        picker.set_preview_scroll(scroll);
+        scroll != before
+    }
+
+    /// What the selected row's preview shows.
+    fn preview_of(&self, target: &Target) -> Option<Preview> {
+        let document = |id: DocumentId, spot: Option<&Spot>| {
+            let doc = self.documents.get(&id)?;
+            let text = doc.rope.slice(..);
+            let (selection, range) = match spot {
+                Some(spot) => {
+                    let primary = spot.selection.primary();
+                    (Some(primary), Some(primary.from()..primary.to()))
+                }
+                None if self.focused_view().document == id => {
+                    (Some(self.focused_view().selection.primary()), None)
+                }
+                None => (doc.left.as_ref().map(|(left, _)| left.primary()), None),
+            };
+            let line = selection.map_or(0, |primary| {
+                let pos = cursor::cursor_position(text, primary).min(text.len_chars());
+                text.char_to_line(pos)
+            });
+            Some(Preview::Document { id, line, range })
+        };
+        match target {
+            Target::Path(path) => match self.document_at(path) {
+                Some(id) => document(id, None),
+                None => Some(Preview::File {
+                    path: path.clone(),
+                    line: 0,
+                }),
+            },
+            Target::Document(id) => document(*id, None),
+            Target::Spot(spot) | Target::Mark { spot, .. } => match &spot.at {
+                Where::Open(id) => document(*id, Some(spot)),
+                Where::Closed { path, line, .. } => Some(Preview::File {
+                    path: path.clone(),
+                    line: *line,
+                }),
+            },
+            Target::Command(entry) => {
+                let title = self
+                    .picker
+                    .as_ref()
+                    .and_then(Picker::selected_item)
+                    .map(|item| item.cells[0].text.to_string())
+                    .unwrap_or_default();
+                let mut text = entry.doc.to_owned();
+                if !entry.keys.is_empty() {
+                    text.push_str("\n\nkeys: ");
+                    text.push_str(&entry.keys);
+                }
+                Some(Preview::Text { title, text })
+            }
+            Target::Project(_) | Target::Action { .. } => None,
+        }
+    }
+
+    /// Whether the open picker shows a preview pane: the preview is on
+    /// and its kind has previews.
+    #[must_use]
+    pub fn picker_shows_preview(&self) -> bool {
+        self.pickers.preview_on
+            && self
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.kind().previews())
+    }
+
+    /// The preview of the open picker's selected row, when it shows one.
+    #[must_use]
+    pub fn picker_preview(&self) -> Option<PreviewPane<'_>> {
+        let picker = self.picker.as_ref()?;
+        if !self.pickers.preview_on || !picker.kind().previews() {
+            return None;
+        }
+        let rows = self.pickers.preview_rows.unwrap_or(0);
+        let scroll = picker.preview_scroll();
+        let preview = self.preview_of(picker.target()?)?;
+        let title = |name: String, line: usize| format!("{name}:{}", line + 1);
+        Some(match preview {
+            Preview::Document { id, line, range } => {
+                let doc = self.documents.get(&id)?;
+                PreviewPane {
+                    title: title(self.document_name(doc), line),
+                    body: PreviewBody::Text {
+                        text: &doc.rope,
+                        syntax: doc.syntax.as_ref(),
+                        top: top(line, rows, scroll, doc.rope.len_lines()),
+                        line,
+                        range,
+                    },
+                }
+            }
+            Preview::File { path, line } => {
+                let name = self.relative(&path);
+                let body = match self.pickers.cache.get(&path).map(AsRef::as_ref) {
+                    None => PreviewBody::Loading,
+                    Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
+                    Some(PreviewFile::Text { text, syntax }) => {
+                        let line = line.min(text.len_lines().saturating_sub(1));
+                        PreviewBody::Text {
+                            text,
+                            syntax: syntax.as_ref(),
+                            top: top(line, rows, scroll, text.len_lines()),
+                            line,
+                            range: None,
+                        }
+                    }
+                };
+                PreviewPane {
+                    title: title(name, line),
+                    body,
+                }
+            }
+            Preview::Text { title, text } => PreviewPane {
+                title,
+                body: PreviewBody::Plain(text),
+            },
+        })
+    }
+
+    /// Asks for the selected row's closed file when the preview shows and
+    /// has room, the file is not kept and was not asked for last.
+    pub(crate) fn queue_preview(&mut self) {
+        let Some(picker) = &self.picker else {
+            return;
+        };
+        if !self.pickers.preview_on
+            || self.pickers.preview_rows.is_none()
+            || !picker.kind().previews()
+        {
+            return;
+        }
+        let Some(Preview::File { path, .. }) = picker.target().and_then(|t| self.preview_of(t))
+        else {
+            return;
+        };
+        if self.pickers.cache.get(&path).is_some() {
+            self.pickers.cache.touch(&path);
+            return;
+        }
+        if self
+            .pickers
+            .asked
+            .as_ref()
+            .is_some_and(|(asked, _)| *asked == path)
+        {
+            return;
+        }
+        self.pickers.generation += 1;
+        let generation = self.pickers.generation;
+        let grammar = self
+            .languages
+            .language_for(&path)
+            .and_then(|language| crate::Grammar::from_name(&language.grammar));
+        self.pickers.asked = Some((path.clone(), generation));
+        self.requests.push(Request::Preview {
+            picker: picker.id(),
+            generation,
+            path,
+            grammar,
+        });
+    }
+
+    /// The answer to `Request::Preview`: kept when `picker` is open and
+    /// the request is the newest. True when taken.
+    pub fn preview_result(
+        &mut self,
+        picker: PickerId,
+        generation: u64,
+        path: PathBuf,
+        file: PreviewFile,
+    ) -> bool {
+        if self.open_picker_id(picker).is_none()
+            || self
+                .pickers
+                .asked
+                .as_ref()
+                .is_none_or(|(_, asked)| *asked != generation)
+        {
+            return false;
+        }
+        self.pickers.asked = None;
+        self.pickers.cache.put(path, file);
+        true
+    }
+
+    /// Opens the `:` line with `name ` typed; a `:` command needing no
+    /// argument runs at once.
+    pub(crate) fn run_entry(
+        &mut self,
+        run: Run,
+        invocation: Invocation,
+    ) -> Result<(), EditorError> {
+        match run {
+            Run::Registered(name) => self.run(name, invocation),
+            Run::Typed {
+                name,
+                needs_argument: false,
+            } => self.run_typed(name, invocation.now),
+            Run::Typed {
+                name,
+                needs_argument: true,
+            } => {
+                self.open_prompt(Prompt::with_input(
+                    PromptKind::Command,
+                    ":",
+                    format!("{name} "),
+                ));
+                Ok(())
+            }
+        }
+    }
+
+    /// The accepted queries of each kind, oldest first, at most
+    /// `HISTORY_LEN` each.
+    pub(crate) fn picker_history(&self) -> BTreeMap<String, Vec<String>> {
+        self.pickers
+            .history
+            .iter()
+            .filter(|(_, queries)| !queries.is_empty())
+            .map(|(kind, queries)| (kind.clone(), queries.iter().cloned().collect()))
+            .collect()
+    }
+
+    pub(crate) fn seed_picker_history(&mut self, history: BTreeMap<String, Vec<String>>) {
+        self.pickers.history = history
+            .into_iter()
+            .map(|(kind, queries)| {
+                let skip = queries.len().saturating_sub(HISTORY_LEN);
+                (kind, queries.into_iter().skip(skip).collect())
+            })
+            .collect();
+    }
+}

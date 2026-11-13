@@ -53,3 +53,7 @@ harness = false
 [[bench]]
 name = "navigation"
 harness = false
+
+[[bench]]
+name = "picker"
+harness = false

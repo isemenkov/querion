@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use glyph_config::{Color, Colors, Config, LineNumbers, TabBar};
 use glyph_editor::{
     CompletionSettings, Editor, EditorError, Keymap, Mode, PasteError, Picker, PickerId, Place,
-    PromptKind, Request, SelectionTarget, Unit, Workspace, grapheme_column,
+    PreviewFile, PromptKind, Request, SelectionTarget, Unit, Workspace, grapheme_column,
 };
 use glyph_render::{
     Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
@@ -42,6 +42,7 @@ use crate::logo::{self, Logo};
 use crate::lsp::{Groups, Lsp, LspDone};
 use crate::mouse::{self, Held, Pointer};
 use crate::parse::{ParseDone, ParseJob, Parses};
+use crate::preview::{PreviewDone, PreviewJob};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
 use crate::session::{self, Saver, SessionWrite};
 use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
@@ -88,6 +89,7 @@ pub(crate) fn run(
     editor.set_primary_selection(config.primary_selection);
     editor.set_auto_pairs(config.auto_pairs);
     editor.set_auto_format(config.auto_format);
+    editor.set_picker_preview(config.picker_preview);
     editor.set_completion_settings(completion_settings(config));
     let pointer_on = config.mouse;
     let scroll_lines = config.scroll_lines;
@@ -129,6 +131,7 @@ pub(crate) fn run(
         opening,
         finder: Latest::default(),
         ranker: Latest::default(),
+        previewer: Latest::default(),
         walk: None,
         parses: Parses::default(),
         lsp: Lsp::new(groups),
@@ -295,6 +298,7 @@ pub(crate) const fn options(config: &Config) -> Options {
             TabBar::Always => TabBarMode::Always,
             TabBar::Never => TabBarMode::Never,
         },
+        picker_hints: config.picker_hints,
     }
 }
 
@@ -371,6 +375,7 @@ enum Outcome {
     Found(FindDone),
     Listed(Listed),
     Ranked(RankDone),
+    Previewed(PreviewDone),
     Parsed(ParseDone),
     Lsp(LspDone),
     SessionWritten(Result<(), String>),
@@ -424,6 +429,7 @@ struct App {
     opening: bool,
     finder: Latest<FindJob>,
     ranker: Latest<RankJob>,
+    previewer: Latest<PreviewJob>,
     /// The running file listing's picker and its stop flag.
     walk: Option<(PickerId, Arc<AtomicBool>)>,
     parses: Parses,
@@ -573,19 +579,8 @@ impl App {
             Outcome::Found(done) => self.found(done),
             Outcome::Listed(listed) => self.listed(listed),
             Outcome::Ranked(done) => self.ranked(done),
-            Outcome::Parsed(done) => {
-                match done.tree {
-                    Ok(tree) => {
-                        if self.editor.parse_result(done.document, done.version, tree) {
-                            self.redraw_soon();
-                        }
-                    }
-                    Err(message) => warn!("cannot parse document {}: {message}", done.document),
-                }
-                if let Some(next) = self.parses.finished(done.document) {
-                    self.start_parse(next);
-                }
-            }
+            Outcome::Previewed(done) => self.previewed(done),
+            Outcome::Parsed(done) => self.parsed(done),
             Outcome::Lsp(done) => {
                 self.lsp.finished(&mut self.editor, &self.workers, done);
                 self.redraw_soon();
@@ -600,6 +595,22 @@ impl App {
                 self.logo.decoded(result);
                 self.redraw_soon();
             }
+        }
+    }
+
+    /// Hands a tree to the editor and starts the document's waiting
+    /// parse.
+    fn parsed(&mut self, done: ParseDone) {
+        match done.tree {
+            Ok(tree) => {
+                if self.editor.parse_result(done.document, done.version, tree) {
+                    self.redraw_soon();
+                }
+            }
+            Err(message) => warn!("cannot parse document {}: {message}", done.document),
+        }
+        if let Some(next) = self.parses.finished(done.document) {
+            self.start_parse(next);
         }
     }
 
@@ -727,6 +738,44 @@ impl App {
         }
         if let Some(next) = self.ranker.finished() {
             self.start_rank(next);
+        }
+    }
+
+    /// Hands a closed file's preview to the picker and starts the waiting
+    /// one.
+    fn previewed(&mut self, done: PreviewDone) {
+        if self
+            .editor
+            .preview_result(done.picker, done.generation, done.path, done.file)
+        {
+            self.redraw_soon();
+        }
+        if let Some(next) = self.previewer.finished() {
+            self.start_preview(next);
+        }
+    }
+
+    /// Reads a preview on a worker; one that cannot start lets the
+    /// waiting one try.
+    fn start_preview(&mut self, job: PreviewJob) {
+        let mut next = Some(job);
+        while let Some(job) = next.take() {
+            let failed = job.clone();
+            let started = self.workers.blocking(
+                move || Outcome::Previewed(job.run()),
+                move |message| {
+                    Outcome::Previewed(failed.done(PreviewFile::Message(format!(
+                        "cannot read the file: {message}"
+                    ))))
+                },
+            );
+            match started {
+                Ok(()) => return,
+                Err(message) => {
+                    warn!("{message}");
+                    next = self.previewer.finished();
+                }
+            }
         }
     }
 
@@ -1047,65 +1096,94 @@ impl App {
                 },
                 Request::ScanRecovery => self.scan_recovery(true),
                 Request::Recover { restore } => self.recover(restore),
-                Request::FindAll {
+                request @ (Request::FindAll { .. }
+                | Request::Parse { .. }
+                | Request::ListFiles { .. }
+                | Request::RankPicker { .. }
+                | Request::Preview { .. }) => self.job(request),
+                request => {
+                    self.lsp.request(&mut self.editor, &self.workers, request);
+                }
+            }
+        }
+    }
+
+    /// Starts the worker job a request asks for, or queues it behind the
+    /// running one of its kind.
+    fn job(&mut self, request: Request) {
+        match request {
+            Request::FindAll {
+                document,
+                version,
+                generation,
+                pattern,
+                text,
+            } => {
+                let job = FindJob {
                     document,
                     version,
                     generation,
                     pattern,
                     text,
-                } => {
-                    let job = FindJob {
-                        document,
-                        version,
-                        generation,
-                        pattern,
-                        text,
-                    };
-                    if let Some(job) = self.finder.request(job) {
-                        self.start_find(job);
-                    }
+                };
+                if let Some(job) = self.finder.request(job) {
+                    self.start_find(job);
                 }
-                Request::Parse {
+            }
+            Request::Parse {
+                document,
+                version,
+                grammar,
+                text,
+                old,
+            } => {
+                let job = ParseJob {
                     document,
                     version,
                     grammar,
                     text,
                     old,
-                } => {
-                    let job = ParseJob {
-                        document,
-                        version,
-                        grammar,
-                        text,
-                        old,
-                    };
-                    if let Some(job) = self.parses.request(job) {
-                        self.start_parse(job);
-                    }
+                };
+                if let Some(job) = self.parses.request(job) {
+                    self.start_parse(job);
                 }
-                Request::ListFiles { picker, root } => self.start_walk(picker, root),
-                Request::RankPicker {
+            }
+            Request::ListFiles { picker, root } => self.start_walk(picker, root),
+            Request::RankPicker {
+                picker,
+                generation,
+                query,
+                kind,
+                items,
+            } => {
+                let job = RankJob {
                     picker,
                     generation,
                     query,
                     kind,
                     items,
-                } => {
-                    let job = RankJob {
-                        picker,
-                        generation,
-                        query,
-                        kind,
-                        items,
-                    };
-                    if let Some(job) = self.ranker.request(job) {
-                        self.start_rank(job);
-                    }
-                }
-                request => {
-                    self.lsp.request(&mut self.editor, &self.workers, request);
+                };
+                if let Some(job) = self.ranker.request(job) {
+                    self.start_rank(job);
                 }
             }
+            Request::Preview {
+                picker,
+                generation,
+                path,
+                grammar,
+            } => {
+                let job = PreviewJob {
+                    picker,
+                    generation,
+                    path,
+                    grammar,
+                };
+                if let Some(job) = self.previewer.request(job) {
+                    self.start_preview(job);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1532,6 +1610,17 @@ impl App {
     }
 
     fn left_press(&mut self, hit: Hit, count: u32, now: Instant) -> bool {
+        if self.editor.picker().is_some() {
+            let result = match hit {
+                Hit::Picker { row: Some(row) } => self.editor.click_picker(row, count, now),
+                Hit::Picker { row: None } | Hit::PickerPreview => Ok(false),
+                _ => {
+                    self.editor.close_picker();
+                    Ok(true)
+                }
+            };
+            return self.report(result);
+        }
         let kind = mouse::click_kind(self.modifiers);
         let (result, held) = match hit {
             Hit::Text { view, pos } => (
@@ -1555,7 +1644,8 @@ impl App {
             }
             Hit::Dashboard { row: Some(row) } => (self.editor.click_dashboard(row, now), None),
             Hit::Minibuffer
-            | Hit::Picker
+            | Hit::Picker { .. }
+            | Hit::PickerPreview
             | Hit::Popup
             | Hit::Dashboard { row: None }
             | Hit::None => (Ok(false), None),
@@ -1575,9 +1665,16 @@ impl App {
         if !self.pointer_on {
             return;
         }
-        if self.hit() == Hit::Popup {
-            self.popup_wheel(delta, now);
-            return;
+        match self.hit() {
+            Hit::Popup => {
+                self.popup_wheel(delta, now);
+                return;
+            }
+            hit @ (Hit::Picker { .. } | Hit::PickerPreview) => {
+                self.picker_wheel(delta, hit == Hit::PickerPreview, now);
+                return;
+            }
+            _ => {}
         }
         let (Hit::Text { view, .. }
         | Hit::Gutter { view, .. }
@@ -1602,6 +1699,30 @@ impl App {
         }
         let scrolled = self.editor.scroll_view(view, lines);
         if self.report(scrolled) {
+            self.after_input(now);
+        }
+    }
+
+    /// The wheel over the picker scrolls its list, or over the preview
+    /// the preview, in steps of the focused view's wheel count.
+    fn picker_wheel(&mut self, delta: MouseScrollDelta, preview: bool, now: Instant) {
+        let (Some(text), Some(running)) = (&self.text, &self.running) else {
+            return;
+        };
+        let line_height = text.settings().line_height;
+        let scale = running.scale;
+        let view = self.editor.focused();
+        let lines = self
+            .pointer
+            .wheel
+            .lines(view, delta, self.scroll_lines, line_height, scale);
+        let scrolled = lines != 0
+            && if preview {
+                self.editor.scroll_picker_preview(lines)
+            } else {
+                self.editor.scroll_picker(lines)
+            };
+        if scrolled {
             self.after_input(now);
         }
     }
@@ -1677,8 +1798,9 @@ impl App {
                 warn!("{error}");
             }
         }
-        if let Some(rows) = self.compositor.picker_rows(&self.editor, text, input) {
-            self.editor.set_picker_height(rows);
+        let mut asked = false;
+        if let Some((rows, preview)) = self.compositor.picker_rows(&self.editor, text, input) {
+            asked = self.editor.set_picker_room(rows, preview);
         }
         if let Some((columns, rows)) = self.compositor.popup_size(&self.editor, text, input) {
             self.editor.set_popup_size(columns, rows);
@@ -1744,6 +1866,9 @@ impl App {
             Ok(Drawn::Skipped) => {}
             Ok(Drawn::Retry) => window.request_redraw(),
             Err(error) => self.fail(event_loop, error.to_string()),
+        }
+        if asked {
+            self.requests();
         }
     }
 }
@@ -1951,11 +2076,13 @@ mod tests {
             Options {
                 line_numbers: UiLineNumbers::Relative,
                 tab_bar: TabBarMode::Always,
+                picker_hints: true,
             }
         );
         let config = Config {
             line_numbers: LineNumbers::Off,
             tab_bar: TabBar::Never,
+            picker_hints: false,
             ..Config::defaults()
         };
         assert_eq!(
@@ -1963,6 +2090,7 @@ mod tests {
             Options {
                 line_numbers: UiLineNumbers::Off,
                 tab_bar: TabBarMode::Never,
+                picker_hints: false,
             }
         );
         assert_eq!(

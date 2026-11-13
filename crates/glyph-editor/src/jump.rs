@@ -313,6 +313,10 @@ impl Marks {
         self.spots.get(&name).ok_or(EditorError::NoMark(name))
     }
 
+    pub(crate) fn remove(&mut self, name: char) {
+        self.spots.remove(&name);
+    }
+
     /// The set marks, `a`–`z` then `A`–`Z`.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (char, &Spot)> {
         let lower = self.spots.range('a'..='z');

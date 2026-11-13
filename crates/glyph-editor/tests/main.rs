@@ -16,6 +16,8 @@ mod navigation;
 mod objects;
 mod pairs;
 mod picker;
+mod picker_actions;
+mod picker_preview;
 mod popups;
 mod prompt;
 mod recovery;

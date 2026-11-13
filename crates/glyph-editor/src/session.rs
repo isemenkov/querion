@@ -1,6 +1,7 @@
 //! What Glyph keeps across runs: the workspace of a project (layout,
 //! views, jump lists, marks) and the history shared by all projects
-//! (prompt lines, registers, palette commands). Plain types the binary
+//! (prompt lines, registers, palette commands, picker queries, file
+//! visits). Plain types the binary
 //! writes as JSON; the editor builds them and takes them back.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::cursor;
 use crate::document::DocumentId;
 use crate::editor::Editor;
+use crate::frecency::{self, Visit};
 use crate::jump::{self, JumpList, Spot, Where};
 use crate::layout::{Axis, Layout, Shape};
 use crate::path_text;
@@ -156,8 +158,9 @@ impl SavedSelection {
     }
 }
 
-/// Typed lines, registers and palette commands, for every project.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Typed lines, registers, palette commands, picker queries and file
+/// visits, for every project.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct History {
     pub version: u32,
@@ -169,10 +172,17 @@ pub struct History {
     pub registers: BTreeMap<char, Vec<String>>,
     /// Palette labels of the commands run from it, newest first.
     pub palette: Vec<String>,
+    /// Accepted picker queries per kind, oldest first.
+    #[serde(default)]
+    pub picker: BTreeMap<String, Vec<String>>,
+    /// Files looked at, absolute, for the file picker's order.
+    #[serde(default)]
+    pub frecency: Vec<Visit>,
 }
 
-/// This run's history and the registers set in it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// This run's history and the registers set in it; its `frecency` holds
+/// this run's own visits.
+#[derive(Debug, Clone, PartialEq)]
 pub struct RunHistory {
     pub history: History,
     pub set_registers: BTreeSet<char>,
@@ -183,8 +193,10 @@ impl RunHistory {
     /// written meanwhile: per list the file's lines not in this run's
     /// followed by this run's, one of each line kept (the newest) and the
     /// oldest cut past the cap; the registers this run set as it has them,
-    /// the others as the file has them. Merging the result again gives
-    /// the same.
+    /// the others as the file has them; picker queries per kind as the
+    /// other lists. Merging the result again gives the same, but for the
+    /// visits: this run's counts are added to the file's, so they are
+    /// to be merged once (`frecency::unwritten`).
     #[must_use]
     pub fn merge(&self, file: Option<&History>) -> History {
         let empty = History::default();
@@ -214,8 +226,29 @@ impl RunHistory {
             searches: merge_list(&file.searches, &run.searches, HISTORY_LEN),
             registers,
             palette,
+            picker: merge_lists(&file.picker, &run.picker),
+            frecency: frecency::merge(&file.frecency, &run.frecency),
         }
     }
+}
+
+/// Each kind's lists merged as `merge_list` does.
+fn merge_lists(
+    file: &BTreeMap<String, Vec<String>>,
+    run: &BTreeMap<String, Vec<String>>,
+) -> BTreeMap<String, Vec<String>> {
+    let empty = Vec::new();
+    file.keys()
+        .chain(run.keys())
+        .map(|kind| {
+            let lists = (
+                file.get(kind).unwrap_or(&empty),
+                run.get(kind).unwrap_or(&empty),
+            );
+            (kind.clone(), merge_list(lists.0, lists.1, HISTORY_LEN))
+        })
+        .filter(|(_, list)| !list.is_empty())
+        .collect()
 }
 
 /// Oldest-first lists merged as `RunHistory::merge` says.
@@ -349,6 +382,8 @@ impl Editor {
                 searches: self.search_history.iter().cloned().collect(),
                 registers,
                 palette: self.recent_commands.iter().cloned().collect(),
+                picker: self.picker_history(),
+                frecency: self.pickers.frecency.own(),
             },
             set_registers: self
                 .registers
@@ -376,6 +411,8 @@ impl Editor {
             }
         }
         self.recent_commands = history.palette.into_iter().take(RECENT_COMMANDS).collect();
+        self.seed_picker_history(history.picker);
+        self.pickers.frecency.seed(history.frecency);
     }
 
     /// The workspace to keep: the layout with every view on a document
@@ -730,6 +767,12 @@ mod tests {
             searches: lines(&["fn"]),
             registers: BTreeMap::from([('a', lines(&["x", "y\n"])), ('"', lines(&["z"]))]),
             palette: lines(&["split_vertical", ":write"]),
+            picker: BTreeMap::from([("files".to_owned(), lines(&["main"]))]),
+            frecency: vec![Visit {
+                path: PathBuf::from("/w/a.rs"),
+                count: 2.5,
+                last: 7,
+            }],
         };
         let back: History =
             serde_json::from_str(&json(&history)).unwrap_or_else(|err| panic!("{err}"));

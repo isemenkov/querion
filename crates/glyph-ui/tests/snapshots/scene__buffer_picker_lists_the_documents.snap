@@ -33,7 +33,9 @@ layer 3
     0 "> "
   text 11..12 at 346.80 30.40 clip 20.00 26.40 360.00 123.20 #bac2deff
     1 "2/2"
-  text 12..14 at 28.00 50.40 clip 20.00 26.40 360.00 123.20 #cdd6f4ff
-    0 "/tmp/main.rs"
-    1 "[scratch]"
+  text 12..14 at 28.00 50.40 clip 20.00 50.40 360.00 60.00 #cdd6f4ff
+    0 "  /tmp/main.rs"
+    1 "  [scratch]"
+  text 14..15 at 28.00 110.40 clip 20.00 26.40 360.00 123.20 #bac2deff
+    0 "ret show  C-v/C-s split  tab mark  A-d …"
   over 44.80 30.40 2.00 20.00 #585b70ff

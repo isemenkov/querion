@@ -4,6 +4,45 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-11-13 (untagged)
+
+### Changed
+
+- **Breaking:** in pickers `tab` marks the selected row and moves down,
+  `S-tab` marks and moves up; marking a marked row unmarks it. In the
+  command palette, the project picker and code actions they still move.
+- Picker rows are drawn in columns: buffers show `[+]` and their error
+  and warning counts, jumps, marks and references the place and the
+  line's text, code actions why they are disabled.
+
+### Added
+
+- A preview of the selected row beside the picker list: open documents
+  with their unsaved text, closed files read in the background with
+  their syntax colors, the row's line and range marked, commands with
+  their doc and keys. `S-up` / `S-down` and `S-pageup` / `S-pagedown`
+  scroll it, `A-p` hides or shows it; it needs a box of 80 cells.
+  `picker-preview = false` in `config.toml` turns it off.
+- A row of each picker's keys at the bottom of the box;
+  `picker-hints = false` hides it.
+- Marked rows: `A-a` marks every row shown or unmarks them all; `ret`
+  opens every marked file, the selected one in the view and the others
+  as tabs, `C-v` / `C-s` in splits while there is room and the rest as
+  tabs.
+- Picker actions: `A-d` closes buffers without unsaved changes, removes
+  jumps, deletes marks or forgets a recent project, `A-w` saves
+  buffers; the picker stays open.
+- `picker_resume` (`space .`, `:picker-resume`) opens the last closed
+  picker again with its query, selection and marks, its list up to
+  date.
+- Each picker kind keeps its accepted queries across runs; `C-up` /
+  `C-down` step through them.
+- The file picker lists recently and often opened files first and the
+  current file last, and lets them win close matches.
+- Mouse in pickers: a click selects a row, a double click opens it, the
+  wheel scrolls the list or the preview, a click outside closes the
+  picker.
+
 ## [0.3.11] - 2026-11-13 (untagged)
 
 ### Fixed

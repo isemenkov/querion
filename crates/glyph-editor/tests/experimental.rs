@@ -70,7 +70,7 @@ fn palette_labels(editor: &mut Editor) -> Vec<String> {
             picker
                 .items()
                 .iter()
-                .map(|item| item.label.clone())
+                .map(|item| item.cells[0].text.to_string())
                 .collect()
         })
         .unwrap_or_default();

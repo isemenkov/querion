@@ -1,0 +1,21 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.layer(3)
+---
+background #1e1e2eff
+layer 0
+  under 20.00 26.40 360.00 123.20 #181825ff
+  under 20.00 50.40 360.00 20.00 #9399b240
+  text 10..11 at 28.00 30.40 clip 20.00 26.40 226.40 123.20 #cdd6f4ff
+    0 "> "
+  text 11..12 at 254.40 30.40 clip 20.00 26.40 360.00 123.20 #bac2deff
+    1 "2 marked · 3/3"
+  text 12..15 at 28.00 50.40 clip 20.00 50.40 360.00 60.00 #cdd6f4ff
+    0 "● a.rs"
+      0..3 #89b4faff
+    1 "  b.rs"
+    2 "● c.rs"
+      0..3 #89b4faff
+  text 15..16 at 28.00 110.40 clip 20.00 26.40 360.00 123.20 #bac2deff
+    0 "ret open  C-v/C-s split  tab mark  A-p …"
+  over 44.80 30.40 2.00 20.00 #585b70ff

@@ -33,11 +33,13 @@ layer 3
     0 "> ed"
   text 11..12 at 338.40 30.40 clip 20.00 26.40 360.00 123.20 #bac2deff
     1 "3/4…"
-  text 12..15 at 28.00 50.40 clip 20.00 26.40 360.00 123.20 #cdd6f4ff
-    0 "src/editor.rs"
-      4..6 #89b4faff
-    1 "…rc/deeply/nested/directory/file_name.rs"
-    2 "README.md"
-      1..2 #89b4faff
+  text 12..15 at 28.00 50.40 clip 20.00 50.40 360.00 60.00 #cdd6f4ff
+    0 "  src/editor.rs"
+      6..8 #89b4faff
+    1 "  …/deeply/nested/directory/file_name.rs"
+    2 "  README.md"
       3..4 #89b4faff
+      5..6 #89b4faff
+  text 15..16 at 28.00 110.40 clip 20.00 26.40 360.00 123.20 #bac2deff
+    0 "ret open  C-v/C-s split  tab mark  A-p …"
   over 61.60 30.40 2.00 20.00 #585b70ff

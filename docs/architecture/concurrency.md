@@ -87,6 +87,16 @@ The terminal blueprint's `tokio` is not used.
   generation; at most one runs (`Latest<RankJob>`), the newest waiting
   in place of older ones, and `Editor::picker_ranked` drops answers
   for a closed picker or an older generation than the one shown.
+  `Request::Preview` (change
+  [081](../plans/changes/081-picker-foundation.md)) is a blocking job
+  (`preview::PreviewJob`) reading a closed file for the picker's
+  preview: at most `PREVIEW_BYTES` (8 MiB) of a regular file, `file too
+  large to preview` above, `binary file` for a NUL in its first 8 KiB,
+  the text as `open` decodes it (BOM dropped, invalid UTF-8 lossy) and
+  parsed with the grammar the request names when at most 1 MiB. At
+  most one runs (`Latest<PreviewJob>`), the newest waiting in place of
+  older ones; `Editor::preview_result` drops an answer for a closed
+  picker or one not the newest asked.
   `nucleo`'s own thread pool is not used.
 - **Parses** (change
   [032](../plans/changes/032-tree-sitter-highlighting.md),

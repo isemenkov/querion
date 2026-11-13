@@ -386,9 +386,11 @@ mod tests {
     fn a_rank_job_answers_for_its_generation() {
         let items: Items = ["a.rs", "b.rs"]
             .into_iter()
-            .map(|label| glyph_editor::Item {
-                label: label.to_owned(),
-                target: glyph_editor::Target::Path(PathBuf::from(label)),
+            .map(|label| {
+                glyph_editor::Item::new(
+                    [glyph_editor::Cell::matched(label)],
+                    glyph_editor::Target::Path(PathBuf::from(label)),
+                )
             })
             .collect();
         let mut editor = Editor::with_builtin_commands();

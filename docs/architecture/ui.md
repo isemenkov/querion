@@ -31,7 +31,10 @@ research, "Custom-Drawing UI Component Architecture".
   them to `Editor::set_view_size` before building the frame, so
   `glyph-ui` stays read-only. In the same
   way `Compositor::picker_rows` gives the rows the picker box has room
-  for, passed to `Editor::set_picker_height` (change 037).
+  for and the preview pane's rows when the box is wide enough for one,
+  passed to `Editor::set_picker_room` (changes 037,
+  [081](../plans/changes/081-picker-foundation.md)); when that asks
+  for a preview the binary carries out the requests after the frame.
 - Input: keyboard goes to the focused component (normally the editor
   pane); pointer events are hit-tested top layer first against the
   last drawn frame ([hit testing](#hit-testing), change
@@ -261,6 +264,8 @@ at the right edge. `caret` returns the bar while a prompt is open and
 follows the prompt. In a window shorter than two rows the minibuffer
 row takes the space and the status bar gets none.
 
+### Picker
+
 `Picker` (change [037](../plans/changes/037-fuzzy-picker.md)): last in
 the stack, an `Overlay`. While `Editor::picker()` is open: a box
 centered in the fill area, 90 % of its width up to 120 cells and 70 %
@@ -281,6 +286,35 @@ items up to 32 cells; the keys, as wide as the longest keys up to 24
 cells; the doc in the rest of the row, not drawn when no cell is left.
 A cell wider than its column is cut at the right with `…`; keys and
 doc are in the status text color.
+
+Since change [081](../plans/changes/081-picker-foundation.md) every
+kind draws its rows this one way: the item's cells in the kind's
+columns as `picker::layout` gives them
+([editing-model.md](editing-model.md#pickers)), two cells apart, each
+cut with `…` on its column's side (`Cut::Left` keeps a path's end,
+`Cut::Right` the start), padded to the column, trailing spaces cut;
+one color per char, matched chars in `picker-match`, other chars in
+their cell style's color (`Dim` the status text color, `Modified` and
+`Warning` `warning`, `Error`, `Info`, `Hint`, `Mark` their colors).
+In a kind with marks every row starts with two cells, `●` in
+`picker-match` on a marked row; the count reads `<n> marked ·
+<matched>/<total>` while rows are marked. The hint row (`picker-hints`,
+on by default, `Options::picker_hints`) lies under the rows across the
+box, the kind's `PickerKind::hints()` (`ret open  C-v/C-s split  tab
+mark  A-p preview`) in the status text color, cut at the right with
+`…`; it takes one row when the box has more than one. When
+`Editor::picker_shows_preview()` and the box has at least 80 cells, the
+list takes the left 45 % of them (rows and selection color end there),
+a separator column with a 1 px line in `separator` follows, and the
+preview pane takes the rest under the input row: its title in the
+status text color, then for a text each line's number (right-aligned,
+at least three cells, the row's line in `line-number-current`, others
+in `line-number`), a space and the line cut to the pane's cells, in
+syntax colors (`PreviewBody::highlights`, long lines left plain as in
+panes); the row's line on `current-line`, its range on `search-hit`
+(from the shaped line's carets); a plain text's lines cut with `…`; a
+message in the status text color; nothing under the title while a
+closed file is read.
 `caret` returns the bar while a picker is open and `EditorPane::caret`
 returns `None` then, so the input method follows the query. The
 picker's state (query, items, ranking, selection, scroll) lives in
@@ -330,9 +364,11 @@ nothing answers. `text` must still hold that frame's shaped lines
 `Carets` from it (`Carets::offset`, [render.md](render.md#text)), so
 it costs no shaping and lands on the pixels shown.
 
-- `Picker`: `Hit::Picker` over its box while a picker is open, which
-  takes the pointer from what is under it; elsewhere it lets the
-  panes answer.
+- `Picker`: while a picker is open, over its box `Hit::PickerPreview`
+  on the preview pane, else `Hit::Picker { row }` with the list row
+  under the point among those shown (`None` off the rows), which take
+  the pointer from what is under it; elsewhere it lets the panes
+  answer (the binary closes the picker on a click there, change 081).
 - `Popup`: `Hit::Popup` over any box it drew (change 050).
 - `DashboardBox` (change 053): while the dashboard shows, the whole
   panes' area is `Hit::Dashboard { row }`, `row` the index into

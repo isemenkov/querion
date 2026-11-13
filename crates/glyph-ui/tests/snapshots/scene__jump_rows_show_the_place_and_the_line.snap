@@ -1,0 +1,20 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.layer(3)
+---
+background #1e1e2eff
+layer 0
+  under 20.00 26.40 360.00 123.20 #181825ff
+  under 20.00 50.40 360.00 20.00 #9399b240
+  text 18..19 at 28.00 30.40 clip 20.00 26.40 318.80 123.20 #cdd6f4ff
+    0 "> "
+  text 19..20 at 346.80 30.40 clip 20.00 26.40 360.00 123.20 #bac2deff
+    1 "2/2"
+  text 20..22 at 28.00 50.40 clip 20.00 50.40 360.00 60.00 #cdd6f4ff
+    0 "  notes.txt:30:1  line 29"
+      18..25 #bac2deff
+    1 "  notes.txt:1:1   line 0"
+      18..24 #bac2deff
+  text 22..23 at 28.00 110.40 clip 20.00 26.40 360.00 123.20 #bac2deff
+    0 "ret go to  C-v/C-s split  tab mark  A-d…"
+  over 44.80 30.40 2.00 20.00 #585b70ff

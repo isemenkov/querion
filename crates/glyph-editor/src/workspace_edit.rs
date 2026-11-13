@@ -17,7 +17,7 @@ use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::mouse;
 use crate::navigate::Ask;
-use crate::picker::{Item, PickerKind, Target};
+use crate::picker::{Cell, CellStyle, Item, PickerKind, Target};
 use crate::prompt::{Prompt, PromptKind};
 use crate::request::{Place, Request};
 use crate::sync;
@@ -350,17 +350,22 @@ impl Editor {
             .into_iter()
             .map(|index| {
                 let row = &rows[index];
-                Item {
-                    label: match &row.disabled {
-                        Some(reason) => format!("{} ({reason})", row.title),
-                        None => row.title.clone(),
-                    },
-                    target: Target::Action {
+                let reason = row
+                    .disabled
+                    .as_ref()
+                    .map(|reason| format!("disabled: {reason}"))
+                    .unwrap_or_default();
+                Item::new(
+                    [
+                        Cell::matched(row.title.as_str()),
+                        Cell::styled(reason, CellStyle::Dim),
+                    ],
+                    Target::Action {
                         seq,
                         index,
                         disabled: row.disabled.clone(),
                     },
-                }
+                )
             })
             .collect();
         self.open_picker(PickerKind::CodeActions, items, false);

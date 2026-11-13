@@ -81,7 +81,7 @@ pub struct Prompt {
 /// Where `up` / `down` are in the history: the index of the line shown
 /// and the input typed before browsing, which lines must start with.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Browse {
+pub(crate) struct Browse {
     at: usize,
     typed: String,
 }
@@ -193,32 +193,8 @@ impl Prompt {
     /// before browsing are shown; past the newest the typed input returns.
     pub(crate) fn browse(&mut self, history: &VecDeque<String>, back: bool) {
         self.completion = None;
-        let browse = self.browse.take().unwrap_or_else(|| Browse {
-            at: history.len(),
-            typed: self.line.text().to_owned(),
-        });
-        let matches = |line: &&String| line.starts_with(&browse.typed);
-        let found = if back {
-            history
-                .iter()
-                .enumerate()
-                .take(browse.at)
-                .rev()
-                .find(|(_, line)| matches(line))
-        } else {
-            history
-                .iter()
-                .enumerate()
-                .skip(browse.at + 1)
-                .find(|(_, line)| matches(line))
-        };
-        match found {
-            Some((at, line)) => {
-                self.set_input(line.clone());
-                self.browse = Some(Browse { at, ..browse });
-            }
-            None if back => self.browse = Some(browse),
-            None => self.set_input(browse.typed),
+        if let Some(input) = browse(history, &mut self.browse, self.line.text(), back) {
+            self.set_input(input);
         }
     }
 
@@ -283,6 +259,48 @@ impl Prompt {
 
 /// Adds an accepted line: not empty, not the same as the newest, the
 /// oldest dropped past `HISTORY_LEN`.
+/// One step through `history`, oldest first, from where `state` is (the
+/// present input `current` when not browsing): the input to show, or
+/// `None` to keep it. Only lines starting with what was typed before
+/// browsing count; past the newest the typed input returns.
+pub(crate) fn browse(
+    history: &VecDeque<String>,
+    state: &mut Option<Browse>,
+    current: &str,
+    back: bool,
+) -> Option<String> {
+    let browse = state.take().unwrap_or_else(|| Browse {
+        at: history.len(),
+        typed: current.to_owned(),
+    });
+    let matches = |line: &&String| line.starts_with(&browse.typed);
+    let found = if back {
+        history
+            .iter()
+            .enumerate()
+            .take(browse.at)
+            .rev()
+            .find(|(_, line)| matches(line))
+    } else {
+        history
+            .iter()
+            .enumerate()
+            .skip(browse.at + 1)
+            .find(|(_, line)| matches(line))
+    };
+    match found {
+        Some((at, line)) => {
+            *state = Some(Browse { at, ..browse });
+            Some(line.clone())
+        }
+        None if back => {
+            *state = Some(browse);
+            None
+        }
+        None => Some(browse.typed),
+    }
+}
+
 pub(crate) fn remember(history: &mut VecDeque<String>, line: &str) {
     if line.trim().is_empty() || history.back().is_some_and(|last| last == line) {
         return;

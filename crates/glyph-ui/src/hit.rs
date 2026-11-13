@@ -33,8 +33,13 @@ pub enum Hit {
         document: DocumentId,
     },
     Minibuffer,
-    /// The picker's box, which takes the pointer from what is under it.
-    Picker,
+    /// The picker's box, which takes the pointer from what is under it;
+    /// `row` is the list row under the point, from the first shown.
+    Picker {
+        row: Option<usize>,
+    },
+    /// The picker's preview pane.
+    PickerPreview,
     /// A popup's box, over the panes.
     Popup,
     /// The dashboard over the panes; `row` is the row under the point,

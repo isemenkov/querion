@@ -8,6 +8,7 @@ mod document;
 mod editor;
 mod error;
 pub mod format;
+pub mod frecency;
 mod indent;
 mod input;
 mod jump;
@@ -23,6 +24,7 @@ mod object;
 mod pairs;
 pub mod path_text;
 pub mod picker;
+mod pickers;
 pub mod popup;
 mod projects;
 mod prompt;
@@ -50,6 +52,7 @@ pub use document::{
 pub use editor::{Editor, MAX_HELD};
 pub use error::EditorError;
 pub use format::{FORMAT_SAVE_WAIT, FormatSource};
+pub use frecency::Visit;
 pub use indent::IndentUnit;
 pub use input::{INSERT_REGISTER, KeyPress, MAX_COUNT, Pending, REGISTER_PREFIX};
 pub use jump::{JUMP_LIMIT, JumpList, Spot, Where};
@@ -60,7 +63,9 @@ pub use mode::Mode;
 pub use mouse::{ClickKind, Unit};
 pub use navigate::{GotoKind, Location};
 pub use picker::{
-    CommandEntry, Item, Items, Picker, PickerId, PickerKind, RANK_CAP, Ranked, Row, Run, Target,
+    Action, ActionId, Cell, CellChar, CellStyle, Column, CommandEntry, Cut, Item, Items, Marks,
+    PREVIEW_BYTES, PREVIEW_PARSE_BYTES, Picker, PickerId, PickerKind, Preview, PreviewBody,
+    PreviewFile, PreviewPane, RANK_CAP, Ranked, Row, Run, Target,
 };
 pub use popup::{
     CompletionSettings, CompletionTrigger, Doc, HoverPopup, MENU_CELLS, MENU_ROWS, Menu, Popups,

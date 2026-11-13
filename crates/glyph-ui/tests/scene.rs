@@ -529,7 +529,7 @@ fn buffer_picker_lists_the_documents() {
 #[test]
 fn a_short_window_shows_only_the_picker_input() {
     let mut case = file_picker(Case::sized(CODE, None, (400.0, 74.0)), &["a.rs"], true, "a");
-    assert_eq!(case.viewports().1, Some(0));
+    assert_eq!(case.viewports().1, Some((0, None)));
     assert_snapshot!(case.snapshot(true));
 }
 
@@ -579,9 +579,80 @@ const MANY_KEYS: &str = "[normal]\n\"space a\" = \"search_selection\"\n\"space c
 
 #[test]
 fn command_palette_shows_names_keys_and_docs_in_columns() {
-    let case = Case::sized(CODE, None, (1000.0, 200.0));
+    let mut case = Case::sized(CODE, None, (1000.0, 200.0));
+    case.editor.set_picker_preview(false);
     let mut case = command_palette(case, MANY_KEYS, "search_sel");
     assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn the_palette_previews_the_doc_and_keys() {
+    let case = Case::sized(CODE, None, (1000.0, 300.0));
+    let mut case = command_palette(case, MANY_KEYS, "search_selection_d");
+    assert_snapshot!(case.layer(3));
+}
+
+#[test]
+fn marked_files_show_a_dot_and_their_count() {
+    let labels = ["a.rs", "b.rs", "c.rs"];
+    let mut case = file_picker(Case::new(CODE, None), &labels, true, "").keys("tab down tab");
+    assert_snapshot!(case.layer(3));
+}
+
+#[test]
+fn buffer_rows_show_modified_and_diagnostic_counts() {
+    let items = vec![
+        diagnostic(0, 2, Severity::Error, "e"),
+        diagnostic(3, 4, Severity::Error, "e"),
+        diagnostic(5, 6, Severity::Warning, "w"),
+    ];
+    let case = with_diagnostics(Case::new(CODE, Some("/tmp/main.rs")), items).keys("i x esc");
+    let mut case = case.with_picker().keys("space b");
+    assert_snapshot!(case.layer(3));
+}
+
+#[test]
+fn jump_rows_show_the_place_and_the_line() {
+    let case = Case::new(&numbered(30), Some("notes.txt")).keys("g e g g");
+    let mut case = case.with_picker().keys("space j");
+    assert_snapshot!(case.layer(3));
+}
+
+#[test]
+fn a_wide_picker_previews_the_rust_document_beside_the_list() {
+    let theme = Theme {
+        syntax: BTreeMap::from([
+            ("keyword".to_owned(), Rgba::rgb(0xcb, 0xa6, 0xf7)),
+            ("function".to_owned(), Rgba::rgb(0x89, 0xb4, 0xfa)),
+        ]),
+        ..Theme::default()
+    };
+    let case = Case::themed(CODE, Some("/tmp/main.rs"), (1000.0, 300.0), theme).parsed();
+    let mut case = case.keys("j").with_picker().keys("space b");
+    assert_eq!(case.viewports().1, Some((7, Some(6))));
+    assert_snapshot!(case.layer(3));
+}
+
+#[test]
+fn a_narrow_box_leaves_the_preview_out() {
+    let mut case = Case::new(CODE, Some("/tmp/main.rs"))
+        .with_picker()
+        .keys("space b");
+    assert_eq!(case.viewports().1, Some((3, None)));
+    let layer = case.layer(3);
+    assert!(!layer.contains("main.rs:1"), "{layer}");
+}
+
+#[test]
+fn hints_off_give_the_row_to_the_list() {
+    let options = Options {
+        picker_hints: false,
+        ..Options::default()
+    };
+    let case = Case::new(CODE, Some("/tmp/main.rs")).options(options);
+    let mut case = case.with_picker().keys("space b");
+    assert_eq!(case.viewports().1, Some((4, None)));
+    assert!(!case.layer(3).contains("ret show"));
 }
 
 #[test]
@@ -723,6 +794,7 @@ fn long(lines: usize, at: usize, options: Options) -> Case {
 const RELATIVE: Options = Options {
     line_numbers: LineNumbers::Relative,
     tab_bar: TabBarMode::Multiple,
+    picker_hints: true,
 };
 
 #[test]

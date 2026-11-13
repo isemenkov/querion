@@ -1,0 +1,185 @@
+use std::collections::VecDeque;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use glyph_core::Rope;
+use glyph_syntax::{Span, Syntax};
+
+use crate::document::DocumentId;
+
+/// Bytes of a closed file read at most for a preview.
+pub const PREVIEW_BYTES: usize = 8 * 1024 * 1024;
+/// Bytes of a closed file parsed at most for its preview's colors.
+pub const PREVIEW_PARSE_BYTES: usize = 1024 * 1024;
+/// Closed files whose previews are kept.
+pub const PREVIEW_CACHE: usize = 16;
+
+/// What the preview of a row shows: its line placed a third from the top,
+/// `range` (chars of the text) marked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Preview {
+    /// An open document, from its text.
+    Document {
+        id: DocumentId,
+        line: usize,
+        range: Option<Range<usize>>,
+    },
+    /// A closed file, read on a worker.
+    File {
+        path: PathBuf,
+        line: usize,
+    },
+    Text {
+        title: String,
+        text: String,
+    },
+}
+
+/// A closed file as read for its preview.
+#[derive(Debug, Clone)]
+pub enum PreviewFile {
+    /// The text with its syntax, parsed when the file has a language and
+    /// is small enough.
+    Text { text: Rope, syntax: Option<Syntax> },
+    /// Why there is no text to show.
+    Message(String),
+}
+
+/// The newest previews of closed files, by path; the oldest go past
+/// `PREVIEW_CACHE`.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Cache {
+    entries: VecDeque<(PathBuf, Arc<PreviewFile>)>,
+}
+
+impl Cache {
+    pub(crate) fn get(&self, path: &Path) -> Option<&Arc<PreviewFile>> {
+        self.entries
+            .iter()
+            .find(|(kept, _)| kept == path)
+            .map(|(_, file)| file)
+    }
+
+    /// Makes `path` the newest.
+    pub(crate) fn touch(&mut self, path: &Path) {
+        if let Some(n) = self.entries.iter().position(|(kept, _)| kept == path)
+            && let Some(entry) = self.entries.remove(n)
+        {
+            self.entries.push_front(entry);
+        }
+    }
+
+    pub(crate) fn put(&mut self, path: PathBuf, file: PreviewFile) {
+        self.entries.retain(|(kept, _)| *kept != path);
+        self.entries.push_front((path, Arc::new(file)));
+        self.entries.truncate(PREVIEW_CACHE);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+/// The preview pane as drawn: a title row, then the body.
+#[derive(Debug, Clone)]
+pub struct PreviewPane<'a> {
+    pub title: String,
+    pub body: PreviewBody<'a>,
+}
+
+#[derive(Debug, Clone)]
+pub enum PreviewBody<'a> {
+    /// Lines from `top`; `line` is the row's line and `range` its chars.
+    Text {
+        text: &'a Rope,
+        syntax: Option<&'a Syntax>,
+        top: usize,
+        line: usize,
+        range: Option<Range<usize>>,
+    },
+    Plain(String),
+    Message(&'a str),
+    /// A closed file still being read.
+    Loading,
+}
+
+impl PreviewBody<'_> {
+    /// The syntax highlights of `lines`, none for lines too long to
+    /// highlight.
+    #[must_use]
+    pub fn highlights(&self, lines: Range<usize>) -> Vec<Span> {
+        match self {
+            Self::Text {
+                text,
+                syntax: Some(syntax),
+                ..
+            } => crate::editor::highlight_lines(syntax, text, lines),
+            Self::Text { syntax: None, .. } | Self::Plain(_) | Self::Message(_) | Self::Loading => {
+                Vec::new()
+            }
+        }
+    }
+}
+
+/// The first line shown of a text of `len` lines with `line` a third from
+/// the top of `rows`, moved by `scroll` and kept on a line of the text.
+pub(crate) fn top(line: usize, rows: usize, scroll: isize, len: usize) -> usize {
+    let base = line.saturating_sub(rows / 3);
+    base.saturating_add_signed(scroll)
+        .min(len.saturating_sub(1))
+}
+
+/// `scroll` limited so `top` stays on a line of the text.
+pub(crate) fn clamp_scroll(line: usize, rows: usize, scroll: isize, len: usize) -> isize {
+    let base = line.saturating_sub(rows / 3);
+    let last = len.saturating_sub(1);
+    let low = -isize::try_from(base).unwrap_or(isize::MAX);
+    let high = isize::try_from(last.saturating_sub(base)).unwrap_or(isize::MAX);
+    scroll.clamp(low, high.max(low))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(n: usize) -> PreviewFile {
+        PreviewFile::Message(n.to_string())
+    }
+
+    fn message(cache: &Cache, path: &str) -> Option<String> {
+        match cache.get(Path::new(path)).map(|file| (**file).clone()) {
+            Some(PreviewFile::Message(message)) => Some(message),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn the_cache_keeps_the_newest_sixteen() {
+        let mut cache = Cache::default();
+        for n in 0..PREVIEW_CACHE {
+            cache.put(PathBuf::from(format!("/{n}")), text(n));
+        }
+        cache.touch(Path::new("/0"));
+        cache.put(PathBuf::from("/new"), text(99));
+        assert_eq!(message(&cache, "/0").as_deref(), Some("0"));
+        assert_eq!(message(&cache, "/1"), None);
+        assert_eq!(message(&cache, "/new").as_deref(), Some("99"));
+        cache.put(PathBuf::from("/new"), text(7));
+        assert_eq!(message(&cache, "/new").as_deref(), Some("7"));
+        cache.clear();
+        assert_eq!(message(&cache, "/0"), None);
+    }
+
+    #[test]
+    fn the_line_sits_a_third_from_the_top() {
+        assert_eq!(top(30, 30, 0, 100), 20);
+        assert_eq!(top(5, 30, 0, 100), 0);
+        assert_eq!(top(30, 30, 3, 100), 23);
+        assert_eq!(top(30, 30, -50, 100), 0);
+        assert_eq!(top(30, 30, 500, 100), 99);
+        assert_eq!(clamp_scroll(30, 30, -50, 100), -20);
+        assert_eq!(clamp_scroll(30, 30, 500, 100), 79);
+        assert_eq!(clamp_scroll(0, 30, 5, 1), 0);
+    }
+}

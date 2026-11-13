@@ -261,7 +261,7 @@ fn the_picker_takes_the_pointer_over_its_box_only() {
         .run("buffer_picker", Invocation::new(Instant::now()))
         .unwrap_or_else(|err| panic!("{err}"));
     case.scene(true);
-    assert_eq!(case.hit((200.0, 90.0)), Hit::Picker);
+    assert!(matches!(case.hit((200.0, 90.0)), Hit::Picker { .. }));
     assert_eq!(
         case.hit((area.x + 1.0, area.y + 10.0)),
         Hit::Text { view, pos: 0 }
@@ -314,7 +314,7 @@ fn a_picker_over_the_dashboard_takes_the_pointer() {
     let case = dashboard_case().keys("f");
     let mut case = case;
     case.scene(true);
-    assert_eq!(case.hit((200.0, 140.0)), Hit::Picker);
+    assert!(matches!(case.hit((200.0, 140.0)), Hit::Picker { .. }));
 }
 
 #[test]

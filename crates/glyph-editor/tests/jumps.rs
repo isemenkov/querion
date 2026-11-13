@@ -328,11 +328,11 @@ fn another_open_document_is_shown_again() {
         .map(|picker| {
             (0..picker.len())
                 .filter_map(|n| picker.row(n))
-                .map(|(item, _)| item.label.clone())
+                .map(|(item, _)| item.label())
                 .collect()
         })
         .unwrap_or_default();
-    assert_eq!(rows, ["a.txt [+]", "b.txt"]);
+    assert_eq!(rows, ["a.txt  [+]", "b.txt"]);
     keys(&mut editor, "down ret");
     assert_eq!(editor.focused_view().document(), b);
     assert_eq!(jumps(&editor), [5]);

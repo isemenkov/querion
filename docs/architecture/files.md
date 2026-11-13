@@ -363,8 +363,14 @@ restore and history merge, pure); the recent projects since change
   `:` and search histories (100 lines each), the registers `a`–`z`
   and `"` (one string per range; none over 64 KiB in all; `_`, `+`,
   `*` and `/` never), and up to 50 palette labels of commands run from
-  the palette, newest first. Registers land in the file as typed, so a
-  yanked password does too, as with Vim's `viminfo`.
+  the palette, newest first. Since change
+  [081](../plans/changes/081-picker-foundation.md) also `picker`, the
+  accepted queries of each picker kind (`{"files": […], "buffers": […]}`,
+  100 each, oldest first), and `frecency`, the files looked at
+  (`[{"path": …, "count": …, "last": …}]`, absolute paths as below,
+  the count a number, `last` Unix seconds, at most 2 000); both may be
+  missing, as in files written before. Registers land in the file as
+  typed, so a yanked password does too, as with Vim's `viminfo`.
 - **Recent projects**, one for every project: `<state dir>/projects.json`,
   `{"version": 1, "projects": [{"root": …, "last-used": …}]}`, newest
   first, each root once, at most 50, `last-used` in Unix seconds. A
@@ -413,9 +419,15 @@ for an empty list).
 read again at every write and merged: per list the file's lines not in
 this run's, then this run's, one of each line (the newest), the oldest
 cut past the cap; registers this run set take its value (or go when
-it emptied them or they grew past 64 KiB), the others keep the file's.
-Merging the result again gives the same, so idle writes repeat it
-safely. The projects file is merged too: union by root, the newer
+it emptied them or they grew past 64 KiB), the others keep the file's;
+picker queries per kind as the lists. Merging the result again gives
+the same, so idle writes repeat it safely. File visits are the
+exception (change 081): this run's counts are added to the file's, the
+newer `last` kept, then aged as the editor does (past a sum of 10 000
+each count times 0.9, those under 1 dropped) and cut to the 2 000 best
+scored at the newest time. So a count is added once, the writes share
+with the sequence number the visits already written, and each write
+adds only the counts since (`frecency::unwritten`). The projects file is merged too: union by root, the newer
 `last-used` kept, newest first (ties by root), cut to 50; the same
 whichever side is which. A root this run dropped (chosen and found
 gone) stays off unless the file's entry for it is newer than the time

@@ -228,6 +228,15 @@ pub enum Request {
         kind: PickerKind,
         items: Items,
     },
+    /// The closed file at `path` for the preview of `picker`'s selected
+    /// row, parsed with `grammar` when small enough; the answer goes to
+    /// `Editor::preview_result` with `picker` and `generation`.
+    Preview {
+        picker: PickerId,
+        generation: u64,
+        path: PathBuf,
+        grammar: Option<Grammar>,
+    },
 }
 
 /// Where an opened document is shown.
@@ -247,6 +256,9 @@ pub enum Place {
     /// In no view, for a workspace edit; a file that cannot be opened
     /// goes to `Editor::hidden_open_failed`.
     Hidden,
+    /// In no view, as a tab; a file that cannot be opened says so as for
+    /// `Focused`.
+    Tab,
 }
 
 /// Why a system paste brought no text.

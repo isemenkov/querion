@@ -6,8 +6,8 @@ use glyph_core::position::{Encoding, LineCol};
 use glyph_core::{ChangeSet, Edit, Rope, Selection, Transaction};
 use glyph_editor::{
     ActionRow, Diagnostic, DocumentId, Editor, FORMAT_SAVE_WAIT, FileEdit, FileText, FormatSource,
-    GotoKind, KeyPress, Keymap, Location, LspEdit, Mode, Place, Prepared, PromptKind, Request,
-    ServerFeatures, Severity, Where, WorkspaceEdit,
+    GotoKind, KeyPress, Keymap, Location, LspEdit, Mode, PickerKind, Place, Prepared, PromptKind,
+    Request, ServerFeatures, Severity, Where, WorkspaceEdit,
 };
 
 fn features() -> ServerFeatures {
@@ -153,7 +153,7 @@ fn picker_labels(editor: &Editor) -> Vec<String> {
         return Vec::new();
     };
     (0..)
-        .map_while(|n| picker.row(n).map(|(item, _)| item.label.clone()))
+        .map_while(|n| picker.row(n).map(|(item, _)| item.label()))
         .collect()
 }
 
@@ -846,7 +846,7 @@ fn code_actions_list_preferred_first_and_run_the_chosen_one() {
         picker_labels(&editor),
         [
             "Import `HashMap`",
-            "Extract (select an expression)",
+            "Extract  disabled: select an expression",
             "Inline"
         ]
     );
@@ -1282,4 +1282,32 @@ fn closed_spots_of_locations_keep_their_path() {
             column: 0
         }
     );
+}
+
+#[test]
+fn resumed_locations_are_kept_and_code_actions_are_not_resumed() {
+    let (mut editor, _) = served(TEXT, 26);
+    keys(&mut editor, "g r");
+    let (seq, _, _) = goto_asked(&mut editor);
+    let locations = vec![located(&editor, A, 3, 8), located(&editor, A, 26, 31)];
+    assert!(editor.goto_result(seq, Ok(locations)));
+    let listed = picker_labels(&editor);
+    assert_eq!(listed.len(), 2);
+    keys(&mut editor, "down esc space .");
+    assert_eq!(picker_labels(&editor), listed);
+    let picker = editor.picker().unwrap_or_else(|| panic!("not resumed"));
+    assert!(matches!(picker.kind(), PickerKind::Locations { .. }));
+    assert_eq!(picker.selected(), Some(1));
+    assert!(
+        !editor
+            .take_requests()
+            .iter()
+            .any(|request| matches!(request, Request::Goto { .. }))
+    );
+    keys(&mut editor, "esc space a");
+    let (seq, _, _) = action_asked(&mut editor);
+    assert!(editor.code_actions_result(seq, Ok(vec![row("Inline", false, None)])));
+    keys(&mut editor, "esc space .");
+    assert!(editor.picker().is_none());
+    assert_eq!(message(&editor), Some("nothing to resume"));
 }

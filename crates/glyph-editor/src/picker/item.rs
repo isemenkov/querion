@@ -1,0 +1,356 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use crate::document::DocumentId;
+use crate::jump::Spot;
+
+/// The gap drawn between two shown columns, and between the matched
+/// cells of a haystack.
+pub const GAP: &str = "  ";
+
+/// What a picker row's cell is drawn in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CellStyle {
+    Normal,
+    /// The status text color.
+    Dim,
+    Modified,
+    Error,
+    Warning,
+    Info,
+    Hint,
+    Mark,
+}
+
+/// One cell of a row; the query matches the `matched` cells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cell {
+    pub text: Box<str>,
+    pub style: CellStyle,
+    pub matched: bool,
+}
+
+impl Cell {
+    #[must_use]
+    pub fn new(text: impl Into<Box<str>>, style: CellStyle, matched: bool) -> Self {
+        Self {
+            text: text.into(),
+            style,
+            matched,
+        }
+    }
+
+    /// Matched, drawn as plain text.
+    #[must_use]
+    pub fn matched(text: impl Into<Box<str>>) -> Self {
+        Self::new(text, CellStyle::Normal, true)
+    }
+
+    /// Not matched, drawn in `style`.
+    #[must_use]
+    pub fn styled(text: impl Into<Box<str>>, style: CellStyle) -> Self {
+        Self::new(text, style, false)
+    }
+
+    #[must_use]
+    pub fn chars(&self) -> usize {
+        self.text.chars().count()
+    }
+}
+
+/// Which end of a cell too wide for its column is cut, with `…` there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cut {
+    Left,
+    Right,
+}
+
+/// One column of a kind's rows: at most `max` cells wide; the `fill`
+/// column takes the room the others leave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Column {
+    pub max: Option<usize>,
+    pub cut: Cut,
+    pub fill: bool,
+}
+
+impl Column {
+    /// As wide as its widest cell, shrinking when the row is short of
+    /// room.
+    pub(crate) const fn path() -> Self {
+        Self {
+            max: None,
+            cut: Cut::Left,
+            fill: false,
+        }
+    }
+
+    /// As wide as its widest cell up to `max`.
+    pub(crate) const fn up_to(max: usize) -> Self {
+        Self {
+            max: Some(max),
+            cut: Cut::Right,
+            fill: false,
+        }
+    }
+
+    pub(crate) const fn fill(cut: Cut) -> Self {
+        Self {
+            max: None,
+            cut,
+            fill: true,
+        }
+    }
+}
+
+/// The cells each column takes in a row of `room` cells, 0 for one not
+/// shown, from the columns' `widths` (the widest cell of each, cut to its
+/// `max`). Empty columns are not shown; the others keep their width and a
+/// gap between them. A column without `max` shrinks when they do not fit,
+/// the `fill` column takes what is left and is not shown without room.
+#[must_use]
+pub fn layout(columns: &[Column], widths: &[usize], room: usize) -> Vec<usize> {
+    let width = |n: usize| widths.get(n).copied().unwrap_or(0);
+    let shown: Vec<usize> = (0..columns.len()).filter(|&n| width(n) > 0).collect();
+    let mut out = vec![0; columns.len()];
+    let fill = shown.iter().copied().find(|&n| columns[n].fill);
+    let fixed: Vec<usize> = shown.iter().copied().filter(|&n| Some(n) != fill).collect();
+    let gaps = GAP.len() * fixed.len().saturating_sub(1);
+    let set: usize = fixed
+        .iter()
+        .filter(|&&n| columns[n].max.is_some())
+        .map(|&n| width(n))
+        .sum();
+    let mut left = room.saturating_sub(gaps + set);
+    for &n in &fixed {
+        out[n] = if columns[n].max.is_some() {
+            width(n)
+        } else {
+            let take = width(n).min(left).max(1);
+            left = left.saturating_sub(take);
+            take
+        };
+    }
+    if let Some(n) = fill {
+        let used: usize = out.iter().sum::<usize>() + gaps;
+        let gap = if fixed.is_empty() { 0 } else { GAP.len() };
+        out[n] = room.saturating_sub(used + gap);
+    }
+    out
+}
+
+/// What choosing an item opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// An absolute path.
+    Path(PathBuf),
+    Document(DocumentId),
+    Command(CommandEntry),
+    /// A jump list entry or a place a language server named.
+    Spot(Spot),
+    /// The mark `name`.
+    Mark {
+        name: char,
+        spot: Spot,
+    },
+    /// A recent project's root, to start a Glyph in.
+    Project(PathBuf),
+    /// Code action `index` of the list asked for with `seq`; a disabled
+    /// one says why instead.
+    Action {
+        seq: u64,
+        index: usize,
+        disabled: Option<String>,
+    },
+}
+
+/// A command palette row beside its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandEntry {
+    pub run: Run,
+    /// The key sequences bound to it, or a `:` command's aliases,
+    /// `, `-joined; empty when none.
+    pub keys: String,
+    pub doc: &'static str,
+}
+
+/// How a palette row runs its command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Run {
+    Registered(&'static str),
+    /// A `:` command; one needing an argument opens the `:` line with its
+    /// name typed.
+    Typed {
+        name: &'static str,
+        needs_argument: bool,
+    },
+}
+
+/// One row to choose: its cells in the kind's columns and what it opens.
+/// `bonus` is added to the matcher's score.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub cells: Box<[Cell]>,
+    pub target: Target,
+    pub bonus: u32,
+}
+
+impl Item {
+    #[must_use]
+    pub fn new(cells: impl Into<Box<[Cell]>>, target: Target) -> Self {
+        Self {
+            cells: cells.into(),
+            target,
+            bonus: 0,
+        }
+    }
+
+    /// The cells that are not empty, joined by the gap.
+    #[must_use]
+    pub fn label(&self) -> String {
+        let cells: Vec<&str> = self
+            .cells
+            .iter()
+            .map(|cell| &*cell.text)
+            .filter(|text| !text.is_empty())
+            .collect();
+        cells.join(GAP)
+    }
+}
+
+/// The widest cell of each column, cut to its `max`.
+pub(crate) fn widen(widths: &mut Vec<usize>, columns: &[Column], items: &[Item]) {
+    if widths.len() < columns.len() {
+        widths.resize(columns.len(), 0);
+    }
+    for item in items {
+        for (n, cell) in item.cells.iter().enumerate().take(columns.len()) {
+            let chars = columns[n]
+                .max
+                .map_or_else(|| cell.chars(), |max| cell.chars().min(max));
+            widths[n] = widths[n].max(chars);
+        }
+    }
+}
+
+/// A picker's items in append-only chunks: a copy is a few `Arc`s and an
+/// index stays valid while more chunks arrive.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Items {
+    /// Each chunk with the index of its first item.
+    chunks: Vec<(usize, Arc<[Item]>)>,
+    len: usize,
+}
+
+impl Items {
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[must_use]
+    pub fn get(&self, n: usize) -> Option<&Item> {
+        let chunk = self.chunks.partition_point(|(start, _)| *start <= n);
+        let (start, items) = self.chunks.get(chunk.checked_sub(1)?)?;
+        items.get(n - start)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Item> {
+        self.chunks.iter().flat_map(|(_, items)| items.iter())
+    }
+
+    /// The index of the first item with `target`.
+    #[must_use]
+    pub fn position(&self, target: &Target) -> Option<usize> {
+        self.iter().position(|item| item.target == *target)
+    }
+
+    pub(crate) fn push(&mut self, chunk: Vec<Item>) {
+        if chunk.is_empty() {
+            return;
+        }
+        let len = chunk.len();
+        self.chunks.push((self.len, chunk.into()));
+        self.len += len;
+    }
+}
+
+impl FromIterator<Item> for Items {
+    fn from_iter<I: IntoIterator<Item = Item>>(iter: I) -> Self {
+        let mut items = Self::default();
+        items.push(iter.into_iter().collect());
+        items
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(cells: &[&str]) -> Item {
+        Item::new(
+            cells
+                .iter()
+                .map(|text| Cell::matched(*text))
+                .collect::<Vec<_>>(),
+            Target::Path(PathBuf::from("/x")),
+        )
+    }
+
+    #[test]
+    fn widths_are_the_widest_cell_up_to_the_max() {
+        let columns = [Column::path(), Column::up_to(3), Column::fill(Cut::Right)];
+        let mut widths = Vec::new();
+        widen(&mut widths, &columns, &[item(&["ab", "abcdef", "x"])]);
+        assert_eq!(widths, [2, 3, 1]);
+        widen(
+            &mut widths,
+            &columns,
+            &[item(&["\u{e9}t\u{e9}s", "a"]), item(&[])],
+        );
+        assert_eq!(widths, [4, 3, 1]);
+    }
+
+    #[test]
+    fn columns_keep_their_width_and_the_fill_takes_the_rest() {
+        let palette = [
+            Column::up_to(32),
+            Column::up_to(24),
+            Column::fill(Cut::Right),
+        ];
+        assert_eq!(layout(&palette, &[10, 5, 40], 40), [10, 5, 21]);
+        assert_eq!(layout(&palette, &[10, 5, 40], 17), [10, 5, 0]);
+        assert_eq!(layout(&palette, &[10, 5, 40], 8), [10, 5, 0]);
+        assert_eq!(layout(&palette, &[10, 0, 40], 20), [10, 0, 8]);
+        let files = [Column::fill(Cut::Left)];
+        assert_eq!(layout(&files, &[100], 30), [30]);
+        assert_eq!(layout(&files, &[0], 30), [0]);
+    }
+
+    #[test]
+    fn a_path_column_shrinks_to_keep_the_others() {
+        let buffers = [
+            Column::path(),
+            Column::up_to(3),
+            Column::up_to(6),
+            Column::up_to(6),
+        ];
+        assert_eq!(layout(&buffers, &[30, 3, 2, 0], 50), [30, 3, 2, 0]);
+        assert_eq!(layout(&buffers, &[30, 3, 2, 0], 20), [11, 3, 2, 0]);
+        assert_eq!(layout(&buffers, &[30, 3, 2, 0], 3), [1, 3, 2, 0]);
+        let spots = [Column::path(), Column::fill(Cut::Right)];
+        assert_eq!(layout(&spots, &[12, 40], 30), [12, 16]);
+        assert_eq!(layout(&spots, &[40, 40], 30), [30, 0]);
+    }
+
+    #[test]
+    fn labels_join_the_cells_that_are_not_empty() {
+        assert_eq!(item(&["a", "", "b c"]).label(), "a  b c");
+        assert_eq!(item(&[]).label(), "");
+    }
+}

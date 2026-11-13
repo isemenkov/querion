@@ -11,8 +11,9 @@ use std::process;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
+use glyph_editor::frecency::unwritten;
 use glyph_editor::{
-    Editor, History, RecentProjects, RunHistory, RunProjects, Versioned, Workspace,
+    Editor, History, RecentProjects, RunHistory, RunProjects, Versioned, Visit, Workspace,
 };
 use log::{debug, warn};
 use serde::de::DeserializeOwned;
@@ -169,18 +170,28 @@ enum Plan {
 }
 
 /// What one write puts on disk.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Snapshot {
     workspace: Plan,
     history: RunHistory,
     projects: RunProjects,
 }
 
-/// One write of the files. Jobs share a lock holding the newest written
-/// sequence number, so an older job that runs late writes nothing.
+/// What this run's writes have put on disk so far.
+#[derive(Debug, Default)]
+struct Written {
+    /// The newest written sequence number.
+    seq: u64,
+    /// This run's file visits as last written.
+    visits: Vec<Visit>,
+}
+
+/// One write of the files. Jobs share a lock holding what was written, so
+/// an older job that runs late writes nothing and a visit is added to the
+/// file once.
 #[derive(Debug, Clone)]
 pub(crate) struct SessionWrite {
-    written: Arc<Mutex<u64>>,
+    written: Arc<Mutex<Written>>,
     seq: u64,
     history_file: PathBuf,
     history: RunHistory,
@@ -194,7 +205,7 @@ impl SessionWrite {
     /// are now; the projects file is written only when that changes it.
     pub(crate) fn run(&self) -> io::Result<()> {
         let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
-        if *written >= self.seq {
+        if written.seq >= self.seq {
             return Ok(());
         }
         match &self.workspace {
@@ -203,9 +214,12 @@ impl SessionWrite {
             Some((_, Plan::Leave)) | None => {}
         }
         let on_disk = read::<History>(&self.history_file).ok().flatten();
-        let merged = self.history.merge(on_disk.as_ref());
+        let mut history = self.history.clone();
+        history.history.frecency = unwritten(&self.history.history.frecency, &written.visits);
+        let merged = history.merge(on_disk.as_ref());
         let bytes = serde_json::to_vec_pretty(&merged).map_err(io::Error::other)?;
         write_atomic(&self.history_file, &bytes)?;
+        written.visits.clone_from(&self.history.history.frecency);
         let on_disk = read::<RecentProjects>(&self.projects_file);
         let merged = self
             .projects
@@ -219,7 +233,7 @@ impl SessionWrite {
             let bytes = serde_json::to_vec_pretty(&merged).map_err(io::Error::other)?;
             write_atomic(&self.projects_file, &bytes)?;
         }
-        *written = self.seq;
+        written.seq = self.seq;
         Ok(())
     }
 }
@@ -230,7 +244,7 @@ impl SessionWrite {
 #[derive(Debug)]
 pub(crate) struct Saver {
     files: Option<Files>,
-    written: Arc<Mutex<u64>>,
+    written: Arc<Mutex<Written>>,
     seq: u64,
     last_input: Option<Instant>,
     /// The first input since the last job started.

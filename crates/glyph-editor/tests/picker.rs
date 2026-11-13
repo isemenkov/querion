@@ -8,14 +8,14 @@ use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{Key, KeyCode, Languages, Modifiers};
 use glyph_core::Rope;
 use glyph_editor::{
-    Axis, CommandEntry, DocumentId, Editor, FileText, KeyPress, Keymap, Mode, Picker, PickerId,
-    PickerKind, Place, PromptKind, RANK_CAP, Ranked, ReadOnly, RecentProjects, Request, Run,
-    Target, picker, typed_commands,
+    Axis, CommandEntry, DocumentId, Editor, FileText, Item, KeyPress, Keymap, Mode, Picker,
+    PickerId, PickerKind, Place, PromptKind, RANK_CAP, Ranked, ReadOnly, RecentProjects, Request,
+    Run, Target, picker, typed_commands,
 };
 
-const ROOT: &str = "/w";
+pub(crate) const ROOT: &str = "/w";
 
-fn editor() -> Editor {
+pub(crate) fn editor() -> Editor {
     let mut editor = Editor::with_builtin_commands();
     let keymap = Keymap::resolve(
         &keymap::defaults(),
@@ -29,7 +29,7 @@ fn editor() -> Editor {
     editor
 }
 
-fn open(editor: &mut Editor, path: &str, text: &str) -> DocumentId {
+pub(crate) fn open(editor: &mut Editor, path: &str, text: &str) -> DocumentId {
     editor.open_file(
         PathBuf::from(path),
         FileText::new(Rope::from_str(text)),
@@ -38,7 +38,7 @@ fn open(editor: &mut Editor, path: &str, text: &str) -> DocumentId {
 }
 
 /// `space f` and the `ListFiles` it asks for.
-fn file_picker(editor: &mut Editor) -> PickerId {
+pub(crate) fn file_picker(editor: &mut Editor) -> PickerId {
     keys(editor, "space f");
     let requests = editor.take_requests();
     let [Request::ListFiles { picker, root }] = requests.as_slice() else {
@@ -48,14 +48,14 @@ fn file_picker(editor: &mut Editor) -> PickerId {
     *picker
 }
 
-fn listed(editor: &mut Editor, labels: &[&str], done: bool) -> PickerId {
+pub(crate) fn listed(editor: &mut Editor, labels: &[&str], done: bool) -> PickerId {
     let picker = file_picker(editor);
     let labels = labels.iter().map(|label| (*label).to_owned()).collect();
     assert!(editor.picker_items(picker, labels, done));
     picker
 }
 
-fn type_text(editor: &mut Editor, text: &str) {
+pub(crate) fn type_text(editor: &mut Editor, text: &str) {
     for c in text.chars() {
         let press = KeyPress {
             key: Key::new(KeyCode::Char(c), Modifiers::NONE),
@@ -69,7 +69,7 @@ fn type_text(editor: &mut Editor, text: &str) {
 }
 
 /// The rankings asked for, as `(picker, generation, query, items)`.
-fn rankings(editor: &mut Editor) -> Vec<(PickerId, u64, String, Ranked)> {
+pub(crate) fn rankings(editor: &mut Editor) -> Vec<(PickerId, u64, String, Ranked)> {
     editor
         .take_requests()
         .into_iter()
@@ -90,26 +90,34 @@ fn rankings(editor: &mut Editor) -> Vec<(PickerId, u64, String, Ranked)> {
 }
 
 /// Answers every ranking asked for, in order.
-fn answer(editor: &mut Editor) {
+pub(crate) fn answer(editor: &mut Editor) {
     for (picker, generation, _, ranked) in rankings(editor) {
         editor.picker_ranked(picker, generation, ranked);
     }
 }
 
-fn rows(editor: &Editor) -> Vec<String> {
+/// A command's name, else every cell shown.
+pub(crate) fn name(item: &Item) -> String {
+    match item.target {
+        Target::Command(_) => item.cells[0].text.to_string(),
+        _ => item.label(),
+    }
+}
+
+pub(crate) fn rows(editor: &Editor) -> Vec<String> {
     let Some(picker) = editor.picker() else {
         return Vec::new();
     };
     (0..picker.len())
         .filter_map(|n| picker.row(n))
-        .map(|(item, _)| item.label.clone())
+        .map(|(item, _)| name(item))
         .collect()
 }
 
-fn selected(editor: &Editor) -> Option<String> {
+pub(crate) fn selected(editor: &Editor) -> Option<String> {
     let picker = editor.picker()?;
     let (item, _) = picker.row(picker.selected()?)?;
-    Some(item.label.clone())
+    Some(name(item))
 }
 
 #[test]
@@ -210,7 +218,7 @@ fn items_arriving_with_a_query_are_ranked_again() {
 fn the_selection_moves_wraps_and_stays_on_its_item() {
     let mut editor = editor();
     listed(&mut editor, &["a1", "b", "a2", "a3", "a4"], true);
-    editor.set_picker_height(2);
+    editor.set_picker_room(2, None);
     keys(&mut editor, "up");
     assert_eq!(selected(&editor).as_deref(), Some("a4"));
     keys(&mut editor, "down");
@@ -347,14 +355,14 @@ fn space_b_lists_the_most_recently_shown_first() {
     assert_eq!(editor.take_requests(), []);
     assert_eq!(
         rows(&editor),
-        ["/elsewhere/c.rs", "src/b.rs [+]", "a.rs [+]", "[scratch]"]
+        ["/elsewhere/c.rs", "src/b.rs  [+]", "a.rs  [+]", "[scratch]"]
     );
     keys(&mut editor, "down down ret");
     assert_eq!(editor.focused_view().document(), a);
     keys(&mut editor, "space b");
     assert_eq!(
         rows(&editor),
-        ["a.rs [+]", "/elsewhere/c.rs", "src/b.rs [+]", "[scratch]"]
+        ["a.rs  [+]", "/elsewhere/c.rs", "src/b.rs  [+]", "[scratch]"]
     );
     keys(&mut editor, "esc");
     keys(&mut editor, "space b");
@@ -448,7 +456,7 @@ fn command_rows(editor: &Editor) -> Vec<(String, String)> {
         .items()
         .iter()
         .map(|item| match &item.target {
-            Target::Command(entry) => (item.label.clone(), entry.keys.clone()),
+            Target::Command(entry) => (name(item), entry.keys.clone()),
             other => panic!("{other:?}"),
         })
         .collect()
@@ -499,7 +507,7 @@ fn space_question_lists_every_command_then_every_typed_one() {
         .and_then(|p| {
             p.items()
                 .iter()
-                .find(|item| item.label == "command_palette")
+                .find(|item| name(item) == "command_palette")
         })
         .map(|item| item.target.clone());
     assert_eq!(

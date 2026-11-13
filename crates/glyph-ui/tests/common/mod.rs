@@ -169,7 +169,7 @@ impl Case {
     }
 
     /// The view sizes and picker rows of this layout.
-    pub(crate) fn viewports(&mut self) -> (Vec<Viewport>, Option<usize>) {
+    pub(crate) fn viewports(&mut self) -> (Vec<Viewport>, Option<(usize, Option<usize>)>) {
         let input = FrameInput {
             size: self.size,
             cursor_visible: true,
@@ -279,8 +279,9 @@ impl Case {
             size: self.size,
             cursor_visible,
         };
-        if let Some(rows) = self.compositor.picker_rows(&self.editor, &self.text, input) {
-            self.editor.set_picker_height(rows);
+        if let Some((rows, preview)) = self.compositor.picker_rows(&self.editor, &self.text, input)
+        {
+            self.editor.set_picker_room(rows, preview);
         }
         if let Some((columns, rows)) = self.compositor.popup_size(&self.editor, &self.text, input) {
             self.editor.set_popup_size(columns, rows);

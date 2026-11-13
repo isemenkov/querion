@@ -711,6 +711,7 @@ key bindings are in the [keymap](#keymap) section.
 | `set_mark`, `goto_mark` | Wait for a letter, then keep the selection under it / go to the one kept there ([marks](#jumps-and-marks)) | |
 | `jump_picker`, `marks_picker` | Pick a jump list entry (newest first) / a mark ([pickers](#pickers)) | |
 | `project_picker` | Pick a recent project to open in a new Glyph ([pickers](#pickers), change [052](../plans/changes/052-recent-projects.md)) | |
+| `picker_resume` | Open the last closed picker again with its query, selection and marks; also `:picker-resume` ([pickers](#pickers), change [081](../plans/changes/081-picker-foundation.md)) | |
 | `buffer_next`, `buffer_previous` | Show the next / previous [tab](#tabs)'s document in the focused view, wrapping; nothing with one tab (change 046) | tabs |
 | `buffer_close` | Close the focused view's document; no default key ([tabs](#tabs)) | |
 | `match_brackets` | On `(` `)` `[` `]` `{` `}`, go to the matching one, nested pairs of the same kind counted, plain text (no syntax tree yet, quotes not matched); ranges not on a bracket with a match stay, and when no range has one: `no matching bracket` | |
@@ -1173,8 +1174,8 @@ recovery offer waits for a picker to close as it does for a prompt.
 Pickers open from normal and select mode; in insert mode the commands
 do nothing.
 
-- **State.** `Picker { id, kind, query, items, walking, ranking,
-  selection, scroll }`. `PickerId` comes from a per-editor counter,
+- **State.** `Picker { id, kind, query, items, order, walking, ranking,
+  selection, scroll, widths, marks, preview scroll }`. `PickerId` comes from a per-editor counter,
   never reused, so answers for a closed picker are dropped. `kind` is
   `Files { root }`, `Buffers`, `Commands { count, register }`
   (change [038](../plans/changes/038-command-palette.md)), `Jumps`,
@@ -1183,11 +1184,31 @@ do nothing.
   `Locations { title }` or `CodeActions` (change
   [051](../plans/changes/051-lsp-navigation.md), with `Target::Action
   { seq, index, disabled }`).
-  `Item { label, target }` with `Target::Path` (absolute),
-  `Target::Document`, `Target::Command(CommandEntry { run, keys, doc
-  })`, `Target::Spot(Spot)` or `Target::Project(root)`. `Items` keeps
-  append-only chunks (`Arc<[Item]>`), so a copy for a worker is a few
-  `Arc`s and indices stay valid while files stream in.
+  `Item { cells, target, bonus }` (change
+  [081](../plans/changes/081-picker-foundation.md)) with `Target::Path`
+  (absolute), `Target::Document`, `Target::Command(CommandEntry { run,
+  keys, doc })`, `Target::Spot(Spot)`, `Target::Mark { name, spot }` or
+  `Target::Project(root)`. `Items` keeps append-only chunks
+  (`Arc<[Item]>`), so a copy for a worker is a few `Arc`s and indices
+  stay valid while files stream in.
+- **Cells** (change 081, `picker/item.rs`). A row is `cells: Box<[Cell
+  { text, style, matched }]>`, `CellStyle` `Normal`, `Dim` (status text
+  color), `Modified` (`warning`), `Error`, `Warning`, `Info`, `Hint`,
+  `Mark`. Each kind has fixed columns (`PickerKind::columns()`, `Column
+  { max, cut, fill }`); the picker keeps the widest cell of each column
+  cut to its `max`, raised as items arrive, so drawing costs nothing per
+  item. `picker::layout(columns, widths, room)` gives each column's
+  cells in a row: empty columns are not shown, the others keep their
+  width with two spaces between, a column without `max` (a path)
+  shrinks when they do not fit, the `fill` column takes the rest and
+  is not shown without room. Rows per kind: files and projects one
+  path (cut left); buffers the name (cut left), `[+]` when modified,
+  `E<n>` and `W<n>` counts of its error and warning diagnostics (at
+  opening, empty when none); commands name (at most 32), keys (`Dim`, at
+  most 24) and doc (`Dim`, fill); jumps and locations
+  `<name>:<line>:<col>` and the line's text (`Dim`, fill, both
+  matched); marks the letter (`Mark`, not matched) before them; code
+  actions the title and `disabled: <reason>` (`Dim`).
 - **Ranking.** `picker::rank(items, query, kind, cap)` (pure, on a
   worker): `nucleo_matcher` with path bonuses for files and projects, the default
   config for the other kinds; the query parsed as fzf atoms (words matched
@@ -1197,7 +1218,13 @@ do nothing.
   then item order, each with the char indices of its label the query
   matched (labels are matched as chars, not graphemes).
   `Ranked { rows, total }`. An empty query shows the items in order
-  without a ranking.
+  without a ranking. Since change 081 the haystack is the item's
+  `matched` cells joined by two spaces (one cell is used as it is),
+  ties go to the shorter haystack, the item's `bonus` is added to the
+  score, and each row's matches are `CellChar { cell, index }`, chars
+  in a gap dropped. With an empty query the rows are the order's front
+  (`set_front`, or scores by `add_front`), then the other items in
+  order, then its last item (`set_last`).
 - **Generations.** Editing the query, and items arriving while the
   query is not empty, raise the picker's generation. `take_requests`
   queues one `Request::RankPicker { picker, generation, query, kind,
@@ -1214,7 +1241,20 @@ do nothing.
   `Editor::picker_items(picker, labels, done)` appends a chunk (labels
   are paths relative to the root, targets `root.join(label)`);
   `Editor::picker_error(picker, message)` stops the listing with the
-  message `cannot list files: <reason>`.
+  message `cannot list files: <reason>`. Recent files first (change
+  081, module `frecency`): a path counts a visit when a document with
+  it becomes the focused view's document (`take_requests` compares it
+  with the one counted last), at most once a second; a path's score is
+  its count weighed by the age of its last visit (`×4` within an hour,
+  `×2` within a day, `×1` within a week, `×0.25` older), as zoxide does;
+  when the counts sum past 10 000 they are multiplied by 0.9 and those
+  under 1 dropped. Each listed file with a score goes to the front, best
+  first, the focused document's path last; its `bonus` is
+  `round(4 ln(1 + score))`, at most 16 (one matched char in `nucleo`),
+  so it decides between close matches and never lifts a clearly worse
+  one. The wall clock is `Editor::set_wall_clock` (the system clock
+  by default). Visits are kept in the shared history
+  ([files.md](files.md#sessions)).
 - **Buffers** (`buffer_picker`, `space b`). Every open document, the
   most recently shown first (`show` gives the document a raised
   counter); label the path relative to the working directory when
@@ -1280,6 +1320,87 @@ do nothing.
   the `:` history, or, when the argument is required (`open`, `goto`,
   `replace`), opens the `:` line holding `name ` with the caret after
   it.
+- **Actions** (change 081, `picker/action.rs`). Each kind has a table of
+  `Action { key, label, id, marks, stays_open }`; the keys are fixed
+  picker keys, `ret` first. `Marks::Many` actions apply to the marked
+  rows when any are marked, else to the selected row; `Marks::One` ones
+  to the selected row. An action with `stays_open` keeps the picker,
+  builds its items again and keeps the query, the selection and the
+  marks on the same targets (gone targets lose theirs).
+
+| Kind | `ret` | `C-v` / `C-s` | Others |
+|---|---|---|---|
+| Files | open (many) | open in splits (many) | — |
+| Buffers | show (many) | show in splits (many) | `A-d` close, `A-w` save (many) |
+| Commands | run | — | — |
+| Jumps | go to | go to in a split | `A-d` remove (many) |
+| Marks | go to | go to in a split | `A-d` delete (many) |
+| Projects | open in a new Glyph | — | `A-d` forget |
+| Locations | go to | go to in splits (many) | — |
+| Code actions | apply | — | — |
+
+  With several rows `ret` opens the selected one when marked (else the
+  first marked) in the focused view and the others as tabs
+  (`Place::Tab`: open in no view; a failed open says so as for the
+  focused view); `C-v` / `C-s` split the focused view for each while
+  the split leaves both parts readable (`size / (2 × least)` splits of
+  its known size; all while unknown), the rest as tabs, saying `no
+  room for 2 more splits; opened as tabs`. A spot as a tab opens its
+  closed file in no view. `A-d` on buffers closes the unmodified ones
+  as `buffer_close` does and says `1 buffer has unsaved changes` /
+  `<n> buffers have unsaved changes` for the others; `A-w` saves them
+  through `save_document` (format on save included, the usual
+  errors). `A-d` on jumps drops the entries from the focused view's
+  list, on marks deletes them, on projects forgets the root as a gone
+  one is forgotten.
+- **Marks** (change 081). In a kind with a `Marks::Many` action `tab`
+  marks the selected row and moves down, `S-tab` marks and moves up;
+  marking a marked row unmarks it; `A-a` marks every row shown, or
+  unmarks them all when every one is marked. Elsewhere `tab` / `S-tab`
+  move as `down` / `up`. Marks are item indices, so they stay through
+  query changes.
+- **Preview** (change 081, `picker/preview.rs`). `Editor::
+  picker_preview()` is the selected row's `PreviewPane { title, body }`
+  while the preview is on (`picker-preview`, toggled by `A-p` for the
+  run) and the kind has previews (all but projects and code actions).
+  An open document (buffers, and paths and spots whose document is
+  open) is read from its rope with its syntax, so unsaved text shows,
+  at the spot's line with its primary range, else at the line of the
+  focused view's cursor when it shows the document, else where it was
+  left. A closed file is `Request::Preview { picker, generation, path,
+  grammar }` (the grammar from `languages.toml` by path), asked when
+  the layout reported room for the pane (`Editor::set_picker_room(rows,
+  preview)`), the path is not kept and was not the one asked last;
+  `Editor::preview_result` keeps the newest generation's answer
+  (`PreviewFile::Text { text, syntax }` or `Message`) in a cache of
+  the 16 newest paths, emptied when the picker closes. Commands preview
+  their doc, then `keys: <keys>`. The body is `Text { text, syntax,
+  top, line, range }` with `line` a third from the top, `Plain`,
+  `Message` or `Loading` (title alone). `S-up` / `S-down` scroll it a
+  line, `S-pageup` / `S-pagedown` its height, kept on the text's lines;
+  a new selection resets the scroll.
+- **Resume** (change 081). Every close keeps the picker's kind, query,
+  caret, selected and marked targets, scroll, preview scroll and items.
+  `picker_resume` (`space .`, `:picker-resume`) opens it again: files
+  are listed again with the kept list shown until the first chunk
+  replaces it; buffers, jumps, marks, projects and commands are built
+  again; locations come back as they were (the server is not asked).
+  The selection and the marks are put back by target, as the items
+  arrive, the selection only while the user has not moved. Code
+  actions are not resumed (`nothing to resume`, as with nothing
+  closed), since their edits are for the text they were asked for.
+  Kept for the run only.
+- **Query history** (change 081). Accepting a row (`ret`, `C-v`, `C-s`)
+  with a non-empty query records it for the kind (`PickerKind::name()`),
+  newest last, at most `HISTORY_LEN`, no repeats in a row; `C-up` /
+  `C-down` step through it as `up` / `down` do in the prompt, prefix
+  search on what was typed included. Kept across runs in the shared
+  history.
+- **Mouse** (change 081). A click on a row selects it, a double click
+  runs `ret`; the wheel scrolls the list (the selection kept in view)
+  or, over the preview, the preview, by `scroll-lines`; a click outside
+  the box closes the picker (`Editor::click_picker`, `scroll_picker`,
+  `scroll_picker_preview`). Off with `mouse = false`.
 - **Keys.** While a picker is open every key goes to it and the keymap
   is not used:
 
@@ -1287,15 +1408,21 @@ do nothing.
 |---|---|
 | printable text (no `C-` / `A-`) | Insert into the query; `insert_text` (input method) too |
 | `backspace` `del`, `left` `right`, `home` / `C-a`, `end` / `C-e`, `C-u`, `C-w` | Edit the query as in the [prompt](#prompt); `backspace` on an empty query does nothing |
-| `down` / `C-n` / `tab`, `up` / `C-p` / `S-tab` | Next / previous row, wrapping |
+| `down` / `C-n`, `up` / `C-p` | Next / previous row, wrapping |
+| `tab` / `S-tab` | **Breaking** (change 081): mark and move down / up; move only in kinds without marks |
+| `A-a` | Mark every row shown, or unmark them all |
+| `A-p` | Preview on / off for the run |
+| `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview by a line, by its height |
+| `C-up` / `C-down` | Older / newer query of the kind's history |
 | `pagedown` / `pageup` | By the rows shown, stopping at the last / first row |
-| `ret` | Close and open the selected row: a path through `open_path` (shows the document open at it, else `Request::Open`), a document through `show_document` (`buffer closed` when it is gone), a command as under Commands, a spot by pushing a jump and going there ([jumps and marks](#jumps-and-marks)), a project as under Projects; nothing without a row |
+| `ret`, `C-v` / `C-s`, `A-d`, `A-w` | The kind's actions (above) |
+| `ret` on one row | Close and open the selected row: a path through `open_path` (shows the document open at it, else `Request::Open`), a document through `show_document` (`buffer closed` when it is gone), a command as under Commands, a spot by pushing a jump and going there ([jumps and marks](#jumps-and-marks)), a project as under Projects; nothing without a row |
 | `C-v` / `C-s` | As `ret`, into a new view right of / below the focused one (`Place::Split`): a path queued or shown, a document shown at once, a spot gone to in the new view (pushing there); nothing on a command or project row or without a row (change [039](../plans/changes/039-splits.md)) |
 | `esc` / `C-c` | Close |
 
 Control keys are also tried through the key's `fallback`. The scroll
 offset keeps the selected row among the rows shown, set from
-`Editor::set_picker_height` (the layout's room, remembered for the next
+`Editor::set_picker_room` (the layout's room, remembered for the next
 picker).
 
 ## Search
@@ -1506,6 +1633,7 @@ one (registry commands also run from the `:` line by name):
 | normal | `M` / `'` | `set_mark` / `goto_mark` |
 | normal | `space j` / `space '` | `jump_picker` / `marks_picker` |
 | normal | `space o` | `project_picker` ([pickers](#pickers), change [052](../plans/changes/052-recent-projects.md)) |
+| normal | `space .` | `picker_resume` ([pickers](#pickers), change [081](../plans/changes/081-picker-foundation.md)) |
 | normal | `space k` | `hover` ([popups](#popups), change [050](../plans/changes/050-lsp-popups.md)) |
 | normal | `g d` / `g D` / `g y` / `g i` / `g r` | `goto_definition` / `goto_declaration` / `goto_type_definition` / `goto_implementation` / `goto_references` ([navigation](#navigation-and-workspace-edits), change [051](../plans/changes/051-lsp-navigation.md), Helix's keys) |
 | normal | `space r` / `space a` | `rename_symbol` / `code_action` (change 051) |

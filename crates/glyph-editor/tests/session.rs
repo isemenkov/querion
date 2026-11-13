@@ -486,6 +486,7 @@ fn the_history_seeds_prompts_and_registers() {
         searches: vec!["abc".to_owned()],
         registers: BTreeMap::from([('a', vec!["X".to_owned()]), ('+', vec!["clip".to_owned()])]),
         palette: vec!["undo".to_owned()],
+        ..History::default()
     });
     keys(&mut editor, ":");
     keys(&mut editor, "up");

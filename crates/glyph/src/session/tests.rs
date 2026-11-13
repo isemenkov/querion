@@ -293,6 +293,52 @@ fn the_history_merges_with_what_another_glyph_wrote() {
 }
 
 #[test]
+fn visits_are_added_to_the_file_once_however_often_it_is_written() {
+    let dir = TestDir::new("session");
+    let files = files(&dir);
+    let visit = |count: f64, last: u64| Visit {
+        path: PathBuf::from("/p/a.rs"),
+        count,
+        last,
+    };
+    let other = RunHistory {
+        history: History {
+            frecency: vec![visit(4.0, 10)],
+            ..history(&[])
+        },
+        set_registers: BTreeSet::new(),
+    };
+    let bytes = serde_json::to_vec(&other.merge(None)).unwrap_or_else(|err| panic!("{err}"));
+    write(&files.history, &String::from_utf8_lossy(&bytes));
+    let first = SessionWrite {
+        history: RunHistory {
+            history: History {
+                frecency: vec![visit(1.0, 20)],
+                ..history(&[])
+            },
+            set_registers: BTreeSet::new(),
+        },
+        ..job(&dir, 1, &[], Plan::Leave)
+    };
+    first.run().unwrap_or_else(|err| panic!("{err}"));
+    let second = SessionWrite {
+        seq: 2,
+        history: RunHistory {
+            history: History {
+                frecency: vec![visit(3.0, 30)],
+                ..history(&[])
+            },
+            set_registers: BTreeSet::new(),
+        },
+        ..first.clone()
+    };
+    second.run().unwrap_or_else(|err| panic!("{err}"));
+    second.run().unwrap_or_else(|err| panic!("{err}"));
+    let merged: History = written(&files.history);
+    assert_eq!(merged.frecency, [visit(7.0, 30)]);
+}
+
+#[test]
 fn an_older_job_running_late_writes_nothing() {
     let dir = TestDir::new("session");
     let files = files(&dir);

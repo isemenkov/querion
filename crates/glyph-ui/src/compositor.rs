@@ -100,15 +100,15 @@ impl Compositor {
         out
     }
 
-    /// How many rows the picker shows in this layout, if a component
-    /// draws it.
+    /// How many rows the picker shows in this layout and the preview
+    /// pane's rows when it has room, if a component draws it.
     #[must_use]
     pub fn picker_rows(
         &self,
         editor: &Editor,
         text: &TextSystem,
         input: FrameInput,
-    ) -> Option<usize> {
+    ) -> Option<(usize, Option<usize>)> {
         let frame = frame_for(&self.theme, self.options, self.logo, text, input);
         self.components
             .iter()

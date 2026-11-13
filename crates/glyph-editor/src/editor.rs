@@ -34,19 +34,18 @@ use crate::mode::Mode;
 use crate::mouse::Drag;
 use crate::navigate::Asks;
 use crate::pairs;
-use crate::picker::{
-    CommandEntry, Item, Items, KeyResult, Picker, PickerId, PickerKind, Ranked, Run, Target,
-};
+use crate::picker::Picker;
+use crate::pickers::PickerState;
 use crate::popup::Popups;
 use crate::projects::RunProjects;
 use crate::prompt::{self, Prompt, PromptKind, SearchKind, TagAction};
 use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Place, Request};
 use crate::search::{self, Hits};
-use crate::session::{RECENT_COMMANDS, Restoring};
+use crate::session::Restoring;
 use crate::surround;
 use crate::sync::Synced;
-use crate::typed::{self, ArgKind};
+use crate::typed;
 use crate::view::{View, ViewId};
 
 /// Lines kept visible above and below the primary cursor, fewer in views
@@ -64,9 +63,6 @@ const MIN_SPLIT_COLUMNS: usize = 10;
 
 /// Keys and text held while a system paste is read; more are dropped.
 pub const MAX_HELD: usize = 1024;
-
-/// Chars of a line shown in a jump or mark picker row.
-const SPOT_TEXT_CHARS: usize = 120;
 
 /// A system paste asked for; input waits for it.
 #[derive(Debug)]
@@ -158,16 +154,17 @@ pub struct Editor {
     /// Raised each time a view gets focus.
     focus_count: u64,
     pub(crate) mode: Mode,
-    registry: Registry,
-    keymap: Keymap,
-    pending: Pending,
+    pub(crate) registry: Registry,
+    pub(crate) keymap: Keymap,
+    pub(crate) pending: Pending,
     pub(crate) requests: Vec<Request>,
-    message: Option<String>,
-    prompt: Option<Prompt>,
-    picker: Option<Picker>,
-    next_picker: u64,
+    pub(crate) message: Option<String>,
+    pub(crate) prompt: Option<Prompt>,
+    pub(crate) picker: Option<Picker>,
+    pub(crate) next_picker: u64,
     /// The picker rows the layout has room for.
-    picker_height: usize,
+    pub(crate) picker_height: usize,
+    pub(crate) pickers: PickerState,
     /// The working directory buffer labels are relative to.
     pub(crate) working_dir: PathBuf,
     /// The directory the file picker lists.
@@ -253,6 +250,7 @@ impl Editor {
             picker: None,
             next_picker: 1,
             picker_height: 0,
+            pickers: PickerState::default(),
             working_dir: PathBuf::new(),
             project_root: PathBuf::new(),
             home: None,
@@ -454,6 +452,7 @@ impl Editor {
                 self.show(id, push);
             }
             Place::Restored => self.fill_restored(id),
+            Place::Tab => {}
             Place::Hidden => {
                 if let Some(path) = self.documents.get(&id).and_then(|doc| doc.path.clone()) {
                     self.hidden_opened(id, &path, false);
@@ -1253,7 +1252,7 @@ impl Editor {
 
     /// Puts the selection and top line the pattern prompt found back, if
     /// the text and the mode did not change since.
-    fn end_preview(&mut self) {
+    pub(crate) fn end_preview(&mut self) {
         let Some(preview) = self.preview.take() else {
             return;
         };
@@ -1500,7 +1499,7 @@ impl Editor {
         self.open_offer();
     }
 
-    fn open_offer(&mut self) {
+    pub(crate) fn open_offer(&mut self) {
         if self.prompt.is_none()
             && self.picker.is_none()
             && let Some(question) = self.offer.take()
@@ -1537,138 +1536,9 @@ impl Editor {
         }
     }
 
-    /// The picker drawn over the panes, if one is open.
-    #[must_use]
-    pub const fn picker(&self) -> Option<&Picker> {
-        self.picker.as_ref()
-    }
-
-    /// Opens a picker in place of any open prompt; nothing in insert mode.
-    pub(crate) fn open_picker(
-        &mut self,
-        kind: PickerKind,
-        items: Items,
-        walking: bool,
-    ) -> Option<PickerId> {
-        if self.mode == Mode::Insert {
-            return None;
-        }
-        if self.prompt.is_some() {
-            self.prompt = None;
-            self.end_preview();
-        }
-        let id = PickerId(self.next_picker);
-        self.next_picker += 1;
-        let mut picker = Picker::new(id, kind, items, walking);
-        picker.set_height(self.picker_height);
-        self.picker = Some(picker);
-        self.message = None;
-        self.pending.clear();
-        Some(id)
-    }
-
-    /// A picker of the files under the project root, listed by the
-    /// binary.
-    pub(crate) fn file_picker(&mut self) {
-        let root = self.project_root.clone();
-        let kind = PickerKind::Files { root: root.clone() };
-        if let Some(picker) = self.open_picker(kind, Items::default(), true) {
-            self.requests.push(Request::ListFiles { picker, root });
-        }
-    }
-
-    /// A picker of the open documents, the most recently shown first.
-    pub(crate) fn buffer_picker(&mut self) {
-        let mut documents: Vec<(&DocumentId, &Document)> = self.documents.iter().collect();
-        documents.sort_by_key(|(id, doc)| (std::cmp::Reverse(doc.shown), **id));
-        let items = documents
-            .into_iter()
-            .map(|(&id, doc)| Item {
-                label: self.buffer_label(doc),
-                target: Target::Document(id),
-            })
-            .collect();
-        self.open_picker(PickerKind::Buffers, items, false);
-    }
-
-    /// The command palette: every registered command in name order with
-    /// the keys bound to it in the current mode, then every `:` command
-    /// with its aliases; while the query is empty the ones run from it
-    /// come first, newest first. The chosen one gets `count` and
-    /// `register`.
-    pub(crate) fn command_palette(&mut self, count: Option<NonZeroUsize>, register: Option<char>) {
-        if self.mode == Mode::Insert {
-            return;
-        }
-        let mut bound: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
-        for (keys, name) in self.keymap.bindings(self.mode) {
-            bound.entry(name).or_default().push(keys.to_string());
-        }
-        let registered = self
-            .registry
-            .iter()
-            .filter(|command| self.command_on(command.name))
-            .map(|command| Item {
-                label: command.name.to_owned(),
-                target: Target::Command(CommandEntry {
-                    run: Run::Registered(command.name),
-                    keys: bound
-                        .get(command.name)
-                        .map(|keys| keys.join(", "))
-                        .unwrap_or_default(),
-                    doc: command.doc,
-                }),
-            });
-        let typed = typed::typed_commands().iter().map(|command| Item {
-            label: format!(":{}", command.name),
-            target: Target::Command(CommandEntry {
-                run: Run::Typed {
-                    name: command.name,
-                    needs_argument: matches!(command.args, ArgKind::Required(_)),
-                },
-                keys: command
-                    .aliases
-                    .iter()
-                    .map(|alias| format!(":{alias}"))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                doc: command.doc,
-            }),
-        });
-        let items: Vec<Item> = registered.chain(typed).collect();
-        let mut first = vec![false; items.len()];
-        let mut order = Vec::with_capacity(items.len());
-        for recent in &self.recent_commands {
-            if let Some(n) = items.iter().position(|item| item.label == *recent)
-                && !first[n]
-            {
-                first[n] = true;
-                order.push(n);
-            }
-        }
-        order.extend((0..items.len()).filter(|&n| !first[n]));
-        let items = items.into_iter().collect();
-        if self
-            .open_picker(PickerKind::Commands { count, register }, items, false)
-            .is_some()
-            && let Some(picker) = &mut self.picker
-        {
-            picker.set_order(order);
-        }
-    }
-
-    /// The document's name in `document_name`; ` [+]` when modified.
-    fn buffer_label(&self, doc: &Document) -> String {
-        let mut label = self.document_name(doc);
-        if doc.is_modified() {
-            label.push_str(" [+]");
-        }
-        label
-    }
-
     /// The path relative to the working directory when under it, else as
     /// it is; the scratch name without a path.
-    fn document_name(&self, doc: &Document) -> String {
+    pub(crate) fn document_name(&self, doc: &Document) -> String {
         doc.path()
             .map_or_else(|| doc.name(), |path| self.relative(path))
     }
@@ -1687,314 +1557,6 @@ impl Editor {
             .unwrap_or(path)
             .display()
             .to_string()
-    }
-
-    /// `<name>:<line>:<column>  <line text>` of the primary cursor, one-based,
-    /// or `<path>:<line>:<column>` in a closed document.
-    fn spot_label(&self, spot: &Spot) -> String {
-        match &spot.at {
-            Where::Open(id) => {
-                let Some(doc) = self.documents.get(id) else {
-                    return String::new();
-                };
-                let text = doc.rope.slice(..);
-                let pos = cursor::cursor_position(text, spot.selection.primary());
-                let line = text.char_to_line(pos);
-                let column = cursor::grapheme_column(text, pos);
-                let shown: String = text.line(line).chars().take(SPOT_TEXT_CHARS).collect();
-                let label = format!(
-                    "{}:{}:{}  {}",
-                    self.document_name(doc),
-                    line + 1,
-                    column + 1,
-                    shown.trim()
-                );
-                label.trim_end().to_owned()
-            }
-            Where::Closed { path, line, column } => {
-                format!("{}:{}:{}", self.relative(path), line + 1, column + 1)
-            }
-        }
-    }
-
-    /// A picker of the focused view's jump list, the newest first.
-    pub(crate) fn jump_picker(&mut self) {
-        let items = self
-            .focused_view()
-            .jumps
-            .entries()
-            .iter()
-            .rev()
-            .map(|spot| Item {
-                label: self.spot_label(spot),
-                target: Target::Spot(spot.clone()),
-            })
-            .collect();
-        self.open_picker(PickerKind::Jumps, items, false);
-    }
-
-    /// A picker of the set marks, `a`–`z` then `A`–`Z`.
-    pub(crate) fn marks_picker(&mut self) {
-        let items = self
-            .marks
-            .iter()
-            .map(|(name, spot)| Item {
-                label: format!("{name}  {}", self.spot_label(spot)),
-                target: Target::Spot(spot.clone()),
-            })
-            .collect();
-        self.open_picker(PickerKind::Marks, items, false);
-    }
-
-    /// A picker of the recent projects, newest first, without the
-    /// current one and those gone when the list was read.
-    pub(crate) fn project_picker(&mut self) {
-        let items = self
-            .projects
-            .projects
-            .listed(&self.project_root, |root| {
-                !self.hidden_projects.contains(root)
-            })
-            .map(|root| Item {
-                label: self.root_label(root),
-                target: Target::Project(root.to_path_buf()),
-            })
-            .collect();
-        self.open_picker(PickerKind::Projects, items, false);
-    }
-
-    pub fn close_picker(&mut self) {
-        self.picker = None;
-        self.open_offer();
-    }
-
-    /// The rows the picker shows at once, from the layout; the list
-    /// scrolls to keep the selected row among them.
-    pub fn set_picker_height(&mut self, rows: usize) {
-        self.picker_height = rows;
-        if let Some(picker) = &mut self.picker {
-            picker.set_height(rows);
-        }
-    }
-
-    fn open_picker_id(&self, picker: PickerId) -> Option<&Picker> {
-        self.picker.as_ref().filter(|open| open.id() == picker)
-    }
-
-    /// Files listed for `Request::ListFiles`, as paths relative to the
-    /// root, appended to the open picker if it is `picker`; `done` once
-    /// the listing ended. True when taken.
-    pub fn picker_items(&mut self, picker: PickerId, labels: Vec<String>, done: bool) -> bool {
-        let Some(PickerKind::Files { root }) = self.open_picker_id(picker).map(Picker::kind) else {
-            return false;
-        };
-        let items = labels
-            .into_iter()
-            .map(|label| Item {
-                target: Target::Path(root.join(&label)),
-                label,
-            })
-            .collect();
-        if let Some(open) = &mut self.picker {
-            open.append(items, done);
-        }
-        true
-    }
-
-    /// The listing for `picker` failed; what it listed stays. True when
-    /// `picker` is open.
-    pub fn picker_error(&mut self, picker: PickerId, message: &str) -> bool {
-        if self.open_picker_id(picker).is_none() {
-            return false;
-        }
-        if let Some(open) = &mut self.picker {
-            open.stop_walking();
-        }
-        self.set_message(format!("cannot list files: {message}"));
-        true
-    }
-
-    /// The answer to `Request::RankPicker`; taken when `picker` is open
-    /// and `generation` is newer than the ranking shown. True when taken.
-    pub fn picker_ranked(&mut self, picker: PickerId, generation: u64, ranked: Ranked) -> bool {
-        match &mut self.picker {
-            Some(open) if open.id() == picker => open.take_ranking(generation, ranked),
-            _ => false,
-        }
-    }
-
-    fn queue_ranking(&mut self) {
-        let Some(picker) = &mut self.picker else {
-            return;
-        };
-        if let Some((generation, query)) = picker.wanted_ranking() {
-            self.requests.push(Request::RankPicker {
-                picker: picker.id(),
-                generation,
-                query,
-                kind: picker.kind().clone(),
-                items: picker.items().clone(),
-            });
-        }
-    }
-
-    /// A key while a picker is open; the keymap is not used.
-    fn picker_key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
-        let Some(picker) = &mut self.picker else {
-            return Ok(());
-        };
-        let mut result = picker.key(press.key);
-        if result == KeyResult::Other {
-            if !has_command_modifier(press.key)
-                && let Some(text) = printable(press.text.as_deref())
-            {
-                picker.insert(text);
-                return Ok(());
-            }
-            if let Some(fallback) = press.fallback {
-                result = picker.key(fallback);
-            }
-        }
-        match result {
-            KeyResult::Accept => return self.accept_picker(Place::Focused, now),
-            KeyResult::AcceptSplit(axis) => {
-                let from = self.focused;
-                return self.accept_picker(Place::Split { from, axis }, now);
-            }
-            KeyResult::Close => self.close_picker(),
-            KeyResult::Done | KeyResult::Other => {}
-        }
-        Ok(())
-    }
-
-    /// Opens the selected row's target at `place`, or runs its command,
-    /// and closes the picker; nothing without a row, and nothing for a
-    /// command row into a split.
-    ///
-    /// # Errors
-    ///
-    /// The command's own error; `NoRoom` for a split.
-    fn accept_picker(&mut self, place: Place, now: Instant) -> Result<(), EditorError> {
-        let Some(picker) = &self.picker else {
-            return Ok(());
-        };
-        let Some(target) = picker.target().cloned() else {
-            return Ok(());
-        };
-        let label = picker
-            .selected()
-            .and_then(|n| picker.row(n))
-            .map(|(item, _)| item.label.clone());
-        if matches!(
-            target,
-            Target::Command(_) | Target::Project(_) | Target::Action { .. }
-        ) && place != Place::Focused
-        {
-            return Ok(());
-        }
-        let (count, register) = match *picker.kind() {
-            PickerKind::Commands { count, register } => (count, register),
-            PickerKind::Files { .. }
-            | PickerKind::Buffers
-            | PickerKind::Jumps
-            | PickerKind::Marks
-            | PickerKind::Projects
-            | PickerKind::Locations { .. }
-            | PickerKind::CodeActions => (None, None),
-        };
-        match target {
-            Target::Command(entry) => {
-                self.picker = None;
-                if let Some(label) = label {
-                    self.note_command(label);
-                }
-                let invocation = Invocation {
-                    count,
-                    register,
-                    char: None,
-                    second_char: None,
-                    now,
-                };
-                return self.run_entry(entry.run, invocation);
-            }
-            Target::Path(path) => {
-                self.close_picker();
-                self.open_path(path, place)?;
-            }
-            Target::Document(id) => {
-                self.close_picker();
-                match self.show_document_at(id, place) {
-                    Err(EditorError::UnknownDocument(_)) => self.set_message("buffer closed"),
-                    result => result?,
-                }
-            }
-            Target::Project(root) => {
-                self.close_picker();
-                self.requests.push(Request::OpenProject { root });
-                return Ok(());
-            }
-            Target::Action {
-                seq,
-                index,
-                disabled,
-            } => {
-                self.close_picker();
-                self.choose_action(seq, index, disabled);
-                return Ok(());
-            }
-            Target::Spot(spot) => {
-                self.close_picker();
-                if let Place::Split { from, axis } = place {
-                    let from = if self.views.contains_key(&from) {
-                        from
-                    } else {
-                        self.focused
-                    };
-                    self.room(from, axis)?;
-                    self.focus(from)?;
-                    self.split_view(axis)?;
-                }
-                self.push_jump(self.focused);
-                self.go_to_spot(spot)?;
-            }
-        }
-        self.scroll_to_cursor(self.focused);
-        Ok(())
-    }
-
-    /// Puts a palette label first among the recent commands.
-    fn note_command(&mut self, label: String) {
-        self.recent_commands.retain(|recent| *recent != label);
-        self.recent_commands.push_front(label);
-        self.recent_commands.truncate(RECENT_COMMANDS);
-    }
-
-    /// A `:` command runs as if its name was typed on the `:` line,
-    /// without joining the history; one needing an argument opens the line
-    /// with its name typed instead.
-    pub(crate) fn run_entry(
-        &mut self,
-        run: Run,
-        invocation: Invocation,
-    ) -> Result<(), EditorError> {
-        match run {
-            Run::Registered(name) => self.run(name, invocation),
-            Run::Typed {
-                name,
-                needs_argument: false,
-            } => self.run_typed(name, invocation.now),
-            Run::Typed {
-                name,
-                needs_argument: true,
-            } => {
-                self.open_prompt(Prompt::with_input(
-                    PromptKind::Command,
-                    ":",
-                    format!("{name} "),
-                ));
-                Ok(())
-            }
-        }
     }
 
     /// Accepted `:` lines of this session, oldest first.
@@ -2161,7 +1723,7 @@ impl Editor {
 
     /// Whether `view` splits along `axis` into halves big enough to read;
     /// a size of 0, not set yet, always does.
-    fn room(&self, view: ViewId, axis: Axis) -> Result<(), EditorError> {
+    pub(crate) fn room(&self, view: ViewId, axis: Axis) -> Result<(), EditorError> {
         let Some(view) = self.views.get(&view) else {
             return Ok(());
         };
@@ -3035,7 +2597,7 @@ impl Editor {
     }
 
     /// False for an `exp_` command whose experiment is off or unknown.
-    fn command_on(&self, name: &str) -> bool {
+    pub(crate) fn command_on(&self, name: &str) -> bool {
         command_on(&self.experiments, name)
     }
 
@@ -3224,6 +2786,8 @@ impl Editor {
         self.queue_parses();
         self.queue_find_all();
         self.queue_ranking();
+        self.note_visit();
+        self.queue_preview();
         let synced: Vec<DocumentId> = self
             .documents
             .iter()
@@ -3404,7 +2968,7 @@ fn command_on(experiments: &Experiments, name: &str) -> bool {
 
 /// `glyph_syntax::highlights` over the lines, skipping lines over
 /// `HIGHLIGHT_LINE_LIMIT` bytes.
-fn highlight_lines(syntax: &Syntax, text: &Rope, lines: ops::Range<usize>) -> Vec<Span> {
+pub(crate) fn highlight_lines(syntax: &Syntax, text: &Rope, lines: ops::Range<usize>) -> Vec<Span> {
     let mut spans = Vec::new();
     let mut run: Option<ops::Range<usize>> = None;
     for line in lines.start..lines.end.min(text.len_lines()) {

@@ -13,7 +13,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 112] = [
+const NAMES: [&str; 113] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -105,6 +105,7 @@ const NAMES: [&str; 112] = [
     "surround_replace",
     "file_picker",
     "buffer_picker",
+    "picker_resume",
     "project_picker",
     "dashboard",
     "buffer_next",
@@ -128,13 +129,14 @@ const NAMES: [&str; 112] = [
     "marks_picker",
 ];
 
-const PICKERS: [&str; 6] = [
+const PICKERS: [&str; 7] = [
     "file_picker",
     "buffer_picker",
     "project_picker",
     "command_palette",
     "jump_picker",
     "marks_picker",
+    "picker_resume",
 ];
 
 const MARKS: [&str; 2] = ["set_mark", "goto_mark"];
@@ -143,11 +145,19 @@ const MARK_CHARS: [char; 4] = ['a', 'b', 'Z', '1'];
 
 const SPOT_PICKERS: [&str; 2] = ["jump_picker", "marks_picker"];
 
-const PICKER_KEYS: [&str; 10] = [
+const PICKER_KEYS: [&str; 18] = [
     "a",
     "down",
     "up",
     "tab",
+    "S-tab",
+    "A-a",
+    "A-p",
+    "S-down",
+    "S-up",
+    "S-pagedown",
+    "C-up",
+    "C-down",
     "pagedown",
     "backspace",
     "C-w",
@@ -919,7 +929,9 @@ fn cancelled_picker(
     let mode = editor.mode();
     let before = (editor.focused(), editor.focused_view().selection().clone());
     editor.run(name, Invocation::new(now))?;
-    prop_assert_eq!(editor.picker().is_some(), mode != Mode::Insert);
+    if name != "picker_resume" {
+        prop_assert_eq!(editor.picker().is_some(), mode != Mode::Insert);
+    }
     if editor.picker().is_none() {
         return Ok(());
     }

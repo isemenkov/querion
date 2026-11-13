@@ -32,8 +32,8 @@ layer 3
   text 10..11 at 28.00 30.40 clip 20.00 26.40 302.00 123.20 #cdd6f4ff
     0 "> goto_l"
   text 11..12 at 330.00 30.40 clip 20.00 26.40 360.00 123.20 #bac2deff
-    1 "7/129"
-  text 12..16 at 28.00 50.40 clip 20.00 26.40 360.00 123.20 #cdd6f4ff
+    1 "7/131"
+  text 12..15 at 28.00 50.40 clip 20.00 50.40 360.00 60.00 #cdd6f4ff
     0 "goto_line                         G"
       0..6 #89b4faff
       34..35 #bac2deff
@@ -43,7 +43,6 @@ layer 3
     2 "goto_last_line                    g e"
       0..6 #89b4faff
       34..37 #bac2deff
-    3 "goto_line_start                   g h, home"
-      0..6 #89b4faff
-      34..43 #bac2deff
+  text 15..16 at 28.00 110.40 clip 20.00 26.40 360.00 123.20 #bac2deff
+    0 "ret run  A-p preview"
   over 95.20 30.40 2.00 20.00 #585b70ff

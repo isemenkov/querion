@@ -13,6 +13,7 @@ mod lsp;
 mod mouse;
 mod parse;
 mod paths;
+mod preview;
 mod project;
 mod recovery;
 mod session;

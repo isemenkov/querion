@@ -1,0 +1,185 @@
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use crate::common::keys;
+use crate::picker::{editor, listed, open};
+use glyph_core::Rope;
+use glyph_editor::{Editor, Grammar, PickerId, PreviewBody, PreviewFile, Request};
+
+/// The preview reads asked for, as `(picker, generation, path, grammar)`.
+fn previews(editor: &mut Editor) -> Vec<(PickerId, u64, PathBuf, Option<Grammar>)> {
+    editor
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::Preview {
+                picker,
+                generation,
+                path,
+                grammar,
+            } => Some((picker, generation, path, grammar)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn text(body: &str) -> PreviewFile {
+    PreviewFile::Text {
+        text: Rope::from_str(body),
+        syntax: None,
+    }
+}
+
+/// The preview's title and its text lines from the top, or its message.
+fn shown(editor: &Editor) -> Option<(String, String)> {
+    let pane = editor.picker_preview()?;
+    let body = match pane.body {
+        PreviewBody::Text { text, top, .. } => text.slice(text.line_to_char(top)..).to_string(),
+        PreviewBody::Plain(text) => text,
+        PreviewBody::Message(message) => format!("! {message}"),
+        PreviewBody::Loading => "…".to_owned(),
+    };
+    Some((pane.title, body))
+}
+
+fn roomy() -> Editor {
+    let mut editor = editor();
+    editor.set_languages(glyph_config::Languages::builtin());
+    editor.set_picker_room(10, Some(9));
+    editor
+}
+
+#[test]
+fn an_open_document_previews_its_unsaved_text_and_the_spot_range() {
+    let mut editor = roomy();
+    open(&mut editor, "/w/a.rs", "one\ntwo\nthree\n");
+    keys(&mut editor, "j i X esc");
+    keys(&mut editor, "space b");
+    assert_eq!(
+        shown(&editor),
+        Some(("a.rs:2".to_owned(), "one\nXtwo\nthree\n".to_owned()))
+    );
+    assert_eq!(previews(&mut editor), []);
+    keys(&mut editor, "esc g e space j");
+    let pane = editor
+        .picker_preview()
+        .unwrap_or_else(|| panic!("no preview"));
+    let PreviewBody::Text { line, range, .. } = pane.body else {
+        panic!("{:?}", pane.body);
+    };
+    assert_eq!((line, range), (1, Some(5..6)));
+}
+
+#[test]
+fn a_closed_file_is_asked_once_and_kept() {
+    let mut editor = roomy();
+    let picker = listed(&mut editor, &["a.rs", "b.txt"], true);
+    let asked = previews(&mut editor);
+    assert_eq!(
+        asked,
+        [(picker, 1, PathBuf::from("/w/a.rs"), Some(Grammar::Rust))]
+    );
+    assert_eq!(shown(&editor), Some(("a.rs:1".to_owned(), "…".to_owned())));
+    assert_eq!(previews(&mut editor), []);
+    keys(&mut editor, "down");
+    let asked = previews(&mut editor);
+    assert_eq!(asked, [(picker, 2, PathBuf::from("/w/b.txt"), None)]);
+    assert!(!editor.preview_result(picker, 1, PathBuf::from("/w/a.rs"), text("old")));
+    assert!(editor.preview_result(picker, 2, PathBuf::from("/w/b.txt"), text("bee\n")));
+    assert_eq!(
+        shown(&editor),
+        Some(("b.txt:1".to_owned(), "bee\n".to_owned()))
+    );
+    keys(&mut editor, "up");
+    let asked = previews(&mut editor);
+    assert_eq!(asked.len(), 1);
+    assert!(editor.preview_result(picker, asked[0].1, PathBuf::from("/w/a.rs"), text("fn a")));
+    keys(&mut editor, "down");
+    assert_eq!(previews(&mut editor), []);
+    assert_eq!(
+        shown(&editor),
+        Some(("b.txt:1".to_owned(), "bee\n".to_owned()))
+    );
+    keys(&mut editor, "up");
+    assert_eq!(previews(&mut editor), []);
+    let message = PreviewFile::Message("binary file".to_owned());
+    keys(&mut editor, "esc");
+    let picker = listed(&mut editor, &["bin"], true);
+    let asked = previews(&mut editor);
+    assert!(editor.preview_result(picker, asked[0].1, PathBuf::from("/w/bin"), message));
+    assert_eq!(
+        shown(&editor),
+        Some(("bin:1".to_owned(), "! binary file".to_owned()))
+    );
+}
+
+#[test]
+fn an_answer_for_a_closed_picker_is_dropped() {
+    let mut editor = roomy();
+    let picker = listed(&mut editor, &["a.rs"], true);
+    let asked = previews(&mut editor);
+    keys(&mut editor, "esc");
+    assert!(!editor.preview_result(picker, asked[0].1, PathBuf::from("/w/a.rs"), text("x")));
+}
+
+#[test]
+fn the_preview_scroll_resets_on_a_new_selection() {
+    let mut editor = roomy();
+    let body: String = (0..40).fold(String::new(), |mut body, n| {
+        let _ = writeln!(body, "line {n}");
+        body
+    });
+    open(&mut editor, "/w/a.rs", &body);
+    open(&mut editor, "/w/b.rs", &body);
+    keys(&mut editor, "space b");
+    let top = |editor: &Editor| match editor.picker_preview().map(|pane| pane.body) {
+        Some(PreviewBody::Text { top, .. }) => top,
+        _ => usize::MAX,
+    };
+    assert_eq!(top(&editor), 0);
+    keys(&mut editor, "S-down S-down");
+    assert_eq!(top(&editor), 2);
+    keys(&mut editor, "S-pagedown");
+    assert_eq!(top(&editor), 11);
+    keys(&mut editor, "S-pageup S-up S-up S-up S-up");
+    assert_eq!(top(&editor), 0);
+    keys(&mut editor, "S-down down");
+    assert_eq!(top(&editor), 0);
+    keys(&mut editor, "up");
+    assert_eq!(top(&editor), 1);
+}
+
+#[test]
+fn without_the_preview_nothing_is_read() {
+    let mut editor = roomy();
+    editor.set_picker_preview(false);
+    listed(&mut editor, &["a.rs"], true);
+    assert_eq!(previews(&mut editor), []);
+    assert!(editor.picker_preview().is_none());
+    keys(&mut editor, "A-p");
+    assert_eq!(previews(&mut editor).len(), 1);
+    keys(&mut editor, "A-p");
+    assert!(editor.picker_preview().is_none());
+    let mut narrow = crate::picker::editor();
+    narrow.set_picker_room(10, None);
+    listed(&mut narrow, &["a.rs"], true);
+    assert_eq!(previews(&mut narrow), []);
+}
+
+#[test]
+fn the_palette_previews_the_doc_and_projects_none() {
+    let mut editor = roomy();
+    keys(&mut editor, "space ?");
+    crate::picker::type_text(&mut editor, "command_palette");
+    crate::picker::answer(&mut editor);
+    assert_eq!(
+        shown(&editor),
+        Some((
+            "command_palette".to_owned(),
+            "Open the command palette.\n\nkeys: space ?".to_owned()
+        ))
+    );
+    keys(&mut editor, "esc space o");
+    assert!(editor.picker_preview().is_none());
+    assert!(!editor.picker_shows_preview());
+}

@@ -28,10 +28,22 @@ pub enum TabBarMode {
 }
 
 /// The settings that change only how the window is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
     pub line_numbers: LineNumbers,
     pub tab_bar: TabBarMode,
+    /// Whether the picker shows its keys in a row at the bottom.
+    pub picker_hints: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            line_numbers: LineNumbers::default(),
+            tab_bar: TabBarMode::default(),
+            picker_hints: true,
+        }
+    }
 }
 
 /// Where the panes drew the popups' anchors in this frame, for the
@@ -100,9 +112,10 @@ pub trait Component: fmt::Debug {
     ) {
     }
 
-    /// How many picker rows fit `area`, for `Editor::set_picker_height`,
-    /// if this component draws the picker.
-    fn picker_rows(&self, _area: Rect, _frame: &Frame<'_>) -> Option<usize> {
+    /// How many picker rows fit `area` and the preview pane's rows when
+    /// the box has room for it, for `Editor::set_picker_room`, if this
+    /// component draws the picker.
+    fn picker_rows(&self, _area: Rect, _frame: &Frame<'_>) -> Option<(usize, Option<usize>)> {
         None
     }
 

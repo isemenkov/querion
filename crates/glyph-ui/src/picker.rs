@@ -1,7 +1,11 @@
 use glyph_core::RopeSlice;
 use glyph_core::grapheme::{snap_to_grapheme_next, snap_to_grapheme_prev};
-use glyph_editor::{CommandEntry, Editor, Items, Target};
-use glyph_render::{ColorSpan, Layer, Rect, TextRun, TextSystem};
+use glyph_core::position::line_content_len;
+use glyph_editor::picker::{GAP, layout};
+use glyph_editor::{
+    Cell, CellChar, CellStyle, Cut, Editor, Item, Picker as Open, PreviewBody, PreviewPane,
+};
+use glyph_render::{ColorSpan, Layer, Rect, Rgba, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
@@ -13,19 +17,44 @@ const PROMPT: &str = "> ";
 const WIDTH_SHARE: f32 = 0.9;
 const MAX_CELLS: f32 = 120.0;
 const HEIGHT_SHARE: f32 = 0.7;
-const NAME_CELLS: usize = 32;
-const KEYS_CELLS: usize = 24;
-const GAP: &str = "  ";
+/// Box cells the preview needs beside the list.
+const PREVIEW_MIN_CELLS: usize = 80;
+/// The list's share of the box when the preview shows.
+const LIST_SHARE: f32 = 0.45;
+const MARK: &str = "● ";
+const UNMARKED: &str = "  ";
+const SEPARATOR: f32 = 1.0;
+/// The fewest cells the preview's line numbers take.
+const NUMBER_CELLS: usize = 3;
+
+/// Where the parts of the picker box go in one frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Geometry {
+    frame_box: Rect,
+    /// The list rows' area, under the input row.
+    list: Rect,
+    /// The preview pane, its title row first, when it shows.
+    preview: Option<Rect>,
+    /// The hint row, when shown.
+    hints: Option<Rect>,
+    rows: usize,
+    /// Cells a list row has room for.
+    room: usize,
+}
 
 /// The open picker in a box centered over the panes: the query after
-/// `> ` with a bar caret and `<matched>/<total>` on the right, `…` after
-/// it while the list may still change, then the rows, the selected one on
-/// the selection color and matched chars in `picker-match`. A label
-/// wider than its row is cut from the left after a `…`. A command row is
-/// a name column as wide as the longest name (at most `NAME_CELLS`), a
-/// keys column as wide as the longest keys (at most `KEYS_CELLS`) and the
-/// doc in what is left, cells too wide for their column cut at the right
-/// with `…`; keys and doc in the status text color.
+/// `> ` with a bar caret and `<matched>/<total>` on the right (`<n>
+/// marked · ` before it while rows are marked), `…` after it while the
+/// list may still change, then the rows, the selected one on the
+/// selection color. Rows are cells in the kind's columns, a gap between
+/// them, cut with `…` on the column's side; matched chars in
+/// `picker-match`, other cells in their style's color. In a kind with
+/// marks every row starts with two cells, `●` in `picker-match` when
+/// marked. With the preview on and room for it (80 cells of box) the list
+/// takes the left 45 % and the selected row's preview the right of a
+/// separator: a title row, then line numbers and text with its colors,
+/// the row's line on the current line color and its range on the search
+/// hit color. The hint row lists the kind's keys at the bottom.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Picker;
 
@@ -47,22 +76,23 @@ impl Picker {
         )
     }
 
-    /// Whole rows that fit under the input row.
+    /// Whole rows that fit under the input row, the hint row left out.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn rows(frame_box: Rect, line_height: f32) -> usize {
+    fn rows(frame_box: Rect, line_height: f32, hints: bool) -> usize {
         if line_height <= 0.0 {
             return 0;
         }
-        ((frame_box.height - 2.0 * PADDING.1 - line_height) / line_height)
+        let rows = ((frame_box.height - 2.0 * PADDING.1 - line_height) / line_height)
             .floor()
-            .max(0.0) as usize
+            .max(0.0) as usize;
+        rows.saturating_sub(usize::from(hints && rows > 1))
     }
 
-    /// The cells a row has room for.
+    /// The cells `width` has room for inside the padding.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn room(frame_box: Rect, frame: &Frame<'_>) -> usize {
+    fn cells(width: f32, frame: &Frame<'_>) -> usize {
         if frame.cell_width > 0.0 {
-            ((frame_box.width - 2.0 * PADDING.0) / frame.cell_width)
+            ((width - 2.0 * PADDING.0) / frame.cell_width)
                 .floor()
                 .max(1.0) as usize
         } else {
@@ -70,100 +100,46 @@ impl Picker {
         }
     }
 
-    /// The name and keys column widths of the command items.
-    fn columns(items: &Items) -> (usize, usize) {
-        let (name, keys) = items
-            .iter()
-            .filter_map(|item| match &item.target {
-                Target::Command(entry) => {
-                    Some((item.label.chars().count(), entry.keys.chars().count()))
-                }
-                Target::Path(_)
-                | Target::Document(_)
-                | Target::Spot(_)
-                | Target::Project(_)
-                | Target::Action { .. } => None,
-            })
-            .fold((0, 0), |(name, keys), (n, k)| (name.max(n), keys.max(k)));
-        (name.min(NAME_CELLS), keys.min(KEYS_CELLS))
-    }
-
-    /// The row's label as drawn and the spans of its matched chars.
-    fn label(
-        label: &str,
-        indices: &[u32],
-        room: usize,
-        frame: &Frame<'_>,
-    ) -> (String, Vec<ColorSpan>) {
-        let len = label.chars().count();
-        let (shown, cut) = if len > room {
-            let cut = snap_to_grapheme_next(RopeSlice::from(label), len - (room - 1));
-            let rest: String = label.chars().skip(cut).collect();
-            (format!("…{rest}"), Some(cut))
+    /// The parts of the box; the preview shows when `preview` and the box
+    /// is wide enough.
+    #[allow(clippy::cast_precision_loss)]
+    fn geometry(area: Rect, frame: &Frame<'_>, preview: bool) -> Geometry {
+        let frame_box = Self::frame_box(area, frame);
+        let hints = frame.options.picker_hints;
+        let rows = Self::rows(frame_box, frame.line_height, hints);
+        let top = frame_box.y + PADDING.1 + frame.line_height;
+        let height = rows as f32 * frame.line_height;
+        let wide = Self::cells(frame_box.width, frame) >= PREVIEW_MIN_CELLS;
+        let (list_width, preview) = if preview && wide && frame.cell_width > 0.0 {
+            let inner = Self::cells(frame_box.width, frame);
+            let list_cells = (inner as f32 * LIST_SHARE).floor();
+            let list_width = list_cells * frame.cell_width + 2.0 * PADDING.0;
+            let x = frame_box.x + list_width + frame.cell_width;
+            let rect = Rect::new(x, top, (frame_box.x + frame_box.width - x).max(0.0), height);
+            (list_width, Some(rect))
         } else {
-            (label.to_owned(), None)
+            (frame_box.width, None)
         };
-        let wanted: Vec<usize> = indices
-            .iter()
-            .filter_map(|&index| {
-                let index = index as usize;
-                match cut {
-                    Some(cut) => index.checked_sub(cut).map(|n| n + 1),
-                    None => Some(index),
-                }
-            })
-            .collect();
-        let spans = shown
-            .char_indices()
-            .enumerate()
-            .filter(|(n, _)| wanted.binary_search(n).is_ok())
-            .map(|(_, (byte, c))| ColorSpan {
-                bytes: byte..byte + c.len_utf8(),
-                color: frame.theme.picker_match,
-            })
-            .collect();
-        (shown, spans)
+        let hints = (hints && rows > 0).then(|| {
+            Rect::new(
+                frame_box.x,
+                top + height,
+                frame_box.width,
+                frame.line_height,
+            )
+        });
+        Geometry {
+            frame_box,
+            list: Rect::new(frame_box.x, top, list_width, height),
+            preview,
+            hints,
+            rows,
+            room: Self::cells(list_width, frame),
+        }
     }
 
-    /// A command row: name, keys and doc in their columns, trailing
-    /// spaces cut.
-    fn command_row(
-        label: &str,
-        entry: &CommandEntry,
-        indices: &[u32],
-        (name_cells, keys_cells): (usize, usize),
-        room: usize,
-        frame: &Frame<'_>,
-    ) -> (String, Vec<ColorSpan>) {
-        let (name, kept) = cut_right(label, name_cells);
-        let mut spans: Vec<ColorSpan> = name
-            .char_indices()
-            .enumerate()
-            .filter(|(n, _)| {
-                *n < kept && u32::try_from(*n).is_ok_and(|n| indices.binary_search(&n).is_ok())
-            })
-            .map(|(_, (byte, c))| ColorSpan {
-                bytes: byte..byte + c.len_utf8(),
-                color: frame.theme.picker_match,
-            })
-            .collect();
-        let mut row = pad(name, name_cells);
-        row.push_str(GAP);
-        let rest = row.len();
-        row.push_str(&pad(cut_right(&entry.keys, keys_cells).0, keys_cells));
-        row.push_str(GAP);
-        let used = name_cells + keys_cells + 2 * GAP.len();
-        if let Some(doc_cells) = room.checked_sub(used).filter(|&cells| cells > 0) {
-            row.push_str(&cut_right(entry.doc, doc_cells).0);
-        }
-        row.truncate(row.trim_end().len());
-        if row.len() > rest {
-            spans.push(ColorSpan {
-                bytes: rest..row.len(),
-                color: frame.theme.status_foreground,
-            });
-        }
-        (row, spans)
+    fn geometry_for(editor: &Editor, area: Rect, frame: &Frame<'_>) -> Geometry {
+        Self::geometry(area, frame, editor.picker_shows_preview())
     }
 
     /// The query's caret bar, before clipping.
@@ -184,6 +160,100 @@ impl Picker {
             frame.line_height,
         ))
     }
+
+    fn count(picker: &Open) -> String {
+        let stale = if picker.is_stale() { "…" } else { "" };
+        let marked = match picker.marked_count() {
+            0 => String::new(),
+            n => format!("{n} marked · "),
+        };
+        format!(
+            "{marked}{}/{}{stale}",
+            picker.matched(),
+            picker.items().len()
+        )
+    }
+
+    /// The preview's lines: the title, then the body's.
+    fn preview_lines(
+        pane: &PreviewPane<'_>,
+        rows: usize,
+        cells: usize,
+        frame: &Frame<'_>,
+        lines: &mut Lines,
+        index: &mut usize,
+    ) {
+        lines.push(*index, &pane.title);
+        *index += 1;
+        let body = rows.saturating_sub(1);
+        match &pane.body {
+            PreviewBody::Text {
+                text, top, line, ..
+            } => {
+                let text_slice = text.slice(..);
+                let end = top.saturating_add(body).min(text_slice.len_lines());
+                let numbers = number_cells(end);
+                let spans = pane.body.highlights(*top..end);
+                let mut next = 0;
+                for n in *top..end {
+                    let start = text_slice.line_to_char(n);
+                    let len = line_content_len(text_slice, n)
+                        .unwrap_or_default()
+                        .min(cells);
+                    let slice = text_slice.slice(start..start + len);
+                    let from = text_slice.char_to_byte(start);
+                    let to = from + slice.len_bytes();
+                    let number = format!("{:>numbers$} ", n + 1);
+                    let shift = number.len();
+                    let mut shown = number;
+                    for chunk in slice.chunks() {
+                        shown.push_str(chunk);
+                    }
+                    let mut colors = vec![ColorSpan {
+                        bytes: 0..shift - 1,
+                        color: if n == *line {
+                            frame.theme.line_number_current
+                        } else {
+                            frame.theme.line_number
+                        },
+                    }];
+                    while spans.get(next).is_some_and(|span| span.bytes.end <= from) {
+                        next += 1;
+                    }
+                    colors.extend(
+                        spans[next..]
+                            .iter()
+                            .take_while(|span| span.bytes.start < to)
+                            .filter_map(|span| {
+                                let color = frame.theme.syntax_color(span.highlight.name())?;
+                                let bytes = span.bytes.start.max(from) - from + shift
+                                    ..span.bytes.end.min(to) - from + shift;
+                                (!bytes.is_empty()).then_some(ColorSpan { bytes, color })
+                            }),
+                    );
+                    lines.push_colored(*index, RopeSlice::from(shown.as_str()), colors);
+                    *index += 1;
+                }
+            }
+            PreviewBody::Plain(text) => {
+                for line in text.lines().take(body) {
+                    let (shown, _) = cut_right(line, cells);
+                    lines.push(*index, &shown);
+                    *index += 1;
+                }
+            }
+            PreviewBody::Message(message) => {
+                lines.push(*index, message);
+                *index += 1;
+            }
+            PreviewBody::Loading => {}
+        }
+    }
+}
+
+/// The cells of the preview's line numbers up to `end`.
+fn number_cells(end: usize) -> usize {
+    (end.max(1).ilog10() as usize + 1).max(NUMBER_CELLS)
 }
 
 impl Component for Picker {
@@ -199,50 +269,70 @@ impl Component for Picker {
         _text: &TextSystem,
         point: (f32, f32),
     ) -> Option<Hit> {
-        (editor.picker().is_some() && contains(Self::frame_box(area, frame), point))
-            .then_some(Hit::Picker)
+        let picker = editor.picker()?;
+        let geometry = Self::geometry_for(editor, area, frame);
+        if !contains(geometry.frame_box, point) {
+            return None;
+        }
+        if geometry.preview.is_some_and(|rect| contains(rect, point)) {
+            return Some(Hit::PickerPreview);
+        }
+        let row = contains(geometry.list, point)
+            .then(|| row_at(geometry.list, frame.line_height, point.1))
+            .flatten()
+            .filter(|&row| picker.scroll() + row < picker.len());
+        Some(Hit::Picker { row })
     }
 
-    fn picker_rows(&self, area: Rect, frame: &Frame<'_>) -> Option<usize> {
-        Some(Self::rows(Self::frame_box(area, frame), frame.line_height))
+    fn picker_rows(&self, area: Rect, frame: &Frame<'_>) -> Option<(usize, Option<usize>)> {
+        let geometry = Self::geometry(area, frame, true);
+        Some((
+            geometry.rows,
+            geometry.preview.map(|_| geometry.rows.saturating_sub(1)),
+        ))
     }
 
     fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
         let Some(picker) = editor.picker() else {
             return;
         };
-        let frame_box = Self::frame_box(area, frame);
-        if is_empty(frame_box) {
+        let geometry = Self::geometry_for(editor, area, frame);
+        if is_empty(geometry.frame_box) {
             return;
         }
         lines.push(0, &format!("{PROMPT}{}", picker.query()));
-        let stale = if picker.is_stale() { "…" } else { "" };
-        lines.push(
-            1,
-            &format!("{}/{}{stale}", picker.matched(), picker.items().len()),
-        );
-        let rows = Self::rows(frame_box, frame.line_height);
-        let room = Self::room(frame_box, frame);
-        let columns = Self::columns(picker.items());
-        for n in picker.scroll()..picker.scroll().saturating_add(rows).min(picker.len()) {
+        lines.push(1, &Self::count(picker));
+        let marks = picker.kind().marks();
+        let room = geometry
+            .room
+            .saturating_sub(if marks { MARK.chars().count() } else { 0 });
+        let widths = layout(picker.kind().columns(), picker.widths(), room);
+        let end = picker
+            .scroll()
+            .saturating_add(geometry.rows)
+            .min(picker.len());
+        for n in picker.scroll()..end {
             let Some((item, indices)) = picker.row(n) else {
                 continue;
             };
-            let (shown, spans) = match &item.target {
-                Target::Command(entry) => {
-                    Self::command_row(&item.label, entry, indices, columns, room, frame)
-                }
-                Target::Path(_)
-                | Target::Document(_)
-                | Target::Spot(_)
-                | Target::Project(_)
-                | Target::Action { .. } => Self::label(&item.label, indices, room, frame),
-            };
+            let marked = picker.item_of(n).is_some_and(|item| picker.is_marked(item));
+            let (shown, spans) = row_text(item, indices, &widths, picker, marks, marked, frame);
             lines.push_colored(n, RopeSlice::from(shown.as_str()), spans);
+        }
+        let mut index = 0;
+        if geometry.hints.is_some() {
+            let hints = picker.kind().hints();
+            let room = Picker::cells(geometry.frame_box.width, frame);
+            lines.push(index, &cut_right(&hints, room).0);
+            index += 1;
+        }
+        if let (Some(rect), Some(pane)) = (geometry.preview, editor.picker_preview()) {
+            let cells = Picker::cells(rect.width + 2.0 * PADDING.0, frame);
+            Self::preview_lines(&pane, geometry.rows, cells, frame, lines, &mut index);
         }
     }
 
-    #[allow(clippy::cast_precision_loss)]
+    #[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
     fn render(
         &self,
         editor: &Editor,
@@ -254,7 +344,8 @@ impl Component for Picker {
         let Some(picker) = editor.picker() else {
             return;
         };
-        let frame_box = Self::frame_box(area, frame);
+        let geometry = Self::geometry_for(editor, area, frame);
+        let frame_box = geometry.frame_box;
         if is_empty(frame_box) || shaped.len() < 2 {
             return;
         }
@@ -266,7 +357,6 @@ impl Component for Picker {
         );
         let first = shaped.lines().start;
         let y = frame_box.y + PADDING.1;
-        let rows_y = y + frame.line_height;
         let count_width = shaped.get(1).map_or(0.0, |line| line.width());
         let count_x = frame_box.x + frame_box.width - PADDING.0 - count_width;
         let input_clip = Rect::new(
@@ -287,15 +377,20 @@ impl Component for Picker {
             clip: frame_box,
             color: frame.theme.status_foreground,
         });
-        let shown = shaped.len() - 2;
+        let list_clip = clipped(geometry.list, frame_box).unwrap_or(geometry.list);
+        let shown = picker
+            .len()
+            .saturating_sub(picker.scroll())
+            .min(geometry.rows)
+            .min(shaped.len() - 2);
         if let Some(selected) = picker.selected()
             && let Some(n) = selected.checked_sub(picker.scroll())
             && n < shown
         {
             let rect = Rect::new(
                 frame_box.x,
-                rows_y + n as f32 * frame.line_height,
-                frame_box.width,
+                geometry.list.y + n as f32 * frame.line_height,
+                geometry.list.width,
                 frame.line_height,
             );
             push_clipped(&mut layer.under, rect, frame.theme.selection, frame_box);
@@ -303,10 +398,115 @@ impl Component for Picker {
         if shown > 0 {
             layer.text.push(TextRun {
                 lines: first + 2..first + 2 + shown,
-                origin: (frame_box.x + PADDING.0, rows_y),
-                clip: frame_box,
+                origin: (frame_box.x + PADDING.0, geometry.list.y),
+                clip: list_clip,
                 color: frame.theme.foreground,
             });
+        }
+        let mut next = first + 2 + shown;
+        if let Some(rect) = geometry.hints
+            && next < shaped.lines().end
+        {
+            layer.text.push(TextRun {
+                lines: next..next + 1,
+                origin: (frame_box.x + PADDING.0, rect.y),
+                clip: frame_box,
+                color: frame.theme.status_foreground,
+            });
+            next += 1;
+        }
+        if let (Some(rect), Some(pane)) = (geometry.preview, editor.picker_preview()) {
+            let separator = Rect::new(
+                rect.x - frame.cell_width / 2.0 - SEPARATOR / 2.0,
+                rect.y,
+                SEPARATOR,
+                rect.height,
+            );
+            push_clipped(
+                &mut layer.under,
+                separator,
+                frame.theme.separator,
+                frame_box,
+            );
+            let clip = clipped(rect, frame_box).unwrap_or(rect);
+            let origin = (rect.x + PADDING.0, rect.y);
+            let end = shaped.lines().end;
+            if next < end {
+                layer.text.push(TextRun {
+                    lines: next..next + 1,
+                    origin,
+                    clip,
+                    color: frame.theme.status_foreground,
+                });
+            }
+            let body = (next + 1).min(end)..end;
+            let body_y = rect.y + frame.line_height;
+            if let PreviewBody::Text {
+                text,
+                top,
+                line,
+                range,
+                ..
+            } = &pane.body
+            {
+                let numbers = number_cells(top.saturating_add(body.len()));
+                let shift = numbers + 1;
+                if let Some(n) = line.checked_sub(*top)
+                    && n < body.len()
+                {
+                    let row = Rect::new(
+                        rect.x,
+                        body_y + n as f32 * frame.line_height,
+                        rect.width,
+                        frame.line_height,
+                    );
+                    push_clipped(&mut layer.under, row, frame.theme.current_line, clip);
+                }
+                if let Some(range) = range {
+                    let text = text.slice(..);
+                    for (k, n) in (*top..top + body.len()).enumerate() {
+                        let start = text.line_to_char(n);
+                        let len = line_content_len(text, n).unwrap_or_default();
+                        let from = range.start.max(start);
+                        let to = range.end.min(start + len + 1);
+                        if from >= to {
+                            continue;
+                        }
+                        let Some(shaped_line) = shaped.get(body.start - shaped.lines().start + k)
+                        else {
+                            continue;
+                        };
+                        let carets = shaped_line.carets();
+                        let x0 = carets.x(shift + from - start);
+                        let x1 = if to > start + len {
+                            carets.x(shift + len) + frame.cell_width
+                        } else {
+                            carets.x(shift + to - start)
+                        };
+                        let hit = Rect::new(
+                            origin.0 + x0,
+                            body_y + k as f32 * frame.line_height,
+                            (x1 - x0).max(0.0),
+                            frame.line_height,
+                        );
+                        push_clipped(&mut layer.under, hit, frame.theme.search_hit, clip);
+                    }
+                }
+            }
+            if !body.is_empty() {
+                let color = match pane.body {
+                    PreviewBody::Message(_) => frame.theme.status_foreground,
+                    PreviewBody::Text { .. } | PreviewBody::Plain(_) | PreviewBody::Loading => {
+                        frame.theme.foreground
+                    }
+                };
+                layer.text.push(TextRun {
+                    lines: body,
+                    origin: (origin.0, body_y),
+                    clip,
+                    color,
+                });
+            }
         }
         if frame.cursor_visible
             && let Some(bar) = Self::caret_rect(editor, area, frame, shaped)
@@ -330,6 +530,129 @@ impl Component for Picker {
     }
 }
 
+/// The list row under `y`, from the top of the rows shown.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn row_at(list: Rect, line_height: f32, y: f32) -> Option<usize> {
+    if line_height <= 0.0 || y < list.y {
+        return None;
+    }
+    Some(((y - list.y) / line_height).floor() as usize)
+}
+
+const fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
+    match style {
+        CellStyle::Normal => None,
+        CellStyle::Dim => Some(frame.theme.status_foreground),
+        CellStyle::Modified | CellStyle::Warning => Some(frame.theme.warning),
+        CellStyle::Error => Some(frame.theme.error),
+        CellStyle::Info => Some(frame.theme.info),
+        CellStyle::Hint => Some(frame.theme.hint),
+        CellStyle::Mark => Some(frame.theme.mark),
+    }
+}
+
+/// A row as drawn: the mark cells, then each shown column's cell cut and
+/// padded to its width with the gap between, trailing spaces cut; one
+/// color per char, matched chars in `picker-match`.
+fn row_text(
+    item: &Item,
+    indices: &[CellChar],
+    widths: &[usize],
+    picker: &Open,
+    marks: bool,
+    marked: bool,
+    frame: &Frame<'_>,
+) -> (String, Vec<ColorSpan>) {
+    let columns = picker.kind().columns();
+    let mut shown = String::new();
+    let mut colors: Vec<(usize, usize, Rgba)> = Vec::new();
+    if marks {
+        let start = shown.len();
+        shown.push_str(if marked { MARK } else { UNMARKED });
+        if marked {
+            colors.push((
+                start,
+                start + MARK.trim_end().len(),
+                frame.theme.picker_match,
+            ));
+        }
+    }
+    let last = widths.iter().rposition(|&width| width > 0);
+    let mut first = true;
+    for (n, (&width, column)) in widths.iter().zip(columns).enumerate() {
+        if width == 0 {
+            continue;
+        }
+        if !first {
+            shown.push_str(GAP);
+        }
+        first = false;
+        let empty = Cell::styled("", CellStyle::Normal);
+        let cell = item.cells.get(n).unwrap_or(&empty);
+        let (text, offset) = match column.cut {
+            Cut::Left => cut_left(&cell.text, width),
+            Cut::Right => {
+                let (text, _) = cut_right(&cell.text, width);
+                (text, 0)
+            }
+        };
+        let style = style_color(cell.style, frame);
+        let matched: Vec<usize> = indices
+            .iter()
+            .filter(|at| at.cell == n)
+            .filter_map(|at| (at.index + 1).checked_sub(offset))
+            .collect();
+        let kept = text.chars().count();
+        for (k, (byte, c)) in text.char_indices().enumerate() {
+            let bytes = shown.len() + byte..shown.len() + byte + c.len_utf8();
+            let color = if c != '…' && matched.contains(&(k + 1)) {
+                Some(frame.theme.picker_match)
+            } else {
+                style
+            };
+            if let Some(color) = color {
+                match colors.last_mut() {
+                    Some((_, end, last)) if *end == bytes.start && *last == color => {
+                        *end = bytes.end;
+                    }
+                    _ => colors.push((bytes.start, bytes.end, color)),
+                }
+            }
+        }
+        shown.push_str(&text);
+        if Some(n) != last {
+            shown.extend(std::iter::repeat_n(' ', width.saturating_sub(kept)));
+        }
+    }
+    shown.truncate(shown.trim_end().len());
+    let len = shown.len();
+    let spans = colors
+        .into_iter()
+        .filter(|(start, _, _)| *start < len)
+        .map(|(start, end, color)| ColorSpan {
+            bytes: start..end.min(len),
+            color,
+        })
+        .collect();
+    (shown, spans)
+}
+
+/// `text` in at most `cells` chars, cut at the left after a `…`, and how
+/// many chars of `text` the shown chars start after, the `…` counted as
+/// one of them.
+fn cut_left(text: &str, cells: usize) -> (String, usize) {
+    let len = text.chars().count();
+    if len <= cells {
+        return (text.to_owned(), 0);
+    }
+    if cells == 0 {
+        return (String::new(), len);
+    }
+    let cut = snap_to_grapheme_next(RopeSlice::from(text), len - (cells - 1));
+    let rest: String = text.chars().skip(cut).collect();
+    (format!("…{rest}"), cut - 1)
+}
+
 /// `text` in at most `cells` chars, cut at the right with `…`, and how
 /// many of its chars are kept.
 fn cut_right(text: &str, cells: usize) -> (String, usize) {
@@ -346,24 +669,20 @@ fn cut_right(text: &str, cells: usize) -> (String, usize) {
     (shown, kept)
 }
 
-fn pad(mut text: String, cells: usize) -> String {
-    let len = text.chars().count();
-    text.extend(std::iter::repeat_n(' ', cells.saturating_sub(len)));
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn rows_fit_under_the_input_row() {
+    fn rows_fit_under_the_input_row_and_over_the_hints() {
         let frame_box = |height| Rect::new(0.0, 0.0, 100.0, height);
-        assert_eq!(Picker::rows(frame_box(0.0), 20.0), 0);
-        assert_eq!(Picker::rows(frame_box(47.9), 20.0), 0);
-        assert_eq!(Picker::rows(frame_box(48.0), 20.0), 1);
-        assert_eq!(Picker::rows(frame_box(68.0), 20.0), 2);
-        assert_eq!(Picker::rows(frame_box(68.0), 0.0), 0);
+        assert_eq!(Picker::rows(frame_box(0.0), 20.0, false), 0);
+        assert_eq!(Picker::rows(frame_box(47.9), 20.0, false), 0);
+        assert_eq!(Picker::rows(frame_box(48.0), 20.0, false), 1);
+        assert_eq!(Picker::rows(frame_box(48.0), 20.0, true), 1);
+        assert_eq!(Picker::rows(frame_box(68.0), 20.0, false), 2);
+        assert_eq!(Picker::rows(frame_box(68.0), 20.0, true), 1);
+        assert_eq!(Picker::rows(frame_box(68.0), 0.0, false), 0);
     }
 
     #[test]
@@ -373,7 +692,24 @@ mod tests {
         assert_eq!(cut_right("abcd", 1), ("…".to_owned(), 0));
         assert_eq!(cut_right("abcd", 0), (String::new(), 0));
         assert_eq!(cut_right("ae\u{301}x", 3), ("a…".to_owned(), 1));
-        assert_eq!(pad("ab".to_owned(), 4), "ab  ");
-        assert_eq!(pad("abc".to_owned(), 2), "abc");
+    }
+
+    #[test]
+    fn cells_are_cut_at_the_left() {
+        assert_eq!(cut_left("abc", 3), ("abc".to_owned(), 0));
+        assert_eq!(cut_left("abcdef", 4), ("…def".to_owned(), 2));
+        assert_eq!(cut_left("abcd", 0), (String::new(), 4));
+        assert_eq!(cut_left("abe\u{301}x", 3), ("…x".to_owned(), 3));
+    }
+
+    #[test]
+    fn rows_under_a_point() {
+        let list = Rect::new(0.0, 10.0, 100.0, 60.0);
+        assert_eq!(row_at(list, 20.0, 5.0), None);
+        assert_eq!(row_at(list, 20.0, 10.0), Some(0));
+        assert_eq!(row_at(list, 20.0, 49.9), Some(1));
+        assert_eq!(row_at(list, 0.0, 30.0), None);
+        assert_eq!(number_cells(9), 3);
+        assert_eq!(number_cells(12_345), 5);
     }
 }

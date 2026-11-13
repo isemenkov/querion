@@ -17,7 +17,7 @@ use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::format::FormatAsk;
 use crate::jump::{Spot, Where};
-use crate::picker::{Item, PickerKind, Target};
+use crate::picker::{Cell, CellStyle, Item, PickerKind, Target};
 use crate::popup::ServerFeatures;
 use crate::request::Request;
 use crate::sync;
@@ -413,9 +413,11 @@ impl Editor {
             _ => {
                 let items = locations
                     .iter()
-                    .map(|location| Item {
-                        label: self.location_label(location),
-                        target: Target::Spot(self.location_spot(location)),
+                    .map(|location| {
+                        Item::new(
+                            self.location_cells(location),
+                            Target::Spot(self.location_spot(location)),
+                        )
                     })
                     .collect();
                 self.open_location_picker(kind.title(), items);
@@ -428,20 +430,18 @@ impl Editor {
         self.open_picker(PickerKind::Locations { title }, items, false);
     }
 
-    /// `<name>:<line>:<column>  <line text>`, one-based, or
-    /// `<name>:<line>` when only the line is known.
-    pub(crate) fn location_label(&self, location: &Location) -> String {
+    /// The place `<name>:<line>:<column>` and the line's text, one-based,
+    /// or `<name>:<line>` when only the line is known.
+    pub(crate) fn location_cells(&self, location: &Location) -> [Cell; 2] {
         let name = self.relative(&location.path);
-        match &location.text {
-            Some(text) => format!(
-                "{name}:{}:{}  {text}",
-                location.line + 1,
-                location.column + 1
-            )
-            .trim_end()
-            .to_owned(),
-            None => format!("{name}:{}", location.line + 1),
-        }
+        let (place, text) = match &location.text {
+            Some(text) => (
+                format!("{name}:{}:{}", location.line + 1, location.column + 1),
+                text.trim().to_owned(),
+            ),
+            None => (format!("{name}:{}", location.line + 1), String::new()),
+        };
+        [Cell::matched(place), Cell::new(text, CellStyle::Dim, true)]
     }
 
     /// The spot a location jumps to: in its document while it is open,

@@ -341,6 +341,10 @@ pub struct Config {
     pub auto_format: bool,
     pub line_numbers: LineNumbers,
     pub tab_bar: TabBar,
+    /// Whether pickers show the selected row's preview beside the list.
+    pub picker_preview: bool,
+    /// Whether pickers show their keys in a row at the bottom.
+    pub picker_hints: bool,
     /// The theme file's name, without `.toml`.
     pub theme: String,
     pub colors: Colors,
@@ -366,6 +370,8 @@ impl Config {
             auto_format: false,
             line_numbers: LineNumbers::Absolute,
             tab_bar: TabBar::Multiple,
+            picker_preview: true,
+            picker_hints: true,
             theme: DEFAULT_THEME.to_owned(),
             colors: Colors::default(),
             experimental: Experiments::default(),
@@ -398,6 +404,8 @@ pub struct UserConfig {
     pub auto_format: Option<bool>,
     pub line_numbers: Option<LineNumbers>,
     pub tab_bar: Option<TabBar>,
+    pub picker_preview: Option<bool>,
+    pub picker_hints: Option<bool>,
     pub theme: Option<String>,
     pub colors: Option<UserColors>,
     /// Unlike every other table, unknown names in it are warnings.
@@ -533,6 +541,8 @@ impl UserConfig {
             auto_format: self.auto_format.unwrap_or(below.auto_format),
             line_numbers: self.line_numbers.unwrap_or(below.line_numbers),
             tab_bar: self.tab_bar.unwrap_or(below.tab_bar),
+            picker_preview: self.picker_preview.unwrap_or(below.picker_preview),
+            picker_hints: self.picker_hints.unwrap_or(below.picker_hints),
             theme: self.theme.clone().unwrap_or_else(|| below.theme.clone()),
             colors: self
                 .colors
@@ -606,7 +616,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `auto-format`, `line-numbers`, `tab-bar`, `theme`, `colors`, `experimental`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `theme`, `colors`, `experimental`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -1136,6 +1146,26 @@ mod tests {
                 Err(format!("{FILE}:1: {error}"))
             );
         }
+    }
+
+    #[test]
+    fn picker_preview_and_hints_can_be_turned_off() {
+        let defaults = Config::defaults();
+        assert!(defaults.picker_preview && defaults.picker_hints);
+        let user = parse("picker-preview = false\npicker-hints = false\n");
+        assert_eq!(
+            user.map(|user| {
+                let config = user.apply(&defaults);
+                (config.picker_preview, config.picker_hints)
+            }),
+            Ok((false, false))
+        );
+        assert_eq!(
+            parse("picker-hints = \"no\"\n"),
+            Err(format!(
+                "{FILE}:1: picker-hints: invalid type: string \"no\", expected a boolean"
+            ))
+        );
     }
 
     #[test]

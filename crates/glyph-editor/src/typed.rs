@@ -40,7 +40,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 17] = [
+const TYPED: [TypedCommand; 18] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -194,6 +194,15 @@ const TYPED: [TypedCommand; 17] = [
         delimited: false,
         run: buffer_close,
     },
+    TypedCommand {
+        name: "picker-resume",
+        aliases: &[],
+        doc: "Open the last closed picker again with its query, selection and marks.",
+        args: ArgKind::None,
+        bang: false,
+        delimited: false,
+        run: picker_resume,
+    },
 ];
 
 /// In table order.
@@ -310,6 +319,12 @@ fn write_all(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
 #[allow(clippy::unnecessary_wraps)]
 fn format(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().format_focused(false);
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn picker_resume(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().resume_picker();
     Ok(())
 }
 
