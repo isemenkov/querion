@@ -560,33 +560,36 @@ fn open_below(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 
 /// A line break at each of `positions`, one per range, indented as
 /// `indent::line_break` says, as one transaction; each range becomes the
-/// gap on its new line.
+/// gap on its new line. A break reaches from the end of the one before
+/// to the next cursor at most, so cursors sharing a gap each get theirs.
 fn line_breaks(ctx: &mut Context<'_>, positions: &[usize]) -> Result<(), EditorError> {
     let doc = ctx.document();
     let pairs = ctx.editor().pairs_of(doc);
     let mut sorted = positions.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
-    let breaks: Vec<(usize, Edit, usize)> = sorted
-        .into_iter()
-        .map(|pos| {
-            let (edit, before) = indent::line_break(doc, pos, pairs);
-            (pos, edit, before)
-        })
-        .collect();
-    let changes = ChangeSet::from_edits(
-        doc.text().len_chars(),
-        breaks.iter().map(|(_, edit, _)| edit.clone()),
-    )?;
+    let len = doc.text().len_chars();
+    let mut start = 0;
+    let mut removed = 0;
+    let mut added = 0;
+    let mut edits = Vec::with_capacity(sorted.len());
+    let mut places = Vec::with_capacity(sorted.len());
+    for (idx, &pos) in sorted.iter().enumerate() {
+        let end = sorted.get(idx + 1).copied().unwrap_or(len);
+        let (edit, before) = indent::line_break(doc, pos, start..end, pairs);
+        places.push((pos, edit.from - removed + added + before));
+        start = edit.to;
+        removed += edit.to - edit.from;
+        added += edit.text.as_deref().map_or(0, |text| text.chars().count());
+        edits.push(edit);
+    }
+    let changes = ChangeSet::from_edits(len, edits)?;
     let mut ranges = positions.iter();
     let selection = ctx.selection().transform(|_| {
         let pos = ranges.next().copied().unwrap_or_default();
-        let place = breaks
-            .binary_search_by_key(&pos, |&(at, _, _)| at)
-            .map_or(pos, |idx| {
-                let (_, edit, before) = &breaks[idx];
-                changes.map_pos(edit.from, Assoc::Before) + before
-            });
+        let place = places
+            .binary_search_by_key(&pos, |&(at, _)| at)
+            .map_or(pos, |idx| places[idx].1);
         Range::point(place)
     });
     let tx = Transaction::new(changes).with_selection(selection);

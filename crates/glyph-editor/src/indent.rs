@@ -2,6 +2,8 @@
 //! its text, and the line break `ret` and `o` insert, indented from the
 //! syntax tree or copied from the cursor's line.
 
+use std::ops::Range;
+
 use glyph_core::{Edit, RopeSlice};
 
 use crate::cursor;
@@ -99,12 +101,19 @@ pub(crate) fn leading_whitespace(text: RopeSlice<'_>, line: usize, upto: usize) 
 /// spaces and tabs right after `pos` are dropped. A closing delimiter
 /// right after the cursor moves to a line of its own; without a tree,
 /// one of `pairs` does when its opener is right before the cursor, and
-/// the cursor's line goes one unit deeper.
-pub(crate) fn line_break(doc: &Document, pos: usize, pairs: &[(char, char)]) -> (Edit, usize) {
+/// the cursor's line goes one unit deeper. The edit stays inside `room`,
+/// which holds `pos`, so breaks at other cursors keep theirs; a closer
+/// at the end of `room` is left to the break there.
+pub(crate) fn line_break(
+    doc: &Document,
+    pos: usize,
+    room: Range<usize>,
+    pairs: &[(char, char)],
+) -> (Edit, usize) {
     let text = doc.text().slice(..);
     let ending = doc.line_ending().as_str();
     let mut end = pos;
-    while end < text.len_chars() && matches!(text.char(end), ' ' | '\t') {
+    while end < room.end && matches!(text.char(end), ' ' | '\t') {
         end += 1;
     }
     let found = doc.syntax().and_then(|syntax| {
@@ -115,7 +124,7 @@ pub(crate) fn line_break(doc: &Document, pos: usize, pairs: &[(char, char)]) -> 
         let line = cursor::line_of(text, pos);
         let base = leading_whitespace(text, line, pos);
         inserted.push_str(&base);
-        let Some((start, end)) = pairs::between(text, pos, pairs) else {
+        let Some((start, end)) = pairs::between(text, pos, room, pairs) else {
             let before = inserted.chars().count();
             return (Edit::replace(pos, end, inserted), before);
         };
@@ -131,7 +140,7 @@ pub(crate) fn line_break(doc: &Document, pos: usize, pairs: &[(char, char)]) -> 
         inserted.push_str(doc.indent_unit().as_str());
     }
     let before = inserted.chars().count();
-    if indent.closing_on_next {
+    if indent.closing_on_next && end < room.end {
         inserted.push_str(ending);
         inserted.push_str(&base);
     }

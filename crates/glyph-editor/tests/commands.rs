@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use crate::common::{case, case_n, parse, print, run, setup, state};
+use crate::common::{case, case_n, file_editor, parse, print, run, setup, state};
 use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_core::grapheme::{is_grapheme_boundary, next_grapheme_boundary, snap_to_grapheme_prev};
 use glyph_core::position::line_content_len;
@@ -541,6 +541,41 @@ fn newline() {
     case(I, "a#[|]#b", "insert_newline", "a\n#[|]#b");
     case(I, "#[|]#", "insert_newline", "\n#[|]#");
     case(I, "#[|]#a#(|)#b", "insert_newline", "\n#[|]#a\n#(|)#b");
+}
+
+#[test]
+fn two_cursors_in_one_gap_each_break_the_line() {
+    let plain = [
+        ("ZZ#[|]# #(|)# aa", "ZZ\n#[|]#\n#(|)#aa"),
+        ("ZZ#[|]# #(|)# #(|)# aa", "ZZ\n#[|]#\n#(|)#\n#(|)#aa"),
+        ("  a#[|]# #(|)# b", "  a\n  #[|]#\n  #(|)#b"),
+        ("(#[|]# #(|)#)", "(\n#[|]#\n#(|)#)"),
+        ("(#[|]#  #(|)#)", "(\n#[|]#\n#(|)#)"),
+        ("(#[|]#)#(|)#", "(\n    #[|]#\n)\n#(|)#"),
+        ("(#[|]# #(|)#  )", "(\n#[|]#\n#(|)#)"),
+    ];
+    for (before, after) in plain {
+        case(I, before, "insert_newline", after);
+    }
+    let rust = [
+        (
+            "fn f() {\n    a();#[|]# #(|)# b();\n}\n",
+            "fn f() {\n    a();\n    #[|]#\n    #(|)#b();\n}\n",
+        ),
+        (
+            "fn f() {\n    a();#[|]# #(|)# #(|)# b();\n}\n",
+            "fn f() {\n    a();\n    #[|]#\n    #(|)#\n    #(|)#b();\n}\n",
+        ),
+        (
+            "fn f() {#[|]# #(|)#}\n",
+            "fn f() {\n    #[|]#\n    #(|)#\n}\n",
+        ),
+    ];
+    for (before, after) in rust {
+        let mut editor = file_editor(I, before, "/a/main.rs");
+        run(&mut editor, "insert_newline", 1, Instant::now());
+        assert_eq!(state(&editor), after, "insert_newline on {before:?}");
+    }
 }
 
 #[test]

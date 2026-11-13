@@ -108,23 +108,25 @@ pub(crate) fn backspace(text: RopeSlice<'_>, pos: usize, pairs: &[(char, char)])
 
 /// The opener before `pos` and the closer after it with only spaces and
 /// tabs around `pos` between them, as the span from after the opener to
-/// the closer.
+/// the closer; the span and the closer stay inside `room`, which holds
+/// `pos`.
 pub(crate) fn between(
     text: RopeSlice<'_>,
     pos: usize,
+    room: std::ops::Range<usize>,
     pairs: &[(char, char)],
 ) -> Option<(usize, usize)> {
     let blank = |c: char| matches!(c, ' ' | '\t');
     let mut start = pos;
-    while start > 0 && blank(text.char(start - 1)) {
+    while start > room.start && blank(text.char(start - 1)) {
         start -= 1;
     }
     let mut end = pos;
-    while end < text.len_chars() && blank(text.char(end)) {
+    while end < room.end && blank(text.char(end)) {
         end += 1;
     }
     let pair = (prev_char(text, start)?, next_char(text, end)?);
-    pairs.contains(&pair).then_some((start, end))
+    (pairs.contains(&pair) && end < room.end).then_some((start, end))
 }
 
 /// One action per cursor of `selection`, at most one per position, as a
@@ -314,7 +316,8 @@ mod tests {
         let at = |marked: &str| {
             let pos = marked.chars().position(|c| c == '|').unwrap_or_default();
             let text: String = marked.chars().filter(|&c| c != '|').collect();
-            between(Rope::from_str(&text).slice(..), pos, &DEFAULT_PAIRS)
+            let room = 0..text.chars().count();
+            between(Rope::from_str(&text).slice(..), pos, room, &DEFAULT_PAIRS)
         };
         assert_eq!(at("{|}"), Some((1, 1)));
         assert_eq!(at("{  |  }"), Some((1, 5)));
@@ -325,6 +328,14 @@ mod tests {
         assert_eq!(at("|)"), None);
         assert_eq!(at("(|"), None);
         assert_eq!(at("{\n|}"), None);
+        let text = Rope::from_str("{    }");
+        let within = |room| between(text.slice(..), 3, room, &DEFAULT_PAIRS);
+        assert_eq!(within(0..6), Some((1, 5)));
+        assert_eq!(within(1..6), Some((1, 5)));
+        assert_eq!(within(1..5), None);
+        assert_eq!(within(2..6), None);
+        assert_eq!(within(0..4), None);
+        assert_eq!(within(3..3), None);
     }
 
     #[test]

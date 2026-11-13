@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.11] - 2026-11-13 (untagged)
+
+### Fixed
+
+- A line break with several cursors in one run of spaces or tabs gives
+  each cursor its own new line instead of failing with an overlapping
+  edit error.
+
 ## [0.3.10] - 2026-11-13 (untagged)
 
 ### Changed

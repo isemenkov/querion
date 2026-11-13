@@ -879,6 +879,15 @@ Other letters, digits and whitespace: `unknown surround character:
 - The spaces and tabs right after the cursor are dropped, so the text
   after it starts at the new indentation. Whitespace-only lines left
   behind are not trimmed.
+- With several cursors in one run of spaces and tabs, each cursor gets
+  its own break, applied left to right: a break drops spaces and tabs
+  only up to the next cursor, the paired-delimiter span starts no
+  earlier than where the previous break ends, and a closer the next
+  cursor sits at is moved by that cursor's break alone. `ZZ| |aa`
+  becomes `ZZ`, an empty line, `aa`, a cursor at the start of each new
+  line; `{| |}` in Rust gives two indented lines and the closer on its
+  own (change
+  [086](../plans/changes/086-line-breaks-at-cursors-in-one-gap.md)).
 - `Document::indent_unit()` is detected from the first 1000 lines on
   open and reload: a tab when most indented lines start with one, else
   the most common step of leading spaces between a line and the one
