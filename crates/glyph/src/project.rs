@@ -37,17 +37,31 @@ pub(crate) fn recorded_root(
     session_root: &Path,
     home: Option<&Path>,
 ) -> Option<PathBuf> {
-    if let Some(repo) = file
-        .parent()?
-        .ancestors()
-        .find(|dir| dir.join(".git").exists())
-    {
+    if let Some(repo) = repository_of(file) {
         return Some(repo.to_path_buf());
     }
     let usable = !session_root.as_os_str().is_empty()
         && session_root != Path::new("/")
         && home.is_none_or(|home| session_root != home);
     (usable && file.starts_with(session_root)).then(|| session_root.to_path_buf())
+}
+
+/// The nearest ancestor of `file`'s directory holding `.git`.
+fn repository_of(file: &Path) -> Option<&Path> {
+    file.parent()?
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+}
+
+/// `file` as a location reference shows it: relative to its repository's
+/// root, else to `working` when under it, else whole; not UTF-8 lossy,
+/// as the text goes to other programs.
+pub(crate) fn location_path(file: &Path, working: &Path) -> String {
+    let shown = repository_of(file)
+        .or_else(|| (!working.as_os_str().is_empty()).then_some(working))
+        .and_then(|root| file.strip_prefix(root).ok())
+        .unwrap_or(file);
+    shown.to_string_lossy().into_owned()
 }
 
 /// Now in Unix seconds; 0 before the epoch.
@@ -105,7 +119,9 @@ pub(crate) fn start(mut command: Command) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
     use std::fs;
+    use std::os::unix::ffi::OsStrExt as _;
     use std::time::Instant;
 
     use glyph_core::Rope;
@@ -152,6 +168,33 @@ mod tests {
             recorded_root(&root.join("a.txt"), &root, Some(dir.path())),
             Some(root)
         );
+    }
+
+    #[test]
+    fn a_location_is_relative_to_the_repository_then_the_working_directory() {
+        let dir = TestDir::new("project");
+        let repo = dir.path().join("repo");
+        make(&repo.join(".git"));
+        make(&repo.join("src"));
+        let plain = dir.path().join("plain");
+        make(&plain.join("sub"));
+        assert_eq!(
+            location_path(&repo.join("src/main.rs"), &plain),
+            "src/main.rs"
+        );
+        assert_eq!(
+            location_path(&repo.join("src/main.rs"), &repo.join("src")),
+            "src/main.rs"
+        );
+        assert_eq!(location_path(&plain.join("sub/a.txt"), &plain), "sub/a.txt");
+        let outside = dir.path().join("other/b.txt");
+        assert_eq!(location_path(&outside, &plain), outside.to_string_lossy());
+        assert_eq!(
+            location_path(&plain.join("a.txt"), Path::new("")),
+            plain.join("a.txt").to_string_lossy()
+        );
+        let odd = plain.join(OsStr::from_bytes(b"x\xffy.txt"));
+        assert_eq!(location_path(&odd, &plain), "x\u{fffd}y.txt");
     }
 
     #[test]

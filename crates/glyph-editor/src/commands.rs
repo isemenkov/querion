@@ -1,3 +1,6 @@
+use std::ops::RangeInclusive;
+use std::path::Path;
+
 use glyph_core::grapheme::{
     next_grapheme_boundary, prev_grapheme_boundary, snap_to_grapheme_next, snap_to_grapheme_prev,
 };
@@ -9,6 +12,7 @@ use crate::command::{Command, Context, Scope};
 use crate::cursor;
 use crate::diagnostic;
 use crate::document::{LineEnding, WHOLE_FILE_LIMIT};
+use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::format;
 use crate::indent;
@@ -23,6 +27,7 @@ use crate::pairs;
 use crate::popup;
 use crate::prompt::{Prompt, PromptKind};
 use crate::register::{CLIPBOARD, DEFAULT_REGISTER, SelectionTarget, is_register};
+use crate::request::Request;
 use crate::search;
 use crate::select;
 use crate::surround;
@@ -39,7 +44,7 @@ pub(crate) enum Placement {
     Replace,
 }
 
-const BUILTIN: [Command; 52] = [
+const BUILTIN: [Command; 53] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -290,6 +295,12 @@ const BUILTIN: [Command; 52] = [
         name: "buffer_close",
         doc: "Close the document; its views show another one.",
         run: buffer_close,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "copy_location",
+        doc: "Copy where each selection is as path:line or path:start-end, the path relative to the repository root.",
+        run: copy_location,
         scope: Scope::Text,
     },
     Command {
@@ -1174,6 +1185,64 @@ fn exp_explorer_root(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 fn dashboard(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().show_dashboard();
     Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+pub(crate) fn copy_location(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    let Some(path) = ctx.document().path().map(Path::to_path_buf) else {
+        ctx.editor_mut().set_message("no file name");
+        return Ok(());
+    };
+    let lines = location_lines(ctx.text().slice(..), ctx.selection());
+    ctx.request(Request::CopyLocation { path, lines });
+    Ok(())
+}
+
+/// The 1-based lines each range covers, in selection order, each span
+/// once; a range ending right after a line break ends on its line.
+fn location_lines(text: RopeSlice<'_>, selection: &Selection) -> Vec<RangeInclusive<usize>> {
+    let mut spans: Vec<RangeInclusive<usize>> = Vec::new();
+    for range in selection {
+        let first = text.char_to_line(range.from());
+        let last = if range.to() > range.from() {
+            text.char_to_line(range.to() - 1)
+        } else {
+            first
+        };
+        let span = first + 1..=last + 1;
+        if !spans.contains(&span) {
+            spans.push(span);
+        }
+    }
+    spans
+}
+
+impl Editor {
+    /// Copies the lines of a `Request::CopyLocation` as `path:line` or
+    /// `path:start-end`, with `path` as the binary resolved it.
+    pub fn location_result(&mut self, path: &str, lines: &[RangeInclusive<usize>]) {
+        let locations: Vec<String> = lines
+            .iter()
+            .map(|span| {
+                if span.start() == span.end() {
+                    format!("{path}:{}", span.start())
+                } else {
+                    format!("{path}:{}-{}", span.start(), span.end())
+                }
+            })
+            .collect();
+        let message = match locations.as_slice() {
+            [] => return,
+            [one] => format!("copied {one}"),
+            many => format!("copied {} locations", many.len()),
+        };
+        let values = locations
+            .iter()
+            .map(|location| Rope::from(location.as_str()))
+            .collect();
+        self.write_register(CLIPBOARD, values);
+        self.set_message(message);
+    }
 }
 
 #[allow(clippy::unnecessary_wraps)]

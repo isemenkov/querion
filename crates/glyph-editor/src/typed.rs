@@ -40,7 +40,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 24] = [
+const TYPED: [TypedCommand; 25] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -213,6 +213,15 @@ const TYPED: [TypedCommand; 24] = [
         run: buffer_close,
     },
     TypedCommand {
+        name: "copy-location",
+        aliases: &[],
+        doc: "Copy where each selection is as path:line or path:start-end, the path relative to the repository root.",
+        args: ArgKind::None,
+        bang: false,
+        delimited: false,
+        run: copy_location,
+    },
+    TypedCommand {
         name: "picker-resume",
         aliases: &[],
         doc: "Open the last closed picker again with its query, selection and marks.",
@@ -374,6 +383,10 @@ fn write_all(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
 fn format(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().format_focused(false);
     Ok(())
+}
+
+fn copy_location(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+    crate::commands::copy_location(ctx)
 }
 
 #[allow(clippy::unnecessary_wraps)]

@@ -13,7 +13,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 145] = [
+const NAMES: [&str; 146] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -120,6 +120,7 @@ const NAMES: [&str; 145] = [
     "buffer_next",
     "buffer_previous",
     "buffer_close",
+    "copy_location",
     "vsplit",
     "hsplit",
     "wclose",

@@ -1650,6 +1650,13 @@ impl Editor {
         self.project_root = root;
     }
 
+    /// The working directory buffer labels are relative to; empty until
+    /// set.
+    #[must_use]
+    pub fn working_dir(&self) -> &Path {
+        &self.working_dir
+    }
+
     /// The directory the file picker lists; empty until set.
     #[must_use]
     pub fn project_root(&self) -> &Path {

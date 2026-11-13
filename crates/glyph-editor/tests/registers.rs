@@ -1,12 +1,13 @@
-use std::path::Path;
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::common::{setup, state};
+use crate::common::{file_editor, setup, state};
 use glyph_config::keymap;
 use glyph_config::{Key, KeyCode, KeySequence};
 use glyph_core::Rope;
 use glyph_editor::{
-    Editor, EditorError, KeyPress, Keymap, MAX_HELD, Mode, PasteError, Place, Request,
+    Editor, EditorError, Invocation, KeyPress, Keymap, MAX_HELD, Mode, PasteError, Place, Request,
     SelectionTarget,
 };
 
@@ -713,4 +714,90 @@ fn a_paste_at_the_cursor_ends_after_the_cluster_it_completes() {
     let mut editor = editor(N, "#[e|]#\n\u{301}");
     keys(&mut editor, "y j i C-r \"");
     assert_eq!(state(&editor), "e\ne\u{301}#[|]#");
+}
+
+fn spans(lines: &[(usize, usize)]) -> Vec<RangeInclusive<usize>> {
+    lines.iter().map(|&(first, last)| first..=last).collect()
+}
+
+fn location_request(editor: &mut Editor) -> Option<(PathBuf, Vec<(usize, usize)>)> {
+    editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::CopyLocation { path, lines } => Some((
+                path,
+                lines
+                    .iter()
+                    .map(|span| (*span.start(), *span.end()))
+                    .collect(),
+            )),
+            _ => None,
+        })
+}
+
+fn location_lines(mode: Mode, marked: &str) -> Vec<(usize, usize)> {
+    let mut editor = file_editor(mode, marked, "/p/a.txt");
+    editor.take_requests();
+    editor
+        .run("copy_location", Invocation::new(Instant::now()))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let (path, lines) = location_request(&mut editor).unwrap_or_else(|| panic!("no request"));
+    assert_eq!(path, Path::new("/p/a.txt"));
+    lines
+}
+
+#[test]
+fn copy_location_asks_for_the_lines_of_each_selection() {
+    assert_eq!(location_lines(N, "a#[b|]#c\nd"), [(1, 1)]);
+    assert_eq!(location_lines(N, "a\n#[b\nc|]#\nd"), [(2, 3)]);
+    assert_eq!(location_lines(N, "#[a\n|]#b"), [(1, 1)]);
+    assert_eq!(location_lines(N, "a#[\nb|]#"), [(1, 2)]);
+    assert_eq!(location_lines(I, "#[|]#"), [(1, 1)]);
+    assert_eq!(location_lines(I, "a\n#[|]#"), [(2, 2)]);
+    assert_eq!(location_lines(N, "#[a|]#\nb\n#(c|)#"), [(1, 1), (3, 3)]);
+    assert_eq!(
+        location_lines(N, "#[a|]#b#(c|)#\n#(d|)#\n#(e\nf|)#"),
+        [(1, 1), (2, 2), (3, 4)]
+    );
+}
+
+#[test]
+fn copy_location_runs_from_the_command_line_and_needs_a_file() {
+    let mut editor = file_editor(N, "a\n#[b|]#", "/p/a.txt");
+    editor.take_requests();
+    assert_eq!(editor.run_typed("copy-location", Instant::now()), Ok(()));
+    assert_eq!(
+        location_request(&mut editor),
+        Some((PathBuf::from("/p/a.txt"), vec![(2, 2)]))
+    );
+    let mut scratch = system(N, "#[a|]#");
+    assert_eq!(
+        scratch.run("copy_location", Invocation::new(Instant::now())),
+        Ok(())
+    );
+    assert_eq!(scratch.message(), Some("no file name"));
+    assert_eq!(scratch.take_requests(), []);
+}
+
+#[test]
+fn a_location_result_copies_one_reference_per_span() {
+    let mut editor = system(N, "#[a|]#");
+    editor.location_result("src/a.rs", &spans(&[(3, 3)]));
+    assert_eq!(register(&editor, '+').as_deref(), Some("src/a.rs:3"));
+    assert_eq!(editor.message(), Some("copied src/a.rs:3"));
+    assert_eq!(
+        selections(&mut editor),
+        [(CLIPBOARD, "src/a.rs:3".to_owned())]
+    );
+    editor.location_result("src/a.rs", &spans(&[(1, 1), (2, 4)]));
+    assert_eq!(
+        register(&editor, '+').as_deref(),
+        Some("src/a.rs:1|src/a.rs:2-4")
+    );
+    assert_eq!(editor.message(), Some("copied 2 locations"));
+    assert_eq!(
+        selections(&mut editor),
+        [(CLIPBOARD, "src/a.rs:1\nsrc/a.rs:2-4".to_owned())]
+    );
 }

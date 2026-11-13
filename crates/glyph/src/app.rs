@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsStr;
 use std::io;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -442,6 +443,11 @@ enum Outcome {
     Git(GitDone),
     GitLog(LogDone),
     Watched(Changed<PathBuf>),
+    /// The path a location reference shows, for `lines`.
+    Located {
+        path: Result<String, String>,
+        lines: Vec<RangeInclusive<usize>>,
+    },
 }
 
 impl From<LogDone> for Outcome {
@@ -688,6 +694,7 @@ impl App {
             }
             Outcome::GitLog(done) => self.git_log_done(done),
             Outcome::Watched(changed) => self.watched(changed),
+            Outcome::Located { path, lines } => self.located(path, &lines),
         }
     }
 
@@ -721,6 +728,39 @@ impl App {
     }
 
     /// Looks up the directory targets of a batch on a worker.
+    fn located(&mut self, path: Result<String, String>, lines: &[RangeInclusive<usize>]) {
+        match path {
+            Ok(path) => self.editor.location_result(&path, lines),
+            Err(message) => self
+                .editor
+                .set_message(format!("cannot copy the location: {message}")),
+        }
+        self.requests();
+        self.redraw_soon();
+    }
+
+    /// Resolves the path a location reference shows on a worker, since it
+    /// looks for the repository on disk.
+    fn copy_location(&mut self, path: PathBuf, lines: Vec<RangeInclusive<usize>>) {
+        let working = self.editor.working_dir().to_path_buf();
+        let failed = lines.clone();
+        let started = self.workers.blocking(
+            move || Outcome::Located {
+                path: Ok(project::location_path(&path, &working)),
+                lines,
+            },
+            move |message| Outcome::Located {
+                path: Err(message),
+                lines: failed,
+            },
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+            self.editor
+                .set_message(format!("cannot copy the location: {message}"));
+        }
+    }
+
     fn resolve_file_ops(&mut self, op: u64, ops: Vec<glyph_editor::FileOp>) {
         let unresolved = ops.clone();
         let started = self.workers.blocking(
@@ -1396,6 +1436,7 @@ impl App {
                     Ok(()) => self.paste_deadline = Some((seq, Instant::now() + PASTE_TIMEOUT)),
                     Err(error) => self.pasted(seq, target, Err(error)),
                 },
+                Request::CopyLocation { path, lines } => self.copy_location(path, lines),
                 Request::ScanRecovery => self.scan_recovery(true),
                 Request::Recover { restore } => self.recover(restore),
                 Request::ResolveFileOps { op, ops } => self.resolve_file_ops(op, ops),

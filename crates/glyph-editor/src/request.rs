@@ -1,5 +1,6 @@
 use std::error::Error;
 use std::fmt;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use glyph_config::Language;
@@ -65,6 +66,13 @@ pub enum Request {
     Paste {
         target: SelectionTarget,
         seq: u64,
+    },
+    /// Find how to show `path`: relative to its repository's root, else
+    /// to the working directory when under it, else absolute; the answer
+    /// goes to `Editor::location_result` with `lines`, 1-based.
+    CopyLocation {
+        path: PathBuf,
+        lines: Vec<RangeInclusive<usize>>,
     },
     /// Look for documents crashed sessions left and offer them.
     ScanRecovery,

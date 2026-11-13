@@ -55,6 +55,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
                         | "signature_help"
                         | "format"
                         | "dashboard"
+                        | "copy_location"
                 )
         })
         .collect();
