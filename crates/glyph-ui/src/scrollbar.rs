@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use glyph_core::RopeSlice;
-use glyph_editor::{Diagnostic, Document, DocumentId, Hits, Severity, ViewId};
+use glyph_editor::{Diagnostic, Document, DocumentId, Hits, Hunk, HunkKind, Severity, ViewId};
 use glyph_render::{Quad, Rect};
 
 use crate::component::{Frame, push_clipped};
@@ -65,6 +65,7 @@ pub(crate) fn top_at(lines: usize, rows: usize, free: f32, at: f32) -> Option<us
 pub(crate) enum Tick {
     Diagnostic(Severity),
     Hit,
+    Diff(HunkKind),
 }
 
 /// The pixel row on a track `track` pixels tall of `line` among `total`.
@@ -80,13 +81,15 @@ fn row_of(line: usize, total: usize, track: u32) -> u32 {
 }
 
 /// One tick per pixel row of a track `track` pixels tall, the most
-/// important of the lines there winning, in row order.
+/// important of the lines there winning, in row order. A hunk ticks
+/// every row its lines fall on.
 pub(crate) fn ticks(
     text: RopeSlice<'_>,
     total: usize,
     track: u32,
     diagnostics: &[Diagnostic],
     hits: &[glyph_core::Range],
+    hunks: &[Hunk],
 ) -> Vec<(u32, Tick)> {
     let len = text.len_chars();
     let line = |pos: usize| text.char_to_line(pos.min(len));
@@ -106,6 +109,15 @@ pub(crate) fn ticks(
             out.push((row, Tick::Hit));
             last = Some(row);
         }
+    }
+    for hunk in hunks {
+        let first = row_of(hunk.current.start, total, track);
+        let last = row_of(
+            hunk.current.end.saturating_sub(1).max(hunk.current.start),
+            total,
+            track,
+        );
+        out.extend((first..=last).map(|row| (row, Tick::Diff(hunk.kind))));
     }
     out.sort_unstable();
     out.dedup_by_key(|(row, _)| *row);
@@ -135,6 +147,7 @@ struct Key {
     document: DocumentId,
     version: u64,
     hits: Option<u64>,
+    changes: Option<u64>,
     total: usize,
     track: u32,
 }
@@ -158,7 +171,8 @@ impl TickCache {
             .retain(|(view, _, _)| views.contains(view));
     }
 
-    /// Calls `f` with the view's ticks for these inputs.
+    /// Calls `f` with the view's ticks for these inputs; `diff` draws
+    /// the document's git changes.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn with(
         &self,
@@ -166,6 +180,7 @@ impl TickCache {
         id: DocumentId,
         document: &Document,
         hits: Option<&Hits>,
+        diff: bool,
         total: usize,
         track: u32,
         f: impl FnOnce(&[(u32, u32, Tick)]),
@@ -174,6 +189,7 @@ impl TickCache {
             document: id,
             version: document.version(),
             hits: hits.map(Hits::serial),
+            changes: diff.then(|| document.git_changes_serial()),
             total,
             track,
         };
@@ -189,6 +205,10 @@ impl TickCache {
                 track,
                 document.diagnostics(),
                 hits.map_or(&[], Hits::ranges),
+                document
+                    .git_changes()
+                    .filter(|_| diff)
+                    .map_or(&[], |changes| changes.hunks.as_slice()),
             ));
             match at {
                 Some(at) => entries[at] = (view, key, list),
@@ -208,7 +228,7 @@ pub(crate) fn draw(
     view: ViewId,
     id: DocumentId,
     document: &Document,
-    hits: Option<&Hits>,
+    (hits, diff): (Option<&Hits>, bool),
     (rows, top): (usize, usize),
     focused: bool,
     text: Rect,
@@ -225,11 +245,12 @@ pub(crate) fn draw(
     let track = text.height.max(0.0).floor() as u32;
     let theme: &Theme = frame.theme;
     let hits = hits.filter(|hits| !hits.provisional());
-    cache.with(view, id, document, hits, total, track, |ticks| {
+    cache.with(view, id, document, hits, diff, total, track, |ticks| {
         for &(row, height, tick) in ticks {
             let color = match tick {
                 Tick::Diagnostic(severity) => theme.severity(severity),
                 Tick::Hit => theme.scrollbar_hit,
+                Tick::Diff(kind) => theme.diff(kind),
             };
             let rect = Rect::new(x, text.y + row as f32, WIDTH, height as f32);
             push_clipped(quads, rect, color, text);
@@ -320,7 +341,7 @@ mod tests {
             Range::new(at(99), at(99) + 1),
         ];
         assert_eq!(
-            ticks(text, 101, 101, &diagnostics, &hits),
+            ticks(text, 101, 101, &diagnostics, &hits, &[]),
             [
                 (10, Tick::Diagnostic(Severity::Error)),
                 (30, Tick::Hit),
@@ -330,7 +351,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            ticks(text, 101, 50, &[], &hits),
+            ticks(text, 101, 50, &[], &hits, &[]),
             [
                 (4, Tick::Hit),
                 (14, Tick::Hit),
@@ -338,7 +359,48 @@ mod tests {
                 (48, Tick::Hit)
             ]
         );
-        assert_eq!(ticks(text, 101, 0, &diagnostics, &[]).len(), 1);
+        assert_eq!(ticks(text, 101, 0, &diagnostics, &[], &[]).len(), 1);
+    }
+
+    fn hunk(current: std::ops::Range<usize>, kind: HunkKind) -> Hunk {
+        Hunk {
+            base: 0..0,
+            current,
+            kind,
+            stage: glyph_editor::Stage::Unstaged,
+        }
+    }
+
+    #[test]
+    fn hunks_tick_their_rows_under_diagnostics_and_hits() {
+        let rope = lines(100);
+        let text = rope.slice(..);
+        let at = |line: usize| text.line_to_char(line);
+        let diagnostics = [diagnostic(at(20), Severity::Hint)];
+        let hits = [Range::new(at(22), at(22) + 1)];
+        let hunks = [
+            hunk(5..6, HunkKind::Added),
+            hunk(10..10, HunkKind::Deleted),
+            hunk(19..24, HunkKind::Changed),
+        ];
+        let added = Tick::Diff(HunkKind::Added);
+        let changed = Tick::Diff(HunkKind::Changed);
+        assert_eq!(
+            ticks(text, 101, 101, &diagnostics, &hits, &hunks),
+            [
+                (5, added),
+                (10, Tick::Diff(HunkKind::Deleted)),
+                (19, changed),
+                (20, Tick::Diagnostic(Severity::Hint)),
+                (21, changed),
+                (22, Tick::Hit),
+                (23, changed),
+            ]
+        );
+        assert_eq!(
+            ticks(text, 101, 50, &[], &[], &hunks[2..]),
+            [(9, changed), (10, changed), (11, changed)]
+        );
     }
 
     #[test]
@@ -377,11 +439,12 @@ mod tests {
             .unwrap_or_else(|err| panic!("{err}"));
         let view = editor.focused();
         let cache = TickCache::default();
-        let build = |editor: &Editor, total, track| {
+        let build_diff = |editor: &Editor, total, track, diff| {
             let document = editor.document(id).unwrap_or_else(|err| panic!("{err}"));
-            cache.with(view, id, document, None, total, track, |_| {});
+            cache.with(view, id, document, None, diff, total, track, |_| {});
             cache.builds.get()
         };
+        let build = |editor: &Editor, total, track| build_diff(editor, total, track, false);
         assert_eq!(build(&editor, 101, 100), 1);
         assert_eq!(build(&editor, 101, 100), 1);
         assert_eq!(build(&editor, 101, 90), 2);
@@ -393,5 +456,19 @@ mod tests {
         assert_eq!(build(&editor, 110, 90), 4);
         cache.keep(&[]);
         assert_eq!(build(&editor, 110, 90), 5);
+        assert_eq!(build_diff(&editor, 110, 90, true), 6);
+        assert_eq!(build_diff(&editor, 110, 90, true), 6);
+        let version = editor
+            .document(id)
+            .unwrap_or_else(|err| panic!("{err}"))
+            .version();
+        let changes = glyph_editor::Changes {
+            hunks: vec![hunk(1..2, HunkKind::Added)],
+            unstaged: Vec::new(),
+            version,
+        };
+        assert!(editor.set_git_changes(id, version, 0, Some(changes)));
+        assert_eq!(build_diff(&editor, 110, 90, true), 7);
+        assert_eq!(build(&editor, 110, 90), 8);
     }
 }

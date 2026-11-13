@@ -7,7 +7,10 @@ use common::{Case, TEXT_MARKS};
 use std::time::Instant;
 
 use glyph_core::{Range, Rope, Selection};
-use glyph_editor::{Diagnostic, Encoding, FileText, Mode, RANK_CAP, ReadOnly, Request, Severity};
+use glyph_editor::{
+    Diagnostic, Encoding, FileText, Hunk, HunkKind, Mode, RANK_CAP, ReadOnly, Request, Severity,
+    Stage,
+};
 use glyph_render::Rgba;
 use glyph_ui::{LineNumbers, Minibuffer, Options, StatusBar, TabBarMode, Theme};
 use insta::assert_snapshot;
@@ -823,6 +826,59 @@ fn line_numbers_off_keep_the_sign_cell() {
     let mut case = with_diagnostics(Case::new(CODE, Some("main.rs")).options(options), items);
     assert_eq!(case.viewports().0[0].columns, 45);
     assert_snapshot!(case.snapshot(true));
+}
+
+fn hunk(current: std::ops::Range<usize>, kind: HunkKind, stage: Stage) -> Hunk {
+    let base = match kind {
+        HunkKind::Added => 0..0,
+        HunkKind::Changed | HunkKind::Deleted => 0..1,
+    };
+    Hunk {
+        base,
+        current,
+        kind,
+        stage,
+    }
+}
+
+#[test]
+fn diff_marks_by_kind_and_stage_in_their_column() {
+    let hunks = vec![
+        hunk(0..0, HunkKind::Deleted, Stage::Staged),
+        hunk(1..3, HunkKind::Added, Stage::Unstaged),
+        hunk(4..5, HunkKind::Changed, Stage::Partly),
+        hunk(6..6, HunkKind::Deleted, Stage::Unstaged),
+        hunk(7..9, HunkKind::Changed, Stage::Staged),
+        hunk(10..10, HunkKind::Deleted, Stage::Partly),
+    ];
+    let mut case = Case::sized(&numbered(10), Some("notes.txt"), (400.0, 300.0)).hunks(hunks);
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
+fn diff_marks_follow_the_sign_cell_with_numbers_off() {
+    let options = Options {
+        line_numbers: LineNumbers::Off,
+        ..TEXT_MARKS
+    };
+    let hunks = vec![hunk(1..2, HunkKind::Added, Stage::Unstaged)];
+    let mut case = Case::new(CODE, Some("main.rs"))
+        .options(options)
+        .hunks(hunks);
+    assert_eq!(case.viewports().0[0].columns, 44);
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
+fn diff_marks_of_a_scrolled_view_are_cut_at_its_edges() {
+    let hunks = vec![
+        hunk(5..14, HunkKind::Changed, Stage::Staged),
+        hunk(15..16, HunkKind::Added, Stage::Unstaged),
+        hunk(18..40, HunkKind::Added, Stage::Unstaged),
+    ];
+    let mut case = long(40, 15, TEXT_MARKS).hunks(hunks);
+    assert_eq!(case.editor.focused_view().top(), 12);
+    assert_snapshot!(case.snapshot(false));
 }
 
 #[test]

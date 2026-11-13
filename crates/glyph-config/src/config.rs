@@ -428,6 +428,10 @@ pub struct Colors {
     pub git_branch: Color,
     pub git_remote: Color,
     pub git_tag: Color,
+    /// Diff signs in the gutter and on the scrollbar, by kind.
+    pub diff_added: Color,
+    pub diff_changed: Color,
+    pub diff_deleted: Color,
 }
 
 impl Default for Colors {
@@ -477,6 +481,9 @@ impl Default for Colors {
             git_branch: Color::rgb(0x89, 0xb4, 0xfa),
             git_remote: Color::rgb(0xcb, 0xa6, 0xf7),
             git_tag: Color::rgb(0xf9, 0xe2, 0xaf),
+            diff_added: Color::rgb(0xa6, 0xe3, 0xa1),
+            diff_changed: Color::rgb(0x89, 0xb4, 0xfa),
+            diff_deleted: Color::rgb(0xf3, 0x8b, 0xa8),
         }
     }
 }
@@ -641,6 +648,9 @@ pub struct UserColors {
     pub git_branch: Option<Color>,
     pub git_remote: Option<Color>,
     pub git_tag: Option<Color>,
+    pub diff_added: Option<Color>,
+    pub diff_changed: Option<Color>,
+    pub diff_deleted: Option<Color>,
 }
 
 impl UserColors {
@@ -695,6 +705,9 @@ impl UserColors {
             git_branch: self.git_branch.unwrap_or(below.git_branch),
             git_remote: self.git_remote.unwrap_or(below.git_remote),
             git_tag: self.git_tag.unwrap_or(below.git_tag),
+            diff_added: self.diff_added.unwrap_or(below.diff_added),
+            diff_changed: self.diff_changed.unwrap_or(below.diff_changed),
+            diff_deleted: self.diff_deleted.unwrap_or(below.diff_deleted),
         }
     }
 }
@@ -832,7 +845,7 @@ mod tests {
 
     const FILE: &str = "/c/glyph/config.toml";
     const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {

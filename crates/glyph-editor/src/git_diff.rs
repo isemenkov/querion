@@ -12,7 +12,7 @@ use crate::request::Request;
 /// How long after the last edit the changed lines are computed again.
 pub const DIFF_DEBOUNCE: Duration = Duration::from_millis(100);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum HunkKind {
     /// Lines that are not at `HEAD`.
     Added,
@@ -71,6 +71,22 @@ pub struct Changes {
 }
 
 impl Changes {
+    /// The hunks on `lines`: those with a line in it, and deletions on
+    /// one of its line boundaries, its end included.
+    #[must_use]
+    pub fn hunks_in(&self, lines: Range<usize>) -> &[Hunk] {
+        let first = self.hunks.partition_point(|hunk| {
+            hunk.current.end < lines.start
+                || (hunk.current.end == lines.start && !hunk.current.is_empty())
+        });
+        let end = first
+            + self.hunks[first..].partition_point(|hunk| {
+                hunk.current.start < lines.end
+                    || (hunk.current.start == lines.end && hunk.current.is_empty())
+            });
+        &self.hunks[first..end]
+    }
+
     /// The changes of `text` at `version` against `base`. A file not at
     /// `HEAD` is one added hunk; one without an index side (a conflict)
     /// has every hunk unstaged. `None` when a side present is not text.
@@ -378,6 +394,13 @@ impl Document {
     pub const fn git_changes(&self) -> Option<&Changes> {
         self.git.changes.as_ref()
     }
+
+    /// Raised whenever `git_changes` is replaced by a new diff or
+    /// dropped; edits since move them and raise the version instead.
+    #[must_use]
+    pub const fn git_changes_serial(&self) -> u64 {
+        self.git.changes_serial
+    }
 }
 
 impl Editor {
@@ -391,7 +414,7 @@ impl Editor {
                 continue;
             };
             if !diffable(base) {
-                git.changes = None;
+                git.set_changes(None);
                 git.diff_due = None;
                 continue;
             }
@@ -475,7 +498,7 @@ impl Editor {
         if doc.version != version || doc.git.generation != generation {
             return false;
         }
-        doc.git.changes = changes;
+        doc.git.set_changes(changes);
         true
     }
 }
@@ -570,6 +593,26 @@ mod tests {
                 (HunkKind::Changed, Stage::Unstaged)
             ]
         );
+    }
+
+    #[test]
+    fn hunks_in_lines_take_deletions_on_both_boundaries() {
+        let changes = compute(Some(HEAD), Some(HEAD), "x\na\nB\nc\ne\nf\n");
+        let currents = |lines: Range<usize>| -> Vec<(usize, usize)> {
+            changes
+                .hunks_in(lines)
+                .iter()
+                .map(|hunk| (hunk.current.start, hunk.current.end))
+                .collect()
+        };
+        assert_eq!(currents(0..6), [(0, 1), (2, 3), (4, 4)]);
+        assert_eq!(currents(1..2), []);
+        assert_eq!(currents(1..3), [(2, 3)]);
+        assert_eq!(currents(3..4), [(4, 4)]);
+        assert_eq!(currents(4..5), [(4, 4)]);
+        assert_eq!(currents(5..6), []);
+        assert_eq!(currents(0..1), [(0, 1)]);
+        assert_eq!(currents(1..1), []);
     }
 
     #[test]

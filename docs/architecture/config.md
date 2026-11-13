@@ -226,6 +226,9 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `git-branch` | a local branch's badge in the git log | blue `#89b4fa` |
 | `git-remote` | a remote branch's badge in the git log | mauve `#cba6f7` |
 | `git-tag` | a tag's badge in the git log | yellow `#f9e2af` |
+| `diff-added` | added lines in the gutter's diff column and on the scrollbar (change [061](../plans/changes/061-diff-signs.md)) | green `#a6e3a1` |
+| `diff-changed` | changed lines in the diff column and on the scrollbar | blue `#89b4fa` |
+| `diff-deleted` | deleted lines' boundary in the diff column and on the scrollbar | red `#f38ba8` |
 
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. `glyph_config::Color`

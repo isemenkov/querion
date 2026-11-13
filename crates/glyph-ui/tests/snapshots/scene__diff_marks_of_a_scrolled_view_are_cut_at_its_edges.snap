@@ -1,0 +1,45 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.snapshot(false)
+---
+view top 12
+background #1e1e2eff
+layer 0
+layer 1
+  under 0.00 64.00 50.00 20.00 #313244ff
+  under 37.60 43.00 3.00 1.00 #89b4faff
+  under 37.60 0.00 1.00 43.00 #89b4faff
+  under 39.60 0.00 1.00 43.00 #89b4faff
+  under 37.60 64.00 3.00 20.00 #a6e3a1ff
+  under 37.60 124.00 3.00 28.00 #a6e3a1ff
+  under 50.00 64.00 350.00 20.00 #313244ff
+  under 0.00 152.00 400.00 24.00 #181825ff
+  text 0..3 at 12.40 4.00 clip 0.00 0.00 50.00 152.00 #45475aff
+    12 " 13"
+    13 " 14"
+    14 " 15"
+  text 3..4 at 12.40 64.00 clip 0.00 0.00 50.00 152.00 #b4befeff
+    15 " 16"
+  text 4..8 at 12.40 84.00 clip 0.00 0.00 50.00 152.00 #45475aff
+    16 " 17"
+    17 " 18"
+    18 " 19"
+    19 " 20"
+  text 8..16 at 50.00 4.00 clip 50.00 0.00 350.00 152.00 #cdd6f4ff
+    12 "line 12"
+    13 "line 13"
+    14 "line 14"
+    15 "line 15"
+    16 "line 16"
+    17 "line 17"
+    18 "line 18"
+    19 "line 19"
+  text 16..17 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
+    0 "NOR  notes.txt"
+  text 17..18 at 266.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
+    1 "16:1  UTF-8  LF"
+  over 392.00 18.00 6.00 32.00 #89b4faff
+  over 392.00 55.00 6.00 2.00 #a6e3a1ff
+  over 392.00 66.00 6.00 80.00 #a6e3a1ff
+  over 392.00 39.53 6.00 40.00 #9399b299
+layer 2

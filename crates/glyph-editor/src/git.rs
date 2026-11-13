@@ -55,6 +55,8 @@ pub(crate) struct GitState {
     /// Raised whenever `base` changes.
     pub(crate) generation: u64,
     pub(crate) changes: Option<Changes>,
+    /// Raised whenever `changes` is replaced.
+    pub(crate) changes_serial: u64,
     /// The document version and base generation the last diff was
     /// asked for at.
     pub(crate) diff_asked: Option<(u64, u64)>,
@@ -68,8 +70,15 @@ impl GitState {
         if self.base.take().is_some() {
             self.generation += 1;
         }
-        self.changes = None;
+        self.set_changes(None);
         self.diff_due = None;
+    }
+
+    pub(crate) fn set_changes(&mut self, changes: Option<Changes>) {
+        if self.changes.is_some() || changes.is_some() {
+            self.changes = changes;
+            self.changes_serial += 1;
+        }
     }
 }
 
@@ -152,7 +161,7 @@ impl Editor {
         doc.git.refresh = refresh;
         if doc.git.base != base {
             if base.is_none() {
-                doc.git.changes = None;
+                doc.git.set_changes(None);
             }
             doc.git.base = base;
             doc.git.generation += 1;

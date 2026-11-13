@@ -3,12 +3,13 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use glyph_config::keymap::{self, KeymapFile};
-use glyph_config::{KeyCode, KeySequence, Languages};
+use glyph_config::{Experiments, KeyCode, KeySequence, Languages};
 use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
 use glyph_editor::DockSide;
 use glyph_editor::{
-    Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Place, RecentProjects, Request, ViewId,
+    Changes, Editor, FileText, GIT_DIFF, HIT_CAP, Hunk, KeyPress, Keymap, Mode, Place,
+    RecentProjects, Request, ViewId,
 };
 use glyph_render::{ImageId, Quad, Rect, Rgba, Scene, Shape, ShapedLine, TextSettings, TextSystem};
 use glyph_ui::{
@@ -224,6 +225,27 @@ impl Case {
     /// Draws with `options`, the views sized again for them.
     pub(crate) fn options(mut self, options: Options) -> Self {
         self.compositor.set_options(options);
+        self.resize();
+        self
+    }
+
+    /// Turns `git_diff` on and gives the focused document `hunks` as its
+    /// git changes.
+    pub(crate) fn hunks(mut self, hunks: Vec<Hunk>) -> Self {
+        let mut experiments = Experiments::default();
+        assert!(experiments.set(GIT_DIFF, true));
+        self.editor.set_experiments(experiments);
+        let document = self.editor.focused_view().document();
+        let version = self.editor.focused_document().version();
+        let changes = Changes {
+            hunks,
+            unstaged: Vec::new(),
+            version,
+        };
+        assert!(
+            self.editor
+                .set_git_changes(document, version, 0, Some(changes))
+        );
         self.resize();
         self
     }

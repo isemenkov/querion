@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.15] - 2026-11-13 (untagged)
+
+### Added
+
+- **Experimental:** `git_diff` shows added, changed and deleted lines in
+  the gutter and on the scrollbar, hollow when staged; colors
+  `diff-added`, `diff-changed`, `diff-deleted`.
+
 ## [0.4.14] - 2026-11-13 (untagged)
 
 ### Added

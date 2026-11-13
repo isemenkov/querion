@@ -89,7 +89,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [058](plans/changes/058-commit-graph-layout.md) | Commit graph layout (S44) | implemented | 0.4.12 (untagged) |
 | [059](plans/changes/059-git-log-view.md) | Git log view: drawn graph, branch picker, details popup, copy hash (S45, experiment) | implemented, `make ci` and Locus check pending | 0.4.13 (untagged) |
 | [060](plans/changes/060-diff-hunks.md) | Line diff (`imara-diff`) and hunk model (S37, experiment) | implemented | 0.4.14 (untagged) |
-| [061](plans/changes/061-diff-signs.md) | Diff signs in the gutter and scrollbar (S38, experiment) | planned | 0.3.13 (untagged) |
+| [061](plans/changes/061-diff-signs.md) | Diff signs in the gutter and scrollbar (S38, experiment) | implemented | 0.4.15 (untagged) |
 | [062](plans/changes/062-hunk-commands.md) | Hunk commands: go to, select, revert (S39, experiment) | planned | 0.3.14 (untagged) |
 | [063](plans/changes/063-copy-location.md) | Copy location reference `path:line` (S40) | planned | 0.3.15 (untagged) |
 | [064](plans/changes/064-virtual-rows.md) | Virtual rows between lines (S41a) | planned | 0.3.16 (untagged) |

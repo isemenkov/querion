@@ -1,0 +1,22 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.snapshot(false)
+---
+view top 0
+background #1e1e2eff
+layer 0
+layer 1
+  under 0.00 4.00 24.80 20.00 #313244ff
+  under 12.40 24.00 3.00 20.00 #a6e3a1ff
+  under 24.80 4.00 375.20 20.00 #313244ff
+  under 0.00 152.00 400.00 24.00 #181825ff
+  text 0..4 at 24.80 4.00 clip 24.80 0.00 375.20 152.00 #cdd6f4ff
+    0 "fn main() {"
+    1 "    body();"
+    2 "}"
+    3 ""
+  text 4..5 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
+    0 "NOR  main.rs"
+  text 5..6 at 224.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
+    1 "1:1  rust  UTF-8  LF"
+layer 2

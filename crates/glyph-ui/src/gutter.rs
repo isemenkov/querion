@@ -2,21 +2,30 @@ use std::fmt::Write;
 use std::ops::Range;
 
 use glyph_core::RopeSlice;
-use glyph_editor::{Diagnostic, Editor, LogView, Mode, Severity, ViewId, cursor_position};
-use glyph_render::{Layer, Rect, Rgba, TextRun};
+use glyph_editor::{
+    Diagnostic, Editor, GIT_DIFF, Hunk, LogView, Mode, Severity, Stage, ViewId, cursor_position,
+};
+use glyph_render::{Layer, Quad, Rect, Rgba, TextRun};
 
 use crate::component::{Component, Frame, LineNumbers, Size, is_empty, push_clipped};
 use crate::graph;
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 use crate::pane::EditorPane;
-use crate::pane::{document_of, line_y, shown_lines};
+use crate::pane::{TOP_PADDING, document_of, line_y, shown_lines};
 
 /// Left of the sign cell.
 const PADDING: f32 = 4.0;
 
 /// The fewest cells the number column takes.
 const MIN_NUMBER_CELLS: usize = 3;
+
+/// The diff column after the numbers, with `git_diff` on.
+const DIFF_WIDTH: f32 = 4.0;
+/// A mark's width in the diff column.
+const BAR: f32 = 3.0;
+/// A deletion's mark's height, centred on its line boundary.
+const DELETED: f32 = 8.0;
 
 /// What the sign cell of a line shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +35,11 @@ pub(crate) enum Sign {
 }
 
 /// Left of a view's text: 4 px, the sign cell, the line numbers right
-/// aligned, one cell of gap; for the git log, its graph instead. The sign cell shows the severity's icon
+/// aligned, with `git_diff` on a 4 px diff column, one cell of gap; for
+/// the git log, its graph instead. The diff column marks the lines of
+/// each hunk, or the boundary of a deletion, in the color of its kind:
+/// filled when unstaged, half transparent when partly staged, outlined
+/// when staged. The sign cell shows the severity's icon
 /// (`●` with icons off) in the color of the most severe diagnostic
 /// starting on the line, else the letter of a mark
 /// whose primary cursor is on it. Focused, the primary cursor's line has
@@ -56,11 +69,13 @@ impl Gutter {
         }
     }
 
-    /// The gutter's width for a text of `lines` lines.
+    /// The gutter's width for a text of `lines` lines, with the diff
+    /// column when `diff`.
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
-    pub fn width(lines: usize, numbers: LineNumbers, cell_width: f32) -> f32 {
-        PADDING + cell_width * (Self::number_cells(lines, numbers) + 2) as f32
+    pub fn width(lines: usize, numbers: LineNumbers, cell_width: f32, diff: bool) -> f32 {
+        let column = if diff { DIFF_WIDTH } else { 0.0 };
+        PADDING + cell_width * (Self::number_cells(lines, numbers) + 2) as f32 + column
     }
 
     /// The gutter's width for the view's document.
@@ -69,7 +84,15 @@ impl Gutter {
             return graph::width(log.lanes());
         }
         let lines = document_of(editor, view).map_or(1, |doc| doc.text().len_lines());
-        Self::width(lines, frame.options.line_numbers, frame.cell_width)
+        let diff = editor.experiment(GIT_DIFF);
+        Self::width(lines, frame.options.line_numbers, frame.cell_width, diff)
+    }
+
+    /// The cells of the view's number column.
+    fn cells(self, editor: &Editor, frame: &Frame<'_>) -> usize {
+        document_of(editor, self.view).map_or(0, |doc| {
+            Self::number_cells(doc.text().len_lines(), frame.options.line_numbers)
+        })
     }
 
     /// Whether the numbers are distances to the primary cursor's line:
@@ -103,6 +126,66 @@ impl Gutter {
         let marks = id.map_or_else(|_| Vec::new(), |id| editor.marks_on(id, lines.clone()));
         merge(&signs(text, document.diagnostics(), lines), &marks)
     }
+
+    /// The marks of the git changes on `shown` in the diff column at `x`.
+    fn diff_marks(
+        self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shown: Range<usize>,
+        x: f32,
+        quads: &mut Vec<Quad>,
+    ) {
+        if !editor.experiment(GIT_DIFF) {
+            return;
+        }
+        let Some(changes) = document_of(editor, self.view).and_then(|doc| doc.git_changes()) else {
+            return;
+        };
+        for hunk in changes.hunks_in(shown.clone()) {
+            let rect = mark(hunk, area, frame.line_height, shown.start, x);
+            let color = frame.theme.diff(hunk.kind);
+            match hunk.stage {
+                Stage::Unstaged => push_clipped(quads, rect, color, area),
+                Stage::Partly => push_clipped(quads, rect, half(color), area),
+                Stage::Staged => {
+                    for edge in outline(rect) {
+                        push_clipped(quads, edge, color, area);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Where the mark of `hunk` sits in the diff column at `x`, with line
+/// `top` the first drawn in `area`: over its lines, or for a deletion
+/// across the boundary it sits on.
+#[allow(clippy::cast_precision_loss)]
+fn mark(hunk: &Hunk, area: Rect, line_height: f32, top: usize, x: f32) -> Rect {
+    let y = |line: usize| area.y + TOP_PADDING + (line as f32 - top as f32) * line_height;
+    if hunk.current.is_empty() {
+        Rect::new(x, y(hunk.current.start) - DELETED / 2.0, BAR, DELETED)
+    } else {
+        let from = y(hunk.current.start);
+        Rect::new(x, from, BAR, y(hunk.current.end) - from)
+    }
+}
+
+/// The four 1 px edges of `rect`.
+fn outline(rect: Rect) -> [Rect; 4] {
+    let inner = (rect.height - 2.0).max(0.0);
+    [
+        Rect::new(rect.x, rect.y, rect.width, 1.0),
+        Rect::new(rect.x, rect.y + rect.height - 1.0, rect.width, 1.0),
+        Rect::new(rect.x, rect.y + 1.0, 1.0, inner),
+        Rect::new(rect.x + rect.width - 1.0, rect.y + 1.0, 1.0, inner),
+    ]
+}
+
+const fn half(Rgba([r, g, b, a]): Rgba) -> Rgba {
+    Rgba([r, g, b, a / 2])
 }
 
 /// The git log when the view shows it.
@@ -184,9 +267,7 @@ impl Component for Gutter {
         let Some((shown, primary, relative)) = self.layout(editor, area, frame) else {
             return;
         };
-        let cells = document_of(editor, self.view).map_or(0, |doc| {
-            Self::number_cells(doc.text().len_lines(), frame.options.line_numbers)
-        });
+        let cells = self.cells(editor, frame);
         if cells > 0 {
             let mut label = String::new();
             for line in shown.clone() {
@@ -239,6 +320,9 @@ impl Component for Gutter {
             );
             return;
         }
+        #[allow(clippy::cast_precision_loss)]
+        let column = area.x + PADDING + frame.cell_width * (self.cells(editor, frame) + 1) as f32;
+        self.diff_marks(editor, area, frame, shown.clone(), column, &mut layer.under);
         let first = shaped.lines().start;
         let signs = self.signs(editor, shown.clone());
         let numbers = shaped.len().saturating_sub(signs.len()).min(shown.len());
@@ -363,7 +447,10 @@ mod tests {
         );
         assert_eq!(Gutter::number_cells(1000, LineNumbers::Relative), 4);
         assert_eq!(Gutter::number_cells(1000, LineNumbers::Off), 0);
-        assert!((Gutter::width(10, LineNumbers::Absolute, 10.0) - 54.0).abs() < f32::EPSILON);
-        assert!((Gutter::width(10, LineNumbers::Off, 10.0) - 24.0).abs() < f32::EPSILON);
+        let width = |numbers, diff| Gutter::width(10, numbers, 10.0, diff);
+        assert!((width(LineNumbers::Absolute, false) - 54.0).abs() < f32::EPSILON);
+        assert!((width(LineNumbers::Off, false) - 24.0).abs() < f32::EPSILON);
+        assert!((width(LineNumbers::Absolute, true) - 58.0).abs() < f32::EPSILON);
+        assert!((width(LineNumbers::Off, true) - 28.0).abs() < f32::EPSILON);
     }
 }

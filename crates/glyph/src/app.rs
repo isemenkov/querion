@@ -307,6 +307,9 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
         git_branch: rgba(colors.git_branch),
         git_remote: rgba(colors.git_remote),
         git_tag: rgba(colors.git_tag),
+        diff_added: rgba(colors.diff_added),
+        diff_changed: rgba(colors.diff_changed),
+        diff_deleted: rgba(colors.diff_deleted),
     }
 }
 
@@ -2614,6 +2617,9 @@ mod tests {
             git_branch: Color::rgba(42, 0, 0, 42),
             git_remote: Color::rgba(43, 0, 0, 43),
             git_tag: Color::rgba(44, 0, 0, 44),
+            diff_added: Color::rgba(45, 0, 0, 45),
+            diff_changed: Color::rgba(46, 0, 0, 46),
+            diff_deleted: Color::rgba(47, 0, 0, 47),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -2650,20 +2656,14 @@ mod tests {
                 explorer_dir: Rgba::new(30, 0, 0, 30),
                 explorer_error: Rgba::new(31, 0, 0, 31),
                 panel_background: Rgba::new(32, 0, 0, 32),
-                git_lanes: [
-                    Rgba::new(33, 0, 0, 33),
-                    Rgba::new(34, 0, 0, 34),
-                    Rgba::new(35, 0, 0, 35),
-                    Rgba::new(36, 0, 0, 36),
-                    Rgba::new(37, 0, 0, 37),
-                    Rgba::new(38, 0, 0, 38),
-                    Rgba::new(39, 0, 0, 39),
-                    Rgba::new(40, 0, 0, 40),
-                ],
+                git_lanes: [33, 34, 35, 36, 37, 38, 39, 40].map(|n| Rgba::new(n, 0, 0, n)),
                 git_head: Rgba::new(41, 0, 0, 41),
                 git_branch: Rgba::new(42, 0, 0, 42),
                 git_remote: Rgba::new(43, 0, 0, 43),
                 git_tag: Rgba::new(44, 0, 0, 44),
+                diff_added: Rgba::new(45, 0, 0, 45),
+                diff_changed: Rgba::new(46, 0, 0, 46),
+                diff_deleted: Rgba::new(47, 0, 0, 47),
                 syntax: BTreeMap::new(),
             }
         );

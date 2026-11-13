@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use glyph_editor::Severity;
+use glyph_editor::{HunkKind, Severity};
 use glyph_render::Rgba;
 
 /// The colors panes draw with. The default is the built-in Catppuccin
@@ -47,6 +47,10 @@ pub struct Theme {
     pub git_branch: Rgba,
     pub git_remote: Rgba,
     pub git_tag: Rgba,
+    /// Diff signs in the gutter and on the scrollbar, by kind.
+    pub diff_added: Rgba,
+    pub diff_changed: Rgba,
+    pub diff_deleted: Rgba,
     /// Highlight names such as `function.method` to text colors.
     pub syntax: BTreeMap<String, Rgba>,
 }
@@ -60,6 +64,16 @@ impl Theme {
             Severity::Warning => self.warning,
             Severity::Info => self.info,
             Severity::Hint => self.hint,
+        }
+    }
+
+    /// Gutter marks and scrollbar ticks of git changes.
+    #[must_use]
+    pub const fn diff(&self, kind: HunkKind) -> Rgba {
+        match kind {
+            HunkKind::Added => self.diff_added,
+            HunkKind::Changed => self.diff_changed,
+            HunkKind::Deleted => self.diff_deleted,
         }
     }
 
@@ -126,6 +140,9 @@ impl Default for Theme {
             git_branch: Rgba::rgb(0x89, 0xb4, 0xfa),
             git_remote: Rgba::rgb(0xcb, 0xa6, 0xf7),
             git_tag: Rgba::rgb(0xf9, 0xe2, 0xaf),
+            diff_added: Rgba::rgb(0xa6, 0xe3, 0xa1),
+            diff_changed: Rgba::rgb(0x89, 0xb4, 0xfa),
+            diff_deleted: Rgba::rgb(0xf3, 0x8b, 0xa8),
             syntax: BTreeMap::new(),
         }
     }

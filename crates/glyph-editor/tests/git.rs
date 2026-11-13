@@ -393,7 +393,15 @@ fn stale_diffs_are_dropped_by_version_and_base() {
         .unwrap_or_else(|err| panic!("{err}"))
         .version();
     assert!(!editor.set_git_changes(doc, now, *generation + 1, changes.clone()));
+    let serial = |editor: &Editor| {
+        editor
+            .document(doc)
+            .unwrap_or_else(|err| panic!("{err}"))
+            .git_changes_serial()
+    };
+    let before = serial(&editor);
     assert!(editor.set_git_changes(doc, now, *generation, changes));
+    assert_eq!(serial(&editor), before + 1);
     assert!(editor.set_git_base(
         doc,
         2,
@@ -408,6 +416,7 @@ fn stale_diffs_are_dropped_by_version_and_base() {
     assert!(!editor.set_git_changes(doc, now, *generation, None));
     assert!(editor.set_git_base(doc, 3, None));
     assert_eq!(hunks(&editor, doc), []);
+    assert_eq!(serial(&editor), before + 2);
     assert_eq!(diff_requests(&mut editor).len(), 0);
 }
 

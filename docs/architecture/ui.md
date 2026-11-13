@@ -216,7 +216,9 @@ shapes its own visible lines.
 [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)), drawn by
 `Panes` left of each text area, as tall as it. From the left: 4 px,
 the sign cell (one cell, always there, so a first diagnostic or mark
-does not move the text), the number column, one cell of gap. The
+does not move the text), the number column, with the `git_diff`
+experiment on a 4 px diff column (change
+[061](../plans/changes/061-diff-signs.md)), one cell of gap. The
 number column has `max(3, digits of the line count)` cells
 (`Gutter::number_cells`, so the text moves one cell right when a
 document reaches 1000 lines) and none with `line-numbers = "off"`;
@@ -235,8 +237,16 @@ severity's icon (`cod-error`, `cod-warning`, `cod-info`,
 severity color (`gutter::signs`), else a mark whose primary cursor
 is on the line (`Editor::marks_on(document, lines)`, `a`–`z` before
 `A`–`Z`, the first wins) draws its letter in `mark`. A mark of a
-closed document has no sign until the document opens again. VCS
-signs (Phase 5) get a column after the numbers.
+closed document has no sign until the document opens again. The diff
+column draws the document's git changes as quads in the layer's
+`under` group (`Changes::hunks_in(lines)` over the visible lines): an
+added or changed hunk a 3 px bar over its lines in `diff-added` or
+`diff-changed`, a deleted one a 3 × 8 px bar centred on the line
+boundary it sits on in `diff-deleted`; filled when unstaged, at half
+alpha when partly staged, a 1 px outline when staged. Marks are
+clipped to the gutter, so a hunk starting above the view shows no top
+edge. With `line-numbers = "off"` the column follows the sign cell;
+with the experiment off there is no column and nothing moves.
 
 ### Git log
 
@@ -276,9 +286,12 @@ free height (`scrollbar::thumb`); `scrollbar-focused` in the focused
 pane, else `scrollbar`. Under it, ticks 2 px tall across the bar at
 `line / total × height`: one per pixel row, the most important there
 winning, diagnostics by severity in their colors, then search hits in
-`scrollbar-hit`; hits only for the view's document and not while they
+`scrollbar-hit`, then with `git_diff` on the git changes in their
+kind's color, a hunk ticking every pixel row its lines fall on (change
+061); hits only for the view's document and not while they
 are provisional. The tick list is built once per (view, document
-version, `Hits::serial()`, total, height) and kept in `Panes`'
+version, `Hits::serial()`, `Document::git_changes_serial()` with the
+experiment on, total, height) and kept in `Panes`'
 `TickCache`, so a large hit set costs one pass, not one per frame.
 A press on the bar (the 6 px bar with its 2 px margin on each side,
 over the text's height) is `Bar::Thumb { grab }` on the thumb, else
@@ -510,8 +523,8 @@ over a 4K frame of two panes costs about 6 µs (`glyph-bench`
 |---|---|
 | `Panes` | Every view of the layout tree, each a `Gutter` and an `EditorPane` with the scrollbar over its right edge, above its `StatusBar`, separators between side-by-side ones (change 039, gutter and scrollbar since 046) |
 | `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits; drawn by `Panes` |
-| `Gutter` | Sign cell (diagnostics, marks) and line numbers left of a view's text (change 046); drawn by `Panes` |
-| Scrollbar | Thumb sized to the visible part, diagnostic and search hit ticks (change 046, `scrollbar` module drawn by `Panes`); thumb drag and track click (change 049) |
+| `Gutter` | Sign cell (diagnostics, marks) and line numbers left of a view's text (change 046), git diff marks (change 061); drawn by `Panes` |
+| Scrollbar | Thumb sized to the visible part, diagnostic, search hit and git diff ticks (change 046, 061; `scrollbar` module drawn by `Panes`); thumb drag and track click (change 049) |
 | `StatusBar` | One view's status line: mode, file, search hit count, position, language, encoding; file and position when unfocused |
 | `Minibuffer` | Prompt line with input, or the message |
 | `Picker` | Fuzzy list over the panes: files and buffers (change 037), commands (change 038); symbols later |
@@ -540,7 +553,9 @@ markup heading, code and link colors and the active signature
 parameter (change 050), the explorer's directories (change 073), the
 panel rows' background (`panel-background`, change 080), the git
 log's lane colors and badge fills (`git_lanes`, `git_head`,
-`git_branch`, `git_remote`, `git_tag`, change 059), and
+`git_branch`, `git_remote`, `git_tag`, change 059), the diff signs
+(`diff_added`, `diff_changed`, `diff_deleted`, `Theme::diff`, change
+061), and
 `syntax`, highlight
 names to text colors. `Theme::syntax_color(name)` takes the longest
 dotted prefix the table has (`function.method`, else `function`);

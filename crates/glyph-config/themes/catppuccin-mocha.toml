@@ -45,6 +45,9 @@ git-head = "#a6e3a1"
 git-branch = "#89b4fa"
 git-remote = "#cba6f7"
 git-tag = "#f9e2af"
+diff-added = "#a6e3a1"
+diff-changed = "#89b4fa"
+diff-deleted = "#f38ba8"
 
 [syntax]
 attribute = "#f9e2af"

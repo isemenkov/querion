@@ -92,6 +92,25 @@ fn past_the_text_hits_line_and_text_ends() {
 }
 
 #[test]
+fn the_diff_column_is_gutter() {
+    let hunk = glyph_editor::Hunk {
+        base: 0..0,
+        current: 1..2,
+        kind: glyph_editor::HunkKind::Added,
+        stage: glyph_editor::Stage::Unstaged,
+    };
+    let mut case = Case::new("one\ntwo\nthree", None).hunks(vec![hunk]);
+    case.scene(true);
+    let view = case.editor.focused();
+    let area = case.text_area(view);
+    let row = area.y + 4.0 + 20.0 + 10.0;
+    for x in [area.x - 9.0, area.x - 7.0, area.x - 5.0] {
+        assert_eq!(case.hit((x, row)), Hit::Gutter { view, line: 1 }, "{x}");
+    }
+    assert_eq!(case.hit((area.x + 1.0, row)), Hit::Text { view, pos: 4 });
+}
+
+#[test]
 fn a_scrolled_view_hits_from_its_top_line() {
     let text: String = (0..100).fold(String::new(), |text, n| text + &format!("{n}\n"));
     let mut case = Case::new(&text, None);

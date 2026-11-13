@@ -5,7 +5,9 @@ the backend of change [056](../plans/changes/056-git-backend.md): the
 repository and the `HEAD` and index text of every open file, kept
 current for the diff steps that follow, and since change
 [060](../plans/changes/060-diff-hunks.md) the changed lines of each
-file against them ([Changed lines](#changed-lines)). All of it is the experiment
+file against them ([Changed lines](#changed-lines)), drawn in the
+gutter and on the scrollbar since change
+[061](../plans/changes/061-diff-signs.md) ([ui.md](ui.md#gutter)). All of it is the experiment
 `git_diff` ([config.md](config.md#experimental-features)): off by
 default, and off no `git` process runs and no directory is watched.
 Change [058](../plans/changes/058-commit-graph-layout.md) adds the
@@ -26,7 +28,9 @@ commit graph ([Log and graph](#log-and-graph)).
   `Request::GitForget { document }` ask. `Base { head, index }` holds a
   `Side { oid, text }` per version present; `text` is `None` for a blob
   that is not text. `git_diff.rs`: `Changes`, `Hunk`,
-  `Document::git_changes`, `Request::GitDiff` and
+  `Changes::hunks_in`, `Document::git_changes` and
+  `git_changes_serial` (raised when a diff result replaces or drops
+  them), `Request::GitDiff` and
   `Editor::set_git_changes`.
 - `glyph` (`git.rs`, `git_diff.rs`, `watch.rs`): the runner, the jobs,
   the per repository refresh state, the diff jobs and the watcher.
