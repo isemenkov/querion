@@ -59,9 +59,15 @@ In scope:
   else on the first row.
 - **Branch picker** `exp_git_log_branches`: opens the log if needed,
   then a picker over `git for-each-ref` local branches, remote
-  branches and tags, labelled `<kind> <name>` plus `↑a ↓b` for local
-  branches with an upstream and `*` on the current one, current first,
-  then by last commit date. Enter moves the cursor to the ref's tip
+  branches and tags, rows as change [081](081-picker-foundation.md)'s
+  cells in columns `[up_to(1) current, up_to(6) kind, path() name,
+  up_to(12) ahead/behind]`: `*` on the current one (`Mark`), the kind
+  (`Dim`), the name (the one matched cell, cut left), `↑a ↓b` for local
+  branches with an upstream (`Dim`); current first, then by last commit
+  date. `PickerKind::Refs` has an action table of `ret` alone (no
+  marks, so `tab` moves), no preview (`previews()` false; a ref's log
+  as a preview is deferred), and resumes by listing the refs again;
+  queries kept as `refs` in 081's history. Enter moves the cursor to the ref's tip
   row, loading further batches until it is found (message `loading
   history…` after 200 ms; a tag older than everything loaded keeps
   loading, stoppable with `Esc`).
@@ -141,7 +147,8 @@ Modified:
 
 - `crates/glyph-config/src/experimental.rs`, `theme.rs` / colors
 - `crates/glyph-editor/src/document.rs` (generated read-only kind),
-  `commands.rs`, `picker.rs` (`PickerKind::Refs`), `popup.rs`,
+  `commands.rs`, `picker/` (`PickerKind::Refs`, columns, actions),
+  `pickers.rs` (rows, resume), `popup.rs`,
   `editor.rs`, `session.rs` and recovery (skip generated documents)
 - `crates/glyph-ui/src/` gutter and pane (graph gutter for a log
   document), tab bar label
@@ -225,7 +232,8 @@ Modified:
 
 ## Status
 
-Planned 2026-11-07.
+Planned 2026-11-07. Amended 2026-11-13 for change 081: refs rows as
+cells, action table, no preview, resume and history.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

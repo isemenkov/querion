@@ -28,7 +28,10 @@ In scope:
     repository: refused with `save or close modified files first`, so
     the pull never fights unsaved text.
   - `exp_git_push`: `git push --progress`. No upstream: a picker of
-    the remotes (just one: used at once) and `git push -u <remote>
+    the remotes (just one: used at once), rows as change
+    [081](081-picker-foundation.md)'s cells (name matched, URL `Dim`
+    fill), `ret` alone in its action table, no preview, not resumed
+    (it belongs to one push) and `git push -u <remote>
     <branch>`. Rejected (non-fast-forward): `push rejected: pull
     first`. Detached HEAD: `not on a branch`.
 - **Progress**: stderr read as it comes (`\r`-separated lines); the
@@ -104,7 +107,8 @@ Modified:
 - `crates/glyph-git/src/` (push, pull, fetch args, progress and
   result parsing, remotes)
 - `crates/glyph-editor/src/prompt.rs` (`Secret`), `commands.rs`,
-  `request.rs`, `picker.rs` (remotes)
+  `request.rs`, `picker/` and `pickers.rs` (the remotes kind, its
+  cells and action)
 - `crates/glyph-ui/src/minibuffer.rs` (masked input)
 - `Cargo.toml` (version), `Cargo.lock`
 - `docs/architecture/editing-model.md`, `git.md`, `concurrency.md`,
@@ -161,7 +165,8 @@ Modified:
 
 ## Status
 
-Planned 2026-11-07.
+Planned 2026-11-07. Amended 2026-11-13 for change 081: the remotes
+picker's rows as cells, its action table.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

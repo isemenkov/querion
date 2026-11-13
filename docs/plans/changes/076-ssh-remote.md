@@ -152,6 +152,15 @@ In scope:
     over ssh`.
   - Recent projects: a remote root is not recorded. The project picker
     still lists the local projects and starts local Glyphs.
+  - File visits (change [081](081-picker-foundation.md)'s recent files
+    first): remote paths are not counted, so the shared history never
+    mixes a remote path with the same local one; the file picker's
+    empty-query order is the walk's.
+  - Picker preview (081): a closed remote file's `Request::Preview` is
+    read over SFTP with the same caps (8 MiB read, the parse cap of
+    change [087](087-preview-parse-cap-research.md)), binary and size
+    messages as local; open documents preview from their rope as
+    local.
   - Stale save temp listing.
 - **Docs**: new `docs/architecture/remote.md` and a row in the
   architecture README; `files.md` (command line, remote read and save,
@@ -352,7 +361,8 @@ and the version.
 
 ## Status
 
-Planned.
+Planned. Amended 2026-11-13 for change 081: remote paths count no
+visits, previews read over SFTP.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

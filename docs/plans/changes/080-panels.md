@@ -75,8 +75,8 @@ In scope:
     place), with expanded groups, a selection, a scroll offset and an
     optional filter query. The rows shown are the groups and the items
     of expanded groups, filtered by the picker's fuzzy ranking
-    (`picker::rank` with `Config::DEFAULT`) over the item text and its
-    file name; a group shows while any of its items match. Rows are
+    (`picker::rank` with `Config::DEFAULT` over 081 `Item`s whose
+    matched cells are the item text and its file name); a group shows while any of its items match. Rows are
     plain data (`Row { depth, chevron, label, spans, detail, right,
     severity }`) the UI draws, so every rule is tested without a
     window.
@@ -107,8 +107,10 @@ In scope:
   - Empty: one dimmed row, `No problems in open files`.
 - **Locations**:
   - Filled by `C-q` in a picker whose rows are places: `Locations`
-    (references, definitions, implementations …), `Jumps`, `Marks`.
-    The rows the query currently matches, in ranked order, replace the
+    (references, definitions, implementations …), `Jumps`, `Marks`
+    (and 082's grep, 079's workspace symbols when they land). The
+    marked rows (081's marks) in item order when any are marked, else
+    the rows the query currently matches in ranked order, replace the
     list; the picker closes; the panel opens, active, with the first
     row selected, focus staying in the view (as Telescope's
     send-to-quickfix). The panel title takes the picker's title
@@ -156,8 +158,13 @@ In scope:
   `focus_panel: Option<SavedPanel>`, both `#[serde(default)]` so a
   session written before this change loads with closed docks at their
   configured sizes. The Locations list is not saved (deferred).
-- **Picker**: `C-q` → `KeyResult::AcceptAll` on the place kinds;
-  ignored (with `this list cannot go to locations`) on the others.
+- **Picker**: `C-q` is an action in 081's tables of the place kinds,
+  `Action { key: C-q, label: "list", id: ActionId::SendToList, marks:
+  Marks::Many, stays_open: false }`, so the hint row shows `C-q list`
+  and marks feed it; the other kinds have no `C-q` (the key does
+  nothing there, as any key outside a kind's table). With nothing
+  marked it takes every matched row, not only the selected one: the
+  one difference from other `Marks::Many` actions.
 - **`glyph-ui`**:
   - Layout: `Size` gets `Side(DockSide, f32)` (a side dock's width)
     and `Inner(f32)` (a height docked at the bottom of the middle
@@ -297,7 +304,7 @@ Out of scope:
 | `crates/glyph-editor/src/editor.rs` | `Focus`, docks and panels in `Editor`, `set_dock_size`, directional focus into docks, preview, diagnostics counter |
 | `crates/glyph-editor/src/{command,commands,typed}.rs` | `Scope`, new commands, `:problems`, `:locations` |
 | `crates/glyph-editor/src/{keymap,input}.rs` | `[panel]` mode, global fall-through, scope check |
-| `crates/glyph-editor/src/picker.rs` | `C-q`, `KeyResult::AcceptAll` |
+| `crates/glyph-editor/src/picker/action.rs`, `pickers.rs` | `C-q` action (`ActionId::SendToList`) in the place kinds' tables |
 | `crates/glyph-editor/src/{session,mouse,layout,lib}.rs` | `SavedDocks`, panel clicks and edge drag, edge views for docks, exports |
 | `crates/glyph-editor/tests/panels.rs` | New: key-level tests |
 | `crates/glyph-ui/src/dock_pane.rs` | New: `DockPane` |
@@ -362,8 +369,9 @@ Hits and edge drag, cursor shapes, `[panels]` config, default keys,
 - Problems: order by file, severity, position; counts; rebuild only on
   a diagnostics change (counter); empty row; preview moves the last
   view, `ret` pushes a jump and focuses it.
-- Locations: `C-q` takes the matched rows in rank order, keeps focus in
-  the view, titles the panel; refused on file and command pickers; an
+- Locations: `C-q` takes the marked rows in item order, else the
+  matched rows in rank order, keeps focus in the view, titles the
+  panel; not in the file and command pickers' tables; an
   insert above a place keeps `] q` on it; delete of the place's text
   keeps it at the deletion; wrap and messages; `no locations`.
 - Session: docks restore open, sizes and active panel; a session
@@ -418,7 +426,8 @@ Hits and edge drag, cursor shapes, `[panels]` config, default keys,
 
 ## Status
 
-Planned.
+Planned. Amended 2026-11-13 for change 081: `C-q` is an action on
+marked rows (else every matched row), panel filters rank 081 items.
 
 | Deferred | Why | Where it would go |
 |---|---|---|
