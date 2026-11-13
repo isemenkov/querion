@@ -40,6 +40,13 @@ pub struct Theme {
     pub explorer_dir: Rgba,
     pub explorer_error: Rgba,
     pub panel_background: Rgba,
+    /// The git log graph's branch colors, by color index.
+    pub git_lanes: [Rgba; 8],
+    /// Ref badge fills in the git log.
+    pub git_head: Rgba,
+    pub git_branch: Rgba,
+    pub git_remote: Rgba,
+    pub git_tag: Rgba,
     /// Highlight names such as `function.method` to text colors.
     pub syntax: BTreeMap<String, Rgba>,
 }
@@ -105,6 +112,20 @@ impl Default for Theme {
             explorer_dir: Rgba::rgb(0xb4, 0xbe, 0xfe),
             explorer_error: Rgba::rgb(0xf3, 0x8b, 0xa8),
             panel_background: Rgba::rgb(0x18, 0x18, 0x25),
+            git_lanes: [
+                Rgba::rgb(0x89, 0xb4, 0xfa),
+                Rgba::rgb(0xfa, 0xb3, 0x87),
+                Rgba::rgb(0xa6, 0xe3, 0xa1),
+                Rgba::rgb(0xcb, 0xa6, 0xf7),
+                Rgba::rgb(0xf9, 0xe2, 0xaf),
+                Rgba::rgb(0x94, 0xe2, 0xd5),
+                Rgba::rgb(0xf3, 0x8b, 0xa8),
+                Rgba::rgb(0xf5, 0xc2, 0xe7),
+            ],
+            git_head: Rgba::rgb(0xa6, 0xe3, 0xa1),
+            git_branch: Rgba::rgb(0x89, 0xb4, 0xfa),
+            git_remote: Rgba::rgb(0xcb, 0xa6, 0xf7),
+            git_tag: Rgba::rgb(0xf9, 0xe2, 0xaf),
             syntax: BTreeMap::new(),
         }
     }

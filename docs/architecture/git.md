@@ -67,6 +67,23 @@ refresh is lost (logged at `warn`).
 - `--filters` applies the conversion of a checkout (end of line,
   `ident`, smudge filters), so a CRLF work tree file is not one big
   change.
+- **Git log** (change [059](../plans/changes/059-git-log-view.md),
+  experiment `git_log`), run in the repository root: discovery of the
+  focused document's path, else of the working directory
+  (`discover_in`); `REFS_ARGS` (`git for-each-ref` over
+  `refs/heads`, `refs/remotes`, `refs/tags`, fields split by `%1f`:
+  name, id, peeled id, `%(HEAD)`, `%(upstream:track,nobracket)`,
+  `%(creatordate:unix)`; remote `HEAD`s dropped) and `HEAD_ARGS`
+  (`rev-parse --verify --quiet HEAD`) at each load and refresh, their
+  answer the `RefsState` a refresh compares; for a log of one ref the
+  whole `HEAD_CHAIN_ARGS` stream before the log (for every ref `HEAD`
+  alone seeds lane 0: the log shows it before any commit of its
+  chain); then `log_args` streamed without a time limit
+  (`Runner::stream`). Details: `show_args` (`git show --numstat -z
+  --date=format-local:%Y-%m-%d %H:%M` with `%H %P %an %ae %ad %B`
+  NUL-separated), files against the first parent (a merge lists none),
+  renames as `old => new`, at most `SHOWN_FILES` (50) kept and the rest
+  counted. Without `-s`: git before 2.42 drops `--numstat` with it.
 
 ## Text rules
 
@@ -95,7 +112,8 @@ the base differs, and an edit does not touch the base.
 One inotify instance (`rustix::fs::inotify`), read as `smol::Async` on
 the worker executor, no thread of its own. The watcher is generic
 (directories in, debounced changed paths per key out). Per repository
-with an open document it watches the git dir (`HEAD`, `index`,
+with an open document, and for the open git log's repository (also
+with `git_diff` off; a change there refreshes the log), it watches the git dir (`HEAD`, `index`,
 `MERGE_HEAD` and the other operation files), the common dir when it
 differs (`packed-refs`) and every directory under `refs/`, a watch
 added for each directory made later. Changes to `*.lock`, `objects`
@@ -117,8 +135,8 @@ first line, and the document keeps the base it has.
 
 ## Log and graph
 
-Change 058; nothing runs it until the git log view (change
-[059](../plans/changes/059-git-log-view.md)).
+Change 058; run by the git log view (change
+[059](../plans/changes/059-git-log-view.md), [Calls](#calls)).
 
 ### Log format
 

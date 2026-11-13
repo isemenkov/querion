@@ -5,7 +5,9 @@
 mod blob;
 mod graph;
 mod log;
+mod refs;
 mod repo;
+mod show;
 
 pub use blob::{
     CHECK_ARGS, Check, ObjectId, Rev, TEXT_HEAD, check_line, parse_check, read_args, text,
@@ -17,7 +19,9 @@ pub use graph::{
 pub use log::{
     Commit, HEAD_CHAIN_ARGS, IdReader, LogReader, Order, Ref, RefKind, Scope, log_args, parse_refs,
 };
+pub use refs::{HEAD_ARGS, REFS_ARGS, RefEntry, parse_head, parse_ref_list};
 pub use repo::{DISCOVER_ARGS, Failure, Repo, classify, parse_discover};
+pub use show::{Details, FileStat, SHOWN_FILES, parse_show, show_args};
 
 /// Set for every call: reads never take `index.lock`, nothing prompts,
 /// Git LFS fetches nothing, and messages stay in English for `classify`.

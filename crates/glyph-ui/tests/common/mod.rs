@@ -10,7 +10,7 @@ use glyph_editor::DockSide;
 use glyph_editor::{
     Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Place, RecentProjects, Request, ViewId,
 };
-use glyph_render::{ImageId, Quad, Rect, Rgba, Scene, ShapedLine, TextSettings, TextSystem};
+use glyph_render::{ImageId, Quad, Rect, Rgba, Scene, Shape, ShapedLine, TextSettings, TextSystem};
 use glyph_ui::{
     Compositor, DashboardBox, DockPane, FrameInput, Hit, Minibuffer, Options, Panes, Picker, Popup,
     TabBar, Theme, Viewport,
@@ -447,7 +447,61 @@ fn glyph_colors(out: &mut String, line: &ShapedLine<'_>) {
     }
 }
 
-/// One line per quad and run, each run followed by its lines.
+fn point((x, y): (f32, f32)) -> String {
+    format!("{x:.2},{y:.2}")
+}
+
+fn shape_text(shape: &Shape) -> String {
+    match *shape {
+        Shape::Segment {
+            from,
+            to,
+            width,
+            color: c,
+        } => format!(
+            "line {} {} w{width:.1} {}",
+            point(from),
+            point(to),
+            color(c)
+        ),
+        Shape::Curve {
+            from,
+            c1,
+            c2,
+            to,
+            width,
+            color: c,
+        } => format!(
+            "curve {} {} {} {} w{width:.1} {}",
+            point(from),
+            point(c1),
+            point(c2),
+            point(to),
+            color(c)
+        ),
+        Shape::Circle {
+            center,
+            radius,
+            ring,
+            color: c,
+        } => match ring {
+            Some(ring) => format!(
+                "ring {} r{radius:.1} w{ring:.1} {}",
+                point(center),
+                color(c)
+            ),
+            None => format!("disc {} r{radius:.1} {}", point(center), color(c)),
+        },
+        Shape::RoundBox {
+            rect: r,
+            radius,
+            color: c,
+        } => format!("box {} r{radius:.1} {}", rect(r), color(c)),
+    }
+}
+
+/// One line per quad, image, shape and run, each run followed by its
+/// lines.
 pub(crate) fn dump(scene: &Scene, text: &TextSystem) -> String {
     let mut out = format!("background {}\n", color(scene.background));
     for (n, layer) in scene.layers.iter().enumerate() {
@@ -456,6 +510,9 @@ pub(crate) fn dump(scene: &Scene, text: &TextSystem) -> String {
         for draw in &layer.images {
             let (width, height) = draw.image.size();
             let _ = writeln!(out, "  image {} {width}x{height}", rect(draw.rect));
+        }
+        for shape in &layer.shapes {
+            let _ = writeln!(out, "  shape {}", shape_text(shape));
         }
         for run in &layer.text {
             let _ = writeln!(

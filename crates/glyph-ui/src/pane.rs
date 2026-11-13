@@ -3,10 +3,11 @@ use std::ops;
 use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::position::line_content_len;
 use glyph_core::{Range, RopeSlice};
-use glyph_editor::{Diagnostic, Document, Editor, Focus, Mode, ViewId, cursor_position};
+use glyph_editor::{Diagnostic, Document, Editor, Focus, LineInfo, Mode, ViewId, cursor_position};
 use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
 
 use crate::component::{Component, Frame, Size, Viewport, clipped, is_empty, push_clipped};
+use crate::graph;
 use crate::lines::{Lines, Shaped};
 
 /// Above the first line; the gutter left of the text keeps it off the
@@ -105,6 +106,16 @@ impl Component for EditorPane {
             return;
         };
         let end = shown_lines(area, frame.line_height, view.top(), text.len_lines()).end;
+        if let Some(log) = crate::gutter::log_of(editor, self.view) {
+            for line in view.top()..end {
+                let start = text.line_to_char(line);
+                let len = line_content_len(text, line).unwrap_or_default();
+                let slice = text.slice(start..start + len);
+                let colors = log_colors(slice, log.info(line), frame);
+                lines.push_colored(line, slice, colors);
+            }
+            return;
+        }
         let spans = editor.highlights(self.view, view.top()..end);
         let mut next = 0;
         for line in view.top()..end {
@@ -165,6 +176,27 @@ impl Component for EditorPane {
         for &range in selection.ranges() {
             rows.selection(range, frame, &mut layer.under);
         }
+        if let Some(log) = crate::gutter::log_of(editor, self.view) {
+            let whole = EditorPane::rows(area, frame.line_height).min(rows.count);
+            for line in view.top()..view.top() + whole {
+                let (Some(row), Some(info)) = (rows.row(line), log.info(line)) else {
+                    continue;
+                };
+                for (range, kind) in &info.refs {
+                    let (a, b) = (row.start + range.start, row.start + range.end);
+                    if b > row.content_end {
+                        continue;
+                    }
+                    layer.shapes.push(graph::badge(
+                        rows.origin.0 + row.x(a),
+                        rows.origin.0 + row.x(b),
+                        row.y,
+                        frame.line_height,
+                        graph::badge_color(frame.theme, *kind),
+                    ));
+                }
+            }
+        }
         let (from, to) = rows.visible();
         for item in document.diagnostics() {
             if item.start <= to && item.end >= from {
@@ -184,6 +216,7 @@ impl Component for EditorPane {
             return;
         }
         let insert = editor.mode() == Mode::Insert && self.focused;
+        let log = crate::gutter::log_of(editor, self.view).is_some();
         for (n, &range) in selection.ranges().iter().enumerate() {
             let color = if self.focused && n == selection.primary_index() {
                 frame.theme.cursor
@@ -198,6 +231,16 @@ impl Component for EditorPane {
             };
             if let Some(rect) = rect {
                 push_clipped(quads, rect, color, area);
+                if log
+                    && !insert
+                    && let Some(rect) = clipped(rect, area)
+                {
+                    layer.shapes.push(glyph_render::Shape::RoundBox {
+                        rect,
+                        radius: 0.0,
+                        color,
+                    });
+                }
             }
         }
     }
@@ -233,6 +276,32 @@ impl Component for EditorPane {
         }?;
         clipped(rect, area)
     }
+}
+
+/// A log line's colors: refs dark on their badges, the author, date and
+/// hash columns dim.
+fn log_colors(line: RopeSlice<'_>, info: Option<&LineInfo>, frame: &Frame<'_>) -> Vec<ColorSpan> {
+    let Some(info) = info else {
+        return Vec::new();
+    };
+    let chars = line.len_chars();
+    let byte = |char: usize| line.char_to_byte(char.min(chars));
+    let mut colors: Vec<ColorSpan> = info
+        .refs
+        .iter()
+        .filter(|(range, _)| range.end <= chars)
+        .map(|(range, _)| ColorSpan {
+            bytes: byte(range.start)..byte(range.end),
+            color: frame.theme.background,
+        })
+        .collect();
+    if let Some(right) = info.right.filter(|&right| right < chars) {
+        colors.push(ColorSpan {
+            bytes: byte(right)..line.len_bytes(),
+            color: frame.theme.status_inactive_foreground,
+        });
+    }
+    colors
 }
 
 fn text_of(editor: &Editor, view: ViewId) -> Option<RopeSlice<'_>> {

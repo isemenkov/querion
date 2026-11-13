@@ -8,6 +8,7 @@ mod explorer;
 mod file_ops;
 mod files;
 mod git;
+mod git_log;
 mod indent;
 mod jumps;
 mod keymap;

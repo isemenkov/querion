@@ -75,6 +75,8 @@ pub enum ReadOnly {
     InvalidUtf8,
     /// The file has a NUL byte near its start.
     Binary,
+    /// Glyph made the text, such as the git log; it has no file.
+    Generated,
 }
 
 impl ReadOnly {
@@ -83,6 +85,7 @@ impl ReadOnly {
         match self {
             Self::InvalidUtf8 => "invalid UTF-8",
             Self::Binary => "binary",
+            Self::Generated => "generated",
         }
     }
 }
@@ -141,6 +144,9 @@ pub struct Document {
     /// last, kept through edits since, for the next view to show it.
     pub(crate) left: Option<(Selection, usize)>,
     pub(crate) git: GitState,
+    /// The name of a document Glyph made, such as `git log`; it is kept
+    /// out of sessions, recovery and saves.
+    pub(crate) generated: Option<String>,
 }
 
 impl Document {
@@ -169,6 +175,7 @@ impl Document {
             language: None,
             left: None,
             git: GitState::default(),
+            generated: None,
             rope,
             path,
             version: 0,
@@ -190,9 +197,13 @@ impl Document {
         self.path.as_deref()
     }
 
-    /// The file name, `[scratch]` without a path.
+    /// The file name; a generated document's name; `[scratch]` without
+    /// a path.
     #[must_use]
     pub fn name(&self) -> String {
+        if let Some(name) = &self.generated {
+            return name.clone();
+        }
         self.path.as_deref().map_or_else(
             || SCRATCH.to_owned(),
             |path| {
@@ -208,6 +219,12 @@ impl Document {
     #[must_use]
     pub const fn version(&self) -> u64 {
         self.version
+    }
+
+    /// Whether Glyph made the text: read-only, no path, never saved.
+    #[must_use]
+    pub const fn is_generated(&self) -> bool {
+        self.generated.is_some()
     }
 
     /// Set on open from the size then; editing does not change it.

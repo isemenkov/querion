@@ -238,6 +238,32 @@ is on the line (`Editor::marks_on(document, lines)`, `a`–`z` before
 closed document has no sign until the document opens again. VCS
 signs (Phase 5) get a column after the numbers.
 
+### Git log
+
+Change [059](../plans/changes/059-git-log-view.md). For the
+[git log](editing-model.md#git-log) document (`gutter::log_of`) the
+gutter is the commit graph instead of signs and numbers: 4 px, 14 px
+per lane for the widest row loaded (12 lanes at most), 4 px
+(`graph::width`). `graph::draw` turns each visible whole row's
+`glyph_git::Row` into shapes (`render.md`): a segment is a straight
+2 px line within its half of the row (top to middle, middle to bottom,
+or through), an S-curve when it changes lane; a `Down` cut is a line
+from the middle ending in a chevron, an `Up` cut a chevron above the
+middle with the line from it, a `Fade` a line to the bottom at 25 %
+alpha. Dots go after every line: a 4 px disc, a merge a ring over a
+background disc, `HEAD` a 5 px disc over a 7 px background disc.
+Colors are `git-lane-<index + 1>`; lines whose edge and dots whose row
+are off the ancestry of the primary cursor's commit
+(`Editor::git_log_highlight`) take 35 % alpha. `EditorPane` colors a
+log line's refs in `background` and its author, date and hash in
+`status-inactive-foreground`, and draws a `RoundBox` under each ref
+(2 px around it, radius 4) in `git-head`, `git-branch`, `git-remote`
+or `git-tag`; a block cursor is drawn again as a box over the badges.
+Shapes are not clipped, so only whole rows are drawn. The tab and the
+status line show the document's name. Scene snapshots cover a linear
+history with badges, a fork and merge, the dimmed ancestry, a cut and
+13 branches; `tests/png/graph_2.png` is one gutter at scale 2.
+
 ### Scrollbar
 
 Drawn by `Panes` over the right edge of each text area (change 046),
@@ -512,7 +538,9 @@ line's number, mark signs, the scrollbar thumb unfocused and focused
 and its search hit ticks (change 046), the popup box and border, the
 markup heading, code and link colors and the active signature
 parameter (change 050), the explorer's directories (change 073), the
-panel rows' background (`panel-background`, change 080), and
+panel rows' background (`panel-background`, change 080), the git
+log's lane colors and badge fills (`git_lanes`, `git_head`,
+`git_branch`, `git_remote`, `git_tag`, change 059), and
 `syntax`, highlight
 names to text colors. `Theme::syntax_color(name)` takes the longest
 dotted prefix the table has (`function.method`, else `function`);

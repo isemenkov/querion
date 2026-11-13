@@ -2,12 +2,14 @@ use std::fmt::Write;
 use std::ops::Range;
 
 use glyph_core::RopeSlice;
-use glyph_editor::{Diagnostic, Editor, Mode, Severity, ViewId, cursor_position};
+use glyph_editor::{Diagnostic, Editor, LogView, Mode, Severity, ViewId, cursor_position};
 use glyph_render::{Layer, Rect, Rgba, TextRun};
 
 use crate::component::{Component, Frame, LineNumbers, Size, is_empty, push_clipped};
+use crate::graph;
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
+use crate::pane::EditorPane;
 use crate::pane::{document_of, line_y, shown_lines};
 
 /// Left of the sign cell.
@@ -24,7 +26,7 @@ pub(crate) enum Sign {
 }
 
 /// Left of a view's text: 4 px, the sign cell, the line numbers right
-/// aligned, one cell of gap. The sign cell shows the severity's icon
+/// aligned, one cell of gap; for the git log, its graph instead. The sign cell shows the severity's icon
 /// (`●` with icons off) in the color of the most severe diagnostic
 /// starting on the line, else the letter of a mark
 /// whose primary cursor is on it. Focused, the primary cursor's line has
@@ -63,6 +65,9 @@ impl Gutter {
 
     /// The gutter's width for the view's document.
     pub(crate) fn width_for(editor: &Editor, view: ViewId, frame: &Frame<'_>) -> f32 {
+        if let Some(log) = log_of(editor, view) {
+            return graph::width(log.lanes());
+        }
         let lines = document_of(editor, view).map_or(1, |doc| doc.text().len_lines());
         Self::width(lines, frame.options.line_numbers, frame.cell_width)
     }
@@ -98,6 +103,12 @@ impl Gutter {
         let marks = id.map_or_else(|_| Vec::new(), |id| editor.marks_on(id, lines.clone()));
         merge(&signs(text, document.diagnostics(), lines), &marks)
     }
+}
+
+/// The git log when the view shows it.
+pub(crate) fn log_of(editor: &Editor, view: ViewId) -> Option<LogView<'_>> {
+    let document = editor.view(view).ok()?.document();
+    editor.git_log_view(document)
 }
 
 /// What the line shows in the number column: its 1-based number, or
@@ -167,7 +178,7 @@ impl Component for Gutter {
     }
 
     fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
-        if is_empty(area) {
+        if is_empty(area) || log_of(editor, self.view).is_some() {
             return;
         }
         let Some((shown, primary, relative)) = self.layout(editor, area, frame) else {
@@ -212,6 +223,21 @@ impl Component for Gutter {
         if self.focused && shown.contains(&primary) {
             let rect = Rect::new(area.x, y(primary), area.width, frame.line_height);
             push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
+        }
+        if let Some(log) = log_of(editor, self.view) {
+            let highlight = editor.git_log_highlight(self.view);
+            let whole = EditorPane::rows(area, frame.line_height).min(shown.len());
+            graph::draw(
+                log,
+                highlight.as_deref(),
+                shown.start..shown.start + whole,
+                area.x,
+                y(shown.start),
+                frame.line_height,
+                frame.theme,
+                &mut layer.shapes,
+            );
+            return;
         }
         let first = shaped.lines().start;
         let signs = self.signs(editor, shown.clone());

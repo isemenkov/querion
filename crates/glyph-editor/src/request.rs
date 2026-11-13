@@ -5,11 +5,13 @@ use std::path::PathBuf;
 use glyph_config::Language;
 use glyph_core::position::LineCol;
 use glyph_core::{Revision, Rope};
+use glyph_git::{ObjectId, Order, Repo};
 use glyph_syntax::{Grammar, Tree};
 
 use crate::document::DocumentId;
 use crate::file_ops::FileOp;
 use crate::format::FormatSource;
+use crate::git_log::{LogStart, RefsFor, SharedGraph};
 use crate::layout::Axis;
 use crate::navigate::GotoKind;
 use crate::picker::{Items, PickerId, PickerKind};
@@ -121,6 +123,36 @@ pub enum Request {
     /// The document closed or lost its path; forget it.
     GitForget {
         document: DocumentId,
+    },
+    /// Load the git log from its top, in batches of `LOG_BATCH`
+    /// commits laid out into `graph`; a load running stops.
+    GitLogLoad {
+        load: u64,
+        start: LogStart,
+        order: Order,
+        /// One ref's history, else every ref's.
+        scope: Option<String>,
+        graph: SharedGraph,
+    },
+    /// The next batch of load `load`.
+    GitLogMore {
+        load: u64,
+    },
+    /// Stop load `load`: the log closed.
+    GitLogStop {
+        load: u64,
+    },
+    /// Read the refs and `HEAD` of the log's repository.
+    GitLogRefs {
+        load: u64,
+        repo: Repo,
+        purpose: RefsFor,
+    },
+    /// Read one commit's details for the details popup.
+    GitLogShow {
+        load: u64,
+        repo: Repo,
+        id: ObjectId,
     },
     /// Start the document's server again, crashed or not.
     RestartLanguageServer {

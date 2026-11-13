@@ -247,6 +247,9 @@ pub struct Editor {
     pub(crate) previewing: bool,
     /// Where the view was before a panel's preview moved it.
     pub(crate) preview_origin: Option<Spot>,
+    pub(crate) git_log: Option<crate::git_log::GitLog>,
+    /// Loads of the git log asked for so far.
+    pub(crate) log_loads: u64,
 }
 
 impl Default for Editor {
@@ -339,6 +342,8 @@ impl Editor {
             preview_path: None,
             previewing: false,
             preview_origin: None,
+            git_log: None,
+            log_loads: 0,
         }
         .with_panels_placed()
     }
@@ -652,6 +657,7 @@ impl Editor {
     pub(crate) fn remove_document(&mut self, id: DocumentId) {
         self.detach(id);
         self.forget_git(id);
+        self.git_log_closed(id);
         let Some(doc) = self.documents.remove(&id) else {
             return;
         };
@@ -1058,10 +1064,9 @@ impl Editor {
         self.pending.clear();
         let shown = self.views.values().any(|view| view.document == previous);
         if !shown
-            && self
-                .documents
-                .get(&previous)
-                .is_some_and(|doc| doc.path().is_none() && !doc.is_modified())
+            && self.documents.get(&previous).is_some_and(|doc| {
+                doc.path().is_none() && !doc.is_modified() && !doc.is_generated()
+            })
         {
             self.remove_document(previous);
         }
@@ -1144,6 +1149,7 @@ impl Editor {
             .iter()
             .filter(|&(id, doc)| {
                 doc.path().is_some()
+                    || doc.is_generated()
                     || doc.is_modified()
                     || self.views.values().any(|view| view.document == *id)
             })
@@ -2180,6 +2186,11 @@ impl Editor {
         if let Some(result) = self.dashboard_key(press.key, now) {
             return result;
         }
+        if self.pending.is_empty()
+            && let Some(result) = self.log_key(press)
+        {
+            return result;
+        }
         let before = (
             self.focused_view().document(),
             self.focused_document().version(),
@@ -2338,6 +2349,7 @@ impl Editor {
             v.height = rows;
             self.scroll_to_cursor(view);
         }
+        self.fit_git_log();
         Ok(())
     }
 
@@ -2970,6 +2982,7 @@ impl Editor {
         self.queue_explorer_ranking();
         self.note_visit();
         self.queue_preview();
+        self.queue_log_more();
         let synced: Vec<DocumentId> = self
             .documents
             .iter()

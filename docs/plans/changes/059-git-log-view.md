@@ -229,11 +229,42 @@ Modified:
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Version `0.3.11` | `0.4.13` | Changes up to 0.4.12 landed after this plan was written; the next patch, as change 058 did |
+| `Graph` lives in the job | The load's `Graph` sits behind a mutex (`SharedGraph`) the job pushes into and the editor locks for `ancestors` | The highlight needs 058's `ancestors` on the UI thread; layout still runs on the job |
+| `git rev-list --first-parent HEAD` read with the log | Read whole before the log only for a log of one ref; for every ref `HEAD` (from `rev-parse`) alone seeds the chain | 058's `Graph` uses only the chain's first commit in the log, which is `HEAD` when every ref is shown |
+| `git show -s … --numstat` | Without `-s`; `--date=format-local` gives the date in the local time zone | git before 2.42 drops `--numstat` after `-s`; the popup shows a local date |
+| `%(committerdate)` for the picker order | `%(creatordate:unix)` | An annotated tag has no committer date; `creatordate` is the commit's for branches and the tag's for tags |
+| Parsers split at every byte | `for-each-ref` and `show` answers are read whole (`Runner::run`) and parsed whole; tests cut them at every byte (whole lines kept, header complete or `None`, no panic) | Short answers read in one call; only `git log` streams |
+| `PickerKind::Refs` | `PickerKind::Refs { filter }`, `Target::Ref { name, target }` and `Target::AllRefs`; `ret` labelled `go to` or `show` | The jump and the filter picker differ only in their `ret` |
+| Message `loading history…` after 200 ms | As planned through `Editor::deadline`/`tick`; `Esc` says `stopped loading`; a log ending without the ref says `<ref> is not in the log` | Cases the plan left open |
+| Row text padded to the view | Padded to the widest view on the log, again when it changes; below 24 chars for refs and subject not padded at all | A subject cut to nothing reads worse than unaligned columns; re-padding stayed cheap, so no decoration sibling was needed |
+| Dates `5 min`, `3 h`, `2 d`, then the date | Days up to 30, then the UTC date | No time zone crate; the popup shows the local date from git |
+| Gutter `lanes × 14 px` | 4 px, `lanes × 14 px`, 4 px, for the widest row loaded | Badges, 2 px wider than their text, need room right of the last lane |
+| — | A block cursor is drawn again as a shape over the badges; ref text in `background`, the right columns in `status-inactive-foreground` | Badges are shapes, drawn after the cursor's quads; text on a fill needs a dark color |
+| — | `exp_git_log_refresh`, `exp_git_log_order` without a log say `the git log is not open`; details and copy outside its view `not in the git log` | Cases the plan left open |
+| — | The git-dir watcher also watches the log's repository with `git_diff` off (`Git::watch_log`) | Refresh on a watcher change needs a watch |
+| — | `glyph-ui` dev-depends on `png` (already a workspace dependency) for the PNG reference | The reference compares a rendered gutter |
 
 ## Status
 
 Planned 2026-11-07. Amended 2026-11-13 for change 081: refs rows as
-cells, action table, no preview, resume and history.
+cells, action table, no preview, resume and history. Implemented
+2026-11-13: `glyph-git` refs and show args and parsers;
+`glyph_editor::git_log` (generated read-only document, batches,
+padding, highlight, refresh, ref picker with jump and filter,
+details popup, copy hash, order); the graph gutter and badges
+(`glyph-ui` `graph.rs`), 12 theme keys; the load, refs and details
+jobs (`glyph` `git_log.rs`) with the watcher; tests: parsers, editor
+integration (read-only, sessions, batches keep the cursor, copy
+hash, jump loading until found, `Esc`, refresh, order, experiment
+off), scene snapshots (linear with badges, fork and merge, dimmed
+ancestry, cut, 13 branches), `tests/png/graph_2.png`, binary tests in
+temporary repositories (batches, refresh after a commit, filter by a
+branch, no repository). Version 0.4.13, untagged. Pending: `make ci`
+(not run: free disk stayed under 10 GiB after clearing the
+incremental cache; the touched crates' tests pass); the manual
+check on Locus (this repository and the Linux kernel, first rows and
+scroll frame time to record in `git.md`).
 
 | Deferred | Why | Where it would go |
 |---|---|---|

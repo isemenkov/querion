@@ -69,6 +69,7 @@ impl TabBar {
             .into_iter()
             .zip(&documents)
             .map(|(name, doc)| {
+                let name = if doc.is_generated() { doc.name() } else { name };
                 let name = cut_left(&name, LABEL_CELLS);
                 if doc.is_modified() {
                     format!("{name} {}", Icon::Modified.show(icons))

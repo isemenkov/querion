@@ -1,0 +1,64 @@
+---
+source: crates/glyph-ui/tests/graph.rs
+expression: case.snapshot(true)
+---
+view top 62
+background #1e1e2eff
+layer 0
+layer 1
+  under 0.00 64.00 36.00 20.00 #313244ff
+  under 36.00 64.00 604.00 20.00 #313244ff
+  under 36.00 64.00 8.40 20.00 #585b70ff
+  under 0.00 152.00 640.00 24.00 #181825ff
+  shape line 11.00,4.00 11.00,14.00 w2.0 #89b4fa59
+  shape line 25.00,4.00 25.00,24.00 w2.0 #fab38759
+  shape line 11.00,14.00 11.00,24.00 w2.0 #89b4fa59
+  shape line 11.00,24.00 11.00,34.00 w2.0 #89b4fa59
+  shape line 25.00,24.00 25.00,44.00 w2.0 #fab38759
+  shape line 11.00,34.00 11.00,44.00 w2.0 #89b4fa59
+  shape line 11.00,44.00 11.00,54.00 w2.0 #89b4fa59
+  shape line 25.00,44.00 25.00,64.00 w2.0 #fab38759
+  shape line 11.00,54.00 11.00,64.00 w2.0 #89b4fa59
+  shape line 11.00,64.00 11.00,74.00 w2.0 #89b4fa59
+  shape line 25.00,64.00 25.00,74.00 w2.0 #fab38759
+  shape line 11.00,74.00 11.00,84.00 w2.0 #89b4faff
+  shape line 25.00,74.00 25.00,80.00 w2.0 #fab38759
+  shape line 22.00,77.00 25.00,80.00 w2.0 #fab38759
+  shape line 28.00,77.00 25.00,80.00 w2.0 #fab38759
+  shape line 11.00,84.00 11.00,94.00 w2.0 #89b4faff
+  shape line 11.00,94.00 11.00,104.00 w2.0 #89b4faff
+  shape line 11.00,104.00 11.00,114.00 w2.0 #89b4faff
+  shape line 11.00,114.00 11.00,124.00 w2.0 #89b4faff
+  shape line 11.00,124.00 11.00,134.00 w2.0 #89b4faff
+  shape line 11.00,134.00 11.00,144.00 w2.0 #89b4faff
+  shape disc 11.00,14.00 r4.0 #89b4fa59
+  shape disc 11.00,34.00 r4.0 #89b4fa59
+  shape disc 11.00,54.00 r4.0 #89b4fa59
+  shape disc 11.00,74.00 r4.0 #89b4faff
+  shape disc 11.00,94.00 r4.0 #89b4faff
+  shape disc 11.00,114.00 r4.0 #89b4faff
+  shape disc 11.00,134.00 r4.0 #89b4faff
+  shape box 36.00 64.00 8.40 20.00 r0.0 #585b70ff
+  text 0..8 at 36.00 4.00 clip 36.00 0.00 604.00 152.00 #cdd6f4ff
+    62 "c40                           Ann                   1970-01-01  0000000"
+      30..71 #7f849cff
+    63 "c39                           Ann                   1970-01-01  0000000"
+      30..71 #7f849cff
+    64 "c38                           Ann                   1970-01-01  0000000"
+      30..71 #7f849cff
+    65 "c37                           Ann                   1970-01-01  0000000"
+      30..71 #7f849cff
+    66 "c36                           Ann                   1970-01-01  0000000"
+      30..71 #7f849cff
+    67 "c35                           Ann                   1970-01-01  0000000"
+      30..71 #7f849cff
+    68 "c34                           Ann                   1970-01-01  0000000"
+      30..71 #7f849cff
+    69 "c33                           Ann                   1970-01-01  0000000"
+      30..71 #7f849cff
+  text 8..9 at 8.00 154.00 clip 0.00 152.00 640.00 24.00 #bac2deff
+    0 "NOR  git log [RO]"
+  text 9..10 at 506.00 154.00 clip 0.00 152.00 640.00 24.00 #bac2deff
+    1 "66:1  UTF-8  LF"
+  over 632.00 73.09 6.00 40.00 #9399b299
+layer 2

@@ -1,0 +1,51 @@
+---
+source: crates/glyph-ui/tests/graph.rs
+expression: case.snapshot(true)
+---
+view top 0
+background #1e1e2eff
+layer 0
+layer 1
+  under 0.00 24.00 36.00 20.00 #313244ff
+  under 36.00 24.00 604.00 20.00 #313244ff
+  under 36.00 24.00 8.40 20.00 #585b70ff
+  under 0.00 152.00 640.00 24.00 #181825ff
+  shape line 11.00,14.00 11.00,24.00 w2.0 #89b4fa59
+  shape curve 11.00,14.00 11.00,19.00 25.00,19.00 25.00,24.00 w2.0 #a6e3a159
+  shape line 11.00,24.00 11.00,44.00 w2.0 #89b4fa59
+  shape line 25.00,24.00 25.00,34.00 w2.0 #a6e3a159
+  shape line 25.00,34.00 25.00,44.00 w2.0 #a6e3a1ff
+  shape line 11.00,44.00 11.00,54.00 w2.0 #89b4fa59
+  shape line 25.00,44.00 25.00,64.00 w2.0 #a6e3a1ff
+  shape line 11.00,54.00 11.00,64.00 w2.0 #89b4fa59
+  shape line 11.00,64.00 11.00,74.00 w2.0 #89b4fa59
+  shape curve 25.00,64.00 25.00,69.00 11.00,69.00 11.00,74.00 w2.0 #a6e3a1ff
+  shape line 11.00,74.00 11.00,84.00 w2.0 #89b4faff
+  shape line 11.00,84.00 11.00,94.00 w2.0 #89b4faff
+  shape disc 11.00,14.00 r7.0 #1e1e2eff
+  shape disc 11.00,14.00 r5.0 #89b4fa59
+  shape disc 25.00,34.00 r4.0 #a6e3a1ff
+  shape disc 11.00,54.00 r4.0 #89b4fa59
+  shape disc 11.00,74.00 r4.0 #89b4faff
+  shape disc 11.00,94.00 r4.0 #89b4faff
+  shape box 34.00 6.00 37.60 16.00 r4.0 #a6e3a1ff
+  shape box 34.00 26.00 37.60 16.00 r4.0 #89b4faff
+  shape box 36.00 24.00 8.40 20.00 r0.0 #585b70ff
+  text 0..5 at 36.00 4.00 clip 36.00 0.00 604.00 152.00 #cdd6f4ff
+    0 "main c5                       Ann                   1970-01-01  0000000"
+      0..4 #1e1e2eff
+      30..71 #7f849cff
+    1 "side c4                       Ann                   1970-01-01  0000000"
+      0..4 #1e1e2eff
+      30..71 #7f849cff
+    2 "c3                            Ann                   1970-01-01  0000000"
+      30..71 #7f849cff
+    3 "c2                            Ann                   1970-01-01  0000000"
+      30..71 #7f849cff
+    4 "c1                            Ann                   1970-01-01  0000000"
+      30..71 #7f849cff
+  text 5..6 at 8.00 154.00 clip 0.00 152.00 640.00 24.00 #bac2deff
+    0 "NOR  git log [RO]"
+  text 6..7 at 514.40 154.00 clip 0.00 152.00 640.00 24.00 #bac2deff
+    1 "2:1  UTF-8  LF"
+layer 2

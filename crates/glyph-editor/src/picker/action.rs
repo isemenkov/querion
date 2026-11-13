@@ -127,6 +127,10 @@ const LOCATIONS: [Action; 4] = [
 
 const CODE_ACTIONS: [Action; 1] = [action(RET, "apply", ActionId::Accept, Marks::One)];
 
+const REFS: [Action; 1] = [action(RET, "go to", ActionId::Accept, Marks::One)];
+
+const FILTER: [Action; 1] = [action(RET, "show", ActionId::Accept, Marks::One)];
+
 impl PickerKind {
     /// The kind's actions, `ret` first.
     #[must_use]
@@ -140,6 +144,8 @@ impl PickerKind {
             Self::Projects => &PROJECTS,
             Self::Locations { .. } => &LOCATIONS,
             Self::CodeActions => &CODE_ACTIONS,
+            Self::Refs { filter: false } => &REFS,
+            Self::Refs { filter: true } => &FILTER,
         }
     }
 
@@ -160,7 +166,7 @@ impl PickerKind {
     /// Whether the selected row has a preview.
     #[must_use]
     pub const fn previews(&self) -> bool {
-        !matches!(self, Self::Projects | Self::CodeActions)
+        !matches!(self, Self::Projects | Self::CodeActions | Self::Refs { .. })
     }
 
     /// The hint row: each action's keys, `/`-joined for one label, and
@@ -205,7 +211,7 @@ mod tests {
 
     use super::*;
 
-    fn kinds() -> [PickerKind; 8] {
+    fn kinds() -> [PickerKind; 10] {
         [
             PickerKind::Files {
                 root: PathBuf::from("/r"),
@@ -222,6 +228,8 @@ mod tests {
                 title: "references",
             },
             PickerKind::CodeActions,
+            PickerKind::Refs { filter: false },
+            PickerKind::Refs { filter: true },
         ]
     }
 
@@ -283,16 +291,28 @@ mod tests {
             .collect();
         assert_eq!(
             sending,
-            [false, false, false, true, true, false, true, false]
+            [
+                false, false, false, true, true, false, true, false, false, false
+            ]
         );
     }
 
     #[test]
     fn marks_and_previews_per_kind() {
         let marking: Vec<bool> = kinds().iter().map(PickerKind::marks).collect();
-        assert_eq!(marking, [true, true, false, true, true, false, true, false]);
+        assert_eq!(
+            marking,
+            [
+                true, true, false, true, true, false, true, false, false, false
+            ]
+        );
         let previews: Vec<bool> = kinds().iter().map(PickerKind::previews).collect();
-        assert_eq!(previews, [true, true, true, true, true, false, true, false]);
+        assert_eq!(
+            previews,
+            [
+                true, true, true, true, true, false, true, false, false, false
+            ]
+        );
     }
 
     #[test]
@@ -309,6 +329,8 @@ mod tests {
                 "ret open  A-d forget",
                 "ret go to  C-v/C-s split  tab mark  C-q list  A-p preview",
                 "ret apply",
+                "ret go to",
+                "ret show",
             ]
         );
     }

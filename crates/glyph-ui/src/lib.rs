@@ -2,6 +2,7 @@ mod component;
 mod compositor;
 mod dashboard;
 mod dock_pane;
+mod graph;
 mod gutter;
 mod hit;
 mod icons;

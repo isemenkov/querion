@@ -30,6 +30,10 @@ pub const EXPERIMENTS: &[Experiment] = &[
         name: "git_diff",
         about: "Git diff signs, hunks and inline changes against HEAD and the index.",
     },
+    Experiment {
+        name: "git_log",
+        about: "A read-only git log with a drawn commit graph, a branch and tag picker and commit details.",
+    },
 ];
 
 /// What every experimental command's name starts with.

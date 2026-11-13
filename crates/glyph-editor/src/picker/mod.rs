@@ -57,6 +57,9 @@ pub enum PickerKind {
     Locations { title: &'static str },
     /// The language server's code actions, the preferred ones first.
     CodeActions,
+    /// The git log's branches and tags, to jump to, or with `filter` to
+    /// show only one's history.
+    Refs { filter: bool },
 }
 
 const FILES: [Column; 1] = [Column::fill(Cut::Left)];
@@ -74,6 +77,12 @@ const COMMANDS: [Column; 3] = [
 const SPOTS: [Column; 2] = [Column::path(), Column::fill(Cut::Right)];
 const MARKS: [Column; 3] = [Column::up_to(1), Column::path(), Column::fill(Cut::Right)];
 const CODE_ACTIONS: [Column; 2] = [Column::up_to(80), Column::fill(Cut::Right)];
+const REFS: [Column; 4] = [
+    Column::up_to(1),
+    Column::up_to(6),
+    Column::path(),
+    Column::up_to(12),
+];
 
 impl PickerKind {
     /// The columns of the kind's rows, one per cell.
@@ -86,6 +95,7 @@ impl PickerKind {
             Self::Jumps | Self::Locations { .. } => &SPOTS,
             Self::Marks => &MARKS,
             Self::CodeActions => &CODE_ACTIONS,
+            Self::Refs { .. } => &REFS,
         }
     }
 
@@ -101,6 +111,7 @@ impl PickerKind {
             Self::Projects => "projects",
             Self::Locations { .. } => "locations",
             Self::CodeActions => "code-actions",
+            Self::Refs { .. } => "refs",
         }
     }
 }

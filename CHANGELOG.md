@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.13] - 2026-11-13 (untagged)
+
+### Added
+
+- **Experimental:** `[experimental] git_log = true` adds a read-only
+  git log with a drawn commit graph (`exp_git_log`), a branch and tag
+  picker to jump to or filter by a ref, a details popup and copying
+  hashes.
+
 ## [0.4.12] - 2026-11-13 (untagged)
 
 ### Added

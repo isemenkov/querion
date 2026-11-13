@@ -222,6 +222,20 @@ The terminal blueprint's `tokio` is not used.
   inotify fd (`smol::Async`); the UI thread sends it watch and unwatch
   commands over an unbounded channel and it delivers debounced changes
   through a `Spawner`. It ends when `App` drops its handle.
+- **Git log** (change [059](../plans/changes/059-git-log-view.md)),
+  with the experiment `git_log` on only: at most one load runs, a
+  blocking job that discovers the repository, reads the refs, starts
+  `git log` without a time limit in its own process group and reads
+  its stdout in 64 KiB chunks. Each `LOG_BATCH` (2 000) commits are
+  laid out into the load's `SharedGraph` (an `Arc<Mutex<Graph>>`; the
+  UI thread locks it only to compute an ancestry) and delivered
+  through the `Spawner`; then the job blocks on a `sync_channel(1)`
+  until `Request::GitLogMore`, `git` held by pipe backpressure
+  meanwhile. A new load, the log closing or a reload sets the stop
+  flag, drops the channel's sender (the waiting job ends) and kills
+  the process group; batches of an older load are dropped by number.
+  The refs and one commit's details are short blocking jobs through
+  `Runner::run` (5 s).
 - **Events inside the UI thread** (`DocumentChanged`, `Saved`, …) are
   plain dispatch to subscribers, no channel needed.
 

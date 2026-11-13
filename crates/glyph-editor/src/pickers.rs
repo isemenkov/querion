@@ -62,7 +62,7 @@ pub(crate) struct PickerState {
     /// The path of the focused document counted last.
     visited: Option<PathBuf>,
     /// Unix seconds now.
-    clock: fn() -> u64,
+    pub(crate) clock: fn() -> u64,
 }
 
 impl Default for PickerState {
@@ -403,9 +403,10 @@ impl Editor {
             PickerKind::Jumps => Some((self.jump_items(), Vec::new())),
             PickerKind::Marks => Some((self.mark_items(), Vec::new())),
             PickerKind::Projects => Some((self.project_items(), Vec::new())),
-            PickerKind::Files { .. } | PickerKind::Locations { .. } | PickerKind::CodeActions => {
-                None
-            }
+            PickerKind::Files { .. }
+            | PickerKind::Locations { .. }
+            | PickerKind::CodeActions
+            | PickerKind::Refs { .. } => None,
         }
     }
 
@@ -438,6 +439,12 @@ impl Editor {
             PickerKind::Commands { count, register } => {
                 self.command_palette(*count, *register);
                 self.picker.as_ref().map(Picker::id)
+            }
+            PickerKind::Refs { filter } => {
+                let filter = *filter;
+                self.resume_refs_picker(filter)
+                    .then(|| self.picker.as_ref().map(Picker::id))
+                    .flatten()
             }
             PickerKind::Buffers | PickerKind::Jumps | PickerKind::Marks | PickerKind::Projects => {
                 let items = self
@@ -768,7 +775,11 @@ impl Editor {
                 result => result,
             },
             Target::Spot(spot) | Target::Mark { spot, .. } => self.open_spot(spot, place),
-            Target::Command(_) | Target::Project(_) | Target::Action { .. } => Ok(()),
+            Target::Command(_)
+            | Target::Project(_)
+            | Target::Action { .. }
+            | Target::Ref { .. }
+            | Target::AllRefs => Ok(()),
         }
     }
 
@@ -847,6 +858,12 @@ impl Editor {
             } => {
                 self.close_picker();
                 self.choose_action(seq, index, disabled);
+                return Ok(());
+            }
+            target @ (Target::Ref { .. } | Target::AllRefs) => {
+                self.close_picker();
+                let filter = matches!(kind, PickerKind::Refs { filter: true });
+                self.accept_ref(&target, filter, now);
                 return Ok(());
             }
             target @ (Target::Path(_)
@@ -1052,7 +1069,9 @@ impl Editor {
                 }
                 Some(Preview::Text { title, text })
             }
-            Target::Project(_) | Target::Action { .. } => None,
+            Target::Project(_) | Target::Action { .. } | Target::Ref { .. } | Target::AllRefs => {
+                None
+            }
         }
     }
 

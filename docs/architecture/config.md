@@ -119,6 +119,7 @@ Current experiments:
 |---|---|---|
 | `explorer` | [073](../plans/changes/073-file-explorer.md), [074](../plans/changes/074-file-operations.md) | A file explorer over the panes: one directory at a time, filter, deep search, preview (`exp_explorer`, `exp_explorer_root`, the dashboard row `e` of [090](../plans/changes/090-dashboard-explorer-row.md), [editing-model.md](editing-model.md#explorer)); create, rename, copy, move and trash from it and with `:exp_explorer_move`, `:exp_explorer_copy`, `:exp_explorer_delete`, `:exp_explorer_new` |
 | `git_diff` | [056](../plans/changes/056-git-backend.md) and the later diff steps of [055](../plans/changes/055-phase-5-git.md) | Git diff signs, hunks and inline changes against HEAD and the index; so far ([git.md](git.md)) the repository and the HEAD and index text of every opened file, read in the background and kept current, and one message when `git` is missing |
+| `git_log` | [059](../plans/changes/059-git-log-view.md) | A read-only git log with a drawn commit graph, a branch and tag picker and commit details ([editing-model.md](editing-model.md#git-log), [ui.md](ui.md#git-log)): `exp_git_log`, `exp_git_log_refresh`, `exp_git_log_branches`, `exp_git_log_filter`, `exp_git_log_details`, `exp_git_log_copy_hash`, `exp_git_log_order`. Kept when daily use shows the graph reads right on this repository and the Linux kernel, scrolling and loading stay smooth, and the picker and popup cover what PhpStorm's log was used for |
 
 - `EXPERIMENTS: &[Experiment]` in `glyph-config` lists the known
   experiments: `name` (lower-case letters, digits, `_`) and `about`,
@@ -220,6 +221,11 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `explorer-dir` | directory names and `▸` in the file explorer (change [073](../plans/changes/073-file-explorer.md)) | lavender `#b4befe` |
 | `explorer-error` | a file explorer row whose typed name cannot be used (change [074](../plans/changes/074-file-operations.md)) | red `#f38ba8` |
 | `panel-background` | the rows of a panel in a dock, and the active tab of its header (change [080](../plans/changes/080-panels.md)) | mantle `#181825` |
+| `git-lane-1` … `git-lane-8` | the git log graph's branch colors by color index, `git-lane-1` for `HEAD`'s branch (change [059](../plans/changes/059-git-log-view.md)) | blue `#89b4fa`, peach `#fab387`, green `#a6e3a1`, mauve `#cba6f7`, yellow `#f9e2af`, teal `#94e2d5`, red `#f38ba8`, pink `#f5c2e7` |
+| `git-head` | the badge of the branch `HEAD` points to in the git log | green `#a6e3a1` |
+| `git-branch` | a local branch's badge in the git log | blue `#89b4fa` |
+| `git-remote` | a remote branch's badge in the git log | mauve `#cba6f7` |
+| `git-tag` | a tag's badge in the git log | yellow `#f9e2af` |
 
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. `glyph_config::Color`

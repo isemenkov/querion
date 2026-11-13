@@ -414,6 +414,20 @@ pub struct Colors {
     pub explorer_error: Color,
     /// The rows of a panel in a dock.
     pub panel_background: Color,
+    /// The git log graph's branch colors, by color index.
+    pub git_lane_1: Color,
+    pub git_lane_2: Color,
+    pub git_lane_3: Color,
+    pub git_lane_4: Color,
+    pub git_lane_5: Color,
+    pub git_lane_6: Color,
+    pub git_lane_7: Color,
+    pub git_lane_8: Color,
+    /// The fills of ref badges in the git log, by kind.
+    pub git_head: Color,
+    pub git_branch: Color,
+    pub git_remote: Color,
+    pub git_tag: Color,
 }
 
 impl Default for Colors {
@@ -451,6 +465,18 @@ impl Default for Colors {
             explorer_dir: Color::rgb(0xb4, 0xbe, 0xfe),
             explorer_error: Color::rgb(0xf3, 0x8b, 0xa8),
             panel_background: Color::rgb(0x18, 0x18, 0x25),
+            git_lane_1: Color::rgb(0x89, 0xb4, 0xfa),
+            git_lane_2: Color::rgb(0xfa, 0xb3, 0x87),
+            git_lane_3: Color::rgb(0xa6, 0xe3, 0xa1),
+            git_lane_4: Color::rgb(0xcb, 0xa6, 0xf7),
+            git_lane_5: Color::rgb(0xf9, 0xe2, 0xaf),
+            git_lane_6: Color::rgb(0x94, 0xe2, 0xd5),
+            git_lane_7: Color::rgb(0xf3, 0x8b, 0xa8),
+            git_lane_8: Color::rgb(0xf5, 0xc2, 0xe7),
+            git_head: Color::rgb(0xa6, 0xe3, 0xa1),
+            git_branch: Color::rgb(0x89, 0xb4, 0xfa),
+            git_remote: Color::rgb(0xcb, 0xa6, 0xf7),
+            git_tag: Color::rgb(0xf9, 0xe2, 0xaf),
         }
     }
 }
@@ -603,6 +629,18 @@ pub struct UserColors {
     pub explorer_dir: Option<Color>,
     pub explorer_error: Option<Color>,
     pub panel_background: Option<Color>,
+    pub git_lane_1: Option<Color>,
+    pub git_lane_2: Option<Color>,
+    pub git_lane_3: Option<Color>,
+    pub git_lane_4: Option<Color>,
+    pub git_lane_5: Option<Color>,
+    pub git_lane_6: Option<Color>,
+    pub git_lane_7: Option<Color>,
+    pub git_lane_8: Option<Color>,
+    pub git_head: Option<Color>,
+    pub git_branch: Option<Color>,
+    pub git_remote: Option<Color>,
+    pub git_tag: Option<Color>,
 }
 
 impl UserColors {
@@ -645,6 +683,18 @@ impl UserColors {
             explorer_dir: self.explorer_dir.unwrap_or(below.explorer_dir),
             explorer_error: self.explorer_error.unwrap_or(below.explorer_error),
             panel_background: self.panel_background.unwrap_or(below.panel_background),
+            git_lane_1: self.git_lane_1.unwrap_or(below.git_lane_1),
+            git_lane_2: self.git_lane_2.unwrap_or(below.git_lane_2),
+            git_lane_3: self.git_lane_3.unwrap_or(below.git_lane_3),
+            git_lane_4: self.git_lane_4.unwrap_or(below.git_lane_4),
+            git_lane_5: self.git_lane_5.unwrap_or(below.git_lane_5),
+            git_lane_6: self.git_lane_6.unwrap_or(below.git_lane_6),
+            git_lane_7: self.git_lane_7.unwrap_or(below.git_lane_7),
+            git_lane_8: self.git_lane_8.unwrap_or(below.git_lane_8),
+            git_head: self.git_head.unwrap_or(below.git_head),
+            git_branch: self.git_branch.unwrap_or(below.git_branch),
+            git_remote: self.git_remote.unwrap_or(below.git_remote),
+            git_tag: self.git_tag.unwrap_or(below.git_tag),
         }
     }
 }
@@ -782,7 +832,7 @@ mod tests {
 
     const FILE: &str = "/c/glyph/config.toml";
     const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {

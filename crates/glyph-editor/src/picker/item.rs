@@ -164,6 +164,13 @@ pub enum Target {
         index: usize,
         disabled: Option<String>,
     },
+    /// A branch or tag of the git log and its commit.
+    Ref {
+        name: String,
+        target: glyph_git::ObjectId,
+    },
+    /// Every ref, for the git log's filter.
+    AllRefs,
 }
 
 /// A command palette row beside its name.

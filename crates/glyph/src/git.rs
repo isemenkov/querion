@@ -8,7 +8,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -138,7 +138,113 @@ impl Runner {
     }
 }
 
-fn kill(pid: i32) {
+/// A running `git` whose stdout is read as it comes; dropped, its
+/// process group is killed.
+#[derive(Debug)]
+pub(crate) struct Stream {
+    child: Option<Child>,
+    pid: i32,
+    groups: Groups,
+    stdout: Option<ChildStdout>,
+    errors: Option<thread::JoinHandle<Vec<u8>>>,
+}
+
+impl Stream {
+    pub(crate) const fn pid(&self) -> i32 {
+        self.pid
+    }
+
+    pub(crate) fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match &mut self.stdout {
+            Some(stdout) => stdout.read(buf),
+            None => Ok(0),
+        }
+    }
+
+    /// Waits for `git` to exit after its output ended.
+    ///
+    /// # Errors
+    ///
+    /// `Failed` with its stderr when it failed.
+    pub(crate) fn finish(mut self) -> Result<(), RunError> {
+        self.stdout = None;
+        let status = self.child.take().map(|mut child| child.wait());
+        let errors = self
+            .errors
+            .take()
+            .and_then(|errors| errors.join().ok())
+            .unwrap_or_default();
+        match status {
+            Some(Ok(status)) if status.success() => Ok(()),
+            Some(Ok(_)) => Err(RunError::Failed(errors)),
+            Some(Err(err)) => Err(RunError::Other(format!("git failed: {err}"))),
+            None => Err(RunError::Other("git failed: no process".to_owned())),
+        }
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            kill(self.pid);
+            self.stdout = None;
+            child.wait().ok();
+        }
+        self.groups.remove(self.pid);
+    }
+}
+
+impl Runner {
+    /// `git <args>` in `dir` with its stdout to read as it comes and no
+    /// time limit; stdin is null.
+    ///
+    /// # Errors
+    ///
+    /// `Missing` without `git`, `Other` when it cannot start.
+    pub(crate) fn stream<A: AsRef<OsStr>>(
+        &self,
+        dir: &Path,
+        args: &[A],
+    ) -> Result<Stream, RunError> {
+        let mut command = Command::new(&self.program);
+        command
+            .args(args)
+            .current_dir(dir)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (name, value) in glyph_git::ENV {
+            command.env(name, value);
+        }
+        for name in glyph_git::ENV_REMOVE {
+            command.env_remove(name);
+        }
+        let mut child = command.spawn().map_err(|err| match err.kind() {
+            io::ErrorKind::NotFound => RunError::Missing,
+            _ => RunError::Other(format!("git failed to start: {err}")),
+        })?;
+        let pid = i32::try_from(child.id()).unwrap_or(i32::MAX);
+        self.groups.add(pid);
+        let stdout = child.stdout.take();
+        let errors = child.stderr.take().map(|stderr| {
+            thread::spawn(move || {
+                let mut out = Vec::new();
+                stderr.take(MAX_STDERR).read_to_end(&mut out).ok();
+                out
+            })
+        });
+        Ok(Stream {
+            child: Some(child),
+            pid,
+            groups: self.groups.clone(),
+            stdout,
+            errors,
+        })
+    }
+}
+
+pub(crate) fn kill(pid: i32) {
     if let Some(pid) = Pid::from_raw(pid) {
         kill_process_group(pid, Signal::KILL).ok();
     }
@@ -195,6 +301,16 @@ pub(crate) fn discover(runner: &Runner, path: &Path) -> Result<Option<Repo>, Git
     let Some(dir) = path.ancestors().skip(1).find(|dir| dir.is_dir()) else {
         return Ok(None);
     };
+    discover_in(runner, dir)
+}
+
+/// The repository holding the directory `dir`; `None` outside one and
+/// inside a git dir.
+///
+/// # Errors
+///
+/// As `discover`.
+pub(crate) fn discover_in(runner: &Runner, dir: &Path) -> Result<Option<Repo>, GitError> {
     let out = match runner.run(dir, DISCOVER_ARGS, None, MAX_ANSWER) {
         Ok(out) => out,
         Err(RunError::Failed(stderr)) => {
@@ -388,7 +504,7 @@ fn side(
     }))
 }
 
-fn message(err: &GitError) -> String {
+pub(crate) fn message(err: &GitError) -> String {
     match err {
         GitError::Missing => "git not found".to_owned(),
         GitError::Dubious(dir) => format!("{} belongs to another user", dir.display()),
@@ -456,6 +572,8 @@ pub(crate) struct Git {
     dubious: BTreeSet<PathBuf>,
     watcher: Option<Watcher<PathBuf>>,
     watcher_tried: bool,
+    /// The git dir of the open git log's repository, watched for it.
+    log_dir: Option<PathBuf>,
 }
 
 impl Git {
@@ -471,6 +589,29 @@ impl Git {
             dubious: BTreeSet::new(),
             watcher: None,
             watcher_tried: false,
+            log_dir: None,
+        }
+    }
+
+    /// Watches the git log's repository, `None` once the log closed.
+    pub(crate) fn watch_log<T>(&mut self, workers: &Workers<T>, repo: Option<&Repo>)
+    where
+        T: From<GitDone> + From<Changed<PathBuf>> + Send + 'static,
+    {
+        if self.log_dir.as_ref() == repo.map(|repo| &repo.git_dir) {
+            return;
+        }
+        if let Some(old) = self.log_dir.take()
+            && !self.repos.contains_key(&old)
+            && let Some(watcher) = &self.watcher
+        {
+            watcher.unwatch(old);
+        }
+        if let Some(repo) = repo {
+            self.log_dir = Some(repo.git_dir.clone());
+            if !self.repos.contains_key(&repo.git_dir) {
+                self.watch(workers, repo);
+            }
         }
     }
 
@@ -537,6 +678,9 @@ impl Git {
             .any(|other| other.repo.as_ref() == Some(&git_dir));
         if !used {
             self.repos.remove(&git_dir);
+            if self.log_dir.as_ref() == Some(&git_dir) {
+                return;
+            }
             if let Some(watcher) = &self.watcher {
                 watcher.unwatch(git_dir);
             }
@@ -796,24 +940,31 @@ impl Git {
         }
     }
 
+    /// A change in a watched git dir; true when it is the git log's.
     pub(crate) fn watched<T>(
         &mut self,
         editor: &mut Editor,
         workers: &Workers<T>,
         changed: Changed<PathBuf>,
-    ) where
+    ) -> bool
+    where
         T: From<GitDone> + Send + 'static,
     {
         match changed {
             Changed::Paths(git_dir, paths) => {
                 debug!("git dir {} changed: {paths:?}", git_dir.display());
                 self.refresh_repo(editor, workers, &git_dir);
+                self.log_dir.as_ref() == Some(&git_dir)
             }
-            Changed::Overflow => self.refresh_all(editor, workers),
+            Changed::Overflow => {
+                self.refresh_all(editor, workers);
+                self.log_dir.is_some()
+            }
             Changed::Stopped => {
                 if self.watcher.take().is_some() {
                     warn!("watching git dirs stopped, git changes show on focus");
                 }
+                false
             }
         }
     }
@@ -1252,7 +1403,7 @@ mod tests {
                     match out {
                         Out::Git(done) => self.git.finished(&mut self.editor, &self.workers, done),
                         Out::Watched(changed) => {
-                            self.git.watched(&mut self.editor, &self.workers, changed);
+                            let _ = self.git.watched(&mut self.editor, &self.workers, changed);
                         }
                     }
                 }

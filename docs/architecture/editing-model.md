@@ -154,9 +154,10 @@ Change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md).
 `Editor::tabs()` lists the documents the [tab bar](ui.md#tab-bar)
 shows, in open order (`DocumentId`): every open document but one
 without a path, unmodified and in no view, which holds nothing to go
-back to. Showing a document in a view keeps the one it replaces open
-(only an unmodified document without a path in no other view
-closes), and the document keeps where its last view left it
+back to; a generated document (the [git log](#git-log)) stays a tab.
+Showing a document in a view keeps the one it replaces open
+(only an unmodified document without a path in no other view, and
+not generated, closes), and the document keeps where its last view left it
 (`Document::left`, selection and top line, mapped through edits made
 since); showing it again in any view (`show`: tabs, the buffer picker,
 `:open` of an open path) lands there, clamped to the text, or at 0
@@ -1050,7 +1051,10 @@ and `:exp_…` alike. The default keymap binds no `exp_` command.
 `:` commands named `exp_…` are gated the same way (`ExperimentOff`,
 left out of completion and the palette). Current: `exp_explorer`,
 `exp_explorer_root`, `:exp_explorer_move`, `:exp_explorer_copy`,
-`:exp_explorer_delete`, `:exp_explorer_new` ([explorer](#explorer)).
+`:exp_explorer_delete`, `:exp_explorer_new` ([explorer](#explorer));
+`exp_git_log`, `exp_git_log_refresh`, `exp_git_log_branches`,
+`exp_git_log_filter`, `exp_git_log_details`, `exp_git_log_copy_hash`,
+`exp_git_log_order` ([git log](#git-log)).
 
 ## Dashboard
 
@@ -1647,6 +1651,83 @@ being a picker kind.
 
 Mouse as the picker's: a click selects, a double click is `ret`, the
 wheel scrolls the list or the preview, a click outside closes.
+
+## Git log
+
+Change [059](../plans/changes/059-git-log-view.md), experiment
+`git_log`, module `glyph_editor::git_log` and the binary's
+`git_log.rs`. The log is a **generated document**: `Document::generated`
+holds its name (`git log`, `git log: <ref>` while filtered), which
+`Document::name`, the tab bar and the status line show; it has no
+path, is `ReadOnly::Generated` (edits, undo and `:write` refuse with
+`the file is read-only: generated`), keeps no undo history (each
+batch resets `History` and marks the text saved, so it is never
+modified), is not written to sessions (views on documents without a
+path are dropped) or recovery (only modified, writable documents
+are), stays a tab when no view shows it, and closes like any document;
+closing it stops its load (`Request::GitLogStop`). Motions, `/`
+search, selections, mouse, scrolling and splits work unchanged.
+
+- **Text.** One line per commit, line `n` row `n`, no final line
+  break: `<refs> <subject>` (refs by short name, `HEAD`'s branch
+  first as `git log` prints them), then two spaces and the author cut
+  to 20 chars, the date (`5 min`, `3 h`, `2 d` up to 30 days, then the
+  UTC date `2026-10-02`) and the short hash. Refs and subject are
+  padded, and cut with `…`, so the right columns end at the widest
+  view's width on the log; below 24 chars for them lines are not
+  padded. `fit_git_log` pads the whole text again when that width
+  changes (from `set_view_size`), cursors keeping line and column.
+  Dates are relative to the load's time and age until the next load.
+  `LineInfo` keeps each line's ref ranges and where the author column
+  starts, for the badges and the dim right columns.
+- **Loading.** `exp_git_log` shows the log if open, else asks
+  `Request::GitLogLoad` with `LogStart::Discover` (the focused
+  document's path, else the working directory) and a `SharedGraph`
+  (the load's `glyph_git::Graph` behind a mutex: the job pushes into
+  it, the editor asks it for ancestries). Batches come through
+  `git_log_batch(load, LogBatch)`; one of an older load is dropped.
+  The first batch of the first load opens the document in the focused
+  view; the first batch of a reload replaces the text, each view
+  keeping the commit it was on, else going to the first row.
+  `take_requests` asks `Request::GitLogMore` once (until the batch
+  comes) when a view on the log has its primary cursor or its bottom
+  within `LOG_AHEAD` (1 000) rows of the end, or a jump waits.
+  `git_log_failed` shows the job's message (`not a git repository`,
+  `git not found`, `git log failed: <first stderr line>`); a log not
+  shown yet is dropped.
+- **Highlight.** `git_log_highlight(view)`: `Graph::ancestors` of the
+  primary cursor's row, cached per row and row count.
+- **Refresh.** `exp_git_log_refresh`, focus gained and a change the
+  git-dir watcher reports for the log's repository call
+  `refresh_git_log`: `Request::GitLogRefs` with `RefsFor::Refresh`;
+  when the refs or `HEAD` differ from the load's (`RefsState`), the log
+  loads again with its ref and order.
+- **Ref picker.** `exp_git_log_branches` (`RefsFor::Picker { filter:
+  false }`) and `exp_git_log_filter` (`filter: true`) open the log if
+  needed, read the refs and open `PickerKind::Refs { filter }`: cells
+  `*` on the current branch (`Mark`), the kind (`branch`, `remote`,
+  `tag`, `Dim`), the name (matched, cut left) and `↑a ↓b` against the
+  upstream (`Dim`); the current branch first, then newest first; the
+  filter picker starts with `all refs` (`Target::AllRefs`). Only `ret`
+  acts (no marks, so `tab` moves; no preview); queries are kept as
+  `refs`; a resume lists the refs again. Jump: the cursor goes to the
+  ref's commit (`Target::Ref`, an annotated tag peeled), a jump pushed;
+  while it is not loaded, batches are asked for until it comes,
+  `loading history…` shows after 200 ms (`deadline`/`tick`), `Esc`
+  stops it (`stopped loading`), and a log ending without it says
+  `<ref> is not in the log`. Filter: loads again over that ref, or over
+  every ref.
+- **Details.** `exp_git_log_details` asks `Request::GitLogShow` for the
+  commit under the cursor; the answer opens the hover popup at the
+  row's subject when the cursor is still on that commit: full hash,
+  parents, author with mail, local date, message, then up to 50 changed
+  files `+a −d path` and `and N more`. It closes as hover does.
+- **Copy and order.** `exp_git_log_copy_hash` copies the full hash of
+  the commit under each selection's cursor, one per line, to `+`
+  (`copied <hash7>`, `copied N hashes`); `exp_git_log_order` switches
+  between topological and date order and loads again.
+- Commands outside an open log say `the git log is not open`, details
+  and copying outside its view `not in the git log`.
 
 ## Search
 

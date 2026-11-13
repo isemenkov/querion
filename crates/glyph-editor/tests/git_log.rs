@@ -1,0 +1,497 @@
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use glyph_config::{Experiments, Key};
+use glyph_core::{Range, Rope, Selection};
+use glyph_editor::{
+    Commit, Editor, EditorError, GIT_LOG, Invocation, KeyPress, LOG_NAME, LogBatch, LogRow,
+    LogStart, ObjectId, Ref, RefKind, RefsFor, RefsState, Repo, Request, SharedGraph,
+};
+use glyph_git::{Order, RefEntry};
+
+fn on() -> Editor {
+    let mut editor = Editor::with_builtin_commands();
+    let mut experiments = Experiments::default();
+    assert!(experiments.set(GIT_LOG, true));
+    editor.set_experiments(experiments);
+    editor.set_directories(PathBuf::from("/r"), PathBuf::from("/r"));
+    editor
+}
+
+fn repo() -> Repo {
+    Repo {
+        root: PathBuf::from("/r"),
+        git_dir: PathBuf::from("/r/.git"),
+        common_dir: PathBuf::from("/r/.git"),
+    }
+}
+
+fn id(n: usize) -> ObjectId {
+    ObjectId::parse(&format!("{n:040x}")).unwrap_or_else(|| panic!("{n}"))
+}
+
+/// Commits `n - 1` down to 0, each the parent of the one before.
+fn chain(n: usize) -> Vec<Commit> {
+    (0..n)
+        .rev()
+        .map(|k| Commit {
+            id: id(k + 1),
+            parents: if k == 0 { Vec::new() } else { vec![id(k)] },
+            refs: if k + 1 == n {
+                vec![Ref {
+                    kind: RefKind::Head,
+                    name: "main".into(),
+                }]
+            } else {
+                Vec::new()
+            },
+            author: "Ann".into(),
+            time: 0,
+            subject: format!("c{k}"),
+        })
+        .collect()
+}
+
+fn run(editor: &mut Editor, name: &str) -> Result<(), EditorError> {
+    editor.run(name, Invocation::new(Instant::now()))
+}
+
+/// Runs `exp_git_log` and answers its load: the load and its graph.
+fn opened(editor: &mut Editor) -> (u64, SharedGraph) {
+    run(editor, "exp_git_log").unwrap_or_else(|err| panic!("{err}"));
+    let load = editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::GitLogLoad {
+                load,
+                start: LogStart::Discover { .. },
+                order: Order::Topo,
+                scope: None,
+                graph,
+            } => Some((load, graph)),
+            _ => None,
+        });
+    load.unwrap_or_else(|| panic!("no load asked"))
+}
+
+/// Sends the commits as one batch each, laid out in turn.
+struct Feed {
+    graph: SharedGraph,
+    waiting: Vec<Commit>,
+    first: bool,
+}
+
+impl Feed {
+    fn new(graph: SharedGraph) -> Self {
+        Self {
+            graph,
+            waiting: Vec::new(),
+            first: true,
+        }
+    }
+
+    fn send(&mut self, editor: &mut Editor, load: u64, commits: &[Commit], done: bool) -> bool {
+        self.waiting.extend(commits.iter().cloned());
+        let laid = {
+            let mut graph = self.graph.lock();
+            let mut laid = graph.push(commits);
+            if done {
+                laid.extend(graph.finish());
+            }
+            laid
+        };
+        let rows: Vec<LogRow> = laid
+            .into_iter()
+            .map(|graph| LogRow {
+                commit: self.waiting.remove(0),
+                graph,
+            })
+            .collect();
+        let first = std::mem::replace(&mut self.first, false);
+        editor.git_log_batch(
+            load,
+            LogBatch {
+                repo: first.then(repo),
+                refs: first.then(RefsState::default),
+                rows,
+                done,
+            },
+        )
+    }
+}
+
+fn log_text(editor: &Editor) -> String {
+    let doc = editor
+        .git_log_document()
+        .unwrap_or_else(|| panic!("no log"));
+    editor
+        .document(doc)
+        .map(|doc| doc.text().to_string())
+        .unwrap_or_default()
+}
+
+fn cursor_line(editor: &Editor) -> usize {
+    let view = editor.focused_view();
+    let text = editor.focused_document().text();
+    text.char_to_line(view.selection().primary().head)
+}
+
+#[test]
+fn commands_are_absent_with_the_experiment_off() {
+    let mut editor = Editor::with_builtin_commands();
+    for name in [
+        "exp_git_log",
+        "exp_git_log_refresh",
+        "exp_git_log_branches",
+        "exp_git_log_filter",
+        "exp_git_log_details",
+        "exp_git_log_copy_hash",
+        "exp_git_log_order",
+    ] {
+        assert_eq!(
+            run(&mut editor, name),
+            Err(EditorError::ExperimentOff(GIT_LOG.to_owned())),
+            "{name}"
+        );
+    }
+    assert!(
+        !editor
+            .take_requests()
+            .iter()
+            .any(|request| matches!(request, Request::GitLogLoad { .. }))
+    );
+}
+
+#[test]
+fn the_log_is_a_read_only_tab_kept_out_of_sessions_and_saves() {
+    let mut editor = on();
+    let (load, graph) = opened(&mut editor);
+    assert_eq!(editor.git_log_document(), None);
+    let mut feed = Feed::new(graph);
+    assert!(feed.send(&mut editor, load, &chain(3), true));
+    let doc = editor
+        .git_log_document()
+        .unwrap_or_else(|| panic!("no log"));
+    assert_eq!(editor.focused_view().document(), doc);
+    let document = editor.document(doc).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(document.name(), LOG_NAME);
+    assert!(document.is_generated() && !document.is_modified());
+    assert_eq!(document.path(), None);
+    assert_eq!(log_text(&editor).lines().count(), 3);
+    assert!(log_text(&editor).starts_with("main c2"));
+    assert!(editor.tabs().contains(&doc));
+    assert!(matches!(
+        run(&mut editor, "delete_selection"),
+        Err(EditorError::ReadOnly(_))
+    ));
+    assert!(matches!(
+        editor.run_typed("w", Instant::now()),
+        Err(EditorError::ReadOnly(_))
+    ));
+    assert!(editor.session().is_none(), "no view on a file is kept");
+    assert!(editor.modified_documents().is_empty());
+    let scratch = editor.open_document(Rope::from("x"), None);
+    editor
+        .show_document(scratch)
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(editor.document(doc).is_ok(), "the log stays open when left");
+    assert!(editor.tabs().contains(&doc));
+    run(&mut editor, "exp_git_log").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(editor.focused_view().document(), doc);
+    assert!(
+        !editor
+            .take_requests()
+            .iter()
+            .any(|request| matches!(request, Request::GitLogLoad { .. })),
+        "an open log is shown, not loaded again"
+    );
+}
+
+#[test]
+fn closing_the_log_stops_its_load() {
+    let mut editor = on();
+    let (load, graph) = opened(&mut editor);
+    Feed::new(graph).send(&mut editor, load, &chain(3), false);
+    editor.take_requests();
+    run(&mut editor, "buffer_close").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(editor.git_log_document(), None);
+    assert!(
+        editor
+            .take_requests()
+            .contains(&Request::GitLogStop { load })
+    );
+}
+
+#[test]
+fn appending_a_batch_keeps_the_cursor_and_more_is_asked_near_the_end() {
+    let mut editor = on();
+    let (load, graph) = opened(&mut editor);
+    let commits = chain(8);
+    let mut feed = Feed::new(graph);
+    feed.send(&mut editor, load, &commits[..4], false);
+    let more = |editor: &mut Editor| {
+        editor
+            .take_requests()
+            .contains(&Request::GitLogMore { load })
+    };
+    assert!(more(&mut editor), "the view is within the ahead rows");
+    assert!(!more(&mut editor), "asked once until it comes");
+    let text = editor.focused_document().text().clone();
+    let pos = text.line_to_char(1) + 2;
+    let view = editor.focused();
+    editor
+        .set_selection(view, Selection::point(pos))
+        .unwrap_or_else(|err| panic!("{err}"));
+    feed.send(&mut editor, load, &commits[4..], true);
+    assert_eq!(
+        editor.focused_view().selection().primary(),
+        Range::point(pos)
+    );
+    assert_eq!(log_text(&editor).lines().count(), 8);
+    assert!(!more(&mut editor), "the log ended");
+}
+
+#[test]
+fn an_answer_of_an_older_load_is_dropped() {
+    let mut editor = on();
+    let (load, graph) = opened(&mut editor);
+    Feed::new(graph).send(&mut editor, load, &chain(2), true);
+    assert!(!editor.git_log_batch(load + 7, LogBatch::default()));
+}
+
+#[test]
+fn copy_hash_copies_the_commit_of_each_cursor() {
+    let mut editor = on();
+    let (load, graph) = opened(&mut editor);
+    Feed::new(graph).send(&mut editor, load, &chain(3), true);
+    let text = editor.focused_document().text().clone();
+    let view = editor.focused();
+    let selection = Selection::new(
+        vec![
+            Range::point(text.line_to_char(0)),
+            Range::point(text.line_to_char(2) + 3),
+        ],
+        0,
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    editor
+        .set_selection(view, selection)
+        .unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "exp_git_log_copy_hash").unwrap_or_else(|err| panic!("{err}"));
+    let copied: Vec<String> = editor
+        .registers()
+        .get('+')
+        .unwrap_or_default()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(copied, [id(3).to_string(), id(1).to_string()]);
+    assert_eq!(editor.message(), Some("copied 2 hashes"));
+    let one = Selection::point(text.line_to_char(1));
+    editor
+        .set_selection(view, one)
+        .unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "exp_git_log_copy_hash").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(editor.message(), Some("copied 0000000"));
+}
+
+#[test]
+fn a_jump_to_a_ref_loads_batches_until_its_commit_comes() {
+    let mut editor = on();
+    let (load, graph) = opened(&mut editor);
+    let commits = chain(9);
+    let mut feed = Feed::new(graph);
+    feed.send(&mut editor, load, &commits[..3], false);
+    editor.take_requests();
+    run(&mut editor, "exp_git_log_branches").unwrap_or_else(|err| panic!("{err}"));
+    let asked = editor.take_requests().into_iter().any(|request| {
+        request
+            == Request::GitLogRefs {
+                load,
+                repo: repo(),
+                purpose: RefsFor::Picker { filter: false },
+            }
+    });
+    assert!(asked);
+    let tag = RefEntry {
+        kind: RefKind::Tag,
+        name: "v1".into(),
+        target: id(2),
+        current: false,
+        track: None,
+        date: 0,
+    };
+    let state = RefsState {
+        refs: vec![tag],
+        head: Some(id(9)),
+    };
+    assert!(editor.git_log_refs(load, RefsFor::Picker { filter: false }, Ok(state)));
+    assert_eq!(editor.picker().map(glyph_editor::Picker::len), Some(1));
+    let start = Instant::now();
+    editor
+        .key(
+            &KeyPress::new(Key::parse("ret").unwrap_or_else(|err| panic!("{err}"))),
+            start,
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(editor.picker().is_none());
+    assert!(
+        !editor
+            .take_requests()
+            .contains(&Request::GitLogMore { load }),
+        "the batch asked before is still on its way"
+    );
+    let due = editor.deadline().unwrap_or_else(|| panic!("no deadline"));
+    assert_eq!(due, start + Duration::from_millis(200));
+    editor.tick(due);
+    assert_eq!(editor.message(), Some("loading history…"));
+    feed.send(&mut editor, load, &commits[3..6], false);
+    assert!(
+        editor
+            .take_requests()
+            .contains(&Request::GitLogMore { load })
+    );
+    feed.send(&mut editor, load, &commits[6..], true);
+    assert_eq!(cursor_line(&editor), 7);
+    assert_eq!(editor.message(), None);
+}
+
+#[test]
+fn esc_stops_a_jump_waiting_for_its_commit() {
+    let mut editor = on();
+    let (load, graph) = opened(&mut editor);
+    let mut feed = Feed::new(graph);
+    feed.send(&mut editor, load, &chain(5)[..2], false);
+    run(&mut editor, "exp_git_log_branches").unwrap_or_else(|err| panic!("{err}"));
+    let state = RefsState {
+        refs: vec![RefEntry {
+            kind: RefKind::Local,
+            name: "old".into(),
+            target: id(1),
+            current: false,
+            track: None,
+            date: 0,
+        }],
+        head: None,
+    };
+    editor.git_log_refs(load, RefsFor::Picker { filter: false }, Ok(state));
+    let key = |text: &str| KeyPress::new(Key::parse(text).unwrap_or_else(|err| panic!("{err}")));
+    editor
+        .key(&key("ret"), Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    editor
+        .key(&key("esc"), Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(editor.message(), Some("stopped loading"));
+    assert_eq!(editor.deadline(), None);
+}
+
+#[test]
+fn refresh_reloads_only_when_refs_moved_and_keeps_the_commit() {
+    let mut editor = on();
+    let (load, graph) = opened(&mut editor);
+    Feed::new(graph).send(&mut editor, load, &chain(4), true);
+    let view = editor.focused();
+    let text = editor.focused_document().text().clone();
+    editor
+        .set_selection(view, Selection::point(text.line_to_char(2)))
+        .unwrap_or_else(|err| panic!("{err}"));
+    editor.take_requests();
+    run(&mut editor, "exp_git_log_refresh").unwrap_or_else(|err| panic!("{err}"));
+    let refs_asked = |editor: &mut Editor| {
+        editor.take_requests().into_iter().any(|request| {
+            matches!(
+                request,
+                Request::GitLogRefs {
+                    purpose: RefsFor::Refresh,
+                    ..
+                }
+            )
+        })
+    };
+    assert!(refs_asked(&mut editor));
+    assert!(editor.git_log_refs(load, RefsFor::Refresh, Ok(RefsState::default())));
+    assert!(
+        !editor
+            .take_requests()
+            .iter()
+            .any(|request| matches!(request, Request::GitLogLoad { .. })),
+        "nothing moved"
+    );
+    editor.refresh_git_log();
+    assert!(refs_asked(&mut editor));
+    let moved = RefsState {
+        refs: Vec::new(),
+        head: Some(id(5)),
+    };
+    editor.git_log_refs(load, RefsFor::Refresh, Ok(moved));
+    let reload = editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::GitLogLoad {
+                load,
+                start: LogStart::Repo(_),
+                graph,
+                ..
+            } => Some((load, graph)),
+            _ => None,
+        });
+    let (load, graph) = reload.unwrap_or_else(|| panic!("no reload"));
+    let mut commits = chain(5);
+    commits[0].refs.clear();
+    Feed::new(graph).send(&mut editor, load, &commits, true);
+    assert_eq!(cursor_line(&editor), 3, "still on c1");
+}
+
+#[test]
+fn the_order_toggles_and_reloads() {
+    let mut editor = on();
+    let (load, graph) = opened(&mut editor);
+    Feed::new(graph).send(&mut editor, load, &chain(2), true);
+    editor.take_requests();
+    run(&mut editor, "exp_git_log_order").unwrap_or_else(|err| panic!("{err}"));
+    assert!(editor.take_requests().into_iter().any(|request| matches!(
+        request,
+        Request::GitLogLoad {
+            order: Order::Date,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn a_failed_first_load_leaves_no_log() {
+    let mut editor = on();
+    let (load, _) = opened(&mut editor);
+    assert!(editor.git_log_failed(load, "not a git repository"));
+    assert_eq!(editor.git_log_document(), None);
+    assert_eq!(editor.message(), Some("not a git repository"));
+    let (again, _) = opened(&mut editor);
+    assert!(again > load);
+}
+
+#[test]
+fn a_wider_view_pads_the_lines_again() {
+    let mut editor = on();
+    let (load, graph) = opened(&mut editor);
+    Feed::new(graph).send(&mut editor, load, &chain(2), true);
+    let view = editor.focused();
+    editor
+        .set_view_size(view, 10, 80)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let first = log_text(&editor)
+        .lines()
+        .next()
+        .map(|line| line.chars().count());
+    assert_eq!(first, Some(80));
+    editor
+        .set_view_size(view, 10, 100)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let first = log_text(&editor)
+        .lines()
+        .next()
+        .map(|line| line.chars().count());
+    assert_eq!(first, Some(100));
+}

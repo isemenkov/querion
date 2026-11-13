@@ -13,6 +13,7 @@ pub mod file_ops;
 pub mod format;
 pub mod frecency;
 mod git;
+pub mod git_log;
 mod indent;
 mod input;
 mod jump;
@@ -65,6 +66,14 @@ pub use file_ops::{FileOp, FileOpFailure, FileOpsOutcome, Followed};
 pub use format::{FORMAT_SAVE_WAIT, FormatSource};
 pub use frecency::Visit;
 pub use git::{Base, GIT_DIFF, ObjectId, Repo, Side};
+pub use git_log::{
+    GIT_LOG, LOG_AHEAD, LOG_BATCH, LOG_NAME, LineInfo, LogBatch, LogRow, LogStart, LogView,
+    RefsFor, RefsState, SharedGraph,
+};
+pub use glyph_git::{
+    Commit, Cut as GraphCut, CutKind, Edge, Half, Ref, RefKind, Row as GraphRow, RowKind, RowSet,
+    Segment,
+};
 pub use indent::IndentUnit;
 pub use input::{INSERT_REGISTER, KeyPress, MAX_COUNT, Pending, REGISTER_PREFIX};
 pub use jump::{JUMP_LIMIT, JumpList, Spot, Where};

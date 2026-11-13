@@ -40,7 +40,8 @@ use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
 use crate::file_op::{self, FileOpDone, FileOpJob};
 use crate::find::{FindDone, FindJob, Latest};
-use crate::git::{Git, GitDone};
+use crate::git::{Git, GitDone, Runner};
+use crate::git_log::{GitLogJobs, LogDone};
 use crate::list_dir::{DirListed, ListDir};
 use crate::logo::{self, Logo};
 use crate::lsp::{Groups, Lsp, LspDone};
@@ -140,6 +141,7 @@ pub(crate) fn run(
         walk: None,
         parses: Parses::default(),
         git: Git::new(config.experimental.is_on(GIT_DIFF), groups.clone()),
+        git_log: GitLogJobs::new(Runner::new(groups.clone())),
         lsp: Lsp::new(groups),
         saver: Saver::new(session),
         quit_write: None,
@@ -291,6 +293,20 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
         explorer_dir: rgba(colors.explorer_dir),
         explorer_error: rgba(colors.explorer_error),
         panel_background: rgba(colors.panel_background),
+        git_lanes: [
+            rgba(colors.git_lane_1),
+            rgba(colors.git_lane_2),
+            rgba(colors.git_lane_3),
+            rgba(colors.git_lane_4),
+            rgba(colors.git_lane_5),
+            rgba(colors.git_lane_6),
+            rgba(colors.git_lane_7),
+            rgba(colors.git_lane_8),
+        ],
+        git_head: rgba(colors.git_head),
+        git_branch: rgba(colors.git_branch),
+        git_remote: rgba(colors.git_remote),
+        git_tag: rgba(colors.git_tag),
     }
 }
 
@@ -421,7 +437,14 @@ enum Outcome {
     },
     FileOps(FileOpDone),
     Git(GitDone),
+    GitLog(LogDone),
     Watched(Changed<PathBuf>),
+}
+
+impl From<LogDone> for Outcome {
+    fn from(done: LogDone) -> Self {
+        Self::GitLog(done)
+    }
 }
 
 impl From<GitDone> for Outcome {
@@ -492,6 +515,7 @@ struct App {
     parses: Parses,
     lsp: Lsp,
     git: Git,
+    git_log: GitLogJobs,
     saver: Saver,
     /// The session write taken at quit, run once the event loop is gone.
     quit_write: Option<SessionWrite>,
@@ -659,7 +683,19 @@ impl App {
                 self.git.finished(&mut self.editor, &self.workers, done);
                 self.redraw_soon();
             }
-            Outcome::Watched(changed) => self.git.watched(&mut self.editor, &self.workers, changed),
+            Outcome::GitLog(done) => {
+                self.git_log.finished(&mut self.editor, done);
+                self.git
+                    .watch_log(&self.workers, self.editor.git_log_repo());
+                self.requests();
+                self.redraw_soon();
+            }
+            Outcome::Watched(changed) => {
+                if self.git.watched(&mut self.editor, &self.workers, changed) {
+                    self.editor.refresh_git_log();
+                    self.requests();
+                }
+            }
         }
     }
 
@@ -1357,6 +1393,16 @@ impl App {
                 Request::FileOp { op, ops } => self.start_file_ops(op, ops),
                 request @ (Request::GitRepo { .. } | Request::GitForget { .. }) => {
                     self.git.request(&self.workers, request);
+                }
+                request @ (Request::GitLogLoad { .. }
+                | Request::GitLogMore { .. }
+                | Request::GitLogStop { .. }
+                | Request::GitLogRefs { .. }
+                | Request::GitLogShow { .. }) => {
+                    if matches!(request, Request::GitLogStop { .. }) {
+                        self.git.watch_log(&self.workers, None);
+                    }
+                    self.git_log.request(&self.workers, request);
                 }
                 Request::WillRenameFiles { op, files } => {
                     self.lsp
@@ -2330,6 +2376,7 @@ impl ApplicationHandler<Wake> for App {
                 if focused {
                     self.check_files();
                     self.git.refresh_all(&mut self.editor, &self.workers);
+                    self.editor.refresh_git_log();
                     self.editor.refresh_explorer();
                     self.requests();
                 }
@@ -2547,6 +2594,18 @@ mod tests {
             explorer_dir: Color::rgba(30, 0, 0, 30),
             explorer_error: Color::rgba(31, 0, 0, 31),
             panel_background: Color::rgba(32, 0, 0, 32),
+            git_lane_1: Color::rgba(33, 0, 0, 33),
+            git_lane_2: Color::rgba(34, 0, 0, 34),
+            git_lane_3: Color::rgba(35, 0, 0, 35),
+            git_lane_4: Color::rgba(36, 0, 0, 36),
+            git_lane_5: Color::rgba(37, 0, 0, 37),
+            git_lane_6: Color::rgba(38, 0, 0, 38),
+            git_lane_7: Color::rgba(39, 0, 0, 39),
+            git_lane_8: Color::rgba(40, 0, 0, 40),
+            git_head: Color::rgba(41, 0, 0, 41),
+            git_branch: Color::rgba(42, 0, 0, 42),
+            git_remote: Color::rgba(43, 0, 0, 43),
+            git_tag: Color::rgba(44, 0, 0, 44),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -2583,6 +2642,20 @@ mod tests {
                 explorer_dir: Rgba::new(30, 0, 0, 30),
                 explorer_error: Rgba::new(31, 0, 0, 31),
                 panel_background: Rgba::new(32, 0, 0, 32),
+                git_lanes: [
+                    Rgba::new(33, 0, 0, 33),
+                    Rgba::new(34, 0, 0, 34),
+                    Rgba::new(35, 0, 0, 35),
+                    Rgba::new(36, 0, 0, 36),
+                    Rgba::new(37, 0, 0, 37),
+                    Rgba::new(38, 0, 0, 38),
+                    Rgba::new(39, 0, 0, 39),
+                    Rgba::new(40, 0, 0, 40),
+                ],
+                git_head: Rgba::new(41, 0, 0, 41),
+                git_branch: Rgba::new(42, 0, 0, 42),
+                git_remote: Rgba::new(43, 0, 0, 43),
+                git_tag: Rgba::new(44, 0, 0, 44),
                 syntax: BTreeMap::new(),
             }
         );

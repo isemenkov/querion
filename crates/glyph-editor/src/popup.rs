@@ -560,6 +560,7 @@ impl Editor {
             self.popups.due.map(|(at, _, _)| at),
             self.popups.resolve_due,
             self.held_deadline(),
+            self.log_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -582,6 +583,27 @@ impl Editor {
             self.ask_resolve();
         }
         self.release_held_saves(now);
+        self.log_tick(now);
+    }
+
+    /// `markup` in the hover popup at `anchor`, closed as hover is.
+    pub(crate) fn open_info_popup(
+        &mut self,
+        view: ViewId,
+        document: DocumentId,
+        anchor: usize,
+        markup: Markup,
+    ) {
+        self.popups.close_hover();
+        self.popups.hover = Some(HoverPopup {
+            view,
+            document,
+            anchor,
+            markup,
+            diagnostics: false,
+            scroll: 0,
+        });
+        self.popups.clamp_hover();
     }
 
     fn features(&self, document: DocumentId) -> Option<(&ServerFeatures, PositionEncoding)> {
