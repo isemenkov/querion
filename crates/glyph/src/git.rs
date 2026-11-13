@@ -1,0 +1,1494 @@
+//! The repository and the `HEAD` and index text of every open file, read
+//! through the `git` CLI on workers and kept current on open, save,
+//! focus and changes in the git dir.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{self, Read, Write};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use glyph_core::Rope;
+use glyph_editor::{Base, DocumentId, Editor, ObjectId, Repo, Request, Side, WHOLE_FILE_LIMIT};
+use glyph_git::{CHECK_ARGS, Check, DISCOVER_ARGS, Failure, Rev};
+use log::{debug, warn};
+use rustix::process::{Pid, Signal, kill_process_group};
+
+use crate::find::Latest;
+use crate::lsp::Groups;
+use crate::watch::{self, Changed, Dir, Spec, Watcher};
+use crate::workers::Workers;
+
+/// How long one `git` call may take.
+pub(crate) const GIT_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_STDERR: u64 = 64 * 1024;
+/// Discovery and batch-check answers past this are not read.
+const MAX_ANSWER: usize = 16 * 1024 * 1024;
+pub(crate) const MISSING_MESSAGE: &str = "git not found: no git changes are shown";
+
+/// Runs `git` in its own process group, with the environment of
+/// `glyph_git::ENV`.
+#[derive(Debug, Clone)]
+pub(crate) struct Runner {
+    program: OsString,
+    groups: Groups,
+    timeout: Duration,
+}
+
+/// Why a call gave no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RunError {
+    /// No `git` program.
+    Missing,
+    /// It ran and failed; its stderr.
+    Failed(Vec<u8>),
+    /// It could not start, timed out or wrote too much.
+    Other(String),
+}
+
+impl Runner {
+    pub(crate) fn new(groups: Groups) -> Self {
+        Self {
+            program: OsString::from("git"),
+            groups,
+            timeout: GIT_TIMEOUT,
+        }
+    }
+
+    /// Stdout of `git <args>` in `dir`, at most `limit + 1` bytes read;
+    /// `stdin` written to it, else stdin is null.
+    pub(crate) fn run<A: AsRef<OsStr>>(
+        &self,
+        dir: &Path,
+        args: &[A],
+        stdin: Option<Vec<u8>>,
+        limit: usize,
+    ) -> Result<Vec<u8>, RunError> {
+        let mut command = Command::new(&self.program);
+        command
+            .args(args)
+            .current_dir(dir)
+            .process_group(0)
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (name, value) in glyph_git::ENV {
+            command.env(name, value);
+        }
+        for name in glyph_git::ENV_REMOVE {
+            command.env_remove(name);
+        }
+        let mut child = command.spawn().map_err(|err| match err.kind() {
+            io::ErrorKind::NotFound => RunError::Missing,
+            _ => RunError::Other(format!("git failed to start: {err}")),
+        })?;
+        let pid = i32::try_from(child.id()).unwrap_or(i32::MAX);
+        self.groups.add(pid);
+        let input = child.stdin.take();
+        let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+            kill(pid);
+            self.groups.remove(pid);
+            child.wait().ok();
+            return Err(RunError::Other("git failed to start: no pipes".to_owned()));
+        };
+        let writer = input.zip(stdin).map(|(mut pipe, bytes)| {
+            thread::spawn(move || {
+                pipe.write_all(&bytes).ok();
+            })
+        });
+        let errors = thread::spawn(move || {
+            let mut out = Vec::new();
+            stderr.take(MAX_STDERR).read_to_end(&mut out).ok();
+            out
+        });
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let mut out = Vec::new();
+            let read = stdout.take(limit as u64 + 1).read_to_end(&mut out);
+            sender.send(read.map(|_| out)).ok();
+        });
+        let output = receiver.recv_timeout(self.timeout);
+        if output.is_err() {
+            kill(pid);
+        }
+        let status = child.wait();
+        kill(pid);
+        self.groups.remove(pid);
+        if let Some(writer) = writer {
+            writer.join().ok();
+        }
+        let errors = errors.join().unwrap_or_default();
+        let output = output
+            .map_err(|_| RunError::Other("git timed out".to_owned()))?
+            .map_err(|err| RunError::Other(format!("git output unreadable: {err}")))?;
+        let status = status.map_err(|err| RunError::Other(format!("git failed: {err}")))?;
+        if !status.success() {
+            return Err(RunError::Failed(errors));
+        }
+        Ok(output)
+    }
+}
+
+fn kill(pid: i32) {
+    if let Some(pid) = Pid::from_raw(pid) {
+        kill_process_group(pid, Signal::KILL).ok();
+    }
+}
+
+/// Why a job gave no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum GitError {
+    Missing,
+    /// The repository at this directory belongs to another user.
+    Dubious(PathBuf),
+    Failed(String),
+}
+
+impl From<RunError> for GitError {
+    fn from(err: RunError) -> Self {
+        match err {
+            RunError::Missing => Self::Missing,
+            RunError::Failed(stderr) => {
+                let text = String::from_utf8_lossy(&stderr);
+                let first = text.lines().map(str::trim).find(|line| !line.is_empty());
+                Self::Failed(first.unwrap_or("no message").to_owned())
+            }
+            RunError::Other(message) => Self::Failed(message),
+        }
+    }
+}
+
+/// A finished git job.
+#[derive(Debug)]
+pub(crate) enum GitDone {
+    Discovered {
+        document: DocumentId,
+        path: PathBuf,
+        result: Result<Option<Repo>, GitError>,
+    },
+    Refreshed {
+        git_dir: PathBuf,
+        refresh: u64,
+        result: Result<Vec<FileDone>, GitError>,
+    },
+}
+
+/// The repository holding `path`; `None` outside one, inside a git dir,
+/// and for a symlink, whose tracked text is the link, not the file.
+///
+/// # Errors
+///
+/// `git` missing or failing, or a repository of another user.
+pub(crate) fn discover(runner: &Runner, path: &Path) -> Result<Option<Repo>, GitError> {
+    if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Ok(None);
+    }
+    let Some(dir) = path.ancestors().skip(1).find(|dir| dir.is_dir()) else {
+        return Ok(None);
+    };
+    let out = match runner.run(dir, DISCOVER_ARGS, None, MAX_ANSWER) {
+        Ok(out) => out,
+        Err(RunError::Failed(stderr)) => {
+            return match glyph_git::classify(&stderr) {
+                Failure::NotRepo => Ok(None),
+                Failure::Dubious => Err(GitError::Dubious(dir.to_path_buf())),
+                Failure::Other(line) => Err(GitError::Failed(line)),
+            };
+        }
+        Err(err) => return Err(err.into()),
+    };
+    let Some(mut repo) = glyph_git::parse_discover(dir, &out) else {
+        return Err(GitError::Failed(
+            "git rev-parse gave unreadable output".to_owned(),
+        ));
+    };
+    if let Ok(common) = fs::canonicalize(&repo.common_dir) {
+        repo.common_dir = common;
+    }
+    let real = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if real.starts_with(&repo.git_dir) || real.starts_with(&repo.common_dir) {
+        return Ok(None);
+    }
+    Ok(Some(repo))
+}
+
+/// The path git knows `path` by in `repo`, the directories resolved as
+/// git resolves the root.
+fn relative(repo: &Repo, path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?;
+    let dir = fs::canonicalize(path.parent()?).ok()?;
+    dir.join(name)
+        .strip_prefix(&repo.root)
+        .ok()
+        .map(Path::to_path_buf)
+}
+
+/// One file of a refresh and what was read for it.
+#[derive(Debug, Clone)]
+pub(crate) struct FileDone {
+    pub(crate) document: DocumentId,
+    pub(crate) path: PathBuf,
+    pub(crate) read: BaseRead,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BaseRead {
+    /// `None` for no base: untracked, a symlink, a path git cannot name.
+    Base(Option<Base>),
+    /// Reading failed; the document keeps the base it has.
+    Failed,
+}
+
+/// One file of a refresh and the base it has.
+#[derive(Debug, Clone)]
+pub(crate) struct FileJob {
+    pub(crate) document: DocumentId,
+    pub(crate) path: PathBuf,
+    pub(crate) old: Option<Base>,
+}
+
+/// The bases of `files`, all in `repo`: one batch-check for every
+/// `HEAD` and index side, then one filtered read per blob not read
+/// before.
+///
+/// # Errors
+///
+/// `git` missing, or the batch-check failing.
+pub(crate) fn read_bases(
+    runner: &Runner,
+    repo: &Repo,
+    files: Vec<FileJob>,
+) -> Result<Vec<FileDone>, GitError> {
+    let mut asked = Vec::new();
+    let mut input = Vec::new();
+    let mut done = Vec::new();
+    for file in files {
+        let plain =
+            fs::symlink_metadata(&file.path).is_ok_and(|meta| !meta.file_type().is_symlink());
+        let lines = relative(repo, &file.path)
+            .filter(|_| plain)
+            .and_then(|rel| {
+                let head = glyph_git::check_line(Rev::Head, &rel)?;
+                let index = glyph_git::check_line(Rev::Index, &rel)?;
+                Some((rel, head, index))
+            });
+        match lines {
+            Some((rel, head, index)) => {
+                input.extend(head);
+                input.extend(index);
+                asked.push((file, rel));
+            }
+            None => done.push(FileDone {
+                document: file.document,
+                path: file.path,
+                read: BaseRead::Base(None),
+            }),
+        }
+    }
+    if asked.is_empty() {
+        return Ok(done);
+    }
+    let out = runner.run(&repo.root, CHECK_ARGS, Some(input), MAX_ANSWER)?;
+    let Some(answers) = glyph_git::parse_check(&out, asked.len() * 2) else {
+        return Err(GitError::Failed(
+            "git cat-file gave unreadable output".to_owned(),
+        ));
+    };
+    let mut read: BTreeMap<ObjectId, Option<Rope>> = BTreeMap::new();
+    for ((file, rel), pair) in asked.into_iter().zip(answers.chunks(2)) {
+        let old = file.old.as_ref();
+        let head = side(
+            runner,
+            repo,
+            &rel,
+            &pair[0],
+            old.and_then(|base| base.head.as_ref()),
+            &mut read,
+        );
+        let index = side(
+            runner,
+            repo,
+            &rel,
+            &pair[1],
+            old.and_then(|base| base.index.as_ref()),
+            &mut read,
+        );
+        let read = match (head, index) {
+            (Ok(head), Ok(index)) => BaseRead::Base(
+                Some(Base { head, index })
+                    .filter(|base| base.head.is_some() || base.index.is_some()),
+            ),
+            (Err(err), _) | (_, Err(err)) => {
+                warn!(
+                    "cannot read the git base of {}: {}",
+                    file.path.display(),
+                    message(&err)
+                );
+                BaseRead::Failed
+            }
+        };
+        done.push(FileDone {
+            document: file.document,
+            path: file.path,
+            read,
+        });
+    }
+    Ok(done)
+}
+
+fn side(
+    runner: &Runner,
+    repo: &Repo,
+    rel: &Path,
+    check: &Check,
+    old: Option<&Side>,
+    read: &mut BTreeMap<ObjectId, Option<Rope>>,
+) -> Result<Option<Side>, GitError> {
+    let Check::Blob { oid, size } = check else {
+        return Ok(None);
+    };
+    if let Some(old) = old.filter(|old| old.oid == *oid) {
+        return Ok(Some(old.clone()));
+    }
+    if let Some(text) = read.get(oid) {
+        return Ok(Some(Side {
+            oid: oid.clone(),
+            text: text.clone(),
+        }));
+    }
+    let fits = usize::try_from(*size).is_ok_and(|size| size <= WHOLE_FILE_LIMIT);
+    let text = if fits {
+        let bytes = runner.run(
+            &repo.root,
+            &glyph_git::read_args(oid, rel),
+            None,
+            WHOLE_FILE_LIMIT,
+        )?;
+        Some(bytes)
+            .filter(|bytes| bytes.len() <= WHOLE_FILE_LIMIT)
+            .as_deref()
+            .and_then(glyph_git::text)
+            .map(Rope::from_str)
+    } else {
+        None
+    };
+    read.insert(oid.clone(), text.clone());
+    Ok(Some(Side {
+        oid: oid.clone(),
+        text,
+    }))
+}
+
+fn message(err: &GitError) -> String {
+    match err {
+        GitError::Missing => "git not found".to_owned(),
+        GitError::Dubious(dir) => format!("{} belongs to another user", dir.display()),
+        GitError::Failed(line) => line.clone(),
+    }
+}
+
+/// Git paths whose change does not move `HEAD`, the index or a ref.
+fn ignored(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+        return false;
+    };
+    Path::new(name).extension().is_some_and(|ext| ext == "lock")
+        || matches!(name, "objects" | "logs")
+}
+
+/// What git dirs to watch for `repo`: `HEAD`, the index and the
+/// operation files in the git dir, `packed-refs` in the common dir and
+/// every directory under `refs/`.
+fn spec(repo: &Repo) -> Spec {
+    let mut dirs = vec![Dir {
+        path: repo.git_dir.clone(),
+        recursive: false,
+    }];
+    if repo.common_dir != repo.git_dir {
+        dirs.push(Dir {
+            path: repo.common_dir.clone(),
+            recursive: false,
+        });
+    }
+    dirs.push(Dir {
+        path: repo.common_dir.join("refs"),
+        recursive: true,
+    });
+    Spec {
+        dirs,
+        ignore: ignored,
+    }
+}
+
+#[derive(Debug)]
+struct Tracked {
+    path: PathBuf,
+    /// The git dir of its repository, once found.
+    repo: Option<PathBuf>,
+}
+
+#[derive(Debug)]
+struct RepoState {
+    repo: Repo,
+    refreshes: Latest<u64>,
+}
+
+/// The git side of the open documents. With `git_diff` off it never runs
+/// `git`.
+#[derive(Debug)]
+pub(crate) struct Git {
+    on: bool,
+    missing: bool,
+    runner: Runner,
+    docs: BTreeMap<DocumentId, Tracked>,
+    /// By git dir.
+    repos: BTreeMap<PathBuf, RepoState>,
+    refresh: u64,
+    dubious: BTreeSet<PathBuf>,
+    watcher: Option<Watcher<PathBuf>>,
+    watcher_tried: bool,
+}
+
+impl Git {
+    /// `on`: whether `git_diff` is.
+    pub(crate) fn new(on: bool, groups: Groups) -> Self {
+        Self {
+            on,
+            missing: false,
+            runner: Runner::new(groups),
+            docs: BTreeMap::new(),
+            repos: BTreeMap::new(),
+            refresh: 0,
+            dubious: BTreeSet::new(),
+            watcher: None,
+            watcher_tried: false,
+        }
+    }
+
+    fn live(&self) -> bool {
+        self.on && !self.missing
+    }
+
+    /// `GitRepo` and `GitForget`.
+    pub(crate) fn request<T>(&mut self, workers: &Workers<T>, request: Request)
+    where
+        T: From<GitDone> + Send + 'static,
+    {
+        match request {
+            Request::GitRepo { document, path } => {
+                self.forget(document);
+                if !self.live() {
+                    return;
+                }
+                self.docs.insert(
+                    document,
+                    Tracked {
+                        path: path.clone(),
+                        repo: None,
+                    },
+                );
+                let runner = self.runner.clone();
+                let panicked = path.clone();
+                let started = workers.blocking(
+                    move || {
+                        let result = discover(&runner, &path);
+                        T::from(GitDone::Discovered {
+                            document,
+                            path,
+                            result,
+                        })
+                    },
+                    move |message| {
+                        T::from(GitDone::Discovered {
+                            document,
+                            path: panicked,
+                            result: Err(GitError::Failed(message)),
+                        })
+                    },
+                );
+                if let Err(message) = started {
+                    warn!("{message}");
+                }
+            }
+            Request::GitForget { document } => self.forget(document),
+            _ => {}
+        }
+    }
+
+    fn forget(&mut self, document: DocumentId) {
+        let Some(tracked) = self.docs.remove(&document) else {
+            return;
+        };
+        let Some(git_dir) = tracked.repo else {
+            return;
+        };
+        let used = self
+            .docs
+            .values()
+            .any(|other| other.repo.as_ref() == Some(&git_dir));
+        if !used {
+            self.repos.remove(&git_dir);
+            if let Some(watcher) = &self.watcher {
+                watcher.unwatch(git_dir);
+            }
+        }
+    }
+
+    pub(crate) fn finished<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, done: GitDone)
+    where
+        T: From<GitDone> + From<Changed<PathBuf>> + Send + 'static,
+    {
+        match done {
+            GitDone::Discovered {
+                document,
+                path,
+                result,
+            } => self.discovered(editor, workers, document, &path, result),
+            GitDone::Refreshed {
+                git_dir,
+                refresh,
+                result,
+            } => self.refreshed(editor, workers, &git_dir, refresh, result),
+        }
+    }
+
+    fn discovered<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        document: DocumentId,
+        path: &Path,
+        result: Result<Option<Repo>, GitError>,
+    ) where
+        T: From<GitDone> + From<Changed<PathBuf>> + Send + 'static,
+    {
+        if self
+            .docs
+            .get(&document)
+            .is_none_or(|tracked| tracked.path != path)
+        {
+            return;
+        }
+        let repo = match result {
+            Ok(repo) => repo,
+            Err(err) => {
+                self.failed(editor, &err);
+                None
+            }
+        };
+        if !editor.set_git_repo(document, path, repo.clone()) {
+            return;
+        }
+        let Some(repo) = repo else {
+            return;
+        };
+        debug!(
+            "{} is in the repository at {}",
+            path.display(),
+            repo.root.display()
+        );
+        let git_dir = repo.git_dir.clone();
+        if let Some(tracked) = self.docs.get_mut(&document) {
+            tracked.repo = Some(git_dir.clone());
+        }
+        if !self.repos.contains_key(&git_dir) {
+            self.watch(workers, &repo);
+            self.repos.insert(
+                git_dir.clone(),
+                RepoState {
+                    repo,
+                    refreshes: Latest::default(),
+                },
+            );
+        }
+        self.refresh_repo(editor, workers, &git_dir);
+    }
+
+    fn watch<T>(&mut self, workers: &Workers<T>, repo: &Repo)
+    where
+        T: From<GitDone> + From<Changed<PathBuf>> + Send + 'static,
+    {
+        if !self.watcher_tried {
+            self.watcher_tried = true;
+            let spawner = workers.spawner();
+            let sink: watch::Sink<PathBuf> =
+                Arc::new(move |changed| spawner.deliver(T::from(changed)));
+            match Watcher::start(sink) {
+                Ok((watcher, task)) => {
+                    workers.spawn(
+                        async move {
+                            task.await;
+                            T::from(Changed::Stopped)
+                        },
+                        |_| T::from(Changed::Stopped),
+                    );
+                    self.watcher = Some(watcher);
+                }
+                Err(err) => warn!("cannot watch git dirs, git changes show on focus: {err}"),
+            }
+        }
+        if let Some(watcher) = &self.watcher {
+            watcher.watch(repo.git_dir.clone(), spec(repo));
+        }
+    }
+
+    fn failed(&mut self, editor: &mut Editor, err: &GitError) {
+        match err {
+            GitError::Missing => {
+                if !self.missing {
+                    self.missing = true;
+                    warn!("{MISSING_MESSAGE}");
+                    editor.set_message(MISSING_MESSAGE);
+                }
+            }
+            GitError::Dubious(dir) => {
+                if self.dubious.insert(dir.clone()) {
+                    warn!(
+                        "git: the repository holding {} belongs to another user and is not in safe.directory, its changes are not shown",
+                        dir.display()
+                    );
+                }
+            }
+            GitError::Failed(line) => warn!("git failed: {line}"),
+        }
+    }
+
+    /// Reads the bases of every document of the repository again, now or
+    /// once the refresh running finishes.
+    fn refresh_repo<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, git_dir: &Path)
+    where
+        T: From<GitDone> + Send + 'static,
+    {
+        if !self.live() {
+            return;
+        }
+        self.refresh += 1;
+        let refresh = self.refresh;
+        let Some(state) = self.repos.get_mut(git_dir) else {
+            return;
+        };
+        if let Some(refresh) = state.refreshes.request(refresh) {
+            self.start(editor, workers, git_dir, refresh);
+        }
+    }
+
+    fn start<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, git_dir: &Path, refresh: u64)
+    where
+        T: From<GitDone> + Send + 'static,
+    {
+        let Some(state) = self.repos.get(git_dir) else {
+            return;
+        };
+        let files: Vec<FileJob> = self
+            .docs
+            .iter()
+            .filter(|(_, tracked)| tracked.repo.as_deref() == Some(git_dir))
+            .map(|(&document, tracked)| FileJob {
+                document,
+                path: tracked.path.clone(),
+                old: editor
+                    .document(document)
+                    .ok()
+                    .and_then(|doc| doc.git_base().cloned()),
+            })
+            .collect();
+        let runner = self.runner.clone();
+        let repo = state.repo.clone();
+        let (key, panicked) = (git_dir.to_path_buf(), git_dir.to_path_buf());
+        let started = workers.blocking(
+            move || {
+                let result = read_bases(&runner, &repo, files);
+                T::from(GitDone::Refreshed {
+                    git_dir: key,
+                    refresh,
+                    result,
+                })
+            },
+            move |message| {
+                T::from(GitDone::Refreshed {
+                    git_dir: panicked,
+                    refresh,
+                    result: Err(GitError::Failed(message)),
+                })
+            },
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+            if let Some(state) = self.repos.get_mut(git_dir) {
+                state.refreshes.finished();
+            }
+        }
+    }
+
+    fn refreshed<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        git_dir: &Path,
+        refresh: u64,
+        result: Result<Vec<FileDone>, GitError>,
+    ) where
+        T: From<GitDone> + Send + 'static,
+    {
+        let next = self
+            .repos
+            .get_mut(git_dir)
+            .and_then(|state| state.refreshes.finished());
+        match result {
+            Ok(files) => {
+                for FileDone {
+                    document,
+                    path,
+                    read,
+                } in files
+                {
+                    let current = self.docs.get(&document).is_some_and(|tracked| {
+                        tracked.path == path && tracked.repo.as_deref() == Some(git_dir)
+                    });
+                    if current && let BaseRead::Base(base) = read {
+                        editor.set_git_base(document, refresh, base);
+                    }
+                }
+            }
+            Err(err) => self.failed(editor, &err),
+        }
+        if let Some(next) = next {
+            self.start(editor, workers, git_dir, next);
+        }
+    }
+
+    /// After a save of `document`: hooks may have moved the index or
+    /// `HEAD`.
+    pub(crate) fn saved<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        document: DocumentId,
+    ) where
+        T: From<GitDone> + Send + 'static,
+    {
+        let git_dir = self
+            .docs
+            .get(&document)
+            .and_then(|tracked| tracked.repo.clone());
+        if let Some(git_dir) = git_dir {
+            self.refresh_repo(editor, workers, &git_dir);
+        }
+    }
+
+    /// On focus gained, and when the watcher lost events.
+    pub(crate) fn refresh_all<T>(&mut self, editor: &mut Editor, workers: &Workers<T>)
+    where
+        T: From<GitDone> + Send + 'static,
+    {
+        let dirs: Vec<PathBuf> = self.repos.keys().cloned().collect();
+        for git_dir in dirs {
+            self.refresh_repo(editor, workers, &git_dir);
+        }
+    }
+
+    pub(crate) fn watched<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        changed: Changed<PathBuf>,
+    ) where
+        T: From<GitDone> + Send + 'static,
+    {
+        match changed {
+            Changed::Paths(git_dir, paths) => {
+                debug!("git dir {} changed: {paths:?}", git_dir.display());
+                self.refresh_repo(editor, workers, &git_dir);
+            }
+            Changed::Overflow => self.refresh_all(editor, workers),
+            Changed::Stopped => {
+                if self.watcher.take().is_some() {
+                    warn!("watching git dirs stopped, git changes show on focus");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+    use std::time::Instant;
+
+    use glyph_config::Experiments;
+    use glyph_editor::GIT_DIFF;
+
+    use super::*;
+    use crate::test_dir::TestDir;
+    use crate::watch::tests::started;
+    use crate::workers::WakeFn;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "init.defaultBranch=main",
+                "-c",
+                "protocol.file.allow=always",
+                "-c",
+                "core.autocrlf=false",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .unwrap_or_else(|err| panic!("git {args:?}: {err}"));
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    fn write(path: &Path, text: &str) {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).unwrap_or_else(|err| panic!("{err}"));
+        }
+        fs::write(path, text).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+    }
+
+    /// A repository at `<dir>/r` with `a.txt` committed.
+    fn repo_dir(name: &str) -> (TestDir, PathBuf) {
+        let dir = TestDir::new(name);
+        let root = fs::canonicalize(dir.path())
+            .unwrap_or_else(|err| panic!("{err}"))
+            .join("r");
+        fs::create_dir_all(&root).unwrap_or_else(|err| panic!("{err}"));
+        git(&root, &["init", "-q"]);
+        write(&root.join("a.txt"), "one\ntwo\n");
+        git(&root, &["add", "a.txt"]);
+        git(&root, &["commit", "-qm", "first"]);
+        (dir, root)
+    }
+
+    fn runner() -> Runner {
+        Runner::new(Groups::default())
+    }
+
+    fn found(path: &Path) -> Repo {
+        discover(&runner(), path)
+            .unwrap_or_else(|err| panic!("{err:?}"))
+            .unwrap_or_else(|| panic!("no repository for {}", path.display()))
+    }
+
+    fn texts(base: Option<&Base>) -> (Option<String>, Option<String>) {
+        (
+            base.and_then(Base::head_text).map(Rope::to_string),
+            base.and_then(|base| base.index_text())
+                .map(|(text, _)| text.to_string()),
+        )
+    }
+
+    fn read_one(repo: &Repo, path: &Path, old: Option<Base>) -> BaseRead {
+        let files = vec![FileJob {
+            document: Editor::new().focused_view().document(),
+            path: path.to_path_buf(),
+            old,
+        }];
+        let mut done = read_bases(&runner(), repo, files).unwrap_or_else(|err| panic!("{err:?}"));
+        assert_eq!(done.len(), 1);
+        done.remove(0).read
+    }
+
+    fn base_of(repo: &Repo, path: &Path) -> Option<Base> {
+        match read_one(repo, path, None) {
+            BaseRead::Base(base) => base,
+            BaseRead::Failed => panic!("read failed for {}", path.display()),
+        }
+    }
+
+    fn own(text: &str) -> String {
+        text.to_owned()
+    }
+
+    #[test]
+    fn a_committed_file_has_equal_head_and_index_text() {
+        let (_dir, root) = repo_dir("git-committed");
+        let repo = found(&root.join("a.txt"));
+        assert_eq!(repo.root, root);
+        assert_eq!(repo.git_dir, root.join(".git"));
+        assert_eq!(repo.common_dir, root.join(".git"));
+        let base = base_of(&repo, &root.join("a.txt"));
+        assert_eq!(
+            texts(base.as_ref()),
+            (Some(own("one\ntwo\n")), Some(own("one\ntwo\n")))
+        );
+        let base = base.unwrap_or_else(|| panic!("no base"));
+        assert_eq!(
+            base.head.map(|side| side.oid.to_string()),
+            Some(git(&root, &["rev-parse", "HEAD:a.txt"]).trim().to_owned())
+        );
+    }
+
+    #[test]
+    fn a_staged_change_gives_another_index_text() {
+        let (_dir, root) = repo_dir("git-staged");
+        write(&root.join("a.txt"), "one\nTWO\n");
+        git(&root, &["add", "a.txt"]);
+        write(&root.join("a.txt"), "worktree\n");
+        let repo = found(&root.join("a.txt"));
+        let base = base_of(&repo, &root.join("a.txt"));
+        assert_eq!(
+            texts(base.as_ref()),
+            (Some(own("one\ntwo\n")), Some(own("one\nTWO\n")))
+        );
+        let index = base
+            .and_then(|base| base.index)
+            .map(|side| side.oid.to_string());
+        assert_eq!(
+            index,
+            Some(git(&root, &["rev-parse", ":0:a.txt"]).trim().to_owned())
+        );
+    }
+
+    #[test]
+    fn untracked_ignored_and_new_files_have_no_base() {
+        let (_dir, root) = repo_dir("git-untracked");
+        write(&root.join(".gitignore"), "*.log\n");
+        write(&root.join("b.txt"), "b\n");
+        write(&root.join("c.log"), "c\n");
+        let repo = found(&root.join("b.txt"));
+        assert_eq!(base_of(&repo, &root.join("b.txt")), None);
+        assert_eq!(base_of(&repo, &root.join("c.log")), None);
+        assert_eq!(found(&root.join("new/dir/d.txt")).root, root);
+        assert_eq!(base_of(&repo, &root.join("new/dir/d.txt")), None);
+        write(&root.join("b.txt"), "b\n");
+        git(&root, &["add", "b.txt"]);
+        assert_eq!(
+            texts(base_of(&repo, &root.join("b.txt")).as_ref()),
+            (None, Some(own("b\n")))
+        );
+    }
+
+    #[test]
+    fn a_repository_without_commits_has_only_the_index() {
+        let dir = TestDir::new("git-empty");
+        git(dir.path(), &["init", "-q"]);
+        write(&dir.path().join("a"), "a\n");
+        git(dir.path(), &["add", "a"]);
+        let repo = found(&dir.path().join("a"));
+        assert_eq!(
+            texts(base_of(&repo, &dir.path().join("a")).as_ref()),
+            (None, Some(own("a\n")))
+        );
+    }
+
+    #[test]
+    fn crlf_worktree_text_comes_back_crlf() {
+        let (_dir, root) = repo_dir("git-crlf");
+        git(&root, &["config", "core.autocrlf", "true"]);
+        let repo = found(&root.join("a.txt"));
+        assert_eq!(
+            texts(base_of(&repo, &root.join("a.txt")).as_ref()),
+            (Some(own("one\r\ntwo\r\n")), Some(own("one\r\ntwo\r\n")))
+        );
+    }
+
+    #[test]
+    fn paths_with_spaces_and_subdirectories_are_read() {
+        let (_dir, root) = repo_dir("git-spaces");
+        write(&root.join("d e/f g.txt"), "x\n");
+        git(&root, &["add", "."]);
+        let repo = found(&root.join("d e/f g.txt"));
+        assert_eq!(
+            texts(base_of(&repo, &root.join("d e/f g.txt")).as_ref()),
+            (None, Some(own("x\n")))
+        );
+    }
+
+    #[test]
+    fn binary_and_bom_blobs_follow_the_open_rules() {
+        let (_dir, root) = repo_dir("git-binary");
+        fs::write(root.join("bin"), b"a\0b").unwrap_or_else(|err| panic!("{err}"));
+        fs::write(root.join("bom"), b"\xEF\xBB\xBFtext\n").unwrap_or_else(|err| panic!("{err}"));
+        git(&root, &["add", "."]);
+        let repo = found(&root.join("bin"));
+        let base = base_of(&repo, &root.join("bin")).unwrap_or_else(|| panic!("no base"));
+        assert!(base.index.as_ref().is_some_and(|side| side.text.is_none()));
+        assert_eq!(base.index_text(), None);
+        assert_eq!(
+            texts(base_of(&repo, &root.join("bom")).as_ref()),
+            (None, Some(own("text\n")))
+        );
+    }
+
+    #[test]
+    fn a_blob_read_before_is_not_read_again() {
+        let (_dir, root) = repo_dir("git-cached");
+        let repo = found(&root.join("a.txt"));
+        let mut old = base_of(&repo, &root.join("a.txt")).unwrap_or_else(|| panic!("no base"));
+        if let Some(side) = &mut old.head {
+            side.text = Some(Rope::from_str("kept\n"));
+        }
+        let BaseRead::Base(base) = read_one(&repo, &root.join("a.txt"), Some(old)) else {
+            panic!("read failed");
+        };
+        assert_eq!(
+            texts(base.as_ref()),
+            (Some(own("kept\n")), Some(own("one\ntwo\n")))
+        );
+    }
+
+    #[test]
+    fn linked_worktrees_and_submodules_find_their_own_repository() {
+        let (dir, root) = repo_dir("git-linked");
+        let linked = root.parent().unwrap_or(&root).join("linked");
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "side",
+                linked.to_str().unwrap_or(""),
+            ],
+        );
+        let repo = found(&linked.join("a.txt"));
+        assert_eq!(repo.root, linked);
+        assert_eq!(repo.git_dir, root.join(".git/worktrees/linked"));
+        assert_eq!(repo.common_dir, root.join(".git"));
+        assert_eq!(
+            texts(base_of(&repo, &linked.join("a.txt")).as_ref()),
+            (Some(own("one\ntwo\n")), Some(own("one\ntwo\n")))
+        );
+        let other = dir.path().join("other");
+        fs::create_dir_all(&other).unwrap_or_else(|err| panic!("{err}"));
+        git(&other, &["init", "-q"]);
+        write(&other.join("s.txt"), "sub\n");
+        git(&other, &["add", "."]);
+        git(&other, &["commit", "-qm", "s"]);
+        git(
+            &root,
+            &[
+                "submodule",
+                "add",
+                "-q",
+                other.to_str().unwrap_or(""),
+                "sub",
+            ],
+        );
+        let repo = found(&root.join("sub/s.txt"));
+        assert_eq!(repo.root, root.join("sub"));
+        assert_eq!(repo.git_dir, root.join(".git/modules/sub"));
+        assert_eq!(
+            texts(base_of(&repo, &root.join("sub/s.txt")).as_ref()),
+            (Some(own("sub\n")), Some(own("sub\n")))
+        );
+        let outer = found(&root.join("a.txt"));
+        assert_eq!(base_of(&outer, &root.join("sub")), None);
+    }
+
+    #[test]
+    fn symlinks_git_dirs_and_outside_have_no_repository() {
+        let (dir, root) = repo_dir("git-none");
+        symlink("a.txt", root.join("link")).unwrap_or_else(|err| panic!("{err}"));
+        git(&root, &["add", "link"]);
+        assert_eq!(discover(&runner(), &root.join("link")), Ok(None));
+        let repo = found(&root.join("a.txt"));
+        assert_eq!(base_of(&repo, &root.join("link")), None);
+        assert_eq!(discover(&runner(), &root.join(".git/config")), Ok(None));
+        let outside = dir.path().join("plain/x.txt");
+        write(&outside, "x\n");
+        assert_eq!(discover(&runner(), &outside), Ok(None));
+    }
+
+    #[test]
+    fn a_missing_git_is_told_apart() {
+        let mut missing = runner();
+        missing.program = OsString::from("glyph-no-such-git");
+        assert_eq!(
+            discover(&missing, &std::env::temp_dir().join("x")),
+            Err(GitError::Missing)
+        );
+    }
+
+    #[test]
+    fn every_call_gets_the_read_only_environment() {
+        let mut env = runner();
+        env.program = OsString::from("env");
+        let printed = env
+            .run(&std::env::temp_dir(), &[] as &[&str], None, MAX_ANSWER)
+            .unwrap_or_else(|err| panic!("{err:?}"));
+        let printed = String::from_utf8_lossy(&printed);
+        for (name, value) in glyph_git::ENV {
+            assert!(
+                printed
+                    .lines()
+                    .any(|line| line == format!("{name}={value}")),
+                "{name}"
+            );
+        }
+        for name in glyph_git::ENV_REMOVE {
+            assert!(
+                !printed
+                    .lines()
+                    .any(|line| line.starts_with(&format!("{name}="))),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hung_call_is_killed() {
+        let mut hung = runner();
+        hung.program = OsString::from("sh");
+        hung.timeout = Duration::from_millis(300);
+        let started = Instant::now();
+        assert_eq!(
+            hung.run(&std::env::temp_dir(), &["-c", "sleep 30"], None, MAX_ANSWER),
+            Err(RunError::Other("git timed out".to_owned()))
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(hung.groups.pids(), Vec::<i32>::new());
+    }
+
+    #[test]
+    fn a_large_stdin_and_stdout_do_not_block() {
+        let mut cat = runner();
+        cat.program = OsString::from("cat");
+        let input = vec![b'x'; 4 * 1024 * 1024];
+        let out = cat
+            .run(
+                &std::env::temp_dir(),
+                &[] as &[&str],
+                Some(input.clone()),
+                MAX_ANSWER,
+            )
+            .unwrap_or_else(|err| panic!("{err:?}"));
+        assert_eq!(out, input);
+    }
+
+    #[derive(Debug)]
+    enum Out {
+        Git(GitDone),
+        Watched(Changed<PathBuf>),
+    }
+
+    impl From<GitDone> for Out {
+        fn from(done: GitDone) -> Self {
+            Self::Git(done)
+        }
+    }
+
+    impl From<Changed<PathBuf>> for Out {
+        fn from(changed: Changed<PathBuf>) -> Self {
+            Self::Watched(changed)
+        }
+    }
+
+    struct Harness {
+        git: Git,
+        editor: Editor,
+        workers: Workers<Out>,
+        jobs: usize,
+    }
+
+    impl Harness {
+        fn new(on: bool) -> Self {
+            let mut editor = Editor::with_builtin_commands();
+            let mut experiments = Experiments::default();
+            assert!(experiments.set(GIT_DIFF, on));
+            editor.set_experiments(experiments);
+            let wake: WakeFn = Arc::new(|| {});
+            Self {
+                git: Git::new(on, Groups::default()),
+                editor,
+                workers: Workers::new(1, wake).unwrap_or_else(|err| panic!("{err}")),
+                jobs: 0,
+            }
+        }
+
+        fn requests(&mut self) {
+            for request in self.editor.take_requests() {
+                if matches!(request, Request::GitRepo { .. } | Request::GitForget { .. }) {
+                    self.git.request(&self.workers, request);
+                }
+            }
+        }
+
+        /// Takes results until `done` holds; false after ten seconds.
+        fn until(&mut self, done: impl Fn(&Editor) -> bool) -> bool {
+            self.take_for(Duration::from_secs(10), done)
+        }
+
+        /// Takes results for `wait`.
+        fn drain(&mut self, wait: Duration) {
+            self.take_for(wait, |_| false);
+        }
+
+        fn take_for(&mut self, wait: Duration, done: impl Fn(&Editor) -> bool) -> bool {
+            let deadline = Instant::now() + wait;
+            loop {
+                self.requests();
+                if done(&self.editor) {
+                    return true;
+                }
+                if Instant::now() > deadline {
+                    return false;
+                }
+                for out in self.workers.take() {
+                    self.jobs += 1;
+                    match out {
+                        Out::Git(done) => self.git.finished(&mut self.editor, &self.workers, done),
+                        Out::Watched(changed) => {
+                            self.git.watched(&mut self.editor, &self.workers, changed);
+                        }
+                    }
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+
+        fn open(&mut self, path: &Path) -> DocumentId {
+            let text = fs::read_to_string(path).unwrap_or_default();
+            self.editor
+                .open_document(Rope::from_str(&text), Some(path.to_path_buf()))
+        }
+
+        fn generation(&self, doc: DocumentId) -> u64 {
+            self.editor
+                .document(doc)
+                .map_or(0, glyph_editor::Document::git_base_generation)
+        }
+
+        fn texts(&self, doc: DocumentId) -> (Option<String>, Option<String>) {
+            texts(
+                self.editor
+                    .document(doc)
+                    .ok()
+                    .and_then(|doc| doc.git_base()),
+            )
+        }
+    }
+
+    #[test]
+    fn opening_reads_the_base_and_focus_reads_it_again() {
+        let (_dir, root) = repo_dir("git-harness");
+        let mut harness = Harness::new(true);
+        let doc = harness.open(&root.join("a.txt"));
+        assert!(harness.until(|editor| {
+            editor
+                .document(doc)
+                .is_ok_and(|doc| doc.git_base().is_some())
+        }));
+        assert_eq!(
+            harness.texts(doc),
+            (Some(own("one\ntwo\n")), Some(own("one\ntwo\n")))
+        );
+        write(&root.join("a.txt"), "three\n");
+        git(&root, &["add", "a.txt"]);
+        let before = harness.generation(doc);
+        harness
+            .git
+            .refresh_all(&mut harness.editor, &harness.workers);
+        assert!(harness.until(|editor| {
+            editor
+                .document(doc)
+                .is_ok_and(|doc| doc.git_base_generation() > before)
+        }));
+        assert_eq!(
+            harness.texts(doc),
+            (Some(own("one\ntwo\n")), Some(own("three\n")))
+        );
+    }
+
+    #[test]
+    fn git_commands_outside_refresh_through_the_watcher() {
+        let (_dir, root) = repo_dir("git-watched");
+        let mut harness = Harness::new(true);
+        let doc = harness.open(&root.join("a.txt"));
+        assert!(harness.until(|editor| {
+            editor
+                .document(doc)
+                .is_ok_and(|doc| doc.git_base().is_some())
+        }));
+        write(&root.join("a.txt"), "staged\n");
+        git(&root, &["add", "a.txt"]);
+        assert!(harness.until(|editor| {
+            editor
+                .document(doc)
+                .ok()
+                .and_then(|doc| {
+                    doc.git_base()?
+                        .index_text()
+                        .map(|(text, _)| text.to_string())
+                })
+                .as_deref()
+                == Some("staged\n")
+        }));
+        git(&root, &["commit", "-qm", "second"]);
+        assert!(harness.until(|editor| {
+            editor
+                .document(doc)
+                .ok()
+                .and_then(|doc| doc.git_base()?.head_text().map(Rope::to_string))
+                .as_deref()
+                == Some("staged\n")
+        }));
+        git(&root, &["checkout", "-q", "HEAD~1", "--", "a.txt"]);
+        assert!(harness.until(|editor| {
+            editor
+                .document(doc)
+                .ok()
+                .and_then(|doc| {
+                    doc.git_base()?
+                        .index_text()
+                        .map(|(text, _)| text.to_string())
+                })
+                .as_deref()
+                == Some("one\ntwo\n")
+        }));
+    }
+
+    #[test]
+    fn closing_the_last_document_forgets_the_repository() {
+        let (_dir, root) = repo_dir("git-forget");
+        let mut harness = Harness::new(true);
+        let doc = harness.open(&root.join("a.txt"));
+        assert!(harness.until(|editor| {
+            editor
+                .document(doc)
+                .is_ok_and(|doc| doc.git_base().is_some())
+        }));
+        assert_eq!(harness.git.repos.len(), 1);
+        assert!(harness.editor.close_document(doc).is_ok());
+        harness.requests();
+        assert!(harness.git.repos.is_empty());
+        assert!(harness.git.docs.is_empty());
+    }
+
+    #[test]
+    fn with_the_experiment_off_no_job_runs() {
+        let (_dir, root) = repo_dir("git-off");
+        let mut harness = Harness::new(false);
+        let doc = harness.open(&root.join("a.txt"));
+        harness.git.request(
+            &harness.workers,
+            Request::GitRepo {
+                document: doc,
+                path: root.join("a.txt"),
+            },
+        );
+        harness
+            .git
+            .refresh_all(&mut harness.editor, &harness.workers);
+        harness.drain(Duration::from_millis(300));
+        assert_eq!(harness.jobs, 0);
+        assert!(harness.git.docs.is_empty() && harness.git.watcher.is_none());
+        let document = harness
+            .editor
+            .document(doc)
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!((document.git_repo(), document.git_base()), (None, None));
+    }
+
+    #[test]
+    fn a_missing_git_says_so_once_and_stops_asking() {
+        let (_dir, root) = repo_dir("git-missing");
+        let mut harness = Harness::new(true);
+        harness.git.runner.program = OsString::from("glyph-no-such-git");
+        let doc = harness.open(&root.join("a.txt"));
+        assert!(harness.until(|editor| editor.message() == Some(MISSING_MESSAGE)));
+        assert!(harness.git.missing);
+        harness.editor.set_message("other");
+        let jobs = harness.jobs;
+        harness.open(&root.join("a.txt"));
+        harness
+            .git
+            .refresh_all(&mut harness.editor, &harness.workers);
+        harness.drain(Duration::from_millis(300));
+        assert_eq!(harness.jobs, jobs);
+        assert_eq!(harness.editor.message(), Some("other"));
+        let document = harness
+            .editor
+            .document(doc)
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(document.git_base(), None);
+    }
+
+    fn changes(received: &mpsc::Receiver<Changed<u32>>) -> usize {
+        let mut count = 0;
+        while received.recv_timeout(watch::DEBOUNCE * 3).is_ok() {
+            count += 1;
+        }
+        count
+    }
+
+    #[test]
+    fn git_commands_change_the_watched_dirs() {
+        let (_dir, root) = repo_dir("git-watch-spec");
+        let repo = found(&root.join("a.txt"));
+        let (watcher, received) = started();
+        watcher.watch(1, spec(&repo));
+        thread::sleep(Duration::from_millis(50));
+        let steps: [&[&str]; 5] = [
+            &["add", "a.txt"],
+            &["commit", "-qm", "c", "--allow-empty"],
+            &["checkout", "-qb", "feature"],
+            &["update-ref", "refs/heads/deep/nested/x", "HEAD"],
+            &["gc", "-q"],
+        ];
+        write(&root.join("a.txt"), "changed\n");
+        for step in steps {
+            git(&root, step);
+            assert!(changes(&received) >= 1, "{step:?}");
+        }
+        git(&root, &["status"]);
+        assert!(changes(&received) <= 1);
+    }
+
+    #[test]
+    fn a_linked_worktree_hears_commits_through_the_common_dir() {
+        let (_dir, root) = repo_dir("git-watch-linked");
+        let linked = root.parent().unwrap_or(&root).join("linked");
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "side",
+                linked.to_str().unwrap_or(""),
+            ],
+        );
+        let repo = found(&linked.join("a.txt"));
+        let (watcher, received) = started();
+        watcher.watch(1, spec(&repo));
+        thread::sleep(Duration::from_millis(50));
+        git(&root, &["update-ref", "refs/heads/side", "HEAD"]);
+        git(&root, &["commit", "-qm", "main moves", "--allow-empty"]);
+        assert!(changes(&received) >= 1);
+    }
+
+    #[test]
+    fn lock_objects_and_logs_change_nothing() {
+        assert!(ignored(Path::new("/r/.git/index.lock")));
+        assert!(ignored(Path::new("/r/.git/objects")));
+        assert!(ignored(Path::new("/r/.git/logs")));
+        assert!(!ignored(Path::new("/r/.git/index")));
+        assert!(!ignored(Path::new("/r/.git/HEAD")));
+        assert!(!ignored(Path::new("/r/.git/refs/heads/lock")));
+    }
+}

@@ -7,6 +7,7 @@ mod file;
 mod file_op;
 mod find;
 mod format;
+mod git;
 mod keys;
 mod list_dir;
 mod log_file;
@@ -23,6 +24,7 @@ mod session;
 mod test_dir;
 mod trash;
 mod walk;
+mod watch;
 mod workers;
 
 use std::env;

@@ -15,6 +15,7 @@ not a terminal editor.
 | Compositor and components | [ui.md](ui.md) |
 | Tree-sitter | [syntax.md](syntax.md) |
 | Language server client | [lsp.md](lsp.md) |
+| Git repositories, base texts, git-dir watcher | [git.md](git.md) |
 | Config files, extensibility | [config.md](config.md) |
 | XDG paths, log file | [files.md](files.md) |
 | Threads, runtime, message passing | [concurrency.md](concurrency.md) |

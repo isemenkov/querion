@@ -12,6 +12,7 @@ and the dev image. One version for all crates in `[workspace.package]`.
 | `glyph-config` | TOML settings, keymaps, themes | yes |
 | `glyph-syntax` | Tree-sitter parsing, highlights, structural text objects | yes |
 | `glyph-lsp` | Sans-io JSON-RPC / LSP client state machine | yes |
+| `glyph-git` | `git` command lines and the parsing of their output ([git.md](git.md)); runs nothing | yes |
 | `glyph-render` | `wgpu` surface, scene and renderer (quad and image pipelines), `cosmic-text` shaping and line cache, `glyphon` glyph drawing, bundled font | no |
 | `glyph-ui` | Compositor and components (pane, status bar, picker, popup) | no |
 | `glyph` | Binary: `winit` event loop, worker pool, wiring | no |
@@ -24,18 +25,22 @@ and mutation-tested.
 Dependencies point downward:
 
 ```
-glyph         → glyph-ui, glyph-editor, glyph-core, glyph-lsp, glyph-config, glyph-syntax, glyph-render
+glyph         → glyph-ui, glyph-editor, glyph-core, glyph-lsp, glyph-git, glyph-config, glyph-syntax, glyph-render
 glyph-ui      → glyph-render, glyph-editor, glyph-core, glyph-config
-glyph-editor  → glyph-core, glyph-syntax, glyph-config
+glyph-editor  → glyph-core, glyph-syntax, glyph-config, glyph-git
 glyph-syntax  → glyph-core
 glyph-core    → (none)
 glyph-config  → (none)
 glyph-lsp     → (none)
+glyph-git     → (none)
 glyph-bench   → glyph-core, glyph-editor, glyph-config, glyph-render, glyph-ui, glyph-syntax (dev)
 glyph-render  → (none)
 ```
 
-`glyph-lsp` only talks to `glyph` through messages. `glyph-syntax` →
+`glyph-lsp` only talks to `glyph` through messages. `glyph-editor`
+uses `glyph-git` for its `Repo` and `ObjectId` types only (change
+[056](../plans/changes/056-git-backend.md)); the processes run in
+`glyph`. `glyph-syntax` →
 `glyph-core` is used since change
 [032](../plans/changes/032-tree-sitter-highlighting.md) (rope and
 change sets); `glyph-ui` reaches `glyph-config` and `glyph-syntax` only
@@ -67,7 +72,7 @@ registry and reports unknown ones with that file and line.
 | `unicode-segmentation` | 1.13.3 | `glyph-core`, `glyph-render` | Grapheme cluster boundaries (UAX #29) through `GraphemeCursor`, which takes text in chunks; std has no segmentation. `glyph-render` splits shaped clusters by grapheme ([render.md](render.md#char-offsets-and-x-carets)) |
 | `unicode-script` | 0.5.9 | `glyph-render` | The `Script` type in `cosmic-text`'s `Fallback` trait, which `cosmic-text` does not re-export; `IconFallback` needs it to pass the platform's script lists through ([render.md](render.md#fonts)). Already in the tree through `cosmic-text` at the same version, so it adds no package (change [075](../plans/changes/075-nerd-font-icons.md)) |
 | `divan` | 0.1.21 (dev), no default features | `glyph-bench` | Benchmarks with an argument per input, throughput counters and allocation counts (`AllocProfiler`); `criterion` is heavier and counts no allocations. No default features drops `clap`'s help and wrap code |
-| `proptest` | 1.12.0 (dev) | `glyph-core`, `glyph-editor`, `glyph-config`, `glyph-syntax` | Property tests against a `String` model with shrinking; std has no generator |
+| `proptest` | 1.12.0 (dev) | `glyph-core`, `glyph-editor`, `glyph-config`, `glyph-syntax`, `glyph-git` | Property tests against a `String` model with shrinking; std has no generator |
 | `smol` | 2.0.2 | `glyph` | Executor and channel for the worker pool ([concurrency.md](concurrency.md)); std has no executor or async channel. Language server processes run through `smol::process` (`async-process`) since change 034. One crate for both: `smol::channel` instead of a separate `crossbeam-channel`. Pulls `async-executor`, `async-channel`, `async-io` (+ `polling`), `async-task`, `blocking`, `futures-lite`, `event-listener`, `async-fs`, `async-net`, `async-process`, `async-signal`, `piper`, `parking`; no new duplicate versions. `blocking`'s pool is not used for blocking jobs (idle wakeups, see concurrency.md) |
 | `serde` | 1.0.229, feature `derive` | `glyph-config`, `glyph-lsp`, `glyph-editor`, `glyph` | Maps `config.toml` onto structs with `deny_unknown_fields` ([config.md](config.md)); std has no derive. `glyph-editor` derives it on the saved session types only, never on `Editor` internals ([files.md](files.md#sessions), change [045](../plans/changes/045-sessions.md)) |
 | `winit` | 0.30.13, no default features, `wayland` + `wayland-dlopen` + `rwh_06` | `glyph` | Window and input on Wayland ([render.md](render.md#stack)); std cannot open windows. 0.31 is still beta. `wayland-dlopen` loads `libwayland-client` at run time as `winit` does by default; `rwh_06` is the handle version `wgpu` 30 takes. No `x11`, no client-side decorations (Locus draws borders). Pulls `smithay-client-toolkit`, `wayland-client`, `calloop`, `xkbcommon-dl`, `rustix` 0.38 next to `rustix` 1 (a `cargo deny` duplicate warning) |
@@ -86,7 +91,7 @@ registry and reports unknown ones with that file and line.
 | `tree-sitter-toml-ng` | 0.7.0 | `glyph-syntax` | TOML grammar (ABI 14), the maintained fork of `tree-sitter-toml`; MIT. Its query is replaced by Glyph's own |
 | `tree-sitter-json` | 0.24.8 | `glyph-syntax` | JSON grammar (ABI 14), MIT. Its query is replaced by Glyph's own |
 | `serde_json` | 1.0.154, feature `raw_value` | `glyph-lsp`, `glyph-config`, `glyph`; `glyph-editor` (dev) | JSON-RPC bodies of the language server protocol ([lsp.md](lsp.md)); std has no JSON. Since change [045](../plans/changes/045-sessions.md) also the session files ([files.md](files.md#sessions)): the workspace is a tree, which a line format like recovery's would need its own parser for. Already in the tree (build-time, through `tree-sitter`), so no new package. `RawValue` decodes the envelope once and each payload once, without a `Value` tree in between; `glyph-config` reads `initialization-options` from TOML straight into a `Value`. Pulls `itoa`, `memchr`, `zmij` (change [034](../plans/changes/034-lsp-foundation.md)) |
-| `rustix` | 1.1.6, no default features, `std` + `process` + `fs` | `glyph` | `kill_process_group` to `SIGKILL` a language server with its children ([lsp.md](lsp.md)); std kills one process only and `libc::kill` is `unsafe`. Already in the tree through `winit` / `wgpu`, so only the `process` feature is added; the alternative, running `kill -- -<pgid>`, costs a process per kill and fails silently (change 034). `fs` since change [074](../plans/changes/074-file-operations.md): `renameat_with(RENAME_NOREPLACE)` for moves that never replace an entry ([files.md](files.md#file-operations)); std has no no-replace rename, and checking first then renaming leaves a race |
+| `rustix` | 1.1.6, no default features, `std` + `process` + `fs` | `glyph` | `kill_process_group` to `SIGKILL` a language server with its children ([lsp.md](lsp.md)); std kills one process only and `libc::kill` is `unsafe`. Already in the tree through `winit` / `wgpu`, so only the `process` feature is added; the alternative, running `kill -- -<pgid>`, costs a process per kill and fails silently (change 034). `fs` since change [074](../plans/changes/074-file-operations.md): `renameat_with(RENAME_NOREPLACE)` for moves that never replace an entry ([files.md](files.md#file-operations)); std has no no-replace rename, and checking first then renaming leaves a race. Since change [056](../plans/changes/056-git-backend.md) also `fs::inotify` for the git-dir watcher ([git.md](git.md#watcher)), read as `smol::Async` on the worker executor: no thread and no new crate, where `notify` 8 runs its own thread and adds `inotify`, `mio`, `notify-types` (and its debouncer a further crate) for platforms Glyph does not target |
 | `trash` | 5.2.9, no default features, `chrono` | `glyph` | Moves entries to the FreeDesktop trash ([files.md](files.md#trash), change [074](../plans/changes/074-file-operations.md)): std cannot write the spec's local-time `DeletionDate` (no time zone), and the `$topdir` rules need mount-point lookup a new implementation would get wrong in edge cases; widely used (yazi). MIT. 5.2.9 rather than 5.3.0, which was two days old when chosen. Its source was read before use: it never deletes for good except after copying an entry into a trash on another file system (then removes the source), which `trash.rs` avoids for entries holding special files; a link is trashed as the link. The crate has no `freedesktop` feature (the backend is built on Linux always); no default features drops the Windows COM option. Pulls `chrono` (with `iana-time-zone`), `urlencoding`, `percent-encoding`; `libc`, `log`, `once_cell`, `scopeguard` already in the tree; no new duplicate versions |
 | `globset` | 0.4.21, no default features | `glyph-lsp` | The glob filters servers register for file operations ([lsp.md](lsp.md#file-operations)): `**`, `{a,b}`, `[!x]`, case folding; a hand-written matcher is a new risk for no gain. Already in the tree through `ignore`, so no new package (change [074](../plans/changes/074-file-operations.md)) |
 | `nucleo-matcher` | 0.3.1, default features | `glyph-editor` | Fuzzy scoring of picker items (`glyph_editor::picker::rank`): best-alignment scoring with word, path-segment, camelCase and run bonuses, Unicode case folding and normalization, matched indices and fzf atoms (`'` `^` `$` `!`). An own matcher would need the same DP scoring, prefilter and Unicode handling (≈500 lines plus tuning). MPL-2.0: allowed for this crate alone by a `[[licenses.exceptions]]` entry in `deny.toml`; used unmodified, the README says where its source is, so every file in the repository stays MIT. 8 `unsafe` sites, all in its own code: the ASCII byte slice cast (`chars.rs`), the matrix slab's zeroed allocation, field pointers, dealloc and `Send`/`Sync` impls (`matrix.rs`), a `transmute` of a table index in the normalization lookup (`chars/normalize.rs`). Its `nucleo` sibling with its own thread pool is not used. No release since 2024-02; `picker::rank` and, since change [050](../plans/changes/050-lsp-popups.md), `completion::rank` (fuzzy atoms only, no fzf syntax) are its callers. Pulls nothing new (`memchr`, `unicode-segmentation` already in the tree) (change [037](../plans/changes/037-fuzzy-picker.md)) |

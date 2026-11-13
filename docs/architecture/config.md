@@ -118,6 +118,7 @@ Current experiments:
 | Experiment | Change | What it does |
 |---|---|---|
 | `explorer` | [073](../plans/changes/073-file-explorer.md), [074](../plans/changes/074-file-operations.md) | A file explorer over the panes: one directory at a time, filter, deep search, preview (`exp_explorer`, `exp_explorer_root`, the dashboard row `e` of [090](../plans/changes/090-dashboard-explorer-row.md), [editing-model.md](editing-model.md#explorer)); create, rename, copy, move and trash from it and with `:exp_explorer_move`, `:exp_explorer_copy`, `:exp_explorer_delete`, `:exp_explorer_new` |
+| `git_diff` | [056](../plans/changes/056-git-backend.md) and the later diff steps of [055](../plans/changes/055-phase-5-git.md) | Git diff signs, hunks and inline changes against HEAD and the index; so far ([git.md](git.md)) the repository and the HEAD and index text of every opened file, read in the background and kept current, and one message when `git` is missing |
 
 - `EXPERIMENTS: &[Experiment]` in `glyph-config` lists the known
   experiments: `name` (lower-case letters, digits, `_`) and `about`,

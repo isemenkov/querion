@@ -220,6 +220,10 @@ save started on since:
   modified and its next save creates the file.
 - Edited since the check: nothing; the next focus checks again.
 
+With the experiment `git_diff` on, the same focus gain also reads the
+`HEAD` and index text of every document in a repository again, after
+the disk check is started ([git.md](git.md#refresh)).
+
 ## File operations
 
 Change [074](../plans/changes/074-file-operations.md), experiment
@@ -302,7 +306,9 @@ entry and goes on with the rest. Restoring from the trash is not done.
   waits for it ([concurrency.md](concurrency.md)).
 - A check result for a path a document left by `:write <path>` is
   dropped; the next focus checks the new path.
-- Only focus gain checks the disk; no `notify` watching.
+- Only focus gain checks the disk; no `notify` watching of open
+  files. Git dirs are watched for the `git_diff` experiment
+  ([git.md](git.md#watcher)), work tree files are not.
 - One changed region per reload: a reload with several changes moves
   cursors between them to the end of the replaced span.
 

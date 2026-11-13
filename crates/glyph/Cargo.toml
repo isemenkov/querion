@@ -13,6 +13,7 @@ glyph-core.workspace = true
 glyph-editor.workspace = true
 glyph-config.workspace = true
 glyph-syntax.workspace = true
+glyph-git.workspace = true
 glyph-lsp.workspace = true
 glyph-render.workspace = true
 glyph-ui.workspace = true

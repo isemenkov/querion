@@ -1,0 +1,34 @@
+//! Git command lines and the parsing of their output. Nothing here runs
+//! a process or touches the file system; the binary does, so this stays
+//! plain data in, plain data out.
+
+mod blob;
+mod repo;
+
+pub use blob::{
+    CHECK_ARGS, Check, ObjectId, Rev, TEXT_HEAD, check_line, parse_check, read_args, text,
+};
+pub use repo::{DISCOVER_ARGS, Failure, Repo, classify, parse_discover};
+
+/// Set for every call: reads never take `index.lock`, nothing prompts,
+/// Git LFS fetches nothing, and messages stay in English for `classify`.
+pub const ENV: &[(&str, &str)] = &[
+    ("GIT_OPTIONAL_LOCKS", "0"),
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GIT_LFS_SKIP_SMUDGE", "1"),
+    ("GIT_LITERAL_PATHSPECS", "1"),
+    ("LC_ALL", "C"),
+];
+
+/// Removed for every call, so an environment inherited from a git hook
+/// or a shell cannot point the calls at another repository.
+pub const ENV_REMOVE: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_PAGER",
+];

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.4.9"
+version = "0.4.10"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -15,6 +15,7 @@ glyph-core = { path = "crates/glyph-core" }
 glyph-editor = { path = "crates/glyph-editor" }
 glyph-config = { path = "crates/glyph-config" }
 glyph-syntax = { path = "crates/glyph-syntax" }
+glyph-git = { path = "crates/glyph-git" }
 glyph-lsp = { path = "crates/glyph-lsp" }
 glyph-render = { path = "crates/glyph-render" }
 glyph-ui = { path = "crates/glyph-ui" }

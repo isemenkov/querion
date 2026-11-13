@@ -112,6 +112,16 @@ pub enum Request {
     DidClose {
         document: DocumentId,
     },
+    /// With `git_diff` on: the document has `path`, new or changed; find
+    /// its repository and read its base.
+    GitRepo {
+        document: DocumentId,
+        path: PathBuf,
+    },
+    /// The document closed or lost its path; forget it.
+    GitForget {
+        document: DocumentId,
+    },
     /// Start the document's server again, crashed or not.
     RestartLanguageServer {
         document: DocumentId,

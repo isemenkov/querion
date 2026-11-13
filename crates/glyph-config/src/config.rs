@@ -896,6 +896,20 @@ mod tests {
     }
 
     #[test]
+    fn git_diff_turns_on_without_a_warning() {
+        let (user, warnings) =
+            UserConfig::parse("[experimental]\ngit_diff = true\n", Path::new(FILE))
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            Vec::<String>::new()
+        );
+        let config = user.apply(&Config::defaults());
+        assert!(config.experimental.is_on("git_diff"));
+        assert!(!config.experimental.is_on("explorer"));
+    }
+
+    #[test]
     fn experiment_values_must_be_booleans() {
         assert_eq!(
             parse_known("log-level = \"warn\"\n[experimental]\na = 1\n"),

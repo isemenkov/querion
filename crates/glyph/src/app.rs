@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use glyph_config::{Color, Colors, Config, LineNumbers, PanelDock, TabBar};
 use glyph_editor::{
-    CompletionSettings, DockSide, Editor, EditorError, ExplorerMode, Focus, Keymap, Mode,
+    CompletionSettings, DockSide, Editor, EditorError, ExplorerMode, Focus, GIT_DIFF, Keymap, Mode,
     PanelSettings, PasteError, PickerId, Place, PreviewFile, PromptKind, Request, SelectionTarget,
     Unit, Workspace, grapheme_column,
 };
@@ -40,6 +40,7 @@ use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
 use crate::file_op::{self, FileOpDone, FileOpJob};
 use crate::find::{FindDone, FindJob, Latest};
+use crate::git::{Git, GitDone};
 use crate::list_dir::{DirListed, ListDir};
 use crate::logo::{self, Logo};
 use crate::lsp::{Groups, Lsp, LspDone};
@@ -49,6 +50,7 @@ use crate::preview::{PreviewAnswer, PreviewDone, PreviewJob, PreviewWork};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
 use crate::session::{self, Saver, SessionWrite};
 use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
+use crate::watch::Changed;
 use crate::workers::{self, WakeFn, Workers};
 use crate::{keys, paths, project};
 
@@ -95,8 +97,6 @@ pub(crate) fn run(
     editor.set_picker_preview(config.picker_preview);
     editor.set_panel_settings(panel_settings(config));
     editor.set_completion_settings(completion_settings(config));
-    let pointer_on = config.mouse;
-    let scroll_lines = config.scroll_lines;
     editor.set_experiments(config.experimental.clone());
     let text = text_settings(config);
     workers.blocking(
@@ -118,8 +118,8 @@ pub(crate) fn run(
         compositor,
         modifiers: ModifiersState::empty(),
         pointer: Pointer::default(),
-        pointer_on,
-        scroll_lines,
+        pointer_on: config.mouse,
+        scroll_lines: config.scroll_lines,
         ime: ImeState::default(),
         key_at: None,
         first_frame_shown: false,
@@ -139,6 +139,7 @@ pub(crate) fn run(
         preview_stop: (None, Arc::new(AtomicU64::new(0))),
         walk: None,
         parses: Parses::default(),
+        git: Git::new(config.experimental.is_on(GIT_DIFF), groups.clone()),
         lsp: Lsp::new(groups),
         saver: Saver::new(session),
         quit_write: None,
@@ -419,6 +420,20 @@ enum Outcome {
         ops: Vec<glyph_editor::FileOp>,
     },
     FileOps(FileOpDone),
+    Git(GitDone),
+    Watched(Changed<PathBuf>),
+}
+
+impl From<GitDone> for Outcome {
+    fn from(done: GitDone) -> Self {
+        Self::Git(done)
+    }
+}
+
+impl From<Changed<PathBuf>> for Outcome {
+    fn from(changed: Changed<PathBuf>) -> Self {
+        Self::Watched(changed)
+    }
 }
 
 impl From<LspDone> for Outcome {
@@ -476,6 +491,7 @@ struct App {
     walk: Option<(PickerId, Arc<AtomicBool>)>,
     parses: Parses,
     lsp: Lsp,
+    git: Git,
     saver: Saver,
     /// The session write taken at quit, run once the event loop is gone.
     quit_write: Option<SessionWrite>,
@@ -578,12 +594,7 @@ impl App {
                 self.release_offer();
                 self.redraw_soon();
             }
-            Outcome::Saved(done) => {
-                if let Some(next) = self.disk.saved(&mut self.editor, done) {
-                    self.start_save(next);
-                }
-                self.redraw_soon();
-            }
+            Outcome::Saved(done) => self.saved(done),
             Outcome::Checked(results) => {
                 self.disk.checked(&mut self.editor, results);
                 self.redraw_soon();
@@ -644,7 +655,24 @@ impl App {
                 self.redraw_soon();
             }
             Outcome::FileOps(done) => self.file_ops_done(done),
+            Outcome::Git(done) => {
+                self.git.finished(&mut self.editor, &self.workers, done);
+                self.redraw_soon();
+            }
+            Outcome::Watched(changed) => self.git.watched(&mut self.editor, &self.workers, changed),
         }
+    }
+
+    /// A save finished; git hooks may have moved the index or `HEAD`.
+    fn saved(&mut self, done: SaveDone) {
+        if done.result.is_ok() {
+            self.git
+                .saved(&mut self.editor, &self.workers, done.document);
+        }
+        if let Some(next) = self.disk.saved(&mut self.editor, done) {
+            self.start_save(next);
+        }
+        self.redraw_soon();
     }
 
     /// Looks up the directory targets of a batch on a worker.
@@ -1327,6 +1355,9 @@ impl App {
                 Request::Recover { restore } => self.recover(restore),
                 Request::ResolveFileOps { op, ops } => self.resolve_file_ops(op, ops),
                 Request::FileOp { op, ops } => self.start_file_ops(op, ops),
+                request @ (Request::GitRepo { .. } | Request::GitForget { .. }) => {
+                    self.git.request(&self.workers, request);
+                }
                 Request::WillRenameFiles { op, files } => {
                     self.lsp
                         .will_rename(&mut self.editor, op, &files, Instant::now());
@@ -2298,6 +2329,7 @@ impl ApplicationHandler<Wake> for App {
                 debug!("window focused {focused}");
                 if focused {
                     self.check_files();
+                    self.git.refresh_all(&mut self.editor, &self.workers);
                     self.editor.refresh_explorer();
                     self.requests();
                 }

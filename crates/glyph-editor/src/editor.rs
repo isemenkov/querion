@@ -436,6 +436,7 @@ impl Editor {
         self.documents.insert(id, Document::new(rope, path));
         self.pick_language(id);
         self.reopen_spots(id);
+        self.ask_git(id);
         id
     }
 
@@ -464,6 +465,7 @@ impl Editor {
             .insert(id, Document::from_file(file, Some(path)));
         self.pick_language(id);
         self.reopen_spots(id);
+        self.ask_git(id);
         if place == Place::Hidden {
             if let Some(path) = self.documents.get(&id).and_then(|doc| doc.path.clone()) {
                 self.hidden_opened(id, &path, true);
@@ -571,9 +573,12 @@ impl Editor {
     ///
     /// `UnknownDocument`.
     pub fn set_path(&mut self, document: DocumentId, path: PathBuf) -> Result<(), EditorError> {
-        self.document_mut(document)?.path = Some(path);
+        let moved = self.document_mut(document)?.path.replace(path.clone()) != Some(path);
         self.pick_language(document);
         self.reopen_spots(document);
+        if moved {
+            self.ask_git(document);
+        }
         Ok(())
     }
 
@@ -646,6 +651,7 @@ impl Editor {
     /// its path, or go with a document without one.
     pub(crate) fn remove_document(&mut self, id: DocumentId) {
         self.detach(id);
+        self.forget_git(id);
         let Some(doc) = self.documents.remove(&id) else {
             return;
         };

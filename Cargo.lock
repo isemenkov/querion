@@ -940,11 +940,12 @@ dependencies = [
 
 [[package]]
 name = "glyph"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "glyph-config",
  "glyph-core",
  "glyph-editor",
+ "glyph-git",
  "glyph-lsp",
  "glyph-render",
  "glyph-syntax",
@@ -967,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-bench"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "cosmic-text",
  "divan",
@@ -982,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-config"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "proptest",
  "serde",
@@ -993,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-core"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "proptest",
  "regex-cursor",
@@ -1005,10 +1006,11 @@ dependencies = [
 
 [[package]]
 name = "glyph-editor"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "glyph-config",
  "glyph-core",
+ "glyph-git",
  "glyph-syntax",
  "nucleo-matcher",
  "proptest",
@@ -1018,8 +1020,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "glyph-git"
+version = "0.4.10"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "glyph-lsp"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "globset",
  "proptest",
@@ -1029,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-render"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "cosmic-text",
  "glyphon",
@@ -1042,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-syntax"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "glyph-core",
  "proptest",
@@ -1056,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-ui"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "glyph-config",
  "glyph-core",

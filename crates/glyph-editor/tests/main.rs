@@ -7,6 +7,7 @@ mod experimental;
 mod explorer;
 mod file_ops;
 mod files;
+mod git;
 mod indent;
 mod jumps;
 mod keymap;

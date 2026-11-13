@@ -210,6 +210,18 @@ The terminal blueprint's `tokio` is not used.
   for their results at most 1 s, then `SIGKILL`s every server's
   process group (`Groups`, a `Mutex`ed list the panic hook reads with
   `try_lock`).
+- **Git** (change [056](../plans/changes/056-git-backend.md),
+  [git.md](git.md)), with the experiment `git_diff` on only:
+  discovery per document and the base read per repository are
+  blocking jobs running `git` in its own process group (added to
+  `Groups`, killed on timeout after 5 s and on quit). At most one
+  read runs per repository (`Latest<u64>`), a newer request waiting in
+  place of an older one; the editor drops a base older than the one it
+  has and the UI side one for a document that closed or moved. The
+  git-dir watcher is one async task on the executor owning the
+  inotify fd (`smol::Async`); the UI thread sends it watch and unwatch
+  commands over an unbounded channel and it delivers debounced changes
+  through a `Spawner`. It ends when `App` drops its handle.
 - **Events inside the UI thread** (`DocumentChanged`, `Saved`, …) are
   plain dispatch to subscribers, no channel needed.
 

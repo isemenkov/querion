@@ -5,6 +5,7 @@ use glyph_core::{ChangeSet, History, Revision, Rope, RopeSlice, Selection};
 use glyph_syntax::{Grammar, Syntax, input_edits};
 
 use crate::diagnostic::{self, Diagnostic};
+use crate::git::GitState;
 use crate::indent::IndentUnit;
 use crate::popup::ServerFeatures;
 use crate::sync::{self, Synced};
@@ -139,6 +140,7 @@ pub struct Document {
     /// The selection and top line of the view that showed the document
     /// last, kept through edits since, for the next view to show it.
     pub(crate) left: Option<(Selection, usize)>,
+    pub(crate) git: GitState,
 }
 
 impl Document {
@@ -166,6 +168,7 @@ impl Document {
             diagnostics_stamp: 0,
             language: None,
             left: None,
+            git: GitState::default(),
             rope,
             path,
             version: 0,
