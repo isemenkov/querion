@@ -260,9 +260,10 @@ hash, jump loading until found, `Esc`, refresh, order, experiment
 off), scene snapshots (linear with badges, fork and merge, dimmed
 ancestry, cut, 13 branches), `tests/png/graph_2.png`, binary tests in
 temporary repositories (batches, refresh after a commit, filter by a
-branch, no repository). Version 0.4.13, untagged. Pending: `make ci`
-(not run: free disk stayed under 10 GiB after clearing the
-incremental cache; the touched crates' tests pass); the manual
+branch, no repository). Version 0.4.13, untagged. `make ci` passes
+(1991 tests; one run of the pre-existing
+`a_hung_formatter_and_its_child_are_killed` failed and passed alone
+and on the rerun). Pending: the manual
 check on Locus (this repository and the Linux kernel, first rows and
 scroll frame time to record in `git.md`).
 
