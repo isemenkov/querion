@@ -4,6 +4,7 @@ pub mod completion;
 mod cursor;
 pub mod dashboard;
 mod diagnostic;
+pub mod dock;
 mod document;
 mod editor;
 mod error;
@@ -17,6 +18,7 @@ mod jump;
 mod keymap;
 mod layout;
 mod line;
+mod locations;
 pub mod markup;
 mod mode;
 mod motion;
@@ -24,10 +26,13 @@ mod mouse;
 pub mod navigate;
 mod object;
 mod pairs;
+pub mod panel;
+mod panels;
 pub mod path_text;
 pub mod picker;
 mod pickers;
 pub mod popup;
+mod problems;
 mod projects;
 mod prompt;
 mod register;
@@ -43,11 +48,12 @@ mod typed;
 mod view;
 pub mod workspace_edit;
 
-pub use command::{Command, Context, Invocation, Registry};
+pub use command::{Command, Context, Invocation, Registry, Scope};
 pub use completion::CompletionItem;
 pub use cursor::{cursor_position, grapheme_column};
 pub use dashboard::{DASHBOARD_PROJECTS, Dashboard, DashboardAction, DashboardRow};
 pub use diagnostic::{Diagnostic, Severity};
+pub use dock::{Dock, DockSide, Docks};
 pub use document::{
     Document, DocumentId, Encoding, FileText, LineEnding, ReadOnly, WHOLE_FILE_LIMIT,
 };
@@ -66,6 +72,8 @@ pub use markup::{Markup, MarkupRow, Role, RoleSpan};
 pub use mode::Mode;
 pub use mouse::{ClickKind, Unit};
 pub use navigate::{GotoKind, Location};
+pub use panel::{Panel, PanelId, PanelKind, PanelList, Row as PanelRow};
+pub use panels::{Focus, PanelSettings};
 pub use picker::{
     Action, ActionId, Cell, CellChar, CellStyle, Column, CommandEntry, Cut, Item, Items, Marks,
     PREVIEW_BYTES, PREVIEW_PARSE_BYTES, Picker, PickerId, PickerKind, Preview, PreviewBody,
@@ -84,8 +92,9 @@ pub use register::{
 pub use request::{PasteError, Place, Request};
 pub use search::{HIT_CAP, Hits};
 pub use session::{
-    History, RECENT_COMMANDS, REGISTER_CAP, RunHistory, SESSION_VERSION, SavedAxis, SavedLayout,
-    SavedSelection, SavedSpot, SavedView, VersionError, Versioned, Workspace, is_kept_register,
+    History, RECENT_COMMANDS, REGISTER_CAP, RunHistory, SESSION_VERSION, SavedAxis, SavedDock,
+    SavedDocks, SavedLayout, SavedPanel, SavedSelection, SavedSpot, SavedView, VersionError,
+    Versioned, Workspace, is_kept_register,
 };
 pub use sync::TextChange;
 pub use typed::{ArgKind, Line, TypedCommand, typed_commands};

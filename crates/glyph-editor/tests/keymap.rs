@@ -39,6 +39,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
     let bound: BTreeSet<&str> = [Mode::Normal, Mode::Select, Mode::Insert]
         .into_iter()
         .flat_map(|mode| keymap.bindings(mode).map(|(_, name)| name))
+        .chain(keymap.panel_bindings().map(|(_, name)| name))
         .collect();
     let commands: BTreeSet<&str> = editor
         .registry()
@@ -58,7 +59,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         })
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 254);
+    assert_eq!(keymap.len(), 276);
 }
 
 #[test]
@@ -316,7 +317,7 @@ fn unknown_mode_has_file_and_line() {
     assert_eq!(
         resolve("[normal]\nh = \"undo\"\n\n[visual]\nx = \"undo\"\n").err(),
         Some(vec![format!(
-            "{USER}:4: no mode named visual, use normal, select or insert"
+            "{USER}:4: no mode named visual, use normal, select, insert or panel"
         )])
     );
 }
@@ -327,7 +328,7 @@ fn every_problem_is_reported_and_the_keymap_rejected() {
         resolve("[normal]\nw = \"nope\"\n[Insert]\n[insert]\nx = \"also_nope\"\n").err(),
         Some(vec![
             format!("{USER}:2: no command named nope"),
-            format!("{USER}:3: no mode named Insert, use normal, select or insert"),
+            format!("{USER}:3: no mode named Insert, use normal, select, insert or panel"),
             format!("{USER}:5: no command named also_nope"),
         ])
     );
@@ -341,7 +342,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(134));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(167));
 }
 
 #[test]

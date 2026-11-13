@@ -445,6 +445,11 @@ impl Picker {
     }
 
     /// The marked items' targets in item order.
+    /// The marked items in item order.
+    pub(crate) fn marked_items(&self) -> impl Iterator<Item = &Item> {
+        self.marked.iter().filter_map(|&n| self.items.get(n))
+    }
+
     pub(crate) fn marked_targets(&self) -> Vec<Target> {
         self.marked
             .iter()

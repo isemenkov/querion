@@ -1,6 +1,6 @@
 use std::fmt;
 
-use glyph_editor::{Editor, ViewId};
+use glyph_editor::{DockSide, Editor, ViewId};
 use glyph_render::{ImageId, Layer, Quad, Rect, Rgba, TextSystem};
 
 use crate::hit::Hit;
@@ -84,17 +84,31 @@ pub struct Viewport {
     pub columns: usize,
 }
 
-/// How much of the window a component asks for.
+/// How much of the window a component asks for, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Size {
-    /// The space the fixed-height components leave.
+    /// The space the others leave in the middle column.
     Fill,
-    /// Docked at the bottom with this height in logical pixels.
+    /// Docked at the bottom over the whole width with this height.
     Height(f32),
-    /// Docked at the top with this height in logical pixels.
+    /// Docked at the top of the middle column with this height.
     Top(f32),
-    /// Drawn over the area `Fill` components get, taking none of it.
-    Overlay,
+    /// A column this wide at the left or right edge, over the height the
+    /// `Height` ones leave.
+    Side(DockSide, f32),
+    /// Docked at the bottom of the middle column with this height.
+    Inner(f32),
+    /// Drawn over an area, taking none of it.
+    Overlay(Over),
+}
+
+/// What an overlay lies over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Over {
+    /// The area `Fill` components get.
+    Panes,
+    /// Everything above the `Height` components.
+    Workspace,
 }
 
 /// One part of the window. It reads the editor and never changes it.
@@ -195,6 +209,29 @@ pub trait Component: fmt::Debug {
 
     /// The view's text area as last drawn.
     fn text_area(&self, _view: ViewId) -> Option<Rect> {
+        None
+    }
+
+    /// The list rows and columns of the dock this component draws in
+    /// `area`, for `Editor::set_dock_size`; 0 rows when it is not drawn.
+    fn dock_size(
+        &self,
+        _editor: &Editor,
+        _area: Rect,
+        _frame: &Frame<'_>,
+    ) -> Option<(DockSide, usize, usize)> {
+        None
+    }
+
+    /// The size in cells a drag of `side`'s edge to `point` asks for, if
+    /// this component draws that dock in `area`.
+    fn dock_cells(
+        &self,
+        _side: DockSide,
+        _area: Rect,
+        _frame: &Frame<'_>,
+        _point: (f32, f32),
+    ) -> Option<u16> {
         None
     }
 

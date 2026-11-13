@@ -8,17 +8,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use glyph_config::{Color, Colors, Config, LineNumbers, TabBar};
+use glyph_config::{Color, Colors, Config, LineNumbers, PanelDock, TabBar};
 use glyph_editor::{
-    CompletionSettings, Editor, EditorError, ExplorerMode, Keymap, Mode, PasteError, PickerId,
-    Place, PreviewFile, PromptKind, Request, SelectionTarget, Unit, Workspace, grapheme_column,
+    CompletionSettings, DockSide, Editor, EditorError, ExplorerMode, Focus, Keymap, Mode,
+    PanelSettings, PasteError, PickerId, Place, PreviewFile, PromptKind, Request, SelectionTarget,
+    Unit, Workspace, grapheme_column,
 };
 use glyph_render::{
     Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
 };
 use glyph_ui::{
-    Bar, Compositor, DashboardBox, FrameInput, Hit, LineNumbers as UiLineNumbers, Minibuffer,
-    Options, Panes, Picker as PickerBox, Popup, TabBar as TabBarBox, TabBarMode, Theme,
+    Bar, Compositor, DashboardBox, DockPane, FrameInput, Hit, LineNumbers as UiLineNumbers,
+    Minibuffer, Options, Panes, Picker as PickerBox, Popup, TabBar as TabBarBox, TabBarMode, Theme,
     Viewport as PaneViewport,
 };
 use log::{debug, info, warn};
@@ -42,7 +43,7 @@ use crate::find::{FindDone, FindJob, Latest};
 use crate::list_dir::{DirListed, ListDir};
 use crate::logo::{self, Logo};
 use crate::lsp::{Groups, Lsp, LspDone};
-use crate::mouse::{self, Held, Pointer};
+use crate::mouse::{self, Held, Pointer, Shape};
 use crate::parse::{ParseDone, ParseJob, Parses};
 use crate::preview::{PreviewAnswer, PreviewDone, PreviewJob, PreviewWork};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
@@ -92,6 +93,7 @@ pub(crate) fn run(
     editor.set_auto_pairs(config.auto_pairs);
     editor.set_auto_format(config.auto_format);
     editor.set_picker_preview(config.picker_preview);
+    editor.set_panel_settings(panel_settings(config));
     editor.set_completion_settings(completion_settings(config));
     let pointer_on = config.mouse;
     let scroll_lines = config.scroll_lines;
@@ -287,6 +289,27 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
         signature_active: rgba(colors.signature_active),
         explorer_dir: rgba(colors.explorer_dir),
         explorer_error: rgba(colors.explorer_error),
+        panel_background: rgba(colors.panel_background),
+    }
+}
+
+/// The `[panels]` settings of `config.toml`.
+pub(crate) const fn panel_settings(config: &Config) -> PanelSettings {
+    const fn side(dock: PanelDock) -> DockSide {
+        match dock {
+            PanelDock::Left => DockSide::Left,
+            PanelDock::Right => DockSide::Right,
+            PanelDock::Bottom => DockSide::Bottom,
+        }
+    }
+    let panels = &config.panels;
+    PanelSettings {
+        left_size: panels.left_size,
+        right_size: panels.right_size,
+        bottom_size: panels.bottom_size,
+        problems: side(panels.problems),
+        locations: side(panels.locations),
+        preview: panels.preview_panel_selection,
     }
 }
 
@@ -309,8 +332,8 @@ pub(crate) const fn options(config: &Config) -> Options {
 }
 
 /// The tab bar over the views shown by the panes, each with its status
-/// line, above the minibuffer, with the dashboard over the panes and
-/// the popups and the picker over them. With a file it keeps the empty
+/// line, the docks beside and under them, above the minibuffer, with the
+/// dashboard over the panes and the popups and the picker over them. With a file it keeps the empty
 /// scratch and queues the file's opening, which replaces it; else with a
 /// workspace it restores it; else, and when every restored file fails,
 /// it shows the dashboard over the empty scratch.
@@ -342,6 +365,9 @@ fn start_editor(
     let mut compositor = Compositor::new(theme);
     compositor.push(Box::new(TabBarBox::new()));
     compositor.push(Box::new(Panes::new()));
+    compositor.push(Box::new(DockPane::new(DockSide::Left)));
+    compositor.push(Box::new(DockPane::new(DockSide::Right)));
+    compositor.push(Box::new(DockPane::new(DockSide::Bottom)));
     compositor.push(Box::new(DashboardBox::new()));
     compositor.push(Box::new(Minibuffer::new()));
     compositor.push(Box::new(Popup::new()));
@@ -1699,16 +1725,17 @@ impl App {
         })
     }
 
-    fn set_text_shape(&mut self, text: bool) {
-        if text != self.pointer.text_shape
+    fn set_shape(&mut self, shape: Shape) {
+        if shape != self.pointer.shape
             && let Some(running) = &self.running
         {
-            running.window.set_cursor(if text {
-                CursorIcon::Text
-            } else {
-                CursorIcon::Default
+            running.window.set_cursor(match shape {
+                Shape::Arrow => CursorIcon::Default,
+                Shape::Text => CursorIcon::Text,
+                Shape::ColumnResize => CursorIcon::ColResize,
+                Shape::RowResize => CursorIcon::RowResize,
             });
-            self.pointer.text_shape = text;
+            self.pointer.shape = shape;
         }
     }
 
@@ -1716,7 +1743,14 @@ impl App {
         self.pointer.at = Some(at);
         let Some(held) = self.pointer.held else {
             let hit = self.hit();
-            self.set_text_shape(matches!(hit, Hit::Text { .. }));
+            self.set_shape(match hit {
+                Hit::Text { .. } => Shape::Text,
+                Hit::DockEdge {
+                    side: DockSide::Bottom,
+                } => Shape::RowResize,
+                Hit::DockEdge { .. } => Shape::ColumnResize,
+                _ => Shape::Arrow,
+            });
             if let Hit::Dashboard { row: Some(row) } = hit
                 && self.editor.hover_dashboard(row)
             {
@@ -1731,7 +1765,7 @@ impl App {
             Held::Text { view, .. } if self.past_text(view, at).is_some() => {
                 self.pointer.autoscroll.or(Some(now))
             }
-            Held::Text { .. } | Held::Thumb { .. } => None,
+            Held::Text { .. } | Held::Thumb { .. } | Held::Edge { .. } => None,
         };
     }
 
@@ -1761,6 +1795,10 @@ impl App {
                 let scrolled = self.editor.scroll_view_to(view, top);
                 self.report(scrolled)
             }
+            Held::Edge { side } => self
+                .compositor
+                .dock_cells_at(text, side, at)
+                .is_some_and(|cells| self.editor.resize_dock(side, cells)),
         }
     }
 
@@ -1890,6 +1928,9 @@ impl App {
                 (self.editor.click_tab(document), None)
             }
             Hit::Dashboard { row: Some(row) } => (self.editor.click_dashboard(row, now), None),
+            Hit::Panel { side, row } => (self.editor.click_panel(side, row, count), None),
+            Hit::PanelTab { panel, .. } => (Ok(self.editor.click_panel_tab(panel)), None),
+            Hit::DockEdge { side } => (Ok(false), Some(Held::Edge { side })),
             Hit::Minibuffer
             | Hit::Picker { .. }
             | Hit::Explorer { .. }
@@ -1900,7 +1941,7 @@ impl App {
         };
         let keep = match result {
             Ok(true) => true,
-            Ok(false) => matches!(held, Some(Held::Thumb { .. })),
+            Ok(false) => matches!(held, Some(Held::Thumb { .. } | Held::Edge { .. })),
             Err(_) => false,
         };
         if keep {
@@ -1920,6 +1961,10 @@ impl App {
             }
             hit @ (Hit::Picker { .. } | Hit::Explorer { .. } | Hit::PickerPreview) => {
                 self.picker_wheel(delta, hit == Hit::PickerPreview, now);
+                return;
+            }
+            Hit::Panel { side, .. } | Hit::PanelTab { side, .. } => {
+                self.panel_wheel(side, delta, now);
                 return;
             }
             _ => {}
@@ -1975,6 +2020,24 @@ impl App {
         }
     }
 
+    /// The wheel over a dock scrolls its rows, in steps of the focused
+    /// view's wheel count.
+    fn panel_wheel(&mut self, side: DockSide, delta: MouseScrollDelta, now: Instant) {
+        let (Some(text), Some(running)) = (&self.text, &self.running) else {
+            return;
+        };
+        let line_height = text.settings().line_height;
+        let scale = running.scale;
+        let view = self.editor.focused();
+        let lines = self
+            .pointer
+            .wheel
+            .lines(view, delta, self.scroll_lines, line_height, scale);
+        if lines != 0 && self.editor.scroll_panel(side, lines) {
+            self.after_input(now);
+        }
+    }
+
     /// The wheel over a popup scrolls it, in steps of the focused view's
     /// wheel count.
     fn popup_wheel(&mut self, delta: MouseScrollDelta, now: Instant) {
@@ -2014,9 +2077,17 @@ impl App {
             .editor
             .explorer()
             .is_some_and(|explorer| explorer.mode() == ExplorerMode::Filter);
+        let panel_filtering = match self.editor.focused_on() {
+            Focus::Panel(id) => self
+                .editor
+                .panel(id)
+                .is_some_and(|panel| panel.list().is_filtering()),
+            Focus::View(_) => false,
+        };
         let allowed = self.editor.mode() == Mode::Insert
             || prompting
             || filtering
+            || panel_filtering
             || self.editor.picker().is_some();
         if allowed != self.ime.allowed {
             running.window.set_ime_allowed(allowed);
@@ -2042,6 +2113,9 @@ impl App {
             size: logical,
             cursor_visible,
         };
+        for (side, rows, columns) in self.compositor.dock_sizes(&self.editor, text, input) {
+            self.editor.set_dock_size(side, rows, columns);
+        }
         for PaneViewport {
             view,
             rows,
@@ -2323,6 +2397,36 @@ mod tests {
     }
 
     #[test]
+    fn panel_settings_come_from_the_config() {
+        assert_eq!(
+            panel_settings(&Config::defaults()),
+            PanelSettings::default()
+        );
+        let config = Config {
+            panels: glyph_config::Panels {
+                left_size: 20,
+                right_size: 50,
+                bottom_size: 8,
+                problems: PanelDock::Left,
+                locations: PanelDock::Right,
+                preview_panel_selection: false,
+            },
+            ..Config::defaults()
+        };
+        assert_eq!(
+            panel_settings(&config),
+            PanelSettings {
+                left_size: 20,
+                right_size: 50,
+                bottom_size: 8,
+                problems: DockSide::Left,
+                locations: DockSide::Right,
+                preview: false,
+            }
+        );
+    }
+
+    #[test]
     fn drawing_options_come_from_the_config() {
         assert_eq!(options(&Config::defaults()), Options::default());
         let config = Config {
@@ -2410,6 +2514,7 @@ mod tests {
             signature_active: Color::rgba(29, 0, 0, 29),
             explorer_dir: Color::rgba(30, 0, 0, 30),
             explorer_error: Color::rgba(31, 0, 0, 31),
+            panel_background: Color::rgba(32, 0, 0, 32),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -2445,6 +2550,7 @@ mod tests {
                 signature_active: Rgba::new(29, 0, 0, 29),
                 explorer_dir: Rgba::new(30, 0, 0, 30),
                 explorer_error: Rgba::new(31, 0, 0, 31),
+                panel_background: Rgba::new(32, 0, 0, 32),
                 syntax: BTreeMap::new(),
             }
         );

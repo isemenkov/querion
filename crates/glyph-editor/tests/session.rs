@@ -128,6 +128,8 @@ fn workspace(layout: SavedLayout, focused: usize) -> Workspace {
         layout,
         focused,
         marks: BTreeMap::new(),
+        docks: glyph_editor::SavedDocks::default(),
+        focus_panel: None,
     }
 }
 

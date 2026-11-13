@@ -323,3 +323,54 @@ fn no_dashboard_hits_the_panes() {
     case.scene(true);
     assert!(matches!(case.hit((200.0, 50.0)), Hit::Text { .. }));
 }
+
+#[test]
+fn dock_rows_tabs_and_the_edge_band_are_hit_before_the_text() {
+    use glyph_editor::{DockSide, PanelKind, PanelSettings};
+    let mut case = Case::sized("one\ntwo\n", Some("a.rs"), (640.0, 240.0));
+    case.editor.set_panel_settings(PanelSettings {
+        problems: DockSide::Left,
+        locations: DockSide::Left,
+        ..PanelSettings::default()
+    });
+    let mut case = case.with_docks().keys("space [");
+    case.scene(true);
+    let problems = case
+        .editor
+        .panel_of(PanelKind::Problems)
+        .map_or_else(|| panic!("no panel"), glyph_editor::Panel::id);
+    let left = case.editor.docks().get(DockSide::Left);
+    let (_, columns) = left.drawn().unwrap_or_else(|| panic!("not drawn"));
+    assert_eq!(columns, 32);
+    assert_eq!(
+        case.hit((5.0, 5.0)),
+        Hit::PanelTab {
+            side: DockSide::Left,
+            panel: problems
+        }
+    );
+    assert_eq!(
+        case.hit((20.0, 35.0)),
+        Hit::Panel {
+            side: DockSide::Left,
+            row: 0
+        }
+    );
+    assert_eq!(case.hit((20.0, 200.0)), Hit::None);
+    let edges: Vec<f32> = (0..2000)
+        .map(|n| n as f32 / 4.0)
+        .filter(|&x| {
+            case.hit((x, 40.0))
+                == Hit::DockEdge {
+                    side: DockSide::Left,
+                }
+        })
+        .collect();
+    let (first, last) = (edges[0], edges[edges.len() - 1]);
+    assert!((last - first - 5.75).abs() < 0.01, "{first} {last}");
+    assert!(matches!(case.hit((last + 0.25, 40.0)), Hit::Gutter { .. }));
+    assert!(matches!(
+        case.hit((first - 0.25, 40.0)),
+        Hit::Panel { .. } | Hit::None
+    ));
+}

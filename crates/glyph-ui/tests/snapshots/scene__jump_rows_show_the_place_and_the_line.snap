@@ -16,5 +16,5 @@ layer 0
     1 "  notes.txt:1:1   line 0"
       18..24 #bac2deff
   text 22..23 at 28.00 110.40 clip 20.00 26.40 360.00 123.20 #bac2deff
-    0 "ret go to  C-v/C-s split  tab mark  A-d…"
+    0 "ret go to  C-v/C-s split  tab mark  C-q…"
   over 44.80 30.40 2.00 20.00 #585b70ff

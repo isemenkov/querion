@@ -65,9 +65,15 @@ impl Minibuffer {
     }
 }
 
+impl Minibuffer {
+    pub(crate) fn height(line_height: f32) -> f32 {
+        line_height + 2.0 * PADDING.1
+    }
+}
+
 impl Component for Minibuffer {
     fn size(&self, _editor: &Editor, frame: &Frame<'_>) -> Size {
-        Size::Height(frame.line_height + 2.0 * PADDING.1)
+        Size::Height(Self::height(frame.line_height))
     }
 
     fn hit(

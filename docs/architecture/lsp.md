@@ -157,7 +157,12 @@ owns no sockets and depends on no Glyph crate; `serde` and
   encoding → chars of the current rope, a line past the end clamped to
   the end, a column past the line's end to the line end, one inside a
   char to its start. A set with a `version` older than the last
-  `didChange` is dropped. A missing severity reads as error.
+  `didChange` is dropped. A missing severity reads as error. Each
+  `Editor::set_diagnostics` raises a diagnostics counter (also raised
+  when a document closes, reopens, changes path or loses its server),
+  which the Problems panel rebuilds from at most once per key or frame
+  (change [080](../plans/changes/080-panels.md),
+  [editing-model.md](editing-model.md#panels)).
 - Popup requests (change 050): `Request::Hover`, `Completion`,
   `Resolve` and `SignatureHelp` become task commands carrying the
   request's rope (a cheap clone). The task keeps a map of request id

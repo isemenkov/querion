@@ -94,7 +94,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [069](plans/changes/069-git-sync.md) | Push, pull, fetch with credential prompts (S48, experiment) | planned | 0.3.21 (untagged) |
 | [070](plans/changes/070-git-branches.md) | Switch and create branches, branch in the status line (S49, experiment) | planned | 0.3.22 (untagged) |
 | [071](plans/changes/071-git-conflicts.md) | Conflict resolution inline, continue and abort (S50, experiment) | planned | 0.3.23 (untagged) |
-| [072](plans/changes/072-hex-view.md) | Hex view for binary files, `exp_hex_toggle` (experiment) | landed | 0.4.6 (untagged) |
+| [072](plans/changes/072-hex-view.md) | Hex view for binary files, `exp_hex_toggle` (experiment) | planned | next patch (untagged) |
 | [073](plans/changes/073-file-explorer.md) | File explorer: one column, filter, deep search, preview, marks (experiment) | landed | 0.4.5 (untagged) |
 | [074](plans/changes/074-file-operations.md) | File operations: create, rename, move, copy, trash, `:` commands, LSP file events (experiment) | implemented | 0.4.7 (untagged) |
 | [075](plans/changes/075-nerd-font-icons.md) | Nerd Font icons: bundled codicon subset, gutter, tabs, status bar, completion kinds, `icons` key | landed | 0.4.4 (untagged) |
@@ -102,7 +102,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [077](plans/changes/077-dependency-choice.md) | Dependencies chosen as options: bans and duplicates are costs, not vetoes (process) | implemented | — (docs-only) |
 | [078](plans/changes/078-phase-6-databases.md) | Phase 6: Databases: helper process, credentials, SQL console, result grid, schema tree, SSH tunnel (docs) | planned | — (docs-only) |
 | [079](plans/changes/079-symbol-picker.md) | Symbol outline picker: tree with icons, details, live follow, folds, kind filter, workspace search; LSP with Tree-sitter fallback (experiment) | planned | next patch (untagged) |
-| [080](plans/changes/080-panels.md) | Panels: left, right and bottom docks, Problems, Locations (`C-q`, `] q`), `[panel]` keys, `[panels]` config | planned | next patch (untagged) |
+| [080](plans/changes/080-panels.md) | Panels: left, right and bottom docks, Problems, Locations (`C-q`, `] q`), `[panel]` keys, `[panels]` config | implemented | 0.4.8 (untagged) |
 | [081](plans/changes/081-picker-foundation.md) | Picker foundation: cell rows, split preview, actions and hint row, marks (`tab`, breaking), resume, query history, recent files first, mouse | landed | 0.4.0 (untagged) |
 | [082](plans/changes/082-picker-grep-and-prefixes.md) | Project grep (`space /`, live, freeze), quick-open prefixes (`>` `/` `:` `?`), field filters (`%path:`) | planned | next patch (untagged) |
 | [083](plans/changes/083-fast-big-file-search-test.md) | Fast big-file search test: shared rope nodes, mutants baseline passes | landed | 0.3.8 (untagged) |
@@ -112,4 +112,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [087](plans/changes/087-preview-parse-cap-research.md) | Preview parse cap research: parse cost by size and grammar, cancel and time-budget parses, walk simulation, recommendation (plain first + cancel, asked) | landed | 0.4.2 (untagged) |
 | [088](plans/changes/088-experiments-listed-in-config.md) | Experiments listed in config.toml: Glyph creates the file and adds each experiment as `name = false` | landed | 0.4.1 (untagged) |
 | [089](plans/changes/089-preview-plain-first-cancel.md) | Preview: plain text first, then colors; a newer selection or closing the picker stops the parse | landed | 0.4.3 (untagged) |
-| [090](plans/changes/090-dashboard-explorer-row.md) | Dashboard row `e` File explorer while the `explorer` experiment is on (experiment) | planned | next patch (untagged) |
+| [090](plans/changes/090-dashboard-explorer-row.md) | Dashboard row `e` File explorer while the `explorer` experiment is on (experiment) | landed | 0.4.6 (untagged) |

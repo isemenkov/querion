@@ -5,7 +5,7 @@ use glyph_core::{
     Assoc, ChangeError, ChangeSet, Direction, Edit, Range, Rope, RopeSlice, Selection, Transaction,
 };
 
-use crate::command::{Command, Context};
+use crate::command::{Command, Context, Scope};
 use crate::cursor;
 use crate::diagnostic;
 use crate::document::{LineEnding, WHOLE_FILE_LIMIT};
@@ -44,261 +44,313 @@ const BUILTIN: [Command; 52] = [
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
         run: move_char_left,
+        scope: Scope::Text,
     },
     Command {
         name: "move_char_right",
         doc: "Move each cursor one grapheme right within its line.",
         run: move_char_right,
+        scope: Scope::Text,
     },
     Command {
         name: "move_line_down",
         doc: "Move each cursor one line down.",
         run: move_line_down,
+        scope: Scope::Text,
     },
     Command {
         name: "move_line_up",
         doc: "Move each cursor one line up.",
         run: move_line_up,
+        scope: Scope::Text,
     },
     Command {
         name: "goto_line_start",
         doc: "Move each cursor to the start of its line.",
         run: goto_line_start,
+        scope: Scope::Text,
     },
     Command {
         name: "goto_line_end",
         doc: "Move each cursor to the end of its line's content.",
         run: goto_line_end,
+        scope: Scope::Text,
     },
     Command {
         name: "insert_mode",
         doc: "Insert before each selection.",
         run: insert_mode,
+        scope: Scope::Text,
     },
     Command {
         name: "append_mode",
         doc: "Insert after each selection.",
         run: append_mode,
+        scope: Scope::Text,
     },
     Command {
         name: "open_below",
         doc: "Open an indented line below each cursor and insert there.",
         run: open_below,
+        scope: Scope::Text,
     },
     Command {
         name: "normal_mode",
         doc: "Return to normal mode.",
         run: normal_mode,
+        scope: Scope::Text,
     },
     Command {
         name: "select_mode",
         doc: "Enter select mode, where motions extend each selection.",
         run: select_mode,
+        scope: Scope::Text,
     },
     Command {
         name: "delete_selection",
         doc: "Delete each selection.",
         run: delete_selection,
+        scope: Scope::Text,
     },
     Command {
         name: "delete_selection_noyank",
         doc: "Delete each selection without yanking it.",
         run: delete_selection_noyank,
+        scope: Scope::Text,
     },
     Command {
         name: "change_selection",
         doc: "Delete each selection and insert in its place.",
         run: change_selection,
+        scope: Scope::Text,
     },
     Command {
         name: "change_selection_noyank",
         doc: "Delete each selection without yanking it and insert in its place.",
         run: change_selection_noyank,
+        scope: Scope::Text,
     },
     Command {
         name: "extend_line_below",
         doc: "Select each cursor's whole line; again, extend by a line. Normal mode only.",
         run: extend_line_below,
+        scope: Scope::Text,
     },
     Command {
         name: "select_all",
         doc: "Select the whole text. Normal mode only.",
         run: select_all,
+        scope: Scope::Text,
     },
     Command {
         name: "yank",
         doc: "Copy each selection into the register.",
         run: yank,
+        scope: Scope::Text,
     },
     Command {
         name: "paste_after",
         doc: "Paste the register after each selection.",
         run: paste_after,
+        scope: Scope::Text,
     },
     Command {
         name: "paste_before",
         doc: "Paste the register before each selection.",
         run: paste_before,
+        scope: Scope::Text,
     },
     Command {
         name: "yank_to_clipboard",
         doc: "Copy each selection to the system clipboard.",
         run: yank_to_clipboard,
+        scope: Scope::Text,
     },
     Command {
         name: "replace_with_yanked",
         doc: "Replace each selection with the register.",
         run: replace_with_yanked,
+        scope: Scope::Text,
     },
     Command {
         name: "paste_clipboard_after",
         doc: "Paste the system clipboard after each selection.",
         run: paste_clipboard_after,
+        scope: Scope::Text,
     },
     Command {
         name: "paste_clipboard_before",
         doc: "Paste the system clipboard before each selection.",
         run: paste_clipboard_before,
+        scope: Scope::Text,
     },
     Command {
         name: INSERT_REGISTER_COMMAND,
         doc: "Insert the register at each cursor.",
         run: insert_register,
+        scope: Scope::Text,
     },
     Command {
         name: "delete_char_backward",
         doc: "Delete the grapheme before each cursor.",
         run: delete_char_backward,
+        scope: Scope::Text,
     },
     Command {
         name: "delete_char_forward",
         doc: "Delete the grapheme after each cursor.",
         run: delete_char_forward,
+        scope: Scope::Text,
     },
     Command {
         name: "insert_newline",
         doc: "Insert a line break at each cursor and indent the new line.",
         run: insert_newline,
+        scope: Scope::Text,
     },
     Command {
         name: "undo",
         doc: "Undo the last change.",
         run: undo,
+        scope: Scope::Text,
     },
     Command {
         name: "redo",
         doc: "Redo the last undone change.",
         run: redo,
+        scope: Scope::Text,
     },
     Command {
         name: "write",
         doc: "Save the document to its file.",
         run: write,
+        scope: Scope::Global,
     },
     Command {
         name: "command_mode",
         doc: "Read a command in the minibuffer.",
         run: command_mode,
+        scope: Scope::Global,
     },
     Command {
         name: "file_picker",
         doc: "Pick a file under the project root to open.",
         run: file_picker,
+        scope: Scope::Global,
     },
     Command {
         name: "buffer_picker",
         doc: "Pick an open document to show.",
         run: buffer_picker,
+        scope: Scope::Global,
     },
     Command {
         name: "project_picker",
         doc: "Open a recent project in a new Glyph.",
         run: project_picker,
+        scope: Scope::Global,
     },
     Command {
         name: "picker_resume",
         doc: "Open the last closed picker again with its query, selection and marks.",
         run: picker_resume,
+        scope: Scope::Global,
     },
     Command {
         name: "exp_explorer",
         doc: "Browse the focused document's directory in the file explorer.",
         run: exp_explorer,
+        scope: Scope::Global,
     },
     Command {
         name: "exp_explorer_root",
         doc: "Browse the project in the file explorer, where it was left last.",
         run: exp_explorer_root,
+        scope: Scope::Global,
     },
     Command {
         name: "dashboard",
         doc: "Show the start dashboard over the panes.",
         run: dashboard,
+        scope: Scope::Global,
     },
     Command {
         name: "buffer_next",
         doc: "Show the next tab's document, or count tabs on.",
         run: buffer_next,
+        scope: Scope::Global,
     },
     Command {
         name: "buffer_previous",
         doc: "Show the previous tab's document, or count tabs back.",
         run: buffer_previous,
+        scope: Scope::Global,
     },
     Command {
         name: "buffer_close",
         doc: "Close the document; its views show another one.",
         run: buffer_close,
+        scope: Scope::Text,
     },
     Command {
         name: "command_palette",
         doc: "Open the command palette.",
         run: command_palette,
+        scope: Scope::Global,
     },
     Command {
         name: "vsplit",
         doc: "Split the view, the new one to the right.",
         run: vsplit,
+        scope: Scope::Global,
     },
     Command {
         name: "hsplit",
         doc: "Split the view, the new one below.",
         run: hsplit,
+        scope: Scope::Global,
     },
     Command {
         name: "wclose",
         doc: "Close the view; the last one stays.",
         run: wclose,
+        scope: Scope::Global,
     },
     Command {
         name: "wonly",
         doc: "Close every other view.",
         run: wonly,
+        scope: Scope::Global,
     },
     Command {
         name: "rotate_view",
         doc: "Focus the next view.",
         run: rotate_view,
+        scope: Scope::Global,
     },
     Command {
         name: "jump_view_left",
         doc: "Focus the view to the left.",
         run: jump_view_left,
+        scope: Scope::Global,
     },
     Command {
         name: "jump_view_down",
         doc: "Focus the view below.",
         run: jump_view_down,
+        scope: Scope::Global,
     },
     Command {
         name: "jump_view_up",
         doc: "Focus the view above.",
         run: jump_view_up,
+        scope: Scope::Global,
     },
     Command {
         name: "jump_view_right",
         doc: "Focus the view to the right.",
         run: jump_view_right,
+        scope: Scope::Global,
     },
 ];
 
@@ -316,6 +368,7 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(navigate::BUILTIN)
         .chain(workspace_edit::BUILTIN)
         .chain(format::BUILTIN)
+        .chain(crate::panels::BUILTIN)
 }
 
 /// One edit at the cursor position of every range, at most one per

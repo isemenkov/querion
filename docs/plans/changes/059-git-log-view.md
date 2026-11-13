@@ -107,7 +107,7 @@ Out of scope:
   deferred.
 - Writes of any kind (checkout, branch create / delete, reset).
 - Stashes, reflog, path history, blame.
-- A dock or panel (open item of 055).
+- A dock panel (on change [080](080-panels.md)'s docks).
 
 ## Sources of truth
 
@@ -240,4 +240,4 @@ cells, action table, no preview, resume and history.
 | Commit diff | Maintainer has not chosen the form | Later change after that choice |
 | Checkout, branch writes | Log is read-only by decision | Later change if asked |
 | Stashes, reflog, path history | Not asked for | Later change if asked |
-| Dock panel for the log | Panels discussion open | Open item of 055 |
+| Dock panel for the log | Docks land in change [080](080-panels.md) | A change on 080's bottom dock |

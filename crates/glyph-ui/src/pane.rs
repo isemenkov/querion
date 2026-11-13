@@ -3,7 +3,7 @@ use std::ops;
 use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::position::line_content_len;
 use glyph_core::{Range, RopeSlice};
-use glyph_editor::{Diagnostic, Document, Editor, Mode, ViewId, cursor_position};
+use glyph_editor::{Diagnostic, Document, Editor, Focus, Mode, ViewId, cursor_position};
 use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
 
 use crate::component::{Component, Frame, Size, Viewport, clipped, is_empty, push_clipped};
@@ -213,7 +213,7 @@ impl Component for EditorPane {
         shaped: &Shaped<'_>,
     ) -> Option<Rect> {
         if !self.focused
-            || editor.focused() != self.view
+            || editor.focused_on() != Focus::View(self.view)
             || editor.prompt().is_some()
             || editor.picker().is_some()
             || editor.explorer().is_some()

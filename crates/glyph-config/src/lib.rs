@@ -9,9 +9,11 @@ mod theme;
 
 pub use color::Color;
 pub use config::{
-    COMPLETION_DELAY_MAX, Colors, CompletionDelay, Config, FONT_SIZE_MAX, FONT_SIZE_MIN, FontSize,
-    LineNumbers, LogLevel, SCROLL_LINES_MAX, SCROLL_LINES_MIN, ScrollLines, TRIGGER_LEN_MAX,
-    TRIGGER_LEN_MIN, TabBar, TriggerLen, UserColors, UserConfig,
+    BOTTOM_DOCK_MAX, BOTTOM_DOCK_MIN, BottomDockSize, COMPLETION_DELAY_MAX, Colors,
+    CompletionDelay, Config, FONT_SIZE_MAX, FONT_SIZE_MIN, FontSize, LineNumbers, LogLevel,
+    PanelDock, Panels, SCROLL_LINES_MAX, SCROLL_LINES_MIN, SIDE_DOCK_MAX, SIDE_DOCK_MIN,
+    ScrollLines, SideDockSize, TRIGGER_LEN_MAX, TRIGGER_LEN_MIN, TabBar, TriggerLen, UserColors,
+    UserConfig, UserPanels,
 };
 pub use error::{ConfigError, Location};
 pub use experimental::{

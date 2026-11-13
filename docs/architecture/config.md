@@ -58,6 +58,7 @@ error.
 | `icons` | `true`, `false`; `true` draws the UI's marks as Nerd Font icons from the bundled icon face: diagnostic signs, the modified and read-only marks, completion kinds, recent projects ([ui.md](ui.md#icons), change [075](../plans/changes/075-nerd-font-icons.md)); `false` keeps the text marks (`●`, `[+]`, `[RO]`, two-letter kinds) | `true` |
 | `theme` | name of a [theme](#themes) without `.toml` (change [032](../plans/changes/032-tree-sitter-highlighting.md)) | `catppuccin-mocha` |
 | `[colors]` | table of the color keys in [Colors](#colors); each is optional, over the theme's `[ui]` | the theme's |
+| `[panels]` | table of the [panel keys](#panels); each is optional (change [080](../plans/changes/080-panels.md)) | as listed there |
 | `[experimental]` | table of [experiment](#experimental-features) name to `true` / `false` (change [043](../plans/changes/043-experimental-features.md)) | every one off |
 
 The font keys are read since change 014; line height follows the size
@@ -83,6 +84,25 @@ message already names the key, only the table path goes before it:
 (`Config::defaults()` with the theme's colors). The same lookup also
 searches arrays of tables, so a `[[language]]` error reads
 `language.grammar: …`.
+
+### Panels
+
+Change [080](../plans/changes/080-panels.md); the docks and panels of
+[editing-model.md](editing-model.md#panels).
+
+| Key | Values | Default |
+|---|---|---|
+| `left-size` | integer 12 to 200; the left dock's width in columns | `32` |
+| `right-size` | integer 12 to 200; the right dock's width in columns | `40` |
+| `bottom-size` | integer 3 to 100; the bottom dock's height in rows | `12` |
+| `problems` | `left`, `right`, `bottom`; the dock the Problems panel is in | `bottom` |
+| `locations` | `left`, `right`, `bottom`; the dock the Locations panel is in | `bottom` |
+| `preview-panel-selection` | `true`, `false`; whether moving the selection in a panel shows its place in the last view | `true` |
+
+Errors read as other keys' (`config.toml:2: panels.left-size: must be
+between 12 and 200, got 11`, `panels.problems: "top" is not a dock,
+use left, right or bottom`). A size from the session wins at start; a
+size changed in the config applies when the config is read.
 
 ### Experimental features
 
@@ -198,6 +218,7 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `signature-active` | the active parameter in signature help | yellow `#f9e2af` |
 | `explorer-dir` | directory names and `▸` in the file explorer (change [073](../plans/changes/073-file-explorer.md)) | lavender `#b4befe` |
 | `explorer-error` | a file explorer row whose typed name cannot be used (change [074](../plans/changes/074-file-operations.md)) | red `#f38ba8` |
+| `panel-background` | the rows of a panel in a dock, and the active tab of its header (change [080](../plans/changes/080-panels.md)) | mantle `#181825` |
 
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. `glyph_config::Color`
@@ -328,7 +349,11 @@ U = "redo"
 u = ""
 ```
 
-- Modes: `normal`, `select`, `insert`. `[select]` (change 027) holds
+- Modes: `normal`, `select`, `insert`, and `panel` for the keys of a
+  focused panel (change [080](../plans/changes/080-panels.md)): bound
+  only to global commands, and keys it leaves unbound reach the
+  normal-mode bindings of global commands
+  ([editing-model.md](editing-model.md#keymap)). `[select]` (change 027) holds
   only what differs from normal mode: select mode uses the normal-mode
   bindings with the `[select]` entries over them, and `""` there
   unbinds an inherited key in select mode alone
@@ -358,7 +383,15 @@ u = ""
   command's bindings of the resolved keymap in the canonical spelling
   below. Its `C-w` rows (change [039](../plans/changes/039-splits.md))
   split, close and move between views, each with a `C-w C-<key>` twin
-  so the Ctrl key can stay down.
+  so the Ctrl key can stay down; since change 080 `C-w >` / `C-w +`
+  grow and `C-w <` / `C-w -` shrink the focused or last focused dock,
+  `space [`, `space ]` and `space -` toggle the left, right and bottom
+  docks, `space d` and `space l` show Problems and Locations, `] q` /
+  `[ q` step through the locations, and `[panel]` binds `j`/`down`,
+  `k`/`up`, `g g`/`home`, `G`/`end`, `C-d`/`pagedown`,
+  `C-u`/`pageup`, `l`/`right` (expand), `h`/`left` (collapse), `ret`
+  (open), `/` (filter), `tab`/`S-tab` (next and previous panel), `q`
+  (hide the dock) and `esc` (back to the view).
 - `glyph-config` does not know the registry or `Mode`. `glyph-editor`'s
   `Keymap::resolve(defaults, user, &Registry)` merges, maps mode names
   to `Mode` and checks every command name; unknown ones are reported

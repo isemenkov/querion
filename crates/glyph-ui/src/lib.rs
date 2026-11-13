@@ -1,6 +1,7 @@
 mod component;
 mod compositor;
 mod dashboard;
+mod dock_pane;
 mod gutter;
 mod hit;
 mod icons;
@@ -18,6 +19,7 @@ mod theme;
 pub use component::{Component, Frame, LineNumbers, Options, Places, Size, TabBarMode, Viewport};
 pub use compositor::{Compositor, FrameInput};
 pub use dashboard::DashboardBox;
+pub use dock_pane::DockPane;
 pub use gutter::Gutter;
 pub use hit::{Bar, Hit, Side};
 pub use icons::Icon;

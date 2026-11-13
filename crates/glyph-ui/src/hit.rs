@@ -1,4 +1,4 @@
-use glyph_editor::{DocumentId, ViewId};
+use glyph_editor::{DockSide, DocumentId, PanelId, ViewId};
 use glyph_render::Rect;
 
 /// What lies under a point of the last drawn frame, for the binary to
@@ -46,6 +46,20 @@ pub enum Hit {
     PickerPreview,
     /// A popup's box, over the panes.
     Popup,
+    /// A panel row of a dock, from the first shown.
+    Panel {
+        side: DockSide,
+        row: usize,
+    },
+    /// A panel's tab in a dock's header.
+    PanelTab {
+        side: DockSide,
+        panel: PanelId,
+    },
+    /// The band over a dock's separator a drag resizes it from.
+    DockEdge {
+        side: DockSide,
+    },
     /// The dashboard over the panes; `row` is the row under the point,
     /// as an index into its rows.
     Dashboard {

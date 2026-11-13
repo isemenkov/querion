@@ -6,7 +6,7 @@
 use glyph_core::grapheme::{next_grapheme_boundary, prev_grapheme_boundary};
 use glyph_core::{Direction, Range, RopeSlice};
 
-use crate::command::{Command, Context};
+use crate::command::{Command, Context, Scope};
 use crate::commands::{motion, span_motion};
 use crate::cursor;
 use crate::document::WHOLE_FILE_LIMIT;
@@ -19,81 +19,97 @@ pub(crate) const BUILTIN: [Command; 16] = [
         name: "move_next_word_start",
         doc: "Select to the start of the next word.",
         run: move_next_word_start,
+        scope: Scope::Text,
     },
     Command {
         name: "move_prev_word_start",
         doc: "Select back to the start of the previous word.",
         run: move_prev_word_start,
+        scope: Scope::Text,
     },
     Command {
         name: "move_next_word_end",
         doc: "Select to the end of the next word.",
         run: move_next_word_end,
+        scope: Scope::Text,
     },
     Command {
         name: "move_next_long_word_start",
         doc: "Select to the start of the next WORD (words and punctuation joined).",
         run: move_next_long_word_start,
+        scope: Scope::Text,
     },
     Command {
         name: "move_prev_long_word_start",
         doc: "Select back to the start of the previous WORD.",
         run: move_prev_long_word_start,
+        scope: Scope::Text,
     },
     Command {
         name: "move_next_long_word_end",
         doc: "Select to the end of the next WORD.",
         run: move_next_long_word_end,
+        scope: Scope::Text,
     },
     Command {
         name: "find_next_char",
         doc: "Select to the next occurrence of the character typed next.",
         run: find_next_char,
+        scope: Scope::Text,
     },
     Command {
         name: "till_next_char",
         doc: "Select up to before the next occurrence of the character typed next.",
         run: till_next_char,
+        scope: Scope::Text,
     },
     Command {
         name: "find_prev_char",
         doc: "Select back to the previous occurrence of the character typed next.",
         run: find_prev_char,
+        scope: Scope::Text,
     },
     Command {
         name: "till_prev_char",
         doc: "Select back to after the previous occurrence of the character typed next.",
         run: till_prev_char,
+        scope: Scope::Text,
     },
     Command {
         name: "goto_next_paragraph",
         doc: "Select to the start of the next paragraph.",
         run: goto_next_paragraph,
+        scope: Scope::Text,
     },
     Command {
         name: "goto_prev_paragraph",
         doc: "Select back to the start of the paragraph.",
         run: goto_prev_paragraph,
+        scope: Scope::Text,
     },
     Command {
         name: "goto_file_start",
         doc: "Go to the first line, or to line count.",
         run: goto_file_start,
+        scope: Scope::Text,
     },
     Command {
         name: "goto_line",
         doc: "Go to line count, or to the last line.",
         run: goto_line,
+        scope: Scope::Text,
     },
     Command {
         name: "goto_last_line",
         doc: "Go to the last line.",
         run: goto_last_line,
+        scope: Scope::Text,
     },
     Command {
         name: "match_brackets",
         doc: "Go to the bracket matching the one under the cursor.",
         run: match_brackets,
+        scope: Scope::Text,
     },
 ];
 

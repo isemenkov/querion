@@ -32,6 +32,7 @@ markup-link = "#74c7ec"
 signature-active = "#f9e2af"
 explorer-dir = "#b4befe"
 explorer-error = "#f38ba8"
+panel-background = "#181825"
 
 [syntax]
 attribute = "#f9e2af"

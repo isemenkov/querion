@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use glyph_core::grapheme::{snap_to_grapheme_next, snap_to_grapheme_prev};
 use glyph_core::{ChangeSet, Direction, Range, RopeSlice, Selection};
 
-use crate::command::{Command, Context};
+use crate::command::{Command, Context, Scope};
 use crate::commands;
 use crate::cursor;
 use crate::document::DocumentId;
@@ -23,36 +23,43 @@ pub(crate) const BUILTIN: [Command; 7] = [
         name: "jump_backward",
         doc: "Go back to the place jumped from, or count places back.",
         run: jump_backward,
+        scope: Scope::Text,
     },
     Command {
         name: "jump_forward",
         doc: "Go forward again through the places jumped from.",
         run: jump_forward,
+        scope: Scope::Text,
     },
     Command {
         name: "save_selection",
         doc: "Add the selection to the jump list.",
         run: save_selection,
+        scope: Scope::Text,
     },
     Command {
         name: "set_mark",
         doc: "Keep the selection under the letter typed next.",
         run: set_mark,
+        scope: Scope::Text,
     },
     Command {
         name: "goto_mark",
         doc: "Go to the selection kept under the letter typed next.",
         run: goto_mark,
+        scope: Scope::Text,
     },
     Command {
         name: "jump_picker",
         doc: "Pick a place from the jump list.",
         run: jump_picker,
+        scope: Scope::Global,
     },
     Command {
         name: "marks_picker",
         doc: "Pick a mark.",
         run: marks_picker,
+        scope: Scope::Global,
     },
 ];
 

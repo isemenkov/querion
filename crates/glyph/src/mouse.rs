@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use glyph_editor::{ClickKind, ViewId};
+use glyph_editor::{ClickKind, DockSide, ViewId};
 use winit::dpi::PhysicalPosition;
 use winit::event::{MouseButton, MouseScrollDelta};
 use winit::keyboard::ModifiersState;
@@ -124,6 +124,18 @@ pub(crate) enum Held {
     Text { view: ViewId, column: usize },
     /// A scrollbar thumb, grabbed `grab` pixels below its top.
     Thumb { view: ViewId, grab: f32 },
+    /// A dock's edge, resizing it.
+    Edge { side: DockSide },
+}
+
+/// The pointer shape the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Shape {
+    #[default]
+    Arrow,
+    Text,
+    ColumnResize,
+    RowResize,
 }
 
 /// The pointer's place and the press being dragged.
@@ -136,8 +148,7 @@ pub(crate) struct Pointer {
     /// When the next autoscroll step is due, while a drag is held past
     /// the text.
     pub(crate) autoscroll: Option<Instant>,
-    /// Whether the window shows the text pointer shape.
-    pub(crate) text_shape: bool,
+    pub(crate) shape: Shape,
 }
 
 #[cfg(test)]

@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc e03f5ab8c2328064c85152f941719ffd7214829e62f97ed3de832d0effc2ae8e # shrinks to text = "a👩\u{200d}💻a\t \r\n", seeds = [8160660909132974526, 2754998137927474325], steps = [Run("insert_newline", 1)]
 cc 07129fbce94edf73e117c7391f6e1b66b1175c48b5459feb316ca15388f2db89 # shrinks to text = "", seeds = [0], steps = [Picker("file_picker", [], false), Run("picker_resume", 1), Run("change_selection", 1), Picker("file_picker", [], false)]
+cc d907414dd8ab5ec70741cf47405ab7a3e50e1ad7bff8f58cf6f96d53fef7c2a2 # shrinks to text = "a", seeds = [0], steps = [Run("insert_mode", 1), Run("toggle_bottom_dock", 1)]

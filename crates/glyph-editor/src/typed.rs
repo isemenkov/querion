@@ -40,7 +40,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 22] = [
+const TYPED: [TypedCommand; 24] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -130,6 +130,24 @@ const TYPED: [TypedCommand; 22] = [
         bang: false,
         delimited: false,
         run: log,
+    },
+    TypedCommand {
+        name: "problems",
+        aliases: &[],
+        doc: "Show the problems of the open files.",
+        args: ArgKind::None,
+        bang: false,
+        delimited: false,
+        run: problems,
+    },
+    TypedCommand {
+        name: "locations",
+        aliases: &[],
+        doc: "Show the kept locations.",
+        args: ArgKind::None,
+        bang: false,
+        delimited: false,
+        run: locations,
     },
     TypedCommand {
         name: "recover",
@@ -397,6 +415,14 @@ fn write_quit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> 
 fn log(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
     ctx.request(Request::OpenLog);
     Ok(())
+}
+
+fn problems(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+    crate::panels::problems_panel(ctx)
+}
+
+fn locations(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+    crate::panels::locations_panel(ctx)
 }
 
 #[allow(clippy::unnecessary_wraps)]

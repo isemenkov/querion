@@ -17,6 +17,7 @@ mod mouse;
 mod navigation;
 mod objects;
 mod pairs;
+mod panels;
 mod picker;
 mod picker_actions;
 mod picker_preview;

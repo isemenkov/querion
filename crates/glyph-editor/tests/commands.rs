@@ -7,13 +7,13 @@ use glyph_core::grapheme::{is_grapheme_boundary, next_grapheme_boundary, snap_to
 use glyph_core::position::line_content_len;
 use glyph_core::search::escape;
 use glyph_core::{DEFAULT_PAUSE, Range, Rope, Selection};
-use glyph_editor::{Editor, EditorError, Invocation, KeyPress, Mode, PromptKind, commands};
+use glyph_editor::{Editor, EditorError, Invocation, KeyPress, Mode, PromptKind, Scope, commands};
 use proptest::prelude::*;
 
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 115] = [
+const NAMES: [&str; 138] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -129,6 +129,80 @@ const NAMES: [&str; 115] = [
     "goto_mark",
     "jump_picker",
     "marks_picker",
+    "toggle_left_dock",
+    "toggle_right_dock",
+    "toggle_bottom_dock",
+    "problems_panel",
+    "locations_panel",
+    "next_location",
+    "prev_location",
+    "grow_dock",
+    "shrink_dock",
+    "panel_down",
+    "panel_up",
+    "panel_first",
+    "panel_last",
+    "panel_page_down",
+    "panel_page_up",
+    "panel_expand",
+    "panel_collapse",
+    "panel_open",
+    "panel_filter",
+    "panel_next_tab",
+    "panel_prev_tab",
+    "panel_close",
+    "panel_leave",
+];
+
+/// The commands that run from a panel too; every other one edits or
+/// moves in the text.
+const GLOBAL: [&str; 46] = [
+    "write",
+    "command_mode",
+    "file_picker",
+    "buffer_picker",
+    "project_picker",
+    "picker_resume",
+    "exp_explorer",
+    "exp_explorer_root",
+    "dashboard",
+    "buffer_next",
+    "buffer_previous",
+    "command_palette",
+    "vsplit",
+    "hsplit",
+    "wclose",
+    "wonly",
+    "rotate_view",
+    "jump_view_left",
+    "jump_view_down",
+    "jump_view_up",
+    "jump_view_right",
+    "jump_picker",
+    "marks_picker",
+    "toggle_left_dock",
+    "toggle_right_dock",
+    "toggle_bottom_dock",
+    "problems_panel",
+    "locations_panel",
+    "next_location",
+    "prev_location",
+    "grow_dock",
+    "shrink_dock",
+    "panel_down",
+    "panel_up",
+    "panel_first",
+    "panel_last",
+    "panel_page_down",
+    "panel_page_up",
+    "panel_expand",
+    "panel_collapse",
+    "panel_open",
+    "panel_filter",
+    "panel_next_tab",
+    "panel_prev_tab",
+    "panel_close",
+    "panel_leave",
 ];
 
 const PICKERS: [&str; 7] = [
@@ -279,6 +353,12 @@ fn builtin_commands_are_registered_once() {
     for command in commands::builtin() {
         assert!(!command.doc.is_empty(), "{}", command.name);
         assert!(editor.registry().get(command.name).is_some());
+        let scope = if GLOBAL.contains(&command.name) {
+            Scope::Global
+        } else {
+            Scope::Text
+        };
+        assert_eq!(command.scope, scope, "{}", command.name);
     }
     assert!(Editor::new().registry().is_empty());
 }

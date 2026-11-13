@@ -1,6 +1,6 @@
 use glyph_core::Range;
 use glyph_editor::{
-    Diagnostic, Editor, Hits, Mode, Severity, ViewId, cursor_position, grapheme_column,
+    Diagnostic, Editor, Focus, Hits, Mode, Severity, ViewId, cursor_position, grapheme_column,
 };
 use glyph_render::{Layer, Rect, TextRun};
 
@@ -62,7 +62,7 @@ impl StatusBar {
                 marks.push_str(icon.show(icons));
             }
         }
-        if editor.focused() != id {
+        if editor.focused_on() != Focus::View(id) {
             return (format!("{file}{marks}"), format!("{line}:{column}"));
         }
         let mode = match editor.mode() {
@@ -165,7 +165,7 @@ impl Component for StatusBar {
         };
         let first = shaped.lines().start;
         let y = area.y + PADDING.1;
-        let color = if editor.focused() == self.view {
+        let color = if editor.focused_on() == Focus::View(self.view) {
             frame.theme.status_foreground
         } else {
             frame.theme.status_inactive_foreground

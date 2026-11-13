@@ -3,7 +3,7 @@ use glyph_core::grapheme::snap_to_grapheme_next;
 use glyph_editor::{Dashboard, DashboardRow, Editor};
 use glyph_render::{ColorSpan, ImageDraw, Layer, Rect, TextRun, TextSystem};
 
-use crate::component::{Component, Frame, Size, is_empty, push_clipped};
+use crate::component::{Component, Frame, Over, Size, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
@@ -209,7 +209,7 @@ impl DashboardBox {
 
 impl Component for DashboardBox {
     fn size(&self, _editor: &Editor, _frame: &Frame<'_>) -> Size {
-        Size::Overlay
+        Size::Overlay(Over::Panes)
     }
 
     fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {

@@ -712,6 +712,8 @@ mod tests {
             },
             focused: 1,
             marks: std::collections::BTreeMap::new(),
+            docks: glyph_editor::SavedDocks::default(),
+            focus_panel: None,
         });
         let mut disk = Disk::default();
         disk.opened(

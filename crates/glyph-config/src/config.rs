@@ -104,6 +104,145 @@ impl TryFrom<String> for TabBar {
     }
 }
 
+/// The dock a panel is placed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(try_from = "String")]
+pub enum PanelDock {
+    Left,
+    Right,
+    Bottom,
+}
+
+const PANEL_DOCKS: [(&str, PanelDock); 3] = [
+    ("left", PanelDock::Left),
+    ("right", PanelDock::Right),
+    ("bottom", PanelDock::Bottom),
+];
+
+impl TryFrom<String> for PanelDock {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        PANEL_DOCKS
+            .iter()
+            .find(|(name, _)| *name == text)
+            .map(|(_, value)| *value)
+            .ok_or_else(|| format!("{text:?} is not a dock, use left, right or bottom"))
+    }
+}
+
+pub const SIDE_DOCK_MIN: u16 = 12;
+pub const SIDE_DOCK_MAX: u16 = 200;
+pub const BOTTOM_DOCK_MIN: u16 = 3;
+pub const BOTTOM_DOCK_MAX: u16 = 100;
+
+fn cells_within(value: i64, min: u16, max: u16) -> Result<u16, String> {
+    u16::try_from(value)
+        .ok()
+        .filter(|cells| (min..=max).contains(cells))
+        .ok_or_else(|| format!("must be between {min} and {max}, got {value}"))
+}
+
+/// A side dock's width in columns, within
+/// `SIDE_DOCK_MIN..=SIDE_DOCK_MAX`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "i64")]
+pub struct SideDockSize(u16);
+
+impl SideDockSize {
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl TryFrom<i64> for SideDockSize {
+    type Error = String;
+
+    fn try_from(value: i64) -> Result<Self, String> {
+        cells_within(value, SIDE_DOCK_MIN, SIDE_DOCK_MAX).map(Self)
+    }
+}
+
+/// The bottom dock's height in rows, within
+/// `BOTTOM_DOCK_MIN..=BOTTOM_DOCK_MAX`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "i64")]
+pub struct BottomDockSize(u16);
+
+impl BottomDockSize {
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl TryFrom<i64> for BottomDockSize {
+    type Error = String;
+
+    fn try_from(value: i64) -> Result<Self, String> {
+        cells_within(value, BOTTOM_DOCK_MIN, BOTTOM_DOCK_MAX).map(Self)
+    }
+}
+
+/// The `[panels]` settings in effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Panels {
+    /// Columns.
+    pub left_size: u16,
+    /// Columns.
+    pub right_size: u16,
+    /// Rows.
+    pub bottom_size: u16,
+    pub problems: PanelDock,
+    pub locations: PanelDock,
+    /// Whether moving the selection in a panel shows its place.
+    pub preview_panel_selection: bool,
+}
+
+impl Default for Panels {
+    fn default() -> Self {
+        Self {
+            left_size: 32,
+            right_size: 40,
+            bottom_size: 12,
+            problems: PanelDock::Bottom,
+            locations: PanelDock::Bottom,
+            preview_panel_selection: true,
+        }
+    }
+}
+
+/// The `[panels]` table; unset keys keep the value below.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct UserPanels {
+    pub left_size: Option<SideDockSize>,
+    pub right_size: Option<SideDockSize>,
+    pub bottom_size: Option<BottomDockSize>,
+    pub problems: Option<PanelDock>,
+    pub locations: Option<PanelDock>,
+    pub preview_panel_selection: Option<bool>,
+}
+
+impl UserPanels {
+    #[must_use]
+    pub fn apply(&self, below: &Panels) -> Panels {
+        Panels {
+            left_size: self.left_size.map_or(below.left_size, SideDockSize::get),
+            right_size: self.right_size.map_or(below.right_size, SideDockSize::get),
+            bottom_size: self
+                .bottom_size
+                .map_or(below.bottom_size, BottomDockSize::get),
+            problems: self.problems.unwrap_or(below.problems),
+            locations: self.locations.unwrap_or(below.locations),
+            preview_panel_selection: self
+                .preview_panel_selection
+                .unwrap_or(below.preview_panel_selection),
+        }
+    }
+}
+
 pub const FONT_SIZE_MIN: f32 = 6.0;
 pub const FONT_SIZE_MAX: f32 = 72.0;
 
@@ -273,6 +412,8 @@ pub struct Colors {
     pub explorer_dir: Color,
     /// A file explorer row whose typed name cannot be used.
     pub explorer_error: Color,
+    /// The rows of a panel in a dock.
+    pub panel_background: Color,
 }
 
 impl Default for Colors {
@@ -309,6 +450,7 @@ impl Default for Colors {
             signature_active: Color::rgb(0xf9, 0xe2, 0xaf),
             explorer_dir: Color::rgb(0xb4, 0xbe, 0xfe),
             explorer_error: Color::rgb(0xf3, 0x8b, 0xa8),
+            panel_background: Color::rgb(0x18, 0x18, 0x25),
         }
     }
 }
@@ -356,6 +498,7 @@ pub struct Config {
     /// The theme file's name, without `.toml`.
     pub theme: String,
     pub colors: Colors,
+    pub panels: Panels,
     pub experimental: Experiments,
 }
 
@@ -383,6 +526,7 @@ impl Config {
             icons: true,
             theme: DEFAULT_THEME.to_owned(),
             colors: Colors::default(),
+            panels: Panels::default(),
             experimental: Experiments::default(),
         }
     }
@@ -418,6 +562,7 @@ pub struct UserConfig {
     pub icons: Option<bool>,
     pub theme: Option<String>,
     pub colors: Option<UserColors>,
+    pub panels: Option<UserPanels>,
     /// Unlike every other table, unknown names in it are warnings.
     pub experimental: Option<UserExperiments>,
 }
@@ -457,6 +602,7 @@ pub struct UserColors {
     pub signature_active: Option<Color>,
     pub explorer_dir: Option<Color>,
     pub explorer_error: Option<Color>,
+    pub panel_background: Option<Color>,
 }
 
 impl UserColors {
@@ -498,6 +644,7 @@ impl UserColors {
             signature_active: self.signature_active.unwrap_or(below.signature_active),
             explorer_dir: self.explorer_dir.unwrap_or(below.explorer_dir),
             explorer_error: self.explorer_error.unwrap_or(below.explorer_error),
+            panel_background: self.panel_background.unwrap_or(below.panel_background),
         }
     }
 }
@@ -562,6 +709,9 @@ impl UserConfig {
             colors: self
                 .colors
                 .map_or(below.colors, |colors| colors.apply(&below.colors)),
+            panels: self
+                .panels
+                .map_or(below.panels, |panels| panels.apply(&below.panels)),
             experimental: self.experimental.as_ref().map_or_else(
                 || below.experimental.clone(),
                 |table| table.apply(&below.experimental),
@@ -631,8 +781,8 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {
@@ -1094,6 +1244,73 @@ mod tests {
                 "{FILE}:1: mouse: invalid type: integer `1`, expected a boolean"
             ))
         );
+    }
+
+    #[test]
+    fn panels_keys_apply_over_the_defaults() {
+        let panels = Config::defaults().panels;
+        assert_eq!(
+            (panels.left_size, panels.right_size, panels.bottom_size),
+            (32, 40, 12)
+        );
+        assert_eq!(
+            (panels.problems, panels.locations),
+            (PanelDock::Bottom, PanelDock::Bottom)
+        );
+        assert!(panels.preview_panel_selection);
+        let user = parse(
+            "[panels]\nleft-size = 12\nright-size = 200\nbottom-size = 3\nproblems = \"left\"\nlocations = \"right\"\npreview-panel-selection = false\n",
+        );
+        assert_eq!(
+            user.map(|user| user.apply(&Config::defaults()).panels),
+            Ok(Panels {
+                left_size: 12,
+                right_size: 200,
+                bottom_size: 3,
+                problems: PanelDock::Left,
+                locations: PanelDock::Right,
+                preview_panel_selection: false,
+            })
+        );
+        let user = parse("[panels]\nproblems = \"right\"\n");
+        let panels = user.map(|user| user.apply(&Config::defaults()).panels);
+        assert_eq!(
+            panels.map(|p| (p.problems, p.bottom_size)),
+            Ok((PanelDock::Right, 12))
+        );
+    }
+
+    #[test]
+    fn bad_panels_keys_have_line_and_key() {
+        for (text, error) in [
+            (
+                "left-size = 11",
+                "panels.left-size: must be between 12 and 200, got 11",
+            ),
+            (
+                "right-size = 201",
+                "panels.right-size: must be between 12 and 200, got 201",
+            ),
+            (
+                "bottom-size = 2",
+                "panels.bottom-size: must be between 3 and 100, got 2",
+            ),
+            (
+                "bottom-size = 101",
+                "panels.bottom-size: must be between 3 and 100, got 101",
+            ),
+            (
+                "problems = \"top\"",
+                "panels.problems: \"top\" is not a dock, use left, right or bottom",
+            ),
+        ] {
+            assert_eq!(
+                parse(&format!("[panels]\n{text}\n")),
+                Err(format!("{FILE}:2: {error}")),
+                "{text}"
+            );
+        }
+        assert!(parse("[panels]\nsize = 3\n").is_err());
     }
 
     #[test]

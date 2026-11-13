@@ -219,6 +219,91 @@ together.
   document stays open in no view with the message. `Place::Restored`
   fills the views a restored session left waiting for the path
   ([sessions](#sessions)).
+- **Into docks** (change [080](../plans/changes/080-panels.md)): with
+  no view next to the focused one towards `Left`, `Right` or `Down`,
+  `focus_direction` continues into the open, drawn dock on that side
+  (left, right, bottom) and focuses its active panel; from a panel,
+  `Right` out of the left dock, `Left` out of the right one and `Up`
+  out of the bottom one focus the views at that edge of the layout
+  (`Layout::on_edge`), the one focused last. `focus_next` (`C-w w`)
+  cycles views only; from a panel it returns to the last view.
+
+## Panels
+
+Change [080](../plans/changes/080-panels.md), modules `dock`, `panel`,
+`panels`, `problems` and `locations`. Three docks lie outside the
+split tree: `Docks` holds a left, a right and a bottom `Dock { panels,
+active, open, size }`, `size` in columns for the side docks (12–200)
+and rows for the bottom one (3–100). A panel lives in exactly one
+dock, placed by its kind's `[panels]` key ([config.md](config.md));
+a dock without panels is never drawn. Two panels exist: Problems and
+Locations, both in the bottom dock by default.
+
+- **Focus.** `Editor::focused_on()` is `Focus::View(id)` or
+  `Focus::Panel(id)`; `focused()` stays the last focused view, so every
+  command acting on "the focused view" keeps its meaning (a `:` command
+  run from a panel acts on that view, which draws unfocused meanwhile).
+  Entering a panel ends insert and select mode. `esc` in a panel
+  (`panel_leave`) returns to the view.
+- **Docks.** `toggle_left_dock` / `toggle_right_dock` /
+  `toggle_bottom_dock` open a closed dock and focus its active panel,
+  or close an open one (focus back to the view when it was inside);
+  an empty dock says `no panels in the left dock`. `problems_panel` and
+  `locations_panel` open the panel's dock and focus it; on the focused
+  panel they return to the view. `grow_dock` / `shrink_dock` change the
+  focused dock, else the one focused last, else the first open one, by
+  4 columns or 2 rows times the count (`no dock to resize` without
+  one); `resize_dock(side, cells)` sets it, clamped (an edge drag).
+  `set_dock_size(side, rows, columns)` from the UI each frame: 0 rows
+  means not drawn this frame, and focus inside goes back to the view.
+- **Lists.** A panel's `PanelList` is a two-level tree of groups (a
+  file) and items (a place), with collapsed groups, a selection, a
+  scroll offset and an optional filter. Rows are built for what is
+  shown only, as plain `PanelRow`s (`depth`, `chevron`, `label`,
+  `spans`, `detail`, `right`, `severity`, `dim`). Groups arrive as
+  `Arc`s; the selection is kept by identity (group key, item key)
+  across a rebuild, else the nearest row; scrolling keeps it in view
+  with one row of margin. The filter (`/`, the prompt's line editing)
+  ranks every item with the picker's `rank` over the item text and
+  its file name; a group shows while any of its items match; `ret`
+  keeps it, `esc` clears it.
+- **Preview.** Moving the selection shows its place in the last view,
+  focus kept and no jump pushed; `ret` goes there for real: a jump from
+  where the view was before the preview, the view focused.
+  `preview-panel-selection = false` turns the preview off. A preview
+  of a file that is not open opens it as the one preview document
+  (`Editor::preview_document`, its tab dimmed); the next preview
+  replaces it (it closes when unmodified and in no view); it turns
+  ordinary when edited, opened with `ret`, or shown any other way.
+- **Problems.** Every diagnostic of the open documents, grouped by
+  file in tab order, by severity then position within a file. Group:
+  file name, parent directory dimmed, counts `E2 W1`; item: `●` in the
+  severity's color, the message's first line, `source code` dimmed,
+  `line:column` (one-based, grapheme column). Rebuilt when the
+  diagnostics counter moved ([lsp.md](lsp.md)), at most once per key
+  or frame (`settle_panels`); a document's group is built again only
+  when its diagnostics or path changed, so a publish over 10 000
+  diagnostics in 200 files costs about 0.3 ms (`glyph-bench`
+  `panels::problems_rebuild_10k`). Tab count: `E3 W4`; empty: `No
+  problems in open files`.
+- **Locations.** `C-q` in the jumps, marks and LSP locations pickers
+  (`ActionId::SendToList`) keeps the marked rows in item order, else
+  every matched row in rank order: the list is replaced, grouped by
+  file in the order files first come, the picker closes and the panel
+  opens, active, the first item selected, focus staying in the view.
+  The panel takes the picker's title (`References`), the tab the item
+  count. Places in open documents map through every edit as jump
+  entries do; in a closed file they keep line and column and the line
+  text they were sent with. `next_location` / `prev_location` (`] q` /
+  `[ q`) select and go to the next or previous item, wrapping, a jump
+  pushed, `location 3 of 12`; `no locations` when empty. Not saved in
+  the session.
+- **Keys.** The `[panel]` keymap table ([keymap](#keymap)); unbound
+  keys reach only the normal-mode bindings of global commands.
+- **Mouse.** A click on a row selects it and focuses the panel (with
+  the preview), a double click opens it, the wheel scrolls the list, a
+  click on a tab shows that panel, a drag on the edge band resizes the
+  dock.
 
 ## Jumps and marks
 
@@ -315,6 +400,13 @@ of keeping and restoring them.
 - **Jumps meanwhile.** A jump or `:open` to a path still being
   restored does not open it a second time: it becomes the pending jump
   and lands when the restored open arrives.
+- **Docks** (change 080). `Workspace` has `docks: SavedDocks` (per
+  side `open`, `size`, the active panel's kind and the kinds placed
+  there) and `focus_panel: Option<SavedPanel>`, both
+  `#[serde(default)]`: a session written before loads with closed
+  docks at their configured sizes. Restoring sets open and size, the
+  active panel where that kind is placed now (placement follows
+  `[panels]`), and focuses the saved panel when its dock is open.
 - **History.** `history_state()` is a `RunHistory`: the `:` and search
   histories, the kept registers (`is_kept_register`: `a`–`z` and `"`,
   none over `REGISTER_CAP`, 64 KiB), the recent palette commands, and
@@ -577,6 +669,9 @@ pixels, so every rule is tested without a window.
 - `click_status(view)` focuses; `click_tab(document)` shows it in the
   focused view as `g n` does (a jump pushed); `close_tab(document)`
   closes it as `:bc` does, `Unsaved` for a modified one.
+- Panels (change 080): `click_panel(side, row, count)`,
+  `click_panel_tab(panel)`, `scroll_panel(side, lines)` and
+  `resize_dock(side, cells)` ([panels](#panels)).
 - While a prompt, a picker or a system paste has the input, clicks,
   drags and tab clicks return `false` and change nothing (they would
   change what the prompt acts on); scrolling still works.
@@ -1666,6 +1761,20 @@ inherited normal binding is an error on the `[select]` line
 except that a built-in `[select]` entry gives way to a user's normal
 binding it overlaps (user `"v x"` keeps `v` a prefix in both modes).
 `Keymap::len` counts all three maps.
+
+**Panel keys** (change [080](../plans/changes/080-panels.md)). A
+`[panel]` table binds the keys of a focused panel: no count or
+register prefix, nothing typed. Every registry entry has a `Scope`:
+`Global` (pickers, the palette, the dock and panel commands, `C-w`
+moves, the `:` line, saving) or `Text` (editing, motions, everything
+acting on the text). The resolved panel map is the `[panel]` bindings
+with the normal-mode bindings of global commands that overlap none of
+them, so `space f` and `C-w` work in a panel and `d` runs nothing
+there. A `[panel]` binding to a text command is an error
+(`keymap.toml:4: delete_selection edits text and cannot run in a
+panel`). A text command run by name from a panel (the palette) returns
+focus to the view first. `Keymap::lookup_panel` and `panel_bindings`
+read it; `Keymap::len` does not count it.
 
 **Key dispatch** (`glyph_editor::input`, change 016). The `Editor`
 holds the `Keymap` (`set_keymap`) and the pending input, a count, a

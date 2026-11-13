@@ -8,7 +8,7 @@ use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::{Direction, Range, RopeSlice, Selection};
 use glyph_syntax::{Syntax, TextObject};
 
-use crate::command::{Command, Context};
+use crate::command::{Command, Context, Scope};
 use crate::commands::{fit, snap_out};
 use crate::cursor;
 use crate::document::WHOLE_FILE_LIMIT;
@@ -21,21 +21,25 @@ pub(crate) const BUILTIN: [Command; 4] = [
         name: "expand_selection",
         doc: "Grow each selection to the syntax node around it.",
         run: expand_selection,
+        scope: Scope::Text,
     },
     Command {
         name: "shrink_selection",
         doc: "Shrink each selection back to where expanding started, or to its first syntax node.",
         run: shrink_selection,
+        scope: Scope::Text,
     },
     Command {
         name: "select_textobject_inner",
         doc: "Select inside the text object of the character typed next around each selection.",
         run: select_textobject_inner,
+        scope: Scope::Text,
     },
     Command {
         name: "select_textobject_around",
         doc: "Select the text object of the character typed next around each selection, with its delimiters or spacing.",
         run: select_textobject_around,
+        scope: Scope::Text,
     },
 ];
 

@@ -631,6 +631,10 @@ impl Editor {
         let Some(action) = kind.actions().iter().find(|action| action.id == id) else {
             return Ok(());
         };
+        if id == ActionId::SendToList {
+            self.send_picker_rows();
+            return Ok(());
+        }
         let targets = self.action_targets(action.marks);
         if targets.is_empty() {
             return Ok(());
@@ -675,6 +679,39 @@ impl Editor {
         }
         self.scroll_to_cursor(self.focused);
         Ok(())
+    }
+
+    /// Keeps the marked rows in item order, else every matched row in
+    /// rank order, in the Locations panel, and closes the picker.
+    fn send_picker_rows(&mut self) {
+        let Some(picker) = &self.picker else {
+            return;
+        };
+        let title = match picker.kind() {
+            PickerKind::Locations { title } => *title,
+            PickerKind::Jumps => "jumps",
+            PickerKind::Marks => "marks",
+            _ => "locations",
+        };
+        let kept = |item: &Item| {
+            let text = item.cells.last().map(|cell| cell.text.to_string());
+            (item.target.clone(), text.unwrap_or_default())
+        };
+        let rows: Vec<(Target, String)> = if picker.marked_count() > 0 {
+            picker.marked_items().map(kept).collect()
+        } else {
+            (0..picker.len())
+                .filter_map(|n| picker.row(n))
+                .map(|(item, _)| kept(item))
+                .collect()
+        };
+        let query = picker.query().to_owned();
+        let name = picker.kind().name().to_owned();
+        if !query.is_empty() {
+            prompt::remember(self.pickers.history.entry(name).or_default(), &query);
+        }
+        self.close_picker();
+        self.send_to_locations(title, rows);
     }
 
     /// Each target in a new split off the focused view while there is
@@ -886,7 +923,7 @@ impl Editor {
                     }
                 }
             }
-            ActionId::Accept | ActionId::Split(_) => {}
+            ActionId::Accept | ActionId::Split(_) | ActionId::SendToList => {}
         }
     }
 

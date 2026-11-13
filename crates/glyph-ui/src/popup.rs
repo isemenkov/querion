@@ -7,7 +7,7 @@ use glyph_editor::completion::matched_all;
 use glyph_editor::{Editor, MarkupRow, Menu, Role};
 use glyph_render::{ColorSpan, Layer, Rect, Rgba, TextRun, TextSystem};
 
-use crate::component::{Component, Frame, Places, Size, is_empty, push_clipped};
+use crate::component::{Component, Frame, Over, Places, Size, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
@@ -248,7 +248,7 @@ fn menu_row(
 
 impl Component for Popup {
     fn size(&self, _editor: &Editor, _frame: &Frame<'_>) -> Size {
-        Size::Overlay
+        Size::Overlay(Over::Workspace)
     }
 
     fn popup_size(&self, area: Rect, frame: &Frame<'_>) -> Option<(usize, usize)> {

@@ -4,7 +4,7 @@ use std::time::Instant;
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{Experiment, Experiments, KeyCode, KeySequence, Modifiers};
 use glyph_editor::{
-    Command, Context, Editor, EditorError, Invocation, KeyPress, Keymap, Lookup, Mode,
+    Command, Context, Editor, EditorError, Invocation, KeyPress, Keymap, Lookup, Mode, Scope,
 };
 
 const KNOWN: &[Experiment] = &[Experiment {
@@ -31,6 +31,7 @@ fn editor(on: bool) -> Editor {
         name: "exp_demo",
         doc: "Enter insert mode, as an experiment.",
         run: enter_insert,
+        scope: Scope::Text,
     });
     assert_eq!(registered, Ok(()));
     let user = keymap::parse("[normal]\nX = \"exp_demo\"\n", Path::new(USER))
@@ -138,6 +139,7 @@ fn an_exp_command_of_no_known_experiment_is_off() {
         name: "exp_stray",
         doc: "Enter insert mode.",
         run: enter_insert,
+        scope: Scope::Text,
     });
     assert_eq!(registered, Ok(()));
     editor.set_experiments(experiments(true));

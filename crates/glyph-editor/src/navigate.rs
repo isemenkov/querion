@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use glyph_core::position::{Encoding as PositionEncoding, LineCol, clamped_char};
 use glyph_core::{Range, RopeSlice, Selection};
 
-use crate::command::{Command, Context};
+use crate::command::{Command, Context, Scope};
 use crate::cursor;
 use crate::document::DocumentId;
 use crate::editor::Editor;
@@ -29,26 +29,31 @@ pub(crate) const BUILTIN: [Command; 5] = [
         name: "goto_definition",
         doc: "Go to the definition of the symbol under the cursor; several open a picker.",
         run: goto_definition,
+        scope: Scope::Text,
     },
     Command {
         name: "goto_declaration",
         doc: "Go to the declaration of the symbol under the cursor.",
         run: goto_declaration,
+        scope: Scope::Text,
     },
     Command {
         name: "goto_type_definition",
         doc: "Go to the definition of the type of the symbol under the cursor.",
         run: goto_type_definition,
+        scope: Scope::Text,
     },
     Command {
         name: "goto_implementation",
         doc: "Go to the implementations of the symbol under the cursor.",
         run: goto_implementation,
+        scope: Scope::Text,
     },
     Command {
         name: "goto_references",
         doc: "Pick from the references to the symbol under the cursor.",
         run: goto_references,
+        scope: Scope::Text,
     },
 ];
 

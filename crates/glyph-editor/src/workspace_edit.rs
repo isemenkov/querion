@@ -11,7 +11,7 @@ use glyph_core::change::{keep_breaks, map_kept};
 use glyph_core::position::{Encoding as PositionEncoding, LineCol, clamped_char};
 use glyph_core::{ChangeSet, Edit, HistoryError, Range, Selection, Transaction};
 
-use crate::command::{Command, Context};
+use crate::command::{Command, Context, Scope};
 use crate::document::DocumentId;
 use crate::editor::Editor;
 use crate::error::EditorError;
@@ -28,11 +28,13 @@ pub(crate) const BUILTIN: [Command; 2] = [
         name: "rename_symbol",
         doc: "Rename the symbol under the cursor in every file, through the language server.",
         run: rename_symbol,
+        scope: Scope::Text,
     },
     Command {
         name: "code_action",
         doc: "Pick from the language server's code actions at the selection.",
         run: code_action,
+        scope: Scope::Text,
     },
 ];
 

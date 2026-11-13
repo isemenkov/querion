@@ -1,7 +1,7 @@
 use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::{Assoc, ChangeSet, Selection};
 
-use crate::command::{Command, Context};
+use crate::command::{Command, Context, Scope};
 use crate::cursor;
 use crate::error::EditorError;
 use crate::jump::jumping;
@@ -11,11 +11,13 @@ pub(crate) const BUILTIN: [Command; 2] = [
         name: "goto_next_diagnostic",
         doc: "Select the next diagnostic, wrapping at the end.",
         run: goto_next_diagnostic,
+        scope: Scope::Text,
     },
     Command {
         name: "goto_prev_diagnostic",
         doc: "Select the previous diagnostic, wrapping at the start.",
         run: goto_prev_diagnostic,
+        scope: Scope::Text,
     },
 ];
 

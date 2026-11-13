@@ -61,3 +61,7 @@ harness = false
 [[bench]]
 name = "preview_walk"
 harness = false
+
+[[bench]]
+name = "panels"
+harness = false

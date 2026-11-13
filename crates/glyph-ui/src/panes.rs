@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 
 use glyph_core::position::line_content_len;
-use glyph_editor::{Area, DocumentId, Editor, Gaps, ViewId};
+use glyph_editor::{Area, DocumentId, Editor, Focus, Gaps, ViewId};
 use glyph_render::{Layer, Rect, TextSystem};
 
 use crate::component::{Component, Frame, Size, Viewport, push_clipped};
@@ -250,7 +250,7 @@ impl Panes {
                 let gutter = Gutter::width_for(editor, view, frame).min(area.width);
                 Pane {
                     view,
-                    focused: editor.focused() == view,
+                    focused: editor.focused_on() == Focus::View(view),
                     area,
                     gutter: Rect::new(area.x, area.y, gutter, text_height),
                     text: Rect::new(area.x + gutter, area.y, area.width - gutter, text_height),

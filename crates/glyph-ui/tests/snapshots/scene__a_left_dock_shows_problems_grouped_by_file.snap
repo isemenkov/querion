@@ -1,0 +1,60 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.snapshot(true)
+---
+view top 0
+background #1e1e2eff
+layer 0
+layer 1
+  under 349.40 24.00 33.60 20.00 #9399b240
+  under 341.00 22.00 33.60 2.00 #f9e2afff
+  under 349.40 42.00 33.60 2.00 #f38ba8ff
+  under 374.60 24.00 8.40 20.00 #45475aff
+  under 269.80 192.00 370.00 24.00 #181825ff
+  text 0..4 at 282.20 4.00 clip 269.80 0.00 46.00 192.00 #45475aff
+    0 "  1"
+    1 "  2"
+    2 "  3"
+    3 "  4"
+  text 4..5 at 273.80 4.00 clip 269.80 0.00 46.00 192.00 #f9e2afff
+    0 "●"
+  text 5..6 at 273.80 24.00 clip 269.80 0.00 46.00 192.00 #f38ba8ff
+    1 "●"
+  text 6..10 at 315.80 4.00 clip 315.80 0.00 324.00 192.00 #cdd6f4ff
+    0 "fn main() {"
+    1 "    body();"
+    2 "}"
+    3 ""
+  text 10..11 at 277.80 194.00 clip 269.80 192.00 370.00 24.00 #7f849cff
+    0 "main.rs"
+  text 11..12 at 606.60 194.00 clip 269.80 192.00 370.00 24.00 #7f849cff
+    1 "2:8"
+layer 2
+  text 12..13 at 8.00 218.00 clip 0.00 216.00 640.00 24.00 #cdd6f4ff
+    0 "error: cannot find function `body` in this scope (rustc E0425)"
+layer 3
+  under 0.00 0.00 269.80 216.00 #181825ff
+  under 268.80 0.00 1.00 216.00 #313244ff
+  under 0.00 0.00 268.80 24.00 #181825ff
+  under 0.00 0.00 134.40 24.00 #181825ff
+  under 0.00 22.00 134.40 2.00 #b4befeff
+  under 0.00 48.00 268.80 24.00 #9399b240
+  text 13..14 at 8.40 2.00 clip 0.00 0.00 134.40 24.00 #bac2deff
+    0 "Problems E1 W1"
+  text 14..15 at 8.40 26.00 clip 0.00 24.00 268.80 192.00 #cdd6f4ff
+    1 "▾ main.rs"
+      0..4 #7f849cff
+  text 15..16 at 218.40 26.00 clip 0.00 24.00 268.80 192.00 #7f849cff
+    2 "E1 W1"
+  text 16..17 at 8.40 50.00 clip 0.00 24.00 268.80 192.00 #cdd6f4ff
+    3 "  ● cannot find function …"
+      2..6 #f38ba8ff
+  text 17..18 at 235.20 50.00 clip 0.00 24.00 268.80 192.00 #7f849cff
+    4 "2:5"
+  text 18..19 at 8.40 74.00 clip 0.00 24.00 268.80 192.00 #cdd6f4ff
+    5 "  ● function `main` is ne…"
+      2..6 #f9e2afff
+  text 19..20 at 235.20 74.00 clip 0.00 24.00 268.80 192.00 #7f849cff
+    6 "1:4"
+layer 4
+layer 5

@@ -271,8 +271,34 @@ impl Pending {
         Action::Drop
     }
 
+    /// A key while a panel has focus: no count or register prefix, the
+    /// panel's keys looked up, nothing typed.
+    pub(crate) fn feed_panel(&mut self, keymap: &Keymap, press: &KeyPress) -> Action<'static> {
+        if let Some(name) = self.waiting {
+            return self.supply(name, press);
+        }
+        self.keys.push(press.key);
+        if let Some(action) = self.take(keymap.lookup_panel(&self.keys)) {
+            return action;
+        }
+        if let Some(fallback) = press.fallback {
+            if let Some(last) = self.keys.last_mut() {
+                *last = fallback;
+            }
+            if let Some(action) = self.take(keymap.lookup_panel(&self.keys)) {
+                return action;
+            }
+        }
+        self.clear();
+        Action::Drop
+    }
+
     fn look_up(&mut self, keymap: &Keymap, mode: Mode) -> Option<Action<'static>> {
-        match keymap.lookup(mode, &self.keys) {
+        self.take(keymap.lookup(mode, &self.keys))
+    }
+
+    fn take(&mut self, lookup: Lookup) -> Option<Action<'static>> {
+        match lookup {
             Lookup::Command(name) => {
                 let (count, register) = (self.count, self.register);
                 let keys = std::mem::take(&mut self.keys);

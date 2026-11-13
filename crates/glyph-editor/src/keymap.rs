@@ -5,7 +5,7 @@ use glyph_config::{
     Binding, ConfigError, EXPERIMENTAL_PREFIX, Key, KeySequence, KeymapFile, Location,
 };
 
-use crate::command::Registry;
+use crate::command::{Registry, Scope};
 use crate::input::{count_digit, register_prefix};
 use crate::mode::Mode;
 
@@ -23,12 +23,19 @@ pub enum Lookup {
     None,
 }
 
-/// Key sequences per mode, each bound to a registered command.
+/// The table of panel keys in a keymap file.
+const PANEL: &str = "panel";
+
+/// Key sequences per mode, each bound to a registered command, and the
+/// keys of a focused panel.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Keymap {
     normal: BTreeMap<KeySequence, &'static str>,
     select: BTreeMap<KeySequence, &'static str>,
     insert: BTreeMap<KeySequence, &'static str>,
+    /// The `[panel]` bindings with the normal-mode bindings of global
+    /// commands they do not overlap.
+    panel: BTreeMap<KeySequence, &'static str>,
 }
 
 /// Where a select-mode binding came from, lowest first.
@@ -74,9 +81,12 @@ impl Keymap {
     ///
     /// Every unknown mode and command, every normal- or select-mode
     /// binding that starts with a digit or `"`, every insert-mode binding
-    /// that starts with `C-r`, and every select-mode binding that overlaps
-    /// an inherited one, with the file and line it is on, in file and line
-    /// order; nothing is resolved then.
+    /// that starts with `C-r`, every select-mode binding that overlaps an
+    /// inherited one and every `[panel]` binding to a command that edits
+    /// text, with the file and line it is on, in file and line order;
+    /// nothing is resolved then. A focused panel looks keys up in its
+    /// `[panel]` bindings, then in the normal-mode bindings of global
+    /// commands that overlap none of them.
     pub fn resolve_with_warnings(
         defaults: &KeymapFile,
         user: &KeymapFile,
@@ -88,11 +98,19 @@ impl Keymap {
         let mut keymap = Self::default();
         let mut errors = Vec::new();
         let mut normal = Vec::new();
+        let mut panel = BTreeMap::new();
         for table in &merged.modes {
+            if table.mode == PANEL {
+                panel_bindings(&table.bindings, registry, &mut panel, &mut errors);
+                continue;
+            }
             let Some(mode) = mode_named(&table.mode) else {
                 errors.push(ConfigError::at(
                     &table.at,
-                    format!("no mode named {}, use normal, select or insert", table.mode),
+                    format!(
+                        "no mode named {}, use normal, select, insert or panel",
+                        table.mode
+                    ),
                 ));
                 continue;
             };
@@ -127,6 +145,19 @@ impl Keymap {
             }
         }
         keymap.select = select_map(normal, defaults, &user, registry, &mut errors);
+        let inherited: Vec<(KeySequence, &'static str)> = keymap
+            .normal
+            .iter()
+            .filter(|(keys, name)| {
+                registry
+                    .get(name)
+                    .is_some_and(|command| command.scope == Scope::Global)
+                    && !panel.keys().any(|own| overlap(own, keys))
+            })
+            .map(|(keys, name)| (keys.clone(), *name))
+            .collect();
+        panel.extend(inherited);
+        keymap.panel = panel;
         if errors.is_empty() {
             warnings.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
             Ok((keymap, warnings))
@@ -139,25 +170,23 @@ impl Keymap {
     /// No keys look up as `None`.
     #[must_use]
     pub fn lookup(&self, mode: Mode, keys: &[Key]) -> Lookup {
-        if keys.is_empty() {
-            return Lookup::None;
-        }
-        let map = self.mode(mode);
-        if let Some(name) = map.get(keys) {
-            return Lookup::Command(name);
-        }
-        let next = map
-            .range::<[Key], _>((Bound::Excluded(keys), Bound::Unbounded))
-            .next();
-        match next {
-            Some((longer, _)) if longer.starts_with(keys) => Lookup::Prefix,
-            _ => Lookup::None,
-        }
+        lookup_in(self.mode(mode), keys)
     }
 
     /// In key order.
     pub fn bindings(&self, mode: Mode) -> impl Iterator<Item = (&KeySequence, &'static str)> {
         self.mode(mode).iter().map(|(keys, name)| (keys, *name))
+    }
+
+    /// `lookup` in a focused panel's keys.
+    #[must_use]
+    pub fn lookup_panel(&self, keys: &[Key]) -> Lookup {
+        lookup_in(&self.panel, keys)
+    }
+
+    /// A focused panel's keys in key order.
+    pub fn panel_bindings(&self) -> impl Iterator<Item = (&KeySequence, &'static str)> {
+        self.panel.iter().map(|(keys, name)| (keys, *name))
     }
 
     /// Bindings of every mode; a select-mode binding inherited from normal
@@ -185,6 +214,49 @@ impl Keymap {
             Mode::Normal => &mut self.normal,
             Mode::Select => &mut self.select,
             Mode::Insert => &mut self.insert,
+        }
+    }
+}
+
+fn lookup_in(map: &BTreeMap<KeySequence, &'static str>, keys: &[Key]) -> Lookup {
+    if keys.is_empty() {
+        return Lookup::None;
+    }
+    if let Some(name) = map.get(keys) {
+        return Lookup::Command(name);
+    }
+    let next = map
+        .range::<[Key], _>((Bound::Excluded(keys), Bound::Unbounded))
+        .next();
+    match next {
+        Some((longer, _)) if longer.starts_with(keys) => Lookup::Prefix,
+        _ => Lookup::None,
+    }
+}
+
+/// The `[panel]` bindings, each to a registered global command.
+fn panel_bindings(
+    bindings: &[Binding],
+    registry: &Registry,
+    panel: &mut BTreeMap<KeySequence, &'static str>,
+    errors: &mut Vec<ConfigError>,
+) {
+    for binding in bindings {
+        let Some(name) = &binding.command else {
+            continue;
+        };
+        match registry.get(name) {
+            None => errors.push(ConfigError::at(
+                &binding.at,
+                format!("no command named {name}"),
+            )),
+            Some(command) if command.scope == Scope::Text => errors.push(ConfigError::at(
+                &binding.at,
+                format!("{name} edits text and cannot run in a panel"),
+            )),
+            Some(command) => {
+                panel.insert(binding.keys.clone(), command.name);
+            }
         }
     }
 }

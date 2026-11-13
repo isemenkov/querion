@@ -5,9 +5,9 @@ research, "Custom-Drawing UI Component Architecture".
 
 ## Compositor
 
-- A stack of layers; higher layers draw on top (the panes with their
-  status lines, the dashboard over them, then the minibuffer, then
-  popups and pickers).
+- A stack of layers; higher layers draw on top (the tab bar, the panes
+  with their status lines, the three docks, the dashboard over the
+  panes, then the minibuffer, then popups and pickers).
 - Each frame (`Compositor::frame`, since change 015): layout, then
   every component pushes the text lines it shows, all of them are
   shaped in one `TextSystem::shape_visible` call (a run names lines of
@@ -25,6 +25,27 @@ research, "Custom-Drawing UI Component Architecture".
   [039](../plans/changes/039-splits.md) the fill goes to `Panes`, which
   lays out the editor's [layout tree](editing-model.md#splits) inside
   it ([panes](#panes)).
+- Docks (change [080](../plans/changes/080-panels.md)): `Side(side, w)`
+  is a column at the left or right edge over the height the `Height`
+  ones leave (the earlier the further out), `Inner(h)` a height docked
+  at the bottom of the middle column between them (the later the
+  lower), and `Overlay` became `Overlay(Over)`: `Over::Panes` (the
+  fill: the dashboard) or `Over::Workspace` (everything above the
+  minibuffer: the picker and the popups, so they do not move when a
+  dock opens). Order: `Height` at the bottom over the full width,
+  then `Side`, then `Top` and `Inner` in the middle column, then
+  `Fill`. The tab bar names documents, so it sits over the middle
+  column only. With no dock open every area is as before.
+- Dock sizes: `Compositor::dock_sizes` gives each dock's list rows and
+  columns as drawn (0 rows when not drawn), passed to
+  `Editor::set_dock_size` before the viewports, so the editor stays in
+  cells. A side dock is `size × cell_width` plus its 1 px separator,
+  the bottom dock `(size + 1) × (line height + 4 px)` (the rows and
+  the header) plus its separator. On a window too small the panes keep
+  20 columns and 3 rows with their status line: the bottom dock
+  shrinks to its minimum first, then the right, then the left, then
+  they are not drawn in that order; the editor's sizes stay, so the
+  docks come back when the window grows.
 - Viewport size: `Compositor::viewports(editor, …)` gives every view a
   component shows with its whole lines and text columns (`Viewport {
   view, rows, columns }`, columns since change 039); the binary passes
@@ -256,7 +277,9 @@ of padding on each side of the label, a 1 px `separator` between
 tabs, the row on `status-background`. The focused view's document is
 on `background` with a 2 px `line-number-current` bar on its bottom
 edge; documents a view shows are in `status-foreground`, the rest in
-`status-inactive-foreground`. Tabs wider than the row start at the
+`status-inactive-foreground`, as is a panel's preview document (change
+080) until it turns ordinary. Since change 080 the bar spans the
+middle column between the side docks. Tabs wider than the row start at the
 first one that keeps the focused view's tab fully in view, with a
 `…` cell at an edge where tabs are hidden (`tab_bar::window`). Showing
 or hiding the bar changes the fill height, so the views' rows change
@@ -439,6 +462,13 @@ it costs no shaping and lands on the pixels shown.
   `Hit::None`, so a press between an edit and the next frame is
   dropped, not mapped through old rows.
 - `TabBar`: the tab or `…` under the x, else `Hit::None`.
+- `DockPane` (change 080), asked before the panes: `Hit::DockEdge {
+  side }` over a 6 px band centred on the separator (the 1 px line is
+  too thin to grab; the band reaches 3 px into the panes),
+  `Hit::PanelTab { side, panel }` over a tab of the header,
+  `Hit::Panel { side, row }` over a row, `row` from the first shown,
+  else `Hit::None` inside the dock. `Compositor::dock_cells_at(side,
+  point)` maps a drag of the edge to a size in cells, rounded.
 
 For a drag the binary asks again with the view it pressed on:
 `Compositor::text_at(view, point)` moves the point inside that view's
@@ -462,6 +492,7 @@ over a 4K frame of two panes costs about 6 µs (`glyph-bench`
 | `Popup` | Hover with diagnostics, the completion menu and its documentation, signature help, anchored at a document position (change 050) |
 | `TabBar` | One tab per open document over the panes (change 046); click shows, middle click closes (change 049) |
 | `DashboardBox` | The start dashboard over the panes: logo, version, menu, recent projects; hover selects, click runs (changes 053, 054) |
+| `DockPane` | One dock (left, right or bottom, change 080): a header row on `status-background` with a tab per panel (title and count, the active one on `panel-background`, with the tab bar's 2 px `line-number-current` bar while the dock has focus), or the filter line `/ query` with a bar caret while one is typed; under it the active panel's rows on `panel-background`: indentation by depth, chevron `▾`/`▸`, severity `●` in its color, the label (cut at the right with `…`), the detail dimmed in `status-inactive-foreground` as room allows, the right column right-aligned and never cut; the selected row on `selection` while the panel has focus, on `current-line` otherwise; filter matches in `picker-match`; a 1 px separator on the edge towards the panes |
 
 Splits are the editor's layout tree, drawn by `Panes` (change 039).
 
@@ -480,7 +511,8 @@ severities (`Theme::severity`, change 034), line numbers, the current
 line's number, mark signs, the scrollbar thumb unfocused and focused
 and its search hit ticks (change 046), the popup box and border, the
 markup heading, code and link colors and the active signature
-parameter (change 050), the explorer's directories (change 073), and
+parameter (change 050), the explorer's directories (change 073), the
+panel rows' background (`panel-background`, change 080), and
 `syntax`, highlight
 names to text colors. `Theme::syntax_color(name)` takes the longest
 dotted prefix the table has (`function.method`, else `function`);

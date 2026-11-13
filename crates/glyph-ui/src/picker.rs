@@ -10,7 +10,7 @@ use glyph_editor::{
 };
 use glyph_render::{ColorSpan, Layer, Rect, Rgba, TextRun, TextSystem};
 
-use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
+use crate::component::{Component, Frame, Over, Size, clipped, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
 use crate::lines::{Lines, Shaped};
 
@@ -432,7 +432,7 @@ fn number_cells(end: usize) -> usize {
 
 impl Component for Picker {
     fn size(&self, _editor: &Editor, _frame: &Frame<'_>) -> Size {
-        Size::Overlay
+        Size::Overlay(Over::Workspace)
     }
 
     fn hit(
@@ -969,7 +969,7 @@ fn cut_left(text: &str, cells: usize) -> (String, usize) {
 
 /// `text` in at most `cells` chars, cut at the right with `…`, and how
 /// many of its chars are kept.
-fn cut_right(text: &str, cells: usize) -> (String, usize) {
+pub(crate) fn cut_right(text: &str, cells: usize) -> (String, usize) {
     let len = text.chars().count();
     if len <= cells {
         return (text.to_owned(), len);

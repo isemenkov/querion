@@ -504,6 +504,8 @@ fn workspace(paths: &[&str]) -> Workspace {
         },
         focused: 0,
         marks: std::collections::BTreeMap::new(),
+        docks: glyph_editor::SavedDocks::default(),
+        focus_panel: None,
     }
 }
 

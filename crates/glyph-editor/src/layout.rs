@@ -178,6 +178,22 @@ impl Layout {
             .collect()
     }
 
+    /// The views touching the window's edge towards `direction`, in leaf
+    /// order.
+    #[must_use]
+    pub fn on_edge(&self, direction: Direction) -> Vec<ViewId> {
+        self.areas(Area::new(0, 0, UNIT, UNIT), Gaps::default())
+            .into_iter()
+            .filter(|(_, area)| match direction {
+                Direction::Left => area.x == 0,
+                Direction::Right => area.right() == UNIT,
+                Direction::Up => area.y == 0,
+                Direction::Down => area.bottom() == UNIT,
+            })
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     /// The leaf after `view`, the first after the last.
     #[must_use]
     pub fn next(&self, view: ViewId) -> Option<ViewId> {

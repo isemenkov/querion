@@ -4,6 +4,32 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.8] - 2026-11-13 (untagged)
+
+### Added
+
+- Panels and docks: a left, a right and a bottom dock beside the
+  views, each holding panels as tabs. `space [`, `space ]` and
+  `space -` show or hide them, `C-w h` / `C-w j` / `C-w l` at the
+  window's edge move into an open dock and back, `C-w >` / `C-w <` /
+  `C-w +` / `C-w -` resize the focused or last focused dock, and a drag
+  on a dock's edge resizes it. Open docks, their sizes and the
+  focused panel come back with the session.
+- The Problems panel (`space d`, `:problems`): every diagnostic of the
+  open files, grouped by file, live; moving the selection shows the
+  place, `ret` goes there.
+- The Locations panel (`space l`, `:locations`): `C-q` in the jumps,
+  marks and references-style pickers keeps the marked rows, else every
+  matched row; `] q` and `[ q` step through them and they follow
+  edits.
+- Panel keys in a `[panel]` keymap table (`j`, `k`, `g g`, `G`, `C-d`,
+  `C-u`, `l`, `h`, `ret`, `/` to filter, `tab`, `q`, `esc`); keys it
+  leaves unbound run only commands that do not edit text.
+- A `[panels]` table in `config.toml`: `left-size`, `right-size`,
+  `bottom-size`, `problems` and `locations` (the dock each panel is
+  in) and `preview-panel-selection`.
+- The `panel-background` color.
+
 ## [0.4.7] - 2026-11-13 (untagged)
 
 ### Added

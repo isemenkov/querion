@@ -1,9 +1,9 @@
 use std::ops::Range;
 
-use glyph_editor::{Editor, ViewId, cursor_position};
+use glyph_editor::{DockSide, Editor, ViewId, cursor_position};
 use glyph_render::{ImageId, Layer, Rect, Scene, ShapeStats, TextSystem};
 
-use crate::component::{Component, Frame, Options, Places, Size, Viewport};
+use crate::component::{Component, Frame, Options, Over, Places, Size, Viewport};
 use crate::hit::Hit;
 use crate::lines::{Lines, Shaped};
 use crate::theme::Theme;
@@ -262,6 +262,40 @@ impl Compositor {
             .find_map(|component| component.scrollbar_top(view, y, grab))
     }
 
+    /// Each dock's list rows and columns in this layout, 0 rows for one
+    /// not drawn, for `Editor::set_dock_size`.
+    #[must_use]
+    pub fn dock_sizes(
+        &self,
+        editor: &Editor,
+        text: &TextSystem,
+        input: FrameInput,
+    ) -> Vec<(DockSide, usize, usize)> {
+        let frame = frame_for(&self.theme, self.options, self.logo, text, input);
+        self.components
+            .iter()
+            .zip(self.layout(editor, &frame))
+            .filter_map(|(component, area)| component.dock_size(editor, area, &frame))
+            .collect()
+    }
+
+    /// The size in cells a drag of `side`'s edge to `point` asks for, as
+    /// the last frame drew the dock.
+    #[must_use]
+    pub fn dock_cells_at(
+        &self,
+        text: &TextSystem,
+        side: DockSide,
+        point: (f32, f32),
+    ) -> Option<u16> {
+        let (input, areas) = self.drawn.as_ref()?;
+        let frame = frame_for(&self.theme, self.options, self.logo, text, *input);
+        self.components
+            .iter()
+            .zip(areas)
+            .find_map(|(component, &area)| component.dock_cells(side, area, &frame, point))
+    }
+
     fn layout(&self, editor: &Editor, frame: &Frame<'_>) -> Vec<Rect> {
         let sizes: Vec<Size> = self
             .components
@@ -291,11 +325,15 @@ fn frame_for<'a>(
     }
 }
 
-/// Fixed-height components dock at the bottom, the later in the stack
-/// the lower, then `Top` ones at the top, the earlier the higher, in
-/// what the bottom ones leave; `Fill` ones share what is left between,
-/// and `Overlay` ones lie over that same area.
+/// Fixed-height components dock at the bottom over the whole width, the
+/// later in the stack the lower. `Side` columns take the height left at
+/// the left and right edges, the earlier the further out. In the middle
+/// column between them `Top` ones dock at the top, the earlier the
+/// higher, and `Inner` ones at the bottom, the later the lower; `Fill`
+/// ones and `Overlay(Panes)` share what is left, `Overlay(Workspace)`
+/// lies over everything above the fixed-height ones.
 pub(crate) fn layout((width, height): (f32, f32), sizes: &[Size]) -> Vec<Rect> {
+    let width = width.max(0.0);
     let mut bottom = height.max(0.0);
     let mut areas = vec![Rect::default(); sizes.len()];
     for (area, size) in areas.iter_mut().zip(sizes).rev() {
@@ -305,17 +343,43 @@ pub(crate) fn layout((width, height): (f32, f32), sizes: &[Size]) -> Vec<Rect> {
             *area = Rect::new(0.0, bottom, width, taken);
         }
     }
+    let workspace = Rect::new(0.0, 0.0, width, bottom);
+    let (mut left, mut right) = (0.0, width);
+    for (area, size) in areas.iter_mut().zip(sizes) {
+        if let Size::Side(side, wanted) = *size {
+            let taken = wanted.clamp(0.0, right - left);
+            if side == DockSide::Right {
+                right -= taken;
+                *area = Rect::new(right, 0.0, taken, bottom);
+            } else {
+                *area = Rect::new(left, 0.0, taken, bottom);
+                left += taken;
+            }
+        }
+    }
+    let middle = right - left;
     let mut top = 0.0;
     for (area, size) in areas.iter_mut().zip(sizes) {
         if let Size::Top(wanted) = *size {
             let taken = wanted.clamp(0.0, bottom - top);
-            *area = Rect::new(0.0, top, width, taken);
+            *area = Rect::new(left, top, middle, taken);
             top += taken;
         }
     }
+    for (area, size) in areas.iter_mut().zip(sizes).rev() {
+        if let Size::Inner(wanted) = *size {
+            let taken = wanted.clamp(0.0, bottom - top);
+            bottom -= taken;
+            *area = Rect::new(left, bottom, middle, taken);
+        }
+    }
     for (area, size) in areas.iter_mut().zip(sizes) {
-        if matches!(size, Size::Fill | Size::Overlay) {
-            *area = Rect::new(0.0, top, width, bottom - top);
+        match size {
+            Size::Fill | Size::Overlay(Over::Panes) => {
+                *area = Rect::new(left, top, middle, bottom - top);
+            }
+            Size::Overlay(Over::Workspace) => *area = workspace,
+            Size::Height(_) | Size::Top(_) | Size::Side(..) | Size::Inner(_) => {}
         }
     }
     areas
@@ -345,7 +409,7 @@ mod tests {
     fn overlays_lie_over_the_fill_and_take_nothing() {
         let areas = layout(
             (300.0, 200.0),
-            &[Size::Fill, Size::Height(20.0), Size::Overlay],
+            &[Size::Fill, Size::Height(20.0), Size::Overlay(Over::Panes)],
         );
         assert_eq!(
             areas,
@@ -366,7 +430,7 @@ mod tests {
                 Size::Fill,
                 Size::Top(0.0),
                 Size::Height(20.0),
-                Size::Overlay,
+                Size::Overlay(Over::Panes),
             ],
         );
         assert_eq!(
@@ -389,6 +453,52 @@ mod tests {
                 Rect::new(0.0, 0.0, 300.0, 10.0),
                 Rect::new(0.0, 10.0, 300.0, 0.0),
                 Rect::new(0.0, 10.0, 300.0, 20.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn side_docks_take_the_full_height_and_the_middle_holds_the_rest() {
+        let areas = layout(
+            (300.0, 200.0),
+            &[
+                Size::Top(20.0),
+                Size::Fill,
+                Size::Side(DockSide::Left, 50.0),
+                Size::Side(DockSide::Right, 40.0),
+                Size::Inner(30.0),
+                Size::Overlay(Over::Panes),
+                Size::Height(20.0),
+                Size::Overlay(Over::Workspace),
+            ],
+        );
+        assert_eq!(
+            areas,
+            [
+                Rect::new(50.0, 0.0, 210.0, 20.0),
+                Rect::new(50.0, 20.0, 210.0, 130.0),
+                Rect::new(0.0, 0.0, 50.0, 180.0),
+                Rect::new(260.0, 0.0, 40.0, 180.0),
+                Rect::new(50.0, 150.0, 210.0, 30.0),
+                Rect::new(50.0, 20.0, 210.0, 130.0),
+                Rect::new(0.0, 180.0, 300.0, 20.0),
+                Rect::new(0.0, 0.0, 300.0, 180.0),
+            ]
+        );
+        let narrow = layout(
+            (60.0, 100.0),
+            &[
+                Size::Side(DockSide::Left, 50.0),
+                Size::Side(DockSide::Right, 40.0),
+                Size::Fill,
+            ],
+        );
+        assert_eq!(
+            narrow,
+            [
+                Rect::new(0.0, 0.0, 50.0, 100.0),
+                Rect::new(50.0, 0.0, 10.0, 100.0),
+                Rect::new(50.0, 0.0, 0.0, 100.0),
             ]
         );
     }

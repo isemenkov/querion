@@ -3,7 +3,7 @@
 
 use glyph_core::{ChangeSet, Edit, Range, RopeSlice, Selection, Transaction};
 
-use crate::command::{Command, Context};
+use crate::command::{Command, Context, Scope};
 use crate::commands::{fit, snap_out};
 use crate::cursor;
 use crate::error::EditorError;
@@ -19,16 +19,19 @@ pub(crate) const BUILTIN: [Command; 3] = [
         name: "surround_add",
         doc: "Wrap each selection in the pair of the character typed next.",
         run: surround_add,
+        scope: Scope::Text,
     },
     Command {
         name: "surround_delete",
         doc: "Delete the pair of the character typed next around each selection.",
         run: surround_delete,
+        scope: Scope::Text,
     },
     Command {
         name: "surround_replace",
         doc: "Replace the pair of the character typed first around each selection with the pair of the one typed second.",
         run: surround_replace,
+        scope: Scope::Text,
     },
 ];
 

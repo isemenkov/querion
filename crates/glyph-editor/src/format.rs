@@ -10,7 +10,7 @@ use glyph_config::PATH_PLACEHOLDER;
 use glyph_core::ChangeSet;
 use glyph_core::position::LineCol;
 
-use crate::command::{Command, Context};
+use crate::command::{Command, Context, Scope};
 use crate::document::DocumentId;
 use crate::editor::Editor;
 use crate::error::EditorError;
@@ -23,11 +23,13 @@ pub(crate) const BUILTIN: [Command; 2] = [
         name: "format",
         doc: "Format the document with its language's formatter or its language server.",
         run: format,
+        scope: Scope::Text,
     },
     Command {
         name: "format_selections",
         doc: "Format each selected range through the language server.",
         run: format_selections,
+        scope: Scope::Text,
     },
 ];
 

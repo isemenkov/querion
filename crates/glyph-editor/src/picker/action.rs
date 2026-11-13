@@ -15,6 +15,9 @@ pub enum ActionId {
     RemoveJump,
     DeleteMark,
     ForgetProject,
+    /// Keep the marked rows, else every matched row, in the Locations
+    /// panel.
+    SendToList,
 }
 
 /// The rows an action applies to.
@@ -47,6 +50,7 @@ const C_V: Key = key(KeyCode::Char('v'), Modifiers::CTRL);
 const C_S: Key = key(KeyCode::Char('s'), Modifiers::CTRL);
 const A_D: Key = key(KeyCode::Char('d'), Modifiers::ALT);
 const A_W: Key = key(KeyCode::Char('w'), Modifiers::ALT);
+const C_Q: Key = key(KeyCode::Char('q'), Modifiers::CTRL);
 
 const fn action(key: Key, label: &'static str, id: ActionId, marks: Marks) -> Action {
     Action {
@@ -91,17 +95,21 @@ const BUFFERS: [Action; 5] = [
 
 const COMMANDS: [Action; 1] = [action(RET, "run", ActionId::Accept, Marks::One)];
 
-const JUMPS: [Action; 4] = [
+const SEND: Action = action(C_Q, "list", ActionId::SendToList, Marks::Many);
+
+const JUMPS: [Action; 5] = [
     action(RET, "go to", ActionId::Accept, Marks::One),
     SPLITS_ONE[0],
     SPLITS_ONE[1],
+    SEND,
     staying(A_D, "remove", ActionId::RemoveJump, Marks::Many),
 ];
 
-const MARKS: [Action; 4] = [
+const MARKS: [Action; 5] = [
     action(RET, "go to", ActionId::Accept, Marks::One),
     SPLITS_ONE[0],
     SPLITS_ONE[1],
+    SEND,
     staying(A_D, "delete", ActionId::DeleteMark, Marks::Many),
 ];
 
@@ -110,10 +118,11 @@ const PROJECTS: [Action; 2] = [
     staying(A_D, "forget", ActionId::ForgetProject, Marks::One),
 ];
 
-const LOCATIONS: [Action; 3] = [
+const LOCATIONS: [Action; 4] = [
     action(RET, "go to", ActionId::Accept, Marks::One),
     SPLITS_MANY[0],
     SPLITS_MANY[1],
+    SEND,
 ];
 
 const CODE_ACTIONS: [Action; 1] = [action(RET, "apply", ActionId::Accept, Marks::One)];
@@ -267,6 +276,18 @@ mod tests {
     }
 
     #[test]
+    fn only_place_kinds_send_to_the_list() {
+        let sending: Vec<bool> = kinds()
+            .iter()
+            .map(|kind| kind.action(C_Q).is_some())
+            .collect();
+        assert_eq!(
+            sending,
+            [false, false, false, true, true, false, true, false]
+        );
+    }
+
+    #[test]
     fn marks_and_previews_per_kind() {
         let marking: Vec<bool> = kinds().iter().map(PickerKind::marks).collect();
         assert_eq!(marking, [true, true, false, true, true, false, true, false]);
@@ -283,10 +304,10 @@ mod tests {
                 "ret open  C-v/C-s split  tab mark  A-p preview",
                 "ret show  C-v/C-s split  tab mark  A-d close  A-w save  A-p preview",
                 "ret run  A-p preview",
-                "ret go to  C-v/C-s split  tab mark  A-d remove  A-p preview",
-                "ret go to  C-v/C-s split  tab mark  A-d delete  A-p preview",
+                "ret go to  C-v/C-s split  tab mark  C-q list  A-d remove  A-p preview",
+                "ret go to  C-v/C-s split  tab mark  C-q list  A-d delete  A-p preview",
                 "ret open  A-d forget",
-                "ret go to  C-v/C-s split  tab mark  A-p preview",
+                "ret go to  C-v/C-s split  tab mark  C-q list  A-p preview",
                 "ret apply",
             ]
         );

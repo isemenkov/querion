@@ -16,11 +16,12 @@ use glyph_core::{
 };
 use glyph_syntax::{Grammar, HIGHLIGHT_LINE_LIMIT, Span, Syntax, Tree};
 
-use crate::command::{Command, Context, Invocation, Registry};
+use crate::command::{Command, Context, Invocation, Registry, Scope};
 use crate::commands::{self, Placement};
 use crate::cursor;
 use crate::dashboard::Shown;
 use crate::diagnostic::{self, Diagnostic};
+use crate::dock::Docks;
 use crate::document::{
     Document, DocumentId, Encoding, FileText, WHOLE_FILE_LIMIT, detect_line_ending,
 };
@@ -31,10 +32,13 @@ use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::jump::{self, Marks, Spot, Where};
 use crate::keymap::Keymap;
 use crate::layout::{Axis, Direction, Layout};
+use crate::locations::Locations;
 use crate::mode::Mode;
 use crate::mouse::Drag;
 use crate::navigate::Asks;
 use crate::pairs;
+use crate::panel::{Panel, PanelId, PanelKind};
+use crate::panels::PanelSettings;
 use crate::picker::Picker;
 use crate::pickers::PickerState;
 use crate::popup::Popups;
@@ -220,6 +224,29 @@ pub struct Editor {
     highlighted: RefCell<Option<Highlighted>>,
     next_document: u32,
     pub(crate) next_view: u32,
+    pub(crate) docks: Docks,
+    pub(crate) panels: BTreeMap<PanelId, Panel>,
+    /// The panel with the keys; `None` while a view has them.
+    pub(crate) panel_focus: Option<PanelId>,
+    pub(crate) panel_settings: PanelSettings,
+    /// Raised whenever a document's diagnostics or the open documents
+    /// change, for the Problems panel.
+    pub(crate) diagnostics_serial: u64,
+    pub(crate) problems_built: u64,
+    /// Each document's Problems group, with the diagnostics stamp and the
+    /// path it was built for.
+    pub(crate) problem_cache:
+        BTreeMap<DocumentId, (u64, Option<PathBuf>, Arc<crate::panel::Group>)>,
+    pub(crate) locations: Locations,
+    pub(crate) locations_built: u64,
+    /// The document a panel's preview opened, until it turns ordinary.
+    pub(crate) preview_document: Option<DocumentId>,
+    /// The file a panel's preview asked to open.
+    pub(crate) preview_path: Option<PathBuf>,
+    /// Set while a panel's preview shows a place.
+    pub(crate) previewing: bool,
+    /// Where the view was before a panel's preview moved it.
+    pub(crate) preview_origin: Option<Spot>,
 }
 
 impl Default for Editor {
@@ -295,7 +322,30 @@ impl Editor {
             highlighted: RefCell::new(None),
             next_document: 1,
             next_view: 1,
+            docks: Docks::default(),
+            panels: PanelKind::ALL
+                .into_iter()
+                .zip(0..)
+                .map(|(kind, n)| (PanelId(n), Panel::new(PanelId(n), kind)))
+                .collect(),
+            panel_focus: None,
+            panel_settings: PanelSettings::default(),
+            diagnostics_serial: 0,
+            problems_built: 0,
+            problem_cache: BTreeMap::new(),
+            locations: Locations::default(),
+            locations_built: 0,
+            preview_document: None,
+            preview_path: None,
+            previewing: false,
+            preview_origin: None,
         }
+        .with_panels_placed()
+    }
+
+    fn with_panels_placed(mut self) -> Self {
+        self.place_panels();
+        self
     }
 
     /// `new` with the built-in commands registered.
@@ -403,6 +453,11 @@ impl Editor {
         let landing = self.pending_jump.take_if(|pending| {
             place == Place::Focused && pending.view == focused && pending.path == path
         });
+        let previewed = place == Place::Focused
+            && self
+                .preview_path
+                .take_if(|wanted| *wanted == path)
+                .is_some();
         let id = DocumentId(self.next_document);
         self.next_document += 1;
         self.documents
@@ -419,14 +474,32 @@ impl Editor {
             self.fill_restored(id);
             return id;
         }
-        if let Err(err) = self.show_at(id, place, landing.is_none()) {
+        self.previewing = previewed;
+        let shown = self.show_at(id, place, landing.is_none());
+        self.previewing = false;
+        if let Err(err) = shown {
             self.set_message(err.to_string());
+        }
+        if previewed {
+            self.replace_preview(id);
         }
         if let Some(landing) = landing {
             let selection = landing.landing(self.documents[&id].rope.slice(..));
             self.land_spot(self.focused, &selection);
         }
         id
+    }
+
+    /// Makes `id` the preview document; the one before it closes unless
+    /// it is modified or another view shows it.
+    fn replace_preview(&mut self, id: DocumentId) {
+        let Some(old) = self.preview_document.replace(id) else {
+            return;
+        };
+        let shown = self.views.values().any(|view| view.document == old);
+        if old != id && !shown {
+            self.close_buffer_of(old, false).ok();
+        }
     }
 
     /// `show_document` at `place`: in a new view split off `from` (the
@@ -564,6 +637,8 @@ impl Editor {
             doc.synced = None;
             doc.diagnostics.clear();
             self.requests.push(Request::DidClose { document: id });
+            self.diagnostics_serial += 1;
+            doc.diagnostics_stamp = self.diagnostics_serial;
         }
     }
 
@@ -579,6 +654,24 @@ impl Editor {
             view.jumps.retain_map(|spot| spot.close(id, path, text));
         }
         self.marks.retain_map(|spot| spot.close(id, path, text));
+        let before = self.locations.places.len();
+        let mut touched = false;
+        self.locations.places = std::mem::take(&mut self.locations.places)
+            .into_iter()
+            .filter_map(|mut place| {
+                touched |= place.spot.at == Where::Open(id);
+                place.spot = place.spot.close(id, path, text)?;
+                Some(place)
+            })
+            .collect();
+        if touched || self.locations.places.len() != before {
+            self.locations.current = None;
+            self.locations.touched();
+        }
+        if self.preview_document == Some(id) {
+            self.preview_document = None;
+        }
+        self.diagnostics_serial += 1;
     }
 
     /// Points the spots on the document's path at it again.
@@ -587,6 +680,7 @@ impl Editor {
             documents,
             views,
             marks,
+            locations,
             ..
         } = self;
         let Some(doc) = documents.get(&id) else {
@@ -599,10 +693,13 @@ impl Editor {
         let spots = views
             .values_mut()
             .flat_map(|view| view.jumps.spots_mut())
-            .chain(marks.spots_mut());
+            .chain(marks.spots_mut())
+            .chain(locations.spots_mut());
         for spot in spots {
             spot.reopen(path, id, text);
         }
+        locations.touched();
+        self.diagnostics_serial += 1;
     }
 
     /// Moves the spots on the document through `changes` to its text.
@@ -624,6 +721,14 @@ impl Editor {
             .chain(self.marks.spots_mut());
         for spot in spots {
             spot.map(document, changes);
+        }
+        let mut touched = false;
+        for spot in self.locations.spots_mut() {
+            touched |= spot.at == Where::Open(document);
+            spot.map(document, changes);
+        }
+        if touched {
+            self.locations.touched();
         }
     }
 
@@ -784,9 +889,12 @@ impl Editor {
         document: DocumentId,
         mut items: Vec<Diagnostic>,
     ) -> Result<(), EditorError> {
+        let stamp = self.diagnostics_serial + 1;
         let doc = self.document_mut(document)?;
         diagnostic::settle(&mut items, doc.rope.len_chars());
         doc.diagnostics = items;
+        doc.diagnostics_stamp = stamp;
+        self.diagnostics_serial = stamp;
         Ok(())
     }
 
@@ -917,6 +1025,9 @@ impl Editor {
     /// first. The document shown before stays open unless it has no path,
     /// is unmodified and no other view shows it.
     fn show(&mut self, id: DocumentId, push: bool) {
+        if !self.previewing && self.preview_document == Some(id) {
+            self.preview_document = None;
+        }
         self.seal_focused();
         self.restoring.forget(self.focused);
         if let Some(doc) = self.documents.get_mut(&id) {
@@ -1869,6 +1980,10 @@ impl Editor {
     /// `UnknownView`.
     pub fn focus(&mut self, id: ViewId) -> Result<(), EditorError> {
         self.view(id)?;
+        if self.panel_focus.take().is_some() {
+            self.preview_origin = None;
+            self.pending.clear();
+        }
         if id != self.focused {
             self.seal_focused();
             self.focused = id;
@@ -1883,6 +1998,10 @@ impl Editor {
     /// sharing the longest edge with it, the topmost or leftmost on a tie.
     /// Nothing without one.
     pub fn focus_direction(&mut self, direction: Direction) {
+        if let Some(panel) = self.panel_focus {
+            self.panel_direction(panel, direction);
+            return;
+        }
         let mut best: Option<(ViewId, u64, u32)> = None;
         for (id, overlap) in self.layout.candidates(self.focused, direction) {
             let at = self.views.get(&id).map_or(0, |view| view.focused_at);
@@ -1896,11 +2015,18 @@ impl Editor {
         if let Some((id, _, _)) = best {
             self.focus(id).ok();
             self.settle_view(id);
+        } else if let Some(panel) = self.dock_towards(direction) {
+            self.focus_panel(panel);
         }
     }
 
-    /// Focuses the view after the focused one in layout order, wrapping.
+    /// Focuses the view after the focused one in layout order, wrapping;
+    /// from a panel, the last focused view.
     pub fn focus_next(&mut self) {
+        if self.panel_focus.is_some() {
+            self.leave_panel();
+            return;
+        }
         if let Some(id) = self.layout.next(self.focused) {
             self.focus(id).ok();
             self.settle_view(id);
@@ -2001,6 +2127,7 @@ impl Editor {
             return waiting.hold(Held::Key(press.clone(), now));
         }
         let result = self.dispatch_key(press, now);
+        self.settle_panels();
         self.settle_dashboard();
         self.settle_popups();
         self.offer_primary();
@@ -2034,6 +2161,10 @@ impl Editor {
                     Ok(())
                 }
             };
+        }
+        if self.panel_focus.is_some() {
+            self.close_popups();
+            return self.panel_key(press, now);
         }
         if self.pending.is_empty()
             && let Some(result) = self.popup_key(press, now)
@@ -2101,6 +2232,9 @@ impl Editor {
             let v = self.view(view)?;
             (v.document, v.selection.clone())
         };
+        if self.preview_document == Some(document) {
+            self.preview_document = None;
+        }
         let doc = self.writable(document)?;
         let fix = keep_breaks(&doc.rope, tx.changes(), doc.line_ending.as_str())
             .map_err(HistoryError::from)?;
@@ -2217,6 +2351,9 @@ impl Editor {
             let rest = &command.name[EXPERIMENTAL_PREFIX.len()..];
             let experiment = self.experiments.of_command(command.name).unwrap_or(rest);
             return Err(EditorError::ExperimentOff(experiment.to_owned()));
+        }
+        if command.scope == Scope::Text {
+            self.leave_panel();
         }
         let result = (command.run)(&mut Context::new(self, Some(command.name), invocation));
         self.after_command(result)
@@ -3153,6 +3290,7 @@ mod tests {
                 name,
                 doc: "Test command.",
                 run,
+                scope: Scope::Text,
             };
             assert_eq!(editor.register(command), Ok(()));
         }
@@ -3584,6 +3722,7 @@ mod tests {
             name: "check",
             doc: "Checks the context.",
             run: check,
+            scope: Scope::Text,
         };
         assert_eq!(editor.register(command), Ok(()));
         assert_eq!(editor.run("check", Invocation::new(Instant::now())), Ok(()));
@@ -3606,6 +3745,7 @@ mod tests {
                 name,
                 doc: "Test command.",
                 run,
+                scope: Scope::Text,
             };
             assert_eq!(editor.register(command), Ok(()));
         }

@@ -423,11 +423,29 @@ Hits and edge drag, cursor shapes, `[panels]` config, default keys,
 
 | Planned | Implemented | Why |
 |---|---|---|
+| `Editor::focus()` returns `Focus` | `Editor::focused_on() -> Focus`; `focus(id)` stays the setter | `focus(id)` already sets the focused view in many places; a getter of the same name was not possible |
+| Files as listed | Also `glyph-editor/src/panels.rs` (the editor's dock, focus, panel key and preview methods, the commands, `PanelSettings`), `glyph-bench/benches/panels.rs`, `glyph/src/mouse.rs` (`Held::Edge`, pointer `Shape`), `glyph-config` `PanelDock`, `Panels`, `UserPanels` and the size types | Keeps `editor.rs` from growing further; the config types follow the other tables |
+| Rows as `Row` data | `PanelList::shown()` builds `PanelRow`s for the rows in view only; groups are `Arc`s; each document's Problems group is cached and built again only when its diagnostics (a stamp per document) or path change | The first build took 73 ms for 10 000 diagnostics in 200 files against the 2 ms budget; now about 0.3 ms |
+| Grapheme columns | An ASCII fast path (`column_in_line`): the byte and char spans agree, so columns are counted in chars | `cursor::grapheme_column` per diagnostic was most of the rebuild |
+| Bench with three docks open | `frame_4k_docks` opens the left (Problems) and bottom (Locations) docks | Only two panels exist; a dock without one is never drawn. Medians 907 → 980 µs and 912 → 891 µs in two runs, within 10 % |
+| A text command never runs from a panel | Keys never reach one; a text command run by name (the palette) returns focus to the view first | The palette is a global command; running its choice on the view the user just left is what `:` from a panel does too |
+| Focus into a panel | Entering a panel ends insert and select mode, the cursors settled | A panel has no insert mode; the property test found the cursor left in insert shape |
+| Session docks | The kinds placed per dock are saved; restoring follows `[panels]` for placement, sets open and size, and the active panel only where that kind is placed now | Placement is config; a saved placement would override the user's config |
+| `[panels]` sizes | `set_panel_settings` applies a size only when the config's value changed | So a size from the session wins at start, as the plan's session rule needs |
+| `ret` pushes a jump | The jump is where the view was before the preview moved it | Pushing the previewed place would make `C-o` go nowhere |
+| Locations in closed files | Keep the line text sent with the picker row as their label | A closed file has no text to read the line from |
+| Empty dock toggle | Says `no panels in the left dock` | A toggle that shows nothing needs a reason |
+| 073's deferral row points at 080 | Change 073 landed before this one; only its deferral table got a row | A landed plan is a record |
+| Version 0.3.8 | 0.4.8 | The next free patch when this landed |
 
 ## Status
 
 Planned. Amended 2026-11-13 for change 081: `C-q` is an action on
 marked rows (else every matched row), panel filters rank 081 items.
+Implemented 2026-11-13 as 0.4.8 (untagged). Tests (1871), doc tests
+and `cargo deny` pass; `make ci` fails at clippy on lints in change
+074's code (`file_ops.rs`, `glyph-lsp` client tests), which this
+change does not touch, so not landed. Not tried on Locus yet.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

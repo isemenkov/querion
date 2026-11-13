@@ -132,6 +132,8 @@ pub struct Document {
     pub(crate) features: Option<ServerFeatures>,
     /// Sorted by start.
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// The editor's diagnostics counter when they were set last.
+    pub(crate) diagnostics_stamp: u64,
     /// The `name` of the language picked for the path.
     pub(crate) language: Option<String>,
     /// The selection and top line of the view that showed the document
@@ -161,6 +163,7 @@ impl Document {
             synced: None,
             features: None,
             diagnostics: Vec::new(),
+            diagnostics_stamp: 0,
             language: None,
             left: None,
             rope,

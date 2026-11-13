@@ -5,7 +5,7 @@ use std::sync::Arc;
 use glyph_core::search::{self as core_search, Query};
 use glyph_core::{Assoc, ChangeSet, Operation, Range, RopeSlice, Selection, Transaction};
 
-use crate::command::{Command, Context};
+use crate::command::{Command, Context, Scope};
 use crate::commands;
 use crate::document::DocumentId;
 use crate::error::EditorError;
@@ -26,51 +26,61 @@ pub(crate) const BUILTIN: [Command; 10] = [
         name: "search",
         doc: "Search for a regex after the selection.",
         run: search,
+        scope: Scope::Text,
     },
     Command {
         name: "rsearch",
         doc: "Search for a regex before the selection.",
         run: rsearch,
+        scope: Scope::Text,
     },
     Command {
         name: "search_next",
         doc: "Select the next match of the last search; in select mode add it.",
         run: search_next,
+        scope: Scope::Text,
     },
     Command {
         name: "search_prev",
         doc: "Select the previous match of the last search; in select mode add it.",
         run: search_prev,
+        scope: Scope::Text,
     },
     Command {
         name: "search_selection_detect_word_boundaries",
         doc: "Search for the selected texts, as whole words where they are words.",
         run: search_selection_detect_word_boundaries,
+        scope: Scope::Text,
     },
     Command {
         name: "search_selection",
         doc: "Search for the selected texts.",
         run: search_selection,
+        scope: Scope::Text,
     },
     Command {
         name: "select_regex",
         doc: "Select the matches of a regex inside each selection.",
         run: select_regex,
+        scope: Scope::Text,
     },
     Command {
         name: "split_selection",
         doc: "Split each selection on the matches of a regex.",
         run: split_selection,
+        scope: Scope::Text,
     },
     Command {
         name: "keep_selections",
         doc: "Keep the selections that match a regex.",
         run: keep_selections,
+        scope: Scope::Text,
     },
     Command {
         name: "remove_selections",
         doc: "Drop the selections that match a regex.",
         run: remove_selections,
+        scope: Scope::Text,
     },
 ];
 

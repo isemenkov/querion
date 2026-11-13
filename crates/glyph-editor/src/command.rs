@@ -18,6 +18,17 @@ pub struct Command {
     pub name: &'static str,
     pub doc: &'static str,
     pub run: fn(&mut Context<'_>) -> Result<(), EditorError>,
+    pub scope: Scope,
+}
+
+/// Where a command may run from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// Anywhere, a panel included: pickers, the palette, docks, view
+    /// moves, the `:` line, saving.
+    Global,
+    /// Only from a view: editing, motions and what acts on the text.
+    Text,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -301,6 +312,7 @@ mod tests {
             name,
             doc: "Does nothing.",
             run: noop,
+            scope: Scope::Text,
         }
     }
 

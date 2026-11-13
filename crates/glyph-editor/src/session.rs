@@ -13,11 +13,13 @@ use glyph_core::{Range, Rope, Selection};
 use serde::{Deserialize, Serialize};
 
 use crate::cursor;
+use crate::dock::DockSide;
 use crate::document::DocumentId;
 use crate::editor::Editor;
 use crate::frecency::{self, Visit};
 use crate::jump::{self, JumpList, Spot, Where};
 use crate::layout::{Axis, Layout, Shape};
+use crate::panel::{Panel, PanelId, PanelKind};
 use crate::path_text;
 use crate::prompt::HISTORY_LEN;
 use crate::register::DEFAULT_REGISTER;
@@ -81,6 +83,46 @@ pub struct Workspace {
     /// The focused view's index in leaf order.
     pub focused: usize,
     pub marks: BTreeMap<char, SavedSpot>,
+    #[serde(default)]
+    pub docks: SavedDocks,
+    /// The panel that had the keys, if one did.
+    #[serde(default)]
+    pub focus_panel: Option<SavedPanel>,
+}
+
+/// The three docks as they were left.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct SavedDocks {
+    #[serde(default)]
+    pub left: SavedDock,
+    #[serde(default)]
+    pub right: SavedDock,
+    #[serde(default)]
+    pub bottom: SavedDock,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct SavedDock {
+    #[serde(default)]
+    pub open: bool,
+    /// In cells; `None` keeps the configured size.
+    #[serde(default)]
+    pub size: Option<u16>,
+    /// The kind of the panel shown.
+    #[serde(default)]
+    pub active: Option<String>,
+    /// The kinds of the panels placed there, in tab order.
+    #[serde(default)]
+    pub panels: Vec<String>,
+}
+
+/// A panel by its kind's name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct SavedPanel {
+    pub kind: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -459,7 +501,69 @@ impl Editor {
             layout: saved_layout(layout.shape(), &mut saved),
             focused,
             marks,
+            docks: self.saved_docks(),
+            focus_panel: self
+                .panel_focus
+                .and_then(|id| self.panels.get(&id))
+                .map(|panel| SavedPanel {
+                    kind: panel.kind().name().to_owned(),
+                }),
         })
+    }
+
+    fn saved_docks(&self) -> SavedDocks {
+        let saved = |side: DockSide| {
+            let dock = self.docks.get(side);
+            let kind = |id: &PanelId| self.panels.get(id).map(|p| p.kind().name().to_owned());
+            SavedDock {
+                open: dock.is_open(),
+                size: Some(dock.size()),
+                active: dock.active().as_ref().and_then(kind),
+                panels: dock.panels().iter().filter_map(kind).collect(),
+            }
+        };
+        SavedDocks {
+            left: saved(DockSide::Left),
+            right: saved(DockSide::Right),
+            bottom: saved(DockSide::Bottom),
+        }
+    }
+
+    /// The docks as saved: open, sizes and the panel shown where that
+    /// panel is placed now; the saved panel focused when its dock is
+    /// open.
+    fn restore_docks(&mut self, docks: &SavedDocks, focus: Option<&SavedPanel>) {
+        for (side, saved) in [
+            (DockSide::Left, &docks.left),
+            (DockSide::Right, &docks.right),
+            (DockSide::Bottom, &docks.bottom),
+        ] {
+            if let Some(size) = saved.size {
+                self.docks.resize(side, size);
+            }
+            let active = saved
+                .active
+                .as_deref()
+                .and_then(PanelKind::named)
+                .and_then(|kind| self.panel_of(kind))
+                .map(Panel::id)
+                .filter(|&id| self.docks.side_of(id) == Some(side));
+            let dock = self.docks.get_mut(side);
+            dock.open = saved.open;
+            if active.is_some() {
+                dock.active = active;
+            }
+        }
+        let panel = focus
+            .and_then(|saved| PanelKind::named(&saved.kind))
+            .and_then(|kind| self.panel_of(kind))
+            .map(Panel::id);
+        if let Some(id) = panel
+            && let Some(side) = self.docks.side_of(id)
+            && self.docks.get(side).is_open()
+        {
+            self.focus_panel(id);
+        }
     }
 
     fn saved_view(&self, id: ViewId, view: &View) -> Option<SavedView> {
@@ -563,6 +667,7 @@ impl Editor {
         for (name, spot) in workspace.marks {
             self.marks.set(name, closed_spot(spot)).ok();
         }
+        self.restore_docks(&workspace.docks, workspace.focus_panel.as_ref());
         for path in restoring.waiting.keys() {
             self.requests.push(Request::Open {
                 path: path.clone(),
@@ -752,6 +857,19 @@ mod tests {
             },
             focused: 2,
             marks: BTreeMap::from([('a', spot)]),
+            docks: SavedDocks {
+                left: SavedDock::default(),
+                right: SavedDock {
+                    open: true,
+                    size: Some(50),
+                    active: Some("problems".to_owned()),
+                    panels: vec!["problems".to_owned()],
+                },
+                bottom: SavedDock::default(),
+            },
+            focus_panel: Some(SavedPanel {
+                kind: "problems".to_owned(),
+            }),
         }
     }
 

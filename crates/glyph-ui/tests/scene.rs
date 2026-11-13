@@ -1276,3 +1276,98 @@ fn the_explorer_asks_before_trashing_in_the_hint_row() {
     assert!(layer.contains("y / n"), "{layer}");
     assert_snapshot!(layer);
 }
+
+fn problems(case: &mut Case) {
+    let doc = case.editor.focused_view().document();
+    let diagnostic = |start, end, severity, message: &str| Diagnostic {
+        start,
+        end,
+        severity,
+        message: message.to_owned(),
+        source: Some("rustc".to_owned()),
+        code: Some("E0425".to_owned()),
+    };
+    case.editor
+        .set_diagnostics(
+            doc,
+            vec![
+                diagnostic(3, 7, Severity::Warning, "function `main` is never used"),
+                diagnostic(
+                    16,
+                    20,
+                    Severity::Error,
+                    "cannot find function `body` in this scope",
+                ),
+            ],
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    case.editor.settle_panels();
+}
+
+fn left_problems() -> Case {
+    let mut case = Case::sized(CODE, Some("main.rs"), (640.0, 240.0));
+    case.editor.set_panel_settings(glyph_editor::PanelSettings {
+        problems: glyph_editor::DockSide::Left,
+        ..glyph_editor::PanelSettings::default()
+    });
+    problems(&mut case);
+    case.with_docks()
+}
+
+#[test]
+fn a_left_dock_shows_problems_grouped_by_file() {
+    let mut case = left_problems().keys("space [ j");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn an_unfocused_dock_draws_its_selection_as_the_current_line() {
+    let mut case = left_problems().keys("space [ esc");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn the_bottom_dock_has_a_tab_per_panel() {
+    let mut case = Case::sized(CODE, Some("main.rs"), (640.0, 360.0));
+    problems(&mut case);
+    let mut case = case.with_docks().keys("space -");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn the_filter_line_takes_the_header_with_a_caret() {
+    let mut case = left_problems().keys("space [ / b o d");
+    assert_snapshot!(case.snapshot(true));
+    assert!(case.caret().is_some());
+}
+
+#[test]
+fn long_labels_are_cut_and_positions_kept() {
+    let mut case = Case::sized(CODE, Some("main.rs"), (420.0, 240.0));
+    case.editor.set_panel_settings(glyph_editor::PanelSettings {
+        problems: glyph_editor::DockSide::Left,
+        left_size: 24,
+        ..glyph_editor::PanelSettings::default()
+    });
+    problems(&mut case);
+    let mut case = case.with_docks().keys("space [");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn a_narrow_window_hides_the_docks() {
+    let mut case = Case::sized(CODE, Some("main.rs"), (240.0, 200.0));
+    case.editor.set_panel_settings(glyph_editor::PanelSettings {
+        problems: glyph_editor::DockSide::Left,
+        ..glyph_editor::PanelSettings::default()
+    });
+    let mut case = case.with_docks().keys("space [");
+    assert_snapshot!(case.snapshot(true));
+    let left = case.editor.docks().get(glyph_editor::DockSide::Left);
+    assert!(left.is_open());
+    assert_eq!(left.drawn().map(|(rows, _)| rows), Some(0));
+    assert!(matches!(
+        case.editor.focused_on(),
+        glyph_editor::Focus::View(_)
+    ));
+}

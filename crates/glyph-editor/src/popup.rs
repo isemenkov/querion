@@ -12,7 +12,7 @@ use glyph_core::grapheme::snap_to_grapheme_next;
 use glyph_core::position::Encoding as PositionEncoding;
 use glyph_core::{Assoc, ChangeSet, Operation, Range, Transaction};
 
-use crate::command::{Command, Context};
+use crate::command::{Command, Context, Scope};
 use crate::commands;
 use crate::completion::{self, CompletionItem, is_word, word_start};
 use crate::cursor;
@@ -33,16 +33,19 @@ pub(crate) const BUILTIN: [Command; 3] = [
         name: "hover",
         doc: "Show the diagnostics and the language server's documentation under the cursor.",
         run: hover,
+        scope: Scope::Text,
     },
     Command {
         name: "completion",
         doc: "Ask the language server for completions at the cursor. Insert mode only.",
         run: completion,
+        scope: Scope::Text,
     },
     Command {
         name: "signature_help",
         doc: "Show the signature of the call around the cursor. Insert mode only.",
         run: signature_help,
+        scope: Scope::Text,
     },
 ];
 

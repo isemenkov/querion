@@ -6,13 +6,14 @@ use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{KeyCode, KeySequence, Languages};
 use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
+use glyph_editor::DockSide;
 use glyph_editor::{
     Editor, FileText, HIT_CAP, KeyPress, Keymap, Mode, Place, RecentProjects, Request, ViewId,
 };
 use glyph_render::{ImageId, Quad, Rect, Rgba, Scene, ShapedLine, TextSettings, TextSystem};
 use glyph_ui::{
-    Compositor, DashboardBox, FrameInput, Hit, Minibuffer, Options, Panes, Picker, Popup, TabBar,
-    Theme, Viewport,
+    Compositor, DashboardBox, DockPane, FrameInput, Hit, Minibuffer, Options, Panes, Picker, Popup,
+    TabBar, Theme, Viewport,
 };
 
 pub(crate) const SIZE: (f32, f32) = (400.0, 200.0);
@@ -152,6 +153,7 @@ impl Case {
     /// Gives every view the size the layout has for it, as the binary does
     /// before each frame.
     pub(crate) fn resize(&mut self) {
+        self.dock_sizes();
         let (viewports, _) = self.viewports();
         for Viewport {
             view,
@@ -170,6 +172,25 @@ impl Case {
         self.editor
             .set_selection(view, selection)
             .unwrap_or_else(|err| panic!("{err}"));
+        self
+    }
+
+    fn dock_sizes(&mut self) {
+        let input = FrameInput {
+            size: self.size,
+            cursor_visible: true,
+        };
+        for (side, rows, columns) in self.compositor.dock_sizes(&self.editor, &self.text, input) {
+            self.editor.set_dock_size(side, rows, columns);
+        }
+    }
+
+    /// Adds the three docks, as the binary does.
+    pub(crate) fn with_docks(mut self) -> Self {
+        for side in [DockSide::Left, DockSide::Right, DockSide::Bottom] {
+            self.compositor.push(Box::new(DockPane::new(side)));
+        }
+        self.resize();
         self
     }
 
@@ -295,6 +316,7 @@ impl Case {
     }
 
     pub(crate) fn scene(&mut self, cursor_visible: bool) -> Scene {
+        self.dock_sizes();
         let input = FrameInput {
             size: self.size,
             cursor_visible,
