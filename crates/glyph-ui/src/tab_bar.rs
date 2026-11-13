@@ -9,6 +9,7 @@ use glyph_render::{Layer, Rect, Rgba, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Size, TabBarMode, is_empty, push_clipped};
 use crate::hit::{Hit, Side, contains};
+use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 
 const PADDING_Y: f32 = 2.0;
@@ -21,7 +22,8 @@ const MORE: &str = "…";
 
 /// One row over the panes with a tab per document of `Editor::tabs`:
 /// the file name, with the parent directories that tell same-name files
-/// apart, `[+]` when modified. The focused view's document is on the
+/// apart, the modified icon (`[+]` with icons off) when modified. The
+/// focused view's document is on the
 /// text background with a bar under it, documents another view shows
 /// are bright, the rest dim. Tabs wider than the row start at the first
 /// one that keeps the focused view's fully in view, with `…` at an edge
@@ -55,9 +57,9 @@ impl TabBar {
         }
     }
 
-    /// The tab labels in tab order.
+    /// The tab labels in tab order, marks as icons with `icons`.
     #[must_use]
-    pub fn labels(editor: &Editor, tabs: &[DocumentId]) -> Vec<String> {
+    pub fn labels(editor: &Editor, tabs: &[DocumentId], icons: bool) -> Vec<String> {
         let documents: Vec<_> = tabs
             .iter()
             .filter_map(|&id| editor.document(id).ok())
@@ -69,7 +71,7 @@ impl TabBar {
             .map(|(name, doc)| {
                 let name = cut_left(&name, LABEL_CELLS);
                 if doc.is_modified() {
-                    format!("{name} [+]")
+                    format!("{name} {}", Icon::Modified.show(icons))
                 } else {
                     name
                 }
@@ -197,12 +199,15 @@ impl Component for TabBar {
         }
     }
 
-    fn lines(&self, editor: &Editor, area: Rect, _frame: &Frame<'_>, lines: &mut Lines) {
+    fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
         if is_empty(area) {
             return;
         }
         let tabs = editor.tabs();
-        for (n, label) in Self::labels(editor, &tabs).iter().enumerate() {
+        for (n, label) in Self::labels(editor, &tabs, frame.options.icons)
+            .iter()
+            .enumerate()
+        {
             lines.push(n, label);
         }
         lines.push(tabs.len(), MORE);

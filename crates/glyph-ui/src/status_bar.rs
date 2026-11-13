@@ -5,13 +5,14 @@ use glyph_editor::{
 use glyph_render::{Layer, Rect, TextRun};
 
 use crate::component::{Component, Frame, Size, is_empty, push_clipped};
+use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 
 const PADDING: (f32, f32) = (8.0, 2.0);
 
 /// One view's status line, the row at the bottom of its pane. For the
-/// focused view: mode, file, `[+]` when modified and `[RO]` when
-/// read-only on the left; error and warning counts (`E2 W1`), pending
+/// focused view: mode, file, the modified and read-only icons (`[+]` and
+/// `[RO]` with icons off) on the left; error and warning counts (`E2 W1`), pending
 /// keys, the search hit count (`3/12` on a hit, `12` off one, `100000+`
 /// when capped, `…` while stale), the primary range and the range count
 /// (`2/5`) when there is more than one range, cursor position, the
@@ -34,9 +35,10 @@ impl StatusBar {
         line_height + 2.0 * PADDING.1
     }
 
-    /// The left and the right text; empty for a view that does not exist.
+    /// The left and the right text, marks as icons with `icons`; empty
+    /// for a view that does not exist.
     #[must_use]
-    pub fn texts(editor: &Editor, id: ViewId) -> (String, String) {
+    pub fn texts(editor: &Editor, id: ViewId, icons: bool) -> (String, String) {
         let Some((view, document)) = editor
             .view(id)
             .ok()
@@ -51,11 +53,14 @@ impl StatusBar {
         let line = text.char_to_line(pos) + 1;
         let column = grapheme_column(text, pos) + 1;
         let mut marks = String::new();
-        if document.is_modified() {
-            marks.push_str(" [+]");
-        }
-        if document.read_only().is_some() {
-            marks.push_str(" [RO]");
+        for (icon, shown) in [
+            (Icon::Modified, document.is_modified()),
+            (Icon::ReadOnly, document.read_only().is_some()),
+        ] {
+            if shown {
+                marks.push(' ');
+                marks.push_str(icon.show(icons));
+            }
         }
         if editor.focused() != id {
             return (format!("{file}{marks}"), format!("{line}:{column}"));
@@ -134,11 +139,11 @@ impl Component for StatusBar {
         Size::Height(Self::height(frame.line_height))
     }
 
-    fn lines(&self, editor: &Editor, area: Rect, _frame: &Frame<'_>, lines: &mut Lines) {
+    fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
         if is_empty(area) {
             return;
         }
-        let (left, right) = Self::texts(editor, self.view);
+        let (left, right) = Self::texts(editor, self.view, frame.options.icons);
         lines.push(0, &left);
         lines.push(1, &right);
     }

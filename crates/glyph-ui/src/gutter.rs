@@ -6,11 +6,9 @@ use glyph_editor::{Diagnostic, Editor, Mode, Severity, ViewId, cursor_position};
 use glyph_render::{Layer, Rect, Rgba, TextRun};
 
 use crate::component::{Component, Frame, LineNumbers, Size, is_empty, push_clipped};
+use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 use crate::pane::{document_of, line_y, shown_lines};
-
-/// Drawn in the severity's color on a line where a diagnostic starts.
-pub(crate) const SIGN: &str = "●";
 
 /// Left of the sign cell.
 const PADDING: f32 = 4.0;
@@ -26,8 +24,9 @@ pub(crate) enum Sign {
 }
 
 /// Left of a view's text: 4 px, the sign cell, the line numbers right
-/// aligned, one cell of gap. The sign cell shows `●` in the color of the
-/// most severe diagnostic starting on the line, else the letter of a mark
+/// aligned, one cell of gap. The sign cell shows the severity's icon
+/// (`●` with icons off) in the color of the most severe diagnostic
+/// starting on the line, else the letter of a mark
 /// whose primary cursor is on it. Focused, the primary cursor's line has
 /// the current line under it and its number in `line-number-current`.
 #[derive(Debug, Clone, Copy)]
@@ -187,7 +186,9 @@ impl Component for Gutter {
         }
         for (line, sign) in self.signs(editor, shown) {
             match sign {
-                Sign::Diagnostic(_) => lines.push(line, SIGN),
+                Sign::Diagnostic(severity) => {
+                    lines.push(line, Icon::for_severity(severity).show(frame.options.icons));
+                }
                 Sign::Mark(name) => lines.push(line, name.encode_utf8(&mut [0; 4])),
             }
         }

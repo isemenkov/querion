@@ -5,10 +5,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
 use cosmic_text::{
-    Attrs, AttrsList, BufferLine, Color, Ellipsize, Family, FeatureTag, FontFeatures, FontSystem,
-    Hinting, LayoutGlyph, LineEnding, Metrics, Shaping, Wrap, fontdb,
+    Attrs, AttrsList, BufferLine, Color, Ellipsize, Fallback, Family, FeatureTag, FontFeatures,
+    FontSystem, Hinting, LayoutGlyph, LineEnding, Metrics, PlatformFallback, Shaping, Wrap, fontdb,
 };
 use log::{debug, warn};
+use unicode_script::Script;
 
 pub use map::Carets;
 
@@ -17,6 +18,12 @@ use crate::scene::Rgba;
 pub const MIN_CACHE_LINES: usize = 256;
 const CACHE_PER_VISIBLE: usize = 3;
 const BUNDLED_FONT: &[u8] = include_bytes!("../fonts/JetBrainsMono-Regular.ttf");
+const ICON_FONT: &[u8] = include_bytes!("../fonts/SymbolsNerdFontMono-Codicons.ttf");
+/// The family of the bundled icon face.
+pub const ICON_FAMILY: &str = "Symbols Nerd Font Mono";
+/// The codicon block of the bundled icon face.
+pub const ICONS: std::ops::RangeInclusive<char> = '\u{ea60}'..='\u{ec84}';
+const PROBE_ICON: &str = "\u{ea87}";
 const BUNDLED_LOCALE: &str = "en-US";
 const LIGATURE_FEATURES: [FeatureTag; 3] = [
     FeatureTag::CONTEXTUAL_ALTERNATES,
@@ -108,27 +115,38 @@ pub struct TextSystem {
     tick: u64,
     visible: Vec<(usize, u64)>,
     cell_width: f32,
+    /// The font size icons are shaped at so each takes one cell, when
+    /// the face they come from is not one cell wide at the text's size.
+    icon_size: Option<f32>,
 }
 
 impl TextSystem {
-    /// Loads the system fonts, then the bundled font, and picks
+    /// Loads the system fonts, then the bundled fonts, and picks
     /// `settings.family`, or the monospace fallback when no loaded font
-    /// has that family.
+    /// has that family. Chars the family lacks come from the bundled
+    /// icon face before any other font.
     #[must_use]
     pub fn new(settings: TextSettings) -> Self {
-        let mut fonts = FontSystem::new();
-        fonts.db_mut().load_font_data(BUNDLED_FONT.to_vec());
-        Self::with_fonts(fonts, settings)
+        let (locale, mut db) = FontSystem::new().into_locale_and_db();
+        load_bundled(&mut db);
+        Self::with_fonts(
+            FontSystem::new_with_locale_and_db_and_fallback(locale, db, IconFallback::new()),
+            settings,
+        )
     }
 
-    /// Loads only the bundled font, so shaping and drawing do
+    /// Loads only the bundled fonts, so shaping and drawing do
     /// not depend on the installed fonts.
     #[must_use]
     pub fn bundled_only(settings: TextSettings) -> Self {
         let mut db = fontdb::Database::new();
-        db.load_font_data(BUNDLED_FONT.to_vec());
+        load_bundled(&mut db);
         Self::with_fonts(
-            FontSystem::new_with_locale_and_db(BUNDLED_LOCALE.to_owned(), db),
+            FontSystem::new_with_locale_and_db_and_fallback(
+                BUNDLED_LOCALE.to_owned(),
+                db,
+                IconFallback::new(),
+            ),
             settings,
         )
     }
@@ -146,6 +164,7 @@ impl TextSystem {
             tick: 0,
             visible: Vec::new(),
             cell_width: 0.0,
+            icon_size: None,
         };
         this.resolve_family();
         this
@@ -347,6 +366,20 @@ impl TextSystem {
                 );
             }
         }
+        if let Some(size) = self.icon_size {
+            let metrics = Metrics::new(size, self.settings.line_height);
+            for (at, c) in text.char_indices().filter(|(_, c)| ICONS.contains(c)) {
+                let color = colors
+                    .iter()
+                    .find(|span| span.bytes.contains(&at))
+                    .map(|span| span.color.0);
+                let mut icon = attrs.clone().metrics(metrics);
+                if let Some([r, g, b, a]) = color {
+                    icon = icon.color(Color::rgba(r, g, b, a));
+                }
+                list.add_span(at..at + c.len_utf8(), &icon);
+            }
+        }
         let mut line = BufferLine::new(text, LineEnding::None, list, Shaping::Advanced);
         line.layout(
             &mut self.fonts,
@@ -375,14 +408,57 @@ impl TextSystem {
         }
         self.family = found;
         self.key = settings_key(self.family.as_deref(), &self.settings);
-        let zero = self.shape("0", &[]);
-        self.cell_width = zero
+        self.icon_size = None;
+        self.cell_width = self.advance("0");
+        let icon = self.advance(PROBE_ICON);
+        if icon > 0.0 && (icon - self.cell_width).abs() > 1e-3 {
+            self.icon_size = Some(self.settings.font_size * self.cell_width / icon);
+        }
+    }
+
+    fn advance(&mut self, text: &str) -> f32 {
+        self.shape(text, &[])
             .layout_opt()
             .into_iter()
             .flatten()
             .flat_map(|layout| layout.glyphs.iter())
             .map(|glyph| glyph.w)
-            .sum();
+            .sum()
+    }
+}
+
+fn load_bundled(db: &mut fontdb::Database) {
+    db.load_font_data(BUNDLED_FONT.to_vec());
+    db.load_font_data(ICON_FONT.to_vec());
+}
+
+/// The platform's fallback lists with the bundled icon family first in
+/// the common list, so icons the primary family lacks come from it and
+/// not from whichever other loaded font covers the codepoint.
+#[derive(Debug)]
+struct IconFallback {
+    common: Vec<&'static str>,
+}
+
+impl IconFallback {
+    fn new() -> Self {
+        let mut common = vec![ICON_FAMILY];
+        common.extend_from_slice(PlatformFallback.common_fallback());
+        Self { common }
+    }
+}
+
+impl Fallback for IconFallback {
+    fn common_fallback(&self) -> &[&'static str] {
+        &self.common
+    }
+
+    fn forbidden_fallback(&self) -> &[&'static str] {
+        PlatformFallback.forbidden_fallback()
+    }
+
+    fn script_fallback(&self, script: Script, locale: &str) -> &[&'static str] {
+        PlatformFallback.script_fallback(script, locale)
     }
 }
 
@@ -625,7 +701,7 @@ mod tests {
     fn bundled_font_has_the_default_family() {
         let text = TextSystem::bundled_only(settings());
         assert_eq!(text.family(), Some("JetBrains Mono"));
-        assert_eq!(text.font_system().db().len(), 1);
+        assert_eq!(text.font_system().db().len(), 2);
     }
 
     #[test]
@@ -662,6 +738,95 @@ mod tests {
             ..settings()
         });
         assert!((text.cell_width() - 2.0 * before).abs() < 1e-3);
+    }
+
+    fn faces_of(text: &mut TextSystem, line: &str) -> Vec<(u16, f32, String)> {
+        text.shape_visible([(0, line)]);
+        let glyphs: Vec<(u16, f32, fontdb::ID)> = text
+            .visible_line(0)
+            .map(|line| {
+                line.glyphs()
+                    .map(|glyph| (glyph.glyph_id, glyph.w, glyph.font_id))
+                    .collect()
+            })
+            .unwrap_or_default();
+        glyphs
+            .into_iter()
+            .map(|(id, w, font)| {
+                let family = text
+                    .font_system()
+                    .db()
+                    .face(font)
+                    .and_then(|face| face.families.first())
+                    .map(|(name, _)| name.clone())
+                    .unwrap_or_default();
+                (id, w, family)
+            })
+            .collect()
+    }
+
+    fn assert_icons_from_the_icon_face(text: &mut TextSystem) {
+        let cell = text.cell_width();
+        for icon in ['\u{ea60}', '\u{ea87}', '\u{ec84}'] {
+            let faces = faces_of(text, &icon.to_string());
+            assert_eq!(faces.len(), 1, "{icon:?}");
+            let (id, width, family) = &faces[0];
+            assert_ne!(*id, 0, "{icon:?} has no glyph");
+            assert_eq!(family, ICON_FAMILY, "{icon:?}");
+            assert!((width - cell).abs() < 1e-3, "{icon:?} is {width} wide");
+        }
+    }
+
+    #[test]
+    fn icons_come_from_the_bundled_icon_face() {
+        let mut text = system();
+        assert_icons_from_the_icon_face(&mut text);
+        let faces = faces_of(&mut text, "a \u{ea71}");
+        assert_eq!(faces[0].2, "JetBrains Mono");
+        assert_eq!(faces[2].2, ICON_FAMILY);
+        text.set_settings(TextSettings {
+            font_size: 24.0,
+            ..settings()
+        });
+        assert_icons_from_the_icon_face(&mut text);
+    }
+
+    #[test]
+    fn an_icon_keeps_the_color_of_its_span() {
+        let mut text = system();
+        let red = [ColorSpan {
+            bytes: 0..5,
+            color: Rgba::rgb(255, 0, 0),
+        }];
+        text.shape_visible([(0, "a\u{ea87}b", &red[..])]);
+        assert_eq!(glyph_colors(&text), [Some(0xffff_0000); 3]);
+        text.shape_visible([(0, "\u{ea87}b")]);
+        assert_eq!(glyph_colors(&text), [None; 2]);
+    }
+
+    #[test]
+    fn icons_show_with_a_missing_family() {
+        let mut text = TextSystem::bundled_only(TextSettings {
+            family: "No Such Font Family".to_owned(),
+            ..settings()
+        });
+        assert_icons_from_the_icon_face(&mut text);
+    }
+
+    #[test]
+    fn the_icon_family_leads_the_common_fallback() {
+        let fallback = IconFallback::new();
+        let platform = PlatformFallback.common_fallback();
+        assert_eq!(fallback.common_fallback()[0], ICON_FAMILY);
+        assert_eq!(&fallback.common_fallback()[1..], platform);
+        assert_eq!(
+            fallback.script_fallback(Script::Arabic, "en-US"),
+            PlatformFallback.script_fallback(Script::Arabic, "en-US")
+        );
+        assert_eq!(
+            fallback.forbidden_fallback(),
+            PlatformFallback.forbidden_fallback()
+        );
     }
 
     #[test]

@@ -34,6 +34,8 @@ pub struct Options {
     pub tab_bar: TabBarMode,
     /// Whether the picker shows its keys in a row at the bottom.
     pub picker_hints: bool,
+    /// Whether marks are Nerd Font icons rather than text.
+    pub icons: bool,
 }
 
 impl Default for Options {
@@ -42,6 +44,7 @@ impl Default for Options {
             line_numbers: LineNumbers::default(),
             tab_bar: TabBarMode::default(),
             picker_hints: true,
+            icons: true,
         }
     }
 }

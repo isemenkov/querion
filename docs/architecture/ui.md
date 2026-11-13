@@ -50,7 +50,8 @@ their lines and columns, given the editor since change 039), `lines`
 (text to shape), `render` (quads and text runs into
 one `Layer`, with the lines shaped), all taking a `Frame` (window
 size, line height, cell width, cursor visibility, theme, and since
-change 046 the drawing `Options { line_numbers, tab_bar }` the binary
+change 046 the drawing `Options { line_numbers, tab_bar }`, with
+`picker_hints` since change 081 and `icons` since change 075, the binary
 fills from `config.toml` through `Compositor::set_options`;
 `glyph-ui` has its own `LineNumbers` and `TabBarMode` since it does
 not depend on `glyph-config`). `render`
@@ -113,10 +114,14 @@ one-cell sign column inside `EditorPane` showed them, only for a
 document with a language server or diagnostics.
 
 `StatusBar` (since change 015; one per view since change 039,
-`StatusBar::new(view)`, `texts(editor, view)`): left the mode (`NOR` / `SEL` /
+`StatusBar::new(view)`, `texts(editor, view, icons)`): left the mode (`NOR` / `SEL` /
 `INS`, `SEL` since change 027), the
-file name (`[scratch]` without a path), `[+]` when the document is
-modified and `[RO]` when it is read-only (change 021); right the
+file name (`[scratch]` without a path), the modified mark when the
+document is modified and the read-only mark when it is read-only
+(change 021), each after a space: with `icons` (change
+[075](../plans/changes/075-nerd-font-icons.md)) `cod-circle_filled`
+and `cod-lock` ([icons](#icons)), with `icons = false` `[+]` and
+`[RO]`; right the
 error and warning counts when there are any (`E2 W1`, a zero left
 out, change 034), then the pending count and keys
 when there are any (`2`, `g`, `3 g`, since change 016; a command
@@ -131,7 +136,7 @@ one (`rust`, change 046, from `Document::language()`), the encoding
 (`UTF-8` / `UTF-8 BOM`, change 021) and `LF` / `CRLF`,
 for the focused view. Since change 022 the message is in the
 minibuffer row below. The line of a view without focus shows only the
-file name with `[+]` and `[RO]` on the left and its own primary
+file name with its marks on the left and its own primary
 `line:column` on the right, in `status-inactive-foreground` on
 `status-background`.
 
@@ -150,7 +155,10 @@ at most 80 cells wide and 60 % of the window high (the room
 `popup_size` reports, which the editor wraps and scrolls to). An
 anchor out of view draws nothing. The menu sits under the cursor line
 at the word's start, as wide as `Menu::width` (kind, label and detail,
-at most 60 cells); a row is the two-letter kind dimmed, the label with
+at most 60 cells); a row is the kind dimmed (with icons its codicon in
+one cell and a space, change 075; with `icons = false` the two-letter
+tag and a space; a blank cell for no kind or one outside 1–25), the
+label with
 the matched chars in `picker-match` (dimmed when deprecated) and the
 detail dimmed at the right, cut with `…`; the selected row is on the
 selection color. The documentation box (wrapped at 60 cells) goes
@@ -200,8 +208,10 @@ Helix). Numbers are `line-number`, the focused pane's primary cursor
 line `line-number-current`; an unfocused pane numbers from its own
 primary cursor, relative as in normal mode, all in `line-number`. The
 focused pane's current-line highlight spans gutter and text. The sign
-cell: the most severe diagnostic starting on the line draws `●` in
-its severity color (`gutter::signs`), else a mark whose primary cursor
+cell: the most severe diagnostic starting on the line draws its
+severity's icon (`cod-error`, `cod-warning`, `cod-info`,
+`cod-lightbulb`; change 075) or with `icons = false` `●`, in its
+severity color (`gutter::signs`), else a mark whose primary cursor
 is on the line (`Editor::marks_on(document, lines)`, `a`–`z` before
 `A`–`Z`, the first wins) draws its letter in `mark`. A mark of a
 closed document has no sign until the document opens again. VCS
@@ -238,8 +248,10 @@ with two or more tabs), `"always"` or `"never"`. One tab per document
 of `Editor::tabs()` ([editing-model.md](editing-model.md#tabs)), in
 open order: the file name, and for files of the same name the fewest
 parent directories that tell them apart (`core/mod.rs`, `ui/mod.rs`);
-`[scratch]` without a path; ` [+]` when modified. A name over 32
-cells is cut at the left after `…` on a grapheme boundary. One cell
+`[scratch]` without a path; a space and the modified mark when
+modified (`cod-circle_filled`, `[+]` with `icons = false`, change
+075). A name over 32 cells is cut at the left after `…` on a grapheme
+boundary; the mark goes after the cut, so it stays. One cell
 of padding on each side of the label, a 1 px `separator` between
 tabs, the row on `status-background`. The focused view's document is
 on `background` with a 2 px `line-number-current` bar on its bottom
@@ -339,7 +351,9 @@ minibuffer below stay), and centres in it, top to bottom:
   lands. The image keeps its aspect and shrinks to the area's width;
 - `Glyph <version>` (`CARGO_PKG_VERSION`), centred on its own;
 - a blank line, then the menu rows, then, with projects, a blank line,
-  `Recent projects` in the status text color and the project rows.
+  `Recent projects` in the status text color and the project rows,
+  each label after `cod-folder` and a space with icons on (change
+  075; dropped when the window leaves the label two cells or less).
 
 A row is its key in `picker-match`, two spaces, its label padded to
 the longest label, two spaces and its keys in the status text color.
@@ -351,6 +365,27 @@ starts at the top of the area then. The logo's colours are fixed: the
 compiled-in art has light letters for the dark theme; a light theme
 would compile in `assets/glyph_logo_on_light.png` instead
 ([render.md](render.md#renderer)).
+
+### Icons
+
+Change [075](../plans/changes/075-nerd-font-icons.md). `Icon` in
+`glyph-ui/src/icons.rs` names each mark the UI draws: `glyph()` is its
+codicon from the bundled icon face ([render.md](render.md#fonts)),
+`text()` the text mark from before icons, `show(icons)` picks one by
+`Options::icons` (`icons` in `config.toml`, default `true`).
+
+| Place | `icons = true` | `icons = false` |
+|---|---|---|
+| Gutter: error, warning, info, hint | `cod-error` U+EA87, `cod-warning` U+EA6C, `cod-info` U+EA74, `cod-lightbulb` U+EA61, in the severity color | `●` |
+| Tab bar, status bar: modified | `cod-circle_filled` U+EA71 | `[+]` |
+| Status bar: read-only | `cod-lock` U+EA75 | `[RO]` |
+| Dashboard, before each recent project | `cod-folder` U+EA83 | nothing |
+| Completion kind | VS Code's codicon per LSP `CompletionItemKind` (`Icon::for_kind`) | the two-letter tag of `completion::kind_tag` |
+
+Every icon takes one cell (the text system scales the icon face to the
+cell width), so the gutter's sign cell and the char-counted widths of
+menus and tabs hold. Mark letters in the gutter, the picker's marked
+`●` and typographic marks (`…`, `•`, `│`, `─`) stay text.
 
 ## Hit testing
 

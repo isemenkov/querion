@@ -337,3 +337,21 @@ fn additional_edit_items_render_like_others() {
     );
     assert_eq!(borders(&mut case).len(), 2, "the menu and its detail");
 }
+
+#[test]
+fn completion_kinds_show_as_icons_in_one_cell() {
+    let case = at(served("fn a() {\n    it\n}\n", (500.0, 300.0)), 15).icons();
+    let mut case = menu(
+        case,
+        vec![
+            item("iter", 2, Some("fn(&self) -> Iter<'_, T>")),
+            item("item", 22, None),
+            item("it", 99, Some("other")),
+            CompletionItem {
+                kind: None,
+                ..item("itself", 0, Some("none"))
+            },
+        ],
+    );
+    assert_snapshot!(case.layer(LAYER));
+}

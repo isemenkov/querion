@@ -55,6 +55,7 @@ error.
 | `tab-bar` | `multiple`, `always`, `never`; when the [tab bar](ui.md#tab-bar) is shown: with two or more tabs, always, or never (change 046) | `multiple` |
 | `picker-preview` | `true`, `false`; whether pickers show the selected row's [preview](editing-model.md#pickers) beside the list when the box has 80 cells for it; `A-p` toggles it for the run (change [081](../plans/changes/081-picker-foundation.md)) | `true` |
 | `picker-hints` | `true`, `false`; whether pickers list their keys in a row at the bottom of the box ([ui.md](ui.md#picker)) (change 081) | `true` |
+| `icons` | `true`, `false`; `true` draws the UI's marks as Nerd Font icons from the bundled icon face: diagnostic signs, the modified and read-only marks, completion kinds, recent projects ([ui.md](ui.md#icons), change [075](../plans/changes/075-nerd-font-icons.md)); `false` keeps the text marks (`●`, `[+]`, `[RO]`, two-letter kinds) | `true` |
 | `theme` | name of a [theme](#themes) without `.toml` (change [032](../plans/changes/032-tree-sitter-highlighting.md)) | `catppuccin-mocha` |
 | `[colors]` | table of the color keys in [Colors](#colors); each is optional, over the theme's `[ui]` | the theme's |
 | `[experimental]` | table of [experiment](#experimental-features) name to `true` / `false` (change [043](../plans/changes/043-experimental-features.md)) | every one off |

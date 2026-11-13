@@ -17,6 +17,15 @@ use glyph_ui::{
 
 pub(crate) const SIZE: (f32, f32) = (400.0, 200.0);
 
+/// The default options with text marks, which the scenes were drawn
+/// with before icons.
+pub(crate) const TEXT_MARKS: Options = Options {
+    line_numbers: glyph_ui::LineNumbers::Absolute,
+    tab_bar: glyph_ui::TabBarMode::Multiple,
+    picker_hints: true,
+    icons: false,
+};
+
 /// An editor showing its views through the panes and the minibuffer,
 /// one document in one view to start with.
 pub(crate) struct Case {
@@ -101,6 +110,7 @@ impl Case {
         editor.show_dashboard();
         let mut case = Self::show(editor, size, Theme::default());
         let mut compositor = Compositor::new(Theme::default());
+        compositor.set_options(TEXT_MARKS);
         compositor.push(Box::new(TabBar::new()));
         compositor.push(Box::new(Panes::new()));
         compositor.push(Box::new(DashboardBox::new()));
@@ -118,6 +128,7 @@ impl Case {
 
     fn show(editor: Editor, size: (f32, f32), theme: Theme) -> Self {
         let mut compositor = Compositor::new(theme);
+        compositor.set_options(TEXT_MARKS);
         compositor.push(Box::new(TabBar::new()));
         compositor.push(Box::new(Panes::new()));
         compositor.push(Box::new(Minibuffer::new()));
@@ -178,6 +189,15 @@ impl Case {
             self.compositor.viewports(&self.editor, &self.text, input),
             self.compositor.picker_rows(&self.editor, &self.text, input),
         )
+    }
+
+    /// Draws with icons, the views sized again for them.
+    pub(crate) fn icons(self) -> Self {
+        let options = Options {
+            icons: true,
+            ..self.compositor.options()
+        };
+        self.options(options)
     }
 
     /// Draws with `options`, the views sized again for them.

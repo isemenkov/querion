@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.4] - 2026-11-13 (untagged)
+
+### Added
+
+- Nerd Font icons for diagnostics, modified and read-only marks,
+  completion kinds and recent projects, from a bundled icon font;
+  `icons = false` keeps the text marks.
+
 ## [0.4.3] - 2026-11-13 (untagged)
 
 ### Changed

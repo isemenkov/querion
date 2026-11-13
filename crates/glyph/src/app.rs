@@ -300,6 +300,7 @@ pub(crate) const fn options(config: &Config) -> Options {
             TabBar::Never => TabBarMode::Never,
         },
         picker_hints: config.picker_hints,
+        icons: config.icons,
     }
 }
 
@@ -2136,12 +2137,14 @@ mod tests {
                 line_numbers: UiLineNumbers::Relative,
                 tab_bar: TabBarMode::Always,
                 picker_hints: true,
+                icons: true,
             }
         );
         let config = Config {
             line_numbers: LineNumbers::Off,
             tab_bar: TabBar::Never,
             picker_hints: false,
+            icons: false,
             ..Config::defaults()
         };
         assert_eq!(
@@ -2150,6 +2153,7 @@ mod tests {
                 line_numbers: UiLineNumbers::Off,
                 tab_bar: TabBarMode::Never,
                 picker_hints: false,
+                icons: false,
             }
         );
         assert_eq!(

@@ -5,6 +5,7 @@ use glyph_render::{ColorSpan, ImageDraw, Layer, Rect, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Size, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
+use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 
 const VERSION: &str = concat!("Glyph ", env!("CARGO_PKG_VERSION"));
@@ -21,8 +22,9 @@ const MARGIN: usize = 1;
 /// background: the logo when the area has `LOGO_MIN_LINES` lines (at
 /// most `LOGO_LINES` and `LOGO_SHARE` of them; its space kept while the
 /// image is not there yet), the version, the menu, then the recent
-/// projects under a heading. A row is its key in `picker-match`, its
-/// label and its keys in the status text color; the selected row lies on
+/// projects under a heading, each after the folder icon with icons on.
+/// A row is its key in `picker-match`, its label and its keys in the
+/// status text color; the selected row lies on
 /// the selection color. Lines that do not fit are cut from the bottom, a
 /// label too long for the window from the left after a `…`.
 #[derive(Debug, Default, Clone, Copy)]
@@ -115,10 +117,17 @@ impl DashboardBox {
             .map(|row| row.keys.chars().count())
             .max()
             .unwrap_or(0);
+        let prefix = prefix_cells(frame);
         let longest = dashboard
-            .rows()
+            .menu()
             .iter()
             .map(|row| row.label.chars().count())
+            .chain(
+                dashboard
+                    .projects()
+                    .iter()
+                    .map(|row| prefix + row.label.chars().count()),
+            )
             .chain([HEADING.chars().count()])
             .max()
             .unwrap_or(0);
@@ -156,7 +165,12 @@ impl DashboardBox {
         )
     }
 
-    fn row_text(row: &DashboardRow, plan: &Plan, frame: &Frame<'_>) -> (String, Vec<ColorSpan>) {
+    fn row_text(
+        row: &DashboardRow,
+        project: bool,
+        plan: &Plan,
+        frame: &Frame<'_>,
+    ) -> (String, Vec<ColorSpan>) {
         let mut text = String::new();
         text.push(row.key);
         let mut spans = vec![ColorSpan {
@@ -164,8 +178,17 @@ impl DashboardBox {
             color: frame.theme.picker_match,
         }];
         text.push_str(GAP);
-        let label = cut_left(&row.label, plan.label_cells);
-        let len = label.chars().count();
+        let prefix_cells = if project && plan.label_cells > prefix_cells(frame) {
+            prefix_cells(frame)
+        } else {
+            0
+        };
+        if prefix_cells > 0 {
+            text.push_str(Icon::Project.show(true));
+            text.push(' ');
+        }
+        let label = cut_left(&row.label, plan.label_cells - prefix_cells);
+        let len = prefix_cells + label.chars().count();
         text.push_str(&label);
         if !row.keys.is_empty() {
             text.extend(std::iter::repeat_n(
@@ -200,7 +223,9 @@ impl Component for DashboardBox {
         for (n, line) in block(dashboard).into_iter().take(plan.lines).enumerate() {
             match line {
                 Line::Row(row) => {
-                    let (text, spans) = Self::row_text(&dashboard.rows()[row], &plan, frame);
+                    let project = row >= dashboard.menu().len();
+                    let (text, spans) =
+                        Self::row_text(&dashboard.rows()[row], project, &plan, frame);
                     lines.push_colored(n + 1, RopeSlice::from(text.as_str()), spans);
                 }
                 Line::Blank => lines.push(n + 1, ""),
@@ -290,6 +315,12 @@ impl Component for DashboardBox {
         });
         Some(Hit::Dashboard { row })
     }
+}
+
+/// The cells before a project's path: the folder icon and a space with
+/// icons on, none with them off.
+const fn prefix_cells(frame: &Frame<'_>) -> usize {
+    if frame.options.icons { 2 } else { 0 }
 }
 
 /// `text` in at most `cells` chars, cut at the left after a `…`.

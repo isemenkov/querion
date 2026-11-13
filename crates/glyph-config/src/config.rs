@@ -345,6 +345,8 @@ pub struct Config {
     pub picker_preview: bool,
     /// Whether pickers show their keys in a row at the bottom.
     pub picker_hints: bool,
+    /// Whether marks are Nerd Font icons rather than text.
+    pub icons: bool,
     /// The theme file's name, without `.toml`.
     pub theme: String,
     pub colors: Colors,
@@ -372,6 +374,7 @@ impl Config {
             tab_bar: TabBar::Multiple,
             picker_preview: true,
             picker_hints: true,
+            icons: true,
             theme: DEFAULT_THEME.to_owned(),
             colors: Colors::default(),
             experimental: Experiments::default(),
@@ -406,6 +409,7 @@ pub struct UserConfig {
     pub tab_bar: Option<TabBar>,
     pub picker_preview: Option<bool>,
     pub picker_hints: Option<bool>,
+    pub icons: Option<bool>,
     pub theme: Option<String>,
     pub colors: Option<UserColors>,
     /// Unlike every other table, unknown names in it are warnings.
@@ -543,6 +547,7 @@ impl UserConfig {
             tab_bar: self.tab_bar.unwrap_or(below.tab_bar),
             picker_preview: self.picker_preview.unwrap_or(below.picker_preview),
             picker_hints: self.picker_hints.unwrap_or(below.picker_hints),
+            icons: self.icons.unwrap_or(below.icons),
             theme: self.theme.clone().unwrap_or_else(|| below.theme.clone()),
             colors: self
                 .colors
@@ -616,7 +621,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `theme`, `colors`, `experimental`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `experimental`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -1173,6 +1178,25 @@ mod tests {
             parse("picker-hints = \"no\"\n"),
             Err(format!(
                 "{FILE}:1: picker-hints: invalid type: string \"no\", expected a boolean"
+            ))
+        );
+    }
+
+    #[test]
+    fn icons_can_be_turned_off() {
+        assert!(Config::defaults().icons);
+        assert_eq!(
+            parse("").map(|user| user.apply(&Config::defaults()).icons),
+            Ok(true)
+        );
+        let off = parse("icons = false\n").map(|user| user.apply(&Config::defaults()));
+        assert_eq!(off.as_ref().map(|config| config.icons), Ok(false));
+        let on = parse("icons = true\n").map(|user| user.apply(&Config::defaults()).icons);
+        assert_eq!(on, Ok(true));
+        assert_eq!(
+            parse("icons = 1\n"),
+            Err(format!(
+                "{FILE}:1: icons: invalid type: integer `1`, expected a boolean"
             ))
         );
     }

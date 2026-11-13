@@ -9,6 +9,7 @@ use glyph_render::{ColorSpan, Layer, Rect, Rgba, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Places, Size, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
+use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 use crate::theme::Theme;
 
@@ -160,20 +161,26 @@ fn push_rows(rows: &[MarkupRow], theme: &Theme, lines: &mut Lines) -> Part {
     }
 }
 
-/// A menu row: the kind, the label with its matched chars, the detail
-/// at the right, in `width` cells.
+/// A menu row: the kind, an icon in one cell with `icons` else a
+/// two-letter tag, the label with its matched chars, the detail at the
+/// right, in `width` cells.
 fn menu_row(
     menu: &Menu,
     n: usize,
     indices: &[u32],
     width: usize,
     theme: &Theme,
+    icons: bool,
 ) -> (String, Vec<ColorSpan>) {
     let Some(item) = menu.item(n) else {
         return (String::new(), Vec::new());
     };
-    let kind = item.kind_tag();
-    let mut row = format!("{kind:<2} ");
+    let (kind, kind_cells) = match (item.kind, icons) {
+        (Some(kind), true) => (Icon::for_kind(kind).show(true), 1),
+        (None, true) => (" ", 1),
+        (_, false) => (item.kind_tag(), 2),
+    };
+    let mut row = format!("{kind:<kind_cells$} ");
     let dim = theme.status_inactive_foreground;
     let mut spans = Vec::new();
     if !kind.trim().is_empty() {
@@ -182,7 +189,7 @@ fn menu_row(
             color: dim,
         });
     }
-    let room = width.saturating_sub(3);
+    let room = width.saturating_sub(kind_cells + 1);
     let label = cut(&item.label, room);
     let label_start = row.len();
     row.push_str(&label);
@@ -273,7 +280,7 @@ impl Component for Popup {
             let indices = matched_all(labels, menu.query());
             let start = lines.len();
             for (n, indices) in shown.zip(&indices) {
-                let (row, spans) = menu_row(menu, n, indices, width, theme);
+                let (row, spans) = menu_row(menu, n, indices, width, theme, frame.options.icons);
                 lines.push_colored(n, RopeSlice::from(row.as_str()), spans);
             }
             parts.menu = Part {

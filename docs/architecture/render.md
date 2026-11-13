@@ -369,7 +369,8 @@ What the fonts did (dev image, JetBrains Mono 14 px):
   `fontdb`'s `fontconfig` feature, which is `fontconfig-parser`: a
   pure Rust reader of `fonts.conf` for font directories, not the C
   library, so no aliases and no fontconfig fallback order. Fallback is
-  `cosmic-text`'s own per-script list. Loading the system fonts takes
+  `cosmic-text`'s own per-script list, with the bundled icon family
+  put first in its common list since change 075 (below). Loading the system fonts takes
   about 60 ms in a debug build in the dev image. Since change 017 it
   runs on a worker at startup, overlapping window and GPU setup; the
   first frame waits for it ([concurrency](concurrency.md)).
@@ -391,6 +392,50 @@ What the fonts did (dev image, JetBrains Mono 14 px):
   use it, so they do not depend on the image's font packages. Only
   Regular is bundled; bold and italic theme styles are deferred (change
   [032](../plans/changes/032-tree-sitter-highlighting.md)).
+- Icon face (change [075](../plans/changes/075-nerd-font-icons.md)):
+  the codicon block U+EA60–U+EC84 (`cod-add` to `cod-new_session`,
+  540 glyphs) of `SymbolsNerdFontMono-Regular.ttf` from the Nerd Fonts
+  v3.5.1 `NerdFontsSymbolsOnly.tar.xz` (archive SHA-256
+  `01172f37…23a69996`, font `fe471e53…0df0e749`), cut by
+  `docker/icons-subset.sh` with `pyftsubset` (fonttools 4.60.1, in a
+  throwaway `python:3.13-slim` container) into
+  `crates/glyph-render/fonts/SymbolsNerdFontMono-Codicons.ttf`
+  (SHA-256 `7c244e2a…5c2e748c`, 154 752 bytes), compiled in with
+  `include_bytes!` and loaded after JetBrains Mono by both
+  constructors. Family `Symbols Nerd Font Mono` (`ICON_FAMILY`), block
+  `ICONS`. The script downloads the pinned archive and the Codicons
+  license, checks both hashes, and writes the font and the licenses;
+  rerun it to regenerate. The whole block is kept so later changes
+  (git signs, explorer) pick icons without a new cut. Licenses beside
+  it: `NerdFonts-LICENSE`, the archive's own `LICENSE` file (MIT,
+  Ryan L McIntyre), and `Codicons-LICENSE`, CC BY 4.0 from
+  `microsoft/vscode-codicons` v0.0.45 (SHA-256 `af5e0308…92aec665`).
+  Attribution: icons are Codicons by Microsoft Corporation, CC BY 4.0,
+  through Nerd Fonts; cut to the codicon block, otherwise unchanged.
+- `IconFallback` (change 075): a `cosmic-text` `Fallback` that returns
+  the platform lists with `Symbols Nerd Font Mono` first in
+  `common_fallback`. `cosmic-text` 0.19.0 tries the `font-family`
+  face first, then script fallbacks (none for private-use chars), then
+  the common list, and only then every loaded face. So a user's own
+  Nerd Font draws its icons, and any other family falls back to the
+  bundled face, never to whichever system font covers the codepoint.
+  `TextSystem::new` gets the system fonts from `FontSystem::new()`,
+  takes them back with `into_locale_and_db` and builds the
+  `FontSystem` again with the bundled faces and `IconFallback`.
+- Icon size (change 075): Symbols Nerd Font Mono has no base font, so
+  its glyphs are 1 em square (2048 units), 1.67 cells of JetBrains
+  Mono. On every settings change `TextSystem` shapes `cod-error` and
+  compares its advance with `cell_width`; when they differ, chars in
+  `ICONS` are shaped in their own `Attrs::metrics` span at
+  `font-size × cell / advance`, so each icon is exactly one cell in
+  any family (8.4 px at 14 px JetBrains Mono), keeping its span's
+  color. A Nerd Font Mono family whose icons already are one cell is
+  left alone. The size follows family and size, which the cache key
+  holds already.
+- Startup (change 075, dev image, release, 313 system faces):
+  `TextSystem::new` took 20–23 ms with the icon face against 45–62 ms
+  for the constructor before it, six runs each: building the font
+  database a second time does not slow startup.
 - `TextSystem::cell_width()` (change 015): the advance of `0` in the
   family in use at the current size, measured on every settings
   change. The editor pane uses it for a block cursor on a line break

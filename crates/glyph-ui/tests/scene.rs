@@ -3,7 +3,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use common::Case;
+use common::{Case, TEXT_MARKS};
 use std::time::Instant;
 
 use glyph_core::{Range, Rope, Selection};
@@ -162,7 +162,7 @@ fn status_bar_shows_the_primary_and_the_range_count() {
 #[test]
 fn status_bar_shows_the_count_before_the_range_count() {
     let mut case = Case::new(CODE, Some("main.rs")).keys("C 2");
-    let (_, right) = StatusBar::texts(&case.editor, case.editor.focused());
+    let (_, right) = StatusBar::texts(&case.editor, case.editor.focused(), false);
     assert_eq!(right, "2  2/2  2:1  rust  UTF-8  LF");
     assert_snapshot!(case.snapshot(true));
 }
@@ -221,7 +221,7 @@ fn status_bar_shows_read_only_and_the_bom() {
 fn status_bar_texts() {
     let case = Case::file(FileText::new(Rope::from_str("ab\r\n")), "/a.txt");
     assert_eq!(
-        StatusBar::texts(&case.editor, case.editor.focused()),
+        StatusBar::texts(&case.editor, case.editor.focused(), false),
         ("NOR  a.txt".to_owned(), "1:1  UTF-8  CRLF".to_owned())
     );
     let mut case = case.mode(Mode::Insert);
@@ -234,11 +234,11 @@ fn status_bar_texts() {
     };
     let read_only = Case::file(file, "/b.txt");
     assert_eq!(
-        StatusBar::texts(&case.editor, case.editor.focused()).0,
+        StatusBar::texts(&case.editor, case.editor.focused(), false).0,
         "INS  a.txt [+]"
     );
     assert_eq!(
-        StatusBar::texts(&read_only.editor, read_only.editor.focused()),
+        StatusBar::texts(&read_only.editor, read_only.editor.focused(), false),
         (
             "NOR  b.txt [RO]".to_owned(),
             "1:1  UTF-8 BOM  LF".to_owned()
@@ -301,7 +301,7 @@ fn minibuffer_text() {
 #[test]
 fn search_hits_under_the_selection() {
     let mut case = Case::new("ab ab ab\nab\n", Some("a.txt")).search("ab");
-    let (_, right) = StatusBar::texts(&case.editor, case.editor.focused());
+    let (_, right) = StatusBar::texts(&case.editor, case.editor.focused(), false);
     assert_eq!(right, "1/4  1:2  UTF-8  LF");
     assert_snapshot!(case.snapshot(true));
 }
@@ -315,7 +315,7 @@ fn search_hits_partly_in_view() {
     let case = Case::new(&text, None).search(r"\d\nl");
     let at = case.editor.focused_document().text().line_to_char(30);
     let mut case = case.select(Selection::single(at, at + 1));
-    let (_, right) = StatusBar::texts(&case.editor, case.editor.focused());
+    let (_, right) = StatusBar::texts(&case.editor, case.editor.focused(), false);
     assert_eq!(right, "39  31:1  UTF-8  LF");
     assert_snapshot!(case.snapshot(true));
 }
@@ -324,40 +324,40 @@ fn search_hits_partly_in_view() {
 fn search_hit_counts() {
     let case = Case::new("ab ab ab ab ab", None).search("ab");
     assert_eq!(
-        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        StatusBar::texts(&case.editor, case.editor.focused(), false).1,
         "1/5  1:2  UTF-8  LF"
     );
     let case = case.keys("n");
     assert_eq!(
-        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        StatusBar::texts(&case.editor, case.editor.focused(), false).1,
         "2/5  1:5  UTF-8  LF"
     );
     let case = case.keys("l");
     assert_eq!(
-        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        StatusBar::texts(&case.editor, case.editor.focused(), false).1,
         "5  1:6  UTF-8  LF"
     );
     let case = case.keys("i");
     let mut case = case;
     assert_eq!(case.editor.insert_text("x", Instant::now()), Ok(true));
     assert_eq!(
-        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        StatusBar::texts(&case.editor, case.editor.focused(), false).1,
         "…  1:7  UTF-8  LF"
     );
     let case = case.keys("esc").answer();
     assert_eq!(
-        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        StatusBar::texts(&case.editor, case.editor.focused(), false).1,
         "5  1:7  UTF-8  LF"
     );
     let case = case.keys("esc");
     assert_eq!(
-        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        StatusBar::texts(&case.editor, case.editor.focused(), false).1,
         "1:7  UTF-8  LF"
     );
     let many = "a".repeat(glyph_editor::HIT_CAP + 1);
     let case = Case::new(&many, None).search("a");
     assert_eq!(
-        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        StatusBar::texts(&case.editor, case.editor.focused(), false).1,
         "1/100000+  1:1  UTF-8  LF"
     );
 }
@@ -431,7 +431,7 @@ fn status_counts_and_the_message_under_the_cursor() {
     let mut case =
         with_diagnostics(Case::served(CODE, "/w/main.rs"), items).select(Selection::single(16, 17));
     assert_eq!(
-        StatusBar::texts(&case.editor, case.editor.focused()).1,
+        StatusBar::texts(&case.editor, case.editor.focused(), false).1,
         "E2 W1  2:5  rust  UTF-8  LF"
     );
     assert_eq!(
@@ -447,7 +447,7 @@ fn status_counts_and_the_message_under_the_cursor() {
         vec![diagnostic(5, 6, Severity::Hint, "h")],
     );
     assert_eq!(
-        StatusBar::texts(&hints.editor, hints.editor.focused()).1,
+        StatusBar::texts(&hints.editor, hints.editor.focused(), false).1,
         "1:1  rust  UTF-8  LF"
     );
     let warnings = with_diagnostics(
@@ -455,7 +455,7 @@ fn status_counts_and_the_message_under_the_cursor() {
         vec![diagnostic(5, 6, Severity::Warning, "w")],
     );
     assert_eq!(
-        StatusBar::texts(&warnings.editor, warnings.editor.focused()).1,
+        StatusBar::texts(&warnings.editor, warnings.editor.focused(), false).1,
         "W1  1:1  rust  UTF-8  LF"
     );
 }
@@ -647,7 +647,7 @@ fn a_narrow_box_leaves_the_preview_out() {
 fn hints_off_give_the_row_to_the_list() {
     let options = Options {
         picker_hints: false,
-        ..Options::default()
+        ..TEXT_MARKS
     };
     let case = Case::new(CODE, Some("/tmp/main.rs")).options(options);
     let mut case = case.with_picker().keys("space b");
@@ -767,11 +767,11 @@ fn an_unfocused_status_line_shows_the_file_and_position() {
     let mut case = case.keys("esc");
     let views = case.editor.layout().leaves();
     assert_eq!(
-        StatusBar::texts(&case.editor, views[0]),
+        StatusBar::texts(&case.editor, views[0], false),
         ("main.rs [+]".to_owned(), "2:5".to_owned())
     );
     assert_eq!(
-        StatusBar::texts(&case.editor, views[1]).0,
+        StatusBar::texts(&case.editor, views[1], false).0,
         "NOR  main.rs [+]"
     );
     assert_eq!(case.viewports().0.len(), 2);
@@ -795,6 +795,7 @@ const RELATIVE: Options = Options {
     line_numbers: LineNumbers::Relative,
     tab_bar: TabBarMode::Multiple,
     picker_hints: true,
+    icons: false,
 };
 
 #[test]
@@ -807,7 +808,7 @@ fn relative_numbers_count_from_the_cursor_line() {
 fn relative_numbers_are_absolute_in_insert_mode() {
     let mut normal = long(40, 30, RELATIVE);
     let mut insert = long(40, 30, RELATIVE).mode(Mode::Insert);
-    let mut absolute = long(40, 30, Options::default()).mode(Mode::Insert);
+    let mut absolute = long(40, 30, TEXT_MARKS).mode(Mode::Insert);
     assert_ne!(insert.snapshot(true), normal.snapshot(true));
     assert_eq!(insert.snapshot(true), absolute.snapshot(true));
 }
@@ -816,7 +817,7 @@ fn relative_numbers_are_absolute_in_insert_mode() {
 fn line_numbers_off_keep_the_sign_cell() {
     let options = Options {
         line_numbers: LineNumbers::Off,
-        ..Options::default()
+        ..TEXT_MARKS
     };
     let items = vec![diagnostic(3, 7, Severity::Error, "e")];
     let mut case = with_diagnostics(Case::new(CODE, Some("main.rs")).options(options), items);
@@ -841,13 +842,13 @@ fn a_thousand_lines_widen_the_number_column() {
         wide.viewports().0[0].columns,
     );
     assert_eq!(columns, wider + 1);
-    let mut case = long(1200, 1199, Options::default());
+    let mut case = long(1200, 1199, TEXT_MARKS);
     assert_snapshot!(case.snapshot(true));
 }
 
 #[test]
 fn the_scrollbar_ticks_diagnostics_and_search_hits() {
-    let case = long(100, 0, Options::default()).search("line 5");
+    let case = long(100, 0, TEXT_MARKS).search("line 5");
     let text = case.editor.focused_document().text().clone();
     let at = |line| text.line_to_char(line);
     let items = vec![
@@ -861,7 +862,7 @@ fn the_scrollbar_ticks_diagnostics_and_search_hits() {
 
 #[test]
 fn hits_leave_the_scrollbar_while_the_search_is_stale() {
-    let mut case = long(100, 0, Options::default()).search("line 5");
+    let mut case = long(100, 0, TEXT_MARKS).search("line 5");
     let ticks = |case: &mut Case| {
         let scene = case.scene(false);
         scene.layers[1]
@@ -878,7 +879,7 @@ fn hits_leave_the_scrollbar_while_the_search_is_stale() {
 
 #[test]
 fn side_by_side_gutters_and_scrollbars() {
-    let case = long(60, 40, Options::default());
+    let case = long(60, 40, TEXT_MARKS);
     let mut case = split(case, "C-w v g g");
     assert_snapshot!(case.snapshot(true));
 }
@@ -886,7 +887,7 @@ fn side_by_side_gutters_and_scrollbars() {
 fn tabs(paths: &[&str], size: (f32, f32), mode: TabBarMode) -> Case {
     let mut case = Case::sized(CODE, Some(paths[0]), size).options(Options {
         tab_bar: mode,
-        ..Options::default()
+        ..TEXT_MARKS
     });
     for path in &paths[1..] {
         case.editor.open_file(
@@ -1006,5 +1007,68 @@ fn dashboard_in_a_narrow_window_cuts_long_paths() {
         &["/srv/projects/a/very/long/path/to/a/project", "/tmp"],
     )
     .keys("j j j j j j");
+    assert_snapshot!(versionless(&mut case));
+}
+
+#[test]
+fn gutter_signs_as_icons() {
+    let items = vec![
+        diagnostic(3, 7, Severity::Hint, "unused"),
+        diagnostic(8, 9, Severity::Error, "expected type"),
+        diagnostic(16, 20, Severity::Warning, "dead code"),
+        diagnostic(26, 26, Severity::Info, "end"),
+    ];
+    let mut case = with_diagnostics(Case::served(CODE, "/w/main.rs").icons(), items)
+        .select(Selection::single(26, 26));
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
+fn tabs_and_status_bar_marks_as_icons() {
+    let mut case = tabs(
+        &["/w/a.rs", "/w/b.txt", "/w/c.toml"],
+        common::SIZE,
+        TabBarMode::Multiple,
+    )
+    .icons()
+    .keys("C-w v g p i");
+    assert_eq!(case.editor.insert_text("y", Instant::now()), Ok(true));
+    let mut case = case.keys("esc");
+    assert_snapshot!(case.snapshot(true));
+    let read_only = Case::file(
+        FileText {
+            text: Rope::from_str("a\0b\n"),
+            encoding: Encoding::Utf8,
+            read_only: Some(ReadOnly::Binary),
+        },
+        "/data.bin",
+    );
+    assert_eq!(
+        StatusBar::texts(&read_only.editor, read_only.editor.focused(), true).0,
+        "NOR  data.bin \u{ea75}"
+    );
+}
+
+#[test]
+fn a_cut_tab_label_keeps_its_icon() {
+    const LABEL_CELLS: usize = 32;
+    let long = format!("/w/{}.rs", "d".repeat(40));
+    let mut case = tabs(&["/w/b.rs", &long], common::SIZE, TabBarMode::Multiple)
+        .icons()
+        .keys("i");
+    assert_eq!(case.editor.insert_text("y", Instant::now()), Ok(true));
+    let tabs = case.editor.tabs();
+    let labels = glyph_ui::TabBar::labels(&case.editor, &tabs, true);
+    let modified = labels
+        .iter()
+        .find(|label| label.ends_with('\u{ea71}'))
+        .unwrap_or_else(|| panic!("{labels:?}"));
+    assert!(modified.starts_with('…'), "{modified}");
+    assert_eq!(modified.chars().count(), LABEL_CELLS + 2);
+}
+
+#[test]
+fn dashboard_projects_after_the_folder_icon() {
+    let mut case = Case::dashboard((400.0, 300.0), &PROJECTS).icons();
     assert_snapshot!(versionless(&mut case));
 }
