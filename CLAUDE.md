@@ -104,6 +104,16 @@ check` in `docs/architecture/workspace.md` is 7 or more days old: run
 `make deps-check`, report its findings, set the date (a date-only edit
 needs no plan). Updates go through change plans, vulnerable ones first.
 
+## Test health check
+
+At session start, if `Last checked:` under `## Test health check` in
+`docs/architecture/testing.md` is 14 or more days old: say the check
+is due and ask; run `make test-health` only on a yes (a no skips it
+for the session). Analyze the report with the code (timing asserts,
+sleeps, slow setup, build settings), report flaky and slow tests with
+options and a recommendation, set the date (date-only edit, no plan).
+Each fix is its own change with a plan, flaky tests first.
+
 ## App messages
 
 Text Glyph shows or logs (status bar, prompts, config and LSP errors,

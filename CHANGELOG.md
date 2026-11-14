@@ -4,6 +4,19 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.9] - 2026-11-14 (untagged)
+
+### Added
+
+- `make test-health` times the checks, runs the tests ten times under
+  load and reports flaky and slow tests.
+
+### Changed
+
+- `make ci` formats the code before checking it, fails on a stale
+  `Cargo.lock`, and builds dependencies optimized, so the tests run
+  faster.
+
 ## [0.5.8] - 2026-11-14 (untagged)
 
 ### Fixed

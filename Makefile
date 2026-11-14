@@ -6,7 +6,7 @@ GUI := docker compose run --rm gui
 MUTANTS_MEM_PERCENT ?= 90
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint fmt deny ci bench deps-check mutants run shell gui-shell docker-build clean-target clean
+.PHONY: help build test lint fmt deny ci test-health bench deps-check mutants run shell gui-shell docker-build clean-target clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -26,12 +26,15 @@ fmt: ## Format the code
 deny: ## License, advisory, ban and source checks
 	$(DEV) cargo deny check
 
-ci: ## Every check: lint, tests, doc tests, cargo deny
-	$(DEV) sh -c 'cargo fmt --all --check \
-		&& cargo clippy --workspace --all-targets -- -D warnings \
-		&& cargo nextest run --workspace --profile ci --no-tests=warn \
-		&& cargo test --workspace --doc \
+ci: ## Format, then every check: clippy, tests, doc tests, cargo deny
+	$(DEV) sh -c 'cargo fmt --all \
+		&& cargo clippy --locked --workspace --all-targets -- -D warnings \
+		&& cargo nextest run --locked --workspace --profile ci --no-tests=warn \
+		&& cargo test --locked --workspace --doc \
 		&& cargo deny check'
+
+test-health: ## Time the checks, run the tests RUNS (10) times under load, report flaky and slow tests
+	$(DEV) docker/test-health.sh $(or $(RUNS),10)
 
 bench: ## Large-file benchmarks of the text core: ARGS="..."
 	$(DEV) cargo bench -p glyph-bench $(ARGS)

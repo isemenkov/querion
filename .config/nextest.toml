@@ -8,3 +8,12 @@ failure-output = "immediate-final"
 [profile.mutants]
 fail-fast = true
 slow-timeout = { period = "5s", terminate-after = 1 }
+
+[profile.health]
+fail-fast = false
+status-level = "fail"
+final-status-level = "fail"
+failure-output = "never"
+
+[profile.health.junit]
+path = "junit.xml"

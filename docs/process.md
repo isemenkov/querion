@@ -33,6 +33,10 @@ code gets a plan at that point, before the code.
 Every build, test, lint and `cargo` command runs in the dev container,
 never on the host: `make build`, `make test`, `make lint`, `make fmt`,
 `make ci`, or `docker compose run --rm dev <command>` for anything else.
+`make ci` formats the code first (`cargo fmt --all`), so check the diff
+for what it changed; `make lint` only checks formatting. Its cargo
+steps run with `--locked`, so a version bump needs `cargo update
+--workspace --offline` before it.
 The container pins the toolchain and system libraries. Nothing runs on
 GitHub: `make ci` is the only check, run before pushing.
 
@@ -72,6 +76,19 @@ volume (`df -h /`). Under 10 GiB free, clear the incremental cache as
 above first; still under 10 GiB, stop and tell the maintainer instead
 of running it. A full disk makes the linker die with a bus error
 (`signal 7`), which reads like a toolchain bug.
+
+## Test health check
+
+At the start of a session, when `Last checked:` under `## Test health
+check` in [testing](architecture/testing.md#test-health-check) is 14 or
+more days old, say that the check is due and ask whether to run it. It
+takes minutes, so it runs only on a yes; a no skips it for that
+session. On a yes: run `make test-health`, then analyze its report
+together with the code (timing asserts, sleeps, slow setup, build
+settings) and report the flaky and the slow tests with the options to
+fix or speed up each and a recommendation. Set the date to today (a
+date-only edit needs no plan). Each fix is its own change with a plan,
+flaky tests first.
 
 ## Mutation testing
 

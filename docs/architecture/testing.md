@@ -4,9 +4,20 @@ Source: both research docs, "Testing" and "Risk" sections.
 
 - Runner: `cargo nextest` (`.config/nextest.toml`), via `make test` /
   `make ci` in the dev container. No GitHub CI.
-- `make ci`: fmt check, clippy (`-D warnings`, pedantic), nextest, doc
-  tests, `cargo deny`. Which changes run it, and which run less or
-  nothing: [process.md](../process.md#building-and-testing).
+- `make ci`: `cargo fmt --all` (it formats, so a formatting slip does
+  not stop the run; `make lint` keeps the read-only `--check`), then
+  clippy (`-D warnings`, pedantic), nextest, doc tests, `cargo deny`.
+  The cargo steps run with `--locked`: a `Cargo.lock` out of date with
+  `Cargo.toml` fails instead of being rewritten. Which changes run it,
+  and which run less or nothing:
+  [process.md](../process.md#building-and-testing).
+- Dependencies build at `opt-level = 1` in the dev profile
+  (`.cargo/config.toml`, next to their `debug = false`; change
+  [095](../plans/changes/095-faster-ci.md)); workspace crates stay at
+  `0`. Tests pushing large data through dependencies (`ropey`,
+  `wayland-client`) ran seconds at `0`: the 16 MiB clipboard test
+  took 11.2 s, 0.13 s alone at `1`. The cost is a slower cold
+  dependency build, once per dependency change.
 - `glyph-editor`'s integration tests build as one binary, `editor`,
   rooted at `tests/main.rs` (`autotests = false`, change
   [084](../plans/changes/084-one-editor-test-binary.md)): a new
@@ -210,6 +221,19 @@ are tested with literal values (`4096`, `67108864`), not the
 constant, which would move with the mutant.
 
 Last run: 2026-11-08
+
+## Test health check
+
+`make test-health` (`docker/test-health.sh`, `RUNS ?= 10`) times each
+`make ci` step (formatting with `--check`), runs the whole nextest
+suite `RUNS` times at twice the CPU count in test threads (nextest
+profile `health`, JUnit report) and prints tests that failed in some
+runs (flaky) or in all (broken) with their failure counts and first
+message, the 15 slowest tests by median and each run's time. It
+changes nothing and retries nothing. When it is offered and what
+follows: [process.md](../process.md#test-health-check).
+
+Last checked: 2026-11-14
 
 ## Open questions
 

@@ -123,3 +123,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [092](plans/changes/092-smaller-default-font.md) | Default font size 11.5, line height 1.2 × font size | landed | 0.5.0 (untagged) |
 | [093](plans/changes/093-hunk-matching-slides.md) | Hunk staging, stage state and revert match an edit the diffs align differently, so `make ci` passes | landed | 0.5.7 (untagged) |
 | [094](plans/changes/094-hung-formatter-test-wait.md) | The hung formatter test waits for the kill instead of failing at random under load | landed | 0.5.8 (untagged) |
+| [095](plans/changes/095-faster-ci.md) | `make ci` formats, uses `--locked`, builds dependencies at `opt-level = 1` (tests about 12 s → 9 s); `make test-health`, offered every 14 days | landed | 0.5.9 (untagged) |
