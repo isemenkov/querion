@@ -130,7 +130,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [099](plans/changes/099-highlight-precedence.md) | Highlight colors no longer depend on where the queried range starts (fix) | landed | 0.5.17 (untagged) |
 | [100](plans/changes/100-highlights-per-line.md) | Highlights kept per line: a typed char queries its line only, the parse worker sends the ranges whose syntax changed (fix) | landed | 0.5.18 (untagged) |
 | [101](plans/changes/101-hits-mapped-on-read.md) | Search hits keep the edits since the last answer and are mapped only where a pane reads them (fix) | landed | 0.5.22 (untagged) |
-| [102](plans/changes/102-pane-rope-walks.md) | Pane walks the rope once for its visible lines; hits, selections and diagnostics find their lines without it (fix) | planned | next free patch (untagged) |
+| [102](plans/changes/102-pane-rope-walks.md) | Pane walks the rope once for its visible lines; hits, selections and diagnostics find their lines without it (fix) | landed | 0.5.23 (untagged) |
 | [103](plans/changes/103-picker-narrow-and-threads.md) | Picker ranking narrows to the last matches and scores on up to 8 threads (fix) | planned | next free patch (untagged) |
 | [104](plans/changes/104-grapheme-scan-cap.md) | Grapheme steps scan at most 4 KiB, so huge clusters stay within the 1 ms budget (fix) | planned | next free patch (untagged) |
 | [105](plans/changes/105-prepare-fixed-cost.md) | Research: the fixed cost of `Renderer::prepare` | planned | next free patch (untagged) |

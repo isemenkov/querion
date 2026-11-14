@@ -21,9 +21,7 @@ struct Entry {
 
 impl Lines {
     pub fn push(&mut self, index: usize, text: &str) {
-        let start = self.buffer.len();
-        self.buffer.push_str(text);
-        self.finish(index, start, self.colors.len());
+        self.push_str_colored(index, text, []);
     }
 
     pub fn push_rope(&mut self, index: usize, text: RopeSlice<'_>) {
@@ -41,6 +39,20 @@ impl Lines {
         for chunk in text.chunks() {
             self.buffer.push_str(chunk);
         }
+        let first = self.colors.len();
+        self.colors.extend(colors);
+        self.finish(index, start, first);
+    }
+
+    /// A line with color spans in bytes of `text`.
+    pub fn push_str_colored(
+        &mut self,
+        index: usize,
+        text: &str,
+        colors: impl IntoIterator<Item = ColorSpan>,
+    ) {
+        let start = self.buffer.len();
+        self.buffer.push_str(text);
         let first = self.colors.len();
         self.colors.extend(colors);
         self.finish(index, start, first);

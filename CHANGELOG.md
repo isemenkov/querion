@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.23] - 2026-11-14 (untagged)
+
+### Fixed
+
+- A typed char redraws a 4K editor pane in about half the time: its
+  visible lines are read from the text in one pass instead of looked up
+  one by one, and search hits, selections and diagnostics find their
+  lines without a lookup (the panes' text lines in about 40 µs instead
+  of 190 µs; 100 000 search hits in the document add at most 40 µs to
+  the frame instead of 190 µs).
+
 ## [0.5.22] - 2026-11-14 (untagged)
 
 ### Fixed

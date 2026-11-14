@@ -666,6 +666,25 @@ Change [029](../plans/changes/029-profiling.md) (S35).
   cursor or span rebuilt its line's `Carets`; they are now kept with
   the shaped line. What is left above one cursor is drawing the cursors
   on screen.
+- **One rope walk per pane** (change
+  [102](../plans/changes/102-pane-rope-walks.md)). `EditorPane` reads
+  the visible lines' char and byte offsets and text from a `LineTable`
+  built by one pass over the rope's chunks from the first visible
+  line; a line inside one chunk borrows its text from it. Search hits,
+  selections, diagnostics and cursors find their line by a binary
+  search over the table, the rope only for chars outside it. Medians
+  on RADV, `typing` bench, 100 000 lines, two runs:
+
+| Case | Before 102 | After 102 |
+|---|---|---|
+| `split_4k type_char`: panes `lines` | 190 µs | 38–42 µs |
+| `split_4k type_char`: panes `render` | 34 µs | 25–26 µs |
+| `split_4k type_char`: frame | 310 µs | 134–144 µs |
+| `hits_type_char` frame, 0 hits | 258 µs | 111–112 µs |
+| `hits_type_char` frame, 100 000 hits | 444 µs | 124–148 µs |
+
+  About half of what is left in panes `lines` is the gutter and the
+  status bar.
 
 ## Platform integration
 
