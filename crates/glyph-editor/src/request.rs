@@ -14,6 +14,7 @@ use crate::file_ops::FileOp;
 use crate::format::FormatSource;
 use crate::git::{Base, IndexWrite};
 use crate::git_branch::SwitchRef;
+use crate::git_conflict::OperationStep;
 use crate::git_log::{LogStart, RefsFor, SharedGraph};
 use crate::git_status::{StageFile, StatusAt};
 use crate::git_sync::Answer;
@@ -183,6 +184,19 @@ pub enum Request {
         head: bool,
         unstage: bool,
         files: Vec<StageFile>,
+        /// The name of the conflicted file staged as resolved, said so in
+        /// the message.
+        resolve: Option<String>,
+    },
+    /// With `git` on: continue or abort the merge, rebase, cherry-pick
+    /// or revert stopped in the repository `at` names; continuing a
+    /// rebase and aborting are refused when `modified`, the paths of the
+    /// modified documents, has one in the repository. The outcome goes to
+    /// `Editor::git_operation_done`.
+    GitOperation {
+        step: OperationStep,
+        at: StatusAt,
+        modified: Vec<PathBuf>,
     },
     /// With `git` on: write the commit message document of the
     /// repository `at` names, for a new commit or, with `amend`, for

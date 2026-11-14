@@ -561,6 +561,79 @@ a time limit, `git switch` with `WRITE_ENV` (it takes `index.lock`).
   per document; `Editor::git_head_label` gives the status line's text
   ([ui.md](ui.md#component-trait), `StatusBar`) while `git` is on.
 
+### Conflicts
+
+Change [071](../plans/changes/071-git-conflicts.md), experiment `git`;
+`operation.rs` in `glyph-git` (operation state, continue and abort
+lines), `git_conflict.rs` in `glyph-editor` (parser, commands, resolve
+on save) and in the binary (continue and abort jobs). Starting a merge
+or rebase is not in Glyph: the conflicts come from outside.
+
+- **Unmerged files and operation**: each refresh of a repository with
+  `git` on also runs `CONFLICTED_ARGS` (`diff --name-only
+  --diff-filter=U -z`) and reads the git dir: `rebase-merge/` (step
+  from `msgnum` / `end`) or `rebase-apply/` without `applying` (step
+  from `next` / `last`; `applying` is `git am`) is a rebase, else
+  `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`
+  (`glyph_git::read_operation`; a rebase wins over the heads its
+  stopped pick leaves). `Editor::set_git_merge(document, refresh,
+  operation, unmerged)` keeps the newest per document, `unmerged` the
+  path git knows the file by. The watcher already sees these files and
+  directories (the git dir is watched, not recursively).
+- **Parsing** (`git_conflict::parse`): only for a document whose file
+  is unmerged, once per edited version (`Document::sync_conflicts`
+  from `take_requests`; a line scan, so the whole document is parsed
+  again, not the edited region). Markers are git's at a line start,
+  `MARKER_SIZE` 7 chars then a space, a line break or the end:
+  `<<<<<<<`, an optional `|||||||` (diff3, zdiff3), `=======`,
+  `>>>>>>>`; the text after the marker is its label. A marker out of
+  order or a region left open is plain text; a `<<<<<<<` inside a
+  region starts a new one there. `Conflict { whole, ours, base,
+  theirs, labels }` in lines; `conflicts_in(conflicts, lines)` takes
+  those on drawn lines.
+- **Commands** (`Scope::Text`, no default keys), on the conflicts the
+  selections touch, parsed from the text at the time:
+  `exp_git_conflict_next` and `_prev` (count, jump list, as the hunk
+  motions; `no next conflict`, `no previous conflict`);
+  `exp_git_conflict_ours`, `_theirs`, `_base`, `_both` (ours, then
+  theirs), `_both_reverse` (theirs, then ours): each conflict, marker
+  lines included, is replaced by the kept lines in one transaction and
+  the kept lines selected (an empty side leaves a cursor), message
+  `resolved N conflicts, M left`. A touched conflict without a base
+  stops `_base` with `no base in this conflict` before anything
+  changes. Not unmerged or no markers: `no conflicts`; none touched:
+  `no conflict here`. The whole file: `%` first.
+- **Resolved on save**: after a save of an unmerged document that is
+  not modified again since (`Editor::conflict_saved`), no conflict left
+  stages the file, `GitStageFiles` with `resolve: Some(<name>)` (`git
+  add` of the path, 067's job): `<name> resolved`, or `cannot mark
+  <name> resolved: <line>`; then bases and an open status picker are
+  read again. Markers left: `<name>: N conflicts left`, nothing staged.
+- **Continue** (`exp_git_continue`, `Request::GitOperation { step:
+  Continue, at, modified }`): refusals as for branches (not a
+  repository, a sync running); nothing stopped `no merge, rebase,
+  cherry-pick or revert in progress`; a conflicted file left `resolve
+  conflicts first: <path>`. A merge, cherry-pick or revert opens the
+  commit message document of 068 (its draft is `MERGE_MSG`); a rebase
+  refuses a modified document in the repository, then runs `git rebase
+  --continue` untimed with `REBASE_ENV` (`GIT_EDITOR=true`,
+  `GIT_SEQUENCE_EDITOR=true`: each commit keeps its message). After it:
+  no rebase left `rebase finished`; conflicted files `rebase stopped: N
+  conflicted files`; else (an `edit` step, an error) `rebase stopped:
+  <line>`, stderr logged at `warn`.
+- **Abort** (`exp_git_abort`): `CheckAbort` refuses a modified document
+  in the repository (`save or close modified files first`), else the
+  prompt `abort the <merge>? (y/n)` (`PromptKind::GitAbort`: `y`
+  aborts, any other key says `not aborted`); then `Abort`, checked
+  again, runs `git <op> --abort` with `WRITE_ENV`: `<op> aborted` or
+  `cannot abort the <op>: <line>`.
+- **After** a rebase step or an abort: bases, heads, the git log and
+  the files are read again, as after a switch, so rewritten files
+  reload.
+- **Drawn** ([ui.md](ui.md#gutter)): side backgrounds, dimmed marker
+  lines with a `ours` / `base` / `theirs` badge, a `conflict` bar in the
+  diff column, scrollbar ticks, the operation in the status line.
+
 ### Inline changes
 
 Change [065](../plans/changes/065-inline-changes.md), in
@@ -785,6 +858,11 @@ fit (175 MiB before).
   parsing needs.
 - A question waits while a picker or the explorer is open; git waits
   with it.
+- Conflict markers are taken at git's default size, 7; a
+  `conflict-marker-size` attribute is not read.
+- `exp_git_continue` of a cherry-pick or revert of several commits
+  commits the stopped one; the rest of the sequence needs `git
+  cherry-pick --continue` from a terminal.
 - A line diff over lines that repeat for more than 128 lines can place
   a hunk edge other than `git diff` does: the slider stops at the kept
   lines.

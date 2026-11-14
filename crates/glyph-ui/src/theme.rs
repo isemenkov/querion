@@ -56,6 +56,12 @@ pub struct Theme {
     pub diff_added_word: Rgba,
     pub diff_deleted_background: Rgba,
     pub diff_deleted_word: Rgba,
+    /// Merge conflicts: their marks, then the backgrounds of their
+    /// sides.
+    pub conflict: Rgba,
+    pub conflict_ours_background: Rgba,
+    pub conflict_theirs_background: Rgba,
+    pub conflict_base_background: Rgba,
     /// Highlight names such as `function.method` to text colors.
     pub syntax: BTreeMap<String, Rgba>,
 }
@@ -165,6 +171,10 @@ impl Default for Theme {
             diff_added_word: Rgba::new(0xa6, 0xe3, 0xa1, 0x4d),
             diff_deleted_background: Rgba::new(0xf3, 0x8b, 0xa8, 0x26),
             diff_deleted_word: Rgba::new(0xf3, 0x8b, 0xa8, 0x59),
+            conflict: Rgba::rgb(0xfa, 0xb3, 0x87),
+            conflict_ours_background: Rgba::new(0x89, 0xb4, 0xfa, 0x1f),
+            conflict_theirs_background: Rgba::new(0xcb, 0xa6, 0xf7, 0x1f),
+            conflict_base_background: Rgba::new(0x93, 0x99, 0xb2, 0x1a),
             syntax: BTreeMap::new(),
         }
     }

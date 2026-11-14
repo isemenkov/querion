@@ -10,6 +10,7 @@ mod files;
 mod git;
 mod git_branch;
 mod git_commit;
+mod git_conflict;
 mod git_hunks;
 mod git_inline;
 mod git_log;

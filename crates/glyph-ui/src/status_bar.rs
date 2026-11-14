@@ -13,7 +13,9 @@ const PADDING: (f32, f32) = (8.0, 2.0);
 /// One view's status line, the row at the bottom of its pane. For the
 /// focused view: mode, file, the modified and read-only icons (`[+]` and
 /// `[RO]` with icons off) and, with `git` on, the repository's branch
-/// (`(1a2b3c4)` detached, `(no commits)` unborn) on the left; error and warning counts (`E2 W1`), pending
+/// (`(1a2b3c4)` detached, `(no commits)` unborn) and the operation
+/// stopped there (`MERGING`, `REBASING 2/5`, `CHERRY-PICKING`,
+/// `REVERTING`) in `conflict` on the left; error and warning counts (`E2 W1`), pending
 /// keys, the search hit count (`3/12` on a hit, `12` off one, `100000+`
 /// when capped, `…` while stale), the primary range and the range count
 /// (`2/5`) when there is more than one range, cursor position, the
@@ -108,6 +110,16 @@ impl StatusBar {
             .unwrap_or_default();
         (format!("{mode}  {file}{marks}{branch}"), parts.join("  "))
     }
+
+    /// The operation stopped in the focused view's repository, drawn
+    /// after the left text; `None` for another view.
+    #[must_use]
+    pub fn operation(editor: &Editor, id: ViewId) -> Option<String> {
+        if editor.focused_on() != Focus::View(id) {
+            return None;
+        }
+        editor.git_operation_label(editor.view(id).ok()?.document())
+    }
 }
 
 /// `E2 W1`, a count left out at zero; `None` without either.
@@ -156,6 +168,9 @@ impl Component for StatusBar {
         let (left, right) = Self::texts(editor, self.view, frame.options.icons);
         lines.push(0, &left);
         lines.push(1, &right);
+        if let Some(operation) = Self::operation(editor, self.view) {
+            lines.push(2, &operation);
+        }
     }
 
     fn render(
@@ -192,5 +207,14 @@ impl Component for StatusBar {
             clip: area,
             color,
         });
+        if let (Some(left), Some(_)) = (shaped.get(0), shaped.get(2)) {
+            let gap = 2.0 * frame.cell_width;
+            layer.text.push(TextRun {
+                lines: first + 2..first + 3,
+                origin: (area.x + PADDING.0 + left.width() + gap, y),
+                clip: area,
+                color: frame.theme.conflict,
+            });
+        }
     }
 }

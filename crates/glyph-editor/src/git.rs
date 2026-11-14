@@ -80,12 +80,29 @@ pub(crate) struct GitState {
     pub(crate) head: Option<glyph_git::Head>,
     /// The newest refresh whose `head` was applied.
     pub(crate) head_refresh: u64,
+    pub(crate) operation: Option<glyph_git::Operation>,
+    /// The path git knows the file by, while git reports it unmerged.
+    pub(crate) unmerged: Option<std::path::PathBuf>,
+    /// The newest refresh whose `operation` and `unmerged` were applied.
+    pub(crate) merge_refresh: u64,
+    pub(crate) conflicts: Vec<crate::git_conflict::Conflict>,
+    /// The document version `conflicts` were parsed at.
+    pub(crate) conflicts_version: Option<u64>,
+    /// Raised whenever `conflicts` changes.
+    pub(crate) conflicts_serial: u64,
 }
 
 impl GitState {
     fn clear(&mut self) {
         self.repo = None;
         self.head = None;
+        self.operation = None;
+        self.unmerged = None;
+        self.conflicts_version = None;
+        if !self.conflicts.is_empty() {
+            self.conflicts.clear();
+            self.conflicts_serial += 1;
+        }
         if self.base.take().is_some() {
             self.generation += 1;
         }

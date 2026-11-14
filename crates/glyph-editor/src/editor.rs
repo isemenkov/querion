@@ -257,6 +257,7 @@ pub struct Editor {
     pub(crate) git_commit: crate::git_commit::CommitState,
     pub(crate) git_sync: crate::git_sync::SyncState,
     pub(crate) git_branch: crate::git_branch::BranchState,
+    pub(crate) git_conflict: crate::git_conflict::ConflictState,
 }
 
 impl Default for Editor {
@@ -355,6 +356,7 @@ impl Editor {
             git_commit: crate::git_commit::CommitState::default(),
             git_sync: crate::git_sync::SyncState::default(),
             git_branch: crate::git_branch::BranchState::default(),
+            git_conflict: crate::git_conflict::ConflictState::default(),
             log_loads: 0,
         }
         .with_panels_placed()
@@ -2214,6 +2216,11 @@ impl Editor {
                     self.file_question_key(press);
                     Ok(())
                 }
+                PromptKind::GitAbort => {
+                    self.prompt = None;
+                    self.answer_git_abort(yes_key(press));
+                    Ok(())
+                }
                 PromptKind::Answer | PromptKind::Secret => {
                     self.question_key(press);
                     Ok(())
@@ -2488,6 +2495,7 @@ impl Editor {
             | PromptKind::Quit { .. }
             | PromptKind::Recover
             | PromptKind::FileQuestion
+            | PromptKind::GitAbort
             | PromptKind::SurroundTag(_)
             | PromptKind::Rename
             | PromptKind::Branch
@@ -2618,10 +2626,7 @@ impl Editor {
     /// `y` answers yes; any other key but a lone modifier no.
     fn file_question_key(&mut self, press: &KeyPress) {
         self.prompt = None;
-        let yes = std::iter::once(press.key)
-            .chain(press.fallback)
-            .any(|key| key.code == KeyCode::Char('y') && key.mods.is_empty());
-        self.answer_file_question(yes);
+        self.answer_file_question(yes_key(press));
     }
 
     fn recover_key(&mut self, press: &KeyPress) {
@@ -3037,6 +3042,7 @@ impl Editor {
         self.queue_parses();
         self.queue_git_diffs();
         self.sync_change_blocks();
+        self.sync_conflicts();
         self.queue_find_all();
         self.queue_ranking();
         self.queue_explorer_ranking();
@@ -3338,6 +3344,13 @@ fn scrolled_top(text: RopeSlice<'_>, selection: &Selection, rows: &RowMap, at: S
         new = low;
     }
     rows.top_at(new, lines)
+}
+
+/// Whether `press` is a plain `y`.
+fn yes_key(press: &KeyPress) -> bool {
+    std::iter::once(press.key)
+        .chain(press.fallback)
+        .any(|key| key.code == KeyCode::Char('y') && key.mods.is_empty())
 }
 
 #[cfg(test)]

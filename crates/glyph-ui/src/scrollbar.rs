@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use glyph_core::RopeSlice;
 use glyph_editor::{
-    Diagnostic, Document, DocumentId, Hits, Hunk, HunkKind, RowMap, Severity, ViewId,
+    Conflict, Diagnostic, Document, DocumentId, Hits, Hunk, HunkKind, RowMap, Severity, ViewId,
 };
 use glyph_render::{Quad, Rect};
 
@@ -67,6 +67,7 @@ pub(crate) fn top_at(lines: usize, rows: usize, free: f32, at: f32) -> Option<us
 pub(crate) enum Tick {
     Diagnostic(Severity),
     Hit,
+    Conflict,
     Diff(HunkKind),
 }
 
@@ -85,15 +86,15 @@ fn pixel_of(row: usize, total: usize, track: u32) -> u32 {
 
 /// One tick per pixel row of a track `track` pixels tall, the most
 /// important of the lines there winning, in row order; lines sit at
-/// their rows among the view's `rows`. A hunk ticks every pixel row its
-/// lines fall on.
+/// their rows among the view's `rows`. A conflict or a hunk ticks every
+/// pixel row its lines fall on.
 pub(crate) fn ticks(
     text: RopeSlice<'_>,
     (rows, total): (&RowMap, usize),
     track: u32,
     diagnostics: &[Diagnostic],
     hits: &[glyph_core::Range],
-    hunks: &[Hunk],
+    (conflicts, hunks): (&[Conflict], &[Hunk]),
 ) -> Vec<(u32, Tick)> {
     let len = text.len_chars();
     let lines = text.len_lines();
@@ -116,6 +117,11 @@ pub(crate) fn ticks(
             out.push((row, Tick::Hit));
             last = Some(row);
         }
+    }
+    for conflict in conflicts {
+        let first = row_of(conflict.whole.start, total, track);
+        let last = row_of(conflict.whole.end - 1, total, track);
+        out.extend((first..=last).map(|row| (row, Tick::Conflict)));
     }
     for hunk in hunks {
         let first = row_of(hunk.current.start, total, track);
@@ -154,6 +160,7 @@ struct Key {
     document: DocumentId,
     version: u64,
     hits: Option<u64>,
+    conflicts: Option<u64>,
     changes: Option<u64>,
     blocks: u64,
     total: usize,
@@ -180,7 +187,7 @@ impl TickCache {
     }
 
     /// Calls `f` with the view's ticks for these inputs; `diff` draws
-    /// the document's git changes.
+    /// the document's git changes, `conflicts` its merge conflicts.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn with(
         &self,
@@ -188,7 +195,7 @@ impl TickCache {
         id: DocumentId,
         document: &Document,
         hits: Option<&Hits>,
-        diff: bool,
+        (diff, conflicts): (bool, bool),
         rows: &RowMap,
         total: usize,
         track: u32,
@@ -198,6 +205,7 @@ impl TickCache {
             document: id,
             version: document.version(),
             hits: hits.map(Hits::serial),
+            conflicts: conflicts.then(|| document.git_conflicts_serial()),
             changes: diff.then(|| document.git_changes_serial()),
             blocks: rows.generation(),
             total,
@@ -215,10 +223,17 @@ impl TickCache {
                 track,
                 document.diagnostics(),
                 hits.map_or(&[], Hits::ranges),
-                document
-                    .git_changes()
-                    .filter(|_| diff)
-                    .map_or(&[], |changes| changes.hunks.as_slice()),
+                (
+                    if conflicts {
+                        document.git_conflicts()
+                    } else {
+                        &[]
+                    },
+                    document
+                        .git_changes()
+                        .filter(|_| diff)
+                        .map_or(&[], |changes| changes.hunks.as_slice()),
+                ),
             ));
             match at {
                 Some(at) => entries[at] = (view, key, list),
@@ -238,7 +253,7 @@ pub(crate) fn draw(
     view: ViewId,
     id: DocumentId,
     document: &Document,
-    (hits, diff): (Option<&Hits>, bool),
+    (hits, diff, conflicts): (Option<&Hits>, bool, bool),
     (rows, top): (usize, usize),
     map: &RowMap,
     focused: bool,
@@ -256,17 +271,29 @@ pub(crate) fn draw(
     let track = text.height.max(0.0).floor() as u32;
     let theme: &Theme = frame.theme;
     let hits = hits.filter(|hits| !hits.provisional());
-    cache.with(view, id, document, hits, diff, map, total, track, |ticks| {
-        for &(row, height, tick) in ticks {
-            let color = match tick {
-                Tick::Diagnostic(severity) => theme.severity(severity),
-                Tick::Hit => theme.scrollbar_hit,
-                Tick::Diff(kind) => theme.diff(kind),
-            };
-            let rect = Rect::new(x, text.y + row as f32, WIDTH, height as f32);
-            push_clipped(quads, rect, color, text);
-        }
-    });
+    let shown = (diff, conflicts);
+    cache.with(
+        view,
+        id,
+        document,
+        hits,
+        shown,
+        map,
+        total,
+        track,
+        |ticks| {
+            for &(row, height, tick) in ticks {
+                let color = match tick {
+                    Tick::Diagnostic(severity) => theme.severity(severity),
+                    Tick::Hit => theme.scrollbar_hit,
+                    Tick::Conflict => theme.conflict,
+                    Tick::Diff(kind) => theme.diff(kind),
+                };
+                let rect = Rect::new(x, text.y + row as f32, WIDTH, height as f32);
+                push_clipped(quads, rect, color, text);
+            }
+        },
+    );
     let color = if focused {
         theme.scrollbar_focused
     } else {
@@ -358,7 +385,7 @@ mod tests {
                 101,
                 &diagnostics,
                 &hits,
-                &[]
+                (&[], &[])
             ),
             [
                 (10, Tick::Diagnostic(Severity::Error)),
@@ -369,7 +396,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            ticks(text, (&RowMap::default(), 101), 50, &[], &hits, &[]),
+            ticks(text, (&RowMap::default(), 101), 50, &[], &hits, (&[], &[])),
             [
                 (4, Tick::Hit),
                 (14, Tick::Hit),
@@ -378,7 +405,15 @@ mod tests {
             ]
         );
         assert_eq!(
-            ticks(text, (&RowMap::default(), 101), 0, &diagnostics, &[], &[]).len(),
+            ticks(
+                text,
+                (&RowMap::default(), 101),
+                0,
+                &diagnostics,
+                &[],
+                (&[], &[])
+            )
+            .len(),
             1
         );
     }
@@ -414,7 +449,7 @@ mod tests {
                 101,
                 &diagnostics,
                 &hits,
-                &hunks
+                (&[], &hunks)
             ),
             [
                 (5, added),
@@ -427,7 +462,14 @@ mod tests {
             ]
         );
         assert_eq!(
-            ticks(text, (&RowMap::default(), 101), 50, &[], &[], &hunks[2..]),
+            ticks(
+                text,
+                (&RowMap::default(), 101),
+                50,
+                &[],
+                &[],
+                (&[], &hunks[2..])
+            ),
             [(9, changed), (10, changed), (11, changed)]
         );
     }
@@ -458,6 +500,39 @@ mod tests {
     }
 
     #[test]
+    fn conflicts_tick_over_hunks() {
+        let rope = lines(100);
+        let text = rope.slice(..);
+        let conflicts = glyph_editor::parse_conflicts(
+            Rope::from_str(&format!(
+                "{}<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n",
+                "x\n".repeat(10)
+            ))
+            .slice(..),
+        );
+        let hunks = [hunk(9..12, HunkKind::Changed)];
+        let changed = Tick::Diff(HunkKind::Changed);
+        assert_eq!(
+            ticks(
+                text,
+                (&RowMap::default(), 101),
+                101,
+                &[],
+                &[],
+                (&conflicts, &hunks)
+            ),
+            [
+                (9, changed),
+                (10, Tick::Conflict),
+                (11, Tick::Conflict),
+                (12, Tick::Conflict),
+                (13, Tick::Conflict),
+                (14, Tick::Conflict),
+            ]
+        );
+    }
+
+    #[test]
     fn the_cache_rebuilds_only_when_its_inputs_change() {
         use glyph_editor::Editor;
 
@@ -475,7 +550,7 @@ mod tests {
                 id,
                 document,
                 None,
-                diff,
+                (diff, false),
                 &RowMap::default(),
                 total,
                 track,

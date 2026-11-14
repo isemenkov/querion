@@ -63,6 +63,9 @@ pub enum PromptKind {
     Recover,
     /// Whether to delete files: `y` deletes, any other key keeps them.
     FileQuestion,
+    /// Whether to abort the merge, rebase, cherry-pick or revert: `y`
+    /// aborts, any other key keeps it.
+    GitAbort,
     /// The tag of a surround command: its name and attributes.
     SurroundTag(TagAction),
     /// The new name of the symbol `rename_symbol` renames.

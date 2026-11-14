@@ -15,6 +15,7 @@ pub mod frecency;
 mod git;
 mod git_branch;
 mod git_commit;
+mod git_conflict;
 mod git_diff;
 pub mod git_log;
 mod git_status;
@@ -74,6 +75,10 @@ pub use frecency::Visit;
 pub use git::{Base, GIT_DIFF, IndexWrite, ObjectId, Repo, Side};
 pub use git_branch::{BranchOutcome, SwitchRef};
 pub use git_commit::{COMMIT_LANGUAGE, CommitMessage, CommitOutcome};
+pub use git_conflict::{
+    Conflict, Labels, MARKER_SIZE, Marker, OperationOutcome, OperationStep, Take, conflicts_in,
+    parse as parse_conflicts,
+};
 pub use git_diff::{
     Changes, DIFF_DEBOUNCE, DiffMark, Hunk, HunkKind, Stage, WORD_DIFF_LINES, Words, stage_text,
     unstage_text,
@@ -89,7 +94,7 @@ pub use glyph_git::{
     Commit, Cut as GraphCut, CutKind, Edge, Half, Ref, RefKind, Row as GraphRow, RowKind, RowSet,
     Segment,
 };
-pub use glyph_git::{Head as GitHead, RefEntry, Remote, SyncCommand};
+pub use glyph_git::{Head as GitHead, Operation as GitOperation, RefEntry, Remote, SyncCommand};
 pub use indent::IndentUnit;
 pub use input::{INSERT_REGISTER, KeyPress, MAX_COUNT, Pending, REGISTER_PREFIX};
 pub use jump::{JUMP_LIMIT, JumpList, Spot, Where};

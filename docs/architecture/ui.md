@@ -147,7 +147,11 @@ and `cod-lock` ([icons](#icons)), with `icons = false` `[+]` and
 `[RO]`; then, with the experiment `git` on and the document in a
 repository, two spaces and its branch, `(1a2b3c4)` when `HEAD` is
 detached, `(no commits)` on a branch without commits (change
-[070](../plans/changes/070-git-branches.md), [git.md](git.md#branches));
+[070](../plans/changes/070-git-branches.md), [git.md](git.md#branches)),
+then two cells and the merge, rebase, cherry-pick or revert stopped
+there in `conflict`: `MERGING`, `REBASING 2/5`, `CHERRY-PICKING`,
+`REVERTING` (change [071](../plans/changes/071-git-conflicts.md),
+`StatusBar::operation`, a third shaped line);
 right the
 error and warning counts when there are any (`E2 W1`, a zero left
 out, change 034), then the pending count and keys
@@ -239,6 +243,19 @@ the lines of added and changed hunks get a full-width quad in
 `diff-added-word` quads; staged hunks at half alpha
 (`Theme::diff_mark`).
 
+With `git` on, a merge conflict of an unmerged file (change
+[071](../plans/changes/071-git-conflicts.md),
+[git.md](git.md#conflicts)) draws on its lines: `ours` lines on a
+full-width `conflict-ours-background` quad, the base's (diff3) on
+`conflict-base-background`, `theirs` on
+`conflict-theirs-background`, over the inline changes; marker lines
+dimmed in the theme's `comment` color (`status-inactive-foreground`
+without one), and after the `<<<<<<<`, `|||||||` and `>>>>>>>` lines
+two spaces and `ours`, `base` or `theirs` in `background` on a
+`RoundBox` in `conflict`, as the log's ref badges. The badge text is
+pushed after the line's text in its shaped line only; a click past
+the text still lands on the line's end.
+
 Scrolling a 100 000-line file one wheel notch (3 rows) and building
 the 4K frame (`glyph-bench` `virtual_rows::scroll_frame_4k`, CPU only)
 took 581.5 µs median without blocks and 592.6 µs with 10 000 blocks
@@ -282,7 +299,12 @@ clipped to the gutter, so a hunk starting above the view shows no top
 edge. With `line-numbers = "off"` the column follows the sign cell;
 with the experiment off there is no column and nothing moves.
 Virtual rows (change 064) have no number and no sign; a run of
-numbers breaks around them, so each number sits at its line's row. A
+numbers breaks around them, so each number sits at its line's row.
+With `git` on, a merge conflict of an unmerged file (change
+[071](../plans/changes/071-git-conflicts.md),
+[git.md](git.md#conflicts)) gets a 3 px `conflict` bar over all its
+lines, marker lines included, drawn over the hunks' marks there; with
+`git_diff` off there is no column and no bar. A
 hunk's mark covers the blocks between its lines and ends above the
 block of the line after it; a deletion's mark sits above the block
 on its boundary. With the inline changes shown, a hunk's old rows get
@@ -331,12 +353,13 @@ free height (`scrollbar::thumb`); `scrollbar-focused` in the focused
 pane, else `scrollbar`. Under it, ticks 2 px tall across the bar at
 `line / total × height`: one per pixel row, the most important there
 winning, diagnostics by severity in their colors, then search hits in
-`scrollbar-hit`, then with `git_diff` on the git changes in their
-kind's color, a hunk ticking every pixel row its lines fall on (change
-061); hits only for the view's document and not while they
+`scrollbar-hit`, then with `git` on merge conflicts in `conflict`
+(change [071](../plans/changes/071-git-conflicts.md)), then with
+`git_diff` on the git changes in their kind's color, a conflict or a
+hunk ticking every pixel row its lines fall on (change 061); hits only for the view's document and not while they
 are provisional. The tick list is built once per (view, document
-version, `Hits::serial()`, `Document::git_changes_serial()` with the
-experiment on, blocks generation, total, height) and kept in `Panes`'
+version, `Hits::serial()`, `Document::git_conflicts_serial()` with
+`git` on, `Document::git_changes_serial()` with `git_diff` on, blocks generation, total, height) and kept in `Panes`'
 `TickCache`, so a large hit set costs one pass, not one per frame.
 A press on the bar (the 6 px bar with its 2 px margin on each side,
 over the text's height) is `Bar::Thumb { grab }` on the thumb, else

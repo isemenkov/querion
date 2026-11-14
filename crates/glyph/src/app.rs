@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use glyph_config::{Color, Colors, Config, LineNumbers, PanelDock, TabBar};
 use glyph_editor::{
     CompletionSettings, DockSide, Editor, EditorError, ExplorerMode, Focus, Keymap, Mode,
-    PanelSettings, PasteError, PickerId, Place, PreviewFile, PromptKind, Request, SelectionTarget,
-    Unit, Workspace, grapheme_column,
+    OperationOutcome, PanelSettings, PasteError, PickerId, Place, PreviewFile, PromptKind, Request,
+    SelectionTarget, Unit, Workspace, grapheme_column,
 };
 use glyph_render::{
     Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
@@ -44,6 +44,7 @@ use crate::find::{FindDone, FindJob, Latest};
 use crate::git::{Git, GitDone, Runner};
 use crate::git_branch::{BranchDone, BranchJobs};
 use crate::git_commit::{CommitDone, CommitJobs};
+use crate::git_conflict::OperationJobs;
 use crate::git_log::{GitLogJobs, LogDone};
 use crate::git_status::{StatusDone, StatusJobs};
 use crate::git_sync::{SyncDone, SyncJobs};
@@ -107,7 +108,7 @@ pub(crate) fn run(
     let theme = theme(&config.colors, &settings.syntax);
     let (editor, mut compositor) = start_editor(editor, keymap, theme, file, workspace);
     compositor.set_options(options(config));
-    let (git_sync, git_branch) = sync_jobs(&groups);
+    let (git_sync, git_branch, git_conflict) = sync_jobs(&groups);
     let mut app = App {
         started,
         forced,
@@ -145,6 +146,7 @@ pub(crate) fn run(
         git_status: StatusJobs::new(Runner::new(groups.clone())),
         git_commit: CommitJobs::new(Runner::new(groups.clone())),
         git_branch,
+        git_conflict,
         git_sync,
         lsp: Lsp::new(groups),
         saver: Saver::new(session),
@@ -209,8 +211,9 @@ fn end_session(shared: &Shared, saving: bool) {
 /// `+` and `*` stay inside Glyph.
 /// The push, pull and fetch jobs, with this program as their askpass
 /// and its sockets in the runtime dir; when that cannot be made, nothing
-/// can be asked. Then the branch jobs, refused while a sync runs.
-fn sync_jobs(groups: &Groups) -> (SyncJobs, BranchJobs) {
+/// can be asked. Then the branch jobs and the continue and abort jobs,
+/// refused while a sync runs.
+fn sync_jobs(groups: &Groups) -> (SyncJobs, BranchJobs, OperationJobs) {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR");
     let sockets = match crate::askpass::socket_dir(runtime.as_deref(), rustix::process::getuid()) {
         Ok(dir) => Some(dir),
@@ -225,7 +228,8 @@ fn sync_jobs(groups: &Groups) -> (SyncJobs, BranchJobs) {
         sockets,
     );
     let branch = BranchJobs::new(Runner::new(groups.clone()).untimed(), sync.busy());
-    (sync, branch)
+    let operation = OperationJobs::new(Runner::new(groups.clone()).untimed(), sync.busy());
+    (sync, branch, operation)
 }
 
 fn connect_clipboard(workers: &Workers<Outcome>) -> Clipboard {
@@ -339,6 +343,10 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
         diff_added_word: rgba(colors.diff_added_word),
         diff_deleted_background: rgba(colors.diff_deleted_background),
         diff_deleted_word: rgba(colors.diff_deleted_word),
+        conflict: rgba(colors.conflict),
+        conflict_ours_background: rgba(colors.conflict_ours_background),
+        conflict_theirs_background: rgba(colors.conflict_theirs_background),
+        conflict_base_background: rgba(colors.conflict_base_background),
     }
 }
 
@@ -453,6 +461,7 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         PromptKind::Quit { .. }
         | PromptKind::Recover
         | PromptKind::FileQuestion
+        | PromptKind::GitAbort
         | PromptKind::Secret => false,
     }
 }
@@ -503,6 +512,7 @@ enum Outcome {
     GitCommit(CommitDone),
     GitSync(SyncDone),
     GitBranch(BranchDone),
+    GitOperation(OperationOutcome),
     Watched(Changed<PathBuf>),
     /// The path a location reference shows, for `lines`.
     Located {
@@ -520,6 +530,12 @@ impl From<LogDone> for Outcome {
 impl From<SyncDone> for Outcome {
     fn from(done: SyncDone) -> Self {
         Self::GitSync(done)
+    }
+}
+
+impl From<OperationOutcome> for Outcome {
+    fn from(outcome: OperationOutcome) -> Self {
+        Self::GitOperation(outcome)
     }
 }
 
@@ -614,6 +630,7 @@ struct App {
     git_commit: CommitJobs,
     git_sync: SyncJobs,
     git_branch: BranchJobs,
+    git_conflict: OperationJobs,
     saver: Saver,
     /// The session write taken at quit, run once the event loop is gone.
     quit_write: Option<SessionWrite>,
@@ -783,6 +800,7 @@ impl App {
             Outcome::GitCommit(done) => self.git_commit_done(done),
             Outcome::GitSync(done) => self.git_sync_done(done),
             Outcome::GitBranch(done) => self.git_branch_done(done),
+            Outcome::GitOperation(outcome) => self.git_operation_done(outcome),
             Outcome::Watched(changed) => self.watched(changed),
             Outcome::Located { path, lines } => self.located(path, &lines),
         }
@@ -849,6 +867,18 @@ impl App {
         self.redraw_soon();
     }
 
+    /// A continue or abort finished; git may have moved `HEAD`, the
+    /// index and files.
+    fn git_operation_done(&mut self, outcome: OperationOutcome) {
+        if OperationJobs::finished(&mut self.editor, outcome) {
+            self.git.refresh_all(&mut self.editor, &self.workers);
+            self.editor.refresh_git_log();
+            self.check_files();
+        }
+        self.requests();
+        self.redraw_soon();
+    }
+
     fn git_log_done(&mut self, done: LogDone) {
         self.git_log.finished(&mut self.editor, done);
         self.git
@@ -878,6 +908,7 @@ impl App {
         }
         if let Some(document) = committed {
             self.editor.commit_saved(document, Instant::now());
+            self.editor.conflict_saved(document);
             self.requests();
         }
         self.redraw_soon();
@@ -1653,6 +1684,9 @@ impl App {
                 | Request::GitSwitch { .. }
                 | Request::GitBranchCreate { .. }) => {
                     self.git_branch.request(&self.workers, request);
+                }
+                request @ Request::GitOperation { .. } => {
+                    self.git_conflict.request(&self.workers, request);
                 }
                 request @ (Request::GitSync { .. }
                 | Request::GitSyncAnswer { .. }
@@ -2730,6 +2764,7 @@ mod tests {
             PromptKind::Quit { save: true },
             PromptKind::Recover,
             PromptKind::FileQuestion,
+            PromptKind::GitAbort,
             PromptKind::Secret,
         ] {
             assert!(!ime_prompt(&kind), "{kind:?}");
@@ -2917,6 +2952,10 @@ mod tests {
             diff_added_word: Color::rgba(49, 0, 0, 49),
             diff_deleted_background: Color::rgba(50, 0, 0, 50),
             diff_deleted_word: Color::rgba(51, 0, 0, 51),
+            conflict: Color::rgba(52, 0, 0, 52),
+            conflict_ours_background: Color::rgba(53, 0, 0, 53),
+            conflict_theirs_background: Color::rgba(54, 0, 0, 54),
+            conflict_base_background: Color::rgba(55, 0, 0, 55),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -2965,6 +3004,10 @@ mod tests {
                 diff_added_word: Rgba::new(49, 0, 0, 49),
                 diff_deleted_background: Rgba::new(50, 0, 0, 50),
                 diff_deleted_word: Rgba::new(51, 0, 0, 51),
+                conflict: Rgba::new(52, 0, 0, 52),
+                conflict_ours_background: Rgba::new(53, 0, 0, 53),
+                conflict_theirs_background: Rgba::new(54, 0, 0, 54),
+                conflict_base_background: Rgba::new(55, 0, 0, 55),
                 syntax: BTreeMap::new(),
             }
         );

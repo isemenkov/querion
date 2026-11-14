@@ -4,8 +4,9 @@ use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::position::line_content_len;
 use glyph_core::{Range, RopeSlice};
 use glyph_editor::{
-    Diagnostic, DiffMark, Document, Editor, Focus, GIT_DIFF, LineInfo, Mode, Role, RowMap, Stage,
-    View, ViewId, ViewRow, VirtualRow, cursor_position,
+    Conflict, Diagnostic, DiffMark, Document, DocumentId, Editor, Focus, GIT_DIFF, LineInfo,
+    LogView, Marker, Mode, Role, RowMap, Stage, View, ViewId, ViewRow, VirtualRow, conflicts_in,
+    cursor_position,
 };
 use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
 
@@ -188,6 +189,7 @@ impl Component for EditorPane {
             return;
         }
         let spans = editor.highlights(self.view, screen.lines());
+        let markers = markers(editor, view.document(), screen.lines());
         let mut next = 0;
         for (n, &row) in screen.rows.iter().enumerate() {
             let line = match row {
@@ -203,6 +205,10 @@ impl Component for EditorPane {
             let start = text.line_to_char(line);
             let len = line_content_len(text, line).unwrap_or_default();
             let slice = text.slice(start..start + len);
+            if let Some(&(_, marker)) = markers.iter().find(|(at, _)| *at == line) {
+                push_marker(lines, line, slice, marker, frame);
+                continue;
+            }
             let from = text.char_to_byte(start);
             let to = from + slice.len_bytes();
             while spans.get(next).is_some_and(|span| span.bytes.end <= from) {
@@ -248,6 +254,7 @@ impl Component for EditorPane {
             push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
         }
         rows.changes(editor, view, document, frame, &mut layer.under);
+        rows.conflicts(editor, view.document(), frame, layer);
         if let Some(hits) = editor
             .search_hits()
             .filter(|hits| hits.document() == view.document())
@@ -262,25 +269,7 @@ impl Component for EditorPane {
         }
         if let Some(log) = crate::gutter::log_of(editor, self.view) {
             let whole = EditorPane::rows(area, frame.line_height).min(rows.count);
-            let shown = screen.lines();
-            for line in shown.start..shown.end.min(shown.start + whole) {
-                let (Some(row), Some(info)) = (rows.row(line), log.info(line)) else {
-                    continue;
-                };
-                for (range, kind) in &info.refs {
-                    let (a, b) = (row.start + range.start, row.start + range.end);
-                    if b > row.content_end {
-                        continue;
-                    }
-                    layer.shapes.push(graph::badge(
-                        rows.origin.0 + row.x(a),
-                        rows.origin.0 + row.x(b),
-                        row.y,
-                        frame.line_height,
-                        graph::badge_color(frame.theme, *kind),
-                    ));
-                }
-            }
+            rows.log_badges(log, whole, frame, layer);
         }
         let (from, to) = rows.visible();
         for item in document.diagnostics() {
@@ -362,6 +351,61 @@ impl Component for EditorPane {
         }?;
         clipped(rect, area)
     }
+}
+
+/// Between a marker line's text and its badge.
+const BADGE_GAP: &str = "  ";
+
+/// The badge after a marker line: the side the marker opens.
+const fn badge_text(marker: Marker) -> Option<&'static str> {
+    match marker {
+        Marker::Ours => Some("ours"),
+        Marker::Base => Some("base"),
+        Marker::Theirs => Some("theirs"),
+        Marker::Separator => None,
+    }
+}
+
+/// The marker lines among `lines` of the document's conflicts.
+fn markers(
+    editor: &Editor,
+    document: DocumentId,
+    lines: ops::Range<usize>,
+) -> Vec<(usize, Marker)> {
+    conflicts_in(editor.git_conflicts(document), lines.clone())
+        .iter()
+        .flat_map(Conflict::markers)
+        .filter(|(line, _)| lines.contains(line))
+        .collect()
+}
+
+/// A marker line dimmed, its badge's text after it dark on the badge.
+fn push_marker(
+    lines: &mut Lines,
+    line: usize,
+    text: RopeSlice<'_>,
+    marker: Marker,
+    frame: &Frame<'_>,
+) {
+    let dim = frame
+        .theme
+        .syntax_color("comment")
+        .unwrap_or(frame.theme.status_inactive_foreground);
+    let mut shown = String::from(text);
+    let mut colors = vec![ColorSpan {
+        bytes: 0..shown.len(),
+        color: dim,
+    }];
+    if let Some(badge) = badge_text(marker) {
+        shown.push_str(BADGE_GAP);
+        let start = shown.len();
+        shown.push_str(badge);
+        colors.push(ColorSpan {
+            bytes: start..shown.len(),
+            color: frame.theme.background,
+        });
+    }
+    lines.push_colored(line, RopeSlice::from(shown.as_str()), colors);
 }
 
 /// A log line's colors: refs dark on their badges, the author, date and
@@ -537,6 +581,72 @@ impl<'a> Rows<'a> {
                         self.span(&row, row.x(a), row.x(b), word_color, quads);
                     }
                 }
+            }
+        }
+    }
+
+    /// The merge conflicts on the drawn lines: each side's lines on its
+    /// background across the pane, a badge under the side's name after
+    /// each marker that opens one.
+    fn conflicts(
+        &self,
+        editor: &Editor,
+        document: DocumentId,
+        frame: &Frame<'_>,
+        layer: &mut Layer,
+    ) {
+        let theme = frame.theme;
+        for conflict in conflicts_in(editor.git_conflicts(document), self.lines.clone()) {
+            let sides = [
+                (Some(&conflict.ours), theme.conflict_ours_background),
+                (conflict.base.as_ref(), theme.conflict_base_background),
+                (Some(&conflict.theirs), theme.conflict_theirs_background),
+            ];
+            for (lines, color) in sides {
+                for line in lines.into_iter().flat_map(Clone::clone) {
+                    if let Some(row) = self.row(line) {
+                        let rect = Rect::new(self.clip.x, row.y, self.clip.width, self.line_height);
+                        push_clipped(&mut layer.under, rect, color, self.clip);
+                    }
+                }
+            }
+            for (line, marker) in conflict.markers() {
+                let (Some(badge), Some(row)) = (badge_text(marker), self.row(line)) else {
+                    continue;
+                };
+                let start = row.content_end + BADGE_GAP.len();
+                let end = start + badge.len();
+                layer.shapes.push(graph::badge(
+                    self.origin.0 + row.x(start),
+                    self.origin.0 + row.x(end),
+                    row.y,
+                    self.line_height,
+                    theme.conflict,
+                ));
+            }
+        }
+    }
+
+    /// A badge under each ref of the git log's first `whole` drawn
+    /// lines.
+    fn log_badges(&self, log: LogView<'_>, whole: usize, frame: &Frame<'_>, layer: &mut Layer) {
+        let shown = self.lines.clone();
+        for line in shown.start..shown.end.min(shown.start + whole) {
+            let (Some(row), Some(info)) = (self.row(line), log.info(line)) else {
+                continue;
+            };
+            for (range, kind) in &info.refs {
+                let (a, b) = (row.start + range.start, row.start + range.end);
+                if b > row.content_end {
+                    continue;
+                }
+                layer.shapes.push(graph::badge(
+                    self.origin.0 + row.x(a),
+                    self.origin.0 + row.x(b),
+                    row.y,
+                    frame.line_height,
+                    graph::badge_color(frame.theme, *kind),
+                ));
             }
         }
     }

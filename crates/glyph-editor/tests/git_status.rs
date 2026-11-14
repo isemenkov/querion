@@ -86,8 +86,10 @@ fn writes(editor: &mut Editor) -> Vec<(bool, bool, Vec<StageFile>)> {
                 head,
                 unstage,
                 files,
+                resolve,
             } => {
                 assert_eq!(written, repo());
+                assert_eq!(resolve, None);
                 Some((head, unstage, files))
             }
             _ => None,
@@ -263,6 +265,7 @@ fn a_write_says_how_it_went_and_reads_the_status_again_keeping_marks() {
     editor.take_requests();
     editor.git_files_staged(
         false,
+        None,
         &StageOutcome {
             done: 2,
             failed: Vec::new(),
@@ -291,6 +294,7 @@ fn a_write_says_how_it_went_and_reads_the_status_again_keeping_marks() {
     );
     editor.git_files_staged(
         true,
+        None,
         &StageOutcome {
             done: 0,
             failed: vec![(PathBuf::from("a.rs"), "fatal: no".to_owned())],
@@ -299,6 +303,7 @@ fn a_write_says_how_it_went_and_reads_the_status_again_keeping_marks() {
     assert_eq!(editor.message(), Some("cannot unstage a.rs: fatal: no"));
     editor.git_files_staged(
         false,
+        None,
         &StageOutcome {
             done: 1,
             failed: Vec::new(),

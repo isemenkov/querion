@@ -22,6 +22,7 @@ pub(crate) enum StatusDone {
     },
     Staged {
         unstage: bool,
+        resolve: Option<String>,
         outcome: StageOutcome,
     },
 }
@@ -33,6 +34,7 @@ struct StageJob {
     head: bool,
     unstage: bool,
     files: Vec<StageFile>,
+    resolve: Option<String>,
 }
 
 #[derive(Debug)]
@@ -85,12 +87,14 @@ impl StatusJobs {
                 head,
                 unstage,
                 files,
+                resolve,
             } => {
                 self.queue.push_back(StageJob {
                     repo,
                     head,
                     unstage,
                     files,
+                    resolve,
                 });
                 self.start(workers);
             }
@@ -109,16 +113,19 @@ impl StatusJobs {
             };
             let runner = self.runner.clone();
             let (unstage, failed) = (job.unstage, failed_all(&job.files));
+            let (resolve, panicked) = (job.resolve.clone(), job.resolve.clone());
             let started = workers.blocking(
                 move || {
                     T::from(StatusDone::Staged {
                         unstage,
+                        resolve,
                         outcome: stage(&runner, &job),
                     })
                 },
                 move |why| {
                     T::from(StatusDone::Staged {
                         unstage,
+                        resolve: panicked,
                         outcome: failed(&why),
                     })
                 },
@@ -146,11 +153,15 @@ impl StatusJobs {
                 editor.git_status_result(seq, result);
                 false
             }
-            StatusDone::Staged { unstage, outcome } => {
+            StatusDone::Staged {
+                unstage,
+                resolve,
+                outcome,
+            } => {
                 for (path, why) in &outcome.failed {
                     warn!("git: cannot stage or unstage {}: {why}", path.display());
                 }
-                editor.git_files_staged(unstage, &outcome);
+                editor.git_files_staged(unstage, resolve.as_deref(), &outcome);
                 self.writing = false;
                 self.start(workers);
                 true
@@ -353,6 +364,7 @@ mod tests {
             head,
             unstage,
             files,
+            resolve: None,
         }
     }
 

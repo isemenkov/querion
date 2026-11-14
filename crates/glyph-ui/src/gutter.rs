@@ -4,7 +4,7 @@ use std::ops::Range;
 use glyph_core::RopeSlice;
 use glyph_editor::{
     Diagnostic, DiffMark, Editor, GIT_DIFF, Hunk, LogView, Mode, Role, Severity, Stage, ViewId,
-    ViewRow, cursor_position,
+    ViewRow, conflicts_in, cursor_position,
 };
 use glyph_render::{Layer, Quad, Rect, Rgba, TextRun};
 
@@ -40,7 +40,8 @@ pub(crate) enum Sign {
 /// the git log, its graph instead. The diff column marks the lines of
 /// each hunk, or the boundary of a deletion, in the color of its kind:
 /// filled when unstaged, half transparent when partly staged, outlined
-/// when staged. The sign cell shows the severity's icon
+/// when staged; with `git` on, a merge conflict's lines in `conflict`
+/// over them. The sign cell shows the severity's icon
 /// (`●` with icons off) in the color of the most severe diagnostic
 /// starting on the line, else the letter of a mark
 /// whose primary cursor is on it. Focused, the primary cursor's line has
@@ -174,6 +175,36 @@ impl Gutter {
                 let rect = mark(hunk, area, frame.line_height, screen, x);
                 sign(rect, frame.theme.diff(hunk.kind), hunk.stage, area, quads);
             }
+        }
+    }
+
+    /// A bar in `conflict` over each merge conflict on the drawn lines in
+    /// the diff column at `x`, over the hunks' marks there.
+    #[allow(clippy::cast_precision_loss)]
+    fn conflict_marks(
+        self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        screen: &Screen<'_>,
+        x: f32,
+        quads: &mut Vec<Quad>,
+    ) {
+        if !editor.experiment(GIT_DIFF) {
+            return;
+        }
+        let Ok(document) = editor.view(self.view).map(glyph_editor::View::document) else {
+            return;
+        };
+        let y = |row: usize| {
+            area.y + TOP_PADDING + (row as f32 - screen.top as f32) * frame.line_height
+        };
+        let (map, lines) = (screen.map, screen.lines);
+        for conflict in conflicts_in(editor.git_conflicts(document), screen.lines()) {
+            let from = y(map.row_of(conflict.whole.start, lines));
+            let to = y(map.block_start(conflict.whole.end, lines));
+            let rect = Rect::new(x, from, BAR, to - from);
+            push_clipped(quads, rect, frame.theme.conflict, area);
         }
     }
 }
@@ -409,6 +440,7 @@ impl Component for Gutter {
         #[allow(clippy::cast_precision_loss)]
         let column = area.x + PADDING + frame.cell_width * (self.cells(editor, frame) + 1) as f32;
         self.diff_marks(editor, area, frame, &screen, column, &mut layer.under);
+        self.conflict_marks(editor, area, frame, &screen, column, &mut layer.under);
         let first = shaped.lines().start;
         let signs = self.signs(editor, shown.clone());
         let numbered: Vec<usize> = numbered(&screen).collect();

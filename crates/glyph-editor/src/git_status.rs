@@ -487,14 +487,27 @@ impl Editor {
             head,
             unstage,
             files,
+            resolve: None,
         });
     }
 
     /// The answer to `Request::GitStageFiles`: says how it went and reads
-    /// the status again for an open status picker.
-    pub fn git_files_staged(&mut self, unstage: bool, outcome: &StageOutcome) {
+    /// the status again for an open status picker. A file staged as the
+    /// resolution of its conflicts is told resolved by `resolved`, its
+    /// name.
+    pub fn git_files_staged(
+        &mut self,
+        unstage: bool,
+        resolved: Option<&str>,
+        outcome: &StageOutcome,
+    ) {
         let verb = if unstage { "unstage" } else { "stage" };
-        let message = if let Some((path, why)) = outcome.failed.first() {
+        let message = if let Some(name) = resolved {
+            match outcome.failed.first() {
+                Some((_, why)) => format!("cannot mark {name} resolved: {why}"),
+                None => format!("{name} resolved"),
+            }
+        } else if let Some((path, why)) = outcome.failed.first() {
             let more = match outcome.failed.len() {
                 1 => String::new(),
                 n => format!(" ({} more failed)", n - 1),

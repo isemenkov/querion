@@ -1704,3 +1704,80 @@ fn inline_changes_hidden_again_draw_as_without_them() {
     let mut never = in_git().hunks(hunks);
     assert_eq!(case.snapshot(false), never.snapshot(false));
 }
+
+/// `text` as `/w/a.txt`, opened as `git` cases are.
+fn at_w(text: &str) -> Case {
+    Case::git(text, "/w/a.txt", Theme::default())
+}
+
+/// `case`'s focused document `/w/a.txt` with `git` on, `git_diff` too
+/// when `diff`, unmerged in the repository at `/w` where `operation`
+/// stopped.
+fn conflicted(mut case: Case, diff: bool, operation: Option<glyph_editor::GitOperation>) -> Case {
+    git_on(&mut case, diff);
+    case.editor.take_requests();
+    let doc = case.editor.focused_view().document();
+    let path = std::path::PathBuf::from("/w/a.txt");
+    let repo = glyph_editor::Repo {
+        root: "/w".into(),
+        git_dir: "/w/.git".into(),
+        common_dir: "/w/.git".into(),
+    };
+    assert!(case.editor.set_git_repo(doc, &path, Some(repo)));
+    let head = glyph_editor::GitHead::Branch("main".into());
+    assert!(case.editor.set_git_head(doc, 1, Some(head)));
+    let unmerged = Some(std::path::PathBuf::from("a.txt"));
+    assert!(case.editor.set_git_merge(doc, 1, operation, unmerged));
+    case.resize();
+    case
+}
+
+fn git_on(case: &mut Case, diff: bool) {
+    let mut experiments = glyph_config::Experiments::default();
+    assert!(experiments.set(glyph_editor::GIT, true));
+    assert!(experiments.set(glyph_editor::GIT_DIFF, diff));
+    case.editor.set_experiments(experiments);
+}
+
+const CONFLICT: &str = "a\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feature\nb\n";
+const CONFLICT_DIFF3: &str =
+    "<<<<<<< HEAD\nours\n||||||| base\nold\n=======\ntheirs\n>>>>>>> feature\n";
+
+#[test]
+fn a_conflict_shows_its_sides_with_badges_and_a_mark_over_the_hunk() {
+    let case = conflicted(
+        at_w(CONFLICT),
+        true,
+        Some(glyph_editor::GitOperation::Merge),
+    );
+    let mut case = case.hunks(vec![
+        hunk(0..1, HunkKind::Added, Stage::Unstaged),
+        hunk(1..7, HunkKind::Changed, Stage::Unstaged),
+    ]);
+    git_on(&mut case, true);
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn a_diff3_conflict_shows_its_base_without_the_diff_column() {
+    let case = at_w(CONFLICT_DIFF3);
+    let mut case = conflicted(case, false, None);
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
+fn status_bar_shows_the_operation_after_the_branch() {
+    let rebase = glyph_editor::GitOperation::Rebase { step: Some((2, 5)) };
+    let case = conflicted(at_w("a\n"), false, Some(rebase));
+    let id = case.editor.focused();
+    assert_eq!(
+        StatusBar::texts(&case.editor, id, false).0,
+        "NOR  a.txt  main"
+    );
+    assert_eq!(
+        StatusBar::operation(&case.editor, id).as_deref(),
+        Some("REBASING 2/5")
+    );
+    let mut case = case;
+    assert_snapshot!(case.snapshot(true));
+}

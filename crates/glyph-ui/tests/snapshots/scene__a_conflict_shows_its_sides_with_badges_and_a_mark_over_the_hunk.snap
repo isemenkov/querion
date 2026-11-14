@@ -1,0 +1,54 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.snapshot(true)
+---
+view top 0
+background #1e1e2eff
+layer 0
+layer 1
+  under 0.00 4.00 50.00 20.00 #313244ff
+  under 37.60 4.00 3.00 20.00 #a6e3a1ff
+  under 37.60 24.00 3.00 120.00 #89b4faff
+  under 37.60 24.00 3.00 100.00 #fab387ff
+  under 50.00 4.00 350.00 20.00 #313244ff
+  under 50.00 44.00 350.00 20.00 #89b4fa1f
+  under 50.00 84.00 350.00 20.00 #cba6f71f
+  under 50.00 4.00 8.40 20.00 #585b70ff
+  under 0.00 152.00 400.00 24.00 #181825ff
+  shape box 165.60 26.00 37.60 16.00 r4.0 #fab387ff
+  shape box 190.80 106.00 54.40 16.00 r4.0 #fab387ff
+  text 0..1 at 12.40 4.00 clip 0.00 0.00 50.00 152.00 #b4befeff
+    0 "  1"
+  text 1..8 at 12.40 24.00 clip 0.00 0.00 50.00 152.00 #45475aff
+    1 "  2"
+    2 "  3"
+    3 "  4"
+    4 "  5"
+    5 "  6"
+    6 "  7"
+    7 "  8"
+  text 8..16 at 50.00 4.00 clip 50.00 0.00 350.00 152.00 #cdd6f4ff
+    0 "a"
+    1 "<<<<<<< HEAD  ours"
+      0..12 #7f849cff
+      14..18 #1e1e2eff
+    2 "ours"
+    3 "======="
+      0..7 #7f849cff
+    4 "theirs"
+    5 ">>>>>>> feature  theirs"
+      0..15 #7f849cff
+      17..23 #1e1e2eff
+    6 "b"
+    7 ""
+  text 16..17 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
+    0 "NOR  a.txt  main"
+  text 17..18 at 274.40 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
+    1 "1:1  UTF-8  LF"
+  text 18..19 at 159.20 154.00 clip 0.00 152.00 400.00 24.00 #fab387ff
+    2 "MERGING"
+  over 392.00 0.00 6.00 2.00 #a6e3a1ff
+  over 392.00 19.00 6.00 78.00 #fab387ff
+  over 392.00 96.00 6.00 20.00 #89b4faff
+  over 392.00 0.00 6.00 133.00 #9399b299
+layer 2

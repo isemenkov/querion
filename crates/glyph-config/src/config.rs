@@ -437,6 +437,12 @@ pub struct Colors {
     pub diff_added_word: Color,
     pub diff_deleted_background: Color,
     pub diff_deleted_word: Color,
+    /// Merge conflicts: their marks, then the backgrounds of their
+    /// sides.
+    pub conflict: Color,
+    pub conflict_ours_background: Color,
+    pub conflict_theirs_background: Color,
+    pub conflict_base_background: Color,
 }
 
 impl Default for Colors {
@@ -493,6 +499,10 @@ impl Default for Colors {
             diff_added_word: Color::rgba(0xa6, 0xe3, 0xa1, 0x4d),
             diff_deleted_background: Color::rgba(0xf3, 0x8b, 0xa8, 0x26),
             diff_deleted_word: Color::rgba(0xf3, 0x8b, 0xa8, 0x59),
+            conflict: Color::rgb(0xfa, 0xb3, 0x87),
+            conflict_ours_background: Color::rgba(0x89, 0xb4, 0xfa, 0x1f),
+            conflict_theirs_background: Color::rgba(0xcb, 0xa6, 0xf7, 0x1f),
+            conflict_base_background: Color::rgba(0x93, 0x99, 0xb2, 0x1a),
         }
     }
 }
@@ -664,6 +674,10 @@ pub struct UserColors {
     pub diff_added_word: Option<Color>,
     pub diff_deleted_background: Option<Color>,
     pub diff_deleted_word: Option<Color>,
+    pub conflict: Option<Color>,
+    pub conflict_ours_background: Option<Color>,
+    pub conflict_theirs_background: Option<Color>,
+    pub conflict_base_background: Option<Color>,
 }
 
 impl UserColors {
@@ -729,6 +743,16 @@ impl UserColors {
                 .diff_deleted_background
                 .unwrap_or(below.diff_deleted_background),
             diff_deleted_word: self.diff_deleted_word.unwrap_or(below.diff_deleted_word),
+            conflict: self.conflict.unwrap_or(below.conflict),
+            conflict_ours_background: self
+                .conflict_ours_background
+                .unwrap_or(below.conflict_ours_background),
+            conflict_theirs_background: self
+                .conflict_theirs_background
+                .unwrap_or(below.conflict_theirs_background),
+            conflict_base_background: self
+                .conflict_base_background
+                .unwrap_or(below.conflict_base_background),
         }
     }
 }
@@ -866,7 +890,7 @@ mod tests {
 
     const FILE: &str = "/c/glyph/config.toml";
     const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {

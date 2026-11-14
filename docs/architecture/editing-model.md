@@ -1105,7 +1105,12 @@ left out of completion and the palette). Current: `exp_explorer`,
 `exp_git_commit_amend` ([git.md](git.md#commit)); `exp_git_push`,
 `exp_git_pull`, `exp_git_fetch`, `exp_git_cancel`
 ([git.md](git.md#push-pull-and-fetch)); `exp_git_switch`,
-`exp_git_branch_create` ([git.md](git.md#branches)).
+`exp_git_branch_create` ([git.md](git.md#branches));
+`exp_git_conflict_next`, `exp_git_conflict_prev`,
+`exp_git_conflict_ours`, `exp_git_conflict_theirs`,
+`exp_git_conflict_base`, `exp_git_conflict_both`,
+`exp_git_conflict_both_reverse`, `exp_git_continue`, `exp_git_abort`
+([git.md](git.md#conflicts)).
 
 ## Dashboard
 
@@ -1235,7 +1240,10 @@ save }` for the quit question, `Recover` for the recovery offer,
 `SurroundTag(TagAction)` for the tag of a [surround](#surround),
 `Answer` and `Secret` for what git or ssh asks during a push, pull or
 fetch ([git.md](git.md#push-pull-and-fetch), change
-[069](../plans/changes/069-git-sync.md))), a label, the
+[069](../plans/changes/069-git-sync.md)), `GitAbort` for whether to
+abort a merge, rebase, cherry-pick or revert
+([git.md](git.md#conflicts), change
+[071](../plans/changes/071-git-conflicts.md))), a label, the
 input and its cursor (a char index on a grapheme boundary, boundaries
 from `glyph_core::grapheme` over a `RopeSlice` of the input). It is an
 overlay, not a `Mode`: the mode under it stays and the status bar

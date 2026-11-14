@@ -8,6 +8,7 @@ mod commit;
 mod graph;
 mod index;
 mod log;
+mod operation;
 mod refs;
 mod repo;
 mod show;
@@ -36,6 +37,10 @@ pub use index::{
 };
 pub use log::{
     Commit, HEAD_CHAIN_ARGS, IdReader, LogReader, Order, Ref, RefKind, Scope, log_args, parse_refs,
+};
+pub use operation::{
+    Operation, REBASE_APPLY_DIR, REBASE_CONTINUE_ARGS, REBASE_ENV, REBASE_MERGE_DIR,
+    operation_error, read_operation,
 };
 pub use refs::{HEAD_ARGS, REFS_ARGS, RefEntry, parse_head, parse_ref_list};
 pub use repo::{DISCOVER_ARGS, Failure, Repo, classify, parse_discover};

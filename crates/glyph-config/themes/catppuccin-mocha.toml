@@ -52,6 +52,10 @@ diff-added-background = "#a6e3a11f"
 diff-added-word = "#a6e3a14d"
 diff-deleted-background = "#f38ba826"
 diff-deleted-word = "#f38ba859"
+conflict = "#fab387"
+conflict-ours-background = "#89b4fa1f"
+conflict-theirs-background = "#cba6f71f"
+conflict-base-background = "#9399b21a"
 
 [syntax]
 attribute = "#f9e2af"

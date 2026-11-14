@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.13] - 2026-11-14 (untagged)
+
+### Added
+
+- **Experimental:** merge conflicts are shown inline with commands to
+  take ours, theirs, both or the base (`exp_git_conflict_*`); saving a
+  file without conflicts stages it; `exp_git_continue` and
+  `exp_git_abort` finish or abort a merge, rebase, cherry-pick or
+  revert.
+
 ## [0.5.12] - 2026-11-14 (untagged)
 
 ### Fixed

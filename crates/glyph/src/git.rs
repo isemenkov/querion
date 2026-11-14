@@ -20,7 +20,7 @@ use glyph_editor::{
     Base, DocumentId, Editor, GIT, GIT_DIFF, IndexWrite, ObjectId, Repo, Request, Side,
     WHOLE_FILE_LIMIT,
 };
-use glyph_git::{CHECK_ARGS, Check, DISCOVER_ARGS, Failure, Head, Rev};
+use glyph_git::{CHECK_ARGS, Check, DISCOVER_ARGS, Failure, Head, Operation, Rev};
 use log::{debug, warn};
 use rustix::process::{Pid, Signal, kill_process_group};
 
@@ -520,12 +520,54 @@ fn relative(repo: &Repo, path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// What a refresh read: the bases with `git_diff` on, `HEAD` with `git`
-/// on.
+/// What a refresh read: the bases with `git_diff` on, `HEAD`, the
+/// operation stopped and the unmerged files with `git` on.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RefreshRead {
     pub(crate) files: Vec<FileDone>,
     pub(crate) head: Option<Head>,
+    pub(crate) operation: Option<Operation>,
+    /// The documents whose files are unmerged, with the paths git knows
+    /// them by.
+    pub(crate) unmerged: Vec<(DocumentId, PathBuf)>,
+}
+
+/// The merge, rebase, cherry-pick or revert stopped in `repo`.
+pub(crate) fn read_operation(repo: &Repo) -> Option<Operation> {
+    glyph_git::read_operation(
+        |path| repo.git_dir.join(path).exists(),
+        |path| fs::read_to_string(repo.git_dir.join(path)).ok(),
+    )
+}
+
+/// The unmerged files of `repo`, relative to its root.
+///
+/// # Errors
+///
+/// `git` missing or failing.
+pub(crate) fn read_conflicted(runner: &Runner, repo: &Repo) -> Result<Vec<PathBuf>, GitError> {
+    let out = runner.run(&repo.root, glyph_git::CONFLICTED_ARGS, None, MAX_ANSWER)?;
+    Ok(glyph_git::parse_paths(&out))
+}
+
+/// Which of `docs` are unmerged in `repo`, with the paths git knows them
+/// by.
+fn unmerged_of(
+    runner: &Runner,
+    repo: &Repo,
+    docs: Vec<(DocumentId, PathBuf)>,
+) -> Result<Vec<(DocumentId, PathBuf)>, GitError> {
+    let conflicted: BTreeSet<PathBuf> = read_conflicted(runner, repo)?.into_iter().collect();
+    if conflicted.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(docs
+        .into_iter()
+        .filter_map(|(document, path)| {
+            let rel = relative(repo, &path)?;
+            conflicted.contains(&rel).then_some((document, rel))
+        })
+        .collect())
 }
 
 /// Where `HEAD` of the repository at `root` is; `None` when neither a
@@ -1256,16 +1298,29 @@ impl Git {
         let runner = self.runner.clone();
         let repo = state.repo.clone();
         let heads = self.reads.heads;
+        let docs: Vec<(DocumentId, PathBuf)> = self
+            .docs
+            .iter()
+            .filter(|_| heads)
+            .filter(|(_, tracked)| tracked.repo.as_deref() == Some(git_dir))
+            .map(|(&document, tracked)| (document, tracked.path.clone()))
+            .collect();
         let (key, panicked) = (git_dir.to_path_buf(), git_dir.to_path_buf());
         let started = workers.blocking(
             move || {
                 let result = read_bases(&runner, &repo, files).and_then(|files| {
-                    let head = if heads {
-                        read_head(&runner, &repo.root)?
-                    } else {
-                        None
-                    };
-                    Ok(RefreshRead { files, head })
+                    if !heads {
+                        return Ok(RefreshRead {
+                            files,
+                            ..RefreshRead::default()
+                        });
+                    }
+                    Ok(RefreshRead {
+                        files,
+                        head: read_head(&runner, &repo.root)?,
+                        operation: read_operation(&repo),
+                        unmerged: unmerged_of(&runner, &repo, docs)?,
+                    })
                 });
                 T::from(GitDone::Refreshed {
                     git_dir: key,
@@ -1304,11 +1359,21 @@ impl Git {
             .get_mut(git_dir)
             .and_then(|state| state.refreshes.finished());
         match result {
-            Ok(RefreshRead { files, head }) => {
+            Ok(RefreshRead {
+                files,
+                head,
+                operation,
+                unmerged,
+            }) => {
                 if self.reads.heads {
                     for (&document, tracked) in &self.docs {
                         if tracked.repo.as_deref() == Some(git_dir) {
                             editor.set_git_head(document, refresh, head.clone());
+                            let path = unmerged
+                                .iter()
+                                .find(|(id, _)| *id == document)
+                                .map(|(_, path)| path.clone());
+                            editor.set_git_merge(document, refresh, operation, path);
                         }
                     }
                 }
@@ -1921,6 +1986,64 @@ pub(crate) mod tests {
             harness
                 .until(|editor| { editor.git_head_label(doc).as_deref() == Some("(no commits)") })
         );
+    }
+
+    #[test]
+    fn with_git_the_operation_and_unmerged_files_are_read() {
+        let (_dir, root) = repo_dir("git-merge-state");
+        git(&root, &["switch", "-qc", "feature"]);
+        write(&root.join("a.txt"), "theirs\n");
+        git(&root, &["commit", "-qam", "theirs"]);
+        git(&root, &["switch", "-q", "main"]);
+        write(&root.join("a.txt"), "ours\n");
+        git(&root, &["commit", "-qam", "ours"]);
+        let merged = Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "merge",
+                "feature",
+            ])
+            .current_dir(&root)
+            .output()
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert!(!merged.status.success());
+        write(&root.join("b.txt"), "<<<<<<< a\n=======\n>>>>>>> b\n");
+        let mut harness = Harness::with(false, true);
+        let doc = harness.open(&root.join("a.txt"));
+        let other = harness.open(&root.join("b.txt"));
+        assert!(harness.until(|editor| editor.git_conflicts(doc).len() == 1));
+        assert_eq!(
+            harness.editor.git_operation_label(doc).as_deref(),
+            Some("MERGING")
+        );
+        let unmerged = harness
+            .editor
+            .document(doc)
+            .ok()
+            .and_then(|doc| doc.git_unmerged().map(Path::to_path_buf));
+        assert_eq!(unmerged, Some(PathBuf::from("a.txt")));
+        assert!(harness.until(|editor| editor.git_operation_label(other).is_some()));
+        assert_eq!(harness.editor.git_conflicts(other).len(), 0);
+        write(&root.join("a.txt"), "both\n");
+        git(&root, &["add", "a.txt"]);
+        harness
+            .git
+            .refresh_all(&mut harness.editor, &harness.workers);
+        assert!(harness.until(|editor| {
+            editor
+                .document(doc)
+                .is_ok_and(|doc| doc.git_unmerged().is_none())
+        }));
+        assert_eq!(harness.editor.git_conflicts(doc).len(), 0);
+        assert!(harness.editor.git_operation_label(doc).is_some());
+        git(&root, &["commit", "-qm", "merged"]);
+        harness
+            .git
+            .refresh_all(&mut harness.editor, &harness.workers);
+        assert!(harness.until(|editor| editor.git_operation_label(doc).is_none()));
     }
 
     #[test]
