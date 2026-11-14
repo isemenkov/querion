@@ -16,5 +16,5 @@ pub use grammar::{GRAMMARS, Grammar};
 pub use highlight::{HIGHLIGHT_LINE_LIMIT, Highlight, Span, highlights};
 pub use indent::{Indent, indent_for_newline};
 pub use object::{TextObject, expand, shrink, text_object};
-pub use parse::{Syntax, Tree, parse, parse_until};
+pub use parse::{Syntax, Tree, changed_bytes, parse, parse_until};
 pub use tree_sitter::{InputEdit, Point};

@@ -2,8 +2,8 @@ use std::any::Any;
 use std::fmt;
 use std::future::Future;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -223,6 +223,44 @@ where
         .map_err(|e| format!("cannot start a background job: {e}"))
 }
 
+/// Frees values on a `glyph-drop` thread of its own, for values whose
+/// drop takes long, such as a big syntax tree; without the thread they
+/// are freed where they are given.
+#[derive(Debug)]
+pub(crate) struct Dropper {
+    sender: Option<mpsc::Sender<Box<dyn Send>>>,
+}
+
+impl Default for Dropper {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Dropper {
+    pub(crate) fn new() -> Self {
+        let (sender, receiver) = mpsc::channel::<Box<dyn Send>>();
+        let started = thread::Builder::new()
+            .name("glyph-drop".to_owned())
+            .spawn(move || receiver.into_iter().for_each(drop));
+        match started {
+            Ok(_) => Self {
+                sender: Some(sender),
+            },
+            Err(e) => {
+                error!("cannot start the thread that frees big values: {e}");
+                Self { sender: None }
+            }
+        }
+    }
+
+    pub(crate) fn drop_later(&self, value: impl Send + 'static) {
+        if let Some(sender) = &self.sender {
+            sender.send(Box::new(value)).ok();
+        }
+    }
+}
+
 fn panicked(payload: &(dyn Any + Send)) -> String {
     let message = payload
         .downcast_ref::<&str>()
@@ -260,6 +298,29 @@ mod tests {
     use super::*;
 
     const LIMIT: Duration = Duration::from_secs(10);
+
+    struct Flag(Arc<AtomicBool>);
+
+    impl Drop for Flag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    #[test]
+    fn the_dropper_frees_values_on_its_thread() {
+        let dropped = Arc::new(AtomicBool::new(false));
+        Dropper::new().drop_later(Flag(Arc::clone(&dropped)));
+        let deadline = Instant::now() + LIMIT;
+        while !dropped.load(Ordering::Acquire) {
+            assert!(Instant::now() < deadline, "never dropped");
+            thread::yield_now();
+        }
+        let none = Dropper { sender: None };
+        let inline = Arc::new(AtomicBool::new(false));
+        none.drop_later(Flag(Arc::clone(&inline)));
+        assert!(inline.load(Ordering::Acquire));
+    }
 
     fn counting() -> (Arc<AtomicUsize>, WakeFn) {
         let wakes = Arc::new(AtomicUsize::new(0));

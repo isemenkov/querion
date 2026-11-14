@@ -101,7 +101,9 @@ struct Preview {
 struct Highlighted {
     document: DocumentId,
     version: u64,
-    tree: Option<Tree>,
+    /// The id, not a copy: the last copy of a replaced tree is freed
+    /// where the parse answer is taken.
+    tree: Option<u64>,
     lines: ops::Range<usize>,
     spans: Arc<[Span]>,
 }
@@ -975,28 +977,49 @@ impl Editor {
     }
 
     /// The answer to `Request::Parse`; dropped unless the document is
-    /// still at `version` with the grammar it was asked for. True when
-    /// taken.
-    pub fn parse_result(&mut self, document: DocumentId, version: u64, tree: Tree) -> bool {
+    /// still at `version` with the grammar it was asked for. `changed`
+    /// holds the byte ranges whose syntax differs from the request's old
+    /// tree, whose kept highlights are dropped; `None` drops all. `Ok`
+    /// when taken, with the tree it replaced; `Err` with the tree when
+    /// dropped. Freeing a big tree takes hundreds of microseconds, so the
+    /// caller frees them off the frame.
+    ///
+    /// # Errors
+    ///
+    /// The tree, when the document moved on or lost its syntax.
+    pub fn parse_result(
+        &mut self,
+        document: DocumentId,
+        version: u64,
+        tree: Tree,
+        changed: Option<Vec<ops::Range<usize>>>,
+    ) -> Result<Option<Tree>, Tree> {
         if !self.is_current(document, version) {
-            return false;
+            return Err(tree);
         }
-        let Some(syntax) = self
-            .documents
-            .get_mut(&document)
-            .and_then(|doc| doc.syntax.as_mut())
-        else {
-            return false;
+        let Some(doc) = self.documents.get_mut(&document) else {
+            return Err(tree);
         };
-        syntax.set_tree(tree);
-        true
+        let Some(syntax) = doc.syntax.as_mut() else {
+            return Err(tree);
+        };
+        let replaced = syntax.set_tree(tree);
+        let line_spans = doc.line_spans.get_mut();
+        match changed {
+            Some(changed) => line_spans.drop_bytes(&doc.rope, &changed),
+            None => line_spans.clear(),
+        }
+        Ok(replaced)
     }
 
     /// The highlights of the view's document over `lines`, sorted, in
     /// bytes of the text; lines over `HIGHLIGHT_LINE_LIMIT` bytes have
     /// none. Empty without syntax. Each view's last answer is kept and
     /// given again while document, version, tree and lines stay the same;
-    /// answers of closed views are dropped when an answer is kept.
+    /// answers of closed views are dropped when an answer is kept. The
+    /// answer is built from the document's highlights per line, querying
+    /// the lines it lacks; it keeps the lines within a screen of what its
+    /// views asked for last.
     #[must_use]
     pub fn highlights(&self, view: ViewId, lines: ops::Range<usize>) -> Arc<[Span]> {
         let Some((document, doc)) = self.views.get(&view).and_then(|view| {
@@ -1013,23 +1036,38 @@ impl Editor {
         if let Some(last) = highlighted.get(&view)
             && last.document == document
             && last.version == doc.version
-            && last.tree.as_ref() == syntax.tree()
+            && last.tree == syntax.tree().map(Tree::id)
             && last.lines == lines
         {
             return Arc::clone(&last.spans);
         }
-        let spans: Arc<[Span]> = highlight_lines(syntax, &doc.rope, lines.clone()).into();
+        let mut line_spans = doc.line_spans.borrow_mut();
+        let spans: Arc<[Span]> = if syntax.tree().is_some() {
+            line_spans.fill(syntax, &doc.rope, lines.clone());
+            line_spans.collect(&doc.rope, lines.clone()).into()
+        } else {
+            Arc::new([])
+        };
         highlighted.retain(|id, _| self.views.contains_key(id));
         highlighted.insert(
             view,
             Highlighted {
                 document,
                 version: doc.version,
-                tree: syntax.tree().cloned(),
+                tree: syntax.tree().map(Tree::id),
                 lines,
                 spans: Arc::clone(&spans),
             },
         );
+        let kept: Vec<ops::Range<usize>> = highlighted
+            .values()
+            .filter(|last| last.document == document)
+            .map(|last| {
+                let screen = last.lines.len();
+                last.lines.start.saturating_sub(screen)..last.lines.end.saturating_add(screen)
+            })
+            .collect();
+        line_spans.keep(&kept);
         spans
     }
 
@@ -4206,11 +4244,13 @@ mod tests {
             panic!("{asked:?}");
         };
         let tree = glyph_syntax::parse(*grammar, text, old.as_ref());
-        editor.parse_result(
-            *document,
-            *version,
-            tree.unwrap_or_else(|| panic!("no tree")),
-        )
+        let tree = tree.unwrap_or_else(|| panic!("no tree"));
+        let changed = old
+            .as_ref()
+            .map(|old| glyph_syntax::changed_bytes(old, &tree));
+        editor
+            .parse_result(*document, *version, tree, changed)
+            .is_ok()
     }
 
     fn grammar(editor: &Editor, doc: DocumentId) -> Option<Grammar> {
@@ -4285,7 +4325,7 @@ mod tests {
             editor.apply(view, &insert(10, 0, "x"), Instant::now()),
             Ok(())
         );
-        assert!(!editor.parse_result(doc, 0, tree));
+        assert!(editor.parse_result(doc, 0, tree, None).is_err());
         assert!(needs_parse(&editor, doc));
         assert!(parse_now(&mut editor));
         assert!(!needs_parse(&editor, doc));
@@ -4389,6 +4429,159 @@ mod tests {
         assert!(!Arc::ptr_eq(&top, &again));
         let kept = editor.highlighted.borrow();
         assert_eq!(kept.keys().collect::<Vec<_>>(), [&first]);
+    }
+
+    fn edit(editor: &Editor, doc: DocumentId, edit: Edit) -> Transaction {
+        let len = editor.document(doc).map_or(0, |doc| doc.text().len_chars());
+        let changes = ChangeSet::from_edits(len, [edit]);
+        Transaction::new(changes.unwrap_or_else(|err| panic!("{err}")))
+    }
+
+    fn line_start(editor: &Editor, doc: DocumentId, line: usize) -> usize {
+        editor
+            .document(doc)
+            .map_or(0, |doc| doc.text().line_to_char(line))
+    }
+
+    fn queried(editor: &Editor, doc: DocumentId) -> usize {
+        editor.documents[&doc].line_spans.borrow().queried
+    }
+
+    fn cached(editor: &Editor, doc: DocumentId) -> Vec<usize> {
+        editor.documents[&doc].line_spans.borrow().cached()
+    }
+
+    type Step = (&'static str, Box<dyn Fn(&Editor) -> Edit>);
+
+    fn numbered_fns(count: usize) -> String {
+        (0..count)
+            .map(|n| format!("fn a{n}() {{}}\n"))
+            .collect::<Vec<_>>()
+            .concat()
+    }
+
+    fn assert_fresh(editor: &Editor, doc: DocumentId, view: ViewId, step: &str) {
+        let document = &editor.documents[&doc];
+        let Some(syntax) = document.syntax() else {
+            panic!("no syntax");
+        };
+        let expected = highlight_lines(syntax, document.text(), 0..40);
+        assert_eq!(&*editor.highlights(view, 0..40), &expected[..], "{step}");
+    }
+
+    #[test]
+    fn kept_line_highlights_match_a_fresh_query_through_edits_and_parses() {
+        let source = "/// Doc.\nfn a() {\n    let s = \"x\ny\";\n    /* c */ 1\n}\n\n#[derive(Debug)]\nstruct S { x: i32 }\n";
+        let (mut editor, doc, view) = rust_view(source);
+        assert!(parse_now(&mut editor));
+        assert_fresh(&editor, doc, view, "parsed");
+        let steps: Vec<Step> = vec![
+            (
+                "typed char",
+                Box::new(move |e| Edit::insert(line_start(e, doc, 1) + 4, "b")),
+            ),
+            (
+                "new line",
+                Box::new(move |e| Edit::insert(line_start(e, doc, 2), "\n")),
+            ),
+            (
+                "joined lines",
+                Box::new(move |e| Edit::delete(line_start(e, doc, 3) - 1, line_start(e, doc, 3))),
+            ),
+            (
+                "multi-line delete",
+                Box::new(move |e| {
+                    Edit::delete(line_start(e, doc, 4) + 2, line_start(e, doc, 7) + 3)
+                }),
+            ),
+            (
+                "opened comment",
+                Box::new(move |e| Edit::insert(line_start(e, doc, 1), "/*")),
+            ),
+            (
+                "opened string",
+                Box::new(move |e| Edit::insert(line_start(e, doc, 0), "\"")),
+            ),
+        ];
+        for (step, make) in &steps {
+            let tx = edit(&editor, doc, make(&editor));
+            assert_eq!(editor.apply(view, &tx, Instant::now()), Ok(()), "{step}");
+            assert_fresh(&editor, doc, view, step);
+            assert!(parse_now(&mut editor), "{step}");
+            assert_fresh(&editor, doc, view, &format!("{step}, parsed"));
+        }
+        while editor.undo(view) == Ok(true) {
+            assert_fresh(&editor, doc, view, "undo");
+            assert!(parse_now(&mut editor));
+            assert_fresh(&editor, doc, view, "undo, parsed");
+        }
+        assert_eq!(text(&editor, doc), source);
+        while editor.redo(view) == Ok(true) {
+            assert_fresh(&editor, doc, view, "redo");
+        }
+        assert!(parse_now(&mut editor));
+        assert_fresh(&editor, doc, view, "redo, parsed");
+    }
+
+    #[test]
+    fn a_typed_char_queries_its_line_only() {
+        let source = numbered_fns(50);
+        let (mut editor, doc, view) = rust_view(&source);
+        assert!(parse_now(&mut editor));
+        let _ = editor.highlights(view, 0..50);
+        let before = queried(&editor, doc);
+        let tx = edit(
+            &editor,
+            doc,
+            Edit::insert(line_start(&editor, doc, 10) + 4, "x"),
+        );
+        assert_eq!(editor.apply(view, &tx, Instant::now()), Ok(()));
+        let _ = editor.highlights(view, 0..50);
+        assert_eq!(queried(&editor, doc), before + 1);
+        assert!(parse_now(&mut editor));
+        assert_fresh(&editor, doc, view, "parsed");
+        assert!(queried(&editor, doc) <= before + 2);
+    }
+
+    #[test]
+    fn split_views_far_apart_keep_their_lines() {
+        let source = numbered_fns(300);
+        let (mut editor, doc, first) = rust_view(&source);
+        assert!(parse_now(&mut editor));
+        let second = editor
+            .split_view(Axis::Vertical)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let _ = editor.highlights(first, 0..20);
+        let _ = editor.highlights(second, 250..270);
+        let before = queried(&editor, doc);
+        assert_eq!(before, 40);
+        let tx = edit(
+            &editor,
+            doc,
+            Edit::insert(line_start(&editor, doc, 5) + 4, "x"),
+        );
+        assert_eq!(editor.apply(first, &tx, Instant::now()), Ok(()));
+        let _ = editor.highlights(first, 0..20);
+        let _ = editor.highlights(second, 250..270);
+        assert_eq!(queried(&editor, doc), before + 1);
+        let _ = editor.highlights(first, 100..120);
+        let kept = cached(&editor, doc);
+        assert!(
+            kept.iter()
+                .all(|line| (80..140).contains(line) || (230..290).contains(line)),
+            "{kept:?}"
+        );
+        assert!(kept.contains(&250) && kept.contains(&100));
+    }
+
+    #[test]
+    fn a_grammar_change_starts_the_highlights_over() {
+        let (mut editor, doc, view) = rust_view("a = 1\n");
+        assert!(parse_now(&mut editor));
+        let _ = editor.highlights(view, 0..2);
+        assert_ne!(cached(&editor, doc), Vec::<usize>::new());
+        assert_eq!(editor.set_path(doc, PathBuf::from("/a/x.toml")), Ok(()));
+        assert_eq!(cached(&editor, doc), Vec::<usize>::new());
     }
 
     #[test]

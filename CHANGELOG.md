@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.18] - 2026-11-14 (untagged)
+
+### Fixed
+
+- Typing in a highlighted file no longer highlights every visible line
+  again on each key and again when the new syntax tree arrives: only
+  the edited lines and the lines whose syntax changed are highlighted
+  anew, and the replaced tree is freed off the frame.
+
 ## [0.5.17] - 2026-11-14 (untagged)
 
 ### Fixed

@@ -597,6 +597,7 @@ impl Editor {
                 format!("\n{joined}")
             };
             doc.rope.insert(end, &joined);
+            doc.line_spans.get_mut().clear();
             doc.history = glyph_core::History::new(doc.rope.len_chars());
             doc.saved = Some(doc.history.current());
             doc.version += 1;
@@ -617,6 +618,7 @@ impl Editor {
             return;
         };
         doc.rope = rope;
+        doc.line_spans.get_mut().clear();
         doc.history = glyph_core::History::new(doc.rope.len_chars());
         doc.saved = Some(doc.history.current());
         doc.version += 1;
@@ -1278,6 +1280,31 @@ mod tests {
     use glyph_git::Ref;
 
     use super::*;
+
+    #[test]
+    fn a_replaced_log_text_starts_its_highlights_over() {
+        let mut editor = Editor::new();
+        let document = editor.open_document(Rope::from_str("fn a() {}\n"), None);
+        let Some(doc) = editor.documents.get_mut(&document) else {
+            panic!("no document");
+        };
+        doc.set_grammar(Some(glyph_syntax::Grammar::Rust));
+        let tree = glyph_syntax::parse(glyph_syntax::Grammar::Rust, &doc.rope, None);
+        let (Some(syntax), Some(tree)) = (doc.syntax.as_mut(), tree) else {
+            panic!("no tree");
+        };
+        syntax.set_tree(tree);
+        let (Some(syntax), spans) = (doc.syntax.as_ref(), doc.line_spans.get_mut()) else {
+            panic!("no syntax");
+        };
+        spans.fill(syntax, &doc.rope, 0..2);
+        assert_eq!(spans.cached(), [0, 1]);
+        editor.set_log_text(document, Rope::from_str("fn b() {}\n"));
+        assert_eq!(
+            editor.documents[&document].line_spans.borrow().cached(),
+            Vec::<usize>::new()
+        );
+    }
 
     const A: &str = "5abd101ad1b642c3e35bd7cb9c93649d01c4b65d";
 

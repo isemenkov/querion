@@ -26,6 +26,7 @@ mod jump;
 mod keymap;
 mod layout;
 mod line;
+mod line_spans;
 mod locations;
 pub mod markup;
 mod mode;

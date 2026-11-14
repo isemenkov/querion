@@ -69,7 +69,12 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   again when the table changes; only with whole-file features
   ([core.md](core.md#limits), 256 MiB).
 - `Tree` wraps `tree_sitter::Tree`; two are equal when one is an
-  unedited copy of the other, so `Request` keeps `PartialEq`.
+  unedited copy of the other, so `Request` keeps `PartialEq`;
+  `Tree::id` is that identity.
+- `changed_bytes(old, new)` gives `Tree::changed_ranges` as byte
+  ranges: where the node structure of the re-parsed tree differs from
+  the edited old one. A token whose text changed but whose kind stayed
+  may be left out; its line was queried again at the edit already.
 
 ## Highlighting
 
@@ -94,11 +99,29 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   about 0.4 µs per byte of one dense line (below), so 4 KiB costs about
   what 200 ordinary lines cost, and shaping such a line already takes
   milliseconds (K3).
+- Each document keeps its highlights per line (`LineSpans` in
+  `Document`, change
+  [100](../plans/changes/100-highlights-per-line.md)): spans in bytes
+  from the line start with the line's length. `Editor::highlights`
+  queries only the lines it lacks, consecutive ones as one query, and
+  joins the cached lines into the answer. `Document::edited` drops the
+  lines each edit touched (and the line before a `\n` typed after a
+  lone `\r`) and renumbers the lines after them; a taken parse drops
+  the lines its changed ranges reach, a parse without an old tree all
+  of them. A grammar change, a replaced log text, or a text whose line
+  count differs from the cache's starts it over. After each answer the
+  cache keeps only the lines within one screen of what the document's
+  views asked for last. Exact because a line's colors do not depend on
+  the queried range (099) and the grammars' text predicates read single
+  tokens only.
 - Each view's last answer is kept (`Arc<[Span]>`) with the document,
-  version, tree and line range it was computed for, so frames that only
-  move the cursor or blink reuse it, also with several panes showing
-  highlighted text; an edit, a new tree or a scroll computes it again.
-  Answers of closed views are dropped when an answer is kept (change
+  version, tree id and line range it was computed for, so frames that
+  only move the cursor or blink reuse it, also with several panes
+  showing highlighted text; an edit, a new tree or a scroll builds it
+  again from the per-line cache. It holds the tree's id, not a copy,
+  so the last copy of a replaced tree is freed off the UI thread (see
+  [concurrency.md](concurrency.md)). Answers of closed views are
+  dropped when an answer is kept (change
   [097](../plans/changes/097-frame-hot-paths.md)).
 
 ## Text objects and indentation
@@ -175,14 +198,24 @@ no `ERROR` nodes).
   tree lags the text by a few frames there, while the edited old tree
   keeps the highlights in place.
 - The highlight query over 200 lines is above 1 ms, the threshold the
-  plan set for a cache, hence the kept answer above. Typing still pays
-  it twice per key: change
+  plan set for a cache, hence the kept answers above. Typing paid it
+  twice per key: change
   [098](../plans/changes/098-profiling-research.md) measured 1.3 ms
   for the edited tree in the key's frame and 1.4 ms again when the
   reparse lands (100 000 lines), against 26 µs for the edited line
-  alone; `Tree::changed_ranges` after a one-char edit takes 2.9 ms
-  there. Its recommendation: spans kept per line, the edited lines
-  queried at the key, the changed ranges computed on the parse worker.
+  alone. With the per-line cache (change
+  [100](../plans/changes/100-highlights-per-line.md),
+  `highlight_type_char`, the parse on its own thread as in the app)
+  the two frames take 88–167 µs each, 94 and 88 µs on the quietest
+  run: one line queried (20–40 µs), the 200 lines joined (about
+  15 µs). `changed_bytes` after a one-char edit adds about 2 ms to
+  the worker's parse.
+- A single-threaded bench that parses and frees trees on the UI thread
+  measures 150–250 µs more for the first query after an edit, on any
+  range and any tree: other allocations made first absorb it, so it is
+  the allocator after the nodes freed on that thread, not Tree-sitter. Freeing the replaced
+  tree itself costs 0.2–0.5 ms at 100 000 lines, hence the drop
+  thread.
 - The memory of a 100 MB tree was not measured; the trees live only in
   the documents and the parse jobs.
 

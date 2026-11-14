@@ -168,7 +168,14 @@ pub(crate) fn parse_trees(editor: &mut Editor) {
         {
             let tree = glyph_syntax::parse(grammar, &text, old.as_ref())
                 .unwrap_or_else(|| panic!("no tree"));
-            editor.parse_result(document, version, tree);
+            let changed = old
+                .as_ref()
+                .map(|old| glyph_syntax::changed_bytes(old, &tree));
+            assert!(
+                editor
+                    .parse_result(document, version, tree, changed)
+                    .is_ok()
+            );
         }
     }
 }

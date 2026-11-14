@@ -3,9 +3,12 @@
 //! changes.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use glyph_core::Rope;
 use glyph_editor::{DocumentId, Grammar, Request, Tree};
+
+use crate::workers::Dropper;
 
 /// One parse the editor asked for.
 #[derive(Debug, Clone)]
@@ -28,6 +31,9 @@ pub(crate) struct ParseDone {
     pub(crate) grammar: Grammar,
     pub(crate) head: bool,
     pub(crate) tree: Result<Tree, String>,
+    /// The byte ranges whose syntax differs from the old tree; `None`
+    /// without one.
+    pub(crate) changed: Option<Vec<Range<usize>>>,
 }
 
 impl ParseJob {
@@ -68,7 +74,14 @@ impl ParseJob {
     pub(crate) fn run(self) -> ParseDone {
         let tree = glyph_syntax::parse(self.grammar, &self.text, self.old.as_ref())
             .ok_or_else(|| format!("the {} parser gave up", self.grammar));
-        self.done(tree)
+        let changed = match (&self.old, &tree) {
+            (Some(old), Ok(new)) => Some(glyph_syntax::changed_bytes(old, new)),
+            _ => None,
+        };
+        ParseDone {
+            changed,
+            ..self.done(tree)
+        }
     }
 
     pub(crate) const fn done(&self, tree: Result<Tree, String>) -> ParseDone {
@@ -78,6 +91,7 @@ impl ParseJob {
             grammar: self.grammar,
             head: self.head,
             tree,
+            changed: None,
         }
     }
 }
@@ -89,9 +103,16 @@ pub(crate) struct Parses {
     /// A document text's entry while its parse runs, with the one
     /// waiting; keyed by the document and whether it is the `HEAD` text.
     running: BTreeMap<(DocumentId, bool), Option<ParseJob>>,
+    dropper: Dropper,
 }
 
 impl Parses {
+    /// Frees trees the editor gave back off the event loop: a big tree
+    /// takes hundreds of microseconds.
+    pub(crate) fn free(&self, trees: impl Send + 'static) {
+        self.dropper.drop_later(trees);
+    }
+
     /// The job to start now, or `None` when it waits.
     pub(crate) fn request(&mut self, job: ParseJob) -> Option<ParseJob> {
         let key = (job.document, job.head);
@@ -178,6 +199,23 @@ mod tests {
     }
 
     #[test]
+    fn a_reparse_with_an_old_tree_gives_the_changed_ranges() {
+        let (a, _) = two_documents();
+        let first = job(a, 0).run();
+        assert_eq!(first.changed, None);
+        let Ok(old) = first.tree else {
+            panic!("{:?}", first.tree);
+        };
+        let again = ParseJob {
+            old: Some(old),
+            ..job(a, 1)
+        }
+        .run();
+        assert!(again.tree.is_ok());
+        assert_eq!(again.changed, Some(Vec::new()));
+    }
+
+    #[test]
     fn the_editor_takes_the_tree() {
         let mut editor = Editor::new();
         let document =
@@ -195,8 +233,14 @@ mod tests {
         let Ok(tree) = done.tree else {
             panic!("{:?}", done.tree);
         };
-        assert!(editor.parse_result(done.document, done.version, tree));
+        assert_eq!(done.changed, None);
+        assert!(
+            editor
+                .parse_result(done.document, done.version, tree, None)
+                .is_ok()
+        );
         let failed = job.done(Err("panicked".to_owned()));
+        assert_eq!(failed.changed, None);
         assert_eq!(
             (failed.version, failed.tree.err()),
             (0, Some("panicked".to_owned()))

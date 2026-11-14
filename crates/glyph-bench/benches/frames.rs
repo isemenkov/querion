@@ -49,7 +49,15 @@ fn editor() -> Editor {
         } = request
         {
             let tree = glyph_syntax::parse(grammar, &text, old.as_ref()).expect("a tree");
-            assert!(editor.parse_result(document, version, tree), "parse taken");
+            let changed = old
+                .as_ref()
+                .map(|old| glyph_syntax::changed_bytes(old, &tree));
+            assert!(
+                editor
+                    .parse_result(document, version, tree, changed)
+                    .is_ok(),
+                "parse taken"
+            );
         }
     }
     editor

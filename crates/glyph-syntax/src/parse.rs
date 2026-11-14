@@ -1,4 +1,4 @@
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Range};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use glyph_core::Rope;
@@ -29,6 +29,13 @@ impl Tree {
         self.serial = SERIAL.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// The same for a tree and its unedited copies, different for every
+    /// parse and edit.
+    #[must_use]
+    pub const fn id(&self) -> u64 {
+        self.serial
+    }
+
     #[must_use]
     pub fn has_error(&self) -> bool {
         self.tree.root_node().has_error()
@@ -48,6 +55,18 @@ impl PartialEq for Tree {
 }
 
 impl Eq for Tree {}
+
+/// The byte ranges of `new` whose syntax differs from `old`, the tree
+/// `new` was parsed from after it was edited to `new`'s text; sorted.
+/// Tree-sitter compares the node structure, so a token whose text
+/// changed but whose kind stayed may be left out.
+#[must_use]
+pub fn changed_bytes(old: &Tree, new: &Tree) -> Vec<Range<usize>> {
+    old.tree
+        .changed_ranges(&new.tree)
+        .map(|range| range.start_byte..range.end_byte)
+        .collect()
+}
 
 /// Parses `text` reading it chunk by chunk; `old` is the document's
 /// previous tree, edited to the text with `input_edits`, so the parse
@@ -145,10 +164,11 @@ impl Syntax {
         self.edited = true;
     }
 
-    /// A tree parsed from the current text.
-    pub fn set_tree(&mut self, tree: Tree) {
-        self.tree = Some(tree);
+    /// A tree parsed from the current text; gives back the tree it
+    /// replaces.
+    pub fn set_tree(&mut self, tree: Tree) -> Option<Tree> {
         self.edited = false;
+        self.tree.replace(tree)
     }
 }
 
@@ -265,6 +285,59 @@ mod tests {
         assert!(parse_until(Grammar::Json, &tiny, after(3)).is_some());
     }
 
+    fn reparsed(source: &str, at: usize, inserted: &str) -> (Rope, Vec<Range<usize>>) {
+        let before = Rope::from_str(source);
+        let Some(mut old) = parse(Grammar::Rust, &before, None) else {
+            panic!("no tree");
+        };
+        let mut after = before.clone();
+        after.insert(before.byte_to_char(at), inserted);
+        let changes = glyph_core::ChangeSet::from_edits(
+            before.len_chars(),
+            [glyph_core::Edit::insert(before.byte_to_char(at), inserted)],
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+        for edit in crate::input_edits(&changes, &before) {
+            old.edit(&edit);
+        }
+        let Some(new) = parse(Grammar::Rust, &after, Some(&old)) else {
+            panic!("no tree");
+        };
+        (after, changed_bytes(&old, &new))
+    }
+
+    #[test]
+    fn a_char_typed_in_a_name_changes_that_name_at_most() {
+        let (_, changed) = reparsed(
+            "fn abc() {}
+fn d() {}
+",
+            4,
+            "x",
+        );
+        assert!(
+            changed
+                .iter()
+                .all(|range| range.start >= 3 && range.end <= 7),
+            "{changed:?}"
+        );
+    }
+
+    #[test]
+    fn an_opened_comment_changes_everything_after_it() {
+        let source = "fn a() {}
+fn b() {}
+fn c() {}
+";
+        let (after, changed) = reparsed(source, 10, "/*");
+        assert!(
+            changed
+                .iter()
+                .any(|range| range.start <= 12 && range.end >= after.len_bytes() - 1),
+            "{changed:?}"
+        );
+    }
+
     #[test]
     fn copies_are_equal_and_separate_parses_are_not() {
         let text = Rope::from_str("{}");
@@ -275,7 +348,9 @@ mod tests {
             panic!("no tree");
         };
         assert_eq!(a, a.clone());
+        assert_eq!(a.id(), a.clone().id());
         assert_ne!(a, b);
+        assert_ne!(a.id(), b.id());
         assert_eq!(a.to_sexp(), b.to_sexp());
     }
 }

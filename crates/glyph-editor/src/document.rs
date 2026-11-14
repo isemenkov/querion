@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -7,6 +8,7 @@ use glyph_syntax::{Grammar, Syntax, input_edits};
 use crate::diagnostic::{self, Diagnostic};
 use crate::git::GitState;
 use crate::indent::IndentUnit;
+use crate::line_spans::LineSpans;
 use crate::popup::ServerFeatures;
 use crate::sync::{self, Synced};
 
@@ -126,6 +128,8 @@ pub struct Document {
     /// When the document was last shown in a view, as a count; 0 never.
     pub(crate) shown: u64,
     pub(crate) syntax: Option<Syntax>,
+    /// The highlights per line, for the text and the tree.
+    pub(crate) line_spans: RefCell<LineSpans>,
     /// The version the last parse was asked for at.
     pub(crate) parse_asked: Option<u64>,
     /// The language whose server was asked for, and the path it was
@@ -166,6 +170,7 @@ impl Document {
             saved: Some(Revision::ROOT),
             shown: 0,
             syntax: None,
+            line_spans: RefCell::default(),
             parse_asked: None,
             server: None,
             synced: None,
@@ -272,6 +277,7 @@ impl Document {
         let grammar = grammar.filter(|_| self.whole_file);
         if self.syntax.as_ref().map(Syntax::grammar) != grammar {
             self.syntax = grammar.map(Syntax::new);
+            self.line_spans.get_mut().clear();
             self.parse_asked = None;
         }
     }
@@ -305,8 +311,8 @@ impl Document {
     }
 
     /// After `changes` turned `before` into the text: moves the tree,
-    /// the diagnostics and the git changes, and queues the changes for
-    /// the server.
+    /// the highlights, the diagnostics and the git changes, and queues
+    /// the changes for the server.
     pub(crate) fn edited(&mut self, before: Option<Rope>, changes: &ChangeSet) {
         diagnostic::map_diagnostics(&mut self.diagnostics, changes);
         let Some(before) = before else {
@@ -317,6 +323,9 @@ impl Document {
         }
         if let Some(syntax) = &mut self.syntax {
             syntax.edit(&input_edits(changes, &before));
+            self.line_spans
+                .get_mut()
+                .edited(changes, &before, &self.rope);
         }
         if let Some(synced) = &mut self.synced {
             synced

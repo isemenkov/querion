@@ -1074,7 +1074,7 @@ impl App {
     /// Hands a tree to the editor and starts the waiting parse of the
     /// same document text.
     fn parsed(&mut self, done: ParseDone) {
-        let (document, version) = (done.document, done.version);
+        let (document, version, changed) = (done.document, done.version, done.changed);
         match done.tree {
             Ok(tree) if done.head => {
                 if self
@@ -1085,11 +1085,13 @@ impl App {
                     self.redraw_soon();
                 }
             }
-            Ok(tree) => {
-                if self.editor.parse_result(document, version, tree) {
+            Ok(tree) => match self.editor.parse_result(document, version, tree, changed) {
+                Ok(replaced) => {
+                    self.parses.free(replaced);
                     self.redraw_soon();
                 }
-            }
+                Err(tree) => self.parses.free(tree),
+            },
             Err(message) if done.head => {
                 warn!("cannot parse the HEAD text of document {document}: {message}");
             }

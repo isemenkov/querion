@@ -385,7 +385,14 @@ impl Case {
             {
                 let tree = glyph_syntax::parse(grammar, &text, old.as_ref())
                     .unwrap_or_else(|| panic!("no tree"));
-                assert!(self.editor.parse_result(document, version, tree));
+                let changed = old
+                    .as_ref()
+                    .map(|old| glyph_syntax::changed_bytes(old, &tree));
+                assert!(
+                    self.editor
+                        .parse_result(document, version, tree, changed)
+                        .is_ok()
+                );
             } else if let Request::ParseHead {
                 document,
                 generation,

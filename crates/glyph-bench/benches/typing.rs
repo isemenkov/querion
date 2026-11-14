@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::{Mutex, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use divan::Bencher;
@@ -25,7 +26,7 @@ use glyph_render::{
     Gpu, Layer, OffscreenTarget, Quad, Rect, Renderer, Scene, TextRun, TextSettings, TextSystem,
     Viewport,
 };
-use glyph_syntax::{Grammar, Syntax, highlights, input_edits, parse};
+use glyph_syntax::{Grammar, Syntax, changed_bytes, highlights, input_edits, parse};
 use glyph_ui::{
     Component, Compositor, Frame, FrameInput, Hit, Lines, Minibuffer, Panes, Shaped, Size, TabBar,
     Theme, Viewport as PaneViewport,
@@ -1028,8 +1029,11 @@ impl Session {
             .expect("key handled");
     }
 
-    /// Answers the parses asked for as the worker would, dropping every
-    /// other request; the time the parses took.
+    /// Answers the parses asked for as the worker would, on a thread of
+    /// their own, dropping every other request; the time the parses
+    /// took. The trees given back are freed on a thread too, as the app
+    /// does: parsing and freeing on the bench's thread would leave its
+    /// allocator to tidy up in the next frame, which the app never sees.
     fn answer(&mut self) -> Duration {
         let mut worker = Duration::ZERO;
         for request in self.editor.take_requests() {
@@ -1041,10 +1045,20 @@ impl Session {
                 old,
             } = request
             {
-                let start = Instant::now();
-                let tree = parse(grammar, &text, old.as_ref()).expect("a tree");
-                worker += start.elapsed();
-                self.editor.parse_result(document, version, tree);
+                let (tree, changed, took) = thread::spawn(move || {
+                    let start = Instant::now();
+                    let tree = parse(grammar, &text, old.as_ref()).expect("a tree");
+                    let changed = old.as_ref().map(|old| changed_bytes(old, &tree));
+                    (tree, changed, start.elapsed())
+                })
+                .join()
+                .expect("the parse thread");
+                worker += took;
+                let freed = match self.editor.parse_result(document, version, tree, changed) {
+                    Ok(replaced) => replaced,
+                    Err(tree) => Some(tree),
+                };
+                thread::spawn(move || drop(freed));
             }
         }
         worker
