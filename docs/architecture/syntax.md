@@ -80,7 +80,10 @@ Pure: no threads, no I/O; the binary runs parses on workers.
 - Precedence as `tree-sitter-highlight` 0.27.1 (`src/lib.rs`, the loop
   after "Once a highlighting pattern is found"): where captures overlap
   the smaller node wins, and for one range the later pattern of the
-  query wins. Tree-sitter's grammar queries are written for that.
+  query wins. Tree-sitter's grammar queries are written for that. The
+  captures are ordered by their whole nodes, not their cut bounds, so
+  a byte's color does not depend on where the range starts (change
+  [099](../plans/changes/099-highlight-precedence.md)).
 - The captures are painted onto the range byte by byte, outer first,
   then cut into sorted, non-overlapping `Span { bytes, highlight }`.
   `Highlight::name()` is the capture name (`function.method`); the UI

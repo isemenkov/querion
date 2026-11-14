@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.17] - 2026-11-14 (untagged)
+
+### Fixed
+
+- Text inside two highlighted nodes that start above the screen, such
+  as a string spanning lines in an attribute, keeps its colors when
+  scrolled to the top line instead of taking the outer node's.
+
 ## [0.5.16] - 2026-11-14 (untagged)
 
 ### Added

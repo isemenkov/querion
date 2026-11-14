@@ -43,7 +43,8 @@ pub struct Span {
 /// The highlights of `bytes` from the syntax's tree, sorted and not
 /// overlapping, cut to `bytes`. Where captures overlap the smaller node
 /// wins; for one range the later pattern of the query wins, as in
-/// `tree-sitter-highlight`. Empty without a tree.
+/// `tree-sitter-highlight`. Precedence goes by the whole nodes, so a
+/// byte's highlight does not depend on `bytes`. Empty without a tree.
 #[must_use]
 pub fn highlights(syntax: &Syntax, text: &Rope, bytes: Range<usize>) -> Vec<Span> {
     let grammar = syntax.grammar();
@@ -62,21 +63,26 @@ pub fn highlights(syntax: &Syntax, text: &Rope, bytes: Range<usize>) -> Vec<Span
             .flat_map(|slice| slice.chunks())
             .map(str::as_bytes)
     };
-    let mut captures: Vec<(usize, usize, usize, u32)> = Vec::new();
+    let mut captures: Vec<(Range<usize>, usize, u32)> = Vec::new();
     let mut matches = cursor.matches(query, tree.tree.root_node(), source);
     while let Some(found) = matches.next() {
         for capture in found.captures() {
-            let start = capture.node.start_byte().max(bytes.start);
-            let end = capture.node.end_byte().min(bytes.end);
-            if start < end {
-                captures.push((start, end, found.pattern_index, capture.index));
+            let node = capture.node.byte_range();
+            if node.start < bytes.end && bytes.start < node.end {
+                captures.push((node, found.pattern_index, capture.index));
             }
         }
     }
-    captures.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+    captures.sort_unstable_by(|a, b| {
+        (a.0.start.cmp(&b.0.start))
+            .then(b.0.end.cmp(&a.0.end))
+            .then(a.1.cmp(&b.1))
+    });
     let mut painted = vec![UNPAINTED; bytes.len()];
-    for &(start, end, _, index) in &captures {
-        painted[start - bytes.start..end - bytes.start].fill(index);
+    for (node, _, index) in &captures {
+        let start = node.start.max(bytes.start) - bytes.start;
+        let end = node.end.min(bytes.end) - bytes.start;
+        painted[start..end].fill(*index);
     }
     spans(grammar, &painted, bytes.start)
 }
@@ -107,6 +113,11 @@ mod tests {
     use super::*;
     use crate::parse::parse;
 
+    const RUST_SAMPLE: &str = "fn main() {\n    let s = \"a\\n\"; // c\n    foo.bar(1);\n}\n";
+    const TOML_SAMPLE: &str = "# c\n[a.b]\nk = \"v\"\nn = 1\nt = true\n";
+    const JSON_SAMPLE: &str = "{\"a\": [1, null, \"x\\t\"]}";
+    const ATTRIBUTE_OVER_STRING: &str = "#[doc = \"x\ny\nz\"]\nstruct S;\n";
+
     fn syntax(grammar: Grammar, text: &Rope) -> Syntax {
         let mut syntax = Syntax::new(grammar);
         if let Some(tree) = parse(grammar, text, None) {
@@ -136,10 +147,7 @@ mod tests {
     #[test]
     fn rust_sample() {
         assert_eq!(
-            all(
-                Grammar::Rust,
-                "fn main() {\n    let s = \"a\\n\"; // c\n    foo.bar(1);\n}\n"
-            ),
+            all(Grammar::Rust, RUST_SAMPLE),
             pairs(&[
                 ("fn", "keyword"),
                 ("main", "function"),
@@ -165,7 +173,7 @@ mod tests {
     #[test]
     fn toml_sample() {
         assert_eq!(
-            all(Grammar::Toml, "# c\n[a.b]\nk = \"v\"\nn = 1\nt = true\n"),
+            all(Grammar::Toml, TOML_SAMPLE),
             pairs(&[
                 ("# c", "comment"),
                 ("[", "punctuation.bracket"),
@@ -189,7 +197,7 @@ mod tests {
     #[test]
     fn json_sample() {
         assert_eq!(
-            all(Grammar::Json, "{\"a\": [1, null, \"x\\t\"]}"),
+            all(Grammar::Json, JSON_SAMPLE),
             pairs(&[
                 ("\"a\"", "string.special.key"),
                 ("1", "number"),
@@ -253,6 +261,69 @@ mod tests {
         assert!(text.chunks().count() > 1);
         let found = all(Grammar::Rust, &source);
         assert!(found.contains(&(name, "constructor")), "{found:?}");
+    }
+
+    #[test]
+    fn a_line_inside_two_nodes_starting_above_keeps_its_colors() {
+        let line = "#[doc = \"x\n".len().."#[doc = \"x\ny\n".len();
+        let expected = pairs(&[("y\n", "string")]);
+        assert_eq!(
+            named(Grammar::Rust, ATTRIBUTE_OVER_STRING, line.clone()),
+            expected
+        );
+        assert_eq!(
+            named(Grammar::Rust, ATTRIBUTE_OVER_STRING, 0..line.end),
+            pairs(&[
+                ("#", "attribute"),
+                ("[", "punctuation.bracket"),
+                ("doc = ", "attribute"),
+                ("\"x\ny\n", "string"),
+            ])
+        );
+        let whole = all(Grammar::Rust, ATTRIBUTE_OVER_STRING);
+        assert!(
+            whole.contains(&("\"x\ny\nz\"".to_owned(), "string")),
+            "{whole:?}"
+        );
+    }
+
+    #[test]
+    fn every_line_alone_matches_the_whole_text() {
+        let samples = [
+            (Grammar::Rust, RUST_SAMPLE),
+            (Grammar::Rust, ATTRIBUTE_OVER_STRING),
+            (Grammar::Rust, "#[derive(Debug)]\nstruct S;\n"),
+            (Grammar::Toml, TOML_SAMPLE),
+            (Grammar::Json, JSON_SAMPLE),
+            (
+                Grammar::Json,
+                "{\n  \"a\": [\n    1,\n    \"x\\t\"\n  ]\n}\n",
+            ),
+        ];
+        for (grammar, source) in samples {
+            let text = Rope::from_str(source);
+            let syntax = syntax(grammar, &text);
+            let whole = highlights(&syntax, &text, 0..text.len_bytes());
+            for line in 0..text.len_lines() {
+                let bytes = text.line_to_byte(line)..text.line_to_byte(line + 1);
+                let cut: Vec<Span> = whole
+                    .iter()
+                    .filter_map(|span| {
+                        let start = span.bytes.start.max(bytes.start);
+                        let end = span.bytes.end.min(bytes.end);
+                        (start < end).then_some(Span {
+                            bytes: start..end,
+                            highlight: span.highlight,
+                        })
+                    })
+                    .collect();
+                assert_eq!(
+                    highlights(&syntax, &text, bytes.clone()),
+                    cut,
+                    "{grammar:?} line {line} of {source:?}"
+                );
+            }
+        }
     }
 
     #[test]
