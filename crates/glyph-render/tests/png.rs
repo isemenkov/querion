@@ -333,6 +333,76 @@ fn text_in_two_colors() {
     check("text_colored", (width, height, &pixels));
 }
 
+const REPEAT_SIZE: (f32, f32) = (120.0, 88.0);
+
+/// The scene drawn after shaping `lines`: lines 0..3 from the top in the
+/// foreground color and line 3 below them in another.
+fn draw_repeats(lines: [(usize, &str, &[ColorSpan]); 4]) -> Option<(u32, u32, Vec<u8>)> {
+    let gpu = open()?;
+    let mut text = text_system();
+    text.shape_visible(lines);
+    let clip = Rect::new(0.0, 0.0, REPEAT_SIZE.0, REPEAT_SIZE.1);
+    let scene = Scene {
+        background: BACKGROUND,
+        layers: vec![Layer {
+            text: vec![
+                TextRun {
+                    lines: 0..3,
+                    origin: TEXT_ORIGIN,
+                    clip,
+                    color: FOREGROUND,
+                },
+                TextRun {
+                    lines: 3..4,
+                    origin: (TEXT_ORIGIN.0, 64.0),
+                    clip,
+                    color: Rgba::rgb(137, 180, 250),
+                },
+            ],
+            ..Layer::default()
+        }],
+    };
+    let (width, height, pixels, result) = draw(&gpu, &mut text, &scene, REPEAT_SIZE, 1.5);
+    assert_eq!(result, Ok(()));
+    Some((width, height, pixels))
+}
+
+#[test]
+fn a_line_shown_twice_draws_like_two_shaped_lines() {
+    let apart = [ColorSpan {
+        bytes: 0..0,
+        color: FOREGROUND,
+    }];
+    let Some(shared) = draw_repeats([
+        (0, LINES[0], &[]),
+        (1, LINES[1], &[]),
+        (2, LINES[0], &[]),
+        (3, LINES[1], &[]),
+    ]) else {
+        return;
+    };
+    let Some(separate) = draw_repeats([
+        (0, LINES[0], &[]),
+        (1, LINES[1], &[]),
+        (2, LINES[0], &apart[..]),
+        (3, LINES[1], &apart[..]),
+    ]) else {
+        return;
+    };
+    assert_eq!((shared.0, shared.1), (separate.0, separate.1));
+    let (bad, _) = compare(&shared.2, &separate.2);
+    assert_eq!(bad, 0);
+    assert!(
+        shared
+            .2
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[2] > 200 && pixel[0] < 160),
+        "the second run is not drawn"
+    );
+}
+
 #[test]
 fn quads_under_and_over_text() {
     let mut scene = text_scene(full_clip());

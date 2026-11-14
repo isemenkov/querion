@@ -228,11 +228,12 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
   quads.
 - Text runs: a `TextRun` names a range of the lines of the last
   `shape_visible`, an origin, a clip rectangle and a color. One
-  `glyphon` `Buffer` per run (pooled), one `TextRenderer` per layer
-  (pooled) over one shared atlas, so pane and status bar text share the
-  glyph cache. `prepare` moves each run's lines from the line cache
-  into its buffer and back; a line in two runs moves into the first and
-  is cloned for the other.
+  `glyphon` text area per line of a run over that line's own `Buffer`
+  in the line cache, one `TextRenderer` per layer (pooled) over one
+  shared atlas, so pane and status bar text share the glyph cache.
+  Since change [109](../plans/changes/109-kept-line-buffers.md)
+  `prepare` borrows the lines in place; a line in two runs, or shown
+  twice, is one buffer in two areas.
 - Images (change [053](../plans/changes/053-start-dashboard.md), the
   dashboard's logo): `Image` is width, height and straight-alpha sRGB
   RGBA8 pixels, no file format, so the crate stays format-free and the
@@ -306,7 +307,9 @@ Decided by spike K3 (change 013). Module `glyph_render::text`
   &[ColorSpan])` to `TextSystem::shape_visible`; `glyph-render` has no
   rope type.
 - Line cache: one shaped and laid-out `cosmic-text` `BufferLine` per
-  distinct line text and colors, keyed by a hash of the text, the color
+  distinct line text and colors, the only line of its own `Buffer`
+  (metrics of the settings it was shaped with) so a frame draws it in
+  place, keyed by a hash of the text, the color
   spans plus family, size, line height, tab width and ligatures; a hit
   also compares the text and the spans.
 - Syntax colors (change
@@ -339,12 +342,17 @@ Decided by spike K3 (change 013). Module `glyph_render::text`
 ### Drawing
 
 - `TextPass` (crate-private since change 014) holds `glyphon`'s atlas
-  and viewport, and pools of `Buffer`s and `TextRenderer`s (see
-  [Renderer](#renderer)). `prepare` moves the visible `BufferLine`s out
-  of the cache into the runs' buffers' public `lines` (a line shown
-  twice is cloned), runs `glyphon`'s `prepare`, and moves them back.
-  `glyphon` only reads the lines' cached shape and layout, so nothing
-  is reshaped.
+  and viewport and a pool of `TextRenderer`s (see
+  [Renderer](#renderer)). `prepare` takes the font system and the
+  visible lines' buffers from `TextSystem` at once and gives `glyphon`
+  one `TextArea` per line of each run: line `k` sits below the run's
+  origin by the heights of the run's lines before it (each layout
+  line's `line_height_opt`, else the buffer's line height), as they
+  would stack in one buffer, with the run's clip and color. Nothing
+  moves or is cloned (change
+  [109](../plans/changes/109-kept-line-buffers.md); until then the
+  lines moved into one buffer per run and back). `glyphon` only reads
+  the lines' cached shape and layout, so nothing is reshaped.
 - The text draws in the same render pass as the clear
   (`Gpu::draw` / `WindowSurface::draw` take a pass callback);
   `Renderer::trim` after each frame frees unused atlas space.
@@ -694,6 +702,22 @@ Change [029](../plans/changes/029-profiling.md) (S35).
   whether a run names it or not: 116 µs of the 4K typing frame's
   490 µs `prepare` (215 lines). Quads, images and shapes add nothing
   measurable; the rest is `glyphon`'s per-glyph `prepare`.
+- **Shaped lines drawn in place** (change
+  [109](../plans/changes/109-kept-line-buffers.md)): each cache entry
+  keeps its line in a one-line `Buffer` and `prepare` hands `glyphon`
+  one text area per run line over it, looking up only the lines a run
+  names. Medians, `typing` bench, 4K, two runs each:
+
+| Case | RADV before | RADV after | lavapipe before | lavapipe after |
+|---|---|---|---|---|
+| `prepare_split_4k type_char`: every layer emptied | 116–125 µs | 0.8–0.9 µs | 159–172 µs | 2.2–3.6 µs |
+| `prepare_split_4k type_char`: whole | 501–578 µs | 388–447 µs | 580–604 µs | 453–643 µs |
+| `prepare_alone_4k visible_400` | 148–167 µs | 0.4–0.6 µs | 208–221 µs | 2.1–2.7 µs |
+| `full_4k type_char`: `prepare` | 549–604 µs | 427–468 µs | 708–721 µs | 517–549 µs |
+| `full_4k type_char`: sum | 1036–1123 µs | 913–970 µs | 6552–6677 µs | 6367–6532 µs |
+
+  What is left of `prepare` is `glyphon`'s per-glyph work; one run
+  per line now costs the same as the runs of the frame.
 
 ## Platform integration
 

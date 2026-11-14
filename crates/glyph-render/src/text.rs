@@ -6,8 +6,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
 use cosmic_text::{
-    Attrs, AttrsList, BufferLine, Color, Ellipsize, Fallback, Family, FeatureTag, FontFeatures,
-    FontSystem, Hinting, LayoutGlyph, LineEnding, Metrics, PlatformFallback, Shaping, Wrap, fontdb,
+    Attrs, AttrsList, Buffer, BufferLine, Color, Ellipsize, Fallback, Family, FeatureTag,
+    FontFeatures, FontSystem, Hinting, LayoutGlyph, LineEnding, Metrics, PlatformFallback, Shaping,
+    Wrap, fontdb,
 };
 use log::{debug, warn};
 use unicode_script::Script;
@@ -96,7 +97,8 @@ struct SettingsKey {
 
 #[derive(Debug)]
 struct Entry {
-    line: BufferLine,
+    /// The shaped line, its only line, so a frame can draw it in place.
+    buffer: Buffer,
     /// The line's carets, built when first asked for; the layout is
     /// made once when the line is shaped, so they stay right.
     carets: OnceCell<Carets>,
@@ -122,6 +124,12 @@ pub struct TextSystem {
     /// The font size icons are shaped at so each takes one cell, when
     /// the face they come from is not one cell wide at the text's size.
     icon_size: Option<f32>,
+}
+
+impl Entry {
+    fn line(&self) -> &BufferLine {
+        &self.buffer.lines[0]
+    }
 }
 
 impl TextSystem {
@@ -209,10 +217,6 @@ impl TextSystem {
         &self.fonts
     }
 
-    pub(crate) fn font_system_mut(&mut self) -> &mut FontSystem {
-        &mut self.fonts
-    }
-
     #[must_use]
     pub fn cached_lines(&self) -> usize {
         self.entries.len()
@@ -246,7 +250,7 @@ impl TextSystem {
             match self.entries.get_mut(&key) {
                 Some(entry)
                     if entry.settings == self.key
-                        && entry.line.text() == text
+                        && entry.line().text() == text
                         && entry.colors == colors =>
                 {
                     self.order.remove(&entry.used);
@@ -254,11 +258,12 @@ impl TextSystem {
                     stats.hits += 1;
                 }
                 _ => {
-                    let line = self.shape(text, colors);
+                    let mut buffer = Buffer::new_empty(self.metrics());
+                    buffer.lines.push(self.shape(text, colors));
                     if let Some(old) = self.entries.insert(
                         key,
                         Entry {
-                            line,
+                            buffer,
                             carets: OnceCell::new(),
                             colors: colors.to_vec(),
                             settings: self.key,
@@ -289,7 +294,7 @@ impl TextSystem {
         let entry = self.entries.get(&key)?;
         Some(ShapedLine {
             index,
-            line: &entry.line,
+            line: entry.line(),
             carets: &entry.carets,
         })
     }
@@ -298,33 +303,16 @@ impl TextSystem {
         (0..self.visible.len()).filter_map(|n| self.visible_line(n))
     }
 
-    /// Moves the visible lines out of the cache in screen order; a line
-    /// shown twice is cloned. Give them back with `restore_visible`.
-    pub(crate) fn take_visible(&mut self) -> Vec<BufferLine> {
-        let mut taken: Vec<BufferLine> = Vec::with_capacity(self.visible.len());
-        let mut first: HashMap<u64, usize> = HashMap::new();
-        for &(_, key) in &self.visible {
-            if let Some(&at) = first.get(&key) {
-                taken.push(taken[at].clone());
-            } else if let Some(entry) = self.entries.get_mut(&key) {
-                first.insert(key, taken.len());
-                taken.push(std::mem::replace(&mut entry.line, empty_line()));
-            }
-        }
-        taken
-    }
-
-    pub(crate) fn restore_visible(&mut self, lines: Vec<BufferLine>) {
-        let mut restored: Vec<u64> = Vec::new();
-        for (&(_, key), line) in self.visible.iter().zip(lines) {
-            if restored.contains(&key) {
-                continue;
-            }
-            if let Some(entry) = self.entries.get_mut(&key) {
-                entry.line = line;
-                restored.push(key);
-            }
-        }
+    /// The font system with the buffers of the visible lines, borrowed
+    /// together.
+    pub(crate) fn fonts_and_visible(&mut self) -> (&mut FontSystem, VisibleBuffers<'_>) {
+        (
+            &mut self.fonts,
+            VisibleBuffers {
+                entries: &self.entries,
+                visible: &self.visible,
+            },
+        )
     }
 
     fn capacity(&self) -> usize {
@@ -468,15 +456,6 @@ impl Fallback for IconFallback {
     }
 }
 
-pub(crate) fn empty_line() -> BufferLine {
-    BufferLine::new(
-        "",
-        LineEnding::None,
-        AttrsList::new(&Attrs::new()),
-        Shaping::Advanced,
-    )
-}
-
 fn settings_key(family: Option<&str>, settings: &TextSettings) -> SettingsKey {
     let mut hasher = DefaultHasher::new();
     family.hash(&mut hasher);
@@ -495,6 +474,22 @@ fn line_key(settings: SettingsKey, text: &str, colors: &[ColorSpan]) -> u64 {
     text.hash(&mut hasher);
     colors.hash(&mut hasher);
     hasher.finish()
+}
+
+/// The buffers of the lines of the last `shape_visible`, looked up when
+/// asked for; a line shown twice is the same buffer at both places.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct VisibleBuffers<'a> {
+    entries: &'a HashMap<u64, Entry>,
+    visible: &'a [(usize, u64)],
+}
+
+impl<'a> VisibleBuffers<'a> {
+    /// The buffer of the `n`th visible line, its one line shaped.
+    pub(crate) fn get(&self, n: usize) -> Option<&'a Buffer> {
+        let (_, key) = self.visible.get(n)?;
+        self.entries.get(key).map(|entry| &entry.buffer)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -623,16 +618,39 @@ mod tests {
     }
 
     #[test]
-    fn take_and_restore_keep_duplicates_and_order() {
+    fn visible_buffers_hold_one_line_each_in_screen_order() {
         let mut text = system();
         text.shape_visible([(0, "}"), (1, "x"), (2, "}")]);
-        let taken = text.take_visible();
-        let texts: Vec<&str> = taken.iter().map(BufferLine::text).collect();
-        assert_eq!(texts, ["}", "x", "}"]);
-        text.restore_visible(taken);
-        let shown: Vec<&str> = text.visible_lines().map(|line| line.text()).collect();
-        assert_eq!(shown, ["}", "x", "}"]);
         assert!(text.visible_lines().all(|line| line.width() > 0.0));
+        let (_, visible) = text.fonts_and_visible();
+        let buffers: Vec<&Buffer> = (0..).map_while(|n| visible.get(n)).collect();
+        let texts: Vec<Vec<&str>> = buffers
+            .iter()
+            .map(|buffer| buffer.lines.iter().map(BufferLine::text).collect())
+            .collect();
+        assert_eq!(texts, [["}"], ["x"], ["}"]]);
+        assert!(std::ptr::eq(buffers[0], buffers[2]));
+        assert!(
+            buffers
+                .iter()
+                .all(|buffer| buffer.metrics() == Metrics::new(14.0, 20.0))
+        );
+    }
+
+    #[test]
+    fn a_changed_line_height_reaches_the_buffers() {
+        let mut text = system();
+        text.shape_visible([(0, "x")]);
+        text.set_settings(TextSettings {
+            line_height: 30.0,
+            ..settings()
+        });
+        text.shape_visible([(0, "x")]);
+        let (_, visible) = text.fonts_and_visible();
+        assert_eq!(
+            visible.get(0).map(Buffer::metrics),
+            Some(Metrics::new(14.0, 30.0))
+        );
     }
 
     fn glyph_colors(text: &TextSystem) -> Vec<Option<u32>> {

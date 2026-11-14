@@ -31,7 +31,6 @@ use glyph_ui::{
     Component, Compositor, Frame, FrameInput, Hit, Lines, Minibuffer, Panes, Shaped, Size, TabBar,
     Theme, Viewport as PaneViewport,
 };
-use research::lines::Lines as LineModel;
 use research::{Chunked, Pending, map_now, map_window, shift_spans};
 use wgpu::{
     BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, CommandEncoderDescriptor,
@@ -1825,37 +1824,4 @@ fn per_line(runs: &[TextRun], line_height: f32) -> Vec<TextRun> {
             })
         })
         .collect()
-}
-
-/// Change 105: the lines of the 4K typing frame handed to `glyphon` as
-/// now, as now without the per-frame map, placeholders and quadratic
-/// restore, and borrowed from one-line buffers kept in the cache.
-#[divan::bench(args = ["now", "cheap", "kept"], sample_count = 200)]
-fn prepare_lines_4k(bencher: Bencher, how: &str) {
-    let typing = Typing::new(Case::TypeChar, UHD);
-    let visible: Vec<String> = typing
-        .text
-        .visible_lines()
-        .map(|line| line.text().to_owned())
-        .collect();
-    let runs: Vec<ops::Range<usize>> = typing
-        .scene
-        .layers
-        .iter()
-        .flat_map(|layer| layer.text.iter().map(|run| run.lines.clone()))
-        .collect();
-    let mut model = LineModel::new(&visible, runs, typing.text.metrics());
-    eprintln!(
-        "prepare_lines_4k: {} visible lines, {} distinct, a Buffer {} B and a BufferLine {} B inline",
-        visible.len(),
-        model.distinct(),
-        std::mem::size_of::<cosmic_text::Buffer>(),
-        std::mem::size_of::<cosmic_text::BufferLine>()
-    );
-    match how {
-        "now" => bencher.bench_local(|| black_box(model.move_now())),
-        "cheap" => bencher.bench_local(|| black_box(model.move_cheap())),
-        "kept" => bencher.bench_local(|| black_box(model.borrow_kept())),
-        _ => panic!("unknown way {how}"),
-    }
 }

@@ -4,6 +4,19 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.27] - 2026-11-14 (untagged)
+
+### Fixed
+
+- Each redraw no longer moves every shaped line on screen in and out of
+  the text renderer: lines are drawn from where they are kept, which
+  takes about a fifth off the time to prepare a typing frame at 4K.
+
+### Removed
+
+- The benchmark of ways of handing the shaped lines to the text
+  renderer, now that the renderer uses the way it measured fastest.
+
 ## [0.5.26] - 2026-11-14 (untagged)
 
 ### Added
