@@ -54,6 +54,7 @@ use crate::lsp::{Groups, Lsp, LspDone};
 use crate::mouse::{self, Held, Pointer, Shape};
 use crate::parse::{ParseDone, ParseJob, Parses};
 use crate::preview::{PreviewAnswer, PreviewDone, PreviewJob, PreviewWork};
+use crate::profile::{FrameSample, JobKind, Profile};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
 use crate::session::{self, Saver, SessionWrite};
 use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
@@ -124,7 +125,7 @@ pub(crate) fn run(
         scroll_lines: config.scroll_lines,
         ime: ImeState::default(),
         key_at: None,
-        first_frame_shown: false,
+        profile: Profile::new(),
         fatal: None,
         disk: Disk::default(),
         log,
@@ -581,6 +582,40 @@ impl From<ClipboardEvent> for Outcome {
     }
 }
 
+/// The profile row a job's outcome is timed under; `None` for results
+/// that are not one job's answer (language servers, file watches, the
+/// clipboard's own events).
+fn job_kind(outcome: &Outcome) -> Option<JobKind> {
+    Some(match outcome {
+        Outcome::Fonts(_) => JobKind::Fonts,
+        Outcome::Opened { .. } => JobKind::Open,
+        Outcome::Saved(_) => JobKind::Save,
+        Outcome::Checked(_) => JobKind::Check,
+        Outcome::RecoveryWritten(_) => JobKind::RecoveryWrite,
+        Outcome::Scanned { .. } => JobKind::RecoveryScan,
+        Outcome::Restored(_) => JobKind::RecoveryRestore,
+        Outcome::SessionWritten(_) => JobKind::SessionWrite,
+        Outcome::Found(_) => JobKind::Find,
+        Outcome::Listed(_) => JobKind::ListFiles,
+        Outcome::DirListed(_) => JobKind::ListDir,
+        Outcome::Ranked(_) => JobKind::Rank,
+        Outcome::Previewed(_) => JobKind::Preview,
+        Outcome::Parsed(_) => JobKind::Parse,
+        Outcome::FileOpsResolved { .. } | Outcome::FileOps(_) => JobKind::FileOps,
+        Outcome::Git(_) => JobKind::Git,
+        Outcome::GitStatus(_) => JobKind::GitStatus,
+        Outcome::GitLog(_) => JobKind::GitLog,
+        Outcome::GitCommit(_) => JobKind::GitCommit,
+        Outcome::GitBranch(_) => JobKind::GitBranch,
+        Outcome::GitSync(_) => JobKind::GitSync,
+        Outcome::GitOperation(_) => JobKind::GitOperation,
+        Outcome::Logo(_) => JobKind::Logo,
+        Outcome::Clipboard(_) | Outcome::Lsp(_) | Outcome::Watched(_) | Outcome::Located { .. } => {
+            return None;
+        }
+    })
+}
+
 #[derive(Debug)]
 struct App {
     started: Instant,
@@ -598,7 +633,7 @@ struct App {
     scroll_lines: u8,
     ime: ImeState,
     key_at: Option<Instant>,
-    first_frame_shown: bool,
+    profile: Profile,
     fatal: Option<String>,
     disk: Disk,
     log: Option<PathBuf>,
@@ -1597,8 +1632,13 @@ impl App {
     /// Hands a system paste to the editor, which then runs the input held
     /// while it waited.
     fn pasted(&mut self, seq: u64, target: SelectionTarget, result: Result<String, PasteError>) {
-        if self.paste_deadline.is_some_and(|(waited, _)| waited == seq) {
+        if let Some((waited, deadline)) = self.paste_deadline
+            && waited == seq
+        {
             self.paste_deadline = None;
+            if let Some(asked) = deadline.checked_sub(PASTE_TIMEOUT) {
+                self.profile.job(JobKind::Paste, asked.elapsed());
+            }
         }
         if result == Err(PasteError::Unavailable) {
             self.editor.set_clipboard_available(false);
@@ -1627,6 +1667,45 @@ impl App {
         self.after_input(now);
     }
 
+    /// Records a presented frame whose layout, `prepare` and draw started
+    /// at `stamps`.
+    fn presented(&mut self, [start, laid_out, prepared]: [Instant; 3]) {
+        let now = Instant::now();
+        let key_at = self.key_at.take();
+        if let Some(key_at) = key_at {
+            debug!(
+                "key to present {} µs",
+                now.duration_since(key_at).as_micros()
+            );
+        }
+        self.profile.frame(FrameSample {
+            key_wait: key_at.map(|at| start.saturating_duration_since(at)),
+            layout: laid_out.duration_since(start),
+            prepare: prepared.duration_since(laid_out),
+            draw: now.duration_since(prepared),
+            key_to_present: key_at.map(|at| now.duration_since(at)),
+        });
+        if !self.profile.first_frame_shown() {
+            let took = now.duration_since(self.started);
+            self.profile.first_frame(took);
+            debug!("startup to first frame {} µs", took.as_micros());
+        }
+    }
+
+    /// Shows the timings since the last report in the status bar and the
+    /// whole table in the log, then starts over.
+    fn profile_report(&mut self) {
+        let build = if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        };
+        let report = self.profile.report(build);
+        info!("{}", report.table);
+        self.editor.set_message(report.status);
+        self.redraw_soon();
+    }
+
     fn redraw_soon(&self) {
         if let Some(running) = &self.running {
             running.window.request_redraw();
@@ -1648,6 +1727,7 @@ impl App {
                     self.quitting = Some(force || self.quitting.unwrap_or(false));
                 }
                 Request::OpenProject { root } => self.open_project(root),
+                Request::ProfileReport => self.profile_report(),
                 Request::OpenLog => match self.log.clone() {
                     Some(path) => self.open_file(&path, Place::Focused),
                     None => self.editor.set_message("no log file, logging to stderr"),
@@ -2489,6 +2569,7 @@ impl App {
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
+        let start = Instant::now();
         self.sync_logo();
         let cursor_visible = self.blink.visible();
         let (Some(running), Some(text)) = (&mut self.running, &mut self.text) else {
@@ -2535,10 +2616,12 @@ impl App {
             self.ime.area = caret;
         }
         let stats = self.compositor.stats();
+        let laid_out = Instant::now();
         let prepared =
             running
                 .renderer
                 .prepare(&running.gpu, text, &scene, Viewport { size, scale });
+        let prepared_at = Instant::now();
         if stats.shaped > 0 {
             debug!(
                 "top line {}: shaped {} lines ({} cached, {} evicted), {} lines in the cache, {} glyphs",
@@ -2564,22 +2647,7 @@ impl App {
         }
         running.renderer.trim();
         match drawn {
-            Ok(Drawn::Presented) => {
-                let now = Instant::now();
-                if let Some(key_at) = self.key_at.take() {
-                    debug!(
-                        "key to present {} µs",
-                        now.duration_since(key_at).as_micros()
-                    );
-                }
-                if !self.first_frame_shown {
-                    self.first_frame_shown = true;
-                    debug!(
-                        "startup to first frame {} µs",
-                        now.duration_since(self.started).as_micros()
-                    );
-                }
-            }
+            Ok(Drawn::Presented) => self.presented([start, laid_out, prepared_at]),
             Ok(Drawn::Skipped) => {}
             Ok(Drawn::Retry) => window.request_redraw(),
             Err(error) => self.fail(event_loop, error.to_string()),
@@ -2605,7 +2673,10 @@ impl ApplicationHandler<Wake> for App {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, Wake: Wake) {
-        for outcome in self.workers.take() {
+        for (outcome, took) in self.workers.take_timed() {
+            if let (Some(kind), Some(took)) = (job_kind(&outcome), took) {
+                self.profile.job(kind, took);
+            }
             self.finished(event_loop, outcome);
         }
         self.requests();

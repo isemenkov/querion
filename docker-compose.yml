@@ -37,6 +37,13 @@ services:
     devices:
       - /dev/dri:/dev/dri
 
+  # The gui service allowed to open perf events, for make profile.
+  profile:
+    extends: gui
+    profiles: [profile]
+    cap_add:
+      - PERFMON
+
   # memswap_limit equal to mem_limit means no swap, so a mutant at the limit is killed instead of swapping.
   mutants:
     extends: dev

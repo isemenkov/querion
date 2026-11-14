@@ -3,10 +3,12 @@ export GID := $(shell id -g)
 
 DEV := docker compose run --rm dev
 GUI := docker compose run --rm gui
+PROFILE := docker compose run --rm profile
+PERF_ARGS ?= -e cycles:u --user-callchains -F 999 --call-graph dwarf
 MUTANTS_MEM_PERCENT ?= 90
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint fmt deny ci test-health bench deps-check mutants run shell gui-shell docker-build clean-target clean
+.PHONY: help build test lint fmt deny ci test-health bench bench-check deps-check mutants run profile profile-report shell gui-shell docker-build clean-target clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -39,6 +41,9 @@ test-health: ## Time the checks, run the tests RUNS (10) times under load, repor
 bench: ## Large-file benchmarks of the text core: ARGS="..."
 	$(DEV) cargo bench -p glyph-bench $(ARGS)
 
+bench-check: ## Typing latency against its budgets, non-zero exit on a miss
+	$(DEV) env GLYPH_BENCH_BUDGET=1 cargo bench -p glyph-bench --bench typing -- full_
+
 deps-check: ## Report advisories and duplicate dependencies
 	$(DEV) sh -c 'cargo deny check advisories && cargo tree --workspace --duplicates'
 
@@ -49,6 +54,14 @@ mutants: ## Mutation run over the pure crates, memory capped at MUTANTS_MEM_PERC
 
 run: ## Run the editor on the host Wayland session: ARGS="<file>"
 	$(GUI) cargo run -p glyph -- $(ARGS)
+
+profile: ## Record the release editor under perf into profile/perf.data: ARGS="<file>", PERF_ARGS="..."
+	mkdir -p profile
+	$(PROFILE) sh -c 'cargo build --profile profiling -p glyph \
+		&& perf record $(PERF_ARGS) -o profile/perf.data -- "$$CARGO_TARGET_DIR/profiling/glyph" $(ARGS)'
+
+profile-report: ## Open perf report on profile/perf.data
+	$(PROFILE) perf report -i profile/perf.data
 
 shell: ## Shell in the dev container
 	$(DEV) bash

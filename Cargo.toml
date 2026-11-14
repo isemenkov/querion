@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.5.13"
+version = "0.5.14"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -58,6 +58,11 @@ winit = { version = "0.30.13", default-features = false, features = ["wayland", 
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
+strip = false
 
 [workspace.lints.rust]
 unsafe_code = "deny"

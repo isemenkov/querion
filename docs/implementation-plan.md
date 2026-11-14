@@ -106,7 +106,7 @@ Goal: open a file in a window, move, insert, delete, undo/redo, save.
 | S33 | LSP navigation: go-to-definition, references, formatting, code actions, rename |
 | S34 | Config and theme reload |
 | K5 | Accessibility spike (AccessKit) |
-| S35 | Profiling (revisit `tracing`) and latency regression benchmarks |
+| S35 | Profiling (revisit `tracing`) and latency regression benchmarks: change [029](plans/changes/029-profiling.md), taken ahead of phase 3 |
 
 ## Phase 4 — Optional
 

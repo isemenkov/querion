@@ -5,6 +5,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use log::error;
 use smol::Executor;
@@ -21,21 +22,26 @@ pub(crate) type WakeFn = Arc<dyn Fn() + Send + Sync>;
 pub(crate) struct Workers<T> {
     executor: Arc<Executor<'static>>,
     outbox: Arc<Outbox<T>>,
-    results: Receiver<T>,
+    results: Receiver<Timed<T>>,
     stop: Sender<()>,
     threads: Vec<JoinHandle<()>>,
     live: Arc<AtomicUsize>,
 }
 
+/// A result and, for one a job returned, the time from starting the job
+/// to its delivery.
+type Timed<T> = (T, Option<Duration>);
+
 struct Outbox<T> {
-    sender: Sender<T>,
+    sender: Sender<Timed<T>>,
     wake: WakeFn,
     pending: AtomicBool,
 }
 
 impl<T> Outbox<T> {
-    fn deliver(&self, value: T) {
-        if self.sender.try_send(value).is_ok() && !self.pending.swap(true, Ordering::AcqRel) {
+    fn deliver(&self, value: T, took: Option<Duration>) {
+        if self.sender.try_send((value, took)).is_ok() && !self.pending.swap(true, Ordering::AcqRel)
+        {
             (self.wake)();
         }
     }
@@ -111,13 +117,14 @@ impl<T: Send + 'static> Workers<T> {
         P: FnOnce(String) -> T + Send + 'static,
     {
         let outbox = Arc::clone(&self.outbox);
+        let started = Instant::now();
         self.executor
             .spawn(async move {
                 let value = match AssertUnwindSafe(future).catch_unwind().await {
                     Ok(value) => value,
                     Err(payload) => on_panic(panicked(payload.as_ref())),
                 };
-                outbox.deliver(value);
+                outbox.deliver(value, Some(started.elapsed()));
             })
             .detach();
     }
@@ -125,6 +132,15 @@ impl<T: Send + 'static> Workers<T> {
     /// Every result that is ready. The wake flag is cleared first, so a
     /// result sent while this drains wakes the event loop again.
     pub(crate) fn take(&self) -> Vec<T> {
+        self.take_timed()
+            .into_iter()
+            .map(|(value, _)| value)
+            .collect()
+    }
+
+    /// As `take`, each result with the time its job took from start to
+    /// delivery; `None` for one handed over by `Spawner::deliver`.
+    pub(crate) fn take_timed(&self) -> Vec<Timed<T>> {
         self.outbox.pending.swap(false, Ordering::AcqRel);
         let mut done = Vec::new();
         while let Ok(value) = self.results.try_recv() {
@@ -169,19 +185,20 @@ impl<T: Send + 'static> Spawner<T> {
         P: FnOnce(String) -> T + Send + 'static,
     {
         let outbox = Arc::clone(&self.outbox);
+        let started = Instant::now();
         thread::Builder::new()
             .name("glyph-job".to_owned())
             .spawn(move || {
                 let value = panic::catch_unwind(AssertUnwindSafe(job))
                     .unwrap_or_else(|payload| on_panic(panicked(payload.as_ref())));
-                outbox.deliver(value);
+                outbox.deliver(value, Some(started.elapsed()));
             })
             .map(drop)
             .map_err(|e| format!("cannot start a background job: {e}"))
     }
 
     pub(crate) fn deliver(&self, value: T) {
-        self.outbox.deliver(value);
+        self.outbox.deliver(value, None);
     }
 }
 
@@ -291,6 +308,35 @@ mod tests {
         wait_for(&wakes, 1);
         assert_eq!(workers.take(), vec![7]);
         assert_eq!(wakes.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn jobs_carry_their_time_and_deliveries_none() {
+        let (workers, wakes) = workers::<u32>();
+        let pause = Duration::from_millis(20);
+        workers
+            .blocking(
+                move || {
+                    thread::sleep(pause);
+                    1
+                },
+                |_| 0,
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        workers.spawn(async { 2 }, |_| 0);
+        workers.spawner().deliver(3);
+        wait_for(&wakes, 1);
+        let deadline = Instant::now() + LIMIT;
+        let mut done = Vec::new();
+        while done.len() < 3 {
+            assert!(Instant::now() < deadline, "only {} results", done.len());
+            done.extend(workers.take_timed());
+            thread::yield_now();
+        }
+        done.sort_by_key(|(value, _)| *value);
+        assert!(done[0].1.is_some_and(|took| took >= pause), "{done:?}");
+        assert!(done[1].1.is_some(), "{done:?}");
+        assert_eq!(done[2], (3, None));
     }
 
     #[test]

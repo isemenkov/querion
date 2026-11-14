@@ -4,6 +4,18 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.14] - 2026-11-14 (untagged)
+
+### Added
+
+- `:profile` shows how long frames took from key to present, with the
+  frame count and build kind, and writes per-phase and per-job timings
+  to the log.
+- `make profile` records a release build of Glyph under `perf`;
+  `make profile-report` opens the recording.
+- `make bench-check` runs the typing latency bench against budgets and
+  fails when a case is over.
+
 ## [0.5.13] - 2026-11-14 (untagged)
 
 ### Added

@@ -593,6 +593,57 @@ Findings:
   so a retained image could be copied into the swapchain image
   directly, at the copy cost above.
 
+### Profiling
+
+Change [029](../plans/changes/029-profiling.md) (S35).
+
+- **Frame phases, always on.** `redraw` in the binary stamps five
+  points with `Instant::now` and pushes one `FrameSample` per presented
+  frame into a ring of the last 1024 (`crates/glyph/src/profile.rs`):
+  key to frame start (when a key caused the frame), layout (dock and
+  view sizes, picker and popup room, `Compositor::frame`), `prepare`,
+  draw (render, submit, present notify, present) and key to present.
+  Background jobs go into a second ring of 256: `Workers` delivers each
+  result of `blocking` and `spawn` with the time from start to
+  delivery, and the binary files it under its kind (fonts, open, save,
+  disk check, recovery, session write, search, file and directory
+  list, picker rank, preview, parse, file operations, git); a system
+  paste is timed from the request to its answer. Language server
+  messages, file watches and the clipboard's own events are not jobs
+  and are not timed. The rings allocate once.
+- **`:profile`** shows key to present p50 / p99, the frame count and the
+  build kind (`debug` or `release`) in the status bar, writes the whole
+  table (p50, p99, max and samples per phase and job kind, startup to
+  first frame) to the log at `info`, then clears the rings. Latency is
+  judged on release builds; the build kind keeps a debug number from
+  reading as a regression.
+- **`make profile ARGS="<file>"`** builds `glyph` with the `profiling`
+  profile (release plus line tables, not stripped, in
+  `profiling/` of the target directory) and runs it under
+  `perf record -e cycles:u --user-callchains -F 999 --call-graph dwarf`
+  (`PERF_ARGS` overrides) in the `profile` compose service: `gui` plus
+  `cap_add: PERFMON`, which lets Docker's seccomp profile pass
+  `perf_event_open`. User-space cycles and call stacks only: with the
+  host's `perf_event_paranoid` 2 a record that asks for kernel call
+  stacks is refused even with `PERFMON`. It writes
+  `profile/perf.data`; `make profile-report` opens `perf report` on it.
+  DWARF unwinding, not frame pointers: the prebuilt std and Debian's
+  Mesa and Vulkan libraries have no frame pointers, so frame-pointer
+  stacks would stop inside `wgpu`'s driver calls.
+- **Budgets.** `make bench-check` runs the `typing` bench's full-redraw
+  cases with `GLYPH_BENCH_BUDGET=1`: each case's median sum (key, frame,
+  `prepare`, draw) is checked against twice the slowest change 025
+  median for its backend and size, rounded up to 0.5 ms, and the run
+  exits non-zero after all cases if any missed. Run in `make gui-shell`
+  with `GLYPH_BENCH_GPU=hardware` for RADV. The budgets are for the
+  maintainer's machine; other hardware edits the constants in
+  `typing.rs` or leaves the variable unset.
+
+| Backend | 1080p | 4K |
+|---|---|---|
+| RADV (R7 240, Oland) | 2.0 ms | 2.5 ms |
+| lavapipe (dev image) | 6.0 ms | 13 ms |
+
 ## Platform integration
 
 | Area | Plan |

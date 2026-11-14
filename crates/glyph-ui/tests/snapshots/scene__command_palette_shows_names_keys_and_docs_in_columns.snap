@@ -32,7 +32,7 @@ layer 3
   text 10..11 at 58.00 30.40 clip 50.00 26.40 842.00 123.20 #cdd6f4ff
     0 "> search_sel"
   text 11..12 at 900.00 30.40 clip 50.00 26.40 900.00 123.20 #bac2deff
-    1 "2/158"
+    1 "2/159"
   text 12..14 at 58.00 50.40 clip 50.00 50.40 900.00 60.00 #cdd6f4ff
     0 "search_selection                  space a, space c, space…  Search for the selected texts."
       0..10 #89b4faff

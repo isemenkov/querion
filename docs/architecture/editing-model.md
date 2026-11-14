@@ -1300,6 +1300,7 @@ unless the mode is insert.
 | `write-all` / `wa` | [Save every modified document](#navigation-and-workspace-edits) with a file; `!` sets `force` (change [051](../plans/changes/051-lsp-navigation.md)) |
 | `format` / `fmt` | [Format](#formatting) the document (change 051) |
 | `log` | `Request::OpenLog` |
+| `profile` | `Request::ProfileReport`: the binary shows frame and job timings since the last report ([render.md](render.md#profiling), change [029](../plans/changes/029-profiling.md)) |
 | `recover` | `Request::ScanRecovery` (change [024](../plans/changes/024-crash-recovery.md)) |
 | `replace` / `s` `<d><regex><d><replacement>[<d>]` | [Replace](#search) in every range |
 | `lsp-restart` | `Request::RestartLanguageServer` for the focused document: the server starts again, its crash count reset, also after it stopped; without a server for the file `no language server for this file` (change [034](../plans/changes/034-lsp-foundation.md)) |

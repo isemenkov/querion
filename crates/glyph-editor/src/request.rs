@@ -56,6 +56,8 @@ pub enum Request {
         force: bool,
     },
     OpenLog,
+    /// Report the session's frame and job timings, then start over.
+    ProfileReport,
     /// Start a Glyph in the recent project at `root`.
     OpenProject {
         root: PathBuf,

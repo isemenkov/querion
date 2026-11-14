@@ -27,10 +27,26 @@ pub(crate) enum JobKind {
     RecoveryWrite,
     RecoveryScan,
     RecoveryRestore,
+    SessionWrite,
+    Find,
+    ListFiles,
+    ListDir,
+    Rank,
+    Preview,
+    Parse,
+    FileOps,
+    Git,
+    GitStatus,
+    GitLog,
+    GitCommit,
+    GitBranch,
+    GitSync,
+    GitOperation,
+    Logo,
 }
 
 impl JobKind {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 24] = [
         Self::Fonts,
         Self::Open,
         Self::Save,
@@ -39,6 +55,22 @@ impl JobKind {
         Self::RecoveryWrite,
         Self::RecoveryScan,
         Self::RecoveryRestore,
+        Self::SessionWrite,
+        Self::Find,
+        Self::ListFiles,
+        Self::ListDir,
+        Self::Rank,
+        Self::Preview,
+        Self::Parse,
+        Self::FileOps,
+        Self::Git,
+        Self::GitStatus,
+        Self::GitLog,
+        Self::GitCommit,
+        Self::GitBranch,
+        Self::GitSync,
+        Self::GitOperation,
+        Self::Logo,
     ];
 
     const fn name(self) -> &'static str {
@@ -51,6 +83,22 @@ impl JobKind {
             Self::RecoveryWrite => "recovery write",
             Self::RecoveryScan => "recovery scan",
             Self::RecoveryRestore => "recovery restore",
+            Self::SessionWrite => "session write",
+            Self::Find => "search",
+            Self::ListFiles => "file list",
+            Self::ListDir => "directory list",
+            Self::Rank => "picker rank",
+            Self::Preview => "preview",
+            Self::Parse => "parse",
+            Self::FileOps => "file operations",
+            Self::Git => "git",
+            Self::GitStatus => "git status",
+            Self::GitLog => "git log",
+            Self::GitCommit => "git commit",
+            Self::GitBranch => "git branch",
+            Self::GitSync => "git sync",
+            Self::GitOperation => "git operation",
+            Self::Logo => "logo",
         }
     }
 }
@@ -150,6 +198,10 @@ impl Profile {
 
     pub(crate) fn first_frame(&mut self, took: Duration) {
         self.first_frame = Some(took);
+    }
+
+    pub(crate) const fn first_frame_shown(&self) -> bool {
+        self.first_frame.is_some()
     }
 
     /// Summarizes the samples since the last report and clears them; the
@@ -252,7 +304,10 @@ mod tests {
     #[test]
     fn one_value_is_every_percentile() {
         let s = summary(ms(&[7])).unwrap_or_else(|| panic!("a summary"));
-        assert_eq!((s.p50, s.p99, s.max, s.count), (ms(&[7])[0], ms(&[7])[0], ms(&[7])[0], 1));
+        assert_eq!(
+            (s.p50, s.p99, s.max, s.count),
+            (ms(&[7])[0], ms(&[7])[0], ms(&[7])[0], 1)
+        );
     }
 
     #[test]
@@ -260,7 +315,12 @@ mod tests {
         let even = summary(ms(&[4, 1, 3, 2])).unwrap_or_else(|| panic!("a summary"));
         assert_eq!(
             (even.p50, even.p99, even.max, even.count),
-            (Duration::from_millis(2), Duration::from_millis(4), Duration::from_millis(4), 4)
+            (
+                Duration::from_millis(2),
+                Duration::from_millis(4),
+                Duration::from_millis(4),
+                4
+            )
         );
         let odd = summary(ms(&[5, 1, 4, 2, 3])).unwrap_or_else(|| panic!("a summary"));
         assert_eq!(odd.p50, Duration::from_millis(3));
@@ -268,11 +328,18 @@ mod tests {
         let s = summary(ms(&hundred)).unwrap_or_else(|| panic!("a summary"));
         assert_eq!(
             (s.p50, s.p99, s.max),
-            (Duration::from_millis(50), Duration::from_millis(99), Duration::from_millis(100))
+            (
+                Duration::from_millis(50),
+                Duration::from_millis(99),
+                Duration::from_millis(100)
+            )
         );
         let two_hundred: Vec<u64> = (1..=200).collect();
         let s = summary(ms(&two_hundred)).unwrap_or_else(|| panic!("a summary"));
-        assert_eq!((s.p50, s.p99), (Duration::from_millis(100), Duration::from_millis(198)));
+        assert_eq!(
+            (s.p50, s.p99),
+            (Duration::from_millis(100), Duration::from_millis(198))
+        );
     }
 
     #[test]
@@ -286,7 +353,7 @@ mod tests {
         assert_eq!(ring.values().iter().max(), Some(&1099));
         assert_eq!(ring.items.capacity(), FRAMES);
         ring.clear();
-        assert!(ring.values().is_empty());
+        assert_eq!(ring.values(), [0_i32; 0]);
         ring.push(5);
         ring.push(6);
         assert_eq!(ring.values(), [5, 6]);
@@ -296,8 +363,15 @@ mod tests {
     fn a_report_with_no_frames_says_so() {
         let mut profile = Profile::new();
         let report = profile.report("debug");
-        assert_eq!(report.status, "no frames drawn since the last report (debug build)");
-        assert!(report.table.starts_with("profile of 0 frames, debug build\n"));
+        assert_eq!(
+            report.status,
+            "no frames drawn since the last report (debug build)"
+        );
+        assert!(
+            report
+                .table
+                .starts_with("profile of 0 frames, debug build\n")
+        );
         assert!(report.table.contains("  layout  "));
         assert!(report.table.ends_with("  no frame shown yet"));
     }
@@ -309,7 +383,11 @@ mod tests {
         profile.frame(sample(2, None));
         let report = profile.report("release");
         assert_eq!(report.status, "2 frames, none after a key (release build)");
-        assert!(report.table.contains(&format!("  {:<22}{:>39}\n", "key to present", "none")));
+        assert!(
+            report
+                .table
+                .contains(&format!("  {:<22}{:>39}\n", "key to present", "none"))
+        );
         assert!(report.table.contains(&format!(
             "  {:<22}{:>10}{:>10}{:>10}{:>9}\n",
             "layout", 1000, 2000, 2000, 2
@@ -344,8 +422,14 @@ mod tests {
             "  {:<22}{:>10}{:>10}{:>10}{:>9}\n",
             "draw and present", 3000, 3000, 3000, 4
         )));
-        let open = report.table.find("  open ").unwrap_or_else(|| panic!("open row"));
-        let save = report.table.find("  save ").unwrap_or_else(|| panic!("save row"));
+        let open = report
+            .table
+            .find("  open ")
+            .unwrap_or_else(|| panic!("open row"));
+        let save = report
+            .table
+            .find("  save ")
+            .unwrap_or_else(|| panic!("save row"));
         assert!(open < save);
         assert!(report.table.contains(&format!(
             "  {:<22}{:>10}{:>10}{:>10}{:>9}\n",
@@ -354,7 +438,10 @@ mod tests {
         assert!(!report.table.contains("fonts"));
         assert!(report.table.ends_with("  startup to first frame 1500 µs"));
         let again = profile.report("release");
-        assert_eq!(again.status, "no frames drawn since the last report (release build)");
+        assert_eq!(
+            again.status,
+            "no frames drawn since the last report (release build)"
+        );
         assert!(!again.table.contains("save"));
         assert!(again.table.ends_with("  startup to first frame 1500 µs"));
     }

@@ -6,7 +6,8 @@ use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 use std::hint::black_box;
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::process::ExitCode;
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use divan::Bencher;
@@ -50,9 +51,51 @@ const CASES: [&str; 3] = ["type_char", "move_cursor", "scroll_line"];
 const CHECK_STEPS: usize = 6;
 const TOLERANCE: u8 = 2;
 const GPU_ENV: &str = "GLYPH_BENCH_GPU";
+const BUDGET_ENV: &str = "GLYPH_BENCH_BUDGET";
+/// Twice the slowest full-redraw median of change 025 per backend and
+/// size, rounded up to 0.5 ms, for the maintainer's RADV (R7 240) and
+/// lavapipe in the dev image.
+const BUDGETS: [(Backend, (u32, u32), Duration); 4] = [
+    (Backend::Hardware, UHD, Duration::from_micros(2500)),
+    (Backend::Hardware, HD, Duration::from_millis(2)),
+    (Backend::Software, UHD, Duration::from_millis(13)),
+    (Backend::Software, HD, Duration::from_millis(6)),
+];
 
-fn main() {
+static MISSES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn main() -> ExitCode {
     divan::main();
+    if !budgets_on() {
+        return ExitCode::SUCCESS;
+    }
+    let misses = MISSES.lock().map(|m| m.clone()).unwrap_or_default();
+    if misses.is_empty() {
+        eprintln!("every full-redraw case is within its budget");
+        return ExitCode::SUCCESS;
+    }
+    eprintln!("{} cases over budget:", misses.len());
+    for miss in &misses {
+        eprintln!("  {miss}");
+    }
+    ExitCode::FAILURE
+}
+
+fn budgets_on() -> bool {
+    env::var(BUDGET_ENV).is_ok_and(|value| value == "1")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Backend {
+    Hardware,
+    Software,
+}
+
+fn budget(backend: Backend, size: (u32, u32)) -> Option<Duration> {
+    BUDGETS
+        .iter()
+        .find(|(b, s, _)| *b == backend && *s == size)
+        .map(|&(_, _, budget)| budget)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -401,7 +444,7 @@ impl Parts {
     }
 
     #[allow(clippy::cast_precision_loss)]
-    fn report(&mut self, name: &str) {
+    fn report(&mut self, name: &str) -> Duration {
         let mut line = format!("{name}:");
         let mut total = Duration::ZERO;
         for (column, label) in self.labels.iter().enumerate() {
@@ -417,6 +460,7 @@ impl Parts {
             let _ = write!(line, ", damaged {share:.1} % of the target");
         }
         eprintln!("{line} ({} iterations)", self.rows.len());
+        total
     }
 }
 
@@ -713,11 +757,26 @@ fn full(bencher: Bencher, case: &str, size: (u32, u32)) {
     let mut typing = Typing::new(Case::parse(case), size);
     let mut parts = Parts::new(&["key", "frame", "prepare", "draw"]);
     bencher.bench_local(|| parts.rows.push(typing.step_full()));
-    parts.report(&format!(
-        "full {case} {} on {}",
-        label(size),
-        typing.gpu.adapter_info().name
-    ));
+    let info = typing.gpu.adapter_info();
+    let sum = parts.report(&format!("full {case} {} on {}", label(size), info.name));
+    let backend = if info.device_type == wgpu::DeviceType::Cpu {
+        Backend::Software
+    } else {
+        Backend::Hardware
+    };
+    if budgets_on()
+        && let Some(budget) = budget(backend, size)
+        && sum > budget
+        && let Ok(mut misses) = MISSES.lock()
+    {
+        misses.push(format!(
+            "full {case} {} on {}: {} µs, budget {} µs",
+            label(size),
+            info.name,
+            sum.as_micros(),
+            budget.as_micros()
+        ));
+    }
     eprintln!(
         "  top line {}, glyphs {}",
         typing.editor.focused_view().top(),
@@ -734,7 +793,7 @@ fn damaged(bencher: Bencher, case: &str, size: (u32, u32)) {
         parts.rows.push(row);
         parts.damaged += share;
     });
-    parts.report(&format!(
+    let _ = parts.report(&format!(
         "damage {case} {} on {}",
         label(size),
         typing.gpu.adapter_info().name

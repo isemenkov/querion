@@ -46,6 +46,7 @@ FROM dev AS gui
 USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
+      linux-perf \
       mesa-utils \
       vulkan-tools \
       wayland-utils \

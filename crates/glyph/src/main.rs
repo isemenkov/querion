@@ -25,6 +25,7 @@ mod mouse;
 mod parse;
 mod paths;
 mod preview;
+mod profile;
 mod project;
 mod recovery;
 mod session;

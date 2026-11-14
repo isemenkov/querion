@@ -40,7 +40,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 27] = [
+const TYPED: [TypedCommand; 28] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -130,6 +130,15 @@ const TYPED: [TypedCommand; 27] = [
         bang: false,
         delimited: false,
         run: log,
+    },
+    TypedCommand {
+        name: "profile",
+        aliases: &[],
+        doc: "Show how long frames and background jobs took since the last report.",
+        args: ArgKind::None,
+        bang: false,
+        delimited: false,
+        run: profile,
     },
     TypedCommand {
         name: "problems",
@@ -448,6 +457,12 @@ fn log(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
     Ok(())
 }
 
+#[allow(clippy::unnecessary_wraps)]
+fn profile(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+    ctx.request(Request::ProfileReport);
+    Ok(())
+}
+
 fn problems(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
     crate::panels::problems_panel(ctx)
 }
@@ -589,6 +604,7 @@ mod tests {
             ("wq", "write-quit"),
             ("write-quit", "write-quit"),
             ("log", "log"),
+            ("profile", "profile"),
             ("recover", "recover"),
             ("goto", "goto"),
             ("g", "goto"),
@@ -625,6 +641,14 @@ mod tests {
         assert_eq!(
             check_line("log!"),
             Err(EditorError::UnknownCommand("log!".to_owned()))
+        );
+        assert_eq!(
+            check_line("profile!"),
+            Err(EditorError::UnknownCommand("profile!".to_owned()))
+        );
+        assert_eq!(
+            check_line("profile x"),
+            Err(EditorError::NoArgument("profile".to_owned()))
         );
     }
 }

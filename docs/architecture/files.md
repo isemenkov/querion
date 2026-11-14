@@ -609,4 +609,4 @@ mode ([render.md](render.md#frame-pacing)); unset or empty means `Fifo`.
 | Config keys for the recovery delays or to turn recovery off | Later change |
 | Removing stale save temps automatically | Later change |
 | Encodings other than UTF-8 | Later change |
-| `tracing` with profiling | S35 |
+| `tracing` spans across threads with a viewer: not adopted for profiling (change [029](../plans/changes/029-profiling.md)) | When worker pipelines need nested spans |

@@ -167,6 +167,8 @@ make build          # debug build
 make test           # tests (cargo nextest)
 make ci             # fmt, clippy, tests, doc tests, cargo deny
 make run            # open the editor on the host Wayland (Locus) session
+make profile        # record a release editor under perf into profile/perf.data
+make bench-check    # typing latency against its budgets
 make help           # all targets
 ```
 

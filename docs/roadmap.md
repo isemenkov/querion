@@ -57,7 +57,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [026](plans/changes/026-lone-cr-joined-by-edits.md) | Edits never join a lone `\r` with a `\n` (fix) | landed | 0.1.23 (untagged) |
 | [027](plans/changes/027-multiple-selections-and-select-mode.md) | Multiple selections and select mode (S17) | landed | 0.1.24 (untagged) |
 | [028](plans/changes/028-motions.md) | Motions (S18) | landed | 0.1.25 (untagged) |
-| [029](plans/changes/029-profiling.md) | Profiling and latency budgets (S35) | planned | 0.1.26 (untagged) |
+| [029](plans/changes/029-profiling.md) | Profiling and latency budgets (S35) | landed | 0.5.14 (untagged) |
 | [030](plans/changes/030-mutation-run-fixes.md) | Mutation run fixes: pure crates, own target dirs, parallel jobs (fix) | planned | 0.1.25 (untagged) |
 | [031](plans/changes/031-search-and-replace.md) | Search and replace (S19) | implemented, Locus check pending | 0.1.26 (untagged) |
 | [032](plans/changes/032-tree-sitter-highlighting.md) | Tree-sitter highlighting (S20) | implemented, Locus check pending | 0.1.27 (untagged) |
@@ -125,3 +125,5 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [094](plans/changes/094-hung-formatter-test-wait.md) | The hung formatter test waits for the kill instead of failing at random under load | landed | 0.5.8 (untagged) |
 | [095](plans/changes/095-faster-ci.md) | `make ci` formats, uses `--locked`, builds dependencies at `opt-level = 1` (tests about 12 s → 9 s); `make test-health`, offered every 14 days | landed | 0.5.9 (untagged) |
 | [096](plans/changes/096-ime-in-rename-prompt.md) | The rename prompt takes input-method text; IME rule per prompt kind decided exhaustively | landed | 0.5.12 (untagged) |
+| [097](plans/changes/097-frame-hot-paths.md) | Frame hot paths: highlight answer per view, pane draws visible cursors only (fix) | planned | 0.5.15 (untagged) |
+| [098](plans/changes/098-profiling-research.md) | Profiling research: search hit remap, picker ranking, highlight per edit, typing frame growth, huge clusters | planned | next free patch (untagged) |
