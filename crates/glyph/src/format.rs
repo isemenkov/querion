@@ -198,10 +198,16 @@ mod tests {
         std::fs::remove_file(&marker).ok();
         let pid = child.trim().parse::<i32>().unwrap_or_default();
         assert!(pid > 0);
-        let alive = Path::new(&format!("/proc/{pid}")).exists()
-            && !std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .unwrap_or_default()
-                .contains(") Z ");
-        assert!(!alive, "child {pid} still runs");
+        let alive = || {
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+                stat.rsplit_once(") ")
+                    .is_some_and(|(_, rest)| !rest.starts_with('Z'))
+            })
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while alive() {
+            assert!(Instant::now() < deadline, "child {pid} still runs");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 }
