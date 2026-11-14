@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.16] - 2026-11-14 (untagged)
+
+### Added
+
+- Benchmarks for typing with many search hits, highlighting after a
+  typed char, picker ranking as a query is typed over up to a million
+  rows, the typing frame split by component, and grapheme steps that
+  look a bounded number of chars ahead.
+
 ## [0.5.15] - 2026-11-14 (untagged)
 
 ### Fixed

@@ -126,4 +126,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [095](plans/changes/095-faster-ci.md) | `make ci` formats, uses `--locked`, builds dependencies at `opt-level = 1` (tests about 12 s → 9 s); `make test-health`, offered every 14 days | landed | 0.5.9 (untagged) |
 | [096](plans/changes/096-ime-in-rename-prompt.md) | The rename prompt takes input-method text; IME rule per prompt kind decided exhaustively | landed | 0.5.12 (untagged) |
 | [097](plans/changes/097-frame-hot-paths.md) | Frame hot paths: highlight answer per view, pane draws visible cursors only, carets kept with the shaped line (fix) | landed | 0.5.15 (untagged) |
-| [098](plans/changes/098-profiling-research.md) | Profiling research: search hit remap, picker ranking, highlight per edit, typing frame growth, huge clusters | planned | next free patch (untagged) |
+| [098](plans/changes/098-profiling-research.md) | Profiling research: search hit remap, picker ranking, highlight per edit, typing frame growth, huge clusters; benches and one recommendation each, all approved | landed | 0.5.16 (untagged) |

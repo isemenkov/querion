@@ -15,7 +15,7 @@ use glyph_core::grapheme::{next_grapheme_boundary, prev_grapheme_boundary};
 use glyph_core::position::{
     Encoding, char_to_line_col, encoded_to_line_col, line_col_to_char, line_col_to_encoded,
 };
-use glyph_core::{Edit, History, Rope, Selection, Transaction};
+use glyph_core::{Edit, History, Rope, RopeSlice, Selection, Transaction};
 
 #[global_allocator]
 static ALLOC: divan::AllocProfiler = divan::AllocProfiler::system();
@@ -400,3 +400,49 @@ input_benches!(cluster_10m, Input::Cluster10M, 100, {
         super::viewport_slice(bencher, INPUT);
     }
 });
+
+/// R5 of change 098: grapheme steps that look at most `cap` chars, a
+/// cluster longer than that cut at the cap; bench-only.
+fn capped_next(text: RopeSlice<'_>, at: usize, cap: usize) -> usize {
+    let end = at.saturating_add(cap).min(text.len_chars());
+    at + next_grapheme_boundary(text.slice(at..end), 0)
+}
+
+fn capped_prev(text: RopeSlice<'_>, at: usize, cap: usize) -> usize {
+    let start = at.saturating_sub(cap);
+    start + prev_grapheme_boundary(text.slice(start..at), at - start)
+}
+
+const CAPPED_INPUTS: [&str; 2] = ["multi_1m", "cluster_10m"];
+
+fn capped_input(name: &str) -> Arc<Fixture> {
+    fixture(Input::from_name(name).expect("a known input"))
+}
+
+#[divan::bench(args = CAPPED_INPUTS, consts = [1_000, 10_000])]
+fn grapheme_next_capped<const CAP: usize>(bencher: Bencher, name: &str) {
+    let fixture = capped_input(name);
+    let text = fixture.rope.slice(..);
+    let at = fixture.mid();
+    let step = capped_next(text, at, CAP);
+    if name == "multi_1m" {
+        assert_eq!(step, next_grapheme_boundary(text, at));
+    } else {
+        assert_eq!(step, at + CAP);
+    }
+    bencher.bench(|| capped_next(text, black_box(at), CAP));
+}
+
+#[divan::bench(args = CAPPED_INPUTS, consts = [1_000, 10_000])]
+fn grapheme_prev_capped<const CAP: usize>(bencher: Bencher, name: &str) {
+    let fixture = capped_input(name);
+    let text = fixture.rope.slice(..);
+    let at = fixture.mid();
+    let step = capped_prev(text, at, CAP);
+    if name == "multi_1m" {
+        assert_eq!(step, prev_grapheme_boundary(text, at));
+    } else {
+        assert_eq!(step, at - CAP);
+    }
+    bencher.bench(|| capped_prev(text, black_box(at), CAP));
+}

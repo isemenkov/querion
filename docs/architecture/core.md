@@ -142,6 +142,12 @@ under 10 % on `find_all` over 100 MB of dense hits.
   of the compiled pattern.
 - `escape(text)`: `regex-syntax`'s escape.
 
+The editor maps its shown hits through every edit on the UI thread
+until the worker's next answer: about 18 µs per 1 000 hits, 1.9 ms at
+`HIT_CAP` per typed char (change
+[098](../plans/changes/098-profiling-research.md), which recommends
+keeping the edits and mapping only the hits a pane reads).
+
 ## Selections
 
 `selection` module, char indices like `position`. `Selection` does not
@@ -335,7 +341,10 @@ The one broken budget is grapheme stepping inside a huge cluster:
 and 13 ns back, so stepping forward crosses 1 ms at a cluster of about
 27 000 chars (54 KB of combining marks). Real text never has clusters
 that long; fuzzed or hostile input can. A cap on how far stepping scans
-is a follow-up change. 10 000 cursors take 43 ms at 1 GB, mostly
+is a follow-up change; change
+[098](../plans/changes/098-profiling-research.md) measured one: at a
+cap of 1 000 chars a step in the 10 MB cluster takes 36 µs forward and
+14 µs back (10 000: 339 / 117 µs), and recommends 1 000. 10 000 cursors take 43 ms at 1 GB, mostly
 building and mapping one change set over a long rope; recorded, no
 budget.
 

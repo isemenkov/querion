@@ -1,28 +1,36 @@
 #![allow(clippy::expect_used)]
 
+mod research;
+
+use std::cell::Cell;
 use std::collections::hash_map::DefaultHasher;
 use std::env;
 use std::fmt::Write as _;
 use std::hash::{Hash, Hasher};
 use std::hint::black_box;
+use std::ops;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use divan::Bencher;
 use glyph_config::keymap::defaults;
-use glyph_config::{Key, KeyCode, KeymapFile, Modifiers};
+use glyph_config::{Key, KeyCode, KeymapFile, Languages, Modifiers};
 use glyph_core::search::{Query, find_all};
-use glyph_core::{Rope, Selection};
-use glyph_editor::{Axis, Editor, HIT_CAP, KeyPress, Keymap, Mode, Request};
+use glyph_core::{ChangeSet, Edit, Range, Rope, Selection};
+use glyph_editor::{Axis, DockSide, Editor, HIT_CAP, KeyPress, Keymap, Mode, Request, ViewId};
 use glyph_render::{
     Gpu, Layer, OffscreenTarget, Quad, Rect, Renderer, Scene, TextRun, TextSettings, TextSystem,
     Viewport,
 };
+use glyph_syntax::{Grammar, Syntax, highlights, input_edits, parse};
 use glyph_ui::{
-    Compositor, FrameInput, Minibuffer, Panes, TabBar, Theme, Viewport as PaneViewport,
+    Component, Compositor, Frame, FrameInput, Hit, Lines, Minibuffer, Panes, Shaped, Size, TabBar,
+    Theme, Viewport as PaneViewport,
 };
+use research::{Chunked, Pending, map_now, map_window, shift_spans};
 use wgpu::{
     BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, CommandEncoderDescriptor,
     Extent3d, LoadOp, MapMode, Operations, PollType, RenderPassColorAttachment,
@@ -171,6 +179,20 @@ fn editor_and_compositor() -> (Editor, Compositor) {
 /// Searches for `pattern` and takes the hits as the binary's worker
 /// would give them, then leaves the cursor where it was.
 fn search(editor: &mut Editor, pattern: &str) {
+    search_with(editor, pattern, |text, pattern| {
+        let query = Query::new(pattern).expect("a pattern");
+        let all = find_all(text.slice(..), &query, usize::MAX, HIT_CAP);
+        (all.ranges, all.capped)
+    });
+}
+
+/// Searches for `pattern` and takes `hits` of the text, and whether they
+/// are capped, as its answer, then leaves the cursor where it was.
+fn search_with(
+    editor: &mut Editor,
+    pattern: &str,
+    hits: impl Fn(&Rope, &str) -> (Vec<Range>, bool),
+) {
     let view = editor.focused();
     let selection = editor.focused_view().selection().clone();
     let press = |code| KeyPress {
@@ -196,9 +218,8 @@ fn search(editor: &mut Editor, pattern: &str) {
             text,
         } = request
         {
-            let query = Query::new(&pattern).expect("a pattern");
-            let all = find_all(text.slice(..), &query, usize::MAX, HIT_CAP);
-            editor.search_result(document, version, generation, all.ranges, all.capped);
+            let (ranges, capped) = hits(&text, &pattern);
+            editor.search_result(document, version, generation, ranges, capped);
         }
     }
     editor.set_selection(view, selection).expect("selection");
@@ -899,4 +920,629 @@ fn hit_4k(bencher: Bencher) {
 fn copy_4k(bencher: Bencher) {
     let typing = Typing::new(Case::TypeChar, UHD);
     bencher.bench_local(|| typing.draw_damaged(None));
+}
+
+const HIT_COUNTS: [usize; 4] = [0, 1_000, 10_000, 100_000];
+const HIGHLIGHT_LINES: usize = 200;
+const WINDOW_LINES: usize = 60;
+
+/// `n` two-char hits spread evenly over `len` chars.
+fn spread_hits(len: usize, n: usize) -> Vec<Range> {
+    let step = len / n.max(1);
+    (0..n).map(|i| Range::new(i * step, i * step + 2)).collect()
+}
+
+/// Medians of rows of timings, one column per label, on one line.
+fn report_medians(name: &str, labels: &[&str], rows: &[Vec<Duration>]) {
+    let mut line = format!("{name}:");
+    for (column, label) in labels.iter().enumerate() {
+        let mut times: Vec<Duration> = rows.iter().map(|row| row[column]).collect();
+        times.sort_unstable();
+        let median = times.get(times.len() / 2).copied().unwrap_or_default();
+        let _ = write!(line, " {label} {:.1} µs,", median.as_secs_f64() * 1e6);
+    }
+    eprintln!("{line} ({} iterations)", rows.len());
+}
+
+/// The typing bench's editor without a GPU: a 4K frame laid out by the
+/// binary's components, the cursor in insert mode on the middle row.
+#[derive(Debug)]
+struct Session {
+    editor: Editor,
+    compositor: Compositor,
+    text: TextSystem,
+    step: usize,
+}
+
+impl Session {
+    fn new(hits: Option<usize>, path: Option<&str>) -> Self {
+        let mut editor = Editor::with_builtin_commands();
+        let keymap = Keymap::resolve(&defaults(), &KeymapFile::default(), editor.registry())
+            .expect("the default keymap");
+        editor.set_keymap(keymap);
+        editor.set_languages(Languages::builtin());
+        let empty = editor.focused_view().document();
+        let document = editor.open_document(Rope::from_str(&document()), path.map(PathBuf::from));
+        editor.open_view(document).expect("a view");
+        editor.close_document(empty).expect("closed scratch");
+        let mut session = Self {
+            editor,
+            compositor: Compositor::new(Theme::default()),
+            text: TextSystem::bundled_only(TextSettings {
+                family: FAMILY.to_owned(),
+                font_size: FONT_SIZE,
+                line_height: LINE_HEIGHT,
+                tab_width: TAB_WIDTH,
+                ligatures: true,
+            }),
+            step: 0,
+        };
+        session.answer();
+        if let Some(n) = hits {
+            search_with(&mut session.editor, "fn ", |text, _| {
+                (spread_hits(text.len_chars(), n), false)
+            });
+        }
+        session.compositor.push(Box::new(TabBar::new()));
+        session.compositor.push(Box::new(Panes::new()));
+        session.compositor.push(Box::new(Minibuffer::new()));
+        session.frame();
+        let view = session.editor.focused();
+        let rows = session.editor.focused_view().height();
+        let text = session.editor.focused_document().text().clone();
+        let line = (rows / 2..rows)
+            .find(|&line| text.line(line).len_chars() > 30)
+            .expect("a long line in the middle");
+        session
+            .editor
+            .set_selection(view, Selection::point(text.line_to_char(line) + 10))
+            .expect("selection");
+        session.editor.set_mode(Mode::Insert);
+        session
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn frame(&mut self) -> Scene {
+        let input = FrameInput {
+            size: (UHD.0 as f32, UHD.1 as f32),
+            cursor_visible: true,
+        };
+        for PaneViewport {
+            view,
+            rows,
+            columns,
+        } in self.compositor.viewports(&self.editor, &self.text, input)
+        {
+            self.editor
+                .set_view_size(view, rows, columns)
+                .expect("view size");
+        }
+        self.compositor.frame(&self.editor, &mut self.text, input)
+    }
+
+    fn key(&mut self) {
+        let press = Case::TypeChar.press(self.step);
+        self.step += 1;
+        self.editor
+            .key(&press, Instant::now())
+            .expect("key handled");
+    }
+
+    /// Answers the parses asked for as the worker would, dropping every
+    /// other request; the time the parses took.
+    fn answer(&mut self) -> Duration {
+        let mut worker = Duration::ZERO;
+        for request in self.editor.take_requests() {
+            if let Request::Parse {
+                document,
+                version,
+                grammar,
+                text,
+                old,
+            } = request
+            {
+                let start = Instant::now();
+                let tree = parse(grammar, &text, old.as_ref()).expect("a tree");
+                worker += start.elapsed();
+                self.editor.parse_result(document, version, tree);
+            }
+        }
+        worker
+    }
+
+    /// The highlight lines a 200-line view at the cursor asks for.
+    fn highlight_lines(&self) -> ops::Range<usize> {
+        let view = self.editor.focused_view();
+        let text = self.editor.focused_document().text();
+        let line = text.char_to_line(view.selection().primary().head);
+        let top = line.saturating_sub(HIGHLIGHT_LINES / 2);
+        top..top + HIGHLIGHT_LINES
+    }
+}
+
+/// R1: one typed char, then the frame, with `hits` search hits spread
+/// over the 100 000 lines; the key maps them all.
+#[divan::bench(args = HIT_COUNTS, sample_count = 50)]
+fn hits_type_char(bencher: Bencher, hits: usize) {
+    let mut session = Session::new(Some(hits), None);
+    let mut rows = Vec::new();
+    bencher.bench_local(|| {
+        let start = Instant::now();
+        session.key();
+        let keyed = Instant::now();
+        drop(session.editor.take_requests());
+        let drained = Instant::now();
+        black_box(session.frame());
+        rows.push(vec![keyed - start, drained.elapsed()]);
+    });
+    report_medians(&format!("hits_type_char {hits}"), &["key", "frame"], &rows);
+}
+
+/// R1: the worker's find-all on the 100 000 lines, how long mapped hits
+/// stay provisional after a key; `e` stops at `HIT_CAP`.
+#[divan::bench(args = ["fn ", "e"], sample_count = 20)]
+fn hits_worker_find_all(bencher: Bencher, pattern: &str) {
+    let rope = Rope::from_str(&document());
+    let query = Query::new(pattern).expect("a pattern");
+    let found = find_all(rope.slice(..), &query, usize::MAX, HIT_CAP);
+    eprintln!(
+        "find_all {pattern:?}: {} hits, capped {}",
+        found.ranges.len(),
+        found.capped
+    );
+    bencher.bench(|| find_all(black_box(rope.slice(..)), &query, usize::MAX, HIT_CAP));
+}
+
+/// The document, its `hits` spread hits and one char typed where the
+/// typing bench types (line 25) or in the middle.
+fn remap_input(hits: usize, middle: bool) -> (Rope, Vec<Range>, ChangeSet, ops::Range<usize>) {
+    let rope = Rope::from_str(&document());
+    let line = if middle { rope.len_lines() / 2 } else { 25 };
+    let at = rope.line_to_char(line) + 10;
+    let changes =
+        ChangeSet::from_edits(rope.len_chars(), [Edit::insert(at, "x")]).expect("an edit");
+    let window = rope.line_to_char(line.saturating_sub(WINDOW_LINES / 2))
+        ..rope.line_to_char(line + WINDOW_LINES / 2);
+    let ranges = spread_hits(rope.len_chars(), hits);
+    (rope, ranges, changes, window)
+}
+
+fn in_window(hits: &[Range], window: &ops::Range<usize>) -> Vec<Range> {
+    research::overlapping(hits, window.clone()).to_vec()
+}
+
+/// R1 (a): every hit mapped, as the editor does now.
+#[divan::bench(args = HIT_COUNTS)]
+fn remap_a_now(bencher: Bencher, hits: usize) {
+    let (_, ranges, changes, _) = remap_input(hits, false);
+    bencher.bench(|| map_now(black_box(&ranges), &changes));
+}
+
+/// R1 (b): hits in 1024-hit chunks, those before the edit shared, those
+/// after it shifted; typed at line 25 and in the middle.
+#[divan::bench(args = HIT_COUNTS)]
+fn remap_b_chunked(bencher: Bencher, hits: usize) {
+    remap_chunked(bencher, hits, false);
+}
+
+#[divan::bench(args = HIT_COUNTS)]
+fn remap_b_chunked_middle(bencher: Bencher, hits: usize) {
+    remap_chunked(bencher, hits, true);
+}
+
+fn remap_chunked(bencher: Bencher, hits: usize, middle: bool) {
+    let (_, ranges, changes, _) = remap_input(hits, middle);
+    let chunked = Chunked::new(&ranges);
+    assert_eq!(chunked.map(&changes).ranges(), map_now(&ranges, &changes));
+    bencher.bench(|| black_box(&chunked).map(&changes));
+}
+
+/// R1 (c): only the hits of a 60-line window around the edit mapped.
+#[divan::bench(args = HIT_COUNTS)]
+fn remap_c_window(bencher: Bencher, hits: usize) {
+    let (_, ranges, changes, window) = remap_input(hits, false);
+    let all = map_now(&ranges, &changes);
+    let mapped_window = changes.map_pos(window.start, glyph_core::Assoc::Before)
+        ..changes.map_pos(window.end, glyph_core::Assoc::After);
+    assert_eq!(
+        in_window(
+            &map_window(&ranges, window.clone(), &changes),
+            &mapped_window
+        ),
+        in_window(&all, &mapped_window)
+    );
+    bencher.bench(|| map_window(black_box(&ranges), window.clone(), &changes));
+}
+
+/// R1 (d): the edit kept with the hits, the key's whole cost.
+#[divan::bench(args = HIT_COUNTS)]
+fn remap_d_pending_edit(bencher: Bencher, hits: usize) {
+    let (_, ranges, changes, _) = remap_input(hits, false);
+    let pending = Pending::new(&ranges);
+    bencher
+        .with_inputs(|| pending.clone())
+        .bench_local_refs(|pending| pending.push(&changes));
+}
+
+/// R1 (d): a frame's read of the window's hits through 1 and 8 kept
+/// edits, each one char typed after the last.
+#[divan::bench(args = HIT_COUNTS, consts = [1, 8])]
+fn remap_d_pending_read<const EDITS: usize>(bencher: Bencher, hits: usize) {
+    let (rope, ranges, _, window) = remap_input(hits, false);
+    let mut pending = Pending::new(&ranges);
+    let mut now = ranges.clone();
+    for k in 0..EDITS {
+        let len = rope.len_chars() + k;
+        let changes = ChangeSet::from_edits(len, [Edit::insert(window.start + 400 + k, "x")])
+            .expect("an edit");
+        pending.push(&changes);
+        now = map_now(&now, &changes);
+    }
+    let shown = window.start..window.end + EDITS;
+    assert_eq!(pending.overlapping(shown.clone()), in_window(&now, &shown));
+    bencher.bench(|| black_box(&pending).overlapping(shown.clone()));
+}
+
+/// R3 (a): one typed char in a Rust document, the 200 lines' highlights
+/// the next frame asks for, the worker's reparse and the highlights
+/// again with the new tree.
+#[divan::bench(sample_count = 30)]
+fn highlight_type_char(bencher: Bencher) {
+    let mut session = Session::new(None, Some("bench.rs"));
+    let view = session.editor.focused();
+    assert!(
+        session
+            .editor
+            .focused_document()
+            .syntax()
+            .and_then(Syntax::tree)
+            .is_some(),
+        "the Rust document has a tree"
+    );
+    let lines = session.highlight_lines();
+    black_box(session.editor.highlights(view, lines.clone()));
+    let mut rows = Vec::new();
+    bencher.bench_local(|| {
+        let start = Instant::now();
+        session.key();
+        let keyed = Instant::now();
+        black_box(session.editor.highlights(view, lines.clone()));
+        let highlighted = Instant::now();
+        let reparse = session.answer();
+        let answered = Instant::now();
+        black_box(session.editor.highlights(view, lines.clone()));
+        let again = Instant::now();
+        rows.push(vec![
+            keyed - start,
+            highlighted - keyed,
+            reparse,
+            again - answered,
+        ]);
+    });
+    report_medians(
+        "highlight_type_char",
+        &[
+            "key",
+            "highlight",
+            "reparse (worker)",
+            "highlight after parse",
+        ],
+        &rows,
+    );
+}
+
+/// The typing document as Rust with its tree, one char typed at the
+/// middle of 200 lines, the text after it and the tree edited for it.
+struct Respan {
+    rope: Rope,
+    syntax: Syntax,
+    changes: ChangeSet,
+    after: Rope,
+    edited: Syntax,
+    lines: ops::Range<usize>,
+    line: usize,
+}
+
+fn respan_input() -> Respan {
+    let rope = Rope::from_str(&document());
+    let mut syntax = Syntax::new(Grammar::Rust);
+    syntax.set_tree(parse(Grammar::Rust, &rope, None).expect("a tree"));
+    let line = (HIGHLIGHT_LINES..rope.len_lines())
+        .find(|&line| rope.line(line).len_chars() > 30)
+        .expect("a long line");
+    let at = rope.line_to_char(line) + 10;
+    let changes =
+        ChangeSet::from_edits(rope.len_chars(), [Edit::insert(at, "x")]).expect("an edit");
+    let mut after = rope.clone();
+    changes.apply(&mut after).expect("applies");
+    let mut edited = syntax.clone();
+    edited.edit(&input_edits(&changes, &rope));
+    let top = line - HIGHLIGHT_LINES / 2;
+    Respan {
+        rope,
+        syntax,
+        changes,
+        after,
+        edited,
+        lines: top..top + HIGHLIGHT_LINES,
+        line,
+    }
+}
+
+fn line_bytes(rope: &Rope, lines: ops::Range<usize>) -> ops::Range<usize> {
+    rope.line_to_byte(lines.start)..rope.line_to_byte(lines.end)
+}
+
+/// R3 (a) alone: the 200 lines queried with the edited tree.
+#[divan::bench]
+fn respan_a_all_lines(bencher: Bencher) {
+    let input = respan_input();
+    let bytes = line_bytes(&input.after, input.lines);
+    bencher.bench(|| highlights(&input.edited, &input.after, black_box(bytes.clone())));
+}
+
+/// R3 (b): only the edited line queried; the other lines keep their
+/// spans, held per line relative to its start.
+#[divan::bench]
+fn respan_b_edited_line(bencher: Bencher) {
+    let input = respan_input();
+    let bytes = line_bytes(&input.after, input.line..input.line + 1);
+    bencher.bench(|| highlights(&input.edited, &input.after, black_box(bytes.clone())));
+}
+
+/// R3 (b) after the reparse: the ranges whose syntax changed, which
+/// (b) would query again inside the 200 lines.
+#[divan::bench(sample_count = 20, sample_size = 1)]
+fn respan_b_changed_ranges(bencher: Bencher) {
+    let input = respan_input();
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&Grammar::Rust.language())
+        .expect("the Rust grammar");
+    let mut old = parser.parse(input.rope.to_string(), None).expect("a tree");
+    for edit in input_edits(&input.changes, &input.rope) {
+        old.edit(&edit);
+    }
+    let new = parser
+        .parse(input.after.to_string(), Some(&old))
+        .expect("a tree");
+    let ranges: Vec<_> = old.changed_ranges(&new).collect();
+    let bytes: usize = ranges.iter().map(|r| r.end_byte - r.start_byte).sum();
+    eprintln!(
+        "changed_ranges after one char: {} ranges, {bytes} bytes",
+        ranges.len()
+    );
+    bencher.bench(|| old.changed_ranges(black_box(&new)).count());
+}
+
+/// R3 (c): the shown spans moved through the edit while the worker
+/// queries; the key's whole highlight cost.
+#[divan::bench]
+fn respan_c_shift(bencher: Bencher) {
+    let input = respan_input();
+    let spans = highlights(
+        &input.syntax,
+        &input.rope,
+        line_bytes(&input.rope, input.lines),
+    );
+    let at = input
+        .rope
+        .char_to_byte(input.rope.line_to_char(input.line) + 10);
+    eprintln!("respan_c_shift: {} spans on 200 lines", spans.len());
+    bencher.bench(|| shift_spans(black_box(&spans), at, 1));
+}
+
+/// One component's `lines` and `render` timed for the frame split.
+#[derive(Debug)]
+struct Timed {
+    inner: Box<dyn Component>,
+    times: Rc<Cell<(Duration, Duration)>>,
+}
+
+impl Component for Timed {
+    fn size(&self, editor: &Editor, frame: &Frame<'_>) -> Size {
+        self.inner.size(editor, frame)
+    }
+
+    fn viewports(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        out: &mut Vec<PaneViewport>,
+    ) {
+        self.inner.viewports(editor, area, frame, out);
+    }
+
+    fn picker_rows(&self, area: Rect, frame: &Frame<'_>) -> Option<(usize, Option<usize>)> {
+        self.inner.picker_rows(area, frame)
+    }
+
+    fn popup_size(&self, area: Rect, frame: &Frame<'_>) -> Option<(usize, usize)> {
+        self.inner.popup_size(area, frame)
+    }
+
+    fn place(&self, editor: &Editor, text: &TextSystem, view: ViewId, pos: usize) -> Option<Rect> {
+        self.inner.place(editor, text, view, pos)
+    }
+
+    fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
+        let start = Instant::now();
+        self.inner.lines(editor, area, frame, lines);
+        let (_, render) = self.times.get();
+        self.times.set((start.elapsed(), render));
+    }
+
+    fn render(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+        layer: &mut Layer,
+    ) {
+        let start = Instant::now();
+        self.inner.render(editor, area, frame, shaped, layer);
+        let (lines, _) = self.times.get();
+        self.times.set((lines, start.elapsed()));
+    }
+
+    fn caret(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+    ) -> Option<Rect> {
+        self.inner.caret(editor, area, frame, shaped)
+    }
+
+    fn hit(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        text: &TextSystem,
+        point: (f32, f32),
+    ) -> Option<Hit> {
+        self.inner.hit(editor, area, frame, text, point)
+    }
+
+    fn text_at(
+        &self,
+        editor: &Editor,
+        text: &TextSystem,
+        view: ViewId,
+        point: (f32, f32),
+    ) -> Option<usize> {
+        self.inner.text_at(editor, text, view, point)
+    }
+
+    fn text_area(&self, view: ViewId) -> Option<Rect> {
+        self.inner.text_area(view)
+    }
+
+    fn dock_size(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+    ) -> Option<(DockSide, usize, usize)> {
+        self.inner.dock_size(editor, area, frame)
+    }
+
+    fn dock_cells(
+        &self,
+        side: DockSide,
+        area: Rect,
+        frame: &Frame<'_>,
+        point: (f32, f32),
+    ) -> Option<u16> {
+        self.inner.dock_cells(side, area, frame, point)
+    }
+
+    fn scrollbar_top(&self, view: ViewId, y: f32, grab: f32) -> Option<usize> {
+        self.inner.scrollbar_top(view, y, grab)
+    }
+}
+
+/// `scene` with every layer but `keep` emptied.
+fn only_layer(scene: &Scene, keep: usize) -> Scene {
+    Scene {
+        background: scene.background,
+        layers: scene
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(n, layer)| {
+                if n == keep {
+                    layer.clone()
+                } else {
+                    Layer::default()
+                }
+            })
+            .collect(),
+    }
+}
+
+/// R4: the full-redraw 4K frame split: each component's lines and
+/// render, the rest of the frame (layout, places, shaping), `prepare`
+/// of each component's layer alone, then the whole `prepare` and draw.
+#[divan::bench(args = CASES, sample_count = 50)]
+fn split_4k(bencher: Bencher, case: &str) {
+    let mut typing = Typing::new(Case::parse(case), UHD);
+    let names = ["tab bar", "panes", "minibuffer"];
+    let clocks: Vec<Rc<Cell<(Duration, Duration)>>> = names.iter().map(|_| Rc::default()).collect();
+    let mut compositor = Compositor::new(Theme::default());
+    let inner: [Box<dyn Component>; 3] = [
+        Box::new(TabBar::new()),
+        Box::new(Panes::new()),
+        Box::new(Minibuffer::new()),
+    ];
+    for (component, clock) in inner.into_iter().zip(&clocks) {
+        compositor.push(Box::new(Timed {
+            inner: component,
+            times: Rc::clone(clock),
+        }));
+    }
+    typing.compositor = compositor;
+    let scene = typing.frame();
+    typing.prepare(&scene);
+    typing.draw(&scene, false);
+    let mut labels: Vec<String> = vec!["key".into(), "frame".into()];
+    for name in names {
+        labels.push(format!("{name} lines"));
+        labels.push(format!("{name} render"));
+    }
+    labels.push("layout+shape".into());
+    for name in names {
+        labels.push(format!("prepare {name} layer"));
+    }
+    labels.push("prepare".into());
+    labels.push("draw".into());
+    let mut rows = Vec::new();
+    bencher.bench_local(|| {
+        let start = Instant::now();
+        typing.key();
+        let keyed = Instant::now();
+        let scene = typing.frame();
+        let framed = Instant::now();
+        let mut row = vec![keyed - start, framed - keyed];
+        let mut parts = Duration::ZERO;
+        for clock in &clocks {
+            let (lines, render) = clock.get();
+            parts += lines + render;
+            row.extend([lines, render]);
+        }
+        row.push((framed - keyed).saturating_sub(parts));
+        for n in 0..scene.layers.len().min(names.len()) {
+            let alone = only_layer(&scene, n);
+            let at = Instant::now();
+            typing.prepare(&alone);
+            row.push(at.elapsed());
+        }
+        let at = Instant::now();
+        typing.prepare(&scene);
+        row.push(at.elapsed());
+        let at = Instant::now();
+        typing.draw(&scene, false);
+        typing.renderer.trim();
+        row.push(at.elapsed());
+        rows.push(row);
+    });
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    report_medians(
+        &format!("split {case} 4k on {}", typing.gpu.adapter_info().name),
+        &labels,
+        &rows,
+    );
+    for (n, layer) in typing.scene.layers.iter().enumerate() {
+        eprintln!(
+            "  layer {n}: {} quads under, {} over, {} text runs, {} lines",
+            layer.under.len(),
+            layer.over.len(),
+            layer.text.len(),
+            layer.text.iter().map(|run| run.lines.len()).sum::<usize>()
+        );
+    }
 }

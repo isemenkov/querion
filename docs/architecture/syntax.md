@@ -173,7 +173,13 @@ no `ERROR` nodes).
   keeps the highlights in place.
 - The highlight query over 200 lines is above 1 ms, the threshold the
   plan set for a cache, hence the kept answer above. Typing still pays
-  it once per key.
+  it twice per key: change
+  [098](../plans/changes/098-profiling-research.md) measured 1.3 ms
+  for the edited tree in the key's frame and 1.4 ms again when the
+  reparse lands (100 000 lines), against 26 µs for the edited line
+  alone; `Tree::changed_ranges` after a one-char edit takes 2.9 ms
+  there. Its recommendation: spans kept per line, the edited lines
+  queried at the key, the changed ranges computed on the parse worker.
 - The memory of a 100 MB tree was not measured; the trees live only in
   the documents and the parse jobs.
 
