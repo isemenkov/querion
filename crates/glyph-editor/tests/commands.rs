@@ -13,7 +13,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 146] = [
+const NAMES: [&str; 152] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -115,6 +115,12 @@ const NAMES: [&str; 146] = [
     "exp_git_log_details",
     "exp_git_log_copy_hash",
     "exp_git_log_order",
+    "exp_git_diff_next_hunk",
+    "exp_git_diff_prev_hunk",
+    "exp_git_diff_first_hunk",
+    "exp_git_diff_last_hunk",
+    "exp_git_diff_select_hunk",
+    "exp_git_diff_revert_hunk",
     "project_picker",
     "dashboard",
     "buffer_next",

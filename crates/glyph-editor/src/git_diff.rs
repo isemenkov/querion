@@ -2,12 +2,58 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use glyph_core::diff::{self, LineHunk};
-use glyph_core::{ChangeSet, Operation, Rope};
+use glyph_core::{
+    ChangeSet, Edit, Operation, Range as TextRange, Rope, RopeSlice, Selection, Transaction,
+};
 
+use crate::command::{Command, Context, Scope};
+use crate::cursor;
 use crate::document::{Document, DocumentId};
 use crate::editor::Editor;
+use crate::error::EditorError;
 use crate::git::Base;
+use crate::jump::jumping;
+use crate::mode::Mode;
 use crate::request::Request;
+
+pub(crate) const BUILTIN: [Command; 6] = [
+    Command {
+        name: "exp_git_diff_next_hunk",
+        doc: "Move each cursor to the start of the next changed hunk, or count hunks on.",
+        run: exp_git_diff_next_hunk,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "exp_git_diff_prev_hunk",
+        doc: "Move each cursor to the start of the previous changed hunk, or count hunks back.",
+        run: exp_git_diff_prev_hunk,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "exp_git_diff_first_hunk",
+        doc: "Move the cursor to the start of the first changed hunk.",
+        run: exp_git_diff_first_hunk,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "exp_git_diff_last_hunk",
+        doc: "Move the cursor to the start of the last changed hunk.",
+        run: exp_git_diff_last_hunk,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "exp_git_diff_select_hunk",
+        doc: "Select the lines of the changed hunks each selection touches.",
+        run: exp_git_diff_select_hunk,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "exp_git_diff_revert_hunk",
+        doc: "Revert the changed hunks the selections touch: unstaged lines to the index, a fully staged hunk to HEAD.",
+        run: exp_git_diff_revert_hunk,
+        scope: Scope::Text,
+    },
+];
 
 /// How long after the last edit the changed lines are computed again.
 pub const DIFF_DEBOUNCE: Duration = Duration::from_millis(100);
@@ -384,6 +430,280 @@ fn delta(from: &Range<usize>, to: &Range<usize>) -> isize {
 
 fn moved(line: usize, by: isize) -> usize {
     line.saturating_add_signed(by)
+}
+
+/// Where each hunk starts, in chars, sorted and each once: its first
+/// line, or for a deletion the line after it, the last line when it is
+/// at the end.
+fn hunk_starts(changes: &Changes, text: RopeSlice<'_>) -> Vec<usize> {
+    let lines = diff::line_count(text);
+    let mut starts: Vec<usize> = changes
+        .hunks
+        .iter()
+        .map(|hunk| {
+            let line = if hunk.current.is_empty() && hunk.current.start >= lines {
+                lines.saturating_sub(1)
+            } else {
+                hunk.current.start
+            };
+            text.line_to_char(line.min(text.len_lines() - 1))
+        })
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+    starts
+}
+
+/// The lines `range` covers; one ending right after a line break ends
+/// on its line.
+fn range_lines(text: RopeSlice<'_>, range: TextRange) -> Range<usize> {
+    let first = cursor::line_of(text, range.from());
+    let last = if range.to() > range.from() {
+        cursor::line_of(text, range.to() - 1)
+    } else {
+        first
+    };
+    first..last + 1
+}
+
+/// The focused document's changes, or the message to show without them.
+fn focused_changes<'a>(ctx: &'a Context<'_>) -> Result<&'a Changes, &'static str> {
+    ctx.document().git_changes().ok_or("not a git file")
+}
+
+/// Moves each range to the hunk start `pick` gives for its cursor, as a
+/// motion; `missing` is the message when no range has one.
+fn goto_hunk(
+    ctx: &mut Context<'_>,
+    missing: &'static str,
+    pick: impl Fn(&[usize], usize) -> Option<usize>,
+) -> Result<(), EditorError> {
+    let starts = match focused_changes(ctx) {
+        Ok(changes) => hunk_starts(changes, ctx.text().slice(..)),
+        Err(message) => {
+            ctx.editor_mut().set_message(message);
+            return Ok(());
+        }
+    };
+    let mode = ctx.mode();
+    let text = ctx.text().slice(..);
+    let mut moved = false;
+    let selection = ctx.selection().transform(|range| {
+        let Some(pos) = pick(&starts, cursor::cursor_position(text, range)) else {
+            return range;
+        };
+        moved = true;
+        match mode {
+            Mode::Select => cursor::extend(text, range, cursor::clamp(text, pos, mode)),
+            Mode::Normal | Mode::Insert => cursor::place(text, pos, mode),
+        }
+    });
+    if !moved {
+        ctx.editor_mut().set_message(missing);
+        return Ok(());
+    }
+    ctx.set_selection(selection)
+}
+
+fn exp_git_diff_next_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    let count = ctx.count();
+    jumping(ctx, |ctx| {
+        goto_hunk(ctx, "no next change", |starts, pos| {
+            let first = starts.partition_point(|&start| start <= pos);
+            (first < starts.len()).then(|| starts[(first + count - 1).min(starts.len() - 1)])
+        })
+    })
+}
+
+fn exp_git_diff_prev_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    let count = ctx.count();
+    jumping(ctx, |ctx| {
+        goto_hunk(ctx, "no previous change", |starts, pos| {
+            let before = starts.partition_point(|&start| start < pos);
+            (before > 0).then(|| starts[before - count.min(before)])
+        })
+    })
+}
+
+fn exp_git_diff_first_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    jumping(ctx, |ctx| {
+        goto_hunk(ctx, "no changes", |starts, _| starts.first().copied())
+    })
+}
+
+fn exp_git_diff_last_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    jumping(ctx, |ctx| {
+        goto_hunk(ctx, "no changes", |starts, _| starts.last().copied())
+    })
+}
+
+/// Each range becomes the whole lines of the hunks it touches, one range
+/// a hunk; a range touching only deletions stays.
+fn exp_git_diff_select_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    let changes = match focused_changes(ctx) {
+        Ok(changes) => changes,
+        Err(message) => {
+            ctx.editor_mut().set_message(message);
+            return Ok(());
+        }
+    };
+    let text = ctx.text().slice(..);
+    let selection = ctx.selection();
+    let mut ranges = Vec::new();
+    let mut primary = 0;
+    let mut found = false;
+    for (idx, &range) in selection.iter().enumerate() {
+        if idx == selection.primary_index() {
+            primary = ranges.len();
+        }
+        let hunks = changes.hunks_in(range_lines(text, range));
+        found |= !hunks.is_empty();
+        let before = ranges.len();
+        ranges.extend(
+            hunks
+                .iter()
+                .filter(|hunk| !hunk.current.is_empty())
+                .map(|hunk| {
+                    TextRange::new(
+                        text.line_to_char(hunk.current.start),
+                        text.line_to_char(hunk.current.end),
+                    )
+                }),
+        );
+        if ranges.len() == before {
+            ranges.push(range);
+        }
+    }
+    if !found {
+        ctx.editor_mut().set_message("no change here");
+        return Ok(());
+    }
+    match Selection::new(ranges, primary) {
+        Ok(selection) => ctx.set_selection(selection),
+        Err(_) => Ok(()),
+    }
+}
+
+/// Lines `current` of the text replaced by lines `base` of `source`.
+struct Revert<'a> {
+    current: Range<usize>,
+    source: Option<&'a Rope>,
+    base: Range<usize>,
+}
+
+/// What reverting `hunks` replaces, sorted and disjoint: the unstaged
+/// lines of a hunk that has some, by the index text; a fully staged one,
+/// or any without an index side, by the `HEAD` text.
+fn reverts<'a>(changes: &Changes, base: &'a Base, hunks: &[&Hunk]) -> Vec<Revert<'a>> {
+    let index = base.index_text().map(|(text, _)| text);
+    let head = base.head_text();
+    let mut reverts: Vec<Revert<'a>> = Vec::new();
+    for hunk in hunks {
+        match index.filter(|_| hunk.stage != Stage::Staged) {
+            Some(index) => reverts.extend(
+                changes
+                    .unstaged
+                    .iter()
+                    .filter(|unstaged| touches(&unstaged.current, &hunk.current))
+                    .map(|unstaged| Revert {
+                        current: unstaged.current.clone(),
+                        source: Some(index),
+                        base: unstaged.base.clone(),
+                    }),
+            ),
+            None => reverts.push(Revert {
+                current: hunk.current.clone(),
+                source: head,
+                base: hunk.base.clone(),
+            }),
+        }
+    }
+    reverts.sort_by_key(|revert| (revert.current.start, revert.current.end));
+    let mut disjoint: Vec<Revert<'a>> = Vec::with_capacity(reverts.len());
+    for revert in reverts {
+        let overlaps = disjoint.last().is_some_and(|last| {
+            revert.current.start < last.current.end
+                || (revert.current.start == last.current.start
+                    && (revert.current.is_empty() || last.current.is_empty()))
+        });
+        if !overlaps {
+            disjoint.push(revert);
+        }
+    }
+    disjoint
+}
+
+/// Reverts the hunks the selections touch in one undo step; each
+/// reverted span is selected after.
+fn exp_git_diff_revert_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.check_writable()?;
+    let doc = ctx.document();
+    let (Some(changes), Some(base)) = (doc.git_changes(), doc.git_base()) else {
+        ctx.editor_mut().set_message("not a git file");
+        return Ok(());
+    };
+    let text = doc.text().slice(..);
+    let mut touched: Vec<&Hunk> = Vec::new();
+    for &range in ctx.selection() {
+        for hunk in changes.hunks_in(range_lines(text, range)) {
+            if !touched.iter().any(|seen| std::ptr::eq(*seen, hunk)) {
+                touched.push(hunk);
+            }
+        }
+    }
+    if touched.is_empty() {
+        ctx.editor_mut().set_message("no change here");
+        return Ok(());
+    }
+    let count = touched.len();
+    let reverts = reverts(changes, base, &touched);
+    if reverts.is_empty() {
+        ctx.editor_mut().set_message("no change here");
+        return Ok(());
+    }
+    let mut edits = Vec::with_capacity(reverts.len());
+    let mut spans = Vec::with_capacity(reverts.len());
+    let mut shift = 0isize;
+    for revert in &reverts {
+        let from = text.line_to_char(revert.current.start);
+        let to = text.line_to_char(revert.current.end);
+        let insert = revert.source.map_or_else(String::new, |source| {
+            source
+                .slice(source.line_to_char(revert.base.start)..source.line_to_char(revert.base.end))
+                .to_string()
+        });
+        let len = insert.chars().count();
+        let start = from.saturating_add_signed(shift);
+        spans.push(start..start + len);
+        shift += len.cast_signed() - (to - from).cast_signed();
+        edits.push(Edit::replace(from, to, insert));
+    }
+    let changeset = ChangeSet::from_edits(text.len_chars(), edits)?;
+    let selected: Vec<TextRange> = spans
+        .iter()
+        .map(|span| TextRange::new(span.start, span.end))
+        .collect();
+    let mut tx = Transaction::new(changeset);
+    if let Ok(selection) = Selection::new(selected, 0) {
+        tx = tx.with_selection(selection);
+    }
+    ctx.apply(&tx)?;
+    let mode = ctx.mode();
+    if mode != Mode::Insert {
+        let text = ctx.text().slice(..);
+        let settled = ctx.selection().transform(|range| {
+            if range.is_empty() {
+                cursor::place(text, range.from(), mode)
+            } else {
+                range
+            }
+        });
+        ctx.set_selection(settled)?;
+    }
+    let noun = if count == 1 { "change" } else { "changes" };
+    ctx.editor_mut()
+        .set_message(format!("reverted {count} {noun}"));
+    Ok(())
 }
 
 impl Document {

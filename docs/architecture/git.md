@@ -7,7 +7,10 @@ current for the diff steps that follow, and since change
 [060](../plans/changes/060-diff-hunks.md) the changed lines of each
 file against them ([Changed lines](#changed-lines)), drawn in the
 gutter and on the scrollbar since change
-[061](../plans/changes/061-diff-signs.md) ([ui.md](ui.md#gutter)). All of it is the experiment
+[061](../plans/changes/061-diff-signs.md) ([ui.md](ui.md#gutter)), with
+commands to go to, select and revert hunks since change
+[062](../plans/changes/062-hunk-commands.md) ([Hunk
+commands](#hunk-commands)). All of it is the experiment
 `git_diff` ([config.md](config.md#experimental-features)): off by
 default, and off no `git` process runs and no directory is watched.
 Change [058](../plans/changes/058-commit-graph-layout.md) adds the
@@ -161,6 +164,39 @@ Nothing draws them yet.
   the ranges. The lines outside the hunks stay equal to the `HEAD`
   lines they are paired with, so the hunks are a correct, if wider,
   diff (property test), and the worker narrows them after the pause.
+
+### Hunk commands
+
+Change 062, in `git_diff.rs`, `Scope::Text`, no default key. Each works
+on the hunks as they stand, moved through edits when a diff is in
+flight; without `Changes` (no base, untracked, not text) each shows
+`not a git file`.
+
+- **Start of a hunk**: the start of its first current line; for a
+  deletion the line after it, the last line when it is at the end.
+- **`exp_git_diff_next_hunk` / `exp_git_diff_prev_hunk`**: each range
+  moves to the first hunk start after its cursor / the last one before
+  it, `count` hunks on, stopping at the last there is; no wrap. A
+  motion: normal mode puts the block there, select mode extends. One
+  jump list entry, as `goto_line`. No range moved: `no next change` /
+  `no previous change`.
+- **`exp_git_diff_first_hunk` / `exp_git_diff_last_hunk`**: every range
+  to the first / last hunk start, as a motion and a jump; none:
+  `no changes`.
+- **`exp_git_diff_select_hunk`**: each range is replaced by one range a
+  hunk it touches (`Changes::hunks_in` over its lines; a range ending
+  right after a line break ends on its line), forward over the hunk's
+  whole lines, break included. A range touching only deletions stays.
+  None touched: `no change here`.
+- **`exp_git_diff_revert_hunk`**: for each hunk the ranges touch, a
+  hunk not `Staged` with an index side gets the lines of every
+  `unstaged` hunk touching it replaced by their index lines (`git
+  restore -p`, staged work kept); a `Staged` hunk, or any without an
+  index side (a conflict), gets its lines replaced by its `HEAD` lines
+  (none for a file not at `HEAD`). One transaction, one undo step;
+  each replaced span is selected after (a block where it became
+  empty). Message `reverted N changes` (`1 change`). Read-only
+  documents refuse it.
 
 ### Diff measurements
 

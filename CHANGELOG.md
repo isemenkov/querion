@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-11-14 (untagged)
+
+### Added
+
+- **Experimental:** `git_diff` adds commands to go to, select and revert
+  changed hunks (`exp_git_diff_next_hunk`, `exp_git_diff_prev_hunk`,
+  `exp_git_diff_first_hunk`, `exp_git_diff_last_hunk`,
+  `exp_git_diff_select_hunk`, `exp_git_diff_revert_hunk`).
+
 ## [0.5.0] - 2026-11-14 (untagged)
 
 ### Changed

@@ -1055,7 +1055,10 @@ left out of completion and the palette). Current: `exp_explorer`,
 `:exp_explorer_delete`, `:exp_explorer_new` ([explorer](#explorer));
 `exp_git_log`, `exp_git_log_refresh`, `exp_git_log_branches`,
 `exp_git_log_filter`, `exp_git_log_details`, `exp_git_log_copy_hash`,
-`exp_git_log_order` ([git log](#git-log)).
+`exp_git_log_order` ([git log](#git-log)); `exp_git_diff_next_hunk`,
+`exp_git_diff_prev_hunk`, `exp_git_diff_first_hunk`,
+`exp_git_diff_last_hunk`, `exp_git_diff_select_hunk`,
+`exp_git_diff_revert_hunk` ([git.md](git.md#hunk-commands)).
 
 ## Dashboard
 
