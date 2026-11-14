@@ -134,3 +134,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [103](plans/changes/103-picker-narrow-and-threads.md) | Picker ranking narrows to the last matches and scores on up to 8 threads (fix) | planned | next free patch (untagged) |
 | [104](plans/changes/104-grapheme-scan-cap.md) | Grapheme steps scan at most 4 KiB, so huge clusters stay within the 1 ms budget (fix) | planned | next free patch (untagged) |
 | [105](plans/changes/105-prepare-fixed-cost.md) | Research: the fixed cost of `Renderer::prepare` | planned | next free patch (untagged) |
+| [106](plans/changes/106-rust-1-100.md) | Rust 1.100.0 toolchain: pins, dev image, new lints and unused dependencies fixed (tooling) | planned | next free patch (untagged) |
