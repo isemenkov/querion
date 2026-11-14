@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use glyph_editor::{Items, PickerId, PickerKind, RANK_CAP, Ranked, picker};
+use glyph_editor::{Items, Narrow, PickerId, PickerKind, RANK_CAP, Ranked, picker};
 use ignore::WalkBuilder;
 use log::debug;
 
@@ -152,6 +152,7 @@ pub(crate) struct RankJob {
     pub(crate) query: String,
     pub(crate) kind: PickerKind,
     pub(crate) items: Items,
+    pub(crate) narrow: Option<Narrow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,7 +164,13 @@ pub(crate) struct RankDone {
 
 impl RankJob {
     pub(crate) fn run(self) -> RankDone {
-        let ranked = picker::rank(&self.items, &self.query, &self.kind, RANK_CAP);
+        let ranked = picker::rank_after(
+            &self.items,
+            &self.query,
+            &self.kind,
+            RANK_CAP,
+            self.narrow.as_ref(),
+        );
         self.done(Some(ranked))
     }
 
@@ -406,6 +413,7 @@ mod tests {
             query: "b".to_owned(),
             kind: PickerKind::Buffers,
             items,
+            narrow: None,
         };
         let done = job.clone().run();
         assert_eq!((done.picker, done.generation), (picker, 4));

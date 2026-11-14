@@ -243,6 +243,7 @@ fn the_filter_ranks_names_and_esc_clears_it_then_closes() {
         }]
         .into(),
         total: 1,
+        ..Ranked::default()
     };
     assert!(editor.picker_ranked(*id, *generation, rows));
     assert_eq!(names(&editor), ["beta"]);

@@ -281,7 +281,11 @@ fn finish(items: &[&Item], mut scored: Vec<Scored>, pattern: &Pattern, config: &
             }
         })
         .collect();
-    Ranked { rows, total }
+    Ranked {
+        rows,
+        total,
+        ..Ranked::default()
+    }
 }
 
 fn cell_chars(item: &Item, indices: &[u32]) -> Vec<CellChar> {
@@ -365,9 +369,10 @@ fn typed(bencher: Bencher, cells: usize, count: usize, narrow: bool, threads: us
         let start = Instant::now();
         let ranked = check.rank(query);
         per_key.push(start.elapsed());
+        let shipped = picker::rank(&items, query, &kind, RANK_CAP);
         assert_eq!(
-            ranked,
-            picker::rank(&items, query, &kind, RANK_CAP),
+            (ranked.rows, ranked.total),
+            (shipped.rows, shipped.total),
             "{query}"
         );
     }
@@ -387,16 +392,37 @@ fn typed(bencher: Bencher, cells: usize, count: usize, narrow: bool, threads: us
     });
 }
 
-/// R2 (a): `picker::rank` from scratch on each key.
+/// The picker's ranking as shipped: each key after the last one's.
 #[divan::bench(args = ROW_COUNTS, consts = [1, 2], sample_count = 10)]
 fn typed_a_now<const CELLS: usize>(bencher: Bencher, count: usize) {
     let items = rows(CELLS, count);
     let kind = kind_of(CELLS);
-    bencher.bench_local(|| {
+    let type_all = || {
+        let mut shown: Option<Ranked> = None;
+        let mut per_key = Vec::new();
         for query in prefixes() {
-            black_box(picker::rank(&items, query, &kind, RANK_CAP));
+            let start = Instant::now();
+            let ranked = picker::rank_after(
+                &items,
+                query,
+                &kind,
+                RANK_CAP,
+                shown.as_ref().map(|r| &r.narrow),
+            );
+            per_key.push(start.elapsed());
+            shown = Some(black_box(ranked));
         }
-    });
+        per_key
+    };
+    let keys: Vec<String> = type_all()
+        .iter()
+        .map(|time| format!("{:.2}", time.as_secs_f64() * 1e3))
+        .collect();
+    eprintln!(
+        "typed now cells {CELLS} rows {count}: per key ms {}",
+        keys.join(" ")
+    );
+    bencher.bench_local(type_all);
 }
 
 /// R2 (b): narrowing on one thread.

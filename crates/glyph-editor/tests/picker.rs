@@ -80,8 +80,9 @@ pub(crate) fn rankings(editor: &mut Editor) -> Vec<(PickerId, u64, String, Ranke
                 query,
                 kind,
                 items,
+                narrow,
             } => {
-                let ranked = picker::rank(&items, &query, &kind, RANK_CAP);
+                let ranked = picker::rank_after(&items, &query, &kind, RANK_CAP, narrow.as_ref());
                 Some((picker, generation, query, ranked))
             }
             _ => None,

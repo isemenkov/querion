@@ -9,7 +9,10 @@ The terminal blueprint's `tokio` is not used.
 - **Workers** (`Workers` in the `glyph` binary, since change 017) do
   anything that can block or take long: file read/write, LSP server
   I/O, large Tree-sitter parses, project search, external commands,
-  session save. Pure crates spawn no threads.
+  session save. Pure crates start no lasting threads or pools; since
+  change 103 `picker::rank` may split its scoring over scoped threads,
+  all joined before it returns, so it stays a plain call on the
+  worker that runs it.
   - Async jobs (`spawn`) run on a `smol` executor polled by 2 threads
     (`glyph-worker-N`); more when LSP measurements ask for it.
   - Blocking jobs (`blocking`) get a thread of their own

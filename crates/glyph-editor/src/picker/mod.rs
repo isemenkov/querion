@@ -18,7 +18,7 @@ pub use preview::{
     DiffLine, PREVIEW_BYTES, PREVIEW_CACHE, PREVIEW_PARSE_BYTES, Preview, PreviewBody, PreviewFile,
     PreviewPane, diff_line, first_hunk, wants_colors,
 };
-pub use rank::{CellChar, RANK_CAP, Ranked, Row, rank};
+pub use rank::{CellChar, Narrow, RANK_CAP, Ranked, Row, rank, rank_after};
 
 use crate::line::LineInput;
 use crate::prompt::{self, Browse};
@@ -672,6 +672,13 @@ impl Picker {
         }
         self.keeping_selection(|picker| picker.ranked = Some((generation, ranked)));
         true
+    }
+
+    /// The matches of the ranking taken last, to narrow the next one.
+    pub(crate) fn narrow(&self) -> Option<Narrow> {
+        self.ranked
+            .as_ref()
+            .map(|(_, ranked)| ranked.narrow.clone())
     }
 
     /// The generation and query to rank when the newest is not asked for

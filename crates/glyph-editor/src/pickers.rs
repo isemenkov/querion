@@ -567,6 +567,7 @@ impl Editor {
                 query,
                 kind: picker.kind().clone(),
                 items: picker.items().clone(),
+                narrow: picker.narrow(),
             });
         }
     }

@@ -638,9 +638,11 @@ fn rank_query(mut case: Case, query: &str) -> Case {
             query,
             kind,
             items,
+            narrow,
         } = request
         {
-            let ranked = glyph_editor::picker::rank(&items, &query, &kind, RANK_CAP);
+            let ranked =
+                glyph_editor::picker::rank_after(&items, &query, &kind, RANK_CAP, narrow.as_ref());
             assert!(case.editor.picker_ranked(picker, generation, ranked));
         }
     }

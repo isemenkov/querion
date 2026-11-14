@@ -1397,7 +1397,7 @@ do nothing.
   `RANK_CAP` (1000) are kept in order of score, then shorter label,
   then item order, each with the char indices of its label the query
   matched (labels are matched as chars, not graphemes).
-  `Ranked { rows, total }`. An empty query shows the items in order
+  `Ranked { rows, total, narrow }`. An empty query shows the items in order
   without a ranking. Since change 081 the haystack is the item's
   `matched` cells joined by two spaces (one cell is used as it is),
   ties go to the shorter haystack, the item's `bonus` is added to the
@@ -1405,10 +1405,20 @@ do nothing.
   in a gap dropped. With an empty query the rows are the order's front
   (`set_front`, or scores by `add_front`), then the other items in
   order, then its last item (`set_last`).
+  Since change 103 `picker::rank_after(items, query, kind, cap,
+  before)` ranks after an earlier ranking: `narrow` keeps its query,
+  its items and every matched index, and when the new query starts
+  with that query (which has no `!` and does not end in `$` or `\`)
+  and the items are those with chunks appended (`Items::extends`), only
+  the earlier matches and the appended items are scored; otherwise all
+  items. From 20 000 items to score the scoring splits into equal parts
+  on `min(available_parallelism, 8)` scoped threads, concatenated in
+  item order, so results equal one thread's, ties included.
 - **Generations.** Editing the query, and items arriving while the
   query is not empty, raise the picker's generation. `take_requests`
   queues one `Request::RankPicker { picker, generation, query, kind,
-  items }` per generation not asked for yet; `Editor::picker_ranked`
+  items, narrow }` per generation not asked for yet (`narrow` is the
+  shown ranking's, for the picker and the explorer's filter alike); `Editor::picker_ranked`
   takes an answer when `picker` is open and `generation` is newer
   than the ranking shown. Until then the older ranking stays, so the
   list does not blank while typing. The selection stays on its item

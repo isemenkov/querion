@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -285,6 +286,37 @@ impl Items {
     #[must_use]
     pub fn position(&self, target: &Target) -> Option<usize> {
         self.iter().position(|item| item.target == *target)
+    }
+
+    /// The items from `range.start` up to `range.end`, with their indices.
+    pub(crate) fn range(&self, range: Range<usize>) -> impl Iterator<Item = (usize, &Item)> {
+        let first = self
+            .chunks
+            .partition_point(|(start, _)| *start <= range.start)
+            .saturating_sub(1);
+        self.chunks
+            .get(first..)
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|(start, items)| {
+                items
+                    .iter()
+                    .enumerate()
+                    .map(move |(n, item)| (start + n, item))
+            })
+            .skip_while(move |(n, _)| *n < range.start)
+            .take_while(move |(n, _)| *n < range.end)
+    }
+
+    /// Whether `before` is these items or the same chunks with fewer
+    /// appended: not when the items were replaced since.
+    pub(crate) fn extends(&self, before: &Self) -> bool {
+        before.chunks.len() <= self.chunks.len()
+            && before
+                .chunks
+                .iter()
+                .zip(&self.chunks)
+                .all(|((a, old), (b, new))| a == b && Arc::ptr_eq(old, new))
     }
 
     pub(crate) fn push(&mut self, chunk: Vec<Item>) {

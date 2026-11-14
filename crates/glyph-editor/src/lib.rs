@@ -109,9 +109,9 @@ pub use panel::{Panel, PanelId, PanelKind, PanelList, Row as PanelRow};
 pub use panels::{Focus, PanelSettings};
 pub use picker::{
     Action, ActionId, Cell, CellChar, CellStyle, Column, CommandEntry, Cut, DiffLine, Item, Items,
-    Marks, PREVIEW_BYTES, PREVIEW_PARSE_BYTES, Picker, PickerId, PickerKind, Preview, PreviewBody,
-    PreviewFile, PreviewPane, RANK_CAP, Ranked, RefsMode, Row, Run, Target, diff_line, first_hunk,
-    wants_colors,
+    Marks, Narrow, PREVIEW_BYTES, PREVIEW_PARSE_BYTES, Picker, PickerId, PickerKind, Preview,
+    PreviewBody, PreviewFile, PreviewPane, RANK_CAP, Ranked, RefsMode, Row, Run, Target, diff_line,
+    first_hunk, wants_colors,
 };
 pub use popup::{
     CompletionSettings, CompletionTrigger, Doc, HoverPopup, MENU_CELLS, MENU_ROWS, Menu, Popups,

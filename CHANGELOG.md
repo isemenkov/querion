@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.24] - 2026-11-14 (untagged)
+
+### Fixed
+
+- Typing in a picker over a long list ranks each key about three times
+  faster: a query that extends the last one scores only its matches and
+  the items listed since, and lists from 20 000 items are scored on up
+  to 8 threads (one key on 100 000 files: about 4 ms instead of 14 ms;
+  on 1 000 000: about 35 ms instead of 130 ms).
+
 ## [0.5.23] - 2026-11-14 (untagged)
 
 ### Fixed

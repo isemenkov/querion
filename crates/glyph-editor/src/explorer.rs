@@ -1481,6 +1481,10 @@ impl Editor {
                     root: explorer.dir.clone(),
                 },
                 items: explorer.items.clone(),
+                narrow: explorer
+                    .ranked
+                    .as_ref()
+                    .map(|(_, ranked)| ranked.narrow.clone()),
             });
         }
     }

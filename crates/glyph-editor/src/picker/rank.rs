@@ -1,5 +1,8 @@
 use std::cmp::Reverse;
+use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::sync::Arc;
+use std::thread;
 
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -9,6 +12,12 @@ use super::item::{GAP, Item, Items};
 
 /// Ranked rows kept at most; `Ranked::total` still counts every match.
 pub const RANK_CAP: usize = 1000;
+
+/// Items to score from which the scoring splits over threads.
+const SPLIT_FROM: usize = 20_000;
+
+/// Scoring threads at most.
+const MAX_THREADS: usize = 8;
 
 /// A matched char: its cell and its char index in the cell's text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -25,13 +34,61 @@ pub struct Row {
     pub indices: Vec<CellChar>,
 }
 
-/// The best matches of one query, at most `RANK_CAP`, best first, and
-/// how many items matched in all.
+/// The best matches of one query, at most `RANK_CAP`, best first, how
+/// many items matched in all, and every match for the next query.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ranked {
     pub rows: Arc<[Row]>,
     pub total: usize,
+    pub narrow: Narrow,
 }
+
+/// What a ranking matched: the query, the items it ranked and the
+/// indices of those that matched, ascending. A later query extending
+/// the query scores only those and the items appended since.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Narrow {
+    query: String,
+    items: Items,
+    matched: Arc<[usize]>,
+}
+
+impl Narrow {
+    /// The items `query` can match among `items`, when this ranking
+    /// narrows them: the query extends this one, no match can come back,
+    /// and `items` are these with more appended.
+    fn candidates<'a>(&'a self, items: &Items, query: &str) -> Option<Candidates<'a>> {
+        (extends(&self.query, query) && items.extends(&self.items)).then(|| Candidates {
+            matched: &self.matched,
+            appended: self.items.len()..items.len(),
+        })
+    }
+}
+
+/// Whether every match of `query` is a match of `before`. Typing on
+/// extends a word or adds one, which only removes matches; smart case
+/// and smart normalization only get stricter with more chars. A
+/// negation, a suffix anchor or an escape followed by more text can
+/// add matches.
+fn extends(before: &str, query: &str) -> bool {
+    query.starts_with(before) && !before.contains('!') && !before.ends_with(['$', '\\'])
+}
+
+/// The items to score, in item order: the earlier matches, then the
+/// appended items.
+#[derive(Debug, Clone)]
+struct Candidates<'a> {
+    matched: &'a [usize],
+    appended: Range<usize>,
+}
+
+impl Candidates<'_> {
+    const fn len(&self) -> usize {
+        self.matched.len() + self.appended.end.saturating_sub(self.appended.start)
+    }
+}
+
+type Scored = (Reverse<u32>, usize, usize);
 
 /// Every item matching `query` scored, the best `cap` kept in order of
 /// score plus the item's bonus, then shorter haystack, then item order.
@@ -42,6 +99,40 @@ pub struct Ranked {
 /// score with path bonuses.
 #[must_use]
 pub fn rank(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> Ranked {
+    rank_after(items, query, kind, cap, None)
+}
+
+/// `rank`, scoring only what `before`, an earlier ranking of the same
+/// picker, leaves possible. From `SPLIT_FROM` items to score the
+/// scoring splits over up to `MAX_THREADS` threads.
+#[must_use]
+pub fn rank_after(
+    items: &Items,
+    query: &str,
+    kind: &PickerKind,
+    cap: usize,
+    before: Option<&Narrow>,
+) -> Ranked {
+    let candidates = before.and_then(|before| before.candidates(items, query));
+    let len = candidates.as_ref().map_or(items.len(), Candidates::len);
+    let threads = if len < SPLIT_FROM {
+        1
+    } else {
+        thread::available_parallelism()
+            .map_or(1, NonZeroUsize::get)
+            .min(MAX_THREADS)
+    };
+    ranked_on(items, query, kind, cap, candidates, threads)
+}
+
+fn ranked_on(
+    items: &Items,
+    query: &str,
+    kind: &PickerKind,
+    cap: usize,
+    candidates: Option<Candidates<'_>>,
+    threads: usize,
+) -> Ranked {
     let config = match kind {
         PickerKind::Files { .. } | PickerKind::Projects | PickerKind::GitStatus { .. } => {
             Config::DEFAULT.match_paths()
@@ -55,19 +146,14 @@ pub fn rank(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> Ranked
         | PickerKind::Refs { .. }
         | PickerKind::Remotes { .. } => Config::DEFAULT,
     };
-    let mut matcher = Matcher::new(config);
     let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
-    let mut hay = Haystack::default();
-    let mut scored: Vec<(Reverse<u32>, usize, usize)> = items
-        .iter()
-        .enumerate()
-        .filter_map(|(n, item)| {
-            let text = hay.of(item);
-            let score = pattern.score(text, &mut matcher)?;
-            Some((Reverse(score.saturating_add(item.bonus)), text.len(), n))
-        })
-        .collect();
+    let candidates = candidates.unwrap_or(Candidates {
+        matched: &[],
+        appended: 0..items.len(),
+    });
+    let mut scored = score_split(items, &candidates, &pattern, &config, threads);
     let total = scored.len();
+    let all_matches: Arc<[usize]> = scored.iter().map(|&(_, _, n)| n).collect();
     if cap < scored.len() {
         if cap == 0 {
             scored.clear();
@@ -77,6 +163,8 @@ pub fn rank(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> Ranked
         }
     }
     scored.sort_unstable();
+    let mut matcher = Matcher::new(config);
+    let mut hay = Haystack::default();
     let mut indices = Vec::new();
     let rows = scored
         .into_iter()
@@ -92,7 +180,92 @@ pub fn rank(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> Ranked
             })
         })
         .collect();
-    Ranked { rows, total }
+    Ranked {
+        rows,
+        total,
+        narrow: Narrow {
+            query: query.to_owned(),
+            items: items.clone(),
+            matched: all_matches,
+        },
+    }
+}
+
+/// The candidates scored in `threads` equal parts, one on this thread,
+/// concatenated in order, so in item order.
+fn score_split(
+    items: &Items,
+    candidates: &Candidates<'_>,
+    pattern: &Pattern,
+    config: &Config,
+    threads: usize,
+) -> Vec<Scored> {
+    let len = candidates.len();
+    if threads <= 1 || len == 0 {
+        return score(items, candidates, 0..len, pattern, config);
+    }
+    let part = len.div_ceil(threads);
+    thread::scope(|scope| {
+        let others: Vec<_> = (part..len)
+            .step_by(part)
+            .map(|start| {
+                let range = start..(start + part).min(len);
+                let spawned = thread::Builder::new()
+                    .name("glyph-rank".to_owned())
+                    .spawn_scoped(scope, {
+                        let range = range.clone();
+                        move || score(items, candidates, range, pattern, config)
+                    });
+                (range, spawned)
+            })
+            .collect();
+        let mut scored = score(items, candidates, 0..part.min(len), pattern, config);
+        for (range, spawned) in others {
+            match spawned {
+                Ok(handle) => match handle.join() {
+                    Ok(part) => scored.extend(part),
+                    Err(panic) => std::panic::resume_unwind(panic),
+                },
+                Err(_) => scored.extend(score(items, candidates, range, pattern, config)),
+            }
+        }
+        scored
+    })
+}
+
+/// The matches among the candidates at positions `range`.
+fn score(
+    items: &Items,
+    candidates: &Candidates<'_>,
+    range: Range<usize>,
+    pattern: &Pattern,
+    config: &Config,
+) -> Vec<Scored> {
+    let mut matcher = Matcher::new(config.clone());
+    let mut hay = Haystack::default();
+    let mut scored = Vec::new();
+    let mut one = |n: usize, item: &Item| {
+        let text = hay.of(item);
+        if let Some(score) = pattern.score(text, &mut matcher) {
+            scored.push((Reverse(score.saturating_add(item.bonus)), text.len(), n));
+        }
+    };
+    let earlier = candidates.matched.len();
+    let narrowed = candidates
+        .matched
+        .get(range.start.min(earlier)..range.end.min(earlier))
+        .unwrap_or_default();
+    for &n in narrowed {
+        if let Some(item) = items.get(n) {
+            one(n, item);
+        }
+    }
+    let from = candidates.appended.start + range.start.saturating_sub(earlier);
+    let to = candidates.appended.start + range.end.saturating_sub(earlier);
+    for (n, item) in items.range(from..to) {
+        one(n, item);
+    }
+    scored
 }
 
 /// The haystack of one item at a time, in buffers kept between items.
@@ -159,6 +332,8 @@ fn cell_chars(item: &Item, indices: &[u32]) -> Vec<CellChar> {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+
+    use proptest::prelude::*;
 
     use super::*;
     use crate::picker::item::{Cell, CellStyle, CommandEntry, Run, Target};
@@ -244,7 +419,7 @@ mod tests {
         let none = rank(&items, "zz", &paths(), RANK_CAP);
         assert_eq!((none.rows.len(), none.total), (0, 0));
         let empty = rank(&Items::default(), "a", &PickerKind::Buffers, RANK_CAP);
-        assert_eq!(empty, Ranked::default());
+        assert_eq!((empty.rows.len(), empty.total), (0, 0));
     }
 
     #[test]
@@ -384,5 +559,187 @@ mod tests {
             .map(|item| item.cells[0].text.to_string())
             .collect();
         assert_eq!(names, ["move_line_down", "smell"]);
+    }
+
+    /// The ranking before narrowing and threads, kept as the oracle.
+    fn oracle(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> (Vec<Row>, usize) {
+        let config = match kind {
+            PickerKind::Files { .. } | PickerKind::Projects | PickerKind::GitStatus { .. } => {
+                Config::DEFAULT.match_paths()
+            }
+            _ => Config::DEFAULT,
+        };
+        let mut matcher = Matcher::new(config);
+        let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
+        let mut hay = Haystack::default();
+        let mut scored: Vec<Scored> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(n, item)| {
+                let text = hay.of(item);
+                let score = pattern.score(text, &mut matcher)?;
+                Some((Reverse(score.saturating_add(item.bonus)), text.len(), n))
+            })
+            .collect();
+        let total = scored.len();
+        scored.sort_unstable();
+        scored.truncate(cap);
+        let mut indices = Vec::new();
+        let rows = scored
+            .into_iter()
+            .filter_map(|(_, _, n)| {
+                let item = items.get(n)?;
+                indices.clear();
+                pattern.indices(hay.of(item), &mut matcher, &mut indices);
+                indices.sort_unstable();
+                indices.dedup();
+                Some(Row {
+                    item: n,
+                    indices: cell_chars(item, &indices),
+                })
+            })
+            .collect();
+        (rows, total)
+    }
+
+    fn row(cells: &[String], bonus: u32) -> Item {
+        let mut item = Item::new(
+            cells
+                .iter()
+                .map(|text| Cell::matched(text.as_str()))
+                .collect::<Vec<_>>(),
+            Target::Path(PathBuf::from("/x")),
+        );
+        item.bonus = bonus;
+        item
+    }
+
+    fn text() -> impl Strategy<Value = String> {
+        prop::collection::vec(
+            prop::sample::select(vec![
+                'a', 'b', 'A', 'B', '/', '.', ' ', '\u{e9}', '\u{c9}', '\u{301}', '\u{4e2d}',
+            ]),
+            0..8,
+        )
+        .prop_map(|chars| chars.into_iter().collect())
+    }
+
+    fn rows() -> impl Strategy<Value = Vec<Item>> {
+        prop::collection::vec(
+            (prop::collection::vec(text(), 1..3), 0u32..3)
+                .prop_map(|(cells, bonus)| row(&cells, bonus)),
+            0..12,
+        )
+    }
+
+    #[derive(Debug, Clone)]
+    enum Step {
+        Type(char),
+        Erase,
+        Append(Vec<Item>),
+    }
+
+    fn step() -> impl Strategy<Value = Step> {
+        prop_oneof![
+            6 => prop::sample::select(vec![
+                'a', 'b', 'A', 'B', '\u{e9}', '\u{c9}', '\u{301}', '/', '.', ' ', '!', '\'', '^', '$', '\\',
+            ])
+            .prop_map(Step::Type),
+            2 => Just(Step::Erase),
+            1 => rows().prop_map(Step::Append),
+        ]
+    }
+
+    fn kinds() -> [PickerKind; 2] {
+        [paths(), PickerKind::Jumps]
+    }
+
+    proptest! {
+        #[test]
+        fn narrowing_and_threads_rank_as_from_scratch(
+            start in rows(),
+            steps in prop::collection::vec(step(), 0..24),
+            cap in prop::sample::select(vec![0, 2, RANK_CAP]),
+        ) {
+            for kind in kinds() {
+                for threads in [1, 8] {
+                    let mut items = Items::default();
+                    items.push(start.clone());
+                    let mut query = String::new();
+                    let mut shown: Option<Ranked> = None;
+                    for step in &steps {
+                        match step {
+                            Step::Type(c) => query.push(*c),
+                            Step::Erase => {
+                                query.pop();
+                            }
+                            Step::Append(more) => items.push(more.clone()),
+                        }
+                        let candidates = shown
+                            .as_ref()
+                            .and_then(|shown| shown.narrow.candidates(&items, &query));
+                        let ranked = ranked_on(&items, &query, &kind, cap, candidates, threads);
+                        let (rows, total) = oracle(&items, &query, &kind, cap);
+                        prop_assert_eq!(&*ranked.rows, rows.as_slice(), "{:?}", query);
+                        prop_assert_eq!(ranked.total, total);
+                        prop_assert_eq!(ranked.narrow.matched.len(), total);
+                        shown = Some(ranked);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn narrowing_is_refused_where_matches_can_come_back() {
+        assert!(extends("ab", "abc"));
+        assert!(extends("ab", "ab c"));
+        assert!(extends("^a", "^ab$"));
+        assert!(extends("a\\ ", "a\\ b"));
+        assert!(!extends("abc", "ab"));
+        assert!(!extends("ab", "xab"));
+        assert!(!extends("!a", "!ab"));
+        assert!(!extends("a !b", "a !b c"));
+        assert!(!extends("ab$", "ab$c"));
+        assert!(!extends("a\\", "a\\ b"));
+    }
+
+    #[test]
+    fn narrowing_needs_the_same_items_with_more_appended() {
+        let mut items = files(&["ab", "b"]);
+        let first = rank(&items, "a", &paths(), RANK_CAP);
+        let narrowed = first.narrow.candidates(&items, "ab");
+        assert_eq!(
+            narrowed.map(|c| (c.matched.to_vec(), c.appended)),
+            Some((vec![0], 2..2))
+        );
+        items.push(vec![Item::new(
+            [Cell::matched("abc")],
+            Target::Path(PathBuf::from("/r/abc")),
+        )]);
+        let narrowed = first.narrow.candidates(&items, "ab");
+        assert_eq!(narrowed.map(|c| c.appended), Some(2..3));
+        assert_eq!(
+            rank_after(&items, "ab", &paths(), RANK_CAP, Some(&first.narrow)).total,
+            2
+        );
+        let replaced = files(&["ab", "b"]);
+        assert!(first.narrow.candidates(&replaced, "ab").is_none());
+        assert!(first.narrow.candidates(&items, "b").is_none());
+    }
+
+    #[test]
+    fn large_lists_split_and_rank_the_same() {
+        let names: Vec<String> = (0..SPLIT_FROM + 7)
+            .map(|n| format!("d{}/f{n}", n % 13))
+            .collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let items = files(&refs);
+        let first = rank(&items, "f1", &paths(), RANK_CAP);
+        let (rows, total) = oracle(&items, "f1", &paths(), RANK_CAP);
+        assert_eq!((&*first.rows, first.total), (rows.as_slice(), total));
+        let second = rank_after(&items, "f12", &paths(), RANK_CAP, Some(&first.narrow));
+        let (rows, total) = oracle(&items, "f12", &paths(), RANK_CAP);
+        assert_eq!((&*second.rows, second.total), (rows.as_slice(), total));
     }
 }

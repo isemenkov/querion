@@ -20,7 +20,7 @@ use crate::git_status::{StageFile, StatusAt};
 use crate::git_sync::Answer;
 use crate::layout::Axis;
 use crate::navigate::GotoKind;
-use crate::picker::{Items, PickerId, PickerKind};
+use crate::picker::{Items, Narrow, PickerId, PickerKind};
 use crate::popup::{CompletionTrigger, SignatureTrigger};
 use crate::register::{ClipText, SelectionTarget};
 use crate::sync::TextChange;
@@ -405,14 +405,16 @@ pub enum Request {
         picker: PickerId,
         root: PathBuf,
     },
-    /// `picker::rank` of `items` for `query`; the answer goes to
-    /// `Editor::picker_ranked` with `picker` and `generation`.
+    /// `picker::rank_after` of `items` for `query` after `narrow`, the
+    /// ranking shown; the answer goes to `Editor::picker_ranked` with
+    /// `picker` and `generation`.
     RankPicker {
         picker: PickerId,
         generation: u64,
         query: String,
         kind: PickerKind,
         items: Items,
+        narrow: Option<Narrow>,
     },
     /// The entries of `dir` for the explorer `explorer`, sorted with
     /// `explorer::sort_entries`, hidden and ignored ones left out unless

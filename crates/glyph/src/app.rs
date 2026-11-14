@@ -1857,6 +1857,7 @@ impl App {
                 query,
                 kind,
                 items,
+                narrow,
             } => {
                 let job = RankJob {
                     picker,
@@ -1864,6 +1865,7 @@ impl App {
                     query,
                     kind,
                     items,
+                    narrow,
                 };
                 if let Some(job) = self.ranker.request(job) {
                     self.start_rank(job);
