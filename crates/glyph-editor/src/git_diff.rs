@@ -261,12 +261,30 @@ impl Changes {
         } else {
             (diff::lines(index, text), diff::lines(&head, index))
         };
+        let text_blocks = Blocks::of_text(
+            text.len_lines(),
+            &pairs(&to_head, |hunk| (&hunk.current, &hunk.base)),
+            &unstaged,
+            &staged,
+        );
+        let head_blocks = Blocks::of_head(
+            head.len_lines(),
+            &pairs(&to_head, |hunk| (&hunk.base, &hunk.current)),
+            &staged,
+            &unstaged,
+        );
         let hunks = to_head
             .into_iter()
             .map(|hunk| {
-                let stage = if !any_touches(&unstaged, &hunk.current, |u| &u.current) {
+                let stage = if text_blocks
+                    .members(&unstaged, |unstaged| &unstaged.current, &hunk.current)
+                    .is_empty()
+                {
                     Stage::Staged
-                } else if !any_touches(&staged, &hunk.base, |s| &s.base) {
+                } else if head_blocks
+                    .members(&staged, |staged| &staged.base, &hunk.base)
+                    .is_empty()
+                {
                     Stage::Unstaged
                 } else {
                     Stage::Partly
@@ -336,23 +354,109 @@ fn diffable(base: &Base) -> bool {
         && (base.head.is_some() || base.index.as_ref().is_some_and(|side| side.text.is_some()))
 }
 
-/// Whether two line ranges share a line; an empty one, a line boundary,
-/// touches the lines on both sides of it.
-fn touches(a: &Range<usize>, b: &Range<usize>) -> bool {
-    if a.is_empty() || b.is_empty() {
-        a.start <= b.end && b.start <= a.end
-    } else {
-        a.start < b.end && b.start < a.end
+/// Lines of one text, then the lines of another that replace them.
+type Pair = (Range<usize>, Range<usize>);
+
+fn pairs<T>(items: &[T], of: impl Fn(&T) -> (&Range<usize>, &Range<usize>)) -> Vec<Pair> {
+    items
+        .iter()
+        .map(|item| {
+            let (from, to) = of(item);
+            (from.clone(), to.clone())
+        })
+        .collect()
+}
+
+/// Maps lines no pair of sorted `pairs` changes, asked in rising order.
+struct LineMap<'a> {
+    pairs: &'a [Pair],
+    next: usize,
+    delta: isize,
+}
+
+impl<'a> LineMap<'a> {
+    const fn new(pairs: &'a [Pair]) -> Self {
+        Self {
+            pairs,
+            next: 0,
+            delta: 0,
+        }
+    }
+
+    fn map(&mut self, line: usize) -> Option<usize> {
+        while let Some((from, to)) = self.pairs.get(self.next)
+            && from.end <= line
+        {
+            self.delta += delta(from, to);
+            self.next += 1;
+        }
+        match self.pairs.get(self.next) {
+            Some((from, _)) if from.contains(&line) => None,
+            _ => Some(moved(line, self.delta)),
+        }
     }
 }
 
-/// Whether a range of the sorted, disjoint `hunks` touches `range`.
-fn any_touches<T>(hunks: &[T], range: &Range<usize>, of: impl Fn(&T) -> &Range<usize>) -> bool {
-    let first = hunks.partition_point(|hunk| of(hunk).end < range.start);
-    hunks[first..]
-        .iter()
-        .take_while(|hunk| of(hunk).start <= range.end)
-        .any(|hunk| touches(of(hunk), range))
+/// The lines of a text cut at its anchors: lines that its diffs to two
+/// other texts and the diff between those leave unchanged and map
+/// alike. Diffs between different texts can align one edit at
+/// different repeated lines, so its ranges in two of them need not
+/// touch; between two anchors the three texts correspond, so a block
+/// holds the edit in all three.
+struct Blocks {
+    anchors: Vec<usize>,
+}
+
+impl Blocks {
+    fn new(lines: usize, to_x: &[Pair], to_y: &[Pair], x_to_y: &[Pair]) -> Self {
+        let (mut x, mut y, mut xy) = (LineMap::new(to_x), LineMap::new(to_y), LineMap::new(x_to_y));
+        let anchors = (0..lines)
+            .filter(|&line| match (x.map(line), y.map(line)) {
+                (Some(at_x), Some(at_y)) => xy.map(at_x) == Some(at_y),
+                _ => false,
+            })
+            .collect();
+        Self { anchors }
+    }
+
+    /// Blocks of the text's `lines` lines, `to_head` its hunks as text
+    /// lines then `HEAD` lines.
+    fn of_text(lines: usize, to_head: &[Pair], unstaged: &[LineHunk], staged: &[LineHunk]) -> Self {
+        Self::new(
+            lines,
+            to_head,
+            &pairs(unstaged, |unstaged| (&unstaged.current, &unstaged.base)),
+            &pairs(staged, |staged| (&staged.base, &staged.current)),
+        )
+    }
+
+    /// Blocks of `HEAD`'s `lines` lines, `to_text` the hunks as `HEAD`
+    /// lines then text lines.
+    fn of_head(lines: usize, to_text: &[Pair], staged: &[LineHunk], unstaged: &[LineHunk]) -> Self {
+        Self::new(
+            lines,
+            to_text,
+            &pairs(staged, |staged| (&staged.base, &staged.current)),
+            &pairs(unstaged, |unstaged| (&unstaged.current, &unstaged.base)),
+        )
+    }
+
+    fn of(&self, range: &Range<usize>) -> usize {
+        self.anchors.partition_point(|&anchor| anchor < range.start)
+    }
+
+    /// The items of sorted `items` in the block of `range`.
+    fn members<'a, T>(
+        &self,
+        items: &'a [T],
+        lines: impl Fn(&T) -> &Range<usize>,
+        range: &Range<usize>,
+    ) -> &'a [T] {
+        let block = self.of(range);
+        let start = items.partition_point(|item| self.of(lines(item)) < block);
+        let end = items.partition_point(|item| self.of(lines(item)) <= block);
+        &items[start..end]
+    }
 }
 
 /// Lines `old` of the text before an edit that are `new` after it.
@@ -706,17 +810,31 @@ struct Revert<'a> {
 /// What reverting `hunks` replaces, sorted and disjoint: the unstaged
 /// lines of a hunk that has some, by the index text; a fully staged one,
 /// or any without an index side, by the `HEAD` text.
-fn reverts<'a>(changes: &Changes, base: &'a Base, hunks: &[&Hunk]) -> Vec<Revert<'a>> {
+fn reverts<'a>(
+    changes: &Changes,
+    base: &'a Base,
+    lines: usize,
+    hunks: &[&Hunk],
+) -> Vec<Revert<'a>> {
     let index = base.index_text().map(|(text, _)| text);
     let head = base.head_text();
+    let blocks = Blocks::of_text(
+        lines,
+        &pairs(&changes.hunks, |hunk| (&hunk.current, &hunk.base)),
+        &changes.unstaged,
+        &changes.staged,
+    );
     let mut reverts: Vec<Revert<'a>> = Vec::new();
     for hunk in hunks {
         match index.filter(|_| hunk.stage != Stage::Staged) {
             Some(index) => reverts.extend(
-                changes
-                    .unstaged
+                blocks
+                    .members(
+                        &changes.unstaged,
+                        |unstaged| &unstaged.current,
+                        &hunk.current,
+                    )
                     .iter()
-                    .filter(|unstaged| touches(&unstaged.current, &hunk.current))
                     .map(|unstaged| Revert {
                         current: unstaged.current.clone(),
                         source: Some(index),
@@ -761,7 +879,7 @@ fn exp_git_diff_revert_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
         return Ok(());
     }
     let count = touched.len();
-    let reverts = reverts(changes, base, &touched);
+    let reverts = reverts(changes, base, text.len_lines(), &touched);
     if reverts.is_empty() {
         ctx.editor_mut().set_message("no change here");
         return Ok(());
@@ -872,13 +990,22 @@ pub fn stage_text(
         return spliced(&head, text, &by_hunk);
     }
     let (index, _) = base.index_text()?;
+    let blocks = Blocks::of_text(
+        text.len_lines(),
+        &pairs(&changes.hunks, |hunk| (&hunk.current, &hunk.base)),
+        &changes.unstaged,
+        &changes.staged,
+    );
     let by_hunk: Vec<Vec<Splice>> = hunks
         .iter()
         .map(|hunk| {
-            changes
-                .unstaged
+            blocks
+                .members(
+                    &changes.unstaged,
+                    |unstaged| &unstaged.current,
+                    &hunk.current,
+                )
                 .iter()
-                .filter(|unstaged| touches(&unstaged.current, &hunk.current))
                 .map(|unstaged| (unstaged.base.clone(), unstaged.current.clone()))
                 .collect()
         })
@@ -894,13 +1021,18 @@ pub fn stage_text(
 pub fn unstage_text(base: &Base, changes: &Changes, hunks: &[&Hunk]) -> Option<(Rope, usize)> {
     let (index, _) = base.index_text()?;
     let head = base.head_text().cloned().unwrap_or_default();
+    let blocks = Blocks::of_head(
+        head.len_lines(),
+        &pairs(&changes.hunks, |hunk| (&hunk.base, &hunk.current)),
+        &changes.staged,
+        &changes.unstaged,
+    );
     let by_hunk: Vec<Vec<Splice>> = hunks
         .iter()
         .map(|hunk| {
-            changes
-                .staged
+            blocks
+                .members(&changes.staged, |staged| &staged.base, &hunk.base)
                 .iter()
-                .filter(|staged| touches(&staged.base, &hunk.base))
                 .map(|staged| (staged.current.clone(), staged.base.clone()))
                 .collect()
         })
@@ -1496,6 +1628,23 @@ mod tests {
         assert_eq!(changes.hunks[0].current, 1..3);
         let other = compute(Some(HEAD), Some("a\nX\nc\nd\ne\nf\n"), "a\nY\nc\nd\ne\nf\n");
         assert_eq!(stages(&other), [(HunkKind::Changed, Stage::Partly)]);
+    }
+
+    #[test]
+    fn an_edit_the_diffs_align_differently_keeps_its_stage() {
+        let changes = compute(
+            Some("a\na\nb\na\nc\n"),
+            Some("a\na\nb\na\n"),
+            "b\na\nb\nb\na\n",
+        );
+        assert_eq!(
+            stages(&changes),
+            [
+                (HunkKind::Changed, Stage::Unstaged),
+                (HunkKind::Added, Stage::Unstaged),
+                (HunkKind::Deleted, Stage::Staged)
+            ]
+        );
     }
 
     #[test]

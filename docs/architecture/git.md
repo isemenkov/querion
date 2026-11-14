@@ -151,12 +151,22 @@ Nothing draws them yet.
   is a change.
 - **Kind**: `Added` (no `HEAD` lines), `Deleted` (no current lines,
   the hunk sits on a line boundary), else `Changed`.
-- **Stage**: `Staged` when no hunk of diff(index, text) touches the
-  hunk's current lines, `Unstaged` when no hunk of diff(`HEAD`, index)
-  touches its `HEAD` lines (none of it is in the index), else `Partly`.
-  Ranges touch when they share a line; an empty one, a boundary,
-  touches the lines on both sides. When the index blob is the `HEAD`
-  blob, diff(index, text) is the `HEAD` diff and is not run again.
+- **Stage**: `Staged` when no hunk of diff(index, text) is in the
+  hunk's text block, `Unstaged` when no hunk of diff(`HEAD`, index) is
+  in its `HEAD` block (none of it is in the index), else `Partly`.
+  When the index blob is the `HEAD` blob, diff(index, text) is the
+  `HEAD` diff and is not run again.
+- **Blocks** (change [093](../plans/changes/093-hunk-matching-slides.md)):
+  the three diffs are over different texts and can align one edit at
+  different repeated lines (`b a a c` → `a c c` puts the added `c`
+  before `HEAD`'s `c`, the index diff after it), so their ranges need
+  not touch. An anchor is a line of the text compared in (the
+  document, or `HEAD`) that all three diffs leave unchanged and map
+  to the same lines; a block is the run of lines between two anchors
+  (`Blocks` in `git_diff.rs`), where the three texts correspond. A
+  hunk's changes in the other diffs are those in its block. Hunks
+  with no anchor between them share a block and stage together. One
+  linear walk of the lines per block set.
 - **Missing sides**: no `HEAD` side (a file added to the index) diffs
   against an empty text, so the file is one `Added` hunk, staged as
   above. No index side (a conflict, or removed from the index): every
@@ -207,7 +217,7 @@ flight; without `Changes` (no base, untracked, not text) each shows
   None touched: `no change here`.
 - **`exp_git_diff_revert_hunk`**: for each hunk the ranges touch, a
   hunk not `Staged` with an index side gets the lines of every
-  `unstaged` hunk touching it replaced by their index lines (`git
+  `unstaged` hunk in its block replaced by their index lines (`git
   restore -p`, staged work kept); a `Staged` hunk, or any without an
   index side (a conflict), gets its lines replaced by its `HEAD` lines
   (none for a file not at `HEAD`). One transaction, one undo step;
@@ -223,16 +233,16 @@ patched (`git apply --cached`), so no patch context can drift and any
 number of hunks is one blob. `Scope::Text`, no default key.
 
 - **`exp_git_diff_stage_hunk`**: the new index text is the index text
-  with the lines of every `unstaged` hunk touching a hunk the ranges
-  touch as the document has them, saved or not; the file on disk is
-  not written. Without an index side (a file removed from the index)
+  with the lines of every `unstaged` hunk in the block of a hunk the
+  ranges touch as the document has them, saved or not; the file on
+  disk is not written. Without an index side (a file removed from the index)
   it is the `HEAD` text with those hunks' lines. Message `staged N
   changes` once written (`1 change`); none of them with unstaged lines:
   `nothing to stage`; an index side that is not text: `cannot stage:
   the staged file is not text`.
 - **`exp_git_diff_unstage_hunk`**: the index text with each region of
   `Changes::staged` (the index against `HEAD`, kept from the diff and
-  not moved by edits) whose `HEAD` lines touch a hunk's `HEAD` lines
+  not moved by edits) in the `HEAD` block of a hunk the ranges touch
   put back as `HEAD` has them. `unstaged N changes`, or `nothing to
   unstage`. A file not at `HEAD` whose index text becomes empty has its
   entry removed instead, as `git restore --staged` does.

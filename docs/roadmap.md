@@ -121,4 +121,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [090](plans/changes/090-dashboard-explorer-row.md) | Dashboard row `e` File explorer while the `explorer` experiment is on (experiment) | landed | 0.4.6 (untagged) |
 | [091](plans/changes/091-clippy-clean.md) | Clippy clean again: the warnings of changes 074 and 080 fixed so `make ci` passes | landed | 0.4.9 (untagged) |
 | [092](plans/changes/092-smaller-default-font.md) | Default font size 11.5, line height 1.2 × font size | landed | 0.5.0 (untagged) |
-| [093](plans/changes/093-hunk-matching-slides.md) | Hunk staging matches a change slid along equal lines, so `make ci` passes | planned | 0.5.7 (untagged) |
+| [093](plans/changes/093-hunk-matching-slides.md) | Hunk staging, stage state and revert match an edit the diffs align differently, so `make ci` passes | landed | 0.5.7 (untagged) |

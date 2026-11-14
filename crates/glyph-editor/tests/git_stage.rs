@@ -174,6 +174,41 @@ fn unstaging_a_new_file_empties_its_index_text() {
     assert_eq!(unstaged(Some(HEAD), None, TEXT, &[1]), None);
 }
 
+/// Staging and unstaging every hunk of `text` against `head` with the
+/// `chosen` hunks staged.
+fn round_trip(head: &str, text: &str, chosen: &[bool]) -> (String, String) {
+    let index = partly(head, text, chosen);
+    let base = base(Some(head), Some(&index));
+    let changes = changes(&base, text);
+    let all: Vec<&Hunk> = changes.hunks.iter().collect();
+    let stage = stage_text(&base, &changes, &Rope::from_str(text), &all);
+    let unstage = unstage_text(&base, &changes, &all);
+    (
+        stage.map_or_else(|| index.clone(), |(text, _)| text.to_string()),
+        unstage.map_or(index, |(text, _)| text.to_string()),
+    )
+}
+
+#[test]
+fn an_edit_the_diffs_align_differently_still_stages_and_unstages() {
+    let cases: [(&str, &str, &[bool]); 3] = [
+        ("b\na\na\nc\n", "a\nc\nc\n", &[false, true]),
+        (
+            "\nd\nb\nb\nc\nc\na\nb\nb\na\n",
+            "d\na\nb\nc\na\nc\nb\nc\nc\n",
+            &[true, false, false],
+        ),
+        ("a\na\nb\na\nc\n", "b\na\nb\nb\na\n", &[false, false, true]),
+    ];
+    for (head, text, chosen) in cases {
+        assert_eq!(
+            round_trip(head, text, chosen),
+            (text.to_owned(), head.to_owned()),
+            "{head:?} -> {text:?}"
+        );
+    }
+}
+
 /// `base` with the lines of the chosen `hunks` of `diff::lines(base,
 /// text)` as `text` has them.
 fn partly(base: &str, text: &str, chosen: &[bool]) -> String {

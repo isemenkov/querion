@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.7] - 2026-11-14 (untagged)
+
+### Fixed
+
+- **Experimental:** staging or unstaging hunks could leave lines
+  behind, or take a neighbour's, when the file repeats lines near the
+  change; a hunk's staged state and revert could be wrong there too.
+
 ## [0.5.6] - 2026-11-14 (untagged)
 
 ### Added

@@ -323,6 +323,14 @@ fn revert_takes_head_for_a_staged_hunk_and_the_index_for_unstaged_lines() {
 }
 
 #[test]
+fn revert_takes_the_index_for_an_edit_the_diffs_align_differently() {
+    let index = "a\na\nb\na\n";
+    let mut editor = hunk_editor(N, "a\na\nb\na\nc\n", index, "b\na\nb\n#[b|]#\na\n");
+    run(&mut editor, "exp_git_diff_revert_hunk", 1, Instant::now());
+    assert_eq!(editor.focused_document().text().to_string(), index);
+}
+
+#[test]
 fn revert_after_an_edit_uses_the_moved_hunks() {
     let mut editor = hunk_editor(N, "a\nb\nc\n", "a\nb\nc\n", "#[a|]#\nB\nc\n");
     let view = editor.focused();
