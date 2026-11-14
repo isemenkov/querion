@@ -439,6 +439,24 @@ fn failure(message: String) -> Result<file_io::Stamp, SaveError> {
     Err(SaveError::Io(io::Error::other(message)))
 }
 
+/// Whether the input method may take a prompt's text. A secret never
+/// reaches it, since it sees and may store what is typed; one-key answers
+/// would sit in its preedit.
+const fn ime_prompt(kind: &PromptKind) -> bool {
+    match kind {
+        PromptKind::Command
+        | PromptKind::Search(_)
+        | PromptKind::SurroundTag(_)
+        | PromptKind::Rename
+        | PromptKind::Branch
+        | PromptKind::Answer => true,
+        PromptKind::Quit { .. }
+        | PromptKind::Recover
+        | PromptKind::FileQuestion
+        | PromptKind::Secret => false,
+    }
+}
+
 /// Wakes the event loop to take worker results.
 #[derive(Debug, Clone, Copy)]
 struct Wake;
@@ -2406,16 +2424,10 @@ impl App {
         let Some(running) = &self.running else {
             return;
         };
-        let prompting = self.editor.prompt().is_some_and(|prompt| {
-            matches!(
-                prompt.kind(),
-                PromptKind::Command
-                    | PromptKind::Search(_)
-                    | PromptKind::SurroundTag(_)
-                    | PromptKind::Branch
-                    | PromptKind::Answer
-            )
-        });
+        let prompting = self
+            .editor
+            .prompt()
+            .is_some_and(|prompt| ime_prompt(prompt.kind()));
         let filtering = self
             .editor
             .explorer()
@@ -2699,6 +2711,30 @@ impl ApplicationHandler<Wake> for App {
 mod tests {
     use super::*;
     use glyph_core::Rope;
+
+    #[test]
+    fn the_input_method_takes_text_prompts_only() {
+        use glyph_editor::{SearchKind, TagAction};
+
+        for kind in [
+            PromptKind::Command,
+            PromptKind::Search(SearchKind::Forward),
+            PromptKind::SurroundTag(TagAction::Add),
+            PromptKind::Rename,
+            PromptKind::Branch,
+            PromptKind::Answer,
+        ] {
+            assert!(ime_prompt(&kind), "{kind:?}");
+        }
+        for kind in [
+            PromptKind::Quit { save: true },
+            PromptKind::Recover,
+            PromptKind::FileQuestion,
+            PromptKind::Secret,
+        ] {
+            assert!(!ime_prompt(&kind), "{kind:?}");
+        }
+    }
 
     #[test]
     fn line_height_is_derived_from_the_font_size() {
