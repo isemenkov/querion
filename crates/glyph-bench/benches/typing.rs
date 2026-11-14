@@ -23,14 +23,15 @@ use glyph_core::search::{Query, find_all};
 use glyph_core::{ChangeSet, Edit, Range, Rope, Selection};
 use glyph_editor::{Axis, DockSide, Editor, HIT_CAP, KeyPress, Keymap, Mode, Request, ViewId};
 use glyph_render::{
-    Gpu, Layer, OffscreenTarget, Quad, Rect, Renderer, Scene, TextRun, TextSettings, TextSystem,
-    Viewport,
+    Gpu, Image, ImageDraw, Layer, OffscreenTarget, Quad, Rect, Renderer, Rgba, Scene, Shape,
+    TextRun, TextSettings, TextSystem, Viewport,
 };
 use glyph_syntax::{Grammar, Syntax, changed_bytes, highlights, input_edits, parse};
 use glyph_ui::{
     Component, Compositor, Frame, FrameInput, Hit, Lines, Minibuffer, Panes, Shaped, Size, TabBar,
     Theme, Viewport as PaneViewport,
 };
+use research::lines::Lines as LineModel;
 use research::{Chunked, Pending, map_now, map_window, shift_spans};
 use wgpu::{
     BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, CommandEncoderDescriptor,
@@ -1558,5 +1559,303 @@ fn split_4k(bencher: Bencher, case: &str) {
             layer.text.len(),
             layer.text.iter().map(|run| run.lines.len()).sum::<usize>()
         );
+    }
+}
+
+/// Change 105: one renderer, a 4K target and a scene of at most one
+/// item, its `prepare` timed apart from the draw that follows it.
+#[derive(Debug)]
+struct Alone {
+    gpu: Gpu,
+    text: TextSystem,
+    renderer: Renderer,
+    target: OffscreenTarget,
+    scene: Scene,
+}
+
+impl Alone {
+    fn new(kind: &str) -> Self {
+        let hardware = env::var(GPU_ENV).is_ok_and(|value| value == "hardware");
+        let gpu = Gpu::headless(!hardware).expect("a headless GPU adapter");
+        let mut text = TextSystem::bundled_only(TextSettings {
+            family: FAMILY.to_owned(),
+            font_size: FONT_SIZE,
+            line_height: LINE_HEIGHT,
+            tab_width: TAB_WIDTH,
+            ligatures: true,
+        });
+        let mut renderer = Renderer::new(&gpu, FORMAT);
+        let target = OffscreenTarget::new(&gpu, UHD, FORMAT);
+        let mut layer = Layer::default();
+        let rect = Rect::new(10.0, 10.0, 64.0, 64.0);
+        let color = Rgba::rgb(200, 100, 50);
+        let mut layers = 1;
+        match kind {
+            "nothing" => layers = 0,
+            "empty" => {}
+            "three_empty" => layers = 3,
+            "quad" => layer.under.push(Quad { rect, color }),
+            "image" => {
+                let image = Image::new(64, 64, vec![255; 64 * 64 * 4]).expect("an image");
+                let image = renderer.add_image(&gpu, &image);
+                layer.images.push(ImageDraw { image, rect });
+            }
+            "shape" => layer.shapes.push(Shape::Circle {
+                center: (40.0, 40.0),
+                radius: 30.0,
+                ring: None,
+                color,
+            }),
+            "text" => {
+                text.shape_visible([(0, "fn main() {}")]);
+                layer.text.push(TextRun {
+                    lines: 0..1,
+                    origin: (10.0, 10.0),
+                    clip: Rect::new(0.0, 0.0, 400.0, 40.0),
+                    color,
+                });
+            }
+            _ => {
+                let lines: usize = kind
+                    .strip_prefix("visible_")
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or_else(|| panic!("unknown scene {kind}"));
+                let shown: Vec<String> =
+                    (0..lines).map(|n| format!("let line_{n} = {n};")).collect();
+                text.shape_visible(shown.iter().enumerate().map(|(n, s)| (n, s.as_str())));
+            }
+        }
+        let scene = Scene {
+            background: Rgba::rgb(0, 0, 0),
+            layers: vec![layer; layers],
+        };
+        Self {
+            gpu,
+            text,
+            renderer,
+            target,
+            scene,
+        }
+    }
+
+    fn prepare(&mut self) -> Duration {
+        let start = Instant::now();
+        self.renderer
+            .prepare(
+                &self.gpu,
+                &mut self.text,
+                &self.scene,
+                Viewport {
+                    size: UHD,
+                    scale: 1.0,
+                },
+            )
+            .expect("prepare");
+        start.elapsed()
+    }
+
+    fn draw(&mut self) {
+        let renderer = &self.renderer;
+        let mut result = Ok(());
+        self.gpu
+            .draw(self.target.view(), FORMAT, self.scene.background, |pass| {
+                result = renderer.render(pass);
+            });
+        result.expect("render");
+        self.gpu
+            .device()
+            .poll(PollType::wait_indefinitely())
+            .expect("poll");
+        self.renderer.trim();
+    }
+}
+
+/// Change 105: `prepare` of a scene of at most one item at 4K, each
+/// followed by an untimed draw; `visible_N` is one empty layer with N
+/// lines shaped.
+#[divan::bench(
+    args = ["nothing", "empty", "three_empty", "quad", "image", "shape", "text", "visible_1", "visible_110", "visible_400"],
+    sample_count = 100
+)]
+fn prepare_alone_4k(bencher: Bencher, kind: &str) {
+    let mut alone = Alone::new(kind);
+    alone.prepare();
+    alone.draw();
+    let mut rows = Vec::new();
+    bencher.bench_local(|| {
+        rows.push(vec![alone.prepare()]);
+        alone.draw();
+    });
+    report_medians(
+        &format!(
+            "prepare alone {kind} 4k on {}",
+            alone.gpu.adapter_info().name
+        ),
+        &["prepare"],
+        &rows,
+    );
+}
+
+/// `scene` with each layer cut to the parts `keep` leaves.
+fn keep_parts(scene: &Scene, keep: impl Fn(&Layer) -> Layer) -> Scene {
+    Scene {
+        background: scene.background,
+        layers: scene.layers.iter().map(keep).collect(),
+    }
+}
+
+/// Change 105: the typing scene's `prepare` split by its sub-prepares:
+/// the scene with every layer emptied, then with only its quads, images,
+/// shapes or text, then whole; the text system holds the frame's lines.
+#[divan::bench(args = CASES, sample_count = 50)]
+fn prepare_split_4k(bencher: Bencher, case: &str) {
+    let mut typing = Typing::new(Case::parse(case), UHD);
+    let line_height = typing.line_height();
+    let labels = [
+        "empty",
+        "quads",
+        "images",
+        "shapes",
+        "text",
+        "text one run per line",
+        "whole",
+    ];
+    let mut rows = Vec::new();
+    bencher.bench_local(|| {
+        typing.key();
+        let scene = typing.frame();
+        let parts = [
+            keep_parts(&scene, |_| Layer::default()),
+            keep_parts(&scene, |layer| Layer {
+                under: layer.under.clone(),
+                over: layer.over.clone(),
+                ..Layer::default()
+            }),
+            keep_parts(&scene, |layer| Layer {
+                images: layer.images.clone(),
+                ..Layer::default()
+            }),
+            keep_parts(&scene, |layer| Layer {
+                shapes: layer.shapes.clone(),
+                ..Layer::default()
+            }),
+            keep_parts(&scene, |layer| Layer {
+                text: layer.text.clone(),
+                ..Layer::default()
+            }),
+            keep_parts(&scene, |layer| Layer {
+                text: per_line(&layer.text, line_height),
+                ..Layer::default()
+            }),
+            scene.clone(),
+        ];
+        let mut row = Vec::new();
+        for part in &parts {
+            let at = Instant::now();
+            typing.prepare(part);
+            row.push(at.elapsed());
+        }
+        typing.draw(&scene, false);
+        typing.renderer.trim();
+        rows.push(row);
+        typing.scene = scene;
+    });
+    report_medians(
+        &format!(
+            "prepare split {case} 4k on {}",
+            typing.gpu.adapter_info().name
+        ),
+        &labels,
+        &rows,
+    );
+    let layers = &typing.scene.layers;
+    eprintln!(
+        "  {} layers, {} quads, {} images, {} shapes, {} text runs, {} shaped lines",
+        layers.len(),
+        layers
+            .iter()
+            .map(|l| l.under.len() + l.over.len())
+            .sum::<usize>(),
+        layers.iter().map(|l| l.images.len()).sum::<usize>(),
+        layers.iter().map(|l| l.shapes.len()).sum::<usize>(),
+        layers.iter().map(|l| l.text.len()).sum::<usize>(),
+        typing.text.visible_len()
+    );
+}
+
+/// Change 105: one `Queue::write_buffer` of `bytes` into a kept buffer,
+/// the call each sub-prepare makes per frame, then an untimed submit.
+#[divan::bench(args = [16, 4096, 65_536, 1_048_576], sample_count = 100)]
+fn prepare_write_buffer(bencher: Bencher, bytes: usize) {
+    let hardware = env::var(GPU_ENV).is_ok_and(|value| value == "hardware");
+    let gpu = Gpu::headless(!hardware).expect("a headless GPU adapter");
+    let buffer = gpu.device().create_buffer(&BufferDescriptor {
+        label: Some("bench"),
+        size: bytes as u64,
+        usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let data = vec![7u8; bytes];
+    let mut rows = Vec::new();
+    bencher.bench_local(|| {
+        let at = Instant::now();
+        gpu.queue().write_buffer(&buffer, 0, &data);
+        rows.push(vec![at.elapsed()]);
+        gpu.queue().submit([]);
+        gpu.device()
+            .poll(PollType::wait_indefinitely())
+            .expect("poll");
+    });
+    report_medians(
+        &format!("write_buffer {bytes} B on {}", gpu.adapter_info().name),
+        &["write"],
+        &rows,
+    );
+}
+
+/// `runs` split into one run per line, each drawn where it was.
+#[allow(clippy::cast_precision_loss)]
+fn per_line(runs: &[TextRun], line_height: f32) -> Vec<TextRun> {
+    runs.iter()
+        .flat_map(|run| {
+            run.lines.clone().enumerate().map(move |(k, line)| TextRun {
+                lines: line..line + 1,
+                origin: (run.origin.0, run.origin.1 + k as f32 * line_height),
+                ..run.clone()
+            })
+        })
+        .collect()
+}
+
+/// Change 105: the lines of the 4K typing frame handed to `glyphon` as
+/// now, as now without the per-frame map, placeholders and quadratic
+/// restore, and borrowed from one-line buffers kept in the cache.
+#[divan::bench(args = ["now", "cheap", "kept"], sample_count = 200)]
+fn prepare_lines_4k(bencher: Bencher, how: &str) {
+    let typing = Typing::new(Case::TypeChar, UHD);
+    let visible: Vec<String> = typing
+        .text
+        .visible_lines()
+        .map(|line| line.text().to_owned())
+        .collect();
+    let runs: Vec<ops::Range<usize>> = typing
+        .scene
+        .layers
+        .iter()
+        .flat_map(|layer| layer.text.iter().map(|run| run.lines.clone()))
+        .collect();
+    let mut model = LineModel::new(&visible, runs, typing.text.metrics());
+    eprintln!(
+        "prepare_lines_4k: {} visible lines, {} distinct, a Buffer {} B and a BufferLine {} B inline",
+        visible.len(),
+        model.distinct(),
+        std::mem::size_of::<cosmic_text::Buffer>(),
+        std::mem::size_of::<cosmic_text::BufferLine>()
+    );
+    match how {
+        "now" => bencher.bench_local(|| black_box(model.move_now())),
+        "cheap" => bencher.bench_local(|| black_box(model.move_cheap())),
+        "kept" => bencher.bench_local(|| black_box(model.borrow_kept())),
+        _ => panic!("unknown way {how}"),
     }
 }

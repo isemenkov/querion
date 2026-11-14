@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.26] - 2026-11-14 (untagged)
+
+### Added
+
+- Benchmarks of the renderer's per-frame upload: scenes of a single
+  item, the typing frame split by kind of item, one buffer write, and
+  ways of handing the shaped lines to the text renderer.
+
 ## [0.5.25] - 2026-11-14 (untagged)
 
 ### Fixed

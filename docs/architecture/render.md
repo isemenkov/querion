@@ -685,6 +685,15 @@ Change [029](../plans/changes/029-profiling.md) (S35).
 
   About half of what is left in panes `lines` is the gutter and the
   status bar.
+- **No fixed cost in `prepare`** (change
+  [105](../plans/changes/105-prepare-fixed-cost.md)). An empty scene
+  prepares in under 1 µs on RADV and one quad, image or shape in about
+  5 µs (one `write_buffer`, 3 µs). What change 098 took for a fixed
+  110 µs is `TextPass::prepare` moving every line of the last
+  `shape_visible` out of the line cache and back, about 0.3 µs a line
+  whether a run names it or not: 116 µs of the 4K typing frame's
+  490 µs `prepare` (215 lines). Quads, images and shapes add nothing
+  measurable; the rest is `glyphon`'s per-glyph `prepare`.
 
 ## Platform integration
 
