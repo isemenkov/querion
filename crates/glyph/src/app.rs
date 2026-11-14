@@ -56,7 +56,7 @@ use crate::watch::Changed;
 use crate::workers::{self, WakeFn, Workers};
 use crate::{keys, paths, project};
 
-const LINE_HEIGHT_FACTOR: f32 = 1.43;
+const LINE_HEIGHT_FACTOR: f32 = 1.2;
 const TAB_WIDTH: u16 = 4;
 const WORKER_THREADS: usize = 2;
 /// How long quitting waits for the language servers to exit before
@@ -217,7 +217,7 @@ fn connect_clipboard(workers: &Workers<Outcome>) -> Clipboard {
     }
 }
 
-/// `font-size × 1.43` rounded to whole logical pixels.
+/// `font-size × 1.2` rounded to whole logical pixels.
 pub(crate) fn line_height(font_size: f32) -> f32 {
     (font_size * LINE_HEIGHT_FACTOR).round()
 }
@@ -2488,9 +2488,10 @@ mod tests {
 
     #[test]
     fn line_height_is_derived_from_the_font_size() {
-        assert!((line_height(14.0) - 20.0).abs() < f32::EPSILON);
-        assert!((line_height(6.0) - 9.0).abs() < f32::EPSILON);
-        assert!((line_height(72.0) - 103.0).abs() < f32::EPSILON);
+        assert!((line_height(11.5) - 14.0).abs() < f32::EPSILON);
+        assert!((line_height(14.0) - 17.0).abs() < f32::EPSILON);
+        assert!((line_height(6.0) - 7.0).abs() < f32::EPSILON);
+        assert!((line_height(72.0) - 86.0).abs() < f32::EPSILON);
     }
 
     #[test]
@@ -2506,7 +2507,7 @@ mod tests {
             TextSettings {
                 family: "Iosevka".to_owned(),
                 font_size: 16.0,
-                line_height: 23.0,
+                line_height: 19.0,
                 tab_width: TAB_WIDTH,
                 ligatures: false,
             }

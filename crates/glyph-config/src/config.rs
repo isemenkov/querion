@@ -541,7 +541,7 @@ impl Config {
         Self {
             log_level: LogLevel::Info,
             font_family: "JetBrains Mono".to_owned(),
-            font_size: 14.0,
+            font_size: 11.5,
             ligatures: true,
             primary_selection: true,
             auto_pairs: true,
@@ -999,7 +999,7 @@ mod tests {
         let config = Config::defaults();
         assert_eq!(config.log_level, LogLevel::Info);
         assert_eq!(config.font_family, "JetBrains Mono");
-        assert!((config.font_size - 14.0).abs() < f32::EPSILON);
+        assert!((config.font_size - 11.5).abs() < f32::EPSILON);
         assert!(config.ligatures);
         assert!(config.primary_selection);
         assert!(config.auto_pairs);

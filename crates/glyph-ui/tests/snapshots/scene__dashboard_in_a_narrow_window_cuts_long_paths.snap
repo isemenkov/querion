@@ -21,7 +21,7 @@ layer 1
 layer 2
   under 0.00 0.00 200.00 276.00 #1e1e2eff
   under 2.60 220.00 193.20 20.00 #9399b240
-  text 4..5 at 49.00 20.00 clip 0.00 0.00 200.00 276.00 #cdd6f4ff
+  text 4..5 at <x> 20.00 clip 0.00 0.00 200.00 276.00 #cdd6f4ff
     0 "Glyph <version>"
   text 5..14 at 11.00 60.00 clip 0.00 0.00 200.00 276.00 #cdd6f4ff
     1 "f  Find file  space f"

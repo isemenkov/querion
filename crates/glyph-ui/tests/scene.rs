@@ -1010,11 +1010,32 @@ fn overflowing_tabs_keep_the_current_one_in_view() {
 
 const PROJECTS: [&str; 3] = ["/home/u/code/glyph", "/srv/www", "/home/u"];
 
-/// The frame's dump with the version written `<version>`, so a bump
-/// leaves the snapshots alone.
+/// The frame's dump with the version written `<version>` and the x of its
+/// centred run written `<x>`, so a bump, even one that changes the
+/// version's length, leaves the snapshots alone.
 fn versionless(case: &mut Case) -> String {
-    case.snapshot(true)
-        .replace(env!("CARGO_PKG_VERSION"), "<version>")
+    let dump = case
+        .snapshot(true)
+        .replace(env!("CARGO_PKG_VERSION"), "<version>");
+    let lines: Vec<&str> = dump.lines().collect();
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    for (i, line) in lines.iter().enumerate() {
+        let before_version = lines
+            .get(i + 1)
+            .is_some_and(|next| next.contains("\"Glyph <version>\""));
+        match line.split_once(" at ") {
+            Some((head, rest)) if before_version => {
+                let y_on = rest.split_once(' ').map_or("", |(_, y_on)| y_on);
+                out.push(format!("{head} at <x> {y_on}"));
+            }
+            _ => out.push((*line).to_owned()),
+        }
+    }
+    let mut joined = out.join("\n");
+    if dump.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined
 }
 
 /// The logo as the renderer holds it, when a GPU adapter is there.

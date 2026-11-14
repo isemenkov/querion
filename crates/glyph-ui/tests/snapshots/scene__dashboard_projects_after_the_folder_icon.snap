@@ -1,6 +1,5 @@
 ---
 source: crates/glyph-ui/tests/scene.rs
-assertion_line: 1073
 expression: versionless(&mut case)
 ---
 view top 0
@@ -22,7 +21,7 @@ layer 1
 layer 2
   under 0.00 0.00 400.00 276.00 #1e1e2eff
   under 77.60 40.00 243.60 20.00 #9399b240
-  text 4..5 at 149.00 0.00 clip 0.00 0.00 400.00 276.00 #cdd6f4ff
+  text 4..5 at <x> 0.00 clip 0.00 0.00 400.00 276.00 #cdd6f4ff
     0 "Glyph <version>"
   text 5..15 at 86.00 40.00 clip 0.00 0.00 400.00 276.00 #cdd6f4ff
     1 "f  Find file        space f"

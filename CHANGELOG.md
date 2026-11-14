@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-11-14 (untagged)
+
+### Changed
+
+- **Breaking:** the default `font-size` is 11.5 (was 14) and line height
+  is 1.2 × the font size (was 1.43).
+
 ## [0.4.16] - 2026-11-13 (untagged)
 
 ### Added

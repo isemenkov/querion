@@ -22,7 +22,7 @@ layer 2
   under 0.00 0.00 800.00 616.00 #1e1e2eff
   under 277.60 320.00 243.60 20.00 #9399b240
   image 313.00 80.00 172.80 180.00 48x50
-  text 4..5 at 349.00 280.00 clip 0.00 0.00 800.00 616.00 #cdd6f4ff
+  text 4..5 at <x> 280.00 clip 0.00 0.00 800.00 616.00 #cdd6f4ff
     0 "Glyph <version>"
   text 5..15 at 286.00 320.00 clip 0.00 0.00 800.00 616.00 #cdd6f4ff
     1 "f  Find file        space f"

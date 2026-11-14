@@ -40,7 +40,7 @@ error.
 |---|---|---|
 | `log-level` | `off`, `error`, `warn`, `info`, `debug`, `trace` (lower case) | `info` |
 | `font-family` | a font family name; one no loaded font has falls back to a monospace font with a `warn` | `JetBrains Mono` (bundled) |
-| `font-size` | number of logical pixels, 6 to 72 (integer or float) | `14` |
+| `font-size` | number of logical pixels, 6 to 72 (integer or float) | `11.5` |
 | `ligatures` | `true`, `false`; `false` turns off contextual alternates and ligatures (`calt`, `liga`, `dlig`) | `true` |
 | `primary-selection` | `true`, `false`; `true` makes a selection longer than one grapheme the primary selection other apps paste with a middle click ([editing-model.md](editing-model.md#registers)); `"*y` works either way | `true` |
 | `auto-pairs` | `true`, `false`; `true` makes typing an opening bracket or quote in insert mode also insert its closer, with the rules in [editing-model.md](editing-model.md#auto-pairs) (change [040](../plans/changes/040-auto-pairs.md)); `false` turns every pair rule off, whatever the language says | `true` |
@@ -62,7 +62,7 @@ error.
 | `[experimental]` | table of [experiment](#experimental-features) name to `true` / `false` (change [043](../plans/changes/043-experimental-features.md)) | every one off |
 
 The font keys are read since change 014; line height follows the size
-(`round(font-size × 1.43)`), and tab width stays a constant until an
+(`round(font-size × 1.2)`), and tab width stays a constant until an
 editing step uses it.
 
 `UserConfig::parse(source, path)` derives `serde::Deserialize` with
