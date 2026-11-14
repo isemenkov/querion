@@ -102,6 +102,26 @@ an edge the edge is tested with a fresh cursor and stepping restarts
 there. Tests use `ropey`'s `small_chunks` (9-byte chunks) so this path
 runs on every generated text.
 
+Every step scans at most about `3 * SCAN_CAP` bytes (`SCAN_CAP` = 4 096,
+change [104](../plans/changes/104-grapheme-scan-cap.md)). Two kinds of
+position count as boundaries beyond UAX #29, both decided by the text
+alone, so a step always lands where `is_grapheme_boundary` holds and
+snapping keeps it there:
+
+- a position whose rule needs more than `SCAN_CAP` bytes of text before
+  it: past the first 4 KiB of a run of regional indicators each one
+  stands alone;
+- a cap point: the first char start at or after a multiple of
+  `SCAN_CAP` bytes (of the slice) with no UAX #29 boundary in the
+  `SCAN_CAP` bytes before it. A cluster longer than 4 KiB splits there,
+  the same pieces stepping forward and back; motions, deletes and
+  selections move through it piece by piece. Drawing is unaffected.
+
+Real clusters are tens to hundreds of bytes and never reach either
+case. Testing a cap point scans its window of about 4 KiB, a cost
+only grid positions that are no UAX #29 boundary pay; every other
+position adds a modulo test.
+
 ## Search
 
 `search` module (change
@@ -314,10 +334,14 @@ worker.
 | 8 | line/col → char | 0.7 µs | 0.8 µs | 1.3 µs | 0.6 µs | 0.5 µs | 1 ms |
 | 8 | line/col → UTF-16 col | 1.4 µs | 1.7 µs | 2.3 µs | 1.2 µs | 0.8 µs | 1 ms |
 | 8 | UTF-16 col → line/col | 1.7 µs | 2.0 µs | 2.9 µs | 1.8 µs | 2.6 µs | 1 ms |
-| 9 | Next grapheme boundary, middle | 0.3 µs | 0.4 µs | 0.4 µs | 0.4 µs | **91 ms** | 1 ms |
-| 9 | Previous grapheme boundary, middle | 0.2 µs | 0.3 µs | 0.3 µs | 0.3 µs | **32 ms** | 1 ms |
+| 9 | Next grapheme boundary, middle | 0.2 µs | 0.3 µs | 0.4 µs | 0.3 µs | 115 µs | 1 ms |
+| 9 | Previous grapheme boundary, middle | 0.2 µs | 0.3 µs | 0.3 µs | 0.3 µs | 110 µs | 1 ms |
 | 10 | 200 lines from the middle, chunks walked | 123 µs | 72 µs | 89 µs | — | — | 1 ms |
 | 11 | 10 000 chars of a line, chunks walked | — | — | — | 0.8 µs | 1.0 µs | 1 ms |
+
+Row 9 is from change [104](../plans/changes/104-grapheme-scan-cap.md)
+(Rust 1.100.0, otherwise the same setup); before it the 10 MB cluster
+took 102 ms and 31 ms.
 
 Allocation counts per operation are in the `make bench` output.
 

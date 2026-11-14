@@ -4,7 +4,10 @@ use std::time::Instant;
 use crate::common::{parse, setup, state};
 use glyph_config::keymap;
 use glyph_config::{Key, KeyCode, KeySequence};
-use glyph_editor::{DEFAULT_REGISTER, Editor, EditorError, KeyPress, Keymap, Mode};
+use glyph_core::grapheme::{SCAN_CAP, is_grapheme_boundary};
+use glyph_editor::{
+    DEFAULT_REGISTER, Editor, EditorError, KeyPress, Keymap, Mode, cursor_position,
+};
 
 const N: Mode = Mode::Normal;
 const S: Mode = Mode::Select;
@@ -322,4 +325,40 @@ fn insert_mode_is_unchanged() {
     let mut editor = editor(I, "#[|]#ab cd");
     keys(&mut editor, "w f x");
     assert_eq!(editor.focused_document().text().to_string(), "wfxab cd");
+}
+
+fn cursor(editor: &Editor) -> usize {
+    let text = editor.focused_document().text().slice(..);
+    cursor_position(text, editor.focused_view().selection().primary())
+}
+
+fn press_until(editor: &mut Editor, key: &str, stop: usize) -> usize {
+    let mut presses = 0;
+    while cursor(editor) != stop {
+        let before = cursor(editor);
+        keys(editor, key);
+        assert_ne!(cursor(editor), before, "{key} at {before}");
+        presses += 1;
+        assert!(
+            presses <= 4,
+            "{key} took more than 4 presses to reach {stop}"
+        );
+    }
+    presses
+}
+
+#[test]
+fn keys_cross_a_huge_cluster_in_pieces() {
+    let marks = "\u{301}".repeat(3 * SCAN_CAP / 2);
+    let mut editor = editor(N, &format!("#[a|]#{marks}x\n"));
+    let last = editor.focused_document().text().len_chars() - 2;
+    assert_eq!(press_until(&mut editor, "l", last), 3);
+    assert_eq!(press_until(&mut editor, "h", 0), 3);
+    keys(&mut editor, "l d");
+    let text = editor.focused_document().text();
+    assert!(text.len_chars() < last + 2);
+    assert!(text.len_chars() > 2);
+    assert!(is_grapheme_boundary(text.slice(..), cursor(&editor)));
+    keys(&mut editor, "x d");
+    assert_eq!(editor.focused_document().text().to_string(), "");
 }

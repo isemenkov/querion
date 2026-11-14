@@ -132,7 +132,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [101](plans/changes/101-hits-mapped-on-read.md) | Search hits keep the edits since the last answer and are mapped only where a pane reads them (fix) | landed | 0.5.22 (untagged) |
 | [102](plans/changes/102-pane-rope-walks.md) | Pane walks the rope once for its visible lines; hits, selections and diagnostics find their lines without it (fix) | landed | 0.5.23 (untagged) |
 | [103](plans/changes/103-picker-narrow-and-threads.md) | Picker ranking narrows to the last matches and scores on up to 8 threads (fix) | done | 0.5.24 (untagged) |
-| [104](plans/changes/104-grapheme-scan-cap.md) | Grapheme steps scan at most 4 KiB, so huge clusters stay within the 1 ms budget (fix) | planned | next free patch (untagged) |
+| [104](plans/changes/104-grapheme-scan-cap.md) | Grapheme steps scan at most 4 KiB, so huge clusters stay within the 1 ms budget (fix) | done | 0.5.25 (untagged) |
 | [105](plans/changes/105-prepare-fixed-cost.md) | Research: the fixed cost of `Renderer::prepare` | planned | next free patch (untagged) |
 | [106](plans/changes/106-rust-1-100.md) | Rust 1.100.0 toolchain: pins, dev image, new lints and unused dependencies fixed (tooling) | landed | 0.5.19 (untagged) |
 | [107](plans/changes/107-minor-dependency-updates.md) | Semver-compatible dependency updates: `wgpu` 30.0.2 fixes, `toml`, `toml_edit`, `trash`, `tree-sitter` (dependency bump) | landed | 0.5.20 (untagged) |

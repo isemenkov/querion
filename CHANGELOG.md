@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.25] - 2026-11-14 (untagged)
+
+### Fixed
+
+- Moving, deleting or selecting inside a grapheme cluster longer than
+  4 KiB (thousands of combining marks on one letter) no longer stalls:
+  such a cluster is stepped through in pieces of about 4 KiB, and a long
+  run of flag letters past its first 4 KiB in single letters (a step in
+  a 10 MB cluster: about 0.1 ms instead of 100 ms). Ordinary text keeps
+  its clusters as before.
+
 ## [0.5.24] - 2026-11-14 (untagged)
 
 ### Fixed

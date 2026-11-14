@@ -1,5 +1,4 @@
 use glyph_core::Rope;
-use glyph_core::grapheme::next_grapheme_boundary;
 
 const MB: usize = 1_000_000;
 const GB: usize = 1_000 * MB;
@@ -152,9 +151,9 @@ pub(crate) fn check(input: Input, generated: &Generated, rope: &Rope) {
         assert_eq!(rope.len_lines(), 1, "{name}: more than one line");
     }
     if input == Input::Cluster10M {
-        assert_eq!(
-            next_grapheme_boundary(rope.slice(..), 0),
-            rope.len_chars(),
+        let mut chars = generated.text.chars();
+        assert!(
+            chars.next() == Some('a') && chars.all(|ch| ch == '\u{301}'),
             "{name}: more than one grapheme"
         );
     }
