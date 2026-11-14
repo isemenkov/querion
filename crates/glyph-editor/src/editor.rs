@@ -253,6 +253,7 @@ pub struct Editor {
     pub(crate) git_log: Option<crate::git_log::GitLog>,
     /// Loads of the git log asked for so far.
     pub(crate) log_loads: u64,
+    pub(crate) git_status: crate::git_status::StatusState,
 }
 
 impl Default for Editor {
@@ -347,6 +348,7 @@ impl Editor {
             previewing: false,
             preview_origin: None,
             git_log: None,
+            git_status: crate::git_status::StatusState::default(),
             log_loads: 0,
         }
         .with_panels_placed()
@@ -490,6 +492,9 @@ impl Editor {
         self.previewing = false;
         if let Err(err) = shown {
             self.set_message(err.to_string());
+        }
+        if let Some(path) = self.documents.get(&id).and_then(|doc| doc.path.clone()) {
+            self.show_status_changes(&path, place);
         }
         if previewed {
             self.replace_preview(id);

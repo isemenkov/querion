@@ -9,6 +9,7 @@ use glyph_core::Rope;
 use glyph_editor::{Grammar, PREVIEW_BYTES, PickerId, PreviewFile, Syntax, wants_colors};
 
 use crate::file::{BOM, HEAD};
+use crate::git::Runner;
 
 /// One preview the editor asked for.
 #[derive(Debug, Clone)]
@@ -27,6 +28,14 @@ pub(crate) enum PreviewWork {
     Colors(Grammar, Rope),
     /// List the directory, hidden and ignored entries too when set.
     List { hidden: bool },
+    /// Read the file's diff in the repository at `root`, `old` the path
+    /// before a rename.
+    Diff {
+        runner: Runner,
+        root: PathBuf,
+        old: Option<PathBuf>,
+        staged: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -73,13 +82,25 @@ impl PreviewJob {
                 let listing = crate::list_dir::listing(&self.path, *hidden);
                 return self.answer(PreviewAnswer::File(listing), true);
             }
+            PreviewWork::Diff {
+                runner,
+                root,
+                old,
+                staged,
+            } => {
+                let file = diff(runner, root, &self.path, old.as_deref(), *staged);
+                return self.answer(PreviewAnswer::File(file), true);
+            }
         };
         self.answer(PreviewAnswer::Colors(colors(grammar, &text, stop)), true)
     }
 
     /// Whether the editor gets a text answer before the colors.
     pub(crate) const fn reads(&self) -> bool {
-        matches!(self.work, PreviewWork::Read(_) | PreviewWork::List { .. })
+        matches!(
+            self.work,
+            PreviewWork::Read(_) | PreviewWork::List { .. } | PreviewWork::Diff { .. }
+        )
     }
 
     pub(crate) fn answer(&self, answer: PreviewAnswer, last: bool) -> PreviewDone {
@@ -101,6 +122,35 @@ fn colors(grammar: Grammar, text: &Rope, mut stop: impl FnMut() -> bool) -> Opti
     let mut syntax = Syntax::new(grammar);
     syntax.set_tree(tree);
     Some(syntax)
+}
+
+/// The changes of `path`, staged or of the work tree, as `git diff`
+/// shows them; a message when there are none, they are over
+/// `PREVIEW_BYTES` or git fails.
+pub(crate) fn diff(
+    runner: &Runner,
+    root: &Path,
+    path: &Path,
+    old: Option<&Path>,
+    staged: bool,
+) -> PreviewFile {
+    let rel = |path: &Path| path.strip_prefix(root).unwrap_or(path).to_path_buf();
+    let paths: Vec<PathBuf> = std::iter::once(path).chain(old).map(rel).collect();
+    let args = glyph_git::diff_args(staged, paths.iter().map(PathBuf::as_path));
+    match runner.run(root, &args, None, PREVIEW_BYTES) {
+        Ok(out) if out.len() > PREVIEW_BYTES => {
+            PreviewFile::Message("diff too large to preview".to_owned())
+        }
+        Ok(out) if out.is_empty() => PreviewFile::Message("no changes".to_owned()),
+        Ok(out) => PreviewFile::Text {
+            text: Rope::from_str(&String::from_utf8_lossy(&out)),
+            syntax: None,
+        },
+        Err(err) => PreviewFile::Message(format!(
+            "cannot read the diff: {}",
+            crate::git::message(&err.into())
+        )),
+    }
 }
 
 /// The file's text as `open` reads it (without its byte order mark,

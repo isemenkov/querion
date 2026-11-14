@@ -18,6 +18,10 @@ pub enum ActionId {
     /// Keep the marked rows, else every matched row, in the Locations
     /// panel.
     SendToList,
+    /// Stage the rows' files.
+    Stage,
+    /// Unstage the rows' files.
+    Unstage,
 }
 
 /// The rows an action applies to.
@@ -51,6 +55,8 @@ const C_S: Key = key(KeyCode::Char('s'), Modifiers::CTRL);
 const A_D: Key = key(KeyCode::Char('d'), Modifiers::ALT);
 const A_W: Key = key(KeyCode::Char('w'), Modifiers::ALT);
 const C_Q: Key = key(KeyCode::Char('q'), Modifiers::CTRL);
+const A_S: Key = key(KeyCode::Char('s'), Modifiers::ALT);
+const A_U: Key = key(KeyCode::Char('u'), Modifiers::ALT);
 
 const fn action(key: Key, label: &'static str, id: ActionId, marks: Marks) -> Action {
     Action {
@@ -131,6 +137,14 @@ const REFS: [Action; 1] = [action(RET, "go to", ActionId::Accept, Marks::One)];
 
 const FILTER: [Action; 1] = [action(RET, "show", ActionId::Accept, Marks::One)];
 
+const GIT_STATUS: [Action; 5] = [
+    action(RET, "open", ActionId::Accept, Marks::Many),
+    SPLITS_MANY[0],
+    SPLITS_MANY[1],
+    staying(A_S, "stage", ActionId::Stage, Marks::Many),
+    staying(A_U, "unstage", ActionId::Unstage, Marks::Many),
+];
+
 impl PickerKind {
     /// The kind's actions, `ret` first.
     #[must_use]
@@ -146,6 +160,7 @@ impl PickerKind {
             Self::CodeActions => &CODE_ACTIONS,
             Self::Refs { filter: false } => &REFS,
             Self::Refs { filter: true } => &FILTER,
+            Self::GitStatus { .. } => &GIT_STATUS,
         }
     }
 
@@ -211,7 +226,7 @@ mod tests {
 
     use super::*;
 
-    fn kinds() -> [PickerKind; 10] {
+    fn kinds() -> [PickerKind; 11] {
         [
             PickerKind::Files {
                 root: PathBuf::from("/r"),
@@ -230,6 +245,9 @@ mod tests {
             PickerKind::CodeActions,
             PickerKind::Refs { filter: false },
             PickerKind::Refs { filter: true },
+            PickerKind::GitStatus {
+                root: PathBuf::from("/r"),
+            },
         ]
     }
 
@@ -292,7 +310,7 @@ mod tests {
         assert_eq!(
             sending,
             [
-                false, false, false, true, true, false, true, false, false, false
+                false, false, false, true, true, false, true, false, false, false, false
             ]
         );
     }
@@ -303,14 +321,14 @@ mod tests {
         assert_eq!(
             marking,
             [
-                true, true, false, true, true, false, true, false, false, false
+                true, true, false, true, true, false, true, false, false, false, true
             ]
         );
         let previews: Vec<bool> = kinds().iter().map(PickerKind::previews).collect();
         assert_eq!(
             previews,
             [
-                true, true, true, true, true, false, true, false, false, false
+                true, true, true, true, true, false, true, false, false, false, true
             ]
         );
     }
@@ -331,6 +349,7 @@ mod tests {
                 "ret apply",
                 "ret go to",
                 "ret show",
+                "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-p preview",
             ]
         );
     }

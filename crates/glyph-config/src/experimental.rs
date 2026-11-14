@@ -27,6 +27,10 @@ pub const EXPERIMENTS: &[Experiment] = &[
         about: "A file explorer over the panes: one directory at a time, filter, deep search, preview.",
     },
     Experiment {
+        name: "git",
+        about: "Git repository work: a status picker that stages and unstages files.",
+    },
+    Experiment {
         name: "git_diff",
         about: "Git diff signs, hunks and inline changes against HEAD and the index.",
     },

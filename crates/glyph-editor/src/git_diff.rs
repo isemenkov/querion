@@ -910,7 +910,7 @@ pub fn unstage_text(base: &Base, changes: &Changes, hunks: &[&Hunk]) -> Option<(
 
 /// `text` as the file would hold it: with the byte order mark of
 /// `encoding`, line breaks as they are.
-fn file_bytes(text: &Rope, encoding: Encoding) -> Vec<u8> {
+pub(crate) fn file_bytes(text: &Rope, encoding: Encoding) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(text.len_bytes() + 3);
     if encoding == Encoding::Utf8Bom {
         bytes.extend_from_slice("\u{feff}".as_bytes());

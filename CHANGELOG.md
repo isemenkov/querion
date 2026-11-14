@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.5] - 2026-11-14 (untagged)
+
+### Added
+
+- **Experimental:** `[experimental] git = true` adds `exp_git_status`,
+  a picker of changed files with their diff previewed that stages and
+  unstages them (`A-s`, `A-u`, on marked rows too), and `:exp_git_add`
+  / `:exp_git_unstage` by glob.
+
 ## [0.5.4] - 2026-11-14 (untagged)
 
 ### Added

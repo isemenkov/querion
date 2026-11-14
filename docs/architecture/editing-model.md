@@ -1100,7 +1100,8 @@ left out of completion and the palette). Current: `exp_explorer`,
 `exp_git_diff_revert_hunk` ([git.md](git.md#hunk-commands)),
 `exp_git_diff_stage_hunk`, `exp_git_diff_unstage_hunk`
 ([git.md](git.md#staging)), `exp_git_diff_toggle`
-([git.md](git.md#inline-changes)).
+([git.md](git.md#inline-changes)); `exp_git_status`, `:exp_git_add`,
+`:exp_git_unstage` ([git.md](git.md#status-picker)).
 
 ## Dashboard
 
@@ -1336,7 +1337,10 @@ do nothing.
   `Projects` (change [052](../plans/changes/052-recent-projects.md)),
   `Locations { title }` or `CodeActions` (change
   [051](../plans/changes/051-lsp-navigation.md), with `Target::Action
-  { seq, index, disabled }`).
+  { seq, index, disabled }`), `Refs { filter }` ([git log](#git-log))
+  or `GitStatus { root }` (change
+  [067](../plans/changes/067-git-status-picker.md),
+  [git.md](git.md#status-picker)).
   `Item { cells, target, bonus }` (change
   [081](../plans/changes/081-picker-foundation.md)) with `Target::Path`
   (absolute), `Target::Document`, `Target::Command(CommandEntry { run,
@@ -1347,7 +1351,9 @@ do nothing.
 - **Cells** (change 081, `picker/item.rs`). A row is `cells: Box<[Cell
   { text, style, matched }]>`, `CellStyle` `Normal`, `Dim` (status text
   color), `Modified` (`warning`), `Error`, `Warning`, `Info`, `Hint`,
-  `Mark`. Each kind has fixed columns (`PickerKind::columns()`, `Column
+  `Mark`, `Dir` (`explorer-dir`), and since change 067 `Added`
+  (`diff-added`), `Changed` (`diff-changed`) and `Deleted`
+  (`diff-deleted`). Each kind has fixed columns (`PickerKind::columns()`, `Column
   { max, cut, fill }`); the picker keeps the widest cell of each column
   cut to its `max`, raised as items arrive, so drawing costs nothing per
   item. `picker::layout(columns, widths, room)` gives each column's
@@ -1361,9 +1367,12 @@ do nothing.
   most 24) and doc (`Dim`, fill); jumps and locations
   `<name>:<line>:<col>` and the line's text (`Dim`, fill, both
   matched); marks the letter (`Mark`, not matched) before them; code
-  actions the title and `disabled: <reason>` (`Dim`).
+  actions the title and `disabled: <reason>` (`Dim`); changed files
+  the index and work tree letters (at most one cell each, not matched)
+  and the path (cut left).
 - **Ranking.** `picker::rank(items, query, kind, cap)` (pure, on a
-  worker): `nucleo_matcher` with path bonuses for files and projects, the default
+  worker): `nucleo_matcher` with path bonuses for files, projects and
+  changed files, the default
   config for the other kinds; the query parsed as fzf atoms (words matched
   separately, `'` exact, `^` prefix, `$` suffix, `!` negation), smart
   case and smart normalization. Every item is scored; the best
@@ -1491,6 +1500,7 @@ do nothing.
 | Projects | open in a new Glyph | — | `A-d` forget |
 | Locations | go to | go to in splits (many) | — |
 | Code actions | apply | — | — |
+| Changed files | open (many) | open in splits (many) | `A-s` stage, `A-u` unstage (many) |
 
   With several rows `ret` opens the selected one when marked (else the
   first marked) in the focused view and the others as tabs
@@ -1533,9 +1543,13 @@ do nothing.
   picker, generation and path are the ones awaited, and a stopped
   parse leaves it plain. Coming back to a kept plain entry that wants
   colors and is not awaited asks `Request::PreviewColors { picker,
-  generation, path, grammar, text }` with a new generation. Commands preview
+  generation, path, grammar, text }` with a new generation. A changed
+  file previews its diff (`Preview::Diff`, [git.md](git.md#status-picker)),
+  asked as `Request::PreviewDiff` through the same generation and cache.
+  Commands preview
   their doc, then `keys: <keys>`. The body is `Text { text, syntax,
-  top, line, range }` with `line` a third from the top, `Plain`,
+  top, line, range, diff }` with `line` a third from the top (a diff's
+  first hunk), `Plain`,
   `Message` or `Loading` (title alone). `S-up` / `S-down` scroll it a
   line, `S-pageup` / `S-pagedown` its height, kept on the text's lines;
   a new selection resets the scroll.
@@ -1544,7 +1558,9 @@ do nothing.
   `picker_resume` (`space .`, `:picker-resume`) opens it again: files
   are listed again with the kept list shown until the first chunk
   replaces it; buffers, jumps, marks, projects and commands are built
-  again; locations come back as they were (the server is not asked).
+  again; locations come back as they were (the server is not asked);
+  changed files read `git status` again with the kept rows shown until
+  it answers.
   The selection and the marks are put back by target, as the items
   arrive, the selection only while the user has not moved. Code
   actions are not resumed (`nothing to resume`, as with nothing

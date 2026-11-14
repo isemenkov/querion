@@ -32,7 +32,7 @@ use crate::workers::Workers;
 pub(crate) const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_STDERR: u64 = 64 * 1024;
 /// Discovery and batch-check answers past this are not read.
-const MAX_ANSWER: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_ANSWER: usize = 16 * 1024 * 1024;
 pub(crate) const MISSING_MESSAGE: &str = "git not found: no git changes are shown";
 
 /// Runs `git` in its own process group, with the environment of
@@ -74,6 +74,17 @@ impl Runner {
         limit: usize,
     ) -> Result<Vec<u8>, RunError> {
         self.call(glyph_git::ENV, dir, args, stdin, limit)
+    }
+
+    /// As `run`, with `env` in place of `glyph_git::ENV`.
+    pub(crate) fn run_with<A: AsRef<OsStr>>(
+        &self,
+        env: &[(&str, &str)],
+        dir: &Path,
+        args: &[A],
+        limit: usize,
+    ) -> Result<Vec<u8>, RunError> {
+        self.call(env, dir, args, None, limit)
     }
 
     /// As `run`, for a call that writes the index: it takes
@@ -1313,7 +1324,7 @@ impl Git {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::os::unix::fs::symlink;
     use std::time::Instant;
 
@@ -1325,7 +1336,7 @@ mod tests {
     use crate::watch::tests::started;
     use crate::workers::WakeFn;
 
-    fn git(dir: &Path, args: &[&str]) -> String {
+    pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
         let out = Command::new("git")
             .args([
                 "-c",
@@ -1353,7 +1364,7 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    fn write(path: &Path, text: &str) {
+    pub(crate) fn write(path: &Path, text: &str) {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).unwrap_or_else(|err| panic!("{err}"));
         }
@@ -1361,7 +1372,7 @@ mod tests {
     }
 
     /// A repository at `<dir>/r` with `a.txt` committed.
-    fn repo_dir(name: &str) -> (TestDir, PathBuf) {
+    pub(crate) fn repo_dir(name: &str) -> (TestDir, PathBuf) {
         let dir = TestDir::new(name);
         let root = fs::canonicalize(dir.path())
             .unwrap_or_else(|err| panic!("{err}"))
@@ -1374,7 +1385,7 @@ mod tests {
         (dir, root)
     }
 
-    fn runner() -> Runner {
+    pub(crate) fn runner() -> Runner {
         Runner::new(Groups::default())
     }
 

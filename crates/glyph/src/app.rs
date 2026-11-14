@@ -43,6 +43,7 @@ use crate::file_op::{self, FileOpDone, FileOpJob};
 use crate::find::{FindDone, FindJob, Latest};
 use crate::git::{Git, GitDone, Runner};
 use crate::git_log::{GitLogJobs, LogDone};
+use crate::git_status::{StatusDone, StatusJobs};
 use crate::list_dir::{DirListed, ListDir};
 use crate::logo::{self, Logo};
 use crate::lsp::{Groups, Lsp, LspDone};
@@ -93,13 +94,7 @@ pub(crate) fn run(
     let mut editor = editor;
     editor.set_clipboard_available(clipboard.available());
     let config = &settings.config;
-    editor.set_primary_selection(config.primary_selection);
-    editor.set_auto_pairs(config.auto_pairs);
-    editor.set_auto_format(config.auto_format);
-    editor.set_picker_preview(config.picker_preview);
-    editor.set_panel_settings(panel_settings(config));
-    editor.set_completion_settings(completion_settings(config));
-    editor.set_experiments(config.experimental.clone());
+    apply_settings(&mut editor, config);
     let text = text_settings(config);
     workers.blocking(
         move || Outcome::Fonts(Ok(Box::new(TextSystem::new(text)))),
@@ -143,6 +138,7 @@ pub(crate) fn run(
         parses: Parses::default(),
         git: Git::new(config.experimental.is_on(GIT_DIFF), groups.clone()),
         git_log: GitLogJobs::new(Runner::new(groups.clone())),
+        git_status: StatusJobs::new(Runner::new(groups.clone())),
         lsp: Lsp::new(groups),
         saver: Saver::new(session),
         quit_write: None,
@@ -319,6 +315,17 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
 }
 
 /// The `[panels]` settings of `config.toml`.
+/// Hands `editor` the settings of `config` it reads.
+fn apply_settings(editor: &mut Editor, config: &Config) {
+    editor.set_primary_selection(config.primary_selection);
+    editor.set_auto_pairs(config.auto_pairs);
+    editor.set_auto_format(config.auto_format);
+    editor.set_picker_preview(config.picker_preview);
+    editor.set_panel_settings(panel_settings(config));
+    editor.set_completion_settings(completion_settings(config));
+    editor.set_experiments(config.experimental.clone());
+}
+
 pub(crate) const fn panel_settings(config: &Config) -> PanelSettings {
     const fn side(dock: PanelDock) -> DockSide {
         match dock {
@@ -446,6 +453,7 @@ enum Outcome {
     FileOps(FileOpDone),
     Git(GitDone),
     GitLog(LogDone),
+    GitStatus(StatusDone),
     Watched(Changed<PathBuf>),
     /// The path a location reference shows, for `lines`.
     Located {
@@ -457,6 +465,12 @@ enum Outcome {
 impl From<LogDone> for Outcome {
     fn from(done: LogDone) -> Self {
         Self::GitLog(done)
+    }
+}
+
+impl From<StatusDone> for Outcome {
+    fn from(done: StatusDone) -> Self {
+        Self::GitStatus(done)
     }
 }
 
@@ -529,6 +543,7 @@ struct App {
     lsp: Lsp,
     git: Git,
     git_log: GitLogJobs,
+    git_status: StatusJobs,
     saver: Saver,
     /// The session write taken at quit, run once the event loop is gone.
     quit_write: Option<SessionWrite>,
@@ -697,9 +712,23 @@ impl App {
                 self.redraw_soon();
             }
             Outcome::GitLog(done) => self.git_log_done(done),
+            Outcome::GitStatus(done) => self.git_status_done(done),
             Outcome::Watched(changed) => self.watched(changed),
             Outcome::Located { path, lines } => self.located(path, &lines),
         }
+    }
+
+    /// A status read or a write finished; a write moved the index the
+    /// open documents' bases are read from.
+    fn git_status_done(&mut self, done: StatusDone) {
+        if self
+            .git_status
+            .finished(&mut self.editor, &self.workers, done)
+        {
+            self.git.refresh_all(&mut self.editor, &self.workers);
+        }
+        self.requests();
+        self.redraw_soon();
     }
 
     fn git_log_done(&mut self, done: LogDone) {
@@ -1076,6 +1105,33 @@ impl App {
     }
 
     /// Asks for a preview, stopping the parse of an older one.
+    /// The preview job a `Request::PreviewDiff` asks for.
+    fn diff_preview(&self, request: Request) -> Option<PreviewJob> {
+        let Request::PreviewDiff {
+            picker,
+            generation,
+            root,
+            path,
+            old,
+            staged,
+        } = request
+        else {
+            return None;
+        };
+        let runner = self.git_status.runner().clone();
+        Some(PreviewJob {
+            picker,
+            generation,
+            path,
+            work: PreviewWork::Diff {
+                runner,
+                root,
+                old,
+                staged,
+            },
+        })
+    }
+
     fn request_preview(&mut self, job: PreviewJob) {
         self.preview_stop.0 = Some(job.picker);
         self.preview_stop.1.store(job.generation, Ordering::Relaxed);
@@ -1464,6 +1520,9 @@ impl App {
                 | Request::GitWriteIndex { .. }) => {
                     self.git.request(&self.workers, request);
                 }
+                request @ (Request::GitStatus { .. } | Request::GitStageFiles { .. }) => {
+                    self.git_status.request(&self.workers, request);
+                }
                 request @ (Request::GitLogLoad { .. }
                 | Request::GitLogMore { .. }
                 | Request::GitLogStop { .. }
@@ -1486,6 +1545,7 @@ impl App {
                 | Request::RankPicker { .. }
                 | Request::Preview { .. }
                 | Request::PreviewDir { .. }
+                | Request::PreviewDiff { .. }
                 | Request::PreviewColors { .. }) => self.job(request),
                 request => {
                     self.lsp.request(&mut self.editor, &self.workers, request);
@@ -1568,6 +1628,11 @@ impl App {
                 path,
                 work: PreviewWork::Read(grammar),
             }),
+            request @ Request::PreviewDiff { .. } => {
+                if let Some(job) = self.diff_preview(request) {
+                    self.request_preview(job);
+                }
+            }
             Request::PreviewColors {
                 picker,
                 generation,

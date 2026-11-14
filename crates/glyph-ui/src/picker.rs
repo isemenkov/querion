@@ -5,8 +5,8 @@ use glyph_editor::explorer::EditRow;
 use glyph_editor::explorer::{EXPLORER_COLUMNS, EXPLORER_HINTS, EXPLORER_KEYS};
 use glyph_editor::picker::{GAP, layout};
 use glyph_editor::{
-    Cell, CellChar, CellStyle, Column, Cut, Editor, Explorer, ExplorerMode, Item, Picker as Open,
-    PreviewBody, PreviewPane,
+    Cell, CellChar, CellStyle, Column, Cut, DiffLine, Editor, Explorer, ExplorerMode, Item,
+    Picker as Open, PreviewBody, PreviewPane, diff_line,
 };
 use glyph_render::{ColorSpan, Layer, Rect, Rgba, TextRun, TextSystem};
 
@@ -362,11 +362,37 @@ impl Picker {
         let body = rows.saturating_sub(1);
         match &pane.body {
             PreviewBody::Text {
-                text, top, line, ..
+                text,
+                top,
+                line,
+                diff,
+                ..
             } => {
                 let text_slice = text.slice(..);
                 let end = top.saturating_add(body).min(text_slice.len_lines());
                 let numbers = number_cells(end);
+                if *diff {
+                    for n in *top..end {
+                        let start = text_slice.line_to_char(n);
+                        let len = line_content_len(text_slice, n)
+                            .unwrap_or_default()
+                            .min(cells);
+                        let slice = text_slice.slice(start..start + len);
+                        let color = match diff_line(text, *line, n) {
+                            DiffLine::Added => Some(frame.theme.diff_added),
+                            DiffLine::Deleted => Some(frame.theme.diff_deleted),
+                            DiffLine::Meta => Some(frame.theme.status_foreground),
+                            DiffLine::Context => None,
+                        };
+                        let colors = color.map(|color| ColorSpan {
+                            bytes: 0..slice.len_bytes(),
+                            color,
+                        });
+                        lines.push_colored(*index, slice, colors);
+                        *index += 1;
+                    }
+                    return;
+                }
                 let spans = pane.body.highlights(*top..end);
                 let mut next = 0;
                 for n in *top..end {
@@ -643,6 +669,7 @@ impl Component for Picker {
                 top,
                 line,
                 range,
+                diff: false,
                 ..
             } = &pane.body
             {
@@ -871,6 +898,9 @@ const fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
         CellStyle::Hint => Some(frame.theme.hint),
         CellStyle::Mark => Some(frame.theme.mark),
         CellStyle::Dir => Some(frame.theme.explorer_dir),
+        CellStyle::Added => Some(frame.theme.diff_added),
+        CellStyle::Changed => Some(frame.theme.diff_changed),
+        CellStyle::Deleted => Some(frame.theme.diff_deleted),
     }
 }
 

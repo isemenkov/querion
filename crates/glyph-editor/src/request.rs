@@ -14,6 +14,7 @@ use crate::file_ops::FileOp;
 use crate::format::FormatSource;
 use crate::git::{Base, IndexWrite};
 use crate::git_log::{LogStart, RefsFor, SharedGraph};
+use crate::git_status::{StageFile, StatusAt};
 use crate::layout::Axis;
 use crate::navigate::GotoKind;
 use crate::picker::{Items, PickerId, PickerKind};
@@ -163,6 +164,23 @@ pub enum Request {
         write: IndexWrite,
         unstage: bool,
         count: usize,
+    },
+    /// With `git` on: `git status` of the repository `at` names; with
+    /// `glob`, only the files git's `:(glob)` pathspec matches from the
+    /// root. The answer goes to `Editor::git_status_result` with `seq`.
+    GitStatus {
+        seq: u64,
+        at: StatusAt,
+        glob: Option<String>,
+    },
+    /// Stage, or unstage, `files` of `repo`, one call for those without
+    /// a text; `head` is whether `HEAD` names a commit. The open bases are
+    /// read again and the outcome goes to `Editor::git_files_staged`.
+    GitStageFiles {
+        repo: Repo,
+        head: bool,
+        unstage: bool,
+        files: Vec<StageFile>,
     },
     /// Load the git log from its top, in batches of `LOG_BATCH`
     /// commits laid out into `graph`; a load running stops.
@@ -361,6 +379,18 @@ pub enum Request {
         generation: u64,
         path: PathBuf,
         grammar: Option<Grammar>,
+    },
+    /// The diff of `path` in the repository at `root` for the preview of
+    /// `picker`'s selected row, `old` the path before a rename: staged
+    /// when `staged`, else of the work tree. The text goes to
+    /// `Editor::preview_result` with `picker` and `generation`.
+    PreviewDiff {
+        picker: PickerId,
+        generation: u64,
+        root: PathBuf,
+        path: PathBuf,
+        old: Option<PathBuf>,
+        staged: bool,
     },
     /// The parse with `grammar` of `text`, the kept preview of `path`
     /// whose earlier parse was stopped; the answer goes to

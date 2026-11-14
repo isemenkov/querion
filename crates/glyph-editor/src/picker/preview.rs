@@ -45,6 +45,15 @@ pub enum Preview {
     Dir {
         path: PathBuf,
     },
+    /// The changes of the file at `path` in the repository at `root`,
+    /// read on a worker: the staged ones when `staged`, else those of the
+    /// work tree; `old` is the path before a rename.
+    Diff {
+        root: PathBuf,
+        path: PathBuf,
+        old: Option<PathBuf>,
+        staged: bool,
+    },
 }
 
 /// A closed file as read for its preview.
@@ -117,12 +126,15 @@ pub struct PreviewPane<'a> {
 #[derive(Debug, Clone)]
 pub enum PreviewBody<'a> {
     /// Lines from `top`; `line` is the row's line and `range` its chars.
+    /// A `diff` is drawn by its lines' first chars, without line numbers;
+    /// `line` is its first hunk.
     Text {
         text: &'a Rope,
         syntax: Option<&'a Syntax>,
         top: usize,
         line: usize,
         range: Option<Range<usize>>,
+        diff: bool,
     },
     Plain(String),
     Message(&'a str),
@@ -145,6 +157,40 @@ impl PreviewBody<'_> {
                 Vec::new()
             }
         }
+    }
+}
+
+/// How a line of a diff preview is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffLine {
+    /// A header line before the first hunk, a hunk's `@@` line or a
+    /// `\ No newline` note.
+    Meta,
+    Added,
+    Deleted,
+    Context,
+}
+
+/// The line of a diff that starts its first hunk, 0 without one.
+#[must_use]
+pub fn first_hunk(text: &Rope) -> usize {
+    text.lines()
+        .position(|line| line.chars().take(2).eq("@@".chars()))
+        .unwrap_or(0)
+}
+
+/// How line `n` of a diff whose first hunk is at `first` is drawn.
+#[must_use]
+pub fn diff_line(text: &Rope, first: usize, n: usize) -> DiffLine {
+    if n < first || n >= text.len_lines() {
+        return DiffLine::Meta;
+    }
+    let line = text.line(n);
+    match line.chars().next() {
+        Some('+') => DiffLine::Added,
+        Some('-') => DiffLine::Deleted,
+        Some('@' | '\\') => DiffLine::Meta,
+        _ => DiffLine::Context,
     }
 }
 
@@ -195,6 +241,31 @@ mod tests {
         assert_eq!(message(&cache, "/new").as_deref(), Some("7"));
         cache.clear();
         assert_eq!(message(&cache, "/0"), None);
+    }
+
+    #[test]
+    fn diff_lines_are_told_by_their_first_char() {
+        let text = Rope::from_str(
+            "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n same\n\\ No newline at end of file\n",
+        );
+        let first = first_hunk(&text);
+        assert_eq!(first, 3);
+        let lines: Vec<DiffLine> = (0..9).map(|n| diff_line(&text, first, n)).collect();
+        assert_eq!(
+            lines,
+            [
+                DiffLine::Meta,
+                DiffLine::Meta,
+                DiffLine::Meta,
+                DiffLine::Meta,
+                DiffLine::Deleted,
+                DiffLine::Added,
+                DiffLine::Context,
+                DiffLine::Meta,
+                DiffLine::Context,
+            ]
+        );
+        assert_eq!(first_hunk(&Rope::from_str("Binary files differ\n")), 0);
     }
 
     #[test]

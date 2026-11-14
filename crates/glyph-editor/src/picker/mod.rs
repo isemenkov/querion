@@ -15,8 +15,8 @@ pub(crate) use item::widen;
 pub use item::{Cell, CellStyle, Column, CommandEntry, Cut, GAP, Item, Items, Run, Target, layout};
 pub(crate) use preview::{Cache, clamp_scroll, top};
 pub use preview::{
-    PREVIEW_BYTES, PREVIEW_CACHE, PREVIEW_PARSE_BYTES, Preview, PreviewBody, PreviewFile,
-    PreviewPane, wants_colors,
+    DiffLine, PREVIEW_BYTES, PREVIEW_CACHE, PREVIEW_PARSE_BYTES, Preview, PreviewBody, PreviewFile,
+    PreviewPane, diff_line, first_hunk, wants_colors,
 };
 pub use rank::{CellChar, RANK_CAP, Ranked, Row, rank};
 
@@ -60,6 +60,9 @@ pub enum PickerKind {
     /// The git log's branches and tags, to jump to, or with `filter` to
     /// show only one's history.
     Refs { filter: bool },
+    /// The changed files of the repository at `root`, to open, stage and
+    /// unstage.
+    GitStatus { root: PathBuf },
 }
 
 const FILES: [Column; 1] = [Column::fill(Cut::Left)];
@@ -83,6 +86,7 @@ const REFS: [Column; 4] = [
     Column::path(),
     Column::up_to(12),
 ];
+const GIT_STATUS: [Column; 3] = [Column::up_to(1), Column::up_to(1), Column::path()];
 
 impl PickerKind {
     /// The columns of the kind's rows, one per cell.
@@ -96,6 +100,7 @@ impl PickerKind {
             Self::Marks => &MARKS,
             Self::CodeActions => &CODE_ACTIONS,
             Self::Refs { .. } => &REFS,
+            Self::GitStatus { .. } => &GIT_STATUS,
         }
     }
 
@@ -112,6 +117,7 @@ impl PickerKind {
             Self::Locations { .. } => "locations",
             Self::CodeActions => "code-actions",
             Self::Refs { .. } => "refs",
+            Self::GitStatus { .. } => "git-status",
         }
     }
 }

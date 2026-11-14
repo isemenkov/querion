@@ -21,7 +21,7 @@ use crate::mode::Mode;
 use crate::picker::{
     ActionId, Cache, Cell, CellStyle, CommandEntry, Item, Items, KeyResult, Marks, Picker,
     PickerId, PickerKind, Preview, PreviewBody, PreviewFile, PreviewPane, Ranked, Run, Target,
-    clamp_scroll, top, wants_colors,
+    clamp_scroll, first_hunk, top, wants_colors,
 };
 use crate::prompt::{self, HISTORY_LEN, Prompt, PromptKind};
 use crate::request::{Place, Request};
@@ -406,7 +406,8 @@ impl Editor {
             PickerKind::Files { .. }
             | PickerKind::Locations { .. }
             | PickerKind::CodeActions
-            | PickerKind::Refs { .. } => None,
+            | PickerKind::Refs { .. }
+            | PickerKind::GitStatus { .. } => None,
         }
     }
 
@@ -435,6 +436,10 @@ impl Editor {
             }
             PickerKind::Locations { .. } => {
                 self.open_picker(resume.kind.clone(), resume.items.clone(), false)
+            }
+            PickerKind::GitStatus { root } => {
+                let root = root.clone();
+                self.resume_git_status(&root, resume.items.clone())
             }
             PickerKind::Commands { count, register } => {
                 self.command_palette(*count, *register);
@@ -668,6 +673,9 @@ impl Editor {
             },
             _ => Place::Focused,
         };
+        if let PickerKind::GitStatus { .. } = kind {
+            return self.open_status_rows(targets, selected, place);
+        }
         if let [target] = targets.as_slice() {
             return self.accept_target(&kind, target.clone(), place, now);
         }
@@ -723,7 +731,7 @@ impl Editor {
 
     /// Each target in a new split off the focused view while there is
     /// room, the rest as tabs.
-    fn open_in_splits(&mut self, targets: Vec<Target>, axis: Axis) {
+    pub(crate) fn open_in_splits(&mut self, targets: Vec<Target>, axis: Axis) {
         let from = self.focused;
         let fit = self.splits_fitting(from, axis).min(targets.len());
         let over = targets.len() - fit;
@@ -940,6 +948,8 @@ impl Editor {
                     }
                 }
             }
+            ActionId::Stage => self.stage_rows(targets, false),
+            ActionId::Unstage => self.stage_rows(targets, true),
             ActionId::Accept | ActionId::Split(_) | ActionId::SendToList => {}
         }
     }
@@ -1019,7 +1029,7 @@ impl Editor {
     }
 
     /// What the selected row's preview shows.
-    fn preview_of(&self, target: &Target) -> Option<Preview> {
+    pub(crate) fn preview_of(&self, target: &Target) -> Option<Preview> {
         let document = |id: DocumentId, spot: Option<&Spot>| {
             let doc = self.documents.get(&id)?;
             let text = doc.rope.slice(..);
@@ -1083,7 +1093,11 @@ impl Editor {
             if !picker.kind().previews() {
                 return None;
             }
-            let preview = self.preview_of(picker.target()?)?;
+            let target = picker.target()?;
+            let preview = match picker.kind() {
+                PickerKind::GitStatus { root } => self.status_preview(root, target),
+                _ => self.preview_of(target),
+            }?;
             return Some((preview, picker.preview_scroll(), picker.id()));
         }
         let explorer = self.explorer.as_ref()?;
@@ -1131,6 +1145,7 @@ impl Editor {
                         top: top(line, rows, scroll, doc.rope.len_lines()),
                         line,
                         range,
+                        diff: false,
                     },
                 }
             }
@@ -1148,6 +1163,7 @@ impl Editor {
                             top: top(line, rows, scroll, text.len_lines()),
                             line,
                             range: None,
+                            diff: false,
                         }
                     }
                 };
@@ -1155,6 +1171,30 @@ impl Editor {
                     title: title(name, line),
                     body,
                 }
+            }
+            Preview::Diff { path, staged, .. } => {
+                let name = self.relative(&path);
+                let body = match self.pickers.cache.get(&path).map(AsRef::as_ref) {
+                    None | Some(PreviewFile::Listing(_)) => PreviewBody::Loading,
+                    Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
+                    Some(PreviewFile::Text { text, .. }) => {
+                        let line = first_hunk(text);
+                        PreviewBody::Text {
+                            text,
+                            syntax: None,
+                            top: top(line, rows, scroll, text.len_lines()),
+                            line,
+                            range: None,
+                            diff: true,
+                        }
+                    }
+                };
+                let title = if staged {
+                    format!("{name} (staged)")
+                } else {
+                    name
+                };
+                PreviewPane { title, body }
             }
             Preview::Text { title, text } => PreviewPane {
                 title,
@@ -1187,6 +1227,19 @@ impl Editor {
         let (path, dir, id) = match self.overlay_preview() {
             Some((Preview::File { path, .. }, _, id)) => (path, false, id),
             Some((Preview::Dir { path }, _, id)) => (path, true, id),
+            Some((
+                Preview::Diff {
+                    root,
+                    path,
+                    old,
+                    staged,
+                },
+                _,
+                id,
+            )) => {
+                self.queue_diff(id, root, path, old, staged);
+                return;
+            }
             _ => return,
         };
         if let Some(file) = self.pickers.cache.get(&path) {
@@ -1227,6 +1280,41 @@ impl Editor {
             generation,
             path,
             grammar,
+        });
+    }
+
+    /// Asks for the diff preview of `path` when it is not kept and was
+    /// not asked for last.
+    fn queue_diff(
+        &mut self,
+        picker: PickerId,
+        root: PathBuf,
+        path: PathBuf,
+        old: Option<PathBuf>,
+        staged: bool,
+    ) {
+        if self.pickers.cache.get(&path).is_some() {
+            self.pickers.cache.touch(&path);
+            return;
+        }
+        if self
+            .pickers
+            .asked
+            .as_ref()
+            .is_some_and(|(asked, _)| *asked == path)
+        {
+            return;
+        }
+        self.pickers.generation += 1;
+        let generation = self.pickers.generation;
+        self.pickers.asked = Some((path.clone(), generation));
+        self.requests.push(Request::PreviewDiff {
+            picker,
+            generation,
+            root,
+            path,
+            old,
+            staged,
         });
     }
 
@@ -1286,7 +1374,9 @@ impl Editor {
             return false;
         }
         self.pickers.asked = None;
+        let diff = matches!(self.overlay_preview(), Some((Preview::Diff { .. }, _, _)));
         if let PreviewFile::Text { text, syntax: None } = &file
+            && !diff
             && wants_colors(text, self.preview_grammar(&path))
         {
             self.pickers.coloring = Some((path.clone(), generation));

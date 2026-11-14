@@ -9,6 +9,7 @@ mod log;
 mod refs;
 mod repo;
 mod show;
+mod status;
 
 pub use blob::{
     CHECK_ARGS, Check, ObjectId, Rev, TEXT_HEAD, check_line, parse_check, read_args, text,
@@ -27,6 +28,10 @@ pub use log::{
 pub use refs::{HEAD_ARGS, REFS_ARGS, RefEntry, parse_head, parse_ref_list};
 pub use repo::{DISCOVER_ARGS, Failure, Repo, classify, parse_discover};
 pub use show::{Details, FileStat, SHOWN_FILES, parse_show, show_args};
+pub use status::{
+    ADD_ARGS, EntryKind, REMOVE_CACHED_ARGS, RESTORE_ARGS, Status, StatusEntry, StatusReader,
+    diff_args, parse_status, pathspec_input, status_args,
+};
 
 /// Set for every call: reads never take `index.lock`, nothing prompts,
 /// Git LFS fetches nothing, and messages stay in English for `classify`.
@@ -35,6 +40,17 @@ pub const ENV: &[(&str, &str)] = &[
     ("GIT_TERMINAL_PROMPT", "0"),
     ("GIT_LFS_SKIP_SMUDGE", "1"),
     ("GIT_LITERAL_PATHSPECS", "1"),
+    ("LC_ALL", "C"),
+];
+
+/// Set for a read whose pathspec uses magic such as `:(glob)`: `ENV`
+/// with literal pathspecs off, which would take the magic as part of the
+/// path.
+pub const GLOB_ENV: &[(&str, &str)] = &[
+    ("GIT_OPTIONAL_LOCKS", "0"),
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GIT_LFS_SKIP_SMUDGE", "1"),
+    ("GIT_LITERAL_PATHSPECS", "0"),
     ("LC_ALL", "C"),
 ];
 

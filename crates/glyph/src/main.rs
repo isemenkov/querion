@@ -10,6 +10,7 @@ mod format;
 mod git;
 mod git_diff;
 mod git_log;
+mod git_status;
 mod keys;
 mod list_dir;
 mod log_file;

@@ -17,7 +17,11 @@ first write to a repository. All of it is the experiment
 default, and off no `git` process runs and no directory is watched.
 Change [058](../plans/changes/058-commit-graph-layout.md) adds the
 pure part of the upcoming git log: reading `git log` and laying out the
-commit graph ([Log and graph](#log-and-graph)).
+commit graph ([Log and graph](#log-and-graph)). Change
+[067](../plans/changes/067-git-status-picker.md) starts the experiment
+`git`, the repository workflow, with the status picker ([Status
+picker](#status-picker)); its jobs run whether `git_diff` is on or
+not.
 
 ## Layers
 
@@ -27,7 +31,8 @@ commit graph ([Log and graph](#log-and-graph)).
   index write's arguments and the parsing of `ls-files -s -z` and
   `hash-object` output (`index.rs`); the
   log's arguments and parser and the commit graph layout (`log.rs`,
-  `graph.rs`).
+  `graph.rs`); the status, add, restore, `rm --cached` and diff
+  arguments and the porcelain v2 reader (`status.rs`).
 - `glyph-core`: `diff::lines`, the line diff ([core.md](core.md#diff)).
 - `glyph-editor`: `Document::git_repo`, `git_base` and
   `git_base_generation`; `Editor::set_git_repo` and `set_git_base`
@@ -40,8 +45,11 @@ commit graph ([Log and graph](#log-and-graph)).
   them), `Request::GitDiff` and
   `Editor::set_git_changes`; `stage_text`, `unstage_text` and
   `Request::GitWriteIndex` with its `IndexWrite`.
-- `glyph` (`git.rs`, `git_diff.rs`, `watch.rs`): the runner, the jobs,
-  the per repository refresh state, the diff jobs and the watcher.
+  `git_status.rs`: the status picker's rows, `Request::GitStatus`,
+  `Request::GitStageFiles` and their answers.
+- `glyph` (`git.rs`, `git_diff.rs`, `git_status.rs`, `watch.rs`): the
+  runner, the jobs, the per repository refresh state, the diff jobs,
+  the status and stage jobs and the watcher.
 
 ## Calls
 
@@ -56,7 +64,8 @@ cannot make the user's own `git` fail), `GIT_TERMINAL_PROMPT=0`,
 hook cannot point it at another repository. Calls that write the index
 (`Runner::write`, [Staging](#staging)) leave out `GIT_OPTIONAL_LOCKS`:
 they take `index.lock` as any `git add` does. Stdin is null except for
-the batch-check and `hash-object`. A call has 5 s; then its group is killed and the
+the batch-check, `hash-object` and the status picker's path
+lists (`--pathspec-from-file=-`). A call has 5 s; then its group is killed and the
 refresh is lost (logged at `warn`).
 
 - **Discovery**, per document when it opens or its path changes (`:write
@@ -246,6 +255,76 @@ number of hunks is one blob. `Scope::Text`, no default key.
 - **After**: the same job reads the document's base with a refresh
   number of its own, applied with the message, so the next command
   builds on the new index; a failed read refreshes the repository.
+
+### Status picker
+
+Change [067](../plans/changes/067-git-status-picker.md), experiment
+`git`. `exp_git_status` (`Scope::Global`, no default key) reads the
+status of the repository of the focused document, else of the working
+directory (`Request::GitStatus { seq, at, glob }`, a blocking job), and
+opens `PickerKind::GitStatus { root }` over its rows; outside a
+repository it says `not a git repository`, with nothing changed `no
+changes` and opens nothing. Only the newest read's answer
+(`Editor::git_status_result`) is taken.
+
+- **Read**: `git status --porcelain=v2 -z --branch
+  --untracked-files=all --renames` in the root, a read
+  (`GIT_OPTIONAL_LOCKS=0`). `StatusReader` reads ordinary (`1`),
+  renamed (`2`, the old path in the next field), unmerged (`u`) and
+  untracked (`?`) entries in pieces split anywhere; ignored ones (`!`)
+  are skipped; `# branch.oid (initial)` tells a repository without
+  commits.
+- **Rows**: the index letter, the work tree letter (`M`, `T`, `A`,
+  `D`, `R`, `C`, `U`, `?`, empty for none) and the path relative to the
+  root, a rename as `old → new`; `A` and `?` in `diff-added`, `M`, `R`,
+  `T`, `C` in `diff-changed`, `D` and `U` in `diff-deleted`, an
+  untracked `??` dim. Conflicted first, then staged (an index letter),
+  unstaged and untracked, each by path. Targets are `Target::Path`, so
+  marks and the selection follow a file whatever its letters. A file
+  removed from the index and untracked (`git rm --cached`) is one row,
+  `D?`.
+- **Open** (`ret`, `C-v`, `C-s`, as files): a file gone from the work
+  tree is not opened (`deleted in the work tree`). With `git_diff` on,
+  the views opened show the file's changes (`exp_git_diff_toggle` on),
+  once the document arrives.
+- **Stage** (`A-s`) and **unstage** (`A-u`) apply to the marked rows,
+  else the selected one; `A-a A-s` stages every row shown. The picker
+  stays open; once written the status is read again and the rows
+  replaced, the query, selection and marks kept by path. A file open
+  with unsaved edits stages its text (066's blob write: `ls-files -s`,
+  `hash-object -w --stdin --path`, `update-index --add --cacheinfo`
+  with the entry's mode, stage 2's for a conflict), so staging matches
+  what is shown. The other files go in one call with the paths on stdin
+  (`--pathspec-from-file=- --pathspec-file-nul`): `git add` (changes,
+  deletions, untracked files; a conflicted file is marked resolved);
+  unstaging `git restore --staged` (a rename with its old path; a file
+  not at `HEAD` is dropped from the index), or in a repository without
+  commits `git rm --cached -f --quiet`. When that call fails each file
+  is tried alone, so the message names the one failing: `cannot stage
+  <path>: <first stderr line>`, else `staged N files` (`unstaged …`).
+  Unstaging leaves out untracked files and files without staged
+  changes; a conflicted file is not unstaged (`cannot unstage a
+  conflicted file`). Writes run one at a time, in order; after each
+  the open documents' bases are read again.
+- **Preview**: `Preview::Diff { root, path, old, staged }`, read on the
+  preview worker as `git diff --no-color --no-ext-diff -M [--cached] --
+  <path> [<old>]`: staged when the row has index changes only, else
+  the work tree's; an untracked file previews as a file. At most
+  `PREVIEW_BYTES` (`diff too large to preview`), none `no changes`.
+  Drawn without line numbers, a third from the top at the first hunk:
+  lines before it and `@@` lines dim, `+` lines in `diff-added`, `-`
+  lines in `diff-deleted`. The cache is emptied each time the rows are
+  read again.
+- **Resume and history**: `space .` reads the status again, the kept
+  rows shown until it answers, and puts back query, selection and
+  marks by path; queries are kept as `git-status`.
+- **By glob**: `:exp_git_add <glob>` and `:exp_git_unstage <glob>` read
+  `git status … -- ':(glob)<glob>'` in the root (`*` within a
+  directory, `**` across) with `GIT_LITERAL_PATHSPECS=0`
+  (`GLOB_ENV`; literal pathspecs take the magic as part of the path),
+  then stage or unstage the matching files as above. `no changed file
+  matches <glob>`; unstaging when none is staged: `no staged file
+  matches <glob>`.
 
 ### Inline changes
 
@@ -462,6 +541,11 @@ fit (175 MiB before).
   equals `HEAD` again, shows no hunk and cannot be unstaged by hunk.
 - A hunk moved through an edit that touches it becomes `Unstaged`
   until the next diff, even when the hunk was staged.
+- The status picker reads the whole status before it opens; a work
+  tree with huge untracked trees can take long and hit the 5 s timeout
+  (`cannot read the git status: git timed out`).
+- Staging many files with an open modified document among them is one
+  `git add` plus one blob write per document.
 - A line diff over lines that repeat for more than 128 lines can place
   a hunk edge other than `git diff` does: the slider stops at the kept
   lines.

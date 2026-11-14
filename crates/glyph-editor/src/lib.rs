@@ -15,6 +15,7 @@ pub mod frecency;
 mod git;
 mod git_diff;
 pub mod git_log;
+mod git_status;
 mod indent;
 mod input;
 mod jump;
@@ -76,6 +77,7 @@ pub use git_log::{
     GIT_LOG, LOG_AHEAD, LOG_BATCH, LOG_NAME, LineInfo, LogBatch, LogRow, LogStart, LogView,
     RefsFor, RefsState, SharedGraph,
 };
+pub use git_status::{GIT, StageFile, StageOutcome, StatusAt};
 pub use glyph_core::diff::LineHunk;
 pub use glyph_git::{
     Commit, Cut as GraphCut, CutKind, Edge, Half, Ref, RefKind, Row as GraphRow, RowKind, RowSet,
@@ -93,9 +95,10 @@ pub use navigate::{GotoKind, Location};
 pub use panel::{Panel, PanelId, PanelKind, PanelList, Row as PanelRow};
 pub use panels::{Focus, PanelSettings};
 pub use picker::{
-    Action, ActionId, Cell, CellChar, CellStyle, Column, CommandEntry, Cut, Item, Items, Marks,
-    PREVIEW_BYTES, PREVIEW_PARSE_BYTES, Picker, PickerId, PickerKind, Preview, PreviewBody,
-    PreviewFile, PreviewPane, RANK_CAP, Ranked, Row, Run, Target, wants_colors,
+    Action, ActionId, Cell, CellChar, CellStyle, Column, CommandEntry, Cut, DiffLine, Item, Items,
+    Marks, PREVIEW_BYTES, PREVIEW_PARSE_BYTES, Picker, PickerId, PickerKind, Preview, PreviewBody,
+    PreviewFile, PreviewPane, RANK_CAP, Ranked, Row, Run, Target, diff_line, first_hunk,
+    wants_colors,
 };
 pub use popup::{
     CompletionSettings, CompletionTrigger, Doc, HoverPopup, MENU_CELLS, MENU_ROWS, Menu, Popups,

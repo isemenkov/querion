@@ -40,7 +40,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 25] = [
+const TYPED: [TypedCommand; 27] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -265,6 +265,24 @@ const TYPED: [TypedCommand; 25] = [
         bang: false,
         delimited: false,
         run: explorer_new,
+    },
+    TypedCommand {
+        name: "exp_git_add",
+        aliases: &[],
+        doc: "Stage the changed files a glob matches from the repository root: * within a directory, ** across.",
+        args: ArgKind::Required("glob"),
+        bang: false,
+        delimited: false,
+        run: crate::git_status::git_add,
+    },
+    TypedCommand {
+        name: "exp_git_unstage",
+        aliases: &[],
+        doc: "Unstage the staged files a glob matches from the repository root: * within a directory, ** across.",
+        args: ArgKind::Required("glob"),
+        bang: false,
+        delimited: false,
+        run: crate::git_status::git_unstage,
     },
 ];
 

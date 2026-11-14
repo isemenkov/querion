@@ -22,6 +22,11 @@ pub enum CellStyle {
     Mark,
     /// A directory's name in the explorer.
     Dir,
+    /// A git change letter: added or untracked, changed, deleted or
+    /// conflicted.
+    Added,
+    Changed,
+    Deleted,
 }
 
 /// One cell of a row; the query matches the `matched` cells.

@@ -38,12 +38,14 @@ pub struct Ranked {
 /// The haystack is the item's matched cells joined by two spaces. The
 /// query is fzf syntax as `nucleo_matcher` parses it: words matched
 /// separately, `'` exact, `^` prefix, `$` suffix, `!` negation; smart
-/// case and smart normalization. Files and projects score with path
-/// bonuses.
+/// case and smart normalization. Files, projects and changed files
+/// score with path bonuses.
 #[must_use]
 pub fn rank(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> Ranked {
     let config = match kind {
-        PickerKind::Files { .. } | PickerKind::Projects => Config::DEFAULT.match_paths(),
+        PickerKind::Files { .. } | PickerKind::Projects | PickerKind::GitStatus { .. } => {
+            Config::DEFAULT.match_paths()
+        }
         PickerKind::Buffers
         | PickerKind::Commands { .. }
         | PickerKind::Jumps

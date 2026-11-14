@@ -12,6 +12,7 @@ mod git_hunks;
 mod git_inline;
 mod git_log;
 mod git_stage;
+mod git_status;
 mod indent;
 mod jumps;
 mod keymap;

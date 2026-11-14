@@ -1,0 +1,653 @@
+//! The git status picker: the repository's changed files, opened,
+//! staged and unstaged from it, and the `:` commands that stage or
+//! unstage the changed files a glob matches.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use glyph_git::{EntryKind, Status, StatusEntry};
+
+use crate::command::{Command, Context, Scope};
+use crate::editor::Editor;
+use crate::error::EditorError;
+use crate::git::Repo;
+use crate::git_diff::file_bytes;
+use crate::picker::{Cell, CellStyle, Item, Items, PickerId, PickerKind, Preview, Target};
+use crate::request::{Place, Request};
+use crate::typed::Line;
+
+/// The experiment of the repository commands.
+pub const GIT: &str = "git";
+
+pub(crate) const BUILTIN: [Command; 1] = [Command {
+    name: "exp_git_status",
+    doc: "List the repository's changed files to open, stage and unstage them.",
+    run: exp_git_status,
+    scope: Scope::Global,
+}];
+
+/// Where to read `git status`: the repository holding `path`, else the
+/// one holding `dir`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusAt {
+    pub path: Option<PathBuf>,
+    pub dir: PathBuf,
+}
+
+/// One file to stage or unstage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageFile {
+    /// Relative to the repository root.
+    pub path: PathBuf,
+    /// The path before a rename, unstaged with it.
+    pub old: Option<PathBuf>,
+    /// The open document's text as the file would hold it, staged in
+    /// place of the file.
+    pub text: Option<Vec<u8>>,
+}
+
+/// How a stage or unstage went.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StageOutcome {
+    pub done: usize,
+    /// The files that failed, relative to the root, with the first line
+    /// git wrote.
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+/// What a status read is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StatusFor {
+    /// Open the picker over the rows.
+    Open,
+    /// Give the open picker `picker` its rows again.
+    Picker(PickerId),
+    /// Stage or unstage the files matching `glob`.
+    Glob { glob: String, unstage: bool },
+}
+
+/// The rows the status picker shows, by absolute path.
+#[derive(Debug, Clone)]
+struct Rows {
+    repo: Repo,
+    head: bool,
+    entries: BTreeMap<PathBuf, StatusEntry>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StatusState {
+    seq: u64,
+    /// The newest read asked for and what it is for.
+    asked: Option<(u64, StatusFor)>,
+    rows: Option<Rows>,
+    /// Files opened from the picker whose view shows their changes once
+    /// they arrive.
+    show_changes: BTreeSet<PathBuf>,
+}
+
+/// The order of a row's group: conflicted, staged, unstaged, untracked.
+fn group(entry: &StatusEntry) -> u8 {
+    match (entry.kind, entry.index) {
+        (EntryKind::Conflicted, _) => 0,
+        (EntryKind::Untracked, _) => 3,
+        (_, Some(_)) => 1,
+        (_, None) => 2,
+    }
+}
+
+fn letter_cell(letter: Option<char>, untracked: bool) -> Cell {
+    let style = match letter {
+        _ if untracked => CellStyle::Dim,
+        Some('A' | '?') => CellStyle::Added,
+        Some('M' | 'R' | 'T' | 'C') => CellStyle::Changed,
+        Some('D' | 'U') => CellStyle::Deleted,
+        _ => CellStyle::Normal,
+    };
+    Cell::styled(letter.map(String::from).unwrap_or_default(), style)
+}
+
+/// The path shown: relative to the root, a rename as `old → new`.
+fn shown_path(entry: &StatusEntry) -> String {
+    let new = entry.path.to_string_lossy();
+    match &entry.old {
+        Some(old) => format!("{} → {new}", old.to_string_lossy()),
+        None => new.into_owned(),
+    }
+}
+
+/// Whether the work tree has no file at the entry's path.
+fn deleted(entry: &StatusEntry) -> bool {
+    entry.worktree == Some('D') || (entry.index == Some('D') && entry.worktree.is_none())
+}
+
+/// Whether the entry has changes in the index to unstage.
+fn staged(entry: &StatusEntry) -> bool {
+    entry.kind != EntryKind::Untracked && entry.index.is_some()
+}
+
+/// The entries of `status` by absolute path; a file both deleted in the
+/// index and untracked, as `git rm --cached` leaves it, is one row.
+fn by_path(root: &Path, status: Status) -> BTreeMap<PathBuf, StatusEntry> {
+    let mut entries: BTreeMap<PathBuf, StatusEntry> = BTreeMap::new();
+    for entry in status.entries {
+        let path = root.join(&entry.path);
+        match entries.get_mut(&path) {
+            Some(kept) if entry.kind == EntryKind::Untracked => kept.worktree = Some('?'),
+            Some(kept) if kept.kind == EntryKind::Untracked => {
+                let mut entry = entry;
+                entry.worktree = Some('?');
+                *kept = entry;
+            }
+            _ => {
+                entries.insert(path, entry);
+            }
+        }
+    }
+    entries
+}
+
+fn items(entries: &BTreeMap<PathBuf, StatusEntry>) -> Items {
+    let mut rows: Vec<(&PathBuf, &StatusEntry)> = entries.iter().collect();
+    rows.sort_by(|(_, x), (_, y)| (group(x), &x.path).cmp(&(group(y), &y.path)));
+    rows.into_iter()
+        .map(|(path, entry)| {
+            let untracked = entry.kind == EntryKind::Untracked;
+            Item::new(
+                [
+                    letter_cell(entry.index, untracked),
+                    letter_cell(entry.worktree, untracked),
+                    Cell::matched(shown_path(entry)),
+                ],
+                Target::Path(path.clone()),
+            )
+        })
+        .collect()
+}
+
+impl Editor {
+    fn ask_status(&mut self, at: StatusAt, glob: Option<String>, purpose: StatusFor) {
+        self.git_status.seq += 1;
+        let seq = self.git_status.seq;
+        self.git_status.asked = Some((seq, purpose));
+        self.requests.push(Request::GitStatus { seq, at, glob });
+    }
+
+    /// The repository of the focused document, else of the working
+    /// directory.
+    fn status_at(&self) -> StatusAt {
+        StatusAt {
+            path: self.focused_document().path().map(Path::to_path_buf),
+            dir: self.working_dir.clone(),
+        }
+    }
+
+    /// `exp_git_status`: opens the picker once the status is read.
+    pub(crate) fn git_status_picker(&mut self) {
+        let at = self.status_at();
+        self.ask_status(at, None, StatusFor::Open);
+    }
+
+    /// Reads the status again for the open picker `picker` of `root`.
+    pub(crate) fn refresh_git_status(&mut self, picker: PickerId, root: &Path) {
+        let at = StatusAt {
+            path: None,
+            dir: root.to_path_buf(),
+        };
+        self.ask_status(at, None, StatusFor::Picker(picker));
+    }
+
+    /// Opens the status picker again with `items` until the status is
+    /// read anew.
+    pub(crate) fn resume_git_status(&mut self, root: &Path, items: Items) -> Option<PickerId> {
+        let kind = PickerKind::GitStatus {
+            root: root.to_path_buf(),
+        };
+        let id = self.open_picker(kind, items, true)?;
+        if let Some(picker) = &mut self.picker {
+            picker.replace_on_next_chunk();
+        }
+        self.refresh_git_status(id, root);
+        Some(id)
+    }
+
+    /// The answer to `Request::GitStatus` `seq`: the repository and its
+    /// status, `None` outside one. Dropped unless it is the newest read.
+    /// True when taken.
+    pub fn git_status_result(
+        &mut self,
+        seq: u64,
+        result: Result<Option<(Repo, Status)>, String>,
+    ) -> bool {
+        let purpose = match &self.git_status.asked {
+            Some((asked, purpose)) if *asked == seq => purpose.clone(),
+            _ => return false,
+        };
+        self.git_status.asked = None;
+        let open = match purpose {
+            StatusFor::Picker(id) => self.picker.as_ref().is_some_and(|picker| picker.id() == id),
+            StatusFor::Open | StatusFor::Glob { .. } => true,
+        };
+        if !open {
+            return false;
+        }
+        let (repo, status) = match result {
+            Ok(Some(found)) => found,
+            Ok(None) => {
+                self.stop_status_picker();
+                self.set_message("not a git repository");
+                return true;
+            }
+            Err(message) => {
+                self.stop_status_picker();
+                self.set_message(format!("cannot read the git status: {message}"));
+                return true;
+            }
+        };
+        match purpose {
+            StatusFor::Glob { glob, unstage } => self.stage_glob(&repo, status, &glob, unstage),
+            StatusFor::Open => {
+                if status.entries.is_empty() {
+                    self.set_message("no changes");
+                    return true;
+                }
+                let root = repo.root.clone();
+                self.set_status_rows(repo, status);
+                let items = self.status_items();
+                self.open_picker(PickerKind::GitStatus { root }, items, false);
+            }
+            StatusFor::Picker(_) => {
+                self.set_status_rows(repo, status);
+                let items = self.status_items();
+                self.forget_previews();
+                if let Some(picker) = &mut self.picker {
+                    if picker.walking() {
+                        picker.append(items.iter().cloned().collect(), true);
+                    } else {
+                        picker.replace_items(items);
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// A resumed status picker whose read failed shows what it had.
+    fn stop_status_picker(&mut self) {
+        if let Some(picker) = &mut self.picker
+            && matches!(picker.kind(), PickerKind::GitStatus { .. })
+        {
+            picker.stop_walking();
+        }
+    }
+
+    fn set_status_rows(&mut self, repo: Repo, status: Status) {
+        let head = status.head;
+        let entries = by_path(&repo.root, status);
+        self.git_status.rows = Some(Rows {
+            repo,
+            head,
+            entries,
+        });
+    }
+
+    fn status_items(&self) -> Items {
+        self.git_status
+            .rows
+            .as_ref()
+            .map(|rows| items(&rows.entries))
+            .unwrap_or_default()
+    }
+
+    fn status_entry(&self, path: &Path) -> Option<&StatusEntry> {
+        self.git_status.rows.as_ref()?.entries.get(path)
+    }
+
+    /// The preview of a status row: its diff, the file for an untracked
+    /// one.
+    pub(crate) fn status_preview(&self, root: &Path, target: &Target) -> Option<Preview> {
+        let Target::Path(path) = target else {
+            return None;
+        };
+        let entry = self.status_entry(path)?;
+        if entry.kind == EntryKind::Untracked {
+            return self.preview_of(target);
+        }
+        Some(Preview::Diff {
+            root: root.to_path_buf(),
+            path: path.clone(),
+            old: entry.old.as_ref().map(|old| root.join(old)),
+            staged: entry.index.is_some() && entry.worktree.is_none(),
+        })
+    }
+
+    /// Opens the status rows `targets` at `place`, the one selected
+    /// first, others as tabs; a file deleted in the work tree is not
+    /// opened. With `git_diff` on, the views show the files' changes.
+    ///
+    /// # Errors
+    ///
+    /// `NoRoom` for a split.
+    pub(crate) fn open_status_rows(
+        &mut self,
+        targets: Vec<Target>,
+        selected: Option<Target>,
+        place: Place,
+    ) -> Result<(), EditorError> {
+        let (gone, targets): (Vec<Target>, Vec<Target>) =
+            targets.into_iter().partition(|target| match target {
+                Target::Path(path) => self.status_entry(path).is_some_and(deleted),
+                _ => true,
+            });
+        if targets.is_empty() {
+            if !gone.is_empty() {
+                self.set_message("deleted in the work tree");
+            }
+            return Ok(());
+        }
+        let first = selected
+            .filter(|target| targets.contains(target))
+            .unwrap_or_else(|| targets[0].clone());
+        let changes = self.experiment(crate::git::GIT_DIFF);
+        self.close_picker();
+        if let Place::Split { axis, .. } = place {
+            if changes {
+                for target in &targets {
+                    self.show_changes_on_open(target);
+                }
+            }
+            self.open_in_splits(targets, axis);
+        } else {
+            if changes {
+                self.show_changes_on_open(&first);
+            }
+            let rest: Vec<Target> = targets.into_iter().filter(|t| *t != first).collect();
+            self.open_target(first, place)?;
+            for target in rest {
+                self.open_target(target, Place::Tab)?;
+            }
+        }
+        if !gone.is_empty() {
+            self.set_message("deleted in the work tree");
+        }
+        self.scroll_to_cursor(self.focused);
+        Ok(())
+    }
+
+    fn show_changes_on_open(&mut self, target: &Target) {
+        if let Target::Path(path) = target {
+            self.git_status.show_changes.insert(path.clone());
+        }
+    }
+
+    /// After document `id` at `path` was shown at `place`: its view shows
+    /// the changes when it was opened from the status picker. True when
+    /// it does.
+    pub(crate) fn show_status_changes(&mut self, path: &Path, place: Place) -> bool {
+        if !self.git_status.show_changes.remove(path)
+            || !matches!(place, Place::Focused | Place::Split { .. })
+        {
+            return false;
+        }
+        let focused = self.focused;
+        let shows = self
+            .views
+            .get(&focused)
+            .is_some_and(|view| self.document_at(path) == Some(view.document));
+        if !shows {
+            return false;
+        }
+        if let Some(view) = self.views.get_mut(&focused) {
+            view.changes_shown = true;
+        }
+        self.sync_change_blocks();
+        true
+    }
+
+    /// Stages, or unstages, the status rows `targets`.
+    pub(crate) fn stage_rows(&mut self, targets: &[Target], unstage: bool) {
+        let Some(rows) = &self.git_status.rows else {
+            return;
+        };
+        let entries: Vec<StatusEntry> = targets
+            .iter()
+            .filter_map(|target| match target {
+                Target::Path(path) => rows.entries.get(path).cloned(),
+                _ => None,
+            })
+            .collect();
+        let (repo, head) = (rows.repo.clone(), rows.head);
+        self.write_stage(&repo, head, &entries, unstage, None);
+    }
+
+    /// The status of the files `glob` matches, read for
+    /// `:exp_git_add` and `:exp_git_unstage`.
+    pub(crate) fn stage_by_glob(&mut self, glob: &str, unstage: bool) {
+        let at = self.status_at();
+        let purpose = StatusFor::Glob {
+            glob: glob.to_owned(),
+            unstage,
+        };
+        self.ask_status(at, Some(glob.to_owned()), purpose);
+    }
+
+    fn stage_glob(&mut self, repo: &Repo, status: Status, glob: &str, unstage: bool) {
+        let head = status.head;
+        let entries: Vec<StatusEntry> = by_path(&repo.root, status).into_values().collect();
+        self.write_stage(repo, head, &entries, unstage, Some(glob));
+    }
+
+    /// Asks to stage, or unstage, `entries`: an open document with
+    /// unsaved edits stages its text; only staged files unstage, and a
+    /// conflicted one does not.
+    fn write_stage(
+        &mut self,
+        repo: &Repo,
+        head: bool,
+        entries: &[StatusEntry],
+        unstage: bool,
+        glob: Option<&str>,
+    ) {
+        let mut conflicted = 0;
+        let mut files = Vec::new();
+        for entry in entries {
+            if unstage && entry.kind == EntryKind::Conflicted {
+                conflicted += 1;
+                continue;
+            }
+            if unstage && !staged(entry) {
+                continue;
+            }
+            let text = (!unstage)
+                .then(|| self.document_at(&repo.root.join(&entry.path)))
+                .flatten()
+                .and_then(|id| self.documents.get(&id))
+                .filter(|doc| doc.is_modified())
+                .map(|doc| file_bytes(doc.text(), doc.encoding()));
+            files.push(StageFile {
+                path: entry.path.clone(),
+                old: entry.old.clone().filter(|_| unstage),
+                text,
+            });
+        }
+        if files.is_empty() {
+            let message = match glob {
+                Some(glob) if entries.is_empty() => format!("no changed file matches {glob}"),
+                Some(glob) if unstage && conflicted == 0 => {
+                    format!("no staged file matches {glob}")
+                }
+                _ if conflicted > 0 => "cannot unstage a conflicted file".to_owned(),
+                _ if unstage => "nothing to unstage".to_owned(),
+                _ => "nothing to stage".to_owned(),
+            };
+            self.set_message(message);
+            return;
+        }
+        self.requests.push(Request::GitStageFiles {
+            repo: repo.clone(),
+            head,
+            unstage,
+            files,
+        });
+    }
+
+    /// The answer to `Request::GitStageFiles`: says how it went and reads
+    /// the status again for an open status picker.
+    pub fn git_files_staged(&mut self, unstage: bool, outcome: &StageOutcome) {
+        let verb = if unstage { "unstage" } else { "stage" };
+        let message = if let Some((path, why)) = outcome.failed.first() {
+            let more = match outcome.failed.len() {
+                1 => String::new(),
+                n => format!(" ({} more failed)", n - 1),
+            };
+            format!("cannot {verb} {}: {why}{more}", path.display())
+        } else {
+            let noun = if outcome.done == 1 { "file" } else { "files" };
+            format!("{verb}d {} {noun}", outcome.done)
+        };
+        self.set_message(message);
+        if let Some(picker) = &self.picker
+            && let PickerKind::GitStatus { root } = picker.kind()
+        {
+            let (id, root) = (picker.id(), root.clone());
+            self.refresh_git_status(id, &root);
+        }
+    }
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn exp_git_status(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().git_status_picker();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+pub(crate) fn git_add(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+    let glob = line.argument.unwrap_or_default();
+    ctx.editor_mut().stage_by_glob(glob, false);
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+pub(crate) fn git_unstage(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+    let glob = line.argument.unwrap_or_default();
+    ctx.editor_mut().stage_by_glob(glob, true);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(
+        kind: EntryKind,
+        index: Option<char>,
+        worktree: Option<char>,
+        path: &str,
+    ) -> StatusEntry {
+        StatusEntry {
+            kind,
+            index,
+            worktree,
+            path: PathBuf::from(path),
+            old: None,
+        }
+    }
+
+    #[test]
+    fn rows_go_conflicted_staged_unstaged_untracked_each_by_path() {
+        let status = Status {
+            head: true,
+            entries: vec![
+                entry(EntryKind::Untracked, Some('?'), Some('?'), "a-new"),
+                entry(EntryKind::Changed, None, Some('M'), "b"),
+                entry(EntryKind::Changed, Some('M'), Some('M'), "c"),
+                entry(EntryKind::Conflicted, Some('U'), Some('U'), "d"),
+                entry(EntryKind::Changed, Some('A'), None, "a"),
+                entry(EntryKind::Changed, None, Some('D'), "a-gone"),
+            ],
+        };
+        let items = items(&by_path(Path::new("/r"), status));
+        let labels: Vec<String> = items.iter().map(Item::label).collect();
+        assert_eq!(
+            labels,
+            [
+                "U  U  d",
+                "A  a",
+                "M  M  c",
+                "D  a-gone",
+                "M  b",
+                "?  ?  a-new"
+            ]
+        );
+        let styles: Vec<(CellStyle, CellStyle)> = items
+            .iter()
+            .map(|item| (item.cells[0].style, item.cells[1].style))
+            .collect();
+        assert_eq!(
+            styles,
+            [
+                (CellStyle::Deleted, CellStyle::Deleted),
+                (CellStyle::Added, CellStyle::Normal),
+                (CellStyle::Changed, CellStyle::Changed),
+                (CellStyle::Normal, CellStyle::Deleted),
+                (CellStyle::Normal, CellStyle::Changed),
+                (CellStyle::Dim, CellStyle::Dim),
+            ]
+        );
+        assert!(
+            items
+                .iter()
+                .all(|item| !item.cells[0].matched && item.cells[2].matched)
+        );
+        assert_eq!(
+            items.get(0).map(|item| &item.target),
+            Some(&Target::Path(PathBuf::from("/r/d")))
+        );
+    }
+
+    #[test]
+    fn a_rename_shows_both_paths_and_an_index_removal_joins_its_untracked_file() {
+        let mut renamed = entry(EntryKind::Renamed, Some('R'), None, "new");
+        renamed.old = Some(PathBuf::from("old"));
+        assert_eq!(shown_path(&renamed), "old → new");
+        let status = Status {
+            head: true,
+            entries: vec![
+                entry(EntryKind::Changed, Some('D'), None, "kept"),
+                entry(EntryKind::Untracked, Some('?'), Some('?'), "kept"),
+            ],
+        };
+        let rows = by_path(Path::new("/r"), status);
+        let kept = rows.get(Path::new("/r/kept"));
+        assert_eq!(
+            kept.map(|e| (e.index, e.worktree)),
+            Some((Some('D'), Some('?')))
+        );
+        assert!(kept.is_some_and(|e| !deleted(e) && staged(e)));
+    }
+
+    #[test]
+    fn deleted_and_staged_follow_the_letters() {
+        assert!(deleted(&entry(EntryKind::Changed, None, Some('D'), "a")));
+        assert!(deleted(&entry(EntryKind::Changed, Some('D'), None, "a")));
+        assert!(!deleted(&entry(
+            EntryKind::Changed,
+            Some('M'),
+            Some('M'),
+            "a"
+        )));
+        assert!(!staged(&entry(
+            EntryKind::Untracked,
+            Some('?'),
+            Some('?'),
+            "a"
+        )));
+        assert!(!staged(&entry(EntryKind::Changed, None, Some('M'), "a")));
+        assert!(staged(&entry(
+            EntryKind::Changed,
+            Some('A'),
+            Some('M'),
+            "a"
+        )));
+    }
+}
