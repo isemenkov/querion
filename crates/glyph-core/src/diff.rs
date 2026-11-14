@@ -31,35 +31,43 @@ pub fn diff(old: &str, new: &str) -> ChangeSet {
         .algorithm(Algorithm::Myers)
         .deadline(deadline)
         .diff_lines(old, new);
-    let old_lines = lines.old_slices();
-    let new_lines = lines.new_slices();
-    let mut starts = Vec::with_capacity(old_lines.len() + 1);
-    let mut at = 0;
-    starts.push(0);
-    for line in old_lines {
-        at += line.chars().count();
-        starts.push(at);
-    }
+    let (old_lines, new_lines) = (lines.old_lookup(), lines.new_lookup());
+    let starts = char_starts(lines.iter_old_slices(), lines.old_len());
+    let at = starts[lines.old_len()];
     let mut edits = Vec::new();
-    let mut cursor = 0;
     for op in lines.ops() {
         let (tag, old_range, new_range) = op.as_tag_tuple();
-        let old_range = old_range_at(tag, old_range, &mut cursor);
         if tag == DiffTag::Equal {
             continue;
         }
         let from = starts[old_range.start];
         let to = starts[old_range.end];
-        let inserted = new_lines[new_range.clone()].concat();
+        let inserted = concat(new_lines, new_range.clone());
         let short = old_range.len().max(new_range.len()) <= CHAR_DIFF_LINES;
         if tag == DiffTag::Replace && short {
-            let removed = old_lines[old_range].concat();
+            let removed = concat(old_lines, old_range);
             edits.extend(char_edits(&removed, &inserted, from, deadline));
         } else {
             edits.push(Edit::replace(from, to, inserted));
         }
     }
     ChangeSet::from_edits(at, edits).unwrap_or_else(|_| unreachable!("diff edits are in order"))
+}
+
+/// The char offset of each slice and of the end.
+fn char_starts<'a>(slices: impl Iterator<Item = &'a str>, len: usize) -> Vec<usize> {
+    let mut at = 0;
+    let mut starts = Vec::with_capacity(len + 1);
+    starts.push(0);
+    for slice in slices {
+        at += slice.chars().count();
+        starts.push(at);
+    }
+    starts
+}
+
+fn concat(slices: &impl ops::Index<usize, Output = str>, range: ops::Range<usize>) -> String {
+    range.map(|index| &slices[index]).collect()
 }
 
 /// Equal lines kept around the changed part of two texts, so hunk edges
@@ -217,19 +225,17 @@ fn char_edits(old: &str, new: &str, offset: usize, deadline: Instant) -> Vec<Edi
         .algorithm(Algorithm::Myers)
         .deadline(deadline)
         .diff_chars(old, new);
-    let new_chars = chars.new_slices();
-    let mut cursor = 0;
+    let new_chars = chars.new_lookup();
     chars
         .ops()
         .iter()
         .filter_map(|op| {
             let (tag, old_range, new_range) = op.as_tag_tuple();
-            let old_range = old_range_at(tag, old_range, &mut cursor);
             (tag != DiffTag::Equal).then(|| {
                 Edit::replace(
                     offset + old_range.start,
                     offset + old_range.end,
-                    new_chars[new_range].concat(),
+                    concat(new_chars, new_range),
                 )
             })
         })
@@ -250,22 +256,11 @@ pub fn words(
         .algorithm(Algorithm::Myers)
         .deadline(deadline)
         .diff_words(old, new);
-    let starts = |slices: &[&str]| -> Vec<usize> {
-        let mut at = 0;
-        let mut starts = Vec::with_capacity(slices.len() + 1);
-        starts.push(0);
-        for slice in slices {
-            at += slice.chars().count();
-            starts.push(at);
-        }
-        starts
-    };
-    let (old_at, new_at) = (starts(diff.old_slices()), starts(diff.new_slices()));
+    let old_at = char_starts(diff.iter_old_slices(), diff.old_len());
+    let new_at = char_starts(diff.iter_new_slices(), diff.new_len());
     let (mut removed, mut inserted) = (Vec::new(), Vec::new());
-    let mut cursor = 0;
     for op in diff.ops() {
         let (tag, old_range, new_range) = op.as_tag_tuple();
-        let old_range = old_range_at(tag, old_range, &mut cursor);
         if matches!(tag, DiffTag::Delete | DiffTag::Replace) {
             join(&mut removed, old_at[old_range.start]..old_at[old_range.end]);
         }
@@ -287,19 +282,6 @@ fn join(runs: &mut Vec<ops::Range<usize>>, run: ops::Range<usize>) {
         Some(last) if last.end == run.start => last.end = run.end,
         _ => runs.push(run),
     }
-}
-
-/// An op's range in the old text, moving `cursor` past it. similar
-/// 2.7.0's Myers gives an insert after an equal run a wrong old index, so
-/// an insert is placed at the end of the op before it.
-fn old_range_at(tag: DiffTag, range: ops::Range<usize>, cursor: &mut usize) -> ops::Range<usize> {
-    let range = if tag == DiffTag::Insert {
-        *cursor..*cursor
-    } else {
-        range
-    };
-    *cursor = range.end;
-    range
 }
 
 #[cfg(test)]
@@ -369,6 +351,48 @@ mod tests {
         assert_eq!(word_runs("same", "same"), (vec![], vec![]));
         assert_eq!(word_runs("", "new"), (vec![], vec![(0, 3)]));
         assert_eq!(word_runs("é ü", "é ö"), (vec![(2, 3)], vec![(2, 3)]));
+    }
+
+    fn assert_contiguous(diff: &TextDiff<'_, '_, str>) -> Result<(), String> {
+        let (mut old_at, mut new_at) = (0, 0);
+        for op in diff.ops() {
+            let (tag, old_range, new_range) = op.as_tag_tuple();
+            if old_range.start != old_at || new_range.start != new_at {
+                return Err(format!(
+                    "{tag:?} {old_range:?} {new_range:?} after {old_at}, {new_at}"
+                ));
+            }
+            (old_at, new_at) = (old_range.end, new_range.end);
+        }
+        if (old_at, new_at) == (diff.old_len(), diff.new_len()) {
+            Ok(())
+        } else {
+            Err(format!("ops end at {old_at}, {new_at}"))
+        }
+    }
+
+    fn assert_ops_contiguous(old: &str, new: &str) -> Result<(), String> {
+        let mut config = TextDiff::configure();
+        config.algorithm(Algorithm::Myers);
+        assert_contiguous(&config.diff_lines(old, new))?;
+        assert_contiguous(&config.diff_chars(old, new))?;
+        assert_contiguous(&config.diff_words(old, new))
+    }
+
+    #[test]
+    fn ops_start_where_the_op_before_ends() {
+        for (old, new) in [
+            (" \nb\n", "b\n\n\n\n\né\n \n a\né\nb\n"),
+            ("é\n\n\né", "\n\n\néé"),
+            ("a\naé", "\n\n"),
+            ("\na ", "é\nbb\n"),
+        ] {
+            assert_eq!(
+                assert_ops_contiguous(old, new),
+                Ok(()),
+                "{old:?} -> {new:?}"
+            );
+        }
     }
 
     #[test]
@@ -552,6 +576,14 @@ mod tests {
             }
             rebuilt.extend_from_slice(&base_lines[at..]);
             prop_assert_eq!(rebuilt, current_lines);
+        }
+
+        #[test]
+        fn ops_of_any_texts_are_contiguous(
+            old in "[ab \\n\\ré]{0,40}",
+            new in "[ab \\n\\ré]{0,40}",
+        ) {
+            prop_assert_eq!(assert_ops_contiguous(&old, &new), Ok(()));
         }
 
         #[test]

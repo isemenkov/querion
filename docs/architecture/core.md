@@ -66,10 +66,12 @@ their text and the undo step is small. `similar` (Myers) compares lines
 first; each changed run of at most `CHAR_DIFF_LINES` (200) lines is
 compared again by chars, a longer one replaced whole. `DIFF_DEADLINE`
 (500 ms) caps the work, after which the runs found so far are replaced
-whole. `similar` 2.7.0 gives an insert after an equal run a wrong old
-index, so ops are placed by the end of the op before. Property test:
-the old text with the changes is the new one. A 10 000-line file with
-100 changed lines diffs in about 5 ms (`glyph-bench`, `navigation`).
+whole. `similar` 3.2.1 (change
+[108](../plans/changes/108-similar-3.md)) gives ops that each start
+where the one before ends, in line, char and word diffs; 2.7.0 did not,
+and a property test now holds that. Property test: the old text with
+the changes is the new one. A 10 000-line file with 100 changed lines
+diffs in about 3.4 ms (`glyph-bench`, `navigation`; 4.9 ms on 2.7.0).
 
 `diff::lines(base, current) -> Vec<LineHunk>` (change
 [060](../plans/changes/060-diff-hunks.md)): the changed lines of the

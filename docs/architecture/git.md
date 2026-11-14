@@ -687,6 +687,11 @@ without that, the 256 MiB text against itself took 13 s. The worst
 case holds one worker for seconds while the hunks moved through edits
 stay shown, so there is no size cap.
 
+`words_1000_lines` (2026-11-14): `diff::words` of 1000 line pairs of
+about 80 chars with three words changed each takes about 3.5 ms
+(`similar` 3.2.1; 3.6 ms on 2.7.0), so the at most 50 line pairs of a
+hunk take well under a millisecond.
+
 ## Watcher
 
 One inotify instance (`rustix::fs::inotify`), read as `smol::Async` on

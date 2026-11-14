@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.21] - 2026-11-14 (untagged)
+
+### Changed
+
+- Formatting results are diffed about 1.4x faster (`similar` 3.2.1:
+  3.4 ms instead of 4.9 ms for 100 changed lines in 10 000); the
+  changed words of git hunks take about as long as before.
+
 ## [0.5.20] - 2026-11-14 (untagged)
 
 ### Fixed

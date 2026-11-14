@@ -1,16 +1,18 @@
 //! The line diff of the git signs on generated Rust-like text of 1 MiB
 //! and 256 MiB (the whole-file limit): one changed line, every tenth
-//! line changed and every 37th removed, and no change.
+//! line changed and every 37th removed, and no change; and the changed
+//! words of 1000 line pairs with a few words changed each.
 
 #![allow(clippy::expect_used)]
 
 use std::fmt::Write as _;
 use std::hint::black_box;
 use std::sync::LazyLock;
+use std::time::Instant;
 
 use divan::Bencher;
 use glyph_core::Rope;
-use glyph_core::diff::lines;
+use glyph_core::diff::{DIFF_DEADLINE, lines, words};
 
 const MIB: usize = 1024 * 1024;
 
@@ -22,6 +24,7 @@ struct Texts {
 
 static SMALL: LazyLock<Texts> = LazyLock::new(|| texts(MIB));
 static LARGE: LazyLock<Texts> = LazyLock::new(|| texts(256 * MIB));
+static LINE_PAIRS: LazyLock<Vec<(String, String)>> = LazyLock::new(|| line_pairs(1000));
 
 fn main() {
     divan::main();
@@ -52,6 +55,20 @@ fn texts(size: usize) -> Texts {
         one: Rope::from_str(&one),
         many: Rope::from_str(&many),
     }
+}
+
+fn line_pairs(count: u64) -> Vec<(String, String)> {
+    (0..count)
+        .map(|n| {
+            let old = format!(
+                "        let value_{n} = compute(first_{n}, second, third.field_{n}) + offset * {n};"
+            );
+            let new = format!(
+                "        let value_{n} = compute(first_{n}, other, third.name_{n}) - offset * {n};"
+            );
+            (old, new)
+        })
+        .collect()
 }
 
 fn run(bencher: Bencher, texts: &'static LazyLock<Texts>, pick: fn(&Texts) -> &Rope) {
@@ -87,4 +104,15 @@ fn many_changes_256mib(bencher: Bencher) {
 #[divan::bench(sample_count = 3, sample_size = 1)]
 fn same_256mib(bencher: Bencher) {
     run(bencher, &LARGE, |texts| &texts.base);
+}
+
+#[divan::bench]
+fn words_1000_lines(bencher: Bencher) {
+    let pairs = &*LINE_PAIRS;
+    bencher.bench(|| {
+        let deadline = Instant::now() + DIFF_DEADLINE;
+        for (old, new) in pairs {
+            black_box(words(old, new, deadline));
+        }
+    });
 }
