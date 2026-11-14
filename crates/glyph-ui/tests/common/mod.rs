@@ -8,8 +8,8 @@ use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
 use glyph_editor::DockSide;
 use glyph_editor::{
-    Changes, Editor, FileText, GIT_DIFF, HIT_CAP, Hunk, KeyPress, Keymap, Mode, Place,
-    RecentProjects, Request, ViewId,
+    Block, BlockSource, Changes, Editor, FileText, GIT_DIFF, HIT_CAP, Hunk, KeyPress, Keymap, Mode,
+    Place, RecentProjects, Request, ViewId,
 };
 use glyph_render::{ImageId, Quad, Rect, Rgba, Scene, Shape, ShapedLine, TextSettings, TextSystem};
 use glyph_ui::{
@@ -250,6 +250,16 @@ impl Case {
         self
     }
 
+    /// Gives the focused view `blocks` from the test source.
+    pub(crate) fn blocks(mut self, blocks: Vec<Block>) -> Self {
+        let view = self.editor.focused();
+        assert_eq!(
+            self.editor.set_blocks(view, BlockSource::Test, blocks),
+            Ok(())
+        );
+        self
+    }
+
     pub(crate) fn mode(mut self, mode: Mode) -> Self {
         self.editor.set_mode(mode);
         self
@@ -355,8 +365,15 @@ impl Case {
 
     pub(crate) fn snapshot(&mut self, cursor_visible: bool) -> String {
         let scene = self.scene(cursor_visible);
-        let top = self.editor.focused_view().top();
-        format!("view top {top}\n{}", dump(&scene, &self.text))
+        let view = self.editor.focused_view();
+        let top = view.top();
+        let anchor = view.anchor();
+        let head = if view.rows().is_empty() {
+            format!("view top {top}")
+        } else {
+            format!("view top {top} skip {}", anchor.skip)
+        };
+        format!("{head}\n{}", dump(&scene, &self.text))
     }
 }
 

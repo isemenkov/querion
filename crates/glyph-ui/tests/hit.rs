@@ -6,7 +6,7 @@ use std::time::Instant;
 use common::Case;
 use glyph_core::Selection;
 use glyph_core::grapheme::next_grapheme_boundary;
-use glyph_editor::{Axis, Invocation, Mode};
+use glyph_editor::{Axis, Block, BlockSource, Invocation, Mode, VirtualRow};
 use glyph_render::Rect;
 use glyph_ui::{Bar, Hit, Side};
 
@@ -392,4 +392,73 @@ fn dock_rows_tabs_and_the_edge_band_are_hit_before_the_text() {
         case.hit((first - 0.25, 40.0)),
         Hit::Panel { .. } | Hit::None
     ));
+}
+
+fn with_blocks(text: &str, blocks: &[(usize, usize)]) -> Case {
+    let blocks = blocks
+        .iter()
+        .map(|&(line, n)| Block {
+            line,
+            rows: vec![VirtualRow::default(); n],
+        })
+        .collect();
+    let mut case = Case::new(text, None).blocks(blocks);
+    case.scene(true);
+    case
+}
+
+#[test]
+fn virtual_rows_hit_as_their_block_and_drag_to_its_line_start() {
+    let case = with_blocks("one\ntwo\nthree", &[(1, 2), (3, 1)]);
+    let view = case.editor.focused();
+    let area = case.text_area(view);
+    let row = |n: f32| area.y + 4.0 + 20.0 * n + 10.0;
+    let x = area.x + 1.0;
+    assert_eq!(case.hit((x, row(0.0))), Hit::Text { view, pos: 0 });
+    for (n, index) in [(1.0, 0), (2.0, 1)] {
+        assert_eq!(
+            case.hit((x, row(n))),
+            Hit::Virtual {
+                view,
+                line: 1,
+                index
+            }
+        );
+        assert_eq!(case.text_at(view, (x + 50.0, row(n))), Some(4));
+    }
+    assert_eq!(case.hit((x, row(3.0))), Hit::Text { view, pos: 4 });
+    assert_eq!(case.hit((x, row(4.0))), Hit::Text { view, pos: 8 });
+    assert_eq!(
+        case.hit((x, row(5.0))),
+        Hit::Virtual {
+            view,
+            line: 3,
+            index: 0
+        }
+    );
+    assert_eq!(case.text_at(view, (x, row(5.0))), Some(13));
+    assert_eq!(case.hit((x, row(6.0))), Hit::Text { view, pos: 13 });
+    assert_eq!(
+        case.hit((5.0, row(2.0))),
+        Hit::Virtual {
+            view,
+            line: 1,
+            index: 1
+        }
+    );
+    assert_eq!(case.hit((5.0, row(3.0))), Hit::Gutter { view, line: 1 });
+}
+
+#[test]
+fn new_blocks_make_the_drawn_pane_stale() {
+    let mut case = with_blocks("one\ntwo", &[(1, 1)]);
+    let view = case.editor.focused();
+    let area = case.text_area(view);
+    let point = (area.x + 1.0, area.y + 14.0);
+    assert_eq!(case.hit(point), Hit::Text { view, pos: 0 });
+    assert_eq!(
+        case.editor.set_blocks(view, BlockSource::Test, Vec::new()),
+        Ok(())
+    );
+    assert_eq!(case.hit(point), Hit::None);
 }

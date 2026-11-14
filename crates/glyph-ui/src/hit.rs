@@ -16,6 +16,13 @@ pub enum Hit {
         view: ViewId,
         line: usize,
     },
+    /// Row `index` of the blocks above `line` in the view's text or
+    /// gutter; `line` is the line count after the last line.
+    Virtual {
+        view: ViewId,
+        line: usize,
+        index: usize,
+    },
     Scrollbar {
         view: ViewId,
         part: Bar,

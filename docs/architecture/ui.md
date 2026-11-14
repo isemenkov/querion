@@ -210,6 +210,23 @@ pane and status bar before, in one layer. The picker overlay is
 centered over the whole fill area, status lines included. Each pane
 shapes its own visible lines.
 
+Since change [064](../plans/changes/064-virtual-rows.md) a pane draws
+the view's rows from its first shown row (`pane::Screen` over the
+view's `RowMap`, [editing-model.md](editing-model.md#editor-state)):
+line rows as before, virtual rows with their text and spans in their
+roles' colors (`popup::role_color`), pushed among the lines with
+`Lines::push_colored` so they are shaped and cached like lines and
+drawn in the same text run. A virtual row with a background role gets
+a full-width quad in `under` in that role's color at a quarter of its
+alpha. Selections, search hits, diagnostics, the current line and
+cursors draw only on line rows. Without blocks every quad and run is
+the one before.
+
+Scrolling a 100 000-line file one wheel notch (3 rows) and building
+the 4K frame (`glyph-bench` `virtual_rows::scroll_frame_4k`, CPU only)
+took 581.5 µs median without blocks and 592.6 µs with 10 000 blocks
+of two rows each (2026-11-14).
+
 ### Gutter
 
 `Gutter::new(view, focused)` (change
@@ -247,6 +264,11 @@ alpha when partly staged, a 1 px outline when staged. Marks are
 clipped to the gutter, so a hunk starting above the view shows no top
 edge. With `line-numbers = "off"` the column follows the sign cell;
 with the experiment off there is no column and nothing moves.
+Virtual rows (change 064) have no number and no sign; a run of
+numbers breaks around them, so each number sits at its line's row. A
+hunk's mark covers the blocks between its lines and ends above the
+block of the line after it; a deletion's mark sits above the block
+on its boundary.
 
 ### Git log
 
@@ -279,7 +301,9 @@ history with badges, a fork and merge, the dimmed ancestry, a cut and
 Drawn by `Panes` over the right edge of each text area (change 046),
 in the layer's `over` quads, taking no column: 6 px wide, 2 px from the
 edge, no track, only when the document has more lines than the view
-rows and the view has at least two rows. With `total = max(lines, top
+rows and the view has at least two rows. Since change 064 `lines` and
+`top` below are rows of the view, its blocks counted, and a tick sits
+at its line's row. With `total = max(lines, top
 + rows)` the thumb is `max(rows / total × height, 2 × line height)`
 tall, capped to the area, its top at `top / (total − rows)` of the
 free height (`scrollbar::thumb`); `scrollbar-focused` in the focused
@@ -291,7 +315,7 @@ kind's color, a hunk ticking every pixel row its lines fall on (change
 061); hits only for the view's document and not while they
 are provisional. The tick list is built once per (view, document
 version, `Hits::serial()`, `Document::git_changes_serial()` with the
-experiment on, total, height) and kept in `Panes`'
+experiment on, blocks generation, total, height) and kept in `Panes`'
 `TickCache`, so a large hit set costs one pass, not one per frame.
 A press on the bar (the 6 px bar with its 2 px margin on each side,
 over the text's height) is `Bar::Thumb { grab }` on the thumb, else
@@ -496,10 +520,14 @@ it costs no shaping and lands on the pixels shown.
   line's end right of its text, the text's end below its last line,
   the 4 px top padding counted to the first row), the gutter
   (`Hit::Gutter { view, line }`), the status line (`Hit::Status`); a
-  separator or empty space is `Hit::None`. A pane whose view changed
-  document, version or top line since it was drawn answers
-  `Hit::None`, so a press between an edit and the next frame is
-  dropped, not mapped through old rows.
+  separator or empty space is `Hit::None`. A virtual row (change 064)
+  in the text or the gutter is `Hit::Virtual { view, line, index }`;
+  a click there puts the cursor at the start of `line` (the text's
+  end after the last line), and a drag over it counts as that point.
+  A pane whose view changed document, version, `Top` or blocks
+  generation since it was drawn answers `Hit::None`, so a press
+  between an edit and the next frame is dropped, not mapped through
+  old rows.
 - `TabBar`: the tab or `…` under the x, else `Hit::None`.
 - `DockPane` (change 080), asked before the panes: `Hit::DockEdge {
   side }` over a 6 px band centred on the separator (the 1 px line is
@@ -513,7 +541,7 @@ For a drag the binary asks again with the view it pressed on:
 `Compositor::text_at(view, point)` moves the point inside that view's
 text area first (`None` when stale), `text_area(view)` tells how far
 past its top or bottom the pointer is (autoscroll), and
-`scrollbar_top(view, y, grab)` maps a thumb drag to a top line. A hit
+`scrollbar_top(view, y, grab)` maps a thumb drag to a top row. A hit
 over a 4K frame of two panes costs about 6 µs (`glyph-bench`
 `typing::hit_4k`, eleven points in 66 µs).
 

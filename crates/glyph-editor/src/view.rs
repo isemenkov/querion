@@ -1,9 +1,11 @@
 use std::fmt;
+use std::sync::Arc;
 
 use glyph_core::Selection;
 
 use crate::document::DocumentId;
 use crate::jump::JumpList;
+use crate::rows::{RowMap, Top};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ViewId(pub(crate) u32);
@@ -19,7 +21,8 @@ impl fmt::Display for ViewId {
 pub struct View {
     pub(crate) document: DocumentId,
     pub(crate) selection: Selection,
-    pub(crate) top: usize,
+    pub(crate) top: Top,
+    pub(crate) rows: Arc<RowMap>,
     pub(crate) height: usize,
     pub(crate) width: usize,
     /// The editor's focus count when the view last got focus; 0 before.
@@ -39,7 +42,8 @@ impl View {
         Self {
             document,
             selection: Selection::point(0),
-            top: 0,
+            top: Top::default(),
+            rows: Arc::default(),
             height: 0,
             width: 0,
             focused_at: 0,
@@ -59,10 +63,29 @@ impl View {
         &self.selection
     }
 
-    /// The first visible line.
+    /// The first visible line; rows of the block above it may show
+    /// before it.
     #[must_use]
     pub const fn top(&self) -> usize {
+        self.top.line
+    }
+
+    /// Where the first shown row is.
+    #[must_use]
+    pub const fn anchor(&self) -> Top {
         self.top
+    }
+
+    /// The view's blocks and the rows they make.
+    #[must_use]
+    pub fn rows(&self) -> &RowMap {
+        &self.rows
+    }
+
+    /// The first shown row for a text of `lines` lines.
+    #[must_use]
+    pub fn top_row(&self, lines: usize) -> usize {
+        self.rows.top_row(self.top, lines)
     }
 
     /// The wanted grapheme column per range, when the selection is the
@@ -89,7 +112,7 @@ impl View {
         &self.jumps
     }
 
-    /// Visible lines; 0 until the UI sets it.
+    /// Visible rows; 0 until the UI sets it.
     #[must_use]
     pub const fn height(&self) -> usize {
         self.height

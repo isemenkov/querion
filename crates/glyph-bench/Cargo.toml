@@ -74,3 +74,7 @@ harness = false
 [[bench]]
 name = "git_diff"
 harness = false
+
+[[bench]]
+name = "virtual_rows"
+harness = false

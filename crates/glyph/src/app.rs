@@ -1931,6 +1931,17 @@ impl App {
         }
     }
 
+    /// The start of `line` in the view's text, its end past the last line.
+    fn line_start(&self, view: glyph_editor::ViewId, line: usize) -> Option<usize> {
+        let v = self.editor.view(view).ok()?;
+        let text = self.editor.document(v.document()).ok()?.text();
+        Some(if line < text.len_lines() {
+            text.line_to_char(line)
+        } else {
+            text.len_chars()
+        })
+    }
+
     /// How far above (negative) or below the view's text the pointer is.
     fn past_text(&self, view: glyph_editor::ViewId, (_, y): (f32, f32)) -> Option<f32> {
         let area = self.compositor.text_area(view)?;
@@ -2045,6 +2056,12 @@ impl App {
                 self.editor.click_line(view, line, kind),
                 Some(Held::Text { view, column: 0 }),
             ),
+            Hit::Virtual { view, line, .. } => (
+                self.line_start(view, line).map_or(Ok(false), |pos| {
+                    self.editor.click(view, pos, Unit::Grapheme, kind)
+                }),
+                Some(Held::Text { view, column: 0 }),
+            ),
             Hit::Scrollbar { view, part } => {
                 let (result, grab) = match part {
                     Bar::Thumb { grab } => (Ok(false), grab),
@@ -2100,6 +2117,7 @@ impl App {
         }
         let (Hit::Text { view, .. }
         | Hit::Gutter { view, .. }
+        | Hit::Virtual { view, .. }
         | Hit::Scrollbar { view, .. }
         | Hit::Status { view }) = self.hit()
         else {

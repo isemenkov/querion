@@ -40,6 +40,7 @@ mod projects;
 mod prompt;
 mod register;
 mod request;
+mod rows;
 mod search;
 mod select;
 mod session;
@@ -104,6 +105,7 @@ pub use register::{
     SelectionTarget, is_register,
 };
 pub use request::{PasteError, Place, Request};
+pub use rows::{Block, BlockSource, RowMap, Top, ViewRow, VirtualRow};
 pub use search::{HIT_CAP, Hits};
 pub use session::{
     History, RECENT_COMMANDS, REGISTER_CAP, RunHistory, SESSION_VERSION, SavedAxis, SavedDock,

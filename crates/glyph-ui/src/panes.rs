@@ -2,14 +2,14 @@ use std::cell::RefCell;
 use std::ops::Range;
 
 use glyph_core::position::line_content_len;
-use glyph_editor::{Area, DocumentId, Editor, Focus, GIT_DIFF, Gaps, ViewId};
+use glyph_editor::{Area, DocumentId, Editor, Focus, GIT_DIFF, Gaps, Top, ViewId, ViewRow};
 use glyph_render::{Layer, Rect, TextSystem};
 
 use crate::component::{Component, Frame, Size, Viewport, push_clipped};
 use crate::gutter::Gutter;
 use crate::hit::{Bar, Hit, clamp_into, contains};
 use crate::lines::{Lines, Shaped};
-use crate::pane::{EditorPane, TOP_PADDING};
+use crate::pane::{EditorPane, Screen, TOP_PADDING};
 use crate::scrollbar::{self, TickCache};
 use crate::status_bar::StatusBar;
 
@@ -41,23 +41,27 @@ struct Drawn {
     view: ViewId,
     document: DocumentId,
     version: u64,
-    top: usize,
+    top: Top,
+    /// The first drawn row.
+    top_row: usize,
+    blocks: u64,
     area: Rect,
     gutter: Rect,
     text: Rect,
     status: Rect,
-    /// The frame's shaped lines of the text rows.
+    /// The frame's shaped lines of the drawn rows.
     rows: Range<usize>,
     line_height: f32,
     thumb: Option<Thumb>,
 }
 
-/// A scrollbar thumb as drawn, with the lines and rows it stood for.
+/// A scrollbar thumb as drawn, with the rows of the text and of the view
+/// it stood for.
 #[derive(Debug, Clone, Copy)]
 struct Thumb {
     rect: Rect,
     bar: Rect,
-    lines: usize,
+    total: usize,
     rows: usize,
 }
 
@@ -67,7 +71,7 @@ impl Thumb {
     }
 
     fn top_at(&self, y: f32, grab: f32) -> Option<usize> {
-        scrollbar::top_at(self.lines, self.rows, self.free(), y - grab - self.bar.y)
+        scrollbar::top_at(self.total, self.rows, self.free(), y - grab - self.bar.y)
     }
 }
 
@@ -76,7 +80,8 @@ impl Drawn {
     fn current(&self, editor: &Editor) -> bool {
         editor.view(self.view).is_ok_and(|view| {
             view.document() == self.document
-                && view.top() == self.top
+                && view.anchor() == self.top
+                && view.rows().generation() == self.blocks
                 && editor
                     .document(self.document)
                     .is_ok_and(|doc| doc.version() == self.version)
@@ -94,16 +99,37 @@ impl Drawn {
             .max(0.0) as usize
     }
 
-    /// The char offset nearest `point` inside the text area.
+    /// The drawn row under `y` and what it shows; `None` below the last
+    /// row of the text.
+    fn shown_at(&self, editor: &Editor, y: f32) -> Option<(usize, ViewRow)> {
+        let view = editor.view(self.view).ok()?;
+        let lines = editor.document(self.document).ok()?.text().len_lines();
+        let map = view.rows();
+        if self.top_row + self.row(y) >= map.total(lines) {
+            return None;
+        }
+        let n = self.row(y).min(self.rows.len().checked_sub(1)?);
+        Some((n, map.at(self.top_row + n, lines)?))
+    }
+
+    /// The char offset nearest `point` inside the text area; the start
+    /// of the line below a virtual row.
     fn pos(&self, editor: &Editor, shaped: &TextSystem, (x, y): (f32, f32)) -> Option<usize> {
         let document = editor.document(self.document).ok()?;
         let text = document.text().slice(..);
-        let line = self.top + self.row(y);
-        if line >= text.len_lines() {
+        let Some((n, row)) = self.shown_at(editor, y) else {
             return Some(text.len_chars());
-        }
-        let n = (line - self.top).min(self.rows.len().checked_sub(1)?);
-        let line = self.top + n;
+        };
+        let line = match row {
+            ViewRow::Line(line) => line,
+            ViewRow::Virtual { line, .. } => {
+                return Some(if line < text.len_lines() {
+                    text.line_to_char(line)
+                } else {
+                    text.len_chars()
+                });
+            }
+        };
         let carets = shaped.visible_line(self.rows.start + n)?.carets();
         let len = line_content_len(text, line).unwrap_or_default();
         Some(text.line_to_char(line) + carets.offset(x - self.text.x).min(len))
@@ -124,13 +150,16 @@ impl Drawn {
             } else {
                 let grab = thumb.rect.height / 2.0;
                 Bar::Track {
-                    top: thumb.top_at(point.1, grab).unwrap_or(self.top),
+                    top: thumb.top_at(point.1, grab).unwrap_or(self.top_row),
                     grab,
                 }
             };
             return Hit::Scrollbar { view, part };
         }
         if contains(self.text, point) {
+            if let Some((_, ViewRow::Virtual { line, index })) = self.shown_at(editor, point.1) {
+                return Hit::Virtual { view, line, index };
+            }
             return self
                 .pos(editor, shaped, point)
                 .map_or(Hit::None, |pos| Hit::Text { view, pos });
@@ -139,8 +168,18 @@ impl Drawn {
             let lines = editor
                 .document(self.document)
                 .map_or(1, |doc| doc.text().len_lines());
-            let line = (self.top + self.row(point.1)).min(lines - 1);
-            return Hit::Gutter { view, line };
+            let row = editor
+                .view(self.view)
+                .ok()
+                .and_then(|v| v.rows().at(self.top_row + self.row(point.1), lines));
+            return match row {
+                Some(ViewRow::Line(line)) => Hit::Gutter { view, line },
+                Some(ViewRow::Virtual { line, index }) => Hit::Virtual { view, line, index },
+                None => Hit::Gutter {
+                    view,
+                    line: lines - 1,
+                },
+            };
         }
         if contains(self.status, point) {
             return Hit::Status { view };
@@ -196,31 +235,31 @@ impl Panes {
         let view = editor.view(pane.view).ok()?;
         let document = editor.document(view.document()).ok()?;
         let lines = document.text().len_lines();
+        let total = view.rows().total(lines);
+        let top_row = view.top_row(lines);
         let shown = EditorPane::rows(pane.text, frame.line_height);
-        let thumb = scrollbar::thumb(
-            lines,
-            shown,
-            view.top(),
-            pane.text.height,
-            frame.line_height,
-        )
-        .map(|(at, height)| {
-            let x = scrollbar::bar_x(pane.text);
-            let left = x - scrollbar::MARGIN;
-            let right = pane.text.x + pane.text.width;
-            Thumb {
-                rect: Rect::new(left, pane.text.y + at, right - left, height),
-                bar: Rect::new(left, pane.text.y, right - left, pane.text.height),
-                lines,
-                rows: shown,
-            }
-        });
-        let count = crate::pane::shown_lines(pane.text, frame.line_height, view.top(), lines).len();
+        let thumb = scrollbar::thumb(total, shown, top_row, pane.text.height, frame.line_height)
+            .map(|(at, height)| {
+                let x = scrollbar::bar_x(pane.text);
+                let left = x - scrollbar::MARGIN;
+                let right = pane.text.x + pane.text.width;
+                Thumb {
+                    rect: Rect::new(left, pane.text.y + at, right - left, height),
+                    bar: Rect::new(left, pane.text.y, right - left, pane.text.height),
+                    total,
+                    rows: shown,
+                }
+            });
+        let count = Screen::new(view, lines, pane.text, frame.line_height)
+            .rows
+            .len();
         Some(Drawn {
             view: pane.view,
             document: view.document(),
             version: document.version(),
-            top: view.top(),
+            top: view.anchor(),
+            top_row,
+            blocks: view.rows().generation(),
             area: pane.area,
             gutter: pane.gutter,
             text: pane.text,
@@ -282,7 +321,11 @@ impl Panes {
             view.document(),
             document,
             (hits, editor.experiment(GIT_DIFF)),
-            (EditorPane::rows(pane.text, frame.line_height), view.top()),
+            (
+                EditorPane::rows(pane.text, frame.line_height),
+                view.top_row(document.text().len_lines()),
+            ),
+            view.rows(),
             pane.focused,
             pane.text,
             frame,
@@ -433,7 +476,12 @@ impl Component for Panes {
             return None;
         }
         let line = rope.char_to_line(pos);
-        let n = line.checked_sub(drawn.top)?;
+        let row = editor
+            .view(view)
+            .ok()?
+            .rows()
+            .row_of(line, rope.len_lines());
+        let n = row.checked_sub(drawn.top_row)?;
         if n >= drawn.rows.len() {
             return None;
         }

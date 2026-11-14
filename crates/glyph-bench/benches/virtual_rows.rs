@@ -1,0 +1,93 @@
+//! Scrolling a 100 000-line file a wheel notch at a time and drawing the
+//! 4K frame, without blocks and with 10 000 blocks of virtual rows.
+
+#![allow(clippy::expect_used)]
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use divan::{Bencher, black_box};
+use glyph_core::Rope;
+use glyph_editor::{Block, BlockSource, Editor, FileText, Place, Role, VirtualRow};
+use glyph_render::{TextSettings, TextSystem};
+use glyph_ui::{Compositor, FrameInput, Minibuffer, Panes, TabBar, Theme, Viewport};
+
+const FAMILY: &str = "JetBrains Mono";
+const LINES: usize = 100_000;
+const BLOCKS: usize = 10_000;
+const NOTCH: isize = 3;
+
+fn main() {
+    divan::main();
+}
+
+fn editor(blocks: bool) -> Editor {
+    let text = (0..LINES).fold(String::new(), |mut text, n| {
+        let _ = writeln!(text, "    let value_{n} = compute(input_{n}, {n});");
+        text
+    });
+    let mut editor = Editor::with_builtin_commands();
+    editor.set_directories(PathBuf::from("/p"), PathBuf::from("/p"));
+    editor.open_file(
+        PathBuf::from("/p/src/long.txt"),
+        FileText::new(Rope::from_str(&text)),
+        Place::Focused,
+    );
+    if blocks {
+        let row = |n: usize| VirtualRow {
+            text: format!("    let old_{n} = compute(old_{n});"),
+            background: Some(Role::Dim),
+            ..VirtualRow::default()
+        };
+        let blocks = (0..BLOCKS)
+            .map(|n| Block {
+                line: n * (LINES / BLOCKS),
+                rows: vec![row(2 * n), row(2 * n + 1)],
+            })
+            .collect();
+        let view = editor.focused();
+        editor
+            .set_blocks(view, BlockSource::Test, blocks)
+            .expect("blocks");
+    }
+    editor
+}
+
+/// One wheel notch down and the frame after it, back to the top at the
+/// end of the file.
+#[divan::bench(args = [false, true], sample_count = 200)]
+fn scroll_frame_4k(bencher: Bencher, blocks: bool) {
+    let mut editor = editor(blocks);
+    let mut text = TextSystem::bundled_only(TextSettings {
+        family: FAMILY.to_owned(),
+        font_size: 14.0,
+        line_height: 20.0,
+        tab_width: 4,
+        ligatures: true,
+    });
+    let mut compositor = Compositor::new(Theme::default());
+    compositor.push(Box::new(TabBar::new()));
+    compositor.push(Box::new(Panes::new()));
+    compositor.push(Box::new(Minibuffer::new()));
+    let input = FrameInput {
+        size: (3840.0, 2160.0),
+        cursor_visible: true,
+    };
+    for Viewport {
+        view,
+        rows,
+        columns,
+    } in compositor.viewports(&editor, &text, input)
+    {
+        editor
+            .set_view_size(view, rows, columns)
+            .expect("view size");
+    }
+    let view = editor.focused();
+    bencher.bench_local(|| {
+        if !editor.scroll_view(view, NOTCH).expect("scroll") {
+            editor.scroll_view_to(view, 0).expect("scroll");
+        }
+        black_box(compositor.frame(&editor, &mut text, input))
+    });
+}

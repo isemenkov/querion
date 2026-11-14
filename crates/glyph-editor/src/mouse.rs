@@ -154,9 +154,9 @@ fn with_added(selection: &Selection, range: Range) -> Selection {
     Selection::new(ranges, at).unwrap_or_else(|_| selection.clone())
 }
 
-/// The lines a view `height` tall from `top` keeps the primary cursor
-/// on, as `scroll_to_cursor` would leave it there: the scroll-off band,
-/// reaching the first and last line of the text when the view does.
+/// The rows a view `height` tall from row `top` keeps the primary
+/// cursor's line on, as `scroll_to_cursor` would leave it there: the
+/// scroll-off band, reaching the first and last row when the view does.
 pub(crate) fn band(top: usize, height: usize, last: usize) -> (usize, usize) {
     if height == 0 {
         return (top.min(last), top.min(last));
@@ -322,22 +322,25 @@ impl Editor {
         }
     }
 
-    /// Scrolls the view `lines` lines down (up when negative), focus
+    /// Scrolls the view `rows` rows down (up when negative), focus
     /// unchanged; see `scroll_view_to`.
     ///
     /// # Errors
     ///
     /// `UnknownView`.
-    pub fn scroll_view(&mut self, view: ViewId, lines: isize) -> Result<bool, EditorError> {
-        let top = self.view(view)?.top();
-        self.scroll_view_to(view, top.saturating_add_signed(lines))
+    pub fn scroll_view(&mut self, view: ViewId, rows: isize) -> Result<bool, EditorError> {
+        let v = self.view(view)?;
+        let lines = self.documents[&v.document()].text().len_lines();
+        let top = v.top_row(lines);
+        self.scroll_view_to(view, top.saturating_add_signed(rows))
     }
 
-    /// Makes `top` the view's first line, not past its last line, focus
+    /// Makes row `top` the view's first, not past its last row, focus
     /// unchanged. A primary cursor that would leave the scroll-off band
     /// moves to the nearest line inside it at its wanted column; in
-    /// select mode its range extends there. Works while a prompt or a
-    /// picker is open. False when nothing moved.
+    /// select mode its range extends there. With no line in the band, as
+    /// inside a block taller than the view, the cursor stays. Works while
+    /// a prompt or a picker is open. False when nothing moved.
     ///
     /// # Errors
     ///
@@ -346,9 +349,11 @@ impl Editor {
         let v = self.view(view)?;
         let document = v.document();
         let height = v.height();
-        let before = v.top();
         let text = self.documents[&document].text().slice(..);
-        let last = text.len_lines() - 1;
+        let lines = text.len_lines();
+        let rows = v.rows();
+        let before = v.top_row(lines);
+        let last = rows.total(lines) - 1;
         let max_top = if height == 0 {
             last
         } else {
@@ -366,17 +371,20 @@ impl Editor {
         let primary = v.selection().primary();
         let pos = cursor::cursor_position(text, primary);
         let line = cursor::line_of(text, pos);
+        let row = rows.row_of(line, lines);
         let (low, high) = band(top, height, last);
-        let moved = if line < low {
-            Some(low)
-        } else if line > high {
-            Some(high)
+        let inside = |line: &usize| (low..=high).contains(&rows.row_of(*line, lines));
+        let moved = if row < low {
+            rows.line_from(low, lines).filter(inside)
+        } else if row > high {
+            rows.line_until(high, lines).filter(inside)
         } else {
             None
         };
+        let new_top = rows.top_at(top, lines);
         let Some(target) = moved else {
             if let Some(v) = self.views.get_mut(&view) {
-                v.top = top;
+                v.top = new_top;
             }
             return Ok(true);
         };
@@ -412,14 +420,14 @@ impl Editor {
             .views
             .get_mut(&view)
             .ok_or(EditorError::UnknownView(view))?;
-        v.top = top;
+        v.top = new_top;
         let kept = selection.len() == columns.len() && selection.primary_index() == index;
         v.selection = selection.clone();
         v.sticky = kept.then(|| {
             columns[index] = column;
             (selection, std::mem::take(&mut columns))
         });
-        self.scroll_to_cursor(view);
+        self.scroll_to_cursor_keeping(view, false);
         Ok(true)
     }
 

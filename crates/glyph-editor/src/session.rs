@@ -24,6 +24,7 @@ use crate::path_text;
 use crate::prompt::HISTORY_LEN;
 use crate::register::DEFAULT_REGISTER;
 use crate::request::{Place, Request};
+use crate::rows::Top;
 use crate::view::{View, ViewId};
 
 /// The `version` both files are written with and the only one read.
@@ -572,7 +573,7 @@ impl Editor {
             None => (
                 self.documents.get(&view.document)?.path()?,
                 &view.selection,
-                view.top,
+                view.top.line,
             ),
         };
         let entries = view.jumps.entries();
@@ -706,7 +707,7 @@ impl Editor {
             if let Some(v) = self.views.get_mut(&view) {
                 v.document = id;
                 v.selection = jump::fit(text, &selection, self.mode);
-                v.top = top.min(last);
+                v.top = Top::line(top.min(last));
             }
         }
         let focused = self.focused;

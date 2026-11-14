@@ -23,6 +23,7 @@ use crate::markup::{Markup, Role};
 use crate::picker::{Cell, CellStyle, Item, Items, PickerKind, Target};
 use crate::register::CLIPBOARD;
 use crate::request::Request;
+use crate::rows::Top;
 use crate::view::ViewId;
 
 /// The experiment the git log belongs to.
@@ -623,7 +624,7 @@ impl Editor {
         for view in self.views.values_mut() {
             if view.document == document {
                 view.selection = Selection::point(0);
-                view.top = 0;
+                view.top = Top::default();
                 view.sticky = None;
                 view.expansions = None;
             }
@@ -775,7 +776,7 @@ impl Editor {
             .filter(|view| view.document == document)
             .any(|view| {
                 let cursor = text.char_to_line(cursor_position(text, view.selection.primary()));
-                let bottom = view.top + view.height;
+                let bottom = view.top.line + view.height;
                 cursor.max(bottom) + LOG_AHEAD >= log.lines.len()
             });
         if near || log.jump.is_some() {

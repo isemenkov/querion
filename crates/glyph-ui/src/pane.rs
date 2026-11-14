@@ -3,7 +3,10 @@ use std::ops;
 use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::position::line_content_len;
 use glyph_core::{Range, RopeSlice};
-use glyph_editor::{Diagnostic, Document, Editor, Focus, LineInfo, Mode, ViewId, cursor_position};
+use glyph_editor::{
+    Diagnostic, Document, Editor, Focus, LineInfo, Mode, Role, RowMap, View, ViewId, ViewRow,
+    VirtualRow, cursor_position,
+};
 use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
 
 use crate::component::{Component, Frame, Size, Viewport, clipped, is_empty, push_clipped};
@@ -69,18 +72,81 @@ fn rows_in(area: Rect, line_height: f32, round: fn(f32) -> f32) -> usize {
     round(((area.height - TOP_PADDING) / line_height).max(0.0)) as usize
 }
 
-/// The lines from `top` drawn in `area`, the last one maybe cut, within
-/// the `len` lines of the text.
-pub(crate) fn shown_lines(
-    area: Rect,
-    line_height: f32,
-    top: usize,
-    len: usize,
-) -> ops::Range<usize> {
-    let end = top
-        .saturating_add(rows_in(area, line_height, f32::ceil))
-        .min(len);
-    top.min(end)..end
+/// The rows of a view drawn in an area, the last one maybe cut.
+pub(crate) struct Screen<'a> {
+    pub(crate) map: &'a RowMap,
+    pub(crate) lines: usize,
+    /// The first drawn row.
+    pub(crate) top: usize,
+    pub(crate) rows: Vec<ViewRow>,
+}
+
+impl<'a> Screen<'a> {
+    pub(crate) fn new(view: &'a View, lines: usize, area: Rect, line_height: f32) -> Self {
+        let map = view.rows();
+        let top = view.top_row(lines);
+        let count = rows_in(area, line_height, f32::ceil);
+        Self {
+            map,
+            lines,
+            top,
+            rows: map.rows_from(top, count, lines).collect(),
+        }
+    }
+
+    /// The drawn row showing `line`.
+    pub(crate) fn n_of(&self, line: usize) -> Option<usize> {
+        if line >= self.lines {
+            return None;
+        }
+        let n = self.map.row_of(line, self.lines).checked_sub(self.top)?;
+        (n < self.rows.len()).then_some(n)
+    }
+
+    /// The drawn lines; empty at the first line below the rows when they
+    /// show none.
+    pub(crate) fn lines(&self) -> ops::Range<usize> {
+        let mut lines = self.rows.iter().filter_map(|row| match *row {
+            ViewRow::Line(line) => Some(line),
+            ViewRow::Virtual { .. } => None,
+        });
+        if let Some(first) = lines.next() {
+            first..lines.next_back().unwrap_or(first) + 1
+        } else {
+            let at = self
+                .map
+                .line_from(self.top, self.lines)
+                .unwrap_or(self.lines);
+            at..at
+        }
+    }
+
+    /// The `n`th drawn row's virtual row, when it shows one.
+    pub(crate) fn virtual_row(&self, n: usize) -> Option<&'a VirtualRow> {
+        match *self.rows.get(n)? {
+            ViewRow::Virtual { line, index } => self.map.virtual_row(line, index, self.lines),
+            ViewRow::Line(_) => None,
+        }
+    }
+}
+
+/// A virtual row's colors, by its spans' roles.
+fn row_colors(row: &VirtualRow, frame: &Frame<'_>) -> Vec<ColorSpan> {
+    row.spans
+        .iter()
+        .filter_map(|span| {
+            let color = crate::popup::role_color(frame.theme, span.role)?;
+            let bytes = span.bytes.start.min(row.text.len())..span.bytes.end.min(row.text.len());
+            (!bytes.is_empty()).then_some(ColorSpan { bytes, color })
+        })
+        .collect()
+}
+
+/// The background of a virtual row: its role's color at a quarter of its
+/// alpha.
+pub(crate) fn row_background(role: Role, frame: &Frame<'_>) -> Option<Rgba> {
+    let Rgba([r, g, b, a]) = crate::popup::role_color(frame.theme, role)?;
+    Some(Rgba([r, g, b, a / 4]))
 }
 
 /// The y of the `n`th line drawn in `area`.
@@ -105,9 +171,9 @@ impl Component for EditorPane {
         let Ok(view) = editor.view(self.view) else {
             return;
         };
-        let end = shown_lines(area, frame.line_height, view.top(), text.len_lines()).end;
+        let screen = Screen::new(view, text.len_lines(), area, frame.line_height);
         if let Some(log) = crate::gutter::log_of(editor, self.view) {
-            for line in view.top()..end {
+            for line in screen.lines() {
                 let start = text.line_to_char(line);
                 let len = line_content_len(text, line).unwrap_or_default();
                 let slice = text.slice(start..start + len);
@@ -116,9 +182,19 @@ impl Component for EditorPane {
             }
             return;
         }
-        let spans = editor.highlights(self.view, view.top()..end);
+        let spans = editor.highlights(self.view, screen.lines());
         let mut next = 0;
-        for line in view.top()..end {
+        for (n, &row) in screen.rows.iter().enumerate() {
+            let line = match row {
+                ViewRow::Line(line) => line,
+                ViewRow::Virtual { line, .. } => {
+                    let shown = screen.virtual_row(n);
+                    let text = shown.map_or("", |row| row.text.as_str());
+                    let colors = shown.map(|row| row_colors(row, frame)).unwrap_or_default();
+                    lines.push_colored(line, RopeSlice::from(text), colors);
+                    continue;
+                }
+            };
             let start = text.line_to_char(line);
             let len = line_content_len(text, line).unwrap_or_default();
             let slice = text.slice(start..start + len);
@@ -155,7 +231,9 @@ impl Component for EditorPane {
         if is_empty(area) {
             return;
         }
-        let rows = Rows::new(text, shaped, view.top(), area, frame);
+        let screen = Screen::new(view, text.len_lines(), area, frame.line_height);
+        let rows = Rows::new(text, shaped, &screen, area, frame);
+        rows.backgrounds(frame, &mut layer.under);
         let selection = view.selection();
         let primary_line = text.char_to_line(cursor_position(text, selection.primary()));
         if self.focused
@@ -178,7 +256,8 @@ impl Component for EditorPane {
         }
         if let Some(log) = crate::gutter::log_of(editor, self.view) {
             let whole = EditorPane::rows(area, frame.line_height).min(rows.count);
-            for line in view.top()..view.top() + whole {
+            let shown = screen.lines();
+            for line in shown.start..shown.end.min(shown.start + whole) {
                 let (Some(row), Some(info)) = (rows.row(line), log.info(line)) else {
                     continue;
                 };
@@ -267,7 +346,8 @@ impl Component for EditorPane {
         let document = document_of(editor, self.view)?;
         let text = document.text().slice(..);
         let view = editor.view(self.view).ok()?;
-        let rows = Rows::new(text, shaped, view.top(), area, frame);
+        let screen = Screen::new(view, text.len_lines(), area, frame.line_height);
+        let rows = Rows::new(text, shaped, &screen, area, frame);
         let pos = cursor_position(text, view.selection().primary());
         let rect = if editor.mode() == Mode::Insert {
             rows.bar(pos)
@@ -313,11 +393,13 @@ pub(crate) fn document_of(editor: &Editor, view: ViewId) -> Option<&Document> {
     editor.document(view.document()).ok()
 }
 
-/// The pane's visible lines with their screen places.
+/// The pane's drawn rows with their screen places.
 struct Rows<'a> {
     text: RopeSlice<'a>,
     shaped: &'a Shaped<'a>,
-    top: usize,
+    screen: &'a Screen<'a>,
+    /// The drawn lines.
+    lines: ops::Range<usize>,
     count: usize,
     origin: (f32, f32),
     line_height: f32,
@@ -344,31 +426,52 @@ impl<'a> Rows<'a> {
     fn new(
         text: RopeSlice<'a>,
         shaped: &'a Shaped<'a>,
-        top: usize,
+        screen: &'a Screen<'a>,
         area: Rect,
         frame: &Frame<'_>,
     ) -> Self {
-        let shown = shown_lines(area, frame.line_height, top, text.len_lines());
         Self {
             text,
             shaped,
-            top,
-            count: shown.len().min(shaped.len()),
+            screen,
+            lines: screen.lines(),
+            count: screen.rows.len().min(shaped.len()),
             origin: (area.x, line_y(area, frame.line_height, 0)),
             line_height: frame.line_height,
             clip: area,
         }
     }
 
+    fn n_of(&self, line: usize) -> Option<usize> {
+        self.screen.n_of(line).filter(|&n| n < self.count)
+    }
+
     #[allow(clippy::cast_precision_loss)]
+    fn y_of(&self, n: usize) -> f32 {
+        self.origin.1 + n as f32 * self.line_height
+    }
+
     fn y(&self, line: usize) -> Option<f32> {
-        let n = line.checked_sub(self.top)?;
-        (n < self.count).then_some(self.origin.1 + n as f32 * self.line_height)
+        self.n_of(line).map(|n| self.y_of(n))
+    }
+
+    /// Each drawn virtual row's background across the pane.
+    fn backgrounds(&self, frame: &Frame<'_>, quads: &mut Vec<Quad>) {
+        for n in 0..self.count {
+            let Some(role) = self.screen.virtual_row(n).and_then(|row| row.background) else {
+                continue;
+            };
+            if let Some(color) = row_background(role, frame) {
+                let rect = Rect::new(self.clip.x, self.y_of(n), self.clip.width, self.line_height);
+                push_clipped(quads, rect, color, self.clip);
+            }
+        }
     }
 
     fn row(&self, line: usize) -> Option<Row> {
-        let y = self.y(line)?;
-        let shaped = self.shaped.get(line - self.top)?;
+        let n = self.n_of(line)?;
+        let y = self.y_of(n);
+        let shaped = self.shaped.get(n)?;
         let start = self.text.line_to_char(line);
         let content_end = start + line_content_len(self.text, line).unwrap_or_default();
         let end = if line + 1 < self.text.len_lines() {
@@ -398,11 +501,17 @@ impl<'a> Rows<'a> {
         push_clipped(quads, self.rect(row, x1, x2), color, self.clip);
     }
 
-    /// The chars of the visible lines.
+    /// The chars of the drawn lines.
     fn visible(&self) -> (usize, usize) {
         let lines = self.text.len_lines();
-        let start = self.text.line_to_char(self.top.min(lines));
-        let end = self.text.line_to_char((self.top + self.count).min(lines));
+        let char_at = |line: usize| {
+            if line < lines {
+                self.text.line_to_char(line)
+            } else {
+                self.text.len_chars()
+            }
+        };
+        let (start, end) = (char_at(self.lines.start), char_at(self.lines.end));
         (start, end.max(start))
     }
 
@@ -423,8 +532,8 @@ impl<'a> Rows<'a> {
         if from == to {
             return;
         }
-        let first = self.text.char_to_line(from).max(self.top);
-        let last = self.text.char_to_line(to - 1).min(self.top + self.count);
+        let first = self.text.char_to_line(from).max(self.lines.start);
+        let last = self.text.char_to_line(to - 1).min(self.lines.end);
         for line in first..=last {
             let Some(row) = self.row(line) else {
                 continue;
@@ -444,13 +553,13 @@ impl<'a> Rows<'a> {
     /// where it is empty or covers only a line break.
     fn underline(&self, item: &Diagnostic, frame: &Frame<'_>, quads: &mut Vec<Quad>) {
         let color = frame.theme.severity(item.severity);
-        let first = self.text.char_to_line(item.start).max(self.top);
+        let first = self.text.char_to_line(item.start).max(self.lines.start);
         let last_char = if item.end > item.start {
             item.end - 1
         } else {
             item.end
         };
-        let last = self.text.char_to_line(last_char).min(self.top + self.count);
+        let last = self.text.char_to_line(last_char).min(self.lines.end);
         for line in first..=last {
             let Some(row) = self.row(line) else {
                 continue;

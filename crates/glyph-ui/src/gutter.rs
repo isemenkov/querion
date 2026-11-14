@@ -3,7 +3,8 @@ use std::ops::Range;
 
 use glyph_core::RopeSlice;
 use glyph_editor::{
-    Diagnostic, Editor, GIT_DIFF, Hunk, LogView, Mode, Severity, Stage, ViewId, cursor_position,
+    Diagnostic, Editor, GIT_DIFF, Hunk, LogView, Mode, Severity, Stage, ViewId, ViewRow,
+    cursor_position,
 };
 use glyph_render::{Layer, Quad, Rect, Rgba, TextRun};
 
@@ -12,7 +13,7 @@ use crate::graph;
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 use crate::pane::EditorPane;
-use crate::pane::{TOP_PADDING, document_of, line_y, shown_lines};
+use crate::pane::{Screen, TOP_PADDING, document_of, line_y};
 
 /// Left of the sign cell.
 const PADDING: f32 = 4.0;
@@ -102,19 +103,19 @@ impl Gutter {
             && (!self.focused || editor.mode() != Mode::Insert)
     }
 
-    /// The visible lines, the primary cursor's line and whether numbers
+    /// The drawn rows, the primary cursor's line and whether numbers
     /// are relative.
-    fn layout(
+    fn layout<'a>(
         self,
-        editor: &Editor,
+        editor: &'a Editor,
         area: Rect,
         frame: &Frame<'_>,
-    ) -> Option<(Range<usize>, usize, bool)> {
+    ) -> Option<(Screen<'a>, usize, bool)> {
         let view = editor.view(self.view).ok()?;
         let text = document_of(editor, self.view)?.text().slice(..);
-        let shown = shown_lines(area, frame.line_height, view.top(), text.len_lines());
+        let screen = Screen::new(view, text.len_lines(), area, frame.line_height);
         let primary = text.char_to_line(cursor_position(text, view.selection().primary()));
-        Some((shown, primary, self.relative(editor, frame)))
+        Some((screen, primary, self.relative(editor, frame)))
     }
 
     fn signs(self, editor: &Editor, lines: Range<usize>) -> Vec<(usize, Sign)> {
@@ -127,13 +128,14 @@ impl Gutter {
         merge(&signs(text, document.diagnostics(), lines), &marks)
     }
 
-    /// The marks of the git changes on `shown` in the diff column at `x`.
+    /// The marks of the git changes on the drawn lines in the diff
+    /// column at `x`.
     fn diff_marks(
         self,
         editor: &Editor,
         area: Rect,
         frame: &Frame<'_>,
-        shown: Range<usize>,
+        screen: &Screen<'_>,
         x: f32,
         quads: &mut Vec<Quad>,
     ) {
@@ -143,8 +145,9 @@ impl Gutter {
         let Some(changes) = document_of(editor, self.view).and_then(|doc| doc.git_changes()) else {
             return;
         };
-        for hunk in changes.hunks_in(shown.clone()) {
-            let rect = mark(hunk, area, frame.line_height, shown.start, x);
+        let shown = screen.lines();
+        for hunk in changes.hunks_in(shown) {
+            let rect = mark(hunk, area, frame.line_height, screen, x);
             let color = frame.theme.diff(hunk.kind);
             match hunk.stage {
                 Stage::Unstaged => push_clipped(quads, rect, color, area),
@@ -159,17 +162,19 @@ impl Gutter {
     }
 }
 
-/// Where the mark of `hunk` sits in the diff column at `x`, with line
-/// `top` the first drawn in `area`: over its lines, or for a deletion
-/// across the boundary it sits on.
+/// Where the mark of `hunk` sits in the diff column at `x` of the drawn
+/// rows: over its lines and the blocks between them, or for a deletion
+/// across the boundary it sits on, above the block there.
 #[allow(clippy::cast_precision_loss)]
-fn mark(hunk: &Hunk, area: Rect, line_height: f32, top: usize, x: f32) -> Rect {
-    let y = |line: usize| area.y + TOP_PADDING + (line as f32 - top as f32) * line_height;
+fn mark(hunk: &Hunk, area: Rect, line_height: f32, screen: &Screen<'_>, x: f32) -> Rect {
+    let y = |row: usize| area.y + TOP_PADDING + (row as f32 - screen.top as f32) * line_height;
+    let (map, lines) = (screen.map, screen.lines);
+    let end = y(map.block_start(hunk.current.end, lines));
     if hunk.current.is_empty() {
-        Rect::new(x, y(hunk.current.start) - DELETED / 2.0, BAR, DELETED)
+        Rect::new(x, end - DELETED / 2.0, BAR, DELETED)
     } else {
-        let from = y(hunk.current.start);
-        Rect::new(x, from, BAR, y(hunk.current.end) - from)
+        let from = y(map.row_of(hunk.current.start, lines));
+        Rect::new(x, from, BAR, end - from)
     }
 }
 
@@ -186,6 +191,14 @@ fn outline(rect: Rect) -> [Rect; 4] {
 
 const fn half(Rgba([r, g, b, a]): Rgba) -> Rgba {
     Rgba([r, g, b, a / 2])
+}
+
+/// The drawn lines that get a number, in row order.
+fn numbered<'a>(screen: &'a Screen<'_>) -> impl Iterator<Item = usize> + 'a {
+    screen.rows.iter().filter_map(|row| match *row {
+        ViewRow::Line(line) => Some(line),
+        ViewRow::Virtual { .. } => None,
+    })
 }
 
 /// The git log when the view shows it.
@@ -264,13 +277,14 @@ impl Component for Gutter {
         if is_empty(area) || log_of(editor, self.view).is_some() {
             return;
         }
-        let Some((shown, primary, relative)) = self.layout(editor, area, frame) else {
+        let Some((screen, primary, relative)) = self.layout(editor, area, frame) else {
             return;
         };
+        let shown = screen.lines();
         let cells = self.cells(editor, frame);
         if cells > 0 {
             let mut label = String::new();
-            for line in shown.clone() {
+            for line in numbered(&screen) {
                 label.clear();
                 let _ = write!(label, "{:>cells$}", number(line, primary, relative));
                 lines.push(line, &label);
@@ -297,12 +311,16 @@ impl Component for Gutter {
         if is_empty(area) {
             return;
         }
-        let Some((shown, primary, _)) = self.layout(editor, area, frame) else {
+        let Some((screen, primary, _)) = self.layout(editor, area, frame) else {
             return;
         };
-        let y = |line: usize| line_y(area, frame.line_height, line - shown.start);
-        if self.focused && shown.contains(&primary) {
-            let rect = Rect::new(area.x, y(primary), area.width, frame.line_height);
+        let shown = screen.lines();
+        let y_n = |n: usize| line_y(area, frame.line_height, n);
+        let y = |line: usize| screen.n_of(line).map(y_n);
+        if self.focused
+            && let Some(at) = y(primary)
+        {
+            let rect = Rect::new(area.x, at, area.width, frame.line_height);
             push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
         }
         if let Some(log) = log_of(editor, self.view) {
@@ -313,7 +331,7 @@ impl Component for Gutter {
                 highlight.as_deref(),
                 shown.start..shown.start + whole,
                 area.x,
-                y(shown.start),
+                y_n(0),
                 frame.line_height,
                 frame.theme,
                 &mut layer.shapes,
@@ -322,43 +340,54 @@ impl Component for Gutter {
         }
         #[allow(clippy::cast_precision_loss)]
         let column = area.x + PADDING + frame.cell_width * (self.cells(editor, frame) + 1) as f32;
-        self.diff_marks(editor, area, frame, shown.clone(), column, &mut layer.under);
+        self.diff_marks(editor, area, frame, &screen, column, &mut layer.under);
         let first = shaped.lines().start;
         let signs = self.signs(editor, shown.clone());
-        let numbers = shaped.len().saturating_sub(signs.len()).min(shown.len());
+        let numbered: Vec<usize> = numbered(&screen).collect();
+        let numbers = shaped.len().saturating_sub(signs.len()).min(numbered.len());
         let theme = frame.theme;
         let x = area.x + PADDING + frame.cell_width;
-        let mut run = |lines: Range<usize>, color: Rgba| {
-            if !lines.is_empty() {
-                layer.text.push(TextRun {
-                    origin: (x, y(shown.start + lines.start)),
-                    lines: first + lines.start..first + lines.end,
-                    clip: area,
-                    color,
-                });
+        let mut k = 0;
+        while k < numbers {
+            let line = numbered[k];
+            let current = self.focused && line == primary;
+            let n = screen.n_of(line).unwrap_or_default();
+            let mut end = k + 1;
+            while end < numbers
+                && !current
+                && !(self.focused && numbered[end] == primary)
+                && screen.n_of(numbered[end]) == Some(n + end - k)
+            {
+                end += 1;
             }
-        };
-        let current = primary.checked_sub(shown.start).filter(|&n| n < numbers);
-        match current.filter(|_| self.focused) {
-            Some(n) => {
-                run(0..n, theme.line_number);
-                run(n..n + 1, theme.line_number_current);
-                run(n + 1..numbers, theme.line_number);
-            }
-            None => run(0..numbers, theme.line_number),
+            let color = if current {
+                theme.line_number_current
+            } else {
+                theme.line_number
+            };
+            layer.text.push(TextRun {
+                origin: (x, y_n(n)),
+                lines: first + k..first + end,
+                clip: area,
+                color,
+            });
+            k = end;
         }
         for (n, (line, sign)) in signs.into_iter().enumerate() {
             let at = first + numbers + n;
             if at >= shaped.lines().end {
                 break;
             }
+            let Some(sign_y) = y(line) else {
+                continue;
+            };
             let color = match sign {
                 Sign::Diagnostic(severity) => theme.severity(severity),
                 Sign::Mark(_) => theme.mark,
             };
             layer.text.push(TextRun {
                 lines: at..at + 1,
-                origin: (area.x + PADDING, y(line)),
+                origin: (area.x + PADDING, sign_y),
                 clip: area,
                 color,
             });

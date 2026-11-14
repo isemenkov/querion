@@ -8,8 +8,8 @@ use std::time::Instant;
 
 use glyph_core::{Range, Rope, Selection};
 use glyph_editor::{
-    Diagnostic, Encoding, FileText, Hunk, HunkKind, Mode, RANK_CAP, ReadOnly, Request, Severity,
-    Stage,
+    Block, Diagnostic, Encoding, FileText, Hunk, HunkKind, Mode, RANK_CAP, ReadOnly, Request, Role,
+    RoleSpan, Severity, Stage, VirtualRow,
 };
 use glyph_render::Rgba;
 use glyph_ui::{LineNumbers, Minibuffer, Options, StatusBar, TabBarMode, Theme};
@@ -1447,4 +1447,59 @@ fn a_narrow_window_hides_the_docks() {
         case.editor.focused_on(),
         glyph_editor::Focus::View(_)
     ));
+}
+
+fn virtual_rows(line: usize, texts: &[&str], background: Option<Role>) -> Block {
+    Block {
+        line,
+        rows: texts
+            .iter()
+            .map(|text| VirtualRow {
+                text: (*text).to_owned(),
+                spans: vec![RoleSpan {
+                    bytes: 0..1,
+                    role: Role::Dim,
+                }],
+                background,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn virtual_rows_above_lines_and_after_the_last_one() {
+    let blocks = vec![
+        virtual_rows(0, &["above one"], None),
+        virtual_rows(
+            2,
+            &["old a", "old b"],
+            Some(Role::Severity(Severity::Error)),
+        ),
+        virtual_rows(4, &["after"], None),
+    ];
+    let mut case = Case::new("one\ntwo\nthree\nfour", Some("notes.txt"))
+        .options(TEXT_MARKS)
+        .blocks(blocks)
+        .select(Selection::single(0, 1));
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn a_selection_around_a_block_draws_on_lines_only() {
+    let mut case = Case::new(CODE, Some("main.rs"))
+        .options(TEXT_MARKS)
+        .blocks(vec![virtual_rows(1, &["removed();"], None)])
+        .select(Selection::single(3, 20));
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
+fn a_view_scrolled_into_a_block_with_a_diff_mark_over_it() {
+    let mut case = long(30, 0, TEXT_MARKS)
+        .hunks(vec![hunk(3..5, HunkKind::Changed, Stage::Unstaged)])
+        .blocks(vec![virtual_rows(4, &["x0", "x1", "x2", "x3"], None)]);
+    let view = case.editor.focused();
+    assert_eq!(case.editor.scroll_view_to(view, 6), Ok(true));
+    assert_eq!(case.editor.focused_view().anchor().skip, 2);
+    assert_snapshot!(case.snapshot(false));
 }

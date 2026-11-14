@@ -1,7 +1,9 @@
 use std::cell::RefCell;
 
 use glyph_core::RopeSlice;
-use glyph_editor::{Diagnostic, Document, DocumentId, Hits, Hunk, HunkKind, Severity, ViewId};
+use glyph_editor::{
+    Diagnostic, Document, DocumentId, Hits, Hunk, HunkKind, RowMap, Severity, ViewId,
+};
 use glyph_render::{Quad, Rect};
 
 use crate::component::{Frame, push_clipped};
@@ -13,8 +15,8 @@ pub(crate) const MARGIN: f32 = 2.0;
 pub(crate) const TICK: f32 = 2.0;
 
 /// The thumb's top and height on a track `track` pixels tall, for a view
-/// of `rows` rows from line `top` over `lines` lines; `None` when the
-/// text fits the view or the view is under two rows.
+/// of `rows` rows from row `top` over `lines` rows of text and blocks;
+/// `None` when they fit the view or the view is under two rows.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub(crate) fn thumb(
@@ -41,9 +43,9 @@ pub(crate) fn bar_x(text: Rect) -> f32 {
     text.x + text.width - MARGIN - WIDTH
 }
 
-/// The top line that puts the thumb's top `at` pixels down its track,
-/// `free` pixels of which the thumb leaves, for `lines` lines shown
-/// `rows` at a time: the first line at the track's top, the last place
+/// The top row that puts the thumb's top `at` pixels down its track,
+/// `free` pixels of which the thumb leaves, for `lines` rows shown
+/// `rows` at a time: the first row at the track's top, the last place
 /// at its bottom. `None` when the thumb fills the track.
 #[must_use]
 #[allow(
@@ -68,30 +70,35 @@ pub(crate) enum Tick {
     Diff(HunkKind),
 }
 
-/// The pixel row on a track `track` pixels tall of `line` among `total`.
+/// The pixel row on a track `track` pixels tall of view row `row` among
+/// `total`.
 #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss
 )]
-fn row_of(line: usize, total: usize, track: u32) -> u32 {
+fn pixel_of(row: usize, total: usize, track: u32) -> u32 {
     let last = track.saturating_sub(TICK as u32);
-    let at = (line as f64 / total.max(1) as f64 * f64::from(track)).floor() as u32;
+    let at = (row as f64 / total.max(1) as f64 * f64::from(track)).floor() as u32;
     at.min(last)
 }
 
 /// One tick per pixel row of a track `track` pixels tall, the most
-/// important of the lines there winning, in row order. A hunk ticks
-/// every row its lines fall on.
+/// important of the lines there winning, in row order; lines sit at
+/// their rows among the view's `rows`. A hunk ticks every pixel row its
+/// lines fall on.
 pub(crate) fn ticks(
     text: RopeSlice<'_>,
-    total: usize,
+    (rows, total): (&RowMap, usize),
     track: u32,
     diagnostics: &[Diagnostic],
     hits: &[glyph_core::Range],
     hunks: &[Hunk],
 ) -> Vec<(u32, Tick)> {
     let len = text.len_chars();
+    let lines = text.len_lines();
+    let row_of =
+        |line: usize, total: usize, track: u32| pixel_of(rows.row_of(line, lines), total, track);
     let line = |pos: usize| text.char_to_line(pos.min(len));
     let mut out: Vec<(u32, Tick)> = diagnostics
         .iter()
@@ -148,6 +155,7 @@ struct Key {
     version: u64,
     hits: Option<u64>,
     changes: Option<u64>,
+    blocks: u64,
     total: usize,
     track: u32,
 }
@@ -181,6 +189,7 @@ impl TickCache {
         document: &Document,
         hits: Option<&Hits>,
         diff: bool,
+        rows: &RowMap,
         total: usize,
         track: u32,
         f: impl FnOnce(&[(u32, u32, Tick)]),
@@ -190,6 +199,7 @@ impl TickCache {
             version: document.version(),
             hits: hits.map(Hits::serial),
             changes: diff.then(|| document.git_changes_serial()),
+            blocks: rows.generation(),
             total,
             track,
         };
@@ -201,7 +211,7 @@ impl TickCache {
             self.builds.set(self.builds.get() + 1);
             let list = runs(&ticks(
                 document.text().slice(..),
-                total,
+                (rows, total),
                 track,
                 document.diagnostics(),
                 hits.map_or(&[], Hits::ranges),
@@ -221,7 +231,7 @@ impl TickCache {
 }
 
 /// The bar over the right edge of `text`, a view `rows` rows tall from
-/// line `top`: ticks, then the thumb over them.
+/// row `top` with blocks `map`: ticks, then the thumb over them.
 #[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
 pub(crate) fn draw(
     cache: &TickCache,
@@ -230,22 +240,23 @@ pub(crate) fn draw(
     document: &Document,
     (hits, diff): (Option<&Hits>, bool),
     (rows, top): (usize, usize),
+    map: &RowMap,
     focused: bool,
     text: Rect,
     frame: &Frame<'_>,
     quads: &mut Vec<Quad>,
 ) {
-    let lines = document.text().len_lines();
-    let Some((thumb_top, height)) = thumb(lines, rows, top, text.height, frame.line_height) else {
+    let all = map.total(document.text().len_lines());
+    let Some((thumb_top, height)) = thumb(all, rows, top, text.height, frame.line_height) else {
         return;
     };
     let x = bar_x(text);
-    let total = lines.max(top + rows);
+    let total = all.max(top + rows);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let track = text.height.max(0.0).floor() as u32;
     let theme: &Theme = frame.theme;
     let hits = hits.filter(|hits| !hits.provisional());
-    cache.with(view, id, document, hits, diff, total, track, |ticks| {
+    cache.with(view, id, document, hits, diff, map, total, track, |ticks| {
         for &(row, height, tick) in ticks {
             let color = match tick {
                 Tick::Diagnostic(severity) => theme.severity(severity),
@@ -341,7 +352,14 @@ mod tests {
             Range::new(at(99), at(99) + 1),
         ];
         assert_eq!(
-            ticks(text, 101, 101, &diagnostics, &hits, &[]),
+            ticks(
+                text,
+                (&RowMap::default(), 101),
+                101,
+                &diagnostics,
+                &hits,
+                &[]
+            ),
             [
                 (10, Tick::Diagnostic(Severity::Error)),
                 (30, Tick::Hit),
@@ -351,7 +369,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            ticks(text, 101, 50, &[], &hits, &[]),
+            ticks(text, (&RowMap::default(), 101), 50, &[], &hits, &[]),
             [
                 (4, Tick::Hit),
                 (14, Tick::Hit),
@@ -359,7 +377,10 @@ mod tests {
                 (48, Tick::Hit)
             ]
         );
-        assert_eq!(ticks(text, 101, 0, &diagnostics, &[], &[]).len(), 1);
+        assert_eq!(
+            ticks(text, (&RowMap::default(), 101), 0, &diagnostics, &[], &[]).len(),
+            1
+        );
     }
 
     fn hunk(current: std::ops::Range<usize>, kind: HunkKind) -> Hunk {
@@ -386,7 +407,14 @@ mod tests {
         let added = Tick::Diff(HunkKind::Added);
         let changed = Tick::Diff(HunkKind::Changed);
         assert_eq!(
-            ticks(text, 101, 101, &diagnostics, &hits, &hunks),
+            ticks(
+                text,
+                (&RowMap::default(), 101),
+                101,
+                &diagnostics,
+                &hits,
+                &hunks
+            ),
             [
                 (5, added),
                 (10, Tick::Diff(HunkKind::Deleted)),
@@ -398,7 +426,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            ticks(text, 101, 50, &[], &[], &hunks[2..]),
+            ticks(text, (&RowMap::default(), 101), 50, &[], &[], &hunks[2..]),
             [(9, changed), (10, changed), (11, changed)]
         );
     }
@@ -441,7 +469,17 @@ mod tests {
         let cache = TickCache::default();
         let build_diff = |editor: &Editor, total, track, diff| {
             let document = editor.document(id).unwrap_or_else(|err| panic!("{err}"));
-            cache.with(view, id, document, None, diff, total, track, |_| {});
+            cache.with(
+                view,
+                id,
+                document,
+                None,
+                diff,
+                &RowMap::default(),
+                total,
+                track,
+                |_| {},
+            );
             cache.builds.get()
         };
         let build = |editor: &Editor, total, track| build_diff(editor, total, track, false);

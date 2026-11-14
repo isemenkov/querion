@@ -86,7 +86,8 @@ commands. It builds on `glyph-core` for text and transactions,
   binary sets it for file outcomes, quit outcomes, the first startup
   config problem and errors returned by `key` and `insert_text`.
 - **Views.** `View`: its document, its selection, `top` (first
-  visible line) and `height` (visible lines, 0 until the UI sets it),
+  visible line; since change 064 a `Top`, see virtual rows) and
+  `height` (visible rows, 0 until the UI sets it),
   since change 015; since change 028 also the wanted column of
   vertical motions ([cursor model](#cursor-model)); since change
   [039](../plans/changes/039-splits.md) `width` (text columns, 0 until
@@ -105,7 +106,38 @@ commands. It builds on `glyph-core` for text and transactions,
   scroll-off of 3 lines, `min(3, (height − 1) / 2)` in short views,
   and no scroll-off below the last line (the view never scrolls past
   it). Other views on an edited document keep their top line, clamped
-  to the last line. Height 0 only clamps the top line.
+  to the last line. Height 0 only clamps the top line. Since change
+  064 all of this counts rows, not lines (below).
+- **Virtual rows** (change
+  [064](../plans/changes/064-virtual-rows.md), module `rows`). A view
+  can show read-only rows that are not text: `Block { line, rows:
+  Vec<VirtualRow> }` above `line` (at or past the line count: after
+  the last line), `VirtualRow { text, spans: Vec<RoleSpan>,
+  background: Option<Role> }` with the popups' roles
+  ([popups](#popups)). Providers set them per view and source,
+  `Editor::set_blocks(view, BlockSource, blocks)` replacing that
+  source's; only `BlockSource::Test` exists yet, for tests and
+  benchmarks. `Editor::blocks(view)` and `View::rows()` give them
+  merged per line, sorted, empty ones dropped. A `RowMap` over them
+  answers in `O(log blocks)` for any line count, so an edit needs no
+  rebuild: `total`, `row_of(line)` (after its block), `block_start`,
+  `block_len`, `at(row)` (`ViewRow::Line(line)` or `ViewRow::Virtual
+  { line, index }`), `virtual_row`; `generation()` rises with every
+  `set_blocks`. Blocks keep their lines through edits until their
+  provider sets them again; past the last line they show after it.
+  The scroll place is `Top { line, skip }`: row `skip` of the block
+  above `line`, the line itself from the block's length on, so a view
+  can scroll smoothly through a tall block; `View::top()` stays the
+  line, `anchor()` the `Top`, `top_row(lines)` the row. Scrolling to
+  the cursor counts rows: the scroll-off is in rows, blocks count
+  into it, and the block above the cursor's line shows with it when
+  it, the line and the scroll-off below fit the view. New blocks keep
+  the first shown row in its block (at its line when the block is
+  gone) and keep a cursor line that was on screen there, without
+  pulling a block into view. Motions, edits and the cursor stay on
+  lines and never land on a virtual row; sessions keep the top line,
+  with no block row. A split copies the blocks; showing another
+  document drops them.
 - **Line ending.** `Document::line_ending()` is `Crlf` when the first
   line break on open or reload is `\r\n`, else `Lf` (also without a
   break). `insert_newline` and `open_below` insert it (change 021);
@@ -659,14 +691,18 @@ pixels, so every rule is tested without a window.
   binary steps it every 50 ms while the pointer is past the text, one
   line more per line height further out, up to 8. `release` offers
   the selection as the primary selection, once.
-- `scroll_view(view, lines)` / `scroll_view_to(view, top)`: the wheel,
-  the touchpad and the scrollbar, focus unchanged. The top stops at
-  the last line less the scroll-off (the last line stays inside the
-  band). When the primary cursor would leave the scroll-off band it
+- `scroll_view(view, rows)` / `scroll_view_to(view, top)`: the wheel,
+  the touchpad and the scrollbar, focus unchanged, in rows since
+  change 064 ([virtual rows](#editor-state); the same as lines
+  without blocks). The top stops at the last row less the scroll-off
+  (the last row stays inside the band). When the primary cursor would leave the scroll-off band it
   moves to the nearest line inside it at its wanted column (the
   vertical motions' sticky column is kept, so scrolling back restores
   it); in select mode its range extends there; other ranges stay. So
-  a view still shows its primary cursor, as after any command.
+  a view still shows its primary cursor, as after any command. When
+  no line is inside the band (a block taller than it) the cursor
+  stays where it is, and nothing pulls the block above the cursor's
+  line back into view, so the wheel moves row by row through it.
 - `click_status(view)` focuses; `click_tab(document)` shows it in the
   focused view as `g n` does (a jump pushed); `close_tab(document)`
   closes it as `:bc` does, `Unsaved` for a modified one.

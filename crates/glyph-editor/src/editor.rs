@@ -46,6 +46,7 @@ use crate::projects::RunProjects;
 use crate::prompt::{self, Prompt, PromptKind, SearchKind, TagAction};
 use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Place, Request};
+use crate::rows::{Block, BlockSource, RowMap, Top};
 use crate::search::{self, Hits};
 use crate::session::Restoring;
 use crate::surround;
@@ -91,7 +92,7 @@ struct Preview {
     version: u64,
     mode: Mode,
     selection: Selection,
-    top: usize,
+    top: Top,
 }
 
 /// The highlights computed last, for the frames that draw the same lines
@@ -200,6 +201,8 @@ pub struct Editor {
     wanted: Option<Wanted>,
     generation: u64,
     hits_serial: u64,
+    /// Raised each time a view's blocks change.
+    blocks_generation: u64,
     scan_limit: usize,
     pub(crate) registers: Registers,
     waiting: Option<Waiting>,
@@ -305,6 +308,7 @@ impl Editor {
             wanted: None,
             generation: 0,
             hits_serial: 0,
+            blocks_generation: 0,
             scan_limit: WHOLE_FILE_LIMIT,
             registers: Registers::default(),
             waiting: None,
@@ -1077,7 +1081,7 @@ impl Editor {
     /// Where `id` opens in `view`: where the view is when it shows `id`
     /// already, else where the document was left, clamped to its text,
     /// else at 0.
-    fn landing(&self, view: ViewId, id: DocumentId) -> (Selection, usize) {
+    fn landing(&self, view: ViewId, id: DocumentId) -> (Selection, Top) {
         if let Some(v) = self.views.get(&view)
             && v.document == id
         {
@@ -1089,14 +1093,14 @@ impl Editor {
                 let (selection, top) = doc.left.as_ref()?;
                 let text = doc.rope.slice(..);
                 let top = (*top).min(text.len_lines().saturating_sub(1));
-                Some((jump::clamp(text, selection), top))
+                Some((jump::clamp(text, selection), Top::line(top)))
             })
-            .unwrap_or((Selection::point(0), 0))
+            .unwrap_or((Selection::point(0), Top::default()))
     }
 
     /// Shows `id` in `view` at `landing`, keeping the view's size, focus
     /// stamp and jump list; the document left keeps the view's place.
-    fn put(&mut self, view: ViewId, id: DocumentId, (selection, top): (Selection, usize)) {
+    fn put(&mut self, view: ViewId, id: DocumentId, (selection, top): (Selection, Top)) {
         let Some(v) = self.views.get_mut(&view) else {
             return;
         };
@@ -1113,7 +1117,7 @@ impl Editor {
         if replaced.document != id
             && let Some(doc) = self.documents.get_mut(&replaced.document)
         {
-            doc.left = Some((replaced.selection, replaced.top));
+            doc.left = Some((replaced.selection, replaced.top.line));
         }
     }
 
@@ -1322,7 +1326,7 @@ impl Editor {
         for id in ids {
             if let Some(view) = self.views.get_mut(&id) {
                 view.selection = view.selection.map(changes);
-                view.top = view.top.min(last);
+                view.top = view.top.min_line(last);
                 view.expansions = None;
             }
             self.settle_view(id);
@@ -1857,6 +1861,7 @@ impl Editor {
         let view = View {
             selection: old.selection.clone(),
             top: old.top,
+            rows: Arc::clone(&old.rows),
             height: old.height,
             width: old.width,
             jumps: old.jumps.clone(),
@@ -1903,7 +1908,7 @@ impl Editor {
         if let Some(view) = self.views.remove(&id)
             && let Some(doc) = self.documents.get_mut(&view.document)
         {
-            doc.left = Some((view.selection, view.top));
+            doc.left = Some((view.selection, view.top.line));
         }
         self.restoring.forget(id);
         if self
@@ -2660,7 +2665,7 @@ impl Editor {
         for view in ids {
             if let Some(v) = self.views.get_mut(&view) {
                 v.selection = v.selection.map(changes);
-                v.top = v.top.min(last);
+                v.top = v.top.min_line(last);
                 v.expansions = None;
             }
             self.settle_view(view);
@@ -3068,16 +3073,74 @@ impl Editor {
     }
 
     pub(crate) fn scroll_to_cursor(&mut self, view: ViewId) {
+        self.scroll_to_cursor_keeping(view, true);
+    }
+
+    /// As `scroll_to_cursor`; `block` keeps the block above the cursor's
+    /// line on screen with it when it fits.
+    pub(crate) fn scroll_to_cursor_keeping(&mut self, view: ViewId, block: bool) {
         let Some(v) = self.views.get(&view) else {
             return;
         };
         let Some(doc) = self.documents.get(&v.document) else {
             return;
         };
-        let top = scrolled_top(doc.rope.slice(..), &v.selection, v.top, v.height);
+        let at = Scroll {
+            top: v.top,
+            height: v.height,
+            block,
+        };
+        let top = scrolled_top(doc.rope.slice(..), &v.selection, &v.rows, at);
         if let Some(v) = self.views.get_mut(&view) {
             v.top = top;
         }
+    }
+
+    /// Replaces the blocks `source` gave the view. The first shown row
+    /// stays where it was in its block, at the line itself when that
+    /// block is gone; a cursor line on screen stays on screen.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`.
+    pub fn set_blocks(
+        &mut self,
+        view: ViewId,
+        source: BlockSource,
+        mut blocks: Vec<Block>,
+    ) -> Result<(), EditorError> {
+        blocks.sort_by_key(|block| block.line);
+        self.blocks_generation += 1;
+        let generation = self.blocks_generation;
+        let v = self
+            .views
+            .get_mut(&view)
+            .ok_or(EditorError::UnknownView(view))?;
+        let Some(doc) = self.documents.get(&v.document) else {
+            return Ok(());
+        };
+        let text = doc.rope.slice(..);
+        let lines = text.len_lines();
+        let line = cursor::line_of(text, cursor::cursor_position(text, v.selection.primary()));
+        let top = v.top_row(lines);
+        let shown = (top..top + v.height).contains(&v.rows.row_of(line, lines));
+        let rows = v.rows.with(source, blocks, generation);
+        let row = rows.top_row(v.top, lines);
+        v.top = rows.top_at(row, lines);
+        v.rows = Arc::new(rows);
+        if shown {
+            self.scroll_to_cursor_keeping(view, false);
+        }
+        Ok(())
+    }
+
+    /// The view's blocks of every source, merged per line in line order.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`.
+    pub fn blocks(&self, view: ViewId) -> Result<&[Block], EditorError> {
+        Ok(self.view(view)?.rows.blocks())
     }
 
     fn land_step(&mut self, view: ViewId, document: DocumentId, tx: Option<Transaction>) -> bool {
@@ -3115,7 +3178,7 @@ impl Editor {
             v.expansions = None;
             if id != view {
                 v.selection = v.selection.map(changes);
-                v.top = v.top.min(last);
+                v.top = v.top.min_line(last);
             }
         }
         if let Some(v) = self.views.get_mut(&view) {
@@ -3191,25 +3254,44 @@ pub(crate) fn highlight_lines(syntax: &Syntax, text: &Rope, lines: ops::Range<us
     spans
 }
 
-/// The top line that keeps the primary cursor's line inside `height`
-/// lines with the scroll-off around it, moving as little as it can and
-/// not past the last line.
-fn scrolled_top(text: RopeSlice<'_>, selection: &Selection, top: usize, height: usize) -> usize {
-    let last = text.len_lines() - 1;
-    let top = top.min(last);
+/// A view's scroll place and height for `scrolled_top`; `block` keeps
+/// the block above the cursor's line with it.
+#[derive(Debug, Clone, Copy)]
+struct Scroll {
+    top: Top,
+    height: usize,
+    block: bool,
+}
+
+/// The top that keeps the primary cursor's line inside `height` rows
+/// with the scroll-off rows around it, moving as little as it can and
+/// not past the last row. With `block`, the rows of the block above the
+/// line show too when they fit with it and the scroll-off below.
+fn scrolled_top(text: RopeSlice<'_>, selection: &Selection, rows: &RowMap, at: Scroll) -> Top {
+    let lines = text.len_lines();
+    let last = rows.total(lines) - 1;
+    let top = rows.top_row(at.top, lines);
+    let height = at.height;
     if height == 0 {
-        return top;
+        return rows.top_at(top, lines);
     }
     let line = cursor::line_of(text, cursor::cursor_position(text, selection.primary()));
+    let row = rows.row_of(line, lines);
     let off = scroll_off(height);
-    if line < top + off {
-        return line.saturating_sub(off);
+    let mut low = row.saturating_sub(off);
+    let start = rows.block_start(line, lines);
+    if at.block && row - start + 1 + off <= height {
+        low = low.min(start);
     }
-    let below = (line + off).min(last);
-    if below >= top + height {
-        return below + 1 - height;
+    let high = (row + off).min(last);
+    let mut new = top;
+    if high >= new + height {
+        new = high + 1 - height;
     }
-    top
+    if low < new {
+        new = low;
+    }
+    rows.top_at(new, lines)
 }
 
 #[cfg(test)]
@@ -3835,10 +3917,71 @@ mod tests {
     }
 
     fn top_for(n: usize, line: usize, top: usize, height: usize) -> usize {
+        let at = Scroll {
+            top: Top::line(top),
+            height,
+            block: true,
+        };
+        scrolled_with(n, line, &RowMap::default(), at).line
+    }
+
+    fn scrolled_with(n: usize, line: usize, rows: &RowMap, at: Scroll) -> Top {
         let rope = lines(n);
         let text = rope.slice(..);
-        let at = text.line_to_char(line);
-        scrolled_top(text, &Selection::single(at, at + 1), top, height)
+        let pos = text.line_to_char(line);
+        scrolled_top(text, &Selection::single(pos, pos + 1), rows, at)
+    }
+
+    fn block_rows(blocks: &[(usize, usize)]) -> RowMap {
+        let blocks = blocks
+            .iter()
+            .map(|&(line, n)| Block {
+                line,
+                rows: vec![crate::rows::VirtualRow::default(); n],
+            })
+            .collect();
+        RowMap::default().with(BlockSource::Test, blocks, 1)
+    }
+
+    fn row_for(rows: &RowMap, line: usize, top: usize, height: usize, block: bool) -> usize {
+        let at = Scroll {
+            top: rows.top_at(top, 100),
+            height,
+            block,
+        };
+        rows.top_row(scrolled_with(100, line, rows, at), 100)
+    }
+
+    #[test]
+    fn blocks_count_as_rows_of_the_scroll_off() {
+        let rows = block_rows(&[(10, 4)]);
+        assert_eq!(rows.row_of(10, 100), 14);
+        assert_eq!(row_for(&rows, 9, 0, 20, true), 0);
+        assert_eq!(row_for(&rows, 30, 0, 20, true), 18);
+        assert_eq!(row_for(&rows, 11, 14, 20, false), 12);
+        assert_eq!(row_for(&rows, 11, 30, 20, true), 12);
+    }
+
+    #[test]
+    fn the_block_above_the_cursor_line_shows_with_it() {
+        let rows = block_rows(&[(10, 4)]);
+        assert_eq!(row_for(&rows, 10, 20, 20, true), 10);
+        assert_eq!(row_for(&rows, 10, 20, 20, false), 11);
+        assert_eq!(row_for(&rows, 10, 0, 20, true), 0);
+        let tall = block_rows(&[(10, 30)]);
+        assert_eq!(row_for(&tall, 10, 50, 20, true), 37);
+        assert_eq!(row_for(&tall, 10, 0, 20, true), 24);
+    }
+
+    #[test]
+    fn a_top_inside_a_block_keeps_its_place() {
+        let rows = block_rows(&[(10, 4)]);
+        let at = Scroll {
+            top: Top { line: 10, skip: 2 },
+            height: 20,
+            block: true,
+        };
+        assert_eq!(scrolled_with(100, 15, &rows, at), Top { line: 10, skip: 2 });
     }
 
     #[test]

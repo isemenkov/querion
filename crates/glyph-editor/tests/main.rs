@@ -28,6 +28,7 @@ mod popups;
 mod prompt;
 mod recovery;
 mod registers;
+mod rows;
 mod scroll;
 mod search;
 mod select;
