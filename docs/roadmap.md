@@ -93,7 +93,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [062](plans/changes/062-hunk-commands.md) | Hunk commands: go to, select, revert (S39, experiment) | implemented | 0.5.1 (untagged) |
 | [063](plans/changes/063-copy-location.md) | Copy location reference `path:line` (S40) | implemented | 0.4.16 (untagged) |
 | [064](plans/changes/064-virtual-rows.md) | Virtual rows between lines (S41a) | implemented | 0.5.2 (untagged) |
-| [065](plans/changes/065-inline-changes.md) | Inline changes and `exp_git_diff_toggle` (S41b, experiment) | planned | 0.3.17 (untagged) |
+| [065](plans/changes/065-inline-changes.md) | Inline changes and `exp_git_diff_toggle` (S41b, experiment) | implemented | 0.5.3 (untagged) |
 | [066](plans/changes/066-stage-hunks.md) | Stage and unstage hunks (S42, experiment) | planned | 0.3.18 (untagged) |
 | [067](plans/changes/067-git-status-picker.md) | Git status picker: changed files with their diff previewed, stage and unstage files and marked rows (S46, experiment) | planned | next patch (untagged) |
 | [068](plans/changes/068-git-commit.md) | Commit and amend (S47, experiment) | planned | 0.3.20 (untagged) |

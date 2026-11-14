@@ -311,6 +311,10 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
         diff_added: rgba(colors.diff_added),
         diff_changed: rgba(colors.diff_changed),
         diff_deleted: rgba(colors.diff_deleted),
+        diff_added_background: rgba(colors.diff_added_background),
+        diff_added_word: rgba(colors.diff_added_word),
+        diff_deleted_background: rgba(colors.diff_deleted_background),
+        diff_deleted_word: rgba(colors.diff_deleted_word),
     }
 }
 
@@ -849,18 +853,31 @@ impl App {
         self.redraw_soon();
     }
 
-    /// Hands a tree to the editor and starts the document's waiting
-    /// parse.
+    /// Hands a tree to the editor and starts the waiting parse of the
+    /// same document text.
     fn parsed(&mut self, done: ParseDone) {
+        let (document, version) = (done.document, done.version);
         match done.tree {
-            Ok(tree) => {
-                if self.editor.parse_result(done.document, done.version, tree) {
+            Ok(tree) if done.head => {
+                if self
+                    .editor
+                    .head_parse_result(document, version, done.grammar, tree)
+                {
+                    self.requests();
                     self.redraw_soon();
                 }
             }
-            Err(message) => warn!("cannot parse document {}: {message}", done.document),
+            Ok(tree) => {
+                if self.editor.parse_result(document, version, tree) {
+                    self.redraw_soon();
+                }
+            }
+            Err(message) if done.head => {
+                warn!("cannot parse the HEAD text of document {document}: {message}");
+            }
+            Err(message) => warn!("cannot parse document {document}: {message}"),
         }
-        if let Some(next) = self.parses.finished(done.document) {
+        if let Some(next) = self.parses.finished(document, done.head) {
             self.start_parse(next);
         }
     }
@@ -1462,6 +1479,7 @@ impl App {
                 }
                 request @ (Request::FindAll { .. }
                 | Request::Parse { .. }
+                | Request::ParseHead { .. }
                 | Request::ListFiles { .. }
                 | Request::ListDir { .. }
                 | Request::RankPicker { .. }
@@ -1497,21 +1515,8 @@ impl App {
                     self.start_find(job);
                 }
             }
-            Request::Parse {
-                document,
-                version,
-                grammar,
-                text,
-                old,
-            } => {
-                let job = ParseJob {
-                    document,
-                    version,
-                    grammar,
-                    text,
-                    old,
-                };
-                if let Some(job) = self.parses.request(job) {
+            request @ (Request::Parse { .. } | Request::ParseHead { .. }) => {
+                if let Some(job) = ParseJob::of(request).and_then(|job| self.parses.request(job)) {
                     self.start_parse(job);
                 }
             }
@@ -1772,12 +1777,12 @@ impl App {
         }
     }
 
-    /// Parses on a worker; one that cannot start lets the document's
-    /// waiting one try.
+    /// Parses on a worker; one that cannot start lets the waiting one
+    /// of the same document text try.
     fn start_parse(&mut self, job: ParseJob) {
         let mut next = Some(job);
         while let Some(job) = next.take() {
-            let document = job.document;
+            let (document, head) = (job.document, job.head);
             let panicked = job.clone();
             let started = self.workers.blocking(
                 move || Outcome::Parsed(job.run()),
@@ -1787,7 +1792,7 @@ impl App {
                 Ok(()) => return,
                 Err(message) => {
                     warn!("{message}");
-                    next = self.parses.finished(document);
+                    next = self.parses.finished(document, head);
                 }
             }
         }
@@ -2631,6 +2636,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn each_color_maps_to_its_theme_field() {
         let colors = Colors {
             background: Color::rgba(1, 0, 0, 1),
@@ -2680,6 +2686,10 @@ mod tests {
             diff_added: Color::rgba(45, 0, 0, 45),
             diff_changed: Color::rgba(46, 0, 0, 46),
             diff_deleted: Color::rgba(47, 0, 0, 47),
+            diff_added_background: Color::rgba(48, 0, 0, 48),
+            diff_added_word: Color::rgba(49, 0, 0, 49),
+            diff_deleted_background: Color::rgba(50, 0, 0, 50),
+            diff_deleted_word: Color::rgba(51, 0, 0, 51),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -2724,6 +2734,10 @@ mod tests {
                 diff_added: Rgba::new(45, 0, 0, 45),
                 diff_changed: Rgba::new(46, 0, 0, 46),
                 diff_deleted: Rgba::new(47, 0, 0, 47),
+                diff_added_background: Rgba::new(48, 0, 0, 48),
+                diff_added_word: Rgba::new(49, 0, 0, 49),
+                diff_deleted_background: Rgba::new(50, 0, 0, 50),
+                diff_deleted_word: Rgba::new(51, 0, 0, 51),
                 syntax: BTreeMap::new(),
             }
         );

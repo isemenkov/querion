@@ -389,6 +389,7 @@ mod tests {
             current,
             kind,
             stage: glyph_editor::Stage::Unstaged,
+            words: None,
         }
     }
 

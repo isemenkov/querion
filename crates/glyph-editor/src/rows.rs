@@ -12,6 +12,9 @@ pub struct VirtualRow {
     pub spans: Vec<RoleSpan>,
     /// Drawn across the row under its text.
     pub background: Option<Role>,
+    /// Bytes of `text` with their role's background under them, over
+    /// the row's, sorted and not overlapping.
+    pub marks: Vec<RoleSpan>,
 }
 
 /// Virtual rows shown above `line`; `line` at or past the text's line
@@ -27,6 +30,9 @@ pub struct Block {
 pub enum BlockSource {
     /// Tests and benchmarks; no feature sets it.
     Test,
+    /// The lines at `HEAD` of the changed hunks, with the inline changes
+    /// shown.
+    GitDiff,
 }
 
 /// Where a view's first shown row is: row `skip` of the block above

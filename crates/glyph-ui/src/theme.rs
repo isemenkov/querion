@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use glyph_editor::{HunkKind, Severity};
+use glyph_editor::{DiffMark, HunkKind, Severity};
 use glyph_render::Rgba;
 
 /// The colors panes draw with. The default is the built-in Catppuccin
@@ -51,6 +51,11 @@ pub struct Theme {
     pub diff_added: Rgba,
     pub diff_changed: Rgba,
     pub diff_deleted: Rgba,
+    /// The inline changes: lines and changed words, old and new.
+    pub diff_added_background: Rgba,
+    pub diff_added_word: Rgba,
+    pub diff_deleted_background: Rgba,
+    pub diff_deleted_word: Rgba,
     /// Highlight names such as `function.method` to text colors.
     pub syntax: BTreeMap<String, Rgba>,
 }
@@ -75,6 +80,19 @@ impl Theme {
             HunkKind::Changed => self.diff_changed,
             HunkKind::Deleted => self.diff_deleted,
         }
+    }
+
+    /// The background of the inline changes `mark` covers, at half its
+    /// alpha when `staged`.
+    #[must_use]
+    pub const fn diff_mark(&self, mark: DiffMark, staged: bool) -> Rgba {
+        let Rgba([r, g, b, a]) = match mark {
+            DiffMark::Old => self.diff_deleted_background,
+            DiffMark::New => self.diff_added_background,
+            DiffMark::OldWord => self.diff_deleted_word,
+            DiffMark::NewWord => self.diff_added_word,
+        };
+        Rgba([r, g, b, if staged { a / 2 } else { a }])
     }
 
     /// The color of the longest dotted prefix of `name` the theme has:
@@ -143,6 +161,10 @@ impl Default for Theme {
             diff_added: Rgba::rgb(0xa6, 0xe3, 0xa1),
             diff_changed: Rgba::rgb(0x89, 0xb4, 0xfa),
             diff_deleted: Rgba::rgb(0xf3, 0x8b, 0xa8),
+            diff_added_background: Rgba::new(0xa6, 0xe3, 0xa1, 0x1f),
+            diff_added_word: Rgba::new(0xa6, 0xe3, 0xa1, 0x4d),
+            diff_deleted_background: Rgba::new(0xf3, 0x8b, 0xa8, 0x26),
+            diff_deleted_word: Rgba::new(0xf3, 0x8b, 0xa8, 0x59),
             syntax: BTreeMap::new(),
         }
     }

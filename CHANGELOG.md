@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.3] - 2026-11-14 (untagged)
+
+### Added
+
+- **Experimental:** `exp_git_diff_toggle` shows the file's changes
+  inline: old lines above the new, changed words marked. Theme keys
+  `diff-added-background`, `diff-added-word`,
+  `diff-deleted-background` and `diff-deleted-word` color them.
+
 ## [0.5.2] - 2026-11-14 (untagged)
 
 ### Changed

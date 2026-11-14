@@ -4,8 +4,8 @@ use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::position::line_content_len;
 use glyph_core::{Range, RopeSlice};
 use glyph_editor::{
-    Diagnostic, Document, Editor, Focus, LineInfo, Mode, Role, RowMap, View, ViewId, ViewRow,
-    VirtualRow, cursor_position,
+    Diagnostic, DiffMark, Document, Editor, Focus, GIT_DIFF, LineInfo, Mode, Role, RowMap, Stage,
+    View, ViewId, ViewRow, VirtualRow, cursor_position,
 };
 use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
 
@@ -142,10 +142,15 @@ fn row_colors(row: &VirtualRow, frame: &Frame<'_>) -> Vec<ColorSpan> {
         .collect()
 }
 
-/// The background of a virtual row: its role's color at a quarter of its
-/// alpha.
+/// The background of a virtual row: its role's color, at a quarter of
+/// its alpha but for the inline changes' colors, which are backgrounds
+/// already.
 pub(crate) fn row_background(role: Role, frame: &Frame<'_>) -> Option<Rgba> {
-    let Rgba([r, g, b, a]) = crate::popup::role_color(frame.theme, role)?;
+    let color = crate::popup::role_color(frame.theme, role)?;
+    if matches!(role, Role::Diff { .. }) {
+        return Some(color);
+    }
+    let Rgba([r, g, b, a]) = color;
     Some(Rgba([r, g, b, a / 4]))
 }
 
@@ -242,6 +247,7 @@ impl Component for EditorPane {
             let rect = Rect::new(area.x, y, area.width, frame.line_height);
             push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
         }
+        rows.changes(editor, view, document, frame, &mut layer.under);
         if let Some(hits) = editor
             .search_hits()
             .filter(|hits| hits.document() == view.document())
@@ -455,15 +461,82 @@ impl<'a> Rows<'a> {
         self.n_of(line).map(|n| self.y_of(n))
     }
 
-    /// Each drawn virtual row's background across the pane.
+    /// Each drawn virtual row's background across the pane and its marks
+    /// under their text.
     fn backgrounds(&self, frame: &Frame<'_>, quads: &mut Vec<Quad>) {
         for n in 0..self.count {
-            let Some(role) = self.screen.virtual_row(n).and_then(|row| row.background) else {
+            let Some(row) = self.screen.virtual_row(n) else {
                 continue;
             };
-            if let Some(color) = row_background(role, frame) {
-                let rect = Rect::new(self.clip.x, self.y_of(n), self.clip.width, self.line_height);
+            let y = self.y_of(n);
+            if let Some(color) = row.background.and_then(|role| row_background(role, frame)) {
+                let rect = Rect::new(self.clip.x, y, self.clip.width, self.line_height);
                 push_clipped(quads, rect, color, self.clip);
+            }
+            let Some(shaped) = self.shaped.get(n).filter(|_| !row.marks.is_empty()) else {
+                continue;
+            };
+            let carets = shaped.carets();
+            let char_at = |byte: usize| row.text.get(..byte).map_or(0, |text| text.chars().count());
+            for mark in &row.marks {
+                let Some(color) = crate::popup::role_color(frame.theme, mark.role) else {
+                    continue;
+                };
+                let (x1, x2) = (
+                    carets.x(char_at(mark.bytes.start)),
+                    carets.x(char_at(mark.bytes.end)),
+                );
+                let rect = Rect::new(
+                    self.origin.0 + x1.min(x2),
+                    y,
+                    (x2 - x1).abs(),
+                    self.line_height,
+                );
+                push_clipped(quads, rect, color, self.clip);
+            }
+        }
+    }
+
+    /// The inline changes on the drawn lines: the lines of added and
+    /// changed hunks on the new lines' background across the pane, their
+    /// changed words marked.
+    fn changes(
+        &self,
+        editor: &Editor,
+        view: &View,
+        document: &Document,
+        frame: &Frame<'_>,
+        quads: &mut Vec<Quad>,
+    ) {
+        if !view.changes_shown() || !editor.experiment(GIT_DIFF) {
+            return;
+        }
+        let Some(changes) = document.git_changes() else {
+            return;
+        };
+        for hunk in changes.hunks_in(self.lines.clone()) {
+            let staged = hunk.stage == Stage::Staged;
+            let line_color = frame.theme.diff_mark(DiffMark::New, staged);
+            let word_color = frame.theme.diff_mark(DiffMark::NewWord, staged);
+            let from = hunk.current.start.max(self.lines.start);
+            let to = hunk.current.end.min(self.lines.end);
+            for line in from..to {
+                let Some(row) = self.row(line) else {
+                    continue;
+                };
+                let rect = Rect::new(self.clip.x, row.y, self.clip.width, self.line_height);
+                push_clipped(quads, rect, line_color, self.clip);
+                let runs = hunk
+                    .words
+                    .as_ref()
+                    .and_then(|words| words.new.get(line - hunk.current.start));
+                for run in runs.into_iter().flatten() {
+                    let a = (row.start + run.start).min(row.content_end);
+                    let b = (row.start + run.end).min(row.content_end);
+                    if a < b {
+                        self.span(&row, row.x(a), row.x(b), word_color, quads);
+                    }
+                }
             }
         }
     }

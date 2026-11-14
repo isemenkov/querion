@@ -113,11 +113,14 @@ commands. It builds on `glyph-core` for text and transactions,
   can show read-only rows that are not text: `Block { line, rows:
   Vec<VirtualRow> }` above `line` (at or past the line count: after
   the last line), `VirtualRow { text, spans: Vec<RoleSpan>,
-  background: Option<Role> }` with the popups' roles
-  ([popups](#popups)). Providers set them per view and source,
+  background: Option<Role>, marks: Vec<RoleSpan> }` with the popups'
+  roles ([popups](#popups)); `marks` are bytes drawn on their role's
+  background (change 065). Providers set them per view and source,
   `Editor::set_blocks(view, BlockSource, blocks)` replacing that
-  source's; only `BlockSource::Test` exists yet, for tests and
-  benchmarks. `Editor::blocks(view)` and `View::rows()` give them
+  source's: `BlockSource::Test` for tests and benchmarks,
+  `BlockSource::GitDiff` for the inline changes (change
+  [065](../plans/changes/065-inline-changes.md),
+  [git.md](git.md#inline-changes)). `Editor::blocks(view)` and `View::rows()` give them
   merged per line, sorted, empty ones dropped. A `RowMap` over them
   answers in `O(log blocks)` for any line count, so an edit needs no
   rebuild: `total`, `row_of(line)` (after its block), `block_start`,
@@ -1094,7 +1097,8 @@ left out of completion and the palette). Current: `exp_explorer`,
 `exp_git_log_order` ([git log](#git-log)); `exp_git_diff_next_hunk`,
 `exp_git_diff_prev_hunk`, `exp_git_diff_first_hunk`,
 `exp_git_diff_last_hunk`, `exp_git_diff_select_hunk`,
-`exp_git_diff_revert_hunk` ([git.md](git.md#hunk-commands)).
+`exp_git_diff_revert_hunk` ([git.md](git.md#hunk-commands)),
+`exp_git_diff_toggle` ([git.md](git.md#inline-changes)).
 
 ## Dashboard
 

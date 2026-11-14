@@ -1,0 +1,260 @@
+use std::fmt::Write as _;
+use std::time::Instant;
+
+use glyph_core::{ChangeSet, Edit, Rope, Transaction};
+use glyph_editor::{Block, DiffMark, Editor, Mode, Request, Role, RoleSpan, Stage, VirtualRow};
+
+use crate::common::run;
+use crate::git_hunks::{diffed, git_on, hunk_editor};
+
+const HEAD: &str = "a\nb\nc\nd\ne\nf\ng\n";
+
+fn toggle(editor: &mut Editor) {
+    run(editor, "exp_git_diff_toggle", 1, Instant::now());
+}
+
+fn shown(head: &str, text: &str) -> Editor {
+    let mut editor = hunk_editor(
+        Mode::Normal,
+        head,
+        head,
+        &format!("#[{}|]#{}", &text[..1], &text[1..]),
+    );
+    toggle(&mut editor);
+    assert_eq!(editor.message(), Some("changes shown"));
+    editor
+}
+
+/// The focused view's blocks as (line, row texts).
+fn blocks(editor: &Editor) -> Vec<(usize, Vec<String>)> {
+    editor
+        .blocks(editor.focused())
+        .unwrap_or_else(|err| panic!("{err}"))
+        .iter()
+        .map(|block| {
+            (
+                block.line,
+                block.rows.iter().map(|row| row.text.clone()).collect(),
+            )
+        })
+        .collect()
+}
+
+fn rows(editor: &Editor) -> Vec<VirtualRow> {
+    editor
+        .blocks(editor.focused())
+        .unwrap_or_else(|err| panic!("{err}"))
+        .iter()
+        .flat_map(|block: &Block| block.rows.clone())
+        .collect()
+}
+
+fn texts(lines: &[&str]) -> Vec<String> {
+    lines.iter().map(|line| (*line).to_owned()).collect()
+}
+
+#[test]
+fn old_lines_show_above_changes_and_deletions_and_not_for_additions() {
+    let editor = shown(HEAD, "a\nB\nc\nd\nf\ng\nx\n");
+    assert_eq!(blocks(&editor), [(1, texts(&["b"])), (4, texts(&["e"]))]);
+    let start = shown(HEAD, "b\nc\nd\ne\nf\ng\n");
+    assert_eq!(blocks(&start), [(0, texts(&["a"]))]);
+    let end = shown(HEAD, "a\nb\nc\nd\ne\n");
+    assert_eq!(blocks(&end), [(5, texts(&["f", "g"]))]);
+    let added = shown(HEAD, "a\nb\nx\ny\nc\nd\ne\nf\ng\n");
+    assert_eq!(blocks(&added), []);
+}
+
+#[test]
+fn old_rows_have_the_old_background_without_their_line_break() {
+    let editor = shown("a\r\nb\r\n", "a\r\nB\r\n");
+    let [row] = rows(&editor)
+        .try_into()
+        .unwrap_or_else(|rows| panic!("{rows:?}"));
+    assert_eq!(row.text, "b");
+    assert_eq!(
+        row.background,
+        Some(Role::Diff {
+            mark: DiffMark::Old,
+            staged: false
+        })
+    );
+}
+
+#[test]
+fn toggling_again_hides_the_changes() {
+    let mut editor = shown(HEAD, "a\nB\nc\nd\ne\nf\ng\n");
+    assert_eq!(blocks(&editor).len(), 1);
+    toggle(&mut editor);
+    assert_eq!(editor.message(), Some("changes hidden"));
+    assert_eq!(blocks(&editor), []);
+    assert!(!editor.focused_view().changes_shown());
+}
+
+#[test]
+fn a_file_without_changes_model_says_so() {
+    let mut editor = git_on();
+    toggle(&mut editor);
+    assert_eq!(editor.message(), Some("not a git file"));
+    assert!(!editor.focused_view().changes_shown());
+}
+
+#[test]
+fn a_view_opened_on_the_document_does_not_show_them() {
+    let mut editor = shown(HEAD, "a\nB\nc\nd\ne\nf\ng\n");
+    let document = editor.focused_view().document();
+    let other = editor
+        .open_view(document)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let _ = editor.take_requests();
+    assert!(
+        !editor
+            .view(other)
+            .is_ok_and(glyph_editor::View::changes_shown)
+    );
+    assert_eq!(editor.blocks(other).map(<[Block]>::len), Ok(0));
+}
+
+#[test]
+fn changed_words_are_marked_on_paired_lines() {
+    let editor = shown("let a = one;\nb\n", "let a = two;\nb\n");
+    let [row] = rows(&editor)
+        .try_into()
+        .unwrap_or_else(|rows| panic!("{rows:?}"));
+    assert_eq!(
+        row.marks,
+        [RoleSpan {
+            bytes: 8..12,
+            role: Role::Diff {
+                mark: DiffMark::OldWord,
+                staged: false
+            }
+        }]
+    );
+    let changes = editor.focused_document().git_changes().cloned();
+    let words = changes.and_then(|changes| changes.hunks[0].words.clone());
+    let new: Option<Vec<Vec<(usize, usize)>>> = words.map(|words| {
+        words
+            .new
+            .iter()
+            .map(|runs| runs.iter().map(|run| (run.start, run.end)).collect())
+            .collect()
+    });
+    assert_eq!(new, Some(vec![vec![(8, 12)]]));
+}
+
+#[test]
+fn unequal_hunks_and_hunks_over_the_limit_get_no_marks() {
+    let unequal = shown("a\nb\nc\n", "a\nB\n");
+    assert!(rows(&unequal).iter().all(|row| row.marks.is_empty()));
+    let lines = |prefix: &str, n: usize| -> String {
+        (0..n).fold(String::new(), |mut text, i| {
+            let _ = writeln!(text, "{prefix}{i}");
+            text
+        })
+    };
+    let limit = glyph_editor::WORD_DIFF_LINES;
+    let at = shown(&lines("x", limit), &lines("y", limit));
+    assert!(rows(&at).iter().all(|row| !row.marks.is_empty()));
+    let over = shown(&lines("x", limit + 1), &lines("y", limit + 1));
+    assert_eq!(rows(&over).len(), limit + 1);
+    assert!(rows(&over).iter().all(|row| row.marks.is_empty()));
+}
+
+#[test]
+fn staged_hunks_draw_at_half_strength() {
+    let text = "a\nB\nc\n";
+    let mut editor = hunk_editor(Mode::Normal, "a\nb\nc\n", text, "#[|a]#\nB\nc\n");
+    toggle(&mut editor);
+    let [row] = rows(&editor)
+        .try_into()
+        .unwrap_or_else(|rows| panic!("{rows:?}"));
+    assert_eq!(
+        row.background,
+        Some(Role::Diff {
+            mark: DiffMark::Old,
+            staged: true
+        })
+    );
+    let stage = editor
+        .focused_document()
+        .git_changes()
+        .map(|changes| changes.hunks[0].stage);
+    assert_eq!(stage, Some(Stage::Staged));
+}
+
+#[test]
+fn typing_in_a_shown_hunk_keeps_its_block_and_drops_its_marks_until_the_next_diff() {
+    let head = "let a = one;\nb\nc\n";
+    let mut editor = shown(head, "let a = two;\nb\nc\n");
+    assert_ne!(rows(&editor)[0].marks.len(), 0);
+    let view = editor.focused();
+    let changes = ChangeSet::from_edits(17, vec![Edit::insert(11, "2".to_owned())])
+        .unwrap_or_else(|err| panic!("{err}"));
+    editor
+        .apply(view, &Transaction::new(changes), Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    let _ = editor.take_requests();
+    assert_eq!(blocks(&editor), [(0, texts(&["let a = one;"]))]);
+    assert_eq!(rows(&editor)[0].marks, []);
+    diffed(&mut editor, head, head);
+    let _ = editor.take_requests();
+    assert_eq!(blocks(&editor), [(0, texts(&["let a = one;"]))]);
+    assert_ne!(rows(&editor)[0].marks.len(), 0);
+}
+
+#[test]
+fn lines_inserted_above_a_shown_hunk_move_its_block() {
+    let mut editor = shown(HEAD, "a\nb\nc\nd\nE\nf\ng\n");
+    assert_eq!(blocks(&editor), [(4, texts(&["e"]))]);
+    let view = editor.focused();
+    let changes = ChangeSet::from_edits(14, vec![Edit::insert(0, "x\ny\n".to_owned())])
+        .unwrap_or_else(|err| panic!("{err}"));
+    editor
+        .apply(view, &Transaction::new(changes), Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    let _ = editor.take_requests();
+    assert_eq!(blocks(&editor), [(6, texts(&["e"]))]);
+}
+
+#[test]
+fn old_rows_are_highlighted_once_the_head_text_is_parsed() {
+    let head = "fn a() {}\nlet b = 1;\n";
+    let mut editor = shown(head, "fn a() {}\nlet b = 2;\n");
+    assert_eq!(rows(&editor)[0].spans, []);
+    let parses: Vec<_> = editor
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::ParseHead {
+                document,
+                generation,
+                grammar,
+                text,
+            } => Some((document, generation, grammar, text)),
+            _ => None,
+        })
+        .collect();
+    let [(document, generation, grammar, text)] = parses.as_slice() else {
+        panic!("{parses:?}");
+    };
+    assert_eq!(text, &Rope::from_str(head));
+    let tree = glyph_syntax::parse(*grammar, text, None).unwrap_or_else(|| panic!("no tree"));
+    assert!(!editor.head_parse_result(*document, generation + 1, *grammar, tree.clone()));
+    assert!(editor.head_parse_result(*document, *generation, *grammar, tree));
+    let again = editor.take_requests();
+    assert!(
+        !again
+            .iter()
+            .any(|request| matches!(request, Request::ParseHead { .. }))
+    );
+    let row = &rows(&editor)[0];
+    assert_eq!(row.text, "let b = 1;");
+    assert!(
+        row.spans
+            .iter()
+            .any(|span| matches!(span.role, Role::Syntax(name) if name.starts_with("keyword"))),
+        "{:?}",
+        row.spans
+    );
+}

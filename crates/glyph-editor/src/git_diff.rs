@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glyph_core::diff::{self, LineHunk};
@@ -6,17 +7,24 @@ use glyph_core::{
     ChangeSet, Edit, Operation, Range as TextRange, Rope, RopeSlice, Selection, Transaction,
 };
 
+use std::collections::HashMap;
+
+use glyph_syntax::{Grammar, Syntax, Tree};
+
 use crate::command::{Command, Context, Scope};
 use crate::cursor;
-use crate::document::{Document, DocumentId};
+use crate::document::{Document, DocumentId, WHOLE_FILE_LIMIT};
 use crate::editor::Editor;
 use crate::error::EditorError;
-use crate::git::Base;
+use crate::git::{Base, GIT_DIFF};
 use crate::jump::jumping;
+use crate::markup::{Role, RoleSpan};
 use crate::mode::Mode;
 use crate::request::Request;
+use crate::rows::{Block, BlockSource, VirtualRow};
+use crate::view::ViewId;
 
-pub(crate) const BUILTIN: [Command; 6] = [
+pub(crate) const BUILTIN: [Command; 7] = [
     Command {
         name: "exp_git_diff_next_hunk",
         doc: "Move each cursor to the start of the next changed hunk, or count hunks on.",
@@ -53,6 +61,12 @@ pub(crate) const BUILTIN: [Command; 6] = [
         run: exp_git_diff_revert_hunk,
         scope: Scope::Text,
     },
+    Command {
+        name: "exp_git_diff_toggle",
+        doc: "Show or hide the file's changes in the view: the lines at HEAD above each change, changed words marked.",
+        run: exp_git_diff_toggle,
+        scope: Scope::Text,
+    },
 ];
 
 /// How long after the last edit the changed lines are computed again.
@@ -76,6 +90,31 @@ pub enum Stage {
     Partly,
 }
 
+/// What a background of the inline changes covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DiffMark {
+    /// A line at `HEAD` shown above its hunk.
+    Old,
+    /// A line of an added or changed hunk.
+    New,
+    /// Changed words of an old line.
+    OldWord,
+    /// Changed words of a new line.
+    NewWord,
+}
+
+/// A changed hunk with this many old and new lines or fewer, as many of
+/// each, gets its changed words marked.
+pub const WORD_DIFF_LINES: usize = 50;
+
+/// The changed words of a hunk whose old and new lines pair one to one:
+/// for each pair, runs of chars of the line without its break.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Words {
+    pub old: Vec<Vec<Range<usize>>>,
+    pub new: Vec<Vec<Range<usize>>>,
+}
+
 /// Lines `base` at `HEAD` that are lines `current` of the text now.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Hunk {
@@ -83,6 +122,9 @@ pub struct Hunk {
     pub current: Range<usize>,
     pub kind: HunkKind,
     pub stage: Stage,
+    /// For a changed hunk of up to `WORD_DIFF_LINES` lines on both
+    /// sides, as many; dropped once an edit touches the hunk.
+    pub words: Option<Arc<Words>>,
 }
 
 impl Hunk {
@@ -99,8 +141,39 @@ impl Hunk {
             current,
             kind,
             stage,
+            words: None,
         }
     }
+
+    /// The hunk with its changed words, when it pairs its lines.
+    fn with_words(mut self, head: &Rope, text: &Rope, deadline: Instant) -> Self {
+        let lines = self.base.len();
+        if self.kind != HunkKind::Changed || lines != self.current.len() || lines > WORD_DIFF_LINES
+        {
+            return self;
+        }
+        let (mut old, mut new) = (Vec::with_capacity(lines), Vec::with_capacity(lines));
+        for (a, b) in self.base.clone().zip(self.current.clone()) {
+            let (removed, inserted) =
+                diff::words(&line_text(head, a), &line_text(text, b), deadline);
+            old.push(removed);
+            new.push(inserted);
+        }
+        self.words = Some(Arc::new(Words { old, new }));
+        self
+    }
+}
+
+/// Line `line` of `text` without its line break.
+pub(crate) fn line_text(text: &Rope, line: usize) -> String {
+    let mut line = text.line(line).to_string();
+    if line.ends_with('\n') {
+        line.pop();
+        if line.ends_with('\r') {
+            line.pop();
+        }
+    }
+    line
 }
 
 /// A document's changed lines against its base.
@@ -146,11 +219,15 @@ impl Changes {
             .as_ref()
             .and_then(|side| side.text.clone())
             .unwrap_or_default();
+        let deadline = Instant::now() + diff::DIFF_DEADLINE;
         let to_head = diff::lines(&head, text);
         let Some(index) = base.index.as_ref().and_then(|side| side.text.as_ref()) else {
             let hunks = to_head
                 .into_iter()
-                .map(|hunk| Hunk::new(hunk.base, hunk.current, Stage::Unstaged))
+                .map(|hunk| {
+                    Hunk::new(hunk.base, hunk.current, Stage::Unstaged)
+                        .with_words(&head, text, deadline)
+                })
                 .collect();
             return Some(Self {
                 hunks,
@@ -178,7 +255,7 @@ impl Changes {
                 } else {
                     Stage::Partly
                 };
-                Hunk::new(hunk.base, hunk.current, stage)
+                Hunk::new(hunk.base, hunk.current, stage).with_words(&head, text, deadline)
             })
             .collect();
         Some(Self {
@@ -706,6 +783,146 @@ fn exp_git_diff_revert_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     Ok(())
 }
 
+/// Shows or hides the changes of the focused view's document.
+fn exp_git_diff_toggle(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    if ctx.document().git_changes().is_none() {
+        ctx.editor_mut().set_message("not a git file");
+        return Ok(());
+    }
+    let view = ctx.view_id();
+    let shown = ctx.editor_mut().toggle_changes(view)?;
+    ctx.editor_mut().set_message(if shown {
+        "changes shown"
+    } else {
+        "changes hidden"
+    });
+    Ok(())
+}
+
+/// The `HEAD` text's syntax for the old lines of the inline changes.
+#[derive(Debug, Clone)]
+pub(crate) struct HeadSyntax {
+    /// The base generation it was asked for at.
+    pub(crate) generation: u64,
+    pub(crate) syntax: Syntax,
+}
+
+/// What a hunk's old rows are built from, besides the `HEAD` text.
+type OldKey = (Range<usize>, bool, bool);
+
+/// A document's old rows by hunk, kept while its changes and `HEAD`
+/// tree stay, so an edit moving the hunks builds only the hunks it
+/// touched.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct OldRows {
+    /// The changes serial and `HEAD` syntax serial the rows are for.
+    key: (u64, u64),
+    rows: HashMap<OldKey, Vec<VirtualRow>>,
+}
+
+/// What a view's change blocks were built from: the changes serial, the
+/// document version and the `HEAD` syntax serial.
+pub(crate) type ChangesKey = (u64, u64, u64);
+
+/// The blocks of the old lines of `changes`: for each hunk with lines
+/// at `HEAD`, those lines above its first current line, or for a
+/// deletion above the line after it.
+fn change_blocks(
+    changes: &Changes,
+    head: &Rope,
+    syntax: Option<&Syntax>,
+    cache: &mut OldRows,
+    key: (u64, u64),
+) -> Vec<Block> {
+    let mut kept = if cache.key == key {
+        std::mem::take(&mut cache.rows)
+    } else {
+        HashMap::new()
+    };
+    let mut rows = HashMap::new();
+    let mut blocks = Vec::new();
+    for hunk in changes.hunks.iter().filter(|hunk| !hunk.base.is_empty()) {
+        let staged = hunk.stage == Stage::Staged;
+        let id = (hunk.base.clone(), hunk.words.is_some(), staged);
+        let old = kept
+            .remove(&id)
+            .unwrap_or_else(|| old_rows(hunk, head, syntax));
+        blocks.push(Block {
+            line: hunk.current.start,
+            rows: old.clone(),
+        });
+        rows.insert(id, old);
+    }
+    *cache = OldRows { key, rows };
+    blocks
+}
+
+/// The hunk's lines at `HEAD` as rows: highlighted by `syntax`, on the
+/// old lines' background, changed words marked.
+fn old_rows(hunk: &Hunk, head: &Rope, syntax: Option<&Syntax>) -> Vec<VirtualRow> {
+    let staged = hunk.stage == Stage::Staged;
+    let base = hunk.base.start.min(head.len_lines())..hunk.base.end.min(head.len_lines());
+    let spans = syntax.map_or_else(Vec::new, |syntax| {
+        crate::editor::highlight_lines(syntax, head, base.clone())
+    });
+    let mut next = 0;
+    base.clone()
+        .enumerate()
+        .map(|(n, line)| {
+            let text = line_text(head, line);
+            let start = head.line_to_byte(line);
+            let end = start + text.len();
+            while spans.get(next).is_some_and(|span| span.bytes.end <= start) {
+                next += 1;
+            }
+            let spans = spans[next..]
+                .iter()
+                .take_while(|span| span.bytes.start < end)
+                .filter_map(|span| {
+                    let bytes =
+                        span.bytes.start.max(start) - start..span.bytes.end.min(end) - start;
+                    (!bytes.is_empty()).then(|| RoleSpan {
+                        bytes,
+                        role: Role::Syntax(span.highlight.name()),
+                    })
+                })
+                .collect();
+            let marks = hunk
+                .words
+                .as_ref()
+                .and_then(|words| words.old.get(n))
+                .map(|runs| {
+                    runs.iter()
+                        .map(|run| RoleSpan {
+                            bytes: byte_of(&text, run.start)..byte_of(&text, run.end),
+                            role: Role::Diff {
+                                mark: DiffMark::OldWord,
+                                staged,
+                            },
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            VirtualRow {
+                text,
+                spans,
+                background: Some(Role::Diff {
+                    mark: DiffMark::Old,
+                    staged,
+                }),
+                marks,
+            }
+        })
+        .collect()
+}
+
+/// The byte of `text` where char `char` starts, its length past the end.
+fn byte_of(text: &str, char: usize) -> usize {
+    text.char_indices()
+        .nth(char)
+        .map_or(text.len(), |(byte, _)| byte)
+}
+
 impl Document {
     /// The changed lines against the git base: what the last diff gave,
     /// moved through edits since. `None` without a base or with a side
@@ -724,6 +941,144 @@ impl Document {
 }
 
 impl Editor {
+    /// Flips showing the changes of the view's document in it; true when
+    /// they show now.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`.
+    pub fn toggle_changes(&mut self, view: ViewId) -> Result<bool, EditorError> {
+        let v = self
+            .views
+            .get_mut(&view)
+            .ok_or(EditorError::UnknownView(view))?;
+        v.changes_shown = !v.changes_shown;
+        let shown = v.changes_shown;
+        self.sync_change_blocks();
+        Ok(shown)
+    }
+
+    /// Gives each view showing changes the blocks of its document's old
+    /// lines, built again when the changes, the text or the `HEAD` tree
+    /// moved, and clears them from views that stopped showing them.
+    pub(crate) fn sync_change_blocks(&mut self) {
+        let on = self.experiment(GIT_DIFF);
+        let views: Vec<(ViewId, DocumentId)> = self
+            .views
+            .iter()
+            .filter(|(_, v)| v.changes_shown || v.changes_key.is_some())
+            .map(|(&id, v)| (id, v.document))
+            .collect();
+        for (view, document) in views {
+            let shown = on && self.views.get(&view).is_some_and(|v| v.changes_shown);
+            if shown {
+                self.queue_head_parse(document);
+            }
+            let Some(doc) = self.documents.get_mut(&document) else {
+                continue;
+            };
+            let git = &mut doc.git;
+            let key = (git.changes_serial, doc.version, git.head_serial);
+            let Some(v) = self.views.get_mut(&view) else {
+                continue;
+            };
+            if !shown {
+                v.changes_key = None;
+                let _ = self.set_blocks(view, BlockSource::GitDiff, Vec::new());
+                continue;
+            }
+            if v.changes_key == Some(key) {
+                continue;
+            }
+            v.changes_key = Some(key);
+            let head = git.base.as_ref().and_then(Base::head_text);
+            let blocks = match (&git.changes, head) {
+                (Some(changes), Some(head)) => {
+                    let syntax = git
+                        .head_syntax
+                        .as_ref()
+                        .filter(|kept| kept.generation == git.generation)
+                        .map(|kept| &kept.syntax);
+                    change_blocks(
+                        changes,
+                        head,
+                        syntax,
+                        &mut git.old_rows,
+                        (git.changes_serial, git.head_serial),
+                    )
+                }
+                _ => Vec::new(),
+            };
+            let _ = self.set_blocks(view, BlockSource::GitDiff, blocks);
+        }
+    }
+
+    /// Asks for the parse of the document's `HEAD` text with its grammar,
+    /// once per base generation; none without syntax or past the
+    /// whole-file limit.
+    fn queue_head_parse(&mut self, document: DocumentId) {
+        let Some(doc) = self.documents.get_mut(&document) else {
+            return;
+        };
+        let git = &mut doc.git;
+        let grammar = doc.syntax.as_ref().map(Syntax::grammar);
+        let head = git
+            .base
+            .as_ref()
+            .and_then(Base::head_text)
+            .filter(|head| head.len_bytes() <= WHOLE_FILE_LIMIT);
+        let (Some(grammar), Some(head)) = (grammar, head) else {
+            if git.head_syntax.take().is_some() {
+                git.head_serial += 1;
+            }
+            return;
+        };
+        let generation = git.generation;
+        if git
+            .head_syntax
+            .as_ref()
+            .is_some_and(|kept| kept.generation == generation && kept.syntax.grammar() == grammar)
+        {
+            return;
+        }
+        git.head_syntax = Some(HeadSyntax {
+            generation,
+            syntax: Syntax::new(grammar),
+        });
+        git.head_serial += 1;
+        self.requests.push(Request::ParseHead {
+            document,
+            generation,
+            grammar,
+            text: head.clone(),
+        });
+    }
+
+    /// The answer to `Request::ParseHead`; dropped unless the document's
+    /// base is still at `generation` and its grammar `grammar`. True when
+    /// taken.
+    pub fn head_parse_result(
+        &mut self,
+        document: DocumentId,
+        generation: u64,
+        grammar: Grammar,
+        tree: Tree,
+    ) -> bool {
+        let Some(git) = self.documents.get_mut(&document).map(|doc| &mut doc.git) else {
+            return false;
+        };
+        let Some(kept) = git.head_syntax.as_mut().filter(|kept| {
+            kept.generation == generation
+                && git.generation == generation
+                && kept.syntax.grammar() == grammar
+        }) else {
+            return false;
+        };
+        kept.syntax.set_tree(tree);
+        git.head_serial += 1;
+        true
+    }
+
     /// Asks for the diff of every document whose base changed since it
     /// was last asked, and starts the wait of one edited since.
     pub(crate) fn queue_git_diffs(&mut self) {

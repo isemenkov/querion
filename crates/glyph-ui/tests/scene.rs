@@ -838,6 +838,7 @@ fn hunk(current: std::ops::Range<usize>, kind: HunkKind, stage: Stage) -> Hunk {
         current,
         kind,
         stage,
+        words: None,
     }
 }
 
@@ -1461,6 +1462,7 @@ fn virtual_rows(line: usize, texts: &[&str], background: Option<Role>) -> Block 
                     role: Role::Dim,
                 }],
                 background,
+                marks: Vec::new(),
             })
             .collect(),
     }
@@ -1502,4 +1504,62 @@ fn a_view_scrolled_into_a_block_with_a_diff_mark_over_it() {
     assert_eq!(case.editor.scroll_view_to(view, 6), Ok(true));
     assert_eq!(case.editor.focused_view().anchor().skip, 2);
     assert_snapshot!(case.snapshot(false));
+}
+
+const INLINE_HEAD: &str = "fn main() {\n    let a = one();\n    b();\n    old();\n    c();\n}\n";
+const INLINE_TEXT: &str = "fn main() {\n    let a = two();\n    b();\n    c();\n    added();\n}\n";
+
+/// `INLINE_TEXT` in a repository, parsed, with keywords and functions
+/// colored.
+fn in_git() -> Case {
+    let theme = Theme {
+        syntax: BTreeMap::from([
+            ("keyword".to_owned(), Rgba::rgb(0xcb, 0xa6, 0xf7)),
+            ("function".to_owned(), Rgba::rgb(0x89, 0xb4, 0xfa)),
+        ]),
+        ..Theme::default()
+    };
+    Case::git(INLINE_TEXT, "/main.rs", theme)
+        .options(TEXT_MARKS)
+        .parsed()
+}
+
+fn inline(index: &str) -> Case {
+    in_git().inline(INLINE_HEAD, index)
+}
+
+#[test]
+fn inline_changes_show_old_rows_new_lines_and_changed_words() {
+    let mut case = inline(INLINE_HEAD).parsed();
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
+fn inline_old_rows_are_plain_until_the_head_text_is_parsed() {
+    let mut plain = inline(INLINE_HEAD);
+    let before = plain.snapshot(false);
+    let after = plain.parsed().snapshot(false);
+    assert_ne!(before, after);
+    assert_snapshot!(before);
+}
+
+#[test]
+fn inline_changes_of_staged_hunks_are_half_strong() {
+    let mut case = inline(INLINE_TEXT).parsed();
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
+fn inline_changes_hidden_again_draw_as_without_them() {
+    let mut case = inline(INLINE_HEAD).parsed();
+    let hunks = case
+        .editor
+        .focused_document()
+        .git_changes()
+        .map(|changes| changes.hunks.clone())
+        .unwrap_or_default();
+    let view = case.editor.focused();
+    assert_eq!(case.editor.toggle_changes(view), Ok(false));
+    let mut never = in_git().hunks(hunks);
+    assert_eq!(case.snapshot(false), never.snapshot(false));
 }

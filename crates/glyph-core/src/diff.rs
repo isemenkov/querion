@@ -236,6 +236,59 @@ fn char_edits(old: &str, new: &str, offset: usize, deadline: Instant) -> Vec<Edi
         .collect()
 }
 
+/// The changed words of two lines: runs of chars of `old` and of `new`
+/// that the word diff (words and whitespace runs as tokens) removed and
+/// inserted, sorted, adjacent runs joined. Past `deadline` the diff
+/// gives what it found.
+#[must_use]
+pub fn words(
+    old: &str,
+    new: &str,
+    deadline: Instant,
+) -> (Vec<ops::Range<usize>>, Vec<ops::Range<usize>>) {
+    let diff = TextDiff::configure()
+        .algorithm(Algorithm::Myers)
+        .deadline(deadline)
+        .diff_words(old, new);
+    let starts = |slices: &[&str]| -> Vec<usize> {
+        let mut at = 0;
+        let mut starts = Vec::with_capacity(slices.len() + 1);
+        starts.push(0);
+        for slice in slices {
+            at += slice.chars().count();
+            starts.push(at);
+        }
+        starts
+    };
+    let (old_at, new_at) = (starts(diff.old_slices()), starts(diff.new_slices()));
+    let (mut removed, mut inserted) = (Vec::new(), Vec::new());
+    let mut cursor = 0;
+    for op in diff.ops() {
+        let (tag, old_range, new_range) = op.as_tag_tuple();
+        let old_range = old_range_at(tag, old_range, &mut cursor);
+        if matches!(tag, DiffTag::Delete | DiffTag::Replace) {
+            join(&mut removed, old_at[old_range.start]..old_at[old_range.end]);
+        }
+        if matches!(tag, DiffTag::Insert | DiffTag::Replace) {
+            join(
+                &mut inserted,
+                new_at[new_range.start]..new_at[new_range.end],
+            );
+        }
+    }
+    (removed, inserted)
+}
+
+fn join(runs: &mut Vec<ops::Range<usize>>, run: ops::Range<usize>) {
+    if run.is_empty() {
+        return;
+    }
+    match runs.last_mut() {
+        Some(last) if last.end == run.start => last.end = run.end,
+        _ => runs.push(run),
+    }
+}
+
 /// An op's range in the old text, moving `cursor` past it. similar
 /// 2.7.0's Myers gives an insert after an equal run a wrong old index, so
 /// an insert is placed at the end of the op before it.
@@ -291,6 +344,31 @@ mod tests {
             }
         }
         out
+    }
+
+    type Runs = Vec<(usize, usize)>;
+
+    fn word_runs(old: &str, new: &str) -> (Runs, Runs) {
+        let (removed, inserted) = words(old, new, Instant::now() + DIFF_DEADLINE);
+        let pairs = |runs: Vec<ops::Range<usize>>| runs.iter().map(|r| (r.start, r.end)).collect();
+        (pairs(removed), pairs(inserted))
+    }
+
+    #[test]
+    fn changed_words_are_runs_of_chars_on_each_side() {
+        assert_eq!(
+            word_runs("let a = one(b);", "let a = two(b);"),
+            (vec![(8, 15)], vec![(8, 15)])
+        );
+        assert_eq!(
+            word_runs("fn a(x: u8)", "fn a(x: u8, y: u16)"),
+            (vec![(8, 11)], vec![(8, 19)])
+        );
+        assert_eq!(word_runs("a b c", "a c"), (vec![(2, 4)], vec![]));
+        assert_eq!(word_runs("a c", "a b c"), (vec![], vec![(2, 4)]));
+        assert_eq!(word_runs("same", "same"), (vec![], vec![]));
+        assert_eq!(word_runs("", "new"), (vec![], vec![(0, 3)]));
+        assert_eq!(word_runs("é ü", "é ö"), (vec![(2, 3)], vec![(2, 3)]));
     }
 
     #[test]

@@ -1,19 +1,23 @@
 //! Tree-sitter parses on a worker over a rope clone, one at a time per
-//! document.
+//! document text: its own, and apart its `HEAD` text for the inline
+//! changes.
 
 use std::collections::BTreeMap;
 
 use glyph_core::Rope;
-use glyph_editor::{DocumentId, Grammar, Tree};
+use glyph_editor::{DocumentId, Grammar, Request, Tree};
 
 /// One parse the editor asked for.
 #[derive(Debug, Clone)]
 pub(crate) struct ParseJob {
     pub(crate) document: DocumentId,
+    /// The document version, or with `head` the base generation.
     pub(crate) version: u64,
     pub(crate) grammar: Grammar,
     pub(crate) text: Rope,
     pub(crate) old: Option<Tree>,
+    /// Of the document's `HEAD` text.
+    pub(crate) head: bool,
 }
 
 /// A parse's tree, or why there is none.
@@ -21,10 +25,46 @@ pub(crate) struct ParseJob {
 pub(crate) struct ParseDone {
     pub(crate) document: DocumentId,
     pub(crate) version: u64,
+    pub(crate) grammar: Grammar,
+    pub(crate) head: bool,
     pub(crate) tree: Result<Tree, String>,
 }
 
 impl ParseJob {
+    /// The parse a `Parse` or `ParseHead` request asks for.
+    pub(crate) fn of(request: Request) -> Option<Self> {
+        match request {
+            Request::Parse {
+                document,
+                version,
+                grammar,
+                text,
+                old,
+            } => Some(Self {
+                document,
+                version,
+                grammar,
+                text,
+                old,
+                head: false,
+            }),
+            Request::ParseHead {
+                document,
+                generation,
+                grammar,
+                text,
+            } => Some(Self {
+                document,
+                version: generation,
+                grammar,
+                text,
+                old: None,
+                head: true,
+            }),
+            _ => None,
+        }
+    }
+
     pub(crate) fn run(self) -> ParseDone {
         let tree = glyph_syntax::parse(self.grammar, &self.text, self.old.as_ref())
             .ok_or_else(|| format!("the {} parser gave up", self.grammar));
@@ -35,36 +75,41 @@ impl ParseJob {
         ParseDone {
             document: self.document,
             version: self.version,
+            grammar: self.grammar,
+            head: self.head,
             tree,
         }
     }
 }
 
-/// At most one parse runs per document; the newest asked for meanwhile
-/// waits, in place of any older waiting one.
+/// At most one parse runs per document text; the newest asked for
+/// meanwhile waits, in place of any older waiting one.
 #[derive(Debug, Default)]
 pub(crate) struct Parses {
-    /// A document's entry while its parse runs, with the one waiting.
-    running: BTreeMap<DocumentId, Option<ParseJob>>,
+    /// A document text's entry while its parse runs, with the one
+    /// waiting; keyed by the document and whether it is the `HEAD` text.
+    running: BTreeMap<(DocumentId, bool), Option<ParseJob>>,
 }
 
 impl Parses {
     /// The job to start now, or `None` when it waits.
     pub(crate) fn request(&mut self, job: ParseJob) -> Option<ParseJob> {
-        if let Some(waiting) = self.running.get_mut(&job.document) {
+        let key = (job.document, job.head);
+        if let Some(waiting) = self.running.get_mut(&key) {
             *waiting = Some(job);
             return None;
         }
-        self.running.insert(job.document, None);
+        self.running.insert(key, None);
         Some(job)
     }
 
-    /// After the document's running parse finished: the waiting one to
-    /// start next.
-    pub(crate) fn finished(&mut self, document: DocumentId) -> Option<ParseJob> {
-        let next = self.running.remove(&document).flatten();
+    /// After the running parse of the document's text, or with `head` of
+    /// its `HEAD` text, finished: the waiting one to start next.
+    pub(crate) fn finished(&mut self, document: DocumentId, head: bool) -> Option<ParseJob> {
+        let key = (document, head);
+        let next = self.running.remove(&key).flatten();
         if next.is_some() {
-            self.running.insert(document, None);
+            self.running.insert(key, None);
         }
         next
     }
@@ -74,7 +119,7 @@ impl Parses {
 mod tests {
     use std::path::PathBuf;
 
-    use glyph_editor::{Editor, Request};
+    use glyph_editor::Editor;
 
     use super::*;
 
@@ -85,6 +130,7 @@ mod tests {
             grammar: Grammar::Rust,
             text: Rope::from_str("fn a() {}"),
             old: None,
+            head: false,
         }
     }
 
@@ -103,12 +149,32 @@ mod tests {
         assert!(parses.request(job(a, 2)).is_none());
         assert!(parses.request(job(a, 3)).is_none());
         assert_eq!(parses.request(job(b, 1)).map(|j| j.version), Some(1));
-        assert_eq!(parses.finished(a).map(|j| j.version), Some(3));
+        assert_eq!(parses.finished(a, false).map(|j| j.version), Some(3));
         assert!(parses.request(job(a, 4)).is_none());
-        assert_eq!(parses.finished(a).map(|j| j.version), Some(4));
-        assert!(parses.finished(a).is_none());
-        assert!(parses.finished(b).is_none());
+        assert_eq!(parses.finished(a, false).map(|j| j.version), Some(4));
+        assert!(parses.finished(a, false).is_none());
+        assert!(parses.finished(b, false).is_none());
         assert_eq!(parses.request(job(a, 5)).map(|j| j.version), Some(5));
+    }
+
+    #[test]
+    fn a_head_text_parses_beside_the_document_text() {
+        let (a, _) = two_documents();
+        let mut parses = Parses::default();
+        let head = |generation| ParseJob {
+            head: true,
+            ..job(a, generation)
+        };
+        assert!(parses.request(job(a, 1)).is_some());
+        assert_eq!(parses.request(head(7)).map(|j| j.version), Some(7));
+        assert!(parses.request(head(8)).is_none());
+        assert!(parses.finished(a, false).is_none());
+        assert_eq!(
+            parses.finished(a, true).map(|j| (j.version, j.head)),
+            Some((8, true))
+        );
+        let done = head(8).run();
+        assert!(done.head && done.tree.is_ok());
     }
 
     #[test]
@@ -119,22 +185,7 @@ mod tests {
         let jobs: Vec<ParseJob> = editor
             .take_requests()
             .into_iter()
-            .filter_map(|request| match request {
-                Request::Parse {
-                    document,
-                    version,
-                    grammar,
-                    text,
-                    old,
-                } => Some(ParseJob {
-                    document,
-                    version,
-                    grammar,
-                    text,
-                    old,
-                }),
-                _ => None,
-            })
+            .filter_map(ParseJob::of)
             .collect();
         let [job] = jobs.as_slice() else {
             panic!("{jobs:?}");

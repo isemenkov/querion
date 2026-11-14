@@ -101,6 +101,15 @@ pub enum Request {
         text: Rope,
         old: Option<Tree>,
     },
+    /// Parse `text`, the document's `HEAD` text at base `generation`,
+    /// for the old lines of the inline changes; the answer goes to
+    /// `Editor::head_parse_result`.
+    ParseHead {
+        document: DocumentId,
+        generation: u64,
+        grammar: Grammar,
+        text: Rope,
+    },
     /// The document at `path` wants `language`'s server; once it runs,
     /// `Editor::sync` starts the changes.
     LanguageServer {

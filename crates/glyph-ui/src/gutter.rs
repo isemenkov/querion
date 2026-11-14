@@ -3,8 +3,8 @@ use std::ops::Range;
 
 use glyph_core::RopeSlice;
 use glyph_editor::{
-    Diagnostic, Editor, GIT_DIFF, Hunk, LogView, Mode, Severity, Stage, ViewId, ViewRow,
-    cursor_position,
+    Diagnostic, DiffMark, Editor, GIT_DIFF, Hunk, LogView, Mode, Role, Severity, Stage, ViewId,
+    ViewRow, cursor_position,
 };
 use glyph_render::{Layer, Quad, Rect, Rgba, TextRun};
 
@@ -128,6 +128,21 @@ impl Gutter {
         merge(&signs(text, document.diagnostics(), lines), &marks)
     }
 
+    /// The drawn old rows that get a `-`: none without the number
+    /// column.
+    fn dashes(
+        self,
+        editor: &Editor,
+        frame: &Frame<'_>,
+        screen: &Screen<'_>,
+    ) -> Vec<(usize, usize)> {
+        if self.cells(editor, frame) > 0 {
+            old_rows(screen)
+        } else {
+            Vec::new()
+        }
+    }
+
     /// The marks of the git changes on the drawn lines in the diff
     /// column at `x`.
     fn diff_marks(
@@ -145,21 +160,70 @@ impl Gutter {
         let Some(changes) = document_of(editor, self.view).and_then(|doc| doc.git_changes()) else {
             return;
         };
+        let inline = editor
+            .view(self.view)
+            .is_ok_and(glyph_editor::View::changes_shown);
         let shown = screen.lines();
         for hunk in changes.hunks_in(shown) {
-            let rect = mark(hunk, area, frame.line_height, screen, x);
-            let color = frame.theme.diff(hunk.kind);
-            match hunk.stage {
-                Stage::Unstaged => push_clipped(quads, rect, color, area),
-                Stage::Partly => push_clipped(quads, rect, half(color), area),
-                Stage::Staged => {
-                    for edge in outline(rect) {
-                        push_clipped(quads, edge, color, area);
-                    }
-                }
+            let old = (inline && !hunk.base.is_empty())
+                .then(|| old_mark(hunk, area, frame.line_height, screen, x));
+            if let Some(rect) = old {
+                sign(rect, frame.theme.diff_deleted, hunk.stage, area, quads);
+            }
+            if old.is_none() || !hunk.current.is_empty() {
+                let rect = mark(hunk, area, frame.line_height, screen, x);
+                sign(rect, frame.theme.diff(hunk.kind), hunk.stage, area, quads);
             }
         }
     }
+}
+
+/// A diff mark in `color`: filled when unstaged, half transparent when
+/// partly staged, outlined when staged.
+fn sign(rect: Rect, color: Rgba, stage: Stage, area: Rect, quads: &mut Vec<Quad>) {
+    match stage {
+        Stage::Unstaged => push_clipped(quads, rect, color, area),
+        Stage::Partly => push_clipped(quads, rect, half(color), area),
+        Stage::Staged => {
+            for edge in outline(rect) {
+                push_clipped(quads, edge, color, area);
+            }
+        }
+    }
+}
+
+/// Where the mark of the old rows of `hunk` sits with the changes shown:
+/// over the last rows of the block above its first current line, as many
+/// as its lines at `HEAD`.
+#[allow(clippy::cast_precision_loss)]
+fn old_mark(hunk: &Hunk, area: Rect, line_height: f32, screen: &Screen<'_>, x: f32) -> Rect {
+    let y = |row: usize| area.y + TOP_PADDING + (row as f32 - screen.top as f32) * line_height;
+    let (map, lines) = (screen.map, screen.lines);
+    let line = map.row_of(hunk.current.start, lines);
+    let first = line
+        .saturating_sub(hunk.base.len())
+        .max(map.block_start(hunk.current.start, lines));
+    Rect::new(x, y(first), BAR, y(line) - y(first))
+}
+
+/// The drawn rows showing lines at `HEAD` of the inline changes.
+fn old_rows(screen: &Screen<'_>) -> Vec<(usize, usize)> {
+    (0..screen.rows.len())
+        .filter_map(|n| {
+            let row = screen.virtual_row(n)?;
+            let old = matches!(
+                row.background,
+                Some(Role::Diff {
+                    mark: DiffMark::Old,
+                    ..
+                })
+            );
+            match screen.rows[n] {
+                ViewRow::Virtual { line, .. } if old => Some((n, line)),
+                ViewRow::Virtual { .. } | ViewRow::Line(_) => None,
+            }
+        })
+        .collect()
 }
 
 /// Where the mark of `hunk` sits in the diff column at `x` of the drawn
@@ -298,6 +362,10 @@ impl Component for Gutter {
                 Sign::Mark(name) => lines.push(line, name.encode_utf8(&mut [0; 4])),
             }
         }
+        let dash = format!("{:>cells$}", "-");
+        for (_, line) in self.dashes(editor, frame, &screen) {
+            lines.push(line, &dash);
+        }
     }
 
     fn render(
@@ -344,7 +412,11 @@ impl Component for Gutter {
         let first = shaped.lines().start;
         let signs = self.signs(editor, shown.clone());
         let numbered: Vec<usize> = numbered(&screen).collect();
-        let numbers = shaped.len().saturating_sub(signs.len()).min(numbered.len());
+        let dashes = self.dashes(editor, frame, &screen);
+        let numbers = shaped
+            .len()
+            .saturating_sub(signs.len() + dashes.len())
+            .min(numbered.len());
         let theme = frame.theme;
         let x = area.x + PADDING + frame.cell_width;
         let mut k = 0;
@@ -373,6 +445,7 @@ impl Component for Gutter {
             });
             k = end;
         }
+        let signs_len = signs.len();
         for (n, (line, sign)) in signs.into_iter().enumerate() {
             let at = first + numbers + n;
             if at >= shaped.lines().end {
@@ -392,6 +465,36 @@ impl Component for Gutter {
                 color,
             });
         }
+        let from = first + numbers + signs_len;
+        dashes_at(
+            &dashes,
+            from..shaped.lines().end,
+            (x, y_n(0)),
+            area,
+            frame,
+            layer,
+        );
+    }
+}
+
+/// The `-` of each old row in `dashes`, shaped as `lines`, at `origin`
+/// for the first drawn row.
+#[allow(clippy::cast_precision_loss)]
+fn dashes_at(
+    dashes: &[(usize, usize)],
+    lines: Range<usize>,
+    origin: (f32, f32),
+    area: Rect,
+    frame: &Frame<'_>,
+    layer: &mut Layer,
+) {
+    for (at, &(n, _)) in lines.zip(dashes) {
+        layer.text.push(TextRun {
+            lines: at..at + 1,
+            origin: (origin.0, origin.1 + n as f32 * frame.line_height),
+            clip: area,
+            color: frame.theme.diff_deleted,
+        });
     }
 }
 

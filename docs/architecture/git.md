@@ -198,6 +198,41 @@ flight; without `Changes` (no base, untracked, not text) each shows
   empty). Message `reverted N changes` (`1 change`). Read-only
   documents refuse it.
 
+### Inline changes
+
+Change [065](../plans/changes/065-inline-changes.md), in
+`git_diff.rs`. **`exp_git_diff_toggle`** (`Scope::Text`, no default
+key, `Editor::toggle_changes(view)`) shows or hides the changes of
+the focused view's document in that view: `changes shown` /
+`changes hidden`, `not a git file` without `Changes`. The state is
+per view (`View::changes_shown`), off when a view opens, not kept in
+sessions; the gutter signs stay either way.
+
+- **Old rows**: `Editor::sync_change_blocks` (run by `take_requests`
+  and the toggle) gives each showing view, as `BlockSource::GitDiff`,
+  one block per hunk with lines at `HEAD` (changed and deleted): its
+  `HEAD` lines, line breaks removed, above its first current line (a
+  deletion: above the line after it). Blocks are built again when the
+  changes are replaced, the document version moves (the hunks moved
+  through an edit) or the `HEAD` tree arrives; rows of hunks an edit
+  left alone come from a per-document cache keyed by their base lines.
+  Rows have the `Role::Diff { mark: Old, staged }` background and the
+  syntax colors of the `HEAD` text.
+- **`HEAD` highlighting**: while a view shows changes, the document's
+  `HEAD` text is parsed once per base generation with the document's
+  grammar (`Request::ParseHead`, its own one-per-document queue in the
+  binary, `Editor::head_parse_result`); none without syntax or past
+  the whole-file limit, and lines over the highlight line limit stay
+  plain. Until the tree arrives the rows are plain.
+- **Changed words**: `Changes::compute` gives a changed hunk with as
+  many old as new lines, at most `WORD_DIFF_LINES` (50), its `Words`:
+  each old line against its new line by `glyph_core::diff::words`
+  (similar's word diff, words and whitespace runs as tokens), runs of
+  chars per line. An edit touching the hunk drops them (`Hunk::new`)
+  until the next result; other hunks get none.
+- **Drawing**: see [ui.md](ui.md#gutter) and the panes there. Staged
+  hunks draw their backgrounds at half alpha.
+
 ### Diff measurements
 
 `make bench ARGS="--bench git_diff"` (2026-11-13, dev container),

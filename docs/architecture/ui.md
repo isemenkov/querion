@@ -218,9 +218,20 @@ roles' colors (`popup::role_color`), pushed among the lines with
 `Lines::push_colored` so they are shaped and cached like lines and
 drawn in the same text run. A virtual row with a background role gets
 a full-width quad in `under` in that role's color at a quarter of its
-alpha. Selections, search hits, diagnostics, the current line and
+alpha, the inline changes' `Role::Diff` colors as they are (they are
+backgrounds); its `marks` get quads under their text in their role's
+color. Selections, search hits, diagnostics, the current line and
 cursors draw only on line rows. Without blocks every quad and run is
 the one before.
+
+With the inline changes shown (change
+[065](../plans/changes/065-inline-changes.md),
+[git.md](git.md#inline-changes)) the old rows are virtual rows on
+`diff-deleted-background`, their changed words on `diff-deleted-word`;
+the lines of added and changed hunks get a full-width quad in
+`diff-added-background` over the current line's, their changed words
+`diff-added-word` quads; staged hunks at half alpha
+(`Theme::diff_mark`).
 
 Scrolling a 100 000-line file one wheel notch (3 rows) and building
 the 4K frame (`glyph-bench` `virtual_rows::scroll_frame_4k`, CPU only)
@@ -268,7 +279,11 @@ Virtual rows (change 064) have no number and no sign; a run of
 numbers breaks around them, so each number sits at its line's row. A
 hunk's mark covers the blocks between its lines and ends above the
 block of the line after it; a deletion's mark sits above the block
-on its boundary.
+on its boundary. With the inline changes shown, a hunk's old rows get
+a `diff-deleted` bar over them in the diff column, by the hunk's
+stage as above, and `-` in `diff-deleted` right aligned in the number
+column (none with numbers off); a deletion's 8 px mark gives way to
+that bar.
 
 ### Git log
 

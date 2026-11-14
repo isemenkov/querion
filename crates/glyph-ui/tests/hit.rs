@@ -98,6 +98,7 @@ fn the_diff_column_is_gutter() {
         current: 1..2,
         kind: glyph_editor::HunkKind::Added,
         stage: glyph_editor::Stage::Unstaged,
+        words: None,
     };
     let mut case = Case::new("one\ntwo\nthree", None).hunks(vec![hunk]);
     case.scene(true);

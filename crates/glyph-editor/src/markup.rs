@@ -13,6 +13,7 @@ use glyph_syntax::{Grammar, Syntax};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 use crate::diagnostic::Severity;
+use crate::git_diff::DiffMark;
 
 /// Fenced code larger than this is shown without highlighting.
 const HIGHLIGHT_LIMIT: usize = 64 * 1024;
@@ -36,6 +37,11 @@ pub enum Role {
     Active,
     /// A highlight name such as `function.method`.
     Syntax(&'static str),
+    /// A background of the inline git changes, half strong when `staged`.
+    Diff {
+        mark: DiffMark,
+        staged: bool,
+    },
 }
 
 /// Bytes of a row drawn in a role other than `Text`.

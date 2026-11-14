@@ -4,6 +4,7 @@ use std::sync::Arc;
 use glyph_core::Selection;
 
 use crate::document::DocumentId;
+use crate::git_diff::ChangesKey;
 use crate::jump::JumpList;
 use crate::rows::{RowMap, Top};
 
@@ -35,6 +36,10 @@ pub struct View {
     /// that one and the text does not change.
     pub(crate) expansions: Option<(Selection, Vec<Selection>)>,
     pub(crate) jumps: JumpList,
+    /// Whether the view shows its document's changes inline.
+    pub(crate) changes_shown: bool,
+    /// What the view's change blocks were last built from.
+    pub(crate) changes_key: Option<ChangesKey>,
 }
 
 impl View {
@@ -50,6 +55,8 @@ impl View {
             sticky: None,
             expansions: None,
             jumps: JumpList::default(),
+            changes_shown: false,
+            changes_key: None,
         }
     }
 
@@ -110,6 +117,12 @@ impl View {
     #[must_use]
     pub const fn jumps(&self) -> &JumpList {
         &self.jumps
+    }
+
+    /// Whether the view shows its document's changes inline.
+    #[must_use]
+    pub const fn changes_shown(&self) -> bool {
+        self.changes_shown
     }
 
     /// Visible rows; 0 until the UI sets it.

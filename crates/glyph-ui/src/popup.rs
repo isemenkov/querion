@@ -139,6 +139,7 @@ pub(crate) fn role_color(theme: &Theme, role: Role) -> Option<Rgba> {
         Role::Severity(severity) => Some(theme.severity(severity)),
         Role::Active => Some(theme.signature_active),
         Role::Syntax(name) => theme.syntax_color(name),
+        Role::Diff { mark, staged } => Some(theme.diff_mark(mark, staged)),
     }
 }
 

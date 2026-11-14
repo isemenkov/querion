@@ -21,7 +21,7 @@ fn oid(digit: char) -> ObjectId {
     ObjectId::parse(&hex).unwrap_or_else(|| panic!("{hex}"))
 }
 
-fn base(head: &str, index: &str) -> Base {
+pub(crate) fn base(head: &str, index: &str) -> Base {
     let index_oid = if head == index { oid('1') } else { oid('2') };
     Base {
         head: Some(Side {
@@ -35,7 +35,7 @@ fn base(head: &str, index: &str) -> Base {
     }
 }
 
-fn git_on() -> Editor {
+pub(crate) fn git_on() -> Editor {
     let mut editor = Editor::with_builtin_commands();
     let mut experiments = Experiments::default();
     assert!(experiments.set(GIT_DIFF, true));
@@ -45,7 +45,7 @@ fn git_on() -> Editor {
 
 /// The changes of the focused document against `head` and `index`, as
 /// a finished diff gives them.
-fn diffed(editor: &mut Editor, head: &str, index: &str) {
+pub(crate) fn diffed(editor: &mut Editor, head: &str, index: &str) {
     let doc = editor.focused_view().document();
     let base = base(head, index);
     let document = editor.document(doc).unwrap_or_else(|err| panic!("{err}"));
@@ -56,7 +56,7 @@ fn diffed(editor: &mut Editor, head: &str, index: &str) {
 
 /// `marked` as the file at `PATH` in `mode`, its base `head` and
 /// `index`, diffed.
-fn hunk_editor(mode: Mode, head: &str, index: &str, marked: &str) -> Editor {
+pub(crate) fn hunk_editor(mode: Mode, head: &str, index: &str, marked: &str) -> Editor {
     let (text, selection) = parse(marked);
     let mut editor = git_on();
     let doc = editor.open_document(Rope::from_str(&text), Some(PathBuf::from(PATH)));

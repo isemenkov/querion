@@ -2991,6 +2991,7 @@ impl Editor {
     pub fn take_requests(&mut self) -> Vec<Request> {
         self.queue_parses();
         self.queue_git_diffs();
+        self.sync_change_blocks();
         self.queue_find_all();
         self.queue_ranking();
         self.queue_explorer_ranking();

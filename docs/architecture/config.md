@@ -118,7 +118,7 @@ Current experiments:
 | Experiment | Change | What it does |
 |---|---|---|
 | `explorer` | [073](../plans/changes/073-file-explorer.md), [074](../plans/changes/074-file-operations.md) | A file explorer over the panes: one directory at a time, filter, deep search, preview (`exp_explorer`, `exp_explorer_root`, the dashboard row `e` of [090](../plans/changes/090-dashboard-explorer-row.md), [editing-model.md](editing-model.md#explorer)); create, rename, copy, move and trash from it and with `:exp_explorer_move`, `:exp_explorer_copy`, `:exp_explorer_delete`, `:exp_explorer_new` |
-| `git_diff` | [056](../plans/changes/056-git-backend.md) and the later diff steps of [055](../plans/changes/055-phase-5-git.md) | Git diff signs, hunks and inline changes against HEAD and the index; so far ([git.md](git.md)) the repository and the HEAD and index text of every opened file, read in the background and kept current, and one message when `git` is missing |
+| `git_diff` | [056](../plans/changes/056-git-backend.md) and the later diff steps of [055](../plans/changes/055-phase-5-git.md) | Git diff signs, hunks and inline changes against HEAD and the index; so far ([git.md](git.md)) the repository and the HEAD and index text of every opened file, read in the background and kept current, and one message when `git` is missing; the diff signs in the gutter and on the scrollbar (061), the hunk commands (062) and the inline changes (065, `exp_git_diff_toggle`) |
 | `git_log` | [059](../plans/changes/059-git-log-view.md) | A read-only git log with a drawn commit graph, a branch and tag picker and commit details ([editing-model.md](editing-model.md#git-log), [ui.md](ui.md#git-log)): `exp_git_log`, `exp_git_log_refresh`, `exp_git_log_branches`, `exp_git_log_filter`, `exp_git_log_details`, `exp_git_log_copy_hash`, `exp_git_log_order`. Kept when daily use shows the graph reads right on this repository and the Linux kernel, scrolling and loading stay smooth, and the picker and popup cover what PhpStorm's log was used for |
 
 - `EXPERIMENTS: &[Experiment]` in `glyph-config` lists the known
@@ -229,6 +229,10 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `diff-added` | added lines in the gutter's diff column and on the scrollbar (change [061](../plans/changes/061-diff-signs.md)) | green `#a6e3a1` |
 | `diff-changed` | changed lines in the diff column and on the scrollbar | blue `#89b4fa` |
 | `diff-deleted` | deleted lines' boundary in the diff column and on the scrollbar | red `#f38ba8` |
+| `diff-added-background` | the lines of added and changed hunks with the inline changes shown (change [065](../plans/changes/065-inline-changes.md)) | green `#a6e3a11f` (12 %) |
+| `diff-added-word` | changed words on those lines | green `#a6e3a14d` (30 %) |
+| `diff-deleted-background` | the old rows above a change with the inline changes shown | red `#f38ba826` (15 %) |
+| `diff-deleted-word` | changed words on the old rows | red `#f38ba859` (35 %) |
 
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. `glyph_config::Color`

@@ -432,6 +432,11 @@ pub struct Colors {
     pub diff_added: Color,
     pub diff_changed: Color,
     pub diff_deleted: Color,
+    /// The inline changes: lines and changed words, old and new.
+    pub diff_added_background: Color,
+    pub diff_added_word: Color,
+    pub diff_deleted_background: Color,
+    pub diff_deleted_word: Color,
 }
 
 impl Default for Colors {
@@ -484,6 +489,10 @@ impl Default for Colors {
             diff_added: Color::rgb(0xa6, 0xe3, 0xa1),
             diff_changed: Color::rgb(0x89, 0xb4, 0xfa),
             diff_deleted: Color::rgb(0xf3, 0x8b, 0xa8),
+            diff_added_background: Color::rgba(0xa6, 0xe3, 0xa1, 0x1f),
+            diff_added_word: Color::rgba(0xa6, 0xe3, 0xa1, 0x4d),
+            diff_deleted_background: Color::rgba(0xf3, 0x8b, 0xa8, 0x26),
+            diff_deleted_word: Color::rgba(0xf3, 0x8b, 0xa8, 0x59),
         }
     }
 }
@@ -651,6 +660,10 @@ pub struct UserColors {
     pub diff_added: Option<Color>,
     pub diff_changed: Option<Color>,
     pub diff_deleted: Option<Color>,
+    pub diff_added_background: Option<Color>,
+    pub diff_added_word: Option<Color>,
+    pub diff_deleted_background: Option<Color>,
+    pub diff_deleted_word: Option<Color>,
 }
 
 impl UserColors {
@@ -708,6 +721,14 @@ impl UserColors {
             diff_added: self.diff_added.unwrap_or(below.diff_added),
             diff_changed: self.diff_changed.unwrap_or(below.diff_changed),
             diff_deleted: self.diff_deleted.unwrap_or(below.diff_deleted),
+            diff_added_background: self
+                .diff_added_background
+                .unwrap_or(below.diff_added_background),
+            diff_added_word: self.diff_added_word.unwrap_or(below.diff_added_word),
+            diff_deleted_background: self
+                .diff_deleted_background
+                .unwrap_or(below.diff_deleted_background),
+            diff_deleted_word: self.diff_deleted_word.unwrap_or(below.diff_deleted_word),
         }
     }
 }
@@ -845,7 +866,7 @@ mod tests {
 
     const FILE: &str = "/c/glyph/config.toml";
     const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {

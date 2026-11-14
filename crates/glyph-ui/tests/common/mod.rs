@@ -1,5 +1,5 @@
 use std::fmt::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use glyph_config::keymap::{self, KeymapFile};
@@ -8,8 +8,8 @@ use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
 use glyph_editor::DockSide;
 use glyph_editor::{
-    Block, BlockSource, Changes, Editor, FileText, GIT_DIFF, HIT_CAP, Hunk, KeyPress, Keymap, Mode,
-    Place, RecentProjects, Request, ViewId,
+    Base, Block, BlockSource, Changes, Editor, FileText, GIT_DIFF, HIT_CAP, Hunk, KeyPress, Keymap,
+    Mode, ObjectId, Place, RecentProjects, Repo, Request, Side, ViewId,
 };
 use glyph_render::{ImageId, Quad, Rect, Rgba, Scene, Shape, ShapedLine, TextSettings, TextSystem};
 use glyph_ui::{
@@ -52,6 +52,17 @@ impl Case {
         let mut editor = Editor::with_builtin_commands();
         editor.set_languages(without_servers());
         Self::open(editor, text, path, size, theme)
+    }
+
+    /// As `new` with `git_diff` on, so the document asks for its
+    /// repository.
+    pub(crate) fn git(text: &str, path: &str, theme: Theme) -> Self {
+        let mut editor = Editor::with_builtin_commands();
+        editor.set_languages(without_servers());
+        let mut experiments = Experiments::default();
+        assert!(experiments.set(GIT_DIFF, true));
+        editor.set_experiments(experiments);
+        Self::open(editor, text, Some(path), SIZE, theme)
     }
 
     /// As `new`, with the built-in languages and their servers: the
@@ -250,6 +261,44 @@ impl Case {
         self
     }
 
+    /// Puts the focused document of a `git` case in a repository with
+    /// `head` at `HEAD` and `index` staged, diffs it and shows its changes
+    /// inline.
+    pub(crate) fn inline(mut self, head: &str, index: &str) -> Self {
+        let document = self.editor.focused_view().document();
+        let path = self
+            .editor
+            .focused_document()
+            .path()
+            .map_or_else(|| panic!("no path"), Path::to_path_buf);
+        let repo = Repo {
+            root: PathBuf::from("/"),
+            git_dir: PathBuf::from("/.git"),
+            common_dir: PathBuf::from("/.git"),
+        };
+        assert!(self.editor.set_git_repo(document, &path, Some(repo)));
+        let side = |text: &str, digit: char| Side {
+            oid: ObjectId::parse(&digit.to_string().repeat(40)).unwrap_or_else(|| panic!("id")),
+            text: Some(Rope::from_str(text)),
+        };
+        let base = Base {
+            head: Some(side(head, '1')),
+            index: Some(side(index, if index == head { '1' } else { '2' })),
+        };
+        assert!(self.editor.set_git_base(document, 1, Some(base.clone())));
+        let doc = self.editor.focused_document();
+        let (version, generation) = (doc.version(), doc.git_base_generation());
+        let changes = Changes::compute(&base, doc.text(), version);
+        assert!(
+            self.editor
+                .set_git_changes(document, version, generation, changes)
+        );
+        let view = self.editor.focused();
+        assert_eq!(self.editor.toggle_changes(view), Ok(true));
+        self.resize();
+        self
+    }
+
     /// Gives the focused view `blocks` from the test source.
     pub(crate) fn blocks(mut self, blocks: Vec<Block>) -> Self {
         let view = self.editor.focused();
@@ -336,8 +385,22 @@ impl Case {
                 let tree = glyph_syntax::parse(grammar, &text, old.as_ref())
                     .unwrap_or_else(|| panic!("no tree"));
                 assert!(self.editor.parse_result(document, version, tree));
+            } else if let Request::ParseHead {
+                document,
+                generation,
+                grammar,
+                text,
+            } = request
+            {
+                let tree =
+                    glyph_syntax::parse(grammar, &text, None).unwrap_or_else(|| panic!("no tree"));
+                assert!(
+                    self.editor
+                        .head_parse_result(document, generation, grammar, tree)
+                );
             }
         }
+        let _ = self.editor.take_requests();
         self
     }
 

@@ -6,7 +6,7 @@ pub use glyph_git::{ObjectId, Repo};
 
 use crate::document::{Document, DocumentId};
 use crate::editor::Editor;
-use crate::git_diff::Changes;
+use crate::git_diff::{Changes, HeadSyntax, OldRows};
 use crate::request::Request;
 
 /// The experiment the git state belongs to.
@@ -62,6 +62,11 @@ pub(crate) struct GitState {
     pub(crate) diff_asked: Option<(u64, u64)>,
     /// When the diff of an edited version is asked for.
     pub(crate) diff_due: Option<(u64, Instant)>,
+    /// For the inline changes, once a view showed them.
+    pub(crate) head_syntax: Option<HeadSyntax>,
+    /// Raised whenever `head_syntax` or its tree changes.
+    pub(crate) head_serial: u64,
+    pub(crate) old_rows: OldRows,
 }
 
 impl GitState {
