@@ -28,7 +28,7 @@ What Locus offers decides what Glyph can use (checked against
 | Layer | Choice | Notes |
 |---|---|---|
 | Window, input | `winit` 0.30.13 | Features `wayland`, `wayland-dlopen`, `rwh_06` only (no `x11`, no client-side decorations). Used by the `glyph` binary only |
-| GPU | `wgpu` 30.0.1 | Features `std`, `vulkan` only. `glyph-render` takes any `wgpu` window handle, so it has no `winit` dependency |
+| GPU | `wgpu` 30.0.2 | Features `std`, `vulkan` only. `glyph-render` takes any `wgpu` window handle, so it has no `winit` dependency |
 | Text | `cosmic-text` 0.19.0 | Features `std`, `swash`. Font discovery (`fontdb` 0.23), shaping (`harfrust`), outlines (`skrifa`), raster (`swash`), color emoji. See [Text](#text) |
 | Glyph drawing | `glyphon` 0.12.0 | `cosmic-text` on `wgpu` 30: mask and color glyph atlases (`etagere`, LRU trim), one instanced draw. Turns on `cosmic-text`'s default features (`fontconfig` = `fontconfig-parser`) and `wgpu`'s `wgsl` |
 

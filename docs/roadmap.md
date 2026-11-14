@@ -135,3 +135,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [104](plans/changes/104-grapheme-scan-cap.md) | Grapheme steps scan at most 4 KiB, so huge clusters stay within the 1 ms budget (fix) | planned | next free patch (untagged) |
 | [105](plans/changes/105-prepare-fixed-cost.md) | Research: the fixed cost of `Renderer::prepare` | planned | next free patch (untagged) |
 | [106](plans/changes/106-rust-1-100.md) | Rust 1.100.0 toolchain: pins, dev image, new lints and unused dependencies fixed (tooling) | landed | 0.5.19 (untagged) |
+| [107](plans/changes/107-minor-dependency-updates.md) | Semver-compatible dependency updates: `wgpu` 30.0.2 fixes, `toml`, `toml_edit`, `trash`, `tree-sitter` (dependency bump) | landed | 0.5.20 (untagged) |

@@ -14,7 +14,7 @@ Pure: no threads, no I/O; the binary runs parses on workers.
 | `rust` | `tree-sitter-rust` 0.24.2 | 15 | the crate's | Glyph's own |
 | `toml` | `tree-sitter-toml-ng` 0.7.0 | 14 | Glyph's own | Glyph's own |
 
-- Runtime `tree-sitter` 0.27.1 loads ABI 13 to 15; a test loads every
+- Runtime `tree-sitter` 0.27.2 loads ABI 13 to 15; a test loads every
   grammar and compiles its queries, so a refused ABI fails `make ci`,
   not a run.
 - `Grammar` names them (`json`, `rust`, `toml`); `GRAMMARS` lists them

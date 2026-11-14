@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.5.19"
+version = "0.5.20"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -40,10 +40,10 @@ serde_json = { version = "1.0.154", features = ["raw_value"] }
 similar = { version = "2.7.0", default-features = false, features = ["text"] }
 smol = "2.0.2"
 streaming-iterator = "0.1.9"
-toml = { version = "1.1.8", default-features = false, features = ["parse", "serde", "std"] }
-toml_edit = { version = "0.25.17", default-features = false, features = ["parse", "display"] }
-trash = { version = "5.2.9", default-features = false, features = ["chrono"] }
-tree-sitter = "0.27.1"
+toml = { version = "1.2.1", default-features = false, features = ["parse", "serde", "std"] }
+toml_edit = { version = "0.25.19", default-features = false, features = ["parse", "display"] }
+trash = { version = "5.3.0", default-features = false, features = ["chrono", "freedesktop"] }
+tree-sitter = "0.27.2"
 tree-sitter-json = "0.24.8"
 tree-sitter-rust = "0.24.2"
 tree-sitter-toml-ng = "0.7.0"
@@ -52,7 +52,7 @@ unicode-segmentation = "1.13.3"
 wayland-client = { version = "0.31.15", default-features = false }
 wayland-protocols = { version = "0.32.13", default-features = false, features = ["client", "staging"] }
 wayland-server = { version = "0.31.14", default-features = false }
-wgpu = { version = "30.0.1", default-features = false, features = ["std", "vulkan"] }
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "vulkan"] }
 winit = { version = "0.30.13", default-features = false, features = ["wayland", "wayland-dlopen", "rwh_06"] }
 
 [profile.release]

@@ -4,6 +4,21 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.20] - 2026-11-14 (untagged)
+
+### Fixed
+
+- GPU: a texture leak when the window surface returns no frame, and a
+  use after free of a mapped buffer when the GPU device is lost
+  (`wgpu` 30.0.2).
+- Syntax trees: error nodes, cursor walks over large nodes and symbol
+  lookups follow `tree-sitter` 0.27.2's fixes.
+
+### Changed
+
+- Dependencies updated within their versions: `toml` 1.2.1,
+  `toml_edit` 0.25.19, `trash` 5.3.0 and their transitive packages.
+
 ## [0.5.19] - 2026-11-14 (untagged)
 
 ### Changed
