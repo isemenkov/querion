@@ -363,7 +363,10 @@ Decided by spike K3 (change 013). Module `glyph_render::text`
 ### Char offsets and x (`Carets`)
 
 Built per line from `LayoutGlyph` `start` / `end` (byte offsets of the
-glyph's cluster), `x`, `w` and bidi `level`:
+glyph's cluster), `x`, `w` and bidi `level`, the first time a frame asks
+for them, and kept with the shaped line in the line cache until it is
+evicted (change [097](../plans/changes/097-frame-hot-paths.md)): the
+layout is made once when the line is shaped, so they cannot go stale.
 
 - Glyphs with the same `start..end` form one cluster (left edge to
   right edge).
@@ -643,6 +646,26 @@ Change [029](../plans/changes/029-profiling.md) (S35).
 |---|---|---|
 | RADV (R7 240, Oland) | 2.0 ms | 2.5 ms |
 | lavapipe (dev image) | 6.0 ms | 13 ms |
+
+- **Frame hot paths** (change
+  [097](../plans/changes/097-frame-hot-paths.md)). Bench target
+  `frames`: a 4K compositor frame of parsed Rust (20 000 lines) as a
+  blink redraws it, medians in the dev container:
+
+| Case | Before 097 | After 097 |
+|---|---|---|
+| One view | 246 µs | 234 µs |
+| Two views side by side, at different lines | 2.16 ms | 521 µs |
+| One cursor | 374 µs | 234 µs |
+| 10 000 cursors, about 50 on screen | 9.74 ms | 353 µs |
+| 10 000 cursors, the primary on screen, the rest below it | not measured | 235 µs |
+
+  Two views ran the highlight query once per pane per frame; each view
+  now keeps its own answer. Every range was walked twice per frame;
+  now only the ranges reaching the visible lines are. Each visible
+  cursor or span rebuilt its line's `Carets`; they are now kept with
+  the shaped line. What is left above one cursor is drawing the cursors
+  on screen.
 
 ## Platform integration
 

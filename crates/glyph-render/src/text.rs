@@ -1,5 +1,6 @@
 mod map;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
@@ -96,6 +97,9 @@ struct SettingsKey {
 #[derive(Debug)]
 struct Entry {
     line: BufferLine,
+    /// The line's carets, built when first asked for; the layout is
+    /// made once when the line is shaped, so they stay right.
+    carets: OnceCell<Carets>,
     colors: Vec<ColorSpan>,
     settings: SettingsKey,
     used: u64,
@@ -255,6 +259,7 @@ impl TextSystem {
                         key,
                         Entry {
                             line,
+                            carets: OnceCell::new(),
                             colors: colors.to_vec(),
                             settings: self.key,
                             used: tick,
@@ -285,6 +290,7 @@ impl TextSystem {
         Some(ShapedLine {
             index,
             line: &entry.line,
+            carets: &entry.carets,
         })
     }
 
@@ -495,6 +501,7 @@ fn line_key(settings: SettingsKey, text: &str, colors: &[ColorSpan]) -> u64 {
 pub struct ShapedLine<'a> {
     index: usize,
     line: &'a BufferLine,
+    carets: &'a OnceCell<Carets>,
 }
 
 impl<'a> ShapedLine<'a> {
@@ -528,10 +535,13 @@ impl<'a> ShapedLine<'a> {
             .flat_map(|layout| layout.glyphs.iter())
     }
 
+    /// Built once per shaped line and kept with it in the cache.
     #[must_use]
-    pub fn carets(&self) -> Carets {
-        let glyphs: Vec<&LayoutGlyph> = self.glyphs().collect();
-        Carets::new(self.text(), &glyphs)
+    pub fn carets(&self) -> &'a Carets {
+        self.carets.get_or_init(|| {
+            let glyphs: Vec<&LayoutGlyph> = self.glyphs().collect();
+            Carets::new(self.text(), &glyphs)
+        })
     }
 }
 
@@ -718,6 +728,20 @@ mod tests {
             ..settings()
         });
         assert_eq!(glyph_ids(&mut text, "->"), alone);
+    }
+
+    #[test]
+    fn carets_are_built_once_per_shaped_line() {
+        let mut text = system();
+        text.shape_visible([(0, "fn a() {}")]);
+        let first: *const Carets = text
+            .visible_line(0)
+            .map_or(std::ptr::null(), |line| line.carets());
+        text.shape_visible([(4, "fn a() {}")]);
+        let line = text.visible_line(0).unwrap_or_else(|| panic!("a line"));
+        assert!(std::ptr::eq(first, line.carets()));
+        let glyphs: Vec<&LayoutGlyph> = line.glyphs().collect();
+        assert_eq!(line.carets(), &Carets::new(line.text(), &glyphs));
     }
 
     #[test]

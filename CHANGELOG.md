@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.15] - 2026-11-14 (untagged)
+
+### Fixed
+
+- Frames with two or more panes showing highlighted text no longer
+  compute the highlights again for every pane on every frame.
+- Frames with thousands of cursors or selections no longer cost time
+  for the ones off screen, and each line's cursor positions are worked
+  out once instead of once per cursor or selection on it.
+
 ## [0.5.14] - 2026-11-14 (untagged)
 
 ### Added

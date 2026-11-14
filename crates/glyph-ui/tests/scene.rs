@@ -935,6 +935,83 @@ fn long(lines: usize, at: usize, options: Options) -> Case {
     case.select(Selection::single(pos, pos + 1))
 }
 
+/// A cursor at the start of each of `lines`, the primary one at line
+/// `primary`.
+fn cursors_on(case: Case, lines: impl IntoIterator<Item = usize>, primary: usize) -> Case {
+    let text = case.editor.focused_document().text().clone();
+    let lines: Vec<usize> = lines.into_iter().collect();
+    let ranges = lines
+        .iter()
+        .map(|&line| {
+            let at = text.line_to_char(line);
+            Range::new(at, at + 1)
+        })
+        .collect();
+    let index = lines
+        .iter()
+        .position(|&line| line == primary)
+        .unwrap_or_else(|| panic!("no cursor on line {primary}"));
+    case.select(Selection::new(ranges, index).unwrap_or_else(|err| panic!("{err}")))
+}
+
+fn cursor_boxes(case: &mut Case) -> (Vec<glyph_render::Rect>, Vec<glyph_render::Rect>) {
+    let theme = Theme::default();
+    (
+        case.boxes(1, theme.cursor),
+        case.boxes(1, theme.secondary_cursor),
+    )
+}
+
+#[test]
+fn cursors_off_screen_draw_nothing_and_the_primary_keeps_its_color() {
+    let mut every = cursors_on(Case::new(&numbered(40), None), 0..40, 30);
+    let (primary, others) = cursor_boxes(&mut every);
+    assert_eq!(primary.len(), 1);
+    assert_ne!(others, []);
+    let top = every.editor.focused_view().top();
+    let rows = every.editor.focused_view().height();
+    assert!(top > 1 && top + rows + 1 < 40, "top {top}, rows {rows}");
+    let mut shown = cursors_on(Case::new(&numbered(40), None), top - 1..=top + rows + 1, 30);
+    assert_eq!(shown.editor.focused_view().top(), top);
+    assert_eq!(cursor_boxes(&mut every), cursor_boxes(&mut shown));
+}
+
+#[test]
+fn a_selection_from_above_the_screen_draws_its_visible_lines() {
+    let case = Case::new(&numbered(40), None);
+    let text = case.editor.focused_document().text().clone();
+    let (from, to) = (text.line_to_char(2), text.line_to_char(38) + 1);
+    let mut case = case.select(Selection::single(from, to));
+    let top = case.editor.focused_view().top();
+    assert!(top > 2, "top {top}");
+    let selected = case.boxes(1, Theme::default().selection);
+    let rows = case.editor.focused_view().height();
+    assert!(
+        selected.len() >= rows,
+        "{} boxes, {rows} rows",
+        selected.len()
+    );
+}
+
+#[test]
+fn the_cursor_at_the_end_draws_after_cursors_above_the_screen() {
+    let case = Case::new(&numbered(40), None);
+    let end = case.editor.focused_document().text().len_chars();
+    let text = case.editor.focused_document().text().clone();
+    let mut ranges: Vec<Range> = (0..40)
+        .map(|line| {
+            let at = text.line_to_char(line);
+            Range::new(at, at + 1)
+        })
+        .collect();
+    ranges.push(Range::point(end));
+    let mut case = case.select(Selection::new(ranges, 40).unwrap_or_else(|err| panic!("{err}")));
+    assert!(case.editor.focused_view().top() > 0);
+    let (primary, others) = cursor_boxes(&mut case);
+    assert_eq!(primary.len(), 1);
+    assert_ne!(others, []);
+}
+
 const RELATIVE: Options = Options {
     line_numbers: LineNumbers::Relative,
     tab_bar: TabBarMode::Multiple,

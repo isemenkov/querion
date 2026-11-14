@@ -1,0 +1,146 @@
+//! 4K compositor frames of highlighted Rust as a cursor blink redraws
+//! them: one view against two side by side at different lines, and one
+//! cursor against 10 000 spread over the document or kept off screen.
+
+#![allow(clippy::expect_used)]
+
+use std::path::PathBuf;
+
+use divan::{Bencher, black_box};
+use glyph_core::{Range, Rope, Selection};
+use glyph_editor::{Axis, Editor, Request};
+use glyph_render::{TextSettings, TextSystem};
+use glyph_ui::{Compositor, FrameInput, Minibuffer, Panes, TabBar, Theme, Viewport};
+
+const SOURCE: &str = include_str!("../../glyph-editor/src/editor.rs");
+const DOCUMENT_LINES: usize = 20_000;
+const SECOND_TOP: usize = 2_000;
+const OFF_SCREEN: usize = 1_000;
+
+fn main() {
+    divan::main();
+}
+
+fn document() -> String {
+    let mut text = String::new();
+    while text.lines().count() < DOCUMENT_LINES {
+        text.push_str(SOURCE);
+    }
+    text
+}
+
+/// A Rust document open and parsed in the only view.
+fn editor() -> Editor {
+    let mut editor = Editor::with_builtin_commands();
+    let empty = editor.focused_view().document();
+    let document = editor.open_document(
+        Rope::from_str(&document()),
+        Some(PathBuf::from("/p/src/editor.rs")),
+    );
+    editor.open_view(document).expect("a view");
+    editor.close_document(empty).expect("closed scratch");
+    for request in editor.take_requests() {
+        if let Request::Parse {
+            document,
+            version,
+            grammar,
+            text,
+            old,
+        } = request
+        {
+            let tree = glyph_syntax::parse(grammar, &text, old.as_ref()).expect("a tree");
+            assert!(editor.parse_result(document, version, tree), "parse taken");
+        }
+    }
+    editor
+}
+
+fn text_system() -> TextSystem {
+    TextSystem::bundled_only(TextSettings {
+        family: "JetBrains Mono".to_owned(),
+        font_size: 14.0,
+        line_height: 20.0,
+        tab_width: 4,
+        ligatures: true,
+    })
+}
+
+fn compositor() -> Compositor {
+    let mut compositor = Compositor::new(Theme::default());
+    compositor.push(Box::new(TabBar::new()));
+    compositor.push(Box::new(Panes::new()));
+    compositor.push(Box::new(Minibuffer::new()));
+    compositor
+}
+
+const INPUT: FrameInput = FrameInput {
+    size: (3840.0, 2160.0),
+    cursor_visible: true,
+};
+
+fn bench_frames(bencher: Bencher, mut editor: Editor) {
+    let mut text = text_system();
+    let mut compositor = compositor();
+    bencher.bench_local(|| {
+        for Viewport {
+            view,
+            rows,
+            columns,
+        } in compositor.viewports(&editor, &text, INPUT)
+        {
+            editor
+                .set_view_size(view, rows, columns)
+                .expect("view size");
+        }
+        black_box(compositor.frame(&editor, &mut text, INPUT))
+    });
+}
+
+/// One view, then two side by side, the second at another line.
+#[divan::bench(args = [1, 2])]
+fn split_4k(bencher: Bencher, views: usize) {
+    let mut editor = editor();
+    if views == 2 {
+        let second = editor.split_view(Axis::Vertical).expect("a split");
+        editor.scroll_view_to(second, SECOND_TOP).expect("scrolled");
+    }
+    bench_frames(bencher, editor);
+}
+
+/// One cursor on the first line, then 10 000 spread evenly over the
+/// document with the primary one on the first line: about 50 on screen.
+#[divan::bench(args = [1, 10_000])]
+fn cursors_4k(bencher: Bencher, cursors: usize) {
+    bench_frames(bencher, with_cursors(cursors, 0));
+}
+
+/// The primary cursor on the first line and 9 999 more spread below
+/// the screen.
+#[divan::bench]
+fn cursors_off_screen_4k(bencher: Bencher) {
+    bench_frames(bencher, with_cursors(10_000, OFF_SCREEN));
+}
+
+/// `cursors` one-char ranges, the first on the first line and the others
+/// spread evenly from line `from` to the end.
+fn with_cursors(cursors: usize, from: usize) -> Editor {
+    let mut editor = editor();
+    let view = editor.focused();
+    let text = editor.focused_document().text().clone();
+    let lines = text.len_lines() - 1 - from;
+    let ranges: Vec<Range> = (0..cursors)
+        .map(|n| {
+            let line = if n == 0 {
+                0
+            } else {
+                from + n * lines / cursors
+            };
+            let start = text.line_to_char(line);
+            Range::new(start, start + 1)
+        })
+        .collect();
+    editor
+        .set_selection(view, Selection::new(ranges, 0).expect("a selection"))
+        .expect("selection");
+    editor
+}

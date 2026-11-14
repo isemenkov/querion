@@ -264,14 +264,15 @@ impl Component for EditorPane {
                 rows.spans(hit, frame.theme.search_hit, frame, &mut layer.under);
             }
         }
-        for &range in selection.ranges() {
+        let (from, to) = rows.visible();
+        let (skipped, shown) = reaching(selection.ranges(), from, to);
+        for &range in shown {
             rows.selection(range, frame, &mut layer.under);
         }
         if let Some(log) = crate::gutter::log_of(editor, self.view) {
             let whole = EditorPane::rows(area, frame.line_height).min(rows.count);
             rows.log_badges(log, whole, frame, layer);
         }
-        let (from, to) = rows.visible();
         for item in document.diagnostics() {
             if item.start <= to && item.end >= from {
                 rows.underline(item, frame, &mut layer.under);
@@ -291,8 +292,8 @@ impl Component for EditorPane {
         }
         let insert = editor.mode() == Mode::Insert && self.focused;
         let log = crate::gutter::log_of(editor, self.view).is_some();
-        for (n, &range) in selection.ranges().iter().enumerate() {
-            let color = if self.focused && n == selection.primary_index() {
+        for (n, &range) in shown.iter().enumerate() {
+            let color = if self.focused && skipped + n == selection.primary_index() {
                 frame.theme.cursor
             } else {
                 frame.theme.secondary_cursor
@@ -351,6 +352,17 @@ impl Component for EditorPane {
         }?;
         clipped(rect, area)
     }
+}
+
+/// The ranges, sorted and apart as a selection keeps them, that reach
+/// the chars `from..=to`, and how many come before them.
+fn reaching(ranges: &[Range], from: usize, to: usize) -> (usize, &[Range]) {
+    let skipped = ranges.partition_point(|range| range.to() < from);
+    let rest = &ranges[skipped..];
+    (
+        skipped,
+        &rest[..rest.partition_point(|range| range.from() <= to)],
+    )
 }
 
 /// Between a marker line's text and its badge.
@@ -458,15 +470,15 @@ struct Rows<'a> {
 
 /// One visible line: char offsets of its start, content end and break
 /// end, and its carets.
-struct Row {
+struct Row<'a> {
     y: f32,
     start: usize,
     content_end: usize,
     end: usize,
-    carets: Carets,
+    carets: &'a Carets,
 }
 
-impl Row {
+impl Row<'_> {
     fn x(&self, pos: usize) -> f32 {
         self.carets.x(pos - self.start)
     }
@@ -651,7 +663,7 @@ impl<'a> Rows<'a> {
         }
     }
 
-    fn row(&self, line: usize) -> Option<Row> {
+    fn row(&self, line: usize) -> Option<Row<'a>> {
         let n = self.n_of(line)?;
         let y = self.y_of(n);
         let shaped = self.shaped.get(n)?;
@@ -797,5 +809,23 @@ mod tests {
         assert_eq!(EditorPane::rows(area(500.0), 20.0), 24);
         assert_eq!(EditorPane::rows(area(500.0), 0.0), 0);
         assert_eq!(rows_in(area(500.0), 20.0, f32::ceil), 25);
+    }
+
+    #[test]
+    fn ranges_reaching_the_screen_include_its_edges_and_spans_across_it() {
+        let ranges = [
+            Range::new(0, 2),
+            Range::new(3, 5),
+            Range::new(5, 30),
+            Range::new(40, 41),
+            Range::new(50, 50),
+            Range::new(51, 52),
+        ];
+        let (skipped, shown) = reaching(&ranges, 5, 50);
+        assert_eq!((skipped, shown), (1, &ranges[1..5]));
+        let (skipped, shown) = reaching(&ranges, 10, 20);
+        assert_eq!((skipped, shown), (2, &ranges[2..3]));
+        assert_eq!(reaching(&ranges, 60, 70), (6, &[][..]));
+        assert_eq!(reaching(&ranges, 0, 0), (0, &ranges[..1]));
     }
 }

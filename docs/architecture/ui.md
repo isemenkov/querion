@@ -116,7 +116,11 @@ as one cell at the line end; normal-mode block cursor under the text
 (the grapheme cluster's width, one `cell_width` on a line break or the
 end cursor), insert-mode 2 px bar over the text; primary and other
 cursors in two colors; no cursor while the blink hides it. Cursor
-places come from `glyph_editor::cursor_position`, x from `Carets`. No
+places come from `glyph_editor::cursor_position`, x from `Carets`.
+Selections and cursors are drawn only for the ranges that reach the
+visible lines, found by binary search on the sorted ranges (change
+[097](../plans/changes/097-frame-hot-paths.md)), so thousands of
+cursors off screen cost nothing per frame. No
 horizontal scroll yet: a cursor past the right edge is not shown.
 Since change 039 a pane has a `focused` flag; an unfocused pane draws
 text, highlights, hits, diagnostics and selections, but no current

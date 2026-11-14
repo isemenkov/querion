@@ -78,3 +78,7 @@ harness = false
 [[bench]]
 name = "virtual_rows"
 harness = false
+
+[[bench]]
+name = "frames"
+harness = false

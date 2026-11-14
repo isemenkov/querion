@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::num::NonZeroUsize;
 use std::ops;
 use std::path::{Path, PathBuf};
@@ -95,8 +95,8 @@ struct Preview {
     top: Top,
 }
 
-/// The highlights computed last, for the frames that draw the same lines
-/// of the same text and tree again.
+/// The highlights a view was given last, for the frames that draw the
+/// same lines of the same text and tree again.
 #[derive(Debug)]
 struct Highlighted {
     document: DocumentId,
@@ -224,7 +224,7 @@ pub struct Editor {
     pub(crate) asks: Asks,
     /// Whether saving formats first in a language that does not say.
     pub(crate) auto_format: bool,
-    highlighted: RefCell<Option<Highlighted>>,
+    highlighted: RefCell<HashMap<ViewId, Highlighted>>,
     next_document: u32,
     pub(crate) next_view: u32,
     pub(crate) docks: Docks,
@@ -331,7 +331,7 @@ impl Editor {
             dashboard: None,
             asks: Asks::default(),
             auto_format: false,
-            highlighted: RefCell::new(None),
+            highlighted: RefCell::new(HashMap::new()),
             next_document: 1,
             next_view: 1,
             docks: Docks::default(),
@@ -994,8 +994,9 @@ impl Editor {
 
     /// The highlights of the view's document over `lines`, sorted, in
     /// bytes of the text; lines over `HIGHLIGHT_LINE_LIMIT` bytes have
-    /// none. Empty without syntax. The last answer is kept and given
-    /// again while document, version, tree and lines stay the same.
+    /// none. Empty without syntax. Each view's last answer is kept and
+    /// given again while document, version, tree and lines stay the same;
+    /// answers of closed views are dropped when an answer is kept.
     #[must_use]
     pub fn highlights(&self, view: ViewId, lines: ops::Range<usize>) -> Arc<[Span]> {
         let Some((document, doc)) = self.views.get(&view).and_then(|view| {
@@ -1009,7 +1010,7 @@ impl Editor {
             return Arc::new([]);
         };
         let mut highlighted = self.highlighted.borrow_mut();
-        if let Some(last) = highlighted.as_ref()
+        if let Some(last) = highlighted.get(&view)
             && last.document == document
             && last.version == doc.version
             && last.tree.as_ref() == syntax.tree()
@@ -1018,13 +1019,17 @@ impl Editor {
             return Arc::clone(&last.spans);
         }
         let spans: Arc<[Span]> = highlight_lines(syntax, &doc.rope, lines.clone()).into();
-        *highlighted = Some(Highlighted {
-            document,
-            version: doc.version,
-            tree: syntax.tree().cloned(),
-            lines,
-            spans: Arc::clone(&spans),
-        });
+        highlighted.retain(|id, _| self.views.contains_key(id));
+        highlighted.insert(
+            view,
+            Highlighted {
+                document,
+                version: doc.version,
+                tree: syntax.tree().cloned(),
+                lines,
+                spans: Arc::clone(&spans),
+            },
+        );
         spans
     }
 
@@ -4365,6 +4370,25 @@ mod tests {
         let reparsed = editor.highlights(view, 0..1);
         assert!(!Arc::ptr_eq(&edited, &reparsed));
         assert_eq!(reparsed[0].highlight.name(), "function");
+    }
+
+    #[test]
+    fn each_view_keeps_its_own_highlights_until_it_closes() {
+        let (mut editor, _, first) = rust_view("fn a() {}\nfn b() {}\nfn c() {}\n");
+        assert!(parse_now(&mut editor));
+        let second = editor
+            .split_view(Axis::Vertical)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let top = editor.highlights(first, 0..1);
+        let below = editor.highlights(second, 1..3);
+        assert!(Arc::ptr_eq(&top, &editor.highlights(first, 0..1)));
+        assert!(Arc::ptr_eq(&below, &editor.highlights(second, 1..3)));
+        assert_eq!(editor.close_view(second), Ok(()));
+        assert!(editor.highlighted.borrow().contains_key(&second));
+        let again = editor.highlights(first, 0..2);
+        assert!(!Arc::ptr_eq(&top, &again));
+        let kept = editor.highlighted.borrow();
+        assert_eq!(kept.keys().collect::<Vec<_>>(), [&first]);
     }
 
     #[test]

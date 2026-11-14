@@ -91,10 +91,12 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   about 0.4 µs per byte of one dense line (below), so 4 KiB costs about
   what 200 ordinary lines cost, and shaping such a line already takes
   milliseconds (K3).
-- The last answer is kept (`Arc<[Span]>`) with the document, version,
-  tree and line range it was computed for, so frames that only move the
-  cursor or blink reuse it; an edit, a new tree or a scroll computes it
-  again.
+- Each view's last answer is kept (`Arc<[Span]>`) with the document,
+  version, tree and line range it was computed for, so frames that only
+  move the cursor or blink reuse it, also with several panes showing
+  highlighted text; an edit, a new tree or a scroll computes it again.
+  Answers of closed views are dropped when an answer is kept (change
+  [097](../plans/changes/097-frame-hot-paths.md)).
 
 ## Text objects and indentation
 

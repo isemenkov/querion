@@ -29,7 +29,7 @@ fn has_family(text: &TextSystem, part: &str) -> bool {
 fn carets(text: &mut TextSystem, line: &str) -> Carets {
     text.shape_visible([(0, line)]);
     text.visible_line(0)
-        .map_or_else(|| Carets::new("", &[]), |line| line.carets())
+        .map_or_else(|| Carets::new("", &[]), |line| line.carets().clone())
 }
 
 fn glyph_ids(text: &mut TextSystem, line: &str) -> Vec<u16> {
