@@ -144,11 +144,21 @@ under 10 % on `find_all` over 100 MB of dense hits.
   of the compiled pattern.
 - `escape(text)`: `regex-syntax`'s escape.
 
-The editor maps its shown hits through every edit on the UI thread
-until the worker's next answer: about 18 µs per 1 000 hits, 1.9 ms at
-`HIT_CAP` per typed char (change
-[098](../plans/changes/098-profiling-research.md), which recommends
-keeping the edits and mapping only the hits a pane reads).
+Until the worker's next answer the editor keeps the edits since the
+last one next to its hits (`Hits::push`, a change set clone, O(1) per
+key at any hit count) and maps them on read (change
+[101](../plans/changes/101-hits-mapped-on-read.md)):
+`Hits::overlapping(from, to)` takes the window back through the kept
+edits, widened over replaced text, maps the last answer's hits in it
+forward edit by edit, dropping those an edit deleted from or inserted
+into, and cuts them to the window. With no kept edit it borrows the
+answer's slice. At 32 kept edits the next one composes them all and
+maps every hit once (1.9 ms at `HIT_CAP`, once per 33 keys without an
+answer); a hit an edit touched and a later one restored is back after
+that fold. A read costs about 0.5 µs per kept edit for the 54 hits of
+a 60-line window at `HIT_CAP`, 17 µs at 32. `ranges()`, `index_of` and
+`capped` stay the last answer's while provisional; their readers
+(scrollbar ticks, the hit count) skip provisional hits.
 
 ## Selections
 
@@ -197,7 +207,8 @@ rejects a selection past the new length.
   `[from, to]`, endpoints included; a position in it goes to the start
   (`Assoc::Before`) or end (`Assoc::After`) of the inserted text.
   Positions past `len_before` clamp to `len_after`. `map_positions` maps
-  many in one walk. Mapping through `a.compose(&b)` equals mapping
+  many in one walk, sorting their order first unless they come
+  sorted. Mapping through `a.compose(&b)` equals mapping
   through `a` then `b` outside the composed replaced spans only: `a`
   inserting `ab` at 2 and `b` deleting 1..3 maps 1 (`After`) to 1
   sequentially and to 2 composed.

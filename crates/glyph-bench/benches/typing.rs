@@ -1075,7 +1075,7 @@ impl Session {
 }
 
 /// R1: one typed char, then the frame, with `hits` search hits spread
-/// over the 100 000 lines; the key maps them all.
+/// over the 100 000 lines; the frame maps the shown ones.
 #[divan::bench(args = HIT_COUNTS, sample_count = 50)]
 fn hits_type_char(bencher: Bencher, hits: usize) {
     let mut session = Session::new(Some(hits), None);

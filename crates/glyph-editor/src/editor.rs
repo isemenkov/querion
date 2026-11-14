@@ -1628,6 +1628,7 @@ impl Editor {
             document,
             version,
             ranges: ranges.into(),
+            edits: Vec::new(),
             capped,
             provisional: false,
             serial: self.hits_serial,
@@ -3290,7 +3291,7 @@ impl Editor {
             doc.version += 1;
             if let Some(hits) = mapped {
                 self.hits_serial += 1;
-                hits.ranges = search::map_hits(&hits.ranges, changes).into();
+                hits.push(changes);
                 hits.version = doc.version;
                 hits.provisional = true;
                 hits.serial = self.hits_serial;

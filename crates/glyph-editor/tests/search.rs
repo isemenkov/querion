@@ -544,7 +544,7 @@ fn find_alls(editor: &mut Editor) -> Vec<(DocumentId, u64, u64, String)> {
 fn hits(editor: &Editor) -> Option<(Vec<Range>, bool)> {
     editor
         .search_hits()
-        .map(|hits| (hits.ranges().to_vec(), hits.provisional()))
+        .map(|hits| (hits.overlapping(0, usize::MAX).to_vec(), hits.provisional()))
 }
 
 const fn r(from: usize, to: usize) -> Range {
@@ -622,6 +622,44 @@ fn edits_map_the_hits_until_the_new_answer() {
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(e.insert_text("z", Instant::now()), Ok(true));
     assert_eq!(hits(&e), Some((vec![r(4, 6), r(11, 13)], true)));
+}
+
+#[test]
+fn edits_before_inside_and_after_hits_are_read_mapped() {
+    let mut e = editor("#[x|]# ab ab ab");
+    search(&mut e, "/", "ab");
+    let doc = e.focused_view().document();
+    let generation = find_alls(&mut e)[0].2;
+    let all = vec![r(2, 4), r(5, 7), r(8, 10)];
+    assert!(e.search_result(doc, 0, generation, all.clone(), false));
+    e.set_mode(Mode::Insert);
+    let view = e.focused();
+    for (at, text) in [(0, "q"), (7, "z"), (12, "w")] {
+        e.set_selection(view, glyph_core::Selection::point(at))
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(e.insert_text(text, Instant::now()), Ok(true));
+    }
+    assert_eq!(hits(&e), Some((vec![r(3, 5), r(10, 12)], true)));
+    let shown = e.search_hits().map(|hits| {
+        (
+            hits.ranges().to_vec(),
+            hits.overlapping(4, 10).to_vec(),
+            hits.overlapping(5, 10).to_vec(),
+        )
+    });
+    assert_eq!(shown, Some((all, vec![r(3, 5)], vec![])));
+    keys(&mut e, "esc u");
+    let back = hits(&e).map(|(ranges, provisional)| (ranges.len(), provisional));
+    assert_eq!(back, Some((2, true)));
+    let asked = find_alls(&mut e);
+    let Some((_, version, newer, _)) = asked.last() else {
+        panic!("{asked:?}");
+    };
+    assert!(!e.search_result(doc, 0, generation, vec![r(2, 4)], false));
+    assert!(e.search_result(doc, *version, *newer, vec![r(0, 2)], false));
+    assert_eq!(hits(&e), Some((vec![r(0, 2)], false)));
+    let fresh = e.search_hits().map(|hits| hits.ranges().to_vec());
+    assert_eq!(fresh, Some(vec![r(0, 2)]));
 }
 
 #[test]

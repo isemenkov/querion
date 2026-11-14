@@ -1,5 +1,6 @@
 //! Regex search, regex selections and replace in the focused view.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use glyph_core::search::{self as core_search, Query};
@@ -20,6 +21,9 @@ pub const HIT_CAP: usize = 100_000;
 
 /// Chars of a pattern shown in a message.
 const SHOWN_CHARS: usize = 60;
+
+/// Edits `Hits` keeps unapplied; the next one folds them into the ranges.
+const KEPT_EDITS: usize = 32;
 
 pub(crate) const BUILTIN: [Command; 10] = [
     Command {
@@ -86,12 +90,14 @@ pub(crate) const BUILTIN: [Command; 10] = [
 
 /// The matches of the last search in one document at one version, sorted
 /// and apart. Provisional ones were mapped through an edit and wait for a
-/// new search.
+/// new search; the edits since the last answer are kept and applied only
+/// where `overlapping` reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hits {
     pub(crate) document: DocumentId,
     pub(crate) version: u64,
     pub(crate) ranges: Arc<[Range]>,
+    pub(crate) edits: Vec<ChangeSet>,
     pub(crate) capped: bool,
     pub(crate) provisional: bool,
     pub(crate) serial: u64,
@@ -115,6 +121,8 @@ impl Hits {
         self.version
     }
 
+    /// All hits, but while provisional not mapped through the latest
+    /// edits: positions of an older text. `overlapping` maps.
     #[must_use]
     pub fn ranges(&self) -> &[Range] {
         &self.ranges
@@ -132,15 +140,31 @@ impl Hits {
         self.provisional
     }
 
-    /// The hits overlapping the chars `from..to`.
+    /// The hits overlapping the chars `from..to` of the current text.
     #[must_use]
-    pub fn overlapping(&self, from: usize, to: usize) -> &[Range] {
-        let start = self.ranges.partition_point(|hit| hit.to() <= from);
-        let end = self.ranges.partition_point(|hit| hit.from() < to);
-        &self.ranges[start..end.max(start)]
+    pub fn overlapping(&self, from: usize, to: usize) -> Cow<'_, [Range]> {
+        if self.edits.is_empty() {
+            return Cow::Borrowed(within(&self.ranges, from, to));
+        }
+        let (mut start, mut end) = (from, to);
+        for changes in self.edits.iter().rev() {
+            start = back(changes, start, true);
+            end = back(changes, end, false);
+        }
+        let mut hits = within(&self.ranges, start, end).to_vec();
+        let mut positions = Vec::with_capacity(hits.len() * 2);
+        for changes in &self.edits {
+            map_hits_with(&mut hits, changes, &mut positions);
+        }
+        let first = hits.partition_point(|hit| hit.to() <= from);
+        let last = hits.partition_point(|hit| hit.from() < to);
+        hits.truncate(last.max(first));
+        hits.drain(..first);
+        Cow::Owned(hits)
     }
 
-    /// The index of the hit covering exactly `range`.
+    /// The index of the hit covering exactly `range`; while provisional
+    /// against `ranges`, not the current text.
     #[must_use]
     pub fn index_of(&self, range: Range) -> Option<usize> {
         let idx = self.ranges.partition_point(|hit| hit.from() < range.from());
@@ -149,47 +173,117 @@ impl Hits {
             .filter(|hit| hit.from() == range.from() && hit.to() == range.to())
             .map(|_| idx)
     }
+
+    /// Takes `changes` for later reads; past `KEPT_EDITS` all kept edits
+    /// and this one are composed and mapped into the ranges at once.
+    pub(crate) fn push(&mut self, changes: &ChangeSet) {
+        if self.edits.len() < KEPT_EDITS {
+            self.edits.push(changes.clone());
+            return;
+        }
+        let edits = std::mem::take(&mut self.edits);
+        let composed = edits
+            .iter()
+            .skip(1)
+            .chain([changes])
+            .try_fold(edits[0].clone(), |all, next| all.compose(next));
+        let mut ranges = self.ranges.to_vec();
+        match composed {
+            Ok(all) => map_hits(&mut ranges, &all),
+            Err(_) => {
+                for next in edits.iter().chain([changes]) {
+                    map_hits(&mut ranges, next);
+                }
+            }
+        }
+        self.ranges = ranges.into();
+    }
 }
 
-/// `ranges` after `changes`: those an edit deleted from or inserted into
-/// are dropped, the others move with the text.
-pub(crate) fn map_hits(ranges: &[Range], changes: &ChangeSet) -> Vec<Range> {
-    let mut touched = Vec::new();
-    let mut pos = 0;
-    for op in changes.ops() {
+/// The hits of sorted, apart `ranges` overlapping `from..to`.
+fn within(ranges: &[Range], from: usize, to: usize) -> &[Range] {
+    let start = ranges.partition_point(|hit| hit.to() <= from);
+    let end = ranges.partition_point(|hit| hit.from() < to);
+    &ranges[start..end.max(start)]
+}
+
+/// The position before `changes` that `pos` after them came from. One in
+/// or next to replaced text goes to the start of what was replaced when
+/// `start`, else to its end, so a window taken back only widens.
+fn back(changes: &ChangeSet, pos: usize, start: bool) -> usize {
+    let (mut old, mut new) = (0, 0);
+    let mut ops = changes.ops().peekable();
+    while let Some(op) = ops.next() {
         match op {
-            Operation::Retain(n) => pos += n,
-            Operation::Delete(n) => {
-                touched.push((pos, pos + n));
-                pos += n;
+            Operation::Retain(n) => {
+                if pos < new + n {
+                    return old + (pos - new);
+                }
+                old += n;
+                new += n;
             }
-            Operation::Insert(_) => touched.push((pos, pos)),
+            Operation::Insert(text) => {
+                let chars = text.chars().count();
+                let deleted = match ops.peek() {
+                    Some(&Operation::Delete(n)) => {
+                        ops.next();
+                        n
+                    }
+                    _ => 0,
+                };
+                if pos <= new + chars {
+                    return if start { old } else { old + deleted };
+                }
+                old += deleted;
+                new += chars;
+            }
+            Operation::Delete(n) => {
+                if pos == new && !start {
+                    return old + n;
+                }
+                old += n;
+            }
         }
     }
-    let mut next = 0;
-    let kept: Vec<Range> = ranges
-        .iter()
-        .filter(|hit| {
-            while touched.get(next).is_some_and(|&(_, end)| end <= hit.from()) {
-                next += 1;
+    old.saturating_add(pos.saturating_sub(new))
+}
+
+/// `hits` after `changes`: those an edit deleted from or inserted into
+/// are dropped, the others move with the text.
+fn map_hits(hits: &mut Vec<Range>, changes: &ChangeSet) {
+    map_hits_with(hits, changes, &mut Vec::new());
+}
+
+/// `map_hits` with `positions` as scratch space.
+fn map_hits_with(hits: &mut Vec<Range>, changes: &ChangeSet, positions: &mut Vec<(usize, Assoc)>) {
+    let mut pos = 0;
+    let mut touched = changes
+        .ops()
+        .filter_map(|op| match op {
+            Operation::Retain(n) => {
+                pos += n;
+                None
             }
-            touched
-                .get(next)
-                .is_none_or(|&(start, _)| start >= hit.to())
+            Operation::Delete(n) => {
+                pos += n;
+                Some((pos - n, pos))
+            }
+            Operation::Insert(_) => Some((pos, pos)),
         })
-        .copied()
-        .collect();
-    let mut positions: Vec<(usize, Assoc)> = kept
-        .iter()
-        .flat_map(|hit| [(hit.from(), Assoc::After), (hit.to(), Assoc::Before)])
-        .collect();
-    changes.map_positions(&mut positions);
-    positions
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|[(from, _), (to, _)]| Range::new(*from, *to))
-        .collect()
+        .peekable();
+    hits.retain(|hit| {
+        while touched.next_if(|&(_, end)| end <= hit.from()).is_some() {}
+        touched.peek().is_none_or(|&(start, _)| start >= hit.to())
+    });
+    positions.clear();
+    positions.extend(
+        hits.iter()
+            .flat_map(|hit| [(hit.from(), Assoc::After), (hit.to(), Assoc::Before)]),
+    );
+    changes.map_positions(positions);
+    for (hit, [(from, _), (to, _)]) in hits.iter_mut().zip(positions.as_chunks::<2>().0) {
+        *hit = Range::new(*from, *to);
+    }
 }
 
 /// `pattern` for a message: line breaks and tabs escaped, cut short.
@@ -637,6 +731,7 @@ mod tests {
             document: DocumentId(0),
             version: 0,
             ranges: ranges.into(),
+            edits: Vec::new(),
             capped: false,
             provisional: false,
             serial: 0,
@@ -646,11 +741,12 @@ mod tests {
     #[test]
     fn hits_overlapping_and_index() {
         let h = hits(&[r(0, 2), r(4, 6), r(8, 9)]);
-        assert_eq!(h.overlapping(0, 10), [r(0, 2), r(4, 6), r(8, 9)]);
-        assert_eq!(h.overlapping(2, 4), []);
-        assert_eq!(h.overlapping(1, 5), [r(0, 2), r(4, 6)]);
-        assert_eq!(h.overlapping(6, 8), []);
-        assert_eq!(h.overlapping(9, 9), []);
+        assert_eq!(*h.overlapping(0, 10), [r(0, 2), r(4, 6), r(8, 9)]);
+        assert_eq!(*h.overlapping(2, 4), []);
+        assert_eq!(*h.overlapping(1, 5), [r(0, 2), r(4, 6)]);
+        assert_eq!(*h.overlapping(6, 8), []);
+        assert_eq!(*h.overlapping(9, 9), []);
+        assert!(matches!(h.overlapping(0, 10), Cow::Borrowed(_)));
         assert_eq!(h.index_of(r(4, 6)), Some(1));
         assert_eq!(h.index_of(r(6, 4)), Some(1));
         assert_eq!(h.index_of(r(4, 5)), None);
@@ -659,7 +755,9 @@ mod tests {
 
     fn mapped(ranges: &[Range], len: usize, edits: Vec<Edit>) -> Vec<Range> {
         let changes = ChangeSet::from_edits(len, edits).unwrap_or_else(|err| panic!("{err}"));
-        map_hits(ranges, &changes)
+        let mut hits = ranges.to_vec();
+        map_hits(&mut hits, &changes);
+        hits
     }
 
     #[test]
@@ -687,6 +785,142 @@ mod tests {
             [r(2, 4), r(7, 9), r(11, 13)]
         );
         assert_eq!(mapped(&ranges, 12, vec![Edit::delete(0, 12)]), []);
+    }
+
+    #[test]
+    fn kept_edits_map_on_read() {
+        let mut h = hits(&[r(2, 4), r(6, 8), r(10, 12)]);
+        let insert = ChangeSet::from_edits(12, vec![Edit::insert(0, "xx")]);
+        h.push(&insert.unwrap_or_else(|err| panic!("{err}")));
+        let touch = ChangeSet::from_edits(14, vec![Edit::insert(9, "y")]);
+        h.push(&touch.unwrap_or_else(|err| panic!("{err}")));
+        assert_eq!(h.ranges(), [r(2, 4), r(6, 8), r(10, 12)]);
+        assert_eq!(*h.overlapping(0, 15), [r(4, 6), r(13, 15)]);
+        assert_eq!(*h.overlapping(5, 13), [r(4, 6)]);
+        assert_eq!(*h.overlapping(6, 13), []);
+        assert!(matches!(h.overlapping(0, 15), Cow::Owned(_)));
+    }
+
+    #[test]
+    fn an_edit_undone_before_the_fold_leaves_the_hit() {
+        let mut h = hits(&[r(2, 4)]);
+        let mut len = 6;
+        for _ in 0..KEPT_EDITS {
+            let edit = ChangeSet::from_edits(len, vec![Edit::insert(len, "z")]);
+            h.push(&edit.unwrap_or_else(|err| panic!("{err}")));
+            len += 1;
+        }
+        let into = ChangeSet::from_edits(len, vec![Edit::insert(3, "x")]);
+        h.push(&into.unwrap_or_else(|err| panic!("{err}")));
+        assert_eq!(h.edits.len(), 0);
+        assert_eq!(h.ranges(), []);
+        let mut h = hits(&[r(2, 4)]);
+        let into = ChangeSet::from_edits(6, vec![Edit::insert(3, "x")]);
+        h.push(&into.unwrap_or_else(|err| panic!("{err}")));
+        assert_eq!(*h.overlapping(0, 7), []);
+        let out = ChangeSet::from_edits(7, vec![Edit::delete(3, 4)]);
+        let out = out.unwrap_or_else(|err| panic!("{err}"));
+        for _ in 0..KEPT_EDITS {
+            let identity = ChangeSet::identity(6);
+            h.push(&if h.edits.len() == 1 {
+                out.clone()
+            } else {
+                identity
+            });
+        }
+        assert_eq!(h.edits.len(), 0);
+        assert_eq!(h.ranges(), [r(2, 4)]);
+    }
+
+    type Seeds = Vec<(usize, usize, Option<&'static str>)>;
+
+    fn edits_from(len: usize, seeds: &Seeds) -> Vec<Edit> {
+        let mut spans: Vec<_> = seeds
+            .iter()
+            .map(|&(at, span, text)| {
+                let from = at % (len + 1);
+                (from, (from + span).min(len), text)
+            })
+            .collect();
+        spans.sort_by_key(|&(from, to, _)| (from, to));
+        let mut edits: Vec<Edit> = Vec::new();
+        for (from, to, text) in spans {
+            if edits.last().is_some_and(|last| from < last.to) {
+                continue;
+            }
+            edits.push(Edit {
+                from,
+                to,
+                text: text.map(str::to_owned),
+            });
+        }
+        edits
+    }
+
+    fn apart(len: usize, seeds: &[(usize, usize)]) -> Vec<Range> {
+        let mut starts: Vec<_> = seeds
+            .iter()
+            .map(|&(at, span)| (at % (len + 1), span))
+            .collect();
+        starts.sort_unstable();
+        let mut out: Vec<Range> = Vec::new();
+        for (from, span) in starts {
+            let to = (from + span).min(len);
+            if out.last().is_none_or(|last| last.to() < from) && from < to {
+                out.push(r(from, to));
+            }
+        }
+        out
+    }
+
+    fn seeds() -> impl proptest::strategy::Strategy<Value = Seeds> {
+        use proptest::prelude::*;
+        let text = prop::option::of(prop::sample::select(vec![
+            "", "x", "ab", "\n", "a\nb", "\r\n", "xyz\n",
+        ]));
+        prop::collection::vec((0..400usize, 0..6usize, text), 1..4)
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn reads_match_mapping_every_edit(
+            len in 0..300usize,
+            hit_seeds in proptest::collection::vec((0..400usize, 1..5usize), 0..60),
+            edit_seeds in proptest::collection::vec(seeds(), 1..80),
+            windows in proptest::collection::vec((0..400usize, 0..80usize), 1..6),
+        ) {
+            let base = apart(len, &hit_seeds);
+            let mut h = hits(&base);
+            let mut settled = base;
+            let mut kept: Vec<ChangeSet> = Vec::new();
+            let mut len = len;
+            for seed in &edit_seeds {
+                let changes = ChangeSet::from_edits(len, edits_from(len, seed))
+                    .unwrap_or_else(|err| panic!("{err}"));
+                len = changes.len_after();
+                h.push(&changes);
+                if kept.len() < KEPT_EDITS {
+                    kept.push(changes);
+                } else {
+                    let mut all = kept[0].clone();
+                    for next in kept.iter().skip(1).chain([&changes]) {
+                        all = all.compose(next).unwrap_or_else(|err| panic!("{err}"));
+                    }
+                    map_hits(&mut settled, &all);
+                    kept.clear();
+                }
+                let mut now = settled.clone();
+                for next in &kept {
+                    map_hits(&mut now, next);
+                }
+                proptest::prop_assert_eq!(&*h.overlapping(0, len), &*now);
+                for &(at, span) in &windows {
+                    let from = at % (len + 1);
+                    let to = (from + span).min(len);
+                    proptest::prop_assert_eq!(&*h.overlapping(from, to), within(&now, from, to));
+                }
+            }
+        }
     }
 
     #[test]

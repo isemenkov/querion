@@ -160,8 +160,16 @@ proptest! {
             .iter()
             .map(|&(pos, assoc)| (changes.map_pos(pos, assoc), assoc))
             .collect();
+        let mut sorted = positions.clone();
+        sorted.sort_unstable_by_key(|&(pos, _)| pos);
+        let sorted_expected: Vec<_> = sorted
+            .iter()
+            .map(|&(pos, assoc)| (changes.map_pos(pos, assoc), assoc))
+            .collect();
         changes.map_positions(&mut positions);
         prop_assert_eq!(positions, expected);
+        changes.map_positions(&mut sorted);
+        prop_assert_eq!(sorted, sorted_expected);
     }
 }
 

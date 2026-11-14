@@ -279,6 +279,13 @@ impl ChangeSet {
 
     /// Same as `map_pos` for each entry, in one walk over the ops.
     pub fn map_positions(&self, positions: &mut [(usize, Assoc)]) {
+        if positions.is_sorted_by_key(|&(pos, _)| pos) {
+            let mut walk = Walk::new(self);
+            for (pos, assoc) in positions {
+                *pos = walk.map(*pos, *assoc);
+            }
+            return;
+        }
         let mut order: Vec<usize> = (0..positions.len()).collect();
         order.sort_by_key(|&idx| positions[idx].0);
         let mut walk = Walk::new(self);

@@ -260,7 +260,7 @@ impl Component for EditorPane {
             .filter(|hits| hits.document() == view.document())
         {
             let (from, to) = rows.visible();
-            for &hit in hits.overlapping(from, to) {
+            for &hit in &*hits.overlapping(from, to) {
                 rows.spans(hit, frame.theme.search_hit, frame, &mut layer.under);
             }
         }

@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.22] - 2026-11-14 (untagged)
+
+### Fixed
+
+- Typing with search hits shown no longer maps every hit on each key:
+  the edits are kept and applied only to the hits a pane draws (one
+  typed char with 100 000 hits: 14 µs instead of 2.1 ms).
+
 ## [0.5.21] - 2026-11-14 (untagged)
 
 ### Changed
