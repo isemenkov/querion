@@ -177,14 +177,11 @@ mod tests {
         let cell = text.cell_width();
         for icon in all() {
             text.shape_visible([(0, icon.show(true))]);
-            let glyphs: Vec<_> = text
-                .visible_line(0)
-                .map(|line| {
-                    line.glyphs()
-                        .map(|g| (g.glyph_id, g.w, g.font_id))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let glyphs: Vec<_> = text.visible_line(0).map_or_default(|line| {
+                line.glyphs()
+                    .map(|g| (g.glyph_id, g.w, g.font_id))
+                    .collect()
+            });
             assert_eq!(glyphs.len(), 1, "{icon:?}");
             let (id, width, font) = glyphs[0];
             assert_ne!(id, 0, "{icon:?}");

@@ -163,8 +163,7 @@ mod tests {
             .document(document)
             .ok()
             .and_then(|doc| doc.git_changes())
-            .map(|changes| changes.hunks.iter().map(|hunk| hunk.kind).collect())
-            .unwrap_or_default();
+            .map_or_default(|changes| changes.hunks.iter().map(|hunk| hunk.kind).collect());
         assert_eq!(kinds, [HunkKind::Changed]);
         let failed = job.done(Err("panicked".to_owned()));
         assert_eq!(failed.changes.err(), Some("panicked".to_owned()));

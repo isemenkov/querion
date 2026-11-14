@@ -1164,8 +1164,7 @@ pub(crate) fn ref_items(refs: &[RefEntry], filter: bool, skip_current: bool) -> 
         };
         let track = r
             .track
-            .map(|(ahead, behind)| format!("↑{ahead} ↓{behind}"))
-            .unwrap_or_default();
+            .map_or_default(|(ahead, behind)| format!("↑{ahead} ↓{behind}"));
         items.push(Item::new(
             [
                 Cell::styled(if r.current { "*" } else { "" }, CellStyle::Mark),

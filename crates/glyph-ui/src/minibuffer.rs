@@ -43,8 +43,7 @@ impl Minibuffer {
                     || {
                         editor
                             .diagnostic_at_cursor()
-                            .map(glyph_editor::Diagnostic::summary)
-                            .unwrap_or_default()
+                            .map_or_default(glyph_editor::Diagnostic::summary)
                     },
                     str::to_owned,
                 ),

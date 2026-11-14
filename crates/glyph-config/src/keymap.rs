@@ -211,13 +211,12 @@ mod tests {
         file.modes
             .iter()
             .find(|m| m.mode == mode)
-            .map(|m| {
+            .map_or_default(|m| {
                 m.bindings
                     .iter()
                     .map(|b| (b.keys.to_string(), b.command.clone(), b.at.line))
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     fn bound(keys: &str, command: &str, line: usize) -> (String, Option<String>, usize) {

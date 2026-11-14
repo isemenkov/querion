@@ -778,8 +778,7 @@ impl UserConfig {
         let warnings = user
             .experimental
             .as_ref()
-            .map(|table| table.unknown(known, source, file))
-            .unwrap_or_default();
+            .map_or_default(|table| table.unknown(known, source, file));
         Ok((user, warnings))
     }
 

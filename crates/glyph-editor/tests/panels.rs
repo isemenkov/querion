@@ -61,24 +61,21 @@ fn panel_focused(editor: &Editor, kind: PanelKind) -> bool {
 }
 
 fn rows(editor: &Editor, kind: PanelKind) -> Vec<String> {
-    editor
-        .panel_of(kind)
-        .map(|panel| {
-            panel
-                .list()
-                .rows()
-                .iter()
-                .map(|row| {
-                    let mut text = format!("{}{}", "  ".repeat(usize::from(row.depth)), row.label);
-                    if !row.right.is_empty() {
-                        text.push_str(" | ");
-                        text.push_str(&row.right);
-                    }
-                    text
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    editor.panel_of(kind).map_or_default(|panel| {
+        panel
+            .list()
+            .rows()
+            .iter()
+            .map(|row| {
+                let mut text = format!("{}{}", "  ".repeat(usize::from(row.depth)), row.label);
+                if !row.right.is_empty() {
+                    text.push_str(" | ");
+                    text.push_str(&row.right);
+                }
+                text
+            })
+            .collect()
+    })
 }
 
 fn selected(editor: &Editor, kind: PanelKind) -> usize {
@@ -236,8 +233,7 @@ fn text_commands_never_run_from_a_panel() {
     assert!(panel_focused(&editor, PanelKind::Problems));
     let text = editor
         .document(doc)
-        .map(|doc| doc.text().to_string())
-        .unwrap_or_default();
+        .map_or_default(|doc| doc.text().to_string());
     assert_eq!(text, TEXT);
     assert_eq!(editor.mode(), Mode::Normal);
 }
@@ -546,8 +542,7 @@ fn locations_follow_edits() {
     keys(&mut editor, "x d");
     let text = editor
         .document(doc)
-        .map(|doc| doc.text().to_string())
-        .unwrap_or_default();
+        .map_or_default(|doc| doc.text().to_string());
     assert!(!text.contains("five"), "{text}");
     keys(&mut editor, "] q");
     assert_eq!(line(&editor), 6);

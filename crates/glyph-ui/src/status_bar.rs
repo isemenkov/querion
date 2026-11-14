@@ -106,8 +106,7 @@ impl StatusBar {
         parts.push(ending.to_owned());
         let branch = editor
             .git_head_label(view.document())
-            .map(|label| format!("  {label}"))
-            .unwrap_or_default();
+            .map_or_default(|label| format!("  {label}"));
         (format!("{mode}  {file}{marks}{branch}"), parts.join("  "))
     }
 

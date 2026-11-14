@@ -212,10 +212,7 @@ impl PanelList {
                     depth: 1,
                     chevron: None,
                     label: entry.label.clone(),
-                    spans: self
-                        .matches(g, e)
-                        .map(<[usize]>::to_vec)
-                        .unwrap_or_default(),
+                    spans: self.matches(g, e).map_or_default(<[usize]>::to_vec),
                     detail: entry.detail.clone(),
                     right: entry.right.clone(),
                     severity: entry.severity,

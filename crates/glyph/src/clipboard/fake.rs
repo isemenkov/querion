@@ -346,8 +346,7 @@ impl App {
         self.state.offers[usize::from(primary)]
             .as_ref()
             .and_then(|offer| offer.data::<SourceMimes>())
-            .map(|mimes| mimes.lock().unwrap_or_else(PoisonError::into_inner).clone())
-            .unwrap_or_default()
+            .map_or_default(|mimes| mimes.lock().unwrap_or_else(PoisonError::into_inner).clone())
     }
 
     pub(super) fn paste(&mut self, primary: bool, mime: &str) -> String {

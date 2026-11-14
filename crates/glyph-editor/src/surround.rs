@@ -413,7 +413,7 @@ fn surround_delete(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 /// The text inside the open tag every found pair shares, else nothing.
 fn shared_open_tag(text: RopeSlice<'_>, found: &[Ends]) -> String {
     let inside = |ends: &Ends| text.slice(ends.open.0 + 1..ends.open.1 - 1).to_string();
-    let first = found.first().map(inside).unwrap_or_default();
+    let first = found.first().map_or_default(inside);
     if found.iter().all(|ends| inside(ends) == first) {
         first
     } else {

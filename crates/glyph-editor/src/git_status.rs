@@ -103,7 +103,7 @@ fn letter_cell(letter: Option<char>, untracked: bool) -> Cell {
         Some('D' | 'U') => CellStyle::Deleted,
         _ => CellStyle::Normal,
     };
-    Cell::styled(letter.map(String::from).unwrap_or_default(), style)
+    Cell::styled(letter.map_or_default(String::from), style)
 }
 
 /// The path shown: relative to the root, a rename as `old → new`.
@@ -294,8 +294,7 @@ impl Editor {
         self.git_status
             .rows
             .as_ref()
-            .map(|rows| items(&rows.entries))
-            .unwrap_or_default()
+            .map_or_default(|rows| items(&rows.entries))
     }
 
     fn status_entry(&self, path: &Path) -> Option<&StatusEntry> {

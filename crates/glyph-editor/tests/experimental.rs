@@ -68,16 +68,13 @@ fn press(editor: &mut Editor, text: &str) -> Result<(), EditorError> {
 fn palette_labels(editor: &mut Editor) -> Vec<String> {
     let opened = editor.run("command_palette", Invocation::new(Instant::now()));
     assert_eq!(opened, Ok(()));
-    let labels = editor
-        .picker()
-        .map(|picker| {
-            picker
-                .items()
-                .iter()
-                .map(|item| item.cells[0].text.to_string())
-                .collect()
-        })
-        .unwrap_or_default();
+    let labels = editor.picker().map_or_default(|picker| {
+        picker
+            .items()
+            .iter()
+            .map(|item| item.cells[0].text.to_string())
+            .collect()
+    });
     editor.close_picker();
     labels
 }

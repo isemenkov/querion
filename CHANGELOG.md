@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.19] - 2026-11-14 (untagged)
+
+### Changed
+
+- Glyph is built with Rust 1.100.0 and needs it as its minimum Rust
+  version.
+
 ## [0.5.18] - 2026-11-14 (untagged)
 
 ### Fixed

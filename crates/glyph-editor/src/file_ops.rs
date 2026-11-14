@@ -605,8 +605,7 @@ impl Editor {
                 doc.path()
                     .is_some_and(|own| paths.iter().any(|path| own.starts_with(path)))
             })
-            .map(|doc| format!(" {} has unsaved changes", doc.name()))
-            .unwrap_or_default();
+            .map_or_default(|doc| format!(" {} has unsaved changes", doc.name()));
         format!("trash {what}?{unsaved}  y / n")
     }
 

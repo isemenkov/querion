@@ -80,9 +80,7 @@ pub struct FileOperations {
 impl FileOperations {
     pub(crate) fn of(options: Option<&FileOperationsOptions>) -> Self {
         let filters = |options: Option<&FileOperationRegistrationOptions>| {
-            options
-                .map(|options| options.filters.iter().map(FileFilter::of).collect())
-                .unwrap_or_default()
+            options.map_or_default(|options| options.filters.iter().map(FileFilter::of).collect())
         };
         let Some(options) = options else {
             return Self::default();

@@ -3,6 +3,13 @@
 Cargo workspace, edition 2024, toolchain pinned in `rust-toolchain.toml`
 and the dev image. One version for all crates in `[workspace.package]`.
 
+Toolchain: Rust 1.100.0, pinned exactly in `rust-toolchain.toml`,
+`docker/dev/Dockerfile` (`rust:1.100.0-trixie`) and `rust-version =
+"1.100"` (change [106](../plans/changes/106-rust-1-100.md)). The
+exact pin keeps `make ci` reproducible; `rust-version` names only the
+toolchain the workspace is built and checked with. Cargo's
+`unused_dependencies` lint (warn by default since 1.100) is clean.
+
 ## Crates
 
 | Crate | Role | Pure |
@@ -115,4 +122,4 @@ left.
 
 ## Dependency check
 
-Last checked: 2026-11-10
+Last checked: 2026-11-14

@@ -78,7 +78,7 @@ fn main() -> ExitCode {
     if !budgets_on() {
         return ExitCode::SUCCESS;
     }
-    let misses = MISSES.lock().map(|m| m.clone()).unwrap_or_default();
+    let misses = MISSES.lock().map_or_default(|m| m.clone());
     if misses.is_empty() {
         eprintln!("every full-redraw case is within its budget");
         return ExitCode::SUCCESS;

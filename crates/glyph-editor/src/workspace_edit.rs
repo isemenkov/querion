@@ -169,8 +169,7 @@ impl Editor {
         let text = self.focused_document().text().slice(..);
         let pos = crate::cursor::cursor_position(text, self.focused_view().selection().primary());
         mouse::word_at(text, pos)
-            .map(|range| text.slice(range.from()..range.to()).to_string())
-            .unwrap_or_default()
+            .map_or_default(|range| text.slice(range.from()..range.to()).to_string())
     }
 
     fn prompt_rename(&mut self, ask: Ask, position: LineCol, old: String) {
@@ -358,8 +357,7 @@ impl Editor {
                 let reason = row
                     .disabled
                     .as_ref()
-                    .map(|reason| format!("disabled: {reason}"))
-                    .unwrap_or_default();
+                    .map_or_default(|reason| format!("disabled: {reason}"));
                 Item::new(
                     [
                         Cell::matched(row.title.as_str()),

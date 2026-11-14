@@ -323,15 +323,12 @@ fn another_open_document_is_shown_again() {
     go(&mut editor, 5);
     let b = editor.open_document(Rope::from_str("b\n"), Some(PathBuf::from("/t/b.txt")));
     keys(&mut editor, "space b");
-    let rows: Vec<String> = editor
-        .picker()
-        .map(|picker| {
-            (0..picker.len())
-                .filter_map(|n| picker.row(n))
-                .map(|(item, _)| item.label())
-                .collect()
-        })
-        .unwrap_or_default();
+    let rows: Vec<String> = editor.picker().map_or_default(|picker| {
+        (0..picker.len())
+            .filter_map(|n| picker.row(n))
+            .map(|(item, _)| item.label())
+            .collect()
+    });
     assert_eq!(rows, ["a.txt  [+]", "b.txt"]);
     keys(&mut editor, "down ret");
     assert_eq!(editor.focused_view().document(), b);

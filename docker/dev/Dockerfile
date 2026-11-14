@@ -1,4 +1,4 @@
-FROM rust:1.99.1-trixie AS dev
+FROM rust:1.100.0-trixie AS dev
 
 ARG UID=1000
 ARG GID=1000

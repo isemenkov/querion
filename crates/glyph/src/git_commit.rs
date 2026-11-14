@@ -207,8 +207,7 @@ pub(crate) fn write_message(
         return Ok(CommitMessage::NothingStaged);
     }
     let comment_char = read_or_none(runner, &root, glyph_git::COMMENT_CHAR_ARGS)?
-        .map(|out| glyph_git::parse_comment_char(&out))
-        .unwrap_or_default();
+        .map_or_default(|out| glyph_git::parse_comment_char(&out));
     let path = repo.git_dir.join(glyph_git::MESSAGE_FILE);
     if open.contains(&path) {
         let text = fs::read_to_string(&path).unwrap_or_default();

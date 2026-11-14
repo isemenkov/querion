@@ -429,8 +429,7 @@ fn create_temp(target: &Path, mode: u32) -> io::Result<(PathBuf, File)> {
     let dir = target.parent().unwrap_or_else(|| Path::new("/"));
     let name = target
         .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .map_or_default(|name| name.to_string_lossy().into_owned());
     for _ in 0..TEMP_TRIES {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let temp = dir.join(format!(".{name}.glyph-{}-{n}", process::id()));

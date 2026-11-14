@@ -362,8 +362,7 @@ impl Editor {
             .bindings(Mode::Normal)
             .filter(|&(_, bound)| bound == name)
             .min_by_key(|(keys, _)| keys.keys().len())
-            .map(|(keys, _)| keys.to_string())
-            .unwrap_or_default()
+            .map_or_default(|(keys, _)| keys.to_string())
     }
 }
 

@@ -54,16 +54,13 @@ fn open(editor: &mut Editor, path: &str, text: &str) {
 }
 
 fn labels(editor: &Editor) -> Vec<(char, String, String)> {
-    editor
-        .dashboard()
-        .map(|dashboard| {
-            dashboard
-                .rows()
-                .iter()
-                .map(|row| (row.key, row.label.clone(), row.keys.clone()))
-                .collect()
-        })
-        .unwrap_or_default()
+    editor.dashboard().map_or_default(|dashboard| {
+        dashboard
+            .rows()
+            .iter()
+            .map(|row| (row.key, row.label.clone(), row.keys.clone()))
+            .collect()
+    })
 }
 
 fn row(key: char, label: &str, keys: &str) -> (char, String, String) {
@@ -122,8 +119,7 @@ fn the_explorer_row_is_left_out_while_its_experiment_is_off() {
     let mut editor = shown();
     let menu: String = editor
         .dashboard()
-        .map(|d| d.menu().iter().map(|row| row.key).collect())
-        .unwrap_or_default();
+        .map_or_default(|d| d.menu().iter().map(|row| row.key).collect());
     assert_eq!(menu, "fopnq");
     keys(&mut editor, "e");
     assert!(editor.explorer().is_none());

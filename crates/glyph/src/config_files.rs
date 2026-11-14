@@ -300,9 +300,7 @@ mod tests {
     use crate::test_dir::TestDir;
 
     fn keys(text: &str) -> Vec<Key> {
-        KeySequence::parse(text)
-            .map(|seq| seq.keys().to_vec())
-            .unwrap_or_default()
+        KeySequence::parse(text).map_or_default(|seq| seq.keys().to_vec())
     }
 
     fn write(dir: &TestDir, name: &str, source: &str) {

@@ -105,8 +105,7 @@ fn typed(editor: &mut Editor, text: &str) {
 fn text_of(editor: &Editor, doc: DocumentId) -> String {
     editor
         .document(doc)
-        .map(|doc| doc.text().to_string())
-        .unwrap_or_default()
+        .map_or_default(|doc| doc.text().to_string())
 }
 
 fn primary(editor: &Editor) -> (usize, usize) {
@@ -143,8 +142,7 @@ fn located(editor: &Editor, path: &str, start: usize, end: usize) -> Location {
     let doc = editor.document_at(Path::new(path));
     let text = doc
         .and_then(|id| editor.document(id).ok())
-        .map(|doc| doc.text().clone())
-        .unwrap_or_default();
+        .map_or_default(|doc| doc.text().clone());
     Location::in_text(PathBuf::from(path), doc, text.slice(..), start, end)
 }
 

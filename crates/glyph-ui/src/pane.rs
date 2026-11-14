@@ -197,7 +197,7 @@ impl Component for EditorPane {
                 ViewRow::Virtual { line, .. } => {
                     let shown = screen.virtual_row(n);
                     let text = shown.map_or("", |row| row.text.as_str());
-                    let colors = shown.map(|row| row_colors(row, frame)).unwrap_or_default();
+                    let colors = shown.map_or_default(|row| row_colors(row, frame));
                     lines.push_colored(line, RopeSlice::from(text), colors);
                     continue;
                 }

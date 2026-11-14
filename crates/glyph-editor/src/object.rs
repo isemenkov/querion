@@ -73,8 +73,7 @@ fn expand_selection(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let mut before: Vec<Selection> = ctx
         .view()
         .expansions()
-        .map(<[Selection]>::to_vec)
-        .unwrap_or_default();
+        .map_or_default(<[Selection]>::to_vec);
     let mut current = ctx.selection().clone();
     {
         let syntax = tree_syntax(ctx)?;
@@ -106,8 +105,7 @@ fn shrink_selection(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let mut before: Vec<Selection> = ctx
         .view()
         .expansions()
-        .map(<[Selection]>::to_vec)
-        .unwrap_or_default();
+        .map_or_default(<[Selection]>::to_vec);
     let mut current = ctx.selection().clone();
     {
         let syntax = tree_syntax(ctx)?;

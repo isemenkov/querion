@@ -1204,8 +1204,7 @@ fn features_of(capabilities: &ServerCapabilities) -> Features {
         commands: capabilities
             .execute_command_provider
             .as_ref()
-            .map(|options| options.commands.clone())
-            .unwrap_or_default(),
+            .map_or_default(|options| options.commands.clone()),
         file_operations: FileOperations::of(
             capabilities
                 .workspace
@@ -1314,7 +1313,7 @@ fn edit_answer(kind: Pending, id: RequestId, raw: &str) -> Option<Event> {
         Pending::Locations => match serde_json::from_str::<Option<GotoResponse>>(raw) {
             Ok(response) => Event::Locations {
                 id,
-                locations: response.map(GotoResponse::locations).unwrap_or_default(),
+                locations: response.map_or_default(GotoResponse::locations),
             },
             Err(err) => failed(&err),
         },

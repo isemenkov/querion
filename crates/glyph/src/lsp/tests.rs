@@ -154,8 +154,7 @@ impl Fixture {
 
     fn starts(&self) -> usize {
         fs::read_to_string(self.dir.path().join("starts"))
-            .map(|text| text.lines().count())
-            .unwrap_or_default()
+            .map_or_default(|text| text.lines().count())
     }
 
     fn file(&self, name: &str) -> String {
@@ -231,8 +230,7 @@ done
     let diagnostics = fixture
         .editor
         .document(doc)
-        .map(|d| d.diagnostics().to_vec())
-        .unwrap_or_default();
+        .map_or_default(|d| d.diagnostics().to_vec());
     assert_eq!(
         diagnostics,
         [Diagnostic {
@@ -506,17 +504,13 @@ fn rust_analyzer_reports_and_clears_a_type_error() {
     };
     fixture.until_within(Duration::from_secs(120), "an error", has_error);
     let quote = text.find('"').unwrap_or_default();
-    let errors: Vec<(usize, usize)> = fixture
-        .editor
-        .document(doc)
-        .map(|d| {
-            d.diagnostics()
-                .iter()
-                .filter(|item| item.severity == Severity::Error)
-                .map(|item| (item.start, item.end))
-                .collect()
-        })
-        .unwrap_or_default();
+    let errors: Vec<(usize, usize)> = fixture.editor.document(doc).map_or_default(|d| {
+        d.diagnostics()
+            .iter()
+            .filter(|item| item.severity == Severity::Error)
+            .map(|item| (item.start, item.end))
+            .collect()
+    });
     assert!(errors.contains(&(quote, quote + 3)), "{errors:?}");
     let view = fixture.editor.focused();
     let fix = glyph_core::Transaction::new(
@@ -689,8 +683,7 @@ done
         .editor
         .popups()
         .signature()
-        .map(|signature| signature.markup().rows(40)[0].clone())
-        .unwrap_or_default();
+        .map_or_default(|signature| signature.markup().rows(40)[0].clone());
     assert_eq!(row.text, "f(é, b)");
     let active: Vec<&str> = row
         .spans
@@ -850,8 +843,7 @@ fn rust_analyzer_hovers_and_completes() {
         .editor
         .popups()
         .hover()
-        .map(|hover| hover.markup().rows(80).to_vec())
-        .unwrap_or_default();
+        .map_or_default(|hover| hover.markup().rows(80).to_vec());
     let fence = rows
         .iter()
         .find(|row| row.text.contains("fn helper() -> u32"))

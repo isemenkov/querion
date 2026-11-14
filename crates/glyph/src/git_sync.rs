@@ -349,8 +349,7 @@ impl Sync {
             (None, Some(Upstream { name, .. })) => (glyph_git::push_args(None), name),
             (None, None) => {
                 let remotes = read_or_none(&at.shared.runner, at.root, glyph_git::REMOTES_ARGS)?
-                    .map(|out| glyph_git::parse_remotes(&out))
-                    .unwrap_or_default();
+                    .map_or_default(|out| glyph_git::parse_remotes(&out));
                 match remotes.as_slice() {
                     [] => return Ok(SyncOutcome::NoRemote),
                     [remote] => (

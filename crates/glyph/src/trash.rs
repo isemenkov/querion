@@ -171,14 +171,12 @@ mod tests {
             assert!(fs::symlink_metadata(work.join(path)).is_err(), "{path}");
         }
         let trash = dir.join("data/Trash");
-        let mut files: Vec<String> = fs::read_dir(trash.join("files"))
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut files: Vec<String> = fs::read_dir(trash.join("files")).map_or_default(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        });
         files.sort();
         assert_eq!(files, ["link", "same.rs", "same.rs.2"]);
         assert!(fs::symlink_metadata(trash.join("files/link")).is_ok_and(|meta| meta.is_symlink()));

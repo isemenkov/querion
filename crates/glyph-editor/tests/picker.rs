@@ -171,10 +171,7 @@ fn one_ranking_per_generation_and_stale_answers_are_dropped() {
     let asked = rankings(&mut editor);
     assert_eq!(asked.len(), 1);
     assert_eq!(rows(&editor), ["ab", "abc"]);
-    let items = editor
-        .picker()
-        .map(|p| p.items().clone())
-        .unwrap_or_default();
+    let items = editor.picker().map_or_default(|p| p.items().clone());
     let older = picker::rank(&items, "a", &PickerKind::Buffers, RANK_CAP);
     assert!(!editor.picker_ranked(picker, 1, older));
     answer_with(&mut editor, asked);

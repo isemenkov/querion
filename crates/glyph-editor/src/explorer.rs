@@ -381,8 +381,7 @@ impl Explorer {
     fn chosen(&self) -> Vec<(PathBuf, bool)> {
         if self.marks.is_empty() {
             self.selected_path()
-                .map(|(path, dir)| vec![(path.to_path_buf(), dir)])
-                .unwrap_or_default()
+                .map_or_default(|(path, dir)| vec![(path.to_path_buf(), dir)])
         } else {
             self.marks
                 .iter()

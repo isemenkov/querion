@@ -269,8 +269,7 @@ impl Editor {
                         run: Run::Registered(command.name),
                         keys: bound
                             .get(command.name)
-                            .map(|keys| keys.join(", "))
-                            .unwrap_or_default(),
+                            .map_or_default(|keys| keys.join(", ")),
                         doc: command.doc,
                     },
                 )
@@ -463,8 +462,7 @@ impl Editor {
             PickerKind::Buffers | PickerKind::Jumps | PickerKind::Marks | PickerKind::Projects => {
                 let items = self
                     .rebuilt(&resume.kind)
-                    .map(|(items, _)| items)
-                    .unwrap_or_default();
+                    .map_or_default(|(items, _)| items);
                 self.open_picker(resume.kind.clone(), items, false)
             }
         };
@@ -1092,8 +1090,7 @@ impl Editor {
                     .picker
                     .as_ref()
                     .and_then(Picker::selected_item)
-                    .map(|item| item.cells[0].text.to_string())
-                    .unwrap_or_default();
+                    .map_or_default(|item| item.cells[0].text.to_string());
                 let mut text = entry.doc.to_owned();
                 if !entry.keys.is_empty() {
                     text.push_str("\n\nkeys: ");

@@ -111,8 +111,7 @@ pub(crate) fn path_label(editor: &Editor, path: &Path) -> (String, String) {
     );
     let parent = path
         .parent()
-        .map(|parent| editor.relative(parent))
-        .unwrap_or_default();
+        .map_or_default(|parent| editor.relative(parent));
     (name, parent)
 }
 

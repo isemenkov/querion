@@ -91,8 +91,7 @@ impl Groups {
     pub(crate) fn pids(&self) -> Vec<i32> {
         self.0
             .lock()
-            .map(|groups| groups.iter().copied().collect())
-            .unwrap_or_default()
+            .map_or_default(|groups| groups.iter().copied().collect())
     }
 }
 
@@ -1432,8 +1431,7 @@ impl Lsp {
         let features = self
             .servers
             .get(key)
-            .map(|server| server.features.clone())
-            .unwrap_or_default();
+            .map_or_default(|server| server.features.clone());
         let mut opens = Vec::new();
         for (&id, doc) in &mut self.documents {
             if &doc.key != key || doc.open {

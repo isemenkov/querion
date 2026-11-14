@@ -566,8 +566,7 @@ mod tests {
     fn glyph_ids(text: &mut TextSystem, line: &str) -> Vec<u16> {
         text.shape_visible([(0, line)]);
         text.visible_line(0)
-            .map(|line| line.glyphs().map(|glyph| glyph.glyph_id).collect())
-            .unwrap_or_default()
+            .map_or_default(|line| line.glyphs().map(|glyph| glyph.glyph_id).collect())
     }
 
     #[test]
@@ -637,13 +636,11 @@ mod tests {
     }
 
     fn glyph_colors(text: &TextSystem) -> Vec<Option<u32>> {
-        text.visible_line(0)
-            .map(|line| {
-                line.glyphs()
-                    .map(|glyph| glyph.color_opt.map(|c| c.0))
-                    .collect()
-            })
-            .unwrap_or_default()
+        text.visible_line(0).map_or_default(|line| {
+            line.glyphs()
+                .map(|glyph| glyph.color_opt.map(|c| c.0))
+                .collect()
+        })
     }
 
     #[test]
@@ -681,8 +678,7 @@ mod tests {
         text.shape_visible([(0, "a->b", &split[..])]);
         let colored: Vec<u16> = text
             .visible_line(0)
-            .map(|line| line.glyphs().map(|glyph| glyph.glyph_id).collect())
-            .unwrap_or_default();
+            .map_or_default(|line| line.glyphs().map(|glyph| glyph.glyph_id).collect());
         assert_eq!(colored, plain);
     }
 
@@ -766,14 +762,11 @@ mod tests {
 
     fn faces_of(text: &mut TextSystem, line: &str) -> Vec<(u16, f32, String)> {
         text.shape_visible([(0, line)]);
-        let glyphs: Vec<(u16, f32, fontdb::ID)> = text
-            .visible_line(0)
-            .map(|line| {
-                line.glyphs()
-                    .map(|glyph| (glyph.glyph_id, glyph.w, glyph.font_id))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let glyphs: Vec<(u16, f32, fontdb::ID)> = text.visible_line(0).map_or_default(|line| {
+            line.glyphs()
+                .map(|glyph| (glyph.glyph_id, glyph.w, glyph.font_id))
+                .collect()
+        });
         glyphs
             .into_iter()
             .map(|(id, w, font)| {
@@ -782,8 +775,7 @@ mod tests {
                     .db()
                     .face(font)
                     .and_then(|face| face.families.first())
-                    .map(|(name, _)| name.clone())
-                    .unwrap_or_default();
+                    .map_or_default(|(name, _)| name.clone());
                 (id, w, family)
             })
             .collect()

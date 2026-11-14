@@ -154,8 +154,7 @@ fn target(runner: &Runner, root: &Path, to: &SwitchRef) -> Result<SwitchTo, GitE
         RefKind::Tag => SwitchTo::Detach(to.name.clone()),
         RefKind::Remote => {
             let remotes = read_or_none(runner, root, glyph_git::REMOTES_ARGS)?
-                .map(|out| glyph_git::parse_remotes(&out))
-                .unwrap_or_default();
+                .map_or_default(|out| glyph_git::parse_remotes(&out));
             let names: Vec<&str> = remotes.iter().map(|remote| remote.name.as_str()).collect();
             let Some((remote, branch)) = glyph_git::split_remote(&to.name, &names) else {
                 return Err(GitError::Failed(format!("{} names no branch", to.name)));
@@ -529,8 +528,7 @@ mod tests {
         let text = |id| {
             editor
                 .document(id)
-                .map(|doc| doc.text().to_string())
-                .unwrap_or_default()
+                .map_or_default(|doc| doc.text().to_string())
         };
         assert_eq!(text(a), "main\n");
         assert_eq!(text(b), "b\n");

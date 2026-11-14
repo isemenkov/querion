@@ -35,8 +35,7 @@ fn carets(text: &mut TextSystem, line: &str) -> Carets {
 fn glyph_ids(text: &mut TextSystem, line: &str) -> Vec<u16> {
     text.shape_visible([(0, line)]);
     text.visible_line(0)
-        .map(|line| line.glyphs().map(|glyph| glyph.glyph_id).collect())
-        .unwrap_or_default()
+        .map_or_default(|line| line.glyphs().map(|glyph| glyph.glyph_id).collect())
 }
 
 fn advance(text: &mut TextSystem) -> f32 {

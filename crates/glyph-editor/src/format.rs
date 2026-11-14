@@ -156,20 +156,18 @@ impl Editor {
                 }
                 let text = doc.text().slice(..);
                 let view = self.views.values().find(|view| view.document == document);
-                let ranges = view
-                    .map(|view| {
-                        view.selection()
-                            .ranges()
-                            .iter()
-                            .map(|range| {
-                                (
-                                    sync::position(text, range.from(), encoding),
-                                    sync::position(text, range.to(), encoding),
-                                )
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let ranges = view.map_or_default(|view| {
+                    view.selection()
+                        .ranges()
+                        .iter()
+                        .map(|range| {
+                            (
+                                sync::position(text, range.from(), encoding),
+                                sync::position(text, range.to(), encoding),
+                            )
+                        })
+                        .collect()
+                });
                 Ok(FormatSource::Server {
                     ranges: Some(ranges),
                     tab_size,

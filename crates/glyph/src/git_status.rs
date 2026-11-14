@@ -334,8 +334,7 @@ mod tests {
                 let old = entry
                     .old
                     .as_ref()
-                    .map(|old| format!(" <- {}", old.display()))
-                    .unwrap_or_default();
+                    .map_or_default(|old| format!(" <- {}", old.display()));
                 format!(
                     "{}{} {}{old}",
                     letter(entry.index),

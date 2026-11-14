@@ -471,18 +471,14 @@ impl Case {
     /// The boxes the `n`th layer of a frame draws: its quads in `color`.
     pub(crate) fn boxes(&mut self, n: usize, color: Rgba) -> Vec<Rect> {
         let scene = self.scene(true);
-        scene
-            .layers
-            .get(n)
-            .map(|layer| {
-                layer
-                    .under
-                    .iter()
-                    .filter(|quad| quad.color == color)
-                    .map(|quad| quad.rect)
-                    .collect()
-            })
-            .unwrap_or_default()
+        scene.layers.get(n).map_or_default(|layer| {
+            layer
+                .under
+                .iter()
+                .filter(|quad| quad.color == color)
+                .map(|quad| quad.rect)
+                .collect()
+        })
     }
 }
 

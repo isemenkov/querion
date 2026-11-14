@@ -719,8 +719,7 @@ fn esc_closes_signature_help_and_leaves_insert_mode() {
     let seq = asked(&mut editor)
         .into_iter()
         .find(|(kind, _, _)| kind.starts_with("signature"))
-        .map(|(_, seq, _)| seq)
-        .unwrap_or_default();
+        .map_or_default(|(_, seq, _)| seq);
     let help = SignatureHelp {
         signatures: vec![Signature {
             label: "f()".to_owned(),

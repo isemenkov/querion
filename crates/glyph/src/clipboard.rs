@@ -221,8 +221,7 @@ impl Clipboard {
             .ok_or(PasteError::NoText)?;
         let mimes = offer
             .data::<OfferMimes>()
-            .map(|mimes| lock(mimes).clone())
-            .unwrap_or_default();
+            .map_or_default(|mimes| lock(mimes).clone());
         let mime = choose_mime(&mimes).ok_or(PasteError::NoText)?.to_owned();
         let (reader, writer) = io::pipe().map_err(|e| PasteError::Failed(e.to_string()))?;
         offer.receive(mime, writer.as_fd());

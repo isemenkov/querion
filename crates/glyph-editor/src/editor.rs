@@ -1768,8 +1768,7 @@ impl Editor {
     pub(crate) fn document_label(&self, document: DocumentId) -> String {
         self.documents
             .get(&document)
-            .map(|doc| self.document_name(doc))
-            .unwrap_or_default()
+            .map_or_default(|doc| self.document_name(doc))
     }
 
     pub(crate) fn relative(&self, path: &Path) -> String {
@@ -3424,8 +3423,7 @@ mod tests {
     fn text(editor: &Editor, doc: DocumentId) -> String {
         editor
             .document(doc)
-            .map(|d| d.text().to_string())
-            .unwrap_or_default()
+            .map_or_default(|d| d.text().to_string())
     }
 
     fn selection(editor: &Editor, view: ViewId) -> Selection {

@@ -1221,7 +1221,7 @@ fn old_rows(hunk: &Hunk, head: &Rope, syntax: Option<&Syntax>) -> Vec<VirtualRow
                 .words
                 .as_ref()
                 .and_then(|words| words.old.get(n))
-                .map(|runs| {
+                .map_or_default(|runs| {
                     runs.iter()
                         .map(|run| RoleSpan {
                             bytes: byte_of(&text, run.start)..byte_of(&text, run.end),
@@ -1231,8 +1231,7 @@ fn old_rows(hunk: &Hunk, head: &Rope, syntax: Option<&Syntax>) -> Vec<VirtualRow
                             },
                         })
                         .collect()
-                })
-                .unwrap_or_default();
+                });
             VirtualRow {
                 text,
                 spans,

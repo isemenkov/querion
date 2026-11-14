@@ -127,8 +127,7 @@ fn log_text(editor: &Editor) -> String {
         .unwrap_or_else(|| panic!("no log"));
     editor
         .document(doc)
-        .map(|doc| doc.text().to_string())
-        .unwrap_or_default()
+        .map_or_default(|doc| doc.text().to_string())
 }
 
 fn cursor_line(editor: &Editor) -> usize {

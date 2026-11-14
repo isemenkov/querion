@@ -257,16 +257,13 @@ fn answer(editor: &mut Editor) -> bool {
 
 fn hunks(editor: &Editor, doc: DocumentId) -> Vec<(std::ops::Range<usize>, HunkKind, Stage)> {
     let document = editor.document(doc).unwrap_or_else(|err| panic!("{err}"));
-    document
-        .git_changes()
-        .map(|changes| {
-            changes
-                .hunks
-                .iter()
-                .map(|hunk| (hunk.current.clone(), hunk.kind, hunk.stage))
-                .collect()
-        })
-        .unwrap_or_default()
+    document.git_changes().map_or_default(|changes| {
+        changes
+            .hunks
+            .iter()
+            .map(|hunk| (hunk.current.clone(), hunk.kind, hunk.stage))
+            .collect()
+    })
 }
 
 fn type_at(editor: &mut Editor, doc: DocumentId, at: usize, text: &str) {

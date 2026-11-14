@@ -1774,8 +1774,7 @@ fn inline_changes_hidden_again_draw_as_without_them() {
         .editor
         .focused_document()
         .git_changes()
-        .map(|changes| changes.hunks.clone())
-        .unwrap_or_default();
+        .map_or_default(|changes| changes.hunks.clone());
     let view = case.editor.focused();
     assert_eq!(case.editor.toggle_changes(view), Ok(false));
     let mut never = in_git().hunks(hunks);
