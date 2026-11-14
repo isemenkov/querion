@@ -1102,7 +1102,9 @@ left out of completion and the palette). Current: `exp_explorer`,
 ([git.md](git.md#staging)), `exp_git_diff_toggle`
 ([git.md](git.md#inline-changes)); `exp_git_status`, `:exp_git_add`,
 `:exp_git_unstage` ([git.md](git.md#status-picker)); `exp_git_commit`,
-`exp_git_commit_amend` ([git.md](git.md#commit)).
+`exp_git_commit_amend` ([git.md](git.md#commit)); `exp_git_push`,
+`exp_git_pull`, `exp_git_fetch`, `exp_git_cancel`
+([git.md](git.md#push-pull-and-fetch)).
 
 ## Dashboard
 
@@ -1229,8 +1231,10 @@ Change [022](../plans/changes/022-minibuffer-and-commands.md).
 `Editor::prompt()` is `Option<&Prompt>`: a `PromptKind` (`Command` for
 the `:` line, `Search(SearchKind)` for a [pattern](#search), `Quit {
 save }` for the quit question, `Recover` for the recovery offer,
-`SurroundTag(TagAction)` for the tag of a [surround](#surround)), a
-label, the
+`SurroundTag(TagAction)` for the tag of a [surround](#surround),
+`Answer` and `Secret` for what git or ssh asks during a push, pull or
+fetch ([git.md](git.md#push-pull-and-fetch), change
+[069](../plans/changes/069-git-sync.md))), a label, the
 input and its cursor (a char index on a grapheme boundary, boundaries
 from `glyph_core::grapheme` over a `RopeSlice` of the input). It is an
 overlay, not a `Mode`: the mode under it stays and the status bar
@@ -1256,7 +1260,10 @@ newest; `Editor::history()`. Pattern prompts keep their own history
 kept across runs since change [045](../plans/changes/045-sessions.md)
 ([sessions](#sessions)). The surround tag prompt keeps no history: `up`,
 `down` and `tab` do nothing, and `ret` makes the surround edit instead
-of running a line.
+of running a line. The `Answer` and `Secret` prompts keep no history
+either: `up`, `down` and `tab` do nothing, `backspace` on an empty
+line does nothing, `ret` answers, `esc` refuses and `C-c` refuses and
+stops the sync. A `Secret` prompt draws none of its input.
 
 **Typed commands** (`glyph_editor::typed`). `Editor::run_typed(line,
 now)` splits `name[!] [argument]`: the argument is everything after

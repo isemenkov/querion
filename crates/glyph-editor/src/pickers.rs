@@ -126,6 +126,7 @@ impl Editor {
             return None;
         }
         if self.prompt.is_some() {
+            self.displace_question();
             self.prompt = None;
             self.end_preview();
         }
@@ -407,21 +408,23 @@ impl Editor {
             | PickerKind::Locations { .. }
             | PickerKind::CodeActions
             | PickerKind::Refs { .. }
-            | PickerKind::GitStatus { .. } => None,
+            | PickerKind::GitStatus { .. }
+            | PickerKind::Remotes { .. } => None,
         }
     }
 
     /// Opens the last closed picker again with its query, selection,
     /// scroll, marks and preview scroll, its items listed again; places a
     /// language server named are kept as they were. Code actions are not
-    /// resumed: their edits are for the text they were asked for.
+    /// resumed: their edits are for the text they were asked for; nor are
+    /// remotes, which belong to one push.
     pub(crate) fn resume_picker(&mut self) {
         let Some(resume) = self.pickers.last.clone() else {
             self.set_message("nothing to resume");
             return;
         };
         let opened = match &resume.kind {
-            PickerKind::CodeActions => {
+            PickerKind::CodeActions | PickerKind::Remotes { .. } => {
                 self.set_message("nothing to resume");
                 return;
             }
@@ -787,7 +790,8 @@ impl Editor {
             | Target::Project(_)
             | Target::Action { .. }
             | Target::Ref { .. }
-            | Target::AllRefs => Ok(()),
+            | Target::AllRefs
+            | Target::Remote(_) => Ok(()),
         }
     }
 
@@ -866,6 +870,11 @@ impl Editor {
             } => {
                 self.close_picker();
                 self.choose_action(seq, index, disabled);
+                return Ok(());
+            }
+            Target::Remote(remote) => {
+                self.close_picker();
+                self.push_to_remote(kind, remote);
                 return Ok(());
             }
             target @ (Target::Ref { .. } | Target::AllRefs) => {
@@ -1079,9 +1088,11 @@ impl Editor {
                 }
                 Some(Preview::Text { title, text })
             }
-            Target::Project(_) | Target::Action { .. } | Target::Ref { .. } | Target::AllRefs => {
-                None
-            }
+            Target::Project(_)
+            | Target::Action { .. }
+            | Target::Ref { .. }
+            | Target::AllRefs
+            | Target::Remote(_) => None,
         }
     }
 

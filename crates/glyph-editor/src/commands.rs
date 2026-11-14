@@ -384,6 +384,7 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(crate::git_diff::BUILTIN)
         .chain(crate::git_status::BUILTIN)
         .chain(crate::git_commit::BUILTIN)
+        .chain(crate::git_sync::BUILTIN)
 }
 
 /// One edit at the cursor position of every range, at most one per

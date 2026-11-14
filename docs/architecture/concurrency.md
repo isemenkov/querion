@@ -241,6 +241,17 @@ The terminal blueprint's `tokio` is not used.
   the process group; batches of an older load are dropped by number.
   The refs and one commit's details are short blocking jobs through
   `Runner::run` (5 s).
+- **Push, pull, fetch** (change [069](../plans/changes/069-git-sync.md)),
+  experiment `git`: each a blocking job, one per repository (a shared
+  map of busy roots), without a time limit. The job reads git's stderr
+  on its own thread and delivers progress (at most every 100 ms) and
+  questions through a `Spawner`. Each git run has an askpass server
+  thread on a Unix socket: it hands a question to the UI thread with a
+  `Sender` for the answer, kept by `SyncJobs` by question id until
+  `Request::GitSyncAnswer`, and waits for it in 100 ms steps so the end
+  of the run (the server dropped: stop flag, a wake-up connection, the
+  thread joined) refuses it. Cancel marks the job in a shared map and
+  kills its process group.
 - **Events inside the UI thread** (`DocumentChanged`, `Saved`, …) are
   plain dispatch to subscribers, no channel needed.
 

@@ -92,6 +92,20 @@ impl LineInput {
         self.remove(from, self.cursor);
     }
 
+    /// Room for `bytes` without moving the text.
+    pub(crate) fn reserve(&mut self, bytes: usize) {
+        self.input.reserve(bytes);
+    }
+
+    /// Overwrites the text with zeros and empties it. Best effort: an
+    /// earlier move of the text may have left a copy.
+    pub(crate) fn wipe(&mut self) {
+        let mut bytes = std::mem::take(&mut self.input).into_bytes();
+        bytes.fill(0);
+        std::hint::black_box(&bytes);
+        self.cursor = 0;
+    }
+
     /// The cursor goes to the end.
     pub(crate) fn set(&mut self, input: String) {
         self.input = input;

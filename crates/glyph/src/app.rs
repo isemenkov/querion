@@ -45,6 +45,7 @@ use crate::git::{Git, GitDone, Runner};
 use crate::git_commit::{CommitDone, CommitJobs};
 use crate::git_log::{GitLogJobs, LogDone};
 use crate::git_status::{StatusDone, StatusJobs};
+use crate::git_sync::{SyncDone, SyncJobs};
 use crate::list_dir::{DirListed, ListDir};
 use crate::logo::{self, Logo};
 use crate::lsp::{Groups, Lsp, LspDone};
@@ -141,6 +142,7 @@ pub(crate) fn run(
         git_log: GitLogJobs::new(Runner::new(groups.clone())),
         git_status: StatusJobs::new(Runner::new(groups.clone())),
         git_commit: CommitJobs::new(Runner::new(groups.clone())),
+        git_sync: sync_jobs(&groups),
         lsp: Lsp::new(groups),
         saver: Saver::new(session),
         quit_write: None,
@@ -202,6 +204,25 @@ fn end_session(shared: &Shared, saving: bool) {
 
 /// The system clipboard on a Wayland connection of its own; without one
 /// `+` and `*` stay inside Glyph.
+/// The push, pull and fetch jobs, with this program as their askpass
+/// and its sockets in the runtime dir; when that cannot be made, nothing
+/// can be asked.
+fn sync_jobs(groups: &Groups) -> SyncJobs {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR");
+    let sockets = match crate::askpass::socket_dir(runtime.as_deref(), rustix::process::getuid()) {
+        Ok(dir) => Some(dir),
+        Err(err) => {
+            warn!("no directory for askpass sockets: {err}");
+            None
+        }
+    };
+    SyncJobs::new(
+        Runner::new(groups.clone()).untimed(),
+        std::env::current_exe().ok(),
+        sockets,
+    )
+}
+
 fn connect_clipboard(workers: &Workers<Outcome>) -> Clipboard {
     let connected = Connection::connect_to_env()
         .map_err(|e| format!("cannot connect to the Wayland display: {e}"))
@@ -457,6 +478,7 @@ enum Outcome {
     GitLog(LogDone),
     GitStatus(StatusDone),
     GitCommit(CommitDone),
+    GitSync(SyncDone),
     Watched(Changed<PathBuf>),
     /// The path a location reference shows, for `lines`.
     Located {
@@ -468,6 +490,12 @@ enum Outcome {
 impl From<LogDone> for Outcome {
     fn from(done: LogDone) -> Self {
         Self::GitLog(done)
+    }
+}
+
+impl From<SyncDone> for Outcome {
+    fn from(done: SyncDone) -> Self {
+        Self::GitSync(done)
     }
 }
 
@@ -554,6 +582,7 @@ struct App {
     git_log: GitLogJobs,
     git_status: StatusJobs,
     git_commit: CommitJobs,
+    git_sync: SyncJobs,
     saver: Saver,
     /// The session write taken at quit, run once the event loop is gone.
     quit_write: Option<SessionWrite>,
@@ -717,13 +746,11 @@ impl App {
                 self.redraw_soon();
             }
             Outcome::FileOps(done) => self.file_ops_done(done),
-            Outcome::Git(done) => {
-                self.git.finished(&mut self.editor, &self.workers, done);
-                self.redraw_soon();
-            }
+            Outcome::Git(done) => self.git_done(done),
             Outcome::GitLog(done) => self.git_log_done(done),
             Outcome::GitStatus(done) => self.git_status_done(done),
             Outcome::GitCommit(done) => self.git_commit_done(done),
+            Outcome::GitSync(done) => self.git_sync_done(done),
             Outcome::Watched(changed) => self.watched(changed),
             Outcome::Located { path, lines } => self.located(path, &lines),
         }
@@ -753,6 +780,23 @@ impl App {
             if !committed && self.quitting.take().is_some() {
                 info!("quit cancelled: the commit failed");
             }
+            self.git.refresh_all(&mut self.editor, &self.workers);
+            self.editor.refresh_git_log();
+            self.check_files();
+        }
+        self.requests();
+        self.redraw_soon();
+    }
+
+    fn git_done(&mut self, done: GitDone) {
+        self.git.finished(&mut self.editor, &self.workers, done);
+        self.redraw_soon();
+    }
+
+    /// A sync told its progress, asked or ended; a push, pull or fetch
+    /// that ended may have moved refs, `HEAD` and the files.
+    fn git_sync_done(&mut self, done: SyncDone) {
+        if self.git_sync.finished(&mut self.editor, done) {
             self.git.refresh_all(&mut self.editor, &self.workers);
             self.editor.refresh_git_log();
             self.check_files();
@@ -1561,6 +1605,11 @@ impl App {
                 request @ (Request::GitCommitMessage { .. } | Request::GitCommit { .. }) => {
                     self.git_commit.request(&self.workers, request);
                 }
+                request @ (Request::GitSync { .. }
+                | Request::GitSyncAnswer { .. }
+                | Request::GitSyncCancel { .. }) => {
+                    self.git_sync.request(&self.workers, request);
+                }
                 request @ (Request::GitLogLoad { .. }
                 | Request::GitLogMore { .. }
                 | Request::GitLogStop { .. }
@@ -2329,7 +2378,10 @@ impl App {
         let prompting = self.editor.prompt().is_some_and(|prompt| {
             matches!(
                 prompt.kind(),
-                PromptKind::Command | PromptKind::Search(_) | PromptKind::SurroundTag(_)
+                PromptKind::Command
+                    | PromptKind::Search(_)
+                    | PromptKind::SurroundTag(_)
+                    | PromptKind::Answer
             )
         });
         let filtering = self

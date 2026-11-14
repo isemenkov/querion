@@ -63,6 +63,9 @@ pub enum PickerKind {
     /// The changed files of the repository at `root`, to open, stage and
     /// unstage.
     GitStatus { root: PathBuf },
+    /// The remotes a first push of `branch` in the repository at `root`
+    /// can go to.
+    Remotes { root: PathBuf, branch: String },
 }
 
 const FILES: [Column; 1] = [Column::fill(Cut::Left)];
@@ -87,6 +90,7 @@ const REFS: [Column; 4] = [
     Column::up_to(12),
 ];
 const GIT_STATUS: [Column; 3] = [Column::up_to(1), Column::up_to(1), Column::path()];
+const REMOTES: [Column; 2] = [Column::up_to(24), Column::fill(Cut::Left)];
 
 impl PickerKind {
     /// The columns of the kind's rows, one per cell.
@@ -101,6 +105,7 @@ impl PickerKind {
             Self::CodeActions => &CODE_ACTIONS,
             Self::Refs { .. } => &REFS,
             Self::GitStatus { .. } => &GIT_STATUS,
+            Self::Remotes { .. } => &REMOTES,
         }
     }
 
@@ -118,6 +123,7 @@ impl PickerKind {
             Self::CodeActions => "code-actions",
             Self::Refs { .. } => "refs",
             Self::GitStatus { .. } => "git-status",
+            Self::Remotes { .. } => "remotes",
         }
     }
 }

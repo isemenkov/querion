@@ -67,7 +67,25 @@ pub enum PromptKind {
     SurroundTag(TagAction),
     /// The new name of the symbol `rename_symbol` renames.
     Rename,
+    /// An answer git or ssh asks for during a push, pull or fetch: a
+    /// username or a host-key `yes/no`.
+    Answer,
+    /// A password, passphrase, PIN or token git or ssh asks for: nothing
+    /// of it is drawn, as on a terminal; kept in no history, overwritten
+    /// when the prompt closes.
+    Secret,
 }
+
+impl PromptKind {
+    /// Whether it answers git's or ssh's question.
+    #[must_use]
+    pub const fn answers_git(&self) -> bool {
+        matches!(self, Self::Answer | Self::Secret)
+    }
+}
+
+/// Bytes a secret prompt has room for before its text moves.
+const SECRET_ROOM: usize = 256;
 
 /// One line of input read in the minibuffer: a label, the text typed after
 /// it and the cursor in it as a char index on a grapheme boundary.
@@ -98,10 +116,14 @@ struct Completion {
 
 impl Prompt {
     pub(crate) fn new(kind: PromptKind, label: impl Into<String>) -> Self {
+        let mut line = LineInput::default();
+        if kind == PromptKind::Secret {
+            line.reserve(SECRET_ROOM);
+        }
         Self {
             kind,
             label: label.into(),
-            line: LineInput::default(),
+            line,
             browse: None,
             completion: None,
         }
@@ -259,8 +281,14 @@ impl Prompt {
     }
 }
 
-/// Adds an accepted line: not empty, not the same as the newest, the
-/// oldest dropped past `HISTORY_LEN`.
+impl Drop for Prompt {
+    fn drop(&mut self) {
+        if self.kind == PromptKind::Secret {
+            self.line.wipe();
+        }
+    }
+}
+
 /// One step through `history`, oldest first, from where `state` is (the
 /// present input `current` when not browsing): the input to show, or
 /// `None` to keep it. Only lines starting with what was typed before
@@ -303,6 +331,8 @@ pub(crate) fn browse(
     }
 }
 
+/// Adds an accepted line: not empty, not the same as the newest, the
+/// oldest dropped past `HISTORY_LEN`.
 pub(crate) fn remember(history: &mut VecDeque<String>, line: &str) {
     if line.trim().is_empty() || history.back().is_some_and(|last| last == line) {
         return;
@@ -346,6 +376,15 @@ mod tests {
         assert_eq!(p.input(), "");
         p.delete_word_back();
         assert_eq!(p.input(), "");
+    }
+
+    #[test]
+    fn wipe_empties_the_line() {
+        let mut line = LineInput::default();
+        line.insert("hunter2");
+        line.wipe();
+        assert_eq!(line.text(), "");
+        assert_eq!(line.cursor(), 0);
     }
 
     #[test]

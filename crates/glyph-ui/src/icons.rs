@@ -11,6 +11,8 @@ pub enum Icon {
     Hint,
     Modified,
     ReadOnly,
+    /// Before a password or passphrase prompt.
+    Secret,
     /// Before each recent project on the dashboard.
     Project,
     /// An LSP `CompletionItemKind`.
@@ -49,6 +51,7 @@ impl Icon {
             Self::Error | Self::Warning | Self::Info | Self::Hint => "●",
             Self::Modified => "[+]",
             Self::ReadOnly => "[RO]",
+            Self::Secret => "[hidden]",
             Self::Project => "",
             Self::Kind(kind) => kind_tag(kind),
         }
@@ -67,7 +70,7 @@ impl Icon {
             Self::Info => "\u{ea74}",
             Self::Hint => "\u{ea61}",
             Self::Modified => "\u{ea71}",
-            Self::ReadOnly => "\u{ea75}",
+            Self::ReadOnly | Self::Secret => "\u{ea75}",
             Self::Project | Self::Kind(19) => "\u{ea83}",
             Self::Kind(kind) => match kind {
                 1 => "\u{ea93}",
@@ -111,6 +114,7 @@ mod tests {
             Icon::Hint,
             Icon::Modified,
             Icon::ReadOnly,
+            Icon::Secret,
             Icon::Project,
         ];
         icons.extend((1..=25).map(Icon::for_kind));

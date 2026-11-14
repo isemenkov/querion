@@ -176,6 +176,8 @@ pub enum Target {
     },
     /// Every ref, for the git log's filter.
     AllRefs,
+    /// A remote to push to, by name.
+    Remote(String),
 }
 
 /// A command palette row beside its name.

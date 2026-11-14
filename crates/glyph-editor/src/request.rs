@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use glyph_config::Language;
 use glyph_core::position::LineCol;
 use glyph_core::{Revision, Rope};
-use glyph_git::{ObjectId, Order, Repo};
+use glyph_git::{ObjectId, Order, Repo, SyncCommand};
 use glyph_syntax::{Grammar, Tree};
 
 use crate::document::DocumentId;
@@ -15,6 +15,7 @@ use crate::format::FormatSource;
 use crate::git::{Base, IndexWrite};
 use crate::git_log::{LogStart, RefsFor, SharedGraph};
 use crate::git_status::{StageFile, StatusAt};
+use crate::git_sync::Answer;
 use crate::layout::Axis;
 use crate::navigate::GotoKind;
 use crate::picker::{Items, PickerId, PickerKind};
@@ -202,6 +203,28 @@ pub enum Request {
         file: PathBuf,
         comment: String,
         amend: bool,
+    },
+    /// With `git` on: `git fetch`, `pull` or `push` in the repository
+    /// `at` names, a push with `remote` pushing there and setting the
+    /// upstream; a pull is refused when `modified`, the paths of the
+    /// modified documents, has one in the repository. Progress, questions
+    /// and the outcome go to `Editor::git_sync_progress`,
+    /// `git_sync_ask` and `git_sync_done` with `job`.
+    GitSync {
+        job: u64,
+        command: SyncCommand,
+        at: StatusAt,
+        remote: Option<String>,
+        modified: Vec<PathBuf>,
+    },
+    /// The answer to question `ask` of a sync; `None` refuses it.
+    GitSyncAnswer {
+        ask: u64,
+        answer: Option<Answer>,
+    },
+    /// Stop the syncs `jobs`: their process groups are killed.
+    GitSyncCancel {
+        jobs: Vec<u64>,
     },
     /// Load the git log from its top, in batches of `LOG_BATCH`
     /// commits laid out into `graph`; a load running stops.

@@ -11,6 +11,7 @@ mod refs;
 mod repo;
 mod show;
 mod status;
+mod sync;
 
 pub use blob::{
     CHECK_ARGS, Check, ObjectId, Rev, TEXT_HEAD, check_line, parse_check, read_args, text,
@@ -37,6 +38,10 @@ pub use show::{Details, FileStat, SHOWN_FILES, parse_show, show_args};
 pub use status::{
     ADD_ARGS, EntryKind, REMOVE_CACHED_ARGS, RESTORE_ARGS, Status, StatusEntry, StatusReader,
     diff_args, parse_status, pathspec_input, status_args,
+};
+pub use sync::{
+    PULL_ARGS, REMOTES_ARGS, Remote, SYNC_ENV, SyncCommand, SyncOutput, UPSTREAM_ARGS, Upstream,
+    count_args, fetch_args, is_secret, parse_progress, parse_remotes, parse_upstream, push_args,
 };
 
 /// Set for every call: reads never take `index.lock`, nothing prompts,

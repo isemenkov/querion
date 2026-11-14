@@ -17,6 +17,7 @@ mod git_commit;
 mod git_diff;
 pub mod git_log;
 mod git_status;
+mod git_sync;
 mod indent;
 mod input;
 mod jump;
@@ -80,11 +81,13 @@ pub use git_log::{
     RefsFor, RefsState, SharedGraph,
 };
 pub use git_status::{GIT, StageFile, StageOutcome, StatusAt};
+pub use git_sync::{Answer, SyncOutcome};
 pub use glyph_core::diff::LineHunk;
 pub use glyph_git::{
     Commit, Cut as GraphCut, CutKind, Edge, Half, Ref, RefKind, Row as GraphRow, RowKind, RowSet,
     Segment,
 };
+pub use glyph_git::{Remote, SyncCommand};
 pub use indent::IndentUnit;
 pub use input::{INSERT_REGISTER, KeyPress, MAX_COUNT, Pending, REGISTER_PREFIX};
 pub use jump::{JUMP_LIMIT, JumpList, Spot, Where};

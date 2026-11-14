@@ -162,11 +162,37 @@ Modified:
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Version `0.3.21` | `0.5.10` | The plan predates the 0.4 and 0.5 releases; one patch step from 0.5.9 |
+| `PromptKind::Secret` drawing `•` per char | Nothing of the input drawn, a lock (`cod-lock`, `[hidden]` without icons) before the label, the caret after it | The maintainer asked during the change for the terminal's way |
+| One new kind, `PromptKind::Secret` | Also `PromptKind::Answer` for plain questions | A username or host-key answer goes to askpass too, not to the `:` line |
+| `git pull --ff-only --progress` | `git pull --no-rebase --ff-only --progress` | A configured `pull.rebase` would otherwise rebase |
+| Sockets in `$XDG_RUNTIME_DIR/glyph` | Else `<temp dir>/glyph-<uid>`, checked to be this user's directory | `XDG_RUNTIME_DIR` is not always set |
+| `Cargo.toml` (version) | Also `rustix` feature `net` | `SO_PEERCRED` for the peer check; std's is unstable |
+| — | `SYNC_ENV`: `GIT_TERMINAL_PROMPT=0`, `LC_ALL=C` | The stderr parsing (diverged, rejected, up to date) needs git's English; hooks run in that locale |
+| — | Message `<cmd>…` when a sync starts | A small push shows no progress; without it nothing tells it runs |
+| Detached HEAD: `not on a branch` for push | Also for pull; fetch then fetches every remote | Pull has no branch to update either |
+| `exp_git_cancel` | Stops every running sync; `nothing to cancel` without one | Syncs of several repositories may run |
+| `<cmd> failed: <first error line>` | Its `fatal:` / `error:` / `!` prefix cut | The message names the command already |
+| — | A question waits while a picker or the explorer is open, and goes back first in line when a prompt or picker takes the minibuffer | Typing meant for a picker must not land in a password; a question replaced unanswered would leave git waiting |
+| — | `backspace` on an empty question does nothing; `Answer` carries the text with a redacted `Debug` and is overwritten when dropped | An empty answer is valid; the secret must not reach a log |
+| `disk.rs` modified | Not modified: the after-sync check is `App::check_files`, as after a commit | Same follow-up as change 068 |
+| Binary tests of the helper | Helper and server tested in-process; the credential flow with a scripted `GIT_ASKPASS` against a loopback HTTP `401` server | A unit test has no built `glyph` to start; a new test binary would undo change 084 |
 
 ## Status
 
 Planned 2026-11-07. Amended 2026-11-13 for change 081: the remotes
 picker's rows as cells, its action table.
+Implemented 2026-11-14, 0.5.10 (untagged). Tests: 7 `glyph-git`
+unit tests (args, upstream and remotes parsing, progress, error lines,
+prompt kinds), 6 askpass tests (answer, refusal, other user's peer,
+stopped server, unanswered question, socket dir), 13 job tests on
+local bare remotes (fetch, prune and `--all`, pull fast-forward and
+count, diverged pull with `pull.rebase`, unsaved document, no upstream
+and detached, push and up to date, rejected push, first push to the
+only remote, the remotes list and a chosen remote, no remote, one sync
+per repository, the credential flow, cancel of a hanging fetch and
+before git starts), 13 editor tests, 1 minibuffer test. `make ci`:
+fmt, clippy, nextest (2197 of 2197), doc tests and `cargo deny` pass.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

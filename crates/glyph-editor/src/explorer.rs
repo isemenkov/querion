@@ -1188,6 +1188,7 @@ impl Editor {
             return;
         }
         if self.prompt.is_some() {
+            self.displace_question();
             self.prompt = None;
             self.end_preview();
         }

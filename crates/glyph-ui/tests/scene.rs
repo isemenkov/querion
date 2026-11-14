@@ -335,14 +335,55 @@ fn caret_follows_the_prompt() {
 #[test]
 fn minibuffer_text() {
     let mut case = Case::new(CODE, None);
-    assert_eq!(Minibuffer::text(&case.editor), (String::new(), None));
+    assert_eq!(Minibuffer::text(&case.editor, true), (String::new(), None));
     case.editor.set_message("a.txt saved");
     assert_eq!(
-        Minibuffer::text(&case.editor),
+        Minibuffer::text(&case.editor, true),
         ("a.txt saved".to_owned(), None)
     );
     let case = case.keys(":");
-    assert_eq!(Minibuffer::text(&case.editor), (":".to_owned(), Some(1)));
+    assert_eq!(
+        Minibuffer::text(&case.editor, true),
+        (":".to_owned(), Some(1))
+    );
+}
+
+#[test]
+fn a_secret_prompt_shows_a_lock_and_nothing_typed() {
+    let mut case = Case::new(CODE, None);
+    let mut experiments = glyph_config::Experiments::default();
+    assert!(experiments.set(glyph_editor::GIT, true));
+    case.editor.set_experiments(experiments);
+    assert!(
+        case.editor
+            .run(
+                "exp_git_push",
+                glyph_editor::Invocation::new(Instant::now())
+            )
+            .is_ok()
+    );
+    let job = case
+        .editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::GitSync { job, .. } => Some(job),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no sync"));
+    case.editor
+        .git_sync_ask(job, 1, "Password for 'h': ".to_owned());
+    let case = case.keys("s e c r e t");
+    let shown = ("\u{ea75} Password for 'h': ".to_owned(), Some(20));
+    assert_eq!(Minibuffer::text(&case.editor, true), shown);
+    assert_eq!(
+        Minibuffer::text(&case.editor, false),
+        ("[hidden] Password for 'h': ".to_owned(), Some(27))
+    );
+    assert_eq!(
+        case.editor.prompt().map(|prompt| prompt.input().to_owned()),
+        Some("secret".to_owned())
+    );
 }
 
 #[test]
@@ -482,11 +523,14 @@ fn status_counts_and_the_message_under_the_cursor() {
         "E2 W1  2:5  rust  UTF-8  LF"
     );
     assert_eq!(
-        Minibuffer::text(&case.editor),
+        Minibuffer::text(&case.editor, true),
         ("error: second (rustc)".to_owned(), None)
     );
     case.editor.set_message("saved");
-    assert_eq!(Minibuffer::text(&case.editor), ("saved".to_owned(), None));
+    assert_eq!(
+        Minibuffer::text(&case.editor, true),
+        ("saved".to_owned(), None)
+    );
     let mut case = case.keys("esc").select(Selection::single(0, 1));
     assert_snapshot!(case.snapshot(false));
     let hints = with_diagnostics(

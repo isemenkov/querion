@@ -135,6 +135,8 @@ const CODE_ACTIONS: [Action; 1] = [action(RET, "apply", ActionId::Accept, Marks:
 
 const REFS: [Action; 1] = [action(RET, "go to", ActionId::Accept, Marks::One)];
 
+const REMOTES: [Action; 1] = [action(RET, "push", ActionId::Accept, Marks::One)];
+
 const FILTER: [Action; 1] = [action(RET, "show", ActionId::Accept, Marks::One)];
 
 const GIT_STATUS: [Action; 5] = [
@@ -161,6 +163,7 @@ impl PickerKind {
             Self::Refs { filter: false } => &REFS,
             Self::Refs { filter: true } => &FILTER,
             Self::GitStatus { .. } => &GIT_STATUS,
+            Self::Remotes { .. } => &REMOTES,
         }
     }
 
@@ -181,7 +184,10 @@ impl PickerKind {
     /// Whether the selected row has a preview.
     #[must_use]
     pub const fn previews(&self) -> bool {
-        !matches!(self, Self::Projects | Self::CodeActions | Self::Refs { .. })
+        !matches!(
+            self,
+            Self::Projects | Self::CodeActions | Self::Refs { .. } | Self::Remotes { .. }
+        )
     }
 
     /// The hint row: each action's keys, `/`-joined for one label, and

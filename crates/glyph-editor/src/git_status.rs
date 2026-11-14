@@ -174,7 +174,7 @@ impl Editor {
 
     /// The repository of the focused document, else of the working
     /// directory.
-    fn status_at(&self) -> StatusAt {
+    pub(crate) fn status_at(&self) -> StatusAt {
         StatusAt {
             path: self.focused_document().path().map(Path::to_path_buf),
             dir: self.working_dir.clone(),

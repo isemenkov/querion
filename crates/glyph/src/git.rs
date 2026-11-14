@@ -106,6 +106,30 @@ impl Runner {
         self.call(glyph_git::WRITE_ENV, dir, args, stdin, MAX_ANSWER)
     }
 
+    /// `git <args>` in `dir` in its own process group with `env` set and
+    /// `glyph_git::ENV_REMOVE` removed; stdio left to the caller.
+    pub(crate) fn command<A: AsRef<OsStr>>(
+        &self,
+        env: &[(&str, &str)],
+        dir: &Path,
+        args: &[A],
+    ) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(args).current_dir(dir).process_group(0);
+        for (name, value) in env {
+            command.env(name, value);
+        }
+        for name in glyph_git::ENV_REMOVE {
+            command.env_remove(name);
+        }
+        command
+    }
+
+    /// The process groups the calls are added to while they run.
+    pub(crate) const fn groups(&self) -> &Groups {
+        &self.groups
+    }
+
     fn call<A: AsRef<OsStr>>(
         &self,
         env: &[(&str, &str)],
@@ -114,11 +138,8 @@ impl Runner {
         stdin: Option<Vec<u8>>,
         limit: usize,
     ) -> Result<Vec<u8>, RunError> {
-        let mut command = Command::new(&self.program);
+        let mut command = self.command(env, dir, args);
         command
-            .args(args)
-            .current_dir(dir)
-            .process_group(0)
             .stdin(if stdin.is_some() {
                 Stdio::piped()
             } else {
@@ -126,12 +147,6 @@ impl Runner {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for (name, value) in env {
-            command.env(name, value);
-        }
-        for name in glyph_git::ENV_REMOVE {
-            command.env_remove(name);
-        }
         let mut child = command.spawn().map_err(|err| match err.kind() {
             io::ErrorKind::NotFound => RunError::Missing,
             _ => RunError::Other(format!("git failed to start: {err}")),
@@ -247,20 +262,11 @@ impl Runner {
         dir: &Path,
         args: &[A],
     ) -> Result<Stream, RunError> {
-        let mut command = Command::new(&self.program);
+        let mut command = self.command(glyph_git::ENV, dir, args);
         command
-            .args(args)
-            .current_dir(dir)
-            .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for (name, value) in glyph_git::ENV {
-            command.env(name, value);
-        }
-        for name in glyph_git::ENV_REMOVE {
-            command.env_remove(name);
-        }
         let mut child = command.spawn().map_err(|err| match err.kind() {
             io::ErrorKind::NotFound => RunError::Missing,
             _ => RunError::Other(format!("git failed to start: {err}")),

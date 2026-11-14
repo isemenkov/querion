@@ -160,7 +160,11 @@ impl CommitJobs {
 /// Stdout of a read, `None` when it exits 1 with nothing on stderr, as
 /// `git config --get` of an unset key and `rev-parse --verify --quiet`
 /// of a missing ref do.
-fn read_or_none(runner: &Runner, root: &Path, args: &[&str]) -> Result<Option<Vec<u8>>, GitError> {
+pub(crate) fn read_or_none(
+    runner: &Runner,
+    root: &Path,
+    args: &[&str],
+) -> Result<Option<Vec<u8>>, GitError> {
     match runner.run(root, args, None, MAX_ANSWER) {
         Ok(out) => Ok(Some(out)),
         Err(RunError::Failed(stderr)) if stderr.iter().all(u8::is_ascii_whitespace) => Ok(None),

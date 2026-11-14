@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.10] - 2026-11-14 (untagged)
+
+### Added
+
+- **Experimental:** `exp_git_push`, `exp_git_pull` (fast-forward only)
+  and `exp_git_fetch`, with password and passphrase prompts in the
+  minibuffer; `exp_git_cancel` stops them. A password is typed hidden,
+  behind a lock, as on a terminal.
+
 ## [0.5.9] - 2026-11-14 (untagged)
 
 ### Added

@@ -1,4 +1,5 @@
 mod app;
+mod askpass;
 mod blink;
 mod clipboard;
 mod config_files;
@@ -12,6 +13,7 @@ mod git_commit;
 mod git_diff;
 mod git_log;
 mod git_status;
+mod git_sync;
 mod keys;
 mod list_dir;
 mod log_file;
@@ -49,6 +51,9 @@ use crate::recovery::Shared;
 const USAGE: &str = "usage: glyph [--] [FILE]";
 
 fn main() {
+    if let Some(socket) = env::var_os(askpass::SOCKET_ENV) {
+        process::exit(askpass::helper(&socket, env::args_os().skip(1)));
+    }
     let started = Instant::now();
     let activation = project::take_activation_token();
     let file = match parse_args(env::args_os().skip(1)) {

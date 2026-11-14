@@ -14,6 +14,7 @@ mod git_inline;
 mod git_log;
 mod git_stage;
 mod git_status;
+mod git_sync;
 mod indent;
 mod jumps;
 mod keymap;

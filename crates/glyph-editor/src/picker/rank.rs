@@ -52,7 +52,8 @@ pub fn rank(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> Ranked
         | PickerKind::Marks
         | PickerKind::Locations { .. }
         | PickerKind::CodeActions
-        | PickerKind::Refs { .. } => Config::DEFAULT,
+        | PickerKind::Refs { .. }
+        | PickerKind::Remotes { .. } => Config::DEFAULT,
     };
     let mut matcher = Matcher::new(config);
     let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);

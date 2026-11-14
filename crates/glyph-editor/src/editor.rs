@@ -255,6 +255,7 @@ pub struct Editor {
     pub(crate) log_loads: u64,
     pub(crate) git_status: crate::git_status::StatusState,
     pub(crate) git_commit: crate::git_commit::CommitState,
+    pub(crate) git_sync: crate::git_sync::SyncState,
 }
 
 impl Default for Editor {
@@ -351,6 +352,7 @@ impl Editor {
             git_log: None,
             git_status: crate::git_status::StatusState::default(),
             git_commit: crate::git_commit::CommitState::default(),
+            git_sync: crate::git_sync::SyncState::default(),
             log_loads: 0,
         }
         .with_panels_placed()
@@ -1379,6 +1381,7 @@ impl Editor {
     /// Replaces any open prompt or picker; clears the message and the
     /// pending keys.
     pub(crate) fn open_prompt(&mut self, prompt: Prompt) {
+        self.displace_question();
         self.end_preview();
         self.picker = None;
         self.close_explorer_for_overlay();
@@ -1659,6 +1662,9 @@ impl Editor {
     }
 
     pub(crate) fn open_offer(&mut self) {
+        if self.open_question() {
+            return;
+        }
         if self.prompt.is_none()
             && self.picker.is_none()
             && self.explorer.is_none()
@@ -2205,6 +2211,10 @@ impl Editor {
                     self.file_question_key(press);
                     Ok(())
                 }
+                PromptKind::Answer | PromptKind::Secret => {
+                    self.question_key(press);
+                    Ok(())
+                }
             };
         }
         if self.panel_focus.is_some() {
@@ -2476,7 +2486,9 @@ impl Editor {
             | PromptKind::Recover
             | PromptKind::FileQuestion
             | PromptKind::SurroundTag(_)
-            | PromptKind::Rename => None,
+            | PromptKind::Rename
+            | PromptKind::Answer
+            | PromptKind::Secret => None,
         };
         let tag = match *prompt.kind() {
             PromptKind::SurroundTag(action) => Some(action),
@@ -2736,6 +2748,8 @@ impl Editor {
                     | PromptKind::Search(_)
                     | PromptKind::SurroundTag(_)
                     | PromptKind::Rename
+                    | PromptKind::Answer
+                    | PromptKind::Secret
             );
             let typed = line && printable(Some(text)).is_some();
             if typed {

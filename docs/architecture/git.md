@@ -398,6 +398,107 @@ job; only the newest answer, `Editor::git_commit_message`, is taken).
   cancelled when it fails. Closing the document without saving commits
   nothing; the file keeps the last saved draft.
 
+### Push, pull and fetch
+
+Change [069](../plans/changes/069-git-sync.md), experiment `git`;
+`sync.rs` in `glyph-git` (args, stderr parsing, prompt kinds),
+`git_sync.rs` in `glyph-editor` (commands, questions, the remotes
+picker) and in the binary (jobs), `askpass.rs` in the binary.
+`exp_git_push`, `exp_git_pull`, `exp_git_fetch` (`Scope::Global`, no
+default key) ask for `Request::GitSync { job, command, at, remote,
+modified }` in the focused document's repository, else the working
+directory's; the message says `<cmd>…`. `exp_git_cancel` stops every
+running sync (`nothing to cancel` without one).
+
+- **One per repository**: a second sync of a repository while one runs
+  ends with `<cmd> is running`, naming the running one. Syncs of
+  different repositories run side by side.
+- **Branch and upstream**: `symbolic-ref --quiet --short HEAD`, then
+  `for-each-ref --format=%(refname)%00%(upstream:short)%00%(upstream:remotename)
+  refs/heads/`, the branch's own line taken (the pattern also matches
+  `refs/heads/<branch>/…`). Detached `HEAD`: pull and push end with
+  `not on a branch`; fetch fetches every remote.
+- **Fetch**: `git fetch --prune --progress <remote>` with the upstream's
+  remote, else `--all`; ends `fetched`.
+- **Pull**: refused with `save or close modified files first` when a
+  modified document lies in the repository (`modified` holds their
+  paths), and with `no upstream for <branch>` without an upstream.
+  `git pull --no-rebase --ff-only --progress`: `--no-rebase` so a
+  configured `pull.rebase` cannot turn it into a rebase. `Not possible
+  to fast-forward` gives `cannot fast-forward: the branch and
+  <upstream> diverged`; nothing moves. Success counts `rev-list --count
+  <old>..<new>`: `pulled N commits`, `pulled 1 commit`, or `already up
+  to date`.
+- **Push**: with an upstream `git push --progress` (where it goes is the
+  user's `push.default`), ending `pushed to <upstream>`, or `already up
+  to date` on `Everything up-to-date`. Without one the remotes are read
+  (`config --get-regexp ^remote\..*\.url$`, config order, first URL of
+  each): none `no remote to push to`; one is used at once; several open
+  the remotes picker (`PickerKind::Remotes { root, branch }`, rows the
+  name matched and the URL `Dim`, `ret push` alone in its action table,
+  no preview, not resumed). Then `git push --progress --set-upstream
+  <remote> <branch>`, ending `pushed to <remote>/<branch>`. A `!
+  [rejected]` ref line with `(fetch first)` or `(non-fast-forward)`
+  gives `push rejected: pull first`. No force push.
+- **Running**: `git` in its own process group (added to the groups
+  killed on quit), stdin and stdout null, no time limit, `SYNC_ENV`:
+  `GIT_TERMINAL_PROMPT=0` and `LC_ALL=C` (the parsing reads git's
+  English; hooks run in that locale too), Git LFS as configured.
+  Stderr is read as it comes; segments end in `\r` (progress) or `\n`
+  (lines, at most 1 000 of 1 KiB kept). The newest `<Phase>: NN% (`
+  segment, `remote: ` cut, shows as `<cmd>: <phase> NN%` at most every
+  100 ms. A failure says `<cmd> failed: <line>`: the first `fatal:`,
+  `error:` or `!` line with that prefix cut, else the first line that
+  is no progress, `hint:` or `remote:`; all lines are logged at `warn`.
+- **Cancel**: `exp_git_cancel`, or `C-c` in a question, marks the job
+  cancelled and kills its process group (git, ssh and a waiting
+  helper); it ends `<cmd> cancelled`. A job cancelled before its git
+  starts runs none.
+- **After**: whatever the outcome, the open documents' bases and the
+  git log are read again and the files checked against the disk, so
+  pulled files reload as on focus gain ([files.md](files.md#changes-on-disk)).
+
+**Askpass.** Credential helpers run first, as always, so stored
+credentials prompt nothing. When git or ssh still asks, Glyph answers:
+
+- Each git run gets a socket `askpass-<pid>-<n>` (mode `0600`) in
+  `$XDG_RUNTIME_DIR/glyph`, else `<temp dir>/glyph-<uid>` (made `0700`,
+  refused when it is no directory of this user), removed when the run
+  ends. The environment has `GIT_ASKPASS` and `SSH_ASKPASS` set to
+  Glyph's own path (`current_exe`), `SSH_ASKPASS_REQUIRE=force` and
+  `GLYPH_ASKPASS=<socket>`. Without the directory nothing can be
+  asked (logged) and a prompt fails as `terminal prompts disabled`.
+- **Helper mode**: `glyph` started with `GLYPH_ASKPASS` set, before
+  anything else in `main`, connects, writes its first argument (the
+  prompt), shuts its write side and reads one byte: `1` and the
+  answer, which it prints with a line break and exits 0, or `0`
+  (refused), exit 1. It opens no window and reads no config. A helper
+  whose socket is gone exits 1.
+- **Server**: a thread per run accepts helpers one at a time; a peer of
+  another user (`SO_PEERCRED`) is dropped unanswered. The prompt (at
+  most 4 KiB, 5 s to send it) goes to the editor as
+  `Editor::git_sync_ask(job, ask, prompt)`; the answer comes back as
+  `Request::GitSyncAnswer { ask, answer }`. A run that ends refuses
+  its waiting question.
+- **Questions**: one at a time in the minibuffer, opened at once or when
+  the open prompt, picker or explorer closes; one taken over by another
+  prompt or a picker goes back first in line. A prompt naming a
+  password, passphrase, PIN or token (by word) is `PromptKind::Secret`,
+  else `PromptKind::Answer` (a username, ssh's host-key `yes/no`). `ret`
+  answers, `esc` refuses (git then fails with its own message), `C-c`
+  refuses and cancels the job. A job that ends closes its question.
+- **Secrets**: a secret prompt draws a lock (`cod-lock`, `[hidden]`
+  with `icons = false`) before its label and nothing of what is
+  typed, as a terminal does; the caret stays after the label. Its text
+  goes in no history or register; it reserves 256 bytes so typing does
+  not move it, and its text, the `Answer` the request carries
+  (`Debug` shows `Answer(..)`) and the bytes sent are overwritten with
+  zeros when dropped. Best effort: a move of a `String` can leave a
+  copy.
+- `SSH_ASKPASS_REQUIRE` needs OpenSSH 8.4 or newer; an older ssh
+  without a terminal uses the askpass program only when `DISPLAY` is
+  set.
+
 ### Inline changes
 
 Change [065](../plans/changes/065-inline-changes.md), in
@@ -618,6 +719,10 @@ fit (175 MiB before).
   (`cannot read the git status: git timed out`).
 - Staging many files with an open modified document among them is one
   `git add` plus one blob write per document.
+- A sync's hooks (`pre-push`) run with `LC_ALL=C`, which the stderr
+  parsing needs.
+- A question waits while a picker or the explorer is open; git waits
+  with it.
 - A line diff over lines that repeat for more than 128 lines can place
   a hunk edge other than `git diff` does: the slider stops at the kept
   lines.

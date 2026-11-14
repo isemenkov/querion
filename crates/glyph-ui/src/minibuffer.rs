@@ -1,8 +1,9 @@
-use glyph_editor::Editor;
+use glyph_editor::{Editor, PromptKind};
 use glyph_render::{Layer, Rect, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
+use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 
 const PADDING: (f32, f32) = (8.0, 2.0);
@@ -11,7 +12,9 @@ const BAR_WIDTH: f32 = 2.0;
 /// One row under the status bar: the open prompt, its label, input and a
 /// bar caret, or else the message, or else the diagnostic under the
 /// primary cursor. A line wider than the row scrolls left to keep the
-/// caret in view.
+/// caret in view. A secret prompt draws a lock before its label and,
+/// as a terminal does, nothing of what is typed: the caret stays after
+/// the label.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Minibuffer;
 
@@ -21,10 +24,16 @@ impl Minibuffer {
         Self
     }
 
-    /// The text shown and, with a prompt open, the caret's char offset in it.
+    /// The text shown and, with a prompt open, the caret's char offset in
+    /// it; `icons` as `Options::icons`.
     #[must_use]
-    pub fn text(editor: &Editor) -> (String, Option<usize>) {
+    pub fn text(editor: &Editor, icons: bool) -> (String, Option<usize>) {
         match editor.prompt() {
+            Some(prompt) if *prompt.kind() == PromptKind::Secret => {
+                let text = format!("{} {}", Icon::Secret.show(icons), prompt.label());
+                let caret = text.chars().count();
+                (text, Some(caret))
+            }
             Some(prompt) => (
                 format!("{}{}", prompt.label(), prompt.input()),
                 Some(prompt.label().chars().count() + prompt.cursor()),
@@ -52,7 +61,7 @@ impl Minibuffer {
         shaped: &Shaped<'_>,
     ) -> (f32, Option<Rect>) {
         let origin = area.x + PADDING.0;
-        let (_, caret) = Self::text(editor);
+        let (_, caret) = Self::text(editor, frame.options.icons);
         let (Some(offset), Some(line)) = (caret, shaped.get(0)) else {
             return (origin, None);
         };
@@ -87,11 +96,11 @@ impl Component for Minibuffer {
         contains(area, point).then_some(Hit::Minibuffer)
     }
 
-    fn lines(&self, editor: &Editor, area: Rect, _frame: &Frame<'_>, lines: &mut Lines) {
+    fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
         if is_empty(area) {
             return;
         }
-        let (text, caret) = Self::text(editor);
+        let (text, caret) = Self::text(editor, frame.options.icons);
         if !text.is_empty() || caret.is_some() {
             lines.push(0, &text);
         }
