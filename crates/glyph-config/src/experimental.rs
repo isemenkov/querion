@@ -28,7 +28,7 @@ pub const EXPERIMENTS: &[Experiment] = &[
     },
     Experiment {
         name: "git",
-        about: "Git repository work: a status picker that stages and unstages files, commit and amend, push, pull and fetch.",
+        about: "Git repository work: a status picker that stages and unstages files, commit and amend, push, pull and fetch, switching and creating branches.",
     },
     Experiment {
         name: "git_diff",

@@ -1,6 +1,6 @@
 use glyph_config::{Key, KeyCode, Modifiers};
 
-use super::PickerKind;
+use super::{PickerKind, RefsMode};
 use crate::layout::Axis;
 
 /// What an action does; what that means depends on the kind.
@@ -135,6 +135,8 @@ const CODE_ACTIONS: [Action; 1] = [action(RET, "apply", ActionId::Accept, Marks:
 
 const REFS: [Action; 1] = [action(RET, "go to", ActionId::Accept, Marks::One)];
 
+const SWITCH: [Action; 1] = [action(RET, "switch", ActionId::Accept, Marks::One)];
+
 const REMOTES: [Action; 1] = [action(RET, "push", ActionId::Accept, Marks::One)];
 
 const FILTER: [Action; 1] = [action(RET, "show", ActionId::Accept, Marks::One)];
@@ -160,8 +162,15 @@ impl PickerKind {
             Self::Projects => &PROJECTS,
             Self::Locations { .. } => &LOCATIONS,
             Self::CodeActions => &CODE_ACTIONS,
-            Self::Refs { filter: false } => &REFS,
-            Self::Refs { filter: true } => &FILTER,
+            Self::Refs {
+                mode: RefsMode::Jump,
+            } => &REFS,
+            Self::Refs {
+                mode: RefsMode::Filter,
+            } => &FILTER,
+            Self::Refs {
+                mode: RefsMode::Switch { .. },
+            } => &SWITCH,
             Self::GitStatus { .. } => &GIT_STATUS,
             Self::Remotes { .. } => &REMOTES,
         }
@@ -232,7 +241,7 @@ mod tests {
 
     use super::*;
 
-    fn kinds() -> [PickerKind; 11] {
+    fn kinds() -> [PickerKind; 12] {
         [
             PickerKind::Files {
                 root: PathBuf::from("/r"),
@@ -249,8 +258,17 @@ mod tests {
                 title: "references",
             },
             PickerKind::CodeActions,
-            PickerKind::Refs { filter: false },
-            PickerKind::Refs { filter: true },
+            PickerKind::Refs {
+                mode: RefsMode::Jump,
+            },
+            PickerKind::Refs {
+                mode: RefsMode::Filter,
+            },
+            PickerKind::Refs {
+                mode: RefsMode::Switch {
+                    root: PathBuf::from("/r"),
+                },
+            },
             PickerKind::GitStatus {
                 root: PathBuf::from("/r"),
             },
@@ -316,7 +334,7 @@ mod tests {
         assert_eq!(
             sending,
             [
-                false, false, false, true, true, false, true, false, false, false, false
+                false, false, false, true, true, false, true, false, false, false, false, false
             ]
         );
     }
@@ -327,14 +345,14 @@ mod tests {
         assert_eq!(
             marking,
             [
-                true, true, false, true, true, false, true, false, false, false, true
+                true, true, false, true, true, false, true, false, false, false, false, true
             ]
         );
         let previews: Vec<bool> = kinds().iter().map(PickerKind::previews).collect();
         assert_eq!(
             previews,
             [
-                true, true, true, true, true, false, true, false, false, false, true
+                true, true, true, true, true, false, true, false, false, false, false, true
             ]
         );
     }
@@ -355,6 +373,7 @@ mod tests {
                 "ret apply",
                 "ret go to",
                 "ret show",
+                "ret switch",
                 "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-p preview",
             ]
         );

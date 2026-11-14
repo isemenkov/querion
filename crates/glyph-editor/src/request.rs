@@ -13,6 +13,7 @@ use crate::document::DocumentId;
 use crate::file_ops::FileOp;
 use crate::format::FormatSource;
 use crate::git::{Base, IndexWrite};
+use crate::git_branch::SwitchRef;
 use crate::git_log::{LogStart, RefsFor, SharedGraph};
 use crate::git_status::{StageFile, StatusAt};
 use crate::git_sync::Answer;
@@ -203,6 +204,30 @@ pub enum Request {
         file: PathBuf,
         comment: String,
         amend: bool,
+    },
+    /// With `git` on: the refs of the repository `at` names for the
+    /// switch picker, refused when `modified`, the paths of the modified
+    /// documents, has one in it, or a sync runs there; the outcome goes
+    /// to `Editor::git_switch_refs` with `seq`.
+    GitSwitchRefs {
+        seq: u64,
+        at: StatusAt,
+        modified: Vec<PathBuf>,
+    },
+    /// With `git` on: `git switch` to `to` in the repository at `root`,
+    /// refused as `GitSwitchRefs` is; the outcome goes to
+    /// `Editor::git_branch_done`.
+    GitSwitch {
+        root: PathBuf,
+        to: SwitchRef,
+        modified: Vec<PathBuf>,
+    },
+    /// With `git` on: a new branch `name` at `HEAD` of the repository
+    /// `at` names, switched to; the outcome goes to
+    /// `Editor::git_branch_done`.
+    GitBranchCreate {
+        at: StatusAt,
+        name: String,
     },
     /// With `git` on: `git fetch`, `pull` or `push` in the repository
     /// `at` names, a push with `remote` pushing there and setting the

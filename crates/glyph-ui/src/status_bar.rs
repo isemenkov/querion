@@ -12,7 +12,8 @@ const PADDING: (f32, f32) = (8.0, 2.0);
 
 /// One view's status line, the row at the bottom of its pane. For the
 /// focused view: mode, file, the modified and read-only icons (`[+]` and
-/// `[RO]` with icons off) on the left; error and warning counts (`E2 W1`), pending
+/// `[RO]` with icons off) and, with `git` on, the repository's branch
+/// (`(1a2b3c4)` detached, `(no commits)` unborn) on the left; error and warning counts (`E2 W1`), pending
 /// keys, the search hit count (`3/12` on a hit, `12` off one, `100000+`
 /// when capped, `…` while stale), the primary range and the range count
 /// (`2/5`) when there is more than one range, cursor position, the
@@ -101,7 +102,11 @@ impl StatusBar {
         }
         parts.push(encoding.to_owned());
         parts.push(ending.to_owned());
-        (format!("{mode}  {file}{marks}"), parts.join("  "))
+        let branch = editor
+            .git_head_label(view.document())
+            .map(|label| format!("  {label}"))
+            .unwrap_or_default();
+        (format!("{mode}  {file}{marks}{branch}"), parts.join("  "))
     }
 }
 

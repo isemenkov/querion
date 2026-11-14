@@ -1104,7 +1104,8 @@ left out of completion and the palette). Current: `exp_explorer`,
 `:exp_git_unstage` ([git.md](git.md#status-picker)); `exp_git_commit`,
 `exp_git_commit_amend` ([git.md](git.md#commit)); `exp_git_push`,
 `exp_git_pull`, `exp_git_fetch`, `exp_git_cancel`
-([git.md](git.md#push-pull-and-fetch)).
+([git.md](git.md#push-pull-and-fetch)); `exp_git_switch`,
+`exp_git_branch_create` ([git.md](git.md#branches)).
 
 ## Dashboard
 

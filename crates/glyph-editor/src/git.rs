@@ -77,11 +77,15 @@ pub(crate) struct GitState {
     /// Raised whenever `head_syntax` or its tree changes.
     pub(crate) head_serial: u64,
     pub(crate) old_rows: OldRows,
+    pub(crate) head: Option<glyph_git::Head>,
+    /// The newest refresh whose `head` was applied.
+    pub(crate) head_refresh: u64,
 }
 
 impl GitState {
     fn clear(&mut self) {
         self.repo = None;
+        self.head = None;
         if self.base.take().is_some() {
             self.generation += 1;
         }
@@ -119,11 +123,11 @@ impl Document {
 }
 
 impl Editor {
-    /// With `git_diff` on, asks for the repository of the document's
-    /// path, forgetting what the old path had. Documents without a path
-    /// or whole-file features have none.
+    /// With `git_diff` or `git` on, asks for the repository of the
+    /// document's path, forgetting what the old path had. Documents
+    /// without a path or whole-file features have none.
     pub(crate) fn ask_git(&mut self, id: DocumentId) {
-        if !self.experiment(GIT_DIFF) {
+        if !self.experiment(GIT_DIFF) && !self.experiment(crate::git_status::GIT) {
             return;
         }
         let Some(doc) = self.documents.get_mut(&id) else {

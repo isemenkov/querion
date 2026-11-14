@@ -98,7 +98,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [067](plans/changes/067-git-status-picker.md) | Git status picker: changed files with their diff previewed, stage and unstage files and marked rows (S46, experiment) | implemented | 0.5.5 (untagged) |
 | [068](plans/changes/068-git-commit.md) | Commit and amend (S47, experiment) | implemented | 0.5.6 (untagged) |
 | [069](plans/changes/069-git-sync.md) | Push, pull, fetch with credential prompts (S48, experiment) | implemented | 0.5.10 (untagged) |
-| [070](plans/changes/070-git-branches.md) | Switch and create branches, branch in the status line (S49, experiment) | planned | 0.3.22 (untagged) |
+| [070](plans/changes/070-git-branches.md) | Switch and create branches, branch in the status line (S49, experiment) | implemented | 0.5.11 (untagged) |
 | [071](plans/changes/071-git-conflicts.md) | Conflict resolution inline, continue and abort (S50, experiment) | planned | 0.3.23 (untagged) |
 | [072](plans/changes/072-hex-view.md) | Hex view for binary files, `exp_hex_toggle` (experiment) | planned | next patch (untagged) |
 | [073](plans/changes/073-file-explorer.md) | File explorer: one column, filter, deep search, preview, marks (experiment) | landed | 0.4.5 (untagged) |

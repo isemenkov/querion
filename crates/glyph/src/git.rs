@@ -14,15 +14,18 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use glyph_config::Experiments;
 use glyph_core::Rope;
 use glyph_editor::{
-    Base, DocumentId, Editor, IndexWrite, ObjectId, Repo, Request, Side, WHOLE_FILE_LIMIT,
+    Base, DocumentId, Editor, GIT, GIT_DIFF, IndexWrite, ObjectId, Repo, Request, Side,
+    WHOLE_FILE_LIMIT,
 };
-use glyph_git::{CHECK_ARGS, Check, DISCOVER_ARGS, Failure, Rev};
+use glyph_git::{CHECK_ARGS, Check, DISCOVER_ARGS, Failure, Head, Rev};
 use log::{debug, warn};
 use rustix::process::{Pid, Signal, kill_process_group};
 
 use crate::find::Latest;
+use crate::git_commit::read_or_none;
 use crate::git_diff::{DiffDone, DiffJob, Diffs};
 use crate::lsp::Groups;
 use crate::watch::{self, Changed, Dir, Spec, Watcher};
@@ -337,7 +340,7 @@ pub(crate) enum GitDone {
     Refreshed {
         git_dir: PathBuf,
         refresh: u64,
-        result: Result<Vec<FileDone>, GitError>,
+        result: Result<RefreshRead, GitError>,
     },
     Diffed(DiffDone),
     Written(Written),
@@ -515,6 +518,29 @@ fn relative(repo: &Repo, path: &Path) -> Option<PathBuf> {
         .strip_prefix(&repo.root)
         .ok()
         .map(Path::to_path_buf)
+}
+
+/// What a refresh read: the bases with `git_diff` on, `HEAD` with `git`
+/// on.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RefreshRead {
+    pub(crate) files: Vec<FileDone>,
+    pub(crate) head: Option<Head>,
+}
+
+/// Where `HEAD` of the repository at `root` is; `None` when neither a
+/// branch nor a commit is found.
+///
+/// # Errors
+///
+/// `git` missing or failing otherwise.
+pub(crate) fn read_head(runner: &Runner, root: &Path) -> Result<Option<Head>, GitError> {
+    let branch = read_or_none(runner, root, glyph_git::BRANCH_ARGS)?;
+    let short = read_or_none(runner, root, glyph_git::SHORT_HEAD_ARGS)?;
+    Ok(glyph_git::parse_head_state(
+        branch.as_deref(),
+        short.as_deref(),
+    ))
 }
 
 /// One file of a refresh and what was read for it.
@@ -721,17 +747,26 @@ struct Tracked {
     repo: Option<PathBuf>,
 }
 
+/// What a refresh reads.
+#[derive(Debug, Clone, Copy)]
+struct Reads {
+    /// The bases: `git_diff` on.
+    bases: bool,
+    /// `HEAD`: `git` on.
+    heads: bool,
+}
+
 #[derive(Debug)]
 struct RepoState {
     repo: Repo,
     refreshes: Latest<u64>,
 }
 
-/// The git side of the open documents. With `git_diff` off it never runs
-/// `git`.
+/// The git side of the open documents. With `git_diff` and `git` off it
+/// never runs `git`.
 #[derive(Debug)]
 pub(crate) struct Git {
-    on: bool,
+    reads: Reads,
     missing: bool,
     runner: Runner,
     docs: BTreeMap<DocumentId, Tracked>,
@@ -749,10 +784,13 @@ pub(crate) struct Git {
 }
 
 impl Git {
-    /// `on`: whether `git_diff` is.
-    pub(crate) fn new(on: bool, groups: Groups) -> Self {
+    /// Reads the bases with `git_diff` on, `HEAD` with `git` on.
+    pub(crate) fn new(experiments: &Experiments, groups: Groups) -> Self {
         Self {
-            on,
+            reads: Reads {
+                bases: experiments.is_on(GIT_DIFF),
+                heads: experiments.is_on(GIT),
+            },
             missing: false,
             runner: Runner::new(groups),
             docs: BTreeMap::new(),
@@ -790,7 +828,7 @@ impl Git {
     }
 
     fn live(&self) -> bool {
-        self.on && !self.missing
+        (self.reads.bases || self.reads.heads) && !self.missing
     }
 
     /// `GitRepo`, `GitForget`, `GitDiff` and `GitWriteIndex`.
@@ -1204,6 +1242,7 @@ impl Git {
         let files: Vec<FileJob> = self
             .docs
             .iter()
+            .filter(|_| self.reads.bases)
             .filter(|(_, tracked)| tracked.repo.as_deref() == Some(git_dir))
             .map(|(&document, tracked)| FileJob {
                 document,
@@ -1216,10 +1255,18 @@ impl Git {
             .collect();
         let runner = self.runner.clone();
         let repo = state.repo.clone();
+        let heads = self.reads.heads;
         let (key, panicked) = (git_dir.to_path_buf(), git_dir.to_path_buf());
         let started = workers.blocking(
             move || {
-                let result = read_bases(&runner, &repo, files);
+                let result = read_bases(&runner, &repo, files).and_then(|files| {
+                    let head = if heads {
+                        read_head(&runner, &repo.root)?
+                    } else {
+                        None
+                    };
+                    Ok(RefreshRead { files, head })
+                });
                 T::from(GitDone::Refreshed {
                     git_dir: key,
                     refresh,
@@ -1248,7 +1295,7 @@ impl Git {
         workers: &Workers<T>,
         git_dir: &Path,
         refresh: u64,
-        result: Result<Vec<FileDone>, GitError>,
+        result: Result<RefreshRead, GitError>,
     ) where
         T: From<GitDone> + Send + 'static,
     {
@@ -1257,7 +1304,14 @@ impl Git {
             .get_mut(git_dir)
             .and_then(|state| state.refreshes.finished());
         match result {
-            Ok(files) => {
+            Ok(RefreshRead { files, head }) => {
+                if self.reads.heads {
+                    for (&document, tracked) in &self.docs {
+                        if tracked.repo.as_deref() == Some(git_dir) {
+                            editor.set_git_head(document, refresh, head.clone());
+                        }
+                    }
+                }
                 for FileDone {
                     document,
                     path,
@@ -1343,9 +1397,6 @@ impl Git {
 pub(crate) mod tests {
     use std::os::unix::fs::symlink;
     use std::time::Instant;
-
-    use glyph_config::Experiments;
-    use glyph_editor::GIT_DIFF;
 
     use super::*;
     use crate::test_dir::TestDir;
@@ -1749,13 +1800,20 @@ pub(crate) mod tests {
 
     impl Harness {
         fn new(on: bool) -> Self {
+            Self::with(on, false)
+        }
+
+        /// `bases`: `git_diff` on; `heads`: `git` on.
+        fn with(bases: bool, heads: bool) -> Self {
             let mut editor = Editor::with_builtin_commands();
             let mut experiments = Experiments::default();
-            assert!(experiments.set(GIT_DIFF, on));
-            editor.set_experiments(experiments);
+            assert!(experiments.set(GIT_DIFF, bases));
+            assert!(experiments.set(GIT, heads));
             let wake: WakeFn = Arc::new(|| {});
+            let git = Git::new(&experiments, Groups::default());
+            editor.set_experiments(experiments);
             Self {
-                git: Git::new(on, Groups::default()),
+                git,
                 editor,
                 workers: Workers::new(1, wake).unwrap_or_else(|err| panic!("{err}")),
                 jobs: 0,
@@ -1823,6 +1881,66 @@ pub(crate) mod tests {
                     .and_then(|doc| doc.git_base()),
             )
         }
+    }
+
+    fn head(harness: &Harness, doc: DocumentId) -> Option<String> {
+        harness.editor.git_head_label(doc)
+    }
+
+    #[test]
+    fn with_git_alone_the_branch_is_read_and_no_base() {
+        let (_dir, root) = repo_dir("git-head");
+        let mut harness = Harness::with(false, true);
+        let doc = harness.open(&root.join("a.txt"));
+        assert!(harness.until(|editor| editor.git_head_label(doc).is_some()));
+        assert_eq!(head(&harness, doc), Some("main".to_owned()));
+        assert_eq!(harness.texts(doc), (None, None));
+        git(&root, &["switch", "-q", "-c", "feature/x"]);
+        harness
+            .git
+            .refresh_all(&mut harness.editor, &harness.workers);
+        assert!(
+            harness.until(|editor| { editor.git_head_label(doc).as_deref() == Some("feature/x") })
+        );
+        let short = git(&root, &["rev-parse", "--short=7", "HEAD"]);
+        git(&root, &["switch", "-q", "--detach"]);
+        harness
+            .git
+            .refresh_all(&mut harness.editor, &harness.workers);
+        let detached = format!("({})", short.trim_end());
+        assert!(
+            harness.until(|editor| {
+                editor.git_head_label(doc).as_deref() == Some(detached.as_str())
+            })
+        );
+        git(&root, &["switch", "-q", "--orphan", "fresh"]);
+        harness
+            .git
+            .refresh_all(&mut harness.editor, &harness.workers);
+        assert!(
+            harness
+                .until(|editor| { editor.git_head_label(doc).as_deref() == Some("(no commits)") })
+        );
+    }
+
+    #[test]
+    fn with_git_diff_alone_no_branch_is_read() {
+        let (_dir, root) = repo_dir("git-no-head");
+        let mut harness = Harness::with(true, false);
+        let doc = harness.open(&root.join("a.txt"));
+        assert!(harness.until(|editor| {
+            editor
+                .document(doc)
+                .is_ok_and(|doc| doc.git_base().is_some())
+        }));
+        assert_eq!(
+            harness
+                .editor
+                .document(doc)
+                .ok()
+                .and_then(|doc| doc.git_head().cloned()),
+            None
+        );
     }
 
     #[test]

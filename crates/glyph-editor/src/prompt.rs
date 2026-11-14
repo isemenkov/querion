@@ -67,6 +67,8 @@ pub enum PromptKind {
     SurroundTag(TagAction),
     /// The new name of the symbol `rename_symbol` renames.
     Rename,
+    /// The name of a branch to create.
+    Branch,
     /// An answer git or ssh asks for during a push, pull or fetch: a
     /// username or a host-key `yes/no`.
     Answer,

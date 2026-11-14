@@ -256,6 +256,7 @@ pub struct Editor {
     pub(crate) git_status: crate::git_status::StatusState,
     pub(crate) git_commit: crate::git_commit::CommitState,
     pub(crate) git_sync: crate::git_sync::SyncState,
+    pub(crate) git_branch: crate::git_branch::BranchState,
 }
 
 impl Default for Editor {
@@ -353,6 +354,7 @@ impl Editor {
             git_status: crate::git_status::StatusState::default(),
             git_commit: crate::git_commit::CommitState::default(),
             git_sync: crate::git_sync::SyncState::default(),
+            git_branch: crate::git_branch::BranchState::default(),
             log_loads: 0,
         }
         .with_panels_placed()
@@ -2201,7 +2203,8 @@ impl Editor {
                 PromptKind::Command
                 | PromptKind::Search(_)
                 | PromptKind::SurroundTag(_)
-                | PromptKind::Rename => self.line_key(press, now),
+                | PromptKind::Rename
+                | PromptKind::Branch => self.line_key(press, now),
                 PromptKind::Quit { save } => self.quit_key(press, save),
                 PromptKind::Recover => {
                     self.recover_key(press);
@@ -2487,6 +2490,7 @@ impl Editor {
             | PromptKind::FileQuestion
             | PromptKind::SurroundTag(_)
             | PromptKind::Rename
+            | PromptKind::Branch
             | PromptKind::Answer
             | PromptKind::Secret => None,
         };
@@ -2495,6 +2499,7 @@ impl Editor {
             _ => None,
         };
         let rename = *prompt.kind() == PromptKind::Rename;
+        let branch = *prompt.kind() == PromptKind::Branch;
         let history = if search.is_some() {
             search_history
         } else {
@@ -2508,6 +2513,10 @@ impl Editor {
                 self.prompt = None;
                 if rename {
                     self.accept_rename(&line);
+                    return Some(Ok(()));
+                }
+                if branch {
+                    self.accept_branch_name(&line);
                     return Some(Ok(()));
                 }
                 if let Some(action) = tag {
@@ -2533,7 +2542,7 @@ impl Editor {
             KeyCode::Char('e') if ctrl => prompt.end(),
             KeyCode::Char('u') if ctrl => prompt.clear_to_start(),
             KeyCode::Char('w') if ctrl => prompt.delete_word_back(),
-            KeyCode::Up | KeyCode::Down | KeyCode::Tab if tag.is_some() || rename => {}
+            KeyCode::Up | KeyCode::Down | KeyCode::Tab if tag.is_some() || rename || branch => {}
             KeyCode::Up if plain => prompt.browse(history, true),
             KeyCode::Down if plain => prompt.browse(history, false),
             KeyCode::Tab if search.is_some() => {}
@@ -2748,6 +2757,7 @@ impl Editor {
                     | PromptKind::Search(_)
                     | PromptKind::SurroundTag(_)
                     | PromptKind::Rename
+                    | PromptKind::Branch
                     | PromptKind::Answer
                     | PromptKind::Secret
             );

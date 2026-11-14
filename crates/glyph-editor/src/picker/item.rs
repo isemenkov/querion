@@ -169,8 +169,9 @@ pub enum Target {
         index: usize,
         disabled: Option<String>,
     },
-    /// A branch or tag of the git log and its commit.
+    /// A branch or tag and its commit.
     Ref {
+        kind: glyph_git::RefKind,
         name: String,
         target: glyph_git::ObjectId,
     },

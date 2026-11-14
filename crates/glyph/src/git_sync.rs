@@ -56,7 +56,8 @@ struct Live {
 /// Hands a job's progress and questions to the main thread.
 type Deliver = Arc<dyn Fn(SyncDone) + Send + std::marker::Sync>;
 type LiveJobs = Arc<Mutex<BTreeMap<u64, Live>>>;
-type BusyRoots = Arc<Mutex<BTreeMap<PathBuf, SyncCommand>>>;
+/// The repositories a sync runs in, by root.
+pub(crate) type BusyRoots = Arc<Mutex<BTreeMap<PathBuf, SyncCommand>>>;
 
 /// What every job shares.
 #[derive(Debug, Clone)]
@@ -93,6 +94,11 @@ impl SyncJobs {
             },
             replies: BTreeMap::new(),
         }
+    }
+
+    /// The repositories a sync runs in.
+    pub(crate) fn busy(&self) -> BusyRoots {
+        Arc::clone(&self.shared.busy)
     }
 
     /// `GitSync`, `GitSyncAnswer` and `GitSyncCancel`; others are

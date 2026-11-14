@@ -20,8 +20,8 @@ use crate::layout::Axis;
 use crate::mode::Mode;
 use crate::picker::{
     ActionId, Cache, Cell, CellStyle, CommandEntry, Item, Items, KeyResult, Marks, Picker,
-    PickerId, PickerKind, Preview, PreviewBody, PreviewFile, PreviewPane, Ranked, Run, Target,
-    clamp_scroll, first_hunk, top, wants_colors,
+    PickerId, PickerKind, Preview, PreviewBody, PreviewFile, PreviewPane, Ranked, RefsMode, Run,
+    Target, clamp_scroll, first_hunk, top, wants_colors,
 };
 use crate::prompt::{self, HISTORY_LEN, Prompt, PromptKind};
 use crate::request::{Place, Request};
@@ -448,8 +448,14 @@ impl Editor {
                 self.command_palette(*count, *register);
                 self.picker.as_ref().map(Picker::id)
             }
-            PickerKind::Refs { filter } => {
-                let filter = *filter;
+            PickerKind::Refs {
+                mode: RefsMode::Switch { root },
+            } => {
+                let root = root.clone();
+                self.resume_switch_picker(root)
+            }
+            PickerKind::Refs { mode } => {
+                let filter = *mode == RefsMode::Filter;
                 self.resume_refs_picker(filter)
                     .then(|| self.picker.as_ref().map(Picker::id))
                     .flatten()
@@ -879,8 +885,15 @@ impl Editor {
             }
             target @ (Target::Ref { .. } | Target::AllRefs) => {
                 self.close_picker();
-                let filter = matches!(kind, PickerKind::Refs { filter: true });
-                self.accept_ref(&target, filter, now);
+                match kind {
+                    PickerKind::Refs {
+                        mode: RefsMode::Switch { root },
+                    } => self.switch_to(root.clone(), &target),
+                    PickerKind::Refs { mode } => {
+                        self.accept_ref(&target, *mode == RefsMode::Filter, now);
+                    }
+                    _ => {}
+                }
                 return Ok(());
             }
             target @ (Target::Path(_)

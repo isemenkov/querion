@@ -57,15 +57,26 @@ pub enum PickerKind {
     Locations { title: &'static str },
     /// The language server's code actions, the preferred ones first.
     CodeActions,
-    /// The git log's branches and tags, to jump to, or with `filter` to
-    /// show only one's history.
-    Refs { filter: bool },
+    /// Branches and tags: of the git log to jump to or to show only one's
+    /// history, or of the repository at a root to switch to.
+    Refs { mode: RefsMode },
     /// The changed files of the repository at `root`, to open, stage and
     /// unstage.
     GitStatus { root: PathBuf },
     /// The remotes a first push of `branch` in the repository at `root`
     /// can go to.
     Remotes { root: PathBuf, branch: String },
+}
+
+/// What the refs picker's rows are chosen for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefsMode {
+    /// Jump to the ref's commit in the git log.
+    Jump,
+    /// Show only the ref's history in the git log, or every ref's.
+    Filter,
+    /// Switch the repository at `root` to the ref.
+    Switch { root: PathBuf },
 }
 
 const FILES: [Column; 1] = [Column::fill(Cut::Left)];

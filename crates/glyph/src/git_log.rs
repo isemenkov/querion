@@ -644,7 +644,9 @@ mod tests {
         }));
         assert_eq!(
             harness.editor.picker().map(|p| p.kind().clone()),
-            Some(PickerKind::Refs { filter: true })
+            Some(PickerKind::Refs {
+                mode: glyph_editor::RefsMode::Filter
+            })
         );
         for key in ["down", "down", "ret"] {
             let key = glyph_config::Key::parse(key).unwrap_or_else(|err| panic!("{err}"));

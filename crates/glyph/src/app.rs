@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use glyph_config::{Color, Colors, Config, LineNumbers, PanelDock, TabBar};
 use glyph_editor::{
-    CompletionSettings, DockSide, Editor, EditorError, ExplorerMode, Focus, GIT_DIFF, Keymap, Mode,
+    CompletionSettings, DockSide, Editor, EditorError, ExplorerMode, Focus, Keymap, Mode,
     PanelSettings, PasteError, PickerId, Place, PreviewFile, PromptKind, Request, SelectionTarget,
     Unit, Workspace, grapheme_column,
 };
@@ -42,6 +42,7 @@ use crate::file::{self as file_io, Loaded, SaveError};
 use crate::file_op::{self, FileOpDone, FileOpJob};
 use crate::find::{FindDone, FindJob, Latest};
 use crate::git::{Git, GitDone, Runner};
+use crate::git_branch::{BranchDone, BranchJobs};
 use crate::git_commit::{CommitDone, CommitJobs};
 use crate::git_log::{GitLogJobs, LogDone};
 use crate::git_status::{StatusDone, StatusJobs};
@@ -106,6 +107,7 @@ pub(crate) fn run(
     let theme = theme(&config.colors, &settings.syntax);
     let (editor, mut compositor) = start_editor(editor, keymap, theme, file, workspace);
     compositor.set_options(options(config));
+    let (git_sync, git_branch) = sync_jobs(&groups);
     let mut app = App {
         started,
         forced,
@@ -138,11 +140,12 @@ pub(crate) fn run(
         preview_stop: (None, Arc::new(AtomicU64::new(0))),
         walk: None,
         parses: Parses::default(),
-        git: Git::new(config.experimental.is_on(GIT_DIFF), groups.clone()),
+        git: Git::new(&config.experimental, groups.clone()),
         git_log: GitLogJobs::new(Runner::new(groups.clone())),
         git_status: StatusJobs::new(Runner::new(groups.clone())),
         git_commit: CommitJobs::new(Runner::new(groups.clone())),
-        git_sync: sync_jobs(&groups),
+        git_branch,
+        git_sync,
         lsp: Lsp::new(groups),
         saver: Saver::new(session),
         quit_write: None,
@@ -206,8 +209,8 @@ fn end_session(shared: &Shared, saving: bool) {
 /// `+` and `*` stay inside Glyph.
 /// The push, pull and fetch jobs, with this program as their askpass
 /// and its sockets in the runtime dir; when that cannot be made, nothing
-/// can be asked.
-fn sync_jobs(groups: &Groups) -> SyncJobs {
+/// can be asked. Then the branch jobs, refused while a sync runs.
+fn sync_jobs(groups: &Groups) -> (SyncJobs, BranchJobs) {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR");
     let sockets = match crate::askpass::socket_dir(runtime.as_deref(), rustix::process::getuid()) {
         Ok(dir) => Some(dir),
@@ -216,11 +219,13 @@ fn sync_jobs(groups: &Groups) -> SyncJobs {
             None
         }
     };
-    SyncJobs::new(
+    let sync = SyncJobs::new(
         Runner::new(groups.clone()).untimed(),
         std::env::current_exe().ok(),
         sockets,
-    )
+    );
+    let branch = BranchJobs::new(Runner::new(groups.clone()).untimed(), sync.busy());
+    (sync, branch)
 }
 
 fn connect_clipboard(workers: &Workers<Outcome>) -> Clipboard {
@@ -479,6 +484,7 @@ enum Outcome {
     GitStatus(StatusDone),
     GitCommit(CommitDone),
     GitSync(SyncDone),
+    GitBranch(BranchDone),
     Watched(Changed<PathBuf>),
     /// The path a location reference shows, for `lines`.
     Located {
@@ -496,6 +502,12 @@ impl From<LogDone> for Outcome {
 impl From<SyncDone> for Outcome {
     fn from(done: SyncDone) -> Self {
         Self::GitSync(done)
+    }
+}
+
+impl From<BranchDone> for Outcome {
+    fn from(done: BranchDone) -> Self {
+        Self::GitBranch(done)
     }
 }
 
@@ -583,6 +595,7 @@ struct App {
     git_status: StatusJobs,
     git_commit: CommitJobs,
     git_sync: SyncJobs,
+    git_branch: BranchJobs,
     saver: Saver,
     /// The session write taken at quit, run once the event loop is gone.
     quit_write: Option<SessionWrite>,
@@ -751,6 +764,7 @@ impl App {
             Outcome::GitStatus(done) => self.git_status_done(done),
             Outcome::GitCommit(done) => self.git_commit_done(done),
             Outcome::GitSync(done) => self.git_sync_done(done),
+            Outcome::GitBranch(done) => self.git_branch_done(done),
             Outcome::Watched(changed) => self.watched(changed),
             Outcome::Located { path, lines } => self.located(path, &lines),
         }
@@ -797,6 +811,18 @@ impl App {
     /// that ended may have moved refs, `HEAD` and the files.
     fn git_sync_done(&mut self, done: SyncDone) {
         if self.git_sync.finished(&mut self.editor, done) {
+            self.git.refresh_all(&mut self.editor, &self.workers);
+            self.editor.refresh_git_log();
+            self.check_files();
+        }
+        self.requests();
+        self.redraw_soon();
+    }
+
+    /// A branch job answered; a switch or create moved `HEAD` and may
+    /// have changed the files.
+    fn git_branch_done(&mut self, done: BranchDone) {
+        if BranchJobs::finished(&mut self.editor, done) {
             self.git.refresh_all(&mut self.editor, &self.workers);
             self.editor.refresh_git_log();
             self.check_files();
@@ -1605,6 +1631,11 @@ impl App {
                 request @ (Request::GitCommitMessage { .. } | Request::GitCommit { .. }) => {
                     self.git_commit.request(&self.workers, request);
                 }
+                request @ (Request::GitSwitchRefs { .. }
+                | Request::GitSwitch { .. }
+                | Request::GitBranchCreate { .. }) => {
+                    self.git_branch.request(&self.workers, request);
+                }
                 request @ (Request::GitSync { .. }
                 | Request::GitSyncAnswer { .. }
                 | Request::GitSyncCancel { .. }) => {
@@ -2381,6 +2412,7 @@ impl App {
                 PromptKind::Command
                     | PromptKind::Search(_)
                     | PromptKind::SurroundTag(_)
+                    | PromptKind::Branch
                     | PromptKind::Answer
             )
         });

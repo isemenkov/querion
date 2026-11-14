@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.11] - 2026-11-14 (untagged)
+
+### Added
+
+- **Experimental:** `exp_git_switch` and `exp_git_branch_create`; the
+  status line shows the current branch.
+
 ## [0.5.10] - 2026-11-14 (untagged)
 
 ### Added

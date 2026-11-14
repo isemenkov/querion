@@ -264,6 +264,59 @@ fn the_commit_message_shows_as_commit_in_the_status_bar() {
     );
 }
 
+/// A case with `git` on and `/w/a.txt` focused, in the repository at
+/// `/w` with `head`, if any.
+fn in_repository(head: Option<glyph_editor::GitHead>) -> Case {
+    let mut case = Case::new("", None);
+    let mut experiments = glyph_config::Experiments::default();
+    assert!(experiments.set(glyph_editor::GIT, true));
+    case.editor.set_experiments(experiments);
+    let path = std::path::PathBuf::from("/w/a.txt");
+    let doc = case.editor.open_file(
+        path.clone(),
+        FileText::new(Rope::from_str("a\n")),
+        glyph_editor::Place::Focused,
+    );
+    case.editor.take_requests();
+    if let Some(head) = head {
+        let repo = glyph_editor::Repo {
+            root: "/w".into(),
+            git_dir: "/w/.git".into(),
+            common_dir: "/w/.git".into(),
+        };
+        assert!(case.editor.set_git_repo(doc, &path, Some(repo)));
+        assert!(case.editor.set_git_head(doc, 1, Some(head)));
+    }
+    case
+}
+
+#[test]
+fn status_bar_shows_the_branch_after_the_file() {
+    let mut case = in_repository(Some(glyph_editor::GitHead::Branch("feature/x".into())));
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn status_bar_branch_detached_unborn_and_none() {
+    let left = |head| {
+        let case = in_repository(head);
+        StatusBar::texts(&case.editor, case.editor.focused(), false).0
+    };
+    assert_eq!(
+        left(Some(glyph_editor::GitHead::Branch("main".into()))),
+        "NOR  a.txt  main"
+    );
+    assert_eq!(
+        left(Some(glyph_editor::GitHead::Detached("1a2b3c4".into()))),
+        "NOR  a.txt  (1a2b3c4)"
+    );
+    assert_eq!(
+        left(Some(glyph_editor::GitHead::Unborn("main".into()))),
+        "NOR  a.txt  (no commits)"
+    );
+    assert_eq!(left(None), "NOR  a.txt");
+}
+
 #[test]
 fn status_bar_texts() {
     let case = Case::file(FileText::new(Rope::from_str("ab\r\n")), "/a.txt");

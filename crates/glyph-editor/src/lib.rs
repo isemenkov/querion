@@ -13,6 +13,7 @@ pub mod file_ops;
 pub mod format;
 pub mod frecency;
 mod git;
+mod git_branch;
 mod git_commit;
 mod git_diff;
 pub mod git_log;
@@ -71,6 +72,7 @@ pub use file_ops::{FileOp, FileOpFailure, FileOpsOutcome, Followed};
 pub use format::{FORMAT_SAVE_WAIT, FormatSource};
 pub use frecency::Visit;
 pub use git::{Base, GIT_DIFF, IndexWrite, ObjectId, Repo, Side};
+pub use git_branch::{BranchOutcome, SwitchRef};
 pub use git_commit::{COMMIT_LANGUAGE, CommitMessage, CommitOutcome};
 pub use git_diff::{
     Changes, DIFF_DEBOUNCE, DiffMark, Hunk, HunkKind, Stage, WORD_DIFF_LINES, Words, stage_text,
@@ -87,7 +89,7 @@ pub use glyph_git::{
     Commit, Cut as GraphCut, CutKind, Edge, Half, Ref, RefKind, Row as GraphRow, RowKind, RowSet,
     Segment,
 };
-pub use glyph_git::{Remote, SyncCommand};
+pub use glyph_git::{Head as GitHead, RefEntry, Remote, SyncCommand};
 pub use indent::IndentUnit;
 pub use input::{INSERT_REGISTER, KeyPress, MAX_COUNT, Pending, REGISTER_PREFIX};
 pub use jump::{JUMP_LIMIT, JumpList, Spot, Where};
@@ -102,7 +104,7 @@ pub use panels::{Focus, PanelSettings};
 pub use picker::{
     Action, ActionId, Cell, CellChar, CellStyle, Column, CommandEntry, Cut, DiffLine, Item, Items,
     Marks, PREVIEW_BYTES, PREVIEW_PARSE_BYTES, Picker, PickerId, PickerKind, Preview, PreviewBody,
-    PreviewFile, PreviewPane, RANK_CAP, Ranked, Row, Run, Target, diff_line, first_hunk,
+    PreviewFile, PreviewPane, RANK_CAP, Ranked, RefsMode, Row, Run, Target, diff_line, first_hunk,
     wants_colors,
 };
 pub use popup::{

@@ -144,7 +144,11 @@ document is modified and the read-only mark when it is read-only
 (change 021), each after a space: with `icons` (change
 [075](../plans/changes/075-nerd-font-icons.md)) `cod-circle_filled`
 and `cod-lock` ([icons](#icons)), with `icons = false` `[+]` and
-`[RO]`; right the
+`[RO]`; then, with the experiment `git` on and the document in a
+repository, two spaces and its branch, `(1a2b3c4)` when `HEAD` is
+detached, `(no commits)` on a branch without commits (change
+[070](../plans/changes/070-git-branches.md), [git.md](git.md#branches));
+right the
 error and warning counts when there are any (`E2 W1`, a zero left
 out, change 034), then the pending count and keys
 when there are any (`2`, `g`, `3 g`, since change 016; a command
@@ -570,7 +574,7 @@ over a 4K frame of two panes costs about 6 µs (`glyph-bench`
 | `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits; drawn by `Panes` |
 | `Gutter` | Sign cell (diagnostics, marks) and line numbers left of a view's text (change 046), git diff marks (change 061); drawn by `Panes` |
 | Scrollbar | Thumb sized to the visible part, diagnostic, search hit and git diff ticks (change 046, 061; `scrollbar` module drawn by `Panes`); thumb drag and track click (change 049) |
-| `StatusBar` | One view's status line: mode, file, search hit count, position, language, encoding; file and position when unfocused |
+| `StatusBar` | One view's status line: mode, file, git branch (change 070), search hit count, position, language, encoding; file and position when unfocused |
 | `Minibuffer` | Prompt line with input, or the message |
 | `Picker` | Fuzzy list over the panes: files and buffers (change 037), commands (change 038); symbols later |
 | `Popup` | Hover with diagnostics, the completion menu and its documentation, signature help, anchored at a document position (change 050) |

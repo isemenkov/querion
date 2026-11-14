@@ -22,7 +22,11 @@ commit graph ([Log and graph](#log-and-graph)). Change
 `git`, the repository workflow, with the status picker ([Status
 picker](#status-picker)); its jobs run whether `git_diff` is on or
 not. Change [068](../plans/changes/068-git-commit.md) adds commit and
-amend ([Commit](#commit)).
+amend ([Commit](#commit)), change [070](../plans/changes/070-git-branches.md)
+switching and creating branches and the branch in the status line
+([Branches](#branches)): with `git` on and `git_diff` off, documents
+are discovered and their repositories watched and refreshed for the
+branch alone, no base read.
 
 ## Layers
 
@@ -33,7 +37,9 @@ amend ([Commit](#commit)).
   `hash-object` output (`index.rs`); the
   log's arguments and parser and the commit graph layout (`log.rs`,
   `graph.rs`); the status, add, restore, `rm --cached` and diff
-  arguments and the porcelain v2 reader (`status.rs`).
+  arguments and the porcelain v2 reader (`status.rs`); the switch,
+  check-ref-format and head arguments, the head state and the remote
+  branch split (`branch.rs`).
 - `glyph-core`: `diff::lines`, the line diff ([core.md](core.md#diff)).
 - `glyph-editor`: `Document::git_repo`, `git_base` and
   `git_base_generation`; `Editor::set_git_repo` and `set_git_base`
@@ -498,6 +504,62 @@ credentials prompt nothing. When git or ssh still asks, Glyph answers:
 - `SSH_ASKPASS_REQUIRE` needs OpenSSH 8.4 or newer; an older ssh
   without a terminal uses the askpass program only when `DISPLAY` is
   set.
+
+### Branches
+
+Change [070](../plans/changes/070-git-branches.md), experiment `git`;
+`branch.rs` in `glyph-git`, `git_branch.rs` in `glyph-editor`
+(commands, the switch picker, the head of each document) and in the
+binary (jobs). `exp_git_switch` and `exp_git_branch_create`
+(`Scope::Global`, no default key) work in the focused document's
+repository, else the working directory's. The jobs run `git` without
+a time limit, `git switch` with `WRITE_ENV` (it takes `index.lock`).
+
+- **Refusals**: outside a repository `not a git repository`; while a
+  push, pull or fetch runs in it `<cmd> is running` (the sync jobs'
+  busy roots, read, not held); a switch while a modified document lies
+  in the repository `save or close modified files first`, checked when
+  the refs are read and again when one is chosen. Creating keeps local
+  changes and unsaved text, as `git switch -c` does.
+- **Switch picker**: `Request::GitSwitchRefs { seq, at, modified }`
+  reads `REFS_ARGS` (059's `for-each-ref` and parser); only the newest
+  answer is taken (`Editor::git_switch_refs`). The refs picker opens as
+  `PickerKind::Refs { mode: RefsMode::Switch { root } }` with 059's
+  cells, the current branch left out, newest first; its action table
+  is `ret switch` alone. Nothing else to switch to: `no other branch or
+  tag`. `space .` reads the refs again into the resumed picker. The log's
+  own modes are `RefsMode::Jump` and `RefsMode::Filter`.
+- **Switch** (`Request::GitSwitch { root, to, modified }`, the message
+  says `switching to <name>…`): a local branch `git switch --no-guess
+  <name>`; a remote branch is split into remote and branch at the
+  longest configured remote name it starts with (`config
+  --get-regexp`), else its first `/`, then `git switch --no-guess
+  <branch>` when `show-ref --verify --quiet refs/heads/<branch>` finds
+  a local one, else `git switch --no-guess -c <branch> --track
+  refs/remotes/<remote>/<branch>`; a tag `git switch --no-guess
+  --detach refs/tags/<tag>`. `--no-guess` so a missing local branch
+  is never made by git's guess. Success: `switched to <name>`; failure
+  (local changes in the way included): `cannot switch: <line>`, the
+  first `error:` or `fatal:` line with its prefix cut, else the first,
+  the whole stderr logged at `warn`.
+- **Create**: a plain prompt `new branch: ` (`PromptKind::Branch`, no
+  history, input trimmed, empty does nothing), then
+  `Request::GitBranchCreate { at, name }`: a name starting with `-`, or
+  one `git check-ref-format --branch <name>` refuses or prints back
+  changed (`@{-1}` is expanded) gives `not a valid branch name`; an
+  existing branch `branch <name> exists`; else `git switch --no-guess
+  -c <name>`, `created and switched to <name>`.
+- **After** a switch or create, failed or not: the open documents'
+  bases and heads and the git log are read again and the files checked
+  against the disk, so files of the other branch reload and files gone
+  show `deleted on disk` ([files.md](files.md#changes-on-disk)).
+- **Head**: each refresh of a repository with `git` on also runs
+  `symbolic-ref --quiet --short HEAD` and `rev-parse --verify --quiet
+  --short=7 HEAD`: a branch with a commit is `Head::Branch`, a branch
+  without one `Head::Unborn`, a commit without a branch
+  `Head::Detached`. `Editor::set_git_head` keeps the newest refresh's
+  per document; `Editor::git_head_label` gives the status line's text
+  ([ui.md](ui.md#component-trait), `StatusBar`) while `git` is on.
 
 ### Inline changes
 

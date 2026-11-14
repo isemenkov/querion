@@ -20,7 +20,7 @@ use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::input::KeyPress;
 use crate::markup::{Markup, Role};
-use crate::picker::{Cell, CellStyle, Item, Items, PickerKind, Target};
+use crate::picker::{Cell, CellStyle, Item, Items, PickerKind, RefsMode, Target};
 use crate::register::CLIPBOARD;
 use crate::request::Request;
 use crate::rows::Top;
@@ -860,14 +860,15 @@ impl Editor {
                 }
             }
             RefsFor::Picker { filter } => {
-                let items = ref_items(&state, filter);
+                let kind = log_picker(filter);
+                let items = ref_items(&state.refs, filter, false);
                 match &mut self.picker {
-                    Some(picker) if *picker.kind() == (PickerKind::Refs { filter }) => {
+                    Some(picker) if *picker.kind() == kind => {
                         picker.append(items.into_iter().collect(), true);
                     }
                     Some(_) => {}
                     None => {
-                        self.open_picker(PickerKind::Refs { filter }, Items::default(), true);
+                        self.open_picker(kind, Items::default(), true);
                         if let Some(picker) = &mut self.picker {
                             picker.append(items.into_iter().collect(), true);
                         }
@@ -888,7 +889,7 @@ impl Editor {
             self.set_message(NOT_OPEN);
             return false;
         }
-        self.open_picker(PickerKind::Refs { filter }, Items::default(), true);
+        self.open_picker(log_picker(filter), Items::default(), true);
         self.ask_refs(RefsFor::Picker { filter });
         true
     }
@@ -1121,10 +1122,25 @@ fn remap(old: RopeSlice<'_>, new: RopeSlice<'_>, selection: &Selection) -> Selec
     selection.transform(|range| Range::new(at(range.anchor), at(range.head)))
 }
 
+/// The refs picker of the git log, with `filter` to show one's history.
+pub(crate) const fn log_picker(filter: bool) -> PickerKind {
+    PickerKind::Refs {
+        mode: if filter {
+            RefsMode::Filter
+        } else {
+            RefsMode::Jump
+        },
+    }
+}
+
 /// Picker rows of the refs: the current branch first, then by date,
-/// newest first; a filter picker starts with `all refs`.
-fn ref_items(state: &RefsState, filter: bool) -> Vec<Item> {
-    let mut refs: Vec<&RefEntry> = state.refs.iter().collect();
+/// newest first; a filter picker starts with `all refs`, and
+/// `skip_current` leaves the current branch out.
+pub(crate) fn ref_items(refs: &[RefEntry], filter: bool, skip_current: bool) -> Vec<Item> {
+    let mut refs: Vec<&RefEntry> = refs
+        .iter()
+        .filter(|r| !(skip_current && r.current))
+        .collect();
     refs.sort_by_key(|r| (!r.current, std::cmp::Reverse(r.date)));
     let mut items = Vec::new();
     if filter {
@@ -1156,6 +1172,7 @@ fn ref_items(state: &RefsState, filter: bool) -> Vec<Item> {
                 Cell::styled(track, CellStyle::Dim),
             ],
             Target::Ref {
+                kind: r.kind,
                 name: r.name.clone(),
                 target: r.target.clone(),
             },
