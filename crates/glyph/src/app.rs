@@ -1460,7 +1460,8 @@ impl App {
                 Request::FileOp { op, ops } => self.start_file_ops(op, ops),
                 request @ (Request::GitRepo { .. }
                 | Request::GitForget { .. }
-                | Request::GitDiff { .. }) => {
+                | Request::GitDiff { .. }
+                | Request::GitWriteIndex { .. }) => {
                     self.git.request(&self.workers, request);
                 }
                 request @ (Request::GitLogLoad { .. }

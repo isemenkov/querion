@@ -44,6 +44,16 @@ impl Base {
     }
 }
 
+/// What staging or unstaging writes as a file's index entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IndexWrite {
+    /// The file's bytes as on disk: byte order mark and line breaks as
+    /// the document has them.
+    Blob(Vec<u8>),
+    /// No entry: a file not at `HEAD` with nothing staged.
+    Remove,
+}
+
 /// A document's place in git.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GitState {

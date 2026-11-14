@@ -504,6 +504,7 @@ mod tests {
         let changes = glyph_editor::Changes {
             hunks: vec![hunk(1..2, HunkKind::Added)],
             unstaged: Vec::new(),
+            staged: Vec::new(),
             version,
         };
         assert!(editor.set_git_changes(id, version, 0, Some(changes)));

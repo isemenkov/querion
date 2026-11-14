@@ -13,10 +13,10 @@ use glyph_syntax::{Grammar, Syntax, Tree};
 
 use crate::command::{Command, Context, Scope};
 use crate::cursor;
-use crate::document::{Document, DocumentId, WHOLE_FILE_LIMIT};
+use crate::document::{Document, DocumentId, Encoding, WHOLE_FILE_LIMIT};
 use crate::editor::Editor;
 use crate::error::EditorError;
-use crate::git::{Base, GIT_DIFF};
+use crate::git::{Base, GIT_DIFF, IndexWrite};
 use crate::jump::jumping;
 use crate::markup::{Role, RoleSpan};
 use crate::mode::Mode;
@@ -24,7 +24,7 @@ use crate::request::Request;
 use crate::rows::{Block, BlockSource, VirtualRow};
 use crate::view::ViewId;
 
-pub(crate) const BUILTIN: [Command; 7] = [
+pub(crate) const BUILTIN: [Command; 9] = [
     Command {
         name: "exp_git_diff_next_hunk",
         doc: "Move each cursor to the start of the next changed hunk, or count hunks on.",
@@ -59,6 +59,18 @@ pub(crate) const BUILTIN: [Command; 7] = [
         name: "exp_git_diff_revert_hunk",
         doc: "Revert the changed hunks the selections touch: unstaged lines to the index, a fully staged hunk to HEAD.",
         run: exp_git_diff_revert_hunk,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "exp_git_diff_stage_hunk",
+        doc: "Stage the changed hunks the selections touch, as the editor shows them.",
+        run: exp_git_diff_stage_hunk,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "exp_git_diff_unstage_hunk",
+        doc: "Unstage the changed hunks the selections touch: their staged lines back to HEAD.",
+        run: exp_git_diff_unstage_hunk,
         scope: Scope::Text,
     },
     Command {
@@ -183,6 +195,9 @@ pub struct Changes {
     pub hunks: Vec<Hunk>,
     /// Against the index, sorted; empty without an index side.
     pub unstaged: Vec<LineHunk>,
+    /// The index against `HEAD`, sorted; empty when they are the same
+    /// blob and without an index side. Edits leave it as it is.
+    pub staged: Vec<LineHunk>,
     /// The document version the hunks were computed at; below the
     /// document's own version they were moved through edits since and
     /// are provisional.
@@ -232,6 +247,7 @@ impl Changes {
             return Some(Self {
                 hunks,
                 unstaged: Vec::new(),
+                staged: Vec::new(),
                 version,
             });
         };
@@ -261,6 +277,7 @@ impl Changes {
         Some(Self {
             hunks,
             unstaged,
+            staged,
             version,
         })
     }
@@ -661,6 +678,24 @@ fn exp_git_diff_select_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     }
 }
 
+/// The hunks the ranges of `selection` touch, each once, in the order
+/// first touched.
+fn touched_hunks<'a>(
+    changes: &'a Changes,
+    text: RopeSlice<'_>,
+    selection: &Selection,
+) -> Vec<&'a Hunk> {
+    let mut touched: Vec<&Hunk> = Vec::new();
+    for &range in selection {
+        for hunk in changes.hunks_in(range_lines(text, range)) {
+            if !touched.iter().any(|seen| std::ptr::eq(*seen, hunk)) {
+                touched.push(hunk);
+            }
+        }
+    }
+    touched
+}
+
 /// Lines `current` of the text replaced by lines `base` of `source`.
 struct Revert<'a> {
     current: Range<usize>,
@@ -720,14 +755,7 @@ fn exp_git_diff_revert_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
         return Ok(());
     };
     let text = doc.text().slice(..);
-    let mut touched: Vec<&Hunk> = Vec::new();
-    for &range in ctx.selection() {
-        for hunk in changes.hunks_in(range_lines(text, range)) {
-            if !touched.iter().any(|seen| std::ptr::eq(*seen, hunk)) {
-                touched.push(hunk);
-            }
-        }
-    }
+    let touched = touched_hunks(changes, text, ctx.selection());
     if touched.is_empty() {
         ctx.editor_mut().set_message("no change here");
         return Ok(());
@@ -781,6 +809,176 @@ fn exp_git_diff_revert_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut()
         .set_message(format!("reverted {count} {noun}"));
     Ok(())
+}
+
+/// Lines of a target text, then the lines of a source text that take
+/// their place.
+type Splice = (Range<usize>, Range<usize>);
+
+/// `target` with the lines of each of `splices` replaced by its lines of
+/// `source`; one overlapping an earlier one is skipped.
+fn splice(target: &Rope, source: &Rope, mut splices: Vec<Splice>) -> Rope {
+    splices.sort_by_key(|(lines, _)| (lines.start, lines.end));
+    splices.dedup();
+    let mut out = String::with_capacity(target.len_bytes());
+    let push = |out: &mut String, text: &Rope, lines: Range<usize>| {
+        let end = lines.end.min(text.len_lines());
+        let start = lines.start.min(end);
+        for chunk in text
+            .slice(text.line_to_char(start)..text.line_to_char(end))
+            .chunks()
+        {
+            out.push_str(chunk);
+        }
+    };
+    let mut at = 0;
+    for (lines, from) in splices {
+        if lines.start < at {
+            continue;
+        }
+        push(&mut out, target, at..lines.start);
+        push(&mut out, source, from);
+        at = lines.end;
+    }
+    push(&mut out, target, at..target.len_lines());
+    Rope::from_str(&out)
+}
+
+/// `target` spliced by every hunk's splices, and how many hunks had
+/// any; `None` when none had.
+fn spliced(target: &Rope, source: &Rope, by_hunk: &[Vec<Splice>]) -> Option<(Rope, usize)> {
+    let count = by_hunk.iter().filter(|splices| !splices.is_empty()).count();
+    (count > 0).then(|| (splice(target, source, by_hunk.concat()), count))
+}
+
+/// The index text after staging `hunks` of `changes`, `text`'s changes
+/// against `base`: the index text, or the `HEAD` text without an index
+/// side, with the hunks' unstaged lines as `text` has them; and how
+/// many of the hunks had unstaged lines. `None` when none had, or when
+/// the index side is not text.
+#[must_use]
+pub fn stage_text(
+    base: &Base,
+    changes: &Changes,
+    text: &Rope,
+    hunks: &[&Hunk],
+) -> Option<(Rope, usize)> {
+    if base.index.is_none() {
+        let head = base.head_text().cloned().unwrap_or_default();
+        let by_hunk: Vec<Vec<Splice>> = hunks
+            .iter()
+            .map(|hunk| vec![(hunk.base.clone(), hunk.current.clone())])
+            .collect();
+        return spliced(&head, text, &by_hunk);
+    }
+    let (index, _) = base.index_text()?;
+    let by_hunk: Vec<Vec<Splice>> = hunks
+        .iter()
+        .map(|hunk| {
+            changes
+                .unstaged
+                .iter()
+                .filter(|unstaged| touches(&unstaged.current, &hunk.current))
+                .map(|unstaged| (unstaged.base.clone(), unstaged.current.clone()))
+                .collect()
+        })
+        .collect();
+    spliced(index, text, &by_hunk)
+}
+
+/// The index text after unstaging `hunks` of `changes`: the index text
+/// with the staged lines on the hunks' `HEAD` lines back as `HEAD` has
+/// them; and how many of the hunks had staged lines. `None` when none
+/// had, or without index text.
+#[must_use]
+pub fn unstage_text(base: &Base, changes: &Changes, hunks: &[&Hunk]) -> Option<(Rope, usize)> {
+    let (index, _) = base.index_text()?;
+    let head = base.head_text().cloned().unwrap_or_default();
+    let by_hunk: Vec<Vec<Splice>> = hunks
+        .iter()
+        .map(|hunk| {
+            changes
+                .staged
+                .iter()
+                .filter(|staged| touches(&staged.base, &hunk.base))
+                .map(|staged| (staged.current.clone(), staged.base.clone()))
+                .collect()
+        })
+        .collect();
+    spliced(index, &head, &by_hunk)
+}
+
+/// `text` as the file would hold it: with the byte order mark of
+/// `encoding`, line breaks as they are.
+fn file_bytes(text: &Rope, encoding: Encoding) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(text.len_bytes() + 3);
+    if encoding == Encoding::Utf8Bom {
+        bytes.extend_from_slice("\u{feff}".as_bytes());
+    }
+    for chunk in text.chunks() {
+        bytes.extend_from_slice(chunk.as_bytes());
+    }
+    bytes
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn exp_git_diff_stage_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    write_index(ctx, false);
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn exp_git_diff_unstage_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    write_index(ctx, true);
+    Ok(())
+}
+
+/// Asks to write the index entry that stages, or unstages, the hunks the
+/// selections touch; the message comes once it is written.
+fn write_index(ctx: &mut Context<'_>, unstage: bool) {
+    let document = ctx.view().document();
+    let doc = ctx.document();
+    let (Some(changes), Some(base), Some(path)) = (doc.git_changes(), doc.git_base(), doc.path())
+    else {
+        ctx.editor_mut().set_message("not a git file");
+        return;
+    };
+    let touched = touched_hunks(changes, doc.text().slice(..), ctx.selection());
+    if touched.is_empty() {
+        ctx.editor_mut().set_message("no change here");
+        return;
+    }
+    let built = if unstage {
+        unstage_text(base, changes, &touched)
+    } else if base.index.as_ref().is_some_and(|side| side.text.is_none()) {
+        ctx.editor_mut()
+            .set_message("cannot stage: the staged file is not text");
+        return;
+    } else {
+        stage_text(base, changes, doc.text(), &touched)
+    };
+    let Some((index, count)) = built else {
+        ctx.editor_mut().set_message(if unstage {
+            "nothing to unstage"
+        } else {
+            "nothing to stage"
+        });
+        return;
+    };
+    let write = if unstage && base.head.is_none() && index.len_chars() == 0 {
+        IndexWrite::Remove
+    } else {
+        IndexWrite::Blob(file_bytes(&index, doc.encoding()))
+    };
+    let request = Request::GitWriteIndex {
+        document,
+        path: path.to_path_buf(),
+        base: base.clone(),
+        write,
+        unstage,
+        count,
+    };
+    ctx.editor_mut().request(request);
 }
 
 /// Shows or hides the changes of the focused view's document.

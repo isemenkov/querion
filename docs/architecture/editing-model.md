@@ -1098,7 +1098,9 @@ left out of completion and the palette). Current: `exp_explorer`,
 `exp_git_diff_prev_hunk`, `exp_git_diff_first_hunk`,
 `exp_git_diff_last_hunk`, `exp_git_diff_select_hunk`,
 `exp_git_diff_revert_hunk` ([git.md](git.md#hunk-commands)),
-`exp_git_diff_toggle` ([git.md](git.md#inline-changes)).
+`exp_git_diff_stage_hunk`, `exp_git_diff_unstage_hunk`
+([git.md](git.md#staging)), `exp_git_diff_toggle`
+([git.md](git.md#inline-changes)).
 
 ## Dashboard
 

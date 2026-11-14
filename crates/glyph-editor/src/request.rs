@@ -12,7 +12,7 @@ use glyph_syntax::{Grammar, Tree};
 use crate::document::DocumentId;
 use crate::file_ops::FileOp;
 use crate::format::FormatSource;
-use crate::git::Base;
+use crate::git::{Base, IndexWrite};
 use crate::git_log::{LogStart, RefsFor, SharedGraph};
 use crate::layout::Axis;
 use crate::navigate::GotoKind;
@@ -151,6 +151,18 @@ pub enum Request {
         generation: u64,
         base: Base,
         text: Rope,
+    },
+    /// Write `write` as the index entry of the document's file at
+    /// `path` if the entry is still the blob of `base`'s index side
+    /// (none without one), then read the base again; `unstage` and
+    /// `count` name what is done in the message.
+    GitWriteIndex {
+        document: DocumentId,
+        path: PathBuf,
+        base: Base,
+        write: IndexWrite,
+        unstage: bool,
+        count: usize,
     },
     /// Load the git log from its top, in batches of `LOG_BATCH`
     /// commits laid out into `graph`; a load running stops.

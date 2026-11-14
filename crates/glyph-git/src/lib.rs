@@ -4,6 +4,7 @@
 
 mod blob;
 mod graph;
+mod index;
 mod log;
 mod refs;
 mod repo;
@@ -16,6 +17,10 @@ pub use graph::{
     COLORS, CUT_ROWS, Cut, CutKind, Edge, Graph, Half, LANE_CAP, Row, RowKind, RowSet, Segment,
     UP_ROWS,
 };
+pub use index::{
+    Entry, MODE_EXECUTABLE, MODE_FILE, entries_args, hash_args, parse_entries, parse_hash,
+    remove_args, update_args,
+};
 pub use log::{
     Commit, HEAD_CHAIN_ARGS, IdReader, LogReader, Order, Ref, RefKind, Scope, log_args, parse_refs,
 };
@@ -27,6 +32,15 @@ pub use show::{Details, FileStat, SHOWN_FILES, parse_show, show_args};
 /// Git LFS fetches nothing, and messages stay in English for `classify`.
 pub const ENV: &[(&str, &str)] = &[
     ("GIT_OPTIONAL_LOCKS", "0"),
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GIT_LFS_SKIP_SMUDGE", "1"),
+    ("GIT_LITERAL_PATHSPECS", "1"),
+    ("LC_ALL", "C"),
+];
+
+/// Set for calls that write the index: `ENV` without
+/// `GIT_OPTIONAL_LOCKS`, which only reads may skip.
+pub const WRITE_ENV: &[(&str, &str)] = &[
     ("GIT_TERMINAL_PROMPT", "0"),
     ("GIT_LFS_SKIP_SMUDGE", "1"),
     ("GIT_LITERAL_PATHSPECS", "1"),

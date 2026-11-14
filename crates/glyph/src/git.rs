@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -14,7 +15,9 @@ use std::thread;
 use std::time::Duration;
 
 use glyph_core::Rope;
-use glyph_editor::{Base, DocumentId, Editor, ObjectId, Repo, Request, Side, WHOLE_FILE_LIMIT};
+use glyph_editor::{
+    Base, DocumentId, Editor, IndexWrite, ObjectId, Repo, Request, Side, WHOLE_FILE_LIMIT,
+};
 use glyph_git::{CHECK_ARGS, Check, DISCOVER_ARGS, Failure, Rev};
 use log::{debug, warn};
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -70,6 +73,28 @@ impl Runner {
         stdin: Option<Vec<u8>>,
         limit: usize,
     ) -> Result<Vec<u8>, RunError> {
+        self.call(glyph_git::ENV, dir, args, stdin, limit)
+    }
+
+    /// As `run`, for a call that writes the index: it takes
+    /// `index.lock` as any `git add` does.
+    pub(crate) fn write<A: AsRef<OsStr>>(
+        &self,
+        dir: &Path,
+        args: &[A],
+        stdin: Option<Vec<u8>>,
+    ) -> Result<Vec<u8>, RunError> {
+        self.call(glyph_git::WRITE_ENV, dir, args, stdin, MAX_ANSWER)
+    }
+
+    fn call<A: AsRef<OsStr>>(
+        &self,
+        env: &[(&str, &str)],
+        dir: &Path,
+        args: &[A],
+        stdin: Option<Vec<u8>>,
+        limit: usize,
+    ) -> Result<Vec<u8>, RunError> {
         let mut command = Command::new(&self.program);
         command
             .args(args)
@@ -82,7 +107,7 @@ impl Runner {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for (name, value) in glyph_git::ENV {
+        for (name, value) in env {
             command.env(name, value);
         }
         for name in glyph_git::ENV_REMOVE {
@@ -288,6 +313,121 @@ pub(crate) enum GitDone {
         result: Result<Vec<FileDone>, GitError>,
     },
     Diffed(DiffDone),
+    Written(Written),
+}
+
+/// A finished index write and the document's base read after it.
+#[derive(Debug)]
+pub(crate) struct Written {
+    document: DocumentId,
+    path: PathBuf,
+    git_dir: PathBuf,
+    refresh: u64,
+    unstage: bool,
+    count: usize,
+    result: Result<(), WriteError>,
+    /// Empty when the write or the read after it failed.
+    files: Vec<FileDone>,
+}
+
+/// Why an index write did not happen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WriteError {
+    Conflicted,
+    /// The entry is no longer the one the text was built on.
+    Moved,
+    Failed(GitError),
+}
+
+/// Writes `write` as the index entry of `path` in `repo` when the entry
+/// is still the blob of `base`'s index side, none without one.
+///
+/// # Errors
+///
+/// `Conflicted`, `Moved`, or a call failing.
+pub(crate) fn write_index(
+    runner: &Runner,
+    repo: &Repo,
+    path: &Path,
+    base: &Base,
+    write: &IndexWrite,
+) -> Result<(), WriteError> {
+    let rel = relative(repo, path).ok_or_else(|| {
+        WriteError::Failed(GitError::Failed(
+            "the file is not in the repository".to_owned(),
+        ))
+    })?;
+    let failed = |err: RunError| WriteError::Failed(err.into());
+    let out = runner
+        .run(&repo.root, &glyph_git::entries_args(&rel), None, MAX_ANSWER)
+        .map_err(failed)?;
+    let entries = glyph_git::parse_entries(&out, &rel).ok_or_else(|| {
+        WriteError::Failed(GitError::Failed(
+            "git ls-files gave unreadable output".to_owned(),
+        ))
+    })?;
+    if entries.iter().any(|entry| entry.stage != 0) {
+        return Err(WriteError::Conflicted);
+    }
+    let entry = entries.first();
+    if entry.map(|entry| &entry.oid) != base.index.as_ref().map(|side| &side.oid) {
+        return Err(WriteError::Moved);
+    }
+    match write {
+        IndexWrite::Remove => {
+            runner
+                .write(&repo.root, &glyph_git::remove_args(&rel), None)
+                .map_err(failed)?;
+        }
+        IndexWrite::Blob(bytes) => {
+            let out = runner
+                .write(&repo.root, &glyph_git::hash_args(&rel), Some(bytes.clone()))
+                .map_err(failed)?;
+            let oid = glyph_git::parse_hash(&out).ok_or_else(|| {
+                WriteError::Failed(GitError::Failed(
+                    "git hash-object gave unreadable output".to_owned(),
+                ))
+            })?;
+            let executable =
+                fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o100 != 0);
+            let mode = entry.map_or(
+                if executable {
+                    glyph_git::MODE_EXECUTABLE
+                } else {
+                    glyph_git::MODE_FILE
+                },
+                |entry| entry.mode.as_str(),
+            );
+            runner
+                .write(&repo.root, &glyph_git::update_args(mode, &oid, &rel), None)
+                .map_err(failed)?;
+        }
+    }
+    Ok(())
+}
+
+/// An index write waiting for its document's running one.
+#[derive(Debug, Clone)]
+struct WriteJob {
+    path: PathBuf,
+    base: Base,
+    write: IndexWrite,
+    unstage: bool,
+    count: usize,
+}
+
+/// The message after an index write.
+fn written_message(unstage: bool, count: usize, result: &Result<(), WriteError>) -> String {
+    let verb = if unstage { "unstage" } else { "stage" };
+    match result {
+        Ok(()) => {
+            let noun = if count == 1 { "change" } else { "changes" };
+            format!("{verb}d {count} {noun}")
+        }
+        Err(WriteError::Conflicted) => format!("cannot {verb} a conflicted file"),
+        Err(WriteError::Moved) => "index changed, try again".to_owned(),
+        Err(WriteError::Failed(err)) => format!("cannot {verb}: {}", message(err)),
+    }
 }
 
 /// The repository holding `path`; `None` outside one, inside a git dir,
@@ -577,6 +717,8 @@ pub(crate) struct Git {
     /// The git dir of the open git log's repository, watched for it.
     log_dir: Option<PathBuf>,
     diffs: Diffs,
+    /// Index writes by document, one running at a time.
+    writes: BTreeMap<DocumentId, Latest<WriteJob>>,
 }
 
 impl Git {
@@ -594,6 +736,7 @@ impl Git {
             watcher_tried: false,
             log_dir: None,
             diffs: Diffs::default(),
+            writes: BTreeMap::new(),
         }
     }
 
@@ -623,7 +766,7 @@ impl Git {
         self.on && !self.missing
     }
 
-    /// `GitRepo`, `GitForget` and `GitDiff`.
+    /// `GitRepo`, `GitForget`, `GitDiff` and `GitWriteIndex`.
     pub(crate) fn request<T>(&mut self, workers: &Workers<T>, request: Request)
     where
         T: From<GitDone> + Send + 'static,
@@ -683,6 +826,25 @@ impl Git {
                     self.start_diff(workers, job);
                 }
             }
+            Request::GitWriteIndex {
+                document,
+                path,
+                base,
+                write,
+                unstage,
+                count,
+            } => {
+                let job = WriteJob {
+                    path,
+                    base,
+                    write,
+                    unstage,
+                    count,
+                };
+                if let Some(job) = self.writes.entry(document).or_default().request(job) {
+                    self.start_write(workers, document, job);
+                }
+            }
             _ => {}
         }
     }
@@ -728,6 +890,121 @@ impl Git {
         }
     }
 
+    /// Writes the index on a worker, then reads the document's base with
+    /// a refresh number of its own; a write that cannot start lets the
+    /// waiting one try.
+    fn start_write<T>(&mut self, workers: &Workers<T>, document: DocumentId, job: WriteJob)
+    where
+        T: From<GitDone> + Send + 'static,
+    {
+        let mut next = Some(job);
+        while let Some(job) = next.take() {
+            let repo = self
+                .docs
+                .get(&document)
+                .filter(|tracked| tracked.path == job.path && self.live())
+                .and_then(|tracked| tracked.repo.as_ref())
+                .and_then(|git_dir| self.repos.get(git_dir))
+                .map(|state| state.repo.clone());
+            let Some(repo) = repo else {
+                debug!("index write of document {document} dropped: not in a repository now");
+                next = self.writes.get_mut(&document).and_then(Latest::finished);
+                continue;
+            };
+            self.refresh += 1;
+            let refresh = self.refresh;
+            let runner = self.runner.clone();
+            let (path, git_dir) = (job.path.clone(), repo.git_dir.clone());
+            let (unstage, count) = (job.unstage, job.count);
+            let done = move |result: Result<(), WriteError>, files: Vec<FileDone>| Written {
+                document,
+                path: path.clone(),
+                git_dir: git_dir.clone(),
+                refresh,
+                unstage,
+                count,
+                result,
+                files,
+            };
+            let panicked = done.clone();
+            let started = workers.blocking(
+                move || {
+                    let result = write_index(&runner, &repo, &job.path, &job.base, &job.write);
+                    let files = if result.is_ok() {
+                        let file = FileJob {
+                            document,
+                            path: job.path.clone(),
+                            old: Some(job.base.clone()),
+                        };
+                        read_bases(&runner, &repo, vec![file]).unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    T::from(GitDone::Written(done(result, files)))
+                },
+                move |message| {
+                    T::from(GitDone::Written(panicked(
+                        Err(WriteError::Failed(GitError::Failed(message))),
+                        Vec::new(),
+                    )))
+                },
+            );
+            match started {
+                Ok(()) => return,
+                Err(message) => {
+                    warn!("{message}");
+                    next = self.writes.get_mut(&document).and_then(Latest::finished);
+                }
+            }
+        }
+        self.writes.remove(&document);
+    }
+
+    /// Hands the base read after an index write to the editor, says how
+    /// it went and starts the document's waiting write.
+    fn written<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, done: Written)
+    where
+        T: From<GitDone> + Send + 'static,
+    {
+        let current = self.docs.get(&done.document).is_some_and(|tracked| {
+            tracked.path == done.path && tracked.repo.as_ref() == Some(&done.git_dir)
+        });
+        let mut read = false;
+        if current {
+            for file in done.files {
+                if let BaseRead::Base(base) = file.read {
+                    read = true;
+                    editor.set_git_base(file.document, done.refresh, base);
+                }
+            }
+        }
+        match &done.result {
+            Err(WriteError::Failed(GitError::Missing)) => {
+                self.failed(editor, &GitError::Missing);
+            }
+            result => {
+                let text = written_message(done.unstage, done.count, result);
+                if result.is_err() {
+                    warn!("index write of {}: {text}", done.path.display());
+                }
+                editor.set_message(text);
+            }
+        }
+        if current && !read {
+            self.refresh_repo(editor, workers, &done.git_dir);
+        }
+        let next = self
+            .writes
+            .get_mut(&done.document)
+            .and_then(Latest::finished);
+        match next {
+            Some(next) => self.start_write(workers, done.document, next),
+            None => {
+                self.writes.remove(&done.document);
+            }
+        }
+    }
+
     fn forget(&mut self, document: DocumentId) {
         let Some(tracked) = self.docs.remove(&document) else {
             return;
@@ -766,6 +1043,7 @@ impl Git {
                 result,
             } => self.refreshed(editor, workers, &git_dir, refresh, result),
             GitDone::Diffed(done) => self.diffed(editor, workers, done),
+            GitDone::Written(done) => self.written(editor, workers, done),
         }
     }
 
@@ -1365,6 +1643,29 @@ mod tests {
     }
 
     #[test]
+    fn index_writes_may_take_the_lock() {
+        let mut env = runner();
+        env.program = OsString::from("env");
+        let printed = env
+            .write(&std::env::temp_dir(), &[] as &[&str], None)
+            .unwrap_or_else(|err| panic!("{err:?}"));
+        let printed = String::from_utf8_lossy(&printed);
+        assert!(
+            !printed
+                .lines()
+                .any(|line| line.starts_with("GIT_OPTIONAL_LOCKS="))
+        );
+        assert!(printed.lines().any(|line| line == "GIT_TERMINAL_PROMPT=0"));
+        for name in glyph_git::ENV_REMOVE {
+            assert!(
+                !printed
+                    .lines()
+                    .any(|line| line.starts_with(&format!("{name}=")))
+            );
+        }
+    }
+
+    #[test]
     fn a_hung_call_is_killed() {
         let mut hung = runner();
         hung.program = OsString::from("sh");
@@ -1695,6 +1996,184 @@ mod tests {
         git(&root, &["update-ref", "refs/heads/side", "HEAD"]);
         git(&root, &["commit", "-qm", "main moves", "--allow-empty"]);
         assert!(changes(&received) >= 1);
+    }
+
+    fn staged_diff(root: &Path) -> String {
+        git(root, &["diff", "--cached", "--no-color", "-U0"])
+            .lines()
+            .filter(|line| {
+                (line.starts_with('+') || line.starts_with('-'))
+                    && !line.starts_with("+++")
+                    && !line.starts_with("---")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn write_to(root: &Path, file: &str, write: &IndexWrite) -> Result<(), WriteError> {
+        let path = root.join(file);
+        let repo = found(&path);
+        let base = base_of(&repo, &path).unwrap_or_else(|| panic!("no base"));
+        write_index(&runner(), &repo, &path, &base, write)
+    }
+
+    fn blob(text: &str) -> IndexWrite {
+        IndexWrite::Blob(text.as_bytes().to_vec())
+    }
+
+    #[test]
+    fn staging_writes_the_text_given_and_unstaging_puts_head_back() {
+        let (_dir, root) = repo_dir("git-stage");
+        write(&root.join("a.txt"), "ONE\nTWO\n");
+        assert_eq!(write_to(&root, "a.txt", &blob("ONE\ntwo\n")), Ok(()));
+        assert_eq!(staged_diff(&root), "-one\n+ONE");
+        assert_eq!(git(&root, &["diff", "--name-only"]), "a.txt\n");
+        assert_eq!(write_to(&root, "a.txt", &blob("one\ntwo\n")), Ok(()));
+        assert_eq!(staged_diff(&root), "");
+        assert_eq!(
+            fs::read_to_string(root.join("a.txt")).ok().as_deref(),
+            Some("ONE\nTWO\n")
+        );
+    }
+
+    #[test]
+    fn a_crlf_file_with_autocrlf_stages_lf() {
+        let (_dir, root) = repo_dir("git-stage-crlf");
+        git(&root, &["config", "core.autocrlf", "true"]);
+        write(&root.join("a.txt"), "one\r\nTWO\r\n");
+        assert_eq!(write_to(&root, "a.txt", &blob("one\r\nTWO\r\n")), Ok(()));
+        assert_eq!(git(&root, &["cat-file", "-p", ":0:a.txt"]), "one\nTWO\n");
+    }
+
+    #[test]
+    fn an_index_moved_since_the_base_is_left_alone() {
+        let (_dir, root) = repo_dir("git-stage-moved");
+        let path = root.join("a.txt");
+        let repo = found(&path);
+        let base = base_of(&repo, &path).unwrap_or_else(|| panic!("no base"));
+        write(&path, "outside\n");
+        git(&root, &["add", "a.txt"]);
+        let result = write_index(&runner(), &repo, &path, &base, &blob("mine\n"));
+        assert_eq!(result, Err(WriteError::Moved));
+        assert_eq!(git(&root, &["cat-file", "-p", ":0:a.txt"]), "outside\n");
+        assert_eq!(
+            written_message(false, 1, &result),
+            "index changed, try again"
+        );
+    }
+
+    #[test]
+    fn a_held_index_lock_gives_gits_message() {
+        let (_dir, root) = repo_dir("git-stage-lock");
+        write(&root.join(".git/index.lock"), "");
+        let result = write_to(&root, "a.txt", &blob("x\n"));
+        let Err(WriteError::Failed(GitError::Failed(line))) = &result else {
+            panic!("{result:?}");
+        };
+        assert!(line.contains("index.lock"), "{line}");
+        assert!(
+            written_message(false, 1, &result).starts_with("cannot stage: fatal: Unable to create"),
+            "{}",
+            written_message(false, 1, &result)
+        );
+        assert_eq!(git(&root, &["cat-file", "-p", ":0:a.txt"]), "one\ntwo\n");
+    }
+
+    #[test]
+    fn a_new_file_is_staged_and_removed_and_keeps_its_executable_bit() {
+        let (_dir, root) = repo_dir("git-stage-new");
+        let path = root.join("run.sh");
+        write(&path, "#!/bin/sh\necho\n");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|err| panic!("{err}"));
+        git(&root, &["add", "run.sh"]);
+        git(&root, &["commit", "-qm", "script"]);
+        git(&root, &["rm", "-q", "--cached", "run.sh"]);
+        assert_eq!(write_to(&root, "run.sh", &blob("#!/bin/sh\n")), Ok(()));
+        let entry = git(&root, &["ls-files", "-s", "run.sh"]);
+        assert!(entry.starts_with("100755 "), "{entry}");
+        let fresh = root.join("b.txt");
+        write(&fresh, "b\n");
+        git(&root, &["add", "b.txt"]);
+        assert_eq!(write_to(&root, "b.txt", &IndexWrite::Remove), Ok(()));
+        assert_eq!(git(&root, &["ls-files", "b.txt"]), "");
+        assert!(fresh.exists());
+        git(&root, &["add", "b.txt"]);
+        assert_eq!(write_to(&root, "b.txt", &blob("b\nc\n")), Ok(()));
+        let entry = git(&root, &["ls-files", "-s", "b.txt"]);
+        assert!(entry.starts_with("100644 "), "{entry}");
+    }
+
+    #[test]
+    fn a_conflicted_file_is_refused() {
+        let (_dir, root) = repo_dir("git-stage-conflict");
+        git(&root, &["checkout", "-qb", "side"]);
+        write(&root.join("a.txt"), "side\n");
+        git(&root, &["commit", "-qam", "side"]);
+        git(&root, &["checkout", "-q", "main"]);
+        write(&root.join("a.txt"), "main\n");
+        git(&root, &["commit", "-qam", "main"]);
+        let merge = Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "merge",
+                "-q",
+                "side",
+            ])
+            .current_dir(&root)
+            .output()
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert!(!merge.status.success());
+        let path = root.join("a.txt");
+        let repo = found(&path);
+        let base = base_of(&repo, &path).unwrap_or_else(|| panic!("no base"));
+        assert_eq!(base.index, None);
+        let result = write_index(&runner(), &repo, &path, &base, &blob("x\n"));
+        assert_eq!(result, Err(WriteError::Conflicted));
+        assert_eq!(
+            written_message(true, 1, &result),
+            "cannot unstage a conflicted file"
+        );
+    }
+
+    #[test]
+    fn a_write_through_the_job_reads_the_base_and_says_so() {
+        let (_dir, root) = repo_dir("git-stage-job");
+        let path = root.join("a.txt");
+        write(&path, "ONE\ntwo\n");
+        let mut harness = Harness::new(true);
+        let doc = harness.open(&path);
+        assert!(harness.until(|editor| {
+            editor
+                .document(doc)
+                .is_ok_and(|doc| doc.git_base().is_some())
+        }));
+        let base = harness
+            .editor
+            .document(doc)
+            .ok()
+            .and_then(|doc| doc.git_base().cloned())
+            .unwrap_or_else(|| panic!("no base"));
+        harness.git.request(
+            &harness.workers,
+            Request::GitWriteIndex {
+                document: doc,
+                path: path.clone(),
+                base,
+                write: blob("ONE\ntwo\n"),
+                unstage: false,
+                count: 1,
+            },
+        );
+        assert!(harness.until(|editor| editor.message() == Some("staged 1 change")));
+        assert_eq!(
+            harness.texts(doc),
+            (Some(own("one\ntwo\n")), Some(own("ONE\ntwo\n")))
+        );
+        assert!(harness.git.writes.is_empty());
     }
 
     #[test]

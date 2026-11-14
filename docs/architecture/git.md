@@ -10,7 +10,9 @@ gutter and on the scrollbar since change
 [061](../plans/changes/061-diff-signs.md) ([ui.md](ui.md#gutter)), with
 commands to go to, select and revert hunks since change
 [062](../plans/changes/062-hunk-commands.md) ([Hunk
-commands](#hunk-commands)). All of it is the experiment
+commands](#hunk-commands)), and to stage and unstage them since change
+[066](../plans/changes/066-stage-hunks.md) ([Staging](#staging)), the
+first write to a repository. All of it is the experiment
 `git_diff` ([config.md](config.md#experimental-features)): off by
 default, and off no `git` process runs and no directory is watched.
 Change [058](../plans/changes/058-commit-graph-layout.md) adds the
@@ -22,6 +24,8 @@ commit graph ([Log and graph](#log-and-graph)).
 - `glyph-git` (pure): argument lists, batch-check input lines, the
   parsing of `rev-parse` and `cat-file --batch-check` output, the
   failure classes of stderr and the text rules for blob bytes; the
+  index write's arguments and the parsing of `ls-files -s -z` and
+  `hash-object` output (`index.rs`); the
   log's arguments and parser and the commit graph layout (`log.rs`,
   `graph.rs`).
 - `glyph-core`: `diff::lines`, the line diff ([core.md](core.md#diff)).
@@ -34,7 +38,8 @@ commit graph ([Log and graph](#log-and-graph)).
   `Changes::hunks_in`, `Document::git_changes` and
   `git_changes_serial` (raised when a diff result replaces or drops
   them), `Request::GitDiff` and
-  `Editor::set_git_changes`.
+  `Editor::set_git_changes`; `stage_text`, `unstage_text` and
+  `Request::GitWriteIndex` with its `IndexWrite`.
 - `glyph` (`git.rs`, `git_diff.rs`, `watch.rs`): the runner, the jobs,
   the per repository refresh state, the diff jobs and the watcher.
 
@@ -48,8 +53,10 @@ cannot make the user's own `git` fail), `GIT_TERMINAL_PROMPT=0`,
 `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`,
 `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,
 `GIT_NAMESPACE` and `GIT_PAGER`, so an environment inherited from a
-hook cannot point it at another repository. Stdin is null except for
-the batch-check. A call has 5 s; then its group is killed and the
+hook cannot point it at another repository. Calls that write the index
+(`Runner::write`, [Staging](#staging)) leave out `GIT_OPTIONAL_LOCKS`:
+they take `index.lock` as any `git add` does. Stdin is null except for
+the batch-check and `hash-object`. A call has 5 s; then its group is killed and the
 refresh is lost (logged at `warn`).
 
 - **Discovery**, per document when it opens or its path changes (`:write
@@ -197,6 +204,48 @@ flight; without `Changes` (no base, untracked, not text) each shows
   each replaced span is selected after (a block where it became
   empty). Message `reverted N changes` (`1 change`). Read-only
   documents refuse it.
+
+### Staging
+
+Change [066](../plans/changes/066-stage-hunks.md), as Zed does it: the
+index entry is pointed at a new blob holding the text to stage, not
+patched (`git apply --cached`), so no patch context can drift and any
+number of hunks is one blob. `Scope::Text`, no default key.
+
+- **`exp_git_diff_stage_hunk`**: the new index text is the index text
+  with the lines of every `unstaged` hunk touching a hunk the ranges
+  touch as the document has them, saved or not; the file on disk is
+  not written. Without an index side (a file removed from the index)
+  it is the `HEAD` text with those hunks' lines. Message `staged N
+  changes` once written (`1 change`); none of them with unstaged lines:
+  `nothing to stage`; an index side that is not text: `cannot stage:
+  the staged file is not text`.
+- **`exp_git_diff_unstage_hunk`**: the index text with each region of
+  `Changes::staged` (the index against `HEAD`, kept from the diff and
+  not moved by edits) whose `HEAD` lines touch a hunk's `HEAD` lines
+  put back as `HEAD` has them. `unstaged N changes`, or `nothing to
+  unstage`. A file not at `HEAD` whose index text becomes empty has its
+  entry removed instead, as `git restore --staged` does.
+- None touched: `no change here`; without `Changes`: `not a git file`.
+- **Bytes**: the text with the document's byte order mark, line
+  breaks as they are; `hash-object --path` applies the clean filter
+  and `text` / `eol` attributes as `git add` would, so a CRLF work
+  tree file under `core.autocrlf=true` stages LF.
+- **Write** (`Request::GitWriteIndex`, one blocking job per document,
+  a newer request waiting for the running one): `git ls-files -s -z --
+  <path>` gives the entry; any stage other than 0 refuses with `cannot
+  stage a conflicted file`; an entry blob other than the one the base
+  was read with (none without an index side) refuses with `index
+  changed, try again` and refreshes, so a `git add` from a terminal is
+  never overwritten. Then `git hash-object -w --stdin --path=<path>`
+  and `git update-index --add --cacheinfo <mode>,<oid>,<path>`, the
+  entry's mode kept, a new entry `100755` when the file's owner may
+  execute it, else `100644`; or `git update-index --force-remove --
+  <path>` for a removal. A failing call shows `cannot stage: <first
+  stderr line>` (`cannot unstage: …`), a held `index.lock` included.
+- **After**: the same job reads the document's base with a refresh
+  number of its own, applied with the message, so the next command
+  builds on the new index; a failed read refreshes the repository.
 
 ### Inline changes
 
@@ -403,6 +452,14 @@ fit (175 MiB before).
   0 empty.
 - When a dot frees a lane, it sits right under the arrow of the line
   cut there.
+- A clean filter that rewrites more than line endings (a formatter in
+  `.gitattributes`) stages a blob other than the text shown; the
+  difference then shows as unstaged.
+- Staging checks the index entry, not `HEAD`: unstaging right after a
+  commit from a terminal, before the refresh lands, puts back the old
+  `HEAD` lines.
+- A change staged and then undone in the work tree, where the text
+  equals `HEAD` again, shows no hunk and cannot be unstaged by hunk.
 - A hunk moved through an edit that touches it becomes `Unstaged`
   until the next diff, even when the hunk was staged.
 - A line diff over lines that repeat for more than 128 lines can place

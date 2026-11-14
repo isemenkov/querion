@@ -67,9 +67,10 @@ pub use explorer::{DirEntry, EntryKind, Explorer, ExplorerMode};
 pub use file_ops::{FileOp, FileOpFailure, FileOpsOutcome, Followed};
 pub use format::{FORMAT_SAVE_WAIT, FormatSource};
 pub use frecency::Visit;
-pub use git::{Base, GIT_DIFF, ObjectId, Repo, Side};
+pub use git::{Base, GIT_DIFF, IndexWrite, ObjectId, Repo, Side};
 pub use git_diff::{
-    Changes, DIFF_DEBOUNCE, DiffMark, Hunk, HunkKind, Stage, WORD_DIFF_LINES, Words,
+    Changes, DIFF_DEBOUNCE, DiffMark, Hunk, HunkKind, Stage, WORD_DIFF_LINES, Words, stage_text,
+    unstage_text,
 };
 pub use git_log::{
     GIT_LOG, LOG_AHEAD, LOG_BATCH, LOG_NAME, LineInfo, LogBatch, LogRow, LogStart, LogView,

@@ -251,6 +251,7 @@ impl Case {
         let changes = Changes {
             hunks,
             unstaged: Vec::new(),
+            staged: Vec::new(),
             version,
         };
         assert!(
