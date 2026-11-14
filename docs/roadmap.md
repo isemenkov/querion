@@ -96,7 +96,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [065](plans/changes/065-inline-changes.md) | Inline changes and `exp_git_diff_toggle` (S41b, experiment) | implemented | 0.5.3 (untagged) |
 | [066](plans/changes/066-stage-hunks.md) | Stage and unstage hunks (S42, experiment) | implemented | 0.5.4 (untagged) |
 | [067](plans/changes/067-git-status-picker.md) | Git status picker: changed files with their diff previewed, stage and unstage files and marked rows (S46, experiment) | implemented | 0.5.5 (untagged) |
-| [068](plans/changes/068-git-commit.md) | Commit and amend (S47, experiment) | planned | 0.3.20 (untagged) |
+| [068](plans/changes/068-git-commit.md) | Commit and amend (S47, experiment) | implemented | 0.5.6 (untagged) |
 | [069](plans/changes/069-git-sync.md) | Push, pull, fetch with credential prompts (S48, experiment) | planned | 0.3.21 (untagged) |
 | [070](plans/changes/070-git-branches.md) | Switch and create branches, branch in the status line (S49, experiment) | planned | 0.3.22 (untagged) |
 | [071](plans/changes/071-git-conflicts.md) | Conflict resolution inline, continue and abort (S50, experiment) | planned | 0.3.23 (untagged) |
@@ -121,3 +121,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [090](plans/changes/090-dashboard-explorer-row.md) | Dashboard row `e` File explorer while the `explorer` experiment is on (experiment) | landed | 0.4.6 (untagged) |
 | [091](plans/changes/091-clippy-clean.md) | Clippy clean again: the warnings of changes 074 and 080 fixed so `make ci` passes | landed | 0.4.9 (untagged) |
 | [092](plans/changes/092-smaller-default-font.md) | Default font size 11.5, line height 1.2 × font size | landed | 0.5.0 (untagged) |
+| [093](plans/changes/093-hunk-matching-slides.md) | Hunk staging matches a change slid along equal lines, so `make ci` passes | planned | 0.5.7 (untagged) |

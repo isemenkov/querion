@@ -3,6 +3,7 @@
 //! plain data in, plain data out.
 
 mod blob;
+mod commit;
 mod graph;
 mod index;
 mod log;
@@ -13,6 +14,11 @@ mod status;
 
 pub use blob::{
     CHECK_ARGS, Check, ObjectId, Rev, TEXT_HEAD, check_line, parse_check, read_args, text,
+};
+pub use commit::{
+    BRANCH_ARGS, COMMENT_CHAR_ARGS, COMMITTED_ARGS, CONFLICTED_ARGS, CommentChar,
+    LAST_MESSAGE_ARGS, MERGE_MESSAGE_FILE, MESSAGE_FILE, SEQUENCE_HEADS, STAGED_ARGS, Staged,
+    Template, commit_args, parse_comment_char, parse_hash_text, parse_paths, parse_staged, strip,
 };
 pub use graph::{
     COLORS, CUT_ROWS, Cut, CutKind, Edge, Graph, Half, LANE_CAP, Row, RowKind, RowSet, Segment,
@@ -62,6 +68,10 @@ pub const WRITE_ENV: &[(&str, &str)] = &[
     ("GIT_LITERAL_PATHSPECS", "1"),
     ("LC_ALL", "C"),
 ];
+
+/// Set for `git commit`: nothing prompts, while hooks run in the
+/// user's locale.
+pub const COMMIT_ENV: &[(&str, &str)] = &[("GIT_TERMINAL_PROMPT", "0")];
 
 /// Removed for every call, so an environment inherited from a git hook
 /// or a shell cannot point the calls at another repository.

@@ -21,7 +21,8 @@ commit graph ([Log and graph](#log-and-graph)). Change
 [067](../plans/changes/067-git-status-picker.md) starts the experiment
 `git`, the repository workflow, with the status picker ([Status
 picker](#status-picker)); its jobs run whether `git_diff` is on or
-not.
+not. Change [068](../plans/changes/068-git-commit.md) adds commit and
+amend ([Commit](#commit)).
 
 ## Layers
 
@@ -325,6 +326,67 @@ changes` and opens nothing. Only the newest read's answer
   then stage or unstage the matching files as above. `no changed file
   matches <glob>`; unstaging when none is staged: `no staged file
   matches <glob>`.
+
+### Commit
+
+Change [068](../plans/changes/068-git-commit.md), experiment `git`;
+`git_commit.rs` in `glyph-git` (args, parsing, the template),
+`glyph-editor` (commands, the message document) and the binary (jobs).
+`exp_git_commit` and `exp_git_commit_amend` (`Scope::Global`, no
+default key) ask for the message document of the focused document's
+repository, else the working directory's
+(`Request::GitCommitMessage { seq, at, amend, open }`, a blocking
+job; only the newest answer, `Editor::git_commit_message`, is taken).
+
+- **Refusals**: outside a repository `not a git repository`; nothing
+  staged (`git diff --cached --name-status -z -M` empty) `nothing
+  staged`, except while a merge, cherry-pick or revert waits
+  (`MERGE_HEAD`, `CHERRY_PICK_HEAD` or `REVERT_HEAD` in the git dir);
+  amending without commits (`rev-parse --verify --quiet HEAD` exits 1)
+  `no commit to amend`. Amending with nothing staged is allowed: only
+  the message changes.
+- **Message document**: `<git dir>/COMMIT_EDITMSG`, git's own draft
+  file, written by the job and opened in the focused view. Text: the
+  draft, a blank line, then comment lines: `Committing on <branch>`
+  (`Committing on a detached HEAD`), or `Amending <hash7>`, then
+  `Staged:` and the staged files as `  M path` (`  R old -> new`), or
+  `No staged changes`. The draft is, in order: non-comment text left in
+  the file by an earlier attempt, unless it is `HEAD`'s message (git
+  leaves the last message there after every commit, from a terminal
+  too); `<git dir>/MERGE_MSG` during a merge, cherry-pick or revert;
+  `HEAD`'s message (`log -1 --format=%h%x00%B`) when amending; else
+  empty. The comment prefix is `core.commentChar` (`#` unset); `auto`
+  picks the first of `#;@!$%^&|:` no draft line starts with. A message
+  document already open (its path in `open`) is not written again, only
+  focused, keeping its text and prefix. It takes the language named
+  `git-commit` when `languages.toml` has one, else its file's; the
+  status line shows `commit` for its file name.
+- **Commit on save**: when the save of the message document finishes
+  (`:write`, `:wq`, a save then `buffer_close`),
+  `Editor::commit_saved` asks for `Request::GitCommit { repo, file,
+  comment, amend }`. The job refuses while a file is conflicted (`git
+  diff --name-only --diff-filter=U -z`): `resolve conflicts first:
+  <path>`; a message of only comments and blank lines (stripped as
+  `--cleanup=strip` does) gives `empty message, not committed` without
+  running git. Otherwise `git -c core.commentChar=<prefix> commit
+  --cleanup=strip -F <file> [--amend]`, the prefix passed so `auto`
+  strips the lines written with it. Stdin is null, no time limit, only
+  `GIT_TERMINAL_PROMPT=0` set (`COMMIT_ENV`), so hooks run in the
+  user's locale; signing, hooks and identity come from the user's
+  config. Stderr past 64 KiB is read and dropped (for every call), so
+  a hook writing much is not stopped by a full pipe. After 200 ms the
+  message says `committing…`.
+- **Outcome**: committed, the document closes (kept if edited since the
+  save) and the message says `committed <hash7> <subject>` (`log -1
+  --format=%h%x00%s`); a failure keeps the document, says `commit
+  failed: <first non-empty stderr line>` and logs the whole stderr at
+  `warn`. Either way the open documents' bases and the git log are read
+  again and the files checked against the disk, since git rewrites
+  `COMMIT_EDITMSG` during a commit. Commits run one at a time; one asked
+  for while one runs waits and is dropped when that one commits. A
+  pending quit (`:wq` on the last view) waits for the commit and is
+  cancelled when it fails. Closing the document without saving commits
+  nothing; the file keeps the last saved draft.
 
 ### Inline changes
 

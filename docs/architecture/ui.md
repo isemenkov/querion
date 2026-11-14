@@ -137,7 +137,9 @@ document with a language server or diagnostics.
 `StatusBar` (since change 015; one per view since change 039,
 `StatusBar::new(view)`, `texts(editor, view, icons)`): left the mode (`NOR` / `SEL` /
 `INS`, `SEL` since change 027), the
-file name (`[scratch]` without a path), the modified mark when the
+file name (`[scratch]` without a path, `commit` for the commit
+message document of change
+[068](../plans/changes/068-git-commit.md)), the modified mark when the
 document is modified and the read-only mark when it is read-only
 (change 021), each after a space: with `icons` (change
 [075](../plans/changes/075-nerd-font-icons.md)) `cod-circle_filled`

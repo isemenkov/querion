@@ -13,6 +13,7 @@ pub mod file_ops;
 pub mod format;
 pub mod frecency;
 mod git;
+mod git_commit;
 mod git_diff;
 pub mod git_log;
 mod git_status;
@@ -69,6 +70,7 @@ pub use file_ops::{FileOp, FileOpFailure, FileOpsOutcome, Followed};
 pub use format::{FORMAT_SAVE_WAIT, FormatSource};
 pub use frecency::Visit;
 pub use git::{Base, GIT_DIFF, IndexWrite, ObjectId, Repo, Side};
+pub use git_commit::{COMMIT_LANGUAGE, CommitMessage, CommitOutcome};
 pub use git_diff::{
     Changes, DIFF_DEBOUNCE, DiffMark, Hunk, HunkKind, Stage, WORD_DIFF_LINES, Words, stage_text,
     unstage_text,

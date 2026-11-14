@@ -221,6 +221,50 @@ fn status_bar_shows_read_only_and_the_bom() {
 }
 
 #[test]
+fn the_commit_message_shows_as_commit_in_the_status_bar() {
+    let mut case = Case::file(FileText::new(Rope::from_str("a")), "/w/a.txt");
+    let mut experiments = glyph_config::Experiments::default();
+    assert!(experiments.set(glyph_editor::GIT, true));
+    case.editor.set_experiments(experiments);
+    assert_eq!(
+        case.editor.run(
+            "exp_git_commit",
+            glyph_editor::Invocation::new(Instant::now())
+        ),
+        Ok(())
+    );
+    let seq = case
+        .editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::GitCommitMessage { seq, .. } => Some(seq),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no message asked for"));
+    let path = std::path::PathBuf::from("/w/.git/COMMIT_EDITMSG");
+    let ready = glyph_editor::CommitMessage::Ready {
+        repo: glyph_editor::Repo {
+            root: "/w".into(),
+            git_dir: "/w/.git".into(),
+            common_dir: "/w/.git".into(),
+        },
+        path: path.clone(),
+        comment: "#".to_owned(),
+    };
+    assert!(case.editor.git_commit_message(seq, Ok(ready)));
+    case.editor.open_file(
+        path,
+        FileText::new(Rope::from_str("\n")),
+        glyph_editor::Place::Focused,
+    );
+    assert_eq!(
+        StatusBar::texts(&case.editor, case.editor.focused(), false).0,
+        "NOR  commit"
+    );
+}
+
+#[test]
 fn status_bar_texts() {
     let case = Case::file(FileText::new(Rope::from_str("ab\r\n")), "/a.txt");
     assert_eq!(

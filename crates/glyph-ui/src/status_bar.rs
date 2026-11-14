@@ -16,7 +16,8 @@ const PADDING: (f32, f32) = (8.0, 2.0);
 /// keys, the search hit count (`3/12` on a hit, `12` off one, `100000+`
 /// when capped, `…` while stale), the primary range and the range count
 /// (`2/5`) when there is more than one range, cursor position, the
-/// language's name, encoding and line ending on the right. For another view only the file with its
+/// language's name, encoding and line ending on the right. The commit
+/// message document shows as `commit`. For another view only the file with its
 /// marks and the cursor position, dimmed.
 #[derive(Debug, Clone, Copy)]
 pub struct StatusBar {
@@ -46,7 +47,11 @@ impl StatusBar {
         else {
             return (String::new(), String::new());
         };
-        let file = document.name();
+        let file = if editor.is_commit_message(view.document()) {
+            "commit".to_owned()
+        } else {
+            document.name()
+        };
         let text = document.text().slice(..);
         let selection = view.selection();
         let pos = cursor_position(text, selection.primary());

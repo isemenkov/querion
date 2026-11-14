@@ -562,6 +562,7 @@ impl Editor {
             self.held_deadline(),
             self.log_deadline(),
             self.git_diff_deadline(),
+            self.commit_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -586,6 +587,7 @@ impl Editor {
         self.release_held_saves(now);
         self.log_tick(now);
         self.git_diff_tick(now);
+        self.commit_tick(now);
     }
 
     /// `markup` in the hover popup at `anchor`, closed as hover is.

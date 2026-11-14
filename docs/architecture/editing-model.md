@@ -1101,7 +1101,8 @@ left out of completion and the palette). Current: `exp_explorer`,
 `exp_git_diff_stage_hunk`, `exp_git_diff_unstage_hunk`
 ([git.md](git.md#staging)), `exp_git_diff_toggle`
 ([git.md](git.md#inline-changes)); `exp_git_status`, `:exp_git_add`,
-`:exp_git_unstage` ([git.md](git.md#status-picker)).
+`:exp_git_unstage` ([git.md](git.md#status-picker)); `exp_git_commit`,
+`exp_git_commit_amend` ([git.md](git.md#commit)).
 
 ## Dashboard
 

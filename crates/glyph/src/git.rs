@@ -64,6 +64,14 @@ impl Runner {
         }
     }
 
+    /// The same runner without a time limit.
+    pub(crate) fn untimed(&self) -> Self {
+        Self {
+            timeout: Duration::MAX,
+            ..self.clone()
+        }
+    }
+
     /// Stdout of `git <args>` in `dir`, at most `limit + 1` bytes read;
     /// `stdin` written to it, else stdin is null.
     pub(crate) fn run<A: AsRef<OsStr>>(
@@ -142,11 +150,7 @@ impl Runner {
                 pipe.write_all(&bytes).ok();
             })
         });
-        let errors = thread::spawn(move || {
-            let mut out = Vec::new();
-            stderr.take(MAX_STDERR).read_to_end(&mut out).ok();
-            out
-        });
+        let errors = thread::spawn(move || drain(stderr));
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
             let mut out = Vec::new();
@@ -264,13 +268,10 @@ impl Runner {
         let pid = i32::try_from(child.id()).unwrap_or(i32::MAX);
         self.groups.add(pid);
         let stdout = child.stdout.take();
-        let errors = child.stderr.take().map(|stderr| {
-            thread::spawn(move || {
-                let mut out = Vec::new();
-                stderr.take(MAX_STDERR).read_to_end(&mut out).ok();
-                out
-            })
-        });
+        let errors = child
+            .stderr
+            .take()
+            .map(|stderr| thread::spawn(move || drain(stderr)));
         Ok(Stream {
             child: Some(child),
             pid,
@@ -279,6 +280,15 @@ impl Runner {
             errors,
         })
     }
+}
+
+/// The first `MAX_STDERR` bytes of `stderr`, the rest read and
+/// dropped, so a call writing more is not stopped by a full pipe.
+fn drain(mut stderr: impl Read) -> Vec<u8> {
+    let mut out = Vec::new();
+    (&mut stderr).take(MAX_STDERR).read_to_end(&mut out).ok();
+    io::copy(&mut stderr, &mut io::sink()).ok();
+    out
 }
 
 pub(crate) fn kill(pid: i32) {

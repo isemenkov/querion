@@ -254,6 +254,7 @@ pub struct Editor {
     /// Loads of the git log asked for so far.
     pub(crate) log_loads: u64,
     pub(crate) git_status: crate::git_status::StatusState,
+    pub(crate) git_commit: crate::git_commit::CommitState,
 }
 
 impl Default for Editor {
@@ -349,6 +350,7 @@ impl Editor {
             preview_origin: None,
             git_log: None,
             git_status: crate::git_status::StatusState::default(),
+            git_commit: crate::git_commit::CommitState::default(),
             log_loads: 0,
         }
         .with_panels_placed()
@@ -445,6 +447,9 @@ impl Editor {
         let id = DocumentId(self.next_document);
         self.next_document += 1;
         self.documents.insert(id, Document::new(rope, path));
+        if let Some(path) = self.documents.get(&id).and_then(|doc| doc.path.clone()) {
+            self.commit_message_opened(id, &path);
+        }
         self.pick_language(id);
         self.reopen_spots(id);
         self.ask_git(id);
@@ -472,6 +477,7 @@ impl Editor {
                 .is_some();
         let id = DocumentId(self.next_document);
         self.next_document += 1;
+        self.commit_message_opened(id, &path);
         self.documents
             .insert(id, Document::from_file(file, Some(path)));
         self.pick_language(id);
@@ -609,13 +615,23 @@ impl Editor {
     /// The grammar and the language server of the document's language.
     /// A server is asked for when the language or path changes, after
     /// the old one is told the document closed.
-    fn pick_language(&mut self, id: DocumentId) {
+    pub(crate) fn pick_language(&mut self, id: DocumentId) {
         let Some(doc) = self.documents.get(&id) else {
             return;
         };
-        let language = doc
+        let commit = doc
             .path()
-            .and_then(|path| self.languages.language_for(path))
+            .filter(|path| self.is_commit_path(path))
+            .and_then(|_| {
+                self.languages
+                    .iter()
+                    .find(|language| language.name == crate::git_commit::COMMIT_LANGUAGE)
+            });
+        let language = commit
+            .or_else(|| {
+                doc.path()
+                    .and_then(|path| self.languages.language_for(path))
+            })
             .cloned();
         let grammar = language
             .as_ref()

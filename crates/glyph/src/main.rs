@@ -8,6 +8,7 @@ mod file_op;
 mod find;
 mod format;
 mod git;
+mod git_commit;
 mod git_diff;
 mod git_log;
 mod git_status;

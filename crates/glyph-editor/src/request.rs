@@ -182,6 +182,27 @@ pub enum Request {
         unstage: bool,
         files: Vec<StageFile>,
     },
+    /// With `git` on: write the commit message document of the
+    /// repository `at` names, for a new commit or, with `amend`, for
+    /// amending `HEAD`; left as it is when `open` holds its path, the
+    /// paths of the open message files. The answer goes to
+    /// `Editor::git_commit_message` with `seq`.
+    GitCommitMessage {
+        seq: u64,
+        at: StatusAt,
+        amend: bool,
+        open: Vec<PathBuf>,
+    },
+    /// `git commit` in `repo` with the message in `file`, lines starting
+    /// with `comment` dropped, amending `HEAD` with `amend`; the outcome
+    /// goes to `Editor::git_committed`. A second one waiting while one
+    /// runs is dropped when that one commits.
+    GitCommit {
+        repo: Repo,
+        file: PathBuf,
+        comment: String,
+        amend: bool,
+    },
     /// Load the git log from its top, in batches of `LOG_BATCH`
     /// commits laid out into `graph`; a load running stops.
     GitLogLoad {

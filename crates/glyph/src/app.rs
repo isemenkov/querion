@@ -42,6 +42,7 @@ use crate::file::{self as file_io, Loaded, SaveError};
 use crate::file_op::{self, FileOpDone, FileOpJob};
 use crate::find::{FindDone, FindJob, Latest};
 use crate::git::{Git, GitDone, Runner};
+use crate::git_commit::{CommitDone, CommitJobs};
 use crate::git_log::{GitLogJobs, LogDone};
 use crate::git_status::{StatusDone, StatusJobs};
 use crate::list_dir::{DirListed, ListDir};
@@ -139,6 +140,7 @@ pub(crate) fn run(
         git: Git::new(config.experimental.is_on(GIT_DIFF), groups.clone()),
         git_log: GitLogJobs::new(Runner::new(groups.clone())),
         git_status: StatusJobs::new(Runner::new(groups.clone())),
+        git_commit: CommitJobs::new(Runner::new(groups.clone())),
         lsp: Lsp::new(groups),
         saver: Saver::new(session),
         quit_write: None,
@@ -454,6 +456,7 @@ enum Outcome {
     Git(GitDone),
     GitLog(LogDone),
     GitStatus(StatusDone),
+    GitCommit(CommitDone),
     Watched(Changed<PathBuf>),
     /// The path a location reference shows, for `lines`.
     Located {
@@ -465,6 +468,12 @@ enum Outcome {
 impl From<LogDone> for Outcome {
     fn from(done: LogDone) -> Self {
         Self::GitLog(done)
+    }
+}
+
+impl From<CommitDone> for Outcome {
+    fn from(done: CommitDone) -> Self {
+        Self::GitCommit(done)
     }
 }
 
@@ -544,6 +553,7 @@ struct App {
     git: Git,
     git_log: GitLogJobs,
     git_status: StatusJobs,
+    git_commit: CommitJobs,
     saver: Saver,
     /// The session write taken at quit, run once the event loop is gone.
     quit_write: Option<SessionWrite>,
@@ -713,6 +723,7 @@ impl App {
             }
             Outcome::GitLog(done) => self.git_log_done(done),
             Outcome::GitStatus(done) => self.git_status_done(done),
+            Outcome::GitCommit(done) => self.git_commit_done(done),
             Outcome::Watched(changed) => self.watched(changed),
             Outcome::Located { path, lines } => self.located(path, &lines),
         }
@@ -726,6 +737,25 @@ impl App {
             .finished(&mut self.editor, &self.workers, done)
         {
             self.git.refresh_all(&mut self.editor, &self.workers);
+        }
+        self.requests();
+        self.redraw_soon();
+    }
+
+    /// A commit message was written or a commit ran; a commit moves
+    /// `HEAD` and the index, and git rewrites the message file. A commit
+    /// that failed cancels a pending quit, so its message is seen.
+    fn git_commit_done(&mut self, done: CommitDone) {
+        if let Some(committed) = self
+            .git_commit
+            .finished(&mut self.editor, &self.workers, done)
+        {
+            if !committed && self.quitting.take().is_some() {
+                info!("quit cancelled: the commit failed");
+            }
+            self.git.refresh_all(&mut self.editor, &self.workers);
+            self.editor.refresh_git_log();
+            self.check_files();
         }
         self.requests();
         self.redraw_soon();
@@ -750,12 +780,17 @@ impl App {
 
     /// A save finished; git hooks may have moved the index or `HEAD`.
     fn saved(&mut self, done: SaveDone) {
-        if done.result.is_ok() {
+        let committed = done.result.is_ok().then_some(done.document);
+        if committed.is_some() {
             self.git
                 .saved(&mut self.editor, &self.workers, done.document);
         }
         if let Some(next) = self.disk.saved(&mut self.editor, done) {
             self.start_save(next);
+        }
+        if let Some(document) = committed {
+            self.editor.commit_saved(document, Instant::now());
+            self.requests();
         }
         self.redraw_soon();
     }
@@ -1523,6 +1558,9 @@ impl App {
                 request @ (Request::GitStatus { .. } | Request::GitStageFiles { .. }) => {
                     self.git_status.request(&self.workers, request);
                 }
+                request @ (Request::GitCommitMessage { .. } | Request::GitCommit { .. }) => {
+                    self.git_commit.request(&self.workers, request);
+                }
                 request @ (Request::GitLogLoad { .. }
                 | Request::GitLogMore { .. }
                 | Request::GitLogStop { .. }
@@ -1777,12 +1815,15 @@ impl App {
         self.redraw_soon();
     }
 
-    /// Exits for a pending quit once no save runs, unless it is not forced
+    /// Exits for a pending quit once no save or commit runs, unless it is not forced
     /// and documents are still modified, which cancels it.
     fn settle_quit(&mut self, event_loop: &ActiveEventLoop) {
         let Some(force) = self.quitting else {
             return;
         };
+        if self.git_commit.busy() {
+            return;
+        }
         match self.disk.quit_step(&self.editor, force) {
             QuitStep::Wait => {}
             QuitStep::Exit => self.exit(event_loop),

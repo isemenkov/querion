@@ -182,16 +182,8 @@ pub(crate) fn read_status(
     at: &StatusAt,
     glob: Option<&str>,
 ) -> Result<Option<(Repo, Status)>, GitError> {
-    let found = match &at.path {
-        Some(path) => discover(runner, path)?,
-        None => None,
-    };
-    let repo = match found {
-        Some(repo) => repo,
-        None => match discover_in(runner, &at.dir)? {
-            Some(repo) => repo,
-            None => return Ok(None),
-        },
+    let Some(repo) = repo_at(runner, at)? else {
+        return Ok(None);
     };
     let env = if glob.is_some() {
         glyph_git::GLOB_ENV
@@ -202,6 +194,22 @@ pub(crate) fn read_status(
     let status = glyph_git::parse_status(&out)
         .ok_or_else(|| GitError::Failed("git status gave unreadable output".to_owned()))?;
     Ok(Some((repo, status)))
+}
+
+/// The repository holding `at.path`, else the one holding `at.dir`.
+///
+/// # Errors
+///
+/// `git` missing or failing.
+pub(crate) fn repo_at(runner: &Runner, at: &StatusAt) -> Result<Option<Repo>, GitError> {
+    let found = match &at.path {
+        Some(path) => discover(runner, path)?,
+        None => None,
+    };
+    match found {
+        Some(repo) => Ok(Some(repo)),
+        None => discover_in(runner, &at.dir),
+    }
 }
 
 /// Stages or unstages the job's files: those without a text in one call,
