@@ -4,6 +4,19 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-11-15 (untagged)
+
+### Added
+
+- `dashboard-on-last-close` in `config.toml`; `false` keeps the empty
+  scratch after closing the last buffer.
+
+### Changed
+
+- **Breaking:** closing the last open buffer (`:bc`, a tab's middle
+  click, the buffer picker, a commit closing its message) shows the
+  start dashboard instead of an empty scratch.
+
 ## [0.6.1] - 2026-11-15 (untagged)
 
 ### Added

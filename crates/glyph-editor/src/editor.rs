@@ -198,6 +198,7 @@ pub struct Editor {
     /// and version.
     offered: Option<(DocumentId, u64, Range)>,
     auto_pairs: bool,
+    pub(crate) dashboard_on_last_close: bool,
     experiments: Experiments,
     pub(crate) languages: Languages,
     pub(crate) marks: Marks,
@@ -277,6 +278,7 @@ impl Editor {
             primary_selection: true,
             offered: None,
             auto_pairs: true,
+            dashboard_on_last_close: true,
             experiments: Experiments::default(),
             languages: Languages::builtin(),
             marks: Marks::default(),
@@ -1189,18 +1191,46 @@ impl Editor {
         }
     }
 
-    /// Closes the focused view's document; every view showing it shows
-    /// the most recently shown other tab instead, or a new scratch.
+    /// Closes the focused view's document as the user asked; every view
+    /// showing it shows the most recently shown other tab instead, or a
+    /// new scratch, which this window shows under the dashboard unless
+    /// `dashboard-on-last-close` is off.
     ///
     /// # Errors
     ///
     /// `Unsaved` for a modified document without `force`; nothing
     /// changes then.
     pub(crate) fn close_buffer(&mut self, force: bool) -> Result<(), EditorError> {
-        self.close_buffer_of(self.focused_view().document, force)
+        self.close_buffer_by_user(self.focused_view().document, force)
     }
 
     /// `close_buffer` for any open document.
+    ///
+    /// # Errors
+    ///
+    /// As `close_buffer`.
+    pub(crate) fn close_buffer_by_user(
+        &mut self,
+        id: DocumentId,
+        force: bool,
+    ) -> Result<(), EditorError> {
+        if self.close_buffer_of(id, force)? {
+            self.dashboard_after_last_close();
+        }
+        Ok(())
+    }
+
+    /// The dashboard after a user's close left only a new scratch, unless
+    /// `dashboard-on-last-close` is off.
+    pub(crate) fn dashboard_after_last_close(&mut self) {
+        if self.dashboard_on_last_close {
+            self.show_dashboard();
+        }
+    }
+
+    /// Closes the document without the dashboard, for closes the user did
+    /// not ask for. True when no other tab was left, so its views show a
+    /// new scratch.
     ///
     /// # Errors
     ///
@@ -1209,7 +1239,7 @@ impl Editor {
         &mut self,
         id: DocumentId,
         force: bool,
-    ) -> Result<(), EditorError> {
+    ) -> Result<bool, EditorError> {
         if !force && self.documents.get(&id).is_some_and(Document::is_modified) {
             return Err(EditorError::Unsaved);
         }
@@ -1218,6 +1248,7 @@ impl Editor {
             .into_iter()
             .filter(|&tab| tab != id)
             .max_by_key(|tab| (self.documents[tab].shown, std::cmp::Reverse(*tab)));
+        let to_scratch = next.is_none();
         let next = next.unwrap_or_else(|| self.open_document(Rope::new(), None));
         self.seal_focused();
         let on: Vec<ViewId> = self
@@ -1242,7 +1273,7 @@ impl Editor {
         }
         self.window.pending.clear();
         self.remove_document(id);
-        Ok(())
+        Ok(to_scratch)
     }
 
     /// Records that `revision` of the document is the text on disk now.
@@ -2878,6 +2909,11 @@ impl Editor {
     /// Whether typing pairs brackets and quotes in insert mode.
     pub const fn set_auto_pairs(&mut self, on: bool) {
         self.auto_pairs = on;
+    }
+
+    /// Whether closing the last open document shows the dashboard.
+    pub const fn set_dashboard_on_last_close(&mut self, on: bool) {
+        self.dashboard_on_last_close = on;
     }
 
     /// The experimental features that are on.

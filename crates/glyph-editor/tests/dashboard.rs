@@ -508,3 +508,126 @@ fn a_restored_file_opening_shows_no_dashboard() {
     assert!(editor.dashboard().is_none());
     assert!(!editor.is_restoring());
 }
+
+fn bc(editor: &mut Editor, line: &str) -> Result<(), EditorError> {
+    editor.run_typed(line, Instant::now())
+}
+
+#[test]
+fn closing_the_last_file_shows_it_over_an_empty_scratch() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "a\n");
+    keys(&mut editor, ": b c ret");
+    assert!(editor.dashboard().is_some());
+    assert_eq!(editor.mode(), Mode::Normal);
+    assert_eq!(editor.documents().count(), 1);
+    assert_eq!(editor.focused_document().text().to_string(), "");
+    assert_eq!(editor.focused_document().path(), None);
+    keys(&mut editor, "j");
+    assert!(editor.dashboard().is_some());
+    keys(&mut editor, "esc");
+    assert!(editor.dashboard().is_none());
+    keys(&mut editor, "i x");
+    assert_eq!(editor.focused_document().text().to_string(), "x");
+}
+
+#[test]
+fn closing_a_file_with_another_tab_shows_that_tab() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "a\n");
+    open(&mut editor, "/w/b.rs", "b\n");
+    keys(&mut editor, ": b c ret");
+    assert!(editor.dashboard().is_none());
+    assert_eq!(editor.focused_document().path(), Some(Path::new("/w/a.rs")));
+}
+
+#[test]
+fn a_forced_close_of_the_last_modified_file_shows_it_and_a_plain_one_refuses() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "a\n");
+    keys(&mut editor, "i x esc");
+    let document = editor.focused_view().document();
+    assert_eq!(bc(&mut editor, "bc"), Err(EditorError::Unsaved));
+    assert!(editor.dashboard().is_none());
+    assert_eq!(editor.focused_view().document(), document);
+    assert_eq!(bc(&mut editor, "bc!"), Ok(()));
+    assert!(editor.dashboard().is_some());
+    assert!(editor.document(document).is_err());
+}
+
+#[test]
+fn closing_the_only_scratch_shows_it_again_and_again() {
+    let mut editor = editor();
+    assert_eq!(bc(&mut editor, "bc"), Ok(()));
+    assert!(editor.dashboard().is_some());
+    assert_eq!(bc(&mut editor, "bc"), Ok(()));
+    assert!(editor.dashboard().is_some());
+    assert_eq!(editor.documents().count(), 1);
+}
+
+#[test]
+fn closing_the_last_file_over_splits_keeps_the_layout() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "a\n");
+    editor
+        .split_view(Axis::Vertical)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let layout = editor.layout().clone();
+    keys(&mut editor, ": b c ret");
+    assert!(editor.dashboard().is_some());
+    assert_eq!(editor.layout(), &layout);
+    let scratch = editor.focused_view().document();
+    assert!(editor.views().all(|(_, view)| view.document() == scratch));
+    keys(&mut editor, "esc");
+    assert!(editor.dashboard().is_none());
+    assert_eq!(editor.layout(), &layout);
+}
+
+#[test]
+fn a_middle_click_on_the_last_tab_shows_it() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "a\n");
+    let document = editor.focused_view().document();
+    assert_eq!(editor.close_tab(document), Ok(true));
+    assert!(editor.dashboard().is_some());
+    editor.settle_dashboard();
+    assert!(editor.dashboard().is_some());
+}
+
+#[test]
+fn turned_off_every_close_leaves_the_bare_scratch() {
+    let mut editor = editor();
+    editor.set_dashboard_on_last_close(false);
+    open(&mut editor, "/w/a.rs", "a\n");
+    keys(&mut editor, ": b c ret");
+    assert!(editor.dashboard().is_none());
+    assert_eq!(editor.documents().count(), 1);
+    assert_eq!(bc(&mut editor, "bc"), Ok(()));
+    assert!(editor.dashboard().is_none());
+    open(&mut editor, "/w/a.rs", "a\n");
+    keys(&mut editor, "i x esc");
+    assert_eq!(bc(&mut editor, "bc!"), Ok(()));
+    assert!(editor.dashboard().is_none());
+    open(&mut editor, "/w/a.rs", "a\n");
+    let document = editor.focused_view().document();
+    assert_eq!(editor.close_tab(document), Ok(true));
+    assert!(editor.dashboard().is_none());
+    open(&mut editor, "/w/a.rs", "a\n");
+    keys(&mut editor, "space b A-d");
+    assert!(editor.dashboard().is_none());
+    assert!(editor.picker().is_some());
+}
+
+#[test]
+fn closing_the_last_buffer_in_the_picker_closes_it_for_the_dashboard() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "a\n");
+    open(&mut editor, "/w/b.rs", "b\n");
+    keys(&mut editor, "space b A-d");
+    assert!(editor.picker().is_some());
+    assert!(editor.dashboard().is_none());
+    keys(&mut editor, "A-d");
+    assert!(editor.picker().is_none());
+    assert!(editor.dashboard().is_some());
+    assert_eq!(editor.documents().count(), 1);
+}

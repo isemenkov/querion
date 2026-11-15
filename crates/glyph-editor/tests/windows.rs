@@ -99,6 +99,21 @@ fn edits_and_undo_are_shared_and_modes_are_not() {
 }
 
 #[test]
+fn closing_the_last_buffer_shows_the_dashboard_in_that_window_only() {
+    let mut editor = editor();
+    let (first, window) = second(&mut editor);
+    keys(&mut editor, "i");
+    activate(&mut editor, first);
+    keys(&mut editor, ": b c ret : b c ret");
+    assert!(editor.dashboard().is_some());
+    let scratch = editor.focused_view().document();
+    activate(&mut editor, window);
+    assert!(editor.dashboard().is_none());
+    assert_eq!(editor.mode(), Mode::Insert);
+    assert_eq!(editor.focused_view().document(), scratch);
+}
+
+#[test]
 fn activating_another_window_seals_the_typing_left() {
     let mut editor = editor();
     let (first, window) = second(&mut editor);

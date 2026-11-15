@@ -237,11 +237,14 @@ impl Editor {
                     .as_ref()
                     .and_then(|message| message.document)
                     .filter(|&id| self.documents.contains_key(&id));
-                let closed = document.is_none_or(|id| self.close_buffer_of(id, false).is_ok());
-                if closed {
+                let closed = document.map_or(Ok(false), |id| self.close_buffer_of(id, false));
+                if closed.is_ok() {
                     self.git_commit.message = None;
                 }
                 self.set_message(format!("committed {hash} {subject}"));
+                if closed == Ok(true) {
+                    self.dashboard_after_last_close();
+                }
             }
             CommitOutcome::Empty => self.set_message("empty message, not committed"),
             CommitOutcome::Conflicted(path) => self.set_message(format!(

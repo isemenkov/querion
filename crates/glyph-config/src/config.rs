@@ -536,6 +536,9 @@ pub struct Config {
     /// Whether a start without a file brings back the project's last
     /// layout.
     pub restore_session: bool,
+    /// Whether closing the last open document shows the dashboard
+    /// instead of an empty scratch.
+    pub dashboard_on_last_close: bool,
     /// Whether saving formats the document first; a language's own
     /// `auto-format` wins.
     pub auto_format: bool,
@@ -570,6 +573,7 @@ impl Config {
             completion_trigger_len: 2,
             completion_delay: 250,
             restore_session: true,
+            dashboard_on_last_close: true,
             auto_format: false,
             line_numbers: LineNumbers::Absolute,
             tab_bar: TabBar::Multiple,
@@ -606,6 +610,7 @@ pub struct UserConfig {
     pub completion_trigger_len: Option<TriggerLen>,
     pub completion_delay: Option<CompletionDelay>,
     pub restore_session: Option<bool>,
+    pub dashboard_on_last_close: Option<bool>,
     pub auto_format: Option<bool>,
     pub line_numbers: Option<LineNumbers>,
     pub tab_bar: Option<TabBar>,
@@ -806,6 +811,9 @@ impl UserConfig {
                 .completion_delay
                 .map_or(below.completion_delay, CompletionDelay::get),
             restore_session: self.restore_session.unwrap_or(below.restore_session),
+            dashboard_on_last_close: self
+                .dashboard_on_last_close
+                .unwrap_or(below.dashboard_on_last_close),
             auto_format: self.auto_format.unwrap_or(below.auto_format),
             line_numbers: self.line_numbers.unwrap_or(below.line_numbers),
             tab_bar: self.tab_bar.unwrap_or(below.tab_bar),
@@ -888,7 +896,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -1063,6 +1071,7 @@ mod tests {
         assert!(config.primary_selection);
         assert!(config.auto_pairs);
         assert!(config.restore_session);
+        assert!(config.dashboard_on_last_close);
         assert_eq!(config.line_numbers, LineNumbers::Absolute);
         assert_eq!(config.tab_bar, TabBar::Multiple);
         assert_eq!(config.theme, "catppuccin-mocha");
@@ -1560,6 +1569,23 @@ mod tests {
             parse("icons = 1\n"),
             Err(format!(
                 "{FILE}:1: icons: invalid type: integer `1`, expected a boolean"
+            ))
+        );
+    }
+
+    #[test]
+    fn dashboard_on_last_close_can_be_turned_off() {
+        for (text, on) in [("false", false), ("true", true)] {
+            let user = parse(&format!("dashboard-on-last-close = {text}\n"));
+            assert_eq!(
+                user.map(|user| user.apply(&Config::defaults()).dashboard_on_last_close),
+                Ok(on)
+            );
+        }
+        assert_eq!(
+            parse("dashboard-on-last-close = \"no\"\n"),
+            Err(format!(
+                "{FILE}:1: dashboard-on-last-close: invalid type: string \"no\", expected a boolean"
             ))
         );
     }

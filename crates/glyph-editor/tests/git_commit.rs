@@ -177,6 +177,22 @@ fn a_commit_closes_the_message_and_says_what_it_made() {
 }
 
 #[test]
+fn a_commit_closing_the_last_document_shows_the_dashboard() {
+    let mut editor = editor();
+    let message = opened(&mut editor, "git_commit");
+    assert_eq!(editor.documents().count(), 1);
+    editor.commit_saved(message, Instant::now());
+    editor.git_committed(CommitOutcome::Committed {
+        hash: "abc1234".to_owned(),
+        subject: "Fix it".to_owned(),
+    });
+    assert!(editor.dashboard().is_some());
+    editor.settle_dashboard();
+    assert!(editor.dashboard().is_some());
+    assert_eq!(editor.message(), Some("committed abc1234 Fix it"));
+}
+
+#[test]
 fn a_failed_commit_keeps_the_message_open() {
     let mut editor = editor();
     let message = opened(&mut editor, "git_commit");

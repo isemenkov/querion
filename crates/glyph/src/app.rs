@@ -385,6 +385,7 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
 fn apply_settings(editor: &mut Editor, config: &Config) {
     editor.set_primary_selection(config.primary_selection);
     editor.set_auto_pairs(config.auto_pairs);
+    editor.set_dashboard_on_last_close(config.dashboard_on_last_close);
     editor.set_auto_format(config.auto_format);
     editor.set_picker_preview(config.picker_preview);
     editor.set_panel_settings(panel_settings(config));

@@ -1026,12 +1026,13 @@ impl Editor {
         match id {
             ActionId::CloseBuffer => {
                 let mut kept = 0;
+                let mut to_scratch = false;
                 for target in targets {
                     let Target::Document(document) = target else {
                         continue;
                     };
                     match self.close_buffer_of(*document, false) {
-                        Ok(()) => {}
+                        Ok(scratch) => to_scratch |= scratch,
                         Err(EditorError::Unsaved) => kept += 1,
                         Err(err) => self.set_message(err.to_string()),
                     }
@@ -1040,6 +1041,10 @@ impl Editor {
                     0 => {}
                     1 => self.set_message("1 buffer has unsaved changes"),
                     n => self.set_message(format!("{n} buffers have unsaved changes")),
+                }
+                if to_scratch && self.dashboard_on_last_close {
+                    self.close_picker();
+                    self.dashboard_after_last_close();
                 }
             }
             ActionId::SaveBuffer => {

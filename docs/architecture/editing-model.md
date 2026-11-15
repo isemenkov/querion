@@ -206,7 +206,15 @@ from the focused view's, wrapping, through `show` with a jump pushed
 as the buffer picker does. `buffer_close` (`:bc`) closes the focused
 view's document; every view showing it shows the most recently shown
 other tab instead (a new scratch when there is none), and spots on it
-close as with any closed document ([jumps](#jumps-and-marks)).
+close as with any closed document ([jumps](#jumps-and-marks)). When a
+close the user asked for (`:bc` / `:bc!`, `buffer_close`, a middle
+click on a tab, the buffer picker's close, a commit closing its
+message) leaves only that new scratch, the window that ran it shows
+the [dashboard](#dashboard) over it unless `dashboard-on-last-close`
+is `false` (change
+[116](../plans/changes/116-dashboard-on-last-close.md)); other linked
+windows stay on the plain scratch. Closes nobody asked for (a
+replaced preview, a closed window's preview) never show it.
 `Editor::marks_on(document, lines)` gives the marks whose primary
 cursor is on those lines, one per line, `a`–`z` before `A`–`Z`, for
 the gutter. Open documents no view shows are not kept in the
@@ -1196,7 +1204,9 @@ their code hiding it; this avoids that.
   label, the keys that run it elsewhere and a `DashboardAction`: a
   palette `Run`, a project root or `NewFile`.
 - `show_dashboard` (the binary at start, the `dashboard` command, bound
-  by no default key, and a restore whose every file failed) leaves select or
+  by no default key, a restore whose every file failed, and a close of
+  the last open document, change
+  [116](../plans/changes/116-dashboard-on-last-close.md)) leaves select or
   insert mode for normal, closes the popups and builds the rows:
   `f` Find file (`file_picker`), `e` File explorer
   (`file_explorer`, change

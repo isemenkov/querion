@@ -588,6 +588,7 @@ fn a_closed_file_previews_as_one_preview_document() {
     let c = open(&mut editor, "/t/c.txt", "sea\none\ntwo\n");
     assert_eq!(editor.preview_document(), Some(c));
     assert!(editor.document(b).is_err());
+    assert!(editor.dashboard().is_none());
     keys(&mut editor, "ret");
     assert_eq!(editor.preview_document(), None);
     assert!(editor.document(c).is_ok());

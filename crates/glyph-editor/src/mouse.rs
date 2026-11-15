@@ -460,7 +460,7 @@ impl Editor {
             return Ok(false);
         }
         self.clear_message();
-        self.close_buffer_of(document, false)?;
+        self.close_buffer_by_user(document, false)?;
         Ok(true)
     }
 
