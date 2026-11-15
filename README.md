@@ -63,6 +63,7 @@ Full scope: [docs/architecture/scope.md](docs/architecture/scope.md).
   primary; a single cursor is a list of one.
 
 Details: [docs/architecture/editing-model.md](docs/architecture/editing-model.md).
+Every key: [docs/keymap.md](docs/keymap.md).
 
 ## Design
 

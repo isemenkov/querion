@@ -372,8 +372,14 @@ u = ""
   only what differs from normal mode: select mode uses the normal-mode
   bindings with the `[select]` entries over them, and `""` there
   unbinds an inherited key in select mode alone
-  ([editing-model.md](editing-model.md#keymap)). Per-language and
-  minor-mode layers come with the first feature that needs one.
+  ([editing-model.md](editing-model.md#keymap)). `git-log` (change
+  [114](../plans/changes/114-keymap-redesign.md)) holds the keys of
+  the git log: looked up first while the focused view shows the log in
+  normal or select mode, any command, the digit and `"` checks of
+  normal mode; keys it leaves unbound reach that mode's bindings. An
+  unknown table is `no mode named <name>, use normal, select, insert,
+  panel or git-log`. Per-language and other minor-mode layers come
+  with the first feature that needs one.
 - `keymap::parse(source, path) -> Result<KeymapFile, Vec<ConfigError>>`
   walks `toml::de::DeTable`, whose keys and values carry byte spans,
   so every binding and mode table keeps file and line (`Location`). A
@@ -401,12 +407,16 @@ u = ""
   so the Ctrl key can stay down; since change 080 `C-w >` / `C-w +`
   grow and `C-w <` / `C-w -` shrink the focused or last focused dock,
   `space [`, `space ]` and `space -` toggle the left, right and bottom
-  docks, `space d` and `space l` show Problems and Locations, `] q` /
-  `[ q` step through the locations, and `[panel]` binds `j`/`down`,
-  `k`/`up`, `g g`/`home`, `G`/`end`, `C-d`/`pagedown`,
+  docks, `space d` and `space l` show Problems and Locations, `] l` /
+  `[ l` (`] q` / `[ q` until change
+  [114](../plans/changes/114-keymap-redesign.md)) step through the
+  locations, and `[panel]` binds `j`/`down`/`C-n`,
+  `k`/`up`/`C-p`, `g g`/`home`, `G`/`end`, `C-d`/`pagedown`,
   `C-u`/`pageup`, `l`/`right` (expand), `h`/`left` (collapse), `ret`
   (open), `/` (filter), `tab`/`S-tab` (next and previous panel), `q`
-  (hide the dock) and `esc` (back to the view).
+  (hide the dock) and `esc` (back to the view). Every default key is
+  listed in [keymap.md](../keymap.md), which a test keeps equal to
+  this file.
 - `glyph-config` does not know the registry or `Mode`. `glyph-editor`'s
   `Keymap::resolve(defaults, user, &Registry)` merges, maps mode names
   to `Mode` and checks every command name; unknown ones are reported

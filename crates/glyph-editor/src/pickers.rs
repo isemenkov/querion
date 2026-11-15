@@ -272,6 +272,12 @@ impl Editor {
         for (keys, name) in self.keymap.bindings(self.mode) {
             bound.entry(name).or_default().push(keys.to_string());
         }
+        for (keys, name) in self.keymap.git_log_bindings() {
+            bound
+                .entry(name)
+                .or_default()
+                .push(format!("{keys} (git log)"));
+        }
         let row = |name: String, entry: CommandEntry| {
             Item::new(
                 [

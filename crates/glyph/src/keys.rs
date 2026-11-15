@@ -229,6 +229,18 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_space_is_a_ctrl_character() {
+        let named = press(
+            &wk::Key::Named(NamedKey::Space),
+            at(Code::Space),
+            Some("\0"),
+            CTRL,
+        );
+        assert_eq!(named.map(|p| p.key), key("C-space"));
+        assert_eq!(mapped(&ch(" "), at(Code::Space), CTRL), key("C-space"));
+    }
+
+    #[test]
     fn ctrl_keeps_the_key_and_the_text() {
         let pressed = press(&ch("a"), at(Code::KeyA), Some("a"), CTRL);
         assert_eq!(pressed.as_ref().map(|p| p.key), key("C-a"));

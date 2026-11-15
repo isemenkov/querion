@@ -1,0 +1,464 @@
+# Keymap
+
+Every key Glyph binds by default. The tables under a `[table]` heading
+are the default `keymap.toml` tables, and a test checks they list
+exactly its bindings; the fixed keys after them belong to pickers,
+the explorer, popups and prompts and cannot be changed.
+
+Keys are written in [key notation](architecture/config.md#key-notation):
+`C-` is Ctrl, `A-` Alt, `S-` Shift on a named key, and keys separated
+by spaces are pressed one after another (`space g c`).
+
+## Design rules
+
+1. **One job per prefix.** `space` opens pickers and runs
+   project-wide actions, `space g` is git, `g` goes to, `]` / `[` go
+   to the next / previous thing, `m` selects by structure, `C-w`
+   works on views and docks.
+2. **A bracket letter names a kind** and matches its picker where one
+   exists: `d` diagnostics (`space d`), `g` changes (`space g g`), `l`
+   locations (`space l`), `b` tabs (`space b`), `x` conflicts, `p`
+   paragraphs. Upper case goes to the first or last one.
+3. **Shift is the stronger or reverse form** of the same letter: `c`
+   commit / `C` amend, `p` pull / `P` push, `b` switch / `B` create.
+4. **Every built-in command has a key**, `insert_register` aside (it
+   runs from `C-r` in insert mode). Repository writes sit behind the
+   three-key `space g` prefix, so no single key writes; `git_abort`
+   still asks first.
+5. **Lists move the same way.** Every list takes `up` / `down`,
+   `C-p` / `C-n`, and lists without a text input also `k` / `j`;
+   `esc` leaves, `ret` acts.
+
+The core editing letters (`h j k l`, `w b e`, `f t`, `d c y p`,
+`u U`, `i a o`, `/ ? n N`, `x`, `v`, `%`, `;`) stay where Vim, Helix
+and Kakoune users expect them.
+
+## Counts and registers
+
+Not in `keymap.toml`; no binding may start with them.
+
+| Keys | What it does |
+|---|---|
+| `1`–`9`, then `0`–`9` | Normal and select mode: a count for the next command (`3 j`) |
+| `"` then a register name | Normal and select mode: the register for the next command (`"a y`) |
+| `C-r` then a register name | Insert mode: insert that register (`insert_register`) |
+
+## Normal mode (`[normal]`)
+
+### Move
+
+| Keys | Command | What it does |
+|---|---|---|
+| `h`, `left` | `move_char_left` | Move each cursor one grapheme left within its line |
+| `j`, `down` | `move_line_down` | Move each cursor one line down |
+| `k`, `up` | `move_line_up` | Move each cursor one line up |
+| `l`, `right` | `move_char_right` | Move each cursor one grapheme right within its line |
+| `home`, `g h` | `goto_line_start` | Move each cursor to the start of its line |
+| `end`, `g l` | `goto_line_end` | Move each cursor to the end of its line's content |
+| `w` | `move_next_word_start` | Select to the start of the next word |
+| `b` | `move_prev_word_start` | Select back to the start of the previous word |
+| `e` | `move_next_word_end` | Select to the end of the next word |
+| `W` | `move_next_long_word_start` | Select to the start of the next WORD (words and punctuation joined) |
+| `B` | `move_prev_long_word_start` | Select back to the start of the previous WORD |
+| `E` | `move_next_long_word_end` | Select to the end of the next WORD |
+| `f` | `find_next_char` | Select to the next occurrence of the character typed next |
+| `t` | `till_next_char` | Select up to before the next occurrence of the character typed next |
+| `F` | `find_prev_char` | Select back to the previous occurrence of the character typed next |
+| `T` | `till_prev_char` | Select back to after the previous occurrence of the character typed next |
+
+### Go to (`g`)
+
+| Keys | Command | What it does |
+|---|---|---|
+| `g g` | `goto_file_start` | Go to the first line, or to line count |
+| `G` | `goto_line` | Go to line count, or to the last line |
+| `g e` | `goto_last_line` | Go to the last line |
+| `g n` | `buffer_next` | Show the next tab's document, or count tabs on |
+| `g p` | `buffer_previous` | Show the previous tab's document, or count tabs back |
+| `g d` | `goto_definition` | Go to the definition of the symbol under the cursor; several open a picker |
+| `g D` | `goto_declaration` | Go to the declaration of the symbol under the cursor |
+| `g y` | `goto_type_definition` | Go to the definition of the type of the symbol under the cursor |
+| `g i` | `goto_implementation` | Go to the implementations of the symbol under the cursor |
+| `g r` | `goto_references` | Pick from the references to the symbol under the cursor |
+
+### Next and previous (`]` / `[`)
+
+| Keys | Command | What it does |
+|---|---|---|
+| `] p` | `goto_next_paragraph` | Select to the start of the next paragraph |
+| `[ p` | `goto_prev_paragraph` | Select back to the start of the paragraph |
+| `] d` | `goto_next_diagnostic` | Select the next diagnostic, wrapping at the end |
+| `[ d` | `goto_prev_diagnostic` | Select the previous diagnostic, wrapping at the start |
+| `] g` | `goto_next_change` | Move each cursor to the start of the next changed hunk |
+| `[ g` | `goto_prev_change` | Move each cursor to the start of the previous changed hunk |
+| `] G` | `goto_last_change` | Move the cursor to the start of the last changed hunk |
+| `[ G` | `goto_first_change` | Move the cursor to the start of the first changed hunk |
+| `] x` | `git_conflict_next` | Move each cursor to the start of the next merge conflict |
+| `[ x` | `git_conflict_prev` | Move each cursor to the start of the previous merge conflict |
+| `] l` | `next_location` | Go to the next kept location, wrapping |
+| `[ l` | `prev_location` | Go to the previous kept location, wrapping |
+| `] b` | `buffer_next` | Show the next tab's document, or count tabs on |
+| `[ b` | `buffer_previous` | Show the previous tab's document, or count tabs back |
+
+### Select by structure (`m`)
+
+| Keys | Command | What it does |
+|---|---|---|
+| `m m` | `match_brackets` | Go to the bracket matching the one under the cursor |
+| `m i` | `select_textobject_inner` | Select inside the text object of the character typed next |
+| `m a` | `select_textobject_around` | Select the text object of the character typed next, with its delimiters or spacing |
+| `m s` | `surround_add` | Wrap each selection in the pair of the character typed next |
+| `m d` | `surround_delete` | Delete the pair of the character typed next around each selection |
+| `m r` | `surround_replace` | Replace the pair of the character typed first with the pair of the one typed second |
+| `m g` | `git_select_hunk` | Select the lines of the changed hunks each selection touches |
+| `A-o`, `A-up` | `expand_selection` | Grow each selection to the syntax node around it |
+| `A-i`, `A-down` | `shrink_selection` | Shrink each selection back to where expanding started |
+
+### Selections
+
+| Keys | Command | What it does |
+|---|---|---|
+| `x` | `extend_line_below` | Select each cursor's whole line; again, extend by a line |
+| `%` | `select_all` | Select the whole text |
+| `v` | `select_mode` | Enter select mode, where motions extend each selection |
+| `;` | `collapse_selection` | Make each selection the block at its cursor |
+| `A-;` | `flip_selections` | Swap the anchor and the cursor of each selection |
+| `,` | `keep_primary_selection` | Drop every selection but the primary one |
+| `A-,` | `remove_primary_selection` | Drop the primary selection; the next one becomes primary |
+| `)` | `rotate_selections_forward` | Make the next selection primary |
+| `(` | `rotate_selections_backward` | Make the previous selection primary |
+| `C` | `copy_selection_on_next_line` | Add a copy of each selection on the next line it fits |
+| `A-C` | `copy_selection_on_prev_line` | Add a copy of each selection on the previous line it fits |
+| `A-s` | `split_selection_on_newline` | Split each selection into one per line |
+| `s` | `select_regex` | Select the matches of a regex inside each selection |
+| `S` | `split_selection` | Split each selection on the matches of a regex |
+| `K` | `keep_selections` | Keep the selections that match a regex |
+| `A-K` | `remove_selections` | Drop the selections that match a regex |
+
+### Edit
+
+| Keys | Command | What it does |
+|---|---|---|
+| `i` | `insert_mode` | Insert before each selection |
+| `a` | `append_mode` | Insert after each selection |
+| `o` | `open_below` | Open an indented line below each cursor and insert there |
+| `d` | `delete_selection` | Delete each selection |
+| `A-d` | `delete_selection_noyank` | Delete each selection without yanking it |
+| `c` | `change_selection` | Delete each selection and insert in its place |
+| `A-c` | `change_selection_noyank` | Delete each selection without yanking it and insert in its place |
+| `y` | `yank` | Copy each selection into the register |
+| `p` | `paste_after` | Paste the register after each selection |
+| `P` | `paste_before` | Paste the register before each selection |
+| `R` | `replace_with_yanked` | Replace each selection with the register |
+| `=` | `format_selections` | Format each selected range through the language server |
+| `u` | `undo` | Undo the last change |
+| `U` | `redo` | Redo the last undone change |
+| `esc` | `normal_mode` | Return to normal mode |
+
+### Search
+
+| Keys | Command | What it does |
+|---|---|---|
+| `/` | `search` | Search for a regex after the selection |
+| `?` | `rsearch` | Search for a regex before the selection |
+| `n` | `search_next` | Select the next match of the last search; in select mode add it |
+| `N` | `search_prev` | Select the previous match of the last search; in select mode add it |
+| `*` | `search_selection_detect_word_boundaries` | Search for the selected texts, as whole words where they are words |
+| `A-*` | `search_selection` | Search for the selected texts |
+
+### Jumps, marks and files
+
+| Keys | Command | What it does |
+|---|---|---|
+| `C-o` | `jump_backward` | Go back to the place jumped from, or count places back |
+| `C-i`, `tab` | `jump_forward` | Go forward again through the places jumped from |
+| `M` | `set_mark` | Keep the selection under the letter typed next |
+| `'` | `goto_mark` | Go to the selection kept under the letter typed next |
+| `C-s` | `write` | Save the document to its file |
+| `:` | `command_mode` | Read a command in the minibuffer |
+
+### Leader (`space`)
+
+| Keys | Command | What it does |
+|---|---|---|
+| `space f` | `file_picker` | Pick a file under the project root to open |
+| `space b` | `buffer_picker` | Pick an open document to show |
+| `space o` | `project_picker` | Open a recent project in a new Glyph |
+| `space ?` | `command_palette` | Open the command palette |
+| `space j` | `jump_picker` | Pick a place from the jump list |
+| `space J` | `save_selection` | Add the selection to the jump list |
+| `space '` | `marks_picker` | Pick a mark |
+| `space .` | `picker_resume` | Open the last closed picker again with its query, selection and marks |
+| `space /` | `global_search` | Search the text of the files under the project root |
+| `space s` | `symbol_picker` | Pick from the focused file's symbols, shown as its outline |
+| `space S` | `workspace_symbol_picker` | Search the symbols of the workspace through the language server |
+| `space e` | `file_explorer` | Browse the project in the file explorer, where it was left last |
+| `space E` | `file_explorer_in_current_buffer_directory` | Browse the focused document's directory in the file explorer |
+| `space d` | `problems_panel` | Show the problems of the open files |
+| `space l` | `locations_panel` | Show the kept locations |
+| `space k` | `hover` | Show the diagnostics and the language server's documentation under the cursor |
+| `space r` | `rename_symbol` | Rename the symbol under the cursor in every file |
+| `space a` | `code_action` | Pick from the language server's code actions at the selection |
+| `space =` | `format` | Format the whole document with its formatter or language server |
+| `space y` | `yank_to_clipboard` | Copy each selection to the system clipboard |
+| `space Y` | `copy_location` | Copy where each selection is as `path:line` or `path:start-end` |
+| `space p` | `paste_clipboard_after` | Paste the system clipboard after each selection |
+| `space P` | `paste_clipboard_before` | Paste the system clipboard before each selection |
+| `space x` | `buffer_close` | Close the document; its views show another one |
+| `space h` | `dashboard` | Show the start dashboard over the panes |
+| `space [` | `toggle_left_dock` | Show or hide the left dock |
+| `space ]` | `toggle_right_dock` | Show or hide the right dock |
+| `space -` | `toggle_bottom_dock` | Show or hide the bottom dock |
+
+### Git (`space g`)
+
+| Keys | Command | What it does |
+|---|---|---|
+| `space g g` | `git_status` | List the changed files to open, stage and unstage them |
+| `space g l` | `git_log` | Show the git log of the focused document's repository |
+| `space g s` | `git_stage_hunk` | Stage the changed hunks the selections touch |
+| `space g u` | `git_unstage_hunk` | Unstage the changed hunks the selections touch |
+| `space g r` | `git_revert_hunk` | Revert the changed hunks the selections touch (undoable) |
+| `space g d` | `git_diff_toggle` | Show or hide the file's changes in the view |
+| `space g c` | `git_commit` | Open a commit message for the staged changes; saving it commits |
+| `space g C` | `git_commit_amend` | Open the last commit's message to amend it; saving it amends |
+| `space g f` | `git_fetch` | Fetch the branch's remote, or every remote without one |
+| `space g p` | `git_pull` | Pull the branch's upstream, fast-forward only |
+| `space g P` | `git_push` | Push the branch to its upstream; without one, pick a remote |
+| `space g x` | `git_cancel` | Stop the running push, pull or fetch |
+| `space g b` | `git_switch` | Switch to a branch, a remote branch or a tag |
+| `space g B` | `git_branch_create` | Create a branch at HEAD and switch to it |
+| `space g o` | `git_conflict_ours` | Resolve the conflicts the selections touch with our side |
+| `space g t` | `git_conflict_theirs` | Resolve the conflicts the selections touch with their side |
+| `space g O` | `git_conflict_both` | Resolve with our side, then theirs |
+| `space g T` | `git_conflict_both_reverse` | Resolve with their side, then ours |
+| `space g m` | `git_conflict_base` | Resolve the conflicts the selections touch with the merge base |
+| `space g ret` | `git_continue` | Continue the merge, rebase, cherry-pick or revert |
+| `space g A` | `git_abort` | Abort the merge, rebase, cherry-pick or revert, after asking |
+
+### Views and docks (`C-w`)
+
+Each `C-w` letter also works with the second key held with `C-`.
+
+| Keys | Command | What it does |
+|---|---|---|
+| `C-w v`, `C-w C-v` | `vsplit` | Split the view, the new one to the right |
+| `C-w s`, `C-w C-s` | `hsplit` | Split the view, the new one below |
+| `C-w q`, `C-w C-q` | `wclose` | Close the view; the last one stays |
+| `C-w o`, `C-w C-o` | `wonly` | Close every other view |
+| `C-w w`, `C-w C-w` | `rotate_view` | Focus the next view |
+| `C-w h`, `C-w C-h`, `C-w left` | `jump_view_left` | Focus the view, or the dock, to the left |
+| `C-w j`, `C-w C-j`, `C-w down` | `jump_view_down` | Focus the view, or the dock, below |
+| `C-w k`, `C-w C-k`, `C-w up` | `jump_view_up` | Focus the view, or the dock, above |
+| `C-w l`, `C-w C-l`, `C-w right` | `jump_view_right` | Focus the view, or the dock, to the right |
+| `C-w >`, `C-w +` | `grow_dock` | Make the focused or last focused dock bigger |
+| `C-w <`, `C-w -` | `shrink_dock` | Make the focused or last focused dock smaller |
+
+## Select mode (`[select]`)
+
+Every normal-mode key works in select mode too, motions extending the
+selections; `[select]` adds or replaces keys there.
+
+| Keys | Command | What it does |
+|---|---|---|
+| `v` | `normal_mode` | Return to normal mode |
+
+## Insert mode (`[insert]`)
+
+Keys without a binding, `C-` or `A-` type their text.
+
+| Keys | Command | What it does |
+|---|---|---|
+| `esc` | `normal_mode` | Return to normal mode |
+| `backspace` | `delete_char_backward` | Delete the grapheme before each cursor |
+| `del` | `delete_char_forward` | Delete the grapheme after each cursor |
+| `ret` | `insert_newline` | Insert a line break at each cursor and indent the new line |
+| `left` | `move_char_left` | Move each cursor one grapheme left |
+| `down` | `move_line_down` | Move each cursor one line down |
+| `up` | `move_line_up` | Move each cursor one line up |
+| `right` | `move_char_right` | Move each cursor one grapheme right |
+| `home` | `goto_line_start` | Move each cursor to the start of its line |
+| `end` | `goto_line_end` | Move each cursor to the end of its line |
+| `C-space`, `C-x` | `completion` | Ask the language server for completions at the cursor |
+| `C-k` | `signature_help` | Show the signature of the call around the cursor |
+| `C-s` | `write` | Save the document to its file |
+
+## Panels (`[panel]`)
+
+While a panel (problems, locations) has the focus. Keys the table
+leaves free run the normal-mode keys of commands that do not edit
+text, so `space f` and `C-w` work there; no count, no register.
+
+| Keys | Command | What it does |
+|---|---|---|
+| `j`, `down`, `C-n` | `panel_down` | Select the next panel row |
+| `k`, `up`, `C-p` | `panel_up` | Select the previous panel row |
+| `g g`, `home` | `panel_first` | Select the first panel row |
+| `G`, `end` | `panel_last` | Select the last panel row |
+| `C-d`, `pagedown` | `panel_page_down` | Select the panel row a page down |
+| `C-u`, `pageup` | `panel_page_up` | Select the panel row a page up |
+| `l`, `right` | `panel_expand` | Expand the selected group |
+| `h`, `left` | `panel_collapse` | Collapse the selected group, or the selected item's |
+| `ret` | `panel_open` | Go to the selected place, or expand or collapse the group |
+| `/` | `panel_filter` | Filter the panel's rows |
+| `tab` | `panel_next_tab` | Show the dock's next panel |
+| `S-tab` | `panel_prev_tab` | Show the dock's previous panel |
+| `q` | `panel_close` | Hide the panel's dock |
+| `esc` | `panel_leave` | Return to the last focused view |
+
+The panel filter line edits as the `:` line does and takes `down` /
+`C-n`, `up` / `C-p` to move; `ret` keeps the filter, `esc` and `C-c`
+clear it.
+
+## Git log (`[git-log]`)
+
+Looked up first while the focused view shows the git log, in normal
+and select mode; keys it leaves free are the mode's own, so motions,
+search and `space` keys work in the log. A `[git-log]` key hides a
+longer mode key starting with it there (`p` hides a `p x` of yours).
+The command palette shows these keys after the others, marked
+`(git log)`.
+
+| Keys | Command | What it does |
+|---|---|---|
+| `ret` | `git_log_details` | Show the details of the commit under the cursor |
+| `y` | `git_log_copy_hash` | Copy the full hash of the commit under each cursor |
+| `r` | `git_log_refresh` | Load the log again if a branch, tag or HEAD moved |
+| `p` | `git_log_branches` | Pick a branch or tag and go to its commit |
+| `P` | `git_log_filter` | Pick a branch or tag and show only its history |
+| `o` | `git_log_order` | Switch between topological and date order |
+
+`esc` stops a jump that is still loading the commit it goes to.
+
+## Fixed keys
+
+### Pickers
+
+Every key goes to an open picker.
+
+| Keys | What it does |
+|---|---|
+| printable text | Type into the query |
+| `backspace` `del`, `left` `right`, `home` / `C-a`, `end` / `C-e`, `C-u`, `C-w` | Edit the query; `backspace` at the start of a prefixed query goes back to files |
+| `down` / `C-n`, `up` / `C-p` | Next / previous row, wrapping |
+| `pagedown` / `pageup` | A page of rows down / up |
+| `tab` / `S-tab` | Mark the row and move down / up; only move where rows cannot be marked |
+| `A-a` | Mark every row shown, or unmark them all |
+| `C-up` / `C-down` | Older / newer query of this kind |
+| `A-p` | Preview on / off |
+| `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview by a line, by a page |
+| `esc`, `C-c` | Close |
+
+The actions of each kind (`ret` first; with marked rows, an action
+marked *many* applies to all of them):
+
+| Picker | Keys |
+|---|---|
+| Files (`space f`) | `ret` open, `C-v` / `C-s` open in a split right / below (many) |
+| Tabs (`space b`) | `ret` show, `C-v` / `C-s` split, `A-d` close, `A-w` save (many) |
+| Commands (`space ?`) | `ret` run |
+| Jumps (`space j`), marks (`space '`) | `ret` go to, `C-v` / `C-s` split, `C-q` keep in Locations, `A-d` remove / delete |
+| Projects (`space o`) | `ret` open, `A-d` forget |
+| Locations, references | `ret` go to, `C-v` / `C-s` split, `C-q` keep in Locations |
+| Code actions (`space a`) | `ret` apply |
+| Symbols (`space s`, `space S`) | `ret` go to, `C-v` / `C-s` split; outline: `A-h` / `A-l` fold / unfold the symbol, `A-H` / `A-L` fold / unfold all |
+| Project search (`space /`) | `ret` go to, `C-v` / `C-s` split, `C-q` keep in Locations; `A-r` regex, `A-c` case, `A-w` whole word, `A-f` freeze / search again |
+| Git status (`space g g`) | `ret` open, `C-v` / `C-s` split, `A-s` stage, `A-u` unstage (many) |
+| Branches (`space g b`, log `p`, `P`) | `ret` switch / go to / show |
+| Remotes (`space g P` without upstream) | `ret` push |
+| Line, prefixes | `ret` go to / type |
+
+### Explorer
+
+| Keys | What it does |
+|---|---|
+| `j` `down` `C-n`, `k` `up` `C-p` | Next / previous row |
+| `g g` `home`, `G` `end` | First / last row |
+| `C-d` / `C-u`, `pagedown` / `pageup` | Half a page / a page down, up |
+| `l` `right` `ret` | Enter a directory; open a file |
+| `C-v` / `C-s` | Open a file in a split right / below |
+| `h` `left` `backspace` | Up to the parent; out of the deep search |
+| `/` | Filter the rows |
+| `tab` | Deep search on / off |
+| `v`, `A-p` | Preview on / off |
+| `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview |
+| `.` | Hidden and ignored entries on / off |
+| `~` / `-` / `_` | Home / the focused document's directory / the project root |
+| `?` | List these keys in the rows until the next key |
+| `a` | New entry; a name ending in `/` makes a directory |
+| `r` / `R` | Rename, the caret before the extension / at the end |
+| `space`, `A-a` | Mark the row and step; mark every row shown, or none |
+| `y` / `x` | Take the marked rows, else the row, to copy / to move |
+| `p` | Paste what was taken here |
+| `d` | Move the marked rows, else the row, to the trash, after asking |
+| `q`, `esc`, `C-c` | Close; `esc` first leaves a rename, then clears the filter, then the taken entries and marks |
+
+### Dashboard
+
+| Keys | What it does |
+|---|---|
+| `j` `down` `tab` `C-n`, `k` `up` `S-tab` `C-p` | Next / previous row, wrapping |
+| `ret` | Run the selected row |
+| `f` `e` `o` `p` `n` `q`, `1`–`9` | Run that row: find file, explorer, recent projects, palette, new file, quit, a recent project |
+| `esc` | Close |
+
+### Popups
+
+| Keys | What it does |
+|---|---|
+| `C-d` / `C-u` | Hover: scroll half a page down / up; any other key closes it |
+| `down` / `C-n`, `up` / `C-p` | Completion menu: next / previous item |
+| `tab` | Completion menu: insert the item |
+| `ret` | Completion menu: insert the item once one was chosen, else a line break |
+| `A-n` / `A-p` | Signature help: next / previous signature |
+| `esc` | Close the completion menu or signature help |
+
+### The `:` line and other prompts
+
+| Keys | What it does |
+|---|---|
+| `ret` | Run the line, search, rename or answer |
+| `esc`, `C-c` | Close without running |
+| `backspace` / `del` | Delete before / after the cursor; `backspace` on an empty line closes |
+| `left` `right`, `home` / `C-a`, `end` / `C-e` | Move the cursor |
+| `C-u` / `C-w` | Delete to the start / the word before the cursor |
+| `up` / `down` | Older / newer line of the history (`:` and search only) |
+| `tab` / `S-tab` | Complete the command name (`:` only) |
+
+### Questions
+
+| Question | Keys |
+|---|---|
+| Quit with unsaved files | `y` save and quit, `n` quit without saving, `esc` / `C-c` stay |
+| Restore unsaved documents from a crash | `y` restore, `n` discard, `esc` / `C-c` later (the files stay) |
+| A file operation (overwrite, move to trash) | `y` yes, any other key no |
+| Abort the merge, rebase, … | `y` abort, any other key keeps it |
+| Git asks (password, passphrase) | Type the answer, `ret` sends it, `esc` refuses, `C-c` refuses and stops the job |
+
+## Changing keys
+
+Put a `keymap.toml` next to `config.toml` ([config.md](architecture/config.md#keymaptoml)).
+Each table above takes `"keys" = "command"`; your entry replaces the
+default for those keys, and `""` removes one:
+
+```toml
+[normal]
+"space g g" = ""
+"space G" = "git_status"
+
+[git-log]
+d = "git_log_details"
+```
+
+A key cannot both run a command and start a longer sequence in the
+same table. Keys outside the tables above are fixed.
+
+## Not yet a command
+
+Useful keys other editors have that wait for a command first; each
+would be its own change:
+
+- Insert mode: delete the word before the cursor (`C-w`).
+- Replace each selected character with the one typed next (`r`).
+- Toggle line comments.
+- Extend the selection by the line above.

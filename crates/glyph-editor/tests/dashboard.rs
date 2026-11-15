@@ -168,6 +168,8 @@ fn moves_wrap_and_leave_the_text_alone() {
     assert_eq!(selected(&editor), Some(2));
     keys(&mut editor, "S-tab up");
     assert_eq!(selected(&editor), Some(0));
+    keys(&mut editor, "C-n C-n C-p");
+    assert_eq!(selected(&editor), Some(1));
     assert!(editor.dashboard().is_some());
 }
 

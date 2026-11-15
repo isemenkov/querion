@@ -1,11 +1,13 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use glyph_config::Key;
+use glyph_config::keymap;
+use glyph_config::{Key, KeyCode, KeySequence};
 use glyph_core::{Range, Rope, Selection};
 use glyph_editor::{
-    Commit, Editor, EditorError, Invocation, KeyPress, LOG_NAME, LogBatch, LogRow, LogStart,
-    ObjectId, Ref, RefKind, RefsFor, RefsState, Repo, Request, SharedGraph,
+    Commit, Editor, EditorError, FileText, Invocation, KeyPress, Keymap, LOG_NAME, LogBatch,
+    LogRow, LogStart, ObjectId, Place, Ref, RefKind, RefsFor, RefsState, Repo, Request,
+    SharedGraph,
 };
 use glyph_git::{Order, RefEntry};
 
@@ -464,4 +466,92 @@ fn a_wider_view_pads_the_lines_again() {
         .next()
         .map(|line| line.chars().count());
     assert_eq!(first, Some(100));
+}
+
+fn keyed(user: &str) -> Editor {
+    let mut editor = on();
+    let file = keymap::parse(user, std::path::Path::new("/c/keymap.toml"))
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    let keymap = Keymap::resolve(&keymap::defaults(), &file, editor.registry())
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    editor.set_keymap(keymap);
+    editor
+}
+
+fn type_keys(editor: &mut Editor, typed: &str) {
+    let sequence = KeySequence::parse(typed).unwrap_or_else(|err| panic!("{err}"));
+    for key in sequence.keys() {
+        let text = match key.code {
+            KeyCode::Char(c) if key.mods.is_empty() => Some(c.to_string()),
+            _ => None,
+        };
+        let press = KeyPress {
+            key: *key,
+            fallback: None,
+            text,
+        };
+        editor
+            .key(&press, Instant::now())
+            .unwrap_or_else(|err| panic!("{typed}: {err}"));
+    }
+}
+
+fn shows_details(editor: &mut Editor) -> bool {
+    editor
+        .take_requests()
+        .iter()
+        .any(|request| matches!(request, Request::GitLogShow { .. }))
+}
+
+#[test]
+fn the_log_keys_run_there_and_other_keys_reach_the_mode() {
+    let mut editor = keyed("");
+    editor.open_file(
+        PathBuf::from("/r/a.txt"),
+        FileText::new(Rope::from_str("text\n")),
+        Place::Focused,
+    );
+    let (load, graph) = opened(&mut editor);
+    Feed::new(graph).send(&mut editor, load, &chain(3), true);
+    editor.take_requests();
+    type_keys(&mut editor, "y");
+    assert_eq!(editor.message(), Some("copied 0000000"));
+    type_keys(&mut editor, "j");
+    assert_eq!(cursor_line(&editor), 1);
+    type_keys(&mut editor, "ret");
+    assert!(shows_details(&mut editor));
+    type_keys(&mut editor, "v ret");
+    assert!(shows_details(&mut editor));
+    type_keys(&mut editor, "esc");
+    let log = editor.git_log_document();
+    type_keys(&mut editor, "g p");
+    assert_ne!(Some(editor.focused_view().document()), log);
+    type_keys(&mut editor, "ret");
+    assert!(!shows_details(&mut editor));
+}
+
+#[test]
+fn a_user_log_key_replaces_or_unbinds_the_default() {
+    let mut editor = keyed("[git-log]\nret = \"\"\nr = \"git_log_details\"\n");
+    let (load, graph) = opened(&mut editor);
+    Feed::new(graph).send(&mut editor, load, &chain(3), true);
+    editor.take_requests();
+    type_keys(&mut editor, "ret");
+    assert!(!shows_details(&mut editor));
+    type_keys(&mut editor, "r");
+    assert!(shows_details(&mut editor));
+}
+
+#[test]
+fn the_palette_shows_log_keys_after_the_others() {
+    let mut editor = keyed("[normal]\n\"space g z\" = \"git_log_details\"\n");
+    run(&mut editor, "command_palette").unwrap_or_else(|err| panic!("{err}"));
+    let keys = editor.picker().and_then(|picker| {
+        picker
+            .items()
+            .iter()
+            .find(|item| &*item.cells[0].text == "git_log_details")
+            .map(|item| item.cells[1].text.to_string())
+    });
+    assert_eq!(keys.as_deref(), Some("space g z, ret (git log)"));
 }

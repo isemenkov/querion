@@ -4,6 +4,40 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-11-15 (untagged)
+
+### Added
+
+- Every built-in command has a default key. Git sits under
+  `space g`: `c` / `C` commit / amend, `f` fetch, `p` / `P` pull /
+  push, `x` stop the sync, `b` / `B` switch / create a branch, `s` /
+  `u` / `r` stage / unstage / revert hunks, `d` show changes inline,
+  `o` `t` `O` `T` `m` resolve conflicts (ours, theirs, both, both
+  reversed, base), `ret` / `A` continue / abort; `m g` selects hunks.
+- A `[git-log]` keymap table for the git log's own keys, looked up
+  first while the focused view shows the log: `ret` details, `y` copy
+  hash, `r` refresh, `p` / `P` go to / filter by a branch or tag, `o`
+  order. The command palette shows them marked `(git log)`.
+- `] x` / `[ x` next / previous conflict, `] b` / `[ b` next /
+  previous tab, `space x` close the document, `space Y` copy its
+  location, `space =` format the document, `space h` dashboard,
+  `space J` add the selection to the jump list, `C-w` with arrows
+  moves between views.
+- Insert mode: `C-space` asks for completions (`C-x` stays), `C-k`
+  shows the signature.
+- `C-n` / `C-p` move in panels, the panel filter and the dashboard,
+  as in pickers.
+- `docs/keymap.md` lists every default key and the fixed keys of
+  pickers, the explorer, popups and prompts.
+
+### Changed
+
+- **Breaking:** `space g` is the git prefix: the status picker moved
+  from `space g` to `space g g`, the git log from `space G` to
+  `space g l`.
+- **Breaking:** next / previous location moved from `] q` / `[ q` to
+  `] l` / `[ l`, matching `space l`.
+
 ## [0.5.32] - 2026-11-15 (untagged)
 
 ### Added

@@ -492,6 +492,14 @@ impl PanelList {
                 self.step(1);
                 return FilterKey::Done;
             }
+            KeyCode::Char('n') if ctrl => {
+                self.step(1);
+                return FilterKey::Done;
+            }
+            KeyCode::Char('p') if ctrl => {
+                self.step(-1);
+                return FilterKey::Done;
+            }
             KeyCode::Up if plain => {
                 self.step(-1);
                 return FilterKey::Done;

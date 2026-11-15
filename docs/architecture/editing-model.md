@@ -301,8 +301,10 @@ Locations, both in the bottom dock by default.
   across a rebuild, else the nearest row; scrolling keeps it in view
   with one row of margin. The filter (`/`, the prompt's line editing)
   ranks every item with the picker's `rank` over the item text and
-  its file name; a group shows while any of its items match; `ret`
-  keeps it, `esc` clears it.
+  its file name; a group shows while any of its items match; `down` /
+  `C-n` and `up` / `C-p` move while it is typed (`C-n` / `C-p` since
+  change [114](../plans/changes/114-keymap-redesign.md)); `ret` keeps
+  it, `esc` clears it.
 - **Preview.** Moving the selection shows its place in the last view,
   focus kept and no jump pushed; `ret` goes there for real: a jump from
   where the view was before the preview, the view focused.
@@ -330,8 +332,8 @@ Locations, both in the bottom dock by default.
   The panel takes the picker's title (`References`), the tab the item
   count. Places in open documents map through every edit as jump
   entries do; in a closed file they keep line and column and the line
-  text they were sent with. `next_location` / `prev_location` (`] q` /
-  `[ q`) select and go to the next or previous item, wrapping, a jump
+  text they were sent with. `next_location` / `prev_location` (`] l` /
+  `[ l`, `] q` / `[ q` until change 114) select and go to the next or previous item, wrapping, a jump
   pushed, `location 3 of 12`; `no locations` when empty. Not saved in
   the session.
 - **Keys.** The `[panel]` keymap table ([keymap](#keymap)); unbound
@@ -1095,37 +1097,15 @@ left out of completion and the palette). Current: none.
 
 Experiments until change
 [112](../plans/changes/112-git-explorer-symbols-core.md), core since,
-named as Helix names the same command, else without `exp_`. Bound by
-default (normal mode, as Helix where it has the command):
-
-| Keys | Command |
-|---|---|
-| `space e` | `file_explorer` ([explorer](#explorer)) |
-| `space E` | `file_explorer_in_current_buffer_directory` |
-| `space s` | `symbol_picker` ([pickers](#pickers)) |
-| `space S` | `workspace_symbol_picker` |
-| `space g` | `git_status` ([git.md](git.md#status-picker)) |
-| `space G` | `git_log` ([git log](#git-log)) |
-| `] g` / `[ g` | `goto_next_change` / `goto_prev_change` ([git.md](git.md#hunk-commands)) |
-| `] G` / `[ G` | `goto_last_change` / `goto_first_change` |
-
-Built-in commands without a default key, from the palette, `:` or
-`keymap.toml`, so no key writes to a repository by accident:
-`:explorer-move`, `:explorer-copy`, `:explorer-delete`,
-`:explorer-new` ([files.md](files.md#file-operations));
-`git_log_refresh`, `git_log_branches`, `git_log_filter`,
-`git_log_details`, `git_log_copy_hash`, `git_log_order` (the log's
-own keys run them there, [git log](#git-log)); `git_select_hunk`,
-`git_revert_hunk` ([git.md](git.md#hunk-commands)), `git_stage_hunk`,
-`git_unstage_hunk` ([git.md](git.md#staging)), `git_diff_toggle`
-([git.md](git.md#inline-changes)); `:git-add`, `:git-unstage`
-([git.md](git.md#status-picker)); `git_commit`, `git_commit_amend`
-([git.md](git.md#commit)); `git_push`, `git_pull`, `git_fetch`,
-`git_cancel` ([git.md](git.md#push-pull-and-fetch)); `git_switch`,
-`git_branch_create` ([git.md](git.md#branches)); `git_conflict_next`,
-`git_conflict_prev`, `git_conflict_ours`, `git_conflict_theirs`,
-`git_conflict_base`, `git_conflict_both`, `git_conflict_both_reverse`,
-`git_continue`, `git_abort` ([git.md](git.md#conflicts)). A
+named as Helix names the same command, else without `exp_`. Every
+one has a default key since change
+[114](../plans/changes/114-keymap-redesign.md): the explorer and
+symbols under `space`, git under `space g`, the git log's own
+commands in the `[git-log]` layer ([keymap](#keymap)); the keys are
+listed in [keymap.md](../keymap.md). The `:explorer-move`,
+`:explorer-copy`, `:explorer-delete`, `:explorer-new`
+([files.md](files.md#file-operations)), `:git-add` and
+`:git-unstage` ([git.md](git.md#status-picker)) lines have no key. A
 `keymap.toml` binding to an old `exp_` name is a warning (`no command
 named exp_git_status, ignored`) and the rest of the file applies.
 
@@ -1162,8 +1142,9 @@ their code hiding it; this avoids that.
   and roots gone at start left out, `~` for `$HOME`).
 - Keys: `dispatch_key` asks the dashboard after an open picker, prompt
   and popup, before the keymap, and only with no keys pending (so `f`
-  after `space` is still `space f`). `j` / `down` / `tab` and `k` /
-  `up` / `S-tab` move the selection, wrapping; `ret` runs the selected
+  after `space` is still `space f`). `j` / `down` / `tab` / `C-n` and
+  `k` / `up` / `S-tab` / `C-p` move the selection, wrapping (`C-n` /
+  `C-p` since change 114); `ret` runs the selected
   row; a row's key runs it; `esc` closes. Any other key goes to the
   keymap as if the dashboard were not there: `:` and `space f` work,
   a digit with no project row is a count.
@@ -2053,6 +2034,11 @@ search, selections, mouse, scrolling and splits work unchanged.
   the commit under each selection's cursor, one per line, to `+`
   (`copied <hash7>`, `copied N hashes`); `git_log_order` switches
   between topological and date order and loads again.
+- **Keys** (change [114](../plans/changes/114-keymap-redesign.md)):
+  the `[git-log]` layer ([keymap](#keymap)) binds `ret` details, `y`
+  copy hash, `r` refresh, `p` / `P` ref picker to go to / to filter,
+  `o` order; keys that only edit text otherwise, which the read-only
+  log refuses anyway ([keymap.md](../keymap.md#git-log-git-log)).
 - Commands outside an open log say `the git log is not open`, details
   and copying outside its view `not in the git log`.
 
@@ -2184,6 +2170,20 @@ panel`). A text command run by name from a panel (the palette) returns
 focus to the view first. `Keymap::lookup_panel` and `panel_bindings`
 read it; `Keymap::len` does not count it.
 
+**Git log keys** (change
+[114](../plans/changes/114-keymap-redesign.md)). A `[git-log]` table
+binds keys of the git log: while the focused view shows the log
+document in normal or select mode, `Pending::feed` looks the pending
+keys up in it first (`Keymap::lookup_git_log`) and, when it has
+neither a command nor a longer sequence for them, in the mode's map.
+So a `[git-log]` key hides a longer mode binding starting with it
+there, as `[panel]` does; keys it leaves free (`j`, `space f`) keep
+working. Any registered command may be bound; the digit and `"`
+checks apply (`5 is the count prefix in the git log`). The count and
+register prefixes work as in the mode. `git_log_bindings` reads it;
+the palette lists its keys after a command's mode keys, marked
+`(git log)`; `Keymap::len` does not count it.
+
 **Key dispatch** (`glyph_editor::input`, change 016). The `Editor`
 holds the `Keymap` (`set_keymap`) and the pending input, a count, a
 register and keys (`Editor::pending`, shown by the status bar as
@@ -2237,70 +2237,14 @@ that is a prefix of another, so a timeout would disambiguate nothing
 (Helix has none either). Pending keys wait, shown in the status bar,
 until the next key completes or cancels them.
 
-Built-in bindings (`crates/glyph-config/src/default_keymap.toml`); a
-test checks they resolve against `Editor::with_builtin_commands()` and
-that every built-in command but `insert_register` (read by input),
-`save_selection`, `buffer_close`, `signature_help` and `format` has
-one (registry commands also run from the `:` line by name):
-
-| Mode | Keys | Command |
-|---|---|---|
-| normal | `h` `j` `k` `l`, `left` `down` `up` `right` | `move_char_left`, `move_line_down`, `move_line_up`, `move_char_right` |
-| normal | `home`, `g h` / `end`, `g l` | `goto_line_start` / `goto_line_end` |
-| normal | `i` `a` `o` | `insert_mode`, `append_mode`, `open_below` |
-| normal | `d` / `A-d` | `delete_selection` / `delete_selection_noyank` |
-| normal | `c` / `A-c` | `change_selection` / `change_selection_noyank` |
-| normal | `x` / `%` | `extend_line_below` / `select_all` |
-| normal | `v` | `select_mode` |
-| normal | `;` / `A-;` | `collapse_selection` / `flip_selections` |
-| normal | `,` / `A-,` | `keep_primary_selection` / `remove_primary_selection` |
-| normal | `)` / `(` | `rotate_selections_forward` / `rotate_selections_backward` |
-| normal | `C` / `A-C` | `copy_selection_on_next_line` / `copy_selection_on_prev_line` |
-| normal | `A-s` | `split_selection_on_newline` |
-| normal | `R` | `replace_with_yanked` |
-| normal | `w` `b` `e`, `W` `B` `E` | `move_next_word_start`, `move_prev_word_start`, `move_next_word_end` and the `long_word` forms |
-| normal | `f` `t` `F` `T` | `find_next_char`, `till_next_char`, `find_prev_char`, `till_prev_char` |
-| normal | `] p` / `[ p` | `goto_next_paragraph` / `goto_prev_paragraph` |
-| normal | `] d` / `[ d` | `goto_next_diagnostic` / `goto_prev_diagnostic` |
-| normal | `] g` / `[ g`, `] G` / `[ G` | `goto_next_change` / `goto_prev_change`, `goto_last_change` / `goto_first_change` ([git.md](git.md#hunk-commands), change [112](../plans/changes/112-git-explorer-symbols-core.md)) |
-| normal | `g g`, `G`, `g e` | `goto_file_start`, `goto_line`, `goto_last_line` |
-| normal | `m m` | `match_brackets` |
-| normal | `m i` / `m a` | `select_textobject_inner` / `select_textobject_around` |
-| normal | `m s`, `m d`, `m r` | `surround_add`, `surround_delete`, `surround_replace` ([surround](#surround), change [041](../plans/changes/041-surround.md)) |
-| normal | `A-o`, `A-up` / `A-i`, `A-down` | `expand_selection` / `shrink_selection` |
-| normal | `/` `?`, `n` / `N` | `search`, `rsearch`, `search_next` / `search_prev` |
-| normal | `*` / `A-*` | `search_selection_detect_word_boundaries` / `search_selection` |
-| normal | `s` `S`, `K` / `A-K` | `select_regex`, `split_selection`, `keep_selections` / `remove_selections` |
-| normal | `y`, `p` / `P` | `yank`, `paste_after` / `paste_before` |
-| normal | `space y`, `space p` / `space P` | `yank_to_clipboard`, `paste_clipboard_after` / `paste_clipboard_before` |
-| normal | `space f` / `space b` | `file_picker` / `buffer_picker` ([pickers](#pickers), change [037](../plans/changes/037-fuzzy-picker.md)) |
-| normal | `space ?` | `command_palette` ([pickers](#pickers), change [038](../plans/changes/038-command-palette.md)) |
-| normal | `C-o` / `C-i`, `tab` | `jump_backward` / `jump_forward` ([jumps and marks](#jumps-and-marks), change [044](../plans/changes/044-marks-and-jump-list.md)) |
-| normal | `M` / `'` | `set_mark` / `goto_mark` |
-| normal | `space j` / `space '` | `jump_picker` / `marks_picker` |
-| normal | `space o` | `project_picker` ([pickers](#pickers), change [052](../plans/changes/052-recent-projects.md)) |
-| normal | `space .` | `picker_resume` ([pickers](#pickers), change [081](../plans/changes/081-picker-foundation.md)) |
-| normal | `space k` | `hover` ([popups](#popups), change [050](../plans/changes/050-lsp-popups.md)) |
-| normal | `g d` / `g D` / `g y` / `g i` / `g r` | `goto_definition` / `goto_declaration` / `goto_type_definition` / `goto_implementation` / `goto_references` ([navigation](#navigation-and-workspace-edits), change [051](../plans/changes/051-lsp-navigation.md), Helix's keys) |
-| normal | `space r` / `space a` | `rename_symbol` / `code_action` (change 051) |
-| normal | `space e` / `space E` | `file_explorer` / `file_explorer_in_current_buffer_directory` ([explorer](#explorer), change [112](../plans/changes/112-git-explorer-symbols-core.md)) |
-| normal | `space s` / `space S` | `symbol_picker` / `workspace_symbol_picker` ([pickers](#pickers)) |
-| normal | `space g` / `space G` | `git_status` / `git_log` ([git.md](git.md#status-picker), [git log](#git-log)) |
-| normal | `=` | `format_selections` ([formatting](#formatting), change 051) |
-| normal | `g n` / `g p` | `buffer_next` / `buffer_previous` ([tabs](#tabs), change 046, Helix's keys) |
-| normal | `C-w v` / `C-w s` | `vsplit` / `hsplit` ([splits](#splits), change [039](../plans/changes/039-splits.md)); each `C-w` row also with the second key held with `C-` (`C-w C-v`) |
-| normal | `C-w q`, `C-w o`, `C-w w` | `wclose`, `wonly`, `rotate_view` |
-| normal | `C-w h` `j` `k` `l` | `jump_view_left`, `jump_view_down`, `jump_view_up`, `jump_view_right` |
-| normal | `u` / `U` | `undo` / `redo` |
-| normal, insert | `C-s` | `write` |
-| normal | `:` | `command_mode` |
-| normal, insert | `esc` | `normal_mode` |
-| insert | `backspace` / `del` | `delete_char_backward` / `delete_char_forward` |
-| insert | `ret` | `insert_newline` |
-| insert | `left` `down` `up` `right` | `move_char_left`, `move_line_down`, `move_line_up`, `move_char_right` |
-| insert | `home` / `end` | `goto_line_start` / `goto_line_end` |
-| insert | `C-x` | `completion` |
-| select | every normal binding, then `v` | `normal_mode` |
+Built-in bindings: `crates/glyph-config/src/default_keymap.toml`,
+listed with the fixed keys of pickers, the explorer, popups and
+prompts in [keymap.md](../keymap.md) (change
+[114](../plans/changes/114-keymap-redesign.md)). Tests check that the
+built-in tables resolve against `Editor::with_builtin_commands()`,
+that every built-in command but `insert_register` (read by input) has
+a key in one of them, and that `docs/keymap.md` lists exactly their
+bindings (registry commands also run from the `:` line by name).
 
 Motion keys follow Helix; `f` and `t` search past the line end, as in
 Helix, not within the line as in Vim. Line start and end follow Helix (`g h`, `g l`, `home`, `end`), not Vim

@@ -200,8 +200,9 @@ Nothing draws them yet.
 
 Change 062, in `git_diff.rs`, `Scope::Text`; `] g` / `[ g` go to the
 next / previous change and `] G` / `[ G` to the last / first (change
-[112](../plans/changes/112-git-explorer-symbols-core.md), as Helix), the
-rest have no default key. Each works
+[112](../plans/changes/112-git-explorer-symbols-core.md), as Helix);
+since change [114](../plans/changes/114-keymap-redesign.md) `m g`
+selects, `space g r` reverts ([keymap.md](../keymap.md)). Each works
 on the hunks as they stand, moved through edits when a diff is in
 flight; without `Changes` (no base, untracked, not text) each shows
 `not a git file`.
@@ -237,7 +238,8 @@ flight; without `Changes` (no base, untracked, not text) each shows
 Change [066](../plans/changes/066-stage-hunks.md), as Zed does it: the
 index entry is pointed at a new blob holding the text to stage, not
 patched (`git apply --cached`), so no patch context can drift and any
-number of hunks is one blob. `Scope::Text`, no default key.
+number of hunks is one blob. `Scope::Text`; `space g s` stages,
+`space g u` unstages (change 114, [keymap.md](../keymap.md#git-space-g)).
 
 - **`git_stage_hunk`**: the new index text is the index text
   with the lines of every `unstaged` hunk in the block of a hunk the
@@ -278,7 +280,8 @@ number of hunks is one blob. `Scope::Text`, no default key.
 
 Change [067](../plans/changes/067-git-status-picker.md).
 `git_status` (`Scope::Global`, `space g` since change
-[112](../plans/changes/112-git-explorer-symbols-core.md)) reads the
+[112](../plans/changes/112-git-explorer-symbols-core.md), `space g g`
+since change [114](../plans/changes/114-keymap-redesign.md)) reads the
 status of the repository of the focused document, else of the working
 directory (`Request::GitStatus { seq, at, glob }`, a blocking job), and
 opens `PickerKind::GitStatus { root }` over its rows; outside a
@@ -365,8 +368,8 @@ git dir ([watcher](#watcher)).
 Change [068](../plans/changes/068-git-commit.md);
 `git_commit.rs` in `glyph-git` (args, parsing, the template),
 `glyph-editor` (commands, the message document) and the binary (jobs).
-`git_commit` and `git_commit_amend` (`Scope::Global`, no
-default key) ask for the message document of the focused document's
+`git_commit` and `git_commit_amend` (`Scope::Global`, `space g c` /
+`space g C` since change 114) ask for the message document of the focused document's
 repository, else the working directory's
 (`Request::GitCommitMessage { seq, at, amend, open }`, a blocking
 job; only the newest answer, `Editor::git_commit_message`, is taken).
@@ -427,8 +430,8 @@ Change [069](../plans/changes/069-git-sync.md);
 `sync.rs` in `glyph-git` (args, stderr parsing, prompt kinds),
 `git_sync.rs` in `glyph-editor` (commands, questions, the remotes
 picker) and in the binary (jobs), `askpass.rs` in the binary.
-`git_push`, `git_pull`, `git_fetch` (`Scope::Global`, no
-default key) ask for `Request::GitSync { job, command, at, remote,
+`git_push`, `git_pull`, `git_fetch` (`Scope::Global`, `space g P` /
+`space g p` / `space g f` since change 114; `git_cancel` `space g x`) ask for `Request::GitSync { job, command, at, remote,
 modified }` in the focused document's repository, else the working
 directory's; the message says `<cmd>…`. `git_cancel` stops every
 running sync (`nothing to cancel` without one).
@@ -528,7 +531,7 @@ Change [070](../plans/changes/070-git-branches.md);
 `branch.rs` in `glyph-git`, `git_branch.rs` in `glyph-editor`
 (commands, the switch picker, the head of each document) and in the
 binary (jobs). `git_switch` and `git_branch_create`
-(`Scope::Global`, no default key) work in the focused document's
+(`Scope::Global`, `space g b` / `space g B` since change 114) work in the focused document's
 repository, else the working directory's. The jobs run `git` without
 a time limit, `git switch` with `WRITE_ENV` (it takes `index.lock`).
 
@@ -608,7 +611,8 @@ or rebase is not in Glyph: the conflicts come from outside.
   region starts a new one there. `Conflict { whole, ours, base,
   theirs, labels }` in lines; `conflicts_in(conflicts, lines)` takes
   those on drawn lines.
-- **Commands** (`Scope::Text`, no default keys), on the conflicts the
+- **Commands** (`Scope::Text`; since change 114 `] x` / `[ x`,
+  `space g o` `t` `O` `T` `m`, [keymap.md](../keymap.md#git-space-g)), on the conflicts the
   selections touch, parsed from the text at the time:
   `git_conflict_next` and `_prev` (count, jump list, as the hunk
   motions; `no next conflict`, `no previous conflict`);
@@ -626,7 +630,7 @@ or rebase is not in Glyph: the conflicts come from outside.
   add` of the path, 067's job): `<name> resolved`, or `cannot mark
   <name> resolved: <line>`; then bases and an open status picker are
   read again. Markers left: `<name>: N conflicts left`, nothing staged.
-- **Continue** (`git_continue`, `Request::GitOperation { step:
+- **Continue** (`git_continue`, `space g ret`, `Request::GitOperation { step:
   Continue, at, modified }`): refusals as for branches (not a
   repository, a sync running); nothing stopped `no merge, rebase,
   cherry-pick or revert in progress`; a conflicted file left `resolve
@@ -638,7 +642,7 @@ or rebase is not in Glyph: the conflicts come from outside.
   no rebase left `rebase finished`; conflicted files `rebase stopped: N
   conflicted files`; else (an `edit` step, an error) `rebase stopped:
   <line>`, stderr logged at `warn`.
-- **Abort** (`git_abort`): `CheckAbort` refuses a modified document
+- **Abort** (`git_abort`, `space g A`): `CheckAbort` refuses a modified document
   in the repository (`save or close modified files first`), else the
   prompt `abort the <merge>? (y/n)` (`PromptKind::GitAbort`: `y`
   aborts, any other key says `not aborted`); then `Abort`, checked
@@ -654,8 +658,8 @@ or rebase is not in Glyph: the conflicts come from outside.
 ### Inline changes
 
 Change [065](../plans/changes/065-inline-changes.md), in
-`git_diff.rs`. **`git_diff_toggle`** (`Scope::Text`, no default
-key, `Editor::toggle_changes(view)`) shows or hides the changes of
+`git_diff.rs`. **`git_diff_toggle`** (`Scope::Text`, `space g d`
+since change 114, `Editor::toggle_changes(view)`) shows or hides the changes of
 the focused view's document in that view: `changes shown` /
 `changes hidden`, `not a git file` without `Changes`. The state is
 per view (`View::changes_shown`), off when a view opens, not kept in

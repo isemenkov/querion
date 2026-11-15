@@ -115,13 +115,16 @@ impl Dashboard {
         };
     }
 
-    /// `j` / `down` / `tab` and `k` / `up` / `S-tab` move the selection,
-    /// wrapping; `ret` runs it; a row's own key runs that row; `esc`
-    /// closes. Any other key passes.
+    /// `j` / `down` / `tab` / `C-n` and `k` / `up` / `S-tab` / `C-p` move
+    /// the selection, wrapping; `ret` runs it; a row's own key runs that
+    /// row; `esc` closes. Any other key passes.
     pub(crate) fn key(&mut self, key: Key) -> Step {
         let plain = key.mods == Modifiers::NONE;
         let shift = key.mods == Modifiers::SHIFT;
+        let ctrl = key.mods == Modifiers::CTRL;
         match key.code {
+            KeyCode::Char('n') if ctrl => self.step(true),
+            KeyCode::Char('p') if ctrl => self.step(false),
             KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') if plain => self.step(true),
             KeyCode::Up | KeyCode::Char('k') if plain => self.step(false),
             KeyCode::Tab if shift => self.step(false),

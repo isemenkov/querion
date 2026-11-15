@@ -26,8 +26,11 @@ pub enum Lookup {
 /// The table of panel keys in a keymap file.
 const PANEL: &str = "panel";
 
-/// Key sequences per mode, each bound to a registered command, and the
-/// keys of a focused panel.
+/// The table of git log keys in a keymap file.
+const GIT_LOG: &str = "git-log";
+
+/// Key sequences per mode, each bound to a registered command, the keys
+/// of a focused panel and the keys of the git log.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Keymap {
     normal: BTreeMap<KeySequence, &'static str>,
@@ -36,6 +39,9 @@ pub struct Keymap {
     /// The `[panel]` bindings with the normal-mode bindings of global
     /// commands they do not overlap.
     panel: BTreeMap<KeySequence, &'static str>,
+    /// The `[git-log]` bindings, looked up before the mode's own while
+    /// the focused view shows the git log in normal or select mode.
+    git_log: BTreeMap<KeySequence, &'static str>,
 }
 
 /// Where a select-mode binding came from, lowest first.
@@ -82,11 +88,12 @@ impl Keymap {
     /// Every unknown mode and command, every normal- or select-mode
     /// binding that starts with a digit or `"`, every insert-mode binding
     /// that starts with `C-r`, every select-mode binding that overlaps an
-    /// inherited one and every `[panel]` binding to a command that edits
-    /// text, with the file and line it is on, in file and line order;
-    /// nothing is resolved then. A focused panel looks keys up in its
-    /// `[panel]` bindings, then in the normal-mode bindings of global
-    /// commands that overlap none of them.
+    /// inherited one, every `[git-log]` binding that starts with a digit
+    /// or `"` and every `[panel]` binding to a command that edits text,
+    /// with the file and line it is on, in file and line order; nothing
+    /// is resolved then. A focused panel looks keys up in its `[panel]`
+    /// bindings, then in the normal-mode bindings of global commands that
+    /// overlap none of them.
     pub fn resolve_with_warnings(
         defaults: &KeymapFile,
         user: &KeymapFile,
@@ -104,11 +111,25 @@ impl Keymap {
                 panel_bindings(&table.bindings, registry, &mut panel, &mut errors);
                 continue;
             }
+            if table.mode == GIT_LOG {
+                for binding in &table.bindings {
+                    let Some(name) = &binding.command else {
+                        continue;
+                    };
+                    match check(binding, name, Mode::Normal, "the git log", registry) {
+                        Ok(command) => {
+                            keymap.git_log.insert(binding.keys.clone(), command);
+                        }
+                        Err(error) => errors.push(error),
+                    }
+                }
+                continue;
+            }
             let Some(mode) = mode_named(&table.mode) else {
                 errors.push(ConfigError::at(
                     &table.at,
                     format!(
-                        "no mode named {}, use normal, select, insert or panel",
+                        "no mode named {}, use normal, select, insert, panel or git-log",
                         table.mode
                     ),
                 ));
@@ -121,7 +142,8 @@ impl Keymap {
                 let Some(name) = &binding.command else {
                     continue;
                 };
-                let command = match check(binding, name, mode, &table.mode, registry) {
+                let place = format!("{} mode", table.mode);
+                let command = match check(binding, name, mode, &place, registry) {
                     Ok(command) => command,
                     Err(error) => {
                         errors.push(error);
@@ -187,6 +209,17 @@ impl Keymap {
     /// A focused panel's keys in key order.
     pub fn panel_bindings(&self) -> impl Iterator<Item = (&KeySequence, &'static str)> {
         self.panel.iter().map(|(keys, name)| (keys, *name))
+    }
+
+    /// `lookup` in the git log's own keys.
+    #[must_use]
+    pub fn lookup_git_log(&self, keys: &[Key]) -> Lookup {
+        lookup_in(&self.git_log, keys)
+    }
+
+    /// The git log's own keys in key order.
+    pub fn git_log_bindings(&self) -> impl Iterator<Item = (&KeySequence, &'static str)> {
+        self.git_log.iter().map(|(keys, name)| (keys, *name))
     }
 
     /// Bindings of every mode; a select-mode binding inherited from normal
@@ -273,7 +306,7 @@ fn check(
     binding: &Binding,
     name: &str,
     mode: Mode,
-    mode_name: &str,
+    place: &str,
     registry: &Registry,
 ) -> Result<&'static str, ConfigError> {
     let first = binding.keys.keys().first().copied();
@@ -283,14 +316,14 @@ fn check(
     {
         return Err(ConfigError::at(
             &binding.at,
-            format!("{first} is the count prefix in {mode_name} mode"),
+            format!("{first} is the count prefix in {place}"),
         ));
     }
     let prefix = register_prefix(mode);
     if first == Some(prefix) {
         return Err(ConfigError::at(
             &binding.at,
-            format!("{prefix} is the register prefix in {mode_name} mode"),
+            format!("{prefix} is the register prefix in {place}"),
         ));
     }
     registry
@@ -351,7 +384,7 @@ fn select_map(
                 entries.retain(|e| e.keys != *keys);
                 continue;
             };
-            let command = match check(binding, name, Mode::Select, &table.mode, registry) {
+            let command = match check(binding, name, Mode::Select, "select mode", registry) {
                 Ok(command) => command,
                 Err(error) => {
                     errors.push(error);

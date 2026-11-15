@@ -4,6 +4,7 @@
 |---|---|
 | [process.md](process.md) | How changes are planned, built, versioned and committed |
 | [roadmap.md](roadmap.md) | Phases and status of every change request |
+| [keymap.md](keymap.md) | Every default key and the fixed keys of pickers and prompts |
 | [implementation-plan.md](implementation-plan.md) | Ordered steps from scaffold to feature tiers |
 | [architecture/](architecture/README.md) | Current design, one file per topic |
 | [plans/changes/](plans/changes/) | Implementation plans (records) |

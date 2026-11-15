@@ -209,10 +209,13 @@ impl Pending {
         Action::Wait
     }
 
+    /// A key in `mode`; with `git_log` the git log's own keys are looked
+    /// up before the mode's.
     pub(crate) fn feed<'p>(
         &mut self,
         keymap: &Keymap,
         mode: Mode,
+        git_log: bool,
         press: &'p KeyPress,
     ) -> Action<'p> {
         if let Some(name) = self.waiting {
@@ -248,7 +251,7 @@ impl Pending {
             }
         }
         self.keys.push(press.key);
-        if let Some(action) = self.look_up(keymap, mode) {
+        if let Some(action) = self.look_up(keymap, mode, git_log) {
             return action;
         }
         if mode == Mode::Insert
@@ -263,7 +266,7 @@ impl Pending {
             if let Some(last) = self.keys.last_mut() {
                 *last = fallback;
             }
-            if let Some(action) = self.look_up(keymap, mode) {
+            if let Some(action) = self.look_up(keymap, mode, git_log) {
                 return action;
             }
         }
@@ -293,7 +296,10 @@ impl Pending {
         Action::Drop
     }
 
-    fn look_up(&mut self, keymap: &Keymap, mode: Mode) -> Option<Action<'static>> {
+    fn look_up(&mut self, keymap: &Keymap, mode: Mode, git_log: bool) -> Option<Action<'static>> {
+        if git_log && let Some(action) = self.take(keymap.lookup_git_log(&self.keys)) {
+            return Some(action);
+        }
         self.take(keymap.lookup(mode, &self.keys))
     }
 

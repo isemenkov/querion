@@ -2301,7 +2301,8 @@ impl Editor {
             self.focused_view().document(),
             self.focused_document().version(),
         );
-        match self.pending.feed(&self.keymap, self.mode, press) {
+        let in_log = self.mode != Mode::Insert && self.git_log_document() == Some(before.0);
+        match self.pending.feed(&self.keymap, self.mode, in_log, press) {
             Action::Run {
                 name,
                 count,

@@ -438,6 +438,11 @@ fn the_filter_narrows_rows_and_keeps_or_clears() {
     assert_eq!(rows(&editor, PanelKind::Problems).len(), 2);
     keys(&mut editor, "/ esc");
     assert_eq!(rows(&editor, PanelKind::Problems).len(), 5);
+    let at = selected(&editor, PanelKind::Problems);
+    keys(&mut editor, "/ C-n");
+    assert_ne!(selected(&editor, PanelKind::Problems), at);
+    keys(&mut editor, "C-p");
+    assert_eq!(selected(&editor, PanelKind::Problems), at);
 }
 
 #[test]
@@ -506,19 +511,19 @@ fn c_q_takes_the_matched_rows_in_rank_order() {
 #[test]
 fn bracket_q_steps_through_the_locations_wrapping() {
     let (mut editor, _) = marked();
-    keys(&mut editor, "] q");
+    keys(&mut editor, "] l");
     assert_eq!(editor.message(), Some("no locations"));
-    keys(&mut editor, "space ' C-q ] q");
+    keys(&mut editor, "space ' C-q ] l");
     assert_eq!(line(&editor), 2);
     assert_eq!(editor.message(), Some("location 1 of 3"));
-    keys(&mut editor, "] q ] q");
+    keys(&mut editor, "] l ] l");
     assert_eq!(line(&editor), 8);
-    keys(&mut editor, "] q");
+    keys(&mut editor, "] l");
     assert_eq!(
         (line(&editor), editor.message()),
         (2, Some("location 1 of 3"))
     );
-    keys(&mut editor, "[ q");
+    keys(&mut editor, "[ l");
     assert_eq!(
         (line(&editor), editor.message()),
         (8, Some("location 3 of 3"))
@@ -534,7 +539,7 @@ fn locations_follow_edits() {
     keys(&mut editor, "space ' C-q");
     go(&mut editor, 0);
     keys(&mut editor, "i n e w ret esc");
-    keys(&mut editor, "] q");
+    keys(&mut editor, "] l");
     assert_eq!(line(&editor), 3);
     editor.settle_panels();
     assert_eq!(rows(&editor, PanelKind::Locations)[1], "  two | 4:1");
@@ -544,7 +549,7 @@ fn locations_follow_edits() {
         .document(doc)
         .map_or_default(|doc| doc.text().to_string());
     assert!(!text.contains("five"), "{text}");
-    keys(&mut editor, "] q");
+    keys(&mut editor, "] l");
     assert_eq!(line(&editor), 6);
 }
 
