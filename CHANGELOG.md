@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.7] - 2026-11-15 (untagged)
+
+### Changed
+
+- Code block boxes end two cells past the widest line on screen (at
+  least 100 columns) instead of at the window's right edge, so they
+  cost far less to draw on wide screens. In windows narrower than 100
+  columns they look as before.
+
 ## [0.7.6] - 2026-11-15 (untagged)
 
 ### Added

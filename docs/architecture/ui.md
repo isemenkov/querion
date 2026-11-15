@@ -300,8 +300,19 @@ and panels draw none.
   its first and every row of a wrapped line included. Its left edge
   is half a cell before its first line's indent (scrolled sideways
   with the text), at least a quarter cell right of the block around
-  it and never left of the text area; its right edge is the text
-  area's less half a cell per depth below 1.
+  it and never left of the text area. Every block of the view shares
+  one right edge (change
+  [142](../plans/changes/142-code-block-width.md),
+  `code_block::right_edge`): the text's column zero plus the widest
+  drawn row (`Rows::widest`, the width horizontal scroll measures),
+  at least 100 cells, plus 2 cells, never past the text area; each
+  block ends half a cell further in per depth below 1. Ending the
+  boxes past the code rather than at the text area's edge cuts their
+  fill on wide screens (on a 4K Oland, blocks add 0.44 ms to the GPU
+  frame instead of 1.55 ms, [render.md](render.md)); the 100-cell floor
+  keeps the edge still while scrolling through ordinary code, and in
+  views narrower than that the boxes reach the text area's edge as
+  before.
 - Each row is cut into disjoint spans, one color each, so a pixel is
   filled once whatever the depth (blended fill dominates frame time
   on Oland, [render.md](render.md)); rows with the same spans merge

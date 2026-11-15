@@ -8,6 +8,22 @@ use glyph_render::{Quad, Rect, Rgba};
 
 use crate::component::push_clipped;
 
+/// The fewest cells a box spans from the text's column zero, rustfmt's
+/// width, so the edge stays put while scrolling through ordinary code.
+const MIN_COLUMNS: f32 = 100.0;
+
+/// The cells between the widest drawn row and the outermost box's edge.
+const PAD_COLUMNS: f32 = 2.0;
+
+/// The right edge every box of a view shares before its depth padding:
+/// two cells past the widest drawn row, at least as far as 100 cells
+/// from the text's column zero, and never past the text area. Boxes
+/// end there rather than at the text area's edge, as each pixel they
+/// cover costs fill.
+pub(crate) fn right_edge(origin: f32, widest: f32, cell: f32, clip: Rect) -> f32 {
+    (origin + widest.max(MIN_COLUMNS * cell) + PAD_COLUMNS * cell).min(clip.x + clip.width)
+}
+
 /// Where a view's rows are drawn.
 pub(crate) struct Place<'a> {
     /// The drawn rows, the first at `top`.
@@ -19,13 +35,15 @@ pub(crate) struct Place<'a> {
     /// The x of the text's column zero, scrolled.
     pub(crate) origin: f32,
     pub(crate) cell: f32,
+    /// The right edge of the outermost boxes, from [`right_edge`].
+    pub(crate) right: f32,
 }
 
 impl Place<'_> {
     /// Each block's left and right edge, in the order of `blocks`: the
     /// left half a cell before its indent, at least a quarter cell right
     /// of the block around it and never left of the text area; the right
-    /// half a cell further in per depth.
+    /// at the shared edge, half a cell further in per depth.
     #[allow(clippy::cast_precision_loss)]
     fn edges(&self, blocks: &[CodeBlock]) -> Vec<(f32, f32)> {
         let mut edges: Vec<(f32, f32)> = Vec::with_capacity(blocks.len());
@@ -42,8 +60,7 @@ impl Place<'_> {
             if let Some(&outer) = open.last() {
                 left = left.max(edges[outer].0 + self.cell / 4.0);
             }
-            let right = self.clip.x + self.clip.width
-                - block.depth.saturating_sub(1) as f32 * self.cell / 2.0;
+            let right = self.right - block.depth.saturating_sub(1) as f32 * self.cell / 2.0;
             edges.push((left, right));
             open.push(n);
         }
@@ -202,6 +219,7 @@ mod tests {
             clip: Rect::new(100.0, 0.0, 200.0, 100.0),
             origin: 100.0,
             cell: 8.0,
+            right: 300.0,
         }
     }
 
@@ -259,6 +277,56 @@ mod tests {
         for quad in quads(&blocks, &scrolled) {
             assert!(quad.rect.x >= 100.0 && quad.rect.x + quad.rect.width <= 300.0);
         }
+    }
+
+    #[test]
+    fn short_rows_end_the_boxes_two_cells_past_a_hundred() {
+        let clip = Rect::new(100.0, 0.0, 2000.0, 100.0);
+        assert_eq!(right_edge(100.0, 40.0, 8.0, clip), 100.0 + 800.0 + 16.0);
+    }
+
+    #[test]
+    fn a_wider_row_moves_the_edge_two_cells_past_it() {
+        let clip = Rect::new(100.0, 0.0, 2000.0, 100.0);
+        assert_eq!(right_edge(100.0, 1000.0, 8.0, clip), 100.0 + 1000.0 + 16.0);
+    }
+
+    #[test]
+    fn the_edge_stops_at_the_text_area() {
+        let clip = Rect::new(100.0, 0.0, 500.0, 100.0);
+        assert_eq!(right_edge(100.0, 40.0, 8.0, clip), 600.0);
+        assert_eq!(right_edge(100.0, 3000.0, 8.0, clip), 600.0);
+    }
+
+    #[test]
+    fn scrolled_sideways_the_edge_follows_the_origin() {
+        let clip = Rect::new(100.0, 0.0, 2000.0, 100.0);
+        assert_eq!(
+            right_edge(100.0 - 80.0, 40.0, 8.0, clip),
+            20.0 + 800.0 + 16.0
+        );
+    }
+
+    #[test]
+    fn boxes_end_at_the_shared_edge_stepping_in_by_depth() {
+        let rows = lines(4);
+        let narrow = Place {
+            right: 250.0,
+            ..place(&rows)
+        };
+        let blocks = [block(0..=3, 1, 0), block(1..=2, 2, 4), block(1..=2, 3, 8)];
+        let edges = narrow.edges(&blocks);
+        let rights: Vec<f32> = edges.iter().map(|e| e.1).collect();
+        assert_eq!(rights, [250.0, 246.0, 242.0]);
+        let quads = quads(&blocks, &narrow);
+        for (n, a) in quads.iter().enumerate() {
+            assert!(a.rect.x + a.rect.width <= 250.0, "{a:?}");
+            for b in &quads[n + 1..] {
+                assert!(!overlap(a.rect, b.rect), "{a:?} {b:?}");
+            }
+        }
+        let area: f32 = quads.iter().map(|q| q.rect.width * q.rect.height).sum();
+        assert!((area - 150.0 * 40.0).abs() < 0.01, "{area}");
     }
 
     #[test]

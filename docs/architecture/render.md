@@ -541,6 +541,7 @@ Allocation figures are `divan`'s `AllocProfiler`.
 | Startup to first frame with text | recorded | debug: RADV 496 ms, lavapipe 757 ms; release: RADV 127 ms, lavapipe 332 ms |
 | Max 2D texture size | atlas fits | 4K target and atlas fit on Oland (no limit hit) |
 | 4K frame with 200 quads (change 014): the frame above through `Renderer`, plus one quad of 1280 × 10.8 px at alpha 160 under each line | under 4 ms on RADV | 2026-11-03: RADV 4.6–5.0 ms median over runs, of which `prepare` 2.7 ms; lavapipe 42.7 ms, `prepare` 3.3 ms |
+| Code block tints at 4K (changes 132, 142): `glyph-bench`'s nested Rust screen (six deep, 184 `under` quads) through the editor's compositor and `Renderer`, `render` + submit + `poll(Wait)` after one `prepare`, medians over 40 frames, three runs | blocks add under 0.5 ms on RADV | 2026-11-15, RADV (R7 240, Oland): off 0.17–0.25 ms; boxes to the text area's edge (132) 1.72–1.81 ms; boxes ending two cells past the widest row, at least 100 cells (142), 0.61–0.64 ms |
 | 10 000 shapes at 4K, no text (change 057, `shapes_4k`): lane segments, fork curves, dots, rings and 36 × 16 px badges in turn, 40 px cells in rows 8 px apart (about 5 × overdraw), alpha 220 | recorded | 2026-11-13: RADV 3.7 ms median, of which `prepare` 1.9 ms; lavapipe 31 ms, `prepare` 2.6 ms |
 
 Key to frame submitted and startup were measured as in K2 (Locus
@@ -566,6 +567,9 @@ Findings:
   target on Oland; the quads cost little CPU (`prepare` 2.5 → 2.7 ms),
   the rest is fill on a low-end GPU. Input for S35 (vertex caching per
   line, damage tracking).
+- Blended fill cost follows the area covered: code block boxes cut
+  from the text area's width to past the code (change 142) took about
+  1.1 ms off a 4K Oland frame with the same quad count.
 - Key to submit with text meets 4 ms only in a release build (RADV
   p99 2.2 ms); the debug build misses it (RADV p50 5.6 ms, against
   1.6 ms for K2's clear-only frame) because shaping and `prepare` run

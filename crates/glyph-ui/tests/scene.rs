@@ -2034,6 +2034,32 @@ fn block_tints_never_overlap_and_lie_between_the_current_line_and_the_selection(
 }
 
 #[test]
+fn in_a_wide_window_the_boxes_end_past_the_code_not_at_the_edge() {
+    let theme = Theme::default();
+    let edges = |width: f32| {
+        let mut case = Case::sized(NESTED, Some("main.rs"), (width, 200.0))
+            .code_blocks()
+            .parsed()
+            .select(Selection::single(70, 71));
+        let scene = case.scene(true);
+        scene.layers[1]
+            .under
+            .iter()
+            .filter(|quad| block_colors(&theme).contains(&quad.color))
+            .map(|quad| quad.rect.x + quad.rect.width)
+            .fold(0.0, f32::max)
+    };
+    let wide = edges(2000.0);
+    assert!(wide < 2000.0 - 500.0, "{wide}");
+    assert!((wide - edges(3000.0)).abs() < 0.01, "{wide}");
+    let narrow = edges(common::SIZE.0);
+    assert!(
+        narrow > common::SIZE.0 - 20.0 && narrow <= common::SIZE.0,
+        "{narrow}"
+    );
+}
+
+#[test]
 fn only_the_focused_view_rules_its_cursor_block() {
     let theme = Theme::default();
     let mut case = Case::new(NESTED, Some("main.rs"))

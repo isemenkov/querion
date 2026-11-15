@@ -903,6 +903,12 @@ impl<'a> Rows<'a> {
             clip: self.clip,
             origin: self.origin.0,
             cell: frame.cell_width,
+            right: crate::code_block::right_edge(
+                self.origin.0,
+                self.widest(),
+                frame.cell_width,
+                self.clip,
+            ),
         };
         crate::code_block::tints(&found.blocks, &place, &frame.theme.code_blocks, quads);
         if focused
