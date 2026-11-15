@@ -56,6 +56,11 @@ conflict = "#fab387"
 conflict-ours-background = "#89b4fa1f"
 conflict-theirs-background = "#cba6f71f"
 conflict-base-background = "#9399b21a"
+code-block-1 = "#89b4fa12"
+code-block-2 = "#cba6f712"
+code-block-3 = "#94e2d512"
+code-block-4 = "#fab38712"
+code-block-scope = "#7f849c"
 
 [syntax]
 attribute = "#f9e2af"

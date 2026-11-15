@@ -584,6 +584,7 @@ impl Component for EditorPane {
                 push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
             }
         }
+        rows.code_blocks(editor, self.view, self.focused, frame, &mut layer.under);
         rows.changes(view, document, frame, &mut layer.under);
         rows.conflicts(editor, view.document(), frame, layer);
         if let Some(hits) = editor
@@ -881,6 +882,34 @@ impl<'a> Rows<'a> {
                 );
                 push_clipped(quads, rect, color, self.clip);
             }
+        }
+    }
+
+    /// The view's code blocks tinted by depth under the drawn rows, and
+    /// in the focused view a rule beside the cursor's block.
+    fn code_blocks(
+        &self,
+        editor: &Editor,
+        view: ViewId,
+        focused: bool,
+        frame: &Frame<'_>,
+        quads: &mut Vec<Quad>,
+    ) {
+        let found = editor.code_blocks(view, self.lines.clone());
+        let place = crate::code_block::Place {
+            rows: &self.screen.rows[..self.count],
+            top: self.origin.1,
+            line_height: self.line_height,
+            clip: self.clip,
+            origin: self.origin.0,
+            cell: frame.cell_width,
+        };
+        crate::code_block::tints(&found.blocks, &place, &frame.theme.code_blocks, quads);
+        if focused
+            && let Some(cursor) = &found.cursor
+            && let Some(rect) = crate::code_block::rule(&found.blocks, cursor, &place)
+        {
+            push_clipped(quads, rect, frame.theme.code_block_scope, self.clip);
         }
     }
 

@@ -2,16 +2,19 @@
 //! them: one view against two side by side at different lines, one
 //! cursor against 10 000 spread over the document or kept off screen,
 //! a 4 KiB first line drawn from its start against scrolled 2000 px
-//! into it, and one wheel notch over a 100 000-line file of long lines
-//! with soft wrap off against on.
+//! into it, one wheel notch over a 100 000-line file of long lines
+//! with soft wrap off against on, and a Rust file nested six deep with
+//! code blocks off against on, drawn as is and after a typed key in the
+//! middle of 100 000 lines.
 
 #![allow(clippy::expect_used)]
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use divan::{Bencher, black_box};
 use glyph_core::{Range, Rope, Selection};
-use glyph_editor::{Axis, Editor, Measure, Request};
+use glyph_editor::{Axis, Editor, Invocation, Measure, Mode, Request};
 use glyph_render::{TextSettings, TextSystem};
 use glyph_ui::{Compositor, FrameInput, Minibuffer, Panes, TabBar, Theme, Viewport};
 
@@ -24,6 +27,12 @@ const SCROLLED: f32 = 2000.0;
 const WRAPPED_LINES: usize = 100_000;
 const WRAPPED_LINE: &str = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua ut enim ad minim veniam quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur";
 const NOTCH: isize = 3;
+const NESTED_LINES: usize = 100_000;
+const NESTED_HEAD: &str = "    impl S {\n        fn f(&self) {\n            if self.a {\n                match self.b {\n                    _ => {\n";
+const NESTED_LINE: &str = "                        call(1, 2);\n";
+const NESTED_TAIL: &str =
+    "                    }\n                }\n            }\n        }\n    }\n";
+const NESTED_BODY: usize = 30;
 
 fn main() {
     divan::main();
@@ -227,6 +236,83 @@ fn wheel_wrapped_4k(bencher: Bencher, wrap: bool) {
         let notch = if down { NOTCH } else { -NOTCH };
         down = !down;
         assert!(editor.scroll_view(view, notch).expect("scrolled"));
+        black_box(compositor.frame(&editor, &mut text, INPUT))
+    });
+}
+
+/// About `lines` lines of Rust in one module, six blocks deep on every
+/// screen.
+fn nested(lines: usize) -> String {
+    let mut text = String::from("mod m {\n");
+    let chunk = format!(
+        "{NESTED_HEAD}{}{NESTED_TAIL}",
+        NESTED_LINE.repeat(NESTED_BODY)
+    );
+    let per_chunk = chunk.lines().count();
+    for _ in 0..lines / per_chunk {
+        text.push_str(&chunk);
+    }
+    text.push_str("}\n");
+    text
+}
+
+/// A screen of the nested Rust file with code blocks off, then on.
+#[divan::bench(args = [false, true])]
+fn code_blocks_4k(bencher: Bencher, on: bool) {
+    let mut editor = editor_of(&nested(DOCUMENT_LINES));
+    editor.set_code_blocks(on);
+    let view = editor.focused();
+    let middle = editor
+        .focused_document()
+        .text()
+        .line_to_char(SECOND_TOP + 3);
+    editor
+        .set_selection(view, Selection::single(middle, middle + 1))
+        .expect("moved");
+    bench_frames(bencher, editor);
+}
+
+/// A char typed then deleted in the middle of 100 000 nested lines, a
+/// frame after each, with code blocks off, then on: each key edits the
+/// tree, so the blocks are looked up again.
+#[divan::bench(args = [false, true])]
+fn code_blocks_key_4k(bencher: Bencher, on: bool) {
+    let mut editor = editor_of(&nested(NESTED_LINES));
+    editor.set_code_blocks(on);
+    let mut text = text_system();
+    let mut compositor = compositor();
+    for Viewport {
+        view,
+        rows,
+        columns,
+        width,
+    } in compositor.viewports(&editor, &text, INPUT)
+    {
+        editor
+            .set_view_size(view, rows, columns)
+            .expect("view size");
+        editor.set_view_width(view, width).expect("view width");
+    }
+    let view = editor.focused();
+    let document = editor.focused_document().text();
+    let line = document.len_lines() / 2;
+    let middle = document.line_to_char(line) + document.line(line).len_chars() - 1;
+    editor
+        .set_selection(view, Selection::point(middle))
+        .expect("moved");
+    editor.set_mode(Mode::Insert);
+    black_box(compositor.frame(&editor, &mut text, INPUT));
+    let mut typed = false;
+    bencher.bench_local(|| {
+        if typed {
+            editor
+                .run("delete_char_backward", Invocation::new(Instant::now()))
+                .expect("deleted");
+        } else {
+            editor.insert_text("x", Instant::now()).expect("typed");
+        }
+        typed = !typed;
+        let _ = editor.take_requests();
         black_box(compositor.frame(&editor, &mut text, INPUT))
     });
 }

@@ -45,7 +45,7 @@ pub(crate) enum Placement {
     Replace,
 }
 
-const BUILTIN: [Command; 55] = [
+const BUILTIN: [Command; 56] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -376,6 +376,12 @@ const BUILTIN: [Command; 55] = [
         run: toggle_soft_wrap,
         scope: Scope::Global,
     },
+    Command {
+        name: "toggle_code_blocks",
+        doc: "Tint blocks of code by depth, or stop tinting them.",
+        run: toggle_code_blocks,
+        scope: Scope::Global,
+    },
 ];
 
 pub fn builtin() -> impl Iterator<Item = Command> {
@@ -577,6 +583,19 @@ fn toggle_soft_wrap(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let on = !editor.soft_wrap();
     editor.set_soft_wrap(on);
     editor.set_message(if on { "soft wrap on" } else { "soft wrap off" });
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn toggle_code_blocks(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    let editor = ctx.editor_mut();
+    let on = !editor.code_blocks_on();
+    editor.set_code_blocks(on);
+    editor.set_message(if on {
+        "code blocks on"
+    } else {
+        "code blocks off"
+    });
     Ok(())
 }
 

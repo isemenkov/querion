@@ -403,6 +403,13 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
         conflict_ours_background: rgba(colors.conflict_ours_background),
         conflict_theirs_background: rgba(colors.conflict_theirs_background),
         conflict_base_background: rgba(colors.conflict_base_background),
+        code_blocks: [
+            rgba(colors.code_block_1),
+            rgba(colors.code_block_2),
+            rgba(colors.code_block_3),
+            rgba(colors.code_block_4),
+        ],
+        code_block_scope: rgba(colors.code_block_scope),
     }
 }
 
@@ -412,6 +419,7 @@ fn apply_settings(editor: &mut Editor, config: &Config) {
     editor.set_primary_selection(config.primary_selection);
     editor.set_auto_pairs(config.auto_pairs);
     editor.set_soft_wrap(config.soft_wrap);
+    editor.set_code_blocks(config.code_blocks);
     editor.set_dashboard_on_last_close(config.dashboard_on_last_close);
     editor.set_auto_format(config.auto_format);
     editor.set_picker_preview(config.picker_preview);
@@ -471,6 +479,7 @@ fn start_editor(
     workspace: Option<Workspace>,
 ) -> (Editor, Compositor) {
     editor.set_keymap(keymap);
+    editor.set_tab_width(TAB_WIDTH);
     let started = match (file, workspace) {
         (Some(path), _) => {
             editor.request(Request::Open {
@@ -3821,6 +3830,17 @@ mod tests {
     }
 
     #[test]
+    fn code_blocks_follow_the_config_on_start_and_reload() {
+        let mut editor = Editor::with_builtin_commands();
+        let mut config = Config::defaults();
+        apply_settings(&mut editor, &config);
+        assert!(editor.code_blocks_on());
+        config.code_blocks = false;
+        apply_settings(&mut editor, &config);
+        assert!(!editor.code_blocks_on());
+    }
+
+    #[test]
     fn panel_settings_come_from_the_config() {
         assert_eq!(
             panel_settings(&Config::defaults()),
@@ -3963,6 +3983,11 @@ mod tests {
             conflict_ours_background: Color::rgba(53, 0, 0, 53),
             conflict_theirs_background: Color::rgba(54, 0, 0, 54),
             conflict_base_background: Color::rgba(55, 0, 0, 55),
+            code_block_1: Color::rgba(56, 0, 0, 56),
+            code_block_2: Color::rgba(57, 0, 0, 57),
+            code_block_3: Color::rgba(58, 0, 0, 58),
+            code_block_4: Color::rgba(59, 0, 0, 59),
+            code_block_scope: Color::rgba(60, 0, 0, 60),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -4015,6 +4040,8 @@ mod tests {
                 conflict_ours_background: Rgba::new(53, 0, 0, 53),
                 conflict_theirs_background: Rgba::new(54, 0, 0, 54),
                 conflict_base_background: Rgba::new(55, 0, 0, 55),
+                code_blocks: [56, 57, 58, 59].map(|n| Rgba::new(n, 0, 0, n)),
+                code_block_scope: Rgba::new(60, 0, 0, 60),
                 syntax: BTreeMap::new(),
             }
         );

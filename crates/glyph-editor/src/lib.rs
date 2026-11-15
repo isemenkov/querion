@@ -1,3 +1,4 @@
+mod code_block;
 mod command;
 pub mod commands;
 pub mod completion;
@@ -64,6 +65,7 @@ mod window;
 pub mod workspace_edit;
 mod wrap;
 
+pub use code_block::{CodeBlock, CodeBlocks};
 pub use command::{Command, Context, Invocation, Registry, Scope};
 pub use completion::CompletionItem;
 pub use cursor::{cursor_position, grapheme_column};

@@ -210,6 +210,7 @@ Not in `keymap.toml`; no binding may start with them.
 | `space ]` | `toggle_right_dock` | Show or hide the right dock |
 | `space -` | `toggle_bottom_dock` | Show or hide the bottom dock |
 | `space w` | `toggle_soft_wrap` | Wrap lines wider than the view, or stop wrapping them |
+| `space i` | `toggle_code_blocks` | Tint blocks of code by depth, or stop tinting them |
 
 ### Git (`space g`)
 

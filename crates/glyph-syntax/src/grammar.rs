@@ -24,6 +24,9 @@ const TOML_INDENTS: &str = include_str!("../queries/toml/indents.scm");
 const JSON_SYMBOLS: &str = include_str!("../queries/json/symbols.scm");
 const RUST_SYMBOLS: &str = include_str!("../queries/rust/symbols.scm");
 const TOML_SYMBOLS: &str = include_str!("../queries/toml/symbols.scm");
+const JSON_BLOCKS: &str = include_str!("../queries/json/blocks.scm");
+const RUST_BLOCKS: &str = include_str!("../queries/rust/blocks.scm");
+const TOML_BLOCKS: &str = include_str!("../queries/toml/blocks.scm");
 
 /// What a query of a grammar is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +35,10 @@ pub(crate) enum QueryKind {
     TextObjects,
     Indents,
     Symbols,
+    Blocks,
 }
+
+const KINDS: usize = 5;
 
 type Compiled = OnceLock<Result<Query, String>>;
 
@@ -74,20 +80,51 @@ impl Grammar {
             (QueryKind::Symbols, Self::Json) => JSON_SYMBOLS,
             (QueryKind::Symbols, Self::Rust) => RUST_SYMBOLS,
             (QueryKind::Symbols, Self::Toml) => TOML_SYMBOLS,
+            (QueryKind::Blocks, Self::Json) => JSON_BLOCKS,
+            (QueryKind::Blocks, Self::Rust) => RUST_BLOCKS,
+            (QueryKind::Blocks, Self::Toml) => TOML_BLOCKS,
         }
     }
 
     /// The query of `kind`, compiled on first use; `Err` with the
     /// compiler's message when it does not compile for the grammar.
     pub(crate) fn query(self, kind: QueryKind) -> Result<&'static Query, &'static str> {
-        static QUERIES: [[Compiled; GRAMMARS.len()]; 4] =
-            [const { [const { OnceLock::new() }; GRAMMARS.len()] }; 4];
+        static QUERIES: [[Compiled; GRAMMARS.len()]; KINDS] =
+            [const { [const { OnceLock::new() }; GRAMMARS.len()] }; KINDS];
         QUERIES[kind as usize][self as usize]
             .get_or_init(|| {
                 Query::new(&self.language(), self.source(kind)).map_err(|e| e.to_string())
             })
             .as_ref()
             .map_err(String::as_str)
+    }
+
+    /// Whether the grammar's `blocks.scm` names a node kind.
+    #[must_use]
+    pub fn has_blocks(self) -> bool {
+        self.block_kinds().contains(&true)
+    }
+
+    /// Which node kind ids `blocks.scm` names, indexed by kind id. The
+    /// file is a list of named node kinds captured as `@block`, read
+    /// as kinds rather than run as a query: a query cursor costs about
+    /// 3 µs per line, ten times a walk of the same nodes.
+    pub(crate) fn block_kinds(self) -> &'static [bool] {
+        static KINDS: [OnceLock<Vec<bool>>; GRAMMARS.len()] =
+            [const { OnceLock::new() }; GRAMMARS.len()];
+        KINDS[self as usize].get_or_init(|| {
+            let language = self.language();
+            let mut kinds = vec![false; language.node_kind_count()];
+            for name in block_kind_names(self.source(QueryKind::Blocks)) {
+                let id = usize::from(language.id_for_node_kind(name, true));
+                if id != 0
+                    && let Some(kind) = kinds.get_mut(id)
+                {
+                    *kind = true;
+                }
+            }
+            kinds
+        })
     }
 
     /// The highlight query, compiled on first use; `Err` with the
@@ -108,6 +145,14 @@ impl Grammar {
     }
 }
 
+/// The node kinds a `blocks.scm` names: every `(kind)` in it.
+fn block_kind_names(source: &str) -> impl Iterator<Item = &str> {
+    source
+        .split('(')
+        .skip(1)
+        .filter_map(|part| part.split_once(')').map(|(name, _)| name.trim()))
+}
+
 impl fmt::Display for Grammar {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
@@ -116,6 +161,8 @@ impl fmt::Display for Grammar {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use tree_sitter::Parser;
 
     use super::*;
@@ -145,6 +192,7 @@ mod tests {
                 QueryKind::TextObjects,
                 QueryKind::Indents,
                 QueryKind::Symbols,
+                QueryKind::Blocks,
             ] {
                 assert_eq!(grammar.query(kind).err(), None, "{grammar} {kind:?}");
             }
@@ -191,6 +239,32 @@ mod tests {
             assert_eq!(
                 names(QueryKind::Indents),
                 ["indent", "indent.ignore"],
+                "{grammar}"
+            );
+            assert_eq!(names(QueryKind::Blocks), ["block"], "{grammar}");
+            let source = grammar.source(QueryKind::Blocks);
+            let kinds: Vec<&str> = block_kind_names(source).collect();
+            assert!(!kinds.is_empty(), "{grammar}");
+            for kind in &kinds {
+                assert!(
+                    kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                        && grammar.language().id_for_node_kind(kind, true) != 0,
+                    "{grammar}: {kind}"
+                );
+            }
+            let plain: String = source.split_whitespace().collect();
+            let wrapped = |suffix: &str| {
+                kinds.iter().fold(String::new(), |mut out, k| {
+                    let _ = write!(out, "({k}){suffix}");
+                    out
+                })
+            };
+            let listed = format!("[{}]@block", wrapped(""));
+            let single = wrapped("@block");
+            assert!(plain == listed || plain == single, "{grammar}: {source}");
+            assert_eq!(
+                grammar.block_kinds().iter().filter(|&&on| on).count(),
+                kinds.len(),
                 "{grammar}"
             );
         }

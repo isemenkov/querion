@@ -475,6 +475,13 @@ pub struct Colors {
     pub conflict_ours_background: Color,
     pub conflict_theirs_background: Color,
     pub conflict_base_background: Color,
+    /// The tints of code blocks by depth, cycling after the fourth, and
+    /// the rule beside the cursor's block.
+    pub code_block_1: Color,
+    pub code_block_2: Color,
+    pub code_block_3: Color,
+    pub code_block_4: Color,
+    pub code_block_scope: Color,
 }
 
 impl Default for Colors {
@@ -535,6 +542,11 @@ impl Default for Colors {
             conflict_ours_background: Color::rgba(0x89, 0xb4, 0xfa, 0x1f),
             conflict_theirs_background: Color::rgba(0xcb, 0xa6, 0xf7, 0x1f),
             conflict_base_background: Color::rgba(0x93, 0x99, 0xb2, 0x1a),
+            code_block_1: Color::rgba(0x89, 0xb4, 0xfa, 0x12),
+            code_block_2: Color::rgba(0xcb, 0xa6, 0xf7, 0x12),
+            code_block_3: Color::rgba(0x94, 0xe2, 0xd5, 0x12),
+            code_block_4: Color::rgba(0xfa, 0xb3, 0x87, 0x12),
+            code_block_scope: Color::rgb(0x7f, 0x84, 0x9c),
         }
     }
 }
@@ -559,6 +571,8 @@ pub struct Config {
     /// Whether lines wider than a view show on several rows instead of
     /// scrolling sideways.
     pub soft_wrap: bool,
+    /// Whether document views tint each multi-line block by its depth.
+    pub code_blocks: bool,
     /// Whether pointer buttons and the wheel do anything.
     pub mouse: bool,
     /// Lines one wheel notch scrolls.
@@ -606,6 +620,7 @@ impl Config {
             primary_selection: true,
             auto_pairs: true,
             soft_wrap: false,
+            code_blocks: true,
             mouse: true,
             scroll_lines: 3,
             auto_completion: true,
@@ -645,6 +660,7 @@ pub struct UserConfig {
     pub primary_selection: Option<bool>,
     pub auto_pairs: Option<bool>,
     pub soft_wrap: Option<bool>,
+    pub code_blocks: Option<bool>,
     pub mouse: Option<bool>,
     pub scroll_lines: Option<ScrollLines>,
     pub auto_completion: Option<bool>,
@@ -724,6 +740,11 @@ pub struct UserColors {
     pub conflict_ours_background: Option<Color>,
     pub conflict_theirs_background: Option<Color>,
     pub conflict_base_background: Option<Color>,
+    pub code_block_1: Option<Color>,
+    pub code_block_2: Option<Color>,
+    pub code_block_3: Option<Color>,
+    pub code_block_4: Option<Color>,
+    pub code_block_scope: Option<Color>,
 }
 
 impl UserColors {
@@ -799,6 +820,11 @@ impl UserColors {
             conflict_base_background: self
                 .conflict_base_background
                 .unwrap_or(below.conflict_base_background),
+            code_block_1: self.code_block_1.unwrap_or(below.code_block_1),
+            code_block_2: self.code_block_2.unwrap_or(below.code_block_2),
+            code_block_3: self.code_block_3.unwrap_or(below.code_block_3),
+            code_block_4: self.code_block_4.unwrap_or(below.code_block_4),
+            code_block_scope: self.code_block_scope.unwrap_or(below.code_block_scope),
         }
     }
 }
@@ -842,6 +868,7 @@ impl UserConfig {
             primary_selection: self.primary_selection.unwrap_or(below.primary_selection),
             auto_pairs: self.auto_pairs.unwrap_or(below.auto_pairs),
             soft_wrap: self.soft_wrap.unwrap_or(below.soft_wrap),
+            code_blocks: self.code_blocks.unwrap_or(below.code_blocks),
             mouse: self.mouse.unwrap_or(below.mouse),
             scroll_lines: self
                 .scroll_lines
@@ -939,8 +966,8 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {
@@ -1754,6 +1781,39 @@ mod tests {
             Err(format!(
                 "{FILE}:1: soft-wrap: invalid type: integer `1`, expected a boolean"
             ))
+        );
+    }
+
+    #[test]
+    fn code_blocks_are_on_until_turned_off() {
+        assert!(Config::defaults().code_blocks);
+        for (text, on) in [("false", false), ("true", true)] {
+            let user = parse(&format!("code-blocks = {text}\n"));
+            assert_eq!(
+                user.map(|user| user.apply(&Config::defaults()).code_blocks),
+                Ok(on)
+            );
+        }
+        assert_eq!(
+            parse("code-blocks = \"yes\"\n"),
+            Err(format!(
+                "{FILE}:1: code-blocks: invalid type: string \"yes\", expected a boolean"
+            ))
+        );
+    }
+
+    #[test]
+    fn code_block_colors_take_colors_overrides() {
+        let user =
+            parse("[colors]\ncode-block-2 = \"#10203040\"\ncode-block-scope = \"#ffffff\"\n");
+        let colors = user.map(|user| user.apply(&Config::defaults()).colors);
+        assert_eq!(
+            colors,
+            Ok(Colors {
+                code_block_2: Color::rgba(0x10, 0x20, 0x30, 0x40),
+                code_block_scope: Color::rgb(0xff, 0xff, 0xff),
+                ..Colors::default()
+            })
         );
     }
 

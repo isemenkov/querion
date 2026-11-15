@@ -1,3 +1,4 @@
+mod code_block;
 mod component;
 mod compositor;
 mod dashboard;

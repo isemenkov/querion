@@ -154,6 +154,33 @@ commands. It builds on `glyph-core` for text and transactions,
   x in pixels from the row's start (`View::sticky_x`); line motions
   (`x`, `%`, `gh`, `gl`, `home`, `end`) stay line based. While a view
   wraps, `left` stays 0 and sideways scrolling does nothing.
+- **Code blocks** (change [132](../plans/changes/132-code-blocks.md),
+  module `code_block`). On by default; `code-blocks` in `config.toml`
+  sets it (`Editor::set_code_blocks`), `toggle_code_blocks` (`space
+  i`) flips it for the run and says `code blocks on` / `code blocks
+  off`. `Editor::code_blocks(view, lines) -> CodeBlocks { blocks,
+  cursor }` gives the blocks of two or more lines overlapping the
+  drawn lines, each `CodeBlock { lines, depth, indent }`: from the
+  grammar's `blocks.scm` ([syntax.md](syntax.md#code-blocks)) once its
+  first tree is there, else by indentation. None with it off or in
+  the git log.
+  - Blocks on the same lines are one level (`foo(|x| { … })` is one
+    box); depth 1 is the outermost, top-level code has none. `indent`
+    is the first line's leading whitespace in cells, tabs to the next
+    multiple of the tab width (`Editor::set_tab_width`, the binary's
+    text layout's, default 4).
+  - The indentation scan: a line, the lines after it indented deeper
+    (blank lines among them count) and the next line when it has the
+    first one's indent and starts with `}`, `)`, `]` or the word
+    `end`. It starts at the last line at indent zero at or above the
+    window that does not close a block.
+  - `cursor` is the innermost block holding the primary cursor's
+    line, the later one on a tie, so on a header line (`fn f() {`,
+    `} else {`) it is the block the line opens. A cursor off the drawn
+    lines looks its block up on its own line.
+  - Each view keeps its last answer while the document, its version,
+    the grammar, the tree, the lines and the tab width stay the same,
+    so moving the cursor on screen costs a lookup in the kept list.
 - **Virtual rows** (change
   [064](../plans/changes/064-virtual-rows.md), module `rows`). A view
   can show read-only rows that are not text: `Block { line, rows:

@@ -555,3 +555,24 @@ fn the_palette_shows_log_keys_after_the_others() {
     });
     assert_eq!(keys.as_deref(), Some("space g z, ret (git log)"));
 }
+
+#[test]
+fn the_log_draws_no_code_blocks() {
+    let mut editor = on();
+    let (load, graph) = opened(&mut editor);
+    let mut commits = chain(3);
+    for (n, commit) in commits.iter_mut().enumerate().skip(1) {
+        commit.subject = format!("  indented {n}");
+    }
+    let mut feed = Feed::new(graph);
+    assert!(feed.send(&mut editor, load, &commits, true));
+    let text = log_text(&editor);
+    assert!(
+        text.lines()
+            .nth(1)
+            .is_some_and(|line| line.starts_with("  ")),
+        "{text}"
+    );
+    let found = editor.code_blocks(editor.focused(), 0..3);
+    assert!(found.blocks.is_empty() && found.cursor.is_none());
+}

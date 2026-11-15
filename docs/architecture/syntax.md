@@ -209,6 +209,35 @@ definitions that parsed.
   `(&self) -> u8`, `: Mode`, `: u8 = 1`. A pair's is its value's text
   for scalars. Impls, macros and TOML tables have none.
 
+## Code blocks
+
+Since change [132](../plans/changes/132-code-blocks.md), the boxes a
+document view tints by depth ([ui.md](ui.md#panes)). Each grammar's
+`blocks.scm` (written for Glyph, MIT) lists the named node kinds that
+make a block, captured as `@block`; a test checks no other capture
+name is used. Rust: blocks, declaration and field lists, enum
+variants, field initializers, arguments, parameters, type parameters
+and arguments, arrays, tuples (expression, type, pattern), struct
+patterns, match blocks, `use` lists, token trees; JSON: objects and
+arrays; TOML: tables and arrays of tables (header to last key),
+arrays, inline tables. Every grammar that lands later ships one.
+
+- `code_blocks(syntax, text, bytes) -> Vec<Range<usize>>`: the nodes of
+  those kinds overlapping `bytes` and spanning two or more lines, the
+  ones enclosing `bytes` included, each without the whitespace at its
+  end (a TOML table ends at its last key, not after the blank lines
+  below it); sorted by start, the longer first, no repeats.
+- The file is read as a list of kinds (`Grammar::block_kinds`, a
+  table by kind id built once per grammar), not run as a query: a
+  `TreeCursor` walk enters only multi-line nodes overlapping `bytes`,
+  so a node on one line is never walked into. A query cursor with
+  `set_byte_range` cost about 3.4 µs per line (0.37 ms per 4K screen
+  on every edit or scroll); the walk costs 25 µs per 4K screen. A test
+  checks the walk returns what the query does on sampled ranges.
+- `Grammar::has_blocks` says whether a grammar names any kind; the
+  editor falls back to its indentation scan without one
+  ([editing-model.md](editing-model.md#editor-state)).
+
 ## Measurements
 
 `make bench ARGS="--bench syntax"`, target `syntax` of `glyph-bench`

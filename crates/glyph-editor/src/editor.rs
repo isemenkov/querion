@@ -201,6 +201,11 @@ pub struct Editor {
     auto_pairs: bool,
     /// Whether views wrap lines wider than their text area.
     soft_wrap: bool,
+    /// Whether document views tint their blocks.
+    pub(crate) code_blocks: bool,
+    /// Cells between tab stops.
+    pub(crate) tab_width: usize,
+    pub(crate) blocked: RefCell<HashMap<ViewId, crate::code_block::Blocked>>,
     /// How the binary's fonts measure text, raised in generation on
     /// every new one.
     measure: Option<(Measure, u64)>,
@@ -288,6 +293,9 @@ impl Editor {
             offered: None,
             auto_pairs: true,
             soft_wrap: false,
+            code_blocks: true,
+            tab_width: 4,
+            blocked: RefCell::new(HashMap::new()),
             measure: None,
             dashboard_on_last_close: true,
             experiments: Experiments::default(),

@@ -1,5 +1,6 @@
 mod common;
 
+mod code_blocks;
 mod commands;
 mod dashboard;
 mod editor;

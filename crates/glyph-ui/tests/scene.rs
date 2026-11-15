@@ -1983,3 +1983,92 @@ fn a_frozen_grep_titles_its_search_and_a_capped_one_says_so() {
     let mut frozen = capped.keys("A-f");
     assert_snapshot!(frozen.snapshot(true));
 }
+
+const NESTED: &str = "fn f(x: u8) {\n    if x > 1 {\n        g(|y| {\n            y\n        });\n    } else {\n        h();\n    }\n}\n";
+
+fn block_colors(theme: &Theme) -> Vec<Rgba> {
+    theme.code_blocks.to_vec()
+}
+
+#[test]
+fn nested_rust_blocks_tint_by_depth_with_a_rule_on_the_cursors() {
+    let mut case = Case::new(NESTED, Some("main.rs"))
+        .code_blocks()
+        .parsed()
+        .select(Selection::single(70, 71));
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn block_tints_never_overlap_and_lie_between_the_current_line_and_the_selection() {
+    let theme = Theme::default();
+    let mut case = Case::new(NESTED, Some("main.rs"))
+        .code_blocks()
+        .parsed()
+        .search("y")
+        .select(Selection::single(40, 50));
+    let scene = case.scene(true);
+    let under = &scene.layers[1].under;
+    let tints: Vec<usize> = (0..under.len())
+        .filter(|&n| block_colors(&theme).contains(&under[n].color))
+        .collect();
+    assert_ne!(tints, [] as [usize; 0]);
+    for (n, &a) in tints.iter().enumerate() {
+        for &b in &tints[n + 1..] {
+            let (a, b) = (under[a].rect, under[b].rect);
+            let apart = a.x + a.width <= b.x
+                || b.x + b.width <= a.x
+                || a.y + a.height <= b.y
+                || b.y + b.height <= a.y;
+            assert!(apart, "{a:?} {b:?}");
+        }
+    }
+    let at = |color: Rgba| under.iter().position(|quad| quad.color == color);
+    let current = at(theme.current_line).unwrap_or_else(|| panic!("no current line"));
+    let selection = at(theme.selection).unwrap_or_else(|| panic!("no selection"));
+    let hit = at(theme.search_hit).unwrap_or_else(|| panic!("no hit"));
+    assert!(current < tints[0], "current line under the tints");
+    assert!(tints[tints.len() - 1] < hit && hit < selection);
+    let text_left = under[current].rect.x;
+    assert!(tints.iter().all(|&n| under[n].rect.x >= text_left - 0.01));
+}
+
+#[test]
+fn only_the_focused_view_rules_its_cursor_block() {
+    let theme = Theme::default();
+    let mut case = Case::new(NESTED, Some("main.rs"))
+        .code_blocks()
+        .parsed()
+        .select(Selection::single(70, 71))
+        .keys("C-w v");
+    let scene = case.scene(true);
+    let rules = scene.layers[1]
+        .under
+        .iter()
+        .filter(|quad| quad.color == theme.code_block_scope)
+        .count();
+    assert_eq!(rules, 1);
+}
+
+#[test]
+fn nothing_is_tinted_with_code_blocks_off_or_on_the_dashboard() {
+    let theme = Theme::default();
+    let tinted = |case: &mut Case| {
+        let scene = case.scene(true);
+        scene
+            .layers
+            .iter()
+            .flat_map(|layer| &layer.under)
+            .any(|quad| {
+                block_colors(&theme).contains(&quad.color) || quad.color == theme.code_block_scope
+            })
+    };
+    let mut off = Case::new(NESTED, Some("main.rs"))
+        .parsed()
+        .select(Selection::single(70, 71));
+    assert!(!tinted(&mut off));
+    let mut on = Case::new(NESTED, Some("main.rs")).code_blocks().parsed();
+    assert!(tinted(&mut on));
+    let mut dashboard = Case::dashboard(common::SIZE, &["/w/a"]).code_blocks();
+    assert!(!tinted(&mut dashboard));
+}

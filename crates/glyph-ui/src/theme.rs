@@ -62,6 +62,10 @@ pub struct Theme {
     pub conflict_ours_background: Rgba,
     pub conflict_theirs_background: Rgba,
     pub conflict_base_background: Rgba,
+    /// The tints of code blocks by depth, cycling, and the rule beside
+    /// the cursor's block.
+    pub code_blocks: [Rgba; 4],
+    pub code_block_scope: Rgba,
     /// Highlight names such as `function.method` to text colors.
     pub syntax: BTreeMap<String, Rgba>,
 }
@@ -175,6 +179,13 @@ impl Default for Theme {
             conflict_ours_background: Rgba::new(0x89, 0xb4, 0xfa, 0x1f),
             conflict_theirs_background: Rgba::new(0xcb, 0xa6, 0xf7, 0x1f),
             conflict_base_background: Rgba::new(0x93, 0x99, 0xb2, 0x1a),
+            code_blocks: [
+                Rgba::new(0x89, 0xb4, 0xfa, 0x12),
+                Rgba::new(0xcb, 0xa6, 0xf7, 0x12),
+                Rgba::new(0x94, 0xe2, 0xd5, 0x12),
+                Rgba::new(0xfa, 0xb3, 0x87, 0x12),
+            ],
+            code_block_scope: Rgba::rgb(0x7f, 0x84, 0x9c),
             syntax: BTreeMap::new(),
         }
     }

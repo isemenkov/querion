@@ -4,6 +4,19 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.6] - 2026-11-15 (untagged)
+
+### Added
+
+- Code blocks: every multi-line block of a document (a function body,
+  an `impl`, a `match`, a long argument list) is tinted by its nesting
+  depth, four colors cycling, and the block holding the cursor gets a
+  thin rule down its left edge in the focused view. Rust, JSON and
+  TOML take their blocks from the syntax tree, other files from
+  indentation. On by default: `code-blocks` in `config.toml`, and
+  `space i` (`toggle_code_blocks`) turns them off or on; the colors
+  are `code-block-1` to `code-block-4` and `code-block-scope`.
+
 ## [0.7.5] - 2026-11-15 (untagged)
 
 ### Added

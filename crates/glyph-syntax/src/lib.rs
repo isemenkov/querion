@@ -1,10 +1,11 @@
 //! Tree-sitter parsing, highlighting, syntax selections and indentation
 //! over a `Rope`: compiled-in grammars, incremental re-parse through
 //! `InputEdit`s, highlight spans for a byte range, node and text object
-//! ranges around a byte range, the indentation of a new line and the
-//! outline of definitions. No threads and no I/O; callers run `parse`
-//! on a worker.
+//! ranges around a byte range, the indentation of a new line, the
+//! outline of definitions and the blocks around a byte range. No
+//! threads and no I/O; callers run `parse` on a worker.
 
+mod block;
 mod edit;
 mod grammar;
 mod highlight;
@@ -13,6 +14,7 @@ mod object;
 mod parse;
 mod symbol;
 
+pub use block::code_blocks;
 pub use edit::input_edits;
 pub use grammar::{GRAMMARS, Grammar};
 pub use highlight::{HIGHLIGHT_LINE_LIMIT, Highlight, Span, highlights};

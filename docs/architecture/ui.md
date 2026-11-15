@@ -288,6 +288,37 @@ covers every row of the cursor's line, in text and gutter.
 `Viewport` carries the text area's width in logical pixels for
 `Editor::set_view_width`.
 
+Since change [132](../plans/changes/132-code-blocks.md) a document
+view draws its code blocks (`Editor::code_blocks`,
+[editing-model.md](editing-model.md#editor-state)) as `under` quads
+after the current line and before the inline changes, conflicts,
+search hits, selections and diagnostics, so those stay over the tints
+(module `code_block`). The git log, the dashboard, pickers, previews
+and panels draw none.
+
+- A block spans its lines' rows, the virtual rows above every line but
+  its first and every row of a wrapped line included. Its left edge
+  is half a cell before its first line's indent (scrolled sideways
+  with the text), at least a quarter cell right of the block around
+  it and never left of the text area; its right edge is the text
+  area's less half a cell per depth below 1.
+- Each row is cut into disjoint spans, one color each, so a pixel is
+  filled once whatever the depth (blended fill dominates frame time
+  on Oland, [render.md](render.md)); rows with the same spans merge
+  into one quad per span. Colors cycle through `code-block-1` to
+  `code-block-4` by depth; of two blocks of one depth meeting on a row
+  (`} else {`), the later one's.
+- In the focused view a 1 px rule in `code-block-scope` runs down the
+  left edge of the cursor's block over its drawn rows.
+- The UI test harness turns blocks off so earlier scenes stay as
+  drawn; `Case::code_blocks()` turns them on.
+
+The 4K bench frame (`glyph-bench` `frames`, CPU only, medians,
+2026-11-15): `code_blocks_4k` 580 µs off, 617 µs on;
+`code_blocks_key_4k`, a key in a 100 000-line nested file, 692 µs
+off, 801 µs on (the editor's block lookup on a cache miss 41 µs, of
+it the tree walk 25 µs).
+
 ### Gutter
 
 `Gutter::new(view, focused)` (change
@@ -746,7 +777,8 @@ panel rows' background (`panel-background`, change 080), the git
 log's lane colors and badge fills (`git_lanes`, `git_head`,
 `git_branch`, `git_remote`, `git_tag`, change 059), the diff signs
 (`diff_added`, `diff_changed`, `diff_deleted`, `Theme::diff`, change
-061), and
+061), the code block tints by depth and the cursor block's rule
+(`code_blocks`, `code_block_scope`, change 132), and
 `syntax`, highlight
 names to text colors. `Theme::syntax_color(name)` takes the longest
 dotted prefix the table has (`function.method`, else `function`);

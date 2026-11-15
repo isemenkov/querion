@@ -135,7 +135,10 @@ impl Case {
         self
     }
 
-    fn show(editor: Editor, size: (f32, f32), theme: Theme) -> Self {
+    /// Code blocks off, which the scenes were drawn without before
+    /// them.
+    fn show(mut editor: Editor, size: (f32, f32), theme: Theme) -> Self {
+        editor.set_code_blocks(false);
         let mut compositor = Compositor::new(theme);
         compositor.set_options(TEXT_MARKS);
         compositor.push(Box::new(TabBar::new()));
@@ -227,6 +230,12 @@ impl Case {
             .set_measure(Measure::new(move |g| advances.advance(g), tab, cell));
         self.editor.set_soft_wrap(true);
         self.resize();
+        self
+    }
+
+    /// Tints code blocks, as the binary does by default.
+    pub(crate) fn code_blocks(mut self) -> Self {
+        self.editor.set_code_blocks(true);
         self
     }
 
