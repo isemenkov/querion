@@ -440,7 +440,10 @@ What the fonts did (dev image, JetBrains Mono 14 px):
   `font-size`, `ligatures`, see [config](config.md#configtoml)) since
   change 014. A family no loaded font has is a `warn` and
   `cosmic-text`'s monospace choice. Line height is derived:
-  `round(font-size × 1.2)` logical px (14 at the default 11.5).
+  `round(font-size × line-height)` logical px (14 at the defaults 11.5
+  and 1.2; `line-height` since change 118). `cosmic-text` centres the
+  glyphs in the line, so extra height splits above and below; the
+  icon face keeps its size from `font-size`.
   `ligatures = false` turns off `calt`, `liga` and `dlig` through
   `Attrs::font_features`; the setting is part of the line-cache key.
 - Bundled font (change 014): JetBrains Mono Regular 2.304, the

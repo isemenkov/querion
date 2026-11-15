@@ -1,0 +1,13 @@
+---
+source: crates/glyph-ui/tests/popups.rs
+expression: case.layer(LAYER)
+---
+background #1e1e2eff
+layer 0
+  under 78.60 32.00 127.60 52.00 #45475aff
+  under 79.60 33.00 125.60 50.00 #181825ff
+  text 10..13 at 83.60 37.00 clip 83.60 37.00 117.60 42.00 #cdd6f4ff
+    0 "fn body()"
+    1 ""
+    2 "Runs the body."
+      9..13 #cba6f7ff

@@ -202,6 +202,18 @@ impl Case {
         self
     }
 
+    /// Draws lines `line_height` high, as `line-height` in
+    /// `config.toml` makes the binary do, and resizes the views to it.
+    pub(crate) fn line_height(mut self, line_height: f32) -> Self {
+        let settings = TextSettings {
+            line_height,
+            ..self.text.settings().clone()
+        };
+        self.text.set_settings(settings);
+        self.resize();
+        self
+    }
+
     /// Adds the picker over the panes, as the binary does.
     pub(crate) fn with_picker(mut self) -> Self {
         self.compositor.push(Box::new(Picker::new()));

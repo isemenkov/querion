@@ -1191,6 +1191,43 @@ fn tabs(paths: &[&str], size: (f32, f32), mode: TabBarMode) -> Case {
     case
 }
 
+/// The font size and the line heights `line-height` 1.0 and 2.0 give
+/// with it.
+const LINE_HEIGHTS: [f32; 2] = [14.0, 28.0];
+
+#[test]
+fn rows_step_by_the_line_height_at_both_ends() {
+    for line_height in LINE_HEIGHTS {
+        let mut case = tabs(&["/w/a.rs", "/w/b.txt"], common::SIZE, TabBarMode::Multiple)
+            .line_height(line_height)
+            .keys("C-w v g p")
+            .select(Selection::single(16, 17));
+        assert_snapshot!(
+            format!("rows_step_by_the_line_height_{line_height}"),
+            case.snapshot(true)
+        );
+    }
+}
+
+#[test]
+fn picker_rows_step_by_the_line_height_at_both_ends() {
+    let labels = ["src/main.rs", "src/editor.rs", "README.md", LONG];
+    for line_height in LINE_HEIGHTS {
+        let case = Case::new(CODE, Some("main.rs")).line_height(line_height);
+        let mut case = file_picker(case, &labels, true, "").keys("down");
+        assert_snapshot!(
+            format!("picker_rows_step_by_the_line_height_{line_height}"),
+            case.snapshot(true)
+        );
+    }
+}
+
+#[test]
+fn dashboard_fits_a_short_window_at_line_height_two() {
+    let mut case = Case::dashboard((400.0, 200.0), &PROJECTS).line_height(28.0);
+    assert_snapshot!(versionless(&mut case));
+}
+
 #[test]
 fn one_tab_shows_no_bar_unless_always() {
     let mut one = tabs(&["/w/a.rs"], common::SIZE, TabBarMode::Multiple);

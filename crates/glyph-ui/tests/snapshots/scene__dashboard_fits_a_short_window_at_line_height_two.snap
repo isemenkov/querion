@@ -1,0 +1,40 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: versionless(&mut case)
+---
+view top 0
+background #1e1e2eff
+layer 0
+layer 1
+  under 0.00 4.00 50.00 28.00 #313244ff
+  under 50.00 4.00 350.00 28.00 #313244ff
+  under 50.00 4.00 8.40 28.00 #585b70ff
+  under 0.00 136.00 400.00 32.00 #181825ff
+  text 0..1 at 12.40 4.00 clip 0.00 0.00 50.00 136.00 #b4befeff
+    0 "  1"
+  text 1..2 at 50.00 4.00 clip 50.00 0.00 350.00 136.00 #cdd6f4ff
+    0 ""
+  text 2..3 at 8.00 138.00 clip 0.00 136.00 400.00 32.00 #bac2deff
+    0 "NOR  [scratch]"
+  text 3..4 at 274.40 138.00 clip 0.00 136.00 400.00 32.00 #bac2deff
+    1 "1:1  UTF-8  LF"
+layer 2
+  under 0.00 0.00 400.00 168.00 #1e1e2eff
+  under 77.60 56.00 243.60 28.00 #9399b240
+  text 4..5 at <x> 0.00 clip 0.00 0.00 400.00 168.00 #cdd6f4ff
+    0 "Glyph <version>"
+  text 5..9 at 86.00 56.00 clip 0.00 0.00 400.00 168.00 #cdd6f4ff
+    1 "f  Find file        space f"
+      0..1 #89b4faff
+      20..27 #bac2deff
+    2 "e  File explorer    space e"
+      0..1 #89b4faff
+      20..27 #bac2deff
+    3 "o  Recent projects  space o"
+      0..1 #89b4faff
+      20..27 #bac2deff
+    4 "p  Command palette  space ?"
+      0..1 #89b4faff
+      20..27 #bac2deff
+layer 3
+layer 4

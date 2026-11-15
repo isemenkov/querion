@@ -64,7 +64,6 @@ use crate::watch::{self, Changed, Watcher};
 use crate::workers::{self, WakeFn, Workers};
 use crate::{keys, log_file, paths, project};
 
-const LINE_HEIGHT_FACTOR: f32 = 1.2;
 const TAB_WIDTH: u16 = 4;
 const WORKER_THREADS: usize = 2;
 /// How long quitting waits for the language servers to exit before
@@ -294,16 +293,16 @@ fn connect_clipboard(workers: &Workers<Outcome>) -> Clipboard {
     }
 }
 
-/// `font-size × 1.2` rounded to whole logical pixels.
-pub(crate) fn line_height(font_size: f32) -> f32 {
-    (font_size * LINE_HEIGHT_FACTOR).round()
+/// `font-size × line-height` rounded to whole logical pixels.
+pub(crate) fn line_height(font_size: f32, factor: f32) -> f32 {
+    (font_size * factor).round()
 }
 
 pub(crate) fn text_settings(config: &Config) -> TextSettings {
     TextSettings {
         family: config.font_family.clone(),
         font_size: config.font_size,
-        line_height: line_height(config.font_size),
+        line_height: line_height(config.font_size, config.line_height),
         tab_width: TAB_WIDTH,
         ligatures: config.ligatures,
     }
@@ -3672,11 +3671,21 @@ mod tests {
     }
 
     #[test]
-    fn line_height_is_derived_from_the_font_size() {
-        assert!((line_height(11.5) - 14.0).abs() < f32::EPSILON);
-        assert!((line_height(14.0) - 17.0).abs() < f32::EPSILON);
-        assert!((line_height(6.0) - 7.0).abs() < f32::EPSILON);
-        assert!((line_height(72.0) - 86.0).abs() < f32::EPSILON);
+    fn line_height_is_the_font_size_times_the_factor() {
+        for (size, factor, height) in [
+            (11.5, 1.2, 14.0),
+            (14.0, 1.2, 17.0),
+            (6.0, 1.2, 7.0),
+            (72.0, 1.2, 86.0),
+            (11.5, 1.4, 16.0),
+            (11.5, 2.0, 23.0),
+            (6.0, 1.0, 6.0),
+        ] {
+            assert!(
+                (line_height(size, factor) - height).abs() < f32::EPSILON,
+                "{size} × {factor}"
+            );
+        }
     }
 
     #[test]
@@ -3698,6 +3707,12 @@ mod tests {
             }
         );
         assert!(text_settings(&Config::defaults()).ligatures);
+        assert!((text_settings(&Config::defaults()).line_height - 14.0).abs() < f32::EPSILON);
+        let tall = Config {
+            line_height: 1.5,
+            ..config
+        };
+        assert!((text_settings(&tall).line_height - 24.0).abs() < f32::EPSILON);
     }
 
     #[test]

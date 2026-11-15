@@ -137,6 +137,26 @@ fn hover_below_the_cursor_with_its_diagnostics() {
 }
 
 #[test]
+fn hover_rows_step_by_the_line_height_at_both_ends() {
+    for line_height in [14.0, 28.0] {
+        let case = at(served(CODE, common::SIZE).line_height(line_height), 16);
+        let mut case = hover(case, "```rust\nfn body()\n```\n\nRuns the *body*.");
+        let cursor = caret(&mut case);
+        assert!((cursor.height - line_height).abs() < 0.01, "{cursor:?}");
+        let boxes = borders(&mut case);
+        assert_eq!(boxes.len(), 1);
+        assert!(
+            (boxes[0].y - (cursor.y + cursor.height)).abs() < 0.01,
+            "{boxes:?} {cursor:?}"
+        );
+        assert_snapshot!(
+            format!("hover_rows_step_by_the_line_height_{line_height}"),
+            case.layer(LAYER)
+        );
+    }
+}
+
+#[test]
 fn hover_flips_above_at_the_bottom_row() {
     let text = (0..30)
         .map(|n| format!("line {n}\n"))

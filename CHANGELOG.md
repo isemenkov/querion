@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.2] - 2026-11-15 (untagged)
+
+### Added
+
+- `line-height` in `config.toml`: the height of a line as a factor of
+  `font-size`, 1.0 to 2.0, default 1.2.
+
 ## [0.7.1] - 2026-11-15 (untagged)
 
 ### Added

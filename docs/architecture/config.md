@@ -41,6 +41,7 @@ error.
 | `log-level` | `off`, `error`, `warn`, `info`, `debug`, `trace` (lower case) | `info` |
 | `font-family` | a font family name; one no loaded font has falls back to a monospace font with a `warn` | `JetBrains Mono` (bundled) |
 | `font-size` | number of logical pixels, 6 to 72 (integer or float) | `11.5` |
+| `line-height` | number 1.0 to 2.0 (integer or float); the height of a text line as a factor of `font-size`, rounded to whole logical pixels; every row of the UI follows it, glyphs stay centred in the line and the cursor and highlights fill it (change [118](../plans/changes/118-line-height.md)) | `1.2` |
 | `ligatures` | `true`, `false`; `false` turns off contextual alternates and ligatures (`calt`, `liga`, `dlig`) | `true` |
 | `primary-selection` | `true`, `false`; `true` makes a selection longer than one grapheme the primary selection other apps paste with a middle click ([editing-model.md](editing-model.md#registers)); `"*y` works either way | `true` |
 | `auto-pairs` | `true`, `false`; `true` makes typing an opening bracket or quote in insert mode also insert its closer, with the rules in [editing-model.md](editing-model.md#auto-pairs) (change [040](../plans/changes/040-auto-pairs.md)); `false` turns every pair rule off, whatever the language says | `true` |
@@ -63,8 +64,8 @@ error.
 | `[experimental]` | table of [experiment](#experimental-features) name to `true` / `false` (change [043](../plans/changes/043-experimental-features.md)) | every one off |
 
 The font keys are read since change 014; line height follows the size
-(`round(font-size × 1.2)`), and tab width stays a constant until an
-editing step uses it.
+(`round(font-size × line-height)`, `line-height` since change 118), and
+tab width stays a constant until an editing step uses it.
 
 `UserConfig::parse(source, path)` derives `serde::Deserialize` with
 `deny_unknown_fields` and reports the first error (serde stops there).
@@ -73,7 +74,7 @@ locating the error's byte span in a `toml::de::DeTable` of the same
 source, and put before the message unless the message already names it:
 `config.toml:2: log-level: invalid type: integer `3`, expected a
 string`. A range check is a `try_from` on the value's type
-(`FontSize`), so it reports the same way: `config.toml:3: font-size:
+(`FontSize`, `LineHeight`), so it reports the same way: `config.toml:3: font-size:
 must be between 6 and 72, got 200`; a word outside its list names the
 list (`config.toml:1: line-numbers: "hybrid" is not a line number
 style, use absolute, relative or off`). A key in a table gets its dotted

@@ -92,6 +92,25 @@ fn past_the_text_hits_line_and_text_ends() {
 }
 
 #[test]
+fn the_lower_half_of_a_tall_line_hits_that_line() {
+    let mut case = Case::new("one\ntwo\nlast", None).line_height(28.0);
+    case.scene(true);
+    let view = case.editor.focused();
+    let area = case.text_area(view);
+    let top = |n: f32| area.y + 4.0 + 28.0 * n;
+    let x = area.x + 1.0;
+    assert_eq!(case.hit((x, top(0.0) + 20.0)), Hit::Text { view, pos: 0 });
+    assert_eq!(case.hit((x, top(0.0) + 27.5)), Hit::Text { view, pos: 0 });
+    assert_eq!(case.hit((x, top(1.0) + 0.5)), Hit::Text { view, pos: 4 });
+    assert_eq!(case.hit((x, top(1.0) + 27.5)), Hit::Text { view, pos: 4 });
+    assert_eq!(case.hit((x, top(2.0) + 14.0)), Hit::Text { view, pos: 8 });
+    assert_eq!(
+        case.hit((area.x - 0.5, top(1.0) + 24.0)),
+        Hit::Gutter { view, line: 1 }
+    );
+}
+
+#[test]
 fn the_diff_column_is_gutter() {
     let hunk = glyph_editor::Hunk {
         base: 0..0,

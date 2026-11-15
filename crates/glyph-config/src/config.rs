@@ -273,6 +273,38 @@ impl TryFrom<f64> for FontSize {
     }
 }
 
+pub const LINE_HEIGHT_MIN: f32 = 1.0;
+pub const LINE_HEIGHT_MAX: f32 = 2.0;
+pub const LINE_HEIGHT_DEFAULT: f32 = 1.2;
+
+/// A line height as a factor of the font size, within
+/// `LINE_HEIGHT_MIN..=LINE_HEIGHT_MAX`.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
+#[serde(try_from = "f64")]
+pub struct LineHeight(f32);
+
+impl LineHeight {
+    #[must_use]
+    pub const fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for LineHeight {
+    type Error = String;
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn try_from(value: f64) -> Result<Self, String> {
+        if (f64::from(LINE_HEIGHT_MIN)..=f64::from(LINE_HEIGHT_MAX)).contains(&value) {
+            Ok(Self(value as f32))
+        } else {
+            Err(format!(
+                "must be between {LINE_HEIGHT_MIN} and {LINE_HEIGHT_MAX}, got {value}"
+            ))
+        }
+    }
+}
+
 pub const SCROLL_LINES_MIN: u8 = 1;
 pub const SCROLL_LINES_MAX: u8 = 100;
 
@@ -516,6 +548,8 @@ pub struct Config {
     pub font_family: String,
     /// Logical pixels.
     pub font_size: f32,
+    /// The height of a line as a factor of `font_size`.
+    pub line_height: f32,
     pub ligatures: bool,
     /// Whether a selection made in Glyph becomes the primary selection
     /// other apps paste with a middle click.
@@ -564,6 +598,7 @@ impl Config {
             log_level: LogLevel::Info,
             font_family: "JetBrains Mono".to_owned(),
             font_size: 11.5,
+            line_height: LINE_HEIGHT_DEFAULT,
             ligatures: true,
             primary_selection: true,
             auto_pairs: true,
@@ -601,6 +636,7 @@ pub struct UserConfig {
     pub log_level: Option<LogLevel>,
     pub font_family: Option<String>,
     pub font_size: Option<FontSize>,
+    pub line_height: Option<LineHeight>,
     pub ligatures: Option<bool>,
     pub primary_selection: Option<bool>,
     pub auto_pairs: Option<bool>,
@@ -796,6 +832,7 @@ impl UserConfig {
                 .clone()
                 .unwrap_or_else(|| below.font_family.clone()),
             font_size: self.font_size.map_or(below.font_size, FontSize::get),
+            line_height: self.line_height.map_or(below.line_height, LineHeight::get),
             ligatures: self.ligatures.unwrap_or(below.ligatures),
             primary_selection: self.primary_selection.unwrap_or(below.primary_selection),
             auto_pairs: self.auto_pairs.unwrap_or(below.auto_pairs),
@@ -896,7 +933,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -1319,6 +1356,41 @@ mod tests {
             parse("font-size = 72.5\n"),
             Err(format!(
                 "{FILE}:1: font-size: must be between 6 and 72, got 72.5"
+            ))
+        );
+    }
+
+    #[test]
+    fn line_height_defaults_to_today_and_applies_over_it() {
+        assert!((Config::defaults().line_height - 1.2).abs() < f32::EPSILON);
+        for (text, factor) in [("1.5", 1.5), ("1", 1.0), ("2", 2.0), ("1.0", 1.0)] {
+            let user = parse(&format!("line-height = {text}\n"));
+            assert_eq!(
+                user.map(|user| user.apply(&Config::defaults()).line_height),
+                Ok(factor),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn line_height_out_of_range_has_line_and_key() {
+        assert_eq!(
+            parse("font-size = 12\n\nline-height = 2.5\n"),
+            Err(format!(
+                "{FILE}:3: line-height: must be between 1 and 2, got 2.5"
+            ))
+        );
+        assert_eq!(
+            parse("line-height = 0.9\n"),
+            Err(format!(
+                "{FILE}:1: line-height: must be between 1 and 2, got 0.9"
+            ))
+        );
+        assert_eq!(
+            parse("line-height = \"tall\"\n"),
+            Err(format!(
+                "{FILE}:1: line-height: invalid type: string \"tall\", expected f64"
             ))
         );
     }
