@@ -8,8 +8,8 @@ use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
 use glyph_editor::DockSide;
 use glyph_editor::{
-    Base, Block, BlockSource, Changes, Editor, FileText, HIT_CAP, Hunk, KeyPress, Keymap, Mode,
-    ObjectId, Place, RecentProjects, Repo, Request, Side, ViewId,
+    Base, Block, BlockSource, Changes, Editor, FileText, HIT_CAP, Hunk, KeyPress, Keymap, Measure,
+    Mode, ObjectId, Place, RecentProjects, Repo, Request, Side, ViewId,
 };
 use glyph_render::{ImageId, Quad, Rect, Rgba, Scene, Shape, ShapedLine, TextSettings, TextSystem};
 use glyph_ui::{
@@ -167,10 +167,14 @@ impl Case {
             view,
             rows,
             columns,
+            width,
         } in viewports
         {
             self.editor
                 .set_view_size(view, rows, columns)
+                .unwrap_or_else(|err| panic!("{err}"));
+            self.editor
+                .set_view_width(view, width)
                 .unwrap_or_else(|err| panic!("{err}"));
         }
     }
@@ -210,6 +214,18 @@ impl Case {
             ..self.text.settings().clone()
         };
         self.text.set_settings(settings);
+        self.resize();
+        self
+    }
+
+    /// Wraps long lines, measured with this case's fonts as the binary
+    /// measures them.
+    pub(crate) fn wrapped(mut self) -> Self {
+        let advances = std::sync::Arc::new(self.text.advances());
+        let (tab, cell) = (advances.tab(), advances.cell());
+        self.editor
+            .set_measure(Measure::new(move |g| advances.advance(g), tab, cell));
+        self.editor.set_soft_wrap(true);
         self.resize();
         self
     }

@@ -12,6 +12,7 @@ use crate::editor::{Editor, scroll_off};
 use crate::error::EditorError;
 use crate::mode::Mode;
 use crate::motion::{self, Class};
+use crate::rows::{Top, ViewRow, ViewRows};
 use crate::view::ViewId;
 
 /// What a press and the drag after it select by.
@@ -154,18 +155,97 @@ fn with_added(selection: &Selection, range: Range) -> Selection {
     Selection::new(ranges, at).unwrap_or_else(|_| selection.clone())
 }
 
-/// The rows a view `height` tall from row `top` keeps the primary
-/// cursor's line on, as `scroll_to_cursor` would leave it there: the
-/// scroll-off band, reaching the first and last row when the view does.
-pub(crate) fn band(top: usize, height: usize, last: usize) -> (usize, usize) {
+/// What a vertical motion keeps per range: grapheme columns, or xs on
+/// wrapped rows.
+enum Wanted {
+    Columns(Vec<usize>),
+    Xs(Vec<f32>),
+}
+
+/// Where the primary cursor of `v` lands on the text row `target` at the
+/// column or x it wants, with what every range wants; `None` when
+/// `target` is no text row.
+fn wanted_at(
+    v: &crate::view::View,
+    layout: &ViewRows<'_>,
+    mode: Mode,
+    target: Top,
+) -> Option<(usize, Wanted)> {
+    let text = layout.text();
+    let index = v.selection().primary_index();
+    let pos = cursor::cursor_position(text, v.selection().primary());
+    if layout.wraps() {
+        let mut xs: Vec<f32> = v.sticky_xs().map_or_else(
+            || {
+                v.selection()
+                    .iter()
+                    .map(|&range| {
+                        let at = cursor::clamp(text, cursor::cursor_position(text, range), mode);
+                        layout.x_of(at).unwrap_or_default()
+                    })
+                    .collect()
+            },
+            <[f32]>::to_vec,
+        );
+        let x = xs.get(index).copied().unwrap_or_default();
+        let ViewRow::Line { line, part } = layout.at(target) else {
+            return None;
+        };
+        let to = layout.pos_at_x(line, part, x).unwrap_or(pos);
+        if let Some(slot) = xs.get_mut(index) {
+            *slot = x;
+        }
+        return Some((to, Wanted::Xs(xs)));
+    }
+    let columns: Vec<usize> = v.sticky_columns().map_or_else(
+        || {
+            v.selection()
+                .iter()
+                .map(|&range| {
+                    let at = cursor::cursor_position(text, range);
+                    cursor::grapheme_column(text, cursor::clamp(text, at, mode))
+                })
+                .collect()
+        },
+        <[usize]>::to_vec,
+    );
+    let column = columns.get(index).copied().unwrap_or_default();
+    let line = cursor::line_of(text, pos);
+    let direction = if target.line > line {
+        glyph_core::Direction::Forward
+    } else {
+        glyph_core::Direction::Backward
+    };
+    let to = cursor::lines_to_column(
+        text,
+        pos,
+        target.line.abs_diff(line),
+        direction,
+        column,
+        mode,
+    );
+    Some((to, Wanted::Columns(columns)))
+}
+
+/// The rows a cursor may sit on with `top` the first of `height`: the
+/// scroll-off kept from each edge but at the text's ends.
+pub(crate) fn band(layout: &ViewRows<'_>, top: Top, height: usize) -> (Top, Top) {
     if height == 0 {
-        return (top.min(last), top.min(last));
+        return (top, top);
     }
     let off = scroll_off(height);
-    let low = if top == 0 { 0 } else { top + off };
-    let bottom = top + height - 1;
-    let high = if bottom >= last { last } else { bottom - off };
-    (low.min(last), high.min(last).max(low.min(last)))
+    let low = if top == layout.first() {
+        top
+    } else {
+        layout.forward(top, off)
+    };
+    let bottom = layout.forward(top, height - 1);
+    let high = if bottom == layout.last() {
+        bottom
+    } else {
+        layout.backward(bottom, off)
+    };
+    (low, high.max(low))
 }
 
 impl Editor {
@@ -330,9 +410,15 @@ impl Editor {
     /// `UnknownView`.
     pub fn scroll_view(&mut self, view: ViewId, rows: isize) -> Result<bool, EditorError> {
         let v = self.view(view)?;
-        let lines = self.documents[&v.document()].text().len_lines();
-        let top = v.top_row(lines);
-        self.scroll_view_to(view, top.saturating_add_signed(rows))
+        let Some(layout) = self.layout_of(v) else {
+            return Ok(false);
+        };
+        let top = if rows < 0 {
+            layout.backward(v.top, rows.unsigned_abs())
+        } else {
+            layout.forward(v.top, rows.unsigned_abs())
+        };
+        self.scroll_view_top(view, top)
     }
 
     /// Scrolls the view `dx` logical pixels right (left when negative),
@@ -349,12 +435,16 @@ impl Editor {
     /// Scrolls the view so `left` logical pixels of its text are off its
     /// left edge, focus and cursor unchanged: not below 0, nor past the
     /// widest drawn line and a cell after it at the right edge, unless
-    /// the view is past that already. False when nothing moved.
+    /// the view is past that already; never while its lines wrap. False
+    /// when nothing moved.
     ///
     /// # Errors
     ///
     /// `UnknownView`.
     pub fn scroll_view_x_to(&mut self, view: ViewId, left: f32) -> Result<bool, EditorError> {
+        if self.wraps(view) {
+            return Ok(false);
+        }
         let v = self
             .views
             .get_mut(&view)
@@ -372,30 +462,45 @@ impl Editor {
         Ok(true)
     }
 
-    /// Makes row `top` the view's first, not past its last row, focus
-    /// unchanged. A primary cursor that would leave the scroll-off band
-    /// moves to the nearest line inside it at its wanted column; in
-    /// select mode its range extends there. With no line in the band, as
-    /// inside a block taller than the view, the cursor stays. Works while
-    /// a prompt or a picker is open. False when nothing moved.
+    /// Makes row `top` the view's first, line `top` while it wraps, as
+    /// its scrollbar counts; see `scroll_view_top`.
     ///
     /// # Errors
     ///
     /// `UnknownView`.
     pub fn scroll_view_to(&mut self, view: ViewId, top: usize) -> Result<bool, EditorError> {
         let v = self.view(view)?;
-        let document = v.document();
+        let lines = self.documents[&v.document()].text().len_lines();
+        let top = if self.wraps(view) {
+            Top::line(top.min(lines - 1))
+        } else {
+            v.rows().top_at(top, lines)
+        };
+        self.scroll_view_top(view, top)
+    }
+
+    /// Makes the row at `top` the view's first, not past its last row
+    /// less the scroll-off, focus unchanged. A primary cursor that would
+    /// leave the scroll-off band moves to the nearest text row inside it
+    /// at its wanted column, or its wanted x while lines wrap; in select
+    /// mode its range extends there. With no text row in the band, as
+    /// inside a block taller than the view, the cursor stays. Works while
+    /// a prompt or a picker is open. False when nothing moved.
+    fn scroll_view_top(&mut self, view: ViewId, top: Top) -> Result<bool, EditorError> {
+        let v = self.view(view)?;
         let height = v.height();
-        let text = self.documents[&document].text().slice(..);
-        let lines = text.len_lines();
-        let rows = v.rows();
-        let before = v.top_row(lines);
-        let last = rows.total(lines) - 1;
+        let text = self.documents[&v.document()].text().slice(..);
+        let Some(layout) = self.layout_of(v) else {
+            return Ok(false);
+        };
+        let before = layout.clamp(v.top);
+        let last = layout.last();
         let max_top = if height == 0 {
             last
         } else {
-            last.saturating_sub(scroll_off(height))
+            layout.backward(last, scroll_off(height))
         };
+        let top = layout.clamp(top);
         let top = if top > before {
             top.min(max_top.max(before))
         } else {
@@ -407,49 +512,31 @@ impl Editor {
         let mode = self.window.mode;
         let primary = v.selection().primary();
         let pos = cursor::cursor_position(text, primary);
-        let line = cursor::line_of(text, pos);
-        let row = rows.row_of(line, lines);
-        let (low, high) = band(top, height, last);
-        let inside = |line: &usize| (low..=high).contains(&rows.row_of(*line, lines));
+        let row = layout.row_of_pos(pos);
+        let (low, high) = band(&layout, top, height);
         let moved = if row < low {
-            rows.line_from(low, lines).filter(inside)
+            layout.text_row_from(low, high)
         } else if row > high {
-            rows.line_until(high, lines).filter(inside)
+            layout.text_row_until(high, low)
         } else {
             None
         };
-        let new_top = rows.top_at(top, lines);
         let Some(target) = moved else {
             if let Some(v) = self.views.get_mut(&view) {
-                v.top = new_top;
+                v.top = top;
             }
             return Ok(true);
         };
         let index = v.selection().primary_index();
-        let mut columns: Vec<usize> = v.sticky_columns().map_or_else(
-            || {
-                v.selection()
-                    .iter()
-                    .map(|&range| {
-                        let at = cursor::cursor_position(text, range);
-                        cursor::grapheme_column(text, cursor::clamp(text, at, mode))
-                    })
-                    .collect()
-            },
-            <[usize]>::to_vec,
-        );
-        let column = columns.get(index).copied().unwrap_or_default();
-        let direction = if target > line {
-            glyph_core::Direction::Forward
-        } else {
-            glyph_core::Direction::Backward
+        let Some((to, sticky)) = wanted_at(v, &layout, mode, target) else {
+            return Ok(false);
         };
-        let to = cursor::lines_to_column(text, pos, target.abs_diff(line), direction, column, mode);
         let range = match mode {
             Mode::Select => cursor::extend(text, primary, cursor::clamp(text, to, mode)),
             Mode::Normal | Mode::Insert => cursor::place(text, to, mode),
         };
         let selection = with_primary(v.selection(), range);
+        let count = v.selection().len();
         if self.window.mode == Mode::Insert && view == self.window.focused {
             self.seal_focused();
         }
@@ -457,13 +544,17 @@ impl Editor {
             .views
             .get_mut(&view)
             .ok_or(EditorError::UnknownView(view))?;
-        v.top = new_top;
-        let kept = selection.len() == columns.len() && selection.primary_index() == index;
+        v.top = top;
+        let kept = selection.len() == count && selection.primary_index() == index;
         v.selection = selection.clone();
-        v.sticky = kept.then(|| {
-            columns[index] = column;
-            (selection, std::mem::take(&mut columns))
-        });
+        v.sticky = None;
+        v.sticky_x = None;
+        if kept {
+            match sticky {
+                Wanted::Columns(columns) => v.sticky = Some((selection, columns)),
+                Wanted::Xs(xs) => v.sticky_x = Some((selection, xs)),
+            }
+        }
         self.scroll_to_cursor_keeping(view, false);
         Ok(true)
     }
@@ -523,17 +614,26 @@ mod tests {
     use glyph_core::Rope;
 
     use super::*;
+    use crate::rows::RowMap;
+
+    fn band_of(top: usize, height: usize, last: usize) -> (usize, usize) {
+        let rope = Rope::from_str(&"\n".repeat(last));
+        let map = RowMap::default();
+        let layout = ViewRows::new(&map, rope.slice(..), None);
+        let (low, high) = band(&layout, layout.clamp(Top::line(top)), height);
+        (low.line, high.line)
+    }
 
     #[test]
     fn the_band_keeps_the_scroll_off_but_reaches_the_ends() {
-        assert_eq!(band(0, 10, 99), (0, 6));
-        assert_eq!(band(5, 10, 99), (8, 11));
-        assert_eq!(band(90, 10, 99), (93, 99));
-        assert_eq!(band(95, 10, 99), (98, 99));
-        assert_eq!(band(4, 1, 99), (4, 4));
-        assert_eq!(band(4, 4, 99), (5, 6));
-        assert_eq!(band(0, 10, 3), (0, 3));
-        assert_eq!(band(7, 0, 3), (3, 3));
+        assert_eq!(band_of(0, 10, 99), (0, 6));
+        assert_eq!(band_of(5, 10, 99), (8, 11));
+        assert_eq!(band_of(90, 10, 99), (93, 99));
+        assert_eq!(band_of(95, 10, 99), (98, 99));
+        assert_eq!(band_of(4, 1, 99), (4, 4));
+        assert_eq!(band_of(4, 4, 99), (5, 6));
+        assert_eq!(band_of(0, 10, 3), (0, 3));
+        assert_eq!(band_of(7, 0, 3), (3, 3));
     }
 
     #[test]

@@ -127,6 +127,33 @@ commands. It builds on `glyph-core` for text and transactions,
   clears, so wheel and scrollbar scrolling are not pulled back. New
   blocks (`set_blocks`) keep the flag as it was. Vertical scrolling
   onto short lines keeps `left`.
+- **Soft wrap** (change [125](../plans/changes/125-soft-wrap.md),
+  modules `wrap` and `rows`). Off by default; `soft-wrap` in
+  `config.toml` sets it (`Editor::set_soft_wrap`), `toggle_soft_wrap`
+  (`space w`) flips it for the run and says `soft wrap on` / `soft
+  wrap off`. A view wraps when it is on, the binary gave a `Measure`
+  (`Editor::set_measure`: a grapheme's advance in logical pixels, the
+  tab stop and the line break's cell, from its fonts) and the UI gave
+  the text width (`Editor::set_view_width`); the git log never wraps.
+  A line breaks where the next grapheme would cross the width less 1
+  px of slack: after the last space or tab on the row, else at that
+  grapheme; tabs reach the next stop from the row's start; the line
+  break takes a cell after the last grapheme, which on the last row
+  breaks like a grapheme but never leaves the break alone on a row.
+  Continuation rows start at x 0. Breaks are char offsets per line,
+  computed when asked and cached per view by line text hash (cleared
+  on a new width or measure, started over past 8192 lines).
+  `ViewRows` (`Editor::view_rows`) walks a view's rows: blocks, then
+  each line's rows (`ViewRow::Line { line, part }`); `Top { line,
+  skip }` counts block rows then line rows, so a top can sit inside a
+  wrapped line, clamped onto a row when its line shrinks. Scrolling to
+  the cursor, the scroll-off, the wheel, `set_blocks` and the band the
+  wheel keeps the cursor in all walk rows from the top, so they cost
+  the rows they cross, without wraps of off-screen lines; the same
+  code runs with wrap off. `j` / `k` move by rows, keeping the wanted
+  x in pixels from the row's start (`View::sticky_x`); line motions
+  (`x`, `%`, `gh`, `gl`, `home`, `end`) stay line based. While a view
+  wraps, `left` stays 0 and sideways scrolling does nothing.
 - **Virtual rows** (change
   [064](../plans/changes/064-virtual-rows.md), module `rows`). A view
   can show read-only rows that are not text: `Block { line, rows:

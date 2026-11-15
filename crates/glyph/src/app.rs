@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use glyph_config::{Color, Colors, Config, LineNumbers, PanelDock, TabBar};
 use glyph_editor::{
-    CompletionSettings, DockSide, Editor, EditorError, ExplorerMode, Focus, Keymap, Mode,
+    CompletionSettings, DockSide, Editor, EditorError, ExplorerMode, Focus, Keymap, Measure, Mode,
     OperationOutcome, PanelSettings, PasteError, PickerId, Place, PreviewFile, PromptKind, Request,
     SelectionTarget, Unit, Workspace, grapheme_column,
 };
@@ -309,6 +309,13 @@ pub(crate) fn text_settings(config: &Config) -> TextSettings {
     }
 }
 
+/// How the editor measures text for wrapping, as `text` lays it out.
+fn measure(text: &TextSystem) -> Measure {
+    let advances = Arc::new(text.advances());
+    let (tab, cell) = (advances.tab(), advances.cell());
+    Measure::new(move |grapheme| advances.advance(grapheme), tab, cell)
+}
+
 /// `None` when unset or empty.
 pub(crate) fn parse_present_mode(value: Option<&OsStr>) -> Result<Option<PresentMode>, String> {
     match value {
@@ -404,6 +411,7 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
 fn apply_settings(editor: &mut Editor, config: &Config) {
     editor.set_primary_selection(config.primary_selection);
     editor.set_auto_pairs(config.auto_pairs);
+    editor.set_soft_wrap(config.soft_wrap);
     editor.set_dashboard_on_last_close(config.dashboard_on_last_close);
     editor.set_auto_format(config.auto_format);
     editor.set_picker_preview(config.picker_preview);
@@ -1079,6 +1087,7 @@ impl App {
                 );
                 let mut text = *text;
                 text.set_settings(text_settings(&self.config.settings.config));
+                self.editor.set_measure(measure(&text));
                 self.text = Some(text);
                 self.redraw_soon();
             }
@@ -1501,8 +1510,11 @@ impl App {
             self.pointer_on = config.mouse;
             self.scroll_lines = config.scroll_lines;
             self.saver.set_restore(config.restore_session);
-            if let Some(text) = &mut self.text {
+            if let Some(text) = &mut self.text
+                && text_settings(&old.config) != text_settings(&config)
+            {
                 text.set_settings(text_settings(&config));
+                self.editor.set_measure(measure(text));
             }
             let ui_options = options(&config);
             if ui_options != self.ui_options {
@@ -3462,9 +3474,13 @@ impl App {
             view,
             rows,
             columns,
+            width,
         } in self.compositor.viewports(&self.editor, text, input)
         {
             if let Err(error) = self.editor.set_view_size(view, rows, columns) {
+                warn!("{error}");
+            }
+            if let Err(error) = self.editor.set_view_width(view, width) {
                 warn!("{error}");
             }
         }

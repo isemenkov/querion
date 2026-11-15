@@ -4,8 +4,8 @@ use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::{Range, RopeSlice};
 use glyph_editor::{
     Conflict, Diagnostic, DiffMark, Document, DocumentId, Editor, Focus, FollowX, LineInfo,
-    LogView, Marker, Mode, Role, RowMap, Stage, View, ViewId, ViewRow, VirtualRow, conflicts_in,
-    cursor_position,
+    LogView, Marker, Mode, Role, RowMap, Stage, Top, View, ViewId, ViewRow, VirtualRow,
+    conflicts_in, cursor_position,
 };
 use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
 
@@ -60,6 +60,7 @@ impl EditorPane {
             view: self.view,
             rows: Self::rows(area, frame.line_height),
             columns: Self::columns(area, frame.cell_width),
+            width: area.width.max(0.0),
         }
     }
 
@@ -75,7 +76,7 @@ impl EditorPane {
         let document = document_of(editor, self.view)?;
         let text = document.text().slice(..);
         let view = editor.view(self.view).ok()?;
-        let screen = Screen::new(view, text.len_lines(), area, frame.line_height);
+        let screen = Screen::new(editor, self.view, area, frame.line_height)?;
         let pos = cursor_position(text, view.selection().primary());
         let line = text.char_to_line(pos);
         let rows = Rows::new(
@@ -87,7 +88,7 @@ impl EditorPane {
             frame,
         );
         let cursor = rows
-            .row(line)
+            .row_at(pos)
             .map(|row| rows.block_x(&row, pos, frame.cell_width));
         Some(FollowX {
             cursor,
@@ -111,49 +112,116 @@ pub(crate) struct Screen<'a> {
     pub(crate) map: &'a RowMap,
     pub(crate) lines: usize,
     /// The first drawn row.
-    pub(crate) top: usize,
+    pub(crate) top: Top,
     pub(crate) rows: Vec<ViewRow>,
+    /// Each drawn text row's char offsets from its line's start, its
+    /// line's content end on its last row, and whether it is that row.
+    pub(crate) spans: Vec<(usize, usize, bool)>,
+    /// Whether the view wraps its lines.
+    pub(crate) wraps: bool,
     /// Logical pixels of text scrolled off the left edge.
     pub(crate) left: f32,
 }
 
 impl<'a> Screen<'a> {
-    pub(crate) fn new(view: &'a View, lines: usize, area: Rect, line_height: f32) -> Self {
-        let map = view.rows();
-        let top = view.top_row(lines);
+    pub(crate) fn new(
+        editor: &'a Editor,
+        id: ViewId,
+        area: Rect,
+        line_height: f32,
+    ) -> Option<Self> {
+        let view = editor.view(id).ok()?;
+        let layout = editor.view_rows(id).ok()?;
         let count = rows_in(area, line_height, f32::ceil);
-        Self {
-            map,
-            lines,
+        let top = layout.clamp(view.anchor());
+        let rows = layout.rows_from(top, count);
+        let spans = rows
+            .iter()
+            .map(|row| match *row {
+                ViewRow::Line { line, part } => {
+                    let (start, end) = layout.span(line, part);
+                    (start, end, part + 1 >= layout.parts(line))
+                }
+                ViewRow::Virtual { .. } => (0, 0, true),
+            })
+            .collect();
+        Some(Self {
+            map: layout.map(),
+            lines: layout.lines(),
             top,
-            rows: map.rows_from(top, count, lines).collect(),
+            rows,
+            spans,
+            wraps: layout.wraps(),
             left: view.left(),
+        })
+    }
+
+    /// The drawn row showing the first row of `line`.
+    pub(crate) fn n_of(&self, line: usize) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| *row == ViewRow::Line { line, part: 0 })
+    }
+
+    /// The drawn rows of `line`'s text with their parts.
+    pub(crate) fn rows_of(&self, line: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter_map(move |(n, row)| match *row {
+                ViewRow::Line { line: at, part } if at == line => Some((n, part)),
+                _ => None,
+            })
+    }
+
+    /// The rows above `line`'s first row and its own up to `skip`, as
+    /// `Top` counts them.
+    fn skip_of(&self, row: ViewRow) -> (usize, usize) {
+        match row {
+            ViewRow::Virtual { line, index } => (line, index),
+            ViewRow::Line { line, part } => (line, self.map.block_len(line, self.lines) + part),
         }
     }
 
-    /// The drawn row showing `line`.
-    pub(crate) fn n_of(&self, line: usize) -> Option<usize> {
-        if line >= self.lines {
-            return None;
+    /// The drawn row of `at`, counted on from the drawn rows of its line
+    /// when it is not drawn; -1 above them all, one past them below.
+    #[allow(clippy::cast_possible_wrap)]
+    pub(crate) fn index(&self, at: Top) -> isize {
+        let found = self
+            .rows
+            .iter()
+            .enumerate()
+            .find(|(_, row)| self.skip_of(**row).0 == at.line);
+        if let Some((n, row)) = found {
+            let (_, skip) = self.skip_of(*row);
+            return n as isize + at.skip as isize - skip as isize;
         }
-        let n = self.map.row_of(line, self.lines).checked_sub(self.top)?;
-        (n < self.rows.len()).then_some(n)
+        let before = self
+            .rows
+            .first()
+            .is_none_or(|row| at.line < self.skip_of(*row).0);
+        if before && !self.rows.is_empty() {
+            -1
+        } else {
+            self.rows.len() as isize + 1
+        }
     }
 
     /// The drawn lines; empty at the first line below the rows when they
     /// show none.
     pub(crate) fn lines(&self) -> ops::Range<usize> {
         let mut lines = self.rows.iter().filter_map(|row| match *row {
-            ViewRow::Line(line) => Some(line),
+            ViewRow::Line { line, .. } => Some(line),
             ViewRow::Virtual { .. } => None,
         });
         if let Some(first) = lines.next() {
             first..lines.next_back().unwrap_or(first) + 1
         } else {
-            let at = self
-                .map
-                .line_from(self.top, self.lines)
-                .unwrap_or(self.lines);
+            let at = if self.top.line < self.lines {
+                self.top.line
+            } else {
+                self.lines
+            };
             at..at
         }
     }
@@ -162,7 +230,7 @@ impl<'a> Screen<'a> {
     pub(crate) fn virtual_row(&self, n: usize) -> Option<&'a VirtualRow> {
         match *self.rows.get(n)? {
             ViewRow::Virtual { line, index } => self.map.virtual_row(line, index, self.lines),
-            ViewRow::Line(_) => None,
+            ViewRow::Line { .. } => None,
         }
     }
 }
@@ -413,7 +481,9 @@ impl Component for EditorPane {
         let Ok(view) = editor.view(self.view) else {
             return;
         };
-        let screen = Screen::new(view, text.len_lines(), area, frame.line_height);
+        let Some(screen) = Screen::new(editor, self.view, area, frame.line_height) else {
+            return;
+        };
         let table = LineTable::new(text, screen.lines());
         if let Some(log) = crate::gutter::log_of(editor, self.view) {
             for line in screen.lines() {
@@ -431,7 +501,7 @@ impl Component for EditorPane {
         let mut next = 0;
         for (n, &row) in screen.rows.iter().enumerate() {
             let line = match row {
-                ViewRow::Line(line) => line,
+                ViewRow::Line { line, .. } => line,
                 ViewRow::Virtual { line, .. } => {
                     let shown = screen.virtual_row(n);
                     let text = shown.map_or("", |row| row.text.as_str());
@@ -443,11 +513,20 @@ impl Component for EditorPane {
             let Some(span) = table.get(line) else {
                 continue;
             };
+            let (start, end, last) = screen.spans[n];
+            let content = table.content(span);
+            let whole = start == 0 && last;
+            let (b0, b1) = if whole {
+                (0, content.len_bytes())
+            } else {
+                (content.char_to_byte(start), content.char_to_byte(end))
+            };
             if let Some(&(_, marker)) = markers.iter().find(|(at, _)| *at == line) {
-                push_marker(lines, line, table.content(span), marker, frame);
+                let marker = last.then_some(marker);
+                push_marker(lines, line, content.byte_slice(b0..b1), marker, frame);
                 continue;
             }
-            let (from, to) = (span.byte, span.content_byte_end);
+            let (from, to) = (span.byte + b0, span.byte + b1);
             while spans.get(next).is_some_and(|span| span.bytes.end <= from) {
                 next += 1;
             }
@@ -460,9 +539,9 @@ impl Component for EditorPane {
                     (!bytes.is_empty()).then_some(ColorSpan { bytes, color })
                 });
             if let Some(chunk) = span.chunk {
-                lines.push_str_colored(line, chunk, colors);
+                lines.push_str_colored(line, &chunk[b0..b1], colors);
             } else {
-                lines.push_colored(line, table.content(span), colors);
+                lines.push_colored(line, content.byte_slice(b0..b1), colors);
             }
         }
     }
@@ -483,7 +562,9 @@ impl Component for EditorPane {
         if is_empty(area) {
             return;
         }
-        let screen = Screen::new(view, text.len_lines(), area, frame.line_height);
+        let Some(screen) = Screen::new(editor, self.view, area, frame.line_height) else {
+            return;
+        };
         let rows = Rows::new(
             text,
             shaped,
@@ -497,11 +578,11 @@ impl Component for EditorPane {
         let primary_line = rows
             .table
             .line_of(cursor_position(text, selection.primary()));
-        if self.focused
-            && let Some(y) = rows.y(primary_line)
-        {
-            let rect = Rect::new(area.x, y, area.width, frame.line_height);
-            push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
+        if self.focused {
+            for row in rows.rows_of(primary_line) {
+                let rect = Rect::new(area.x, row.y, area.width, frame.line_height);
+                push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
+            }
         }
         rows.changes(view, document, frame, &mut layer.under);
         rows.conflicts(editor, view.document(), frame, layer);
@@ -592,7 +673,7 @@ impl Component for EditorPane {
         let document = document_of(editor, self.view)?;
         let text = document.text().slice(..);
         let view = editor.view(self.view).ok()?;
-        let screen = Screen::new(view, text.len_lines(), area, frame.line_height);
+        let screen = Screen::new(editor, self.view, area, frame.line_height)?;
         let pos = cursor_position(text, view.selection().primary());
         let line = text.char_to_line(pos);
         let table = LineTable::new(text, line..line + 1);
@@ -643,12 +724,13 @@ fn markers(
         .collect()
 }
 
-/// A marker line dimmed, its badge's text after it dark on the badge.
+/// A marker line dimmed, its badge's text after it dark on the badge;
+/// a row of it before its last has no badge.
 fn push_marker(
     lines: &mut Lines,
     line: usize,
     text: RopeSlice<'_>,
-    marker: Marker,
+    marker: Option<Marker>,
     frame: &Frame<'_>,
 ) {
     let dim = frame
@@ -660,7 +742,7 @@ fn push_marker(
         bytes: 0..shown.len(),
         color: dim,
     }];
-    if let Some(badge) = badge_text(marker) {
+    if let Some(badge) = marker.and_then(badge_text) {
         shown.push_str(BADGE_GAP);
         let start = shown.len();
         shown.push_str(badge);
@@ -721,13 +803,15 @@ struct Rows<'a> {
     clip: Rect,
 }
 
-/// One visible line: char offsets of its start, content end and break
-/// end, and its carets.
+/// One drawn row of a line: char offsets of its start, its end (the
+/// line's content end on its last row) and the line's break end on its
+/// last row, and its carets.
 struct Row<'a> {
     y: f32,
     start: usize,
     content_end: usize,
     end: usize,
+    last: bool,
     carets: &'a Carets,
 }
 
@@ -759,17 +843,9 @@ impl<'a> Rows<'a> {
         }
     }
 
-    fn n_of(&self, line: usize) -> Option<usize> {
-        self.screen.n_of(line).filter(|&n| n < self.count)
-    }
-
     #[allow(clippy::cast_precision_loss)]
     fn y_of(&self, n: usize) -> f32 {
         self.origin.1 + n as f32 * self.line_height
-    }
-
-    fn y(&self, line: usize) -> Option<f32> {
-        self.n_of(line).map(|n| self.y_of(n))
     }
 
     /// Each drawn virtual row's background across the pane and its marks
@@ -825,20 +901,22 @@ impl<'a> Rows<'a> {
             let from = hunk.current.start.max(self.lines.start);
             let to = hunk.current.end.min(self.lines.end);
             for line in from..to {
-                let Some(row) = self.row(line) else {
+                let Some(span) = self.table.get(line) else {
                     continue;
                 };
-                let rect = Rect::new(self.clip.x, row.y, self.clip.width, self.line_height);
-                push_clipped(quads, rect, line_color, self.clip);
                 let runs = hunk
                     .words
                     .as_ref()
                     .and_then(|words| words.new.get(line - hunk.current.start));
-                for run in runs.into_iter().flatten() {
-                    let a = (row.start + run.start).min(row.content_end);
-                    let b = (row.start + run.end).min(row.content_end);
-                    if a < b {
-                        self.span(&row, row.x(a), row.x(b), word_color, quads);
+                for row in self.rows_of(line) {
+                    let rect = Rect::new(self.clip.x, row.y, self.clip.width, self.line_height);
+                    push_clipped(quads, rect, line_color, self.clip);
+                    for run in runs.into_iter().flatten() {
+                        let a = (span.start + run.start).clamp(row.start, row.content_end);
+                        let b = (span.start + run.end).clamp(row.start, row.content_end);
+                        if a < b {
+                            self.span(&row, row.x(a), row.x(b), word_color, quads);
+                        }
                     }
                 }
             }
@@ -864,14 +942,15 @@ impl<'a> Rows<'a> {
             ];
             for (lines, color) in sides {
                 for line in lines.into_iter().flat_map(Clone::clone) {
-                    if let Some(row) = self.row(line) {
+                    for row in self.rows_of(line) {
                         let rect = Rect::new(self.clip.x, row.y, self.clip.width, self.line_height);
                         push_clipped(&mut layer.under, rect, color, self.clip);
                     }
                 }
             }
             for (line, marker) in conflict.markers() {
-                let (Some(badge), Some(row)) = (badge_text(marker), self.row(line)) else {
+                let last = self.rows_of(line).into_iter().find(|row| row.last);
+                let (Some(badge), Some(row)) = (badge_text(marker), last) else {
                     continue;
                 };
                 let start = row.content_end + BADGE_GAP.len();
@@ -892,7 +971,8 @@ impl<'a> Rows<'a> {
     fn log_badges(&self, log: LogView<'_>, whole: usize, frame: &Frame<'_>, layer: &mut Layer) {
         let shown = self.lines.clone();
         for line in shown.start..shown.end.min(shown.start + whole) {
-            let (Some(row), Some(info)) = (self.row(line), log.info(line)) else {
+            let first = self.rows_of(line).into_iter().next();
+            let (Some(row), Some(info)) = (first, log.info(line)) else {
                 continue;
             };
             for (range, kind) in &info.refs {
@@ -911,18 +991,43 @@ impl<'a> Rows<'a> {
         }
     }
 
-    fn row(&self, line: usize) -> Option<Row<'a>> {
-        let n = self.n_of(line)?;
-        let y = self.y_of(n);
+    /// The `n`th drawn row, when it shows text of `line`.
+    fn row_n(&self, n: usize, line: usize) -> Option<Row<'a>> {
+        if n >= self.count {
+            return None;
+        }
         let shaped = self.shaped.get(n)?;
         let span = self.table.get(line)?;
+        let (start, end, last) = self.screen.spans[n];
+        let content_end = if last {
+            span.content_end
+        } else {
+            span.start + end
+        };
         Some(Row {
-            y,
-            start: span.start,
-            content_end: span.content_end,
-            end: span.end,
+            y: self.y_of(n),
+            start: span.start + start,
+            content_end,
+            end: if last { span.end } else { content_end },
+            last,
             carets: shaped.carets(),
         })
+    }
+
+    /// The drawn rows of `line`.
+    fn rows_of(&self, line: usize) -> Vec<Row<'a>> {
+        self.screen
+            .rows_of(line)
+            .filter_map(|(n, _)| self.row_n(n, line))
+            .collect()
+    }
+
+    /// The drawn row holding the char `pos`; a row's end is the next
+    /// row's start but on the line's last row.
+    fn row_at(&self, pos: usize) -> Option<Row<'a>> {
+        self.rows_of(self.table.line_of(pos))
+            .into_iter()
+            .find(|row| row.start <= pos && (pos < row.content_end || row.last))
     }
 
     fn rect(&self, row: &Row, x1: f32, x2: f32) -> Rect {
@@ -963,16 +1068,15 @@ impl<'a> Rows<'a> {
         let first = self.table.line_of(from).max(self.lines.start);
         let last = self.table.line_of(to - 1).min(self.lines.end);
         for line in first..=last {
-            let Some(row) = self.row(line) else {
-                continue;
-            };
-            let (a, b) = (from.max(row.start), to.min(row.content_end));
-            if a < b {
-                self.span(&row, row.x(a), row.x(b), color, quads);
-            }
-            if to > row.content_end && from < row.end && row.end > row.content_end {
-                let x = row.x(row.content_end);
-                self.span(&row, x, x + frame.cell_width, color, quads);
+            for row in self.rows_of(line) {
+                let (a, b) = (from.max(row.start), to.min(row.content_end));
+                if a < b {
+                    self.span(&row, row.x(a), row.x(b), color, quads);
+                }
+                if row.last && to > row.content_end && from < row.end && row.end > row.content_end {
+                    let x = row.x(row.content_end);
+                    self.span(&row, x, x + frame.cell_width, color, quads);
+                }
             }
         }
     }
@@ -990,21 +1094,22 @@ impl<'a> Rows<'a> {
         };
         let last = self.table.line_of(last_char).min(self.lines.end);
         for line in first..=last {
-            let Some(row) = self.row(line) else {
-                continue;
-            };
-            let (a, b) = (item.start.max(row.start), item.end.min(row.content_end));
-            let (x1, x2) = if a < b {
-                (row.x(a), row.x(b))
-            } else if line == start_line {
-                let at = item.start.clamp(row.start, row.content_end);
-                (row.x(at), row.x(at) + frame.cell_width)
-            } else {
-                continue;
-            };
-            let y = row.y + self.line_height - UNDERLINE;
-            let rect = Rect::new(self.origin.0 + x1.min(x2), y, (x2 - x1).abs(), UNDERLINE);
-            push_clipped(quads, rect, color, self.clip);
+            for row in self.rows_of(line) {
+                let (a, b) = (item.start.max(row.start), item.end.min(row.content_end));
+                let holds_start =
+                    row.start <= item.start && (item.start < row.content_end || row.last);
+                let (x1, x2) = if a < b {
+                    (row.x(a), row.x(b))
+                } else if line == start_line && holds_start {
+                    let at = item.start.clamp(row.start, row.content_end);
+                    (row.x(at), row.x(at) + frame.cell_width)
+                } else {
+                    continue;
+                };
+                let y = row.y + self.line_height - UNDERLINE;
+                let rect = Rect::new(self.origin.0 + x1.min(x2), y, (x2 - x1).abs(), UNDERLINE);
+                push_clipped(quads, rect, color, self.clip);
+            }
         }
     }
 
@@ -1022,7 +1127,7 @@ impl<'a> Rows<'a> {
 
     /// Over the grapheme at `pos`, or one cell on a line break or the end.
     fn block(&self, pos: usize, cell: f32) -> Option<Rect> {
-        let row = self.row(self.table.line_of(pos))?;
+        let row = self.row_at(pos)?;
         let (x1, x2) = self.block_x(&row, pos, cell);
         Some(self.rect(&row, x1, x2))
     }
@@ -1036,7 +1141,7 @@ impl<'a> Rows<'a> {
     }
 
     fn bar(&self, pos: usize) -> Option<Rect> {
-        let row = self.row(self.table.line_of(pos))?;
+        let row = self.row_at(pos)?;
         let x = row.x(pos);
         Some(self.rect(&row, x, x + BAR_WIDTH))
     }

@@ -62,6 +62,7 @@ mod typed;
 mod view;
 mod window;
 pub mod workspace_edit;
+mod wrap;
 
 pub use command::{Command, Context, Invocation, Registry, Scope};
 pub use completion::CompletionItem;
@@ -131,7 +132,7 @@ pub use register::{
     SelectionTarget, is_register,
 };
 pub use request::{PasteError, Place, Request};
-pub use rows::{Block, BlockSource, RowMap, Top, ViewRow, VirtualRow};
+pub use rows::{Block, BlockSource, RowMap, Top, ViewRow, ViewRows, VirtualRow};
 pub use search::{HIT_CAP, Hits};
 pub use session::{
     History, RECENT_COMMANDS, REGISTER_CAP, RunHistory, SESSION_VERSION, SavedAxis, SavedDock,
@@ -143,5 +144,6 @@ pub use typed::{ArgKind, Completes, Line, TypedCommand, typed_commands};
 pub use view::{FollowX, View, ViewId};
 pub use window::WindowId;
 pub use workspace_edit::{ActionRow, FileEdit, LspEdit, Prepared, WorkspaceEdit};
+pub use wrap::Measure;
 
 pub use glyph_syntax::{Grammar, HIGHLIGHT_LINE_LIMIT, Highlight, Span, Syntax, Tree};

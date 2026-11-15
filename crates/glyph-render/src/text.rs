@@ -4,6 +4,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
+use std::sync::{Mutex, PoisonError};
 
 use cosmic_text::{
     Attrs, AttrsList, Buffer, BufferLine, Color, Ellipsize, Fallback, Family, FeatureTag,
@@ -121,6 +122,7 @@ pub struct TextSystem {
     tick: u64,
     visible: Vec<(usize, u64)>,
     cell_width: f32,
+    space_width: f32,
     /// The font size icons are shaped at so each takes one cell, when
     /// the face they come from is not one cell wide at the text's size.
     icon_size: Option<f32>,
@@ -176,6 +178,7 @@ impl TextSystem {
             tick: 0,
             visible: Vec::new(),
             cell_width: 0.0,
+            space_width: 0.0,
             icon_size: None,
         };
         this.resolve_family();
@@ -331,61 +334,40 @@ impl TextSystem {
         evicted
     }
 
-    fn attrs(&self) -> Attrs<'_> {
-        let attrs = Attrs::new().family(
-            self.family
-                .as_deref()
-                .map_or(Family::Monospace, Family::Name),
-        );
-        if self.settings.ligatures {
-            return attrs;
-        }
-        let mut features = FontFeatures::new();
-        for tag in LIGATURE_FEATURES {
-            features.disable(tag);
-        }
-        attrs.font_features(features)
+    fn shape(&mut self, text: &str, colors: &[ColorSpan]) -> BufferLine {
+        shape_line(
+            &mut self.fonts,
+            Look {
+                family: self.family.as_deref(),
+                settings: &self.settings,
+                icon_size: self.icon_size,
+            },
+            text,
+            colors,
+        )
     }
 
-    fn shape(&mut self, text: &str, colors: &[ColorSpan]) -> BufferLine {
-        let attrs = self.attrs();
-        let mut list = AttrsList::new(&attrs);
-        for span in colors {
-            let [r, g, b, a] = span.color.0;
-            let end = span.bytes.end.min(text.len());
-            if span.bytes.start < end {
-                list.add_span(
-                    span.bytes.start..end,
-                    &attrs.clone().color(Color::rgba(r, g, b, a)),
-                );
-            }
-        }
-        if let Some(size) = self.icon_size {
-            let metrics = Metrics::new(size, self.settings.line_height);
-            for (at, c) in text.char_indices().filter(|(_, c)| ICONS.contains(c)) {
-                let color = colors
-                    .iter()
-                    .find(|span| span.bytes.contains(&at))
-                    .map(|span| span.color.0);
-                let mut icon = attrs.clone().metrics(metrics);
-                if let Some([r, g, b, a]) = color {
-                    icon = icon.color(Color::rgba(r, g, b, a));
-                }
-                list.add_span(at..at + c.len_utf8(), &icon);
-            }
-        }
-        let mut line = BufferLine::new(text, LineEnding::None, list, Shaping::Advanced);
-        line.layout(
-            &mut self.fonts,
-            self.settings.font_size,
-            None,
-            Wrap::None,
-            Ellipsize::None,
-            None,
-            self.settings.tab_width,
-            Hinting::Disabled,
+    /// Grapheme advances as this system lays text out, on a font system
+    /// of its own over the same fonts, so the editor can measure text
+    /// without borrowing this one.
+    #[must_use]
+    pub fn advances(&self) -> Advances {
+        let fonts = FontSystem::new_with_locale_and_db_and_fallback(
+            self.fonts.locale().to_owned(),
+            self.fonts.db().clone(),
+            IconFallback::new(),
         );
-        line
+        Advances {
+            inner: Mutex::new(AdvancesInner {
+                fonts,
+                family: self.family.clone(),
+                settings: self.settings.clone(),
+                icon_size: self.icon_size,
+                cache: HashMap::new(),
+            }),
+            tab: f32::from(self.settings.tab_width) * self.space_width,
+            cell: self.cell_width,
+        }
     }
 
     fn resolve_family(&mut self) {
@@ -404,6 +386,7 @@ impl TextSystem {
         self.key = settings_key(self.family.as_deref(), &self.settings);
         self.icon_size = None;
         self.cell_width = self.advance("0");
+        self.space_width = self.advance(" ");
         let icon = self.advance(PROBE_ICON);
         if icon > 0.0 && (icon - self.cell_width).abs() > 1e-3 {
             self.icon_size = Some(self.settings.font_size * self.cell_width / icon);
@@ -411,13 +394,142 @@ impl TextSystem {
     }
 
     fn advance(&mut self, text: &str) -> f32 {
-        self.shape(text, &[])
-            .layout_opt()
-            .into_iter()
-            .flatten()
-            .flat_map(|layout| layout.glyphs.iter())
-            .map(|glyph| glyph.w)
-            .sum()
+        line_width(&self.shape(text, &[]))
+    }
+}
+
+/// What a line is shaped with besides its text and colors.
+#[derive(Clone, Copy)]
+struct Look<'a> {
+    family: Option<&'a str>,
+    settings: &'a TextSettings,
+    icon_size: Option<f32>,
+}
+
+fn attrs(look: Look<'_>) -> Attrs<'_> {
+    let attrs = Attrs::new().family(look.family.map_or(Family::Monospace, Family::Name));
+    if look.settings.ligatures {
+        return attrs;
+    }
+    let mut features = FontFeatures::new();
+    for tag in LIGATURE_FEATURES {
+        features.disable(tag);
+    }
+    attrs.font_features(features)
+}
+
+fn shape_line(
+    fonts: &mut FontSystem,
+    look: Look<'_>,
+    text: &str,
+    colors: &[ColorSpan],
+) -> BufferLine {
+    let attrs = attrs(look);
+    let mut list = AttrsList::new(&attrs);
+    for span in colors {
+        let [r, g, b, a] = span.color.0;
+        let end = span.bytes.end.min(text.len());
+        if span.bytes.start < end {
+            list.add_span(
+                span.bytes.start..end,
+                &attrs.clone().color(Color::rgba(r, g, b, a)),
+            );
+        }
+    }
+    if let Some(size) = look.icon_size {
+        let metrics = Metrics::new(size, look.settings.line_height);
+        for (at, c) in text.char_indices().filter(|(_, c)| ICONS.contains(c)) {
+            let color = colors
+                .iter()
+                .find(|span| span.bytes.contains(&at))
+                .map(|span| span.color.0);
+            let mut icon = attrs.clone().metrics(metrics);
+            if let Some([r, g, b, a]) = color {
+                icon = icon.color(Color::rgba(r, g, b, a));
+            }
+            list.add_span(at..at + c.len_utf8(), &icon);
+        }
+    }
+    let mut line = BufferLine::new(text, LineEnding::None, list, Shaping::Advanced);
+    line.layout(
+        fonts,
+        look.settings.font_size,
+        None,
+        Wrap::None,
+        Ellipsize::None,
+        None,
+        look.settings.tab_width,
+        Hinting::Disabled,
+    );
+    line
+}
+
+fn line_width(line: &BufferLine) -> f32 {
+    line.layout_opt()
+        .into_iter()
+        .flatten()
+        .flat_map(|layout| layout.glyphs.iter())
+        .map(|glyph| glyph.w)
+        .sum()
+}
+
+/// Graphemes most text is made of before the cache starts over.
+const ADVANCES_KEPT: usize = 4096;
+
+/// Each grapheme's advance in logical pixels as `TextSystem` shapes it
+/// alone, cached per grapheme; safe to share across threads.
+#[derive(Debug)]
+pub struct Advances {
+    inner: Mutex<AdvancesInner>,
+    tab: f32,
+    cell: f32,
+}
+
+#[derive(Debug)]
+struct AdvancesInner {
+    fonts: FontSystem,
+    family: Option<String>,
+    settings: TextSettings,
+    icon_size: Option<f32>,
+    cache: HashMap<String, f32>,
+}
+
+impl Advances {
+    pub fn advance(&self, grapheme: &str) -> f32 {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(&found) = inner.cache.get(grapheme) {
+            return found;
+        }
+        let AdvancesInner {
+            fonts,
+            family,
+            settings,
+            icon_size,
+            ..
+        } = &mut *inner;
+        let look = Look {
+            family: family.as_deref(),
+            settings,
+            icon_size: *icon_size,
+        };
+        let found = line_width(&shape_line(fonts, look, grapheme, &[]));
+        if inner.cache.len() >= ADVANCES_KEPT {
+            inner.cache.clear();
+        }
+        inner.cache.insert(grapheme.to_owned(), found);
+        found
+    }
+
+    /// The distance between tab stops.
+    #[must_use]
+    pub const fn tab(&self) -> f32 {
+        self.tab
+    }
+
+    /// The advance of `0`.
+    #[must_use]
+    pub const fn cell(&self) -> f32 {
+        self.cell
     }
 }
 
@@ -556,6 +668,20 @@ mod tests {
 
     fn system() -> TextSystem {
         TextSystem::bundled_only(settings())
+    }
+
+    #[test]
+    fn advances_match_the_shaped_width_of_each_grapheme() {
+        let mut text = system();
+        let advances = text.advances();
+        assert!((advances.cell() - text.cell_width()).abs() < 1e-3);
+        assert!((advances.advance("0") - text.cell_width()).abs() < 1e-3);
+        assert!((advances.tab() - 4.0 * advances.advance(" ")).abs() < 1e-3);
+        text.shape_visible([(0, "e\u{301}")]);
+        let shaped = text.visible_line(0).map(|line| line.width());
+        let found = advances.advance("e\u{301}");
+        assert!(shaped.is_some_and(|width| (width - found).abs() < 1e-3));
+        assert!((advances.advance("e\u{301}") - found).abs() < f32::EPSILON);
     }
 
     fn glyph_ids(text: &mut TextSystem, line: &str) -> Vec<u16> {

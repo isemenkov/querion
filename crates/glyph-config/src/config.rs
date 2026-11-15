@@ -556,6 +556,9 @@ pub struct Config {
     pub primary_selection: bool,
     /// Whether typing an opening bracket or quote also types its closer.
     pub auto_pairs: bool,
+    /// Whether lines wider than a view show on several rows instead of
+    /// scrolling sideways.
+    pub soft_wrap: bool,
     /// Whether pointer buttons and the wheel do anything.
     pub mouse: bool,
     /// Lines one wheel notch scrolls.
@@ -602,6 +605,7 @@ impl Config {
             ligatures: true,
             primary_selection: true,
             auto_pairs: true,
+            soft_wrap: false,
             mouse: true,
             scroll_lines: 3,
             auto_completion: true,
@@ -640,6 +644,7 @@ pub struct UserConfig {
     pub ligatures: Option<bool>,
     pub primary_selection: Option<bool>,
     pub auto_pairs: Option<bool>,
+    pub soft_wrap: Option<bool>,
     pub mouse: Option<bool>,
     pub scroll_lines: Option<ScrollLines>,
     pub auto_completion: Option<bool>,
@@ -836,6 +841,7 @@ impl UserConfig {
             ligatures: self.ligatures.unwrap_or(below.ligatures),
             primary_selection: self.primary_selection.unwrap_or(below.primary_selection),
             auto_pairs: self.auto_pairs.unwrap_or(below.auto_pairs),
+            soft_wrap: self.soft_wrap.unwrap_or(below.soft_wrap),
             mouse: self.mouse.unwrap_or(below.mouse),
             scroll_lines: self
                 .scroll_lines
@@ -933,7 +939,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -1729,6 +1735,24 @@ mod tests {
             parse("auto-format = 1\n"),
             Err(format!(
                 "{FILE}:1: auto-format: invalid type: integer `1`, expected a boolean"
+            ))
+        );
+    }
+
+    #[test]
+    fn soft_wrap_is_off_until_turned_on() {
+        assert!(!Config::defaults().soft_wrap);
+        for (text, on) in [("false", false), ("true", true)] {
+            let user = parse(&format!("soft-wrap = {text}\n"));
+            assert_eq!(
+                user.map(|user| user.apply(&Config::defaults()).soft_wrap),
+                Ok(on)
+            );
+        }
+        assert_eq!(
+            parse("soft-wrap = 1\n"),
+            Err(format!(
+                "{FILE}:1: soft-wrap: invalid type: integer `1`, expected a boolean"
             ))
         );
     }

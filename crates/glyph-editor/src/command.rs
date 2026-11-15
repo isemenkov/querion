@@ -10,6 +10,7 @@ use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::mode::Mode;
 use crate::request::Request;
+use crate::rows::ViewRows;
 use crate::view::{View, ViewId};
 
 /// A named action; it keeps no state between runs.
@@ -205,6 +206,13 @@ impl<'a> Context<'a> {
         self.editor.focused_document()
     }
 
+    /// The rows the focused view shows, when its lines wrap.
+    pub(crate) fn wrapped_layout(&self) -> Option<ViewRows<'_>> {
+        self.editor
+            .layout_of(self.editor.focused_view())
+            .filter(ViewRows::wraps)
+    }
+
     #[must_use]
     pub fn text(&self) -> &Rope {
         self.document().text()
@@ -266,6 +274,13 @@ impl<'a> Context<'a> {
     pub(crate) fn set_sticky(&mut self, sticky: Option<(Selection, Vec<usize>)>) {
         let view = self.editor.focused();
         self.editor.set_sticky(view, sticky);
+    }
+
+    /// As `set_sticky` with the wanted x of each range on its row, for
+    /// vertical motions over wrapped rows.
+    pub(crate) fn set_sticky_x(&mut self, sticky: Option<(Selection, Vec<f32>)>) {
+        let view = self.editor.focused();
+        self.editor.set_sticky_x(view, sticky);
     }
 
     /// Remembers the selections expands replaced to reach `selection`;

@@ -595,11 +595,13 @@ impl Typing {
             view,
             rows,
             columns,
+            width,
         } in self.compositor.viewports(&self.editor, &self.text, input)
         {
             self.editor
                 .set_view_size(view, rows, columns)
                 .expect("view size");
+            self.editor.set_view_width(view, width).expect("view width");
         }
         self.compositor.frame(&self.editor, &mut self.text, input)
     }
@@ -887,11 +889,13 @@ fn hit_4k(bencher: Bencher) {
         view,
         rows,
         columns,
+        width,
     } in compositor.viewports(&editor, &text, input)
     {
         editor
             .set_view_size(view, rows, columns)
             .expect("view size");
+        editor.set_view_width(view, width).expect("view width");
     }
     compositor.frame(&editor, &mut text, input);
     let (width, height) = input.size;
@@ -1012,11 +1016,13 @@ impl Session {
             view,
             rows,
             columns,
+            width,
         } in self.compositor.viewports(&self.editor, &self.text, input)
         {
             self.editor
                 .set_view_size(view, rows, columns)
                 .expect("view size");
+            self.editor.set_view_width(view, width).expect("view width");
         }
         self.compositor.frame(&self.editor, &mut self.text, input)
     }

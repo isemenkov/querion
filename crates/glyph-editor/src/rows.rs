@@ -1,6 +1,11 @@
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use glyph_core::RopeSlice;
 
 use crate::markup::{Role, RoleSpan};
+use crate::wrap::{self, Measure, WrapCache};
 
 /// One read-only row a view shows between lines: not text of the
 /// document, it has no line number and never holds a cursor.
@@ -36,8 +41,9 @@ pub enum BlockSource {
 }
 
 /// Where a view's first shown row is: row `skip` of the block above
-/// `line`, the line itself when `skip` is the block's length or more.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// `line`, then of the line's own rows, its last row when `skip` is
+/// past them. Tops of one text and its rows order as their rows do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
 pub struct Top {
     pub line: usize,
     pub skip: usize,
@@ -62,13 +68,11 @@ impl Top {
 /// What a screen row of a view shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewRow {
-    Line(usize),
+    /// Row `part` of `line`, 0 unless the line wraps.
+    Line { line: usize, part: usize },
     /// Row `index` of the blocks above `line`; `line` is the line count
     /// for rows after the last line.
-    Virtual {
-        line: usize,
-        index: usize,
-    },
+    Virtual { line: usize, index: usize },
 }
 
 /// A view's blocks by source and the rows they make with the text's
@@ -201,7 +205,7 @@ impl RowMap {
         }
         let found = self.starts[..inside].partition_point(|&start| start <= row);
         let Some(i) = found.checked_sub(1) else {
-            return Some(ViewRow::Line(row));
+            return Some(ViewRow::Line { line: row, part: 0 });
         };
         let start = self.starts[i];
         if row < start + self.blocks[i].rows.len() {
@@ -210,7 +214,10 @@ impl RowMap {
                 index: row - start,
             })
         } else {
-            Some(ViewRow::Line(row - self.before[i + 1]))
+            Some(ViewRow::Line {
+                line: row - self.before[i + 1],
+                part: 0,
+            })
         }
     }
 
@@ -235,7 +242,7 @@ impl RowMap {
     #[must_use]
     pub fn line_from(&self, row: usize, lines: usize) -> Option<usize> {
         match self.at(row, lines)? {
-            ViewRow::Line(line) => Some(line),
+            ViewRow::Line { line, .. } => Some(line),
             ViewRow::Virtual { line, .. } => (line < lines).then_some(line),
         }
     }
@@ -244,7 +251,7 @@ impl RowMap {
     #[must_use]
     pub fn line_until(&self, row: usize, lines: usize) -> Option<usize> {
         match self.at(row, lines) {
-            Some(ViewRow::Line(line)) => Some(line),
+            Some(ViewRow::Line { line, .. }) => Some(line),
             Some(ViewRow::Virtual { line, .. }) => line.checked_sub(1),
             None => lines.checked_sub(1),
         }
@@ -263,7 +270,7 @@ impl RowMap {
     pub fn top_at(&self, row: usize, lines: usize) -> Top {
         let row = row.min(self.total(lines).saturating_sub(1));
         match self.at(row, lines) {
-            Some(ViewRow::Line(line)) => Top {
+            Some(ViewRow::Line { line, .. }) => Top {
                 line,
                 skip: self.block_len(line, lines),
             },
@@ -280,6 +287,386 @@ impl RowMap {
         lines: usize,
     ) -> impl Iterator<Item = ViewRow> {
         (top..top.saturating_add(count)).map_while(move |row| self.at(row, lines))
+    }
+}
+
+/// How a view wraps its lines: the measure with its generation, the
+/// text width in logical pixels and the view's cache.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Wrap<'a> {
+    pub(crate) measure: &'a Measure,
+    pub(crate) generation: u64,
+    pub(crate) width: f32,
+    pub(crate) cache: &'a WrapCache,
+}
+
+/// A view's rows over its text: the blocks' rows and each line's rows,
+/// one per line unless it wraps. Lines wrap when asked for, so walks
+/// cost the rows they cross, not the text's size.
+#[derive(Debug, Clone)]
+pub struct ViewRows<'a> {
+    map: &'a RowMap,
+    text: RopeSlice<'a>,
+    lines: usize,
+    wrap: Option<Wrap<'a>>,
+    /// The last line asked for and its breaks.
+    last: RefCell<Option<(usize, Arc<[usize]>)>>,
+}
+
+impl<'a> ViewRows<'a> {
+    pub(crate) fn new(map: &'a RowMap, text: RopeSlice<'a>, wrap: Option<Wrap<'a>>) -> Self {
+        Self {
+            map,
+            text,
+            lines: text.len_lines(),
+            wrap,
+            last: RefCell::new(None),
+        }
+    }
+
+    /// Whether lines wrap.
+    #[must_use]
+    pub const fn wraps(&self) -> bool {
+        self.wrap.is_some()
+    }
+
+    #[must_use]
+    pub const fn map(&self) -> &'a RowMap {
+        self.map
+    }
+
+    #[must_use]
+    pub const fn lines(&self) -> usize {
+        self.lines
+    }
+
+    #[must_use]
+    pub const fn text(&self) -> RopeSlice<'a> {
+        self.text
+    }
+
+    /// The char offsets from `line`'s start where its rows after the
+    /// first start; none when it does not wrap.
+    #[must_use]
+    pub fn breaks(&self, line: usize) -> Arc<[usize]> {
+        let Some(wrap) = self.wrap.filter(|_| line < self.lines) else {
+            return Arc::default();
+        };
+        if let Some((at, breaks)) = &*self.last.borrow()
+            && *at == line
+        {
+            return Arc::clone(breaks);
+        }
+        let breaks = wrap.cache.breaks(
+            self.content(line),
+            wrap.width,
+            (wrap.measure, wrap.generation),
+        );
+        *self.last.borrow_mut() = Some((line, Arc::clone(&breaks)));
+        breaks
+    }
+
+    fn content(&self, line: usize) -> RopeSlice<'a> {
+        let start = self.text.line_to_char(line);
+        let len = glyph_core::position::line_content_len(self.text, line).unwrap_or_default();
+        self.text.slice(start..start + len)
+    }
+
+    /// The rows of `line`; 0 for the line count.
+    #[must_use]
+    pub fn parts(&self, line: usize) -> usize {
+        if line >= self.lines {
+            0
+        } else if self.wrap.is_none() {
+            1
+        } else {
+            self.breaks(line).len() + 1
+        }
+    }
+
+    /// The char offsets of row `part` of `line` from the line's start,
+    /// its content end after the last row.
+    #[must_use]
+    pub fn span(&self, line: usize, part: usize) -> (usize, usize) {
+        let breaks = self.breaks(line);
+        let len = if line < self.lines {
+            glyph_core::position::line_content_len(self.text, line).unwrap_or_default()
+        } else {
+            0
+        };
+        let start = part
+            .checked_sub(1)
+            .and_then(|at| breaks.get(at))
+            .copied()
+            .unwrap_or_default();
+        let end = breaks.get(part).copied().unwrap_or(len);
+        (start.min(len), end.min(len))
+    }
+
+    /// The row of `line` that holds the char offset `offset` from the
+    /// line's start.
+    #[must_use]
+    pub fn part_of(&self, line: usize, offset: usize) -> usize {
+        self.breaks(line).partition_point(|&at| at <= offset)
+    }
+
+    /// The row holding the char `pos`.
+    #[must_use]
+    pub fn row_of_pos(&self, pos: usize) -> Top {
+        let pos = pos.min(self.text.len_chars());
+        let line = self.text.char_to_line(pos);
+        let part = self.part_of(line, pos - self.text.line_to_char(line));
+        self.line_row(line, part)
+    }
+
+    /// Row `part` of `line`.
+    #[must_use]
+    pub fn line_row(&self, line: usize, part: usize) -> Top {
+        Top {
+            line,
+            skip: self.map.block_len(line, self.lines) + part,
+        }
+    }
+
+    /// The rows above `line` and of it.
+    fn group(&self, line: usize) -> usize {
+        self.map.block_len(line, self.lines) + self.parts(line)
+    }
+
+    /// The first row.
+    #[must_use]
+    pub const fn first(&self) -> Top {
+        Top { line: 0, skip: 0 }
+    }
+
+    /// The last row.
+    #[must_use]
+    pub fn last(&self) -> Top {
+        let tail = self.map.block_len(self.lines, self.lines);
+        if tail > 0 {
+            return Top {
+                line: self.lines,
+                skip: tail - 1,
+            };
+        }
+        let line = self.lines.saturating_sub(1);
+        Top {
+            line,
+            skip: self.group(line).saturating_sub(1),
+        }
+    }
+
+    /// `top` moved onto a row: its line at most the line count, its
+    /// skip inside its rows.
+    #[must_use]
+    pub fn clamp(&self, top: Top) -> Top {
+        let line = top.line.min(self.lines);
+        let group = self.group(line);
+        if group == 0 {
+            return self.last();
+        }
+        Top {
+            line,
+            skip: top.skip.min(group - 1),
+        }
+    }
+
+    /// What the row at `top` shows.
+    #[must_use]
+    pub fn at(&self, top: Top) -> ViewRow {
+        let block = self.map.block_len(top.line, self.lines);
+        if top.skip < block {
+            ViewRow::Virtual {
+                line: top.line,
+                index: top.skip,
+            }
+        } else {
+            ViewRow::Line {
+                line: top.line,
+                part: top.skip - block,
+            }
+        }
+    }
+
+    /// The row `n` rows below `from`, the last one past it.
+    #[must_use]
+    pub fn forward(&self, from: Top, n: usize) -> Top {
+        let mut at = self.clamp(from);
+        let mut n = n;
+        loop {
+            let room = self.group(at.line) - 1 - at.skip;
+            if n <= room {
+                at.skip += n;
+                return at;
+            }
+            n -= room + 1;
+            if at.line >= self.lines {
+                at.skip += room;
+                return at;
+            }
+            at = Top {
+                line: at.line + 1,
+                skip: 0,
+            };
+            if self.group(at.line) == 0 {
+                return self.last();
+            }
+        }
+    }
+
+    /// The row `n` rows above `from`, the first one past it.
+    #[must_use]
+    pub fn backward(&self, from: Top, n: usize) -> Top {
+        let mut at = self.clamp(from);
+        let mut n = n;
+        loop {
+            if n <= at.skip {
+                at.skip -= n;
+                return at;
+            }
+            n -= at.skip + 1;
+            if at.line == 0 {
+                return self.first();
+            }
+            at.line -= 1;
+            at.skip = self.group(at.line) - 1;
+        }
+    }
+
+    /// The rows from `from` to `to`, when `to` is at most `limit` rows
+    /// below it.
+    #[must_use]
+    pub fn distance(&self, from: Top, to: Top, limit: usize) -> Option<usize> {
+        let (mut at, to) = (self.clamp(from), self.clamp(to));
+        let mut rows = 0;
+        while at < to {
+            if at.line == to.line {
+                rows += to.skip - at.skip;
+                break;
+            }
+            rows += self.group(at.line) - at.skip;
+            if rows > limit {
+                return None;
+            }
+            at = Top {
+                line: at.line + 1,
+                skip: 0,
+            };
+        }
+        (at <= to && rows <= limit).then_some(rows)
+    }
+
+    /// `count` rows from `top`, fewer at the end.
+    #[must_use]
+    pub fn rows_from(&self, top: Top, count: usize) -> Vec<ViewRow> {
+        let mut out = Vec::with_capacity(count.min(1024));
+        if count == 0 {
+            return out;
+        }
+        let mut at = self.clamp(top);
+        let last = self.last();
+        loop {
+            out.push(self.at(at));
+            if out.len() == count || at >= last {
+                return out;
+            }
+            at = self.forward(at, 1);
+        }
+    }
+
+    /// The first text row at or below `from`, not past `to`.
+    #[must_use]
+    pub fn text_row_from(&self, from: Top, to: Top) -> Option<Top> {
+        let mut at = self.clamp(from);
+        let to = self.clamp(to);
+        while at <= to {
+            if matches!(self.at(at), ViewRow::Line { .. }) {
+                return Some(at);
+            }
+            let next = self.forward(at, 1);
+            if next == at {
+                return None;
+            }
+            at = next;
+        }
+        None
+    }
+
+    /// The last text row at or above `from`, not before `to`.
+    #[must_use]
+    pub fn text_row_until(&self, from: Top, to: Top) -> Option<Top> {
+        let mut at = self.clamp(from);
+        let to = self.clamp(to);
+        while at >= to {
+            if matches!(self.at(at), ViewRow::Line { .. }) {
+                return Some(at);
+            }
+            let next = self.backward(at, 1);
+            if next == at {
+                return None;
+            }
+            at = next;
+        }
+        None
+    }
+
+    /// The text row `n` text rows from `(line, part)`, down when
+    /// `down`, the first or last one past the text's ends.
+    #[must_use]
+    pub fn text_rows_from(
+        &self,
+        (line, part): (usize, usize),
+        n: usize,
+        down: bool,
+    ) -> (usize, usize) {
+        let (mut line, mut part) = (line.min(self.lines.saturating_sub(1)), part);
+        part = part.min(self.parts(line).saturating_sub(1));
+        for _ in 0..n {
+            if down {
+                if part + 1 < self.parts(line) {
+                    part += 1;
+                } else if line + 1 < self.lines {
+                    line += 1;
+                    part = 0;
+                } else {
+                    break;
+                }
+            } else if part > 0 {
+                part -= 1;
+            } else if line > 0 {
+                line -= 1;
+                part = self.parts(line) - 1;
+            } else {
+                break;
+            }
+        }
+        (line, part)
+    }
+
+    /// The x of the char `pos` from the start of its row, in logical
+    /// pixels; `None` without wrapping.
+    #[must_use]
+    pub fn x_of(&self, pos: usize) -> Option<f32> {
+        let wrap = self.wrap?;
+        let pos = pos.min(self.text.len_chars());
+        let line = self.text.char_to_line(pos);
+        let offset = pos - self.text.line_to_char(line);
+        let (start, _) = self.span(line, self.part_of(line, offset));
+        Some(wrap::x_at(self.content(line), start, offset, wrap.measure))
+    }
+
+    /// The char of row `part` of `line` under `x` pixels from the row's
+    /// start: the grapheme holding it, the row's last one right of its
+    /// text, the content end on the line's last row; `None` without
+    /// wrapping.
+    #[must_use]
+    pub fn pos_at_x(&self, line: usize, part: usize, x: f32) -> Option<usize> {
+        let wrap = self.wrap?;
+        let line = line.min(self.lines.saturating_sub(1));
+        let (start, end) = self.span(line, part);
+        let last = part + 1 >= self.parts(line);
+        let offset = wrap::offset_at(self.content(line), (start, end), x, last, wrap.measure);
+        Some(self.text.line_to_char(line) + offset)
     }
 }
 
@@ -318,12 +705,12 @@ mod tests {
             all,
             [
                 ViewRow::Virtual { line: 0, index: 0 },
-                ViewRow::Line(0),
-                ViewRow::Line(1),
+                ViewRow::Line { line: 0, part: 0 },
+                ViewRow::Line { line: 1, part: 0 },
                 ViewRow::Virtual { line: 2, index: 0 },
                 ViewRow::Virtual { line: 2, index: 1 },
-                ViewRow::Line(2),
-                ViewRow::Line(3),
+                ViewRow::Line { line: 2, part: 0 },
+                ViewRow::Line { line: 3, part: 0 },
                 ViewRow::Virtual { line: 4, index: 0 },
             ]
         );
@@ -393,10 +780,13 @@ mod tests {
             prop_assert_eq!(map.total(lines), lines + virtual_rows);
             prop_assert_eq!(all.len(), map.total(lines));
             for line in 0..lines {
-                prop_assert_eq!(map.at(map.row_of(line, lines), lines), Some(ViewRow::Line(line)));
+                prop_assert_eq!(
+                    map.at(map.row_of(line, lines), lines),
+                    Some(ViewRow::Line { line, part: 0 })
+                );
             }
             let key = |row: &ViewRow| match *row {
-                ViewRow::Line(line) => (line, 1, 0),
+                ViewRow::Line { line, .. } => (line, 1, 0),
                 ViewRow::Virtual { line, index } => (line, 0, index),
             };
             prop_assert!(all.windows(2).all(|pair| key(&pair[0]) < key(&pair[1])));

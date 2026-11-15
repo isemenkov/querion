@@ -77,11 +77,13 @@ fn scroll_frame_4k(bencher: Bencher, blocks: bool) {
         view,
         rows,
         columns,
+        width,
     } in compositor.viewports(&editor, &text, input)
     {
         editor
             .set_view_size(view, rows, columns)
             .expect("view size");
+        editor.set_view_width(view, width).expect("view width");
     }
     let view = editor.focused();
     bencher.bench_local(|| {

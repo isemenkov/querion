@@ -28,6 +28,7 @@ use crate::popup;
 use crate::prompt::{Prompt, PromptKind};
 use crate::register::{CLIPBOARD, DEFAULT_REGISTER, SelectionTarget, is_register};
 use crate::request::Request;
+use crate::rows::ViewRows;
 use crate::search;
 use crate::select;
 use crate::surround;
@@ -44,7 +45,7 @@ pub(crate) enum Placement {
     Replace,
 }
 
-const BUILTIN: [Command; 54] = [
+const BUILTIN: [Command; 55] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -369,6 +370,12 @@ const BUILTIN: [Command; 54] = [
         run: jump_view_right,
         scope: Scope::Global,
     },
+    Command {
+        name: "toggle_soft_wrap",
+        doc: "Wrap lines wider than the view, or stop wrapping them.",
+        run: toggle_soft_wrap,
+        scope: Scope::Global,
+    },
 ];
 
 pub fn builtin() -> impl Iterator<Item = Command> {
@@ -513,6 +520,14 @@ pub(crate) fn span_motion(
 /// column it wants: the one it had before the first of a run of vertical
 /// motions, kept while the selection stays the one the last of them left.
 fn vertical_motion(ctx: &mut Context<'_>, direction: Direction) -> Result<(), EditorError> {
+    if let Some((selection, sticky)) = ctx
+        .wrapped_layout()
+        .map(|layout| row_motion(ctx, &layout, direction))
+    {
+        ctx.set_selection(selection)?;
+        ctx.set_sticky_x(sticky);
+        return Ok(());
+    }
     let (mode, count) = (ctx.mode(), ctx.count());
     let text = ctx.text().slice(..);
     let columns: Vec<usize> = ctx.view().sticky_columns().map_or_else(
@@ -554,6 +569,68 @@ fn vertical_motion(ctx: &mut Context<'_>, direction: Direction) -> Result<(), Ed
     ctx.set_selection(selection)?;
     ctx.set_sticky(sticky);
     Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn toggle_soft_wrap(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    let editor = ctx.editor_mut();
+    let on = !editor.soft_wrap();
+    editor.set_soft_wrap(on);
+    editor.set_message(if on { "soft wrap on" } else { "soft wrap off" });
+    Ok(())
+}
+
+/// The selection a vertical motion leaves over wrapped rows: each cursor
+/// `count` rows on at the x it wants on its row, and that x per range
+/// while the ranges stay apart and in order.
+fn row_motion(
+    ctx: &Context<'_>,
+    layout: &ViewRows<'_>,
+    direction: Direction,
+) -> (Selection, Option<(Selection, Vec<f32>)>) {
+    let (mode, count) = (ctx.mode(), ctx.count());
+    let text = ctx.text().slice(..);
+    let xs: Vec<f32> = ctx.view().sticky_xs().map_or_else(
+        || {
+            ctx.selection()
+                .iter()
+                .map(|&range| {
+                    let pos = cursor::clamp(text, cursor::cursor_position(text, range), mode);
+                    layout.x_of(pos).unwrap_or_default()
+                })
+                .collect()
+        },
+        <[f32]>::to_vec,
+    );
+    let mut wanted = xs.iter();
+    let mut moved = Vec::with_capacity(xs.len());
+    let selection = ctx.selection().transform(|range| {
+        let x = wanted.next().copied().unwrap_or_default();
+        let from = cursor::clamp(text, cursor::cursor_position(text, range), mode);
+        let line = text.char_to_line(from);
+        let part = layout.part_of(line, from - text.line_to_char(line));
+        let down = direction == Direction::Forward;
+        let (line, part) = layout.text_rows_from((line, part), count, down);
+        let pos = layout.pos_at_x(line, part, x).unwrap_or(from);
+        let to = match mode {
+            Mode::Select => cursor::extend(text, range, cursor::clamp(text, pos, mode)),
+            Mode::Normal | Mode::Insert => cursor::place(text, pos, mode),
+        };
+        moved.push(to);
+        to
+    });
+    let mut order: Vec<usize> = (0..moved.len()).collect();
+    order.sort_by_key(|&idx| (moved[idx].from(), moved[idx].to()));
+    let kept = selection.len() == moved.len()
+        && order
+            .iter()
+            .zip(selection.iter())
+            .all(|(&idx, range)| moved[idx] == *range);
+    let sticky = kept.then(|| {
+        let xs = order.iter().map(|&idx| xs[idx]).collect();
+        (selection.clone(), xs)
+    });
+    (selection, sticky)
 }
 
 /// Back to normal mode before an action in select mode, keeping the

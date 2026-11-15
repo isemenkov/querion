@@ -117,6 +117,15 @@ fn line_wider_than_the_pane_is_clipped() {
 }
 
 #[test]
+fn a_wrapped_line_draws_on_rows_with_one_number() {
+    let line = "abcdefghi ".repeat(9);
+    let mut case = Case::new(&format!("{line}\nnext\n"), None)
+        .wrapped()
+        .select(Selection::single(35, 75));
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
 fn status_bar_with_path_and_crlf() {
     let mut case =
         Case::new("ab\r\ncd\r\n", Some("/tmp/dir/notes.txt")).select(Selection::single(5, 6));

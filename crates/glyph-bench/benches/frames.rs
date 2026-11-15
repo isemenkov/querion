@@ -1,8 +1,9 @@
 //! 4K compositor frames of highlighted Rust as a cursor blink redraws
 //! them: one view against two side by side at different lines, one
 //! cursor against 10 000 spread over the document or kept off screen,
-//! and a 4 KiB first line drawn from its start against scrolled 2000 px
-//! into it.
+//! a 4 KiB first line drawn from its start against scrolled 2000 px
+//! into it, and one wheel notch over a 100 000-line file of long lines
+//! with soft wrap off against on.
 
 #![allow(clippy::expect_used)]
 
@@ -10,7 +11,7 @@ use std::path::PathBuf;
 
 use divan::{Bencher, black_box};
 use glyph_core::{Range, Rope, Selection};
-use glyph_editor::{Axis, Editor, Request};
+use glyph_editor::{Axis, Editor, Measure, Request};
 use glyph_render::{TextSettings, TextSystem};
 use glyph_ui::{Compositor, FrameInput, Minibuffer, Panes, TabBar, Theme, Viewport};
 
@@ -20,6 +21,9 @@ const SECOND_TOP: usize = 2_000;
 const OFF_SCREEN: usize = 1_000;
 const LONG_LINE: usize = 4096;
 const SCROLLED: f32 = 2000.0;
+const WRAPPED_LINES: usize = 100_000;
+const WRAPPED_LINE: &str = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua ut enim ad minim veniam quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur";
+const NOTCH: isize = 3;
 
 fn main() {
     divan::main();
@@ -102,11 +106,13 @@ fn bench_frames(bencher: Bencher, mut editor: Editor) {
             view,
             rows,
             columns,
+            width,
         } in compositor.viewports(&editor, &text, INPUT)
         {
             editor
                 .set_view_size(view, rows, columns)
                 .expect("view size");
+            editor.set_view_width(view, width).expect("view width");
         }
         black_box(compositor.frame(&editor, &mut text, INPUT))
     });
@@ -154,11 +160,13 @@ fn long_line_4k(bencher: Bencher, scrolled: bool) {
         view,
         rows,
         columns,
+        width,
     } in compositor.viewports(&editor, &text, INPUT)
     {
         editor
             .set_view_size(view, rows, columns)
             .expect("view size");
+        editor.set_view_width(view, width).expect("view width");
     }
     compositor.shape(&editor, &mut text, INPUT);
     for (view, measured) in compositor.follows(&editor, &text) {
@@ -173,6 +181,53 @@ fn long_line_4k(bencher: Bencher, scrolled: bool) {
             editor.follow_x(view, measured).expect("followed");
         }
         black_box(compositor.render(&editor, &text))
+    });
+}
+
+/// One wheel notch down then one up over 100 000 lines of about 330
+/// chars of prose from the middle of the file, a frame after each, with
+/// soft wrap off, then on.
+#[divan::bench(args = [false, true])]
+fn wheel_wrapped_4k(bencher: Bencher, wrap: bool) {
+    let mut editor = Editor::with_builtin_commands();
+    let empty = editor.focused_view().document();
+    let line = format!("{WRAPPED_LINE}\n");
+    let document = editor.open_document(Rope::from_str(&line.repeat(WRAPPED_LINES)), None);
+    editor.open_view(document).expect("a view");
+    editor.close_document(empty).expect("closed scratch");
+    let mut text = text_system();
+    let advances = std::sync::Arc::new(text.advances());
+    let (tab, cell) = (advances.tab(), advances.cell());
+    editor.set_measure(Measure::new(move |g| advances.advance(g), tab, cell));
+    editor.set_soft_wrap(wrap);
+    let mut compositor = compositor();
+    for Viewport {
+        view,
+        rows,
+        columns,
+        width,
+    } in compositor.viewports(&editor, &text, INPUT)
+    {
+        editor
+            .set_view_size(view, rows, columns)
+            .expect("view size");
+        editor.set_view_width(view, width).expect("view width");
+    }
+    let view = editor.focused();
+    let middle = editor
+        .focused_document()
+        .text()
+        .line_to_char(WRAPPED_LINES / 2);
+    editor
+        .set_selection(view, Selection::single(middle, middle + 1))
+        .expect("moved");
+    black_box(compositor.frame(&editor, &mut text, INPUT));
+    let mut down = true;
+    bencher.bench_local(|| {
+        let notch = if down { NOTCH } else { -NOTCH };
+        down = !down;
+        assert!(editor.scroll_view(view, notch).expect("scrolled"));
+        black_box(compositor.frame(&editor, &mut text, INPUT))
     });
 }
 

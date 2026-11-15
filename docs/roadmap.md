@@ -153,7 +153,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [122](plans/changes/122-vue.md) | Vue 2 and 3: Vue grammar with block injections, several language servers per language, Volar hybrid mode with tsserver | planned | next patch (untagged) |
 | [123](plans/changes/123-markdown.md) | Markdown: block and inline grammar, fenced code in its language, heading outline, marksman | planned | next patch (untagged) |
 | [124](plans/changes/124-horizontal-scroll.md) | Horizontal scroll: the view follows the cursor sideways, Shift+wheel and touchpad scroll it, a horizontal scrollbar shows over long lines | done | 0.7.4 (untagged) |
-| [125](plans/changes/125-soft-wrap.md) | Soft wrap: `soft-wrap` in `config.toml` (default off), `toggle_soft_wrap` on `space w`, `j`/`k` by screen rows | planned | next patch (untagged) |
+| [125](plans/changes/125-soft-wrap.md) | Soft wrap: `soft-wrap` in `config.toml` (default off), `toggle_soft_wrap` on `space w`, `j`/`k` by screen rows | done | 0.7.5 (untagged) |
 | [126](plans/changes/126-label-jump.md) | Label jump: `g w` and two characters, labels in every visible view, safe labels and auto-jump, `jump-labels` in `config.toml` | planned | next patch (untagged) |
 | [127](plans/changes/127-page-and-screen-motions.md) | Page and screen motions: `C-f` `C-b` `C-d` `C-u`, `g t` `g c` `g b`, `g s`, repeat the last motion with `A-.` | planned | next patch (untagged) |
 | [128](plans/changes/128-more-text-objects.md) | More text objects: indentation, any quote, subword, number, URL, HTML/XML tag, key and value | planned | next patch (untagged) |

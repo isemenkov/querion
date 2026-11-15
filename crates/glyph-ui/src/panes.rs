@@ -1,8 +1,11 @@
 use std::cell::RefCell;
 use std::ops::Range;
 
+use glyph_core::grapheme::prev_grapheme_boundary;
 use glyph_core::position::line_content_len;
-use glyph_editor::{Area, DocumentId, Editor, Focus, FollowX, Gaps, Top, View, ViewId, ViewRow};
+use glyph_editor::{
+    Area, DocumentId, Editor, Focus, FollowX, Gaps, RowMap, Top, View, ViewId, ViewRow,
+};
 use glyph_render::{Layer, Rect, TextSystem};
 
 use crate::component::{Component, Frame, Size, Viewport, push_clipped};
@@ -43,9 +46,14 @@ struct Drawn {
     document: DocumentId,
     version: u64,
     top: Top,
-    /// The first drawn row.
+    /// The first drawn row as the scrollbar counts: its row, its line
+    /// while the view wraps.
     top_row: usize,
     blocks: u64,
+    wraps: bool,
+    /// What each drawn row shows, and for text the char offsets of its
+    /// start and end in the text and whether it is its line's last row.
+    shown: Vec<(ViewRow, usize, usize, bool)>,
     area: Rect,
     gutter: Rect,
     text: Rect,
@@ -118,6 +126,7 @@ impl Drawn {
             view.document() == self.document
                 && view.anchor() == self.top
                 && view.rows().generation() == self.blocks
+                && editor.wraps(self.view) == self.wraps
                 && editor
                     .document(self.document)
                     .is_ok_and(|doc| doc.version() == self.version)
@@ -137,39 +146,38 @@ impl Drawn {
 
     /// The drawn row under `y` and what it shows; `None` below the last
     /// row of the text.
-    fn shown_at(&self, editor: &Editor, y: f32) -> Option<(usize, ViewRow)> {
-        let view = editor.view(self.view).ok()?;
-        let lines = editor.document(self.document).ok()?.text().len_lines();
-        let map = view.rows();
-        if self.top_row + self.row(y) >= map.total(lines) {
+    fn shown_at(&self, y: f32) -> Option<(usize, ViewRow)> {
+        if self.row(y) >= self.shown.len() {
             return None;
         }
         let n = self.row(y).min(self.rows.len().checked_sub(1)?);
-        Some((n, map.at(self.top_row + n, lines)?))
+        Some((n, self.shown.get(n)?.0))
     }
 
     /// The char offset nearest `point` inside the text area; the start
-    /// of the line below a virtual row.
+    /// of the line below a virtual row. Right of a row that is not its
+    /// line's last, the row's last grapheme.
     fn pos(&self, editor: &Editor, shaped: &TextSystem, (x, y): (f32, f32)) -> Option<usize> {
         let document = editor.document(self.document).ok()?;
         let text = document.text().slice(..);
-        let Some((n, row)) = self.shown_at(editor, y) else {
+        let Some((n, row)) = self.shown_at(y) else {
             return Some(text.len_chars());
         };
-        let line = match row {
-            ViewRow::Line(line) => line,
-            ViewRow::Virtual { line, .. } => {
-                return Some(if line < text.len_lines() {
-                    text.line_to_char(line)
-                } else {
-                    text.len_chars()
-                });
-            }
-        };
+        if let ViewRow::Virtual { line, .. } = row {
+            return Some(if line < text.len_lines() {
+                text.line_to_char(line)
+            } else {
+                text.len_chars()
+            });
+        }
+        let (_, start, end, last) = self.shown[n];
         let carets = shaped.visible_line(self.rows.start + n)?.carets();
-        let len = line_content_len(text, line).unwrap_or_default();
         let left = editor.view(self.view).map_or(0.0, View::left);
-        Some(text.line_to_char(line) + carets.offset(x - self.text.x + left).min(len))
+        let at = start + carets.offset(x - self.text.x + left).min(end - start);
+        if !last && at >= end && end > start {
+            return Some(prev_grapheme_boundary(text, end));
+        }
+        Some(at)
     }
 
     fn hit(&self, editor: &Editor, shaped: &TextSystem, point: (f32, f32)) -> Hit {
@@ -219,7 +227,7 @@ impl Drawn {
             return Hit::HScrollbar { view, part };
         }
         if contains(self.text, point) {
-            if let Some((_, ViewRow::Virtual { line, index })) = self.shown_at(editor, point.1) {
+            if let Some((_, ViewRow::Virtual { line, index })) = self.shown_at(point.1) {
                 return Hit::Virtual { view, line, index };
             }
             return self
@@ -230,12 +238,9 @@ impl Drawn {
             let lines = editor
                 .document(self.document)
                 .map_or(1, |doc| doc.text().len_lines());
-            let row = editor
-                .view(self.view)
-                .ok()
-                .and_then(|v| v.rows().at(self.top_row + self.row(point.1), lines));
+            let row = self.shown.get(self.row(point.1)).map(|shown| shown.0);
             return match row {
-                Some(ViewRow::Line(line)) => Hit::Gutter { view, line },
+                Some(ViewRow::Line { line, .. }) => Hit::Gutter { view, line },
                 Some(ViewRow::Virtual { line, index }) => Hit::Virtual { view, line, index },
                 None => Hit::Gutter {
                     view,
@@ -297,10 +302,15 @@ impl Panes {
     ) -> Option<Drawn> {
         let view = editor.view(pane.view).ok()?;
         let document = editor.document(view.document()).ok()?;
-        let lines = document.text().len_lines();
-        let total = view.rows().total(lines);
-        let top_row = view.top_row(lines);
-        let shown = EditorPane::rows(pane.text, frame.line_height);
+        let text = document.text().slice(..);
+        let screen = Screen::new(editor, pane.view, pane.text, frame.line_height)?;
+        let (total, top_row) = scroll_place(editor, view, &screen);
+        let shown_rows = EditorPane::rows(pane.text, frame.line_height);
+        let shown = if screen.wraps {
+            screen.lines().len().min(shown_rows)
+        } else {
+            shown_rows
+        };
         let thumb = scrollbar::thumb(total, shown, top_row, pane.text.height, frame.line_height)
             .map(|(at, height)| {
                 let x = scrollbar::bar_x(pane.text);
@@ -313,9 +323,26 @@ impl Panes {
                     rows: shown,
                 }
             });
-        let count = Screen::new(view, lines, pane.text, frame.line_height)
+        let count = screen.rows.len();
+        let drawn: Vec<(ViewRow, usize, usize, bool)> = screen
             .rows
-            .len();
+            .iter()
+            .zip(&screen.spans)
+            .map(|(&row, &(start, end, last))| match row {
+                ViewRow::Line { line, .. } => {
+                    let at = text.line_to_char(line);
+                    let len = line_content_len(text, line).unwrap_or_default();
+                    let end = if last { len } else { end };
+                    (row, at + start, at + end, last)
+                }
+                ViewRow::Virtual { .. } => (row, 0, 0, true),
+            })
+            .collect();
+        let h_thumb = if screen.wraps {
+            None
+        } else {
+            measured.and_then(|measured| HThumb::new(pane.text, measured, view.left()))
+        };
         Some(Drawn {
             view: pane.view,
             document: view.document(),
@@ -323,6 +350,8 @@ impl Panes {
             top: view.anchor(),
             top_row,
             blocks: view.rows().generation(),
+            wraps: screen.wraps,
+            shown: drawn,
             area: pane.area,
             gutter: pane.gutter,
             text: pane.text,
@@ -330,7 +359,7 @@ impl Panes {
             rows: rows.start..rows.start + count.min(rows.len()),
             line_height: frame.line_height,
             thumb,
-            h_thumb: measured.and_then(|measured| HThumb::new(pane.text, measured, view.left())),
+            h_thumb,
         })
     }
 
@@ -379,22 +408,43 @@ impl Panes {
         let hits = editor
             .search_hits()
             .filter(|hits| hits.document() == view.document());
+        let Some(screen) = Screen::new(editor, pane.view, pane.text, frame.line_height) else {
+            return;
+        };
+        let (_, top) = scroll_place(editor, view, &screen);
+        let rows = EditorPane::rows(pane.text, frame.line_height);
+        let unwrapped = RowMap::default();
+        let (shown, map) = if screen.wraps {
+            (screen.lines().len().min(rows), &unwrapped)
+        } else {
+            (rows, view.rows())
+        };
         scrollbar::draw(
             ticks,
             pane.view,
             view.document(),
             document,
             hits,
-            (
-                EditorPane::rows(pane.text, frame.line_height),
-                view.top_row(document.text().len_lines()),
-            ),
-            view.rows(),
+            (shown, top),
+            map,
             pane.focused,
             pane.text,
             frame,
             &mut layer.over,
         );
+    }
+}
+
+/// The scrollbar's whole and the first drawn row in it: rows, or lines
+/// while the view wraps.
+fn scroll_place(editor: &Editor, view: &View, screen: &Screen<'_>) -> (usize, usize) {
+    let lines = editor
+        .document(view.document())
+        .map_or(1, |doc| doc.text().len_lines());
+    if screen.wraps {
+        (lines, screen.top.line.min(lines - 1))
+    } else {
+        (view.rows().total(lines), view.top_row(lines))
     }
 }
 
@@ -552,19 +602,19 @@ impl Component for Panes {
             return None;
         }
         let line = rope.char_to_line(pos);
-        let row = editor
-            .view(view)
-            .ok()?
-            .rows()
-            .row_of(line, rope.len_lines());
-        let n = row.checked_sub(drawn.top_row)?;
+        let n = drawn.shown.iter().position(|&(row, start, end, last)| {
+            matches!(row, ViewRow::Line { line: at, .. } if at == line)
+                && start <= pos
+                && (pos < end || last)
+        })?;
         if n >= drawn.rows.len() {
             return None;
         }
+        let (_, start, _, _) = drawn.shown[n];
         let carets = text.visible_line(drawn.rows.start + n)?.carets();
         let left = editor.view(view).ok()?.left();
         let cell = text.cell_width();
-        let x = drawn.text.x - left + carets.x(pos - rope.line_to_char(line));
+        let x = drawn.text.x - left + carets.x(pos - start);
         let x = x
             .min(drawn.text.x + drawn.text.width - cell)
             .max(drawn.text.x);

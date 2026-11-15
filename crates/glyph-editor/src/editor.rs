@@ -39,7 +39,7 @@ use crate::projects::RunProjects;
 use crate::prompt::{self, Prompt, PromptKind, SearchKind, TagAction};
 use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Place, Request};
-use crate::rows::{Block, BlockSource, RowMap, Top};
+use crate::rows::{Block, BlockSource, Top, ViewRows, Wrap};
 use crate::search::{self, Hits};
 use crate::session::Restoring;
 use crate::surround;
@@ -47,6 +47,7 @@ use crate::sync::Synced;
 use crate::typed;
 use crate::view::{FollowX, View, ViewId};
 use crate::window::{WindowId, WindowState};
+use crate::wrap::Measure;
 
 /// Lines kept visible above and below the primary cursor, fewer in views
 /// too short for them.
@@ -198,6 +199,11 @@ pub struct Editor {
     /// and version.
     offered: Option<(DocumentId, u64, Range)>,
     auto_pairs: bool,
+    /// Whether views wrap lines wider than their text area.
+    soft_wrap: bool,
+    /// How the binary's fonts measure text, raised in generation on
+    /// every new one.
+    measure: Option<(Measure, u64)>,
     pub(crate) dashboard_on_last_close: bool,
     experiments: Experiments,
     /// The theme in use, and every theme `:theme` can switch to.
@@ -281,6 +287,8 @@ impl Editor {
             primary_selection: true,
             offered: None,
             auto_pairs: true,
+            soft_wrap: false,
+            measure: None,
             dashboard_on_last_close: true,
             experiments: Experiments::default(),
             theme_name: String::new(),
@@ -2216,6 +2224,14 @@ impl Editor {
     pub(crate) fn set_sticky(&mut self, view: ViewId, sticky: Option<(Selection, Vec<usize>)>) {
         if let Some(v) = self.views.get_mut(&view) {
             v.sticky = sticky;
+            v.sticky_x = None;
+        }
+    }
+
+    pub(crate) fn set_sticky_x(&mut self, view: ViewId, sticky: Option<(Selection, Vec<f32>)>) {
+        if let Some(v) = self.views.get_mut(&view) {
+            v.sticky_x = sticky;
+            v.sticky = None;
         }
     }
 
@@ -2503,6 +2519,32 @@ impl Editor {
             self.scroll_to_cursor(view);
         }
         self.fit_git_log();
+        Ok(())
+    }
+
+    /// Sets the width of the view's text area in logical pixels, which
+    /// lines wrap at; a new width keeps the cursor's line on screen.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`.
+    pub fn set_view_width(&mut self, view: ViewId, width: f32) -> Result<(), EditorError> {
+        let v = self
+            .views
+            .get_mut(&view)
+            .ok_or(EditorError::UnknownView(view))?;
+        let width = if width.is_finite() {
+            width.max(0.0)
+        } else {
+            0.0
+        };
+        if v.text_width.to_bits() == width.to_bits() {
+            return Ok(());
+        }
+        v.text_width = width;
+        if self.wraps(view) {
+            self.scroll_to_cursor(view);
+        }
         Ok(())
     }
 
@@ -2937,6 +2979,81 @@ impl Editor {
         self.auto_pairs = on;
     }
 
+    /// Whether views wrap lines wider than their text area; each view
+    /// keeps its cursor's line on screen.
+    pub fn set_soft_wrap(&mut self, on: bool) {
+        if self.soft_wrap == on {
+            return;
+        }
+        self.soft_wrap = on;
+        self.rewrap();
+    }
+
+    #[must_use]
+    pub const fn soft_wrap(&self) -> bool {
+        self.soft_wrap
+    }
+
+    /// How text is measured for wrapping, as the binary's fonts lay it
+    /// out; a new one rewraps every view.
+    pub fn set_measure(&mut self, measure: Measure) {
+        let generation = self.measure.as_ref().map_or(1, |(_, at)| at + 1);
+        self.measure = Some((measure, generation));
+        if self.soft_wrap {
+            self.rewrap();
+        }
+    }
+
+    /// Every view's rows again after its wraps changed, its cursor's
+    /// line on screen.
+    fn rewrap(&mut self) {
+        let ids: Vec<ViewId> = self.views.keys().copied().collect();
+        for view in ids {
+            if let Some(v) = self.views.get_mut(&view) {
+                v.left = 0.0;
+                v.follow = true;
+            }
+            self.scroll_to_cursor(view);
+        }
+    }
+
+    /// How `v` wraps its lines, when it does.
+    pub(crate) fn wrap_of<'a>(&'a self, v: &'a View) -> Option<Wrap<'a>> {
+        let (measure, generation) = self.measure.as_ref()?;
+        let log = self.git_log_document() == Some(v.document);
+        (self.soft_wrap && !log && v.text_width > 0.0).then_some(Wrap {
+            measure,
+            generation: *generation,
+            width: v.text_width,
+            cache: &v.wraps,
+        })
+    }
+
+    /// The rows `v` shows of its document.
+    pub(crate) fn layout_of<'a>(&'a self, v: &'a View) -> Option<ViewRows<'a>> {
+        let doc = self.documents.get(&v.document)?;
+        Some(ViewRows::new(&v.rows, doc.rope.slice(..), self.wrap_of(v)))
+    }
+
+    /// The rows the view shows of its document.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`, `UnknownDocument`.
+    pub fn view_rows(&self, view: ViewId) -> Result<ViewRows<'_>, EditorError> {
+        let v = self.view(view)?;
+        self.layout_of(v)
+            .ok_or(EditorError::UnknownDocument(v.document))
+    }
+
+    /// Whether the view wraps its lines.
+    #[must_use]
+    pub fn wraps(&self, view: ViewId) -> bool {
+        self.views
+            .get(&view)
+            .is_some_and(|v| self.wrap_of(v).is_some())
+    }
+
     /// Whether closing the last open document shows the dashboard.
     pub const fn set_dashboard_on_last_close(&mut self, on: bool) {
         self.dashboard_on_last_close = on;
@@ -3254,7 +3371,10 @@ impl Editor {
             height: v.height,
             block,
         };
-        let top = scrolled_top(doc.rope.slice(..), &v.selection, &v.rows, at);
+        let Some(layout) = self.layout_of(v) else {
+            return;
+        };
+        let top = scrolled_top(doc.rope.slice(..), &v.selection, &layout, at);
         if let Some(v) = self.views.get_mut(&view) {
             v.top = top;
             v.follow = true;
@@ -3270,11 +3390,18 @@ impl Editor {
     ///
     /// `UnknownView`.
     pub fn follow_x(&mut self, view: ViewId, measured: FollowX) -> Result<bool, EditorError> {
+        let wraps = self.wraps(view);
         let v = self
             .views
             .get_mut(&view)
             .ok_or(EditorError::UnknownView(view))?;
         v.measured = measured;
+        if wraps {
+            v.follow = false;
+            let moved = v.left != 0.0;
+            v.left = 0.0;
+            return Ok(moved);
+        }
         if !std::mem::take(&mut v.follow) {
             return Ok(false);
         }
@@ -3302,20 +3429,30 @@ impl Editor {
         let generation = self.blocks_generation;
         let v = self
             .views
-            .get_mut(&view)
+            .get(&view)
             .ok_or(EditorError::UnknownView(view))?;
         let Some(doc) = self.documents.get(&v.document) else {
             return Ok(());
         };
         let text = doc.rope.slice(..);
-        let lines = text.len_lines();
-        let line = cursor::line_of(text, cursor::cursor_position(text, v.selection.primary()));
-        let top = v.top_row(lines);
-        let shown = (top..top + v.height).contains(&v.rows.row_of(line, lines));
-        let rows = v.rows.with(source, blocks, generation);
-        let row = rows.top_row(v.top, lines);
-        v.top = rows.top_at(row, lines);
-        v.rows = Arc::new(rows);
+        let shown = self.layout_of(v).is_some_and(|layout| {
+            let row = layout.row_of_pos(cursor::cursor_position(text, v.selection.primary()));
+            v.height > 0 && layout.distance(v.top, row, v.height - 1).is_some()
+        });
+        let rows = Arc::new(v.rows.with(source, blocks, generation));
+        let v = self
+            .views
+            .get_mut(&view)
+            .ok_or(EditorError::UnknownView(view))?;
+        let line = v.top.line;
+        let old = v.rows.block_len(line, text.len_lines());
+        let new = rows.block_len(line, text.len_lines());
+        v.top.skip = if v.top.skip >= old {
+            new + (v.top.skip - old)
+        } else {
+            v.top.skip.min(new)
+        };
+        v.rows = rows;
         let follow = v.follow;
         if shown {
             self.scroll_to_cursor_keeping(view, false);
@@ -3498,35 +3635,38 @@ struct Scroll {
     block: bool,
 }
 
-/// The top that keeps the primary cursor's line inside `height` rows
+/// The top that keeps the primary cursor's row inside `height` rows
 /// with the scroll-off rows around it, moving as little as it can and
 /// not past the last row. With `block`, the rows of the block above the
-/// line show too when they fit with it and the scroll-off below.
-fn scrolled_top(text: RopeSlice<'_>, selection: &Selection, rows: &RowMap, at: Scroll) -> Top {
-    let lines = text.len_lines();
-    let last = rows.total(lines) - 1;
-    let top = rows.top_row(at.top, lines);
+/// cursor's line and the line's rows above it show too when they fit
+/// with it and the scroll-off below.
+fn scrolled_top(
+    text: RopeSlice<'_>,
+    selection: &Selection,
+    layout: &ViewRows<'_>,
+    at: Scroll,
+) -> Top {
+    let top = layout.clamp(at.top);
     let height = at.height;
     if height == 0 {
-        return rows.top_at(top, lines);
+        return top;
     }
-    let line = cursor::line_of(text, cursor::cursor_position(text, selection.primary()));
-    let row = rows.row_of(line, lines);
+    let pos = cursor::cursor_position(text, selection.primary());
+    let row = layout.row_of_pos(pos);
     let off = scroll_off(height);
-    let mut low = row.saturating_sub(off);
-    let start = rows.block_start(line, lines);
-    if at.block && row - start + 1 + off <= height {
-        low = low.min(start);
+    let mut low = layout.backward(row, off);
+    if at.block && row.skip + 1 + off <= height {
+        low = low.min(Top::line(row.line));
     }
-    let high = (row + off).min(last);
+    let high = layout.forward(row, off);
     let mut new = top;
-    if high >= new + height {
-        new = high + 1 - height;
+    if high > layout.forward(new, height - 1) {
+        new = layout.backward(high, height - 1);
     }
     if low < new {
         new = low;
     }
-    rows.top_at(new, lines)
+    new
 }
 
 /// Whether `press` is a plain `y`.
@@ -3544,6 +3684,7 @@ mod tests {
     use glyph_core::{Edit, HistoryError, Range};
 
     use super::*;
+    use crate::rows::RowMap;
 
     const STEP: Duration = Duration::from_millis(10);
 
@@ -4170,7 +4311,8 @@ mod tests {
         let rope = lines(n);
         let text = rope.slice(..);
         let pos = text.line_to_char(line);
-        scrolled_top(text, &Selection::single(pos, pos + 1), rows, at)
+        let layout = ViewRows::new(rows, text, None);
+        scrolled_top(text, &Selection::single(pos, pos + 1), &layout, at)
     }
 
     fn block_rows(blocks: &[(usize, usize)]) -> RowMap {

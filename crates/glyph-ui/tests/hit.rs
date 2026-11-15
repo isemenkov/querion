@@ -556,3 +556,71 @@ fn lines_that_fit_show_no_horizontal_scrollbar() {
     ));
     assert_eq!(case.scrollbar_left(view, 50.0, 0.0), None);
 }
+
+fn wrapped_line() -> (Case, glyph_editor::ViewId, usize) {
+    let line = "abcdefghi ".repeat(12);
+    let len = line.len();
+    let mut case = Case::new(&format!("{line}\nshort\n"), None).wrapped();
+    case.scene(true);
+    let view = case.editor.focused();
+    (case, view, len)
+}
+
+#[test]
+fn a_wrapped_line_keeps_every_cursor_inside_the_text_area() {
+    let (mut case, view, len) = wrapped_line();
+    let area = case.text_area(view);
+    let mut ys = Vec::new();
+    for pos in (0..len).step_by(7) {
+        let block = block_at(&mut case, pos);
+        assert!(block.x >= area.x - 0.01, "{pos} at {block:?} in {area:?}");
+        assert!(
+            block.x + block.width <= area.x + area.width + 0.01,
+            "{pos} at {block:?}"
+        );
+        assert_eq!(
+            case.hit((block.x + 1.0, middle(block))),
+            Hit::Text { view, pos },
+            "{pos}"
+        );
+        ys.push(block.y);
+    }
+    ys.dedup();
+    assert!(ys.len() >= 3, "{ys:?}");
+    assert!(case.editor.focused_view().left().abs() < f32::EPSILON);
+}
+
+#[test]
+fn right_of_a_wrapped_row_hits_its_last_grapheme() {
+    let (mut case, view, _) = wrapped_line();
+    let area = case.text_area(view);
+    let first = block_at(&mut case, 0);
+    let Hit::Text { pos, .. } = case.hit((area.x + area.width - 1.0, middle(first))) else {
+        panic!("no text right of the first row");
+    };
+    let second = block_at(&mut case, pos + 1);
+    assert!(second.y > first.y, "{pos}");
+    let back = block_at(&mut case, pos);
+    assert!((back.y - first.y).abs() < 0.01, "{pos}");
+}
+
+#[test]
+fn the_gutter_beside_a_continuation_row_hits_its_line() {
+    let (mut case, view, _) = wrapped_line();
+    let first = block_at(&mut case, 0);
+    let gutter = case.text_area(view).x - 10.0;
+    let y = middle(first) + first.height;
+    assert_eq!(case.hit((gutter, y)), Hit::Gutter { view, line: 0 });
+}
+
+#[test]
+fn a_wrapping_view_shows_no_horizontal_scrollbar() {
+    let (mut case, view, _) = wrapped_line();
+    case.scene(true);
+    let area = case.text_area(view);
+    assert!(matches!(
+        case.hit((area.x + 20.0, area.y + area.height - 4.0)),
+        Hit::Text { .. } | Hit::None
+    ));
+    assert_eq!(case.scrollbar_left(view, 50.0, 0.0), None);
+}

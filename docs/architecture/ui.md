@@ -275,6 +275,19 @@ the 4K frame (`glyph-bench` `virtual_rows::scroll_frame_4k`, CPU only)
 took 581.5 µs median without blocks and 592.6 µs with 10 000 blocks
 of two rows each (2026-11-14).
 
+Since change [125](../plans/changes/125-soft-wrap.md) `Screen` takes
+its rows from `Editor::view_rows`, each line row with its char span in
+the line. While the view wraps, every row of a line is pushed as its
+own shaped line holding the row's slice (syntax colors cut to it), so
+a row draws at x 0 with its own carets, ligatures and RTL runs per
+row. Selections, search hits, inline changes, conflicts, diagnostics
+and cursors are drawn row by row: a row's end is the next row's start
+but on its line's last row, which alone gets the line break's cell; a
+marker line's badge goes after its last row. The current-line band
+covers every row of the cursor's line, in text and gutter.
+`Viewport` carries the text area's width in logical pixels for
+`Editor::set_view_width`.
+
 ### Gutter
 
 `Gutter::new(view, focused)` (change
@@ -380,6 +393,11 @@ there; a drag maps the thumb's new top over the free height back to a
 top line (`scrollbar::top_at`: 0 at the track's top, `lines − rows` at
 its bottom, exactly), change 049.
 
+While the view wraps (change [125](../plans/changes/125-soft-wrap.md))
+the bar counts lines, so no off-screen line is wrapped: `lines` is the
+line count, `top` the first drawn row's line, `rows` the lines drawn,
+ticks at their lines, and a track press or drag gives a top line.
+
 Horizontal (change [124](../plans/changes/124-horizontal-scroll.md)):
 over the bottom of the text area, 6 px tall and 2 px above its edge,
 from the text's left to 2 px left of the vertical bar, only when the
@@ -389,7 +407,7 @@ width)` the thumb is `max(width / extent × track, 2 cells)` long,
 capped to the track, its left at `left / (extent − width)` of the free
 length (`scrollbar::h_thumb`), in the same colors, no ticks. The width
 comes from the drawn rows only, so the thumb can change length while
-scrolling vertically. A press on the band (the bar and 2 px above it)
+scrolling vertically. A wrapping view has none. A press on the band (the bar and 2 px above it)
 is `HBar::Thumb { grab }` on the thumb, else `HBar::Track { left,
 grab }` with the `left` that centres the thumb there; a drag maps the
 thumb's left back to a `left` (`scrollbar::left_at`), through
@@ -663,8 +681,11 @@ it costs no shaping and lands on the pixels shown.
   in the text or the gutter is `Hit::Virtual { view, line, index }`;
   a click there puts the cursor at the start of `line` (the text's
   end after the last line), and a drag over it counts as that point.
-  A pane whose view changed document, version, `Top` or blocks
-  generation since it was drawn answers `Hit::None`, so a press
+  With wrap on (change 125) a point maps to its drawn row's slice;
+  right of a row that is not its line's last, it hits the row's last
+  grapheme, and the gutter beside any row of a line hits that line.
+  A pane whose view changed document, version, `Top`, blocks
+  generation or wrapping since it was drawn answers `Hit::None`, so a press
   between an edit and the next frame is dropped, not mapped through
   old rows.
 - `TabBar`: the tab or `…` under the x, else `Hit::None`.

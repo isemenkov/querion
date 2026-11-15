@@ -76,12 +76,14 @@ pub struct Frame<'a> {
 }
 
 /// A view's text area in whole lines and cells, for
-/// `Editor::set_view_size`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// `Editor::set_view_size`, and its width in logical pixels, for
+/// `Editor::set_view_width`.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Viewport {
     pub view: ViewId,
     pub rows: usize,
     pub columns: usize,
+    pub width: f32,
 }
 
 /// How much of the window a component asks for, in logical pixels.

@@ -175,6 +175,7 @@ M = "set_mark"
 "space [" = "toggle_left_dock"
 "space ]" = "toggle_right_dock"
 "space -" = "toggle_bottom_dock"
+"space w" = "toggle_soft_wrap"
 "space d" = "problems_panel"
 "space l" = "locations_panel"
 

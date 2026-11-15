@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use glyph_core::RopeSlice;
 use glyph_editor::{
-    Diagnostic, DiffMark, Editor, Hunk, LogView, Mode, Role, Severity, Stage, ViewId, ViewRow,
+    Diagnostic, DiffMark, Editor, Hunk, LogView, Mode, Role, Severity, Stage, Top, ViewId, ViewRow,
     conflicts_in, cursor_position,
 };
 use glyph_render::{Layer, Quad, Rect, Rgba, TextRun};
@@ -112,7 +112,7 @@ impl Gutter {
     ) -> Option<(Screen<'a>, usize, bool)> {
         let view = editor.view(self.view).ok()?;
         let text = document_of(editor, self.view)?.text().slice(..);
-        let screen = Screen::new(view, text.len_lines(), area, frame.line_height);
+        let screen = Screen::new(editor, self.view, area, frame.line_height)?;
         let primary = text.char_to_line(cursor_position(text, view.selection().primary()));
         Some((screen, primary, self.relative(editor, frame)))
     }
@@ -188,13 +188,10 @@ impl Gutter {
         let Ok(document) = editor.view(self.view).map(glyph_editor::View::document) else {
             return;
         };
-        let y = |row: usize| {
-            area.y + TOP_PADDING + (row as f32 - screen.top as f32) * frame.line_height
-        };
-        let (map, lines) = (screen.map, screen.lines);
+        let y = |at: Top| row_y(area, frame.line_height, screen.index(at));
         for conflict in conflicts_in(editor.git_conflicts(document), screen.lines()) {
-            let from = y(map.row_of(conflict.whole.start, lines));
-            let to = y(map.block_start(conflict.whole.end, lines));
+            let from = y(first_row(screen, conflict.whole.start));
+            let to = y(Top::line(conflict.whole.end));
             let rect = Rect::new(x, from, BAR, to - from);
             push_clipped(quads, rect, frame.theme.conflict, area);
         }
@@ -220,13 +217,27 @@ fn sign(rect: Rect, color: Rgba, stage: Stage, area: Rect, quads: &mut Vec<Quad>
 /// as its lines at `HEAD`.
 #[allow(clippy::cast_precision_loss)]
 fn old_mark(hunk: &Hunk, area: Rect, line_height: f32, screen: &Screen<'_>, x: f32) -> Rect {
-    let y = |row: usize| area.y + TOP_PADDING + (row as f32 - screen.top as f32) * line_height;
-    let (map, lines) = (screen.map, screen.lines);
-    let line = map.row_of(hunk.current.start, lines);
+    let y = |n: isize| row_y(area, line_height, n);
+    let line = screen.index(first_row(screen, hunk.current.start));
+    let base = isize::try_from(hunk.base.len()).unwrap_or(isize::MAX);
     let first = line
-        .saturating_sub(hunk.base.len())
-        .max(map.block_start(hunk.current.start, lines));
+        .saturating_sub(base)
+        .max(screen.index(Top::line(hunk.current.start)));
     Rect::new(x, y(first), BAR, y(line) - y(first))
+}
+
+/// The first text row of `line`, after its block.
+fn first_row(screen: &Screen<'_>, line: usize) -> Top {
+    Top {
+        line,
+        skip: screen.map.block_len(line, screen.lines),
+    }
+}
+
+/// The y of drawn row `n`, which may lie outside the area.
+#[allow(clippy::cast_precision_loss)]
+fn row_y(area: Rect, line_height: f32, n: isize) -> f32 {
+    area.y + TOP_PADDING + n as f32 * line_height
 }
 
 /// The drawn rows showing lines at `HEAD` of the inline changes.
@@ -243,7 +254,7 @@ fn old_rows(screen: &Screen<'_>) -> Vec<(usize, usize)> {
             );
             match screen.rows[n] {
                 ViewRow::Virtual { line, .. } if old => Some((n, line)),
-                ViewRow::Virtual { .. } | ViewRow::Line(_) => None,
+                ViewRow::Virtual { .. } | ViewRow::Line { .. } => None,
             }
         })
         .collect()
@@ -254,13 +265,12 @@ fn old_rows(screen: &Screen<'_>) -> Vec<(usize, usize)> {
 /// across the boundary it sits on, above the block there.
 #[allow(clippy::cast_precision_loss)]
 fn mark(hunk: &Hunk, area: Rect, line_height: f32, screen: &Screen<'_>, x: f32) -> Rect {
-    let y = |row: usize| area.y + TOP_PADDING + (row as f32 - screen.top as f32) * line_height;
-    let (map, lines) = (screen.map, screen.lines);
-    let end = y(map.block_start(hunk.current.end, lines));
+    let y = |at: Top| row_y(area, line_height, screen.index(at));
+    let end = y(Top::line(hunk.current.end));
     if hunk.current.is_empty() {
         Rect::new(x, end - DELETED / 2.0, BAR, DELETED)
     } else {
-        let from = y(map.row_of(hunk.current.start, lines));
+        let from = y(first_row(screen, hunk.current.start));
         Rect::new(x, from, BAR, end - from)
     }
 }
@@ -280,11 +290,11 @@ const fn half(Rgba([r, g, b, a]): Rgba) -> Rgba {
     Rgba([r, g, b, a / 2])
 }
 
-/// The drawn lines that get a number, in row order.
+/// The drawn lines that get a number, on their first row, in row order.
 fn numbered<'a>(screen: &'a Screen<'_>) -> impl Iterator<Item = usize> + 'a {
     screen.rows.iter().filter_map(|row| match *row {
-        ViewRow::Line(line) => Some(line),
-        ViewRow::Virtual { .. } => None,
+        ViewRow::Line { line, part: 0 } => Some(line),
+        ViewRow::Line { .. } | ViewRow::Virtual { .. } => None,
     })
 }
 
@@ -408,11 +418,11 @@ impl Component for Gutter {
         let shown = screen.lines();
         let y_n = |n: usize| line_y(area, frame.line_height, n);
         let y = |line: usize| screen.n_of(line).map(y_n);
-        if self.focused
-            && let Some(at) = y(primary)
-        {
-            let rect = Rect::new(area.x, at, area.width, frame.line_height);
-            push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
+        if self.focused {
+            for (n, _) in screen.rows_of(primary) {
+                let rect = Rect::new(area.x, y_n(n), area.width, frame.line_height);
+                push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
+            }
         }
         if let Some(log) = log_of(editor, self.view) {
             let highlight = editor.git_log_highlight(self.view);

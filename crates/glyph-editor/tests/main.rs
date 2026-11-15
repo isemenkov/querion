@@ -46,3 +46,4 @@ mod surround;
 mod symbols;
 mod tabs;
 mod windows;
+mod wrap;

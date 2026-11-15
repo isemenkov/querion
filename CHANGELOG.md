@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.5] - 2026-11-15 (untagged)
+
+### Added
+
+- Soft wrap: with `soft-wrap = true` in `config.toml` or after
+  `space w` (`toggle_soft_wrap`), a line wider than its view shows on
+  several rows, broken after the last space that fits, else at any
+  grapheme. `j` / `k` and the wheel move by rows, keeping the cursor's
+  x; the gutter numbers a line on its first row and the scrollbar
+  counts lines. Off by default; sideways scrolling is off while on.
+
 ## [0.7.4] - 2026-11-15 (untagged)
 
 ### Added

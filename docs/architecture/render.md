@@ -509,6 +509,19 @@ What the fonts did (dev image, JetBrains Mono 14 px):
   (Arabic and other scripts, about 54 MB) for the tests that need
   fallback fonts (`tests/text.rs`).
 
+### Grapheme advances
+
+Since change [125](../plans/changes/125-soft-wrap.md)
+`TextSystem::advances()` gives `Advances`: each grapheme's advance in
+logical pixels as the system shapes it alone (same family, size,
+ligature setting and icon size), cached per grapheme (started over
+past 4096), with the tab stop (`tab-width` spaces) and the cell. It
+holds a font system of its own over a copy of the font database, so
+the editor measures text for soft wrap from any command without
+borrowing the `TextSystem`; the binary builds a new one when fonts are
+ready and on every change of the text settings. Kerning and ligatures
+across graphemes are not measured; soft wrap leaves 1 px of slack.
+
 ### Measurements
 
 2026-11-02, dev image (Mesa 25.0.7), `make bench ARGS="--bench text"`

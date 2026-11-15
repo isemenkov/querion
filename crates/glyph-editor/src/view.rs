@@ -7,6 +7,7 @@ use crate::document::DocumentId;
 use crate::git_diff::ChangesKey;
 use crate::jump::JumpList;
 use crate::rows::{RowMap, Top};
+use crate::wrap::WrapCache;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ViewId(pub(crate) u32);
@@ -31,6 +32,9 @@ pub struct View {
     /// The selection a vertical motion left and the grapheme column each
     /// of its ranges wants, kept while the selection stays that one.
     pub(crate) sticky: Option<(Selection, Vec<usize>)>,
+    /// As `sticky` while lines wrap: the x each range wants on its row,
+    /// in logical pixels from the row's start.
+    pub(crate) sticky_x: Option<(Selection, Vec<f32>)>,
     /// The selection the last expand left and the selections the expands
     /// before it replaced, oldest first, kept while the selection stays
     /// that one and the text does not change.
@@ -47,6 +51,9 @@ pub struct View {
     pub(crate) follow: bool,
     /// What the last `Editor::follow_x` measured.
     pub(crate) measured: FollowX,
+    /// The text area's width in logical pixels; 0 until the UI sets it.
+    pub(crate) text_width: f32,
+    pub(crate) wraps: WrapCache,
 }
 
 /// A view's text as the UI drew it, in logical pixels, for
@@ -107,6 +114,7 @@ impl View {
             width: 0,
             focused_at: 0,
             sticky: None,
+            sticky_x: None,
             expansions: None,
             jumps: JumpList::default(),
             changes_shown: false,
@@ -114,6 +122,8 @@ impl View {
             left: 0.0,
             follow: true,
             measured: FollowX::default(),
+            text_width: 0.0,
+            wraps: WrapCache::default(),
         }
     }
 
@@ -161,6 +171,15 @@ impl View {
             .map(|(_, columns)| columns.as_slice())
     }
 
+    /// The wanted x per range, when the selection is the one the last
+    /// vertical motion over wrapped rows left.
+    pub(crate) fn sticky_xs(&self) -> Option<&[f32]> {
+        self.sticky_x
+            .as_ref()
+            .filter(|(selection, _)| *selection == self.selection)
+            .map(|(_, xs)| xs.as_slice())
+    }
+
     /// The selections the expands up to the current selection replaced,
     /// oldest first, when the selection is the one the last of them left.
     pub(crate) fn expansions(&self) -> Option<&[Selection]> {
@@ -198,6 +217,12 @@ impl View {
     #[must_use]
     pub const fn left(&self) -> f32 {
         self.left
+    }
+
+    /// The text area's width in logical pixels; 0 until the UI sets it.
+    #[must_use]
+    pub const fn text_width(&self) -> f32 {
+        self.text_width
     }
 }
 

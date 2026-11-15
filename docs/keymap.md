@@ -209,6 +209,7 @@ Not in `keymap.toml`; no binding may start with them.
 | `space [` | `toggle_left_dock` | Show or hide the left dock |
 | `space ]` | `toggle_right_dock` | Show or hide the right dock |
 | `space -` | `toggle_bottom_dock` | Show or hide the bottom dock |
+| `space w` | `toggle_soft_wrap` | Wrap lines wider than the view, or stop wrapping them |
 
 ### Git (`space g`)
 
