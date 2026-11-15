@@ -1640,12 +1640,12 @@ do nothing.
 - **Preview** (change 081, `picker/preview.rs`). `Editor::
   picker_preview()` is the selected row's `PreviewPane { title, body }`
   while the preview is on (`picker-preview`, toggled by `A-p` for the
-  run) and the kind has previews (all but projects and code actions).
-  An open document (buffers, and paths and spots whose document is
-  open) is read from its rope with its syntax, so unsaved text shows,
-  at the spot's line with its primary range, else at the line of the
-  focused view's cursor when it shows the document, else where it was
-  left. A closed file is `Request::Preview { picker, generation, path,
+  run) and the kind has previews (all but projects, code actions,
+  branches and tags, and remotes). An open document (buffers, and paths
+  and spots whose document is open) is read from its rope with its
+  syntax, so unsaved text shows, at the spot's line with its primary
+  range, else at the line of the focused view's cursor when it shows
+  the document, else where it was left. A closed file is `Request::Preview { picker, generation, path,
   grammar }` (the grammar from `languages.toml` by path), asked when
   the layout reported room for the pane (`Editor::set_picker_room(rows,
   preview)`), the path is not kept and was not the one asked last;

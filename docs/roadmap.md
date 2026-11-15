@@ -139,3 +139,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [108](plans/changes/108-similar-3.md) | `similar` 3: faster diff of formatting results, changed words measured (dependency bump) | landed | 0.5.21 (untagged) |
 | [109](plans/changes/109-kept-line-buffers.md) | Shaped lines kept in their own buffers: `prepare` borrows them instead of moving every visible line each frame (fix) | done | 0.5.27 (untagged) |
 | [110](plans/changes/110-outline-centered-picker.md) | Outline (`exp_symbols`) as a centered picker with a preview pane instead of the right-docked box with live follow (experiment) | done | 0.5.29 (untagged) |
+| [111](plans/changes/111-preview-kinds-doc.md) | Preview docs name every picker kind without previews: branches and tags, remotes too (docs) | done | — |
