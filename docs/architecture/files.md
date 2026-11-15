@@ -220,15 +220,15 @@ save started on since:
   modified and its next save creates the file.
 - Edited since the check: nothing; the next focus checks again.
 
-With the experiment `git_diff` on, the same focus gain also reads the
+The same focus gain also reads the
 `HEAD` and index text of every document in a repository again, after
 the disk check is started ([git.md](git.md#refresh)).
 
 ## File operations
 
-Change [074](../plans/changes/074-file-operations.md), experiment
-`explorer`. The explorer's keys and the `exp_explorer_move`,
-`exp_explorer_copy`, `exp_explorer_delete` and `exp_explorer_new`
+Change [074](../plans/changes/074-file-operations.md). The explorer's
+keys and the `:explorer-move`, `:explorer-copy`, `:explorer-delete` and
+`:explorer-new`
 commands ([editing-model.md](editing-model.md#explorer)) build a batch
 of `glyph_editor::FileOp`s: `Create { path, dir }`, `Rename`, `Copy`,
 `Move { from, to }`, `Trash { path }`, `Remove { path }`. One batch
@@ -307,8 +307,8 @@ entry and goes on with the rest. Restoring from the trash is not done.
 - A check result for a path a document left by `:write <path>` is
   dropped; the next focus checks the new path.
 - Only focus gain checks the disk; no `notify` watching of open
-  files. Git dirs are watched for the `git_diff` experiment
-  ([git.md](git.md#watcher)), work tree files are not.
+  files. Git dirs are watched ([git.md](git.md#watcher)), work tree
+  files are not.
 - One changed region per reload: a reload with several changes moves
   cursors between them to the end of the replaced span.
 

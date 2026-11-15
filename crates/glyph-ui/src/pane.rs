@@ -3,9 +3,8 @@ use std::ops;
 use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::{Range, RopeSlice};
 use glyph_editor::{
-    Conflict, Diagnostic, DiffMark, Document, DocumentId, Editor, Focus, GIT_DIFF, LineInfo,
-    LogView, Marker, Mode, Role, RowMap, Stage, View, ViewId, ViewRow, VirtualRow, conflicts_in,
-    cursor_position,
+    Conflict, Diagnostic, DiffMark, Document, DocumentId, Editor, Focus, LineInfo, LogView, Marker,
+    Mode, Role, RowMap, Stage, View, ViewId, ViewRow, VirtualRow, conflicts_in, cursor_position,
 };
 use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
 
@@ -453,7 +452,7 @@ impl Component for EditorPane {
             let rect = Rect::new(area.x, y, area.width, frame.line_height);
             push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
         }
-        rows.changes(editor, view, document, frame, &mut layer.under);
+        rows.changes(view, document, frame, &mut layer.under);
         rows.conflicts(editor, view.document(), frame, layer);
         if let Some(hits) = editor
             .search_hits()
@@ -761,15 +760,8 @@ impl<'a> Rows<'a> {
     /// The inline changes on the drawn lines: the lines of added and
     /// changed hunks on the new lines' background across the pane, their
     /// changed words marked.
-    fn changes(
-        &self,
-        editor: &Editor,
-        view: &View,
-        document: &Document,
-        frame: &Frame<'_>,
-        quads: &mut Vec<Quad>,
-    ) {
-        if !view.changes_shown() || !editor.experiment(GIT_DIFF) {
+    fn changes(&self, view: &View, document: &Document, frame: &Frame<'_>, quads: &mut Vec<Quad>) {
+        if !view.changes_shown() {
             return;
         }
         let Some(changes) = document.git_changes() else {

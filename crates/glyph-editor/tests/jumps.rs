@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::common::{keys, try_keys};
+use crate::common::{keys, taken, try_keys};
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_core::{ChangeSet, Edit, Range, Rope, Selection, Transaction};
 use glyph_editor::{
@@ -42,7 +42,7 @@ fn editor() -> (Editor, DocumentId) {
     editor
         .set_view_size(view, 4, 80)
         .unwrap_or_else(|err| panic!("{err}"));
-    editor.take_requests();
+    taken(&mut editor);
     assert_eq!(jumps(&editor), Vec::<usize>::new());
     (editor, doc)
 }
@@ -91,8 +91,7 @@ fn position(editor: &Editor) -> usize {
 }
 
 fn open_requests(editor: &mut Editor) -> Vec<PathBuf> {
-    editor
-        .take_requests()
+    taken(editor)
         .into_iter()
         .filter_map(|request| match request {
             Request::Open { path, .. } => Some(path),
@@ -336,11 +335,11 @@ fn another_open_document_is_shown_again() {
     keys(&mut editor, "C-o");
     assert_eq!(editor.focused_view().document(), a);
     assert_eq!(line(&editor), 5);
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
     assert!(editor.document(b).is_ok());
     keys(&mut editor, "C-i");
     assert_eq!(editor.focused_view().document(), b);
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
 }
 
 #[test]

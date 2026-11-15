@@ -1,11 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use glyph_config::Experiments;
 use glyph_core::{ChangeSet, Edit, Rope, Selection, Transaction};
-use glyph_editor::{
-    Base, Changes, Editor, EditorError, GIT_DIFF, Invocation, Mode, ObjectId, Repo, Side,
-};
+use glyph_editor::{Base, Changes, Editor, Mode, ObjectId, Repo, Side};
 
 use crate::common::{parse, run, state};
 
@@ -36,11 +33,7 @@ pub(crate) fn base(head: &str, index: &str) -> Base {
 }
 
 pub(crate) fn git_on() -> Editor {
-    let mut editor = Editor::with_builtin_commands();
-    let mut experiments = Experiments::default();
-    assert!(experiments.set(GIT_DIFF, true));
-    editor.set_experiments(experiments);
-    editor
+    Editor::with_builtin_commands()
 }
 
 /// The changes of the focused document against `head` and `index`, as
@@ -89,8 +82,8 @@ fn message(editor: &Editor) -> Option<&str> {
 
 #[test]
 fn next_and_prev_go_to_hunk_starts_with_counts_and_no_wrap() {
-    let next = "exp_git_diff_next_hunk";
-    let prev = "exp_git_diff_prev_hunk";
+    let next = "goto_next_change";
+    let prev = "goto_prev_change";
     case_n(
         N,
         "#[a|]#\nB\nc\nd\nf\ng\nx\n",
@@ -153,7 +146,7 @@ fn next_and_prev_go_to_hunk_starts_with_counts_and_no_wrap() {
 
 #[test]
 fn next_moves_each_selection_and_extends_in_select_mode() {
-    let next = "exp_git_diff_next_hunk";
+    let next = "goto_next_change";
     case_n(
         N,
         "#[a|]#\nB\nc\n#(d|)#\nf\ng\nx\n",
@@ -182,19 +175,19 @@ fn first_and_last_go_to_the_outer_hunks() {
     case_n(
         N,
         "a\nB\nc\n#[d|]#\nf\ng\nx\n",
-        "exp_git_diff_first_hunk",
+        "goto_first_change",
         1,
         "a\n#[B|]#\nc\nd\nf\ng\nx\n",
     );
     case_n(
         N,
         "a\nB\nc\n#[d|]#\nf\ng\nx\n",
-        "exp_git_diff_last_hunk",
+        "goto_last_change",
         1,
         "a\nB\nc\nd\nf\ng\n#[x|]#\n",
     );
     let mut none = hunk_editor(N, "a\n", "a\n", "#[a|]#\n");
-    run(&mut none, "exp_git_diff_first_hunk", 1, Instant::now());
+    run(&mut none, "goto_first_change", 1, Instant::now());
     assert_eq!(message(&none), Some("no changes"));
 }
 
@@ -203,7 +196,7 @@ fn a_hunk_move_is_a_jump() {
     let mut editor = case_n(
         N,
         "#[a|]#\nB\nc\nd\nf\ng\nx\n",
-        "exp_git_diff_last_hunk",
+        "goto_last_change",
         1,
         "a\nB\nc\nd\nf\ng\n#[x|]#\n",
     );
@@ -214,13 +207,13 @@ fn a_hunk_move_is_a_jump() {
 #[test]
 fn a_deletion_starts_on_the_line_after_or_the_last_line_at_the_end() {
     let mut editor = hunk_editor(N, "a\nb\nc\n", "a\nb\nc\n", "#[a|]#\nb\n");
-    run(&mut editor, "exp_git_diff_next_hunk", 1, Instant::now());
+    run(&mut editor, "goto_next_change", 1, Instant::now());
     assert_eq!(state(&editor), "a\n#[b|]#\n");
 }
 
 #[test]
 fn select_takes_the_whole_lines_of_each_hunk_touched() {
-    let select = "exp_git_diff_select_hunk";
+    let select = "git_select_hunk";
     case_n(
         N,
         "a\n#[B|]#\nc\nd\nf\ng\nx\n",
@@ -265,7 +258,7 @@ fn select_takes_the_whole_lines_of_each_hunk_touched() {
 
 #[test]
 fn revert_restores_unstaged_lines_in_one_undo_step() {
-    let revert = "exp_git_diff_revert_hunk";
+    let revert = "git_revert_hunk";
     let mut one = case_n(
         N,
         "a\n#[B|]#\nc\nd\nf\ng\nx\n",
@@ -313,7 +306,7 @@ fn revert_restores_unstaged_lines_in_one_undo_step() {
 
 #[test]
 fn revert_takes_head_for_a_staged_hunk_and_the_index_for_unstaged_lines() {
-    let revert = "exp_git_diff_revert_hunk";
+    let revert = "git_revert_hunk";
     let mut staged = hunk_editor(N, "a\nb\nc\n", "a\nB\nc\n", "a\n#[B|]#\nc\n");
     run(&mut staged, revert, 1, Instant::now());
     assert_eq!(state(&staged), "a\n#[b\n|]#c\n");
@@ -326,7 +319,7 @@ fn revert_takes_head_for_a_staged_hunk_and_the_index_for_unstaged_lines() {
 fn revert_takes_the_index_for_an_edit_the_diffs_align_differently() {
     let index = "a\na\nb\na\n";
     let mut editor = hunk_editor(N, "a\na\nb\na\nc\n", index, "b\na\nb\n#[b|]#\na\n");
-    run(&mut editor, "exp_git_diff_revert_hunk", 1, Instant::now());
+    run(&mut editor, "git_revert_hunk", 1, Instant::now());
     assert_eq!(editor.focused_document().text().to_string(), index);
 }
 
@@ -342,28 +335,17 @@ fn revert_after_an_edit_uses_the_moved_hunks() {
     editor
         .set_selection(view, Selection::single(4, 5))
         .unwrap_or_else(|err| panic!("{err}"));
-    run(&mut editor, "exp_git_diff_revert_hunk", 1, Instant::now());
+    run(&mut editor, "git_revert_hunk", 1, Instant::now());
     assert_eq!(state(&editor), "x\na\n#[b\n|]#c\n");
 }
 
 #[test]
-fn without_a_diff_or_with_the_experiment_off_nothing_moves() {
+fn without_a_diff_nothing_moves() {
     let mut plain = git_on();
     let doc = plain.open_document(Rope::from_str("a\n"), Some(PathBuf::from(PATH)));
     plain.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
-    for command in [
-        "exp_git_diff_next_hunk",
-        "exp_git_diff_select_hunk",
-        "exp_git_diff_revert_hunk",
-    ] {
+    for command in ["goto_next_change", "git_select_hunk", "git_revert_hunk"] {
         run(&mut plain, command, 1, Instant::now());
         assert_eq!(message(&plain), Some("not a git file"), "{command}");
     }
-    let mut off = Editor::with_builtin_commands();
-    let doc = off.open_document(Rope::from_str("a\n"), None);
-    off.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(
-        off.run("exp_git_diff_next_hunk", Invocation::new(Instant::now())),
-        Err(EditorError::ExperimentOff(GIT_DIFF.to_owned()))
-    );
 }

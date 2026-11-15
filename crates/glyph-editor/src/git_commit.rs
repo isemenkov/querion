@@ -9,7 +9,7 @@ use crate::document::DocumentId;
 use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::git::Repo;
-use crate::git_status::{GIT, StatusAt};
+use crate::git_status::StatusAt;
 use crate::request::{Place, Request};
 
 /// The language the message document takes when one is configured.
@@ -20,15 +20,15 @@ const COMMITTING_DELAY: Duration = Duration::from_millis(200);
 
 pub(crate) const BUILTIN: [Command; 2] = [
     Command {
-        name: "exp_git_commit",
+        name: "git_commit",
         doc: "Open a commit message for the staged changes; saving it commits.",
-        run: exp_git_commit,
+        run: git_commit,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_git_commit_amend",
+        name: "git_commit_amend",
         doc: "Open the last commit's message to amend it with the staged changes; saving it amends.",
-        run: exp_git_commit_amend,
+        run: git_commit_amend,
         scope: Scope::Global,
     },
 ];
@@ -85,7 +85,7 @@ pub(crate) struct CommitState {
 }
 
 impl Editor {
-    /// `exp_git_commit` and `exp_git_commit_amend`: writes the message
+    /// `git_commit` and `git_commit_amend`: writes the message
     /// document of the focused document's repository, else the working
     /// directory's, and opens it once written.
     pub(crate) fn git_commit(&mut self, amend: bool) {
@@ -190,7 +190,7 @@ impl Editor {
 
     /// A save of `document` finished; the commit message commits.
     pub fn commit_saved(&mut self, document: DocumentId, now: Instant) {
-        if !self.experiment(GIT) || !self.is_commit_message(document) {
+        if !self.is_commit_message(document) {
             return;
         }
         let Some(message) = &self.git_commit.message else {
@@ -254,13 +254,13 @@ impl Editor {
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_commit(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_commit(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().git_commit(false);
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_commit_amend(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_commit_amend(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().git_commit(true);
     Ok(())
 }

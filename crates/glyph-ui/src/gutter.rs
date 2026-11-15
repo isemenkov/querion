@@ -3,8 +3,8 @@ use std::ops::Range;
 
 use glyph_core::RopeSlice;
 use glyph_editor::{
-    Diagnostic, DiffMark, Editor, GIT_DIFF, Hunk, LogView, Mode, Role, Severity, Stage, ViewId,
-    ViewRow, conflicts_in, cursor_position,
+    Diagnostic, DiffMark, Editor, Hunk, LogView, Mode, Role, Severity, Stage, ViewId, ViewRow,
+    conflicts_in, cursor_position,
 };
 use glyph_render::{Layer, Quad, Rect, Rgba, TextRun};
 
@@ -21,7 +21,7 @@ const PADDING: f32 = 4.0;
 /// The fewest cells the number column takes.
 const MIN_NUMBER_CELLS: usize = 3;
 
-/// The diff column after the numbers, with `git_diff` on.
+/// The diff column after the numbers.
 const DIFF_WIDTH: f32 = 4.0;
 /// A mark's width in the diff column.
 const BAR: f32 = 3.0;
@@ -36,11 +36,11 @@ pub(crate) enum Sign {
 }
 
 /// Left of a view's text: 4 px, the sign cell, the line numbers right
-/// aligned, with `git_diff` on a 4 px diff column, one cell of gap; for
+/// aligned, a 4 px diff column, one cell of gap; for
 /// the git log, its graph instead. The diff column marks the lines of
 /// each hunk, or the boundary of a deletion, in the color of its kind:
 /// filled when unstaged, half transparent when partly staged, outlined
-/// when staged; with `git` on, a merge conflict's lines in `conflict`
+/// when staged; a merge conflict's lines in `conflict`
 /// over them. The sign cell shows the severity's icon
 /// (`●` with icons off) in the color of the most severe diagnostic
 /// starting on the line, else the letter of a mark
@@ -75,9 +75,8 @@ impl Gutter {
     /// column when `diff`.
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
-    pub fn width(lines: usize, numbers: LineNumbers, cell_width: f32, diff: bool) -> f32 {
-        let column = if diff { DIFF_WIDTH } else { 0.0 };
-        PADDING + cell_width * (Self::number_cells(lines, numbers) + 2) as f32 + column
+    pub fn width(lines: usize, numbers: LineNumbers, cell_width: f32) -> f32 {
+        PADDING + cell_width * (Self::number_cells(lines, numbers) + 2) as f32 + DIFF_WIDTH
     }
 
     /// The gutter's width for the view's document.
@@ -86,8 +85,7 @@ impl Gutter {
             return graph::width(log.lanes());
         }
         let lines = document_of(editor, view).map_or(1, |doc| doc.text().len_lines());
-        let diff = editor.experiment(GIT_DIFF);
-        Self::width(lines, frame.options.line_numbers, frame.cell_width, diff)
+        Self::width(lines, frame.options.line_numbers, frame.cell_width)
     }
 
     /// The cells of the view's number column.
@@ -155,9 +153,6 @@ impl Gutter {
         x: f32,
         quads: &mut Vec<Quad>,
     ) {
-        if !editor.experiment(GIT_DIFF) {
-            return;
-        }
         let Some(changes) = document_of(editor, self.view).and_then(|doc| doc.git_changes()) else {
             return;
         };
@@ -190,9 +185,6 @@ impl Gutter {
         x: f32,
         quads: &mut Vec<Quad>,
     ) {
-        if !editor.experiment(GIT_DIFF) {
-            return;
-        }
         let Ok(document) = editor.view(self.view).map(glyph_editor::View::document) else {
             return;
         };
@@ -611,10 +603,8 @@ mod tests {
         );
         assert_eq!(Gutter::number_cells(1000, LineNumbers::Relative), 4);
         assert_eq!(Gutter::number_cells(1000, LineNumbers::Off), 0);
-        let width = |numbers, diff| Gutter::width(10, numbers, 10.0, diff);
-        assert!((width(LineNumbers::Absolute, false) - 54.0).abs() < f32::EPSILON);
-        assert!((width(LineNumbers::Off, false) - 24.0).abs() < f32::EPSILON);
-        assert!((width(LineNumbers::Absolute, true) - 58.0).abs() < f32::EPSILON);
-        assert!((width(LineNumbers::Off, true) - 28.0).abs() < f32::EPSILON);
+        let width = |numbers| Gutter::width(10, numbers, 10.0);
+        assert!((width(LineNumbers::Absolute) - 58.0).abs() < f32::EPSILON);
+        assert!((width(LineNumbers::Off) - 28.0).abs() < f32::EPSILON);
     }
 }

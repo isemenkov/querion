@@ -3,7 +3,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::common::keys;
+use crate::common::{keys, taken};
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{Key, KeyCode, Languages, Modifiers};
 use glyph_core::Rope;
@@ -40,7 +40,7 @@ pub(crate) fn open(editor: &mut Editor, path: &str, text: &str) -> DocumentId {
 /// `space f` and the `ListFiles` it asks for.
 pub(crate) fn file_picker(editor: &mut Editor) -> PickerId {
     keys(editor, "space f");
-    let requests = editor.take_requests();
+    let requests = taken(editor);
     let [Request::ListFiles { picker, root }] = requests.as_slice() else {
         panic!("{requests:?}");
     };
@@ -70,8 +70,7 @@ pub(crate) fn type_text(editor: &mut Editor, text: &str) {
 
 /// The rankings asked for, as `(picker, generation, query, items)`.
 pub(crate) fn rankings(editor: &mut Editor) -> Vec<(PickerId, u64, String, Ranked)> {
-    editor
-        .take_requests()
+    taken(editor)
         .into_iter()
         .filter_map(|request| match request {
             Request::RankPicker {
@@ -140,7 +139,7 @@ fn space_f_lists_the_root_and_batches_show_in_order() {
     );
     assert!(editor.picker_items(picker, vec!["src/c.rs".to_owned()], true));
     assert_eq!(rows(&editor), ["b.rs", "a.rs", "src/c.rs"]);
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
     let p = editor.picker().unwrap_or_else(|| panic!("closed"));
     assert!(!p.walking() && !p.is_stale());
     assert_eq!((p.matched(), p.items().len()), (3, 3));
@@ -251,7 +250,7 @@ fn ret_opens_a_file_or_shows_it_when_open() {
     keys(&mut editor, "ret");
     assert!(editor.picker().is_none());
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [Request::Open {
             path: PathBuf::from("/w/b.rs"),
             place: Place::Focused,
@@ -261,7 +260,7 @@ fn ret_opens_a_file_or_shows_it_when_open() {
     listed(&mut editor, &["b.rs", "a.rs"], true);
     keys(&mut editor, "down ret");
     assert_eq!(editor.focused_view().document(), a);
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
     assert!(editor.document(b).is_ok());
 }
 
@@ -271,7 +270,7 @@ fn ret_without_a_row_does_nothing() {
     listed(&mut editor, &[], true);
     keys(&mut editor, "ret");
     assert!(editor.picker().is_some());
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
 }
 
 #[test]
@@ -350,7 +349,7 @@ fn space_b_lists_the_most_recently_shown_first() {
     keys(&mut editor, "i x esc");
     open(&mut editor, "/elsewhere/c.rs", "c\n");
     keys(&mut editor, "space b");
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
     assert_eq!(
         rows(&editor),
         ["/elsewhere/c.rs", "src/b.rs  [+]", "a.rs  [+]", "[scratch]"]
@@ -403,8 +402,7 @@ fn pickers_do_not_open_in_insert_mode() {
         .unwrap_or_else(|err| panic!("{err}"));
     assert!(editor.picker().is_none());
     assert!(
-        !editor
-            .take_requests()
+        !taken(&mut editor)
             .iter()
             .any(|request| matches!(request, Request::ListFiles { .. }))
     );
@@ -489,12 +487,10 @@ fn space_question_lists_every_command_then_every_typed_one() {
     let registered: Vec<String> = editor
         .registry()
         .iter()
-        .filter(|command| !command.name.starts_with("exp_"))
         .map(|command| command.name.to_owned())
         .collect();
     let typed: Vec<String> = typed_commands()
         .iter()
-        .filter(|command| !command.name.starts_with("exp_"))
         .map(|command| format!(":{}", command.name))
         .collect();
     assert_eq!(labels.len(), registered.len() + typed.len());
@@ -524,7 +520,7 @@ fn space_question_lists_every_command_then_every_typed_one() {
             register: None
         })
     );
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
 }
 
 #[test]
@@ -631,7 +627,7 @@ fn typed_commands_run_at_once_or_open_the_line_for_their_argument() {
     keys(&mut editor, "i x esc");
     pick(&mut editor, ":write");
     assert!(matches!(
-        editor.take_requests().as_slice(),
+        taken(&mut editor).as_slice(),
         [Request::Save { .. }]
     ));
     keys(&mut editor, "space ?");
@@ -649,7 +645,7 @@ fn typed_commands_run_at_once_or_open_the_line_for_their_argument() {
     type_text(&mut editor, "b.rs");
     keys(&mut editor, "ret");
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [Request::Open {
             path: PathBuf::from("b.rs"),
             place: Place::Focused,
@@ -673,7 +669,7 @@ fn commands_opening_a_prompt_or_picker_open_it() {
         Some(PickerKind::Files { .. })
     ));
     assert!(matches!(
-        editor.take_requests().as_slice(),
+        taken(&mut editor).as_slice(),
         [Request::ListFiles { .. }]
     ));
     keys(&mut editor, "esc");
@@ -729,7 +725,7 @@ fn split_keys_open_a_file_row_in_a_new_view() {
         keys(&mut editor, key);
         assert!(editor.picker().is_none());
         assert_eq!(
-            editor.take_requests(),
+            taken(&mut editor),
             [Request::Open {
                 path: PathBuf::from("/w/b.rs"),
                 place: Place::Split { from, axis },
@@ -754,7 +750,7 @@ fn split_keys_show_a_buffer_row_in_a_new_view_at_once() {
     assert_eq!(editor.layout().leaves(), [first, second]);
     assert_eq!(editor.focused_view().document(), b);
     assert_eq!(editor.view(first).map(glyph_editor::View::document), Ok(a));
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
 }
 
 #[test]
@@ -795,7 +791,7 @@ fn space_j_lists_the_jumps_newest_first() {
     keys(&mut editor, "ret");
     assert!(editor.picker().is_none());
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [Request::Open {
             path: PathBuf::from("/w/a.rs"),
             place: Place::Focused,
@@ -921,7 +917,7 @@ fn space_o_lists_the_recent_projects_newest_first() {
     keys(&mut editor, "down ret");
     assert!(editor.picker().is_none());
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [Request::OpenProject {
             root: PathBuf::from("/home/u")
         }]
@@ -941,7 +937,7 @@ fn a_project_does_not_open_in_a_split() {
     let mut editor = seeded(&[]);
     keys(&mut editor, "space o C-v");
     assert_eq!(editor.views().count(), 1);
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
 }
 
 #[test]
@@ -989,8 +985,7 @@ fn a_prefix_switches_the_file_picker_and_deleting_it_switches_back() {
     assert_eq!(kind_name(&editor), "files");
     assert_eq!(editor.picker().map(Picker::query), Some("sav"));
     assert!(
-        editor
-            .take_requests()
+        taken(&mut editor)
             .iter()
             .any(|request| matches!(request, Request::ListFiles { .. }))
     );
@@ -1061,6 +1056,8 @@ fn question_mark_lists_the_prefixes_and_ret_types_one() {
             ">  Commands  Run a command",
             "/  Grep  Search the text of the project's files",
             ":  Go to line  Go to a line of the focused file",
+            "@  Outline  Go to a symbol of the focused file",
+            "#  Workspace symbols  Search the symbols of the workspace",
             "?  Prefixes  List the prefixes",
         ]
     );

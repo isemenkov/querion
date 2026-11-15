@@ -63,23 +63,13 @@ impl Prefix {
             Self::WorkspaceSymbols => "Search the symbols of the workspace",
         }
     }
-
-    /// The experimental command it needs on, if any.
-    #[must_use]
-    pub const fn command(self) -> Option<&'static str> {
-        match self {
-            Self::Outline => Some("exp_symbols"),
-            Self::WorkspaceSymbols => Some("exp_symbols_workspace"),
-            Self::Commands | Self::Grep | Self::Line | Self::Help => None,
-        }
-    }
 }
 
-/// The prefix `query` starts with, among those `on` allows, and the rest.
+/// The prefix `query` starts with, and the rest.
 #[must_use]
-pub fn split(query: &str, on: impl Fn(Prefix) -> bool) -> Option<(Prefix, &str)> {
+pub fn split(query: &str) -> Option<(Prefix, &str)> {
     let mut chars = query.chars();
-    let prefix = Prefix::of(chars.next()?).filter(|&prefix| on(prefix))?;
+    let prefix = Prefix::of(chars.next()?)?;
     Some((prefix, chars.as_str()))
 }
 
@@ -99,22 +89,15 @@ mod tests {
 
     #[test]
     fn a_leading_prefix_char_splits_the_query() {
-        let all = |_| true;
-        assert_eq!(split(">save", all), Some((Prefix::Commands, "save")));
-        assert_eq!(split("/fn rank", all), Some((Prefix::Grep, "fn rank")));
-        assert_eq!(split(":12:4", all), Some((Prefix::Line, "12:4")));
-        assert_eq!(split("?", all), Some((Prefix::Help, "")));
-        assert_eq!(split("@run", all), Some((Prefix::Outline, "run")));
-        assert_eq!(
-            split("#Item", all),
-            Some((Prefix::WorkspaceSymbols, "Item"))
-        );
-        assert_eq!(split("src/>x", all), None);
-        assert_eq!(split("\\>x", all), None);
-        assert_eq!(split("", all), None);
-        let no_symbols = |prefix: Prefix| prefix.command().is_none();
-        assert_eq!(split("@run", no_symbols), None);
-        assert_eq!(split(">x", no_symbols), Some((Prefix::Commands, "x")));
+        assert_eq!(split(">save"), Some((Prefix::Commands, "save")));
+        assert_eq!(split("/fn rank"), Some((Prefix::Grep, "fn rank")));
+        assert_eq!(split(":12:4"), Some((Prefix::Line, "12:4")));
+        assert_eq!(split("?"), Some((Prefix::Help, "")));
+        assert_eq!(split("@run"), Some((Prefix::Outline, "run")));
+        assert_eq!(split("#Item"), Some((Prefix::WorkspaceSymbols, "Item")));
+        assert_eq!(split("src/>x"), None);
+        assert_eq!(split("\\>x"), None);
+        assert_eq!(split(""), None);
     }
 
     #[test]

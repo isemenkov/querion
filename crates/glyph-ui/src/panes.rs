@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 
 use glyph_core::position::line_content_len;
-use glyph_editor::{Area, DocumentId, Editor, Focus, GIT, GIT_DIFF, Gaps, Top, ViewId, ViewRow};
+use glyph_editor::{Area, DocumentId, Editor, Focus, Gaps, Top, ViewId, ViewRow};
 use glyph_render::{Layer, Rect, TextSystem};
 
 use crate::component::{Component, Frame, Size, Viewport, push_clipped};
@@ -320,7 +320,7 @@ impl Panes {
             pane.view,
             view.document(),
             document,
-            (hits, editor.experiment(GIT_DIFF), editor.experiment(GIT)),
+            hits,
             (
                 EditorPane::rows(pane.text, frame.line_height),
                 view.top_row(document.text().len_lines()),

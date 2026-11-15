@@ -6,13 +6,13 @@ view top 0
 background #1e1e2eff
 layer 0
 layer 1
-  under 0.00 4.00 46.00 20.00 #313244ff
-  under 46.00 4.00 154.00 20.00 #313244ff
-  under 46.00 4.00 8.40 20.00 #585b70ff
+  under 0.00 4.00 50.00 20.00 #313244ff
+  under 50.00 4.00 150.00 20.00 #313244ff
+  under 50.00 4.00 8.40 20.00 #585b70ff
   under 0.00 252.00 200.00 24.00 #181825ff
-  text 0..1 at 12.40 4.00 clip 0.00 0.00 46.00 252.00 #b4befeff
+  text 0..1 at 12.40 4.00 clip 0.00 0.00 50.00 252.00 #b4befeff
     0 "  1"
-  text 1..2 at 46.00 4.00 clip 46.00 0.00 154.00 252.00 #cdd6f4ff
+  text 1..2 at 50.00 4.00 clip 50.00 0.00 150.00 252.00 #cdd6f4ff
     0 ""
   text 2..3 at 8.00 254.00 clip 0.00 252.00 200.00 24.00 #bac2deff
     0 "NOR  [scratch]"
@@ -20,30 +20,33 @@ layer 1
     1 "1:1  UTF-8  LF"
 layer 2
   under 0.00 0.00 200.00 276.00 #1e1e2eff
-  under 2.60 220.00 193.20 20.00 #9399b240
-  text 4..5 at <x> 20.00 clip 0.00 0.00 200.00 276.00 #cdd6f4ff
+  under 2.60 200.00 193.20 20.00 #9399b240
+  text 4..5 at <x> 0.00 clip 0.00 0.00 200.00 276.00 #cdd6f4ff
     0 "Glyph <version>"
-  text 5..14 at 11.00 60.00 clip 0.00 0.00 200.00 276.00 #cdd6f4ff
+  text 5..15 at 11.00 40.00 clip 0.00 0.00 200.00 276.00 #cdd6f4ff
     1 "f  Find file  space f"
       0..1 #89b4faff
       14..21 #bac2deff
-    2 "o  …projects  space o"
+    2 "e  …explorer  space e"
       0..1 #89b4faff
       16..23 #bac2deff
-    3 "p  … palette  space ?"
+    3 "o  …projects  space o"
       0..1 #89b4faff
       16..23 #bac2deff
-    4 "n  New file"
+    4 "p  … palette  space ?"
       0..1 #89b4faff
-    5 "q  Quit       :qa"
+      16..23 #bac2deff
+    5 "n  New file"
+      0..1 #89b4faff
+    6 "q  Quit       :qa"
       0..1 #89b4faff
       14..17 #bac2deff
-    6 ""
-    7 "Recent projects"
+    7 ""
+    8 "Recent projects"
       0..15 #bac2deff
-    8 "1  …/project"
+    9 "1  …/project"
       0..1 #89b4faff
-    9 "2  /tmp"
+    10 "2  /tmp"
       0..1 #89b4faff
 layer 3
 layer 4

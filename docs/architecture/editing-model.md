@@ -1089,30 +1089,45 @@ returns `ExperimentOff`, shown as `<name> is an experimental feature
 that is off`, without running it; that covers a binding, the palette
 and `:exp_…` alike. The default keymap binds no `exp_` command.
 `:` commands named `exp_…` are gated the same way (`ExperimentOff`,
-left out of completion and the palette). Current: `exp_explorer`,
-`exp_explorer_root`, `:exp_explorer_move`, `:exp_explorer_copy`,
-`:exp_explorer_delete`, `:exp_explorer_new` ([explorer](#explorer));
-`exp_git_log`, `exp_git_log_refresh`, `exp_git_log_branches`,
-`exp_git_log_filter`, `exp_git_log_details`, `exp_git_log_copy_hash`,
-`exp_git_log_order` ([git log](#git-log)); `exp_git_diff_next_hunk`,
-`exp_git_diff_prev_hunk`, `exp_git_diff_first_hunk`,
-`exp_git_diff_last_hunk`, `exp_git_diff_select_hunk`,
-`exp_git_diff_revert_hunk` ([git.md](git.md#hunk-commands)),
-`exp_git_diff_stage_hunk`, `exp_git_diff_unstage_hunk`
-([git.md](git.md#staging)), `exp_git_diff_toggle`
-([git.md](git.md#inline-changes)); `exp_git_status`, `:exp_git_add`,
-`:exp_git_unstage` ([git.md](git.md#status-picker)); `exp_git_commit`,
-`exp_git_commit_amend` ([git.md](git.md#commit)); `exp_git_push`,
-`exp_git_pull`, `exp_git_fetch`, `exp_git_cancel`
-([git.md](git.md#push-pull-and-fetch)); `exp_git_switch`,
-`exp_git_branch_create` ([git.md](git.md#branches));
-`exp_git_conflict_next`, `exp_git_conflict_prev`,
-`exp_git_conflict_ours`, `exp_git_conflict_theirs`,
-`exp_git_conflict_base`, `exp_git_conflict_both`,
-`exp_git_conflict_both_reverse`, `exp_git_continue`, `exp_git_abort`
-([git.md](git.md#conflicts)); `exp_symbols`, `exp_symbols_workspace`
-([pickers](#pickers)), which the docs show bound to `space s` and
-`space S` in `keymap.toml`.
+left out of completion and the palette). Current: none.
+
+### Explorer, git and symbol commands
+
+Experiments until change
+[112](../plans/changes/112-git-explorer-symbols-core.md), core since,
+named as Helix names the same command, else without `exp_`. Bound by
+default (normal mode, as Helix where it has the command):
+
+| Keys | Command |
+|---|---|
+| `space e` | `file_explorer` ([explorer](#explorer)) |
+| `space E` | `file_explorer_in_current_buffer_directory` |
+| `space s` | `symbol_picker` ([pickers](#pickers)) |
+| `space S` | `workspace_symbol_picker` |
+| `space g` | `git_status` ([git.md](git.md#status-picker)) |
+| `space G` | `git_log` ([git log](#git-log)) |
+| `] g` / `[ g` | `goto_next_change` / `goto_prev_change` ([git.md](git.md#hunk-commands)) |
+| `] G` / `[ G` | `goto_last_change` / `goto_first_change` |
+
+Built-in commands without a default key, from the palette, `:` or
+`keymap.toml`, so no key writes to a repository by accident:
+`:explorer-move`, `:explorer-copy`, `:explorer-delete`,
+`:explorer-new` ([files.md](files.md#file-operations));
+`git_log_refresh`, `git_log_branches`, `git_log_filter`,
+`git_log_details`, `git_log_copy_hash`, `git_log_order` (the log's
+own keys run them there, [git log](#git-log)); `git_select_hunk`,
+`git_revert_hunk` ([git.md](git.md#hunk-commands)), `git_stage_hunk`,
+`git_unstage_hunk` ([git.md](git.md#staging)), `git_diff_toggle`
+([git.md](git.md#inline-changes)); `:git-add`, `:git-unstage`
+([git.md](git.md#status-picker)); `git_commit`, `git_commit_amend`
+([git.md](git.md#commit)); `git_push`, `git_pull`, `git_fetch`,
+`git_cancel` ([git.md](git.md#push-pull-and-fetch)); `git_switch`,
+`git_branch_create` ([git.md](git.md#branches)); `git_conflict_next`,
+`git_conflict_prev`, `git_conflict_ours`, `git_conflict_theirs`,
+`git_conflict_base`, `git_conflict_both`, `git_conflict_both_reverse`,
+`git_continue`, `git_abort` ([git.md](git.md#conflicts)). A
+`keymap.toml` binding to an old `exp_` name is a warning (`no command
+named exp_git_status, ignored`) and the rest of the file applies.
 
 ## Dashboard
 
@@ -1134,10 +1149,8 @@ their code hiding it; this avoids that.
   by no default key, and a restore whose every file failed) leaves select or
   insert mode for normal, closes the popups and builds the rows:
   `f` Find file (`file_picker`), `e` File explorer
-  (`exp_explorer_root`, only while the experiment `explorer` is on,
-  change [090](../plans/changes/090-dashboard-explorer-row.md): a
-  `Menu::Experimental` row is left out while its experiment is off,
-  so the menu never offers a command `run` refuses), `o` Recent projects
+  (`file_explorer`, change
+  [090](../plans/changes/090-dashboard-explorer-row.md)), `o` Recent projects
   (`project_picker`), `p` Command palette (`command_palette`), `n` New
   file, `q` Quit (`:quit-all`, so it quits over splits too and asks
   first when documents are unsaved). Each command's keys are its
@@ -1507,7 +1520,7 @@ do nothing.
   (`with_activation_token`), so a launcher's or a parent Glyph's token
   focuses the window and is not handed to language servers or later
   children.
-- **Symbols** (`exp_symbols`, experiment `symbols`, change
+- **Symbols** (`symbol_picker`, `space s`, change
   [079](../plans/changes/079-symbol-picker.md), module
   `glyph_editor::symbols`). The outline of the focused document as a
   tree. Its symbols come from the document's language server when it
@@ -1568,7 +1581,7 @@ do nothing.
     cursor.
   - **Resume**: `space .` asks for the focused document's symbols
     again, with the query and the selection by name path.
-- **Workspace symbols** (`exp_symbols_workspace`, change 079). Needs a
+- **Workspace symbols** (`workspace_symbol_picker`, `space S`, change 079). Needs a
   server with `workspaceSymbolProvider` for the focused document (`no
   language server for this file`, `the language server has no
   workspace symbols`). Opens with `Request::WorkspaceSymbols { document,
@@ -1659,8 +1672,8 @@ do nothing.
   the query kept. `\` first finds a file whose name starts with a
   prefix char (`\>name`). The prefixes: `>` the command palette (no
   count or register), `/` grep, `:` go to line, `@` the outline and
-  `#` workspace symbols (each only while its experiment is on), `?`
-  the list of those on (`PickerKind::Prefixes`), where `ret` switches
+  `#` workspace symbols, `?` the list of them
+  (`PickerKind::Prefixes`), where `ret` switches
   as typing the prefix would. Resume keeps the prefix.
 - **Field filters** (change 082, `picker/filter.rs`). In every picker
   a query word `%<column>:<text>` matches `<text>` (fzf atoms: `'`,
@@ -1832,8 +1845,8 @@ picker).
 
 ## Explorer
 
-Change [073](../plans/changes/073-file-explorer.md), experiment
-`explorer`, module `glyph_editor::explorer`. `Editor::explorer()` is
+Change [073](../plans/changes/073-file-explorer.md), module
+`glyph_editor::explorer`. `Editor::explorer()` is
 `Option<&Explorer>`: one directory's entries drawn in the picker's box
 ([ui.md](ui.md#picker)). It is a third overlay beside prompt and
 picker; at most one of the three is open (opening one closes the
@@ -1842,11 +1855,11 @@ it takes keys first. It reuses the picker's `Items`, cells,
 `picker::rank`, `LineInput`, the file walk and the preview, without
 being a picker kind.
 
-- `exp_explorer` opens the focused document's directory with its row
+- `file_explorer_in_current_buffer_directory` opens the focused document's directory with its row
   on the document (the working directory for a document without a
-  path); `exp_explorer_root` opens where the explorer was left last
+  path); `file_explorer` opens where the explorer was left last
   under the project root, else the root. Normal and select mode; in
-  insert mode nothing. No default key; `:exp_explorer` and the palette
+  insert mode nothing. No default key; `:file_explorer_in_current_buffer_directory` and the palette
   run them.
 - Rows: `Request::ListDir` answers with `DirEntry`s (name, kind, a
   symlink's target), directories first, each group in natural order
@@ -1904,13 +1917,13 @@ being a picker kind.
   document below them); `y` trashes, any other key keeps them
   (`nothing deleted`). `a`, `r` and `p` wait for the deep search to be
   left.
-- `:exp_explorer_move <path>` and `:exp_explorer_copy <path>` move or
+- `:explorer-move <path>` and `:explorer-copy <path>` move or
   copy the focused document's file, into a directory that exists
   keeping its name (also for a path ending in `/`), missing parents
   made; a copy takes the file as saved (`saving first is needed to
-  copy the changes`). `:exp_explorer_delete` asks the same question in
+  copy the changes`). `:explorer-delete` asks the same question in
   the minibuffer (`PromptKind::FileQuestion`), the document staying
-  open as deleted. `:exp_explorer_new <path>` makes an empty file and
+  open as deleted. `:explorer-new <path>` makes an empty file and
   opens it, or a directory for a path ending in `/`. Paths resolve
   against the working directory, `~/` under home; a document without
   a path says `no file name`. From the palette move and copy open the
@@ -1945,8 +1958,8 @@ wheel scrolls the list or the preview, a click outside closes.
 
 ## Git log
 
-Change [059](../plans/changes/059-git-log-view.md), experiment
-`git_log`, module `glyph_editor::git_log` and the binary's
+Change [059](../plans/changes/059-git-log-view.md), module
+`glyph_editor::git_log` and the binary's
 `git_log.rs`. The log is a **generated document**: `Document::generated`
 holds its name (`git log`, `git log: <ref>` while filtered), which
 `Document::name`, the tab bar and the status line show; it has no
@@ -1971,7 +1984,7 @@ search, selections, mouse, scrolling and splits work unchanged.
   Dates are relative to the load's time and age until the next load.
   `LineInfo` keeps each line's ref ranges and where the author column
   starts, for the badges and the dim right columns.
-- **Loading.** `exp_git_log` shows the log if open, else asks
+- **Loading.** `git_log` shows the log if open, else asks
   `Request::GitLogLoad` with `LogStart::Discover` (the focused
   document's path, else the working directory) and a `SharedGraph`
   (the load's `glyph_git::Graph` behind a mutex: the job pushes into
@@ -1988,13 +2001,13 @@ search, selections, mouse, scrolling and splits work unchanged.
   shown yet is dropped.
 - **Highlight.** `git_log_highlight(view)`: `Graph::ancestors` of the
   primary cursor's row, cached per row and row count.
-- **Refresh.** `exp_git_log_refresh`, focus gained and a change the
+- **Refresh.** `git_log_refresh`, focus gained and a change the
   git-dir watcher reports for the log's repository call
   `refresh_git_log`: `Request::GitLogRefs` with `RefsFor::Refresh`;
   when the refs or `HEAD` differ from the load's (`RefsState`), the log
   loads again with its ref and order.
-- **Ref picker.** `exp_git_log_branches` (`RefsFor::Picker { filter:
-  false }`) and `exp_git_log_filter` (`filter: true`) open the log if
+- **Ref picker.** `git_log_branches` (`RefsFor::Picker { filter:
+  false }`) and `git_log_filter` (`filter: true`) open the log if
   needed, read the refs and open `PickerKind::Refs { filter }`: cells
   `*` on the current branch (`Mark`), the kind (`branch`, `remote`,
   `tag`, `Dim`), the name (matched, cut left) and `↑a ↓b` against the
@@ -2008,14 +2021,14 @@ search, selections, mouse, scrolling and splits work unchanged.
   stops it (`stopped loading`), and a log ending without it says
   `<ref> is not in the log`. Filter: loads again over that ref, or over
   every ref.
-- **Details.** `exp_git_log_details` asks `Request::GitLogShow` for the
+- **Details.** `git_log_details` asks `Request::GitLogShow` for the
   commit under the cursor; the answer opens the hover popup at the
   row's subject when the cursor is still on that commit: full hash,
   parents, author with mail, local date, message, then up to 50 changed
   files `+a −d path` and `and N more`. It closes as hover does.
-- **Copy and order.** `exp_git_log_copy_hash` copies the full hash of
+- **Copy and order.** `git_log_copy_hash` copies the full hash of
   the commit under each selection's cursor, one per line, to `+`
-  (`copied <hash7>`, `copied N hashes`); `exp_git_log_order` switches
+  (`copied <hash7>`, `copied N hashes`); `git_log_order` switches
   between topological and date order and loads again.
 - Commands outside an open log say `the git log is not open`, details
   and copying outside its view `not in the git log`.
@@ -2226,6 +2239,7 @@ one (registry commands also run from the `:` line by name):
 | normal | `f` `t` `F` `T` | `find_next_char`, `till_next_char`, `find_prev_char`, `till_prev_char` |
 | normal | `] p` / `[ p` | `goto_next_paragraph` / `goto_prev_paragraph` |
 | normal | `] d` / `[ d` | `goto_next_diagnostic` / `goto_prev_diagnostic` |
+| normal | `] g` / `[ g`, `] G` / `[ G` | `goto_next_change` / `goto_prev_change`, `goto_last_change` / `goto_first_change` ([git.md](git.md#hunk-commands), change [112](../plans/changes/112-git-explorer-symbols-core.md)) |
 | normal | `g g`, `G`, `g e` | `goto_file_start`, `goto_line`, `goto_last_line` |
 | normal | `m m` | `match_brackets` |
 | normal | `m i` / `m a` | `select_textobject_inner` / `select_textobject_around` |
@@ -2246,6 +2260,9 @@ one (registry commands also run from the `:` line by name):
 | normal | `space k` | `hover` ([popups](#popups), change [050](../plans/changes/050-lsp-popups.md)) |
 | normal | `g d` / `g D` / `g y` / `g i` / `g r` | `goto_definition` / `goto_declaration` / `goto_type_definition` / `goto_implementation` / `goto_references` ([navigation](#navigation-and-workspace-edits), change [051](../plans/changes/051-lsp-navigation.md), Helix's keys) |
 | normal | `space r` / `space a` | `rename_symbol` / `code_action` (change 051) |
+| normal | `space e` / `space E` | `file_explorer` / `file_explorer_in_current_buffer_directory` ([explorer](#explorer), change [112](../plans/changes/112-git-explorer-symbols-core.md)) |
+| normal | `space s` / `space S` | `symbol_picker` / `workspace_symbol_picker` ([pickers](#pickers)) |
+| normal | `space g` / `space G` | `git_status` / `git_log` ([git.md](git.md#status-picker), [git log](#git-log)) |
 | normal | `=` | `format_selections` ([formatting](#formatting), change 051) |
 | normal | `g n` / `g p` | `buffer_next` / `buffer_previous` ([tabs](#tabs), change 046, Helix's keys) |
 | normal | `C-w v` / `C-w s` | `vsplit` / `hsplit` ([splits](#splits), change [039](../plans/changes/039-splits.md)); each `C-w` row also with the second key held with `C-` (`C-w C-v`) |

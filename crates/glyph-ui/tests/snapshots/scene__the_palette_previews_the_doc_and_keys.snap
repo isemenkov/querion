@@ -10,7 +10,7 @@ layer 0
   text 10..11 at 58.00 45.40 clip 50.00 41.40 842.00 193.20 #cdd6f4ff
     0 "> search_selection_d"
   text 11..12 at 900.00 45.40 clip 50.00 41.40 900.00 193.20 #bac2deff
-    1 "1/161"
+    1 "1/205"
   text 12..13 at 58.00 65.40 clip 50.00 65.40 410.80 140.00 #cdd6f4ff
     0 "search_selection_detect_word_bo…  *"
       0..18 #89b4faff

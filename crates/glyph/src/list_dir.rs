@@ -178,7 +178,6 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::time::Instant;
 
-    use glyph_config::Experiments;
     use glyph_editor::{Editor, Invocation, Request};
 
     use super::*;
@@ -187,12 +186,9 @@ mod tests {
     /// The listing of `dir` an explorer opened on it asks for.
     fn job(dir: &Path, generation: u64) -> ListDir {
         let mut editor = Editor::with_builtin_commands();
-        let mut experiments = Experiments::default();
-        assert!(experiments.set("explorer", true));
-        editor.set_experiments(experiments);
         editor.set_directories(dir.to_path_buf(), dir.to_path_buf());
         editor
-            .run("exp_explorer_root", Invocation::new(Instant::now()))
+            .run("file_explorer", Invocation::new(Instant::now()))
             .unwrap_or_else(|err| panic!("{err}"));
         let explorer = editor
             .take_requests()

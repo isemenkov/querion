@@ -167,11 +167,7 @@ pub(crate) struct Shown {
 /// The menu: its key, label and command.
 const MENU: [(char, &str, Menu); 6] = [
     ('f', "Find file", Menu::Registered("file_picker")),
-    (
-        'e',
-        "File explorer",
-        Menu::Experimental("explorer", "exp_explorer_root"),
-    ),
+    ('e', "File explorer", Menu::Registered("file_explorer")),
     ('o', "Recent projects", Menu::Registered("project_picker")),
     ('p', "Command palette", Menu::Registered("command_palette")),
     ('n', "New file", Menu::NewFile),
@@ -181,8 +177,6 @@ const MENU: [(char, &str, Menu); 6] = [
 #[derive(Debug, Clone, Copy)]
 enum Menu {
     Registered(&'static str),
-    /// A registered command, in the menu only while its experiment is on.
-    Experimental(&'static str, &'static str),
     Typed(&'static str),
     NewFile,
 }
@@ -196,7 +190,7 @@ impl Editor {
 
     /// Shows the dashboard over the panes in normal mode: the menu with
     /// the normal-mode keys of each command (a `:` command's shortest
-    /// name; a row of an experiment that is off left out), then up to
+    /// name), then up to
     /// `DASHBOARD_PROJECTS` recent projects as the project picker lists
     /// them. It stays until `esc`, or until a key or a landed request
     /// changes the focused view, its document or that document's
@@ -208,13 +202,9 @@ impl Editor {
         self.close_popups();
         let menu = MENU
             .iter()
-            .filter(|(_, _, item)| match item {
-                Menu::Experimental(experiment, _) => self.experiment(experiment),
-                _ => true,
-            })
             .map(|&(key, label, item)| {
                 let (keys, action) = match item {
-                    Menu::Registered(name) | Menu::Experimental(_, name) => (
+                    Menu::Registered(name) => (
                         self.bound_keys(name),
                         DashboardAction::Run(Run::Registered(name)),
                     ),

@@ -173,7 +173,7 @@ fn status_bar_shows_the_count_before_the_range_count() {
 #[test]
 fn caret_is_the_block_in_normal_mode() {
     let mut case = Case::new(CODE, None).select(Selection::single(16, 17));
-    assert_eq!(case.caret(), Some("79.60 24.00 8.40 20.00".to_owned()));
+    assert_eq!(case.caret(), Some("83.60 24.00 8.40 20.00".to_owned()));
 }
 
 #[test]
@@ -181,13 +181,13 @@ fn caret_is_the_bar_in_insert_mode() {
     let mut case = Case::new(CODE, None)
         .mode(Mode::Insert)
         .select(Selection::point(11));
-    assert_eq!(case.caret(), Some("138.40 4.00 2.00 20.00".to_owned()));
+    assert_eq!(case.caret(), Some("142.40 4.00 2.00 20.00".to_owned()));
 }
 
 #[test]
 fn caret_at_the_end_is_one_cell() {
     let mut case = Case::new(CODE, None).select(Selection::point(26));
-    assert_eq!(case.caret(), Some("46.00 64.00 8.40 20.00".to_owned()));
+    assert_eq!(case.caret(), Some("50.00 64.00 8.40 20.00".to_owned()));
 }
 
 #[test]
@@ -223,14 +223,9 @@ fn status_bar_shows_read_only_and_the_bom() {
 #[test]
 fn the_commit_message_shows_as_commit_in_the_status_bar() {
     let mut case = Case::file(FileText::new(Rope::from_str("a")), "/w/a.txt");
-    let mut experiments = glyph_config::Experiments::default();
-    assert!(experiments.set(glyph_editor::GIT, true));
-    case.editor.set_experiments(experiments);
     assert_eq!(
-        case.editor.run(
-            "exp_git_commit",
-            glyph_editor::Invocation::new(Instant::now())
-        ),
+        case.editor
+            .run("git_commit", glyph_editor::Invocation::new(Instant::now())),
         Ok(())
     );
     let seq = case
@@ -264,13 +259,10 @@ fn the_commit_message_shows_as_commit_in_the_status_bar() {
     );
 }
 
-/// A case with `git` on and `/w/a.txt` focused, in the repository at
+/// A case with `/w/a.txt` focused, in the repository at
 /// `/w` with `head`, if any.
 fn in_repository(head: Option<glyph_editor::GitHead>) -> Case {
     let mut case = Case::new("", None);
-    let mut experiments = glyph_config::Experiments::default();
-    assert!(experiments.set(glyph_editor::GIT, true));
-    case.editor.set_experiments(experiments);
     let path = std::path::PathBuf::from("/w/a.txt");
     let doc = case.editor.open_file(
         path.clone(),
@@ -382,7 +374,7 @@ fn caret_follows_the_prompt() {
     assert_eq!(case.editor.insert_text("ab", Instant::now()), Ok(true));
     assert_eq!(case.caret(), Some("33.20 178.00 2.00 20.00".to_owned()));
     let mut case = case.keys("esc");
-    assert_eq!(case.caret(), Some("46.00 4.00 8.40 20.00".to_owned()));
+    assert_eq!(case.caret(), Some("50.00 4.00 8.40 20.00".to_owned()));
 }
 
 #[test]
@@ -404,15 +396,9 @@ fn minibuffer_text() {
 #[test]
 fn a_secret_prompt_shows_a_lock_and_nothing_typed() {
     let mut case = Case::new(CODE, None);
-    let mut experiments = glyph_config::Experiments::default();
-    assert!(experiments.set(glyph_editor::GIT, true));
-    case.editor.set_experiments(experiments);
     assert!(
         case.editor
-            .run(
-                "exp_git_push",
-                glyph_editor::Invocation::new(Instant::now())
-            )
+            .run("git_push", glyph_editor::Invocation::new(Instant::now()))
             .is_ok()
     );
     let job = case
@@ -885,7 +871,7 @@ fn viewports_list_every_view_with_its_rows_and_columns() {
         .collect();
     assert_eq!(
         sizes,
-        [(views[0], 7, 18), (views[1], 3, 18), (views[2], 3, 18)]
+        [(views[0], 7, 17), (views[1], 3, 17), (views[2], 3, 17)]
     );
     for (view, rows, columns) in sizes {
         let size = case.editor.view(view).map(|v| (v.height(), v.width()));
@@ -897,9 +883,9 @@ fn viewports_list_every_view_with_its_rows_and_columns() {
 fn caret_comes_from_the_focused_pane() {
     let case = Case::new(CODE, Some("main.rs")).select(Selection::single(16, 17));
     let mut case = split(case, "C-w v");
-    assert_eq!(case.caret().as_deref(), Some("280.60 24.00 8.40 20.00"));
+    assert_eq!(case.caret().as_deref(), Some("284.60 24.00 8.40 20.00"));
     let mut case = split(case, "C-w h");
-    assert_eq!(case.caret().as_deref(), Some("79.60 24.00 8.40 20.00"));
+    assert_eq!(case.caret().as_deref(), Some("83.60 24.00 8.40 20.00"));
 }
 
 #[test]
@@ -1044,7 +1030,7 @@ fn line_numbers_off_keep_the_sign_cell() {
     };
     let items = vec![diagnostic(3, 7, Severity::Error, "e")];
     let mut case = with_diagnostics(Case::new(CODE, Some("main.rs")).options(options), items);
-    assert_eq!(case.viewports().0[0].columns, 45);
+    assert_eq!(case.viewports().0[0].columns, 44);
     assert_snapshot!(case.snapshot(true));
 }
 
@@ -1375,14 +1361,11 @@ fn dashboard_projects_after_the_folder_icon() {
 /// answered with `names` (a `/` after a directory's).
 fn explorer(case: Case, dir: &str, names: &[&str]) -> Case {
     let mut case = case.with_picker();
-    let mut experiments = glyph_config::Experiments::default();
-    assert!(experiments.set("explorer", true));
-    case.editor.set_experiments(experiments);
     case.editor.set_home(Some("/home/u".into()));
     case.editor.set_directories(dir.into(), dir.into());
     case.editor
         .run(
-            "exp_explorer_root",
+            "file_explorer",
             glyph_editor::Invocation::new(Instant::now()),
         )
         .unwrap_or_else(|err| panic!("{err}"));
@@ -1788,11 +1771,9 @@ fn at_w(text: &str) -> Case {
     Case::git(text, "/w/a.txt", Theme::default())
 }
 
-/// `case`'s focused document `/w/a.txt` with `git` on, `git_diff` too
-/// when `diff`, unmerged in the repository at `/w` where `operation`
-/// stopped.
-fn conflicted(mut case: Case, diff: bool, operation: Option<glyph_editor::GitOperation>) -> Case {
-    git_on(&mut case, diff);
+/// `case`'s focused document `/w/a.txt` unmerged in the repository at
+/// `/w` where `operation` stopped.
+fn conflicted(mut case: Case, operation: Option<glyph_editor::GitOperation>) -> Case {
     case.editor.take_requests();
     let doc = case.editor.focused_view().document();
     let path = std::path::PathBuf::from("/w/a.txt");
@@ -1810,43 +1791,31 @@ fn conflicted(mut case: Case, diff: bool, operation: Option<glyph_editor::GitOpe
     case
 }
 
-fn git_on(case: &mut Case, diff: bool) {
-    let mut experiments = glyph_config::Experiments::default();
-    assert!(experiments.set(glyph_editor::GIT, true));
-    assert!(experiments.set(glyph_editor::GIT_DIFF, diff));
-    case.editor.set_experiments(experiments);
-}
-
 const CONFLICT: &str = "a\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feature\nb\n";
 const CONFLICT_DIFF3: &str =
     "<<<<<<< HEAD\nours\n||||||| base\nold\n=======\ntheirs\n>>>>>>> feature\n";
 
 #[test]
 fn a_conflict_shows_its_sides_with_badges_and_a_mark_over_the_hunk() {
-    let case = conflicted(
-        at_w(CONFLICT),
-        true,
-        Some(glyph_editor::GitOperation::Merge),
-    );
+    let case = conflicted(at_w(CONFLICT), Some(glyph_editor::GitOperation::Merge));
     let mut case = case.hunks(vec![
         hunk(0..1, HunkKind::Added, Stage::Unstaged),
         hunk(1..7, HunkKind::Changed, Stage::Unstaged),
     ]);
-    git_on(&mut case, true);
     assert_snapshot!(case.snapshot(true));
 }
 
 #[test]
-fn a_diff3_conflict_shows_its_base_without_the_diff_column() {
+fn a_diff3_conflict_shows_its_base() {
     let case = at_w(CONFLICT_DIFF3);
-    let mut case = conflicted(case, false, None);
+    let mut case = conflicted(case, None);
     assert_snapshot!(case.snapshot(false));
 }
 
 #[test]
 fn status_bar_shows_the_operation_after_the_branch() {
     let rebase = glyph_editor::GitOperation::Rebase { step: Some((2, 5)) };
-    let case = conflicted(at_w("a\n"), false, Some(rebase));
+    let case = conflicted(at_w("a\n"), Some(rebase));
     let id = case.editor.focused();
     assert_eq!(
         StatusBar::texts(&case.editor, id, false).0,

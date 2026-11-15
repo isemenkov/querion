@@ -1,4 +1,4 @@
-//! File operations of the `explorer` experiment: create, rename, copy,
+//! File operations of the explorer: create, rename, copy,
 //! move and trash files and directories. The binary carries out a batch
 //! with `Request::FileOp`; here are the name rules, the batch's way
 //! through language server edits and the question before a delete, and
@@ -275,7 +275,7 @@ pub(crate) struct Batch {
     notes: Vec<String>,
     /// The explorer row selected once done.
     select: Option<PathBuf>,
-    /// Opened once done: `exp_explorer_new`'s file.
+    /// Opened once done: `explorer-new`'s file.
     open: Option<PathBuf>,
     /// A target of a `:` command that is a directory takes the source's
     /// name inside it.
@@ -670,7 +670,7 @@ impl Editor {
         });
     }
 
-    /// `exp_explorer_move` and `exp_explorer_copy`: the focused document's
+    /// `explorer-move` and `explorer-copy`: the focused document's
     /// file to `typed`, into it when it is a directory. A copy takes the
     /// file as saved.
     pub(crate) fn move_focused_file(&mut self, typed: &str, copy: bool) {
@@ -703,7 +703,7 @@ impl Editor {
         });
     }
 
-    /// `exp_explorer_delete`: asks, then trashes the focused document's
+    /// `explorer-delete`: asks, then trashes the focused document's
     /// file; the document stays open.
     pub(crate) fn delete_focused_file(&mut self) {
         let Some(path) = self.focused_document().path().map(Path::to_path_buf) else {
@@ -717,7 +717,7 @@ impl Editor {
         self.ask_trash(vec![path], None);
     }
 
-    /// `exp_explorer_new`: an empty file, opened once made, or a
+    /// `explorer-new`: an empty file, opened once made, or a
     /// directory for a path ending in `/`.
     pub(crate) fn new_file(&mut self, typed: &str) {
         let dir = typed.ends_with('/');
@@ -745,7 +745,7 @@ impl Editor {
     pub(crate) fn typed_prefill(&self, name: &str) -> String {
         let path = self.focused_document().path();
         match path {
-            Some(path) if matches!(name, "exp_explorer_move" | "exp_explorer_copy") => {
+            Some(path) if matches!(name, "explorer-move" | "explorer-copy") => {
                 format!("{name} {}", self.relative(path))
             }
             _ => format!("{name} "),

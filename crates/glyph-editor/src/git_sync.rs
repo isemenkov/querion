@@ -19,27 +19,27 @@ use crate::request::Request;
 
 pub(crate) const BUILTIN: [Command; 4] = [
     Command {
-        name: "exp_git_push",
+        name: "git_push",
         doc: "Push the branch to its upstream; without one, pick a remote and set it.",
-        run: exp_git_push,
+        run: git_push,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_git_pull",
+        name: "git_pull",
         doc: "Pull the branch's upstream, fast-forward only.",
-        run: exp_git_pull,
+        run: git_pull,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_git_fetch",
+        name: "git_fetch",
         doc: "Fetch the branch's remote, or every remote without one.",
-        run: exp_git_fetch,
+        run: git_fetch,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_git_cancel",
+        name: "git_cancel",
         doc: "Stop the running push, pull or fetch.",
-        run: exp_git_cancel,
+        run: git_cancel,
         scope: Scope::Global,
     },
 ];
@@ -130,7 +130,7 @@ pub(crate) struct SyncState {
 }
 
 impl Editor {
-    /// `exp_git_push`, `exp_git_pull`, `exp_git_fetch`: asks for the
+    /// `git_push`, `git_pull`, `git_fetch`: asks for the
     /// command in the focused document's repository, else the working
     /// directory's; a push with `remote` pushes there and sets it as the
     /// upstream.
@@ -163,7 +163,7 @@ impl Editor {
         !self.git_sync.running.is_empty()
     }
 
-    /// `exp_git_cancel`: stops every running sync.
+    /// `git_cancel`: stops every running sync.
     fn cancel_git_sync(&mut self) {
         if self.git_sync.running.is_empty() {
             self.set_message("nothing to cancel");
@@ -380,25 +380,25 @@ fn run_sync(ctx: &mut Context<'_>, command: SyncCommand) {
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_push(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_push(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     run_sync(ctx, SyncCommand::Push);
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_pull(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_pull(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     run_sync(ctx, SyncCommand::Pull);
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_fetch(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_fetch(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     run_sync(ctx, SyncCommand::Fetch);
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_cancel(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_cancel(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().cancel_git_sync();
     Ok(())
 }

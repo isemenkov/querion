@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::common::setup;
+use crate::common::{setup, taken};
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_core::{Revision, Rope};
@@ -173,7 +173,7 @@ fn backspace_on_an_empty_line_and_esc_cancel() {
     colon(&mut editor);
     key(&mut editor, "C-c");
     assert!(editor.prompt().is_none());
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
     assert_eq!(editor.history().count(), 0);
 }
 
@@ -197,7 +197,7 @@ fn keymap_bindings_do_not_run_while_the_prompt_is_open() {
     key(&mut editor, "C-s");
     assert_eq!(input(&editor), ("u".to_owned(), 1));
     assert_eq!(editor.focused_document().history().current(), revision);
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
 }
 
 #[test]
@@ -295,7 +295,7 @@ fn registry_commands_run_from_the_line() {
     );
     assert_eq!(line(&mut editor, "   "), Ok(()));
     assert!(editor.prompt().is_none());
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
 }
 
 #[test]
@@ -366,7 +366,7 @@ fn open_queues_the_path_as_typed() {
     let mut editor = scratch("#[a|]#");
     typed(&mut editor, "o  dir/my file.txt");
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [Request::Open {
             path: PathBuf::from("dir/my file.txt"),
             place: Place::Focused,
@@ -374,7 +374,7 @@ fn open_queues_the_path_as_typed() {
     );
     typed(&mut editor, "open ~/b");
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [Request::Open {
             path: PathBuf::from("~/b"),
             place: Place::Focused,
@@ -393,7 +393,7 @@ fn open_of_an_open_path_shows_that_document() {
     );
     assert_eq!(editor.focused_view().document(), b);
     typed(&mut editor, "o /tmp/a.txt");
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
     assert_eq!(editor.focused_view().document(), a);
     assert!(editor.document(b).is_ok());
     assert_eq!(
@@ -413,7 +413,7 @@ fn write_saves_forces_and_saves_as() {
     typed(&mut editor, "w ../new.txt");
     typed(&mut editor, "w! /tmp/c.txt");
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [
             save(doc, "/tmp/a.txt", "xa", false, false),
             save(doc, "/tmp/a.txt", "xa", true, false),
@@ -440,7 +440,7 @@ fn write_refuses_read_only_and_needs_a_path_for_a_scratch() {
     let doc = editor.focused_view().document();
     typed(&mut editor, "w a.txt");
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [Request::Save {
             document: doc,
             version: 0,
@@ -459,7 +459,7 @@ fn quit_with_nothing_modified_quits() {
     typed(&mut editor, "q");
     typed(&mut editor, "quit!");
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [
             Request::Quit { force: false },
             Request::Quit { force: true }
@@ -486,14 +486,14 @@ fn quit_with_changes_asks_and_y_saves_all() {
         prompt.label(),
         "b.txt and 1 more unsaved. Save all and quit? y/n"
     );
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
     type_text(&mut editor, "x");
     assert!(editor.prompt().is_some());
     assert_eq!(editor.insert_text("y", Instant::now()), Ok(false));
     type_text(&mut editor, "y");
     assert!(editor.prompt().is_none());
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [
             save(b, "/tmp/b.txt", "y", false, false),
             save(a, "/tmp/a.txt", "xa", false, false),
@@ -513,7 +513,7 @@ fn n_quits_without_saving_and_esc_cancels() {
     );
     key(&mut editor, "esc");
     assert!(editor.prompt().is_none());
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
     ask_quit(&mut editor);
     key(&mut editor, "C-c");
     assert!(editor.prompt().is_none());
@@ -524,7 +524,7 @@ fn n_quits_without_saving_and_esc_cancels() {
         text: Some("т".to_owned()),
     };
     assert_eq!(send(&mut editor, &press), Ok(()));
-    assert_eq!(editor.take_requests(), [Request::Quit { force: true }]);
+    assert_eq!(taken(&mut editor), [Request::Quit { force: true }]);
 }
 
 #[test]
@@ -541,7 +541,7 @@ fn a_modified_scratch_offers_no_save() {
     type_text(&mut editor, "y");
     assert!(editor.prompt().is_some());
     type_text(&mut editor, "n");
-    assert_eq!(editor.take_requests(), [Request::Quit { force: true }]);
+    assert_eq!(taken(&mut editor), [Request::Quit { force: true }]);
 }
 
 #[test]
@@ -569,7 +569,7 @@ fn write_quit_saves_then_quits() {
     typed(&mut editor, "wq");
     typed(&mut editor, "wq!");
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [
             save(doc, "/tmp/a.txt", "xa", false, false),
             Request::Quit { force: false },
@@ -579,21 +579,21 @@ fn write_quit_saves_then_quits() {
     );
     let mut editor = scratch("#[a|]#");
     assert_eq!(line(&mut editor, "wq"), Err(EditorError::NoPath));
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
 }
 
 #[test]
 fn log_asks_for_the_log_file() {
     let mut editor = scratch("#[a|]#");
     typed(&mut editor, "log");
-    assert_eq!(editor.take_requests(), [Request::OpenLog]);
+    assert_eq!(taken(&mut editor), [Request::OpenLog]);
 }
 
 #[test]
 fn profile_asks_for_the_timings_report() {
     let mut editor = scratch("#[a|]#");
     typed(&mut editor, "profile");
-    assert_eq!(editor.take_requests(), [Request::ProfileReport]);
+    assert_eq!(taken(&mut editor), [Request::ProfileReport]);
 }
 
 #[test]
@@ -626,7 +626,7 @@ fn split_lines_split_at_once_or_queue_the_file() {
     typed(&mut editor, "vsplit /tmp/b.txt");
     typed(&mut editor, "hsplit ~/c");
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [
             Request::Open {
                 path: PathBuf::from("/tmp/b.txt"),
@@ -647,7 +647,7 @@ fn split_lines_split_at_once_or_queue_the_file() {
     assert_eq!(editor.views().count(), 3);
     typed(&mut editor, "vs /tmp/a.txt");
     assert_eq!(editor.views().count(), 4);
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
 }
 
 #[test]
@@ -662,7 +662,7 @@ fn quit_closes_the_view_while_others_remain() {
     assert_eq!(editor.layout().leaves(), [first]);
     assert_eq!(editor.focused(), first);
     assert!(editor.document(doc).is_ok());
-    assert_eq!(editor.take_requests(), []);
+    assert_eq!(taken(&mut editor), []);
     ask_quit(&mut editor);
     assert_eq!(
         editor.prompt().map(Prompt::label),
@@ -677,7 +677,7 @@ fn quit_all_quits_whatever_the_views() {
     typed(&mut editor, "qa");
     typed(&mut editor, "quit-all!");
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [
             Request::Quit { force: false },
             Request::Quit { force: true }
@@ -700,7 +700,7 @@ fn write_quit_with_two_views_saves_and_closes_the_view() {
     edit(&mut editor, "x");
     typed(&mut editor, "wq");
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [save(doc, "/tmp/a.txt", "xa", false, false)]
     );
     assert_eq!(editor.layout().leaves(), [first]);

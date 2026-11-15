@@ -480,12 +480,11 @@ impl Editor {
         }
     }
 
-    /// The `?` list: each prefix on, what it opens; `query` typed, the
+    /// The `?` list: each prefix, what it opens; `query` typed, the
     /// caret at `cursor`.
     pub(crate) fn prefix_picker(&mut self, query: &str, cursor: usize) {
         let items: Items = Prefix::ALL
             .into_iter()
-            .filter(|&prefix| self.prefix_on(prefix))
             .map(|prefix| {
                 Item::new(
                     [
@@ -504,13 +503,6 @@ impl Editor {
         {
             picker.set_query(query, cursor);
         }
-    }
-
-    /// Whether `prefix` switches the file picker: its experiment is on.
-    fn prefix_on(&self, prefix: Prefix) -> bool {
-        prefix
-            .command()
-            .is_none_or(|command| self.command_on(command))
     }
 
     /// Opens the picker `prefix` names with `rest` typed, the caret at
@@ -550,7 +542,7 @@ impl Editor {
         }
         let query = picker.query().to_owned();
         let cursor = picker.cursor().saturating_sub(1);
-        let Some((prefix, rest)) = split_prefix(&query, |prefix| self.prefix_on(prefix)) else {
+        let Some((prefix, rest)) = split_prefix(&query) else {
             return;
         };
         let rest = rest.to_owned();

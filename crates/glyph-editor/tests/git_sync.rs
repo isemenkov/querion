@@ -1,21 +1,13 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use glyph_config::{Experiments, Key, KeyCode, Modifiers};
+use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_editor::{
-    Answer, Editor, EditorError, GIT, Invocation, KeyPress, PickerKind, PromptKind, Remote,
-    Request, StatusAt, SyncCommand, SyncOutcome,
+    Answer, Editor, EditorError, Invocation, KeyPress, PickerKind, PromptKind, Remote, Request,
+    StatusAt, SyncCommand, SyncOutcome,
 };
 
 use crate::picker::{ROOT, editor, open, rows};
-
-fn on() -> Editor {
-    let mut editor = editor();
-    let mut experiments = Experiments::default();
-    assert!(experiments.set(GIT, true));
-    editor.set_experiments(experiments);
-    editor
-}
 
 fn run(editor: &mut Editor, name: &str) -> Result<(), EditorError> {
     editor.run(name, Invocation::new(Instant::now()))
@@ -88,26 +80,10 @@ fn prompt_kind(editor: &Editor) -> Option<PromptKind> {
 }
 
 #[test]
-fn commands_are_off_without_the_experiment() {
-    let mut editor = editor();
-    for name in [
-        "exp_git_push",
-        "exp_git_pull",
-        "exp_git_fetch",
-        "exp_git_cancel",
-    ] {
-        assert_eq!(
-            run(&mut editor, name),
-            Err(EditorError::ExperimentOff(GIT.to_owned()))
-        );
-    }
-}
-
-#[test]
 fn each_command_asks_in_the_working_directory_and_pull_names_modified_files() {
-    let mut editor = on();
+    let mut editor = editor();
     let doc = open(&mut editor, "/w/a.txt", "a\n");
-    run(&mut editor, "exp_git_fetch").unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "git_fetch").unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(editor.message(), Some("fetch…"));
     let fetch = syncs(&mut editor);
     assert_eq!(fetch[0].1, SyncCommand::Fetch);
@@ -127,12 +103,12 @@ fn each_command_asks_in_the_working_directory_and_pull_names_modified_files() {
             .document(doc)
             .is_ok_and(glyph_editor::Document::is_modified)
     );
-    run(&mut editor, "exp_git_pull").unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "git_pull").unwrap_or_else(|err| panic!("{err}"));
     let pull = syncs(&mut editor);
     assert_eq!(pull[0].1, SyncCommand::Pull);
     assert_eq!(pull[0].4, [PathBuf::from("/w/a.txt")]);
     assert!(pull[0].0 > fetch[0].0, "jobs are numbered");
-    run(&mut editor, "exp_git_push").unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "git_push").unwrap_or_else(|err| panic!("{err}"));
     let push = syncs(&mut editor);
     assert_eq!(push[0].1, SyncCommand::Push);
     assert_eq!(push[0].4, Vec::<PathBuf>::new());
@@ -141,8 +117,8 @@ fn each_command_asks_in_the_working_directory_and_pull_names_modified_files() {
 
 #[test]
 fn progress_shows_with_the_command_name() {
-    let mut editor = on();
-    let job = started(&mut editor, "exp_git_fetch");
+    let mut editor = editor();
+    let job = started(&mut editor, "git_fetch");
     editor.git_sync_progress(job, "receiving objects 45%");
     assert_eq!(editor.message(), Some("fetch: receiving objects 45%"));
     editor.git_sync_progress(job + 1, "other 1%");
@@ -152,60 +128,52 @@ fn progress_shows_with_the_command_name() {
 #[test]
 fn outcomes_become_the_message() {
     let cases = [
-        ("exp_git_fetch", SyncOutcome::Fetched, "fetched"),
-        ("exp_git_pull", SyncOutcome::Pulled(0), "already up to date"),
-        ("exp_git_pull", SyncOutcome::Pulled(1), "pulled 1 commit"),
-        ("exp_git_pull", SyncOutcome::Pulled(3), "pulled 3 commits"),
+        ("git_fetch", SyncOutcome::Fetched, "fetched"),
+        ("git_pull", SyncOutcome::Pulled(0), "already up to date"),
+        ("git_pull", SyncOutcome::Pulled(1), "pulled 1 commit"),
+        ("git_pull", SyncOutcome::Pulled(3), "pulled 3 commits"),
         (
-            "exp_git_push",
+            "git_push",
             SyncOutcome::Pushed("origin/main".to_owned()),
             "pushed to origin/main",
         ),
+        ("git_push", SyncOutcome::PushedNothing, "already up to date"),
+        ("git_push", SyncOutcome::NotRepo, "not a git repository"),
         (
-            "exp_git_push",
-            SyncOutcome::PushedNothing,
-            "already up to date",
-        ),
-        ("exp_git_push", SyncOutcome::NotRepo, "not a git repository"),
-        (
-            "exp_git_fetch",
+            "git_fetch",
             SyncOutcome::Busy(SyncCommand::Push),
             "push is running",
         ),
         (
-            "exp_git_pull",
+            "git_pull",
             SyncOutcome::Unsaved,
             "save or close modified files first",
         ),
         (
-            "exp_git_pull",
+            "git_pull",
             SyncOutcome::NoUpstream("topic".to_owned()),
             "no upstream for topic",
         ),
         (
-            "exp_git_pull",
+            "git_pull",
             SyncOutcome::Diverged("origin/main".to_owned()),
             "cannot fast-forward: the branch and origin/main diverged",
         ),
         (
-            "exp_git_push",
+            "git_push",
             SyncOutcome::Rejected,
             "push rejected: pull first",
         ),
-        ("exp_git_push", SyncOutcome::Detached, "not on a branch"),
+        ("git_push", SyncOutcome::Detached, "not on a branch"),
+        ("git_push", SyncOutcome::NoRemote, "no remote to push to"),
+        ("git_pull", SyncOutcome::Cancelled, "pull cancelled"),
         (
-            "exp_git_push",
-            SyncOutcome::NoRemote,
-            "no remote to push to",
-        ),
-        ("exp_git_pull", SyncOutcome::Cancelled, "pull cancelled"),
-        (
-            "exp_git_fetch",
+            "git_fetch",
             SyncOutcome::Failed("could not read from remote".to_owned()),
             "fetch failed: could not read from remote",
         ),
     ];
-    let mut editor = on();
+    let mut editor = editor();
     for (name, outcome, message) in cases {
         let job = started(&mut editor, name);
         editor.git_sync_done(job, outcome);
@@ -216,8 +184,8 @@ fn outcomes_become_the_message() {
 
 #[test]
 fn a_password_is_asked_hidden_and_kept_in_no_history() {
-    let mut editor = on();
-    let job = started(&mut editor, "exp_git_push");
+    let mut editor = editor();
+    let job = started(&mut editor, "git_push");
     editor.git_sync_ask(job, 7, "Password for 'https://me@h': ".to_owned());
     assert_eq!(prompt_kind(&editor), Some(PromptKind::Secret));
     assert_eq!(
@@ -244,8 +212,8 @@ fn a_password_is_asked_hidden_and_kept_in_no_history() {
 
 #[test]
 fn a_username_is_asked_plain_and_esc_refuses_it() {
-    let mut editor = on();
-    let job = started(&mut editor, "exp_git_fetch");
+    let mut editor = editor();
+    let job = started(&mut editor, "git_fetch");
     editor.git_sync_ask(job, 1, "Username for 'https://h': ".to_owned());
     assert_eq!(prompt_kind(&editor), Some(PromptKind::Answer));
     type_text(&mut editor, "me");
@@ -263,8 +231,8 @@ fn a_username_is_asked_plain_and_esc_refuses_it() {
 
 #[test]
 fn ctrl_c_in_a_question_stops_its_job() {
-    let mut editor = on();
-    let job = started(&mut editor, "exp_git_pull");
+    let mut editor = editor();
+    let job = started(&mut editor, "git_pull");
     editor.git_sync_ask(job, 2, "Enter passphrase for key 'k': ".to_owned());
     key(&mut editor, "C-c");
     assert_eq!(editor.prompt(), None);
@@ -282,8 +250,8 @@ fn ctrl_c_in_a_question_stops_its_job() {
 
 #[test]
 fn questions_wait_their_turn_and_for_an_open_picker() {
-    let mut editor = on();
-    let job = started(&mut editor, "exp_git_push");
+    let mut editor = editor();
+    let job = started(&mut editor, "git_push");
     run(&mut editor, "buffer_picker").unwrap_or_else(|err| panic!("{err}"));
     assert!(editor.picker().is_some());
     editor.git_sync_ask(job, 1, "Username: ".to_owned());
@@ -297,9 +265,9 @@ fn questions_wait_their_turn_and_for_an_open_picker() {
 
 #[test]
 fn a_question_taken_over_by_a_picker_comes_back() {
-    let mut editor = on();
-    let push = started(&mut editor, "exp_git_push");
-    let other = started(&mut editor, "exp_git_push");
+    let mut editor = editor();
+    let push = started(&mut editor, "git_push");
+    let other = started(&mut editor, "git_push");
     editor.git_sync_ask(push, 1, "Password: ".to_owned());
     editor.git_sync_done(
         other,
@@ -326,8 +294,8 @@ fn a_question_taken_over_by_a_picker_comes_back() {
 
 #[test]
 fn a_job_ending_closes_its_question_and_late_ones_are_refused() {
-    let mut editor = on();
-    let job = started(&mut editor, "exp_git_fetch");
+    let mut editor = editor();
+    let job = started(&mut editor, "git_fetch");
     editor.git_sync_ask(job, 1, "Password: ".to_owned());
     editor.git_sync_done(job, SyncOutcome::Cancelled);
     assert_eq!(editor.prompt(), None);
@@ -345,8 +313,8 @@ fn a_job_ending_closes_its_question_and_late_ones_are_refused() {
 
 #[test]
 fn a_first_push_picks_a_remote_and_is_not_resumed() {
-    let mut editor = on();
-    let job = started(&mut editor, "exp_git_push");
+    let mut editor = editor();
+    let job = started(&mut editor, "git_push");
     editor.git_sync_done(
         job,
         SyncOutcome::Remotes {
@@ -386,12 +354,12 @@ fn a_first_push_picks_a_remote_and_is_not_resumed() {
 
 #[test]
 fn cancel_stops_every_running_sync() {
-    let mut editor = on();
-    run(&mut editor, "exp_git_cancel").unwrap_or_else(|err| panic!("{err}"));
+    let mut editor = editor();
+    run(&mut editor, "git_cancel").unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(editor.message(), Some("nothing to cancel"));
-    let a = started(&mut editor, "exp_git_fetch");
-    let b = started(&mut editor, "exp_git_push");
-    run(&mut editor, "exp_git_cancel").unwrap_or_else(|err| panic!("{err}"));
+    let a = started(&mut editor, "git_fetch");
+    let b = started(&mut editor, "git_push");
+    run(&mut editor, "git_cancel").unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
         answers(&mut editor),
         [Request::GitSyncCancel { jobs: vec![a, b] }]

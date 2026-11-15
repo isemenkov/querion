@@ -2,9 +2,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::common::keys;
+use crate::common::{keys, taken};
 use glyph_config::keymap::{self, KeymapFile};
-use glyph_config::{Experiments, KeySequence, Languages};
+use glyph_config::{KeySequence, Languages};
 use glyph_core::Rope;
 use glyph_editor::{
     Axis, DashboardAction, Editor, EditorError, FileText, Invocation, Keymap, Mode, Place,
@@ -78,6 +78,7 @@ fn rows_are_the_menu_with_its_keys_then_the_projects() {
         labels(&editor),
         [
             row('f', "Find file", "space f"),
+            row('e', "File explorer", "space e"),
             row('o', "Recent projects", "space o"),
             row('p', "Command palette", "space ?"),
             row('n', "New file", ""),
@@ -87,7 +88,7 @@ fn rows_are_the_menu_with_its_keys_then_the_projects() {
         ]
     );
     let dashboard = editor.dashboard().unwrap_or_else(|| panic!("not shown"));
-    assert_eq!(dashboard.menu().len(), 5);
+    assert_eq!(dashboard.menu().len(), 6);
     assert_eq!(
         dashboard.projects()[0].action,
         DashboardAction::Project(PathBuf::from("/home/u/code/x"))
@@ -95,6 +96,10 @@ fn rows_are_the_menu_with_its_keys_then_the_projects() {
     assert_eq!(
         dashboard.menu()[0].action,
         DashboardAction::Run(Run::Registered("file_picker"))
+    );
+    assert_eq!(
+        dashboard.menu()[1].action,
+        DashboardAction::Run(Run::Registered("file_explorer"))
     );
 }
 
@@ -104,63 +109,24 @@ fn an_unbound_command_shows_no_keys_and_a_rebound_one_its_new_keys() {
         editor_with("[normal]\n\"space o\" = \"\"\n\"space ?\" = \"\"\nF = \"command_palette\"\n");
     editor.show_dashboard();
     let rows = labels(&editor);
-    assert_eq!(rows[1], row('o', "Recent projects", ""));
-    assert_eq!(rows[2], row('p', "Command palette", "F"));
-}
-
-fn explorer_on(editor: &mut Editor) {
-    let mut experiments = Experiments::default();
-    assert!(experiments.set("explorer", true));
-    editor.set_experiments(experiments);
-}
-
-#[test]
-fn the_explorer_row_is_left_out_while_its_experiment_is_off() {
-    let mut editor = shown();
-    let menu: String = editor
-        .dashboard()
-        .map_or_default(|d| d.menu().iter().map(|row| row.key).collect());
-    assert_eq!(menu, "fopnq");
-    keys(&mut editor, "e");
-    assert!(editor.explorer().is_none());
-    assert!(editor.dashboard().is_some());
-}
-
-#[test]
-fn the_explorer_row_follows_find_file_while_its_experiment_is_on() {
-    let mut editor = editor();
-    explorer_on(&mut editor);
-    editor.show_dashboard();
-    let rows = labels(&editor);
-    assert_eq!(rows[0], row('f', "Find file", "space f"));
-    assert_eq!(rows[1], row('e', "File explorer", ""));
-    assert_eq!(rows[2], row('o', "Recent projects", "space o"));
-    let dashboard = editor.dashboard().unwrap_or_else(|| panic!("not shown"));
-    assert_eq!(dashboard.menu().len(), 6);
-    assert_eq!(
-        dashboard.menu()[1].action,
-        DashboardAction::Run(Run::Registered("exp_explorer_root"))
-    );
+    assert_eq!(rows[2], row('o', "Recent projects", ""));
+    assert_eq!(rows[3], row('p', "Command palette", "F"));
 }
 
 #[test]
 fn the_explorer_row_shows_its_binding() {
-    let mut editor = editor_with("[normal]\n\"space e\" = \"exp_explorer_root\"\n");
-    explorer_on(&mut editor);
+    let mut editor = editor_with("[normal]\n\"space e\" = \"\"\nA-e = \"file_explorer\"\n");
     editor.show_dashboard();
-    assert_eq!(labels(&editor)[1], row('e', "File explorer", "space e"));
+    assert_eq!(labels(&editor)[1], row('e', "File explorer", "A-e"));
 }
 
 #[test]
 fn e_opens_the_explorer_on_the_root_over_the_dashboard() {
-    let mut editor = editor();
-    explorer_on(&mut editor);
-    editor.show_dashboard();
+    let mut editor = shown();
     keys(&mut editor, "e");
     assert!(editor.explorer().is_some());
     assert!(editor.dashboard().is_some());
-    let dirs: Vec<PathBuf> = editor
-        .take_requests()
+    let dirs: Vec<PathBuf> = taken(&mut editor)
         .into_iter()
         .filter_map(|request| match request {
             Request::ListDir { dir, .. } => Some(dir),
@@ -197,7 +163,7 @@ fn no_projects_leave_only_the_menu() {
 fn moves_wrap_and_leave_the_text_alone() {
     let mut editor = shown();
     keys(&mut editor, "k");
-    assert_eq!(selected(&editor), Some(6));
+    assert_eq!(selected(&editor), Some(7));
     keys(&mut editor, "j j tab");
     assert_eq!(selected(&editor), Some(2));
     keys(&mut editor, "S-tab up");
@@ -293,7 +259,7 @@ fn a_file_chosen_in_the_picker_closes_the_dashboard_once_it_lands() {
     keys(&mut editor, "space f");
     assert!(editor.picker().is_some());
     assert!(editor.dashboard().is_some());
-    let requests = editor.take_requests();
+    let requests = taken(&mut editor);
     let [Request::ListFiles { picker, .. }] = requests.as_slice() else {
         panic!("{requests:?}");
     };
@@ -399,15 +365,15 @@ fn a_project_row_opens_the_project() {
     let mut editor = shown();
     keys(&mut editor, "2");
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [Request::OpenProject {
             root: PathBuf::from("/old")
         }]
     );
     let mut editor = shown();
-    keys(&mut editor, "j j j j j ret");
+    keys(&mut editor, "j j j j j j ret");
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [Request::OpenProject {
             root: PathBuf::from("/home/u/code/x")
         }]
@@ -429,7 +395,7 @@ fn a_digit_without_a_project_is_a_count() {
 fn q_quits() {
     let mut editor = shown();
     keys(&mut editor, "q");
-    assert_eq!(editor.take_requests(), [Request::Quit { force: false }]);
+    assert_eq!(taken(&mut editor), [Request::Quit { force: false }]);
 }
 
 #[test]
@@ -442,7 +408,7 @@ fn q_quits_over_splits() {
     editor.show_dashboard();
     keys(&mut editor, "q");
     assert_eq!(editor.views().count(), 2);
-    assert_eq!(editor.take_requests(), [Request::Quit { force: false }]);
+    assert_eq!(taken(&mut editor), [Request::Quit { force: false }]);
 }
 
 #[test]
@@ -453,14 +419,14 @@ fn hover_selects_and_a_click_runs() {
     assert!(!editor.hover_dashboard(40));
     assert_eq!(selected(&editor), Some(4));
     assert_eq!(editor.click_dashboard(40, Instant::now()), Ok(false));
-    assert_eq!(editor.click_dashboard(6, Instant::now()), Ok(true));
+    assert_eq!(editor.click_dashboard(7, Instant::now()), Ok(true));
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [Request::OpenProject {
             root: PathBuf::from("/old")
         }]
     );
-    assert_eq!(editor.click_dashboard(3, Instant::now()), Ok(true));
+    assert_eq!(editor.click_dashboard(4, Instant::now()), Ok(true));
     assert!(editor.dashboard().is_none());
     assert_eq!(editor.click_dashboard(0, Instant::now()), Ok(false));
 }
@@ -509,7 +475,7 @@ fn workspace(paths: &[&str]) -> Workspace {
 fn every_restored_file_failing_shows_the_dashboard() {
     let mut editor = editor();
     editor.restore_session(workspace(&["/w/a.rs", "/w/b.rs"]));
-    editor.take_requests();
+    taken(&mut editor);
     editor.restore_failed(Path::new("/w/a.rs"));
     assert!(editor.dashboard().is_none());
     editor.restore_failed(Path::new("/w/b.rs"));
@@ -527,7 +493,7 @@ fn every_restored_file_failing_shows_the_dashboard() {
 fn a_restored_file_opening_shows_no_dashboard() {
     let mut editor = editor();
     editor.restore_session(workspace(&["/w/a.rs", "/w/b.rs"]));
-    editor.take_requests();
+    taken(&mut editor);
     editor.restore_failed(Path::new("/w/a.rs"));
     editor.open_file(
         PathBuf::from("/w/b.rs"),

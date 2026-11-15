@@ -1,23 +1,15 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use glyph_config::{Experiments, Key, KeyCode, Modifiers};
+use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_editor::{
-    BranchOutcome, Editor, EditorError, GIT, GitHead, Invocation, KeyPress, ObjectId, PickerKind,
+    BranchOutcome, Editor, EditorError, GitHead, Invocation, KeyPress, ObjectId, PickerKind,
     PromptKind, RefEntry, RefKind, RefsMode, Repo, Request, StatusAt, SwitchRef, SyncCommand,
 };
 
 use crate::picker::{ROOT, editor, open, rows};
 
 const A: &str = "5abd101ad1b642c3e35bd7cb9c93649d01c4b65d";
-
-fn on() -> Editor {
-    let mut editor = editor();
-    let mut experiments = Experiments::default();
-    assert!(experiments.set(GIT, true));
-    editor.set_experiments(experiments);
-    editor
-}
 
 fn run(editor: &mut Editor, name: &str) -> Result<(), EditorError> {
     editor.run(name, Invocation::new(Instant::now()))
@@ -66,9 +58,9 @@ fn refs() -> BranchOutcome {
     }
 }
 
-/// Runs `exp_git_switch` and gives the refs read it asked for.
+/// Runs `git_switch` and gives the refs read it asked for.
 fn asked(editor: &mut Editor) -> (u64, StatusAt, Vec<PathBuf>) {
-    run(editor, "exp_git_switch").unwrap_or_else(|err| panic!("{err}"));
+    run(editor, "git_switch").unwrap_or_else(|err| panic!("{err}"));
     let found: Vec<_> = editor
         .take_requests()
         .into_iter()
@@ -97,19 +89,8 @@ fn switches(editor: &mut Editor) -> Vec<Request> {
 }
 
 #[test]
-fn commands_are_off_without_the_experiment() {
-    let mut editor = editor();
-    for name in ["exp_git_switch", "exp_git_branch_create"] {
-        assert_eq!(
-            run(&mut editor, name),
-            Err(EditorError::ExperimentOff(GIT.to_owned()))
-        );
-    }
-}
-
-#[test]
 fn switch_asks_with_the_modified_files_and_lists_the_other_refs() {
-    let mut editor = on();
+    let mut editor = editor();
     let doc = open(&mut editor, "/w/a.txt", "a\n");
     key(&mut editor, "i");
     type_text(&mut editor, "x");
@@ -160,7 +141,7 @@ fn switch_asks_with_the_modified_files_and_lists_the_other_refs() {
 
 #[test]
 fn only_the_newest_read_opens_the_picker() {
-    let mut editor = on();
+    let mut editor = editor();
     let (first, _, _) = asked(&mut editor);
     let (second, _, _) = asked(&mut editor);
     assert!(!editor.git_switch_refs(first, refs()));
@@ -171,7 +152,7 @@ fn only_the_newest_read_opens_the_picker() {
 
 #[test]
 fn refusals_and_outcomes_say_what_happened() {
-    let mut editor = on();
+    let mut editor = editor();
     let (seq, _, _) = asked(&mut editor);
     assert!(editor.git_switch_refs(seq, BranchOutcome::Unsaved));
     assert!(editor.picker().is_none());
@@ -206,7 +187,7 @@ fn refusals_and_outcomes_say_what_happened() {
 
 #[test]
 fn the_switch_picker_resumes_over_refs_read_again() {
-    let mut editor = on();
+    let mut editor = editor();
     let (seq, _, _) = asked(&mut editor);
     assert!(editor.git_switch_refs(seq, refs()));
     key(&mut editor, "esc");
@@ -223,8 +204,8 @@ fn the_switch_picker_resumes_over_refs_read_again() {
 
 #[test]
 fn create_asks_for_a_name_in_a_plain_prompt() {
-    let mut editor = on();
-    run(&mut editor, "exp_git_branch_create").unwrap_or_else(|err| panic!("{err}"));
+    let mut editor = editor();
+    run(&mut editor, "git_branch_create").unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(
         editor.prompt().map(|prompt| prompt.kind().clone()),
         Some(PromptKind::Branch)
@@ -246,7 +227,7 @@ fn create_asks_for_a_name_in_a_plain_prompt() {
             name: "topic/new".to_owned(),
         }]
     );
-    run(&mut editor, "exp_git_branch_create").unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "git_branch_create").unwrap_or_else(|err| panic!("{err}"));
     key(&mut editor, "ret");
     assert_eq!(switches(&mut editor), []);
     assert_eq!(editor.history().count(), 0);
@@ -254,7 +235,7 @@ fn create_asks_for_a_name_in_a_plain_prompt() {
 
 #[test]
 fn the_head_shows_with_git_on_and_goes_with_the_repository() {
-    let mut editor = on();
+    let mut editor = editor();
     let doc = open(&mut editor, "/w/a.txt", "a\n");
     assert_eq!(editor.git_head_label(doc), None);
     let repo = Repo {
@@ -276,7 +257,5 @@ fn the_head_shows_with_git_on_and_goes_with_the_repository() {
     assert!(editor.set_git_head(doc, 3, Some(GitHead::Detached("1a2b3c4".into()))));
     assert_eq!(editor.git_head_label(doc), Some("(1a2b3c4)".to_owned()));
     assert!(editor.set_git_repo(doc, &path, None));
-    assert_eq!(editor.git_head_label(doc), None);
-    editor.set_experiments(Experiments::default());
     assert_eq!(editor.git_head_label(doc), None);
 }

@@ -249,7 +249,7 @@ const TYPED: [TypedCommand; 29] = [
         run: picker_resume,
     },
     TypedCommand {
-        name: "exp_explorer_move",
+        name: "explorer-move",
         aliases: &[],
         doc: "Move or rename the file; into a directory that exists keeping its name, missing parents made.",
         args: ArgKind::Required("path"),
@@ -258,7 +258,7 @@ const TYPED: [TypedCommand; 29] = [
         run: explorer_move,
     },
     TypedCommand {
-        name: "exp_explorer_copy",
+        name: "explorer-copy",
         aliases: &[],
         doc: "Copy the file as saved on disk; into a directory that exists keeping its name.",
         args: ArgKind::Required("path"),
@@ -267,7 +267,7 @@ const TYPED: [TypedCommand; 29] = [
         run: explorer_copy,
     },
     TypedCommand {
-        name: "exp_explorer_delete",
+        name: "explorer-delete",
         aliases: &[],
         doc: "Move the file to the trash after a question; the document stays open.",
         args: ArgKind::None,
@@ -276,7 +276,7 @@ const TYPED: [TypedCommand; 29] = [
         run: explorer_delete,
     },
     TypedCommand {
-        name: "exp_explorer_new",
+        name: "explorer-new",
         aliases: &[],
         doc: "Create an empty file and open it, or a directory for a path ending in /.",
         args: ArgKind::Required("path"),
@@ -285,7 +285,7 @@ const TYPED: [TypedCommand; 29] = [
         run: explorer_new,
     },
     TypedCommand {
-        name: "exp_git_add",
+        name: "git-add",
         aliases: &[],
         doc: "Stage the changed files a glob matches from the repository root: * within a directory, ** across.",
         args: ArgKind::Required("glob"),
@@ -294,7 +294,7 @@ const TYPED: [TypedCommand; 29] = [
         run: crate::git_status::git_add,
     },
     TypedCommand {
-        name: "exp_git_unstage",
+        name: "git-unstage",
         aliases: &[],
         doc: "Unstage the staged files a glob matches from the repository root: * within a directory, ** across.",
         args: ArgKind::Required("glob"),

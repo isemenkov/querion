@@ -16,13 +16,10 @@ use crate::picker::{Cell, CellStyle, Item, Items, PickerId, PickerKind, Preview,
 use crate::request::{Place, Request};
 use crate::typed::Line;
 
-/// The experiment of the repository commands.
-pub const GIT: &str = "git";
-
 pub(crate) const BUILTIN: [Command; 1] = [Command {
-    name: "exp_git_status",
+    name: "git_status",
     doc: "List the repository's changed files to open, stage and unstage them.",
-    run: exp_git_status,
+    run: git_status,
     scope: Scope::Global,
 }];
 
@@ -181,7 +178,7 @@ impl Editor {
         }
     }
 
-    /// `exp_git_status`: opens the picker once the status is read.
+    /// `git_status`: opens the picker once the status is read.
     pub(crate) fn git_status_picker(&mut self) {
         let at = self.status_at();
         self.ask_status(at, None, StatusFor::Open);
@@ -321,7 +318,7 @@ impl Editor {
 
     /// Opens the status rows `targets` at `place`, the one selected
     /// first, others as tabs; a file deleted in the work tree is not
-    /// opened. With `git_diff` on, the views show the files' changes.
+    /// opened. The views show the files' changes.
     ///
     /// # Errors
     ///
@@ -346,19 +343,14 @@ impl Editor {
         let first = selected
             .filter(|target| targets.contains(target))
             .unwrap_or_else(|| targets[0].clone());
-        let changes = self.experiment(crate::git::GIT_DIFF);
         self.close_picker();
         if let Place::Split { axis, .. } = place {
-            if changes {
-                for target in &targets {
-                    self.show_changes_on_open(target);
-                }
+            for target in &targets {
+                self.show_changes_on_open(target);
             }
             self.open_in_splits(targets, axis);
         } else {
-            if changes {
-                self.show_changes_on_open(&first);
-            }
+            self.show_changes_on_open(&first);
             let rest: Vec<Target> = targets.into_iter().filter(|t| *t != first).collect();
             self.open_target(first, place)?;
             for target in rest {
@@ -419,7 +411,7 @@ impl Editor {
     }
 
     /// The status of the files `glob` matches, read for
-    /// `:exp_git_add` and `:exp_git_unstage`.
+    /// `:git-add` and `:git-unstage`.
     pub(crate) fn stage_by_glob(&mut self, glob: &str, unstage: bool) {
         let at = self.status_at();
         let purpose = StatusFor::Glob {
@@ -527,7 +519,7 @@ impl Editor {
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_status(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_status(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().git_status_picker();
     Ok(())
 }

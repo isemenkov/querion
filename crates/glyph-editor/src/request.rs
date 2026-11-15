@@ -138,7 +138,7 @@ pub enum Request {
     DidClose {
         document: DocumentId,
     },
-    /// With `git_diff` on: the document has `path`, new or changed; find
+    /// The document has `path`, new or changed; find
     /// its repository and read its base.
     GitRepo {
         document: DocumentId,
@@ -170,7 +170,7 @@ pub enum Request {
         unstage: bool,
         count: usize,
     },
-    /// With `git` on: `git status` of the repository `at` names; with
+    /// `git status` of the repository `at` names; with
     /// `glob`, only the files git's `:(glob)` pathspec matches from the
     /// root. The answer goes to `Editor::git_status_result` with `seq`.
     GitStatus {
@@ -190,7 +190,7 @@ pub enum Request {
         /// the message.
         resolve: Option<String>,
     },
-    /// With `git` on: continue or abort the merge, rebase, cherry-pick
+    /// Continue or abort the merge, rebase, cherry-pick
     /// or revert stopped in the repository `at` names; continuing a
     /// rebase and aborting are refused when `modified`, the paths of the
     /// modified documents, has one in the repository. The outcome goes to
@@ -200,7 +200,7 @@ pub enum Request {
         at: StatusAt,
         modified: Vec<PathBuf>,
     },
-    /// With `git` on: write the commit message document of the
+    /// Write the commit message document of the
     /// repository `at` names, for a new commit or, with `amend`, for
     /// amending `HEAD`; left as it is when `open` holds its path, the
     /// paths of the open message files. The answer goes to
@@ -221,7 +221,7 @@ pub enum Request {
         comment: String,
         amend: bool,
     },
-    /// With `git` on: the refs of the repository `at` names for the
+    /// The refs of the repository `at` names for the
     /// switch picker, refused when `modified`, the paths of the modified
     /// documents, has one in it, or a sync runs there; the outcome goes
     /// to `Editor::git_switch_refs` with `seq`.
@@ -230,7 +230,7 @@ pub enum Request {
         at: StatusAt,
         modified: Vec<PathBuf>,
     },
-    /// With `git` on: `git switch` to `to` in the repository at `root`,
+    /// `git switch` to `to` in the repository at `root`,
     /// refused as `GitSwitchRefs` is; the outcome goes to
     /// `Editor::git_branch_done`.
     GitSwitch {
@@ -238,14 +238,14 @@ pub enum Request {
         to: SwitchRef,
         modified: Vec<PathBuf>,
     },
-    /// With `git` on: a new branch `name` at `HEAD` of the repository
+    /// A new branch `name` at `HEAD` of the repository
     /// `at` names, switched to; the outcome goes to
     /// `Editor::git_branch_done`.
     GitBranchCreate {
         at: StatusAt,
         name: String,
     },
-    /// With `git` on: `git fetch`, `pull` or `push` in the repository
+    /// `git fetch`, `pull` or `push` in the repository
     /// `at` names, a push with `remote` pushing there and setting the
     /// upstream; a pull is refused when `modified`, the paths of the
     /// modified documents, has one in the repository. Progress, questions

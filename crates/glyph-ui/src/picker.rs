@@ -1232,9 +1232,6 @@ mod tests {
         let theme = Theme::default();
         let frame = frame(&theme, true);
         let mut editor = Editor::with_builtin_commands();
-        let mut experiments = glyph_config::Experiments::default();
-        assert!(experiments.set("symbols", true));
-        editor.set_experiments(experiments);
         let doc = editor.open_document(
             glyph_core::Rope::from_str("fn main() {}\n"),
             Some(std::path::PathBuf::from("/w/a.rs")),
@@ -1254,7 +1251,7 @@ mod tests {
 
     #[test]
     fn the_outline_box_is_the_centered_box_with_a_preview() {
-        let outline = box_of("exp_symbols");
+        let outline = box_of("symbol_picker");
         let buffers = box_of("buffer_picker");
         assert_eq!(outline.frame_box, buffers.frame_box);
         assert_eq!(outline.frame_box, Rect::new(200.0, 120.0, 1200.0, 560.0));

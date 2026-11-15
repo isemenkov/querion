@@ -1318,11 +1318,7 @@ impl Fixture {
         fs::write(&script, format!("{prelude}{ID}{rest}")).unwrap_or_else(|e| panic!("{e}"));
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
             .unwrap_or_else(|e| panic!("{e}"));
-        let mut fixture = Self::with_command(dir, &script.display().to_string());
-        let mut experiments = glyph_config::Experiments::default();
-        assert!(experiments.set("explorer", true));
-        fixture.editor.set_experiments(experiments);
-        fixture
+        Self::with_command(dir, &script.display().to_string())
     }
 
     fn batch(&self) -> Option<(u64, Vec<FileOp>)> {
@@ -1360,7 +1356,7 @@ done
     });
     fixture
         .editor
-        .run_typed("exp_explorer_move b.rs", Instant::now())
+        .run_typed("explorer-move b.rs", Instant::now())
         .unwrap_or_else(|e| panic!("{e}"));
     fixture.requests();
     fixture.until("the move", |f| f.batch().is_some());
@@ -1431,7 +1427,7 @@ while recv; do :; done
     });
     fixture
         .editor
-        .run_typed("exp_explorer_move b.rs", Instant::now())
+        .run_typed("explorer-move b.rs", Instant::now())
         .unwrap_or_else(|e| panic!("{e}"));
     fixture.requests();
     let started = Instant::now();

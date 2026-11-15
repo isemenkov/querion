@@ -262,15 +262,15 @@ const BUILTIN: [Command; 53] = [
         scope: Scope::Global,
     },
     Command {
-        name: "exp_explorer",
+        name: "file_explorer_in_current_buffer_directory",
         doc: "Browse the focused document's directory in the file explorer.",
-        run: exp_explorer,
+        run: file_explorer_in_current_buffer_directory,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_explorer_root",
+        name: "file_explorer",
         doc: "Browse the project in the file explorer, where it was left last.",
-        run: exp_explorer_root,
+        run: file_explorer,
         scope: Scope::Global,
     },
     Command {
@@ -1178,13 +1178,13 @@ fn picker_resume(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_explorer(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn file_explorer_in_current_buffer_directory(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().explorer_here();
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_explorer_root(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn file_explorer(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().explorer_root();
     Ok(())
 }

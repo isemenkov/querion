@@ -14,11 +14,9 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use glyph_config::Experiments;
 use glyph_core::Rope;
 use glyph_editor::{
-    Base, DocumentId, Editor, GIT, GIT_DIFF, IndexWrite, ObjectId, Repo, Request, Side,
-    WHOLE_FILE_LIMIT,
+    Base, DocumentId, Editor, IndexWrite, ObjectId, Repo, Request, Side, WHOLE_FILE_LIMIT,
 };
 use glyph_git::{CHECK_ARGS, Check, DISCOVER_ARGS, Failure, Head, Operation, Rev};
 use log::{debug, warn};
@@ -520,8 +518,8 @@ fn relative(repo: &Repo, path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// What a refresh read: the bases with `git_diff` on, `HEAD`, the
-/// operation stopped and the unmerged files with `git` on.
+/// What a refresh read: the bases, `HEAD`, the operation stopped and
+/// the unmerged files.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RefreshRead {
     pub(crate) files: Vec<FileDone>,
@@ -789,26 +787,15 @@ struct Tracked {
     repo: Option<PathBuf>,
 }
 
-/// What a refresh reads.
-#[derive(Debug, Clone, Copy)]
-struct Reads {
-    /// The bases: `git_diff` on.
-    bases: bool,
-    /// `HEAD`: `git` on.
-    heads: bool,
-}
-
 #[derive(Debug)]
 struct RepoState {
     repo: Repo,
     refreshes: Latest<u64>,
 }
 
-/// The git side of the open documents. With `git_diff` and `git` off it
-/// never runs `git`.
+/// The git side of the open documents.
 #[derive(Debug)]
 pub(crate) struct Git {
-    reads: Reads,
     missing: bool,
     runner: Runner,
     docs: BTreeMap<DocumentId, Tracked>,
@@ -826,13 +813,8 @@ pub(crate) struct Git {
 }
 
 impl Git {
-    /// Reads the bases with `git_diff` on, `HEAD` with `git` on.
-    pub(crate) fn new(experiments: &Experiments, groups: Groups) -> Self {
+    pub(crate) fn new(groups: Groups) -> Self {
         Self {
-            reads: Reads {
-                bases: experiments.is_on(GIT_DIFF),
-                heads: experiments.is_on(GIT),
-            },
             missing: false,
             runner: Runner::new(groups),
             docs: BTreeMap::new(),
@@ -870,7 +852,7 @@ impl Git {
     }
 
     fn live(&self) -> bool {
-        (self.reads.bases || self.reads.heads) && !self.missing
+        !self.missing
     }
 
     /// `GitRepo`, `GitForget`, `GitDiff` and `GitWriteIndex`.
@@ -1284,7 +1266,6 @@ impl Git {
         let files: Vec<FileJob> = self
             .docs
             .iter()
-            .filter(|_| self.reads.bases)
             .filter(|(_, tracked)| tracked.repo.as_deref() == Some(git_dir))
             .map(|(&document, tracked)| FileJob {
                 document,
@@ -1297,11 +1278,9 @@ impl Git {
             .collect();
         let runner = self.runner.clone();
         let repo = state.repo.clone();
-        let heads = self.reads.heads;
         let docs: Vec<(DocumentId, PathBuf)> = self
             .docs
             .iter()
-            .filter(|_| heads)
             .filter(|(_, tracked)| tracked.repo.as_deref() == Some(git_dir))
             .map(|(&document, tracked)| (document, tracked.path.clone()))
             .collect();
@@ -1309,12 +1288,6 @@ impl Git {
         let started = workers.blocking(
             move || {
                 let result = read_bases(&runner, &repo, files).and_then(|files| {
-                    if !heads {
-                        return Ok(RefreshRead {
-                            files,
-                            ..RefreshRead::default()
-                        });
-                    }
                     Ok(RefreshRead {
                         files,
                         head: read_head(&runner, &repo.root)?,
@@ -1365,16 +1338,14 @@ impl Git {
                 operation,
                 unmerged,
             }) => {
-                if self.reads.heads {
-                    for (&document, tracked) in &self.docs {
-                        if tracked.repo.as_deref() == Some(git_dir) {
-                            editor.set_git_head(document, refresh, head.clone());
-                            let path = unmerged
-                                .iter()
-                                .find(|(id, _)| *id == document)
-                                .map(|(_, path)| path.clone());
-                            editor.set_git_merge(document, refresh, operation, path);
-                        }
+                for (&document, tracked) in &self.docs {
+                    if tracked.repo.as_deref() == Some(git_dir) {
+                        editor.set_git_head(document, refresh, head.clone());
+                        let path = unmerged
+                            .iter()
+                            .find(|(id, _)| *id == document)
+                            .map(|(_, path)| path.clone());
+                        editor.set_git_merge(document, refresh, operation, path);
                     }
                 }
                 for FileDone {
@@ -1864,19 +1835,10 @@ pub(crate) mod tests {
     }
 
     impl Harness {
-        fn new(on: bool) -> Self {
-            Self::with(on, false)
-        }
-
-        /// `bases`: `git_diff` on; `heads`: `git` on.
-        fn with(bases: bool, heads: bool) -> Self {
-            let mut editor = Editor::with_builtin_commands();
-            let mut experiments = Experiments::default();
-            assert!(experiments.set(GIT_DIFF, bases));
-            assert!(experiments.set(GIT, heads));
+        fn new() -> Self {
+            let editor = Editor::with_builtin_commands();
             let wake: WakeFn = Arc::new(|| {});
-            let git = Git::new(&experiments, Groups::default());
-            editor.set_experiments(experiments);
+            let git = Git::new(Groups::default());
             Self {
                 git,
                 editor,
@@ -1953,13 +1915,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn with_git_alone_the_branch_is_read_and_no_base() {
+    fn the_branch_is_read() {
         let (_dir, root) = repo_dir("git-head");
-        let mut harness = Harness::with(false, true);
+        let mut harness = Harness::new();
         let doc = harness.open(&root.join("a.txt"));
         assert!(harness.until(|editor| editor.git_head_label(doc).is_some()));
         assert_eq!(head(&harness, doc), Some("main".to_owned()));
-        assert_eq!(harness.texts(doc), (None, None));
         git(&root, &["switch", "-q", "-c", "feature/x"]);
         harness
             .git
@@ -1989,7 +1950,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn with_git_the_operation_and_unmerged_files_are_read() {
+    fn the_operation_and_unmerged_files_are_read() {
         let (_dir, root) = repo_dir("git-merge-state");
         git(&root, &["switch", "-qc", "feature"]);
         write(&root.join("a.txt"), "theirs\n");
@@ -2011,7 +1972,7 @@ pub(crate) mod tests {
             .unwrap_or_else(|err| panic!("{err}"));
         assert!(!merged.status.success());
         write(&root.join("b.txt"), "<<<<<<< a\n=======\n>>>>>>> b\n");
-        let mut harness = Harness::with(false, true);
+        let mut harness = Harness::new();
         let doc = harness.open(&root.join("a.txt"));
         let other = harness.open(&root.join("b.txt"));
         assert!(harness.until(|editor| editor.git_conflicts(doc).len() == 1));
@@ -2047,29 +2008,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn with_git_diff_alone_no_branch_is_read() {
-        let (_dir, root) = repo_dir("git-no-head");
-        let mut harness = Harness::with(true, false);
-        let doc = harness.open(&root.join("a.txt"));
-        assert!(harness.until(|editor| {
-            editor
-                .document(doc)
-                .is_ok_and(|doc| doc.git_base().is_some())
-        }));
-        assert_eq!(
-            harness
-                .editor
-                .document(doc)
-                .ok()
-                .and_then(|doc| doc.git_head().cloned()),
-            None
-        );
-    }
-
-    #[test]
     fn opening_reads_the_base_and_focus_reads_it_again() {
         let (_dir, root) = repo_dir("git-harness");
-        let mut harness = Harness::new(true);
+        let mut harness = Harness::new();
         let doc = harness.open(&root.join("a.txt"));
         assert!(harness.until(|editor| {
             editor
@@ -2100,7 +2041,7 @@ pub(crate) mod tests {
     #[test]
     fn git_commands_outside_refresh_through_the_watcher() {
         let (_dir, root) = repo_dir("git-watched");
-        let mut harness = Harness::new(true);
+        let mut harness = Harness::new();
         let doc = harness.open(&root.join("a.txt"));
         assert!(harness.until(|editor| {
             editor
@@ -2148,7 +2089,7 @@ pub(crate) mod tests {
     #[test]
     fn closing_the_last_document_forgets_the_repository() {
         let (_dir, root) = repo_dir("git-forget");
-        let mut harness = Harness::new(true);
+        let mut harness = Harness::new();
         let doc = harness.open(&root.join("a.txt"));
         assert!(harness.until(|editor| {
             editor
@@ -2163,34 +2104,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn with_the_experiment_off_no_job_runs() {
-        let (_dir, root) = repo_dir("git-off");
-        let mut harness = Harness::new(false);
-        let doc = harness.open(&root.join("a.txt"));
-        harness.git.request(
-            &harness.workers,
-            Request::GitRepo {
-                document: doc,
-                path: root.join("a.txt"),
-            },
-        );
-        harness
-            .git
-            .refresh_all(&mut harness.editor, &harness.workers);
-        harness.drain(Duration::from_millis(300));
-        assert_eq!(harness.jobs, 0);
-        assert!(harness.git.docs.is_empty() && harness.git.watcher.is_none());
-        let document = harness
-            .editor
-            .document(doc)
-            .unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!((document.git_repo(), document.git_base()), (None, None));
-    }
-
-    #[test]
     fn a_missing_git_says_so_once_and_stops_asking() {
         let (_dir, root) = repo_dir("git-missing");
-        let mut harness = Harness::new(true);
+        let mut harness = Harness::new();
         harness.git.runner.program = OsString::from("glyph-no-such-git");
         let doc = harness.open(&root.join("a.txt"));
         assert!(harness.until(|editor| editor.message() == Some(MISSING_MESSAGE)));
@@ -2412,7 +2328,7 @@ pub(crate) mod tests {
         let (_dir, root) = repo_dir("git-stage-job");
         let path = root.join("a.txt");
         write(&path, "ONE\ntwo\n");
-        let mut harness = Harness::new(true);
+        let mut harness = Harness::new();
         let doc = harness.open(&path);
         assert!(harness.until(|editor| {
             editor

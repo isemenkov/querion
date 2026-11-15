@@ -480,8 +480,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use glyph_config::Experiments;
-    use glyph_editor::{GIT_LOG, Invocation, LOG_NAME, PickerKind};
+    use glyph_editor::{Invocation, LOG_NAME, PickerKind};
 
     use super::*;
     use crate::lsp::Groups;
@@ -542,9 +541,6 @@ mod tests {
     impl Harness {
         fn new(root: &Path, batch: usize) -> Self {
             let mut editor = Editor::with_builtin_commands();
-            let mut experiments = Experiments::default();
-            assert!(experiments.set(GIT_LOG, true));
-            editor.set_experiments(experiments);
             editor.set_directories(root.to_path_buf(), root.to_path_buf());
             let wake: WakeFn = Arc::new(|| {});
             Self {
@@ -591,7 +587,7 @@ mod tests {
     fn the_log_loads_in_batches_as_the_view_nears_the_end() {
         let (_dir, root) = repo_dir("git-log-batches", 7);
         let mut harness = Harness::new(&root, 2);
-        harness.run("exp_git_log");
+        harness.run("git_log");
         assert!(harness.until(|editor| editor.git_log_document().is_some()));
         let doc = harness
             .editor
@@ -619,7 +615,7 @@ mod tests {
     fn a_new_commit_reloads_on_refresh_and_a_filter_shows_one_branch() {
         let (_dir, root) = repo_dir("git-log-refresh", 3);
         let mut harness = Harness::new(&root, 2_000);
-        harness.run("exp_git_log");
+        harness.run("git_log");
         assert!(harness.until(|editor| editor.git_log_document().is_some()));
         assert!(harness.until(|editor| {
             editor
@@ -628,7 +624,7 @@ mod tests {
                 .is_some_and(|log| log.len() == 3)
         }));
         git(&root, &["commit", "-q", "--allow-empty", "-m", "new"]);
-        harness.run("exp_git_log_refresh");
+        harness.run("git_log_refresh");
         let wait = |editor: &Editor| {
             editor
                 .git_log_document()
@@ -636,7 +632,7 @@ mod tests {
                 .is_some_and(|log| log.len() == 4)
         };
         assert!(harness.until(wait));
-        harness.run("exp_git_log_filter");
+        harness.run("git_log_filter");
         assert!(harness.until(|editor| {
             editor
                 .picker()
@@ -681,7 +677,7 @@ mod tests {
         let dir = TestDir::new("git-log-none");
         let root = fs::canonicalize(dir.path()).unwrap_or_else(|err| panic!("{err}"));
         let mut harness = Harness::new(&root, 2);
-        harness.run("exp_git_log");
+        harness.run("git_log");
         assert!(harness.until(|editor| editor.message() == Some(NOT_REPO)));
         assert_eq!(harness.editor.git_log_document(), None);
     }

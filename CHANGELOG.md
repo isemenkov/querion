@@ -4,6 +4,40 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.31] - 2026-11-15 (untagged)
+
+### Added
+
+- Default keys for the explorer, the symbol pickers and git, as in
+  Helix: `space e` the file explorer at the project root, `space E` in
+  the focused file's directory, `space s` the symbol outline, `space S`
+  workspace symbols, `space g` the git status picker, `space G` the git
+  log, `] g` / `[ g` the next / previous change, `] G` / `[ G` the last
+  / first.
+
+### Changed
+
+- The file explorer, git (status, commit, push, pull, fetch, branches,
+  conflicts), git diff signs, hunks and inline changes, the git log and
+  the symbol pickers are no longer experimental: they are always on, the
+  branch shows in the status line, the diff column in the gutter, the
+  dashboard has its File explorer row and the `@` and `#` prefixes work
+  in the file picker. `[experimental] explorer`, `git`, `git_diff`,
+  `git_log` and `symbols` now warn that no such experimental feature
+  exists.
+- Their commands lost the `exp_` prefix and take Helix's name where
+  Helix has the command: `file_explorer`,
+  `file_explorer_in_current_buffer_directory`, `symbol_picker`,
+  `workspace_symbol_picker`, `goto_next_change`, `goto_prev_change`,
+  `goto_first_change`, `goto_last_change`, `git_select_hunk`,
+  `git_stage_hunk`, `git_unstage_hunk`, `git_revert_hunk`,
+  `git_diff_toggle`, `:explorer-move`, `:explorer-copy`,
+  `:explorer-delete`, `:explorer-new`, `:git-add`, `:git-unstage`, and
+  the other `exp_git_…` commands without `exp_` (`git_status`,
+  `git_commit`, `git_log`, …). Commit, push, pull, switch, conflict and
+  hunk staging commands stay without a default key. A key bound to an
+  old `exp_` name warns and is ignored.
+
 ## [0.5.30] - 2026-11-15 (untagged)
 
 ### Added

@@ -143,7 +143,7 @@ pub(crate) fn run(
         preview_stop: (None, Arc::new(AtomicU64::new(0))),
         listings: Listings::default(),
         parses: Parses::default(),
-        git: Git::new(&config.experimental, groups.clone()),
+        git: Git::new(groups.clone()),
         git_log: GitLogJobs::new(Runner::new(groups.clone())),
         git_status: StatusJobs::new(Runner::new(groups.clone())),
         git_commit: CommitJobs::new(Runner::new(groups.clone())),

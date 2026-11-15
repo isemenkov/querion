@@ -75,7 +75,7 @@ pub use explorer::{DirEntry, EntryKind, Explorer, ExplorerMode};
 pub use file_ops::{FileOp, FileOpFailure, FileOpsOutcome, Followed};
 pub use format::{FORMAT_SAVE_WAIT, FormatSource};
 pub use frecency::Visit;
-pub use git::{Base, GIT_DIFF, IndexWrite, ObjectId, Repo, Side};
+pub use git::{Base, IndexWrite, ObjectId, Repo, Side};
 pub use git_branch::{BranchOutcome, SwitchRef};
 pub use git_commit::{COMMIT_LANGUAGE, CommitMessage, CommitOutcome};
 pub use git_conflict::{
@@ -87,10 +87,10 @@ pub use git_diff::{
     unstage_text,
 };
 pub use git_log::{
-    GIT_LOG, LOG_AHEAD, LOG_BATCH, LOG_NAME, LineInfo, LogBatch, LogRow, LogStart, LogView,
-    RefsFor, RefsState, SharedGraph,
+    LOG_AHEAD, LOG_BATCH, LOG_NAME, LineInfo, LogBatch, LogRow, LogStart, LogView, RefsFor,
+    RefsState, SharedGraph,
 };
-pub use git_status::{GIT, StageFile, StageOutcome, StatusAt};
+pub use git_status::{StageFile, StageOutcome, StatusAt};
 pub use git_sync::{Answer, SyncOutcome};
 pub use glyph_core::diff::LineHunk;
 pub use glyph_git::{

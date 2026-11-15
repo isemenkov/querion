@@ -12,8 +12,8 @@ use proptest::prelude::*;
 use crate::common::{parse, run};
 use crate::git_hunks::git_on;
 
-const STAGE: &str = "exp_git_diff_stage_hunk";
-const UNSTAGE: &str = "exp_git_diff_unstage_hunk";
+const STAGE: &str = "git_stage_hunk";
+const UNSTAGE: &str = "git_unstage_hunk";
 const PATH: &str = "/r/a.rs";
 
 fn oid(n: u8) -> ObjectId {

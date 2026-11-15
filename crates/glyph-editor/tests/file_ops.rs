@@ -4,8 +4,8 @@ use std::time::Instant;
 use glyph_core::position::{Encoding, LineCol};
 use glyph_editor::workspace_edit::{FileEdit, LspEdit, WorkspaceEdit};
 use glyph_editor::{
-    Document, Editor, EditorError, ExplorerMode, FileOp, FileOpFailure, FileOpsOutcome, Prompt,
-    PromptKind, Request,
+    Document, Editor, ExplorerMode, FileOp, FileOpFailure, FileOpsOutcome, Prompt, PromptKind,
+    Request,
 };
 
 use crate::common::keys;
@@ -210,7 +210,7 @@ fn a_moved_directory_takes_every_document_below_and_closed_spots() {
     let b = open(&mut editor, "/w/src/deep/b.rs", "b");
     let other = open(&mut editor, "/w/srcs/c.rs", "c");
     let followed = {
-        let mut on = on_with(editor);
+        let mut on = editor;
         let outcome = FileOpsOutcome {
             done: vec![FileOp::Move {
                 from: path("/w/src"),
@@ -218,7 +218,7 @@ fn a_moved_directory_takes_every_document_below_and_closed_spots() {
             }],
             ..FileOpsOutcome::default()
         };
-        on.run_typed("exp_explorer_move /w/x", Instant::now())
+        on.run_typed("explorer-move /w/x", Instant::now())
             .unwrap_or_else(|err| panic!("{err}"));
         let requests = asked(&mut on);
         let [Request::ResolveFileOps { op, .. }] = requests.as_slice() else {
@@ -245,13 +245,6 @@ fn a_moved_directory_takes_every_document_below_and_closed_spots() {
         followed
     };
     assert_eq!(followed.moved.len(), 2);
-}
-
-fn on_with(mut editor: Editor) -> Editor {
-    let mut experiments = glyph_config::Experiments::default();
-    assert!(experiments.set("explorer", true));
-    editor.set_experiments(experiments);
-    editor
 }
 
 #[test]
@@ -493,24 +486,11 @@ fn a_failed_batch_says_what_was_done() {
 }
 
 #[test]
-fn the_commands_need_the_experiment_and_are_hidden_without_it() {
-    let mut editor = editor();
-    open(&mut editor, "/w/a.rs", "a");
-    let result = editor.run_typed("exp_explorer_move b.rs", Instant::now());
-    assert_eq!(
-        result,
-        Err(EditorError::ExperimentOff("explorer".to_owned()))
-    );
-    keys(&mut editor, ": e x p _ e x tab");
-    assert_eq!(editor.prompt().map(Prompt::input), Some("exp_ex"));
-}
-
-#[test]
 fn move_and_copy_resolve_relative_paths_and_directories() {
-    let mut editor = on_with(editor());
+    let mut editor = editor();
     open(&mut editor, "/w/src/a.rs", "a");
     editor
-        .run_typed("exp_explorer_move ../lib/", Instant::now())
+        .run_typed("explorer-move ../lib/", Instant::now())
         .unwrap_or_else(|err| panic!("{err}"));
     let requests = asked(&mut editor);
     let [Request::ResolveFileOps { op, ops }] = requests.as_slice() else {
@@ -525,7 +505,7 @@ fn move_and_copy_resolve_relative_paths_and_directories() {
     );
     editor.file_ops_done(*op, FileOpsOutcome::default());
     editor
-        .run_typed("exp_explorer_copy src/b.rs", Instant::now())
+        .run_typed("explorer-copy src/b.rs", Instant::now())
         .unwrap_or_else(|err| panic!("{err}"));
     let requests = asked(&mut editor);
     let [Request::ResolveFileOps { ops, .. }] = requests.as_slice() else {
@@ -542,9 +522,9 @@ fn move_and_copy_resolve_relative_paths_and_directories() {
 
 #[test]
 fn new_makes_the_file_and_opens_it() {
-    let mut editor = on_with(editor());
+    let mut editor = editor();
     editor
-        .run_typed("exp_explorer_new notes/today.md", Instant::now())
+        .run_typed("explorer-new notes/today.md", Instant::now())
         .unwrap_or_else(|err| panic!("{err}"));
     let (op, ops) = batch(&mut editor);
     assert_eq!(
@@ -568,14 +548,14 @@ fn new_makes_the_file_and_opens_it() {
 
 #[test]
 fn delete_asks_in_the_minibuffer_and_a_scratch_has_no_file() {
-    let mut editor = on_with(editor());
+    let mut editor = editor();
     editor
-        .run_typed("exp_explorer_delete", Instant::now())
+        .run_typed("explorer-delete", Instant::now())
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(message(&editor), Some("no file name"));
     open(&mut editor, "/w/a.rs", "a");
     editor
-        .run_typed("exp_explorer_delete", Instant::now())
+        .run_typed("explorer-delete", Instant::now())
         .unwrap_or_else(|err| panic!("{err}"));
     let prompt = editor.prompt().map(|prompt: &Prompt| prompt.kind().clone());
     assert_eq!(prompt, Some(PromptKind::FileQuestion));

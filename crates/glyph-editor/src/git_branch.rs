@@ -10,22 +10,22 @@ use crate::document::{Document, DocumentId};
 use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::git_log::ref_items;
-use crate::git_status::{GIT, StatusAt};
+use crate::git_status::StatusAt;
 use crate::picker::{Items, PickerId, PickerKind, RefsMode, Target};
 use crate::prompt::{Prompt, PromptKind};
 use crate::request::Request;
 
 pub(crate) const BUILTIN: [Command; 2] = [
     Command {
-        name: "exp_git_switch",
+        name: "git_switch",
         doc: "Switch to a branch, a remote branch or a tag of the repository.",
-        run: exp_git_switch,
+        run: git_switch,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_git_branch_create",
+        name: "git_branch_create",
         doc: "Create a branch at HEAD and switch to it.",
-        run: exp_git_branch_create,
+        run: git_branch_create,
         scope: Scope::Global,
     },
 ];
@@ -102,7 +102,7 @@ impl Editor {
             .push(Request::GitSwitchRefs { seq, at, modified });
     }
 
-    /// `exp_git_switch`: reads the refs of the focused document's
+    /// `git_switch`: reads the refs of the focused document's
     /// repository, else the working directory's, for the switch picker.
     pub(crate) fn git_switch(&mut self) {
         let at = self.status_at();
@@ -138,7 +138,7 @@ impl Editor {
         self.set_message(format!("switching to {name}…"));
     }
 
-    /// `exp_git_branch_create`: asks for the new branch's name.
+    /// `git_branch_create`: asks for the new branch's name.
     fn ask_branch_name(&mut self) {
         self.open_prompt(Prompt::new(PromptKind::Branch, "new branch: "));
     }
@@ -230,26 +230,22 @@ impl Editor {
         true
     }
 
-    /// What the status line shows of the document's `HEAD`: with `git`
-    /// on, the branch, `(<hash>)` detached or `(no commits)`.
+    /// What the status line shows of the document's `HEAD`: the branch, `(<hash>)` detached or `(no commits)`.
     #[must_use]
     pub fn git_head_label(&self, document: DocumentId) -> Option<String> {
-        if !self.experiment(GIT) {
-            return None;
-        }
         let head = self.documents.get(&document)?.git_head()?;
         Some(head.label())
     }
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_switch(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_switch(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().git_switch();
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_branch_create(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_branch_create(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().ask_branch_name();
     Ok(())
 }

@@ -15,9 +15,9 @@ becomes one or more change requests with a plan. Step order:
 5. **Git:** diff signs and hunks against HEAD and the index, inline
    changes, stage and unstage hunks, copy location reference, a drawn
    read-only log, and the minimum flow without a terminal (status,
-   commit, sync, branches, conflicts); experiments `git_diff`,
-   `git_log` and `git` (change
-   [055](plans/changes/055-phase-5-git.md)).
+   commit, sync, branches, conflicts) (change
+   [055](plans/changes/055-phase-5-git.md)); experiments until change
+   [112](plans/changes/112-git-explorer-symbols-core.md) made them core.
 
 Open validation questions (accessibility, huge files) from the
 research get a spike change each before the phase that depends on
@@ -140,3 +140,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [109](plans/changes/109-kept-line-buffers.md) | Shaped lines kept in their own buffers: `prepare` borrows them instead of moving every visible line each frame (fix) | done | 0.5.27 (untagged) |
 | [110](plans/changes/110-outline-centered-picker.md) | Outline (`exp_symbols`) as a centered picker with a preview pane instead of the right-docked box with live follow (experiment) | done | 0.5.29 (untagged) |
 | [111](plans/changes/111-preview-kinds-doc.md) | Preview docs name every picker kind without previews: branches and tags, remotes too (docs) | done | — |
+| [112](plans/changes/112-git-explorer-symbols-core.md) | Explorer, git, git diff, git log and symbols as core features: no experiments, core command names, default keys | done | 0.5.31 (untagged) |

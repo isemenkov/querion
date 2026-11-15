@@ -26,8 +26,6 @@ use crate::request::Request;
 use crate::rows::Top;
 use crate::view::ViewId;
 
-/// The experiment the git log belongs to.
-pub const GIT_LOG: &str = "git_log";
 /// The log document's name; a filtered log adds `: <ref>`.
 pub const LOG_NAME: &str = "git log";
 /// Commits the load job sends at a time.
@@ -49,45 +47,45 @@ const NOT_IN_LOG: &str = "not in the git log";
 
 pub(crate) const BUILTIN: [Command; 7] = [
     Command {
-        name: "exp_git_log",
+        name: "git_log",
         doc: "Show the git log of the focused document's repository.",
-        run: exp_git_log,
+        run: git_log,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_git_log_refresh",
+        name: "git_log_refresh",
         doc: "Load the git log again if a branch, tag or HEAD moved.",
-        run: exp_git_log_refresh,
+        run: git_log_refresh,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_git_log_branches",
+        name: "git_log_branches",
         doc: "Pick a branch or tag and go to its commit in the git log.",
-        run: exp_git_log_branches,
+        run: git_log_branches,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_git_log_filter",
+        name: "git_log_filter",
         doc: "Pick a branch or tag and show only its history in the git log.",
-        run: exp_git_log_filter,
+        run: git_log_filter,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_git_log_details",
+        name: "git_log_details",
         doc: "Show the details of the commit under the cursor in the git log.",
-        run: exp_git_log_details,
+        run: git_log_details,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_git_log_copy_hash",
+        name: "git_log_copy_hash",
         doc: "Copy the full hash of the commit under each cursor in the git log.",
-        run: exp_git_log_copy_hash,
+        run: git_log_copy_hash,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_git_log_order",
+        name: "git_log_order",
         doc: "Switch the git log between topological and date order.",
-        run: exp_git_log_order,
+        run: git_log_order,
         scope: Scope::Global,
     },
 ];
@@ -420,11 +418,7 @@ impl Editor {
         Some(set)
     }
 
-    fn log_on(&self) -> bool {
-        self.experiment(GIT_LOG)
-    }
-
-    /// `exp_git_log`: shows the log, loading it first when it is not
+    /// `git_log`: shows the log, loading it first when it is not
     /// open.
     pub(crate) fn open_git_log(&mut self, picker: Option<bool>) {
         if let Some(log) = &mut self.git_log {
@@ -791,11 +785,9 @@ impl Editor {
     }
 
     /// Reads the refs again when the log is open: on focus, a change in
-    /// the git dir or `exp_git_log_refresh`.
+    /// the git dir or `git_log_refresh`.
     pub fn refresh_git_log(&mut self) {
-        if self.log_on() {
-            self.ask_refs(RefsFor::Refresh);
-        }
+        self.ask_refs(RefsFor::Refresh);
     }
 
     /// Whether the open log is of the repository with this git dir.
@@ -1228,13 +1220,13 @@ pub fn details_markup(details: &Details) -> Markup {
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_log(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_log(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().open_git_log(None);
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_log_refresh(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_log_refresh(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let editor = ctx.editor_mut();
     if editor.git_log_document().is_none() {
         editor.set_message(NOT_OPEN);
@@ -1245,31 +1237,31 @@ fn exp_git_log_refresh(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_log_branches(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_log_branches(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().open_git_log(Some(false));
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_log_filter(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_log_filter(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().open_git_log(Some(true));
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_log_details(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_log_details(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().show_details();
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_log_copy_hash(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_log_copy_hash(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().copy_hashes();
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_log_order(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_log_order(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().toggle_log_order();
     Ok(())
 }

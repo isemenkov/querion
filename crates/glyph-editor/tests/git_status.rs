@@ -1,25 +1,15 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use glyph_config::Experiments;
 use glyph_core::Rope;
 use glyph_editor::{
-    Editor, EditorError, FileText, GIT, GIT_DIFF, Invocation, Place, PreviewBody, PreviewFile,
-    Repo, Request, StageFile, StageOutcome, StatusAt, Target,
+    Editor, EditorError, FileText, Invocation, Place, PreviewBody, PreviewFile, Repo, Request,
+    StageFile, StageOutcome, StatusAt, Target,
 };
 use glyph_git::{EntryKind, Status, StatusEntry};
 
 use crate::common::keys;
 use crate::picker::{ROOT, editor, rows};
-
-fn on(diff: bool) -> Editor {
-    let mut editor = editor();
-    let mut experiments = Experiments::default();
-    assert!(experiments.set(GIT, true));
-    assert!(experiments.set(GIT_DIFF, diff));
-    editor.set_experiments(experiments);
-    editor
-}
 
 fn repo() -> Repo {
     Repo {
@@ -105,10 +95,10 @@ fn file(path: &str) -> StageFile {
     }
 }
 
-/// Runs `exp_git_status` and answers it with `status`.
+/// Runs `git_status` and answers it with `status`.
 fn opened(editor: &mut Editor, status: Status) {
     editor
-        .run("exp_git_status", Invocation::new(Instant::now()))
+        .run("git_status", Invocation::new(Instant::now()))
         .unwrap_or_else(|err| panic!("{err}"));
     let (seq, at, glob) = one_read(editor);
     assert_eq!(glob, None);
@@ -117,25 +107,8 @@ fn opened(editor: &mut Editor, status: Status) {
 }
 
 #[test]
-fn commands_are_absent_with_the_experiment_off() {
-    let mut editor = editor();
-    assert_eq!(
-        editor.run("exp_git_status", Invocation::new(Instant::now())),
-        Err(EditorError::ExperimentOff(GIT.to_owned()))
-    );
-    for line in ["exp_git_add *.md", "exp_git_unstage *.md"] {
-        assert_eq!(
-            editor.run_typed(line, Instant::now()),
-            Err(EditorError::ExperimentOff(GIT.to_owned())),
-            "{line}"
-        );
-    }
-    assert_eq!(reads(&mut editor), Vec::new());
-}
-
-#[test]
 fn rows_go_conflicted_staged_unstaged_untracked_with_the_hints() {
-    let mut editor = on(false);
+    let mut editor = editor();
     opened(&mut editor, status());
     assert_eq!(
         rows(&editor),
@@ -157,13 +130,13 @@ fn rows_go_conflicted_staged_unstaged_untracked_with_the_hints() {
 
 #[test]
 fn a_clean_tree_or_no_repository_opens_no_picker_and_old_answers_are_dropped() {
-    let mut editor = on(false);
+    let mut editor = editor();
     editor
-        .run("exp_git_status", Invocation::new(Instant::now()))
+        .run("git_status", Invocation::new(Instant::now()))
         .unwrap_or_else(|err| panic!("{err}"));
     let first = reads(&mut editor)[0].0;
     editor
-        .run("exp_git_status", Invocation::new(Instant::now()))
+        .run("git_status", Invocation::new(Instant::now()))
         .unwrap_or_else(|err| panic!("{err}"));
     let second = reads(&mut editor)[0].0;
     assert!(!editor.git_status_result(first, Ok(Some((repo(), status())))));
@@ -171,7 +144,7 @@ fn a_clean_tree_or_no_repository_opens_no_picker_and_old_answers_are_dropped() {
     assert!(editor.picker().is_none());
     assert_eq!(editor.message(), Some("no changes"));
     editor
-        .run("exp_git_status", Invocation::new(Instant::now()))
+        .run("git_status", Invocation::new(Instant::now()))
         .unwrap_or_else(|err| panic!("{err}"));
     let seq = reads(&mut editor)[0].0;
     assert!(editor.git_status_result(seq, Ok(None)));
@@ -180,7 +153,7 @@ fn a_clean_tree_or_no_repository_opens_no_picker_and_old_answers_are_dropped() {
 
 #[test]
 fn ret_opens_marked_rows_as_tabs_and_a_deleted_file_says_so() {
-    let mut editor = on(false);
+    let mut editor = editor();
     opened(&mut editor, status());
     keys(&mut editor, "down down down");
     keys(&mut editor, "ret");
@@ -209,7 +182,7 @@ fn ret_opens_marked_rows_as_tabs_and_a_deleted_file_says_so() {
 
 #[test]
 fn a_s_and_a_u_send_the_selected_or_marked_files() {
-    let mut editor = on(false);
+    let mut editor = editor();
     opened(&mut editor, status());
     keys(&mut editor, "down A-s");
     assert_eq!(writes(&mut editor), [(true, false, vec![file("a.rs")])]);
@@ -241,7 +214,7 @@ fn a_s_and_a_u_send_the_selected_or_marked_files() {
 
 #[test]
 fn an_open_modified_document_stages_its_shown_text() {
-    let mut editor = on(false);
+    let mut editor = editor();
     editor.open_file(
         PathBuf::from("/w/src/b.rs"),
         FileText::new(Rope::from_str("disk\n")),
@@ -259,7 +232,7 @@ fn an_open_modified_document_stages_its_shown_text() {
 
 #[test]
 fn a_write_says_how_it_went_and_reads_the_status_again_keeping_marks() {
-    let mut editor = on(false);
+    let mut editor = editor();
     opened(&mut editor, status());
     keys(&mut editor, "down tab tab");
     editor.take_requests();
@@ -334,7 +307,7 @@ fn diff_asked(editor: &mut Editor) -> Option<(u64, PathBuf, Option<PathBuf>, boo
 
 #[test]
 fn the_preview_is_the_staged_or_work_tree_diff_or_the_untracked_file() {
-    let mut editor = on(false);
+    let mut editor = editor();
     opened(&mut editor, status());
     editor.set_picker_room(10, Some(9));
     assert_eq!(
@@ -390,7 +363,7 @@ fn the_preview_is_the_staged_or_work_tree_diff_or_the_untracked_file() {
 
 #[test]
 fn space_dot_reads_the_status_again_and_keeps_query_and_marks() {
-    let mut editor = on(false);
+    let mut editor = editor();
     opened(&mut editor, status());
     keys(&mut editor, "down tab esc");
     keys(&mut editor, "space .");
@@ -412,8 +385,8 @@ fn space_dot_reads_the_status_again_and_keeps_query_and_marks() {
 }
 
 #[test]
-fn opening_with_git_diff_on_shows_the_changes_in_the_view() {
-    let mut editor = on(true);
+fn opening_shows_the_changes_in_the_view() {
+    let mut editor = editor();
     opened(&mut editor, status());
     keys(&mut editor, "down ret");
     editor.take_requests();
@@ -428,9 +401,9 @@ fn opening_with_git_diff_on_shows_the_changes_in_the_view() {
 
 #[test]
 fn glob_commands_read_the_matching_files_then_write_them() {
-    let mut editor = on(false);
+    let mut editor = editor();
     editor
-        .run_typed("exp_git_add **/*.md", Instant::now())
+        .run_typed("git-add **/*.md", Instant::now())
         .unwrap_or_else(|err| panic!("{err}"));
     let (seq, _, glob) = one_read(&mut editor);
     assert_eq!(glob.as_deref(), Some("**/*.md"));
@@ -447,13 +420,13 @@ fn glob_commands_read_the_matching_files_then_write_them() {
         [(false, false, vec![file("b.md"), file("docs/a.md")])]
     );
     editor
-        .run_typed("exp_git_unstage **/*.md", Instant::now())
+        .run_typed("git-unstage **/*.md", Instant::now())
         .unwrap_or_else(|err| panic!("{err}"));
     let seq = reads(&mut editor)[0].0;
     assert!(editor.git_status_result(seq, Ok(Some((repo(), matched)))));
     assert_eq!(writes(&mut editor), [(false, true, vec![file("b.md")])]);
     editor
-        .run_typed("exp_git_unstage docs/*", Instant::now())
+        .run_typed("git-unstage docs/*", Instant::now())
         .unwrap_or_else(|err| panic!("{err}"));
     let seq = reads(&mut editor)[0].0;
     let untracked = Status {
@@ -463,16 +436,16 @@ fn glob_commands_read_the_matching_files_then_write_them() {
     assert!(editor.git_status_result(seq, Ok(Some((repo(), untracked)))));
     assert_eq!(editor.message(), Some("no staged file matches docs/*"));
     editor
-        .run_typed("exp_git_add *.txt", Instant::now())
+        .run_typed("git-add *.txt", Instant::now())
         .unwrap_or_else(|err| panic!("{err}"));
     let seq = reads(&mut editor)[0].0;
     assert!(editor.git_status_result(seq, Ok(Some((repo(), Status::default())))));
     assert_eq!(editor.message(), Some("no changed file matches *.txt"));
     assert!(editor.picker().is_none());
     assert_eq!(
-        editor.run_typed("exp_git_add", Instant::now()),
+        editor.run_typed("git-add", Instant::now()),
         Err(EditorError::MissingArgument {
-            command: "exp_git_add".to_owned(),
+            command: "git-add".to_owned(),
             what: "glob"
         })
     );

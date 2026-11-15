@@ -3,13 +3,13 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use glyph_config::keymap::{self, KeymapFile};
-use glyph_config::{Experiments, KeyCode, KeySequence, Languages};
+use glyph_config::{KeyCode, KeySequence, Languages};
 use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
 use glyph_editor::DockSide;
 use glyph_editor::{
-    Base, Block, BlockSource, Changes, Editor, FileText, GIT_DIFF, HIT_CAP, Hunk, KeyPress, Keymap,
-    Mode, ObjectId, Place, RecentProjects, Repo, Request, Side, ViewId,
+    Base, Block, BlockSource, Changes, Editor, FileText, HIT_CAP, Hunk, KeyPress, Keymap, Mode,
+    ObjectId, Place, RecentProjects, Repo, Request, Side, ViewId,
 };
 use glyph_render::{ImageId, Quad, Rect, Rgba, Scene, Shape, ShapedLine, TextSettings, TextSystem};
 use glyph_ui::{
@@ -54,14 +54,10 @@ impl Case {
         Self::open(editor, text, path, size, theme)
     }
 
-    /// As `new` with `git_diff` on, so the document asks for its
-    /// repository.
+    /// As `new` with a path, so the document asks for its repository.
     pub(crate) fn git(text: &str, path: &str, theme: Theme) -> Self {
         let mut editor = Editor::with_builtin_commands();
         editor.set_languages(without_servers());
-        let mut experiments = Experiments::default();
-        assert!(experiments.set(GIT_DIFF, true));
-        editor.set_experiments(experiments);
         Self::open(editor, text, Some(path), SIZE, theme)
     }
 
@@ -240,12 +236,8 @@ impl Case {
         self
     }
 
-    /// Turns `git_diff` on and gives the focused document `hunks` as its
-    /// git changes.
+    /// Gives the focused document `hunks` as its git changes.
     pub(crate) fn hunks(mut self, hunks: Vec<Hunk>) -> Self {
-        let mut experiments = Experiments::default();
-        assert!(experiments.set(GIT_DIFF, true));
-        self.editor.set_experiments(experiments);
         let document = self.editor.focused_view().document();
         let version = self.editor.focused_document().version();
         let changes = Changes {

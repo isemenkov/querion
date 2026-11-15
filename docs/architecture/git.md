@@ -12,21 +12,20 @@ commands to go to, select and revert hunks since change
 [062](../plans/changes/062-hunk-commands.md) ([Hunk
 commands](#hunk-commands)), and to stage and unstage them since change
 [066](../plans/changes/066-stage-hunks.md) ([Staging](#staging)), the
-first write to a repository. All of it is the experiment
-`git_diff` ([config.md](config.md#experimental-features)): off by
-default, and off no `git` process runs and no directory is watched.
+first write to a repository.
 Change [058](../plans/changes/058-commit-graph-layout.md) adds the
 pure part of the upcoming git log: reading `git log` and laying out the
 commit graph ([Log and graph](#log-and-graph)). Change
-[067](../plans/changes/067-git-status-picker.md) starts the experiment
-`git`, the repository workflow, with the status picker ([Status
-picker](#status-picker)); its jobs run whether `git_diff` is on or
-not. Change [068](../plans/changes/068-git-commit.md) adds commit and
+[067](../plans/changes/067-git-status-picker.md) starts the repository
+workflow with the status picker ([Status picker](#status-picker)).
+Change [068](../plans/changes/068-git-commit.md) adds commit and
 amend ([Commit](#commit)), change [070](../plans/changes/070-git-branches.md)
 switching and creating branches and the branch in the status line
-([Branches](#branches)): with `git` on and `git_diff` off, documents
-are discovered and their repositories watched and refreshed for the
-branch alone, no base read.
+([Branches](#branches)). These were the experiments `git_diff`, `git`
+and `git_log` until change
+[112](../plans/changes/112-git-explorer-symbols-core.md) made them core:
+every opened file's repository is found, read and watched, and a
+missing `git` binary is one message.
 
 ## Layers
 
@@ -102,8 +101,7 @@ refresh is lost (logged at `warn`).
 - `--filters` applies the conversion of a checkout (end of line,
   `ident`, smudge filters), so a CRLF work tree file is not one big
   change.
-- **Git log** (change [059](../plans/changes/059-git-log-view.md),
-  experiment `git_log`), run in the repository root: discovery of the
+- **Git log** (change [059](../plans/changes/059-git-log-view.md)), run in the repository root: discovery of the
   focused document's path, else of the working directory
   (`discover_in`); `REFS_ARGS` (`git for-each-ref` over
   `refs/heads`, `refs/remotes`, `refs/tags`, fields split by `%1f`:
@@ -200,28 +198,31 @@ Nothing draws them yet.
 
 ### Hunk commands
 
-Change 062, in `git_diff.rs`, `Scope::Text`, no default key. Each works
+Change 062, in `git_diff.rs`, `Scope::Text`; `] g` / `[ g` go to the
+next / previous change and `] G` / `[ G` to the last / first (change
+[112](../plans/changes/112-git-explorer-symbols-core.md), as Helix), the
+rest have no default key. Each works
 on the hunks as they stand, moved through edits when a diff is in
 flight; without `Changes` (no base, untracked, not text) each shows
 `not a git file`.
 
 - **Start of a hunk**: the start of its first current line; for a
   deletion the line after it, the last line when it is at the end.
-- **`exp_git_diff_next_hunk` / `exp_git_diff_prev_hunk`**: each range
+- **`goto_next_change` / `goto_prev_change`**: each range
   moves to the first hunk start after its cursor / the last one before
   it, `count` hunks on, stopping at the last there is; no wrap. A
   motion: normal mode puts the block there, select mode extends. One
   jump list entry, as `goto_line`. No range moved: `no next change` /
   `no previous change`.
-- **`exp_git_diff_first_hunk` / `exp_git_diff_last_hunk`**: every range
+- **`goto_first_change` / `goto_last_change`**: every range
   to the first / last hunk start, as a motion and a jump; none:
   `no changes`.
-- **`exp_git_diff_select_hunk`**: each range is replaced by one range a
+- **`git_select_hunk`**: each range is replaced by one range a
   hunk it touches (`Changes::hunks_in` over its lines; a range ending
   right after a line break ends on its line), forward over the hunk's
   whole lines, break included. A range touching only deletions stays.
   None touched: `no change here`.
-- **`exp_git_diff_revert_hunk`**: for each hunk the ranges touch, a
+- **`git_revert_hunk`**: for each hunk the ranges touch, a
   hunk not `Staged` with an index side gets the lines of every
   `unstaged` hunk in its block replaced by their index lines (`git
   restore -p`, staged work kept); a `Staged` hunk, or any without an
@@ -238,7 +239,7 @@ index entry is pointed at a new blob holding the text to stage, not
 patched (`git apply --cached`), so no patch context can drift and any
 number of hunks is one blob. `Scope::Text`, no default key.
 
-- **`exp_git_diff_stage_hunk`**: the new index text is the index text
+- **`git_stage_hunk`**: the new index text is the index text
   with the lines of every `unstaged` hunk in the block of a hunk the
   ranges touch as the document has them, saved or not; the file on
   disk is not written. Without an index side (a file removed from the index)
@@ -246,7 +247,7 @@ number of hunks is one blob. `Scope::Text`, no default key.
   changes` once written (`1 change`); none of them with unstaged lines:
   `nothing to stage`; an index side that is not text: `cannot stage:
   the staged file is not text`.
-- **`exp_git_diff_unstage_hunk`**: the index text with each region of
+- **`git_unstage_hunk`**: the index text with each region of
   `Changes::staged` (the index against `HEAD`, kept from the diff and
   not moved by edits) in the `HEAD` block of a hunk the ranges touch
   put back as `HEAD` has them. `unstaged N changes`, or `nothing to
@@ -275,8 +276,9 @@ number of hunks is one blob. `Scope::Text`, no default key.
 
 ### Status picker
 
-Change [067](../plans/changes/067-git-status-picker.md), experiment
-`git`. `exp_git_status` (`Scope::Global`, no default key) reads the
+Change [067](../plans/changes/067-git-status-picker.md).
+`git_status` (`Scope::Global`, `space g` since change
+[112](../plans/changes/112-git-explorer-symbols-core.md)) reads the
 status of the repository of the focused document, else of the working
 directory (`Request::GitStatus { seq, at, glob }`, a blocking job), and
 opens `PickerKind::GitStatus { root }` over its rows; outside a
@@ -301,8 +303,8 @@ changes` and opens nothing. Only the newest read's answer
   removed from the index and untracked (`git rm --cached`) is one row,
   `D?`.
 - **Open** (`ret`, `C-v`, `C-s`, as files): a file gone from the work
-  tree is not opened (`deleted in the work tree`). With `git_diff` on,
-  the views opened show the file's changes (`exp_git_diff_toggle` on),
+  tree is not opened (`deleted in the work tree`). The views opened
+  show the file's changes (`git_diff_toggle` on),
   once the document arrives.
 - **Stage** (`A-s`) and **unstage** (`A-u`) apply to the marked rows,
   else the selected one; `A-a A-s` stages every row shown. The picker
@@ -335,7 +337,7 @@ changes` and opens nothing. Only the newest read's answer
 - **Resume and history**: `space .` reads the status again, the kept
   rows shown until it answers, and puts back query, selection and
   marks by path; queries are kept as `git-status`.
-- **By glob**: `:exp_git_add <glob>` and `:exp_git_unstage <glob>` read
+- **By glob**: `:git-add <glob>` and `:git-unstage <glob>` read
   `git status … -- ':(glob)<glob>'` in the root (`*` within a
   directory, `**` across) with `GIT_LITERAL_PATHSPECS=0`
   (`GLOB_ENV`; literal pathspecs take the magic as part of the path),
@@ -345,10 +347,10 @@ changes` and opens nothing. Only the newest read's answer
 
 ### Commit
 
-Change [068](../plans/changes/068-git-commit.md), experiment `git`;
+Change [068](../plans/changes/068-git-commit.md);
 `git_commit.rs` in `glyph-git` (args, parsing, the template),
 `glyph-editor` (commands, the message document) and the binary (jobs).
-`exp_git_commit` and `exp_git_commit_amend` (`Scope::Global`, no
+`git_commit` and `git_commit_amend` (`Scope::Global`, no
 default key) ask for the message document of the focused document's
 repository, else the working directory's
 (`Request::GitCommitMessage { seq, at, amend, open }`, a blocking
@@ -406,14 +408,14 @@ job; only the newest answer, `Editor::git_commit_message`, is taken).
 
 ### Push, pull and fetch
 
-Change [069](../plans/changes/069-git-sync.md), experiment `git`;
+Change [069](../plans/changes/069-git-sync.md);
 `sync.rs` in `glyph-git` (args, stderr parsing, prompt kinds),
 `git_sync.rs` in `glyph-editor` (commands, questions, the remotes
 picker) and in the binary (jobs), `askpass.rs` in the binary.
-`exp_git_push`, `exp_git_pull`, `exp_git_fetch` (`Scope::Global`, no
+`git_push`, `git_pull`, `git_fetch` (`Scope::Global`, no
 default key) ask for `Request::GitSync { job, command, at, remote,
 modified }` in the focused document's repository, else the working
-directory's; the message says `<cmd>…`. `exp_git_cancel` stops every
+directory's; the message says `<cmd>…`. `git_cancel` stops every
 running sync (`nothing to cancel` without one).
 
 - **One per repository**: a second sync of a repository while one runs
@@ -456,7 +458,7 @@ running sync (`nothing to cancel` without one).
   100 ms. A failure says `<cmd> failed: <line>`: the first `fatal:`,
   `error:` or `!` line with that prefix cut, else the first line that
   is no progress, `hint:` or `remote:`; all lines are logged at `warn`.
-- **Cancel**: `exp_git_cancel`, or `C-c` in a question, marks the job
+- **Cancel**: `git_cancel`, or `C-c` in a question, marks the job
   cancelled and kills its process group (git, ssh and a waiting
   helper); it ends `<cmd> cancelled`. A job cancelled before its git
   starts runs none.
@@ -507,10 +509,10 @@ credentials prompt nothing. When git or ssh still asks, Glyph answers:
 
 ### Branches
 
-Change [070](../plans/changes/070-git-branches.md), experiment `git`;
+Change [070](../plans/changes/070-git-branches.md);
 `branch.rs` in `glyph-git`, `git_branch.rs` in `glyph-editor`
 (commands, the switch picker, the head of each document) and in the
-binary (jobs). `exp_git_switch` and `exp_git_branch_create`
+binary (jobs). `git_switch` and `git_branch_create`
 (`Scope::Global`, no default key) work in the focused document's
 repository, else the working directory's. The jobs run `git` without
 a time limit, `git switch` with `WRITE_ENV` (it takes `index.lock`).
@@ -553,25 +555,25 @@ a time limit, `git switch` with `WRITE_ENV` (it takes `index.lock`).
   bases and heads and the git log are read again and the files checked
   against the disk, so files of the other branch reload and files gone
   show `deleted on disk` ([files.md](files.md#changes-on-disk)).
-- **Head**: each refresh of a repository with `git` on also runs
+- **Head**: each refresh of a repository also runs
   `symbolic-ref --quiet --short HEAD` and `rev-parse --verify --quiet
   --short=7 HEAD`: a branch with a commit is `Head::Branch`, a branch
   without one `Head::Unborn`, a commit without a branch
   `Head::Detached`. `Editor::set_git_head` keeps the newest refresh's
   per document; `Editor::git_head_label` gives the status line's text
-  ([ui.md](ui.md#component-trait), `StatusBar`) while `git` is on.
+  ([ui.md](ui.md#component-trait), `StatusBar`).
 
 ### Conflicts
 
-Change [071](../plans/changes/071-git-conflicts.md), experiment `git`;
+Change [071](../plans/changes/071-git-conflicts.md);
 `operation.rs` in `glyph-git` (operation state, continue and abort
 lines), `git_conflict.rs` in `glyph-editor` (parser, commands, resolve
 on save) and in the binary (continue and abort jobs). Starting a merge
 or rebase is not in Glyph: the conflicts come from outside.
 
-- **Unmerged files and operation**: each refresh of a repository with
-  `git` on also runs `CONFLICTED_ARGS` (`diff --name-only
-  --diff-filter=U -z`) and reads the git dir: `rebase-merge/` (step
+- **Unmerged files and operation**: each refresh of a repository also
+  runs `CONFLICTED_ARGS` (`diff --name-only --diff-filter=U -z`) and
+  reads the git dir: `rebase-merge/` (step
   from `msgnum` / `end`) or `rebase-apply/` without `applying` (step
   from `next` / `last`; `applying` is `git am`) is a rebase, else
   `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`
@@ -593,9 +595,9 @@ or rebase is not in Glyph: the conflicts come from outside.
   those on drawn lines.
 - **Commands** (`Scope::Text`, no default keys), on the conflicts the
   selections touch, parsed from the text at the time:
-  `exp_git_conflict_next` and `_prev` (count, jump list, as the hunk
+  `git_conflict_next` and `_prev` (count, jump list, as the hunk
   motions; `no next conflict`, `no previous conflict`);
-  `exp_git_conflict_ours`, `_theirs`, `_base`, `_both` (ours, then
+  `git_conflict_ours`, `_theirs`, `_base`, `_both` (ours, then
   theirs), `_both_reverse` (theirs, then ours): each conflict, marker
   lines included, is replaced by the kept lines in one transaction and
   the kept lines selected (an empty side leaves a cursor), message
@@ -609,7 +611,7 @@ or rebase is not in Glyph: the conflicts come from outside.
   add` of the path, 067's job): `<name> resolved`, or `cannot mark
   <name> resolved: <line>`; then bases and an open status picker are
   read again. Markers left: `<name>: N conflicts left`, nothing staged.
-- **Continue** (`exp_git_continue`, `Request::GitOperation { step:
+- **Continue** (`git_continue`, `Request::GitOperation { step:
   Continue, at, modified }`): refusals as for branches (not a
   repository, a sync running); nothing stopped `no merge, rebase,
   cherry-pick or revert in progress`; a conflicted file left `resolve
@@ -621,7 +623,7 @@ or rebase is not in Glyph: the conflicts come from outside.
   no rebase left `rebase finished`; conflicted files `rebase stopped: N
   conflicted files`; else (an `edit` step, an error) `rebase stopped:
   <line>`, stderr logged at `warn`.
-- **Abort** (`exp_git_abort`): `CheckAbort` refuses a modified document
+- **Abort** (`git_abort`): `CheckAbort` refuses a modified document
   in the repository (`save or close modified files first`), else the
   prompt `abort the <merge>? (y/n)` (`PromptKind::GitAbort`: `y`
   aborts, any other key says `not aborted`); then `Abort`, checked
@@ -637,7 +639,7 @@ or rebase is not in Glyph: the conflicts come from outside.
 ### Inline changes
 
 Change [065](../plans/changes/065-inline-changes.md), in
-`git_diff.rs`. **`exp_git_diff_toggle`** (`Scope::Text`, no default
+`git_diff.rs`. **`git_diff_toggle`** (`Scope::Text`, no default
 key, `Editor::toggle_changes(view)`) shows or hides the changes of
 the focused view's document in that view: `changes shown` /
 `changes hidden`, `not a git file` without `Changes`. The state is
@@ -697,8 +699,8 @@ hunk take well under a millisecond.
 One inotify instance (`rustix::fs::inotify`), read as `smol::Async` on
 the worker executor, no thread of its own. The watcher is generic
 (directories in, debounced changed paths per key out). Per repository
-with an open document, and for the open git log's repository (also
-with `git_diff` off; a change there refreshes the log), it watches the git dir (`HEAD`, `index`,
+with an open document, and for the open git log's repository (a change
+there refreshes the log), it watches the git dir (`HEAD`, `index`,
 `MERGE_HEAD` and the other operation files), the common dir when it
 differs (`packed-refs`) and every directory under `refs/`, a watch
 added for each directory made later. Changes to `*.lock`, `objects`
@@ -865,7 +867,7 @@ fit (175 MiB before).
   with it.
 - Conflict markers are taken at git's default size, 7; a
   `conflict-marker-size` attribute is not read.
-- `exp_git_continue` of a cherry-pick or revert of several commits
+- `git_continue` of a cherry-pick or revert of several commits
   commits the stopped one; the rest of the sequence needs `git
   cherry-pick --continue` from a terminal.
 - A line diff over lines that repeat for more than 128 lines can place

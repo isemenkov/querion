@@ -14,7 +14,7 @@ use crate::cursor;
 use crate::document::{Document, DocumentId};
 use crate::editor::Editor;
 use crate::error::EditorError;
-use crate::git_status::{GIT, StageFile, StatusAt};
+use crate::git_status::{StageFile, StatusAt};
 use crate::jump::jumping;
 use crate::mode::Mode;
 use crate::prompt::{Prompt, PromptKind};
@@ -22,57 +22,57 @@ use crate::request::Request;
 
 pub(crate) const BUILTIN: [Command; 9] = [
     Command {
-        name: "exp_git_conflict_next",
+        name: "git_conflict_next",
         doc: "Move each cursor to the start of the next merge conflict, or count conflicts on.",
-        run: exp_git_conflict_next,
+        run: git_conflict_next,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_conflict_prev",
+        name: "git_conflict_prev",
         doc: "Move each cursor to the start of the previous merge conflict, or count conflicts back.",
-        run: exp_git_conflict_prev,
+        run: git_conflict_prev,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_conflict_ours",
+        name: "git_conflict_ours",
         doc: "Resolve the conflicts the selections touch with our side.",
-        run: exp_git_conflict_ours,
+        run: git_conflict_ours,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_conflict_theirs",
+        name: "git_conflict_theirs",
         doc: "Resolve the conflicts the selections touch with their side.",
-        run: exp_git_conflict_theirs,
+        run: git_conflict_theirs,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_conflict_base",
+        name: "git_conflict_base",
         doc: "Resolve the conflicts the selections touch with the common base.",
-        run: exp_git_conflict_base,
+        run: git_conflict_base,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_conflict_both",
+        name: "git_conflict_both",
         doc: "Resolve the conflicts the selections touch with our side, then theirs.",
-        run: exp_git_conflict_both,
+        run: git_conflict_both,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_conflict_both_reverse",
+        name: "git_conflict_both_reverse",
         doc: "Resolve the conflicts the selections touch with their side, then ours.",
-        run: exp_git_conflict_both_reverse,
+        run: git_conflict_both_reverse,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_continue",
+        name: "git_continue",
         doc: "Continue the merge, rebase, cherry-pick or revert once its conflicts are resolved.",
-        run: exp_git_continue,
+        run: git_continue,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_git_abort",
+        name: "git_abort",
         doc: "Abort the merge, rebase, cherry-pick or revert, after asking.",
-        run: exp_git_abort,
+        run: git_abort,
         scope: Scope::Global,
     },
 ];
@@ -385,25 +385,19 @@ impl Editor {
         }
     }
 
-    /// The conflicts the document shows: none with `git` off.
+    /// The conflicts the document shows.
     #[must_use]
     pub fn git_conflicts(&self, document: DocumentId) -> &[Conflict] {
-        if !self.experiment(GIT) {
-            return &[];
-        }
         self.documents
             .get(&document)
             .map_or(&[], Document::git_conflicts)
     }
 
     /// What the status line shows of the operation stopped in the
-    /// document's repository, with `git` on: `MERGING`, `REBASING 2/5`,
+    /// document's repository: `MERGING`, `REBASING 2/5`,
     /// `CHERRY-PICKING`, `REVERTING`.
     #[must_use]
     pub fn git_operation_label(&self, document: DocumentId) -> Option<String> {
-        if !self.experiment(GIT) {
-            return None;
-        }
         Some(self.documents.get(&document)?.git_operation()?.label())
     }
 
@@ -411,9 +405,6 @@ impl Editor {
     /// left is staged as resolved; with markers left the message says how
     /// many.
     pub fn conflict_saved(&mut self, document: DocumentId) {
-        if !self.experiment(GIT) {
-            return;
-        }
         let Some(doc) = self.documents.get_mut(&document) else {
             return;
         };
@@ -557,7 +548,7 @@ fn goto_conflict(
     ctx.set_selection(selection)
 }
 
-fn exp_git_conflict_next(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_conflict_next(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let count = ctx.count();
     jumping(ctx, |ctx| {
         goto_conflict(ctx, "no next conflict", |starts, pos| {
@@ -567,7 +558,7 @@ fn exp_git_conflict_next(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     })
 }
 
-fn exp_git_conflict_prev(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_conflict_prev(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let count = ctx.count();
     jumping(ctx, |ctx| {
         goto_conflict(ctx, "no previous conflict", |starts, pos| {
@@ -674,28 +665,28 @@ fn resolve(ctx: &mut Context<'_>, take: Take) -> Result<(), EditorError> {
     Ok(())
 }
 
-fn exp_git_conflict_ours(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_conflict_ours(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     resolve(ctx, Take::Ours)
 }
 
-fn exp_git_conflict_theirs(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_conflict_theirs(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     resolve(ctx, Take::Theirs)
 }
 
-fn exp_git_conflict_base(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_conflict_base(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     resolve(ctx, Take::Base)
 }
 
-fn exp_git_conflict_both(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_conflict_both(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     resolve(ctx, Take::Both)
 }
 
-fn exp_git_conflict_both_reverse(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_conflict_both_reverse(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     resolve(ctx, Take::BothReverse)
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_continue(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_continue(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let editor = ctx.editor_mut();
     let at = editor.status_at();
     editor.git_operation(OperationStep::Continue, at);
@@ -703,7 +694,7 @@ fn exp_git_continue(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_abort(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_abort(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let editor = ctx.editor_mut();
     let at = editor.status_at();
     editor.git_operation(OperationStep::CheckAbort, at);

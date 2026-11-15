@@ -160,8 +160,8 @@ struct Key {
     document: DocumentId,
     version: u64,
     hits: Option<u64>,
-    conflicts: Option<u64>,
-    changes: Option<u64>,
+    conflicts: u64,
+    changes: u64,
     blocks: u64,
     total: usize,
     track: u32,
@@ -186,8 +186,7 @@ impl TickCache {
             .retain(|(view, _, _)| views.contains(view));
     }
 
-    /// Calls `f` with the view's ticks for these inputs; `diff` draws
-    /// the document's git changes, `conflicts` its merge conflicts.
+    /// Calls `f` with the view's ticks for these inputs.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn with(
         &self,
@@ -195,7 +194,6 @@ impl TickCache {
         id: DocumentId,
         document: &Document,
         hits: Option<&Hits>,
-        (diff, conflicts): (bool, bool),
         rows: &RowMap,
         total: usize,
         track: u32,
@@ -205,8 +203,8 @@ impl TickCache {
             document: id,
             version: document.version(),
             hits: hits.map(Hits::serial),
-            conflicts: conflicts.then(|| document.git_conflicts_serial()),
-            changes: diff.then(|| document.git_changes_serial()),
+            conflicts: document.git_conflicts_serial(),
+            changes: document.git_changes_serial(),
             blocks: rows.generation(),
             total,
             track,
@@ -224,14 +222,9 @@ impl TickCache {
                 document.diagnostics(),
                 hits.map_or(&[], Hits::ranges),
                 (
-                    if conflicts {
-                        document.git_conflicts()
-                    } else {
-                        &[]
-                    },
+                    document.git_conflicts(),
                     document
                         .git_changes()
-                        .filter(|_| diff)
                         .map_or(&[], |changes| changes.hunks.as_slice()),
                 ),
             ));
@@ -253,7 +246,7 @@ pub(crate) fn draw(
     view: ViewId,
     id: DocumentId,
     document: &Document,
-    (hits, diff, conflicts): (Option<&Hits>, bool, bool),
+    hits: Option<&Hits>,
     (rows, top): (usize, usize),
     map: &RowMap,
     focused: bool,
@@ -271,29 +264,18 @@ pub(crate) fn draw(
     let track = text.height.max(0.0).floor() as u32;
     let theme: &Theme = frame.theme;
     let hits = hits.filter(|hits| !hits.provisional());
-    let shown = (diff, conflicts);
-    cache.with(
-        view,
-        id,
-        document,
-        hits,
-        shown,
-        map,
-        total,
-        track,
-        |ticks| {
-            for &(row, height, tick) in ticks {
-                let color = match tick {
-                    Tick::Diagnostic(severity) => theme.severity(severity),
-                    Tick::Hit => theme.scrollbar_hit,
-                    Tick::Conflict => theme.conflict,
-                    Tick::Diff(kind) => theme.diff(kind),
-                };
-                let rect = Rect::new(x, text.y + row as f32, WIDTH, height as f32);
-                push_clipped(quads, rect, color, text);
-            }
-        },
-    );
+    cache.with(view, id, document, hits, map, total, track, |ticks| {
+        for &(row, height, tick) in ticks {
+            let color = match tick {
+                Tick::Diagnostic(severity) => theme.severity(severity),
+                Tick::Hit => theme.scrollbar_hit,
+                Tick::Conflict => theme.conflict,
+                Tick::Diff(kind) => theme.diff(kind),
+            };
+            let rect = Rect::new(x, text.y + row as f32, WIDTH, height as f32);
+            push_clipped(quads, rect, color, text);
+        }
+    });
     let color = if focused {
         theme.scrollbar_focused
     } else {
@@ -543,14 +525,13 @@ mod tests {
             .unwrap_or_else(|err| panic!("{err}"));
         let view = editor.focused();
         let cache = TickCache::default();
-        let build_diff = |editor: &Editor, total, track, diff| {
+        let build = |editor: &Editor, total, track| {
             let document = editor.document(id).unwrap_or_else(|err| panic!("{err}"));
             cache.with(
                 view,
                 id,
                 document,
                 None,
-                (diff, false),
                 &RowMap::default(),
                 total,
                 track,
@@ -558,7 +539,6 @@ mod tests {
             );
             cache.builds.get()
         };
-        let build = |editor: &Editor, total, track| build_diff(editor, total, track, false);
         assert_eq!(build(&editor, 101, 100), 1);
         assert_eq!(build(&editor, 101, 100), 1);
         assert_eq!(build(&editor, 101, 90), 2);
@@ -570,8 +550,7 @@ mod tests {
         assert_eq!(build(&editor, 110, 90), 4);
         cache.keep(&[]);
         assert_eq!(build(&editor, 110, 90), 5);
-        assert_eq!(build_diff(&editor, 110, 90, true), 6);
-        assert_eq!(build_diff(&editor, 110, 90, true), 6);
+        assert_eq!(build(&editor, 110, 90), 5);
         let version = editor
             .document(id)
             .unwrap_or_else(|err| panic!("{err}"))
@@ -583,7 +562,7 @@ mod tests {
             version,
         };
         assert!(editor.set_git_changes(id, version, 0, Some(changes)));
-        assert_eq!(build_diff(&editor, 110, 90, true), 7);
-        assert_eq!(build(&editor, 110, 90), 8);
+        assert_eq!(build(&editor, 110, 90), 6);
+        assert_eq!(build(&editor, 110, 90), 6);
     }
 }

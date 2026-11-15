@@ -74,8 +74,7 @@ impl Diffs {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use glyph_config::Experiments;
-    use glyph_editor::{Editor, GIT_DIFF, HunkKind, ObjectId, Repo, Request, Side};
+    use glyph_editor::{Editor, HunkKind, ObjectId, Repo, Request, Side};
 
     use super::*;
 
@@ -119,9 +118,6 @@ mod tests {
     #[test]
     fn the_editor_takes_the_changes() {
         let mut editor = Editor::with_builtin_commands();
-        let mut experiments = Experiments::default();
-        assert!(experiments.set(GIT_DIFF, true));
-        editor.set_experiments(experiments);
         let path = PathBuf::from("/r/a.rs");
         let document = editor.open_document(Rope::from_str("b\n"), Some(path.clone()));
         let repo = Repo {

@@ -702,35 +702,32 @@ impl Query {
     }
 }
 
-/// The experiment the symbol pickers belong to.
-pub const SYMBOLS: &str = "symbols";
-
 /// The pause in typing before the workspace picker asks again.
 pub const WORKSPACE_PAUSE: Duration = Duration::from_millis(60);
 
 pub(crate) const BUILTIN: [Command; 2] = [
     Command {
-        name: "exp_symbols",
+        name: "symbol_picker",
         doc: "Pick from the focused file's symbols, shown as its outline; the view shows the selected one.",
-        run: exp_symbols,
+        run: symbol_picker,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_symbols_workspace",
+        name: "workspace_symbol_picker",
         doc: "Search the symbols of the workspace through the focused file's language server.",
-        run: exp_symbols_workspace,
+        run: workspace_symbol_picker,
         scope: Scope::Text,
     },
 ];
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_symbols(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn symbol_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().open_outline(None, "", 0);
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_symbols_workspace(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn workspace_symbol_picker(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().open_workspace_symbols("", 0);
     Ok(())
 }

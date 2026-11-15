@@ -10,7 +10,7 @@ use crate::git_hunks::{diffed, git_on, hunk_editor};
 const HEAD: &str = "a\nb\nc\nd\ne\nf\ng\n";
 
 fn toggle(editor: &mut Editor) {
-    run(editor, "exp_git_diff_toggle", 1, Instant::now());
+    run(editor, "git_diff_toggle", 1, Instant::now());
 }
 
 fn shown(head: &str, text: &str) -> Editor {

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::common::{case, parse, run, setup, state};
+use crate::common::{case, parse, run, setup, state, taken};
 use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_core::grapheme::is_grapheme_boundary;
 use glyph_core::{ChangeSet, Edit, Revision, Rope, Selection};
@@ -114,7 +114,7 @@ fn read_only_refuses_edits_and_keeps_text_and_version() {
         assert_eq!(editor.redo(view), refused_bool);
         assert_eq!(editor.focused_document().text(), "ab\n");
         assert_eq!(version(&editor), 0);
-        assert_eq!(editor.take_requests(), Vec::new());
+        assert_eq!(taken(&mut editor), Vec::new());
     }
 }
 
@@ -164,7 +164,7 @@ fn a_save_of_an_older_revision_reads_modified_after_later_edits() {
     let now = Instant::now();
     assert_eq!(editor.insert_text("a", now), Ok(true));
     run(&mut editor, "write", 1, now);
-    let Some(Request::Save { revision, .. }) = editor.take_requests().pop() else {
+    let Some(Request::Save { revision, .. }) = taken(&mut editor).pop() else {
         panic!("no save request");
     };
     assert_eq!(editor.insert_text("b", now + STEP), Ok(true));
@@ -206,7 +206,7 @@ fn write_requests_a_save_of_the_focused_document() {
     assert_eq!(editor.insert_text("ab", now), Ok(true));
     run(&mut editor, "write", 1, now);
     assert_eq!(
-        editor.take_requests(),
+        taken(&mut editor),
         [Request::Save {
             document: doc,
             version: 1,
@@ -224,7 +224,7 @@ fn write_requests_a_save_of_the_focused_document() {
 fn write_without_a_path_is_an_error() {
     let mut editor = setup(N, "#[a|]#");
     assert_eq!(try_run(&mut editor, "write"), Err(EditorError::NoPath));
-    assert_eq!(editor.take_requests(), Vec::new());
+    assert_eq!(taken(&mut editor), Vec::new());
 }
 
 #[test]

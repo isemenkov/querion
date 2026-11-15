@@ -8,11 +8,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use common::Case;
-use glyph_config::Experiments;
 use glyph_core::Selection;
 use glyph_editor::{
-    Commit, GIT_LOG, Invocation, LogBatch, LogRow, ObjectId, Ref, RefKind, RefsState, Repo,
-    Request, SharedGraph,
+    Commit, Invocation, LogBatch, LogRow, ObjectId, Ref, RefKind, RefsState, Repo, Request,
+    SharedGraph,
 };
 use glyph_render::{Gpu, Layer, OffscreenTarget, Renderer, Scene, Viewport};
 use glyph_ui::Theme;
@@ -44,11 +43,8 @@ fn commit(n: usize, parents: &[usize], refs: &[(RefKind, &str)]) -> Commit {
 /// sized as the binary does.
 fn log_case(commits: &[Commit]) -> Case {
     let mut case = Case::sized("", None, (640.0, 200.0));
-    let mut experiments = Experiments::default();
-    assert!(experiments.set(GIT_LOG, true));
-    case.editor.set_experiments(experiments);
     case.editor
-        .run("exp_git_log", Invocation::new(Instant::now()))
+        .run("git_log", Invocation::new(Instant::now()))
         .unwrap_or_else(|err| panic!("{err}"));
     let (load, graph) = case
         .editor

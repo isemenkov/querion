@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use glyph_config::{Experiments, Key, KeyCode, Modifiers};
+use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_core::Rope;
 use glyph_editor::{
-    Editor, GIT, GitHead, GitOperation, KeyPress, Mode, OperationOutcome, OperationStep,
-    PromptKind, Repo, Request, StageFile, StatusAt,
+    Editor, GitHead, GitOperation, KeyPress, Mode, OperationOutcome, OperationStep, PromptKind,
+    Repo, Request, StageFile, StatusAt,
 };
 
 use crate::common::{parse, run, state};
@@ -24,14 +24,11 @@ fn repo() -> Repo {
     }
 }
 
-/// `marked` as the file at `PATH` in a repository, with `git` on and
+/// `marked` as the file at `PATH` in a repository, with
 /// the file reported unmerged when `unmerged`.
 fn conflict_editor(marked: &str, unmerged: bool) -> Editor {
     let (text, selection) = parse(marked);
     let mut editor = Editor::with_builtin_commands();
-    let mut experiments = Experiments::default();
-    assert!(experiments.set(GIT, true));
-    editor.set_experiments(experiments);
     editor.set_directories(PathBuf::from("/r"), PathBuf::from("/r"));
     let doc = editor.open_document(Rope::from_str(&text), Some(PathBuf::from(PATH)));
     let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
@@ -101,40 +98,33 @@ fn conflicts_are_parsed_only_for_unmerged_files_and_follow_edits() {
 }
 
 #[test]
-fn the_status_line_label_needs_git() {
-    let mut editor = conflict_editor(&format!("#[|]#{TWO}"), true);
+fn the_status_line_label_names_the_operation() {
+    let editor = conflict_editor(&format!("#[|]#{TWO}"), true);
     let doc = editor.focused_view().document();
     assert_eq!(editor.git_operation_label(doc).as_deref(), Some("MERGING"));
-    editor.set_experiments(Experiments::default());
-    assert_eq!(editor.git_operation_label(doc), None);
-    assert_eq!(editor.git_conflicts(doc).len(), 0);
 }
 
 #[test]
 fn each_side_is_taken() {
     let before = "a\n<<<<<<< HEAD\no#[|1]#\no2\n=======\nt\n>>>>>>> feature\nb\n";
-    case(before, "exp_git_conflict_ours", "a\n#[o1\no2\n|]#b\n");
-    case(before, "exp_git_conflict_theirs", "a\n#[t\n|]#b\n");
-    case(before, "exp_git_conflict_both", "a\n#[o1\no2\nt\n|]#b\n");
+    case(before, "git_conflict_ours", "a\n#[o1\no2\n|]#b\n");
+    case(before, "git_conflict_theirs", "a\n#[t\n|]#b\n");
+    case(before, "git_conflict_both", "a\n#[o1\no2\nt\n|]#b\n");
     case(
         before,
-        "exp_git_conflict_both_reverse",
+        "git_conflict_both_reverse",
         "a\n#[t\no1\no2\n|]#b\n",
     );
-    let editor = case(before, "exp_git_conflict_base", before);
+    let editor = case(before, "git_conflict_base", before);
     assert_eq!(editor.message(), Some("no base in this conflict"));
-    let editor = case(
-        &format!("#[|]#{DIFF3}"),
-        "exp_git_conflict_base",
-        "#[base\n|]#",
-    );
+    let editor = case(&format!("#[|]#{DIFF3}"), "git_conflict_base", "#[base\n|]#");
     assert_eq!(editor.message(), Some("resolved 1 conflict, 0 left"));
 }
 
 #[test]
 fn an_empty_side_leaves_a_cursor() {
     let before = "a\n#[<|]#<<<<<< HEAD\n=======\nt\n>>>>>>> x\nb\n";
-    case(before, "exp_git_conflict_ours", "a\n#[b|]#\n");
+    case(before, "git_conflict_ours", "a\n#[b|]#\n");
 }
 
 #[test]
@@ -142,7 +132,7 @@ fn several_conflicts_resolve_in_one_undo_step() {
     let text = "#[<|]#<<<<<< a\n1\n=======\n2\n>>>>>>> b\nmid\n#(<|)#<<<<<< a\n3\n=======\n4\n>>>>>>> b\nend\n<<<<<<< a\n5\n=======\n6\n>>>>>>> b\n";
     let mut editor = case(
         text,
-        "exp_git_conflict_theirs",
+        "git_conflict_theirs",
         "#[2\n|]#mid\n#(4\n|)#end\n<<<<<<< a\n5\n=======\n6\n>>>>>>> b\n",
     );
     assert_eq!(editor.message(), Some("resolved 2 conflicts, 1 left"));
@@ -155,12 +145,12 @@ fn several_conflicts_resolve_in_one_undo_step() {
 fn outside_a_conflict_or_an_unmerged_file_nothing_changes() {
     let editor = case(
         &format!("#[|a]#{}", &TWO[1..]),
-        "exp_git_conflict_ours",
+        "git_conflict_ours",
         &format!("#[|a]#{}", &TWO[1..]),
     );
     assert_eq!(editor.message(), Some("no conflict here"));
     let mut editor = conflict_editor(&format!("#[|]#{TWO}"), false);
-    run(&mut editor, "exp_git_conflict_ours", 1, Instant::now());
+    run(&mut editor, "git_conflict_ours", 1, Instant::now());
     assert_eq!(editor.message(), Some("no conflicts"));
     assert_eq!(editor.focused_document().text().to_string(), TWO);
 }
@@ -169,15 +159,15 @@ fn outside_a_conflict_or_an_unmerged_file_nothing_changes() {
 fn next_and_prev_go_between_conflicts() {
     let text = "x\n<<<<<<< a\n=======\n>>>>>>> b\ny\n<<<<<<< a\n=======\n>>>>>>> b\n";
     let mut editor = conflict_editor(&format!("#[|x]#{}", &text[1..]), true);
-    run(&mut editor, "exp_git_conflict_next", 1, Instant::now());
+    run(&mut editor, "git_conflict_next", 1, Instant::now());
     assert_eq!(
         state(&editor),
         "x\n#[<|]#<<<<<< a\n=======\n>>>>>>> b\ny\n<<<<<<< a\n=======\n>>>>>>> b\n"
     );
-    run(&mut editor, "exp_git_conflict_next", 1, Instant::now());
-    run(&mut editor, "exp_git_conflict_next", 1, Instant::now());
+    run(&mut editor, "git_conflict_next", 1, Instant::now());
+    run(&mut editor, "git_conflict_next", 1, Instant::now());
     assert_eq!(editor.message(), Some("no next conflict"));
-    run(&mut editor, "exp_git_conflict_prev", 2, Instant::now());
+    run(&mut editor, "git_conflict_prev", 2, Instant::now());
     assert!(state(&editor).starts_with("x\n#[<|]#"));
     run(&mut editor, "jump_backward", 1, Instant::now());
     assert!(state(&editor).contains("y\n#[<|]#"));
@@ -244,7 +234,7 @@ fn a_save_with_markers_left_says_how_many() {
 #[test]
 fn continue_commits_through_the_message_document() {
     let mut editor = conflict_editor("#[|]#a\n", true);
-    run(&mut editor, "exp_git_continue", 1, Instant::now());
+    run(&mut editor, "git_continue", 1, Instant::now());
     let asked = operations(&mut editor);
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].0, OperationStep::Continue);
@@ -265,7 +255,7 @@ fn continue_commits_through_the_message_document() {
 #[test]
 fn abort_asks_first() {
     let mut editor = conflict_editor("#[|]#a\n", true);
-    run(&mut editor, "exp_git_abort", 1, Instant::now());
+    run(&mut editor, "git_abort", 1, Instant::now());
     let asked = operations(&mut editor);
     assert_eq!(asked[0].0, OperationStep::CheckAbort);
     editor.git_operation_done(OperationOutcome::AskAbort {
@@ -301,18 +291,4 @@ fn abort_asks_first() {
     assert_eq!(editor.message(), Some("merge aborted"));
     editor.git_operation_done(OperationOutcome::Unsaved);
     assert_eq!(editor.message(), Some("save or close modified files first"));
-}
-
-#[test]
-fn the_commands_need_the_experiment() {
-    let mut editor = conflict_editor(&format!("#[|]#{TWO}"), true);
-    editor.set_experiments(Experiments::default());
-    assert!(
-        editor
-            .run(
-                "exp_git_conflict_ours",
-                glyph_editor::Invocation::new(Instant::now())
-            )
-            .is_err()
-    );
 }

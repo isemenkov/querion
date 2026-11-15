@@ -44,21 +44,69 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .iter()
         .map(|c| c.name)
         .filter(|&name| {
-            !name.starts_with("exp_")
-                && !matches!(
-                    name,
-                    "insert_register"
-                        | "save_selection"
-                        | "buffer_close"
-                        | "signature_help"
-                        | "format"
-                        | "dashboard"
-                        | "copy_location"
-                )
+            !matches!(
+                name,
+                "insert_register"
+                    | "save_selection"
+                    | "buffer_close"
+                    | "signature_help"
+                    | "format"
+                    | "dashboard"
+                    | "copy_location"
+                    | "git_log_refresh"
+                    | "git_log_branches"
+                    | "git_log_filter"
+                    | "git_log_details"
+                    | "git_log_copy_hash"
+                    | "git_log_order"
+                    | "git_select_hunk"
+                    | "git_stage_hunk"
+                    | "git_unstage_hunk"
+                    | "git_revert_hunk"
+                    | "git_diff_toggle"
+                    | "git_commit"
+                    | "git_commit_amend"
+                    | "git_push"
+                    | "git_pull"
+                    | "git_fetch"
+                    | "git_cancel"
+                    | "git_switch"
+                    | "git_branch_create"
+                    | "git_conflict_next"
+                    | "git_conflict_prev"
+                    | "git_conflict_ours"
+                    | "git_conflict_theirs"
+                    | "git_conflict_base"
+                    | "git_conflict_both"
+                    | "git_conflict_both_reverse"
+                    | "git_continue"
+                    | "git_abort"
+            )
         })
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 278);
+    assert_eq!(keymap.len(), 298);
+}
+
+#[test]
+fn explorer_symbols_and_git_have_default_keys() {
+    let keymap = builtin();
+    let n = |k| keymap.lookup(Mode::Normal, &keys(k));
+    let core_keys = [
+        ("space e", "file_explorer"),
+        ("space E", "file_explorer_in_current_buffer_directory"),
+        ("space s", "symbol_picker"),
+        ("space S", "workspace_symbol_picker"),
+        ("space g", "git_status"),
+        ("space G", "git_log"),
+        ("] g", "goto_next_change"),
+        ("[ g", "goto_prev_change"),
+        ("] G", "goto_last_change"),
+        ("[ G", "goto_first_change"),
+    ];
+    for (k, command) in core_keys {
+        assert_eq!(n(k), Lookup::Command(command), "{k}");
+    }
 }
 
 #[test]
@@ -341,7 +389,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(168));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(178));
 }
 
 #[test]

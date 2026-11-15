@@ -12,7 +12,7 @@ const PADDING: (f32, f32) = (8.0, 2.0);
 
 /// One view's status line, the row at the bottom of its pane. For the
 /// focused view: mode, file, the modified and read-only icons (`[+]` and
-/// `[RO]` with icons off) and, with `git` on, the repository's branch
+/// `[RO]` with icons off) and the repository's branch
 /// (`(1a2b3c4)` detached, `(no commits)` unborn) and the operation
 /// stopped there (`MERGING`, `REBASING 2/5`, `CHERRY-PICKING`,
 /// `REVERTING`) in `conflict` on the left; error and warning counts (`E2 W1`), pending

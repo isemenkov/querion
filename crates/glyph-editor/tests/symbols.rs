@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use glyph_config::keymap::{self, KeymapFile};
-use glyph_config::{Experiments, KeyCode, KeySequence, Modifiers};
+use glyph_config::{KeyCode, KeySequence, Modifiers};
 use glyph_core::position::Encoding;
 use glyph_core::{ChangeSet, Edit, Rope, Selection, Transaction};
 use glyph_editor::symbols::{SymbolNode, SymbolSource, WORKSPACE_PAUSE, WorkspaceSymbolRow};
@@ -48,7 +48,7 @@ fn symbols_in(requests: Vec<Request>) -> Option<Request> {
 }
 
 const PATH: &str = "/w/a.rs";
-const KEYS: &str = "[normal]\n\"space s\" = \"exp_symbols\"\n\"space S\" = \"exp_symbols_workspace\"\n[select]\n\"space s\" = \"exp_symbols\"\n";
+const KEYS: &str = "[select]\n\"space s\" = \"symbol_picker\"\n";
 
 fn source() -> String {
     let mut text = String::from(
@@ -61,15 +61,9 @@ fn source() -> String {
     text
 }
 
-fn experiments(on: bool) -> Experiments {
-    let mut experiments = Experiments::default();
-    assert!(experiments.set("symbols", on));
-    experiments
-}
-
-/// An editor with `text` at `path`, its keys bound, the experiment `on`,
+/// An editor with `text` at `path`, its keys bound,
 /// the view 30 rows tall with the cursor at `cursor`, every parse done.
-fn editor_at(text: &str, path: &str, cursor: usize, on: bool) -> (Editor, DocumentId) {
+fn editor_at(text: &str, path: &str, cursor: usize) -> (Editor, DocumentId) {
     let mut editor = Editor::with_builtin_commands();
     let user: KeymapFile =
         keymap::parse(KEYS, Path::new("/c/keymap.toml")).unwrap_or_else(|err| panic!("{err:?}"));
@@ -77,7 +71,6 @@ fn editor_at(text: &str, path: &str, cursor: usize, on: bool) -> (Editor, Docume
         .unwrap_or_else(|errors| panic!("{errors:?}"));
     editor.set_keymap(keys);
     editor.set_directories(PathBuf::from("/w"), PathBuf::from("/w"));
-    editor.set_experiments(experiments(on));
     let doc = editor.open_document(Rope::from_str(text), Some(PathBuf::from(path)));
     editor
         .show_document(doc)
@@ -94,7 +87,7 @@ fn editor_at(text: &str, path: &str, cursor: usize, on: bool) -> (Editor, Docume
 }
 
 fn editor(cursor: usize) -> (Editor, DocumentId) {
-    editor_at(&source(), PATH, cursor, true)
+    editor_at(&source(), PATH, cursor)
 }
 
 fn served(editor: &mut Editor, doc: DocumentId, features: ServerFeatures) {
@@ -251,20 +244,8 @@ fn primary(editor: &Editor) -> (usize, usize) {
 }
 
 #[test]
-fn the_commands_are_refused_while_the_experiment_is_off() {
-    let (mut editor, _) = editor_at(&source(), PATH, 0, false);
-    for keys in ["space s", "space S"] {
-        assert_eq!(
-            press(&mut editor, keys),
-            Err(EditorError::ExperimentOff("symbols".to_owned()))
-        );
-        assert!(editor.picker().is_none());
-    }
-}
-
-#[test]
 fn a_file_without_a_server_or_a_grammar_has_no_symbols() {
-    let (mut editor, _) = editor_at("plain words\n", "/w/notes.txt", 0, true);
+    let (mut editor, _) = editor_at("plain words\n", "/w/notes.txt", 0);
     keys(&mut editor, "space s");
     assert!(editor.picker().is_none());
     assert_eq!(editor.message(), Some("no symbols for this file"));
@@ -536,7 +517,10 @@ fn insert_mode_opens_nothing() {
     let (mut editor, _) = editor(0);
     editor.set_mode(Mode::Insert);
     editor
-        .run("exp_symbols", glyph_editor::Invocation::new(Instant::now()))
+        .run(
+            "symbol_picker",
+            glyph_editor::Invocation::new(Instant::now()),
+        )
         .unwrap_or_else(|err| panic!("{err}"));
     assert!(editor.picker().is_none());
 }

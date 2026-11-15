@@ -1003,17 +1003,32 @@ mod tests {
     }
 
     #[test]
-    fn git_diff_turns_on_without_a_warning() {
+    fn promoted_features_are_no_experiments() {
+        assert_eq!(EXPERIMENTS, &[]);
+        let names = ["explorer", "git", "git_diff", "git_log", "symbols"];
+        let source = names
+            .iter()
+            .fold(String::from("[experimental]\n"), |mut source, name| {
+                source.push_str(name);
+                source.push_str(" = true\n");
+                source
+            });
         let (user, warnings) =
-            UserConfig::parse("[experimental]\ngit_diff = true\n", Path::new(FILE))
-                .unwrap_or_else(|e| panic!("{e}"));
+            UserConfig::parse(&source, Path::new(FILE)).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            Vec::<String>::new()
+            names
+                .iter()
+                .zip(2..)
+                .map(|(name, line)| format!(
+                    "{FILE}:{line}: no experimental feature named {name}, ignored"
+                ))
+                .collect::<Vec<_>>()
         );
-        let config = user.apply(&Config::defaults());
-        assert!(config.experimental.is_on("git_diff"));
-        assert!(!config.experimental.is_on("explorer"));
+        assert_eq!(
+            user.apply(&Config::defaults()).experimental,
+            Experiments::default()
+        );
     }
 
     #[test]

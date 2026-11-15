@@ -247,8 +247,7 @@ The terminal blueprint's `tokio` is not used.
   process group (`Groups`, a `Mutex`ed list the panic hook reads with
   `try_lock`).
 - **Git** (change [056](../plans/changes/056-git-backend.md),
-  [git.md](git.md)), with the experiment `git_diff` on only:
-  discovery per document and the base read per repository are
+  [git.md](git.md)): discovery per document and the base read per repository are
   blocking jobs running `git` in its own process group (added to
   `Groups`, killed on timeout after 5 s and on quit). At most one
   read runs per repository (`Latest<u64>`), a newer request waiting in
@@ -263,8 +262,8 @@ The terminal blueprint's `tokio` is not used.
   base, at most one per document (`Diffs`, as parses), asked when the
   base changes and 100 ms after the last edit; a result for another
   version or base generation is dropped.
-- **Git log** (change [059](../plans/changes/059-git-log-view.md)),
-  with the experiment `git_log` on only: at most one load runs, a
+- **Git log** (change [059](../plans/changes/059-git-log-view.md)):
+  at most one load runs, a
   blocking job that discovers the repository, reads the refs, starts
   `git log` without a time limit in its own process group and reads
   its stdout in 64 KiB chunks. Each `LOG_BATCH` (2 000) commits are
@@ -277,8 +276,8 @@ The terminal blueprint's `tokio` is not used.
   the process group; batches of an older load are dropped by number.
   The refs and one commit's details are short blocking jobs through
   `Runner::run` (5 s).
-- **Push, pull, fetch** (change [069](../plans/changes/069-git-sync.md)),
-  experiment `git`: each a blocking job, one per repository (a shared
+- **Push, pull, fetch** (change [069](../plans/changes/069-git-sync.md)):
+  each a blocking job, one per repository (a shared
   map of busy roots), without a time limit. The job reads git's stderr
   on its own thread and delivers progress (at most every 100 ms) and
   questions through a `Spawner`. Each git run has an askpass server

@@ -21,28 +21,7 @@ pub struct Experiment {
 }
 
 /// The experimental features `[experimental]` can turn on.
-pub const EXPERIMENTS: &[Experiment] = &[
-    Experiment {
-        name: "explorer",
-        about: "A file explorer over the panes: one directory at a time, filter, deep search, preview.",
-    },
-    Experiment {
-        name: "git",
-        about: "Git repository work: a status picker that stages and unstages files, commit and amend, push, pull and fetch, switching and creating branches, resolving merge conflicts.",
-    },
-    Experiment {
-        name: "git_diff",
-        about: "Git diff signs, hunks and inline changes against HEAD and the index.",
-    },
-    Experiment {
-        name: "git_log",
-        about: "A read-only git log with a drawn commit graph, a branch and tag picker and commit details.",
-    },
-    Experiment {
-        name: "symbols",
-        about: "A symbol outline of the focused file with a preview of each symbol's code, and a workspace symbol search.",
-    },
-];
+pub const EXPERIMENTS: &[Experiment] = &[];
 
 /// What every experimental command's name starts with.
 pub const EXPERIMENTAL_PREFIX: &str = "exp_";

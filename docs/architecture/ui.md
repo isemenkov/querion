@@ -148,8 +148,7 @@ document is modified and the read-only mark when it is read-only
 (change 021), each after a space: with `icons` (change
 [075](../plans/changes/075-nerd-font-icons.md)) `cod-circle_filled`
 and `cod-lock` ([icons](#icons)), with `icons = false` `[+]` and
-`[RO]`; then, with the experiment `git` on and the document in a
-repository, two spaces and its branch, `(1a2b3c4)` when `HEAD` is
+`[RO]`; then, with the document in a repository, two spaces and its branch, `(1a2b3c4)` when `HEAD` is
 detached, `(no commits)` on a branch without commits (change
 [070](../plans/changes/070-git-branches.md), [git.md](git.md#branches)),
 then two cells and the merge, rebase, cherry-pick or revert stopped
@@ -271,9 +270,8 @@ of two rows each (2026-11-14).
 [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)), drawn by
 `Panes` left of each text area, as tall as it. From the left: 4 px,
 the sign cell (one cell, always there, so a first diagnostic or mark
-does not move the text), the number column, with the `git_diff`
-experiment on a 4 px diff column (change
-[061](../plans/changes/061-diff-signs.md)), one cell of gap. The
+does not move the text), the number column, a 4 px diff column
+(change [061](../plans/changes/061-diff-signs.md)), one cell of gap. The
 number column has `max(3, digits of the line count)` cells
 (`Gutter::number_cells`, so the text moves one cell right when a
 document reaches 1000 lines) and none with `line-numbers = "off"`;
@@ -300,8 +298,7 @@ added or changed hunk a 3 px bar over its lines in `diff-added` or
 boundary it sits on in `diff-deleted`; filled when unstaged, at half
 alpha when partly staged, a 1 px outline when staged. Marks are
 clipped to the gutter, so a hunk starting above the view shows no top
-edge. With `line-numbers = "off"` the column follows the sign cell;
-with the experiment off there is no column and nothing moves.
+edge. With `line-numbers = "off"` the column follows the sign cell.
 Virtual rows (change 064) have no number and no sign; a run of
 numbers breaks around them, so each number sits at its line's row.
 With `git` on, a merge conflict of an unmerged file (change

@@ -9,9 +9,6 @@ use crate::editor::Editor;
 use crate::git_diff::{Changes, HeadSyntax, OldRows};
 use crate::request::Request;
 
-/// The experiment the git state belongs to.
-pub const GIT_DIFF: &str = "git_diff";
-
 /// One version of a file: its blob, and its text in work tree form
 /// unless the blob is binary, not UTF-8, too large or a Git LFS pointer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,13 +137,9 @@ impl Document {
 }
 
 impl Editor {
-    /// With `git_diff` or `git` on, asks for the repository of the
-    /// document's path, forgetting what the old path had. Documents
+    /// Asks for the repository of the document's path, forgetting what the old path had. Documents
     /// without a path or whole-file features have none.
     pub(crate) fn ask_git(&mut self, id: DocumentId) {
-        if !self.experiment(GIT_DIFF) && !self.experiment(crate::git_status::GIT) {
-            return;
-        }
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };

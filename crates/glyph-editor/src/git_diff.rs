@@ -16,7 +16,7 @@ use crate::cursor;
 use crate::document::{Document, DocumentId, Encoding, WHOLE_FILE_LIMIT};
 use crate::editor::Editor;
 use crate::error::EditorError;
-use crate::git::{Base, GIT_DIFF, IndexWrite};
+use crate::git::{Base, IndexWrite};
 use crate::jump::jumping;
 use crate::markup::{Role, RoleSpan};
 use crate::mode::Mode;
@@ -26,57 +26,57 @@ use crate::view::ViewId;
 
 pub(crate) const BUILTIN: [Command; 9] = [
     Command {
-        name: "exp_git_diff_next_hunk",
+        name: "goto_next_change",
         doc: "Move each cursor to the start of the next changed hunk, or count hunks on.",
-        run: exp_git_diff_next_hunk,
+        run: goto_next_change,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_diff_prev_hunk",
+        name: "goto_prev_change",
         doc: "Move each cursor to the start of the previous changed hunk, or count hunks back.",
-        run: exp_git_diff_prev_hunk,
+        run: goto_prev_change,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_diff_first_hunk",
+        name: "goto_first_change",
         doc: "Move the cursor to the start of the first changed hunk.",
-        run: exp_git_diff_first_hunk,
+        run: goto_first_change,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_diff_last_hunk",
+        name: "goto_last_change",
         doc: "Move the cursor to the start of the last changed hunk.",
-        run: exp_git_diff_last_hunk,
+        run: goto_last_change,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_diff_select_hunk",
+        name: "git_select_hunk",
         doc: "Select the lines of the changed hunks each selection touches.",
-        run: exp_git_diff_select_hunk,
+        run: git_select_hunk,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_diff_revert_hunk",
+        name: "git_revert_hunk",
         doc: "Revert the changed hunks the selections touch: unstaged lines to the index, a fully staged hunk to HEAD.",
-        run: exp_git_diff_revert_hunk,
+        run: git_revert_hunk,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_diff_stage_hunk",
+        name: "git_stage_hunk",
         doc: "Stage the changed hunks the selections touch, as the editor shows them.",
-        run: exp_git_diff_stage_hunk,
+        run: git_stage_hunk,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_diff_unstage_hunk",
+        name: "git_unstage_hunk",
         doc: "Unstage the changed hunks the selections touch: their staged lines back to HEAD.",
-        run: exp_git_diff_unstage_hunk,
+        run: git_unstage_hunk,
         scope: Scope::Text,
     },
     Command {
-        name: "exp_git_diff_toggle",
+        name: "git_diff_toggle",
         doc: "Show or hide the file's changes in the view: the lines at HEAD above each change, changed words marked.",
-        run: exp_git_diff_toggle,
+        run: git_diff_toggle,
         scope: Scope::Text,
     },
 ];
@@ -703,7 +703,7 @@ fn goto_hunk(
     ctx.set_selection(selection)
 }
 
-fn exp_git_diff_next_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn goto_next_change(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let count = ctx.count();
     jumping(ctx, |ctx| {
         goto_hunk(ctx, "no next change", |starts, pos| {
@@ -713,7 +713,7 @@ fn exp_git_diff_next_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     })
 }
 
-fn exp_git_diff_prev_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn goto_prev_change(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let count = ctx.count();
     jumping(ctx, |ctx| {
         goto_hunk(ctx, "no previous change", |starts, pos| {
@@ -723,13 +723,13 @@ fn exp_git_diff_prev_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     })
 }
 
-fn exp_git_diff_first_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn goto_first_change(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     jumping(ctx, |ctx| {
         goto_hunk(ctx, "no changes", |starts, _| starts.first().copied())
     })
 }
 
-fn exp_git_diff_last_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn goto_last_change(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     jumping(ctx, |ctx| {
         goto_hunk(ctx, "no changes", |starts, _| starts.last().copied())
     })
@@ -737,7 +737,7 @@ fn exp_git_diff_last_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 
 /// Each range becomes the whole lines of the hunks it touches, one range
 /// a hunk; a range touching only deletions stays.
-fn exp_git_diff_select_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_select_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let changes = match focused_changes(ctx) {
         Ok(changes) => changes,
         Err(message) => {
@@ -865,7 +865,7 @@ fn reverts<'a>(
 
 /// Reverts the hunks the selections touch in one undo step; each
 /// reverted span is selected after.
-fn exp_git_diff_revert_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_revert_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.check_writable()?;
     let doc = ctx.document();
     let (Some(changes), Some(base)) = (doc.git_changes(), doc.git_base()) else {
@@ -1054,13 +1054,13 @@ pub(crate) fn file_bytes(text: &Rope, encoding: Encoding) -> Vec<u8> {
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_diff_stage_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_stage_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     write_index(ctx, false);
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
-fn exp_git_diff_unstage_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_unstage_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     write_index(ctx, true);
     Ok(())
 }
@@ -1114,7 +1114,7 @@ fn write_index(ctx: &mut Context<'_>, unstage: bool) {
 }
 
 /// Shows or hides the changes of the focused view's document.
-fn exp_git_diff_toggle(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+fn git_diff_toggle(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     if ctx.document().git_changes().is_none() {
         ctx.editor_mut().set_message("not a git file");
         return Ok(());
@@ -1291,7 +1291,6 @@ impl Editor {
     /// lines, built again when the changes, the text or the `HEAD` tree
     /// moved, and clears them from views that stopped showing them.
     pub(crate) fn sync_change_blocks(&mut self) {
-        let on = self.experiment(GIT_DIFF);
         let views: Vec<(ViewId, DocumentId)> = self
             .views
             .iter()
@@ -1299,7 +1298,7 @@ impl Editor {
             .map(|(&id, v)| (id, v.document))
             .collect();
         for (view, document) in views {
-            let shown = on && self.views.get(&view).is_some_and(|v| v.changes_shown);
+            let shown = self.views.get(&view).is_some_and(|v| v.changes_shown);
             if shown {
                 self.queue_head_parse(document);
             }

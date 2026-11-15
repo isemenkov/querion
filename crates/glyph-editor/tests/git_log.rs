@@ -1,19 +1,16 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use glyph_config::{Experiments, Key};
+use glyph_config::Key;
 use glyph_core::{Range, Rope, Selection};
 use glyph_editor::{
-    Commit, Editor, EditorError, GIT_LOG, Invocation, KeyPress, LOG_NAME, LogBatch, LogRow,
-    LogStart, ObjectId, Ref, RefKind, RefsFor, RefsState, Repo, Request, SharedGraph,
+    Commit, Editor, EditorError, Invocation, KeyPress, LOG_NAME, LogBatch, LogRow, LogStart,
+    ObjectId, Ref, RefKind, RefsFor, RefsState, Repo, Request, SharedGraph,
 };
 use glyph_git::{Order, RefEntry};
 
 fn on() -> Editor {
     let mut editor = Editor::with_builtin_commands();
-    let mut experiments = Experiments::default();
-    assert!(experiments.set(GIT_LOG, true));
-    editor.set_experiments(experiments);
     editor.set_directories(PathBuf::from("/r"), PathBuf::from("/r"));
     editor
 }
@@ -56,9 +53,9 @@ fn run(editor: &mut Editor, name: &str) -> Result<(), EditorError> {
     editor.run(name, Invocation::new(Instant::now()))
 }
 
-/// Runs `exp_git_log` and answers its load: the load and its graph.
+/// Runs `git_log` and answers its load: the load and its graph.
 fn opened(editor: &mut Editor) -> (u64, SharedGraph) {
-    run(editor, "exp_git_log").unwrap_or_else(|err| panic!("{err}"));
+    run(editor, "git_log").unwrap_or_else(|err| panic!("{err}"));
     let load = editor
         .take_requests()
         .into_iter()
@@ -137,32 +134,6 @@ fn cursor_line(editor: &Editor) -> usize {
 }
 
 #[test]
-fn commands_are_absent_with_the_experiment_off() {
-    let mut editor = Editor::with_builtin_commands();
-    for name in [
-        "exp_git_log",
-        "exp_git_log_refresh",
-        "exp_git_log_branches",
-        "exp_git_log_filter",
-        "exp_git_log_details",
-        "exp_git_log_copy_hash",
-        "exp_git_log_order",
-    ] {
-        assert_eq!(
-            run(&mut editor, name),
-            Err(EditorError::ExperimentOff(GIT_LOG.to_owned())),
-            "{name}"
-        );
-    }
-    assert!(
-        !editor
-            .take_requests()
-            .iter()
-            .any(|request| matches!(request, Request::GitLogLoad { .. }))
-    );
-}
-
-#[test]
 fn the_log_is_a_read_only_tab_kept_out_of_sessions_and_saves() {
     let mut editor = on();
     let (load, graph) = opened(&mut editor);
@@ -196,7 +167,7 @@ fn the_log_is_a_read_only_tab_kept_out_of_sessions_and_saves() {
         .unwrap_or_else(|err| panic!("{err}"));
     assert!(editor.document(doc).is_ok(), "the log stays open when left");
     assert!(editor.tabs().contains(&doc));
-    run(&mut editor, "exp_git_log").unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "git_log").unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(editor.focused_view().document(), doc);
     assert!(
         !editor
@@ -277,7 +248,7 @@ fn copy_hash_copies_the_commit_of_each_cursor() {
     editor
         .set_selection(view, selection)
         .unwrap_or_else(|err| panic!("{err}"));
-    run(&mut editor, "exp_git_log_copy_hash").unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "git_log_copy_hash").unwrap_or_else(|err| panic!("{err}"));
     let copied: Vec<String> = editor
         .registers()
         .get('+')
@@ -291,7 +262,7 @@ fn copy_hash_copies_the_commit_of_each_cursor() {
     editor
         .set_selection(view, one)
         .unwrap_or_else(|err| panic!("{err}"));
-    run(&mut editor, "exp_git_log_copy_hash").unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "git_log_copy_hash").unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(editor.message(), Some("copied 0000000"));
 }
 
@@ -303,7 +274,7 @@ fn a_jump_to_a_ref_loads_batches_until_its_commit_comes() {
     let mut feed = Feed::new(graph);
     feed.send(&mut editor, load, &commits[..3], false);
     editor.take_requests();
-    run(&mut editor, "exp_git_log_branches").unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "git_log_branches").unwrap_or_else(|err| panic!("{err}"));
     let asked = editor.take_requests().into_iter().any(|request| {
         request
             == Request::GitLogRefs {
@@ -362,7 +333,7 @@ fn esc_stops_a_jump_waiting_for_its_commit() {
     let (load, graph) = opened(&mut editor);
     let mut feed = Feed::new(graph);
     feed.send(&mut editor, load, &chain(5)[..2], false);
-    run(&mut editor, "exp_git_log_branches").unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "git_log_branches").unwrap_or_else(|err| panic!("{err}"));
     let state = RefsState {
         refs: vec![RefEntry {
             kind: RefKind::Local,
@@ -397,7 +368,7 @@ fn refresh_reloads_only_when_refs_moved_and_keeps_the_commit() {
         .set_selection(view, Selection::point(text.line_to_char(2)))
         .unwrap_or_else(|err| panic!("{err}"));
     editor.take_requests();
-    run(&mut editor, "exp_git_log_refresh").unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "git_log_refresh").unwrap_or_else(|err| panic!("{err}"));
     let refs_asked = |editor: &mut Editor| {
         editor.take_requests().into_iter().any(|request| {
             matches!(
@@ -450,7 +421,7 @@ fn the_order_toggles_and_reloads() {
     let (load, graph) = opened(&mut editor);
     Feed::new(graph).send(&mut editor, load, &chain(2), true);
     editor.take_requests();
-    run(&mut editor, "exp_git_log_order").unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "git_log_order").unwrap_or_else(|err| panic!("{err}"));
     assert!(editor.take_requests().into_iter().any(|request| matches!(
         request,
         Request::GitLogLoad {

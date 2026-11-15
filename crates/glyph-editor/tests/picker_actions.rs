@@ -2,15 +2,14 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::common::keys;
+use crate::common::{keys, taken};
 use crate::picker::{answer, editor, listed, open, rows, selected, type_text};
 use glyph_editor::{
     Editor, History, PickerKind, Place, RecentProjects, Request, SESSION_VERSION, Visit,
 };
 
 fn opens(editor: &mut Editor) -> Vec<(PathBuf, Place)> {
-    editor
-        .take_requests()
+    taken(editor)
         .into_iter()
         .filter_map(|request| match request {
             Request::Open { path, place } => Some((path, place)),
@@ -133,8 +132,7 @@ fn a_d_closes_unmodified_buffers_and_keeps_the_modified() {
     assert_eq!(selected(&editor).as_deref(), Some("c.rs"));
     assert_eq!(marked(&editor), 1);
     keys(&mut editor, "A-w");
-    let saves: Vec<PathBuf> = editor
-        .take_requests()
+    let saves: Vec<PathBuf> = taken(&mut editor)
         .into_iter()
         .filter_map(|request| match request {
             Request::Save { path, .. } => Some(path),
@@ -232,7 +230,7 @@ fn a_resumed_file_picker_lists_the_files_again() {
     let mut editor = editor();
     listed(&mut editor, &["a.rs", "b.rs", "c.rs"], true);
     keys(&mut editor, "tab esc space .");
-    let requests = editor.take_requests();
+    let requests = taken(&mut editor);
     let Some(picker) = requests.iter().find_map(|request| match request {
         Request::ListFiles { picker, .. } => Some(*picker),
         _ => None,
@@ -263,7 +261,7 @@ fn queries_are_kept_per_kind_and_browsed_with_their_prefix() {
     type_text(&mut editor, "mo");
     answer(&mut editor);
     keys(&mut editor, "ret");
-    editor.take_requests();
+    taken(&mut editor);
     listed(&mut editor, &["main.rs"], true);
     keys(&mut editor, "C-up");
     assert_eq!(editor.picker().map(glyph_editor::Picker::query), Some("mo"));
@@ -371,9 +369,9 @@ fn showing_a_file_counts_a_visit() {
     let mut editor = editor();
     editor.set_wall_clock(clock);
     open(&mut editor, "/w/a.rs", "a\n");
-    editor.take_requests();
+    taken(&mut editor);
     open(&mut editor, "/w/b.rs", "b\n");
-    editor.take_requests();
+    taken(&mut editor);
     let visits = editor.history_state().history.frecency;
     let paths: Vec<&Path> = visits.iter().map(|visit| visit.path.as_path()).collect();
     assert_eq!(paths, [Path::new("/w/a.rs"), Path::new("/w/b.rs")]);

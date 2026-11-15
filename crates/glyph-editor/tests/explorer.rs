@@ -1,11 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use glyph_config::Experiments;
 use glyph_core::Rope;
 use glyph_editor::{
-    Cell, CellStyle, Diagnostic, DirEntry, Editor, EditorError, EntryKind, Explorer, ExplorerMode,
-    Invocation, PickerId, PreviewBody, PreviewFile, Prompt, PromptKind, Ranked, Request, Row,
+    Cell, CellStyle, Diagnostic, DirEntry, Editor, EntryKind, Explorer, ExplorerMode, Invocation,
+    PickerId, PreviewBody, PreviewFile, Prompt, PromptKind, Ranked, Request, Row,
 };
 
 use crate::common::{keys, try_keys};
@@ -13,9 +12,6 @@ use crate::picker::{ROOT, editor, file_picker, open};
 
 pub(crate) fn on() -> Editor {
     let mut editor = editor();
-    let mut experiments = Experiments::default();
-    assert!(experiments.set("explorer", true));
-    editor.set_experiments(experiments);
     editor.set_home(Some(PathBuf::from("/home/u")));
     editor.set_picker_room(10, None);
     editor
@@ -74,7 +70,7 @@ pub(crate) fn answer(editor: &mut Editor, names: &[&str]) -> PathBuf {
 }
 
 pub(crate) fn open_at(editor: &mut Editor, names: &[&str]) -> PathBuf {
-    run(editor, "exp_explorer_root");
+    run(editor, "file_explorer");
     answer(editor, names)
 }
 
@@ -98,22 +94,6 @@ pub(crate) fn selected_name(editor: &Editor) -> Option<String> {
 }
 
 #[test]
-fn the_commands_need_the_experiment() {
-    let mut editor = editor();
-    assert_eq!(
-        editor.run("exp_explorer", Invocation::new(Instant::now())),
-        Err(EditorError::ExperimentOff("explorer".to_owned()))
-    );
-    assert_eq!(
-        editor.run("exp_explorer_root", Invocation::new(Instant::now())),
-        Err(EditorError::ExperimentOff("explorer".to_owned()))
-    );
-    assert!(editor.explorer().is_none());
-    assert!(!editor.experiment("explorer"));
-    assert!(on().experiment("explorer"));
-}
-
-#[test]
 fn the_root_lists_and_rows_come_in_order() {
     let mut editor = on();
     let dir = open_at(&mut editor, &["src/", "a2", "a10"]);
@@ -131,7 +111,7 @@ fn the_root_lists_and_rows_come_in_order() {
 fn the_document_directory_opens_on_its_row() {
     let mut editor = on();
     open(&mut editor, "/w/src/b.rs", "");
-    run(&mut editor, "exp_explorer");
+    run(&mut editor, "file_explorer_in_current_buffer_directory");
     let dir = answer(&mut editor, &["a.rs", "b.rs", "c.rs"]);
     assert_eq!(dir, PathBuf::from("/w/src"));
     assert_eq!(selected_name(&editor).as_deref(), Some("b.rs"));
@@ -324,7 +304,7 @@ fn dot_toggles_hidden_entries_for_this_run() {
     assert_eq!(asked.len(), 1);
     assert!(asked[0].3);
     keys(&mut editor, "q");
-    run(&mut editor, "exp_explorer_root");
+    run(&mut editor, "file_explorer");
     assert!(listings(&mut editor)[0].3);
 }
 
@@ -356,7 +336,7 @@ fn a_refresh_keeps_the_rows_and_the_selection_by_name() {
 #[test]
 fn an_older_listing_is_dropped() {
     let mut editor = on();
-    run(&mut editor, "exp_explorer_root");
+    run(&mut editor, "file_explorer");
     let (id, old, _) = listing(&mut editor);
     editor.refresh_explorer();
     let (_, new, _) = listing(&mut editor);
@@ -368,7 +348,7 @@ fn an_older_listing_is_dropped() {
 #[test]
 fn listings_stream_in_chunks() {
     let mut editor = on();
-    run(&mut editor, "exp_explorer_root");
+    run(&mut editor, "file_explorer");
     let (id, generation, _) = listing(&mut editor);
     let chunk = |from: usize| {
         (from..from + 512)
@@ -452,17 +432,17 @@ fn rows_mark_open_modified_documents_and_diagnostics_rolled_up() {
 fn opening_the_explorer_closes_a_prompt_or_picker_and_the_other_way() {
     let mut editor = on();
     file_picker(&mut editor);
-    run(&mut editor, "exp_explorer_root");
+    run(&mut editor, "file_explorer");
     assert!(editor.picker().is_none());
     assert!(editor.explorer().is_some());
     editor.take_requests();
     keys(&mut editor, "q");
     keys(&mut editor, ":");
-    run(&mut editor, "exp_explorer_root");
+    run(&mut editor, "file_explorer");
     assert!(editor.prompt().is_none());
     editor.take_requests();
     keys(&mut editor, "q");
-    run(&mut editor, "exp_explorer_root");
+    run(&mut editor, "file_explorer");
     run(&mut editor, "file_picker");
     assert!(editor.explorer().is_none());
     assert!(editor.picker().is_some());
@@ -472,14 +452,14 @@ fn opening_the_explorer_closes_a_prompt_or_picker_and_the_other_way() {
 fn insert_mode_opens_nothing() {
     let mut editor = on();
     keys(&mut editor, "i");
-    run(&mut editor, "exp_explorer");
+    run(&mut editor, "file_explorer_in_current_buffer_directory");
     assert!(editor.explorer().is_none());
 }
 
 #[test]
 fn the_recovery_offer_waits_for_the_explorer() {
     let mut editor = on();
-    run(&mut editor, "exp_explorer_root");
+    run(&mut editor, "file_explorer");
     editor.offer_recovery(&["a.txt".to_owned()]);
     assert!(editor.prompt().is_none());
     keys(&mut editor, "q");
@@ -496,7 +476,7 @@ fn the_root_command_opens_where_it_was_left() {
     keys(&mut editor, "l");
     answer(&mut editor, &["a.rs", "b.rs"]);
     keys(&mut editor, "j q");
-    run(&mut editor, "exp_explorer_root");
+    run(&mut editor, "file_explorer");
     let dir = answer(&mut editor, &["a.rs", "b.rs"]);
     assert_eq!(dir, PathBuf::from("/w/src"));
     assert_eq!(selected_name(&editor).as_deref(), Some("b.rs"));

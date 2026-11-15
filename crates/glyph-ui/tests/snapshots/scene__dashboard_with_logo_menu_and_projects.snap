@@ -6,13 +6,13 @@ view top 0
 background #1e1e2eff
 layer 0
 layer 1
-  under 0.00 4.00 46.00 20.00 #313244ff
-  under 46.00 4.00 754.00 20.00 #313244ff
-  under 46.00 4.00 8.40 20.00 #585b70ff
+  under 0.00 4.00 50.00 20.00 #313244ff
+  under 50.00 4.00 750.00 20.00 #313244ff
+  under 50.00 4.00 8.40 20.00 #585b70ff
   under 0.00 592.00 800.00 24.00 #181825ff
-  text 0..1 at 12.40 4.00 clip 0.00 0.00 46.00 592.00 #b4befeff
+  text 0..1 at 12.40 4.00 clip 0.00 0.00 50.00 592.00 #b4befeff
     0 "  1"
-  text 1..2 at 46.00 4.00 clip 46.00 0.00 754.00 592.00 #cdd6f4ff
+  text 1..2 at 50.00 4.00 clip 50.00 0.00 750.00 592.00 #cdd6f4ff
     0 ""
   text 2..3 at 8.00 594.00 clip 0.00 592.00 800.00 24.00 #bac2deff
     0 "NOR  [scratch]"
@@ -20,33 +20,36 @@ layer 1
     1 "1:1  UTF-8  LF"
 layer 2
   under 0.00 0.00 800.00 616.00 #1e1e2eff
-  under 277.60 320.00 243.60 20.00 #9399b240
-  image 313.00 80.00 172.80 180.00 48x50
-  text 4..5 at <x> 280.00 clip 0.00 0.00 800.00 616.00 #cdd6f4ff
+  under 277.60 300.00 243.60 20.00 #9399b240
+  image 313.00 60.00 172.80 180.00 48x50
+  text 4..5 at <x> 260.00 clip 0.00 0.00 800.00 616.00 #cdd6f4ff
     0 "Glyph <version>"
-  text 5..15 at 286.00 320.00 clip 0.00 0.00 800.00 616.00 #cdd6f4ff
+  text 5..16 at 286.00 300.00 clip 0.00 0.00 800.00 616.00 #cdd6f4ff
     1 "f  Find file        space f"
       0..1 #89b4faff
       20..27 #bac2deff
-    2 "o  Recent projects  space o"
+    2 "e  File explorer    space e"
       0..1 #89b4faff
       20..27 #bac2deff
-    3 "p  Command palette  space ?"
+    3 "o  Recent projects  space o"
       0..1 #89b4faff
       20..27 #bac2deff
-    4 "n  New file"
+    4 "p  Command palette  space ?"
       0..1 #89b4faff
-    5 "q  Quit             :qa"
+      20..27 #bac2deff
+    5 "n  New file"
+      0..1 #89b4faff
+    6 "q  Quit             :qa"
       0..1 #89b4faff
       20..23 #bac2deff
-    6 ""
-    7 "Recent projects"
+    7 ""
+    8 "Recent projects"
       0..15 #bac2deff
-    8 "1  ~/code/glyph"
+    9 "1  ~/code/glyph"
       0..1 #89b4faff
-    9 "2  /srv/www"
+    10 "2  /srv/www"
       0..1 #89b4faff
-    10 "3  ~"
+    11 "3  ~"
       0..1 #89b4faff
 layer 3
 layer 4

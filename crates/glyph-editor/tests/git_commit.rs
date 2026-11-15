@@ -1,24 +1,16 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use glyph_config::{Experiments, Languages};
+use glyph_config::Languages;
 use glyph_core::Rope;
 use glyph_editor::{
-    CommitMessage, CommitOutcome, DocumentId, Editor, EditorError, FileText, GIT, Invocation,
-    Place, Repo, Request, StatusAt,
+    CommitMessage, CommitOutcome, DocumentId, Editor, EditorError, FileText, Invocation, Place,
+    Repo, Request, StatusAt,
 };
 
 use crate::picker::{ROOT, editor};
 
 const FILE: &str = "/w/.git/COMMIT_EDITMSG";
-
-fn on() -> Editor {
-    let mut editor = editor();
-    let mut experiments = Experiments::default();
-    assert!(experiments.set(GIT, true));
-    editor.set_experiments(experiments);
-    editor
-}
 
 fn repo() -> Repo {
     Repo {
@@ -93,31 +85,20 @@ fn commits(editor: &mut Editor) -> Vec<(Repo, PathBuf, String, bool)> {
 }
 
 #[test]
-fn commands_are_off_without_the_experiment() {
-    let mut editor = editor();
-    for name in ["exp_git_commit", "exp_git_commit_amend"] {
-        assert_eq!(
-            run(&mut editor, name),
-            Err(EditorError::ExperimentOff(GIT.to_owned()))
-        );
-    }
-}
-
-#[test]
 fn commit_asks_for_the_message_of_the_working_directory() {
-    let mut editor = on();
-    run(&mut editor, "exp_git_commit").unwrap_or_else(|err| panic!("{err}"));
+    let mut editor = editor();
+    run(&mut editor, "git_commit").unwrap_or_else(|err| panic!("{err}"));
     let (_, at, amend, open) = asked(&mut editor);
     assert_eq!(at.dir, PathBuf::from(ROOT));
     assert!(!amend);
     assert_eq!(open, Vec::<PathBuf>::new());
-    run(&mut editor, "exp_git_commit_amend").unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "git_commit_amend").unwrap_or_else(|err| panic!("{err}"));
     assert!(asked(&mut editor).2);
 }
 
 #[test]
 fn refusals_become_the_message() {
-    let mut editor = on();
+    let mut editor = editor();
     for (answer, message) in [
         (Ok(CommitMessage::NothingStaged), "nothing staged"),
         (Ok(CommitMessage::NoCommit), "no commit to amend"),
@@ -127,7 +108,7 @@ fn refusals_become_the_message() {
             "cannot start a commit: git not found",
         ),
     ] {
-        run(&mut editor, "exp_git_commit").unwrap_or_else(|err| panic!("{err}"));
+        run(&mut editor, "git_commit").unwrap_or_else(|err| panic!("{err}"));
         let (seq, _, _, _) = asked(&mut editor);
         assert!(editor.git_commit_message(seq, answer));
         assert_eq!(editor.message(), Some(message));
@@ -137,10 +118,10 @@ fn refusals_become_the_message() {
 
 #[test]
 fn only_the_newest_answer_is_taken() {
-    let mut editor = on();
-    run(&mut editor, "exp_git_commit").unwrap_or_else(|err| panic!("{err}"));
+    let mut editor = editor();
+    run(&mut editor, "git_commit").unwrap_or_else(|err| panic!("{err}"));
     let (old, _, _, _) = asked(&mut editor);
-    run(&mut editor, "exp_git_commit").unwrap_or_else(|err| panic!("{err}"));
+    run(&mut editor, "git_commit").unwrap_or_else(|err| panic!("{err}"));
     let (new, _, _, _) = asked(&mut editor);
     assert!(!editor.git_commit_message(old, Ok(ready())));
     assert!(editor.git_commit_message(new, Ok(ready())));
@@ -148,13 +129,13 @@ fn only_the_newest_answer_is_taken() {
 
 #[test]
 fn saving_the_message_commits_and_other_saves_do_not() {
-    let mut editor = on();
+    let mut editor = editor();
     let other = editor.open_file(
         PathBuf::from("/w/a.txt"),
         FileText::new(Rope::from_str("a\n")),
         Place::Focused,
     );
-    let message = opened(&mut editor, "exp_git_commit_amend");
+    let message = opened(&mut editor, "git_commit_amend");
     assert!(editor.is_commit_message(message));
     assert!(!editor.is_commit_message(other));
     editor.commit_saved(other, Instant::now());
@@ -168,8 +149,8 @@ fn saving_the_message_commits_and_other_saves_do_not() {
 
 #[test]
 fn a_running_commit_says_so_after_a_moment() {
-    let mut editor = on();
-    let message = opened(&mut editor, "exp_git_commit");
+    let mut editor = editor();
+    let message = opened(&mut editor, "git_commit");
     let now = Instant::now();
     editor.commit_saved(message, now);
     let due = editor.deadline().unwrap_or_else(|| panic!("no deadline"));
@@ -183,8 +164,8 @@ fn a_running_commit_says_so_after_a_moment() {
 
 #[test]
 fn a_commit_closes_the_message_and_says_what_it_made() {
-    let mut editor = on();
-    let message = opened(&mut editor, "exp_git_commit");
+    let mut editor = editor();
+    let message = opened(&mut editor, "git_commit");
     editor.commit_saved(message, Instant::now());
     editor.git_committed(CommitOutcome::Committed {
         hash: "abc1234".to_owned(),
@@ -197,8 +178,8 @@ fn a_commit_closes_the_message_and_says_what_it_made() {
 
 #[test]
 fn a_failed_commit_keeps_the_message_open() {
-    let mut editor = on();
-    let message = opened(&mut editor, "exp_git_commit");
+    let mut editor = editor();
+    let message = opened(&mut editor, "git_commit");
     for (outcome, said) in [
         (CommitOutcome::Empty, "empty message, not committed"),
         (
@@ -220,9 +201,9 @@ fn a_failed_commit_keeps_the_message_open() {
 
 #[test]
 fn an_open_message_is_named_to_the_job_and_kept() {
-    let mut editor = on();
-    let message = opened(&mut editor, "exp_git_commit");
-    run(&mut editor, "exp_git_commit_amend").unwrap_or_else(|err| panic!("{err}"));
+    let mut editor = editor();
+    let message = opened(&mut editor, "git_commit");
+    run(&mut editor, "git_commit_amend").unwrap_or_else(|err| panic!("{err}"));
     let (seq, _, _, open) = asked(&mut editor);
     assert_eq!(open, [PathBuf::from(FILE)]);
     let answer = CommitMessage::Ready {
@@ -241,7 +222,7 @@ fn an_open_message_is_named_to_the_job_and_kept() {
 
 #[test]
 fn the_message_takes_the_git_commit_language_when_configured() {
-    let mut editor = on();
+    let mut editor = editor();
     let user = Languages::parse(
         "[[language]]\nname = \"git-commit\"\ngrammar = \"toml\"\nfile-types = [\"gitcommit\"]\n",
         Path::new("languages.toml"),
@@ -249,7 +230,7 @@ fn the_message_takes_the_git_commit_language_when_configured() {
     )
     .unwrap_or_else(|err| panic!("{err:?}"));
     editor.set_languages(Languages::builtin().merged(&user));
-    let message = opened(&mut editor, "exp_git_commit");
+    let message = opened(&mut editor, "git_commit");
     let language = editor
         .document(message)
         .map(|doc| doc.language().map(str::to_owned));
@@ -258,19 +239,10 @@ fn the_message_takes_the_git_commit_language_when_configured() {
 
 #[test]
 fn the_message_is_plain_without_the_language() {
-    let mut editor = on();
-    let message = opened(&mut editor, "exp_git_commit");
+    let mut editor = editor();
+    let message = opened(&mut editor, "git_commit");
     let language = editor
         .document(message)
         .map(|doc| doc.language().map(str::to_owned));
     assert_eq!(language, Ok(None));
-}
-
-#[test]
-fn saves_with_the_experiment_off_commit_nothing() {
-    let mut editor = on();
-    let message = opened(&mut editor, "exp_git_commit");
-    editor.set_experiments(Experiments::default());
-    editor.commit_saved(message, Instant::now());
-    assert_eq!(commits(&mut editor), []);
 }

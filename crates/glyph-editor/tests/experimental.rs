@@ -161,18 +161,46 @@ fn completion_leaves_out_off_commands() {
 }
 
 #[test]
-fn builtin_commands_belong_to_known_experiments() {
+fn no_builtin_command_is_experimental() {
     let editor = Editor::with_builtin_commands();
-    let experiments = Experiments::default();
-    for command in editor.registry().iter() {
-        if command.name.starts_with(glyph_config::EXPERIMENTAL_PREFIX) {
-            assert!(
-                experiments.of_command(command.name).is_some(),
-                "{}",
-                command.name
-            );
-        }
-    }
+    let experimental: Vec<&str> = editor
+        .registry()
+        .iter()
+        .map(|command| command.name)
+        .chain(
+            glyph_editor::typed_commands()
+                .iter()
+                .map(|command| command.name),
+        )
+        .filter(|name| name.starts_with(glyph_config::EXPERIMENTAL_PREFIX))
+        .collect();
+    assert_eq!(experimental, Vec::<&str>::new());
+}
+
+#[test]
+fn bindings_to_promoted_commands_warn_under_their_old_names() {
+    let editor = Editor::with_builtin_commands();
+    let user = keymap::parse(
+        "[normal]\nw = \"exp_git_status\"\nX = \"exp_explorer_root\"\n",
+        Path::new(USER),
+    )
+    .unwrap_or_else(|err| panic!("{err:?}"));
+    let resolved = Keymap::resolve_with_warnings(&keymap::defaults(), &user, editor.registry());
+    let Ok((keymap, warnings)) = resolved else {
+        panic!("{resolved:?}");
+    };
+    assert_eq!(
+        warnings.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        [
+            format!("{USER}:2: no command named exp_git_status, ignored"),
+            format!("{USER}:3: no command named exp_explorer_root, ignored"),
+        ]
+    );
+    let w = KeySequence::parse("w").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        keymap.lookup(Mode::Normal, w.keys()),
+        Lookup::Command("move_next_word_start")
+    );
 }
 
 #[test]

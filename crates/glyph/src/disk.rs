@@ -470,16 +470,25 @@ mod tests {
         fn write(&mut self) -> Option<SaveJob> {
             let ran = self.editor.run("write", Invocation::new(Instant::now()));
             assert_eq!(ran, Ok(()));
-            let mut requests = self.editor.take_requests();
+            let mut requests = self.requests();
             assert_eq!(requests.len(), 1);
             let request = requests.pop()?;
             self.disk.save(&mut self.editor, request, None)
         }
 
+        /// The requests without the git repository ones a path makes.
+        fn requests(&mut self) -> Vec<Request> {
+            let mut requests = self.editor.take_requests();
+            requests.retain(|request| {
+                !matches!(request, Request::GitRepo { .. } | Request::GitForget { .. })
+            });
+            requests
+        }
+
         fn line(&mut self, line: &str) -> Option<SaveJob> {
             let ran = self.editor.run_typed(line, Instant::now());
             assert_eq!(ran, Ok(()));
-            let mut requests = self.editor.take_requests();
+            let mut requests = self.requests();
             assert_eq!(requests.len(), 1);
             let request = requests.pop()?;
             self.disk.save(&mut self.editor, request, None)

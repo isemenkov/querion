@@ -1,19 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use glyph_config::Experiments;
 use glyph_core::{ChangeSet, Edit, Rope, Transaction};
 use glyph_editor::{
-    Base, Changes, DIFF_DEBOUNCE, DocumentId, Editor, FileText, GIT_DIFF, HunkKind, ObjectId,
-    Place, Repo, Request, Side, Stage,
+    Base, Changes, DIFF_DEBOUNCE, DocumentId, Editor, FileText, HunkKind, ObjectId, Place, Repo,
+    Request, Side, Stage,
 };
 
 fn on() -> Editor {
-    let mut editor = Editor::with_builtin_commands();
-    let mut experiments = Experiments::default();
-    assert!(experiments.set(GIT_DIFF, true));
-    editor.set_experiments(experiments);
-    editor
+    Editor::with_builtin_commands()
 }
 
 fn git_requests(editor: &mut Editor) -> Vec<String> {
@@ -58,22 +53,6 @@ fn base(head: &str, index: &str) -> Base {
 
 fn opened(editor: &mut Editor, path: &str) -> DocumentId {
     editor.open_document(Rope::from_str("a\n"), Some(PathBuf::from(path)))
-}
-
-#[test]
-fn with_the_experiment_off_nothing_is_asked_or_stored() {
-    let mut editor = Editor::with_builtin_commands();
-    let doc = opened(&mut editor, "/r/a.rs");
-    editor
-        .set_path(doc, PathBuf::from("/r/b.rs"))
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert!(editor.close_document(doc).is_ok());
-    assert_eq!(git_requests(&mut editor), Vec::<String>::new());
-    let doc = opened(&mut editor, "/r/a.rs");
-    assert!(!editor.set_git_repo(doc, Path::new("/r/a.rs"), Some(repo("/r"))));
-    assert!(!editor.set_git_base(doc, 1, Some(base("a\n", "a\n"))));
-    let document = editor.document(doc).unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!((document.git_repo(), document.git_base()), (None, None));
 }
 
 #[test]

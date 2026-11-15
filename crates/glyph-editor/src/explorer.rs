@@ -1,4 +1,4 @@
-//! The file explorer of the `explorer` experiment: one directory at a
+//! The file explorer: one directory at a
 //! time over the panes, `/` to filter it, `tab` to search every file
 //! below it, the picker's preview beside it and marks for open documents
 //! and their diagnostics.
@@ -1224,14 +1224,14 @@ impl Editor {
         self.pending.clear();
     }
 
-    /// `exp_explorer`: the focused document's directory, its row on the
+    /// `file_explorer_in_current_buffer_directory`: the focused document's directory, its row on the
     /// document; the working directory for a document without a path.
     pub(crate) fn explorer_here(&mut self) {
         let (dir, keep) = self.document_dir();
         self.open_explorer(dir, keep);
     }
 
-    /// `exp_explorer_root`: where it was left last under the project
+    /// `file_explorer`: where it was left last under the project
     /// root, else the root.
     pub(crate) fn explorer_root(&mut self) {
         let root = self.project_root.clone();
