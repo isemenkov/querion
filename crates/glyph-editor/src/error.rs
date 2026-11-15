@@ -7,12 +7,16 @@ use glyph_core::{ChangeError, HistoryError};
 use crate::document::{DocumentId, ReadOnly};
 use crate::request::PasteError;
 use crate::view::ViewId;
+use crate::window::WindowId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditorError {
     UnknownDocument(DocumentId),
     UnknownView(ViewId),
+    UnknownWindow(WindowId),
     LastView,
+    /// The only window cannot be closed; quitting closes it.
+    LastWindow,
     /// A split of the focused view would leave a half too small to read.
     NoRoom,
     UnknownCommand(String),
@@ -69,7 +73,9 @@ impl fmt::Display for EditorError {
         match self {
             Self::UnknownDocument(id) => write!(f, "document {id} does not exist"),
             Self::UnknownView(id) => write!(f, "view {id} does not exist"),
+            Self::UnknownWindow(id) => write!(f, "window {id} does not exist"),
             Self::LastView => write!(f, "the last view cannot be closed"),
+            Self::LastWindow => write!(f, "the last window cannot be closed"),
             Self::NoRoom => write!(f, "no room to split the view"),
             Self::UnknownCommand(name) => write!(f, "no command named {name}"),
             Self::DuplicateCommand(name) => {
@@ -150,6 +156,18 @@ mod tests {
     use glyph_core::Revision;
 
     use super::*;
+
+    #[test]
+    fn window_errors_name_the_window() {
+        assert_eq!(
+            EditorError::UnknownWindow(WindowId(3)).to_string(),
+            "window 3 does not exist"
+        );
+        assert_eq!(
+            EditorError::LastWindow.to_string(),
+            "the last window cannot be closed"
+        );
+    }
 
     #[test]
     fn display_names_the_values() {

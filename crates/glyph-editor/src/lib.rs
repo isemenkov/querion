@@ -48,6 +48,7 @@ mod projects;
 mod prompt;
 mod register;
 mod request;
+mod route;
 mod rows;
 mod search;
 mod select;
@@ -59,6 +60,7 @@ mod sync;
 mod tag;
 mod typed;
 mod view;
+mod window;
 pub mod workspace_edit;
 
 pub use command::{Command, Context, Invocation, Registry, Scope};
@@ -133,12 +135,13 @@ pub use rows::{Block, BlockSource, RowMap, Top, ViewRow, VirtualRow};
 pub use search::{HIT_CAP, Hits};
 pub use session::{
     History, RECENT_COMMANDS, REGISTER_CAP, RunHistory, SESSION_VERSION, SavedAxis, SavedDock,
-    SavedDocks, SavedLayout, SavedPanel, SavedSelection, SavedSpot, SavedView, VersionError,
-    Versioned, Workspace, is_kept_register,
+    SavedDocks, SavedLayout, SavedPanel, SavedSelection, SavedSpot, SavedView, SavedWindow,
+    VersionError, Versioned, Workspace, is_kept_register,
 };
 pub use sync::TextChange;
 pub use typed::{ArgKind, Line, TypedCommand, typed_commands};
 pub use view::{View, ViewId};
+pub use window::WindowId;
 pub use workspace_edit::{ActionRow, FileEdit, LspEdit, Prepared, WorkspaceEdit};
 
 pub use glyph_syntax::{Grammar, HIGHLIGHT_LINE_LIMIT, Highlight, Span, Syntax, Tree};

@@ -236,7 +236,7 @@ Not in `keymap.toml`; no binding may start with them.
 | `space g ret` | `git_continue` | Continue the merge, rebase, cherry-pick or revert |
 | `space g A` | `git_abort` | Abort the merge, rebase, cherry-pick or revert, after asking |
 
-### Views and docks (`C-w`)
+### Views, windows and docks (`C-w`)
 
 Each `C-w` letter also works with the second key held with `C-`.
 
@@ -246,6 +246,7 @@ Each `C-w` letter also works with the second key held with `C-`.
 | `C-w s`, `C-w C-s` | `hsplit` | Split the view, the new one below |
 | `C-w q`, `C-w C-q` | `wclose` | Close the view; the last one stays |
 | `C-w o`, `C-w C-o` | `wonly` | Close every other view |
+| `C-w n`, `C-w C-n` | `new_window` | Open another window on this project, showing the same documents |
 | `C-w w`, `C-w C-w` | `rotate_view` | Focus the next view |
 | `C-w h`, `C-w C-h`, `C-w left` | `jump_view_left` | Focus the view, or the dock, to the left |
 | `C-w j`, `C-w C-j`, `C-w down` | `jump_view_down` | Focus the view, or the dock, below |

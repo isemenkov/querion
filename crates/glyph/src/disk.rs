@@ -715,14 +715,17 @@ mod tests {
         editor.restore_session(Workspace {
             version: SESSION_VERSION,
             root: dir.path().to_path_buf(),
-            layout: SavedLayout::Split {
-                axis: SavedAxis::Vertical,
-                children: vec![view(&there), view(&gone)],
-            },
-            focused: 1,
+            windows: vec![glyph_editor::SavedWindow {
+                layout: SavedLayout::Split {
+                    axis: SavedAxis::Vertical,
+                    children: vec![view(&there), view(&gone)],
+                },
+                focused: 1,
+                docks: glyph_editor::SavedDocks::default(),
+                focus_panel: None,
+            }],
+            active: 0,
             marks: std::collections::BTreeMap::new(),
-            docks: glyph_editor::SavedDocks::default(),
-            focus_panel: None,
         });
         let mut disk = Disk::default();
         disk.opened(

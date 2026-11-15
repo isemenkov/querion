@@ -8,7 +8,7 @@ use glyph_config::keymap::{self, KeymapFile};
 use glyph_core::{Range, Rope, Selection};
 use glyph_editor::{
     Axis, DocumentId, Editor, FileText, History, Keymap, Place, Request, SESSION_VERSION,
-    SavedLayout, SavedSelection, SavedSpot, SavedView, Where, Workspace,
+    SavedLayout, SavedSelection, SavedSpot, SavedView, SavedWindow, Where, Workspace,
 };
 
 const A: &str = "/p/a.txt";
@@ -125,11 +125,14 @@ fn workspace(layout: SavedLayout, focused: usize) -> Workspace {
     Workspace {
         version: SESSION_VERSION,
         root: PathBuf::from("/p"),
-        layout,
-        focused,
+        windows: vec![SavedWindow {
+            layout,
+            focused,
+            docks: glyph_editor::SavedDocks::default(),
+            focus_panel: None,
+        }],
+        active: 0,
         marks: BTreeMap::new(),
-        docks: glyph_editor::SavedDocks::default(),
-        focus_panel: None,
     }
 }
 
@@ -414,9 +417,9 @@ fn scratch_views_are_left_out_and_their_splits_collapse() {
     keys(&mut editor, "M a");
     let ws = session(&editor);
     assert!(ws.marks.is_empty());
-    assert_eq!(ws.focused, 0);
+    assert_eq!(ws.windows[0].focused, 0);
     assert_eq!(
-        ws.layout,
+        ws.windows[0].layout,
         split(
             glyph_editor::SavedAxis::Vertical,
             vec![
@@ -433,7 +436,7 @@ fn a_non_utf8_path_is_kept_exactly() {
     let path = PathBuf::from(OsString::from_vec(b"/p/\xff.txt".to_vec()));
     editor.open_file(path.clone(), file("x\n"), Place::Focused);
     let ws = session(&editor);
-    let SavedLayout::View(saved) = &ws.layout else {
+    let SavedLayout::View(saved) = &ws.windows[0].layout else {
         panic!("not one view");
     };
     assert_eq!(saved.path, path);
@@ -464,7 +467,7 @@ fn closed_spots_are_kept_and_scratch_ones_dropped() {
     assert_eq!((jumps.entries().len(), jumps.position()), (6, 6));
     assert!(matches!(jumps.entries()[0].at(), Where::Closed { .. }));
     let ws = session(&editor);
-    let SavedLayout::View(saved) = &ws.layout else {
+    let SavedLayout::View(saved) = &ws.windows[0].layout else {
         panic!("not one view");
     };
     let paths: Vec<&Path> = saved.jumps.iter().map(|spot| spot.path.as_path()).collect();
@@ -528,4 +531,89 @@ fn a_register_too_large_is_not_kept() {
     let state = editor.history_state();
     assert!(!state.history.registers.contains_key(&'b'));
     assert!(state.set_registers.contains(&'b'));
+}
+
+#[test]
+fn every_window_comes_back_with_its_layout() {
+    let mut editor = editor();
+    open(&mut editor, A, "a\n");
+    let second = editor.new_window();
+    let third = editor.new_window();
+    assert_eq!(editor.show_window(second), Ok(()));
+    open(&mut editor, B, "b\n");
+    editor
+        .split_view(Axis::Vertical)
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(editor.show_window(third), Ok(()));
+    keys(&mut editor, "M a");
+    let ws = session(&editor);
+    assert_eq!(ws.windows.len(), 3);
+    assert_eq!(ws.active, 2);
+    assert!(ws.marks.contains_key(&'a'));
+    assert!(matches!(ws.windows[1].layout, SavedLayout::Split { .. }));
+    let mut restored = editor_restoring(ws.clone());
+    assert_eq!(restored.windows().len(), 3);
+    let active = restored.active_window();
+    assert_eq!(restored.window_number(active), Some((3, 3)));
+    let requests = restored.take_requests();
+    let new_windows = requests
+        .iter()
+        .filter(|request| matches!(request, Request::NewWindow { .. }))
+        .count();
+    assert_eq!(new_windows, 2);
+    let mut opens: Vec<&PathBuf> = requests
+        .iter()
+        .filter_map(|request| match request {
+            Request::Open {
+                path,
+                place: Place::Restored,
+            } => Some(path),
+            _ => None,
+        })
+        .collect();
+    opens.sort();
+    assert_eq!(opens, [&PathBuf::from(A), &PathBuf::from(B)]);
+    restored.open_file(PathBuf::from(A), file("a\n"), Place::Restored);
+    restored.open_file(PathBuf::from(B), file("b\n"), Place::Restored);
+    assert!(!restored.is_restoring());
+    assert_eq!(restored.session(), Some(ws));
+}
+
+fn editor_restoring(ws: Workspace) -> Editor {
+    let mut editor = editor();
+    editor.restore_session(ws);
+    editor
+}
+
+#[test]
+fn a_closed_window_is_gone_from_the_next_write() {
+    let mut editor = editor();
+    open(&mut editor, A, "a\n");
+    let second = editor.new_window();
+    assert_eq!(session(&editor).windows.len(), 2);
+    editor
+        .close_window(second)
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(session(&editor).windows.len(), 1);
+}
+
+#[test]
+fn a_window_of_scratches_alone_is_left_out() {
+    let mut editor = editor();
+    open(&mut editor, A, "a\n");
+    let second = editor.new_window();
+    assert_eq!(editor.show_window(second), Ok(()));
+    let scratch = editor.open_document(Rope::from_str("s"), None);
+    editor
+        .show_document(scratch)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let ws = session(&editor);
+    assert_eq!(ws.windows.len(), 1);
+    assert_eq!(ws.active, 0);
+}
+
+#[test]
+fn a_workspace_of_the_old_shape_is_not_read() {
+    let old = r#"{"version":1,"root":"/p","layout":{"view":{"path":"/p/a.txt","selection":{"ranges":[[0,0]],"primary":0},"top":0,"jumps":[],"jump-position":0}},"focused":0,"marks":{}}"#;
+    assert!(serde_json::from_str::<Workspace>(old).is_err());
 }

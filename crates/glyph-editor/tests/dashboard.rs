@@ -458,18 +458,21 @@ fn workspace(paths: &[&str]) -> Workspace {
     Workspace {
         version: SESSION_VERSION,
         root: PathBuf::from(ROOT),
-        layout: if paths.len() == 1 {
-            view(paths[0])
-        } else {
-            SavedLayout::Split {
-                axis: glyph_editor::SavedAxis::Vertical,
-                children: paths.iter().map(|path| view(path)).collect(),
-            }
-        },
-        focused: 0,
+        windows: vec![glyph_editor::SavedWindow {
+            layout: if paths.len() == 1 {
+                view(paths[0])
+            } else {
+                SavedLayout::Split {
+                    axis: glyph_editor::SavedAxis::Vertical,
+                    children: paths.iter().map(|path| view(path)).collect(),
+                }
+            },
+            focused: 0,
+            docks: glyph_editor::SavedDocks::default(),
+            focus_panel: None,
+        }],
+        active: 0,
         marks: std::collections::BTreeMap::new(),
-        docks: glyph_editor::SavedDocks::default(),
-        focus_panel: None,
     }
 }
 

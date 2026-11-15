@@ -14,7 +14,8 @@ const BAR_WIDTH: f32 = 2.0;
 /// primary cursor. A line wider than the row scrolls left to keep the
 /// caret in view. A secret prompt draws a lock before its label and,
 /// as a terminal does, nothing of what is typed: the caret stays after
-/// the label.
+/// the label. With linked windows the right end shows the windows icon
+/// and this window's number of the count, and the line is cut before it.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Minibuffer;
 
@@ -52,6 +53,39 @@ impl Minibuffer {
         }
     }
 
+    /// With two or more windows: the windows icon, or brackets with
+    /// `icons` off, around this window's number and the count.
+    #[must_use]
+    pub fn indicator(editor: &Editor, icons: bool) -> Option<String> {
+        let (number, count) = editor.window_number(editor.active_window())?;
+        (count > 1).then(|| {
+            if icons {
+                format!("{} {number}/{count}", Icon::Windows.show(true))
+            } else {
+                format!("[{number}/{count}]")
+            }
+        })
+    }
+
+    /// Whether the text line is drawn: there is text or a caret.
+    fn has_text(editor: &Editor, icons: bool) -> bool {
+        let (text, caret) = Self::text(editor, icons);
+        !text.is_empty() || caret.is_some()
+    }
+
+    /// The area the text line may take: the row's, less the indicator's
+    /// width and a gap before it.
+    fn text_area(editor: &Editor, area: Rect, frame: &Frame<'_>, shaped: &Shaped<'_>) -> Rect {
+        let icons = frame.options.icons;
+        if Self::indicator(editor, icons).is_none() {
+            return area;
+        }
+        let at = usize::from(Self::has_text(editor, icons));
+        let width = shaped.get(at).map_or(0.0, |line| line.width());
+        let cut = (width + 2.0 * PADDING.0).min(area.width);
+        Rect::new(area.x, area.y, area.width - cut, area.height)
+    }
+
     /// The text's x origin and the caret bar, before clipping.
     fn place(
         editor: &Editor,
@@ -65,6 +99,7 @@ impl Minibuffer {
             return (origin, None);
         };
         let x = line.carets().x(offset);
+        let area = Self::text_area(editor, area, frame, shaped);
         let room = area.width - 2.0 * PADDING.0 - BAR_WIDTH;
         let scroll = (x - room).max(0.0);
         let origin = origin - scroll;
@@ -103,6 +138,9 @@ impl Component for Minibuffer {
         if !text.is_empty() || caret.is_some() {
             lines.push(0, &text);
         }
+        if let Some(indicator) = Self::indicator(editor, frame.options.icons) {
+            lines.push(1, &indicator);
+        }
     }
 
     fn render(
@@ -116,18 +154,35 @@ impl Component for Minibuffer {
         if is_empty(area) || shaped.is_empty() {
             return;
         }
-        let (origin, bar) = Self::place(editor, area, frame, shaped);
+        let icons = frame.options.icons;
         let first = shaped.lines().start;
-        layer.text.push(TextRun {
-            lines: first..first + 1,
-            origin: (origin, area.y + PADDING.1),
-            clip: area,
-            color: frame.theme.foreground,
-        });
-        if frame.cursor_visible
-            && let Some(bar) = bar
+        let text_area = Self::text_area(editor, area, frame, shaped);
+        let has_text = Self::has_text(editor, icons);
+        if has_text {
+            let (origin, bar) = Self::place(editor, area, frame, shaped);
+            layer.text.push(TextRun {
+                lines: first..first + 1,
+                origin: (origin, area.y + PADDING.1),
+                clip: text_area,
+                color: frame.theme.foreground,
+            });
+            if frame.cursor_visible
+                && let Some(bar) = bar
+            {
+                push_clipped(&mut layer.over, bar, frame.theme.cursor, text_area);
+            }
+        }
+        let at = usize::from(has_text);
+        if Self::indicator(editor, icons).is_some()
+            && let Some(line) = shaped.get(at)
         {
-            push_clipped(&mut layer.over, bar, frame.theme.cursor, area);
+            let x = area.x + area.width - PADDING.0 - line.width();
+            layer.text.push(TextRun {
+                lines: first + at..first + at + 1,
+                origin: (x.max(area.x), area.y + PADDING.1),
+                clip: area,
+                color: frame.theme.status_inactive_foreground,
+            });
         }
     }
 
@@ -142,6 +197,6 @@ impl Component for Minibuffer {
             return None;
         }
         let (_, bar) = Self::place(editor, area, frame, shaped);
-        clipped(bar?, area)
+        clipped(bar?, Self::text_area(editor, area, frame, shaped))
     }
 }

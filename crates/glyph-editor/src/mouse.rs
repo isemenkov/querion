@@ -198,7 +198,7 @@ impl Editor {
         self.focus(view)?;
         self.seal_focused();
         self.clear_pending();
-        let mode = self.mode;
+        let mode = self.window.mode;
         let doc = &self.documents[&document];
         let version = doc.version();
         let text = doc.text().slice(..);
@@ -220,7 +220,7 @@ impl Editor {
             ClickKind::Add => with_added(&selection, range),
         };
         self.set_selection(view, after)?;
-        self.drag = Some(Drag {
+        self.window.drag = Some(Drag {
             view,
             document,
             version,
@@ -257,7 +257,7 @@ impl Editor {
     /// `UnknownView`.
     pub fn drag(&mut self, view: ViewId, pos: usize) -> Result<bool, EditorError> {
         let document = self.view(view)?.document();
-        let Some(drag) = self.drag else {
+        let Some(drag) = self.window.drag else {
             return Ok(false);
         };
         let doc = &self.documents[&document];
@@ -268,7 +268,7 @@ impl Editor {
         {
             return Ok(false);
         }
-        let mode = self.mode;
+        let mode = self.window.mode;
         let text = doc.text().slice(..);
         let pos = pos.min(text.len_chars());
         let range = match drag.from {
@@ -317,7 +317,7 @@ impl Editor {
     /// Ends the drag and offers what it selected as the primary
     /// selection.
     pub fn release(&mut self) {
-        if self.drag.take().is_some() {
+        if self.window.drag.take().is_some() {
             self.offer_primary();
         }
     }
@@ -367,7 +367,7 @@ impl Editor {
         if top == before {
             return Ok(false);
         }
-        let mode = self.mode;
+        let mode = self.window.mode;
         let primary = v.selection().primary();
         let pos = cursor::cursor_position(text, primary);
         let line = cursor::line_of(text, pos);
@@ -413,7 +413,7 @@ impl Editor {
             Mode::Normal | Mode::Insert => cursor::place(text, to, mode),
         };
         let selection = with_primary(v.selection(), range);
-        if self.mode == Mode::Insert && view == self.focused {
+        if self.window.mode == Mode::Insert && view == self.window.focused {
             self.seal_focused();
         }
         let v = self

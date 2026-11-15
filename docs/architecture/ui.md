@@ -405,7 +405,13 @@ the next key; otherwise the diagnostic under the primary cursor (change
 at the right edge. `caret` returns the bar while a prompt is open and
 `EditorPane::caret` returns `None` then, so the input method's popup
 follows the prompt. In a window shorter than two rows the minibuffer
-row takes the space and the status bar gets none.
+row takes the space and the status bar gets none. Since change
+[115](../plans/changes/115-linked-windows.md), with two or more linked
+windows ([editing-model.md](editing-model.md#windows)) its right end
+shows `Icon::Windows`, a space and `N/M` (this window's number in
+opening order and the count; `[N/M]` with `icons = false`) in
+`status-inactive-foreground`; the line, caret and scroll are cut before
+it (`Minibuffer::indicator`). With one window nothing is shown.
 
 ### Picker
 
@@ -584,6 +590,7 @@ codicon from the bundled icon face ([render.md](render.md#fonts)),
 | Completion kind | VS Code's codicon per LSP `CompletionItemKind` (`Icon::for_kind`) | the two-letter tag of `completion::kind_tag` |
 | Symbol kind (change 079) | VS Code's codicon per LSP `SymbolKind` (`Icon::Symbol`; null takes `symbol_boolean` U+EA8F, `symbol_null` not being in `glyphnames.json` 3.5.1) | the two-letter tag of `symbols::kind_tag`, `??` unknown |
 | Outline fold marker, folded row | `cod-chevron_down` U+EAB4, `cod-chevron_right` U+EAB6, `cod-ellipsis` U+EA7C | `▾`, `▸`, `…` |
+| Minibuffer, linked windows (change 115, `Icon::Windows`) | `cod-multiple_windows` U+EB23 before `N/M` | `[N/M]` |
 | Explorer git state (change 113, `Icon::Git`): changed, renamed, added and untracked, deleted, conflicted | `cod-diff_modified` U+EADE, `cod-diff_renamed` U+EAE0, `cod-diff_added` U+EADC, `cod-diff_removed` U+EADF, `cod-warning` U+EA6C, in the state's color | `M`, `R`, `A` and `?`, `D`, `U` |
 
 Every icon takes one cell (the text system scales the icon face to the

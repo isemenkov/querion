@@ -49,7 +49,7 @@ impl Default for PanelSettings {
 }
 
 impl PanelSettings {
-    const fn size(&self, side: DockSide) -> u16 {
+    pub(crate) const fn size(&self, side: DockSide) -> u16 {
         match side {
             DockSide::Left => self.left_size,
             DockSide::Right => self.right_size,
@@ -172,24 +172,25 @@ impl Editor {
     /// What has the keys.
     #[must_use]
     pub fn focused_on(&self) -> Focus {
-        self.panel_focus
-            .map_or(Focus::View(self.focused), Focus::Panel)
+        self.window
+            .panel_focus
+            .map_or(Focus::View(self.window.focused), Focus::Panel)
     }
 
     #[must_use]
     pub const fn docks(&self) -> &crate::dock::Docks {
-        &self.docks
+        &self.window.docks
     }
 
     #[must_use]
     pub fn panel(&self, id: PanelId) -> Option<&Panel> {
-        self.panels.get(&id)
+        self.window.panels.get(&id)
     }
 
     /// The panel of `kind`.
     #[must_use]
     pub fn panel_of(&self, kind: PanelKind) -> Option<&Panel> {
-        self.panels.values().find(|panel| panel.kind == kind)
+        self.window.panels.values().find(|panel| panel.kind == kind)
     }
 
     fn panel_id(&self, kind: PanelKind) -> Option<PanelId> {
@@ -200,7 +201,7 @@ impl Editor {
     /// until it is edited or opened for real.
     #[must_use]
     pub const fn preview_document(&self) -> Option<crate::DocumentId> {
-        self.preview_document
+        self.window.preview_document
     }
 
     #[must_use]
@@ -212,38 +213,42 @@ impl Editor {
     /// size the settings changed applies.
     pub fn set_panel_settings(&mut self, settings: PanelSettings) {
         let old = self.panel_settings;
-        for side in DockSide::ALL {
-            if settings.size(side) != old.size(side) {
-                self.docks.resize(side, settings.size(side));
+        for window in self.all_windows_mut() {
+            for side in DockSide::ALL {
+                if settings.size(side) != old.size(side) {
+                    window.docks.resize(side, settings.size(side));
+                }
             }
         }
         self.panel_settings = settings;
-        self.place_panels();
+        self.in_every_window(Self::place_panels);
     }
 
     /// Puts each panel in the dock its kind is set to.
     pub(crate) fn place_panels(&mut self) {
         let placed: Vec<(PanelId, DockSide)> = self
+            .window
             .panels
             .values()
             .map(|panel| (panel.id, self.panel_settings.side(panel.kind)))
             .collect();
         for (id, side) in placed {
-            if self.docks.side_of(id) == Some(side) {
+            if self.window.docks.side_of(id) == Some(side) {
                 continue;
             }
-            if let Some(from) = self.docks.side_of(id) {
-                self.docks.get_mut(from).remove(id);
+            if let Some(from) = self.window.docks.side_of(id) {
+                self.window.docks.get_mut(from).remove(id);
             }
-            self.docks.get_mut(side).add(id);
+            self.window.docks.get_mut(side).add(id);
         }
-        if let Some(id) = self.panel_focus
+        if let Some(id) = self.window.panel_focus
             && !self
+                .window
                 .docks
-                .get(self.docks.side_of(id).unwrap_or(DockSide::Bottom))
+                .get(self.window.docks.side_of(id).unwrap_or(DockSide::Bottom))
                 .is_shown()
         {
-            self.panel_focus = None;
+            self.window.panel_focus = None;
         }
     }
 
@@ -251,17 +256,17 @@ impl Editor {
     /// when it is not drawn, which moves the focus in it to the view.
     pub fn set_dock_size(&mut self, side: DockSide, rows: usize, columns: usize) {
         self.settle_panels();
-        let dock = self.docks.get_mut(side);
+        let dock = self.window.docks.get_mut(side);
         dock.drawn = Some((rows, columns));
         let panels = dock.panels.clone();
         for id in panels {
-            if let Some(panel) = self.panels.get_mut(&id) {
+            if let Some(panel) = self.window.panels.get_mut(&id) {
                 panel.list.set_height(rows);
             }
         }
         if rows == 0
-            && let Some(id) = self.panel_focus
-            && self.docks.side_of(id) == Some(side)
+            && let Some(id) = self.window.panel_focus
+            && self.window.docks.side_of(id) == Some(side)
         {
             self.leave_panel();
         }
@@ -269,25 +274,25 @@ impl Editor {
 
     /// Rebuilds the panels whose sources changed since the last call.
     pub fn settle_panels(&mut self) {
-        if self.problems_built != self.diagnostics_serial
+        if self.window.problems_built != self.diagnostics_serial
             && let Some(id) = self.panel_id(PanelKind::Problems)
         {
-            self.problems_built = self.diagnostics_serial;
+            self.window.problems_built = self.diagnostics_serial;
             let groups = self.problem_groups();
-            if let Some(panel) = self.panels.get_mut(&id) {
+            if let Some(panel) = self.window.panels.get_mut(&id) {
                 panel.list.set_groups(groups);
             }
         }
-        if self.locations_built != self.locations.serial
+        if self.window.locations_built != self.locations.serial
             && let Some(id) = self.panel_id(PanelKind::Locations)
         {
-            self.locations_built = self.locations.serial;
+            self.window.locations_built = self.locations.serial;
             let groups = self
                 .location_groups()
                 .into_iter()
                 .map(std::sync::Arc::new)
                 .collect();
-            if let Some(panel) = self.panels.get_mut(&id) {
+            if let Some(panel) = self.window.panels.get_mut(&id) {
                 panel.list.set_groups(groups);
             }
         }
@@ -296,40 +301,41 @@ impl Editor {
     /// Gives a panel the keys. The view keeps its place and draws
     /// unfocused; insert and select mode end.
     pub(crate) fn focus_panel(&mut self, id: PanelId) {
-        let Some(side) = self.docks.side_of(id) else {
+        let Some(side) = self.window.docks.side_of(id) else {
             return;
         };
         self.close_popups();
-        if self.mode != Mode::Normal {
+        if self.window.mode != Mode::Normal {
             self.set_mode(Mode::Normal);
-            self.settle_view(self.focused);
+            self.settle_view(self.window.focused);
         }
         self.seal_focused();
-        self.pending.clear();
-        let dock = self.docks.get_mut(side);
+        self.window.pending.clear();
+        let dock = self.window.docks.get_mut(side);
         dock.active = Some(id);
         dock.open = true;
-        self.docks.last_focused = Some(side);
-        self.panel_focus = Some(id);
+        self.window.docks.last_focused = Some(side);
+        self.window.panel_focus = Some(id);
     }
 
     /// The keys go back to the last focused view.
     pub(crate) fn leave_panel(&mut self) {
-        if self.panel_focus.take().is_some() {
-            self.pending.clear();
-            self.preview_origin = None;
-            self.settle_view(self.focused);
+        if self.window.panel_focus.take().is_some() {
+            self.window.pending.clear();
+            self.window.preview_origin = None;
+            self.settle_view(self.window.focused);
         }
     }
 
     /// Opens a closed dock and focuses its panel, or closes an open one.
     pub(crate) fn toggle_dock(&mut self, side: DockSide) {
-        let dock = self.docks.get(side);
+        let dock = self.window.docks.get(side);
         if dock.open {
-            self.docks.get_mut(side).open = false;
+            self.window.docks.get_mut(side).open = false;
             if self
+                .window
                 .panel_focus
-                .is_some_and(|id| self.docks.side_of(id) == Some(side))
+                .is_some_and(|id| self.window.docks.side_of(id) == Some(side))
             {
                 self.leave_panel();
             }
@@ -338,7 +344,7 @@ impl Editor {
         if let Some(id) = dock.active {
             self.focus_panel(id);
         } else {
-            self.docks.get_mut(side).open = true;
+            self.window.docks.get_mut(side).open = true;
             self.set_message(format!("no panels in the {} dock", side.name()));
         }
     }
@@ -349,7 +355,7 @@ impl Editor {
         let Some(id) = self.panel_id(kind) else {
             return;
         };
-        if self.panel_focus == Some(id) {
+        if self.window.panel_focus == Some(id) {
             self.leave_panel();
             return;
         }
@@ -359,21 +365,21 @@ impl Editor {
     /// The dock `grow_dock` and `shrink_dock` change: the focused one,
     /// else the one focused last, else the first open one.
     fn sized_dock(&self) -> Option<DockSide> {
-        if let Some(id) = self.panel_focus {
-            return self.docks.side_of(id);
+        if let Some(id) = self.window.panel_focus {
+            return self.window.docks.side_of(id);
         }
-        self.docks.last_focused.or_else(|| {
+        self.window.docks.last_focused.or_else(|| {
             [DockSide::Bottom, DockSide::Left, DockSide::Right]
                 .into_iter()
-                .find(|&side| self.docks.get(side).is_shown())
+                .find(|&side| self.window.docks.get(side).is_shown())
         })
     }
 
     /// Sets a dock's size in cells, clamped; by a drag on its edge.
     pub fn resize_dock(&mut self, side: DockSide, cells: u16) -> bool {
-        let before = self.docks.get(side).size;
-        self.docks.resize(side, cells);
-        self.docks.get(side).size != before
+        let before = self.window.docks.get(side).size;
+        self.window.docks.resize(side, cells);
+        self.window.docks.get(side).size != before
     }
 
     fn grow(&mut self, count: usize, grow: bool) {
@@ -382,14 +388,15 @@ impl Editor {
             return;
         };
         let cells = i64::from(side.step()) * i64::try_from(count).unwrap_or(i64::MAX);
-        self.docks
+        self.window
+            .docks
             .grow(side, if grow { cells } else { cells.saturating_neg() });
     }
 
     /// `focus_direction` from a panel: back to the views at the dock's
     /// edge, the one focused last.
     pub(crate) fn panel_direction(&mut self, panel: PanelId, direction: Direction) {
-        let Some(side) = self.docks.side_of(panel) else {
+        let Some(side) = self.window.docks.side_of(panel) else {
             return;
         };
         let edge = match (side, direction) {
@@ -399,6 +406,7 @@ impl Editor {
             _ => return,
         };
         let best = self
+            .window
             .layout
             .on_edge(edge)
             .into_iter()
@@ -419,13 +427,13 @@ impl Editor {
             Direction::Down => DockSide::Bottom,
             Direction::Up => return None,
         };
-        let dock = self.docks.get(side);
+        let dock = self.window.docks.get(side);
         dock.is_visible().then_some(dock.active).flatten()
     }
 
     fn focused_panel_mut(&mut self) -> Option<&mut Panel> {
-        let id = self.panel_focus?;
-        self.panels.get_mut(&id)
+        let id = self.window.panel_focus?;
+        self.window.panels.get_mut(&id)
     }
 
     /// A key while a panel has focus: its filter line takes it, else the
@@ -450,7 +458,7 @@ impl Editor {
             }
             return Ok(());
         }
-        match self.pending.feed_panel(&self.keymap, press) {
+        match self.window.pending.feed_panel(&self.keymap, press) {
             Action::Run {
                 name,
                 char,
@@ -467,7 +475,7 @@ impl Editor {
                         now,
                     },
                 );
-                self.pending.forget_ran();
+                self.window.pending.forget_ran();
                 result
             }
             Action::Type(_) | Action::Wait | Action::Drop => Ok(()),
@@ -501,17 +509,17 @@ impl Editor {
         else {
             return;
         };
-        if self.preview_origin.is_none() {
-            self.preview_origin = Some(self.focused_spot());
+        if self.window.preview_origin.is_none() {
+            self.window.preview_origin = Some(self.focused_spot());
         }
         if let Where::Closed { path, .. } = &spot.at
             && self.document_at(path).is_none()
         {
-            self.preview_path = Some(path.clone());
+            self.window.preview_path = Some(path.clone());
         }
-        self.previewing = true;
+        self.window.previewing = true;
         let result = self.go_to_spot(spot);
-        self.previewing = false;
+        self.window.previewing = false;
         if let Err(err) = result {
             self.set_message(err.to_string());
         }
@@ -520,16 +528,16 @@ impl Editor {
     /// Goes to the place for real: a jump from where the view was before
     /// the preview, the document made ordinary, the view focused.
     pub(crate) fn open_spot_from_panel(&mut self, spot: Spot) -> Result<(), EditorError> {
-        let origin = self.preview_origin.take();
-        self.preview_path = None;
+        let origin = self.window.preview_origin.take();
+        self.window.preview_path = None;
         match origin {
-            Some(origin) => self.push_spot(self.focused, origin),
-            None => self.push_jump(self.focused),
+            Some(origin) => self.push_spot(self.window.focused, origin),
+            None => self.push_jump(self.window.focused),
         }
         self.leave_panel();
         self.go_to_spot(spot)?;
-        if self.preview_document == Some(self.focused_view().document()) {
-            self.preview_document = None;
+        if self.window.preview_document == Some(self.focused_view().document()) {
+            self.window.preview_document = None;
         }
         Ok(())
     }
@@ -554,23 +562,27 @@ impl Editor {
     }
 
     fn panel_tab(&mut self, forward: bool) {
-        let Some(id) = self.panel_focus else {
+        let Some(id) = self.window.panel_focus else {
             return;
         };
-        let Some(side) = self.docks.side_of(id) else {
+        let Some(side) = self.window.docks.side_of(id) else {
             return;
         };
-        if let Some(next) = self.docks.get(side).step(forward) {
+        if let Some(next) = self.window.docks.get(side).step(forward) {
             self.focus_panel(next);
         }
     }
 
     /// Hides the focused panel's dock.
     fn close_panel_dock(&mut self) {
-        let Some(side) = self.panel_focus.and_then(|id| self.docks.side_of(id)) else {
+        let Some(side) = self
+            .window
+            .panel_focus
+            .and_then(|id| self.window.docks.side_of(id))
+        else {
             return;
         };
-        self.docks.get_mut(side).open = false;
+        self.window.docks.get_mut(side).open = false;
         self.leave_panel();
     }
 
@@ -590,14 +602,14 @@ impl Editor {
         let Some(id) = self.panel_id(PanelKind::Locations) else {
             return;
         };
-        let Some(side) = self.docks.side_of(id) else {
+        let Some(side) = self.window.docks.side_of(id) else {
             return;
         };
-        if let Some(panel) = self.panels.get_mut(&id) {
+        if let Some(panel) = self.window.panels.get_mut(&id) {
             panel.title = capitalized(title);
             panel.list.select_index(0);
         }
-        let dock = self.docks.get_mut(side);
+        let dock = self.window.docks.get_mut(side);
         dock.open = true;
         dock.active = Some(id);
     }
@@ -619,12 +631,12 @@ impl Editor {
         self.locations.current = Some(next);
         self.settle_panels();
         if let Some(id) = self.panel_id(PanelKind::Locations)
-            && let Some(panel) = self.panels.get_mut(&id)
+            && let Some(panel) = self.window.panels.get_mut(&id)
         {
             panel.list.select_index(next);
         }
         let spot = self.locations.places[next].spot.clone();
-        self.push_jump(self.focused);
+        self.push_jump(self.window.focused);
         self.go_to_spot(spot)?;
         self.set_message(format!("location {} of {len}", next + 1));
         Ok(())
@@ -642,13 +654,13 @@ impl Editor {
         row: usize,
         count: u32,
     ) -> Result<bool, EditorError> {
-        let Some(id) = self.docks.get(side).active else {
+        let Some(id) = self.window.docks.get(side).active else {
             return Ok(false);
         };
-        if self.panel_focus != Some(id) {
+        if self.window.panel_focus != Some(id) {
             self.focus_panel(id);
         }
-        let Some(panel) = self.panels.get(&id) else {
+        let Some(panel) = self.window.panels.get(&id) else {
             return Ok(true);
         };
         let n = panel.list.scroll() + row;
@@ -664,7 +676,7 @@ impl Editor {
 
     /// A click on a dock's tab: shows and focuses that panel.
     pub fn click_panel_tab(&mut self, panel: PanelId) -> bool {
-        if self.panels.contains_key(&panel) {
+        if self.window.panels.contains_key(&panel) {
             self.focus_panel(panel);
             return true;
         }
@@ -673,10 +685,11 @@ impl Editor {
 
     /// The wheel over a dock scrolls its list by `lines`.
     pub fn scroll_panel(&mut self, side: DockSide, lines: isize) -> bool {
-        let Some(id) = self.docks.get(side).active else {
+        let Some(id) = self.window.docks.get(side).active else {
             return false;
         };
-        self.panels
+        self.window
+            .panels
             .get_mut(&id)
             .is_some_and(|panel| panel.list.scroll_by(lines))
     }

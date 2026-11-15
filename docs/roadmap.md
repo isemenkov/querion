@@ -143,3 +143,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [112](plans/changes/112-git-explorer-symbols-core.md) | Explorer, git, git diff, git log and symbols as core features: no experiments, core command names, default keys | done | 0.5.31 (untagged) |
 | [113](plans/changes/113-explorer-git-status.md) | Git status in the explorer: an icon or letter per file and directory, opened or not | done | 0.5.32 (untagged) |
 | [114](plans/changes/114-keymap-redesign.md) | Keymap redesign: every command bound, `space g` git prefix, `[git-log]` layer, bracket families, same list keys everywhere, `docs/keymap.md` (breaking) | done | 0.6.0 (untagged) |
+| [115](plans/changes/115-linked-windows.md) | Linked windows: several windows on one project share documents, undo, LSP, git and registers, mode per window; `new_window` (`C-w n`), a second `glyph` joins the running one, windows icon in the minibuffer | done | 0.6.1 (untagged) |

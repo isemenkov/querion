@@ -25,6 +25,7 @@ use crate::popup::{CompletionTrigger, SignatureTrigger};
 use crate::register::{ClipText, SelectionTarget};
 use crate::sync::TextChange;
 use crate::view::ViewId;
+use crate::window::WindowId;
 
 /// An effect that needs I/O; the binary carries it out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +55,14 @@ pub enum Request {
     /// document is still modified then.
     Quit {
         force: bool,
+    },
+    /// Open an OS window for the editor window just made.
+    NewWindow {
+        window: WindowId,
+    },
+    /// Close the OS window of an editor window that is gone.
+    CloseWindow {
+        window: WindowId,
     },
     OpenLog,
     /// Report the session's frame and job timings, then start over.

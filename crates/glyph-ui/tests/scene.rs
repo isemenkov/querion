@@ -378,6 +378,34 @@ fn caret_follows_the_prompt() {
 }
 
 #[test]
+fn minibuffer_numbers_linked_windows() {
+    let mut case = Case::new(CODE, None);
+    assert_eq!(Minibuffer::indicator(&case.editor, true), None);
+    let second = case.editor.new_window();
+    assert_eq!(
+        Minibuffer::indicator(&case.editor, true),
+        Some("\u{eb23} 1/2".to_owned())
+    );
+    assert_eq!(
+        Minibuffer::indicator(&case.editor, false),
+        Some("[1/2]".to_owned())
+    );
+    assert_eq!(case.editor.show_window(second), Ok(()));
+    assert_eq!(
+        Minibuffer::indicator(&case.editor, true),
+        Some("\u{eb23} 2/2".to_owned())
+    );
+}
+
+#[test]
+fn a_long_message_is_cut_before_the_window_number() {
+    let mut case = Case::new(CODE, None);
+    case.editor.new_window();
+    case.editor.set_message("m".repeat(200));
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
 fn minibuffer_text() {
     let mut case = Case::new(CODE, None);
     assert_eq!(Minibuffer::text(&case.editor, true), (String::new(), None));

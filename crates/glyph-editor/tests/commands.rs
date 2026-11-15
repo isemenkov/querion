@@ -13,7 +13,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 176] = [
+const NAMES: [&str; 177] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -153,6 +153,7 @@ const NAMES: [&str; 176] = [
     "hsplit",
     "wclose",
     "wonly",
+    "new_window",
     "rotate_view",
     "jump_view_left",
     "jump_view_down",
@@ -194,7 +195,7 @@ const NAMES: [&str; 176] = [
 
 /// The commands that run from a panel too; every other one edits or
 /// moves in the text.
-const GLOBAL: [&str; 65] = [
+const GLOBAL: [&str; 66] = [
     "write",
     "command_mode",
     "global_search",
@@ -230,6 +231,7 @@ const GLOBAL: [&str; 65] = [
     "hsplit",
     "wclose",
     "wonly",
+    "new_window",
     "rotate_view",
     "jump_view_left",
     "jump_view_down",
@@ -1148,8 +1150,17 @@ fn press(key: &str) -> KeyPress {
 fn check(editor: &Editor) -> Result<(), TestCaseError> {
     let mut leaves = editor.layout().leaves();
     leaves.sort();
-    let views: Vec<_> = editor.views().map(|(id, _)| id).collect();
+    let views: Vec<_> = editor
+        .views()
+        .map(|(id, _)| id)
+        .filter(|&id| editor.window_of_view(id) == Some(editor.active_window()))
+        .collect();
     prop_assert_eq!(leaves, views);
+    prop_assert!(
+        editor
+            .views()
+            .all(|(id, _)| editor.window_of_view(id).is_some())
+    );
     prop_assert!(editor.layout().contains(editor.focused()));
     let rope = editor.focused_document().text();
     let text = rope.slice(..);

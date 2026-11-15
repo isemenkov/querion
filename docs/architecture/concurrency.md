@@ -230,6 +230,22 @@ The terminal blueprint's `tokio` is not used.
   activation token is taken out of the environment at the top of
   `main`, before any thread starts, since changing the environment
   races `getenv` in other threads.
+- **Linked windows** (change
+  [115](../plans/changes/115-linked-windows.md),
+  [files.md](files.md#command-line)): the owner's socket is answered
+  on a `glyph-instance` thread, one start at a time with a 500 ms
+  timeout each way; a hand-off goes to the UI thread through a
+  `Spawner` (held until `App` takes them, so a start answered before
+  the event loop runs is kept). Dropping the listener sets a stop flag,
+  connects once to wake `accept`, joins the thread and removes the
+  socket. All windows share the UI thread: before handling a
+  `WindowEvent` it activates that window's state, and requests queued
+  meanwhile are drained before the next activation. Worker results go
+  to the window that asked (by view, picker, popup, load or sequence
+  number). File listings and grep runs are kept per picker, so one
+  window's picker never stops another's; ranking and preview keep
+  their newest-wins slot (`Latest`), and a window asks again on its
+  next activation for what it did not get.
 - **Language servers** (change
   [034](../plans/changes/034-lsp-foundation.md),
   [lsp.md](lsp.md#servers-in-the-binary)): the

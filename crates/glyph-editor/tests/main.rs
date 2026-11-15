@@ -45,3 +45,4 @@ mod splits;
 mod surround;
 mod symbols;
 mod tabs;
+mod windows;

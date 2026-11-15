@@ -613,11 +613,12 @@ fn docks_come_back_with_the_session() {
     let (mut editor, _) = editor();
     keys(&mut editor, "space l C-w + C-w +");
     let workspace = editor.session().unwrap_or_else(|| panic!("no session"));
-    assert!(workspace.docks.bottom.open);
-    assert_eq!(workspace.docks.bottom.size, Some(16));
-    assert_eq!(workspace.docks.bottom.active.as_deref(), Some("locations"));
+    let docks = &workspace.windows[0].docks;
+    assert!(docks.bottom.open);
+    assert_eq!(docks.bottom.size, Some(16));
+    assert_eq!(docks.bottom.active.as_deref(), Some("locations"));
     assert_eq!(
-        workspace.docks.bottom.panels,
+        docks.bottom.panels,
         ["problems".to_owned(), "locations".to_owned()]
     );
     let mut restored = Editor::with_builtin_commands();
@@ -630,10 +631,10 @@ fn docks_come_back_with_the_session() {
 fn a_session_without_docks_loads_with_closed_docks() {
     let (editor, _) = editor();
     let mut workspace = editor.session().unwrap_or_else(|| panic!("no session"));
-    workspace.docks = SavedDocks::default();
-    workspace.focus_panel = None;
+    workspace.windows[0].docks = SavedDocks::default();
+    workspace.windows[0].focus_panel = None;
     let mut value = serde_json::to_value(&workspace).unwrap_or_else(|err| panic!("{err}"));
-    if let Some(object) = value.as_object_mut() {
+    if let Some(object) = value["windows"][0].as_object_mut() {
         assert!(object.remove("docks").is_some());
         assert!(object.remove("focus-panel").is_some());
     }

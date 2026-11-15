@@ -362,8 +362,7 @@ struct HoverAsk {
 /// Every popup and the requests waiting for answers.
 #[derive(Debug, Default)]
 pub struct Popups {
-    seq: u64,
-    settings: CompletionSettings,
+    pub(crate) settings: CompletionSettings,
     /// Columns and rows a popup may take.
     size: (usize, usize),
     hover: Option<HoverPopup>,
@@ -418,9 +417,12 @@ impl Popups {
         self.hover.is_some() || self.menu.is_some() || self.signature.is_some()
     }
 
-    fn next_seq(&mut self) -> u64 {
-        self.seq += 1;
-        self.seq
+    /// Whether an answer with `seq` is one this window waits for.
+    pub(crate) fn asked(&self, seq: u64) -> bool {
+        self.hover_ask.is_some_and(|ask| ask.seq == seq)
+            || self.asking.as_ref().is_some_and(|ask| ask.seq == seq)
+            || self.resolving.is_some_and(|(asked, _, _)| asked == seq)
+            || self.signature_ask.is_some_and(|ask| ask.seq == seq)
     }
 
     fn close_completion(&mut self) {
@@ -491,18 +493,20 @@ fn is_key(press: &KeyPress, code: KeyCode, mods: Modifiers) -> bool {
 impl Editor {
     #[must_use]
     pub const fn popups(&self) -> &Popups {
-        &self.popups
+        &self.window.popups
     }
 
     /// The columns and rows a popup may take, from the layout; markup is
     /// wrapped to the columns and the hover scroll kept inside the rows.
     pub fn set_popup_size(&mut self, columns: usize, rows: usize) {
-        self.popups.size = (columns, rows);
-        self.popups.clamp_hover();
+        self.window.popups.size = (columns, rows);
+        self.window.popups.clamp_hover();
     }
 
-    pub const fn set_completion_settings(&mut self, settings: CompletionSettings) {
-        self.popups.settings = settings;
+    pub fn set_completion_settings(&mut self, settings: CompletionSettings) {
+        for window in self.all_windows_mut() {
+            window.popups.settings = settings;
+        }
     }
 
     /// What the document's server answers; set once it runs, cleared by
@@ -526,8 +530,8 @@ impl Editor {
     /// Scrolls the hover popup, or else the completion menu's rows, by
     /// `lines`, as the wheel over it does; false when nothing moved.
     pub fn scroll_popup(&mut self, lines: isize) -> bool {
-        let (columns, rows) = self.popups.size;
-        if let Some(hover) = &mut self.popups.hover {
+        let (columns, rows) = self.window.popups.size;
+        if let Some(hover) = &mut self.window.popups.hover {
             let total = hover.markup.rows(columns).len();
             let max = total - total.min(rows);
             let scroll = hover.scroll.saturating_add_signed(lines).min(max);
@@ -535,8 +539,8 @@ impl Editor {
             hover.scroll = scroll;
             return moved;
         }
-        let shown = self.popups.menu_rows();
-        if let Some(menu) = &mut self.popups.menu {
+        let shown = self.window.popups.menu_rows();
+        if let Some(menu) = &mut self.window.popups.menu {
             let max = menu.len() - menu.len().min(shown);
             let scroll = menu.scroll.saturating_add_signed(lines).min(max);
             let moved = scroll != menu.scroll;
@@ -548,9 +552,9 @@ impl Editor {
 
     /// Closes every popup; answers still on their way are dropped.
     pub fn close_popups(&mut self) {
-        self.popups.close_hover();
-        self.popups.close_completion();
-        self.popups.close_signature();
+        self.window.popups.close_hover();
+        self.window.popups.close_completion();
+        self.window.popups.close_signature();
     }
 
     /// When `tick` has something to do: a delayed completion request,
@@ -559,8 +563,8 @@ impl Editor {
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
         [
-            self.popups.due.map(|(at, _, _)| at),
-            self.popups.resolve_due,
+            self.window.popups.due.map(|(at, _, _)| at),
+            self.window.popups.resolve_due,
             self.held_deadline(),
             self.log_deadline(),
             self.git_diff_deadline(),
@@ -575,17 +579,20 @@ impl Editor {
 
     /// Asks for what is due at `now`.
     pub fn tick(&mut self, now: Instant) {
-        if let Some((at, view, document)) = self.popups.due
+        if let Some((at, view, document)) = self.window.popups.due
             && at <= now
         {
-            self.popups.due = None;
+            self.window.popups.due = None;
             let focused = self.focused_view();
-            if view == self.focused && focused.document() == document && self.mode == Mode::Insert {
+            if view == self.window.focused
+                && focused.document() == document
+                && self.window.mode == Mode::Insert
+            {
                 self.ask_completion(CompletionTrigger::Invoked);
             }
         }
-        if self.popups.resolve_due.is_some_and(|at| at <= now) {
-            self.popups.resolve_due = None;
+        if self.window.popups.resolve_due.is_some_and(|at| at <= now) {
+            self.window.popups.resolve_due = None;
             self.ask_resolve();
         }
         self.release_held_saves(now);
@@ -604,8 +611,8 @@ impl Editor {
         anchor: usize,
         markup: Markup,
     ) {
-        self.popups.close_hover();
-        self.popups.hover = Some(HoverPopup {
+        self.window.popups.close_hover();
+        self.window.popups.hover = Some(HoverPopup {
             view,
             document,
             anchor,
@@ -613,7 +620,7 @@ impl Editor {
             diagnostics: false,
             scroll: 0,
         });
-        self.popups.clamp_hover();
+        self.window.popups.clamp_hover();
     }
 
     fn features(&self, document: DocumentId) -> Option<(&ServerFeatures, PositionEncoding)> {
@@ -632,8 +639,8 @@ impl Editor {
     /// The hover popup at the primary cursor: the diagnostics there at
     /// once, the server's documentation when it comes.
     pub(crate) fn open_hover(&mut self) {
-        self.popups.close_hover();
-        let view = self.focused;
+        self.window.popups.close_hover();
+        let view = self.window.focused;
         let document = self.focused_view().document();
         let pos = self.primary_cursor();
         let doc = self.focused_document();
@@ -669,11 +676,11 @@ impl Editor {
         };
         if let Some(encoding) = asked {
             self.flush_changes(document);
-            let seq = self.popups.next_seq();
+            let seq = self.next_popup_seq();
             let doc = self.focused_document();
             let text = doc.text().clone();
             let version = doc.version();
-            self.popups.hover_ask = Some(HoverAsk {
+            self.window.popups.hover_ask = Some(HoverAsk {
                 seq,
                 document,
                 version,
@@ -690,7 +697,7 @@ impl Editor {
             return;
         }
         if diagnostics {
-            self.popups.hover = Some(HoverPopup {
+            self.window.popups.hover = Some(HoverPopup {
                 view,
                 document,
                 anchor: pos,
@@ -703,17 +710,22 @@ impl Editor {
 
     /// The answer to `Request::Hover`; dropped unless it is the latest
     /// one asked and the text is unchanged. True when taken.
-    pub fn hover_result(&mut self, document: DocumentId, seq: u64, contents: Option<Doc>) -> bool {
-        let Some(ask) = self.popups.hover_ask else {
+    pub(crate) fn hover_result_here(
+        &mut self,
+        document: DocumentId,
+        seq: u64,
+        contents: Option<Doc>,
+    ) -> bool {
+        let Some(ask) = self.window.popups.hover_ask else {
             return false;
         };
         if ask.seq != seq || ask.document != document || !self.is_current(document, ask.version) {
             return false;
         }
-        self.popups.hover_ask = None;
+        self.window.popups.hover_ask = None;
         let contents = contents.map(|doc| doc.markup(&self.languages));
         let contents = contents.filter(|markup| !markup.is_empty());
-        match (&mut self.popups.hover, contents) {
+        match (&mut self.window.popups.hover, contents) {
             (Some(hover), Some(contents)) => {
                 if hover.diagnostics {
                     hover.markup.push_rule();
@@ -725,8 +737,8 @@ impl Editor {
                     return true;
                 }
                 let anchor = self.primary_cursor();
-                self.popups.hover = Some(HoverPopup {
-                    view: self.focused,
+                self.window.popups.hover = Some(HoverPopup {
+                    view: self.window.focused,
                     document,
                     anchor,
                     markup,
@@ -737,17 +749,17 @@ impl Editor {
             (Some(_), None) => {}
             (None, None) => self.set_message("no hover information"),
         }
-        self.popups.clamp_hover();
+        self.window.popups.clamp_hover();
         true
     }
 
     /// Asks the focused document's server for completion at the primary
     /// cursor; nothing outside insert mode or without completion.
     pub(crate) fn ask_completion(&mut self, trigger: CompletionTrigger) {
-        if self.mode != Mode::Insert {
+        if self.window.mode != Mode::Insert {
             return;
         }
-        let view = self.focused;
+        let view = self.window.focused;
         let document = self.focused_view().document();
         let Some((features, encoding)) = self.features(document) else {
             return;
@@ -758,19 +770,19 @@ impl Editor {
         let pos = self.primary_cursor();
         let text = self.focused_document().text().clone();
         let incomplete = trigger == CompletionTrigger::Incomplete;
-        let start = match (&self.popups.menu, &self.popups.asking) {
+        let start = match (&self.window.popups.menu, &self.window.popups.asking) {
             (Some(menu), _) if incomplete => menu.start,
             (_, Some(asking)) if incomplete => asking.start,
             _ => word_start(text.slice(..), pos),
         };
         if !incomplete {
-            self.popups.menu = None;
+            self.window.popups.menu = None;
         }
         self.flush_changes(document);
-        let seq = self.popups.next_seq();
+        let seq = self.next_popup_seq();
         let version = self.focused_document().version();
-        self.popups.due = None;
-        self.popups.asking = Some(Asking {
+        self.window.popups.due = None;
+        self.window.popups.asking = Some(Asking {
             seq,
             view,
             document,
@@ -790,7 +802,7 @@ impl Editor {
 
     /// The answer to `Request::Completion`; dropped unless it is the
     /// latest asked and the cursor is still in the word. True when taken.
-    pub fn completion_result(
+    pub(crate) fn completion_result_here(
         &mut self,
         document: DocumentId,
         seq: u64,
@@ -799,6 +811,7 @@ impl Editor {
         now: Instant,
     ) -> bool {
         let Some(asking) = self
+            .window
             .popups
             .asking
             .take_if(|a| a.seq == seq && a.document == document)
@@ -806,7 +819,7 @@ impl Editor {
             return false;
         };
         if items.is_empty() {
-            self.popups.close_completion();
+            self.window.popups.close_completion();
             return true;
         }
         let mut menu = Menu {
@@ -828,15 +841,16 @@ impl Editor {
             version: 0,
         };
         let kept = self
+            .window
             .popups
             .menu
             .as_ref()
             .filter(|_| asking.incomplete)
             .map(|old| (old.selected, old.scroll));
         menu.version = u64::MAX;
-        self.popups.menu = Some(menu);
+        self.window.popups.menu = Some(menu);
         self.refilter_menu();
-        if let (Some((selected, scroll)), Some(menu)) = (kept, &mut self.popups.menu)
+        if let (Some((selected, scroll)), Some(menu)) = (kept, &mut self.window.popups.menu)
             && selected < menu.len()
         {
             menu.selected = selected;
@@ -849,7 +863,7 @@ impl Editor {
     /// The menu filtered by the text from its query start to the cursor;
     /// closed when that is no word or nothing matches.
     fn refilter_menu(&mut self) {
-        let Some(menu) = &self.popups.menu else {
+        let Some(menu) = &self.window.popups.menu else {
             return;
         };
         let version = self.focused_document().version();
@@ -861,13 +875,13 @@ impl Editor {
         let start = menu.query_start();
         let from = start.min(pos);
         let query: String = text.slice(from..pos).chars().collect();
-        let Some(menu) = &mut self.popups.menu else {
+        let Some(menu) = &mut self.window.popups.menu else {
             return;
         };
         menu.version = version;
         menu.refilter(query);
         if menu.is_empty() {
-            self.popups.close_completion();
+            self.window.popups.close_completion();
         } else {
             self.refresh_doc();
         }
@@ -875,7 +889,7 @@ impl Editor {
 
     fn refresh_doc(&mut self) {
         let languages = &self.languages;
-        if let Some(menu) = &mut self.popups.menu {
+        if let Some(menu) = &mut self.window.popups.menu {
             menu.doc = menu.item(menu.selected).and_then(|item| {
                 let mut markup = Markup::default();
                 if let Some(detail) = item.detail.as_deref().filter(|d| !d.is_empty()) {
@@ -891,8 +905,8 @@ impl Editor {
 
     fn selected_changed(&mut self, now: Instant) {
         self.refresh_doc();
-        self.popups.resolving = None;
-        let Some(menu) = &self.popups.menu else {
+        self.window.popups.resolving = None;
+        let Some(menu) = &self.window.popups.menu else {
             return;
         };
         let resolves = self
@@ -901,19 +915,19 @@ impl Editor {
         let undocumented = menu
             .item(menu.selected)
             .is_some_and(|item| item.documentation.is_none());
-        self.popups.resolve_due = (resolves && undocumented).then_some(now + RESOLVE_DELAY);
+        self.window.popups.resolve_due = (resolves && undocumented).then_some(now + RESOLVE_DELAY);
     }
 
     fn ask_resolve(&mut self) {
-        let Some(menu) = &self.popups.menu else {
+        let Some(menu) = &self.window.popups.menu else {
             return;
         };
         let Some(&item) = menu.ranked.get(menu.selected) else {
             return;
         };
         let (document, list) = (menu.document, menu.seq);
-        let seq = self.popups.next_seq();
-        self.popups.resolving = Some((seq, list, item));
+        let seq = self.next_popup_seq();
+        self.window.popups.resolving = Some((seq, list, item));
         self.requests.push(Request::Resolve {
             document,
             seq,
@@ -924,23 +938,23 @@ impl Editor {
 
     /// The answer to `Request::Resolve`: the item's detail and
     /// documentation, where given. True when taken.
-    pub fn resolve_result(
+    pub(crate) fn resolve_result_here(
         &mut self,
         document: DocumentId,
         seq: u64,
         detail: Option<String>,
         documentation: Option<Doc>,
     ) -> bool {
-        let Some((asked, list, index)) = self.popups.resolving else {
+        let Some((asked, list, index)) = self.window.popups.resolving else {
             return false;
         };
-        let Some(menu) = &mut self.popups.menu else {
+        let Some(menu) = &mut self.window.popups.menu else {
             return false;
         };
         if asked != seq || menu.seq != list || menu.document != document {
             return false;
         }
-        self.popups.resolving = None;
+        self.window.popups.resolving = None;
         if let Some(item) = menu.items.get_mut(index) {
             if detail.is_some() {
                 item.detail = detail;
@@ -956,10 +970,10 @@ impl Editor {
     /// Asks for signature help at the primary cursor, passing the help
     /// shown now when `retrigger`.
     pub(crate) fn ask_signature(&mut self, trigger: SignatureTrigger) {
-        if self.mode != Mode::Insert {
+        if self.window.mode != Mode::Insert {
             return;
         }
-        let view = self.focused;
+        let view = self.window.focused;
         let document = self.focused_view().document();
         let Some((features, encoding)) = self.features(document) else {
             return;
@@ -971,9 +985,9 @@ impl Editor {
         let pos = self.primary_cursor();
         let doc = self.focused_document();
         let (text, version) = (doc.text().clone(), doc.version());
-        let retrigger = self.popups.signature.is_some();
-        let seq = self.popups.next_seq();
-        self.popups.signature_ask = Some(SignatureAsk {
+        let retrigger = self.window.popups.signature.is_some();
+        let seq = self.next_popup_seq();
+        self.window.popups.signature_ask = Some(SignatureAsk {
             seq,
             document,
             version,
@@ -993,32 +1007,32 @@ impl Editor {
     /// The answer to `Request::SignatureHelp`; dropped unless it is the
     /// latest asked and the text is unchanged; `None` closes the box.
     /// True when taken.
-    pub fn signature_result(
+    pub(crate) fn signature_result_here(
         &mut self,
         document: DocumentId,
         seq: u64,
         help: Option<SignatureHelp>,
     ) -> bool {
-        let Some(ask) = self.popups.signature_ask else {
+        let Some(ask) = self.window.popups.signature_ask else {
             return false;
         };
         if ask.seq != seq || ask.document != document || !self.is_current(document, ask.version) {
             return false;
         }
-        self.popups.signature_ask = None;
+        self.window.popups.signature_ask = None;
         let help = help.filter(|help| !help.signatures.is_empty());
         let Some(help) = help else {
-            self.popups.signature = None;
+            self.window.popups.signature = None;
             return true;
         };
-        if self.mode != Mode::Insert || self.focused != ask.view {
+        if self.window.mode != Mode::Insert || self.window.focused != ask.view {
             return true;
         }
         let active = help
             .active_signature
             .unwrap_or(0)
             .min(help.signatures.len() - 1);
-        self.popups.signature = Some(SignaturePopup {
+        self.window.popups.signature = Some(SignaturePopup {
             view: ask.view,
             document,
             markup: Markup::default(),
@@ -1030,7 +1044,7 @@ impl Editor {
     }
 
     fn refresh_signature(&mut self) {
-        let Some(signature) = &self.popups.signature else {
+        let Some(signature) = &self.window.popups.signature else {
             return;
         };
         let encoding = self
@@ -1041,7 +1055,7 @@ impl Editor {
         let markup = signature
             .help
             .markup(signature.active, encoding, &self.languages);
-        if let Some(signature) = &mut self.popups.signature {
+        if let Some(signature) = &mut self.window.popups.signature {
             signature.markup = markup;
         }
     }
@@ -1053,13 +1067,13 @@ impl Editor {
         press: &KeyPress,
         now: Instant,
     ) -> Option<Result<(), EditorError>> {
-        if self.popups.hover.is_some() {
+        if self.window.popups.hover.is_some() {
             let down = is_key(press, KeyCode::Char('d'), Modifiers::CTRL);
             if down || is_key(press, KeyCode::Char('u'), Modifiers::CTRL) {
-                let total = self.popups.hover_rows();
-                let shown = total.min(self.popups.size.1);
+                let total = self.window.popups.hover_rows();
+                let shown = total.min(self.window.popups.size.1);
                 let half = (shown / 2).max(1);
-                if let Some(hover) = &mut self.popups.hover {
+                if let Some(hover) = &mut self.window.popups.hover {
                     hover.scroll = if down {
                         (hover.scroll + half).min(total - shown)
                     } else {
@@ -1068,19 +1082,19 @@ impl Editor {
                 }
                 return Some(Ok(()));
             }
-            self.popups.close_hover();
+            self.window.popups.close_hover();
         }
-        if self.mode != Mode::Insert {
+        if self.window.mode != Mode::Insert {
             return None;
         }
-        if self.popups.menu.is_some() {
-            let rows = self.popups.menu_rows();
+        if self.window.popups.menu.is_some() {
+            let rows = self.window.popups.menu_rows();
             let next = is_key(press, KeyCode::Down, Modifiers::NONE)
                 || is_key(press, KeyCode::Char('n'), Modifiers::CTRL);
             let prev = is_key(press, KeyCode::Up, Modifiers::NONE)
                 || is_key(press, KeyCode::Char('p'), Modifiers::CTRL);
             if next || prev {
-                if let Some(menu) = &mut self.popups.menu {
+                if let Some(menu) = &mut self.window.popups.menu {
                     menu.step(next, rows);
                 }
                 self.selected_changed(now);
@@ -1090,20 +1104,26 @@ impl Editor {
                 return Some(self.accept_completion(now));
             }
             if is_key(press, KeyCode::Enter, Modifiers::NONE) {
-                if self.popups.menu.as_ref().is_some_and(|menu| menu.chosen) {
+                if self
+                    .window
+                    .popups
+                    .menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.chosen)
+                {
                     return Some(self.accept_completion(now));
                 }
-                self.popups.close_completion();
+                self.window.popups.close_completion();
                 return None;
             }
             if is_key(press, KeyCode::Esc, Modifiers::NONE) {
-                self.popups.close_completion();
+                self.window.popups.close_completion();
             }
         }
-        if self.popups.signature.is_some() {
+        if self.window.popups.signature.is_some() {
             let next = is_key(press, KeyCode::Char('n'), Modifiers::ALT);
             if next || is_key(press, KeyCode::Char('p'), Modifiers::ALT) {
-                if let Some(signature) = &mut self.popups.signature {
+                if let Some(signature) = &mut self.window.popups.signature {
                     let len = signature.help.signatures.len();
                     signature.active = if next {
                         (signature.active + 1) % len
@@ -1115,7 +1135,7 @@ impl Editor {
                 return Some(Ok(()));
             }
             if is_key(press, KeyCode::Esc, Modifiers::NONE) {
-                self.popups.close_signature();
+                self.window.popups.close_signature();
             }
         }
         None
@@ -1125,14 +1145,14 @@ impl Editor {
     /// cursor with the same text before it, with its additional edits, in
     /// the insert's undo step.
     fn accept_completion(&mut self, now: Instant) -> Result<(), EditorError> {
-        let Some(menu) = self.popups.menu.take() else {
+        let Some(menu) = self.window.popups.menu.take() else {
             return Ok(());
         };
-        self.popups.close_completion();
+        self.window.popups.close_completion();
         let Some(item) = menu.item(menu.selected).cloned() else {
             return Ok(());
         };
-        let view = self.focused;
+        let view = self.window.focused;
         let text = self.focused_document().text().clone();
         let slice = text.slice(..);
         let selection = self.focused_view().selection().clone();
@@ -1191,7 +1211,7 @@ impl Editor {
         let settled = commands::settle(
             self.focused_document().text().slice(..),
             self.focused_view().selection(),
-            self.mode,
+            self.window.mode,
             snap_to_grapheme_next,
         );
         if let Some(selection) = settled {
@@ -1214,35 +1234,42 @@ impl Editor {
         };
         let word = class_of(c) == Class::Word;
         if let Some(triggers) = completion {
-            let settings = self.popups.settings;
+            let settings = self.window.popups.settings;
             let incomplete = self
+                .window
                 .popups
                 .menu
                 .as_ref()
                 .is_some_and(|menu| menu.incomplete)
-                || self.popups.asking.as_ref().is_some_and(|a| a.incomplete);
+                || self
+                    .window
+                    .popups
+                    .asking
+                    .as_ref()
+                    .is_some_and(|a| a.incomplete);
             if triggers.iter().any(|t| t == text) {
                 self.ask_completion(CompletionTrigger::Character(text.to_owned()));
             } else if word && incomplete {
                 self.ask_completion(CompletionTrigger::Incomplete);
             } else if word
                 && settings.auto
-                && self.popups.menu.is_none()
-                && self.popups.asking.is_none()
+                && self.window.popups.menu.is_none()
+                && self.window.popups.asking.is_none()
             {
                 let pos = self.primary_cursor();
                 let start = word_start(self.focused_document().text().slice(..), pos);
                 if pos - start >= settings.trigger_len {
-                    self.popups.due = Some((now + settings.delay, self.focused, document));
+                    self.window.popups.due =
+                        Some((now + settings.delay, self.window.focused, document));
                 }
             } else if !word {
-                self.popups.due = None;
+                self.window.popups.due = None;
             }
         }
         if let Some((triggers, retriggers)) = signature {
             if triggers.iter().any(|t| t == text) {
                 self.ask_signature(SignatureTrigger::Character(text.to_owned()));
-            } else if self.popups.signature.is_some() {
+            } else if self.window.popups.signature.is_some() {
                 if retriggers.iter().any(|t| t == text) {
                     self.ask_signature(SignatureTrigger::Character(text.to_owned()));
                 } else {
@@ -1256,6 +1283,7 @@ impl Editor {
     /// such as `backspace`.
     pub(crate) fn popups_edited(&mut self) {
         let incomplete = self
+            .window
             .popups
             .menu
             .as_ref()
@@ -1263,10 +1291,10 @@ impl Editor {
         if incomplete {
             self.ask_completion(CompletionTrigger::Incomplete);
         }
-        if self.popups.signature.is_some() {
+        if self.window.popups.signature.is_some() {
             self.ask_signature(SignatureTrigger::ContentChange);
         }
-        self.popups.due = None;
+        self.window.popups.due = None;
     }
 
     /// Before `changes` made from `view` land in the document: the
@@ -1277,25 +1305,28 @@ impl Editor {
             return;
         }
         if self
+            .window
             .popups
             .hover
             .as_ref()
             .is_some_and(|h| h.document == document)
             || self
+                .window
                 .popups
                 .hover_ask
                 .is_some_and(|h| h.document == document)
         {
-            self.popups.close_hover();
+            self.window.popups.close_hover();
         }
         let cursor = self.views.get(&view).map(|v| v.selection().primary().head);
         let ours = |v: ViewId, d: DocumentId| v == view && d == document;
         let keep = |start: usize| {
             cursor.is_some_and(|cursor| {
-                self.mode == Mode::Insert && edits_within(changes, start, cursor)
+                self.window.mode == Mode::Insert && edits_within(changes, start, cursor)
             })
         };
         let asking = self
+            .window
             .popups
             .asking
             .as_ref()
@@ -1304,18 +1335,19 @@ impl Editor {
             && d == document
         {
             if ours(v, d) && keep(start) {
-                if let Some(asking) = &mut self.popups.asking {
+                if let Some(asking) = &mut self.window.popups.asking {
                     asking.start = changes.map_pos(asking.start, Assoc::Before);
                     match asking.since.compose(changes) {
                         Ok(since) => asking.since = since,
-                        Err(_) => self.popups.asking = None,
+                        Err(_) => self.window.popups.asking = None,
                     }
                 }
             } else {
-                self.popups.close_completion();
+                self.window.popups.close_completion();
             }
         }
         let menu = self
+            .window
             .popups
             .menu
             .as_ref()
@@ -1324,22 +1356,22 @@ impl Editor {
             && d == document
         {
             if ours(v, d) && keep(start) {
-                if let Some(menu) = &mut self.popups.menu {
+                if let Some(menu) = &mut self.window.popups.menu {
                     menu.start = changes.map_pos(menu.start, Assoc::Before);
                     match menu.since.compose(changes) {
                         Ok(since) => menu.since = since,
-                        Err(_) => self.popups.menu = None,
+                        Err(_) => self.window.popups.menu = None,
                     }
                 }
             } else {
-                self.popups.close_completion();
+                self.window.popups.close_completion();
             }
         }
-        if let Some(signature) = &self.popups.signature
+        if let Some(signature) = &self.window.popups.signature
             && signature.document == document
             && signature.view != view
         {
-            self.popups.close_signature();
+            self.window.popups.close_signature();
         }
     }
 
@@ -1348,44 +1380,48 @@ impl Editor {
     /// left its word and is filtered by what is typed now.
     pub(crate) fn settle_popups(&mut self) {
         if self
+            .window
             .popups
             .hover
             .as_ref()
-            .is_some_and(|hover| hover.view != self.focused)
+            .is_some_and(|hover| hover.view != self.window.focused)
         {
-            self.popups.close_hover();
+            self.window.popups.close_hover();
         }
-        if self.mode != Mode::Insert {
-            self.popups.close_completion();
-            self.popups.close_signature();
+        if self.window.mode != Mode::Insert {
+            self.window.popups.close_completion();
+            self.window.popups.close_signature();
             return;
         }
         if self
+            .window
             .popups
             .signature
             .as_ref()
-            .is_some_and(|s| s.view != self.focused)
+            .is_some_and(|s| s.view != self.window.focused)
         {
-            self.popups.close_signature();
+            self.window.popups.close_signature();
         }
-        let focused = (self.focused, self.focused_view().document());
+        let focused = (self.window.focused, self.focused_view().document());
         let pos = self.primary_cursor();
         let text = self.focused_document().text().slice(..);
         let in_word = |view: ViewId, document: DocumentId, start: usize| {
             (view, document) == focused && start <= pos && is_word(text, start, pos)
         };
         let asking_ok = self
+            .window
             .popups
             .asking
             .as_ref()
             .is_none_or(|a| in_word(a.view, a.document, a.start));
         let menu_ok = self
+            .window
             .popups
             .menu
             .as_ref()
             .is_none_or(|m| in_word(m.view, m.document, m.start));
         if !asking_ok || !menu_ok {
-            self.popups.close_completion();
+            self.window.popups.close_completion();
             return;
         }
         self.refilter_menu();

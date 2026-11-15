@@ -86,6 +86,7 @@ pub(crate) fn run(
         session,
         workspace,
         activation,
+        instance,
     } = state;
     let event_loop = EventLoop::<Wake>::with_user_event()
         .build()
@@ -96,6 +97,10 @@ pub(crate) fn run(
         proxy.send_event(Wake).ok();
     });
     let workers = Workers::new(WORKER_THREADS, wake)?;
+    if let Some(listening) = &instance {
+        let spawner = workers.spawner();
+        listening.deliver(move |joined| spawner.deliver(Outcome::Joined(joined)));
+    }
     let clipboard = connect_clipboard(&workers);
     let mut editor = editor;
     editor.set_clipboard_available(clipboard.available());
@@ -109,14 +114,23 @@ pub(crate) fn run(
     let opening = file.is_some();
     let theme = theme(&config.colors, &settings.syntax);
     let (editor, mut compositor) = start_editor(editor, keymap, theme, file, workspace);
-    compositor.set_options(options(config));
+    let ui_options = options(config);
+    compositor.set_options(ui_options);
+    let first = editor.active_window();
     let (git_sync, git_branch, git_conflict) = sync_jobs(&groups);
     let mut app = App {
         started,
         forced,
         workers,
         text: None,
+        gpu: None,
         running: None,
+        shown: first,
+        parked: BTreeMap::new(),
+        focused: first,
+        unopened: Vec::new(),
+        window_tokens: Vec::new(),
+        ui_options,
         blink: Blink::new(Instant::now()),
         editor,
         compositor,
@@ -154,6 +168,8 @@ pub(crate) fn run(
         saver: Saver::new(session),
         quit_write: None,
         activation,
+        _instance: instance,
+        joined_tokens: BTreeMap::new(),
         launch: None,
         logo: Logo::default(),
     };
@@ -162,6 +178,16 @@ pub(crate) fn run(
     let ran = event_loop
         .run_app(&mut app)
         .map_err(|e| format!("the event loop failed: {e}"));
+    finish(app, ran, shared)
+}
+
+/// Stops the servers once the event loop is gone, writes the session
+/// taken at quit and ends the recovery session.
+fn finish(
+    mut app: App,
+    ran: Result<(), String>,
+    shared: Option<Arc<Shared>>,
+) -> Result<(), String> {
     app.stop_servers();
     let saving = app.disk.busy();
     let fatal = app.fatal.take();
@@ -194,6 +220,8 @@ pub(crate) struct StateFiles {
     pub(crate) session: Option<session::Files>,
     pub(crate) workspace: Option<Workspace>,
     pub(crate) activation: Option<ActivationToken>,
+    /// The socket other starts in the project hand their files to.
+    pub(crate) instance: Option<crate::instance::Listening>,
 }
 
 /// A quit removes the session's recovery files, unless a save was cut
@@ -432,6 +460,11 @@ fn start_editor(
     if !started {
         editor.show_dashboard();
     }
+    (editor, new_compositor(theme))
+}
+
+/// A compositor with every component of a window.
+fn new_compositor(theme: Theme) -> Compositor {
     let mut compositor = Compositor::new(theme);
     compositor.push(Box::new(TabBarBox::new()));
     compositor.push(Box::new(Panes::new()));
@@ -442,7 +475,7 @@ fn start_editor(
     compositor.push(Box::new(Minibuffer::new()));
     compositor.push(Box::new(Popup::new()));
     compositor.push(Box::new(PickerBox::new()));
-    (editor, compositor)
+    compositor
 }
 
 fn failure(message: String) -> Result<file_io::Stamp, SaveError> {
@@ -478,6 +511,8 @@ enum Outcome {
     Fonts(Result<Box<TextSystem>, String>),
     /// `project` is the root the document records once it opens.
     Opened {
+        /// The window the open was asked in.
+        window: glyph_editor::WindowId,
         path: PathBuf,
         place: Place,
         result: io::Result<Loaded>,
@@ -507,7 +542,9 @@ enum Outcome {
     },
     Lsp(LspDone),
     SessionWritten(Result<(), String>),
-    Logo(Result<Image, String>),
+    Logo(glyph_editor::WindowId, Result<Image, String>),
+    /// Another start in the project handed over its files.
+    Joined(crate::instance::Joined),
     /// A batch's operations with directory targets resolved.
     FileOpsResolved {
         op: u64,
@@ -618,8 +655,12 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         Outcome::GitBranch(_) => JobKind::GitBranch,
         Outcome::GitSync(_) => JobKind::GitSync,
         Outcome::GitOperation(_) => JobKind::GitOperation,
-        Outcome::Logo(_) => JobKind::Logo,
-        Outcome::Clipboard(_) | Outcome::Lsp(_) | Outcome::Watched(_) | Outcome::Located { .. } => {
+        Outcome::Logo(..) => JobKind::Logo,
+        Outcome::Clipboard(_)
+        | Outcome::Lsp(_)
+        | Outcome::Watched(_)
+        | Outcome::Located { .. }
+        | Outcome::Joined(_) => {
             return None;
         }
     })
@@ -631,7 +672,24 @@ struct App {
     forced: Option<PresentMode>,
     workers: Workers<Outcome>,
     text: Option<TextSystem>,
+    /// The device every window draws with, from the first window opened.
+    gpu: Option<Gpu>,
+    /// The OS window of the editor window `shown`, once open.
     running: Option<Running>,
+    /// The editor window whose parts `running`, `compositor`, `pointer`,
+    /// `modifiers`, `ime` and `logo` are.
+    shown: glyph_editor::WindowId,
+    /// The parts of the other windows.
+    parked: BTreeMap<glyph_editor::WindowId, Parts>,
+    /// The window with the keyboard focus, or that had it last.
+    focused: glyph_editor::WindowId,
+    /// Editor windows waiting for their OS window, each with the token
+    /// it takes the focus with.
+    unopened: Vec<(glyph_editor::WindowId, Option<ActivationToken>)>,
+    /// Activation tokens asked for new windows, until their deadline.
+    window_tokens: Vec<(AsyncRequestSerial, glyph_editor::WindowId, Instant)>,
+    /// How windows are drawn, for the compositor of a new one.
+    ui_options: Options,
     blink: Blink,
     editor: Editor,
     compositor: Compositor,
@@ -680,17 +738,21 @@ struct App {
     quit_write: Option<SessionWrite>,
     /// Given to the window when it opens.
     activation: Option<ActivationToken>,
+    /// Answers the starts that join this Glyph; dropped, its socket goes.
+    _instance: Option<crate::instance::Listening>,
+    /// The token of each window a joining start asked for.
+    joined_tokens: BTreeMap<glyph_editor::WindowId, String>,
     /// A Glyph to start once the compositor's token arrives.
     launch: Option<Launch>,
     logo: Logo,
 }
 
-/// The file listing and the grep search running, each with its picker
-/// and what stops it.
+/// The file listings and the grep searches running, by picker, with
+/// what stops each.
 #[derive(Debug, Default)]
 struct Listings {
-    walk: Option<(PickerId, Arc<AtomicBool>)>,
-    grep: Option<(PickerId, u64, Arc<AtomicBool>)>,
+    walk: BTreeMap<PickerId, Arc<AtomicBool>>,
+    grep: BTreeMap<PickerId, (u64, Arc<AtomicBool>)>,
 }
 
 /// A project waiting for the activation token asked for it, until
@@ -712,22 +774,37 @@ struct ImeState {
 #[derive(Debug)]
 struct Running {
     surface: WindowSurface<Arc<Window>>,
-    gpu: Gpu,
     window: Arc<Window>,
     renderer: Renderer,
     scale: f32,
+}
+
+/// What a window that is not the shown one keeps.
+#[derive(Debug)]
+struct Parts {
+    running: Option<Running>,
+    compositor: Compositor,
+    pointer: Pointer,
+    modifiers: ModifiersState,
+    ime: ImeState,
+    logo: Logo,
 }
 
 impl App {
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         self.fatal.get_or_insert(message);
         self.running = None;
+        self.parked.clear();
         event_loop.exit();
     }
 
-    fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<Running, String> {
+    fn open(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        token: Option<ActivationToken>,
+    ) -> Result<Running, String> {
         let mut attributes = Window::default_attributes().with_title("Glyph");
-        if let Some(token) = self.activation.take() {
+        if let Some(token) = token {
             attributes = attributes.with_activation_token(token);
         }
         let window = event_loop
@@ -735,24 +812,199 @@ impl App {
             .map_err(|e| format!("cannot open a window: {e}"))?;
         let window = Arc::new(window);
         let size = window.inner_size();
-        let (gpu, surface) = WindowSurface::open(
-            Box::new(event_loop.owned_display_handle()),
-            Arc::clone(&window),
-            (size.width, size.height),
-            self.forced,
-        )
-        .map_err(|e| e.to_string())?;
-        let renderer = Renderer::new(&gpu, surface.format());
+        let size = (size.width, size.height);
+        let surface = if let Some(gpu) = &self.gpu {
+            WindowSurface::attach(gpu, Arc::clone(&window), size, self.forced)
+                .map_err(|e| e.to_string())?
+        } else {
+            let (gpu, surface) = WindowSurface::open(
+                Box::new(event_loop.owned_display_handle()),
+                Arc::clone(&window),
+                size,
+                self.forced,
+            )
+            .map_err(|e| e.to_string())?;
+            self.gpu = Some(gpu);
+            surface
+        };
+        let Some(gpu) = &self.gpu else {
+            return Err("no GPU device".to_owned());
+        };
+        let renderer = Renderer::new(gpu, surface.format());
         #[allow(clippy::cast_possible_truncation)]
         let scale = window.scale_factor() as f32;
         debug!("scale factor {scale}");
         Ok(Running {
             surface,
-            gpu,
             window,
             renderer,
             scale,
         })
+    }
+
+    /// Opens the OS windows of the editor windows waiting for one; one
+    /// that cannot open closes its editor window, or fails the start when
+    /// it is the only one.
+    fn open_windows(&mut self, event_loop: &ActiveEventLoop) {
+        for (id, token) in std::mem::take(&mut self.unopened) {
+            if self.editor.window_number(id).is_none() {
+                continue;
+            }
+            let opened = self.open(event_loop, token);
+            match opened {
+                Ok(running) => {
+                    running.window.request_redraw();
+                    if id == self.shown {
+                        self.running = Some(running);
+                    } else {
+                        let mut compositor = new_compositor(self.compositor.theme().clone());
+                        compositor.set_options(self.ui_options);
+                        self.parked.insert(
+                            id,
+                            Parts {
+                                running: Some(running),
+                                compositor,
+                                pointer: Pointer::default(),
+                                modifiers: ModifiersState::empty(),
+                                ime: ImeState::default(),
+                                logo: Logo::default(),
+                            },
+                        );
+                    }
+                }
+                Err(message) if self.editor.windows().len() == 1 => {
+                    self.fail(event_loop, message);
+                    return;
+                }
+                Err(message) => {
+                    warn!("{message}");
+                    self.editor.close_window(id).ok();
+                    self.editor.set_message(message);
+                    self.requests();
+                }
+            }
+        }
+    }
+
+    /// Opens a window for a start that joined, showing its first file
+    /// and the others as tabs.
+    fn joined(&mut self, joined: crate::instance::Joined) {
+        info!("another start joined with {} files", joined.files.len());
+        let window = self.editor.new_window();
+        if let Some(token) = joined.token {
+            self.joined_tokens.insert(window, token);
+        }
+        self.in_window(window, false, |app| {
+            for (n, file) in joined.files.iter().enumerate() {
+                let place = if n == 0 { Place::Focused } else { Place::Tab };
+                app.editor.request(Request::Open {
+                    path: file.clone(),
+                    place,
+                });
+            }
+            app.requests();
+        });
+        self.requests();
+    }
+
+    /// Asks the shown window for a token the new window takes the focus
+    /// with; without one it opens at once. A joining start's window takes
+    /// the token it gave.
+    fn ask_window_token(&mut self, window: glyph_editor::WindowId) {
+        if let Some(token) = self.joined_tokens.remove(&window) {
+            self.unopened
+                .push((window, Some(ActivationToken::from_raw(token))));
+            return;
+        }
+        let asked = self.running.as_ref().map(|running| {
+            running
+                .window
+                .request_activation_token()
+                .inspect_err(|err| debug!("no activation token: {err}"))
+        });
+        match asked {
+            Some(Ok(serial)) => {
+                let deadline = Instant::now() + project::TOKEN_WAIT;
+                self.window_tokens.push((serial, window, deadline));
+            }
+            Some(Err(_)) | None => self.unopened.push((window, None)),
+        }
+    }
+
+    /// Drops the OS window of an editor window that closed.
+    fn close_window(&mut self, window: glyph_editor::WindowId) {
+        self.unopened.retain(|(id, _)| *id != window);
+        self.parked.remove(&window);
+        self.sync_window();
+        self.redraw_soon();
+    }
+
+    /// Makes the inline parts those of the editor's active window.
+    fn sync_window(&mut self) {
+        let active = self.editor.active_window();
+        if active == self.shown {
+            return;
+        }
+        let parts = self.parked.remove(&active).unwrap_or_else(|| {
+            let mut compositor = new_compositor(self.compositor.theme().clone());
+            compositor.set_options(self.ui_options);
+            Parts {
+                running: None,
+                compositor,
+                pointer: Pointer::default(),
+                modifiers: ModifiersState::empty(),
+                ime: ImeState::default(),
+                logo: Logo::default(),
+            }
+        });
+        let left = Parts {
+            running: std::mem::replace(&mut self.running, parts.running),
+            compositor: std::mem::replace(&mut self.compositor, parts.compositor),
+            pointer: std::mem::replace(&mut self.pointer, parts.pointer),
+            modifiers: std::mem::replace(&mut self.modifiers, parts.modifiers),
+            ime: std::mem::replace(&mut self.ime, parts.ime),
+            logo: std::mem::replace(&mut self.logo, parts.logo),
+        };
+        if self.editor.window_number(self.shown).is_some() {
+            self.parked.insert(self.shown, left);
+        }
+        self.shown = active;
+    }
+
+    /// The editor window whose OS window has the id.
+    fn window_of(&self, id: WindowId) -> Option<glyph_editor::WindowId> {
+        let is = |running: &Option<Running>| {
+            running
+                .as_ref()
+                .is_some_and(|running| running.window.id() == id)
+        };
+        if is(&self.running) {
+            return Some(self.shown);
+        }
+        self.parked
+            .iter()
+            .find(|(_, parts)| is(&parts.running))
+            .map(|(&window, _)| window)
+    }
+
+    /// Runs `f` in the window, `input` counting it as the one typed in,
+    /// then shows the focused window again.
+    fn in_window(&mut self, id: glyph_editor::WindowId, input: bool, f: impl FnOnce(&mut Self)) {
+        let switched = if input {
+            self.editor.activate(id)
+        } else {
+            self.editor.show_window(id)
+        };
+        if switched.is_err() {
+            return;
+        }
+        self.sync_window();
+        f(self);
+        if self.editor.window_number(self.focused).is_none() {
+            self.focused = self.editor.active_window();
+        }
+        self.editor.show_window(self.focused).ok();
+        self.sync_window();
     }
 
     fn finished(&mut self, event_loop: &ActiveEventLoop, outcome: Outcome) {
@@ -763,28 +1015,18 @@ impl App {
                     self.started.elapsed().as_micros()
                 );
                 self.text = Some(*text);
-                if let Some(running) = &self.running {
-                    running.window.request_redraw();
-                }
+                self.redraw_soon();
             }
             Outcome::Fonts(Err(message)) => {
                 self.fail(event_loop, format!("cannot load fonts: {message}"));
             }
             Outcome::Opened {
+                window,
                 path,
                 place,
                 result,
                 project,
-            } => {
-                if self.disk.opened(&mut self.editor, path, place, result)
-                    && let Some(root) = project
-                {
-                    self.editor.touch_project(root, project::now());
-                }
-                self.opening = false;
-                self.release_offer();
-                self.redraw_soon();
-            }
+            } => self.opened(window, path, place, result, project),
             Outcome::Saved(done) => self.saved(done),
             Outcome::Checked(results) => {
                 self.disk.checked(&mut self.editor, results);
@@ -831,10 +1073,7 @@ impl App {
                     self.redraw_soon();
                 }
             }
-            Outcome::Logo(result) => {
-                self.logo.decoded(result);
-                self.redraw_soon();
-            }
+            Outcome::Logo(window, result) => self.logo_decoded(window, result),
             Outcome::FileOpsResolved { op, ops } => {
                 self.editor.file_ops_resolved(op, ops);
                 self.requests();
@@ -850,7 +1089,41 @@ impl App {
             Outcome::GitOperation(outcome) => self.git_operation_done(outcome),
             Outcome::Watched(changed) => self.watched(changed),
             Outcome::Located { path, lines } => self.located(path, &lines),
+            Outcome::Joined(joined) => self.joined(joined),
         }
+    }
+
+    fn opened(
+        &mut self,
+        window: glyph_editor::WindowId,
+        path: PathBuf,
+        place: Place,
+        result: io::Result<Loaded>,
+        project: Option<PathBuf>,
+    ) {
+        let window = Some(window)
+            .filter(|&id| self.editor.window_number(id).is_some())
+            .unwrap_or(self.focused);
+        self.in_window(window, false, |app| {
+            if app.disk.opened(&mut app.editor, path, place, result)
+                && let Some(root) = project
+            {
+                app.editor.touch_project(root, project::now());
+            }
+            app.requests();
+        });
+        self.opening = false;
+        self.release_offer();
+        self.redraw_soon();
+    }
+
+    fn logo_decoded(&mut self, window: glyph_editor::WindowId, result: Result<Image, String>) {
+        if window == self.shown {
+            self.logo.decoded(result);
+        } else if let Some(parts) = self.parked.get_mut(&window) {
+            parts.logo.decoded(result);
+        }
+        self.redraw_soon();
     }
 
     fn clipboard(&mut self, event: ClipboardEvent) {
@@ -1164,22 +1437,23 @@ impl App {
     /// Starts decoding the logo when the dashboard shows, hands it to the
     /// renderer once decoded and frees it when the dashboard closes.
     fn sync_logo(&mut self) {
-        let Some(running) = &mut self.running else {
+        let (Some(running), Some(gpu)) = (&mut self.running, &self.gpu) else {
             return;
         };
         match self.logo.step(self.editor.dashboard().is_some()) {
             logo::Step::Nothing => {}
             logo::Step::Decode => {
+                let window = self.shown;
                 let started = self.workers.blocking(
-                    || Outcome::Logo(logo::builtin()),
-                    |message| Outcome::Logo(Err(message)),
+                    move || Outcome::Logo(window, logo::builtin()),
+                    move |message| Outcome::Logo(window, Err(message)),
                 );
                 if let Err(message) = started {
                     self.logo.decoded(Err(message));
                 }
             }
             logo::Step::Upload(image) => {
-                let id = running.renderer.add_image(&running.gpu, &image);
+                let id = running.renderer.add_image(gpu, &image);
                 self.logo.uploaded(id);
                 self.compositor.set_logo(Some(id));
             }
@@ -1253,9 +1527,7 @@ impl App {
                 labels,
                 capped,
             } => {
-                self.listings
-                    .walk
-                    .take_if(|(walking, _)| *walking == picker);
+                self.listings.walk.remove(&picker);
                 let taken = self.editor.picker_items(picker, labels, true);
                 if taken && capped {
                     self.editor
@@ -1265,9 +1537,7 @@ impl App {
             }
             Listed::Failed { picker, message } => {
                 warn!("cannot list files: {message}");
-                self.listings
-                    .walk
-                    .take_if(|(walking, _)| *walking == picker);
+                self.listings.walk.remove(&picker);
                 self.editor.picker_error(picker, &message)
             }
         };
@@ -1441,26 +1711,26 @@ impl App {
     /// Stops the file listing and the preview parse once the open picker
     /// is no longer their own.
     fn check_walk(&mut self) {
-        let listing = self.editor.listing_id();
-        if let Some((_, stop)) = self
-            .listings
-            .walk
-            .take_if(|(picker, _)| Some(*picker) != listing)
-        {
-            stop.store(true, Ordering::Relaxed);
-        }
-        let open = self.editor.overlay_id();
-        if let Some((.., stop)) = self
-            .listings
-            .grep
-            .take_if(|(picker, ..)| Some(*picker) != open)
-        {
-            stop.store(true, Ordering::Relaxed);
-        }
+        let listing = self.editor.listing_ids();
+        self.listings.walk.retain(|picker, stop| {
+            let wanted = listing.contains(picker);
+            if !wanted {
+                stop.store(true, Ordering::Relaxed);
+            }
+            wanted
+        });
+        let open = self.editor.overlay_ids();
+        self.listings.grep.retain(|picker, (_, stop)| {
+            let wanted = open.contains(picker);
+            if !wanted {
+                stop.store(true, Ordering::Relaxed);
+            }
+            wanted
+        });
         if self
             .preview_stop
             .0
-            .is_some_and(|picker| Some(picker) != open)
+            .is_some_and(|picker| !open.contains(&picker))
         {
             self.preview_stop.0 = None;
             self.preview_stop.1.store(0, Ordering::Relaxed);
@@ -1468,13 +1738,12 @@ impl App {
     }
 
     /// Lists the files under `root` on a worker, stopping the listing
-    /// that runs.
+    /// that runs for the same picker.
     fn start_walk(&mut self, picker: PickerId, root: PathBuf) {
-        if let Some((_, stop)) = self.listings.walk.take() {
-            stop.store(true, Ordering::Relaxed);
-        }
         let stop = Arc::new(AtomicBool::new(false));
-        self.listings.walk = Some((picker, Arc::clone(&stop)));
+        if let Some(old) = self.listings.walk.insert(picker, Arc::clone(&stop)) {
+            old.store(true, Ordering::Relaxed);
+        }
         let walk = Walk::new(picker, root);
         let failed = walk.clone();
         let spawner = self.workers.spawner();
@@ -1487,7 +1756,7 @@ impl App {
         );
         if let Err(message) = started {
             warn!("{message}");
-            self.listings.walk = None;
+            self.listings.walk.remove(&picker);
             self.editor.picker_error(picker, &message);
         }
     }
@@ -1506,11 +1775,7 @@ impl App {
                 picker, search, root, pattern, options, documents,
             )),
             Request::CancelGrep { picker } => {
-                let running = self
-                    .listings
-                    .grep
-                    .take_if(|(running, ..)| *running == picker);
-                if let Some((.., stop)) = running {
+                if let Some((_, stop)) = self.listings.grep.remove(&picker) {
                     stop.store(true, Ordering::Relaxed);
                 }
             }
@@ -1518,13 +1783,15 @@ impl App {
         }
     }
 
-    /// Searches on a thread of its own, stopping the search that runs.
+    /// Searches on a thread of its own, stopping the search that runs for
+    /// the same picker.
     fn start_grep(&mut self, job: GrepJob) {
-        if let Some((.., stop)) = self.listings.grep.take() {
-            stop.store(true, Ordering::Relaxed);
-        }
         let stop = Arc::new(AtomicBool::new(false));
-        self.listings.grep = Some((job.picker, job.search, Arc::clone(&stop)));
+        let running = (job.search, Arc::clone(&stop));
+        if let Some((_, old)) = self.listings.grep.insert(job.picker, running) {
+            old.store(true, Ordering::Relaxed);
+        }
+        let picker = job.picker;
         let failed = job.clone();
         let refused = job.clone();
         let spawner = self.workers.spawner();
@@ -1537,7 +1804,7 @@ impl App {
         );
         if let Err(message) = started {
             warn!("{message}");
-            self.listings.grep = None;
+            self.listings.grep.remove(&picker);
             self.grepped(refused.failed(message));
         }
     }
@@ -1546,10 +1813,13 @@ impl App {
     fn grepped(&mut self, done: Grepped) {
         if let glyph_editor::GrepAnswer::Matches { done: true, .. }
         | glyph_editor::GrepAnswer::Failed(_) = &done.answer
-        {
-            self.listings
+            && self
+                .listings
                 .grep
-                .take_if(|(picker, search, _)| *picker == done.picker && *search == done.search);
+                .get(&done.picker)
+                .is_some_and(|(search, _)| *search == done.search)
+        {
+            self.listings.grep.remove(&done.picker);
         }
         if self
             .editor
@@ -1850,14 +2120,17 @@ impl App {
         self.redraw_soon();
     }
 
+    /// Asks every window for a frame: they show the same documents.
     fn redraw_soon(&self) {
-        if let Some(running) = &self.running {
+        let parked = self.parked.values().map(|parts| &parts.running);
+        for running in std::iter::once(&self.running).chain(parked).flatten() {
             running.window.request_redraw();
         }
     }
 
     /// Carries out the requests the editor queued.
     fn requests(&mut self) {
+        self.sync_window();
         for request in self.editor.take_requests() {
             match request {
                 Request::Open { path, place } => self.open_file(&path, place),
@@ -1870,6 +2143,8 @@ impl App {
                 Request::Quit { force } => {
                     self.quitting = Some(force || self.quitting.unwrap_or(false));
                 }
+                Request::NewWindow { window } => self.ask_window_token(window),
+                Request::CloseWindow { window } => self.close_window(window),
                 Request::OpenProject { root } => self.open_project(root),
                 Request::ProfileReport => self.profile_report(),
                 Request::OpenLog => match self.log.clone() {
@@ -2089,6 +2364,7 @@ impl App {
         let restored = path.clone();
         let session_root = self.editor.project_root().to_path_buf();
         let home = env::var_os("HOME").map(PathBuf::from);
+        let window = self.editor.active_window();
         let started = self.workers.blocking(
             move || {
                 let result = file_io::read(&path);
@@ -2096,6 +2372,7 @@ impl App {
                     .then(|| project::recorded_root(&path, &session_root, home.as_deref()))
                     .flatten();
                 Outcome::Opened {
+                    window,
                     path,
                     place,
                     result,
@@ -2103,6 +2380,7 @@ impl App {
                 }
             },
             move |message| Outcome::Opened {
+                window,
                 path: failed,
                 place,
                 result: Err(io::Error::other(message)),
@@ -2131,6 +2409,10 @@ impl App {
             self.editor.project_gone(&root);
             return;
         }
+        if project::is_own(&root, self.editor.project_root()) {
+            self.open_own_project();
+            return;
+        }
         if self.launch.is_some() {
             return;
         }
@@ -2152,13 +2434,43 @@ impl App {
         }
     }
 
+    /// This Glyph's own project, picked: with only the scratch open the
+    /// dashboard closes; otherwise a linked window opens. A Glyph started
+    /// for it would only join this one.
+    fn open_own_project(&mut self) {
+        if project::replaced(&self.editor) {
+            self.editor.close_dashboard();
+        } else {
+            self.editor.new_window();
+        }
+        self.requests();
+        self.redraw_soon();
+    }
+
     fn token_done(&mut self, serial: AsyncRequestSerial, token: ActivationToken) {
+        if let Some(at) = self
+            .window_tokens
+            .iter()
+            .position(|(asked, ..)| *asked == serial)
+        {
+            let (_, window, _) = self.window_tokens.remove(at);
+            self.unopened.push((window, Some(token)));
+            return;
+        }
         if let Some(launch) = self.launch.take_if(|launch| launch.serial == serial) {
             self.launch(&launch.root, Some(&token.into_raw()));
         }
     }
 
     fn token_timed_out(&mut self, now: Instant) {
+        let (late, waiting) = std::mem::take(&mut self.window_tokens)
+            .into_iter()
+            .partition(|(.., deadline)| *deadline <= now);
+        self.window_tokens = waiting;
+        for (_, window, _) in late {
+            debug!("no activation token in time for window {window}");
+            self.unopened.push((window, None));
+        }
         if let Some(launch) = self.launch.take_if(|launch| launch.deadline <= now) {
             debug!("no activation token in time");
             self.launch(&launch.root, None);
@@ -2214,12 +2526,21 @@ impl App {
         self.quit_write = self.saver.quit(&self.editor);
         self.quitting = None;
         self.running = None;
+        self.parked.clear();
         event_loop.exit();
     }
 
-    /// Closing the window asks as `:quit-all` does; closing it again while
-    /// that question is open or a quit waits for saves exits at once.
-    fn close_requested(&mut self, event_loop: &ActiveEventLoop) {
+    /// Closing one of several windows closes it alone. Closing the last
+    /// one asks as `:quit-all` does; closing it again while that question
+    /// is open or a quit waits for saves exits at once.
+    fn close_requested(&mut self, event_loop: &ActiveEventLoop, window: glyph_editor::WindowId) {
+        if self.editor.windows().len() > 1 {
+            if let Err(error) = self.editor.close_window(window) {
+                warn!("close window: {error}");
+            }
+            self.requests();
+            return;
+        }
         let asking = self
             .editor
             .prompt()
@@ -2726,14 +3047,15 @@ impl App {
                 area: None,
             };
         }
-        running.window.request_redraw();
+        self.redraw_soon();
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         let start = Instant::now();
         self.sync_logo();
-        let cursor_visible = self.blink.visible();
-        let (Some(running), Some(text)) = (&mut self.running, &mut self.text) else {
+        let cursor_visible = self.shown != self.focused || self.blink.visible();
+        let (Some(running), Some(text), Some(gpu)) = (&mut self.running, &mut self.text, &self.gpu)
+        else {
             return;
         };
         let size = running.surface.size();
@@ -2778,10 +3100,9 @@ impl App {
         }
         let stats = self.compositor.stats();
         let laid_out = Instant::now();
-        let prepared =
-            running
-                .renderer
-                .prepare(&running.gpu, text, &scene, Viewport { size, scale });
+        let prepared = running
+            .renderer
+            .prepare(gpu, text, &scene, Viewport { size, scale });
         let prepared_at = Instant::now();
         if stats.shaped > 0 {
             debug!(
@@ -2798,7 +3119,7 @@ impl App {
         let renderer = &running.renderer;
         let mut render_result = Ok(());
         let drawn = running.surface.draw(
-            &running.gpu,
+            gpu,
             scene.background,
             |pass| render_result = renderer.render(pass),
             || window.pre_present_notify(),
@@ -2824,13 +3145,16 @@ impl ApplicationHandler<Wake> for App {
         if self.running.is_some() || self.fatal.is_some() {
             return;
         }
-        match self.open(event_loop) {
-            Ok(running) => {
-                running.window.request_redraw();
-                self.running = Some(running);
-            }
-            Err(message) => self.fail(event_loop, message),
-        }
+        self.sync_window();
+        let token = self.activation.take();
+        self.unopened.insert(0, (self.shown, token));
+        let others = self
+            .editor
+            .windows()
+            .into_iter()
+            .filter(|&id| id != self.shown);
+        self.unopened.extend(others.map(|id| (id, None)));
+        self.open_windows(event_loop);
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, Wake: Wake) {
@@ -2854,76 +3178,92 @@ impl ApplicationHandler<Wake> for App {
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
-        _window_id: WindowId,
+        window_id: WindowId,
         event: WindowEvent,
     ) {
+        let Some(window) = self.window_of(window_id) else {
+            return;
+        };
         match event {
             WindowEvent::CloseRequested => {
                 info!("window close requested");
-                self.close_requested(event_loop);
+                self.close_requested(event_loop, window);
             }
-            WindowEvent::RedrawRequested => self.redraw(event_loop),
-            WindowEvent::Resized(size) => {
-                if let Some(running) = &mut self.running {
-                    running
-                        .surface
-                        .resize(&running.gpu, (size.width, size.height));
+            WindowEvent::RedrawRequested => {
+                self.in_window(window, false, |app| app.redraw(event_loop));
+            }
+            WindowEvent::Resized(size) => self.in_window(window, false, |app| {
+                if let (Some(running), Some(gpu)) = (&mut app.running, &app.gpu) {
+                    running.surface.resize(gpu, (size.width, size.height));
                     running.window.request_redraw();
                 }
-            }
+            }),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 debug!("scale factor {scale_factor}");
-                if let Some(running) = &mut self.running {
-                    #[allow(clippy::cast_possible_truncation)]
-                    let scale = scale_factor as f32;
-                    running.scale = scale;
-                    let size = running.window.inner_size();
-                    running
-                        .surface
-                        .resize(&running.gpu, (size.width, size.height));
-                    running.window.request_redraw();
-                }
+                self.in_window(window, false, |app| {
+                    if let (Some(running), Some(gpu)) = (&mut app.running, &app.gpu) {
+                        #[allow(clippy::cast_possible_truncation)]
+                        let scale = scale_factor as f32;
+                        running.scale = scale;
+                        let size = running.window.inner_size();
+                        running.surface.resize(gpu, (size.width, size.height));
+                        running.window.request_redraw();
+                    }
+                });
             }
-            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
-            WindowEvent::CursorMoved { position, .. } => {
-                if let Some(running) = &self.running {
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.in_window(window, false, |app| app.modifiers = modifiers.state());
+            }
+            WindowEvent::CursorMoved { position, .. } => self.in_window(window, false, |app| {
+                if let Some(running) = &app.running {
                     let at = mouse::logical(position, running.scale);
-                    self.pointer_moved(at, Instant::now());
+                    app.pointer_moved(at, Instant::now());
                 }
-            }
-            WindowEvent::CursorLeft { .. } => {
-                if self.pointer.held.is_none() {
-                    self.pointer.at = None;
+            }),
+            WindowEvent::CursorLeft { .. } => self.in_window(window, false, |app| {
+                if app.pointer.held.is_none() {
+                    app.pointer.at = None;
                 }
-            }
+            }),
             WindowEvent::MouseInput { state, button, .. } => {
-                self.pointer_button(button, state, Instant::now());
+                let input = state == ElementState::Pressed;
+                self.in_window(window, input, |app| {
+                    app.pointer_button(button, state, Instant::now());
+                });
             }
-            WindowEvent::MouseWheel { delta, .. } => self.pointer_wheel(delta, Instant::now()),
+            WindowEvent::MouseWheel { delta, .. } => self.in_window(window, false, |app| {
+                app.pointer_wheel(delta, Instant::now());
+            }),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                let now = Instant::now();
-                self.key(&event, now);
-                self.after_input(now);
+                self.in_window(window, true, |app| {
+                    let now = Instant::now();
+                    app.key(&event, now);
+                    app.after_input(now);
+                });
             }
-            WindowEvent::Ime(Ime::Commit(text)) => {
+            WindowEvent::Ime(Ime::Commit(text)) => self.in_window(window, true, |app| {
                 let now = Instant::now();
-                if let Err(error) = self.editor.insert_text(&text, now) {
+                if let Err(error) = app.editor.insert_text(&text, now) {
                     warn!("input method: {error}");
-                    self.editor.set_message(error.to_string());
+                    app.editor.set_message(error.to_string());
                 }
-                self.after_input(now);
-            }
+                app.after_input(now);
+            }),
             WindowEvent::ActivationTokenDone { serial, token } => self.token_done(serial, token),
-            WindowEvent::Occluded(occluded) => debug!("window occluded {occluded}"),
+            WindowEvent::Occluded(occluded) => debug!("window {window} occluded {occluded}"),
             WindowEvent::Focused(focused) => {
-                debug!("window focused {focused}");
+                debug!("window {window} focused {focused}");
                 if focused {
-                    self.check_files();
-                    self.git.refresh_all(&mut self.editor, &self.workers);
-                    self.editor.refresh_git_log();
-                    self.editor.refresh_explorer();
-                    self.editor.refresh_explorer_git();
-                    self.requests();
+                    self.focused = window;
+                    self.in_window(window, true, |app| {
+                        app.check_files();
+                        app.git.refresh_all(&mut app.editor, &app.workers);
+                        app.editor.refresh_git_log();
+                        app.editor.refresh_explorer();
+                        app.editor.refresh_explorer_git();
+                        app.requests();
+                        app.redraw_soon();
+                    });
                 }
             }
             _ => {}
@@ -2933,6 +3273,10 @@ impl ApplicationHandler<Wake> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
+        self.token_timed_out(now);
+        if self.running.is_some() || !self.parked.is_empty() {
+            self.open_windows(event_loop);
+        }
         self.paste_timed_out(now);
         self.autoscroll(now);
         if self.blink.on_time(now)
@@ -2940,7 +3284,6 @@ impl ApplicationHandler<Wake> for App {
         {
             running.window.request_redraw();
         }
-        self.token_timed_out(now);
         self.settle_quit(event_loop);
         self.write_recovery(now);
         self.write_session(now);
@@ -2963,6 +3306,10 @@ impl ApplicationHandler<Wake> for App {
             self.editor.deadline(),
             self.pointer.autoscroll,
             self.launch.as_ref().map(|launch| launch.deadline),
+            self.window_tokens
+                .iter()
+                .map(|(.., deadline)| *deadline)
+                .min(),
         ]
         .into_iter()
         .flatten()

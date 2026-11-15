@@ -771,7 +771,7 @@ impl Editor {
     /// tree. `select` is the name path to select once they land, else the
     /// innermost symbol holding the cursor.
     pub(crate) fn open_outline(&mut self, select: Option<Vec<String>>, query: &str, cursor: usize) {
-        if self.mode == Mode::Insert {
+        if self.window.mode == Mode::Insert {
             return;
         }
         let document = self.focused_view().document();
@@ -797,7 +797,7 @@ impl Editor {
         else {
             return;
         };
-        if let Some(open) = &mut self.picker {
+        if let Some(open) = &mut self.window.picker {
             open.set_query(query, cursor);
         }
         self.pickers.symbols.select = select;
@@ -805,7 +805,7 @@ impl Editor {
     }
 
     fn ask_outline(&mut self, picker: PickerId, document: DocumentId, lsp: bool) {
-        let seq = self.asks.next_seq();
+        let seq = self.asks.next_seq(self.window.id);
         let Some(doc) = self.documents.get(&document) else {
             return;
         };
@@ -850,14 +850,15 @@ impl Editor {
 
     /// The open outline when it is `picker`'s.
     fn open_outline_id(&self, picker: PickerId) -> Option<&Outline> {
-        self.picker
+        self.window
+            .picker
             .as_ref()
             .filter(|open| open.id() == picker)
             .and_then(Picker::outline)
     }
 
     fn outline_failed(&mut self, picker: PickerId, message: &str) {
-        if let Some(open) = &mut self.picker
+        if let Some(open) = &mut self.window.picker
             && open.id() == picker
         {
             open.stop_walking();
@@ -868,7 +869,7 @@ impl Editor {
     /// The answer to `Request::DocumentSymbols`: shown when it is for the
     /// open outline and the text it was asked on; a failed request asks
     /// the tree instead. True when taken.
-    pub fn document_symbols_result(
+    pub(crate) fn document_symbols_result_here(
         &mut self,
         seq: u64,
         result: Result<Vec<SymbolNode>, String>,
@@ -893,7 +894,11 @@ impl Editor {
 
     /// The answer to `Request::SyntaxSymbols`, in bytes of the text it
     /// was asked on. True when taken.
-    pub fn syntax_symbols_result(&mut self, seq: u64, symbols: Vec<SyntaxSymbol>) -> bool {
+    pub(crate) fn syntax_symbols_result_here(
+        &mut self,
+        seq: u64,
+        symbols: Vec<SyntaxSymbol>,
+    ) -> bool {
         let Some(ask) = self
             .pickers
             .symbols
@@ -937,7 +942,7 @@ impl Editor {
             )
         });
         let empty = nodes.is_empty();
-        if let Some(open) = &mut self.picker {
+        if let Some(open) = &mut self.window.picker {
             open.change_outline(|outline| {
                 outline.set_symbols(nodes, ask.source, text.slice(..), ask.version);
                 let found = select
@@ -959,7 +964,7 @@ impl Editor {
     /// Asks for the open outline's symbols again when its document
     /// changed since they were asked for.
     pub(crate) fn queue_outline(&mut self) {
-        let Some(picker) = &self.picker else {
+        let Some(picker) = &self.window.picker else {
             return;
         };
         let Some(outline) = picker.outline() else {
@@ -1010,7 +1015,7 @@ impl Editor {
     /// Opens the workspace symbol picker for `query` and asks the focused
     /// document's server at once.
     pub(crate) fn open_workspace_symbols(&mut self, query: &str, cursor: usize) {
-        if self.mode == Mode::Insert {
+        if self.window.mode == Mode::Insert {
             return;
         }
         let (document, _, features) = match self.served() {
@@ -1028,7 +1033,7 @@ impl Editor {
         let Some(picker) = self.open_picker(kind, Items::default(), true) else {
             return;
         };
-        if let Some(open) = &mut self.picker {
+        if let Some(open) = &mut self.window.picker {
             open.set_query(query, cursor);
         }
         self.pickers.symbols.workspace = None;
@@ -1036,7 +1041,7 @@ impl Editor {
     }
 
     fn ask_workspace(&mut self, picker: PickerId, document: DocumentId, query: String) {
-        let seq = self.asks.next_seq();
+        let seq = self.asks.next_seq(self.window.id);
         let shown = self
             .pickers
             .symbols
@@ -1057,7 +1062,7 @@ impl Editor {
             query,
             due: None,
         });
-        if let Some(open) = &mut self.picker
+        if let Some(open) = &mut self.window.picker
             && open.id() == picker
         {
             open.start_walking();
@@ -1067,7 +1072,7 @@ impl Editor {
     /// After a key in the workspace picker: a query changed since the one
     /// asked is asked once typing pauses.
     pub(crate) fn note_workspace_query(&mut self, now: Instant) {
-        let Some(picker) = &self.picker else {
+        let Some(picker) = &self.window.picker else {
             return;
         };
         let Some(ask) = self
@@ -1101,7 +1106,7 @@ impl Editor {
         if ask.due.is_none_or(|due| due > now) {
             return;
         }
-        if self.picker.as_ref().map(Picker::id) != Some(ask.picker) {
+        if self.window.picker.as_ref().map(Picker::id) != Some(ask.picker) {
             self.pickers.symbols.workspace = None;
             return;
         }
@@ -1111,7 +1116,7 @@ impl Editor {
     /// The answer to `Request::WorkspaceSymbols`: its rows replace the
     /// shown ones unless an answer to a newer request is shown. True when
     /// taken.
-    pub fn workspace_symbols_result(
+    pub(crate) fn workspace_symbols_result_here(
         &mut self,
         seq: u64,
         result: Result<Vec<WorkspaceSymbolRow>, String>,
@@ -1123,7 +1128,7 @@ impl Editor {
             return false;
         }
         let picker = ask.picker;
-        if self.picker.as_ref().map(Picker::id) != Some(picker) {
+        if self.window.picker.as_ref().map(Picker::id) != Some(picker) {
             return false;
         }
         ask.shown = seq;
@@ -1132,7 +1137,7 @@ impl Editor {
             Ok(rows) => rows,
             Err(message) => {
                 self.set_message(message);
-                if let Some(open) = &mut self.picker
+                if let Some(open) = &mut self.window.picker
                     && !waiting
                 {
                     open.stop_walking();
@@ -1149,7 +1154,7 @@ impl Editor {
                 )
             })
             .collect();
-        if let Some(open) = &mut self.picker {
+        if let Some(open) = &mut self.window.picker {
             open.replace_items(items);
             if !waiting {
                 open.stop_walking();

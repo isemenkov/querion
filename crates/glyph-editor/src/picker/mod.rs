@@ -1079,6 +1079,12 @@ impl Picker {
             .map(|(_, ranked)| ranked.narrow.clone())
     }
 
+    /// Counts a ranking asked for and not taken as never asked, so the
+    /// next `wanted_ranking` asks again.
+    pub(crate) fn ask_again(&mut self) {
+        self.asked = self.asked.min(self.shown_generation());
+    }
+
     /// The generation and query to rank when the newest is not asked for
     /// yet; marks it asked.
     pub(crate) fn wanted_ranking(&mut self) -> Option<(u64, String)> {

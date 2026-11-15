@@ -71,6 +71,12 @@ pub(crate) fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
+/// Whether a Glyph started in `root` would be this one, the owner of
+/// `own`: its project root is the same.
+pub(crate) fn is_own(root: &Path, own: &Path) -> bool {
+    crate::walk::project_root(root) == own
+}
+
 /// Whether this Glyph quits once another one started: nothing with a
 /// path open and nothing modified.
 pub(crate) fn replaced(editor: &Editor) -> bool {
@@ -132,6 +138,18 @@ mod tests {
 
     fn make(path: &Path) {
         fs::create_dir_all(path).unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    #[test]
+    fn a_root_inside_this_glyph_s_project_is_its_own() {
+        let dir = TestDir::new("project");
+        let repo = dir.path().join("repo");
+        make(&repo.join(".git"));
+        make(&repo.join("src"));
+        make(&dir.path().join("other"));
+        assert!(is_own(&repo, &repo));
+        assert!(is_own(&repo.join("src"), &repo));
+        assert!(!is_own(&dir.path().join("other"), &repo));
     }
 
     #[test]

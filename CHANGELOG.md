@@ -4,6 +4,33 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-11-15 (untagged)
+
+### Added
+
+- Linked windows: several windows on one project share the open
+  documents, their text and undo, language servers, git, registers,
+  marks and histories; each window keeps its own views, mode, prompt,
+  picker, explorer and docks. `new_window` (`C-w n`, `C-w C-n`,
+  `:new-window`) opens one showing the focused document.
+- Starting `glyph` in a project a running Glyph owns opens a window in
+  that Glyph instead, with the files given; so does picking a project
+  that is open in another Glyph.
+- With two or more windows the minibuffer shows a windows icon and this
+  window's number of the count (`[1/2]` with `icons = false`).
+- Sessions save and restore every window.
+
+### Changed
+
+- Closing a window, or `:quit` on its last view, closes only that
+  window while another is open; on the last window both quit as
+  before.
+- Picking this Glyph's own project in the project picker opens a
+  linked window instead of starting another Glyph; with only the
+  scratch open it just closes the dashboard.
+- The saved workspace has a new shape; one saved by an earlier version
+  is not restored, is reported once and is replaced on the next save.
+
 ## [0.6.0] - 2026-11-15 (untagged)
 
 ### Added

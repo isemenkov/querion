@@ -118,7 +118,7 @@ impl Editor {
         if self.open_picker(kind, Items::default(), false).is_none() {
             return;
         }
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.window.picker {
             picker.set_query(query, cursor);
         }
         self.search_now(None);
@@ -127,7 +127,7 @@ impl Editor {
     /// Searches the open grep picker's text now: `text`, else its query.
     /// An empty one shows no rows.
     fn search_now(&mut self, text: Option<String>) {
-        let Some(picker) = &mut self.picker else {
+        let Some(picker) = &mut self.window.picker else {
             return;
         };
         let text = text.unwrap_or_else(|| picker.query().to_owned());
@@ -145,7 +145,7 @@ impl Editor {
     }
 
     fn ask_grep(&mut self, search: u64, pattern: String) {
-        let Some(picker) = &mut self.picker else {
+        let Some(picker) = &mut self.window.picker else {
             return;
         };
         let PickerKind::Grep { root, options, .. } = picker.kind().clone() else {
@@ -170,7 +170,7 @@ impl Editor {
             documents,
         });
         let note = self.grep_note();
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.window.picker {
             picker.set_note(Some(note));
         }
     }
@@ -178,7 +178,7 @@ impl Editor {
     /// After a key: a live picker's typed query waits for a pause; the
     /// go-to-line rows follow the query.
     pub(crate) fn note_live_query(&mut self, now: Instant) {
-        let Some(picker) = &mut self.picker else {
+        let Some(picker) = &mut self.window.picker else {
             return;
         };
         picker.note_query(now);
@@ -189,11 +189,11 @@ impl Editor {
 
     /// When the open picker's typed query is to be searched.
     pub(crate) fn grep_deadline(&self) -> Option<Instant> {
-        self.picker.as_ref().and_then(Picker::search_due)
+        self.window.picker.as_ref().and_then(Picker::search_due)
     }
 
     pub(crate) fn grep_tick(&mut self, now: Instant) {
-        let Some(picker) = &mut self.picker else {
+        let Some(picker) = &mut self.window.picker else {
             return;
         };
         if picker.search_due().is_none_or(|due| due > now) {
@@ -214,8 +214,13 @@ impl Editor {
     /// shown; once done the rows are sorted by path, then line, the
     /// selection kept on its row. A failure keeps the rows and says why.
     /// True when taken.
-    pub fn grep_result(&mut self, picker: PickerId, search: u64, answer: GrepAnswer) -> bool {
-        let Some(open) = &self.picker else {
+    pub(crate) fn grep_result_here(
+        &mut self,
+        picker: PickerId,
+        search: u64,
+        answer: GrepAnswer,
+    ) -> bool {
+        let Some(open) = &self.window.picker else {
             return false;
         };
         let PickerKind::Grep { root, .. } = open.kind() else {
@@ -227,7 +232,7 @@ impl Editor {
         let root = root.clone();
         match answer {
             GrepAnswer::Failed(message) => {
-                if let Some(open) = &mut self.picker {
+                if let Some(open) = &mut self.window.picker {
                     open.search_failed();
                     open.set_note(Some(message));
                 }
@@ -250,7 +255,7 @@ impl Editor {
                     .map(|found| self.grep_item(&root, found))
                     .collect();
                 let note = self.grep_note();
-                if let Some(open) = &mut self.picker {
+                if let Some(open) = &mut self.window.picker {
                     open.append(items, done);
                     if done {
                         let mut sorted: Vec<Item> = open.items().iter().cloned().collect();
@@ -324,7 +329,7 @@ impl Editor {
     /// keeps the rows to rank them with the query, or goes back to
     /// searching the frozen text.
     pub(crate) fn grep_key(&mut self, key: GrepKey) {
-        let Some(picker) = &mut self.picker else {
+        let Some(picker) = &mut self.window.picker else {
             return;
         };
         let PickerKind::Grep {
@@ -400,7 +405,7 @@ impl Editor {
         };
         let frozen = frozen.clone();
         let id = self.open_picker(kind, Items::default(), false)?;
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.window.picker {
             picker.set_query(query, cursor);
         }
         self.search_now(frozen);
@@ -415,7 +420,7 @@ impl Editor {
         if self.open_picker(kind, Items::default(), false).is_none() {
             return;
         }
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.window.picker {
             picker.set_query(query, cursor);
         }
         self.refresh_line_picker(document);
@@ -428,7 +433,7 @@ impl Editor {
         let Some(doc) = self.documents.get(&document) else {
             return;
         };
-        let Some(picker) = &self.picker else {
+        let Some(picker) = &self.window.picker else {
             return;
         };
         let text = doc.rope.slice(..);
@@ -474,7 +479,7 @@ impl Editor {
             }
             None => (Items::default(), "not a line number".to_owned()),
         };
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.window.picker {
             picker.replace_items(items);
             picker.set_note(Some(note));
         }
@@ -499,7 +504,7 @@ impl Editor {
         if self
             .open_picker(PickerKind::Prefixes, items, false)
             .is_some()
-            && let Some(picker) = &mut self.picker
+            && let Some(picker) = &mut self.window.picker
         {
             picker.set_query(query, cursor);
         }
@@ -508,11 +513,11 @@ impl Editor {
     /// Opens the picker `prefix` names with `rest` typed, the caret at
     /// `cursor`; the new picker remembers the prefix.
     pub(crate) fn open_prefix(&mut self, prefix: Prefix, rest: &str, cursor: usize) {
-        let before = self.picker.as_ref().map(Picker::id);
+        let before = self.window.picker.as_ref().map(Picker::id);
         match prefix {
             Prefix::Commands => {
                 self.command_palette(None, None);
-                if let Some(picker) = &mut self.picker
+                if let Some(picker) = &mut self.window.picker
                     && Some(picker.id()) != before
                 {
                     picker.set_query(rest, cursor);
@@ -524,7 +529,7 @@ impl Editor {
             Prefix::Outline => self.open_outline(None, rest, cursor),
             Prefix::WorkspaceSymbols => self.open_workspace_symbols(rest, cursor),
         }
-        if let Some(picker) = &mut self.picker
+        if let Some(picker) = &mut self.window.picker
             && Some(picker.id()) != before
         {
             picker.set_prefix(Some(prefix));
@@ -534,10 +539,10 @@ impl Editor {
     /// The file picker's query starting with a prefix on switches to its
     /// picker.
     pub(crate) fn switch_typed_prefix(&mut self) {
-        let Some(picker) = &self.picker else {
+        let Some(picker) = &self.window.picker else {
             return;
         };
-        if !matches!(picker.kind(), PickerKind::Files { .. }) || self.mode == Mode::Insert {
+        if !matches!(picker.kind(), PickerKind::Files { .. }) || self.window.mode == Mode::Insert {
             return;
         }
         let query = picker.query().to_owned();
@@ -551,12 +556,12 @@ impl Editor {
 
     /// The prefix deleted: back to the file picker with the query kept.
     pub(crate) fn drop_prefix(&mut self) {
-        let Some(picker) = &self.picker else {
+        let Some(picker) = &self.window.picker else {
             return;
         };
         let query = picker.query().to_owned();
         self.file_picker();
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.window.picker {
             picker.set_query(&query, 0);
         }
     }

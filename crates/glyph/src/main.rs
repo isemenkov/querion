@@ -17,6 +17,7 @@ mod git_log;
 mod git_status;
 mod git_sync;
 mod grep;
+mod instance;
 mod keys;
 mod list_dir;
 mod log_file;
@@ -39,7 +40,7 @@ mod workers;
 
 use std::env;
 use std::ffi::OsString;
-use std::path::{self, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::process;
 use std::thread;
 use std::time::Instant;
@@ -51,6 +52,7 @@ use log::{LevelFilter, Log, debug, error, info, warn};
 use crate::log_file::{FileLogger, PanicLog, StderrLogger};
 use crate::paths::{Paths, PathsError};
 use crate::recovery::Shared;
+use winit::window::ActivationToken;
 
 const USAGE: &str = "usage: glyph [--] [FILE]";
 
@@ -76,6 +78,11 @@ fn main() {
     };
     let paths = Paths::resolve(|name| env::var_os(name));
     let (env_level, log_path, panic_log) = init_logging(&paths);
+    let dir = env::current_dir();
+    let instance = dir
+        .as_ref()
+        .ok()
+        .and_then(|dir| join_or_own(dir, file.as_deref(), activation.as_ref()));
     let shared = paths
         .as_ref()
         .ok()
@@ -118,23 +125,16 @@ fn main() {
     debug!("keymap has {} bindings", loaded.keymap.len());
     editor.set_languages(loaded.languages);
     editor.set_home(env::var_os("HOME").map(PathBuf::from));
-    let root = set_directories(&mut editor);
+    let root = set_directories(&mut editor, dir);
     let restore = loaded.settings.config.restore_session;
     let session_files = paths
         .as_ref()
         .ok()
         .map(|paths| session::Files::new(paths, root.as_deref(), restore, file.is_some()));
     let workspace = load_session(session_files.as_ref(), &mut editor);
-    let forced = match app::parse_present_mode(env::var_os("GLYPH_PRESENT_MODE").as_deref()) {
-        Ok(mode) => mode,
-        Err(value) => {
-            warn!("GLYPH_PRESENT_MODE value {value:?} is not mailbox or fifo, ignoring it");
-            None
-        }
-    };
     let run = app::run(
         started,
-        forced,
+        forced_present_mode(),
         &loaded.settings,
         editor,
         loaded.keymap,
@@ -146,6 +146,7 @@ fn main() {
             session: session_files,
             workspace,
             activation,
+            instance,
         },
     );
     if let Err(message) = run {
@@ -157,10 +158,38 @@ fn main() {
     }
 }
 
+fn forced_present_mode() -> Option<wgpu::PresentMode> {
+    app::parse_present_mode(env::var_os("GLYPH_PRESENT_MODE").as_deref()).unwrap_or_else(|value| {
+        warn!("GLYPH_PRESENT_MODE value {value:?} is not mailbox or fifo, ignoring it");
+        None
+    })
+}
+
+/// Hands the start to the Glyph that owns the project and exits, or
+/// owns the project when none does.
+fn join_or_own(
+    dir: &Path,
+    file: Option<&Path>,
+    activation: Option<&ActivationToken>,
+) -> Option<instance::Listening> {
+    let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let files: Vec<PathBuf> = file.map(Path::to_path_buf).into_iter().collect();
+    let token = activation.cloned().map(ActivationToken::into_raw);
+    let root = walk::project_root(dir);
+    match instance::claim(runtime.as_deref(), &root, &files, token.as_deref()) {
+        instance::Claim::Joined => {
+            log::logger().flush();
+            process::exit(0);
+        }
+        instance::Claim::Own(listening) => Some(listening),
+        instance::Claim::Alone => None,
+    }
+}
+
 /// The working directory and its project root given to the editor; the
 /// root, unless the working directory cannot be read.
-fn set_directories(editor: &mut Editor) -> Option<PathBuf> {
-    match env::current_dir() {
+fn set_directories(editor: &mut Editor, dir: std::io::Result<PathBuf>) -> Option<PathBuf> {
+    match dir {
         Ok(dir) => {
             let root = walk::project_root(&dir);
             debug!("project root {}", root.display());

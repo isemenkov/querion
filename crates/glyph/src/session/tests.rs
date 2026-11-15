@@ -151,7 +151,7 @@ fn load_reads_what_a_quit_wrote() {
     assert_eq!(loaded.problems, Vec::<String>::new());
     assert_eq!(loaded.workspace, editor.session());
     assert!(matches!(
-        loaded.workspace.map(|ws| ws.layout),
+        loaded.workspace.map(|ws| ws.windows[0].layout.clone()),
         Some(SavedLayout::View(_))
     ));
     assert_eq!(loaded.history, Some(editor.history_state().merge(None)));
@@ -551,4 +551,29 @@ fn a_bad_projects_file_is_told_left_and_replaced() {
         written::<RecentProjects>(&files.projects),
         RecentProjects::default()
     );
+}
+
+#[test]
+fn an_old_shape_workspace_is_told_left_and_replaced_by_the_next_write() {
+    let dir = TestDir::new("session");
+    let files = files(&dir);
+    let file = workspace_file(&files);
+    let old = r#"{"version":1,"root":"/p","layout":{"view":{"path":"/p/a.txt","selection":{"ranges":[[0,0]],"primary":0},"top":0,"jumps":[],"jump-position":0}},"focused":0,"marks":{}}"#;
+    write(&file, old);
+    let loaded = load(&files);
+    assert_eq!(loaded.workspace, None);
+    assert_eq!(loaded.problems.len(), 1);
+    assert!(
+        loaded.problems[0].starts_with("cannot read the saved session: "),
+        "{:?}",
+        loaded.problems
+    );
+    assert!(file.exists());
+    let editor = editor_on("/p/a.txt");
+    let mut saver = Saver::new(Some(files.clone()));
+    let job = saver.quit(&editor).unwrap_or_else(|| panic!("no job"));
+    job.run().unwrap_or_else(|err| panic!("{err}"));
+    let loaded = load(&files);
+    assert_eq!(loaded.problems, Vec::<String>::new());
+    assert_eq!(loaded.workspace, editor.session());
 }

@@ -199,7 +199,10 @@ impl Editor {
     /// Opens the oldest waiting question when nothing else is open; true
     /// when one opened.
     pub(crate) fn open_question(&mut self) -> bool {
-        if self.prompt.is_some() || self.picker.is_some() || self.explorer.is_some() {
+        if self.window.prompt.is_some()
+            || self.window.picker.is_some()
+            || self.window.explorer.is_some()
+        {
             return false;
         }
         let Some(question) = self.git_sync.questions.pop_front() else {
@@ -220,6 +223,7 @@ impl Editor {
     /// takes the minibuffer.
     pub(crate) fn displace_question(&mut self) {
         if self
+            .window
             .prompt
             .as_ref()
             .is_some_and(|prompt| prompt.kind().answers_git())
@@ -235,7 +239,7 @@ impl Editor {
         for key in std::iter::once(press.key).chain(press.fallback) {
             let plain = key.mods.is_empty();
             let ctrl = key.mods == Modifiers::CTRL;
-            let Some(prompt) = &mut self.prompt else {
+            let Some(prompt) = &mut self.window.prompt else {
                 return;
             };
             match key.code {
@@ -270,7 +274,7 @@ impl Editor {
     /// Closes the question's prompt with `answer`, `None` refusing;
     /// `stop` also stops its job.
     fn answer_question(&mut self, answer: Option<Answer>, stop: bool) {
-        self.prompt = None;
+        self.window.prompt = None;
         let Some(question) = self.git_sync.asking.take() else {
             return;
         };
@@ -301,11 +305,12 @@ impl Editor {
         {
             self.git_sync.asking = None;
             if self
+                .window
                 .prompt
                 .as_ref()
                 .is_some_and(|prompt| prompt.kind().answers_git())
             {
-                self.prompt = None;
+                self.window.prompt = None;
             }
         }
         let name = command.name();

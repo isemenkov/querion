@@ -188,7 +188,7 @@ impl Editor {
     /// The dashboard drawn over the panes, if shown.
     #[must_use]
     pub fn dashboard(&self) -> Option<&Dashboard> {
-        self.dashboard.as_ref().map(|shown| &shown.dashboard)
+        self.window.dashboard.as_ref().map(|shown| &shown.dashboard)
     }
 
     /// Shows the dashboard over the panes in normal mode: the menu with
@@ -199,7 +199,7 @@ impl Editor {
     /// changes the focused view, its document or that document's
     /// version, the layout or the mode.
     pub fn show_dashboard(&mut self) {
-        if self.mode != Mode::Normal {
+        if self.window.mode != Mode::Normal {
             self.set_mode(Mode::Normal);
         }
         self.close_popups();
@@ -243,14 +243,14 @@ impl Editor {
                 action: DashboardAction::Project(root.to_path_buf()),
             })
             .collect();
-        self.dashboard = Some(Shown {
+        self.window.dashboard = Some(Shown {
             dashboard: Dashboard::new(menu, projects),
             under: self.under(),
         });
     }
 
     pub fn close_dashboard(&mut self) {
-        self.dashboard = None;
+        self.window.dashboard = None;
     }
 
     /// Closes the dashboard when the panes under it changed since it was
@@ -258,18 +258,20 @@ impl Editor {
     /// request's result.
     pub fn settle_dashboard(&mut self) {
         if self
+            .window
             .dashboard
             .as_ref()
             .is_some_and(|shown| shown.under != self.under())
         {
-            self.dashboard = None;
+            self.window.dashboard = None;
         }
     }
 
     /// The pointer is over dashboard row `n`: it is selected. True when
     /// that changed the selection.
     pub fn hover_dashboard(&mut self, n: usize) -> bool {
-        self.dashboard
+        self.window
+            .dashboard
             .as_mut()
             .is_some_and(|shown| shown.dashboard.select(n))
     }
@@ -302,11 +304,11 @@ impl Editor {
         if !self.pending().is_empty() {
             return None;
         }
-        let shown = self.dashboard.as_mut()?;
+        let shown = self.window.dashboard.as_mut()?;
         match shown.dashboard.key(key) {
             Step::Moved => Some(Ok(())),
             Step::Close => {
-                self.dashboard = None;
+                self.window.dashboard = None;
                 Some(Ok(()))
             }
             Step::Run(n) => Some(self.run_dashboard_row(n, now)),
@@ -325,7 +327,7 @@ impl Editor {
                 Ok(())
             }
             DashboardAction::NewFile => {
-                self.dashboard = None;
+                self.window.dashboard = None;
                 let doc = self.focused_document();
                 let blank = doc.path().is_none() && doc.text().len_chars() == 0;
                 if !blank {
@@ -340,11 +342,11 @@ impl Editor {
     fn under(&self) -> Under {
         let view = self.focused_view();
         Under {
-            view: self.focused,
+            view: self.window.focused,
             document: view.document(),
             version: self.focused_document().version(),
-            layout: self.layout.clone(),
-            mode: self.mode,
+            layout: self.window.layout.clone(),
+            mode: self.window.mode,
         }
     }
 

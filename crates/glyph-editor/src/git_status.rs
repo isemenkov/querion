@@ -200,7 +200,7 @@ impl Editor {
             root: root.to_path_buf(),
         };
         let id = self.open_picker(kind, items, true)?;
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.window.picker {
             picker.replace_on_next_chunk();
         }
         self.refresh_git_status(id, root);
@@ -221,7 +221,11 @@ impl Editor {
         };
         self.git_status.asked = None;
         let open = match purpose {
-            StatusFor::Picker(id) => self.picker.as_ref().is_some_and(|picker| picker.id() == id),
+            StatusFor::Picker(id) => self
+                .window
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.id() == id),
             StatusFor::Open | StatusFor::Glob { .. } => true,
         };
         if !open {
@@ -256,7 +260,7 @@ impl Editor {
                 self.set_status_rows(repo, status);
                 let items = self.status_items();
                 self.forget_previews();
-                if let Some(picker) = &mut self.picker {
+                if let Some(picker) = &mut self.window.picker {
                     if picker.walking() {
                         picker.append(items.iter().cloned().collect(), true);
                     } else {
@@ -270,7 +274,7 @@ impl Editor {
 
     /// A resumed status picker whose read failed shows what it had.
     fn stop_status_picker(&mut self) {
-        if let Some(picker) = &mut self.picker
+        if let Some(picker) = &mut self.window.picker
             && matches!(picker.kind(), PickerKind::GitStatus { .. })
         {
             picker.stop_walking();
@@ -360,7 +364,7 @@ impl Editor {
         if !gone.is_empty() {
             self.set_message("deleted in the work tree");
         }
-        self.scroll_to_cursor(self.focused);
+        self.scroll_to_cursor(self.window.focused);
         Ok(())
     }
 
@@ -379,7 +383,7 @@ impl Editor {
         {
             return false;
         }
-        let focused = self.focused;
+        let focused = self.window.focused;
         let shows = self
             .views
             .get(&focused)
@@ -509,7 +513,7 @@ impl Editor {
             format!("{verb}d {} {noun}", outcome.done)
         };
         self.set_message(message);
-        if let Some(picker) = &self.picker
+        if let Some(picker) = &self.window.picker
             && let PickerKind::GitStatus { root } = picker.kind()
         {
             let (id, root) = (picker.id(), root.clone());

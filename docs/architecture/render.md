@@ -114,6 +114,27 @@ mode types text; since change 016 (S11) keys go through the keymap
 presses. Since change 054 the sample is gone: a bare start shows the
 dashboard over an empty scratch.
 
+Since change [115](../plans/changes/115-linked-windows.md) one Glyph
+can own several OS windows ([editing-model.md](editing-model.md#windows)).
+The process has one `Gpu` (instance, adapter, device, queue), made with
+the first window's surface by `WindowSurface::open`, and one
+`TextSystem`; each later window gets its surface from
+`WindowSurface::attach(gpu, window, size, forced)`, which refuses a
+surface the adapter cannot present to (`is_surface_supported`). Per
+window: its `WindowSurface`, its own `Renderer` (atlases and per-frame
+buffers, made for that surface's format, so one window's frame never
+overwrites another's before it is presented), `Compositor`, scale,
+pointer, modifiers, IME state and logo. The binary keeps the shown
+window's parts inline and parks the others by editor `WindowId`, as
+the editor does with its window state. Every `WindowEvent` makes its
+window the active (input) or shown (redraw, resize, scale) one before
+it is handled. Each window has its own `request_redraw` and
+`pre_present_notify`, so a hidden window's missing frame callback holds
+only its own redraws. One blink timer: the window with the keyboard
+focus (the one focused last) blinks, the others draw their cursor steady.
+A window that cannot open closes its editor window with the message; the
+first one failing fails the start as before.
+
 - Draws only on `WindowEvent::RedrawRequested`; anything that changes
   the picture calls `request_redraw`. `ControlFlow::Wait`, or
   `WaitUntil` the next animation deadline. No frame loop.

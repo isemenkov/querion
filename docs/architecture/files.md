@@ -76,6 +76,28 @@ a path the scratch stays empty and `Request::Open` is queued before the
 event loop; the read runs on a worker, so the first frame does not wait
 for it.
 
+**Joining a running Glyph** (change
+[115](../plans/changes/115-linked-windows.md), `crates/glyph/src/instance.rs`).
+Right after logging starts and before the config or the window, Glyph
+finds the project root (`walk::project_root` of the working dir) and
+claims it in `$XDG_RUNTIME_DIR/glyph/` (dir `0700`, the askpass
+sockets' dir): holding `<key>.lock` (`flock`, waited for at most 1 s,
+so two starts at once end as one owner and one window) it connects to
+`<key>.sock`, `<key>` the [session](#sessions) key of the root. A live
+owner gets one JSON line `{"version": 1, "files": [<absolute paths>],
+"token": <activation token or null>}` and answers `{"ok": true}` (or
+`{"ok": false, "error": …}`); this start then exits 0 and the owner
+opens a [linked window](editing-model.md#windows) showing the first
+file (the others as tabs) with the token, so it gets the focus. The
+`version` stays 1 until 1.0. Each way has a 500 ms timeout; a line
+over 1 MiB, of another shape or version, or from another user (peer
+credentials) is refused and logged at `warn`. A refused connection or
+a missing socket means no owner: a stale file is removed, this start
+binds the socket (`0600`) and answers later starts on a
+`glyph-instance` thread; dropping it at exit removes the file. No
+`$XDG_RUNTIME_DIR` or any socket error: a `warn` and this Glyph runs
+alone, as before.
+
 ## Reading files
 
 `file::read` (`crates/glyph/src/file.rs`), on a worker:
@@ -433,7 +455,13 @@ restore and history merge, pure); the recent projects since change
   `0x100000001b3`; `std`'s `DefaultHasher` is not stable across
   releases) of the project root's bytes, the root `walk::project_root`
   gives the file picker, in 16 hex digits. The file names the root
-  again; another root reads as no workspace. It holds the layout tree
+  again; another root reads as no workspace. Since change
+  [115](../plans/changes/115-linked-windows.md) it holds `windows`, a
+  list in opening order of `{"layout", "focused", "docks",
+  "focus-panel"}`, `active` (the index of the window commands acted
+  in) and the marks once; a file of the shape before (`layout` at the
+  top) is not used, told once and replaced by the next write (still
+  `"version": 1`, which stays until 1.0). Per window it holds the layout tree
   (`{"split": {"axis", "children"}}` / `{"view": …}`), the focused
   view's index in leaf order, per view its path, selection (ranges as
   `[anchor, head]` char offsets and the primary's index), top line and
@@ -484,7 +512,8 @@ kept; recovery keeps unsaved text.
 `.<name>.<pid>`, write, `sync_all`, rename, dir `sync_all`; the temp
 goes on failure. `Saver` starts one when idle, at recovery's deadline
 (4 s after the last input, at most 60 s under steady input), only when
-the snapshot differs from the last one written; no input, no deadline,
+the snapshot differs from the last one written (closing a window drops
+it from the next write); no input, no deadline,
 so an idle Glyph never wakes for it. At quit (`Request::Quit`, the
 window close) `exit()` takes the snapshot and `run` writes it after the
 event loop is gone, ordered after any idle job by a shared sequence
@@ -522,7 +551,7 @@ until a document of theirs opens again. The workspace is read
 only when Glyph starts without a file and `restore-session` is on
 ([config.md](config.md)); with a file it is neither restored nor
 written, so `glyph notes.txt` never replaces the project's layout.
-`Editor::restore_session` rebuilds the layout with every view on one
+`Editor::restore_session` opens every saved window and rebuilds each layout with every view on one
 empty scratch, the saved view focused, jump entries and marks as
 closed spots, then queues one `Request::Open { place: Place::Restored }`
 per path. A path that fails to open (missing, unreadable, a directory)

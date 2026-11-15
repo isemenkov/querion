@@ -166,6 +166,7 @@ impl Editor {
         self.git_branch.asked = None;
         let ours = |editor: &Self| {
             editor
+                .window
                 .picker
                 .as_ref()
                 .is_some_and(|open| Some(open.id()) == picker)
@@ -182,7 +183,7 @@ impl Editor {
         };
         let items = ref_items(&refs, false, true);
         if picker.is_some() {
-            if let Some(open) = &mut self.picker {
+            if let Some(open) = &mut self.window.picker {
                 open.append(items, true);
             }
             return true;

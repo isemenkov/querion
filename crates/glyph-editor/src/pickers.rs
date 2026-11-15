@@ -107,7 +107,7 @@ impl Editor {
     /// The picker drawn over the panes, if one is open.
     #[must_use]
     pub const fn picker(&self) -> Option<&Picker> {
-        self.picker.as_ref()
+        self.window.picker.as_ref()
     }
 
     /// Whether `picker-preview` shows the preview; `A-p` toggles it for
@@ -137,32 +137,32 @@ impl Editor {
         &mut self,
         make: impl FnOnce(PickerId) -> Picker,
     ) -> Option<PickerId> {
-        if self.mode == Mode::Insert {
+        if self.window.mode == Mode::Insert {
             return None;
         }
-        if self.prompt.is_some() {
+        if self.window.prompt.is_some() {
             self.displace_question();
-            self.prompt = None;
+            self.window.prompt = None;
             self.end_preview();
         }
-        if self.picker.is_some() {
+        if self.window.picker.is_some() {
             self.take_picker();
         }
         self.close_explorer_for_overlay();
         let id = PickerId(self.next_picker);
         self.next_picker += 1;
         let mut picker = make(id);
-        picker.set_height(self.picker_height);
-        self.picker = Some(picker);
-        self.message = None;
-        self.pending.clear();
+        picker.set_height(self.window.picker_height);
+        self.window.picker = Some(picker);
+        self.window.message = None;
+        self.window.pending.clear();
         Some(id)
     }
 
     /// Closes the picker, keeping it to resume; the outline puts the
     /// view back where it was.
     pub(crate) fn take_picker(&mut self) -> Option<Picker> {
-        let picker = self.picker.take()?;
+        let picker = self.window.picker.take()?;
         if let PickerKind::Grep { .. } = picker.kind() {
             self.requests.push(Request::CancelGrep {
                 picker: picker.id(),
@@ -189,6 +189,20 @@ impl Editor {
     /// again.
     pub(crate) fn forget_previews(&mut self) {
         self.pickers.cache.clear();
+        self.pickers.asked = None;
+        self.pickers.coloring = None;
+    }
+
+    /// Forgets the rankings and preview the active window asked for and
+    /// has not taken, so its next requests ask again: another window's
+    /// newer job may have taken their place.
+    pub(crate) fn ask_again(&mut self) {
+        if let Some(picker) = &mut self.window.picker {
+            picker.ask_again();
+        }
+        if let Some(explorer) = &mut self.window.explorer {
+            explorer.ask_again();
+        }
         self.pickers.asked = None;
         self.pickers.coloring = None;
     }
@@ -254,14 +268,14 @@ impl Editor {
     /// come first, newest first. The chosen one gets `count` and
     /// `register`.
     pub(crate) fn command_palette(&mut self, count: Option<NonZeroUsize>, register: Option<char>) {
-        if self.mode == Mode::Insert {
+        if self.window.mode == Mode::Insert {
             return;
         }
         let (items, front) = self.command_items();
         if self
             .open_picker(PickerKind::Commands { count, register }, items, false)
             .is_some()
-            && let Some(picker) = &mut self.picker
+            && let Some(picker) = &mut self.window.picker
         {
             picker.set_front(front);
         }
@@ -269,7 +283,7 @@ impl Editor {
 
     fn command_items(&self) -> (Items, Vec<usize>) {
         let mut bound: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
-        for (keys, name) in self.keymap.bindings(self.mode) {
+        for (keys, name) in self.keymap.bindings(self.window.mode) {
             bound.entry(name).or_default().push(keys.to_string());
         }
         for (keys, name) in self.keymap.git_log_bindings() {
@@ -465,7 +479,7 @@ impl Editor {
             PickerKind::Files { root } => {
                 let root = root.clone();
                 let id = self.open_picker(resume.kind.clone(), resume.items.clone(), true);
-                if let (Some(id), Some(picker)) = (id, &mut self.picker) {
+                if let (Some(id), Some(picker)) = (id, &mut self.window.picker) {
                     picker.replace_on_next_chunk();
                     self.requests.push(Request::ListFiles { picker: id, root });
                 }
@@ -480,7 +494,7 @@ impl Editor {
             }
             PickerKind::Commands { count, register } => {
                 self.command_palette(*count, *register);
-                self.picker.as_ref().map(Picker::id)
+                self.window.picker.as_ref().map(Picker::id)
             }
             PickerKind::Refs {
                 mode: RefsMode::Switch { root },
@@ -491,7 +505,7 @@ impl Editor {
             PickerKind::Refs { mode } => {
                 let filter = *mode == RefsMode::Filter;
                 self.resume_refs_picker(filter)
-                    .then(|| self.picker.as_ref().map(Picker::id))
+                    .then(|| self.window.picker.as_ref().map(Picker::id))
                     .flatten()
             }
             PickerKind::Buffers | PickerKind::Jumps | PickerKind::Marks | PickerKind::Projects => {
@@ -520,14 +534,14 @@ impl Editor {
             }
             PickerKind::Prefixes => {
                 self.prefix_picker(&resume.query, resume.cursor);
-                self.picker.as_ref().map(Picker::id)
+                self.window.picker.as_ref().map(Picker::id)
             }
         };
         if opened.is_none() {
             return;
         }
         self.resumed_prefix(resume.prefix);
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.window.picker {
             picker.set_query(&resume.query, resume.cursor);
             picker.restore(resume.selected, resume.marks);
             picker.set_scroll(resume.scroll);
@@ -537,7 +551,7 @@ impl Editor {
 
     /// Gives the resumed picker the prefix it was opened with.
     fn resumed_prefix(&mut self, prefix: Option<Prefix>) {
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.window.picker {
             picker.set_prefix(prefix);
         }
     }
@@ -547,12 +561,12 @@ impl Editor {
     /// the selected row among them. True when a preview is to be read
     /// now.
     pub fn set_picker_room(&mut self, rows: usize, preview: Option<usize>) -> bool {
-        self.picker_height = rows;
+        self.window.picker_height = rows;
         self.pickers.preview_rows = preview;
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.window.picker {
             picker.set_height(rows);
         }
-        if let Some(explorer) = &mut self.explorer {
+        if let Some(explorer) = &mut self.window.explorer {
             explorer.set_room(rows);
         }
         let before = self.requests.len();
@@ -561,14 +575,22 @@ impl Editor {
     }
 
     fn open_picker_id(&self, picker: PickerId) -> Option<&Picker> {
-        self.picker.as_ref().filter(|open| open.id() == picker)
+        self.window
+            .picker
+            .as_ref()
+            .filter(|open| open.id() == picker)
     }
 
     /// Files listed for `Request::ListFiles`, as paths relative to the
     /// root, appended to the open picker if it is `picker`; `done` once
     /// the listing ended. Files visited often and lately come first while
     /// the query is empty, the focused document's last. True when taken.
-    pub fn picker_items(&mut self, picker: PickerId, labels: Vec<String>, done: bool) -> bool {
+    pub(crate) fn picker_items_here(
+        &mut self,
+        picker: PickerId,
+        labels: Vec<String>,
+        done: bool,
+    ) -> bool {
         let Some(PickerKind::Files { root }) = self.open_picker_id(picker).map(Picker::kind) else {
             return self.explorer_files(picker, labels, done);
         };
@@ -586,7 +608,7 @@ impl Editor {
                 item
             })
             .collect();
-        if let Some(open) = &mut self.picker {
+        if let Some(open) = &mut self.window.picker {
             let start = open.append(items, done);
             for (n, (score, current)) in scores.into_iter().enumerate() {
                 if current {
@@ -601,11 +623,11 @@ impl Editor {
 
     /// The listing for `picker` failed; what it listed stays. True when
     /// `picker` is open.
-    pub fn picker_error(&mut self, picker: PickerId, message: &str) -> bool {
+    pub(crate) fn picker_error_here(&mut self, picker: PickerId, message: &str) -> bool {
         if self.open_picker_id(picker).is_none() {
             return self.explorer_files_failed(picker, message);
         }
-        if let Some(open) = &mut self.picker {
+        if let Some(open) = &mut self.window.picker {
             open.stop_walking();
         }
         self.set_message(format!("cannot list files: {message}"));
@@ -614,15 +636,20 @@ impl Editor {
 
     /// The answer to `Request::RankPicker`; taken when `picker` is open
     /// and `generation` is newer than the ranking shown. True when taken.
-    pub fn picker_ranked(&mut self, picker: PickerId, generation: u64, ranked: Ranked) -> bool {
-        match &mut self.picker {
+    pub(crate) fn picker_ranked_here(
+        &mut self,
+        picker: PickerId,
+        generation: u64,
+        ranked: Ranked,
+    ) -> bool {
+        match &mut self.window.picker {
             Some(open) if open.id() == picker => open.take_ranking(generation, ranked),
             _ => self.explorer_ranked(picker, generation, ranked),
         }
     }
 
     pub(crate) fn queue_ranking(&mut self) {
-        let Some(picker) = &mut self.picker else {
+        let Some(picker) = &mut self.window.picker else {
             return;
         };
         if let Some((generation, query)) = picker.wanted_ranking() {
@@ -654,7 +681,7 @@ impl Editor {
 
     /// A key while a picker is open; the keymap is not used.
     pub(crate) fn picker_key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
-        let Some(picker) = &mut self.picker else {
+        let Some(picker) = &mut self.window.picker else {
             return Ok(());
         };
         let mut result = picker.key(press.key);
@@ -699,7 +726,7 @@ impl Editor {
     /// The targets the action applies to: the marked rows for one of
     /// marked rows when some are marked, else the selected row.
     fn action_targets(&self, marks: Marks) -> Vec<Target> {
-        let Some(picker) = &self.picker else {
+        let Some(picker) = &self.window.picker else {
             return Vec::new();
         };
         if marks == Marks::Many && picker.marked_count() > 0 {
@@ -714,7 +741,7 @@ impl Editor {
     ///
     /// The command's own error; `NoRoom` for a split of one row.
     fn picker_action(&mut self, id: ActionId, now: Instant) -> Result<(), EditorError> {
-        let Some(picker) = &self.picker else {
+        let Some(picker) = &self.window.picker else {
             return Ok(());
         };
         let kind = picker.kind().clone();
@@ -746,7 +773,7 @@ impl Editor {
         }
         let place = match id {
             ActionId::Split(axis) => Place::Split {
-                from: self.focused,
+                from: self.window.focused,
                 axis,
             },
             _ => Place::Focused,
@@ -770,14 +797,14 @@ impl Editor {
                 self.open_target(target, Place::Tab)?;
             }
         }
-        self.scroll_to_cursor(self.focused);
+        self.scroll_to_cursor(self.window.focused);
         Ok(())
     }
 
     /// Keeps the marked rows in item order, else every matched row in
     /// rank order, in the Locations panel, and closes the picker.
     fn send_picker_rows(&mut self) {
-        let Some(picker) = &self.picker else {
+        let Some(picker) = &self.window.picker else {
             return;
         };
         let title = match picker.kind() {
@@ -811,7 +838,7 @@ impl Editor {
     /// Each target in a new split off the focused view while there is
     /// room, the rest as tabs.
     pub(crate) fn open_in_splits(&mut self, targets: Vec<Target>, axis: Axis) {
-        let from = self.focused;
+        let from = self.window.focused;
         let fit = self.splits_fitting(from, axis).min(targets.len());
         let over = targets.len() - fit;
         for (n, target) in targets.into_iter().enumerate() {
@@ -888,7 +915,7 @@ impl Editor {
                 let from = if self.views.contains_key(&from) {
                     from
                 } else {
-                    self.focused
+                    self.window.focused
                 };
                 self.room(from, axis)?;
                 self.focus(from)?;
@@ -896,7 +923,7 @@ impl Editor {
             }
             Place::Focused | Place::Restored | Place::Hidden => {}
         }
-        self.push_jump(self.focused);
+        self.push_jump(self.window.focused);
         self.go_to_spot(spot)
     }
 
@@ -916,6 +943,7 @@ impl Editor {
         match target {
             Target::Command(entry) => {
                 let name = self
+                    .window
                     .picker
                     .as_ref()
                     .and_then(Picker::selected_item)
@@ -982,7 +1010,7 @@ impl Editor {
                 self.open_target(target, place)?;
             }
         }
-        self.scroll_to_cursor(self.focused);
+        self.scroll_to_cursor(self.window.focused);
         Ok(())
     }
 
@@ -1024,7 +1052,7 @@ impl Editor {
                 }
             }
             ActionId::RemoveJump => {
-                let focused = self.focused;
+                let focused = self.window.focused;
                 if let Some(view) = self.views.get_mut(&focused) {
                     view.jumps.retain_map(|spot| {
                         (!targets
@@ -1057,13 +1085,18 @@ impl Editor {
     /// The open picker's items built again, its query, selection and
     /// marks kept on the same targets.
     fn rebuild_picker(&mut self) {
-        let Some(kind) = self.picker.as_ref().map(|picker| picker.kind().clone()) else {
+        let Some(kind) = self
+            .window
+            .picker
+            .as_ref()
+            .map(|picker| picker.kind().clone())
+        else {
             return;
         };
         let Some((items, _)) = self.rebuilt(&kind) else {
             return;
         };
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.window.picker {
             picker.replace_items(items);
         }
     }
@@ -1079,7 +1112,7 @@ impl Editor {
         count: u32,
         now: Instant,
     ) -> Result<bool, EditorError> {
-        let Some(picker) = &mut self.picker else {
+        let Some(picker) = &mut self.window.picker else {
             return Ok(false);
         };
         let n = picker.scroll() + row;
@@ -1095,8 +1128,8 @@ impl Editor {
 
     /// The wheel over the list: scrolls it by `lines` rows.
     pub fn scroll_picker(&mut self, lines: isize) -> bool {
-        let Some(picker) = &mut self.picker else {
-            return self.explorer.as_mut().is_some_and(|explorer| {
+        let Some(picker) = &mut self.window.picker else {
+            return self.window.explorer.as_mut().is_some_and(|explorer| {
                 let before = (explorer.scroll(), explorer.selected());
                 explorer.scroll_by(lines);
                 (explorer.scroll(), explorer.selected()) != before
@@ -1120,9 +1153,9 @@ impl Editor {
             return false;
         };
         let scroll = clamp_scroll(line, rows, before.saturating_add(lines), len);
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.window.picker {
             picker.set_preview_scroll(scroll);
-        } else if let Some(explorer) = &mut self.explorer {
+        } else if let Some(explorer) = &mut self.window.explorer {
             explorer.set_preview_scroll(scroll);
         }
         scroll != before
@@ -1175,6 +1208,7 @@ impl Editor {
             }
             Target::Command(entry) => {
                 let title = self
+                    .window
                     .picker
                     .as_ref()
                     .and_then(Picker::selected_item)
@@ -1199,7 +1233,7 @@ impl Editor {
     /// the id its answers come with; `None` for a picker kind without
     /// previews or without a row.
     fn overlay_preview(&self) -> Option<(Preview, isize, PickerId)> {
-        if let Some(picker) = &self.picker {
+        if let Some(picker) = &self.window.picker {
             if !picker.kind().previews() {
                 return None;
             }
@@ -1210,7 +1244,7 @@ impl Editor {
             }?;
             return Some((preview, picker.preview_scroll(), picker.id()));
         }
-        let explorer = self.explorer.as_ref()?;
+        let explorer = self.window.explorer.as_ref()?;
         let (path, dir) = explorer.selected_path()?;
         let preview = if dir {
             Preview::Dir {
@@ -1227,8 +1261,9 @@ impl Editor {
     #[must_use]
     pub fn picker_shows_preview(&self) -> bool {
         self.pickers.preview_on
-            && (self.explorer.is_some()
+            && (self.window.explorer.is_some()
                 || self
+                    .window
                     .picker
                     .as_ref()
                     .is_some_and(|picker| picker.kind().previews()))
@@ -1378,7 +1413,7 @@ impl Editor {
         let generation = self.pickers.generation;
         self.pickers.asked = Some((path.clone(), generation));
         if dir {
-            let hidden = self.explorer.as_ref().is_some_and(Explorer::hidden);
+            let hidden = self.window.explorer.as_ref().is_some_and(Explorer::hidden);
             self.requests.push(Request::PreviewDir {
                 picker: id,
                 generation,
@@ -1470,7 +1505,7 @@ impl Editor {
     /// The text answer to `Request::Preview`: kept when `picker` is open
     /// and the request is the newest; its colors are then awaited when it
     /// wants them. True when taken.
-    pub fn preview_result(
+    pub(crate) fn preview_result_here(
         &mut self,
         picker: PickerId,
         generation: u64,
@@ -1502,7 +1537,7 @@ impl Editor {
     /// `None` when the parse was stopped: given to the kept text when
     /// `picker` is open and they are the colors asked for last. True when
     /// the text got them.
-    pub fn preview_colors(
+    pub(crate) fn preview_colors_here(
         &mut self,
         picker: PickerId,
         generation: u64,

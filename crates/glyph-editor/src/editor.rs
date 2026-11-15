@@ -19,14 +19,11 @@ use glyph_syntax::{Grammar, HIGHLIGHT_LINE_LIMIT, Span, Syntax, Tree};
 use crate::command::{Command, Context, Invocation, Registry, Scope};
 use crate::commands::{self, Placement};
 use crate::cursor;
-use crate::dashboard::Shown;
 use crate::diagnostic::{self, Diagnostic};
-use crate::dock::Docks;
 use crate::document::{
     Document, DocumentId, Encoding, FileText, WHOLE_FILE_LIMIT, detect_line_ending,
 };
 use crate::error::EditorError;
-use crate::explorer::{Explorer, ExplorerState};
 use crate::indent::IndentUnit;
 use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::jump::{self, Marks, Spot, Where};
@@ -34,14 +31,10 @@ use crate::keymap::Keymap;
 use crate::layout::{Axis, Direction, Layout};
 use crate::locations::Locations;
 use crate::mode::Mode;
-use crate::mouse::Drag;
 use crate::navigate::Asks;
 use crate::pairs;
-use crate::panel::{Panel, PanelId, PanelKind};
 use crate::panels::PanelSettings;
-use crate::picker::Picker;
 use crate::pickers::PickerState;
-use crate::popup::Popups;
 use crate::projects::RunProjects;
 use crate::prompt::{self, Prompt, PromptKind, SearchKind, TagAction};
 use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
@@ -53,6 +46,7 @@ use crate::surround;
 use crate::sync::Synced;
 use crate::typed;
 use crate::view::{View, ViewId};
+use crate::window::{WindowId, WindowState};
 
 /// Lines kept visible above and below the primary cursor, fewer in views
 /// too short for them.
@@ -72,22 +66,22 @@ pub const MAX_HELD: usize = 1024;
 
 /// A system paste asked for; input waits for it.
 #[derive(Debug)]
-struct Waiting {
-    seq: u64,
+pub(crate) struct Waiting {
+    pub(crate) seq: u64,
     placement: Placement,
     count: Option<NonZeroUsize>,
     held: VecDeque<Held>,
 }
 
 #[derive(Debug)]
-enum Held {
+pub(crate) enum Held {
     Key(KeyPress, Instant),
     Text(String, Instant),
 }
 
 /// The focused view as a pattern prompt found it, restored on `esc`.
 #[derive(Debug)]
-struct Preview {
+pub(crate) struct Preview {
     view: ViewId,
     version: u64,
     mode: Mode,
@@ -110,11 +104,11 @@ struct Highlighted {
 
 /// The find-all asked for last.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Wanted {
+pub(crate) struct Wanted {
     document: DocumentId,
     version: u64,
     pattern: String,
-    generation: u64,
+    pub(crate) generation: u64,
 }
 
 /// A jump to a closed document, waiting for `view` to show `path` again.
@@ -155,26 +149,24 @@ impl Waiting {
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct Editor {
+    pub(crate) window: WindowState,
+    /// The other windows, each with its own views of the shared documents.
+    pub(crate) parked: BTreeMap<WindowId, WindowState>,
+    pub(crate) next_window: u32,
+    /// The window input went to last.
+    pub(crate) typing: WindowId,
+    /// The last popup request asked, counted over every window.
+    popup_seq: u64,
+    pub(crate) explorer_taken: Option<crate::explorer::Taken>,
     pub(crate) documents: BTreeMap<DocumentId, Document>,
     pub(crate) views: BTreeMap<ViewId, View>,
-    pub(crate) layout: Layout,
-    pub(crate) focused: ViewId,
     /// Raised each time a view gets focus.
     focus_count: u64,
-    pub(crate) mode: Mode,
     pub(crate) registry: Registry,
     pub(crate) keymap: Keymap,
-    pub(crate) pending: Pending,
     pub(crate) requests: Vec<Request>,
-    pub(crate) message: Option<String>,
-    pub(crate) prompt: Option<Prompt>,
-    pub(crate) picker: Option<Picker>,
     pub(crate) next_picker: u64,
-    /// The picker rows the layout has room for.
-    pub(crate) picker_height: usize,
     pub(crate) pickers: PickerState,
-    pub(crate) explorer: Option<Explorer>,
-    pub(crate) explorer_state: ExplorerState,
     pub(crate) file_ops: crate::file_ops::FileOps,
     /// The working directory buffer labels are relative to.
     pub(crate) working_dir: PathBuf,
@@ -188,26 +180,18 @@ pub struct Editor {
     /// Given to the document shown next, so the buffer picker lists the
     /// most recently shown first.
     next_shown: u64,
-    /// The recovery question, waiting for an open prompt to close.
-    offer: Option<String>,
     pub(crate) history: VecDeque<String>,
     pub(crate) search_history: VecDeque<String>,
     /// Palette labels of the commands run from it, newest first.
     pub(crate) recent_commands: VecDeque<String>,
-    preview: Option<Preview>,
     /// The pattern compiled last.
     query: Option<Query>,
-    hits: Option<Hits>,
-    /// Whether hits are drawn; off after `esc` until the next search.
-    hits_on: bool,
-    wanted: Option<Wanted>,
     generation: u64,
     hits_serial: u64,
     /// Raised each time a view's blocks change.
     blocks_generation: u64,
     scan_limit: usize,
     pub(crate) registers: Registers,
-    waiting: Option<Waiting>,
     next_paste: u64,
     primary_selection: bool,
     /// The range last offered as the primary selection, with its document
@@ -216,43 +200,23 @@ pub struct Editor {
     auto_pairs: bool,
     experiments: Experiments,
     pub(crate) languages: Languages,
-    pub(crate) popups: Popups,
     pub(crate) marks: Marks,
-    pub(crate) pending_jump: Option<PendingJump>,
     pub(crate) restoring: Restoring,
-    /// The pointer press a drag extends from.
-    pub(crate) drag: Option<Drag>,
-    pub(crate) dashboard: Option<Shown>,
     pub(crate) asks: Asks,
     /// Whether saving formats first in a language that does not say.
     pub(crate) auto_format: bool,
     highlighted: RefCell<HashMap<ViewId, Highlighted>>,
     next_document: u32,
     pub(crate) next_view: u32,
-    pub(crate) docks: Docks,
-    pub(crate) panels: BTreeMap<PanelId, Panel>,
-    /// The panel with the keys; `None` while a view has them.
-    pub(crate) panel_focus: Option<PanelId>,
     pub(crate) panel_settings: PanelSettings,
     /// Raised whenever a document's diagnostics or the open documents
     /// change, for the Problems panel.
     pub(crate) diagnostics_serial: u64,
-    pub(crate) problems_built: u64,
     /// Each document's Problems group, with the diagnostics stamp and the
     /// path it was built for.
     pub(crate) problem_cache:
         BTreeMap<DocumentId, (u64, Option<PathBuf>, Arc<crate::panel::Group>)>,
     pub(crate) locations: Locations,
-    pub(crate) locations_built: u64,
-    /// The document a panel's preview opened, until it turns ordinary.
-    pub(crate) preview_document: Option<DocumentId>,
-    /// The file a panel's preview asked to open.
-    pub(crate) preview_path: Option<PathBuf>,
-    /// Set while a panel's preview shows a place.
-    pub(crate) previewing: bool,
-    /// Where the view was before a panel's preview moved it.
-    pub(crate) preview_origin: Option<Spot>,
-    pub(crate) git_log: Option<crate::git_log::GitLog>,
     /// Loads of the git log asked for so far.
     pub(crate) log_loads: u64,
     pub(crate) git_status: crate::git_status::StatusState,
@@ -279,24 +243,20 @@ impl Editor {
             ..View::new(document)
         };
         Self {
+            window: WindowState::new(WindowId(0), view),
+            parked: BTreeMap::new(),
+            next_window: 1,
+            typing: WindowId(0),
+            popup_seq: 0,
+            explorer_taken: None,
             documents: BTreeMap::from([(document, Document::new(Rope::new(), None))]),
             views: BTreeMap::from([(view, first)]),
-            layout: Layout::new(view),
-            focused: view,
             focus_count: 1,
-            mode: Mode::Normal,
             registry: Registry::default(),
             keymap: Keymap::default(),
-            pending: Pending::default(),
             requests: Vec::new(),
-            message: None,
-            prompt: None,
-            picker: None,
             next_picker: 1,
-            picker_height: 0,
             pickers: PickerState::default(),
-            explorer: None,
-            explorer_state: ExplorerState::default(),
             file_ops: crate::file_ops::FileOps::default(),
             working_dir: PathBuf::new(),
             project_root: PathBuf::new(),
@@ -304,56 +264,32 @@ impl Editor {
             projects: RunProjects::default(),
             hidden_projects: BTreeSet::new(),
             next_shown: 1,
-            offer: None,
             history: VecDeque::new(),
             search_history: VecDeque::new(),
             recent_commands: VecDeque::new(),
-            preview: None,
             query: None,
-            hits: None,
-            hits_on: false,
-            wanted: None,
             generation: 0,
             hits_serial: 0,
             blocks_generation: 0,
             scan_limit: WHOLE_FILE_LIMIT,
             registers: Registers::default(),
-            waiting: None,
             next_paste: 0,
             primary_selection: true,
             offered: None,
             auto_pairs: true,
             experiments: Experiments::default(),
             languages: Languages::builtin(),
-            popups: Popups::default(),
             marks: Marks::default(),
-            pending_jump: None,
             restoring: Restoring::default(),
-            drag: None,
-            dashboard: None,
             asks: Asks::default(),
             auto_format: false,
             highlighted: RefCell::new(HashMap::new()),
             next_document: 1,
             next_view: 1,
-            docks: Docks::default(),
-            panels: PanelKind::ALL
-                .into_iter()
-                .zip(0..)
-                .map(|(kind, n)| (PanelId(n), Panel::new(PanelId(n), kind)))
-                .collect(),
-            panel_focus: None,
             panel_settings: PanelSettings::default(),
             diagnostics_serial: 0,
-            problems_built: 0,
             problem_cache: BTreeMap::new(),
             locations: Locations::default(),
-            locations_built: 0,
-            preview_document: None,
-            preview_path: None,
-            previewing: false,
-            preview_origin: None,
-            git_log: None,
             git_status: crate::git_status::StatusState::default(),
             git_commit: crate::git_commit::CommitState::default(),
             git_sync: crate::git_sync::SyncState::default(),
@@ -415,18 +351,18 @@ impl Editor {
 
     #[must_use]
     pub const fn focused(&self) -> ViewId {
-        self.focused
+        self.window.focused
     }
 
     /// How the views share the window.
     #[must_use]
     pub const fn layout(&self) -> &Layout {
-        &self.layout
+        &self.window.layout
     }
 
     #[must_use]
     pub fn focused_view(&self) -> &View {
-        &self.views[&self.focused]
+        &self.views[&self.window.focused]
     }
 
     #[must_use]
@@ -436,7 +372,7 @@ impl Editor {
 
     #[must_use]
     pub const fn mode(&self) -> Mode {
-        self.mode
+        self.window.mode
     }
 
     #[must_use]
@@ -474,12 +410,13 @@ impl Editor {
     /// list. `Place::Restored` fills the views a restored session left
     /// waiting for the path.
     pub fn open_file(&mut self, path: PathBuf, file: FileText, place: Place) -> DocumentId {
-        let focused = self.focused;
-        let landing = self.pending_jump.take_if(|pending| {
+        let focused = self.window.focused;
+        let landing = self.window.pending_jump.take_if(|pending| {
             place == Place::Focused && pending.view == focused && pending.path == path
         });
         let previewed = place == Place::Focused
             && self
+                .window
                 .preview_path
                 .take_if(|wanted| *wanted == path)
                 .is_some();
@@ -501,9 +438,9 @@ impl Editor {
             self.fill_restored(id);
             return id;
         }
-        self.previewing = previewed;
+        self.window.previewing = previewed;
         let shown = self.show_at(id, place, landing.is_none());
-        self.previewing = false;
+        self.window.previewing = false;
         if let Err(err) = shown {
             self.set_message(err.to_string());
         }
@@ -515,7 +452,7 @@ impl Editor {
         }
         if let Some(landing) = landing {
             let selection = landing.landing(self.documents[&id].rope.slice(..));
-            self.land_spot(self.focused, &selection);
+            self.land_spot(self.window.focused, &selection);
         }
         id
     }
@@ -523,7 +460,7 @@ impl Editor {
     /// Makes `id` the preview document; the one before it closes unless
     /// it is modified or another view shows it.
     fn replace_preview(&mut self, id: DocumentId) {
-        let Some(old) = self.preview_document.replace(id) else {
+        let Some(old) = self.window.preview_document.replace(id) else {
             return;
         };
         let shown = self.views.values().any(|view| view.document == old);
@@ -554,7 +491,7 @@ impl Editor {
                 let from = if self.views.contains_key(&from) {
                     from
                 } else {
-                    self.focused
+                    self.window.focused
                 };
                 self.room(from, axis)?;
                 self.focus(from)?;
@@ -714,8 +651,8 @@ impl Editor {
             self.locations.current = None;
             self.locations.touched();
         }
-        if self.preview_document == Some(id) {
-            self.preview_document = None;
+        for window in self.all_windows_mut() {
+            window.preview_document.take_if(|preview| *preview == id);
         }
         self.diagnostics_serial += 1;
     }
@@ -864,8 +801,8 @@ impl Editor {
                     if !self.restoring.contains(&path) {
                         self.open_path(path.clone(), Place::Focused)?;
                     }
-                    self.pending_jump = Some(PendingJump {
-                        view: self.focused,
+                    self.window.pending_jump = Some(PendingJump {
+                        view: self.window.focused,
                         path,
                         selection: spot.selection,
                         line,
@@ -877,7 +814,7 @@ impl Editor {
         if self.focused_view().document != id {
             self.show(id, false);
         }
-        self.land_spot(self.focused, &spot.selection);
+        self.land_spot(self.window.focused, &spot.selection);
         Ok(())
     }
 
@@ -889,7 +826,7 @@ impl Editor {
         let Some(doc) = self.documents.get(&v.document) else {
             return;
         };
-        let fitted = jump::fit(doc.rope.slice(..), selection, self.mode);
+        let fitted = jump::fit(doc.rope.slice(..), selection, self.window.mode);
         if let Some(v) = self.views.get_mut(&view) {
             v.selection = fitted;
         }
@@ -1112,31 +1049,32 @@ impl Editor {
     /// first. The document shown before stays open unless it has no path,
     /// is unmodified and no other view shows it.
     fn show(&mut self, id: DocumentId, push: bool) {
-        if !self.previewing && self.preview_document == Some(id) {
-            self.preview_document = None;
+        if !self.window.previewing && self.window.preview_document == Some(id) {
+            self.window.preview_document = None;
         }
         self.seal_focused();
-        self.restoring.forget(self.focused);
+        self.restoring.forget(self.window.focused);
         if let Some(doc) = self.documents.get_mut(&id) {
             doc.shown = self.next_shown;
             self.next_shown += 1;
         }
-        let focused = self.focused;
+        let focused = self.window.focused;
         let left = self.focused_spot();
         let landing = self.landing(focused, id);
         if push && (left.at != Where::Open(id) || left.selection != landing.0) {
             self.push_spot(focused, left);
         }
         if self
+            .window
             .pending_jump
             .as_ref()
             .is_some_and(|pending| pending.view == focused)
         {
-            self.pending_jump = None;
+            self.window.pending_jump = None;
         }
         let previous = self.focused_view().document;
         self.put(focused, id, landing);
-        self.pending.clear();
+        self.window.pending.clear();
         let shown = self.views.values().any(|view| view.document == previous);
         if !shown
             && self.documents.get(&previous).is_some_and(|doc| {
@@ -1290,12 +1228,8 @@ impl Editor {
             .collect();
         for view in on {
             self.restoring.forget(view);
-            if self
-                .pending_jump
-                .as_ref()
-                .is_some_and(|pending| pending.view == view)
-            {
-                self.pending_jump = None;
+            for window in self.all_windows_mut() {
+                window.pending_jump.take_if(|pending| pending.view == view);
             }
             let landing = self.landing(view, next);
             self.put(view, next, landing);
@@ -1306,7 +1240,7 @@ impl Editor {
             self.settle_view(view);
             self.scroll_to_cursor(view);
         }
-        self.pending.clear();
+        self.window.pending.clear();
         self.remove_document(id);
         Ok(())
     }
@@ -1403,28 +1337,28 @@ impl Editor {
             }
             self.settle_view(id);
         }
-        self.scroll_to_cursor(self.focused);
+        self.scroll_to_cursor(self.window.focused);
         Ok(true)
     }
 
     /// The status message, shown until the next key.
     #[must_use]
     pub fn message(&self) -> Option<&str> {
-        self.message.as_deref()
+        self.window.message.as_deref()
     }
 
     pub fn set_message(&mut self, message: impl Into<String>) {
-        self.message = Some(message.into());
+        self.window.message = Some(message.into());
     }
 
     pub(crate) fn clear_message(&mut self) {
-        self.message = None;
+        self.window.message = None;
     }
 
     /// The line being read in the minibuffer, if any.
     #[must_use]
     pub const fn prompt(&self) -> Option<&Prompt> {
-        self.prompt.as_ref()
+        self.window.prompt.as_ref()
     }
 
     /// Replaces any open prompt or picker; clears the message and the
@@ -1432,16 +1366,16 @@ impl Editor {
     pub(crate) fn open_prompt(&mut self, prompt: Prompt) {
         self.displace_question();
         self.end_preview();
-        self.picker = None;
+        self.window.picker = None;
         self.close_explorer_for_overlay();
-        self.prompt = Some(prompt);
-        self.message = None;
-        self.pending.clear();
+        self.window.prompt = Some(prompt);
+        self.window.message = None;
+        self.window.pending.clear();
     }
 
     /// A pattern prompt closed this way puts the selection back.
     pub fn close_prompt(&mut self) {
-        self.prompt = None;
+        self.window.prompt = None;
         self.end_preview();
         self.open_offer();
     }
@@ -1457,10 +1391,10 @@ impl Editor {
     /// `end_preview` to put back.
     pub(crate) fn save_place(&mut self) {
         let view = self.focused_view();
-        self.preview = Some(Preview {
-            view: self.focused,
+        self.window.preview = Some(Preview {
+            view: self.window.focused,
             version: self.documents[&view.document].version,
-            mode: self.mode,
+            mode: self.window.mode,
             selection: view.selection.clone(),
             top: view.top,
         });
@@ -1469,14 +1403,14 @@ impl Editor {
     /// Puts the selection and top line the pattern prompt found back, if
     /// the text and the mode did not change since.
     pub(crate) fn end_preview(&mut self) {
-        let Some(preview) = self.preview.take() else {
+        let Some(preview) = self.window.preview.take() else {
             return;
         };
         let current = self
             .views
             .get(&preview.view)
             .and_then(|view| self.documents.get(&view.document))
-            .is_some_and(|doc| doc.version == preview.version && self.mode == preview.mode);
+            .is_some_and(|doc| doc.version == preview.version && self.window.mode == preview.mode);
         if current && let Some(view) = self.views.get_mut(&preview.view) {
             view.selection = preview.selection;
             view.top = preview.top;
@@ -1487,14 +1421,14 @@ impl Editor {
     /// select; an invalid pattern leaves it as it is. Only documents with
     /// whole-file features.
     fn preview_search(&mut self, kind: SearchKind) {
-        let (Some(preview), Some(prompt)) = (&self.preview, &self.prompt) else {
+        let (Some(preview), Some(prompt)) = (&self.window.preview, &self.window.prompt) else {
             return;
         };
         let Some(view) = self.views.get(&preview.view) else {
             return;
         };
         let doc = &self.documents[&view.document];
-        let stale = doc.version != preview.version || self.mode != preview.mode;
+        let stale = doc.version != preview.version || self.window.mode != preview.mode;
         if !doc.whole_file_features() || stale {
             return;
         }
@@ -1505,7 +1439,7 @@ impl Editor {
             let Ok(query) = self.query(&input) else {
                 return;
             };
-            let Some(preview) = &self.preview else {
+            let Some(preview) = &self.window.preview else {
                 return;
             };
             let doc = &self.documents[&self.views[&preview.view].document];
@@ -1514,7 +1448,7 @@ impl Editor {
                 &preview.selection,
                 &query,
                 kind,
-                self.mode,
+                self.window.mode,
                 1,
                 self.scan_limit,
             );
@@ -1523,7 +1457,7 @@ impl Editor {
                 Ok(search::Outcome::NoMatch) | Err(_) => preview.selection.clone(),
             }
         };
-        let Some(preview) = &self.preview else {
+        let Some(preview) = &self.window.preview else {
             return;
         };
         let (id, top, back) = (preview.view, preview.top, selection == preview.selection);
@@ -1588,18 +1522,18 @@ impl Editor {
     /// Stores the pattern in the `/` register and shows its hits.
     pub(crate) fn set_search_pattern(&mut self, pattern: &str) {
         self.write_register(SEARCH_REGISTER, vec![Rope::from_str(pattern)]);
-        self.hits_on = true;
+        self.window.hits_on = true;
     }
 
     pub(crate) const fn show_hits(&mut self) {
-        self.hits_on = true;
+        self.window.hits_on = true;
     }
 
     /// Hides the hits until the next search.
     pub(crate) fn clear_hits(&mut self) {
-        self.hits_on = false;
-        self.hits = None;
-        self.wanted = None;
+        self.window.hits_on = false;
+        self.window.hits = None;
+        self.window.wanted = None;
     }
 
     /// The last search's hits in the focused document at its version.
@@ -1607,15 +1541,16 @@ impl Editor {
     pub fn search_hits(&self) -> Option<&Hits> {
         let doc = self.focused_view().document;
         let version = self.documents[&doc].version;
-        self.hits
+        self.window
+            .hits
             .as_ref()
-            .filter(|hits| self.hits_on && hits.document == doc && hits.version == version)
+            .filter(|hits| self.window.hits_on && hits.document == doc && hits.version == version)
     }
 
     /// The answer to `Request::FindAll`; dropped unless it answers the
     /// last one asked for and the document is still at its version. True
     /// when taken.
-    pub fn search_result(
+    pub(crate) fn search_result_here(
         &mut self,
         document: DocumentId,
         version: u64,
@@ -1624,6 +1559,7 @@ impl Editor {
         capped: bool,
     ) -> bool {
         let wanted = self
+            .window
             .wanted
             .as_ref()
             .is_some_and(|wanted| wanted.generation == generation);
@@ -1631,7 +1567,7 @@ impl Editor {
             return false;
         }
         self.hits_serial += 1;
-        self.hits = Some(Hits {
+        self.window.hits = Some(Hits {
             document,
             version,
             ranges: ranges.into(),
@@ -1658,7 +1594,7 @@ impl Editor {
     /// not for its text and the last pattern, unless that was asked
     /// already. The shown ones are provisional until the answer.
     fn queue_find_all(&mut self) {
-        if !self.hits_on {
+        if !self.window.hits_on {
             return;
         }
         let Some(pattern) = self.search_pattern() else {
@@ -1670,7 +1606,7 @@ impl Editor {
             return;
         }
         let version = doc.version;
-        let asked = self.wanted.as_ref().is_some_and(|wanted| {
+        let asked = self.window.wanted.as_ref().is_some_and(|wanted| {
             wanted.document == document && wanted.version == version && wanted.pattern == pattern
         });
         if asked {
@@ -1679,13 +1615,13 @@ impl Editor {
         let text = doc.rope.clone();
         self.generation += 1;
         let generation = self.generation;
-        self.wanted = Some(Wanted {
+        self.window.wanted = Some(Wanted {
             document,
             version,
             pattern: pattern.clone(),
             generation,
         });
-        if let Some(hits) = &mut self.hits {
+        if let Some(hits) = &mut self.window.hits {
             hits.provisional = true;
         }
         self.requests.push(Request::FindAll {
@@ -1701,7 +1637,7 @@ impl Editor {
     /// open prompt closes; without names says there is nothing to recover.
     pub fn offer_recovery(&mut self, names: &[String]) {
         let Some(first) = names.first() else {
-            self.offer = None;
+            self.window.offer = None;
             self.set_message("nothing to recover");
             return;
         };
@@ -1712,7 +1648,7 @@ impl Editor {
                 n - 1
             ),
         };
-        self.offer = Some(question);
+        self.window.offer = Some(question);
         self.open_offer();
     }
 
@@ -1720,10 +1656,10 @@ impl Editor {
         if self.open_question() {
             return;
         }
-        if self.prompt.is_none()
-            && self.picker.is_none()
-            && self.explorer.is_none()
-            && let Some(question) = self.offer.take()
+        if self.window.prompt.is_none()
+            && self.window.picker.is_none()
+            && self.window.explorer.is_none()
+            && let Some(question) = self.window.offer.take()
         {
             self.open_prompt(Prompt::new(PromptKind::Recover, question));
         }
@@ -1837,9 +1773,9 @@ impl Editor {
             return self.show_at(id, place, true);
         }
         if place == Place::Focused && self.restoring.contains(&path) {
-            self.push_jump(self.focused);
-            self.pending_jump = Some(PendingJump {
-                view: self.focused,
+            self.push_jump(self.window.focused);
+            self.window.pending_jump = Some(PendingJump {
+                view: self.window.focused,
                 path,
                 selection: Selection::point(0),
                 line: None,
@@ -1849,7 +1785,7 @@ impl Editor {
         if let Place::Split { from, axis } = place {
             self.room(from, axis)?;
         }
-        self.pending_jump = None;
+        self.window.pending_jump = None;
         self.request(Request::Open { path, place });
         Ok(())
     }
@@ -1937,7 +1873,7 @@ impl Editor {
     /// `NoRoom` when the focused view's size is known and a half would be
     /// under 2 rows or 10 columns. Nothing changes then.
     pub fn split_view(&mut self, axis: Axis) -> Result<ViewId, EditorError> {
-        self.room(self.focused, axis)?;
+        self.room(self.window.focused, axis)?;
         let old = self.focused_view();
         let view = View {
             selection: old.selection.clone(),
@@ -1974,8 +1910,12 @@ impl Editor {
         let id = ViewId(self.next_view);
         self.next_view += 1;
         self.views.insert(id, view);
-        let split = self.layout.split(self.focused, id, axis);
-        debug_assert!(split, "focused view {} not in the layout", self.focused);
+        let split = self.window.layout.split(self.window.focused, id, axis);
+        debug_assert!(
+            split,
+            "focused view {} not in the layout",
+            self.window.focused
+        );
         id
     }
 
@@ -1983,7 +1923,7 @@ impl Editor {
     /// the view taking its space gets it, its cursors settled into the
     /// mode. A pattern prompt's preview of it is dropped.
     pub(crate) fn remove_view(&mut self, id: ViewId) {
-        let Some(heir) = self.layout.remove(id) else {
+        let Some(heir) = self.window.layout.remove(id) else {
             return;
         };
         if let Some(view) = self.views.remove(&id)
@@ -1993,31 +1933,33 @@ impl Editor {
         }
         self.restoring.forget(id);
         if self
+            .window
             .preview
             .as_ref()
             .is_some_and(|preview| preview.view == id)
         {
-            self.preview = None;
+            self.window.preview = None;
         }
         if self
+            .window
             .pending_jump
             .as_ref()
             .is_some_and(|pending| pending.view == id)
         {
-            self.pending_jump = None;
+            self.window.pending_jump = None;
         }
-        if id == self.focused {
-            self.focused = heir;
+        if id == self.window.focused {
+            self.window.focused = heir;
             self.stamp_focus();
             self.settle_view(heir);
-            self.pending.clear();
+            self.window.pending.clear();
         }
     }
 
     pub(crate) fn stamp_focus(&mut self) {
         self.focus_count += 1;
         let count = self.focus_count;
-        if let Some(view) = self.views.get_mut(&self.focused) {
+        if let Some(view) = self.views.get_mut(&self.window.focused) {
             view.focused_at = count;
         }
     }
@@ -2030,10 +1972,13 @@ impl Editor {
     /// `UnknownView`; `LastView` for the only view. Nothing changes then.
     pub fn close_view(&mut self, id: ViewId) -> Result<(), EditorError> {
         self.view(id)?;
-        if self.views.len() == 1 {
+        if self.window_of_view(id) != Some(self.window.id) {
+            return Err(EditorError::UnknownView(id));
+        }
+        if self.window_view_count() == 1 {
             return Err(EditorError::LastView);
         }
-        if id == self.focused {
+        if id == self.window.focused {
             self.seal_focused();
         }
         self.remove_view(id);
@@ -2043,10 +1988,11 @@ impl Editor {
     /// Closes every view but the focused one.
     pub fn close_other_views(&mut self) {
         let others: Vec<ViewId> = self
-            .views
-            .keys()
-            .copied()
-            .filter(|&id| id != self.focused)
+            .window
+            .layout
+            .leaves()
+            .into_iter()
+            .filter(|&id| id != self.window.focused)
             .collect();
         for id in others {
             self.remove_view(id);
@@ -2062,18 +2008,28 @@ impl Editor {
     /// remain. Nothing changes then.
     pub fn close_document(&mut self, id: DocumentId) -> Result<(), EditorError> {
         self.document(id)?;
-        if self.views.values().all(|view| view.document == id) {
+        let emptied = self.all_windows().any(|window| {
+            window
+                .layout
+                .leaves()
+                .iter()
+                .all(|view| self.views[view].document == id)
+        });
+        if emptied {
             return Err(EditorError::LastView);
         }
-        let on: Vec<ViewId> = self
-            .views
-            .iter()
-            .filter(|(_, view)| view.document == id)
-            .map(|(&view, _)| view)
-            .collect();
-        for view in on {
-            self.remove_view(view);
-        }
+        self.in_every_window(|editor| {
+            let on: Vec<ViewId> = editor
+                .window
+                .layout
+                .leaves()
+                .into_iter()
+                .filter(|view| editor.views[view].document == id)
+                .collect();
+            for view in on {
+                editor.remove_view(view);
+            }
+        });
         self.remove_document(id);
         Ok(())
     }
@@ -2085,15 +2041,15 @@ impl Editor {
     /// `UnknownView`.
     pub fn focus(&mut self, id: ViewId) -> Result<(), EditorError> {
         self.view(id)?;
-        if self.panel_focus.take().is_some() {
-            self.preview_origin = None;
-            self.pending.clear();
+        if self.window.panel_focus.take().is_some() {
+            self.window.preview_origin = None;
+            self.window.pending.clear();
         }
-        if id != self.focused {
+        if id != self.window.focused {
             self.seal_focused();
-            self.focused = id;
+            self.window.focused = id;
             self.stamp_focus();
-            self.pending.clear();
+            self.window.pending.clear();
         }
         Ok(())
     }
@@ -2103,12 +2059,16 @@ impl Editor {
     /// sharing the longest edge with it, the topmost or leftmost on a tie.
     /// Nothing without one.
     pub fn focus_direction(&mut self, direction: Direction) {
-        if let Some(panel) = self.panel_focus {
+        if let Some(panel) = self.window.panel_focus {
             self.panel_direction(panel, direction);
             return;
         }
         let mut best: Option<(ViewId, u64, u32)> = None;
-        for (id, overlap) in self.layout.candidates(self.focused, direction) {
+        for (id, overlap) in self
+            .window
+            .layout
+            .candidates(self.window.focused, direction)
+        {
             let at = self.views.get(&id).map_or(0, |view| view.focused_at);
             let better = best.is_none_or(|(_, best_at, best_overlap)| {
                 at > best_at || (at == best_at && at == 0 && overlap > best_overlap)
@@ -2128,11 +2088,11 @@ impl Editor {
     /// Focuses the view after the focused one in layout order, wrapping;
     /// from a panel, the last focused view.
     pub fn focus_next(&mut self) {
-        if self.panel_focus.is_some() {
+        if self.window.panel_focus.is_some() {
             self.leave_panel();
             return;
         }
-        if let Some(id) = self.layout.next(self.focused) {
+        if let Some(id) = self.window.layout.next(self.window.focused) {
             self.focus(id).ok();
             self.settle_view(id);
         }
@@ -2141,10 +2101,10 @@ impl Editor {
     /// Changing the mode seals the focused document's history and drops
     /// the pending keys.
     pub fn set_mode(&mut self, mode: Mode) {
-        if mode != self.mode {
+        if mode != self.window.mode {
             self.seal_focused();
-            self.mode = mode;
-            self.pending.clear();
+            self.window.mode = mode;
+            self.window.pending.clear();
         }
     }
 
@@ -2156,17 +2116,17 @@ impl Editor {
     /// Drops the pending keys.
     pub fn set_keymap(&mut self, keymap: Keymap) {
         self.keymap = keymap;
-        self.pending.clear();
+        self.window.pending.clear();
     }
 
     pub(crate) fn clear_pending(&mut self) {
-        self.pending.clear();
+        self.window.pending.clear();
     }
 
     /// The count and keys typed so far towards a binding.
     #[must_use]
     pub const fn pending(&self) -> &Pending {
-        &self.pending
+        &self.window.pending
     }
 
     pub(crate) fn wait_for_char(
@@ -2175,7 +2135,7 @@ impl Editor {
         count: Option<NonZeroUsize>,
         register: Option<char>,
     ) {
-        self.pending.wait_for_char(name, count, register);
+        self.window.pending.wait_for_char(name, count, register);
     }
 
     pub(crate) fn wait_for_second_char(
@@ -2185,7 +2145,8 @@ impl Editor {
         register: Option<char>,
         first: char,
     ) {
-        self.pending
+        self.window
+            .pending
             .wait_for_second_char(name, count, register, first);
     }
 
@@ -2225,7 +2186,7 @@ impl Editor {
     ///
     /// As `run` and `insert_text`.
     pub fn key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
-        if let Some(waiting) = &mut self.waiting {
+        if let Some(waiting) = &mut self.window.waiting {
             if press.key == Key::new(KeyCode::Esc, Modifiers::NONE) {
                 return self.cancel_paste();
             }
@@ -2240,51 +2201,66 @@ impl Editor {
         result
     }
 
+    /// A key while a prompt of `kind` is open.
+    fn open_prompt_key(
+        &mut self,
+        kind: &PromptKind,
+        press: &KeyPress,
+        now: Instant,
+    ) -> Result<(), EditorError> {
+        match kind {
+            PromptKind::Command
+            | PromptKind::Search(_)
+            | PromptKind::SurroundTag(_)
+            | PromptKind::Rename
+            | PromptKind::Branch => self.line_key(press, now),
+            PromptKind::Quit { save } => self.quit_key(press, *save),
+            PromptKind::Recover => {
+                self.recover_key(press);
+                Ok(())
+            }
+            PromptKind::FileQuestion => {
+                self.file_question_key(press);
+                Ok(())
+            }
+            PromptKind::GitAbort => {
+                self.window.prompt = None;
+                self.answer_git_abort(yes_key(press));
+                Ok(())
+            }
+            PromptKind::Answer | PromptKind::Secret => {
+                self.question_key(press);
+                Ok(())
+            }
+        }
+    }
+
     fn dispatch_key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
-        self.message = None;
-        if self.picker.is_some() {
+        self.window.message = None;
+        if self.window.picker.is_some() {
             self.close_popups();
             let result = self.picker_key(press, now);
             self.note_workspace_query(now);
             self.note_live_query(now);
             return result;
         }
-        if self.explorer.is_some() {
+        if self.window.explorer.is_some() {
             self.close_popups();
             return self.explorer_key(press);
         }
-        if let Some(kind) = self.prompt.as_ref().map(|prompt| prompt.kind().clone()) {
-            return match kind {
-                PromptKind::Command
-                | PromptKind::Search(_)
-                | PromptKind::SurroundTag(_)
-                | PromptKind::Rename
-                | PromptKind::Branch => self.line_key(press, now),
-                PromptKind::Quit { save } => self.quit_key(press, save),
-                PromptKind::Recover => {
-                    self.recover_key(press);
-                    Ok(())
-                }
-                PromptKind::FileQuestion => {
-                    self.file_question_key(press);
-                    Ok(())
-                }
-                PromptKind::GitAbort => {
-                    self.prompt = None;
-                    self.answer_git_abort(yes_key(press));
-                    Ok(())
-                }
-                PromptKind::Answer | PromptKind::Secret => {
-                    self.question_key(press);
-                    Ok(())
-                }
-            };
+        if let Some(kind) = self
+            .window
+            .prompt
+            .as_ref()
+            .map(|prompt| prompt.kind().clone())
+        {
+            return self.open_prompt_key(&kind, press, now);
         }
-        if self.panel_focus.is_some() {
+        if self.window.panel_focus.is_some() {
             self.close_popups();
             return self.panel_key(press, now);
         }
-        if self.pending.is_empty()
+        if self.window.pending.is_empty()
             && let Some(result) = self.popup_key(press, now)
         {
             return result;
@@ -2292,7 +2268,7 @@ impl Editor {
         if let Some(result) = self.dashboard_key(press.key, now) {
             return result;
         }
-        if self.pending.is_empty()
+        if self.window.pending.is_empty()
             && let Some(result) = self.log_key(press)
         {
             return result;
@@ -2301,8 +2277,12 @@ impl Editor {
             self.focused_view().document(),
             self.focused_document().version(),
         );
-        let in_log = self.mode != Mode::Insert && self.git_log_document() == Some(before.0);
-        match self.pending.feed(&self.keymap, self.mode, in_log, press) {
+        let in_log = self.window.mode != Mode::Insert && self.git_log_document() == Some(before.0);
+        match self
+            .window
+            .pending
+            .feed(&self.keymap, self.window.mode, in_log, press)
+        {
             Action::Run {
                 name,
                 count,
@@ -2320,12 +2300,12 @@ impl Editor {
                         now,
                     },
                 );
-                self.pending.forget_ran();
+                self.window.pending.forget_ran();
                 let after = (
                     self.focused_view().document(),
                     self.focused_document().version(),
                 );
-                if self.mode == Mode::Insert && after.0 == before.0 && after != before {
+                if self.window.mode == Mode::Insert && after.0 == before.0 && after != before {
                     self.popups_edited();
                 }
                 result
@@ -2356,8 +2336,8 @@ impl Editor {
             let v = self.view(view)?;
             (v.document, v.selection.clone())
         };
-        if self.preview_document == Some(document) {
-            self.preview_document = None;
+        if self.window.preview_document == Some(document) {
+            self.window.preview_document = None;
         }
         let doc = self.writable(document)?;
         let fix = keep_breaks(&doc.rope, tx.changes(), doc.line_ending.as_str())
@@ -2485,24 +2465,28 @@ impl Editor {
     }
 
     fn after_command(&mut self, result: Result<(), EditorError>) -> Result<(), EditorError> {
-        if self.mode != Mode::Insert {
+        if self.window.mode != Mode::Insert {
             self.seal_focused();
         }
-        self.scroll_to_cursor(self.focused);
+        self.scroll_to_cursor(self.window.focused);
         result
     }
 
     /// A key in the `:` line or a pattern prompt; a pattern prompt shows
     /// what its new input selects.
     fn line_key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
-        let typed = self.prompt.as_ref().map(|prompt| prompt.input().to_owned());
+        let typed = self
+            .window
+            .prompt
+            .as_ref()
+            .map(|prompt| prompt.input().to_owned());
         let result = self.line_edit(press, now);
         self.after_line_edit(typed.as_deref());
         result
     }
 
     fn after_line_edit(&mut self, typed: Option<&str>) {
-        let Some(prompt) = &self.prompt else {
+        let Some(prompt) = &self.window.prompt else {
             return;
         };
         if let PromptKind::Search(kind) = *prompt.kind()
@@ -2519,7 +2503,7 @@ impl Editor {
         if !has_command_modifier(press.key)
             && let Some(text) = printable(press.text.as_deref())
         {
-            if let Some(prompt) = &mut self.prompt {
+            if let Some(prompt) = &mut self.window.prompt {
                 prompt.insert(text);
             }
             return Ok(());
@@ -2533,7 +2517,11 @@ impl Editor {
     /// `None` when `key` is not a prompt key.
     fn prompt_key(&mut self, key: Key, now: Instant) -> Option<Result<(), EditorError>> {
         let Self {
-            prompt: Some(prompt),
+            window:
+                WindowState {
+                    prompt: Some(prompt),
+                    ..
+                },
             history,
             search_history,
             registry,
@@ -2572,7 +2560,7 @@ impl Editor {
         match key.code {
             KeyCode::Enter if plain => {
                 let line = prompt.input().to_owned();
-                self.prompt = None;
+                self.window.prompt = None;
                 if rename {
                     self.accept_rename(&line);
                     return Some(Ok(()));
@@ -2591,9 +2579,9 @@ impl Editor {
                 prompt::remember(&mut self.history, &line);
                 return Some(self.run_typed(&line, now));
             }
-            KeyCode::Esc if plain => self.prompt = None,
-            KeyCode::Char('c') if ctrl => self.prompt = None,
-            KeyCode::Backspace if plain && prompt.input().is_empty() => self.prompt = None,
+            KeyCode::Esc if plain => self.window.prompt = None,
+            KeyCode::Char('c') if ctrl => self.window.prompt = None,
+            KeyCode::Backspace if plain && prompt.input().is_empty() => self.window.prompt = None,
             KeyCode::Backspace if plain => prompt.backspace(),
             KeyCode::Delete if plain => prompt.delete(),
             KeyCode::Left if plain => prompt.left(),
@@ -2623,7 +2611,7 @@ impl Editor {
             }
             _ => return None,
         }
-        if self.prompt.is_none() {
+        if self.window.prompt.is_none() {
             self.end_preview();
         }
         Some(Ok(()))
@@ -2659,11 +2647,11 @@ impl Editor {
         let keys = std::iter::once(press.key).chain(press.fallback);
         for key in keys {
             if cancel(key) {
-                self.prompt = None;
+                self.window.prompt = None;
                 return Ok(());
             }
             if let Some(yes) = answer(key) {
-                self.prompt = None;
+                self.window.prompt = None;
                 if yes {
                     let now = Instant::now();
                     for document in self.modified_documents() {
@@ -2679,7 +2667,7 @@ impl Editor {
 
     /// `y` answers yes; any other key but a lone modifier no.
     fn file_question_key(&mut self, press: &KeyPress) {
-        self.prompt = None;
+        self.window.prompt = None;
         self.answer_file_question(yes_key(press));
     }
 
@@ -2688,15 +2676,15 @@ impl Editor {
             let plain = key.mods.is_empty();
             match key.code {
                 KeyCode::Char('y') if plain => {
-                    self.prompt = None;
+                    self.window.prompt = None;
                     self.request(Request::Recover { restore: true });
                 }
                 KeyCode::Char('n') if plain => {
-                    self.prompt = None;
+                    self.window.prompt = None;
                     self.request(Request::Recover { restore: false });
                 }
-                KeyCode::Esc if plain => self.prompt = None,
-                KeyCode::Char('c') if key.mods == Modifiers::CTRL => self.prompt = None,
+                KeyCode::Esc if plain => self.window.prompt = None,
+                KeyCode::Char('c') if key.mods == Modifiers::CTRL => self.window.prompt = None,
                 _ => continue,
             }
             return;
@@ -2772,7 +2760,7 @@ impl Editor {
             self.settle_view(view);
         }
         self.show_document(id)?;
-        self.scroll_to_cursor(self.focused);
+        self.scroll_to_cursor(self.window.focused);
         Ok(id)
     }
 
@@ -2787,7 +2775,7 @@ impl Editor {
     ///
     /// As `apply`; `InputDropped` when too much input is held.
     pub fn insert_text(&mut self, text: &str, now: Instant) -> Result<bool, EditorError> {
-        if let Some(waiting) = &mut self.waiting {
+        if let Some(waiting) = &mut self.window.waiting {
             return waiting
                 .hold(Held::Text(text.to_owned(), now))
                 .map(|()| true);
@@ -2799,7 +2787,7 @@ impl Editor {
     }
 
     fn type_text(&mut self, text: &str, now: Instant) -> Result<bool, EditorError> {
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.window.picker {
             let typed = printable(Some(text)).is_some();
             if typed {
                 picker.insert(text);
@@ -2808,10 +2796,10 @@ impl Editor {
             }
             return Ok(typed);
         }
-        if self.explorer.is_some() {
+        if self.window.explorer.is_some() {
             return Ok(self.explorer_text(text));
         }
-        if let Some(prompt) = &mut self.prompt {
+        if let Some(prompt) = &mut self.window.prompt {
             let line = matches!(
                 prompt.kind(),
                 PromptKind::Command
@@ -2830,11 +2818,11 @@ impl Editor {
             }
             return Ok(typed);
         }
-        if self.mode != Mode::Insert || text.is_empty() {
+        if self.window.mode != Mode::Insert || text.is_empty() {
             return Ok(false);
         }
         self.writable(self.focused_view().document)?;
-        let view = self.focused;
+        let view = self.window.focused;
         let doc = self.focused_document();
         let rope = doc.text().slice(..);
         let pairs = self.pairs_of(doc);
@@ -2850,7 +2838,7 @@ impl Editor {
         let settled = commands::settle(
             self.focused_document().text().slice(..),
             self.focused_view().selection(),
-            self.mode,
+            self.window.mode,
             snap_to_grapheme_next,
         );
         if let Some(selection) = settled {
@@ -2924,7 +2912,7 @@ impl Editor {
     /// The `seq` of the system paste input waits for.
     #[must_use]
     pub fn waiting_paste(&self) -> Option<u64> {
-        self.waiting.as_ref().map(|waiting| waiting.seq)
+        self.window.waiting.as_ref().map(|waiting| waiting.seq)
     }
 
     /// Stores `values` in the register; for `+` and `*` also offers them
@@ -2947,7 +2935,7 @@ impl Editor {
     /// The message that the system clipboard cannot be reached, once.
     pub(crate) fn tell_unavailable(&mut self) {
         if self.registers.tell_unavailable() {
-            self.message = Some(PasteError::Unavailable.to_string());
+            self.window.message = Some(PasteError::Unavailable.to_string());
         }
     }
 
@@ -2960,8 +2948,8 @@ impl Editor {
     ) {
         let seq = self.next_paste;
         self.next_paste += 1;
-        self.pending.clear();
-        self.waiting = Some(Waiting {
+        self.window.pending.clear();
+        self.window.waiting = Some(Waiting {
             seq,
             placement,
             count,
@@ -2977,14 +2965,14 @@ impl Editor {
     /// # Errors
     ///
     /// The paste's error, else the first error of the held input.
-    pub fn paste_result(
+    pub(crate) fn paste_result_here(
         &mut self,
         seq: u64,
         target: SelectionTarget,
         result: Result<String, PasteError>,
         now: Instant,
     ) -> Result<(), EditorError> {
-        let Some(waiting) = self.waiting.take_if(|waiting| waiting.seq == seq) else {
+        let Some(waiting) = self.window.waiting.take_if(|waiting| waiting.seq == seq) else {
             return Ok(());
         };
         let pasted = match result {
@@ -3022,8 +3010,8 @@ impl Editor {
     ///
     /// `Paste(TimedOut)` when it was still waited for; errors of the held
     /// input are dropped then.
-    pub fn paste_timeout(&mut self, seq: u64) -> Result<(), EditorError> {
-        let Some(waiting) = self.waiting.take_if(|waiting| waiting.seq == seq) else {
+    pub(crate) fn paste_timeout_here(&mut self, seq: u64) -> Result<(), EditorError> {
+        let Some(waiting) = self.window.waiting.take_if(|waiting| waiting.seq == seq) else {
             return Ok(());
         };
         self.fit_focused();
@@ -3033,7 +3021,7 @@ impl Editor {
     }
 
     fn cancel_paste(&mut self) -> Result<(), EditorError> {
-        let Some(waiting) = self.waiting.take() else {
+        let Some(waiting) = self.window.waiting.take() else {
             return Ok(());
         };
         self.fit_focused();
@@ -3060,7 +3048,7 @@ impl Editor {
     /// Offers the focused primary range as the primary selection when it
     /// is longer than one grapheme and not the one offered last.
     pub(crate) fn offer_primary(&mut self) {
-        if !self.primary_selection || self.waiting.is_some() {
+        if !self.primary_selection || self.window.waiting.is_some() {
             return;
         }
         let view = self.focused_view();
@@ -3143,11 +3131,11 @@ impl Editor {
         let Some(doc) = self.documents.get(&view.document) else {
             return;
         };
-        let snap = match self.mode {
+        let snap = match self.window.mode {
             Mode::Normal | Mode::Select => snap_to_grapheme_prev,
             Mode::Insert => snap_to_grapheme_next,
         };
-        let settled = commands::settle(doc.rope.slice(..), &view.selection, self.mode, snap);
+        let settled = commands::settle(doc.rope.slice(..), &view.selection, self.window.mode, snap);
         if let Some(selection) = settled
             && let Some(view) = self.views.get_mut(&id)
         {
@@ -3158,20 +3146,25 @@ impl Editor {
     /// The focused view's ranges fitted to normal mode, for a system
     /// paste that left select mode and pasted nothing.
     fn fit_focused(&mut self) {
-        if self.mode != Mode::Normal {
+        if self.window.mode != Mode::Normal {
             return;
         }
-        let Some(view) = self.views.get(&self.focused) else {
+        let Some(view) = self.views.get(&self.window.focused) else {
             return;
         };
         let Some(doc) = self.documents.get(&view.document) else {
             return;
         };
         if let Some(selection) = commands::fitted(doc.rope.slice(..), &view.selection)
-            && let Some(view) = self.views.get_mut(&self.focused)
+            && let Some(view) = self.views.get_mut(&self.window.focused)
         {
             view.selection = selection;
         }
+    }
+
+    pub(crate) const fn next_popup_seq(&mut self) -> u64 {
+        self.popup_seq += 1;
+        self.popup_seq
     }
 
     pub(crate) fn seal_focused(&mut self) {
@@ -3298,17 +3291,21 @@ impl Editor {
         if !changes.is_identity()
             && let Some(doc) = self.documents.get_mut(&document)
         {
-            let mapped = self
-                .hits
-                .as_mut()
-                .filter(|hits| hits.document == document && hits.version == doc.version);
+            let version = doc.version;
             doc.version += 1;
-            if let Some(hits) = mapped {
-                self.hits_serial += 1;
-                hits.push(changes);
-                hits.version = doc.version;
-                hits.provisional = true;
-                hits.serial = self.hits_serial;
+            let windows = std::iter::once(&mut self.window).chain(self.parked.values_mut());
+            for window in windows {
+                if let Some(hits) = window
+                    .hits
+                    .as_mut()
+                    .filter(|hits| hits.document == document && hits.version == version)
+                {
+                    self.hits_serial += 1;
+                    hits.push(changes);
+                    hits.version = version + 1;
+                    hits.provisional = true;
+                    hits.serial = self.hits_serial;
+                }
             }
         }
     }
@@ -3876,10 +3873,10 @@ mod tests {
         let mut editor = editor_with_commands();
         let doc = editor.focused_view().document();
         let now = Instant::now();
-        editor.mode = Mode::Insert;
+        editor.window.mode = Mode::Insert;
         assert_eq!(editor.run("type_x", Invocation::new(now)), Ok(()));
         assert_eq!(editor.run("leave_insert", Invocation::new(now)), Ok(()));
-        editor.mode = Mode::Insert;
+        editor.window.mode = Mode::Insert;
         assert_eq!(editor.run("type_x", Invocation::new(now + STEP)), Ok(()));
         assert_eq!(revisions(&editor, doc), 3);
     }
@@ -3889,9 +3886,9 @@ mod tests {
         let mut editor = editor_with_commands();
         let doc = editor.focused_view().document();
         let now = Instant::now();
-        editor.mode = Mode::Insert;
+        editor.window.mode = Mode::Insert;
         assert_eq!(editor.run("type_x", Invocation::new(now)), Ok(()));
-        editor.mode = Mode::Normal;
+        editor.window.mode = Mode::Normal;
         assert_eq!(
             editor.run("fail", Invocation::new(now)),
             Err(EditorError::LastView)

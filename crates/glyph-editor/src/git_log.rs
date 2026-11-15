@@ -233,6 +233,10 @@ pub(crate) struct GitLog {
 }
 
 impl GitLog {
+    pub(crate) const fn load(&self) -> u64 {
+        self.load
+    }
+
     fn line(&self, n: usize) -> Option<&Line> {
         self.lines.get(n)
     }
@@ -383,14 +387,14 @@ impl Editor {
     /// The open log if `document` is its document.
     #[must_use]
     pub fn git_log_view(&self, document: DocumentId) -> Option<LogView<'_>> {
-        let log = self.git_log.as_ref()?;
+        let log = self.window.git_log.as_ref()?;
         (log.document == Some(document)).then_some(LogView { log })
     }
 
     /// The log document, once its first batch came.
     #[must_use]
     pub fn git_log_document(&self) -> Option<DocumentId> {
-        self.git_log.as_ref()?.document
+        self.window.git_log.as_ref()?.document
     }
 
     /// Rows of the ancestry of the commit under the view's primary
@@ -398,7 +402,7 @@ impl Editor {
     /// log.
     #[must_use]
     pub fn git_log_highlight(&self, view: ViewId) -> Option<Rc<RowSet>> {
-        let log = self.git_log.as_ref()?;
+        let log = self.window.git_log.as_ref()?;
         let view = self.views.get(&view)?;
         if log.document != Some(view.document) || log.lines.is_empty() {
             return None;
@@ -421,7 +425,7 @@ impl Editor {
     /// `git_log`: shows the log, loading it first when it is not
     /// open.
     pub(crate) fn open_git_log(&mut self, picker: Option<bool>) {
-        if let Some(log) = &mut self.git_log {
+        if let Some(log) = &mut self.window.git_log {
             if let Some(document) = log.document {
                 self.show_document(document).ok();
                 if let Some(filter) = picker {
@@ -445,7 +449,7 @@ impl Editor {
             scope: None,
             graph: graph.clone(),
         });
-        self.git_log = Some(GitLog {
+        self.window.git_log = Some(GitLog {
             document: None,
             repo: None,
             order: Order::Topo,
@@ -472,7 +476,7 @@ impl Editor {
 
     /// Loads the log again from the top with `scope` and `order`.
     fn reload_log(&mut self, scope: Option<String>, order: Order) {
-        let Some(log) = &self.git_log else {
+        let Some(log) = &self.window.git_log else {
             return;
         };
         let (Some(document), Some(repo)) = (log.document, log.repo.clone()) else {
@@ -498,7 +502,7 @@ impl Editor {
             scope: scope.clone(),
             graph: graph.clone(),
         });
-        let Some(log) = &mut self.git_log else {
+        let Some(log) = &mut self.window.git_log else {
             return;
         };
         log.load = load;
@@ -513,9 +517,9 @@ impl Editor {
     /// A batch of load `load`; dropped unless it is the newest load.
     /// The first batch of a load replaces the text, opening the log
     /// document on the first load. True when taken.
-    pub fn git_log_batch(&mut self, load: u64, batch: LogBatch) -> bool {
+    pub(crate) fn git_log_batch_here(&mut self, load: u64, batch: LogBatch) -> bool {
         let now = now_seconds(self);
-        let Some(log) = &mut self.git_log else {
+        let Some(log) = &mut self.window.git_log else {
             return false;
         };
         if log.load != load {
@@ -569,7 +573,7 @@ impl Editor {
             if let Some(doc) = self.documents.get_mut(&document) {
                 doc.read_only = Some(ReadOnly::Generated);
             }
-            if let Some(log) = &mut self.git_log {
+            if let Some(log) = &mut self.window.git_log {
                 log.document = Some(document);
             }
             self.show_document(document).ok();
@@ -638,7 +642,8 @@ impl Editor {
     }
 
     fn log_row_of(&self, id: &ObjectId) -> Option<usize> {
-        self.git_log
+        self.window
+            .git_log
             .as_ref()?
             .lines
             .iter()
@@ -664,8 +669,8 @@ impl Editor {
     }
 
     /// Load `load` failed; a log not shown yet is dropped.
-    pub fn git_log_failed(&mut self, load: u64, message: &str) -> bool {
-        let Some(log) = &mut self.git_log else {
+    pub(crate) fn git_log_failed_here(&mut self, load: u64, message: &str) -> bool {
+        let Some(log) = &mut self.window.git_log else {
             return false;
         };
         if log.load != load {
@@ -675,7 +680,7 @@ impl Editor {
         log.loading = None;
         log.jump = None;
         if log.document.is_none() {
-            self.git_log = None;
+            self.window.git_log = None;
         } else {
             log.done = true;
         }
@@ -686,7 +691,7 @@ impl Editor {
     /// Pads the log's lines to the widest view showing it when that
     /// width changed; cursors keep their line and column.
     pub(crate) fn fit_git_log(&mut self) {
-        let Some(log) = &self.git_log else {
+        let Some(log) = &self.window.git_log else {
             return;
         };
         let Some(document) = log.document else {
@@ -711,7 +716,7 @@ impl Editor {
             infos.push(info);
         }
         let rope = Rope::from(lines.join("\n").as_str());
-        if let Some(log) = &mut self.git_log {
+        if let Some(log) = &mut self.window.git_log {
             log.width = width;
             for (line, info) in log.lines.iter_mut().zip(infos) {
                 line.info = info;
@@ -740,20 +745,21 @@ impl Editor {
 
     /// The log document closed: its load stops.
     pub(crate) fn git_log_closed(&mut self, document: DocumentId) {
-        if self
-            .git_log
-            .as_ref()
-            .is_some_and(|log| log.document == Some(document))
-            && let Some(log) = self.git_log.take()
-        {
-            self.requests.push(Request::GitLogStop { load: log.load });
+        let mut stopped = Vec::new();
+        for window in self.all_windows_mut() {
+            if let Some(log) = window.git_log.take_if(|log| log.document == Some(document)) {
+                stopped.push(log.load);
+            }
+        }
+        for load in stopped {
+            self.requests.push(Request::GitLogStop { load });
         }
     }
 
     /// Asks for the next batch when a view on the log comes within
     /// `LOG_AHEAD` rows of its end, or a jump waits for a commit.
     pub(crate) fn queue_log_more(&mut self) {
-        let Some(log) = &self.git_log else {
+        let Some(log) = &self.window.git_log else {
             return;
         };
         let Some(document) = log.document else {
@@ -777,7 +783,7 @@ impl Editor {
             });
         if near || log.jump.is_some() {
             let load = log.load;
-            if let Some(log) = &mut self.git_log {
+            if let Some(log) = &mut self.window.git_log {
                 log.asked = true;
             }
             self.requests.push(Request::GitLogMore { load });
@@ -787,17 +793,17 @@ impl Editor {
     /// Reads the refs again when the log is open: on focus, a change in
     /// the git dir or `git_log_refresh`.
     pub fn refresh_git_log(&mut self) {
-        self.ask_refs(RefsFor::Refresh);
+        self.in_every_window(|editor| editor.ask_refs(RefsFor::Refresh));
     }
 
     /// Whether the open log is of the repository with this git dir.
     #[must_use]
     pub fn git_log_repo(&self) -> Option<&Repo> {
-        self.git_log.as_ref()?.repo.as_ref()
+        self.window.git_log.as_ref()?.repo.as_ref()
     }
 
     fn ask_refs(&mut self, purpose: RefsFor) {
-        let Some(log) = &mut self.git_log else {
+        let Some(log) = &mut self.window.git_log else {
             return;
         };
         let Some(repo) = log.repo.clone() else {
@@ -818,13 +824,13 @@ impl Editor {
 
     /// The refs read for `purpose`: a refresh reloads the log when they
     /// moved since its load, a picker lists them.
-    pub fn git_log_refs(
+    pub(crate) fn git_log_refs_here(
         &mut self,
         load: u64,
         purpose: RefsFor,
         result: Result<RefsState, String>,
     ) -> bool {
-        let Some(log) = &mut self.git_log else {
+        let Some(log) = &mut self.window.git_log else {
             return false;
         };
         if purpose == RefsFor::Refresh {
@@ -836,7 +842,7 @@ impl Editor {
         let state = match result {
             Ok(state) => state,
             Err(message) => {
-                if let Some(picker) = &mut self.picker
+                if let Some(picker) = &mut self.window.picker
                     && matches!(picker.kind(), PickerKind::Refs { .. })
                 {
                     picker.stop_walking();
@@ -856,14 +862,14 @@ impl Editor {
             RefsFor::Picker { filter } => {
                 let kind = log_picker(filter);
                 let items = ref_items(&state.refs, filter, false);
-                match &mut self.picker {
+                match &mut self.window.picker {
                     Some(picker) if *picker.kind() == kind => {
                         picker.append(items.into_iter().collect(), true);
                     }
                     Some(_) => {}
                     None => {
                         self.open_picker(kind, Items::default(), true);
-                        if let Some(picker) = &mut self.picker {
+                        if let Some(picker) = &mut self.window.picker {
                             picker.append(items.into_iter().collect(), true);
                         }
                     }
@@ -876,6 +882,7 @@ impl Editor {
     /// Opens the ref picker over the refs read again, for a resume.
     pub(crate) fn resume_refs_picker(&mut self, filter: bool) -> bool {
         let wanted = self
+            .window
             .git_log
             .as_ref()
             .is_some_and(|log| log.repo.is_some() && log.document.is_some());
@@ -891,7 +898,7 @@ impl Editor {
     /// A ref picker row chosen: jump to the ref's commit, or reload over
     /// it.
     pub(crate) fn accept_ref(&mut self, target: &Target, filter: bool, now: Instant) {
-        let Some(log) = &self.git_log else {
+        let Some(log) = &self.window.git_log else {
             self.set_message(NOT_OPEN);
             return;
         };
@@ -910,7 +917,7 @@ impl Editor {
         if let Some(document) = log.document {
             self.show_document(document).ok();
         }
-        if let Some(log) = &mut self.git_log {
+        if let Some(log) = &mut self.window.git_log {
             log.jump = Some(Jump {
                 target: target.clone(),
                 name: name.clone(),
@@ -924,7 +931,7 @@ impl Editor {
     /// Lands a waiting jump once its commit is loaded; when the log ended
     /// without it, says so.
     fn settle_log_jump(&mut self) {
-        let Some(log) = &self.git_log else {
+        let Some(log) = &self.window.git_log else {
             return;
         };
         let (Some(jump), Some(document)) = (&log.jump, log.document) else {
@@ -932,19 +939,19 @@ impl Editor {
         };
         if let Some(line) = self.log_row_of(&jump.target.clone()) {
             let told = jump.told;
-            if let Some(log) = &mut self.git_log {
+            if let Some(log) = &mut self.window.git_log {
                 log.jump = None;
             }
             if self.focused_view().document == document {
-                self.push_jump(self.focused);
-                self.put_log_cursor(self.focused, document, line);
+                self.push_jump(self.window.focused);
+                self.put_log_cursor(self.window.focused, document, line);
             }
             if told {
                 self.clear_message();
             }
         } else if log.done {
             let name = jump.name.clone();
-            if let Some(log) = &mut self.git_log {
+            if let Some(log) = &mut self.window.git_log {
                 log.jump = None;
             }
             self.set_message(format!("{name} is not in the log"));
@@ -953,12 +960,16 @@ impl Editor {
 
     /// When the waiting jump says it is loading.
     pub(crate) fn log_deadline(&self) -> Option<Instant> {
-        let jump = self.git_log.as_ref()?.jump.as_ref()?;
+        let jump = self.window.git_log.as_ref()?.jump.as_ref()?;
         (!jump.told).then(|| jump.since + JUMP_MESSAGE_DELAY)
     }
 
     pub(crate) fn log_tick(&mut self, now: Instant) {
-        if let Some(jump) = self.git_log.as_mut().and_then(|log| log.jump.as_mut())
+        if let Some(jump) = self
+            .window
+            .git_log
+            .as_mut()
+            .and_then(|log| log.jump.as_mut())
             && !jump.told
             && jump.since + JUMP_MESSAGE_DELAY <= now
         {
@@ -971,7 +982,7 @@ impl Editor {
     pub(crate) fn log_key(&mut self, press: &KeyPress) -> Option<Result<(), EditorError>> {
         let esc = press.key
             == glyph_config::Key::new(glyph_config::KeyCode::Esc, glyph_config::Modifiers::NONE);
-        let log = self.git_log.as_mut()?;
+        let log = self.window.git_log.as_mut()?;
         if esc && log.jump.take().is_some() {
             self.set_message("stopped loading");
             return Some(Ok(()));
@@ -982,7 +993,7 @@ impl Editor {
     /// The log document and the primary cursor's line when the focused
     /// view shows the log.
     fn focused_log_line(&self) -> Option<(DocumentId, usize)> {
-        let log = self.git_log.as_ref()?;
+        let log = self.window.git_log.as_ref()?;
         let document = log.document?;
         let view = self.focused_view();
         if view.document != document {
@@ -1000,7 +1011,7 @@ impl Editor {
             self.set_message(NOT_IN_LOG);
             return;
         };
-        let Some(log) = &self.git_log else {
+        let Some(log) = &self.window.git_log else {
             return;
         };
         let (Some(row), Some(repo)) = (log.line(line), log.repo.clone()) else {
@@ -1015,13 +1026,18 @@ impl Editor {
 
     /// The answer to `Request::GitLogShow`: a popup at the subject of the
     /// row still under the cursor.
-    pub fn git_log_details(
+    pub(crate) fn git_log_details_here(
         &mut self,
         load: u64,
         id: &ObjectId,
         result: Result<Details, String>,
     ) -> bool {
-        if self.git_log.as_ref().is_none_or(|log| log.load != load) {
+        if self
+            .window
+            .git_log
+            .as_ref()
+            .is_none_or(|log| log.load != load)
+        {
             return false;
         }
         let details = match result {
@@ -1034,7 +1050,7 @@ impl Editor {
         let Some((document, line)) = self.focused_log_line() else {
             return true;
         };
-        let Some(log) = &self.git_log else {
+        let Some(log) = &self.window.git_log else {
             return true;
         };
         let Some(row) = log.line(line) else {
@@ -1052,7 +1068,7 @@ impl Editor {
             .sum();
         let anchor = self.documents[&document].rope.line_to_char(line) + subject;
         let markup = details_markup(&details);
-        let view = self.focused;
+        let view = self.window.focused;
         self.open_info_popup(view, document, anchor, markup);
         true
     }
@@ -1062,7 +1078,7 @@ impl Editor {
             self.set_message(NOT_IN_LOG);
             return;
         };
-        let Some(log) = &self.git_log else {
+        let Some(log) = &self.window.git_log else {
             return;
         };
         let text = self.documents[&document].rope.slice(..);
@@ -1087,7 +1103,7 @@ impl Editor {
     }
 
     fn toggle_log_order(&mut self) {
-        let Some(log) = &self.git_log else {
+        let Some(log) = &self.window.git_log else {
             self.set_message(NOT_OPEN);
             return;
         };

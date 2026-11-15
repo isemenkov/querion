@@ -65,6 +65,40 @@ impl<W: DisplayAndWindowHandle + Clone + 'static> WindowSurface<W> {
             .create_surface(window.clone())
             .map_err(GpuError::Surface)?;
         let gpu = Gpu::open(instance, Some(&surface), false)?;
+        let this = Self::configured(&gpu, window, surface, size, forced)?;
+        Ok((gpu, this))
+    }
+
+    /// The surface of another window drawn with `gpu`, configured as
+    /// `open` does.
+    ///
+    /// # Errors
+    ///
+    /// The surface cannot be created, or the GPU's adapter cannot draw to
+    /// it.
+    pub fn attach(
+        gpu: &Gpu,
+        window: W,
+        size: (u32, u32),
+        forced: Option<PresentMode>,
+    ) -> Result<Self, GpuError> {
+        let surface = gpu
+            .instance
+            .create_surface(window.clone())
+            .map_err(GpuError::Surface)?;
+        if !gpu.adapter().is_surface_supported(&surface) {
+            return Err(GpuError::SurfaceUnsupported);
+        }
+        Self::configured(gpu, window, surface, size, forced)
+    }
+
+    fn configured(
+        gpu: &Gpu,
+        window: W,
+        surface: Surface<'static>,
+        size: (u32, u32),
+        forced: Option<PresentMode>,
+    ) -> Result<Self, GpuError> {
         let caps = surface.get_capabilities(gpu.adapter());
         let format = caps
             .formats
@@ -101,8 +135,8 @@ impl<W: DisplayAndWindowHandle + Clone + 'static> WindowSurface<W> {
             surface,
             config,
         };
-        this.configure(&gpu);
-        Ok((gpu, this))
+        this.configure(gpu);
+        Ok(this)
     }
 
     #[must_use]

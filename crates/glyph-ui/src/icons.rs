@@ -28,6 +28,8 @@ pub enum Icon {
     Folded,
     /// An explorer entry's git state.
     Git(GitMark),
+    /// Before the window number in the minibuffer of linked windows.
+    Windows,
 }
 
 impl Icon {
@@ -55,7 +57,8 @@ impl Icon {
     }
 
     /// The text mark: `●` for a diagnostic, `[+]`, `[RO]`, the kind's
-    /// two-letter tag, nothing before a project, a git state's letter.
+    /// two-letter tag, nothing before a project or a window number, a git
+    /// state's letter.
     #[must_use]
     pub const fn text(self) -> &'static str {
         match self {
@@ -63,7 +66,7 @@ impl Icon {
             Self::Modified => "[+]",
             Self::ReadOnly => "[RO]",
             Self::Secret => "[hidden]",
-            Self::Project => "",
+            Self::Project | Self::Windows => "",
             Self::Kind(kind) => kind_tag(kind),
             Self::Symbol(kind) => symbol_tag(kind),
             Self::Fold { open: true } => "▾",
@@ -93,6 +96,7 @@ impl Icon {
             Self::Fold { open: false } => "\u{eab6}",
             Self::Folded => "\u{ea7c}",
             Self::Git(mark) => git_glyph(mark),
+            Self::Windows => "\u{eb23}",
             Self::Kind(kind) => match kind {
                 1 => "\u{ea93}",
                 2..=4 => "\u{ea8c}",
@@ -189,6 +193,7 @@ mod tests {
             Icon::Folded,
         ]);
         icons.extend(GIT_MARKS.map(Icon::Git));
+        icons.push(Icon::Windows);
         icons
     }
 
@@ -253,6 +258,8 @@ mod tests {
         assert_eq!(Icon::Modified.show(false), "[+]");
         assert_eq!(Icon::ReadOnly.show(false), "[RO]");
         assert_eq!(Icon::Project.show(false), "");
+        assert_eq!(Icon::Windows.show(false), "");
+        assert_eq!(Icon::Windows.glyph(), '\u{eb23}');
         for kind in 0..=26 {
             assert_eq!(Icon::for_kind(kind).show(false), kind_tag(kind));
         }

@@ -195,7 +195,7 @@ impl Editor {
     ) -> Result<(), String> {
         let source = self.format_source(document, ranges)?;
         self.flush_changes(document);
-        let seq = self.asks.next_seq();
+        let seq = self.asks.next_seq(self.window.id);
         let doc = &self.documents[&document];
         let version = doc.version();
         self.requests.push(Request::Format {
@@ -247,7 +247,7 @@ impl Editor {
     /// The answer to `Request::Format`: `changes` from the text at the
     /// request's version, applied as one undo step while the document is
     /// still there; then a save waiting for it goes out. True when taken.
-    pub fn format_result(
+    pub(crate) fn format_result_here(
         &mut self,
         document: DocumentId,
         seq: u64,

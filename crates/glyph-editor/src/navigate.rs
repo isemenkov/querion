@@ -22,6 +22,7 @@ use crate::popup::ServerFeatures;
 use crate::request::Request;
 use crate::sync;
 use crate::view::ViewId;
+use crate::window::WindowId;
 use crate::workspace_edit::{ActionList, PendingEdit, RenameAsk};
 
 pub(crate) const BUILTIN: [Command; 5] = [
@@ -59,6 +60,10 @@ pub(crate) const BUILTIN: [Command; 5] = [
 
 /// Chars of a line shown in a location row.
 const LINE_TEXT_CHARS: usize = 120;
+
+/// Asks whose window is kept for their answer; older answers act in the
+/// active window.
+const ASKS_REMEMBERED: usize = 256;
 /// Start columns up to this many units are found by walking the line.
 const UNIT_SCAN: usize = 256;
 
@@ -273,6 +278,8 @@ pub(crate) struct Ask {
 #[derive(Debug, Default)]
 pub(crate) struct Asks {
     seq: u64,
+    /// The window each recent ask came from.
+    from: BTreeMap<u64, WindowId>,
     pub(crate) goto: Option<(GotoKind, Ask)>,
     pub(crate) rename: Option<RenameAsk>,
     pub(crate) actions: Option<ActionList>,
@@ -284,9 +291,17 @@ pub(crate) struct Asks {
 }
 
 impl Asks {
-    pub(crate) const fn next_seq(&mut self) -> u64 {
+    pub(crate) fn next_seq(&mut self, window: WindowId) -> u64 {
         self.seq += 1;
+        self.from.insert(self.seq, window);
+        if self.from.len() > ASKS_REMEMBERED {
+            self.from.pop_first();
+        }
         self.seq
+    }
+
+    pub(crate) fn window_of(&self, seq: u64) -> Option<WindowId> {
+        self.from.get(&seq).copied()
     }
 }
 
@@ -338,12 +353,12 @@ impl Editor {
     /// changes sent first.
     pub(crate) fn new_ask(&mut self, document: DocumentId) -> Ask {
         self.flush_changes(document);
-        let seq = self.asks.next_seq();
+        let seq = self.asks.next_seq(self.window.id);
         Ask {
             seq,
             document,
             version: self.focused_document().version(),
-            view: self.focused,
+            view: self.window.focused,
             range: self.focused_view().selection().primary(),
         }
     }
@@ -358,7 +373,7 @@ impl Editor {
     /// Whether the user is still where `ask` was made.
     pub(crate) fn still_at(&self, ask: &Ask) -> bool {
         self.is_current(ask.document, ask.version)
-            && self.focused == ask.view
+            && self.window.focused == ask.view
             && self.focused_view().document() == ask.document
             && self.focused_view().selection().primary() == ask.range
     }
@@ -390,7 +405,11 @@ impl Editor {
     /// The answer to `Request::Goto`: one place is gone to, several (and
     /// references always) open a picker. Dropped unless it is the latest
     /// asked and the user stayed where it was asked. True when taken.
-    pub fn goto_result(&mut self, seq: u64, result: Result<Vec<Location>, String>) -> bool {
+    pub(crate) fn goto_result_here(
+        &mut self,
+        seq: u64,
+        result: Result<Vec<Location>, String>,
+    ) -> bool {
         let Some((kind, ask)) = self.asks.goto.take_if(|(_, ask)| ask.seq == seq) else {
             return false;
         };
@@ -409,11 +428,11 @@ impl Editor {
             [] => self.set_message(format!("no {} found", kind.feature())),
             [one] if kind != GotoKind::References => {
                 let spot = self.location_spot(one);
-                self.push_jump(self.focused);
+                self.push_jump(self.window.focused);
                 if let Err(err) = self.go_to_spot(spot) {
                     self.set_message(err.to_string());
                 }
-                self.scroll_to_cursor(self.focused);
+                self.scroll_to_cursor(self.window.focused);
             }
             _ => {
                 let items = locations

@@ -26,6 +26,7 @@ use crate::register::DEFAULT_REGISTER;
 use crate::request::{Place, Request};
 use crate::rows::Top;
 use crate::view::{View, ViewId};
+use crate::window::WindowState;
 
 /// The `version` both files are written with and the only one read.
 pub const SESSION_VERSION: u32 = 1;
@@ -72,7 +73,7 @@ impl Versioned {
     }
 }
 
-/// One project's views as they were left.
+/// One project's windows as they were left, and its marks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Workspace {
@@ -80,10 +81,21 @@ pub struct Workspace {
     /// The project root the workspace belongs to.
     #[serde(with = "path_text::serde")]
     pub root: PathBuf,
+    /// In the order they were opened; at least one.
+    pub windows: Vec<SavedWindow>,
+    /// The index of the window commands acted in.
+    #[serde(default)]
+    pub active: usize,
+    pub marks: BTreeMap<char, SavedSpot>,
+}
+
+/// One window's views and docks as they were left.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct SavedWindow {
     pub layout: SavedLayout,
     /// The focused view's index in leaf order.
     pub focused: usize,
-    pub marks: BTreeMap<char, SavedSpot>,
     #[serde(default)]
     pub docks: SavedDocks,
     /// The panel that had the keys, if one did.
@@ -394,6 +406,24 @@ fn shape_of(saved: SavedLayout, leaf: &mut impl FnMut(SavedView) -> ViewId) -> S
     }
 }
 
+fn saved_docks(window: &WindowState) -> SavedDocks {
+    let saved = |side: DockSide| {
+        let dock = window.docks.get(side);
+        let kind = |id: &PanelId| window.panels.get(id).map(|p| p.kind().name().to_owned());
+        SavedDock {
+            open: dock.is_open(),
+            size: Some(dock.size()),
+            active: dock.active().as_ref().and_then(kind),
+            panels: dock.panels().iter().filter_map(kind).collect(),
+        }
+    };
+    SavedDocks {
+        left: saved(DockSide::Left),
+        right: saved(DockSide::Right),
+        bottom: saved(DockSide::Bottom),
+    }
+}
+
 fn closed_spot(saved: SavedSpot) -> Spot {
     Spot {
         selection: saved.selection.selection(),
@@ -458,17 +488,51 @@ impl Editor {
         self.pickers.frecency.seed(history.frecency);
     }
 
-    /// The workspace to keep: the layout with every view on a document
-    /// with a path, as if the others were closed; their selections, top
-    /// lines and jump lists; the marks. Spots on documents without a path
-    /// are left out. A view still waiting for a restored file is kept as
-    /// it was saved. `None` when no view is left.
+    /// The workspace to keep: each window's layout with every view on a
+    /// document with a path, as if the others were closed; their
+    /// selections, top lines and jump lists; the docks; the marks. Spots
+    /// on documents without a path are left out. A view still waiting for
+    /// a restored file is kept as it was saved. A window without such a
+    /// view is left out; `None` when none is left.
     #[must_use]
     pub fn session(&self) -> Option<Workspace> {
-        let mut layout = self.layout.clone();
+        let mut windows = Vec::new();
+        let mut active = 0;
+        for id in self.windows() {
+            let window = self.all_windows().find(|window| window.id == id)?;
+            if let Some(saved) = self.saved_window(window) {
+                if id == self.window.id {
+                    active = windows.len();
+                }
+                windows.push(saved);
+            }
+        }
+        if windows.is_empty() {
+            return None;
+        }
+        let marks = self
+            .marks
+            .iter()
+            .filter_map(|(name, spot)| Some((name, self.saved_spot(spot)?)))
+            .collect();
+        Some(Workspace {
+            version: SESSION_VERSION,
+            root: self.project_root.clone(),
+            windows,
+            active,
+            marks,
+        })
+    }
+
+    fn saved_window(&self, window: &WindowState) -> Option<SavedWindow> {
+        let mut layout = window.layout.clone();
         let mut views = BTreeMap::new();
-        for (&id, view) in &self.views {
-            match self.saved_view(id, view) {
+        for id in window.layout.leaves() {
+            match self
+                .views
+                .get(&id)
+                .and_then(|view| self.saved_view(id, view))
+            {
                 Some(saved) => {
                     views.insert(id, saved);
                 }
@@ -480,7 +544,7 @@ impl Editor {
         let focused = layout
             .leaves()
             .iter()
-            .position(|&id| id == self.focused)
+            .position(|&id| id == window.focused)
             .unwrap_or(0);
         let mut saved = |id: ViewId| {
             views.remove(&id).unwrap_or_else(|| SavedView {
@@ -491,43 +555,17 @@ impl Editor {
                 jump_position: 0,
             })
         };
-        let marks = self
-            .marks
-            .iter()
-            .filter_map(|(name, spot)| Some((name, self.saved_spot(spot)?)))
-            .collect();
-        Some(Workspace {
-            version: SESSION_VERSION,
-            root: self.project_root.clone(),
+        Some(SavedWindow {
             layout: saved_layout(layout.shape(), &mut saved),
             focused,
-            marks,
-            docks: self.saved_docks(),
-            focus_panel: self
+            docks: saved_docks(window),
+            focus_panel: window
                 .panel_focus
-                .and_then(|id| self.panels.get(&id))
+                .and_then(|id| window.panels.get(&id))
                 .map(|panel| SavedPanel {
                     kind: panel.kind().name().to_owned(),
                 }),
         })
-    }
-
-    fn saved_docks(&self) -> SavedDocks {
-        let saved = |side: DockSide| {
-            let dock = self.docks.get(side);
-            let kind = |id: &PanelId| self.panels.get(id).map(|p| p.kind().name().to_owned());
-            SavedDock {
-                open: dock.is_open(),
-                size: Some(dock.size()),
-                active: dock.active().as_ref().and_then(kind),
-                panels: dock.panels().iter().filter_map(kind).collect(),
-            }
-        };
-        SavedDocks {
-            left: saved(DockSide::Left),
-            right: saved(DockSide::Right),
-            bottom: saved(DockSide::Bottom),
-        }
     }
 
     /// The docks as saved: open, sizes and the panel shown where that
@@ -540,7 +578,7 @@ impl Editor {
             (DockSide::Bottom, &docks.bottom),
         ] {
             if let Some(size) = saved.size {
-                self.docks.resize(side, size);
+                self.window.docks.resize(side, size);
             }
             let active = saved
                 .active
@@ -548,8 +586,8 @@ impl Editor {
                 .and_then(PanelKind::named)
                 .and_then(|kind| self.panel_of(kind))
                 .map(Panel::id)
-                .filter(|&id| self.docks.side_of(id) == Some(side));
-            let dock = self.docks.get_mut(side);
+                .filter(|&id| self.window.docks.side_of(id) == Some(side));
+            let dock = self.window.docks.get_mut(side);
             dock.open = saved.open;
             if active.is_some() {
                 dock.active = active;
@@ -560,8 +598,8 @@ impl Editor {
             .and_then(|kind| self.panel_of(kind))
             .map(Panel::id);
         if let Some(id) = panel
-            && let Some(side) = self.docks.side_of(id)
-            && self.docks.get(side).is_open()
+            && let Some(side) = self.window.docks.side_of(id)
+            && self.window.docks.get(side).is_open()
         {
             self.focus_panel(id);
         }
@@ -618,57 +656,86 @@ impl Editor {
         }
     }
 
-    /// Rebuilds `workspace` in a fresh editor: its layout with every view
-    /// on the focused view's empty scratch document, the saved view
-    /// focused, jump lists and marks as spots in closed documents; then
-    /// one `Request::Open` with `Place::Restored` per path. When every file
-    /// fails to open, the last view shows the dashboard over an empty
-    /// scratch. Nothing changes for a workspace without views.
+    /// Rebuilds `workspace` in a fresh editor: each window's layout with
+    /// every view on the focused view's empty scratch document, the saved
+    /// view focused, jump lists and marks as spots in closed documents,
+    /// the saved window active; then one `Request::Open` with
+    /// `Place::Restored` per path. When every file fails to open, the last
+    /// view of a window shows the dashboard over an empty scratch. Nothing
+    /// changes for a workspace without views.
     pub fn restore_session(&mut self, workspace: Workspace) {
         let scratch = self.focused_view().document;
-        let mut leaves = Vec::new();
-        let mut next_view = self.next_view;
-        let shape = shape_of(workspace.layout, &mut |saved| {
-            let id = ViewId(next_view);
-            next_view += 1;
-            leaves.push((id, saved));
-            id
-        });
-        let Some(layout) = Layout::from_shape(shape) else {
-            return;
-        };
-        self.next_view = next_view;
-        self.views.clear();
-        self.pending_jump = None;
         let mut restoring = Restoring {
             scratch: Some(scratch),
             ..Restoring::default()
         };
-        for (id, saved) in leaves {
-            let entries = saved.jumps.into_iter().map(closed_spot).collect();
-            let view = View {
-                jumps: JumpList::from_entries(entries, saved.jump_position),
-                ..View::new(scratch)
-            };
-            self.views.insert(id, view);
-            restoring
-                .waiting
-                .entry(saved.path)
-                .or_default()
-                .push(Waiting {
-                    view: id,
-                    selection: saved.selection.selection(),
-                    top: saved.top,
-                });
+        let mut shapes = Vec::new();
+        let mut next_view = self.next_view;
+        for saved in workspace.windows {
+            let mut leaves = Vec::new();
+            let shape = shape_of(saved.layout, &mut |view| {
+                let id = ViewId(next_view);
+                next_view += 1;
+                leaves.push((id, view));
+                id
+            });
+            if let Some(layout) = Layout::from_shape(shape) {
+                shapes.push((
+                    layout,
+                    leaves,
+                    saved.focused,
+                    saved.docks,
+                    saved.focus_panel,
+                ));
+            }
         }
-        let order = layout.leaves();
-        self.focused = order.get(workspace.focused).copied().unwrap_or(order[0]);
-        self.layout = layout;
-        self.stamp_focus();
+        if shapes.is_empty() {
+            return;
+        }
+        self.next_view = next_view;
+        self.views.clear();
+        self.window.pending_jump = None;
+        let mut ids = Vec::new();
+        for (n, (layout, leaves, focused, docks, panel)) in shapes.into_iter().enumerate() {
+            for (id, saved) in leaves {
+                let entries = saved.jumps.into_iter().map(closed_spot).collect();
+                let view = View {
+                    jumps: JumpList::from_entries(entries, saved.jump_position),
+                    ..View::new(scratch)
+                };
+                self.views.insert(id, view);
+                restoring
+                    .waiting
+                    .entry(saved.path)
+                    .or_default()
+                    .push(Waiting {
+                        view: id,
+                        selection: saved.selection.selection(),
+                        top: saved.top,
+                    });
+            }
+            let order = layout.leaves();
+            let focus = order.get(focused).copied().unwrap_or(order[0]);
+            let window = if n == 0 {
+                self.window.id
+            } else {
+                self.add_window(focus)
+            };
+            ids.push(window);
+            self.in_window(window, |editor| {
+                editor.window.focused = focus;
+                editor.window.layout = layout;
+                editor.stamp_focus();
+                editor.restore_docks(&docks, panel.as_ref());
+            });
+        }
+        if let Some(&active) = ids.get(workspace.active) {
+            self.show_window(active).ok();
+            self.typing = active;
+        }
         for (name, spot) in workspace.marks {
             self.marks.set(name, closed_spot(spot)).ok();
         }
-        self.restore_docks(&workspace.docks, workspace.focus_panel.as_ref());
         for path in restoring.waiting.keys() {
             self.requests.push(Request::Open {
                 path: path.clone(),
@@ -706,12 +773,13 @@ impl Editor {
         {
             if let Some(v) = self.views.get_mut(&view) {
                 v.document = id;
-                v.selection = jump::fit(text, &selection, self.mode);
+                v.selection = jump::fit(text, &selection, self.window.mode);
                 v.top = Top::line(top.min(last));
             }
         }
-        let focused = self.focused;
+        let focused = self.window.focused;
         if let Some(pending) = self
+            .window
             .pending_jump
             .take_if(|pending| pending.path == path && pending.view == focused)
         {
@@ -739,23 +807,30 @@ impl Editor {
             return;
         };
         self.restoring.failed += 1;
-        self.pending_jump.take_if(|pending| pending.path == path);
-        let mut dashboard = false;
+        for window in self.all_windows_mut() {
+            window.pending_jump.take_if(|pending| pending.path == path);
+        }
+        let mut dashboards = Vec::new();
         for Waiting { view, .. } in waiting {
-            if !self.views.contains_key(&view) {
+            let Some(window) = self.window_of_view(view) else {
                 continue;
+            };
+            let emptied = self.in_window(window, |editor| {
+                if editor.window_view_count() > 1 {
+                    editor.remove_view(view);
+                    return false;
+                }
+                let document = editor.open_document(Rope::new(), None);
+                editor.show_restored(document);
+                true
+            });
+            if emptied == Some(true) {
+                dashboards.push(window);
             }
-            if self.views.len() > 1 {
-                self.remove_view(view);
-                continue;
-            }
-            let document = self.open_document(Rope::new(), None);
-            self.show_restored(document);
-            dashboard = true;
         }
         self.restore_answered();
-        if dashboard {
-            self.show_dashboard();
+        for window in dashboards {
+            self.in_window(window, Self::show_dashboard);
         }
     }
 
@@ -840,9 +915,7 @@ mod tests {
             jumps: vec![spot.clone()],
             jump_position: 1,
         };
-        Workspace {
-            version: SESSION_VERSION,
-            root: PathBuf::from("/p"),
+        let window = SavedWindow {
             layout: SavedLayout::Split {
                 axis: SavedAxis::Vertical,
                 children: vec![
@@ -857,7 +930,6 @@ mod tests {
                 ],
             },
             focused: 2,
-            marks: BTreeMap::from([('a', spot)]),
             docks: SavedDocks {
                 left: SavedDock::default(),
                 right: SavedDock {
@@ -871,6 +943,21 @@ mod tests {
             focus_panel: Some(SavedPanel {
                 kind: "problems".to_owned(),
             }),
+        };
+        Workspace {
+            version: SESSION_VERSION,
+            root: PathBuf::from("/p"),
+            windows: vec![
+                window,
+                SavedWindow {
+                    layout: SavedLayout::View(view("/p/b.rs")),
+                    focused: 0,
+                    docks: SavedDocks::default(),
+                    focus_panel: None,
+                },
+            ],
+            active: 1,
+            marks: BTreeMap::from([('a', spot)]),
         }
     }
 

@@ -190,7 +190,7 @@ impl Editor {
     /// with the server's placeholder, the text of its range or the word
     /// under the cursor. Dropped as `goto_result` drops answers. True
     /// when taken.
-    pub fn prepare_rename_result(
+    pub(crate) fn prepare_rename_result_here(
         &mut self,
         seq: u64,
         result: Result<Option<Prepared>, String>,
@@ -259,7 +259,7 @@ impl Editor {
 
     /// The answer to `Request::Rename`: the edit is applied unless the
     /// document changed since. True when taken.
-    pub fn rename_result(
+    pub(crate) fn rename_result_here(
         &mut self,
         seq: u64,
         result: Result<Option<WorkspaceEdit>, String>,
@@ -314,7 +314,7 @@ impl Editor {
     /// The answer to `Request::CodeActions`: a picker of the actions,
     /// the preferred ones first. Dropped as `goto_result` drops answers.
     /// True when taken.
-    pub fn code_actions_result(
+    pub(crate) fn code_actions_result_here(
         &mut self,
         seq: u64,
         result: Result<Vec<ActionRow>, String>,
@@ -669,7 +669,7 @@ impl Editor {
         now: Instant,
     ) -> Result<(), EditorError> {
         let view: Option<ViewId> = if self.focused_view().document() == document {
-            Some(self.focused)
+            Some(self.window.focused)
         } else {
             self.views
                 .iter()

@@ -44,7 +44,7 @@ pub(crate) enum Placement {
     Replace,
 }
 
-const BUILTIN: [Command; 53] = [
+const BUILTIN: [Command; 54] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -331,6 +331,12 @@ const BUILTIN: [Command; 53] = [
         name: "wonly",
         doc: "Close every other view.",
         run: wonly,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "new_window",
+        doc: "Open another window on this project, showing the same documents.",
+        run: new_window,
         scope: Scope::Global,
     },
     Command {
@@ -1294,6 +1300,12 @@ fn wclose(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 #[allow(clippy::unnecessary_wraps)]
 fn wonly(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().close_other_views();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn new_window(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().new_window();
     Ok(())
 }
 

@@ -12,6 +12,7 @@ use crate::document::DocumentId;
 use crate::editor::Editor;
 use crate::prompt::{Prompt, PromptKind};
 use crate::request::{Place, Request};
+use crate::window::WindowId;
 use crate::workspace_edit::WorkspaceEdit;
 
 /// The most bytes one name may have.
@@ -298,6 +299,8 @@ pub(crate) struct FileOps {
     next: u64,
     running: Option<Batch>,
     asked: Option<Asked>,
+    /// The window the running batch was started in.
+    window: Option<WindowId>,
 }
 
 /// What the open documents did when a batch ended, for the binary's
@@ -330,13 +333,22 @@ impl Editor {
     /// The question waiting for `y` in the explorer's hint row.
     #[must_use]
     pub fn file_question(&self) -> Option<&str> {
-        self.explorer
+        self.window
+            .explorer
             .as_ref()
             .and_then(|explorer| explorer.question())
     }
 
     /// Starts a batch: its directory targets looked up, then the servers
     /// asked about renames, then the operations. One batch at a time.
+    /// The window the running batch was started in, while it is open.
+    fn file_ops_window(&self) -> WindowId {
+        self.file_ops
+            .window
+            .filter(|id| self.window_number(*id).is_some())
+            .unwrap_or(self.window.id)
+    }
+
     pub(crate) fn start_file_ops(&mut self, plan: Plan) {
         if plan.ops.is_empty() {
             return;
@@ -350,6 +362,7 @@ impl Editor {
             return;
         }
         self.file_ops.next += 1;
+        self.file_ops.window = Some(self.window.id);
         let batch = Batch {
             id: self.file_ops.next,
             ops: plan.ops,
@@ -374,6 +387,11 @@ impl Editor {
     /// The batch's operations with each directory target of a `:`
     /// command taken as the place inside it.
     pub fn file_ops_resolved(&mut self, op: u64, ops: Vec<FileOp>) {
+        let id = self.file_ops_window();
+        self.in_window(id, |editor| editor.file_ops_resolved_here(op, ops));
+    }
+
+    fn file_ops_resolved_here(&mut self, op: u64, ops: Vec<FileOp>) {
         let Some(batch) = self
             .file_ops
             .running
@@ -413,6 +431,11 @@ impl Editor {
     /// The servers' edits for the renames of batch `op`, applied before
     /// the files move; empty when no server answered in time.
     pub fn will_rename_result(&mut self, op: u64, edits: Vec<WorkspaceEdit>) {
+        let id = self.file_ops_window();
+        self.in_window(id, |editor| editor.will_rename_result_here(op, edits));
+    }
+
+    fn will_rename_result_here(&mut self, op: u64, edits: Vec<WorkspaceEdit>) {
         let Some(batch) = self
             .file_ops
             .running
@@ -463,6 +486,12 @@ impl Editor {
     /// again and the message says what was done. A batch stopped where no
     /// trash takes an entry asks to delete it for good.
     pub fn file_ops_done(&mut self, op: u64, outcome: FileOpsOutcome) -> Followed {
+        let id = self.file_ops_window();
+        self.in_window(id, |editor| editor.file_ops_done_here(op, outcome))
+            .unwrap_or_default()
+    }
+
+    fn file_ops_done_here(&mut self, op: u64, outcome: FileOpsOutcome) -> Followed {
         let Some(batch) = self.file_ops.running.take_if(|batch| batch.id == op) else {
             return Followed::default();
         };
@@ -520,12 +549,21 @@ impl Editor {
     }
 
     fn after_file_ops(&mut self, batch: &Batch, outcome: &FileOpsOutcome) {
+        let here = self.window.id;
+        for id in self.windows() {
+            if id != here {
+                self.in_window(id, |editor| {
+                    editor.refresh_explorer_here();
+                    editor.refresh_explorer_git_here();
+                });
+            }
+        }
         let select = batch
             .select
             .clone()
             .filter(|_| outcome.failed.is_none())
             .or_else(|| outcome.done.last().map(|op| op.target().to_path_buf()));
-        let Some(explorer) = &mut self.explorer else {
+        let Some(explorer) = &mut self.window.explorer else {
             return;
         };
         if explorer.deep() {
@@ -637,8 +675,8 @@ impl Editor {
     }
 
     fn ask_file_question(&mut self, batch: Batch, question: String) {
-        let explorer = self.explorer.is_some();
-        match &mut self.explorer {
+        let explorer = self.window.explorer.is_some();
+        match &mut self.window.explorer {
             Some(open) => open.set_question(Some(question)),
             None => self.open_prompt(Prompt::new(PromptKind::FileQuestion, question)),
         }
@@ -652,7 +690,7 @@ impl Editor {
             return;
         };
         if asked.explorer
-            && let Some(explorer) = &mut self.explorer
+            && let Some(explorer) = &mut self.window.explorer
         {
             explorer.set_question(None);
         }

@@ -40,7 +40,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 29] = [
+const TYPED: [TypedCommand; 30] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -96,9 +96,18 @@ const TYPED: [TypedCommand; 29] = [
         run: hsplit,
     },
     TypedCommand {
+        name: "new-window",
+        aliases: &[],
+        doc: "Open another window on this project, showing the same documents.",
+        args: ArgKind::None,
+        bang: false,
+        delimited: false,
+        run: new_window,
+    },
+    TypedCommand {
         name: "quit",
         aliases: &["q"],
-        doc: "Close the view; on the last one quit, asking first when documents are unsaved; ! quits without asking.",
+        doc: "Close the view; on a window's last one close the window while others are open, else quit, asking first when documents are unsaved; ! quits without asking.",
         args: ArgKind::None,
         bang: true,
         delimited: false,
@@ -116,7 +125,7 @@ const TYPED: [TypedCommand; 29] = [
     TypedCommand {
         name: "write-quit",
         aliases: &["wq"],
-        doc: "Save the document, then close the view or, on the last one, quit; ! saves over a changed file and quits whatever is unsaved.",
+        doc: "Save the document, then close the view, on a window's last one the window while others are open, else quit; ! saves over a changed file and quits whatever is unsaved.",
         args: ArgKind::None,
         bang: true,
         delimited: false,
@@ -392,6 +401,12 @@ fn open(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     }
 }
 
+#[allow(clippy::unnecessary_wraps)]
+fn new_window(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().new_window();
+    Ok(())
+}
+
 fn vsplit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     split(ctx, line, Axis::Vertical)
 }
@@ -440,9 +455,8 @@ fn picker_resume(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> 
 
 /// Closes the focused view while there are others; quits on the last.
 fn quit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
-    if ctx.editor().views().nth(1).is_some() {
-        let view = ctx.editor().focused();
-        return ctx.editor_mut().close_view(view);
+    if ctx.editor_mut().close_focused_or_window()? {
+        return Ok(());
     }
     quit_all(ctx, line)
 }
@@ -459,9 +473,8 @@ fn quit_all(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
 
 fn write_quit(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
     ctx.save(None, line.bang)?;
-    if ctx.editor().views().nth(1).is_some() {
-        let view = ctx.editor().focused();
-        return ctx.editor_mut().close_view(view);
+    if ctx.editor_mut().close_focused_or_window()? {
+        return Ok(());
     }
     ctx.editor_mut().quit_after_saves(line.bang);
     Ok(())

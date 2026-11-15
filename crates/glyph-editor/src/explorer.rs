@@ -302,7 +302,7 @@ pub struct Explorer {
     filter: Option<LineInput>,
     mode: ExplorerMode,
     /// The id of the deep search's `Request::ListFiles` while it shows.
-    deep: Option<PickerId>,
+    pub(crate) deep: Option<PickerId>,
     ranked: Option<(u64, Ranked)>,
     generation: u64,
     asked: u64,
@@ -975,6 +975,10 @@ impl Explorer {
         true
     }
 
+    pub(crate) fn ask_again(&mut self) {
+        self.asked = self.asked.min(self.shown_generation());
+    }
+
     fn wanted_ranking(&mut self) -> Option<(u64, String)> {
         if self.query().is_empty() || self.asked >= self.generation {
             return None;
@@ -1237,10 +1241,9 @@ pub(crate) struct Taken {
 }
 
 /// What the explorer keeps between openings in this run.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct ExplorerState {
     hidden: bool,
-    taken: Option<Taken>,
     /// Per project root, the directory left last and the row selected.
     last: HashMap<PathBuf, (PathBuf, Option<PathBuf>)>,
 }
@@ -1249,8 +1252,7 @@ impl Editor {
     /// The entries taken for a paste and whether they are copied.
     #[must_use]
     pub fn explorer_taken(&self) -> Option<(usize, bool)> {
-        self.explorer_state
-            .taken
+        self.explorer_taken
             .as_ref()
             .map(|taken| (taken.paths.len(), taken.copy))
     }
@@ -1258,26 +1260,33 @@ impl Editor {
     /// The explorer drawn over the panes, if one is open.
     #[must_use]
     pub const fn explorer(&self) -> Option<&Explorer> {
-        self.explorer.as_ref()
+        self.window.explorer.as_ref()
     }
 
     /// The id of the open picker or explorer.
     #[must_use]
     pub fn overlay_id(&self) -> Option<PickerId> {
-        self.picker
+        self.window
+            .picker
             .as_ref()
             .map(crate::picker::Picker::id)
-            .or_else(|| self.explorer.as_ref().map(Explorer::id))
+            .or_else(|| self.window.explorer.as_ref().map(Explorer::id))
     }
 
     /// The id whose `Request::ListFiles` is still wanted: the open
     /// picker's or the explorer's deep search.
     #[must_use]
     pub fn listing_id(&self) -> Option<PickerId> {
-        self.picker
+        self.window
+            .picker
             .as_ref()
             .map(crate::picker::Picker::id)
-            .or_else(|| self.explorer.as_ref().and_then(|explorer| explorer.deep))
+            .or_else(|| {
+                self.window
+                    .explorer
+                    .as_ref()
+                    .and_then(|explorer| explorer.deep)
+            })
     }
 
     fn next_id(&mut self) -> PickerId {
@@ -1289,28 +1298,33 @@ impl Editor {
     /// Opens the explorer on `dir` in place of any prompt or picker, `keep`
     /// selected once listed; nothing in insert mode.
     fn open_explorer(&mut self, dir: PathBuf, keep: Option<PathBuf>) {
-        if self.mode == Mode::Insert {
+        if self.window.mode == Mode::Insert {
             return;
         }
-        if self.prompt.is_some() {
+        if self.window.prompt.is_some() {
             self.displace_question();
-            self.prompt = None;
+            self.window.prompt = None;
             self.end_preview();
         }
-        if self.picker.is_some() {
+        if self.window.picker.is_some() {
             self.take_picker();
         }
-        self.explorer = None;
+        self.window.explorer = None;
         let id = self.next_id();
-        let mut explorer = Explorer::new(id, dir, self.explorer_state.hidden, self.picker_height);
+        let mut explorer = Explorer::new(
+            id,
+            dir,
+            self.window.explorer_state.hidden,
+            self.window.picker_height,
+        );
         explorer.keep = keep;
         let request = explorer.list();
         let git = explorer.read_git();
-        self.explorer = Some(explorer);
+        self.window.explorer = Some(explorer);
         self.requests.push(request);
         self.requests.push(git);
-        self.message = None;
-        self.pending.clear();
+        self.window.message = None;
+        self.window.pending.clear();
     }
 
     /// `file_explorer_in_current_buffer_directory`: the focused document's directory, its row on the
@@ -1325,6 +1339,7 @@ impl Editor {
     pub(crate) fn explorer_root(&mut self) {
         let root = self.project_root.clone();
         let (dir, keep) = self
+            .window
             .explorer_state
             .last
             .get(&root)
@@ -1348,18 +1363,19 @@ impl Editor {
     }
 
     fn take_explorer(&mut self) {
-        let Some(explorer) = self.explorer.take() else {
+        let Some(explorer) = self.window.explorer.take() else {
             return;
         };
         self.forget_previews();
-        self.explorer_state.hidden = explorer.hidden;
+        self.window.explorer_state.hidden = explorer.hidden;
         let selected = if explorer.deep() {
             None
         } else {
             explorer.selected_path().map(|(path, _)| path.to_path_buf())
         };
         if explorer.dir.starts_with(&self.project_root) {
-            self.explorer_state
+            self.window
+                .explorer_state
                 .last
                 .insert(self.project_root.clone(), (explorer.dir, selected));
         }
@@ -1374,7 +1390,11 @@ impl Editor {
     /// selection on its path; the previews are read again. Nothing in a
     /// deep search.
     pub fn refresh_explorer(&mut self) {
-        let Some(explorer) = &mut self.explorer else {
+        self.in_every_window(Self::refresh_explorer_here);
+    }
+
+    pub(crate) fn refresh_explorer_here(&mut self) {
+        let Some(explorer) = &mut self.window.explorer else {
             return;
         };
         if explorer.deep() {
@@ -1387,17 +1407,20 @@ impl Editor {
 
     /// Lists the directory again when `path` is in it or below it.
     pub(crate) fn refresh_explorer_for(&mut self, path: &Path) {
-        if self
-            .explorer
-            .as_ref()
-            .is_some_and(|explorer| path.starts_with(&explorer.dir))
-        {
-            self.refresh_explorer();
-        }
+        self.in_every_window(|editor| {
+            if editor
+                .window
+                .explorer
+                .as_ref()
+                .is_some_and(|explorer| path.starts_with(&explorer.dir))
+            {
+                editor.refresh_explorer_here();
+            }
+        });
     }
 
     fn explorer_enter(&mut self, dir: PathBuf, keep: Option<PathBuf>) {
-        let Some(explorer) = &mut self.explorer else {
+        let Some(explorer) = &mut self.window.explorer else {
             return;
         };
         explorer.reset(dir, keep);
@@ -1412,7 +1435,11 @@ impl Editor {
 
     /// Reads the git state of the explorer's rows again.
     pub fn refresh_explorer_git(&mut self) {
-        if let Some(explorer) = &mut self.explorer {
+        self.in_every_window(Self::refresh_explorer_git_here);
+    }
+
+    pub(crate) fn refresh_explorer_git_here(&mut self) {
+        if let Some(explorer) = &mut self.window.explorer {
             let request = explorer.read_git();
             self.requests.push(request);
         }
@@ -1421,34 +1448,35 @@ impl Editor {
     /// Reads the explorer's git state again when `path` can be in its
     /// repository.
     pub(crate) fn refresh_explorer_git_for(&mut self, path: &Path) {
-        let Some(explorer) = &self.explorer else {
-            return;
-        };
-        if explorer
-            .git
-            .as_ref()
-            .is_none_or(|git| path.starts_with(git.root()))
-        {
-            self.refresh_explorer_git();
-        }
+        self.in_every_window(|editor| {
+            let covers = editor.window.explorer.as_ref().is_some_and(|explorer| {
+                explorer
+                    .git
+                    .as_ref()
+                    .is_none_or(|git| path.starts_with(git.root()))
+            });
+            if covers {
+                editor.refresh_explorer_git_here();
+            }
+        });
     }
 
     /// The repository whose git state the explorer shows.
     #[must_use]
     pub fn explorer_repo(&self) -> Option<&Repo> {
-        Some(self.explorer.as_ref()?.git.as_ref()?.repo())
+        Some(self.window.explorer.as_ref()?.git.as_ref()?.repo())
     }
 
     /// The answer to `Request::ExplorerGitStatus`: the repository and its
     /// status, `None` outside one or when it could not be read. Dropped
     /// unless it is the open explorer's newest read. True when taken.
-    pub fn explorer_git_status(
+    pub(crate) fn explorer_git_status_here(
         &mut self,
         explorer: PickerId,
         generation: u64,
         status: Option<(Repo, glyph_git::Status)>,
     ) -> bool {
-        let Some(open) = &mut self.explorer else {
+        let Some(open) = &mut self.window.explorer else {
             return false;
         };
         if open.id != explorer || open.git_read != generation {
@@ -1492,7 +1520,7 @@ impl Editor {
     }
 
     fn explorer_git_mark(&self, path: &Path) -> Option<GitMark> {
-        self.explorer.as_ref()?.git_mark(path)
+        self.window.explorer.as_ref()?.git_mark(path)
     }
 
     fn entry_items(&self, dir: &Path, entries: Vec<DirEntry>) -> (Vec<Item>, Vec<bool>) {
@@ -1529,14 +1557,14 @@ impl Editor {
     /// Entries listed for `Request::ListDir`, in their order, added to the
     /// open explorer's rows when they are its newest listing; `done` once
     /// the listing ended. True when taken.
-    pub fn explorer_listed(
+    pub(crate) fn explorer_listed_here(
         &mut self,
         explorer: PickerId,
         generation: u64,
         entries: Vec<DirEntry>,
         done: bool,
     ) -> bool {
-        let Some(open) = &self.explorer else {
+        let Some(open) = &self.window.explorer else {
             return false;
         };
         if open.id != explorer || open.listed != generation || open.deep() {
@@ -1544,7 +1572,7 @@ impl Editor {
         }
         let dir = open.dir.clone();
         let (items, dirs) = self.entry_items(&dir, entries);
-        if let Some(open) = &mut self.explorer {
+        if let Some(open) = &mut self.window.explorer {
             open.append(items, dirs, done);
         }
         true
@@ -1552,13 +1580,13 @@ impl Editor {
 
     /// The directory of `Request::ListDir` could not be read. True when
     /// taken.
-    pub fn explorer_list_failed(
+    pub(crate) fn explorer_list_failed_here(
         &mut self,
         explorer: PickerId,
         generation: u64,
         message: &str,
     ) -> bool {
-        let Some(open) = &mut self.explorer else {
+        let Some(open) = &mut self.window.explorer else {
             return false;
         };
         if open.id != explorer || open.listed != generation || open.deep() {
@@ -1572,7 +1600,7 @@ impl Editor {
     /// Files listed for the deep search's `Request::ListFiles`, relative
     /// to the directory. True when taken.
     pub(crate) fn explorer_files(&mut self, id: PickerId, labels: Vec<String>, done: bool) -> bool {
-        let Some(open) = &self.explorer else {
+        let Some(open) = &self.window.explorer else {
             return false;
         };
         if open.deep != Some(id) {
@@ -1601,7 +1629,7 @@ impl Editor {
                 )
             })
             .collect();
-        if let Some(open) = &mut self.explorer {
+        if let Some(open) = &mut self.window.explorer {
             open.append(items, dirs, done);
         }
         true
@@ -1609,7 +1637,7 @@ impl Editor {
 
     /// The deep search's listing failed; what it listed stays.
     pub(crate) fn explorer_files_failed(&mut self, id: PickerId, message: &str) -> bool {
-        let Some(open) = &mut self.explorer else {
+        let Some(open) = &mut self.window.explorer else {
             return false;
         };
         if open.deep != Some(id) {
@@ -1626,14 +1654,14 @@ impl Editor {
         generation: u64,
         ranked: Ranked,
     ) -> bool {
-        match &mut self.explorer {
+        match &mut self.window.explorer {
             Some(open) if open.id == explorer => open.take_ranking(generation, ranked),
             _ => false,
         }
     }
 
     pub(crate) fn queue_explorer_ranking(&mut self) {
-        let Some(explorer) = &mut self.explorer else {
+        let Some(explorer) = &mut self.window.explorer else {
             return;
         };
         if let Some((generation, query)) = explorer.wanted_ranking() {
@@ -1655,7 +1683,7 @@ impl Editor {
 
     fn toggle_deep(&mut self) {
         let id = self.next_id();
-        let Some(explorer) = &mut self.explorer else {
+        let Some(explorer) = &mut self.window.explorer else {
             return;
         };
         if explorer.deep.is_some() {
@@ -1685,7 +1713,7 @@ impl Editor {
 
     /// A key while the explorer is open; the keymap is not used.
     pub(crate) fn explorer_key(&mut self, press: &KeyPress) -> Result<(), EditorError> {
-        let Some(explorer) = &mut self.explorer else {
+        let Some(explorer) = &mut self.window.explorer else {
             return Ok(());
         };
         let mut step = explorer.key(press.key);
@@ -1712,7 +1740,7 @@ impl Editor {
             Step::Open(path, axis) => return self.explorer_open(path, axis),
             Step::Enter(dir) => self.explorer_enter(dir, None),
             Step::Up => {
-                let Some(explorer) = &self.explorer else {
+                let Some(explorer) = &self.window.explorer else {
                     return Ok(());
                 };
                 let dir = explorer.dir.clone();
@@ -1736,9 +1764,9 @@ impl Editor {
             Step::ToggleDeep => self.toggle_deep(),
             Step::TogglePreview => self.pickers.preview_on = !self.pickers.preview_on,
             Step::ToggleHidden => {
-                if let Some(explorer) = &mut self.explorer {
+                if let Some(explorer) = &mut self.window.explorer {
                     explorer.hidden = !explorer.hidden;
-                    self.explorer_state.hidden = explorer.hidden;
+                    self.window.explorer_state.hidden = explorer.hidden;
                     if !explorer.deep() {
                         let request = explorer.relist();
                         self.requests.push(request);
@@ -1764,12 +1792,13 @@ impl Editor {
             Step::Answer(yes) => self.answer_file_question(yes),
             Step::Escape => {
                 let marked = self
+                    .window
                     .explorer
                     .as_ref()
                     .is_some_and(|explorer| explorer.marked_count() > 0);
-                if marked || self.explorer_state.taken.is_some() {
-                    self.explorer_state.taken = None;
-                    if let Some(explorer) = &mut self.explorer {
+                if marked || self.explorer_taken.is_some() {
+                    self.explorer_taken = None;
+                    if let Some(explorer) = &mut self.window.explorer {
                         explorer.clear_marks();
                     }
                 } else {
@@ -1783,6 +1812,7 @@ impl Editor {
     /// The status bar says why the typed name cannot be used.
     fn say_edit_error(&mut self) {
         let error = self
+            .window
             .explorer
             .as_ref()
             .and_then(Explorer::edit_row)
@@ -1795,7 +1825,7 @@ impl Editor {
 
     /// Whether a file operation can start here; says why not.
     fn explorer_ready(&mut self) -> bool {
-        let Some(explorer) = &self.explorer else {
+        let Some(explorer) = &self.window.explorer else {
             return false;
         };
         if explorer.deep() {
@@ -1813,7 +1843,7 @@ impl Editor {
         if !self.explorer_ready() {
             return;
         }
-        if let Some(explorer) = &mut self.explorer {
+        if let Some(explorer) = &mut self.window.explorer {
             explorer.start_edit(EditKind::Create, "", None);
         }
     }
@@ -1822,7 +1852,7 @@ impl Editor {
         if !self.explorer_ready() {
             return;
         }
-        let Some(explorer) = &mut self.explorer else {
+        let Some(explorer) = &mut self.window.explorer else {
             return;
         };
         let Some((path, dir)) = explorer
@@ -1842,7 +1872,7 @@ impl Editor {
     /// `ret` in a row edit: the entry is made, renamed or pasted under
     /// the typed name; a name that cannot be used is refused.
     fn explorer_apply(&mut self) {
-        let Some(explorer) = &mut self.explorer else {
+        let Some(explorer) = &mut self.window.explorer else {
             return;
         };
         let Some(edit) = explorer.edit.clone() else {
@@ -1881,14 +1911,14 @@ impl Editor {
     }
 
     fn explorer_take(&mut self, copy: bool) {
-        let Some(explorer) = &self.explorer else {
+        let Some(explorer) = &self.window.explorer else {
             return;
         };
         let paths = explorer.chosen();
         if paths.is_empty() {
             return;
         }
-        self.explorer_state.taken = Some(Taken { paths, copy });
+        self.explorer_taken = Some(Taken { paths, copy });
     }
 
     /// Pastes the taken entries into the directory shown: a name taken
@@ -1898,11 +1928,11 @@ impl Editor {
         if !self.explorer_ready() {
             return;
         }
-        let Some(taken) = self.explorer_state.taken.clone() else {
+        let Some(taken) = self.explorer_taken.clone() else {
             self.set_message("nothing taken; y or x takes the marked rows");
             return;
         };
-        let Some(explorer) = &mut self.explorer else {
+        let Some(explorer) = &mut self.window.explorer else {
             return;
         };
         let dir = explorer.dir.clone();
@@ -1933,7 +1963,7 @@ impl Editor {
                         &free,
                         Some(extension_start(&free).min(free.chars().count())),
                     );
-                    self.explorer_state.taken = None;
+                    self.explorer_taken = None;
                     explorer.clear_marks();
                     return;
                 }
@@ -1964,7 +1994,7 @@ impl Editor {
         }
         let select = ops.first().map(|op| op.target().to_path_buf());
         explorer.clear_marks();
-        self.explorer_state.taken = None;
+        self.explorer_taken = None;
         self.start_file_ops(Plan {
             ops,
             notes,
@@ -1980,7 +2010,7 @@ impl Editor {
             self.set_message("another file operation is running");
             return;
         }
-        let Some(explorer) = &self.explorer else {
+        let Some(explorer) = &self.window.explorer else {
             return;
         };
         let paths: Vec<PathBuf> = explorer
@@ -2007,12 +2037,12 @@ impl Editor {
     /// `NoRoom` for a split.
     fn explorer_open(&mut self, path: PathBuf, axis: Option<Axis>) -> Result<(), EditorError> {
         let place = axis.map_or(Place::Focused, |axis| Place::Split {
-            from: self.focused,
+            from: self.window.focused,
             axis,
         });
         self.close_explorer();
         self.open_target(Target::Path(path), place)?;
-        self.scroll_to_cursor(self.focused);
+        self.scroll_to_cursor(self.window.focused);
         Ok(())
     }
 
@@ -2023,7 +2053,7 @@ impl Editor {
     ///
     /// As `ret`.
     pub fn click_explorer(&mut self, row: usize, count: u32) -> Result<bool, EditorError> {
-        let Some(explorer) = &mut self.explorer else {
+        let Some(explorer) = &mut self.window.explorer else {
             return Ok(false);
         };
         let n = explorer.scroll() + row;
@@ -2041,7 +2071,7 @@ impl Editor {
     /// The text typed while the explorer is open: the filter's when it is
     /// being typed. True when typed.
     pub(crate) fn explorer_text(&mut self, text: &str) -> bool {
-        let Some(explorer) = &mut self.explorer else {
+        let Some(explorer) = &mut self.window.explorer else {
             return false;
         };
         let typed = matches!(explorer.mode, ExplorerMode::Filter | ExplorerMode::Edit)
@@ -2057,7 +2087,8 @@ impl Editor {
     /// with `~` for it.
     #[must_use]
     pub fn explorer_label(&self) -> Option<String> {
-        self.explorer
+        self.window
+            .explorer
             .as_ref()
             .map(|explorer| self.root_label(&explorer.dir))
     }

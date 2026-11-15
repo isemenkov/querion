@@ -47,9 +47,10 @@ commands. It builds on `glyph-core` for text and transactions,
 
 `glyph-editor` (change [007](../plans/changes/007-editor-documents-views-modes.md)):
 
-- **Ids.** `DocumentId`, `ViewId`: numbers from per-kind counters,
-  never reused, so a stale request or worker result cannot hit a new
-  document.
+- **Ids.** `DocumentId`, `ViewId` (and `WindowId` since change
+  [115](../plans/changes/115-linked-windows.md)): numbers from
+  per-kind counters, never reused, so a stale request or worker result
+  cannot hit a new document.
 - **Documents.** `Document`: rope, `History`, optional path, a
   `version` raised by every change to the text (apply, undo, redo; not
   by selection-only or identity changes), and the whole-file flag
@@ -155,8 +156,9 @@ commands. It builds on `glyph-core` for text and transactions,
   from: that view gets the transaction's selection (or its own mapped),
   every other view on the document maps its selection through the
   change. `set_selection` records nothing in the history.
-- **Mode.** `Mode { Normal, Select, Insert }`, one per editor,
-  following focus (select mode since change
+- **Mode.** `Mode { Normal, Select, Insert }`, one per window
+  ([windows](#windows); one per editor before change 115), following
+  focus (select mode since change
   [027](../plans/changes/027-multiple-selections-and-select-mode.md)).
 - **Seal rules.** The focused document's history is sealed on a mode
   change, when focus moves to another view (or the focused view
@@ -181,7 +183,9 @@ commands. It builds on `glyph-core` for text and transactions,
   language server requests since change 034 ([below](#language-servers));
   `ListFiles` and `RankPicker` since change 037 ([pickers](#pickers));
   `OpenProject { root }` since change
-  [052](../plans/changes/052-recent-projects.md) ([pickers](#pickers)).
+  [052](../plans/changes/052-recent-projects.md) ([pickers](#pickers));
+  `NewWindow { window }` and `CloseWindow { window }` since change 115
+  ([windows](#windows)).
 
 ## Tabs
 
@@ -263,6 +267,65 @@ together.
   out of the bottom one focus the views at that edge of the layout
   (`Layout::on_edge`), the one focused last. `focus_next` (`C-w w`)
   cycles views only; from a panel it returns to the last view.
+
+## Windows
+
+Change [115](../plans/changes/115-linked-windows.md), module
+`glyph_editor::window`. One Glyph owns every OS window open on its
+project; all of them share one `Editor`. What is about the project and
+its files is shared: documents (text, undo, saved state), the
+registry, keymap, registers, the `:`, search and command histories,
+marks, languages, recent projects, working dir and root, file
+operations, diagnostics and problems, locations, git state, the last
+search pattern, settings, and the explorer's cut or copied entries.
+What is about what the user looks at or types is per window
+(`WindowState`): layout and its views, focus, mode, pending keys,
+message, prompt, picker, explorer (with its hidden-files toggle and
+last directory per root), docks, panels and panel focus, popups,
+preview state, pending jump, drag, dashboard, search hits, a paste
+waiting, the recovery offer and the git log.
+
+- **Active window.** `Editor` keeps the active window's state inline
+  (`self.window`) and parks the others in a `BTreeMap<WindowId,
+  WindowState>`; commands only ever see the active one. Each view
+  belongs to exactly one window's layout; `views` stays one map.
+  `activate(id)` makes `id` the window input goes to: when input came
+  to another window before, that window's focused document is sealed
+  (two windows in insert mode never share an undo step; its mode
+  stays), and the rankings and preview `id` asked for and has not
+  taken are asked again, since another window's newer job may have
+  taken their place in the binary's newest-wins slots.
+  `show_window(id)` switches without counting it as input (drawing,
+  resizing) and seals nothing. `active_window`, `windows()` (opening
+  order), `window_number(id)` (`(n, count)`, from 1, renumbered when
+  one closes).
+- **New window.** `new_window()` (command `new_window`, `C-w n` /
+  `C-w C-n`, `:new-window`) adds a parked window whose one view shows
+  the focused view's document with its selection, top line, rows and
+  jump list copied, as a split does; normal mode, no picker or panels
+  open, no dashboard, docks at their configured sizes, the explorer
+  settings copied. Every document is a tab in it. It queues
+  `Request::NewWindow { window }`; the window making it stays active.
+- **Close.** `close_window(id)` drops the window and its views (each
+  document keeps its place for a later reopen, a preview document no
+  other view shows closes) and queues `Request::CloseWindow`; closing
+  the active one activates the window whose view had focus last. The
+  last window cannot be closed (`EditorError::LastWindow`).
+  `:quit` on the last view of a window closes that window while
+  another is open, never asking: nothing is lost. On the last window it
+  is the quit of before; `:quit-all` quits everything from any window.
+- **Results.** A worker result acts in the window that asked for it:
+  the window holding the view, the picker or explorer
+  (`window_of_view`, `window_of_picker`), the popup, the git log load,
+  the paste or the search generation (module `route`: each public
+  `*_result` finds the window and runs the old `*_here` body inside it
+  with `in_window`). A result for a closed window is dropped.
+  Process-wide news without an owner (a file changed on disk, a server
+  or git message) lands in the active window, which the binary keeps
+  on the window focused last.
+- **Explorers.** A file operation refreshes the explorers of every
+  window (`in_every_window`); entries cut or copied in one paste in
+  another, like the clipboard.
 
 ## Panels
 
@@ -410,7 +473,12 @@ Change [045](../plans/changes/045-sessions.md), module
 writes as JSON ([files.md](files.md#sessions)), and the editor's side
 of keeping and restoring them.
 
-- **Workspace.** `Editor::session()` is the layout tree (`SavedLayout`),
+- **Workspace.** Since change
+  [115](../plans/changes/115-linked-windows.md) `Editor::session()`
+  is a list of windows in opening order (`SavedWindow`: layout, focused
+  view, docks, focused panel), the active one's index and the marks
+  once, since they are shared; a window whose views are all scratches
+  is left out. Per window as before: the layout tree (`SavedLayout`),
   the focused view's index in leaf order, per view its path, selection
   (`SavedSelection`: `[anchor, head]` per range and the primary), top
   line and jump list, and the marks (`SavedSpot`: path, selection,
@@ -419,7 +487,9 @@ of keeping and restoring them.
   marks on such documents go, the position staying on its entry or the
   next. `None` with no view left.
 - **Restore.** `restore_session(workspace, fresh)` on a fresh editor
-  builds the layout with new views on its empty scratch document,
+  builds each saved window (the first in the start window, the others
+  as new windows, the saved one active) and its layout with new views
+  on its empty scratch document,
   focuses the saved view, puts jump entries and marks in as
   `Where::Closed` spots (they reopen through the usual rule as files
   arrive) and queues one `Request::Open { path, place: Place::Restored }`
@@ -438,7 +508,7 @@ of keeping and restoring them.
 - **Jumps meanwhile.** A jump or `:open` to a path still being
   restored does not open it a second time: it becomes the pending jump
   and lands when the restored open arrives.
-- **Docks** (change 080). `Workspace` has `docks: SavedDocks` (per
+- **Docks** (change 080; per `SavedWindow` since change 115). `Workspace` had `docks: SavedDocks` (per
   side `open`, `size`, the active panel's kind and the kinds placed
   there) and `focus_panel: Option<SavedPanel>`, both
   `#[serde(default)]`: a session written before loads with closed
@@ -1290,8 +1360,9 @@ unless the mode is insert.
 | `open` / `o` `<path>` | Show the document whose path is the path as written; else `Request::Open` (the binary resolves the path and shows a document already open there) |
 | `write` / `w` `[path]` | `write`; with a path `Save { rename: true }`; `!` sets `force` |
 | `vsplit` / `vs` `[path]`, `hsplit` / `hs` `[path]` | Split the focused view, the new one right / below; with a path `open` into the new view (`Place::Split`) (change [039](../plans/changes/039-splits.md)) |
-| `quit` / `q` | With other views: close the focused one, its document staying open (change 039). On the last view: `Quit { force: false }` with nothing modified, else the quit question; `!` → `Quit { force: true }` |
-| `quit-all` / `qa` | As `quit` on the last view, whatever the views; closing the window runs it (change 039) |
+| `new-window` | `new_window`: a [linked window](#windows) showing the focused document (change 115) |
+| `quit` / `q` | With other views: close the focused one, its document staying open (change 039). On a window's last view with other windows open: close the window (change 115). On the last view of the last window: `Quit { force: false }` with nothing modified, else the quit question; `!` → `Quit { force: true }` |
+| `quit-all` / `qa` | As `quit` on the last view of the last window, whatever the views and windows; closing the last window runs it (change 039); closing one of several closes only it (change 115) |
 | `write-quit` / `wq` | `write`, then as `quit`; `!` forces both |
 | `write-all` / `wa` | [Save every modified document](#navigation-and-workspace-edits) with a file; `!` sets `force` (change [051](../plans/changes/051-lsp-navigation.md)) |
 | `format` / `fmt` | [Format](#formatting) the document (change 051) |
@@ -1492,6 +1563,11 @@ do nothing.
   `root`, stdin, stdout and stderr null, in a process group of its own,
   `XDG_ACTIVATION_TOKEN` set when a token came; one start at a time. A
   thread of its own waits for the child, so it never stays a zombie.
+  Since change [115](../plans/changes/115-linked-windows.md) a root
+  whose project root is this Glyph's own starts nothing: with only the
+  scratch open the dashboard closes, otherwise a linked
+  [window](#windows) opens, since a Glyph started there would only
+  join this one.
   When no document has a path and none is modified (only the scratch)
   this Glyph then quits, as `:quit` would; otherwise it
   says `started Glyph in <root>` and both stay open. A failed start
