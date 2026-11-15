@@ -224,7 +224,7 @@ Out of scope:
 | Recovery format | Version 2 only for remote entries | Local files stay readable by older builds. A remote entry restored as a local path would open the wrong file, so it needs the target |
 | Experiment | `ssh`, chosen by the maintainer. It is kept once open, save, reconnect and the picker hold up in daily use against real servers (one over `ProxyJump`) with no lost save | A new I/O path for every file operation should be tried before it becomes a promise |
 | Dependencies | No new crate. The `rustix` `net` feature for `SO_PEERCRED` | `std`'s `peer_cred` is unstable. `smol::net::unix` covers the socket |
-| Version | Next free patch, untagged | New feature behind an experiment, before 1.0 |
+| Version | Next patch, untagged | New feature behind an experiment, before 1.0 |
 
 ## Files created / modified
 

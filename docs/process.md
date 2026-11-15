@@ -179,7 +179,9 @@ states the fact itself. Code comments may cite docs.
 - **Sources of truth**: specs, upstream code, files the change copies
   from.
 - **Decisions** table (decision, proposal, why), including the version
-  bump: its level and why, and whether the version is tagged.
+  bump: its level and why, and whether the version is tagged. The plan
+  names the level only ("next patch"), never a version number: plans
+  may be implemented in any order.
 - **Files created / modified**.
 - **Phases** (`## Phase A — …`), each small enough to review alone.
 - **Tests**, **Definition of done** (including the version and changelog
@@ -202,6 +204,11 @@ not the version is tagged:
 | New feature, backwards compatible | patch (`0.y.z+1`) | minor (`x.y+1.0`) |
 | Fix, refactor, dependency bump, tooling | patch (`0.y.z+1`) | patch (`x.y.z+1`) |
 
+- The concrete version is fixed when the change is implemented: one
+  step from the version in `Cargo.toml` at that time. Until it lands,
+  the plan and its roadmap row name only the level (`next patch
+  (untagged)`); landing writes the number into the row and the
+  changelog.
 - One change, one version. The change adds its own section on top of
   `CHANGELOG.md`, `## [x.y.z] - YYYY-MM-DD`, with Added, Changed,
   Deprecated, Removed, Fixed or Security subsections; breaking entries

@@ -172,6 +172,9 @@ step by [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
   ` (untagged)`. No GitHub CI: `make ci` is the check.
 - The plan names the bump in its `Decisions` table (level, why, tagged or
   not), and its definition of done includes the version and changelog
-  lines.
+  lines. Plans never pin a version number: they say "next patch" (or
+  minor, major), since plans may land in any order. The number is the
+  next step from `Cargo.toml` when the change is implemented; the
+  roadmap row shows the level until it lands.
 - Config-only and docs-only changes (Markdown alone, no code, config or
   doc comments in `crates/`) skip the bump and the changelog.
