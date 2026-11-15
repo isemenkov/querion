@@ -220,6 +220,10 @@ on with `[experimental] <name> = true` in `config.toml`, and outside
 the compatibility promise. How it works in code:
 [config.md](architecture/config.md#experimental-features).
 
+- Before writing the plan of a new feature or a change of behaviour,
+  ask the maintainer whether it lands as an experiment or as core
+  functionality, unless the request already says. Never pick one
+  silently; the plan's `Decisions` records the answer.
 - A plan marks its feature experimental in `Decisions`, naming the
   experiment (lower-case letters, digits, `_`), its one-line
   description (the `about` of its `EXPERIMENTS` entry, which Glyph

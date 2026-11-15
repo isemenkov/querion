@@ -136,6 +136,10 @@ fact itself. Code comments may cite docs.
 
 ## Experimental features
 
+Before writing the plan of a new feature or behaviour change, ask
+whether it is an experiment or core functionality, unless the request
+says; the plan's `Decisions` records the answer.
+
 A feature being tried lands off by default behind `[experimental]
 <name> = true` in `config.toml`; its commands are `exp_<name>` or
 `exp_<name>_<action>`, bound by no default key. The plan names the
