@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.3] - 2026-11-15 (untagged)
+
+### Added
+
+- Install: `make install` puts Glyph in `~/.local`, `make release` and
+  `sudo make install-system` in `/usr/local`, with a desktop entry and
+  icon; `make uninstall` and `make uninstall-system` remove it.
+- An Arch package, `glyph-git`, from `packaging/arch/PKGBUILD`.
+- The window's Wayland app id is `glyph`, so task bars show its icon.
+
 ## [0.7.2] - 2026-11-15 (untagged)
 
 ### Added

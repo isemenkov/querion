@@ -1,0 +1,52 @@
+pkgname=glyph-git
+_name=glyph
+pkgver=0.7.3
+pkgrel=1
+pkgdesc='Modal GPU text editor for Wayland'
+arch=(x86_64)
+url='https://github.com/isemenkov/glyph'
+license=(MIT OFL-1.1)
+depends=(glibc hicolor-icon-theme libgcc libxkbcommon vulkan-icd-loader wayland)
+makedepends=(cargo clang git)
+optdepends=('git: git features'
+            'vulkan-driver: GPU rendering')
+provides=("$_name")
+conflicts=("$_name")
+source=("$_name::git+https://github.com/isemenkov/glyph.git")
+sha256sums=('SKIP')
+# makepkg's -flto=auto turns the C parsers into GCC LTO objects that Rust's linker cannot read.
+options=(!lto)
+
+pkgver() {
+  cd "$_name"
+  printf '%s.r%s.g%s' \
+    "$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)" \
+    "$(git rev-list --count HEAD)" \
+    "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd "$_name"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$_name"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p glyph
+}
+
+check() {
+  cd "$_name"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen -p glyph-core -p glyph-config -p glyph-syntax -p glyph-git
+}
+
+package() {
+  cd "$_name"
+  make install-files DESTDIR="$pkgdir" PREFIX=/usr BIN=target/release/glyph \
+    LICENSEDIR="/usr/share/licenses/$pkgname"
+}

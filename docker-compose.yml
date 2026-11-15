@@ -51,7 +51,21 @@ services:
     mem_limit: ${MUTANTS_MEM:-0}
     memswap_limit: ${MUTANTS_MEM:-0}
 
+  arch:
+    profiles: [pkg]
+    build:
+      context: ./docker/arch
+      args:
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+    image: glyph-arch
+    init: true
+    volumes:
+      - .:/workspace
+      - arch-cargo:/home/builder/.cargo
+
 volumes:
+  arch-cargo:
   cargo-registry:
   cargo-git:
   target:

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Glyph
+GenericName=Text Editor
+Comment=Modal text editor
+Exec=glyph -- %f
+TryExec=glyph
+Icon=glyph
+Terminal=false
+StartupNotify=true
+StartupWMClass=glyph
+Categories=Utility;TextEditor;
+Keywords=editor;code;text;
+MimeType=text/plain;text/x-rust;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;application/x-php;text/x-php;text/javascript;application/javascript;application/x-typescript;text/x-typescript;application/json;application/toml;text/x-toml;application/yaml;application/x-yaml;text/x-yaml;text/markdown;text/x-markdown;application/x-shellscript;text/x-shellscript;text/x-python;text/x-python3;text/html;text/css;application/xml;text/xml;application/sql;text/x-sql;text/x-makefile;text/x-diff;text/x-patch;

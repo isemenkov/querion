@@ -32,6 +32,7 @@ use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, W
 use winit::event_loop::{ActiveEventLoop, AsyncRequestSerial, ControlFlow, EventLoop};
 use winit::keyboard::ModifiersState;
 use winit::platform::startup_notify::{WindowAttributesExtStartupNotify, WindowExtStartupNotify};
+use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{ActivationToken, CursorIcon, Window, WindowId};
 
 use crate::blink::Blink;
@@ -863,7 +864,9 @@ impl App {
         event_loop: &ActiveEventLoop,
         token: Option<ActivationToken>,
     ) -> Result<Running, String> {
-        let mut attributes = Window::default_attributes().with_title("Glyph");
+        let mut attributes = Window::default_attributes()
+            .with_title("Glyph")
+            .with_name("glyph", "glyph");
         if let Some(token) = token {
             attributes = attributes.with_activation_token(token);
         }

@@ -147,3 +147,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [116](plans/changes/116-dashboard-on-last-close.md) | Dashboard after closing the last buffer instead of an empty scratch; `dashboard-on-last-close` turns it off (breaking) | done | 0.7.0 (untagged) |
 | [117](plans/changes/117-config-reload.md) | Config and theme reload (S34): saving a config file or `:config-reload` applies it, `:theme <name>`, changed language servers restart | done | 0.7.1 (untagged) |
 | [118](plans/changes/118-line-height.md) | `line-height` in `config.toml`: line height as a factor of `font-size`, 1.0 to 2.0, default 1.2 | done | 0.7.2 (untagged) |
+| [119](plans/changes/119-install.md) | Install: `make install` (`~/.local`), `make install-system` (`/usr/local`), Arch `glyph-git` package checked by `make pkg`, desktop entry, icon, window app id `glyph` | done | 0.7.3 (untagged) |

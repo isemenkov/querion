@@ -157,6 +157,45 @@ Open questions (damage tracking, `wgpu` churn, accessibility, huge
 files) each get a spike before the phase that depends on them. Known
 risks: [docs/architecture/risks.md](docs/architecture/risks.md).
 
+## Install
+
+Glyph runs on Wayland and needs a Vulkan driver. All routes build in
+Docker; the host needs only `make` and Docker.
+
+Arch package (`glyph-git`, built from the checked-out commit):
+
+```sh
+make pkg                                      # target/pkg/glyph-git-*.pkg.tar.zst
+sudo pacman -U target/pkg/glyph-git-[0-9]*.pkg.tar.zst
+```
+
+User-local, no root (`~/.local/bin` must be on `PATH`):
+
+```sh
+make install       # ~/.local: binary, desktop entry, icon
+make uninstall
+```
+
+System-wide, `/usr/local` (`PREFIX` and `DESTDIR` work as usual):
+
+```sh
+make release                  # build as yourself, never under sudo
+sudo make install-system
+sudo make uninstall-system
+```
+
+Installing over a running Glyph is safe: open windows keep the old
+binary until restarted. The desktop entry adds Glyph to the launcher and
+to "Open with" for text and source files. Install never changes default
+applications; to open text files in Glyph by default:
+
+```sh
+xdg-mime default glyph.desktop text/plain
+```
+
+Uninstall keeps your files: config in `~/.config/glyph`, sessions,
+state and logs in `~/.local/state/glyph`.
+
 ## Build
 
 Everything builds and tests in Docker; no Rust toolchain is needed on

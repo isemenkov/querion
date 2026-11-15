@@ -123,6 +123,60 @@ left.
   whole message on an unknown enum value where Glyph's types keep it,
   and had its last release on 2024-06-04.
 
+## Install and packaging
+
+Change [119](../plans/changes/119-install.md). One layout, written by
+the internal `make install-files` under `$(DESTDIR)$(PREFIX)`:
+`bin/glyph`, `share/applications/glyph.desktop`, the icon in the
+`hicolor` theme (`scalable/apps/glyph.svg`, `<N>x<N>/apps/glyph.png`
+for 16 to 512), `share/doc/glyph/README.md` and the licenses
+(`LICENSE`, the bundled font's `OFL.txt`) in `LICENSEDIR`
+(`share/licenses/glyph`, the package passes its own name).
+
+- `make release` builds `cargo build --release --locked -p glyph` in
+  the dev container and copies it to `target/install/glyph`. The dev
+  image's glibc (Debian trixie, 2.41) is older than Arch's, so the
+  binary runs on the host.
+- `make install` = `release` + the layout under `LOCAL`
+  (`~/.local`) + `update-desktop-database`, and `gtk-update-icon-cache`
+  only where the theme has an `index.theme` (icon lookup works without
+  a cache). `sudo make install-system` copies only, to `PREFIX`
+  (`/usr/local`), and fails naming `make release` when the binary is
+  missing: docker under sudo would build as root.
+- The binary is written as `bin/.glyph.new` and renamed over
+  `bin/glyph`: copying onto a running executable fails with `ETXTBSY`,
+  and running windows keep the old inode.
+- `make uninstall` and `make uninstall-system` remove the layout's
+  files and Glyph's own `doc` and `licenses` directories; shared
+  directories and user data stay.
+- `dist/glyph.desktop`: `Exec=glyph -- %f` (Glyph takes one file; a
+  second process joins the running window), `StartupNotify=true`
+  (Glyph takes the activation token), `StartupWMClass=glyph`,
+  `Categories=Utility;TextEditor;` (one main category, so the entry
+  is listed once), `MimeType` for text and the source types Glyph
+  highlights. The window's Wayland `app_id` is `glyph`
+  (`with_name` in `App::open`), matching the desktop file's basename.
+- Icon: `dist/icons/glyph.svg`, the logo's "G|" mark on a dark rounded
+  tile (the word mark is unreadable at panel sizes). The PNGs are
+  rendered from it once and committed, so the build needs no SVG
+  renderer:
+  `for n in 16 24 32 48 64 128 256 512; do rsvg-convert -w $n -h $n dist/icons/glyph.svg -o dist/icons/$n.png; done`.
+- Arch: `packaging/arch/PKGBUILD` builds `glyph-git` (version
+  `<workspace version>.r<commits>.g<hash>`) with Arch's `rust`, which
+  must be at least the workspace's `rust-version`.
+  `options=(!lto)`: makepkg's `-flto=auto` turns the Tree-sitter C
+  parsers into GCC LTO objects that Rust's linker cannot read.
+  `wayland`, `libxkbcommon` and `vulkan-icd-loader` are opened at run
+  time, so they are named by hand and namcap reports them as possibly
+  unneeded. `check()` runs the pure crates' tests.
+- `make pkg` runs `docker/arch/pkg.sh` in the `arch` service (image
+  `glyph-arch`, `docker/arch/Dockerfile`, `archlinux:base-devel` by
+  dated tag, a `builder` user with the host UID): refuses a dirty tree,
+  builds the committed `HEAD` through `git+file:///workspace`, runs
+  namcap, installs the package, validates the installed desktop entry
+  and checks that `glyph --bogus` exits 2 with the usage line (no
+  display in the container). Output in `target/pkg/`.
+
 ## Dependency check
 
 Last checked: 2026-11-14

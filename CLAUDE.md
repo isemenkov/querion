@@ -53,6 +53,7 @@ changes. "yes", "go ahead" or plan approval are not enough; ask first.
 Never run `cargo` on the host. Use `make build|test|lint|fmt|ci`, or
 `docker compose run --rm dev <command>` for anything narrower (e.g.
 `docker compose run --rm dev cargo nextest run -p glyph-core`).
+`make pkg` builds in the project's Arch container.
 
 After building a new image, remove the project's old containers and
 replaced images (`docker compose rm -f`, `docker image prune -f

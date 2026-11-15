@@ -33,6 +33,7 @@ code gets a plan at that point, before the code.
 Every build, test, lint and `cargo` command runs in the dev container,
 never on the host: `make build`, `make test`, `make lint`, `make fmt`,
 `make ci`, or `docker compose run --rm dev <command>` for anything else.
+`make pkg` builds in the project's Arch container (`arch` service).
 `make ci` formats the code first (`cargo fmt --all`), so check the diff
 for what it changed; `make lint` only checks formatting. Its cargo
 steps run with `--locked`, so a version bump needs `cargo update
@@ -44,7 +45,7 @@ GitHub: `make ci` is the only check, run before pushing.
 host Wayland socket and `/dev/dri` so the editor opens a window on the
 host session.
 
-After building a new `glyph-dev` or `glyph-gui` image, remove the
+After building a new `glyph-dev`, `glyph-gui` or `glyph-arch` image, remove the
 project's old containers and the images the build replaced:
 `docker compose rm -f` and `docker image prune -f --filter
 label=com.docker.compose.project=glyph`. Leave other projects'

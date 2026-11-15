@@ -11,6 +11,10 @@ Source: both research docs, "Testing" and "Risk" sections.
   `Cargo.toml` fails instead of being rewritten. Which changes run it,
   and which run less or nothing:
   [process.md](../process.md#building-and-testing).
+- `make pkg` checks packaging: the Arch package of the committed
+  `HEAD` builds and passes its `check()` (the pure crates' tests),
+  namcap runs, and the installed binary starts
+  ([workspace.md](workspace.md#install-and-packaging)).
 - Dependencies build at `opt-level = 1` in the dev profile
   (`.cargo/config.toml`, next to their `debug = false`; change
   [095](../plans/changes/095-faster-ci.md)); workspace crates stay at
