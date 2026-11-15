@@ -1,17 +1,22 @@
+use std::borrow::Cow;
+use std::ops::Range;
+
 use glyph_core::RopeSlice;
 use glyph_core::grapheme::{snap_to_grapheme_next, snap_to_grapheme_prev};
 use glyph_core::position::line_content_len;
 use glyph_editor::explorer::EditRow;
 use glyph_editor::explorer::{EXPLORER_COLUMNS, EXPLORER_HINTS, EXPLORER_KEYS};
-use glyph_editor::picker::{GAP, layout};
+use glyph_editor::picker::{Align, GAP, layout};
+use glyph_editor::symbols::kind_capture;
 use glyph_editor::{
     Cell, CellChar, CellStyle, Column, Cut, DiffLine, Editor, Explorer, ExplorerMode, Item,
-    Picker as Open, PreviewBody, PreviewPane, diff_line,
+    Picker as Open, PickerKind, PreviewBody, PreviewPane, diff_line,
 };
 use glyph_render::{ColorSpan, Layer, Rect, Rgba, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Over, Size, clipped, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
+use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 
 const PADDING: (f32, f32) = (8.0, 4.0);
@@ -31,6 +36,16 @@ const SEPARATOR: f32 = 1.0;
 const NUMBER_CELLS: usize = 3;
 const FILTER: &str = "/ ";
 const PATH_SEPARATOR: &str = " › ";
+/// The docked outline box's share of the fill area's width, and its
+/// least and most cells.
+const DOCK_SHARE: f32 = 0.4;
+const DOCK_MIN_CELLS: f32 = 48.0;
+const DOCK_MAX_CELLS: f32 = 90.0;
+/// Under this many cells of fill area the docked box takes all of it.
+const DOCK_FULL_BELOW: f32 = 96.0;
+/// A strike line's thickness and its height in the row, from the top.
+const STRIKE: f32 = 1.0;
+const STRIKE_AT: f32 = 0.55;
 
 /// What the box shows: the open picker, or else the open explorer.
 #[derive(Debug, Clone, Copy)]
@@ -155,8 +170,27 @@ impl Picker {
         Self
     }
 
-    /// The box inside the fill area.
-    fn frame_box(area: Rect, frame: &Frame<'_>) -> Rect {
+    /// The box inside the fill area: centered, or `docked` at its right
+    /// as tall as the area but a cell above and below, 40 % of its width
+    /// within 48 to 90 cells, all of it under 96 cells.
+    fn frame_box(area: Rect, frame: &Frame<'_>, docked: bool) -> Rect {
+        if docked {
+            let cell = frame.cell_width;
+            let width = if area.width < DOCK_FULL_BELOW * cell {
+                area.width
+            } else {
+                (area.width * DOCK_SHARE)
+                    .clamp(DOCK_MIN_CELLS * cell, DOCK_MAX_CELLS * cell)
+                    .min(area.width)
+            };
+            let height = (area.height - 2.0 * frame.line_height).max(0.0);
+            return Rect::new(
+                area.x + area.width - width,
+                area.y + frame.line_height.min(area.height / 2.0),
+                width,
+                height,
+            );
+        }
         let width = (area.width * WIDTH_SHARE).min(MAX_CELLS * frame.cell_width);
         let height = area.height * HEIGHT_SHARE;
         Rect::new(
@@ -194,14 +228,20 @@ impl Picker {
     /// The parts of the box; the preview shows when `preview` and the box
     /// is wide enough.
     #[allow(clippy::cast_precision_loss)]
-    fn geometry(area: Rect, frame: &Frame<'_>, preview: bool) -> Geometry {
-        Self::geometry_with(area, frame, preview, frame.options.picker_hints)
+    fn geometry(area: Rect, frame: &Frame<'_>, preview: bool, docked: bool) -> Geometry {
+        Self::geometry_with(area, frame, preview, frame.options.picker_hints, docked)
     }
 
     /// As `geometry`, with the hint row shown when `hints`.
     #[allow(clippy::cast_precision_loss)]
-    fn geometry_with(area: Rect, frame: &Frame<'_>, preview: bool, hints: bool) -> Geometry {
-        let frame_box = Self::frame_box(area, frame);
+    fn geometry_with(
+        area: Rect,
+        frame: &Frame<'_>,
+        preview: bool,
+        hints: bool,
+        docked: bool,
+    ) -> Geometry {
+        let frame_box = Self::frame_box(area, frame, docked);
         let rows = Self::rows(frame_box, frame.line_height, hints);
         let top = frame_box.y + PADDING.1 + frame.line_height;
         let height = rows as f32 * frame.line_height;
@@ -265,7 +305,13 @@ impl Picker {
 
     fn geometry_for(editor: &Editor, area: Rect, frame: &Frame<'_>) -> Geometry {
         let hints = frame.options.picker_hints || editor.file_question().is_some();
-        Self::geometry_with(area, frame, editor.picker_shows_preview(), hints)
+        Self::geometry_with(
+            area,
+            frame,
+            editor.picker_shows_preview(),
+            hints,
+            docked(editor),
+        )
     }
 
     /// The query's caret bar, before clipping.
@@ -275,7 +321,7 @@ impl Picker {
         frame: &Frame<'_>,
         shaped: &Shaped<'_>,
     ) -> Option<Rect> {
-        let frame_box = Self::frame_box(area, frame);
+        let frame_box = Self::frame_box(area, frame, docked(editor));
         let (line, chars, row) = match Shown::of(editor)? {
             Shown::Picker(picker) => (0, PROMPT.chars().count() + picker.cursor(), 0.0),
             Shown::Explorer(explorer) if explorer.mode() == ExplorerMode::Filter => (
@@ -321,10 +367,17 @@ impl Picker {
                     0 => String::new(),
                     n => format!("{n} marked · "),
                 };
+                let outline = picker.outline();
+                let unknown = outline
+                    .and_then(|outline| outline.unknown_kind())
+                    .map_or_else(String::new, |tag| format!("no kind {tag} · "));
+                let source = outline
+                    .and_then(glyph_editor::symbols::Outline::source)
+                    .map_or_else(String::new, |source| format!(" · {}", source.name()));
                 format!(
-                    "{marked}{}/{}{stale}",
+                    "{unknown}{marked}{}/{}{stale}{source}",
                     picker.matched(),
-                    picker.items().len()
+                    picker.total()
                 )
             }
             Shown::Explorer(explorer) => {
@@ -451,6 +504,14 @@ impl Picker {
     }
 }
 
+/// Whether the picker box docks at the right: the outline's, so the
+/// code it shows stays in sight.
+fn docked(editor: &Editor) -> bool {
+    editor
+        .picker()
+        .is_some_and(|picker| matches!(picker.kind(), PickerKind::Symbols { .. }))
+}
+
 /// The cells of the preview's line numbers up to `end`.
 fn number_cells(end: usize) -> usize {
     (end.max(1).ilog10() as usize + 1).max(NUMBER_CELLS)
@@ -488,8 +549,13 @@ impl Component for Picker {
         })
     }
 
-    fn picker_rows(&self, area: Rect, frame: &Frame<'_>) -> Option<(usize, Option<usize>)> {
-        let geometry = Self::geometry(area, frame, true);
+    fn picker_rows(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+    ) -> Option<(usize, Option<usize>)> {
+        let geometry = Self::geometry(area, frame, true, docked(editor));
         Some((
             geometry.rows,
             geometry.preview.map(|_| geometry.rows.saturating_sub(1)),
@@ -626,6 +692,22 @@ impl Component for Picker {
                 color: frame.theme.foreground,
             });
         }
+        if let Shown::Picker(open) = picker {
+            for (n, chars) in struck(open, shown, geometry.room, frame) {
+                let Some(line) = shaped.get(2 + offset + n) else {
+                    continue;
+                };
+                let carets = line.carets();
+                let (x0, x1) = (carets.x(chars.start), carets.x(chars.end));
+                let rect = Rect::new(
+                    frame_box.x + PADDING.0 + x0,
+                    list_y + (n as f32 + STRIKE_AT) * frame.line_height - STRIKE / 2.0,
+                    (x1 - x0).max(0.0),
+                    STRIKE,
+                );
+                push_clipped(&mut layer.over, rect, frame.theme.foreground, list_clip);
+            }
+        }
         let mut next = first + 2 + shown;
         if let Some(rect) = geometry.hints
             && next < shaped.lines().end
@@ -746,7 +828,7 @@ impl Component for Picker {
         frame: &Frame<'_>,
         shaped: &Shaped<'_>,
     ) -> Option<Rect> {
-        let frame_box = Self::frame_box(area, frame);
+        let frame_box = Self::frame_box(area, frame, docked(editor));
         if is_empty(frame_box) {
             return None;
         }
@@ -811,10 +893,44 @@ fn list_lines(shown: Shown<'_>, rows: usize, room: usize, frame: &Frame<'_>, lin
             let Some((item, indices)) = row else {
                 continue;
             };
-            let (text, spans) = row_text(item, indices, &widths, columns, marks, marked, frame);
-            lines.push_colored(d, RopeSlice::from(text.as_str()), spans);
+            let row = row_text(item, indices, &widths, columns, marks, marked, frame);
+            lines.push_colored(d, RopeSlice::from(row.text.as_str()), row.spans);
         }
     }
+}
+
+/// The struck char ranges of the picker's rows shown, by row from the
+/// scroll.
+fn struck(
+    picker: &Open,
+    rows: usize,
+    room: usize,
+    frame: &Frame<'_>,
+) -> Vec<(usize, Range<usize>)> {
+    let columns = picker.kind().columns();
+    let marks = picker.kind().marks();
+    let room = room.saturating_sub(if marks { MARK.chars().count() } else { 0 });
+    let widths = layout(columns, picker.widths(), room);
+    let mut out = Vec::new();
+    for n in 0..rows {
+        let at = picker.scroll() + n;
+        let Some((item, indices)) = picker.row(at) else {
+            continue;
+        };
+        if !item
+            .cells
+            .iter()
+            .any(|cell| cell.style == CellStyle::Struck)
+        {
+            continue;
+        }
+        let marked = picker
+            .item_of(at)
+            .is_some_and(|item| picker.is_marked(item));
+        let row = row_text(item, indices, &widths, columns, marks, marked, frame);
+        out.extend(row.struck.into_iter().map(|chars| (n, chars)));
+    }
+    out
 }
 
 /// The chars before the name in an edited row: the mark cells, the icon
@@ -888,10 +1004,16 @@ fn row_at(list: Rect, line_height: f32, y: f32) -> Option<usize> {
     Some(((y - list.y) / line_height).floor() as usize)
 }
 
-const fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
+fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
     match style {
-        CellStyle::Normal => None,
-        CellStyle::Dim => Some(frame.theme.status_foreground),
+        CellStyle::Normal | CellStyle::Struck => None,
+        CellStyle::Dim
+        | CellStyle::Fold { .. }
+        | CellStyle::Folded
+        | CellStyle::Kind { dim: true, .. } => Some(frame.theme.status_foreground),
+        CellStyle::Kind { kind, dim: false } => {
+            kind_capture(kind).and_then(|capture| frame.theme.syntax_color(capture))
+        }
         CellStyle::Modified | CellStyle::Warning => Some(frame.theme.warning),
         CellStyle::Error => Some(frame.theme.error),
         CellStyle::Info => Some(frame.theme.info),
@@ -904,9 +1026,55 @@ const fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
     }
 }
 
-/// A row as drawn: the mark cells, then each shown column's cell cut and
-/// padded to its width with the gap between, trailing spaces cut; one
-/// color per char, matched chars in `picker-match`.
+/// A cell's text as drawn: a kind's tag, a fold marker or a folded mark
+/// as its icon when `icons`, the rest of the text kept.
+fn cell_text(cell: &Cell, icons: bool) -> Cow<'_, str> {
+    let swap = |icon: Icon, skip: usize| {
+        let rest: String = cell.text.chars().skip(skip).collect();
+        Cow::Owned(format!("{}{rest}", icon.glyph()))
+    };
+    match cell.style {
+        CellStyle::Kind { kind, .. } if icons => swap(Icon::Symbol(kind), 2),
+        CellStyle::Fold { open } if icons => swap(Icon::Fold { open }, 1),
+        CellStyle::Folded if icons => {
+            Cow::Owned(cell.text.replace('…', &Icon::Folded.glyph().to_string()))
+        }
+        _ => Cow::Borrowed(&cell.text),
+    }
+}
+
+/// A row as drawn: its text, a color per char run and the char ranges
+/// struck through.
+#[derive(Debug, Clone, PartialEq)]
+struct RowText {
+    text: String,
+    spans: Vec<ColorSpan>,
+    struck: Vec<Range<usize>>,
+}
+
+/// A char of a column's text with its color and whether it is struck.
+type Styled = (char, Option<Rgba>, bool);
+
+/// The styled chars of cell `n`, matched chars in `picker-match`.
+fn styled(cell: &Cell, n: usize, indices: &[CellChar], frame: &Frame<'_>, out: &mut Vec<Styled>) {
+    let style = style_color(cell.style, frame);
+    let strike = cell.style == CellStyle::Struck;
+    for (k, c) in cell_text(cell, frame.options.icons).chars().enumerate() {
+        let matched = indices.iter().any(|at| at.cell == n && at.index == k);
+        let color = if matched {
+            Some(frame.theme.picker_match)
+        } else {
+            style
+        };
+        out.push((c, color, strike));
+    }
+}
+
+/// A row as drawn: the mark cells, then each shown column's text cut and
+/// padded to its width with the gap between, trailing spaces cut. An
+/// inline column's text goes before the next column's, cut and padded
+/// with it; a right-aligned column is padded before its text. Matched
+/// chars in `picker-match`.
 fn row_text(
     item: &Item,
     indices: &[CellChar],
@@ -915,78 +1083,98 @@ fn row_text(
     marks: bool,
     marked: bool,
     frame: &Frame<'_>,
-) -> (String, Vec<ColorSpan>) {
-    let mut shown = String::new();
-    let mut colors: Vec<(usize, usize, Rgba)> = Vec::new();
+) -> RowText {
+    let mut chars: Vec<Styled> = Vec::new();
     if marks {
-        let start = shown.len();
-        shown.push_str(if marked { MARK } else { UNMARKED });
-        if marked {
-            colors.push((
-                start,
-                start + MARK.trim_end().len(),
-                frame.theme.picker_match,
-            ));
+        let mark = if marked { MARK } else { UNMARKED };
+        let color = marked.then_some(frame.theme.picker_match);
+        for (k, c) in mark.chars().enumerate() {
+            chars.push((c, if k == 0 { color } else { None }, false));
         }
     }
     let last = widths.iter().rposition(|&width| width > 0);
+    let empty = Cell::styled("", CellStyle::Normal);
     let mut first = true;
+    let mut lead: Vec<Styled> = Vec::new();
     for (n, (&width, column)) in widths.iter().zip(columns).enumerate() {
+        let cell = item.cells.get(n).unwrap_or(&empty);
+        if column.inline {
+            styled(cell, n, indices, frame, &mut lead);
+            continue;
+        }
         if width == 0 {
+            lead.clear();
             continue;
         }
         if !first {
-            shown.push_str(GAP);
+            chars.extend(GAP.chars().map(|c| (c, None, false)));
         }
         first = false;
-        let empty = Cell::styled("", CellStyle::Normal);
-        let cell = item.cells.get(n).unwrap_or(&empty);
-        let (text, offset) = match column.cut {
-            Cut::Left => cut_left(&cell.text, width),
-            Cut::Right => {
-                let (text, _) = cut_right(&cell.text, width);
-                (text, 0)
+        let mut own = std::mem::take(&mut lead);
+        styled(cell, n, indices, frame, &mut own);
+        let text: String = own.iter().map(|(c, _, _)| c).collect();
+        let len = own.len();
+        let ellipsis = (len > width).then(|| (style_color(cell.style, frame), false));
+        let (shown, from) = match column.cut {
+            Cut::Left => {
+                let (shown, offset) = cut_left(&text, width);
+                (shown, offset)
             }
+            Cut::Right => (cut_right(&text, width).0, 0),
         };
-        let style = style_color(cell.style, frame);
-        let matched: Vec<usize> = indices
-            .iter()
-            .filter(|at| at.cell == n)
-            .filter_map(|at| (at.index + 1).checked_sub(offset))
-            .collect();
-        let kept = text.chars().count();
-        for (k, (byte, c)) in text.char_indices().enumerate() {
-            let bytes = shown.len() + byte..shown.len() + byte + c.len_utf8();
-            let color = if c != '…' && matched.contains(&(k + 1)) {
-                Some(frame.theme.picker_match)
-            } else {
-                style
-            };
-            if let Some(color) = color {
-                match colors.last_mut() {
-                    Some((_, end, last)) if *end == bytes.start && *last == color => {
-                        *end = bytes.end;
-                    }
-                    _ => colors.push((bytes.start, bytes.end, color)),
-                }
-            }
+        let kept = shown.chars().count();
+        let pad = width.saturating_sub(kept);
+        if column.align == Align::Right {
+            chars.extend(std::iter::repeat_n((' ', None, false), pad));
         }
-        shown.push_str(&text);
-        if Some(n) != last {
-            shown.extend(std::iter::repeat_n(' ', width.saturating_sub(kept)));
+        for (k, c) in shown.chars().enumerate() {
+            let at = match column.cut {
+                Cut::Left if ellipsis.is_some() => k.checked_sub(1).map(|k| k + 1 + from),
+                Cut::Right if ellipsis.is_some() && k + 1 == kept => None,
+                Cut::Left | Cut::Right => Some(k),
+            };
+            let (color, strike) = at.and_then(|at| own.get(at)).map_or_else(
+                || ellipsis.unwrap_or((None, false)),
+                |&(_, color, strike)| (color, strike),
+            );
+            chars.push((c, color, strike));
+        }
+        if column.align == Align::Left && Some(n) != last {
+            chars.extend(std::iter::repeat_n((' ', None, false), pad));
         }
     }
-    shown.truncate(shown.trim_end().len());
-    let len = shown.len();
-    let spans = colors
-        .into_iter()
-        .filter(|(start, _, _)| *start < len)
-        .map(|(start, end, color)| ColorSpan {
-            bytes: start..end.min(len),
-            color,
-        })
-        .collect();
-    (shown, spans)
+    while chars.last().is_some_and(|(c, _, _)| c.is_whitespace()) {
+        chars.pop();
+    }
+    let mut text = String::new();
+    let mut spans: Vec<ColorSpan> = Vec::new();
+    let mut struck: Vec<Range<usize>> = Vec::new();
+    for (k, (c, color, strike)) in chars.into_iter().enumerate() {
+        let start = text.len();
+        text.push(c);
+        if let Some(color) = color {
+            match spans.last_mut() {
+                Some(span) if span.bytes.end == start && span.color == color => {
+                    span.bytes.end = text.len();
+                }
+                _ => spans.push(ColorSpan {
+                    bytes: start..text.len(),
+                    color,
+                }),
+            }
+        }
+        if strike {
+            match struck.last_mut() {
+                Some(range) if range.end == k => range.end = k + 1,
+                _ => struck.push(k..k + 1),
+            }
+        }
+    }
+    RowText {
+        text,
+        spans,
+        struck,
+    }
 }
 
 /// `text` in at most `cells` chars, cut at the left after a `…`, and how
@@ -1023,7 +1211,145 @@ pub(crate) fn cut_right(text: &str, cells: usize) -> (String, usize) {
 
 #[cfg(test)]
 mod tests {
+    use glyph_editor::Target;
+
     use super::*;
+    use crate::theme::Theme;
+
+    fn frame(theme: &Theme, icons: bool) -> Frame<'_> {
+        Frame {
+            size: (1600.0, 800.0),
+            line_height: 20.0,
+            cell_width: 10.0,
+            cursor_visible: true,
+            theme,
+            options: crate::component::Options {
+                icons,
+                ..crate::component::Options::default()
+            },
+            places: crate::component::Places::default(),
+            logo: None,
+        }
+    }
+
+    #[test]
+    fn the_outline_box_docks_at_the_right() {
+        let theme = Theme::default();
+        let frame = frame(&theme, true);
+        let wide = Picker::frame_box(Rect::new(0.0, 0.0, 1600.0, 800.0), &frame, true);
+        assert_eq!(wide, Rect::new(960.0, 20.0, 640.0, 760.0));
+        let huge = Picker::frame_box(Rect::new(0.0, 0.0, 3000.0, 800.0), &frame, true);
+        assert_eq!(huge.width, 900.0);
+        assert_eq!(huge.x, 2100.0);
+        let small = Picker::frame_box(Rect::new(0.0, 0.0, 1000.0, 800.0), &frame, true);
+        assert_eq!(small.width, 480.0);
+        let narrow = Picker::frame_box(Rect::new(10.0, 0.0, 950.0, 800.0), &frame, true);
+        assert_eq!(narrow, Rect::new(10.0, 20.0, 950.0, 760.0));
+        let centered = Picker::frame_box(Rect::new(0.0, 0.0, 1600.0, 800.0), &frame, false);
+        assert_eq!(centered.width, 1200.0);
+    }
+
+    fn outline_item(name: CellStyle, kind: CellStyle, folded: &str) -> Item {
+        Item::new(
+            [
+                Cell::styled("│ ├╴", CellStyle::Dim),
+                Cell::styled("▾ ", CellStyle::Fold { open: true }),
+                Cell::styled("fn ", kind),
+                Cell::new("run", name, true),
+                Cell::styled(folded, CellStyle::Folded),
+                Cell::styled("(&self) -> u8", CellStyle::Dim),
+                Cell::styled("9", CellStyle::Dim),
+            ],
+            Target::Path(std::path::PathBuf::from("/a")),
+        )
+    }
+
+    fn symbols_row(item: &Item, room: usize, icons: bool) -> RowText {
+        let theme = Theme::default();
+        let frame = frame(&theme, icons);
+        let kind = PickerKind::Symbols {
+            document: Editor::new().focused_view().document(),
+        };
+        let columns = kind.columns();
+        let widths = layout(columns, &[0, 0, 0, 0, 14, 13, 3], room);
+        let indices = [CellChar { cell: 3, index: 1 }];
+        row_text(item, &indices, &widths, columns, false, false, &frame)
+    }
+
+    #[test]
+    fn outline_rows_draw_guides_icons_and_a_right_aligned_line() {
+        let item = outline_item(
+            CellStyle::Normal,
+            CellStyle::Kind {
+                kind: 12,
+                dim: false,
+            },
+            " …",
+        );
+        let row = symbols_row(&item, 40, false);
+        assert_eq!(row.text, "│ ├╴▾ fn run …  (&self) -> u8          9");
+        assert_eq!(row.struck, Vec::<Range<usize>>::new());
+        let icons = symbols_row(&item, 40, true);
+        assert_eq!(
+            icons.text,
+            "│ ├╴\u{eab4} \u{ea8c} run \u{ea7c}   (&self) -> u8          9"
+        );
+        let theme = Theme::default();
+        let matched = row
+            .spans
+            .iter()
+            .find(|span| span.color == theme.picker_match)
+            .map(|span| row.text[span.bytes.clone()].to_owned());
+        assert_eq!(matched.as_deref(), Some("u"));
+    }
+
+    #[test]
+    fn a_narrow_row_cuts_the_detail_then_the_name() {
+        let item = outline_item(
+            CellStyle::Normal,
+            CellStyle::Kind {
+                kind: 12,
+                dim: false,
+            },
+            "",
+        );
+        assert_eq!(
+            symbols_row(&item, 26, false).text,
+            "│ ├╴▾ fn run    (&se…    9"
+        );
+        assert_eq!(symbols_row(&item, 12, false).text, "│ ├╴▾ …    9");
+    }
+
+    #[test]
+    fn deprecated_names_are_struck_and_context_rows_dim() {
+        let theme = Theme::default();
+        let item = outline_item(
+            CellStyle::Struck,
+            CellStyle::Kind {
+                kind: 12,
+                dim: false,
+            },
+            "",
+        );
+        let row = symbols_row(&item, 40, false);
+        assert_eq!(row.struck, vec![9..12]);
+        let context = outline_item(
+            CellStyle::Dim,
+            CellStyle::Kind {
+                kind: 12,
+                dim: true,
+            },
+            "",
+        );
+        let row = symbols_row(&context, 40, false);
+        let tag = row.text.find("fn").unwrap_or_default();
+        assert!(
+            row.spans
+                .iter()
+                .any(|span| span.bytes.contains(&tag) && span.color == theme.status_foreground)
+        );
+        assert_eq!(row.struck, Vec::<Range<usize>>::new());
+    }
 
     #[test]
     fn rows_fit_under_the_input_row_and_over_the_hints() {

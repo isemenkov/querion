@@ -85,7 +85,8 @@ enum Held {
     Text(String, Instant),
 }
 
-/// The focused view as a pattern prompt found it, restored on `esc`.
+/// The focused view as a pattern prompt or the symbol outline found
+/// it, restored on `esc`.
 #[derive(Debug)]
 struct Preview {
     view: ViewId,
@@ -691,6 +692,7 @@ impl Editor {
         self.detach(id);
         self.forget_git(id);
         self.git_log_closed(id);
+        self.forget_folds(id);
         let Some(doc) = self.documents.remove(&id) else {
             return;
         };
@@ -1447,16 +1449,35 @@ impl Editor {
     /// Opens a pattern prompt on the focused view, keeping its selection
     /// and top line for `esc`.
     pub(crate) fn open_search(&mut self, kind: SearchKind) {
+        self.open_prompt(Prompt::new(PromptKind::Search(kind), kind.label()));
+        self.save_place();
+    }
+
+    /// Keeps the focused view's selection and top line, for
+    /// `end_preview` to put back.
+    pub(crate) fn save_place(&mut self) {
         let view = self.focused_view();
-        let preview = Preview {
+        self.preview = Some(Preview {
             view: self.focused,
             version: self.documents[&view.document].version,
             mode: self.mode,
             selection: view.selection.clone(),
             top: view.top,
-        };
-        self.open_prompt(Prompt::new(PromptKind::Search(kind), kind.label()));
-        self.preview = Some(preview);
+        });
+    }
+
+    /// Forgets the kept place, the view staying where it is; the place as
+    /// a spot of its view.
+    pub(crate) fn keep_preview(&mut self) -> Option<(ViewId, Spot)> {
+        let preview = self.preview.take()?;
+        let view = self.views.get(&preview.view)?;
+        Some((
+            preview.view,
+            Spot {
+                at: Where::Open(view.document),
+                selection: preview.selection,
+            },
+        ))
     }
 
     /// Puts the selection and top line the pattern prompt found back, if
@@ -2237,7 +2258,10 @@ impl Editor {
         self.message = None;
         if self.picker.is_some() {
             self.close_popups();
-            return self.picker_key(press, now);
+            let result = self.picker_key(press, now);
+            self.note_workspace_query(now);
+            self.follow_outline();
+            return result;
         }
         if self.explorer.is_some() {
             self.close_popups();
@@ -3087,6 +3111,8 @@ impl Editor {
         self.sync_change_blocks();
         self.sync_conflicts();
         self.queue_find_all();
+        self.queue_outline();
+        self.follow_outline();
         self.queue_ranking();
         self.queue_explorer_ranking();
         self.note_visit();

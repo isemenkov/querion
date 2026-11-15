@@ -107,7 +107,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [076](plans/changes/076-ssh-remote.md) | Remote projects over SSH: OpenSSH + SFTP, open, save, picker, askpass prompts (experiment) | planned | next patch (untagged) |
 | [077](plans/changes/077-dependency-choice.md) | Dependencies chosen as options: bans and duplicates are costs, not vetoes (process) | implemented | — (docs-only) |
 | [078](plans/changes/078-phase-6-databases.md) | Phase 6: Databases: helper process, credentials, SQL console, result grid, schema tree, SSH tunnel (docs) | planned | — (docs-only) |
-| [079](plans/changes/079-symbol-picker.md) | Symbol outline picker: tree with icons, details, live follow, folds, kind filter, workspace search; LSP with Tree-sitter fallback (experiment) | planned | next patch (untagged) |
+| [079](plans/changes/079-symbol-picker.md) | Symbol outline picker: tree with icons, details, live follow, folds, kind filter, workspace search; LSP with Tree-sitter fallback (experiment) | implemented | 0.5.28 (untagged) |
 | [080](plans/changes/080-panels.md) | Panels: left, right and bottom docks, Problems, Locations (`C-q`, `] q`), `[panel]` keys, `[panels]` config | landed | 0.4.8 (untagged) |
 | [081](plans/changes/081-picker-foundation.md) | Picker foundation: cell rows, split preview, actions and hint row, marks (`tab`, breaking), resume, query history, recent files first, mouse | landed | 0.4.0 (untagged) |
 | [082](plans/changes/082-picker-grep-and-prefixes.md) | Project grep (`space /`, live, freeze), quick-open prefixes (`>` `/` `:` `?`), field filters (`%path:`) | planned | next patch (untagged) |

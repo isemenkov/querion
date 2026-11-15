@@ -21,6 +21,9 @@ const TOML_TEXTOBJECTS: &str = include_str!("../queries/toml/textobjects.scm");
 const JSON_INDENTS: &str = include_str!("../queries/json/indents.scm");
 const RUST_INDENTS: &str = include_str!("../queries/rust/indents.scm");
 const TOML_INDENTS: &str = include_str!("../queries/toml/indents.scm");
+const JSON_SYMBOLS: &str = include_str!("../queries/json/symbols.scm");
+const RUST_SYMBOLS: &str = include_str!("../queries/rust/symbols.scm");
+const TOML_SYMBOLS: &str = include_str!("../queries/toml/symbols.scm");
 
 /// What a query of a grammar is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +31,7 @@ pub(crate) enum QueryKind {
     Highlights,
     TextObjects,
     Indents,
+    Symbols,
 }
 
 type Compiled = OnceLock<Result<Query, String>>;
@@ -67,14 +71,17 @@ impl Grammar {
             (QueryKind::Indents, Self::Json) => JSON_INDENTS,
             (QueryKind::Indents, Self::Rust) => RUST_INDENTS,
             (QueryKind::Indents, Self::Toml) => TOML_INDENTS,
+            (QueryKind::Symbols, Self::Json) => JSON_SYMBOLS,
+            (QueryKind::Symbols, Self::Rust) => RUST_SYMBOLS,
+            (QueryKind::Symbols, Self::Toml) => TOML_SYMBOLS,
         }
     }
 
     /// The query of `kind`, compiled on first use; `Err` with the
     /// compiler's message when it does not compile for the grammar.
     pub(crate) fn query(self, kind: QueryKind) -> Result<&'static Query, &'static str> {
-        static QUERIES: [[Compiled; GRAMMARS.len()]; 3] =
-            [const { [const { OnceLock::new() }; GRAMMARS.len()] }; 3];
+        static QUERIES: [[Compiled; GRAMMARS.len()]; 4] =
+            [const { [const { OnceLock::new() }; GRAMMARS.len()] }; 4];
         QUERIES[kind as usize][self as usize]
             .get_or_init(|| {
                 Query::new(&self.language(), self.source(kind)).map_err(|e| e.to_string())
@@ -137,6 +144,7 @@ mod tests {
                 QueryKind::Highlights,
                 QueryKind::TextObjects,
                 QueryKind::Indents,
+                QueryKind::Symbols,
             ] {
                 assert_eq!(grammar.query(kind).err(), None, "{grammar} {kind:?}");
             }

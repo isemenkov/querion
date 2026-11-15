@@ -1,0 +1,15 @@
+(mod_item name: (identifier) @name) @symbol.module
+(struct_item name: (type_identifier) @name) @symbol.struct
+(union_item name: (type_identifier) @name) @symbol.struct
+(enum_item name: (type_identifier) @name) @symbol.enum
+(enum_variant name: (identifier) @name) @symbol.enum_member
+(field_declaration name: (field_identifier) @name) @symbol.field
+(trait_item name: (type_identifier) @name) @symbol.interface
+(impl_item type: (_) @name) @symbol.object
+(function_item name: (identifier) @name) @symbol.function
+(function_signature_item name: (identifier) @name) @symbol.function
+(const_item name: (identifier) @name) @symbol.constant
+(static_item name: (identifier) @name) @symbol.constant
+(type_item name: (type_identifier) @name) @symbol.type_parameter
+(associated_type name: (type_identifier) @name) @symbol.type_parameter
+(macro_definition name: (identifier) @name) @symbol.function

@@ -1,5 +1,6 @@
 use glyph_editor::Severity;
 use glyph_editor::completion::kind_tag;
+use glyph_editor::symbols::kind_tag as symbol_tag;
 
 /// A mark the UI draws: a codicon from the bundled icon face, or with
 /// icons off the text mark Glyph showed before icons.
@@ -17,6 +18,14 @@ pub enum Icon {
     Project,
     /// An LSP `CompletionItemKind`.
     Kind(u32),
+    /// An LSP `SymbolKind`.
+    Symbol(u32),
+    /// Before an outline row with children: open, or folded.
+    Fold {
+        open: bool,
+    },
+    /// After a folded outline row's name.
+    Folded,
 }
 
 impl Icon {
@@ -54,6 +63,10 @@ impl Icon {
             Self::Secret => "[hidden]",
             Self::Project => "",
             Self::Kind(kind) => kind_tag(kind),
+            Self::Symbol(kind) => symbol_tag(kind),
+            Self::Fold { open: true } => "▾",
+            Self::Fold { open: false } => "▸",
+            Self::Folded => "…",
         }
     }
 
@@ -72,6 +85,10 @@ impl Icon {
             Self::Modified => "\u{ea71}",
             Self::ReadOnly | Self::Secret => "\u{ea75}",
             Self::Project | Self::Kind(19) => "\u{ea83}",
+            Self::Symbol(kind) => symbol_glyph(kind),
+            Self::Fold { open: true } => "\u{eab4}",
+            Self::Fold { open: false } => "\u{eab6}",
+            Self::Folded => "\u{ea7c}",
             Self::Kind(kind) => match kind {
                 1 => "\u{ea93}",
                 2..=4 => "\u{ea8c}",
@@ -100,6 +117,36 @@ impl Icon {
     }
 }
 
+/// The codicon VS Code shows for a symbol kind; a space for an unknown
+/// one. `symbol_null` is not in `glyphnames.json` 3.5.1, so null takes
+/// `symbol_boolean`, the same codepoint.
+const fn symbol_glyph(kind: u32) -> &'static str {
+    match kind {
+        1 => "\u{eb60}",
+        2 | 3 | 19 => "\u{ea8b}",
+        4 => "\u{eb29}",
+        5 => "\u{eb5b}",
+        6 | 9 | 12 => "\u{ea8c}",
+        7 => "\u{eb65}",
+        8 => "\u{eb5f}",
+        10 => "\u{ea95}",
+        11 => "\u{eb61}",
+        13 => "\u{ea88}",
+        14 => "\u{eb5d}",
+        15 => "\u{eb8d}",
+        16 => "\u{ea90}",
+        17 | 21 => "\u{ea8f}",
+        18 => "\u{ea8a}",
+        20 => "\u{ea93}",
+        22 => "\u{eb5e}",
+        23 => "\u{ea91}",
+        24 => "\u{ea86}",
+        25 => "\u{eb64}",
+        26 => "\u{ea92}",
+        _ => " ",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use glyph_render::{ICON_FAMILY, ICONS, TextSettings, TextSystem};
@@ -118,6 +165,12 @@ mod tests {
             Icon::Project,
         ];
         icons.extend((1..=25).map(Icon::for_kind));
+        icons.extend((1..=26).map(Icon::Symbol));
+        icons.extend([
+            Icon::Fold { open: true },
+            Icon::Fold { open: false },
+            Icon::Folded,
+        ]);
         icons
     }
 
@@ -129,6 +182,10 @@ mod tests {
         }
         for kind in [0, 26, 99] {
             assert_eq!(Icon::for_kind(kind).glyph(), ' ');
+        }
+        for kind in [0, 27, 99] {
+            assert_eq!(Icon::Symbol(kind).glyph(), ' ');
+            assert_eq!(Icon::Symbol(kind).show(false), "??");
         }
     }
 

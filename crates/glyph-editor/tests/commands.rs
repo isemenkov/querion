@@ -13,7 +13,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 173] = [
+const NAMES: [&str; 175] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -187,6 +187,8 @@ const NAMES: [&str; 173] = [
     "panel_prev_tab",
     "panel_close",
     "panel_leave",
+    "exp_symbols",
+    "exp_symbols_workspace",
 ];
 
 /// The commands that run from a panel too; every other one edits or

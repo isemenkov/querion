@@ -144,7 +144,9 @@ fn ranked_on(
         | PickerKind::Locations { .. }
         | PickerKind::CodeActions
         | PickerKind::Refs { .. }
-        | PickerKind::Remotes { .. } => Config::DEFAULT,
+        | PickerKind::Remotes { .. }
+        | PickerKind::Symbols { .. }
+        | PickerKind::WorkspaceSymbols { .. } => Config::DEFAULT,
     };
     let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
     let candidates = candidates.unwrap_or(Candidates {

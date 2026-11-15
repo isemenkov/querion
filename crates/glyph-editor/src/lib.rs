@@ -52,6 +52,7 @@ mod select;
 mod session;
 pub mod signature;
 mod surround;
+pub mod symbols;
 mod sync;
 mod tag;
 mod typed;

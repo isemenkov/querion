@@ -17,7 +17,8 @@ use crate::layout::Axis;
 use crate::line::LineInput;
 use crate::mode::Mode;
 use crate::picker::{
-    Cell, CellChar, CellStyle, Column, Cut, Item, Items, PickerId, PickerKind, Ranked, Target,
+    Align, Cell, CellChar, CellStyle, Column, Cut, Item, Items, PickerId, PickerKind, Ranked,
+    Target,
 };
 use crate::request::{Place, Request};
 
@@ -69,31 +70,43 @@ pub const EXPLORER_COLUMNS: [Column; 6] = [
         max: Some(1),
         cut: Cut::Right,
         fill: false,
+        align: Align::Left,
+        inline: false,
     },
     Column {
         max: None,
         cut: Cut::Left,
         fill: true,
+        align: Align::Left,
+        inline: false,
     },
     Column {
         max: Some(32),
         cut: Cut::Left,
         fill: false,
+        align: Align::Left,
+        inline: false,
     },
     Column {
         max: Some(2),
         cut: Cut::Right,
         fill: false,
+        align: Align::Left,
+        inline: false,
     },
     Column {
         max: Some(6),
         cut: Cut::Right,
         fill: false,
+        align: Align::Left,
+        inline: false,
     },
     Column {
         max: Some(6),
         cut: Cut::Right,
         fill: false,
+        align: Align::Left,
+        inline: false,
     },
 ];
 

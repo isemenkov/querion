@@ -42,4 +42,5 @@ mod select;
 mod session;
 mod splits;
 mod surround;
+mod symbols;
 mod tabs;

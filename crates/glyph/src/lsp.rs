@@ -16,6 +16,7 @@ use glyph_core::position::{Encoding, LineCol, clamped_char};
 use glyph_core::{ChangeSet, Edit, Rope, RopeSlice, diff};
 use glyph_editor::completion::TextEdit as ItemEdit;
 use glyph_editor::signature::{Parameter, ParameterLabel, Signature, SignatureHelp};
+use glyph_editor::symbols::{SymbolNode, WorkspaceSymbolRow};
 use glyph_editor::{
     ActionRow, CompletionItem, CompletionTrigger, Diagnostic, Doc as PopupDoc, DocumentId, Editor,
     FileEdit, FileOp, FormatSource, GotoKind, Location as NavLocation, LspEdit, Prepared, Request,
@@ -172,6 +173,17 @@ enum Command {
         kind: GotoKind,
         position: Position,
     },
+    DocumentSymbols {
+        document: DocumentId,
+        uri: String,
+        seq: u64,
+        text: Rope,
+    },
+    WorkspaceSymbols {
+        document: DocumentId,
+        seq: u64,
+        query: String,
+    },
     PrepareRename {
         document: DocumentId,
         uri: String,
@@ -255,6 +267,15 @@ pub(crate) enum Answer {
     Locations {
         seq: u64,
         result: Result<Vec<protocol::Location>, String>,
+    },
+    /// The outline's symbols in chars of the text asked on.
+    DocumentSymbols {
+        seq: u64,
+        result: Result<Vec<SymbolNode>, String>,
+    },
+    WorkspaceSymbols {
+        seq: u64,
+        result: Result<Vec<protocol::WorkspaceSymbol>, String>,
     },
     Prepared {
         seq: u64,
@@ -351,6 +372,11 @@ pub(crate) enum LspDone {
     Located {
         seq: u64,
         locations: Vec<NavLocation>,
+    },
+    /// The workspace symbols of an answer, files read where needed.
+    SymbolsLocated {
+        seq: u64,
+        rows: Vec<WorkspaceSymbolRow>,
     },
     /// An external formatter's answer.
     Formatted {
@@ -490,6 +516,9 @@ impl Lsp {
                 };
                 self.restart(editor, workers, &key);
             }
+            request @ (Request::DocumentSymbols { .. } | Request::WorkspaceSymbols { .. }) => {
+                self.symbols_request(editor, request);
+            }
             request @ (Request::Goto { .. }
             | Request::PrepareRename { .. }
             | Request::Rename { .. }
@@ -503,6 +532,43 @@ impl Lsp {
                 ..
             } => self.format(workers, document, seq, text, source),
             Request::EditDone { token, result } => self.edit_done(editor, token, &result),
+            _ => {}
+        }
+    }
+
+    /// A document or workspace symbols request, sent to the document's
+    /// server; answered as failed when it cannot be sent.
+    fn symbols_request(&self, editor: &mut Editor, request: Request) {
+        const NOT_STARTED: &str = "the language server has not started yet";
+        match request {
+            Request::DocumentSymbols { document, seq } => {
+                let text = editor.document(document).map(|doc| doc.text().clone());
+                let sent = text.is_ok_and(|text| {
+                    self.ask_sent(document, |uri| Command::DocumentSymbols {
+                        document,
+                        uri,
+                        seq,
+                        text,
+                    })
+                });
+                if !sent {
+                    editor.document_symbols_result(seq, Err(NOT_STARTED.to_owned()));
+                }
+            }
+            Request::WorkspaceSymbols {
+                document,
+                seq,
+                query,
+            } => {
+                let sent = self.ask_sent(document, |_| Command::WorkspaceSymbols {
+                    document,
+                    seq,
+                    query,
+                });
+                if !sent {
+                    editor.workspace_symbols_result(seq, Err(NOT_STARTED.to_owned()));
+                }
+            }
             _ => {}
         }
     }
@@ -732,6 +798,9 @@ impl Lsp {
             LspDone::Located { seq, locations } => {
                 editor.goto_result(seq, Ok(locations));
             }
+            LspDone::SymbolsLocated { seq, rows } => {
+                editor.workspace_symbols_result(seq, Ok(rows));
+            }
             LspDone::Formatted {
                 document,
                 seq,
@@ -817,11 +886,16 @@ impl Lsp {
     /// Sends the command `make` builds from the document's URI to its
     /// server, once the document is open there.
     fn ask(&self, document: DocumentId, make: impl FnOnce(String) -> Command) {
+        self.ask_sent(document, make);
+    }
+
+    /// As `ask`; false when it could not be sent.
+    fn ask_sent(&self, document: DocumentId, make: impl FnOnce(String) -> Command) -> bool {
         let Some(doc) = self.documents.get(&document).filter(|doc| doc.open) else {
-            return;
+            return false;
         };
         let key = doc.key.clone();
-        self.send(&key, make(doc.uri.clone()));
+        self.send(&key, make(doc.uri.clone()))
     }
 
     /// When the next waiting server is due to start again.
@@ -1303,6 +1377,15 @@ impl Lsp {
                     editor.goto_result(seq, Err(message));
                 }
             },
+            Answer::DocumentSymbols { seq, result } => {
+                editor.document_symbols_result(seq, result);
+            }
+            Answer::WorkspaceSymbols { seq, result } => match result {
+                Ok(symbols) => self.locate_symbols(editor, workers, key, seq, symbols),
+                Err(message) => {
+                    editor.workspace_symbols_result(seq, Err(message));
+                }
+            },
             Answer::Prepared { seq, result } => {
                 editor.prepare_rename_result(seq, result);
             }
@@ -1418,6 +1501,87 @@ impl Lsp {
         );
         if let Err(message) = started {
             editor.goto_result(seq, Err(message));
+        }
+    }
+
+    /// Workspace symbols at their places in chars: open documents
+    /// converted against their text now, closed files read on the
+    /// workers, each once. A symbol known by its file alone is at the
+    /// file's start.
+    fn locate_symbols<T>(
+        &self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        key: &ServerKey,
+        seq: u64,
+        symbols: Vec<protocol::WorkspaceSymbol>,
+    ) where
+        T: From<LspDone> + Send + 'static,
+    {
+        let Some(State::Running {
+            ready: Some((encoding, _)),
+            ..
+        }) = self.servers.get(key).map(|server| &server.state)
+        else {
+            return;
+        };
+        let encoding = *encoding;
+        let mut found: Vec<Option<NavLocation>> = Vec::new();
+        let mut closed: Vec<(usize, PathBuf, glyph_lsp::Range)> = Vec::new();
+        let mut kept = Vec::new();
+        for symbol in symbols {
+            let Some(path) = glyph_lsp::path_from_uri(&symbol.uri) else {
+                continue;
+            };
+            let range = symbol.range.unwrap_or(glyph_lsp::Range {
+                start: Position::new(0, 0),
+                end: Position::new(0, 0),
+            });
+            if let Some(id) = editor.document_at(&path)
+                && let Ok(text) = editor.document(id).map(|doc| doc.text().clone())
+            {
+                found.push(Some(nav_location(path, Some(id), &text, range, encoding)));
+            } else {
+                closed.push((found.len(), path, range));
+                found.push(None);
+            }
+            kept.push(symbol);
+        }
+        let rows = move |found: Vec<Option<NavLocation>>| -> Vec<WorkspaceSymbolRow> {
+            kept.into_iter()
+                .zip(found)
+                .filter_map(|(symbol, location)| {
+                    Some(WorkspaceSymbolRow {
+                        name: symbol.name,
+                        kind: symbol.kind,
+                        deprecated: symbol.deprecated,
+                        container: symbol.container_name,
+                        location: location?,
+                    })
+                })
+                .collect()
+        };
+        if closed.is_empty() {
+            editor.workspace_symbols_result(seq, Ok(rows(found)));
+            return;
+        }
+        let started = workers.blocking(
+            move || {
+                T::from(LspDone::SymbolsLocated {
+                    seq,
+                    rows: rows(read_places(found, closed, encoding)),
+                })
+            },
+            move |message| {
+                warn!("cannot read the symbols' places: {message}");
+                T::from(LspDone::SymbolsLocated {
+                    seq,
+                    rows: Vec::new(),
+                })
+            },
+        );
+        if let Err(message) = started {
+            editor.workspace_symbols_result(seq, Err(message));
         }
     }
 
@@ -1586,14 +1750,15 @@ impl Lsp {
         }
     }
 
-    fn send(&self, key: &ServerKey, command: Command) {
+    fn send(&self, key: &ServerKey, command: Command) -> bool {
         if let Some(Server {
             state: State::Running { commands, .. },
             ..
         }) = self.servers.get(key)
         {
-            commands.try_send(command).ok();
+            return commands.try_send(command).is_ok();
         }
+        false
     }
 }
 
@@ -1694,10 +1859,22 @@ fn nav_location(
 /// once; a file that cannot be read, or is too large for whole-file
 /// features, gives its places by line alone.
 fn read_locations(
-    mut found: Vec<Option<NavLocation>>,
+    found: Vec<Option<NavLocation>>,
     closed: Vec<(usize, PathBuf, glyph_lsp::Range)>,
     encoding: Encoding,
 ) -> Vec<NavLocation> {
+    read_places(found, closed, encoding)
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// As `read_locations`, each place kept at its index.
+fn read_places(
+    mut found: Vec<Option<NavLocation>>,
+    closed: Vec<(usize, PathBuf, glyph_lsp::Range)>,
+    encoding: Encoding,
+) -> Vec<Option<NavLocation>> {
     let mut read: BTreeMap<PathBuf, Option<Rope>> = BTreeMap::new();
     for (at, path, range) in closed {
         let text = read
@@ -1716,7 +1893,7 @@ fn read_locations(
             });
         }
     }
-    found.into_iter().flatten().collect()
+    found
 }
 
 fn server_features(features: &Features) -> ServerFeatures {
@@ -1731,6 +1908,8 @@ fn server_features(features: &Features) -> ServerFeatures {
         code_action: features.code_action.is_some(),
         formatting: features.formatting,
         range_formatting: features.range_formatting,
+        document_symbols: features.document_symbols,
+        workspace_symbols: features.workspace_symbols,
         completion: features
             .completion
             .as_ref()
@@ -1907,6 +2086,8 @@ enum Kind {
     ResolveAction,
     Execute,
     Format,
+    DocumentSymbols,
+    WorkspaceSymbols,
 }
 
 impl Kind {
@@ -1921,6 +2102,8 @@ impl Kind {
             Self::Navigate => Some(4),
             Self::PrepareRename | Self::Rename => Some(5),
             Self::Actions => Some(6),
+            Self::DocumentSymbols => Some(7),
+            Self::WorkspaceSymbols => Some(8),
             Self::ResolveAction | Self::Execute | Self::Format => None,
         }
     }
@@ -1933,7 +2116,7 @@ impl Kind {
     }
 }
 
-const SLOTS: usize = 7;
+const SLOTS: usize = 9;
 
 /// A request waiting for its answer.
 #[derive(Debug)]
@@ -2051,6 +2234,8 @@ impl Asked {
             | Event::ResolvedAction { id, .. }
             | Event::Executed { id }
             | Event::Formatting { id, .. }
+            | Event::DocumentSymbols { id, .. }
+            | Event::WorkspaceSymbols { id, .. }
             | Event::RequestFailed { id, .. } => *id,
             _ => return Err(event),
         };
@@ -2157,6 +2342,9 @@ impl Asked {
                 seq,
                 result: Err(failed.unwrap_or_default()),
             },
+            (Kind::DocumentSymbols | Kind::WorkspaceSymbols, event) => {
+                symbols_answer(kind, seq, event, text, encoding, failed)
+            }
             (Kind::PrepareRename, Event::PrepareRename { prepared, .. }) => Answer::Prepared {
                 seq,
                 result: Ok(prepared.map(|prepared| match prepared {
@@ -2288,6 +2476,113 @@ fn formatted(
     }
     ChangeSet::from_edits(text.len_chars(), converted)
         .map_err(|_| "the language server sent overlapping edits".to_owned())
+}
+
+/// Asks for a document's or the workspace's symbols; the answer at once
+/// when the server has none.
+fn apply_symbols_command(
+    client: &mut Client,
+    command: Command,
+    asked: &mut Asked,
+) -> Option<Answer> {
+    match command {
+        Command::DocumentSymbols {
+            document,
+            uri,
+            seq,
+            text,
+        } => {
+            let Some(id) = client.document_symbols(&uri) else {
+                return Some(Answer::DocumentSymbols {
+                    seq,
+                    result: Err("the language server has no document symbols".to_owned()),
+                });
+            };
+            let waiting = Waiting::new(Kind::DocumentSymbols, seq, document, Some(text));
+            asked.sent(client, Some(id), waiting);
+        }
+        Command::WorkspaceSymbols {
+            document,
+            seq,
+            query,
+        } => {
+            let Some(id) = client.workspace_symbols(&query) else {
+                return Some(Answer::WorkspaceSymbols {
+                    seq,
+                    result: Err("the language server has no workspace symbols".to_owned()),
+                });
+            };
+            let waiting = Waiting::new(Kind::WorkspaceSymbols, seq, document, None);
+            asked.sent(client, Some(id), waiting);
+        }
+        _ => {}
+    }
+    None
+}
+
+/// A symbols answer, its document symbols in chars of `text`, the text
+/// they were asked on.
+fn symbols_answer(
+    kind: Kind,
+    seq: u64,
+    event: Event,
+    text: Option<Rope>,
+    encoding: Encoding,
+    failed: Option<String>,
+) -> Answer {
+    let message = failed.unwrap_or_default();
+    match (kind, event) {
+        (Kind::DocumentSymbols, Event::DocumentSymbols { symbols, .. }) => {
+            let text = text.unwrap_or_default();
+            Answer::DocumentSymbols {
+                seq,
+                result: Ok(symbols
+                    .into_iter()
+                    .map(|symbol| symbol_node(text.slice(..), symbol, encoding))
+                    .collect()),
+            }
+        }
+        (Kind::WorkspaceSymbols, Event::WorkspaceSymbols { symbols, .. }) => {
+            Answer::WorkspaceSymbols {
+                seq,
+                result: Ok(symbols),
+            }
+        }
+        (Kind::WorkspaceSymbols, _) => Answer::WorkspaceSymbols {
+            seq,
+            result: Err(message),
+        },
+        _ => Answer::DocumentSymbols {
+            seq,
+            result: Err(message),
+        },
+    }
+}
+
+/// A server's symbol in chars of `text`, the text it was asked on.
+fn symbol_node(
+    text: RopeSlice<'_>,
+    symbol: protocol::DocumentSymbol,
+    encoding: Encoding,
+) -> SymbolNode {
+    let chars = |range: glyph_lsp::Range| {
+        let start = char_at(text, range.start, encoding);
+        (start, char_at(text, range.end, encoding).max(start))
+    };
+    SymbolNode {
+        deprecated: symbol.is_deprecated(),
+        range: chars(symbol.range),
+        selection: chars(symbol.selection_range),
+        name: symbol.name,
+        kind: symbol.kind,
+        detail: symbol.detail,
+        children: symbol
+            .children
+            .unwrap_or_default()
+            .into_iter()
+            .map(|child| symbol_node(text, child, encoding))
+            .collect(),
+    }
 }
 
 fn empty_answer(kind: Kind, document: DocumentId, seq: u64) -> Answer {
@@ -2699,6 +2994,9 @@ fn apply_edit_command(client: &mut Client, command: Command, asked: &mut Asked) 
                 id,
                 Waiting::new(Kind::Navigate, seq, document, None),
             );
+        }
+        command @ (Command::DocumentSymbols { .. } | Command::WorkspaceSymbols { .. }) => {
+            return apply_symbols_command(client, command, asked);
         }
         Command::PrepareRename {
             document,

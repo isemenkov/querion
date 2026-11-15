@@ -4,8 +4,9 @@ use super::*;
 use crate::framer::Framer;
 use crate::protocol::{
     Command, CompletionItem, CompletionResponse, CompletionTextEdit, Disabled, DocumentChange,
-    FormattingOptions, Location, OptionalVersionedDocument, Position, Range, RawJson,
-    ResourceOperation, SignatureHelp, TextDocumentEdit, TextEdit, WorkspaceEdit,
+    DocumentSymbol, FormattingOptions, Location, OptionalVersionedDocument, Position, Range,
+    RawJson, ResourceOperation, SignatureHelp, TextDocumentEdit, TextEdit, WorkspaceEdit,
+    WorkspaceSymbol,
 };
 
 fn init() -> Init {
@@ -1606,4 +1607,232 @@ fn file_notifications_name_each_file() {
         messages[2]["params"],
         json!({"files": [{"uri": "file:///w/old.rs"}]})
     );
+}
+
+const SYMBOLS: &str = r#"{"positionEncoding": "utf-8", "textDocumentSync": 2, "documentSymbolProvider": true, "workspaceSymbolProvider": {"resolveProvider": false}}"#;
+
+fn symbolic() -> Client {
+    ready(&serde_json::from_str(SYMBOLS).unwrap_or_default())
+}
+
+fn information(name: &str, kind: u32, at: Range, container: Option<&str>) -> Value {
+    let mut item = json!({
+        "name": name,
+        "kind": kind,
+        "location": {"uri": URI, "range": at},
+    });
+    if let Some(container) = container {
+        item["containerName"] = json!(container);
+    }
+    item
+}
+
+/// Each symbol as `name` indented two spaces per level.
+fn outline(symbols: &[DocumentSymbol]) -> Vec<String> {
+    fn walk(symbols: &[DocumentSymbol], depth: usize, out: &mut Vec<String>) {
+        for symbol in symbols {
+            out.push(format!("{}{}", "  ".repeat(depth), symbol.name));
+            walk(
+                symbol.children.as_deref().unwrap_or_default(),
+                depth + 1,
+                out,
+            );
+        }
+    }
+    let mut out = Vec::new();
+    walk(symbols, 0, &mut out);
+    out
+}
+
+fn document_symbols(client: &mut Client, result: &Value) -> Vec<DocumentSymbol> {
+    let id = client.document_symbols(URI).map_or(0, |id| id.0);
+    sent(client);
+    let events = answer(client, id, result);
+    match events.as_slice() {
+        [Event::DocumentSymbols { symbols, .. }] => symbols.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn symbol_features_come_from_the_providers() {
+    let features = symbolic().features().clone();
+    assert!(features.document_symbols && features.workspace_symbols);
+    let mut bare = ready(&incremental());
+    assert!(!bare.features().document_symbols && !bare.features().workspace_symbols);
+    assert_eq!(bare.document_symbols(URI), None);
+    assert_eq!(bare.workspace_symbols("x"), None);
+    let off = ready(&json!({"documentSymbolProvider": false}));
+    assert!(!off.features().document_symbols);
+}
+
+#[test]
+fn symbol_requests_are_framed_with_their_params() {
+    let mut client = symbolic();
+    let document = client.document_symbols(URI);
+    let workspace = client.workspace_symbols("");
+    assert!(document.is_some() && workspace.is_some());
+    let messages = sent(&mut client);
+    assert_eq!(
+        methods(&messages),
+        ["textDocument/documentSymbol", "workspace/symbol"]
+    );
+    assert_eq!(messages[0]["params"], json!({"textDocument": {"uri": URI}}));
+    assert_eq!(messages[1]["params"], json!({"query": ""}));
+}
+
+#[test]
+fn nested_symbols_and_null_decode() {
+    let mut client = symbolic();
+    let symbols = document_symbols(
+        &mut client,
+        &json!([{
+            "name": "Editor",
+            "detail": null,
+            "kind": 23,
+            "tags": [1],
+            "range": range((0, 0), (9, 1)),
+            "selectionRange": range((0, 11), (0, 17)),
+            "children": [{
+                "name": "mode",
+                "detail": "Mode",
+                "kind": 8,
+                "deprecated": true,
+                "range": range((1, 4), (1, 14)),
+                "selectionRange": range((1, 4), (1, 8))
+            }, {
+                "name": "odd",
+                "kind": 99,
+                "range": range((2, 4), (2, 9)),
+                "selectionRange": range((2, 4), (2, 7)),
+                "children": null
+            }]
+        }]),
+    );
+    assert_eq!(outline(&symbols), ["Editor", "  mode", "  odd"]);
+    let editor = &symbols[0];
+    assert!(editor.is_deprecated());
+    assert_eq!(editor.selection_range, range((0, 11), (0, 17)));
+    let children = editor.children.as_deref().unwrap_or_default();
+    assert_eq!(children[0].detail.as_deref(), Some("Mode"));
+    assert!(children[0].is_deprecated());
+    assert_eq!(children[1].kind, 99);
+    assert!(!children[1].is_deprecated());
+    assert_eq!(document_symbols(&mut client, &Value::Null), []);
+    assert_eq!(document_symbols(&mut client, &json!([])), []);
+}
+
+#[test]
+fn flat_symbols_nest_by_containment() {
+    let mut client = symbolic();
+    let symbols = document_symbols(
+        &mut client,
+        &json!([
+            information("b", 12, range((5, 4), (6, 5)), Some("A")),
+            information("A", 19, range((0, 0), (9, 1)), None),
+            information("a", 12, range((1, 4), (2, 5)), Some("A")),
+            information("outside", 12, range((11, 0), (12, 1)), None),
+            information("inner", 13, range((1, 8), (1, 12)), Some("a")),
+            information("same", 2, range((20, 0), (30, 1)), Some("Same")),
+            information("Same", 2, range((20, 0), (30, 1)), None),
+            information("first", 2, range((40, 0), (41, 1)), None),
+            information("second", 2, range((40, 0), (41, 1)), None),
+        ]),
+    );
+    assert_eq!(
+        outline(&symbols),
+        [
+            "A",
+            "  b",
+            "  a",
+            "    inner",
+            "outside",
+            "Same",
+            "  same",
+            "first",
+            "  second",
+        ]
+    );
+    assert_eq!(symbols[0].selection_range, symbols[0].range);
+    assert_eq!(symbols[0].detail, None);
+}
+
+#[test]
+fn flat_symbols_whose_names_name_each_other_still_nest() {
+    let mut client = symbolic();
+    let symbols = document_symbols(
+        &mut client,
+        &json!([
+            information("x", 2, range((0, 0), (1, 1)), Some("y")),
+            information("y", 2, range((0, 0), (1, 1)), Some("x")),
+        ]),
+    );
+    assert_eq!(outline(&symbols).len(), 2);
+}
+
+#[test]
+fn workspace_symbols_in_both_shapes() {
+    let mut client = symbolic();
+    let mut ask = |result: Value| {
+        let id = client.workspace_symbols("ed").map_or(0, |id| id.0);
+        sent(&mut client);
+        match answer(&mut client, id, &result).as_slice() {
+            [Event::WorkspaceSymbols { symbols, .. }] => symbols.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let informed = ask(json!([{
+        "name": "Editor",
+        "kind": 23,
+        "tags": [1],
+        "location": {"uri": URI, "range": range((3, 0), (9, 1))},
+        "containerName": "editor"
+    }]));
+    assert_eq!(
+        informed,
+        [WorkspaceSymbol {
+            name: "Editor".to_owned(),
+            kind: 23,
+            deprecated: true,
+            uri: URI.to_owned(),
+            range: Some(range((3, 0), (9, 1))),
+            container_name: Some("editor".to_owned()),
+        }]
+    );
+    let symbols = ask(json!([
+        {"name": "edit", "kind": 12, "location": {"uri": "file:///w/b.rs"}},
+        {"name": "Edit", "kind": 23, "location": {"uri": URI, "range": range((1, 0), (1, 4))}}
+    ]));
+    assert_eq!(symbols.len(), 2);
+    assert_eq!(symbols[0].range, None);
+    assert_eq!(symbols[0].uri, "file:///w/b.rs");
+    assert!(!symbols[0].deprecated);
+    assert_eq!(symbols[1].range, Some(range((1, 0), (1, 4))));
+    assert_eq!(ask(Value::Null), []);
+}
+
+#[test]
+fn the_recorded_rust_analyzer_answer_decodes() {
+    let raw = include_str!("../../tests/fixtures/rust-analyzer-symbols.json");
+    let mut client = symbolic();
+    let value: Value = serde_json::from_str(raw).unwrap_or_default();
+    let symbols = document_symbols(&mut client, &value);
+    let all = outline(&symbols);
+    assert!(all.len() > 300, "{}", all.len());
+    for name in ["Editor", "impl Editor", "impl Default for Editor", "tests"] {
+        assert!(all.iter().any(|row| row == name), "{name}");
+    }
+    let editor = symbols.iter().find(|symbol| symbol.name == "impl Editor");
+    assert_eq!(editor.map(|symbol| symbol.kind), Some(19));
+    let methods = editor
+        .and_then(|symbol| symbol.children.as_deref())
+        .unwrap_or_default();
+    assert!(methods.iter().any(|symbol| symbol.kind == 6));
+    assert!(methods.iter().any(|symbol| symbol.kind == 12));
+    assert!(methods.iter().any(|symbol| {
+        symbol
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.starts_with("fn("))
+    }));
 }

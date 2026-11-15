@@ -12,7 +12,9 @@ use glyph_config::{Key, KeyCode, Modifiers};
 
 pub use action::{Action, ActionId, Marks};
 pub(crate) use item::widen;
-pub use item::{Cell, CellStyle, Column, CommandEntry, Cut, GAP, Item, Items, Run, Target, layout};
+pub use item::{
+    Align, Cell, CellStyle, Column, CommandEntry, Cut, GAP, Item, Items, Run, Target, layout,
+};
 pub(crate) use preview::{Cache, clamp_scroll, top};
 pub use preview::{
     DiffLine, PREVIEW_BYTES, PREVIEW_CACHE, PREVIEW_PARSE_BYTES, Preview, PreviewBody, PreviewFile,
@@ -20,8 +22,10 @@ pub use preview::{
 };
 pub use rank::{CellChar, Narrow, RANK_CAP, Ranked, Row, rank, rank_after};
 
+use crate::document::DocumentId;
 use crate::line::LineInput;
 use crate::prompt::{self, Browse};
+use crate::symbols::Outline;
 
 /// Never reused within an editor, so answers for a closed picker are
 /// told apart from the open one's.
@@ -66,6 +70,10 @@ pub enum PickerKind {
     /// The remotes a first push of `branch` in the repository at `root`
     /// can go to.
     Remotes { root: PathBuf, branch: String },
+    /// The outline of `document`, its symbols as a tree.
+    Symbols { document: DocumentId },
+    /// The symbols the server of `document` finds in the workspace.
+    WorkspaceSymbols { document: DocumentId },
 }
 
 /// What the refs picker's rows are chosen for.
@@ -102,6 +110,21 @@ const REFS: [Column; 4] = [
 ];
 const GIT_STATUS: [Column; 3] = [Column::up_to(1), Column::up_to(1), Column::path()];
 const REMOTES: [Column; 2] = [Column::up_to(24), Column::fill(Cut::Left)];
+const SYMBOLS: [Column; 7] = [
+    Column::inline(),
+    Column::inline(),
+    Column::inline(),
+    Column::inline(),
+    Column::shrink(),
+    Column::fill(Cut::Right),
+    Column::up_to(7).right(),
+];
+const WORKSPACE_SYMBOLS: [Column; 4] = [
+    Column::inline(),
+    Column::shrink(),
+    Column::fill(Cut::Right),
+    Column::path().right(),
+];
 
 impl PickerKind {
     /// The columns of the kind's rows, one per cell.
@@ -117,6 +140,8 @@ impl PickerKind {
             Self::Refs { .. } => &REFS,
             Self::GitStatus { .. } => &GIT_STATUS,
             Self::Remotes { .. } => &REMOTES,
+            Self::Symbols { .. } => &SYMBOLS,
+            Self::WorkspaceSymbols { .. } => &WORKSPACE_SYMBOLS,
         }
     }
 
@@ -135,6 +160,8 @@ impl PickerKind {
             Self::Refs { .. } => "refs",
             Self::GitStatus { .. } => "git-status",
             Self::Remotes { .. } => "remotes",
+            Self::Symbols { .. } => "symbols",
+            Self::WorkspaceSymbols { .. } => "workspace-symbols",
         }
     }
 }
@@ -247,6 +274,8 @@ pub struct Picker {
     /// The next chunk replaces the items, for a resumed file list.
     replace: bool,
     pending: Option<Pending>,
+    /// The outline whose rows are the items, for the symbols picker.
+    outline: Option<Box<Outline>>,
 }
 
 impl Picker {
@@ -274,7 +303,109 @@ impl Picker {
             preview: None,
             replace: false,
             pending: None,
+            outline: None,
         }
+    }
+
+    /// A picker of `outline`'s rows, waiting for its symbols.
+    pub(crate) fn with_outline(id: PickerId, kind: PickerKind, outline: Outline) -> Self {
+        let mut picker = Self::new(id, kind, Items::default(), true);
+        picker.outline = Some(Box::new(outline));
+        picker
+    }
+
+    /// The outline of a symbols picker.
+    #[must_use]
+    pub fn outline(&self) -> Option<&Outline> {
+        self.outline.as_deref()
+    }
+
+    /// Changes the outline, then shows its rows for the query: the
+    /// selection on the row of the symbol `change` gives, else on the
+    /// best match while searching, else where it was; never on a context
+    /// row.
+    pub(crate) fn change_outline(&mut self, change: impl FnOnce(&mut Outline) -> Option<usize>) {
+        let before = self.selected_symbol();
+        let Some(outline) = self.outline.as_deref_mut() else {
+            return;
+        };
+        let select = change(outline);
+        outline.refresh(self.input.text());
+        let row = match select.or(before) {
+            Some(symbol) if select.is_some() || !outline.searching() => outline.row_near(symbol),
+            _ => None,
+        }
+        .or_else(|| outline.searching().then(|| outline.best()).flatten());
+        let items = outline.items();
+        self.widths.clear();
+        item::widen(&mut self.widths, self.kind.columns(), &items);
+        self.items = items.into_iter().collect();
+        self.selected = row.unwrap_or(0);
+        self.skip_context(true);
+        self.show_selected();
+    }
+
+    /// The symbol on the selected row of a symbols picker.
+    #[must_use]
+    pub fn selected_symbol(&self) -> Option<usize> {
+        let outline = self.outline.as_deref()?;
+        outline.row_symbol(self.selected()?)
+    }
+
+    /// Moves the selection off a context row, the way `forward` says,
+    /// wrapping; stays when every row is one.
+    fn skip_context(&mut self, forward: bool) {
+        let Some(outline) = self.outline.as_deref() else {
+            return;
+        };
+        let len = self.len();
+        if len == 0 || !outline.is_context(self.selected.min(len - 1)) {
+            return;
+        }
+        let start = self.selected.min(len - 1);
+        for step in 1..len {
+            let row = if forward {
+                (start + step) % len
+            } else {
+                (start + len - step) % len
+            };
+            if !outline.is_context(row) {
+                self.selected = row;
+                return;
+            }
+        }
+    }
+
+    /// The fold keys of the outline: `A-h` folds the selected row (a
+    /// leaf's parent), `A-l` unfolds it, `A-H` and `A-L` fold and unfold
+    /// every row. `None` for other keys.
+    fn fold_key(&mut self, key: Key) -> Option<KeyResult> {
+        self.outline.as_ref()?;
+        if key.mods != Modifiers::ALT {
+            return None;
+        }
+        let selected = self.selected_symbol();
+        match key.code {
+            KeyCode::Char('h') => {
+                self.change_outline(|outline| selected.and_then(|n| outline.fold(n)));
+            }
+            KeyCode::Char('l') => self.change_outline(|outline| {
+                if let Some(n) = selected {
+                    outline.unfold(n);
+                }
+                None
+            }),
+            KeyCode::Char('H') => self.change_outline(|outline| {
+                outline.fold_all(true);
+                None
+            }),
+            KeyCode::Char('L') => self.change_outline(|outline| {
+                outline.fold_all(false);
+                None
+            }),
+            _ => return None,
+        }
+        Some(KeyResult::Done)
     }
 
     #[must_use]
@@ -348,16 +479,31 @@ impl Picker {
     }
 
     /// How many items the rows shown come from: all matches of the
-    /// ranking, or every item.
+    /// ranking, or every item; the outline's matched symbols.
     #[must_use]
     pub fn matched(&self) -> usize {
+        if let Some(outline) = &self.outline {
+            return outline.matched();
+        }
         self.ranking()
             .map_or(self.items.len(), |ranked| ranked.total)
+    }
+
+    /// What the count is out of: every item, or every symbol of the
+    /// outline.
+    #[must_use]
+    pub fn total(&self) -> usize {
+        self.outline
+            .as_ref()
+            .map_or(self.items.len(), |outline| outline.len())
     }
 
     /// Row `n`'s item and its matched chars.
     #[must_use]
     pub fn row(&self, n: usize) -> Option<(&Item, &[CellChar])> {
+        if let Some(outline) = &self.outline {
+            return Some((self.items.get(n)?, outline.indices(n)));
+        }
         match self.ranking() {
             Some(ranked) => {
                 let row = ranked.rows.get(n)?;
@@ -665,6 +811,10 @@ impl Picker {
         self.walking = false;
     }
 
+    pub(crate) const fn start_walking(&mut self) {
+        self.walking = true;
+    }
+
     /// Takes a ranking newer than the one shown; false when it is not.
     pub(crate) fn take_ranking(&mut self, generation: u64, ranked: Ranked) -> bool {
         if generation <= self.shown_generation() || generation > self.generation {
@@ -684,7 +834,7 @@ impl Picker {
     /// The generation and query to rank when the newest is not asked for
     /// yet; marks it asked.
     pub(crate) fn wanted_ranking(&mut self) -> Option<(u64, String)> {
-        if self.query().is_empty() || self.asked >= self.generation {
+        if self.outline.is_some() || self.query().is_empty() || self.asked >= self.generation {
             return None;
         }
         self.asked = self.generation;
@@ -702,6 +852,13 @@ impl Picker {
 
     fn replace_query(&mut self, edit: impl FnOnce(&mut LineInput)) {
         let before = self.input.text().to_owned();
+        if self.outline.is_some() {
+            edit(&mut self.input);
+            if self.input.text() != before {
+                self.change_outline(|_| None);
+            }
+            return;
+        }
         self.keeping_selection(|picker| edit(&mut picker.input));
         if self.input.text() != before {
             self.generation += 1;
@@ -723,6 +880,7 @@ impl Picker {
         if n < self.len() {
             self.moved();
             self.selected = n;
+            self.skip_context(true);
             self.show_selected();
         }
     }
@@ -737,6 +895,7 @@ impl Picker {
             self.selected = self
                 .selected
                 .clamp(self.scroll, (self.scroll + height - 1).min(self.len() - 1));
+            self.skip_context(lines >= 0);
         }
     }
 
@@ -759,6 +918,7 @@ impl Picker {
         } else {
             (self.selected + len - 1) % len
         };
+        self.skip_context(forward);
         self.show_selected();
     }
 
@@ -774,6 +934,7 @@ impl Picker {
         } else {
             self.selected.saturating_sub(by)
         };
+        self.skip_context(forward);
         self.show_selected();
     }
 
@@ -820,7 +981,11 @@ impl Picker {
         if let Some(action) = self.kind.action(key) {
             return KeyResult::Action(action.id);
         }
+        if let Some(result) = self.fold_key(key) {
+            return result;
+        }
         match key.code {
+            KeyCode::Char('p') if alt && self.outline.is_some() => {}
             KeyCode::Char('p') if alt => return KeyResult::TogglePreview,
             KeyCode::Up if shift => return KeyResult::PreviewLines(-1),
             KeyCode::Down if shift => return KeyResult::PreviewLines(1),

@@ -63,6 +63,7 @@ pub(crate) struct PickerState {
     visited: Option<PathBuf>,
     /// Unix seconds now.
     pub(crate) clock: fn() -> u64,
+    pub(crate) symbols: crate::symbols::SymbolState,
 }
 
 impl Default for PickerState {
@@ -79,6 +80,7 @@ impl Default for PickerState {
             frecency: Frecency::default(),
             visited: None,
             clock: system_now,
+            symbols: crate::symbols::SymbolState::default(),
         }
     }
 }
@@ -94,6 +96,8 @@ struct Resume {
     marks: Vec<Target>,
     preview_scroll: isize,
     items: Items,
+    /// The name path of the outline's selected symbol.
+    symbol: Option<Vec<String>>,
 }
 
 impl Editor {
@@ -122,6 +126,14 @@ impl Editor {
         items: Items,
         walking: bool,
     ) -> Option<PickerId> {
+        self.open_picker_with(|id| Picker::new(id, kind, items, walking))
+    }
+
+    /// As `open_picker`, the picker made by `make` with its id.
+    pub(crate) fn open_picker_with(
+        &mut self,
+        make: impl FnOnce(PickerId) -> Picker,
+    ) -> Option<PickerId> {
         if self.mode == Mode::Insert {
             return None;
         }
@@ -136,7 +148,7 @@ impl Editor {
         self.close_explorer_for_overlay();
         let id = PickerId(self.next_picker);
         self.next_picker += 1;
-        let mut picker = Picker::new(id, kind, items, walking);
+        let mut picker = make(id);
         picker.set_height(self.picker_height);
         self.picker = Some(picker);
         self.message = None;
@@ -144,10 +156,12 @@ impl Editor {
         Some(id)
     }
 
-    /// Closes the picker, keeping it to resume.
+    /// Closes the picker, keeping it to resume; the outline puts the
+    /// view back where it was.
     pub(crate) fn take_picker(&mut self) -> Option<Picker> {
         let picker = self.picker.take()?;
         self.forget_previews();
+        let symbol = self.close_outline(&picker);
         self.pickers.last = Some(Resume {
             kind: picker.kind().clone(),
             query: picker.query().to_owned(),
@@ -157,6 +171,7 @@ impl Editor {
             marks: picker.marked_targets(),
             preview_scroll: picker.preview_scroll(),
             items: picker.items().clone(),
+            symbol,
         });
         Some(picker)
     }
@@ -408,7 +423,9 @@ impl Editor {
             | PickerKind::CodeActions
             | PickerKind::Refs { .. }
             | PickerKind::GitStatus { .. }
-            | PickerKind::Remotes { .. } => None,
+            | PickerKind::Remotes { .. }
+            | PickerKind::Symbols { .. }
+            | PickerKind::WorkspaceSymbols { .. } => None,
         }
     }
 
@@ -464,6 +481,14 @@ impl Editor {
                     .rebuilt(&resume.kind)
                     .map_or_default(|(items, _)| items);
                 self.open_picker(resume.kind.clone(), items, false)
+            }
+            PickerKind::Symbols { .. } => {
+                self.open_outline(resume.symbol.clone(), &resume.query, resume.cursor);
+                return;
+            }
+            PickerKind::WorkspaceSymbols { .. } => {
+                self.open_workspace_symbols(&resume.query, resume.cursor);
+                return;
             }
         };
         if opened.is_none() {
@@ -684,6 +709,9 @@ impl Editor {
         if let PickerKind::GitStatus { .. } = kind {
             return self.open_status_rows(targets, selected, place);
         }
+        if let PickerKind::Symbols { .. } = kind {
+            return self.accept_symbol(place);
+        }
         if let [target] = targets.as_slice() {
             return self.accept_target(&kind, target.clone(), place, now);
         }
@@ -790,7 +818,9 @@ impl Editor {
                 }
                 result => result,
             },
-            Target::Spot(spot) | Target::Mark { spot, .. } => self.open_spot(spot, place),
+            Target::Spot(spot) | Target::Mark { spot, .. } | Target::Symbol { spot, .. } => {
+                self.open_spot(spot, place)
+            }
             Target::Command(_)
             | Target::Project(_)
             | Target::Action { .. }
@@ -802,7 +832,7 @@ impl Editor {
 
     /// Goes to `spot` at `place`, pushing a jump; as a tab its document
     /// is opened in no view.
-    fn open_spot(&mut self, spot: Spot, place: Place) -> Result<(), EditorError> {
+    pub(crate) fn open_spot(&mut self, spot: Spot, place: Place) -> Result<(), EditorError> {
         match place {
             Place::Tab => {
                 if let Where::Closed { path, .. } = spot.at {
@@ -898,7 +928,8 @@ impl Editor {
             target @ (Target::Path(_)
             | Target::Document(_)
             | Target::Spot(_)
-            | Target::Mark { .. }) => {
+            | Target::Mark { .. }
+            | Target::Symbol { .. }) => {
                 self.close_picker();
                 self.open_target(target, place)?;
             }
@@ -1103,7 +1134,8 @@ impl Editor {
             | Target::Action { .. }
             | Target::Ref { .. }
             | Target::AllRefs
-            | Target::Remote(_) => None,
+            | Target::Remote(_)
+            | Target::Symbol { .. } => None,
         }
     }
 

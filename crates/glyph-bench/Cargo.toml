@@ -84,3 +84,7 @@ harness = false
 [[bench]]
 name = "frames"
 harness = false
+
+[[bench]]
+name = "symbols"
+harness = false

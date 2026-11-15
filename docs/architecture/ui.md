@@ -466,6 +466,33 @@ returns `None` then, so the input method follows the query. The
 picker's state (query, items, ranking, selection, scroll) lives in
 `glyph-editor` ([editing-model.md](editing-model.md#pickers)).
 
+Since change [079](../plans/changes/079-symbol-picker.md) a column can
+be `inline`: its cell is drawn just before the next column's cell with
+no gap, and the two are cut and padded as one inside the next column's
+width, so a tree's guides indent each row by its own depth. A column
+can be right-aligned (padded before its text). `CellStyle::Kind { kind,
+dim }` draws the symbol kind's icon (`Icon::Symbol`) with icons on,
+else its two-letter tag, in the theme's `[syntax]` color of the kind's
+capture (`symbols::kind_capture`, the foreground without one), or the
+status text color when `dim`; `Fold { open }` draws `cod-chevron_down`
+U+EAB4 / `cod-chevron_right` U+EAB6 (`▾` / `▸` with icons off) and
+`Folded` `cod-ellipsis` U+EA7C (`…`), both in the status text color;
+`Struck` chars get a 1 px line in the text color at 55 % of the row's
+height across them (from the shaped line's carets), drawn over the
+text. The symbol outline's rows are guides (`│ `, `├╴`, `└╴`, in the
+status text color), fold marker, icon and name inline, then the folded
+mark, the detail (status text color, fill, cut at the right) and the
+one-based line (status text color, right-aligned); a context row's
+icon and name are dim. Its count reads `[no kind <tag> · ]<matched>/
+<symbols>[…] · lsp` (or `syntax`). The outline's box docks at the
+right of the fill area instead (the code the view shows stays in
+sight): a cell below its top and above its bottom, 40 % of its width
+within 48 to 90 cells, all of it when the area is under 96 cells; it
+has no preview pane. The workspace symbol rows are the icon and name
+inline, the container (fill, status text color) and `<path>:<line>`
+(right-aligned, cut at the left), in the centered box with its
+preview.
+
 The same component draws the explorer (change
 [073](../plans/changes/073-file-explorer.md),
 [editing-model.md](editing-model.md#explorer)) while no picker is open,
@@ -529,6 +556,8 @@ codicon from the bundled icon face ([render.md](render.md#fonts)),
 | Status bar: read-only | `cod-lock` U+EA75 | `[RO]` |
 | Dashboard, before each recent project | `cod-folder` U+EA83 | nothing |
 | Completion kind | VS Code's codicon per LSP `CompletionItemKind` (`Icon::for_kind`) | the two-letter tag of `completion::kind_tag` |
+| Symbol kind (change 079) | VS Code's codicon per LSP `SymbolKind` (`Icon::Symbol`; null takes `symbol_boolean` U+EA8F, `symbol_null` not being in `glyphnames.json` 3.5.1) | the two-letter tag of `symbols::kind_tag`, `??` unknown |
+| Outline fold marker, folded row | `cod-chevron_down` U+EAB4, `cod-chevron_right` U+EAB6, `cod-ellipsis` U+EA7C | `▾`, `▸`, `…` |
 
 Every icon takes one cell (the text system scales the icon face to the
 cell width), so the gutter's sign cell and the char-counted widths of

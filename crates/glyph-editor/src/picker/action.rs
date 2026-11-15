@@ -141,6 +141,12 @@ const REMOTES: [Action; 1] = [action(RET, "push", ActionId::Accept, Marks::One)]
 
 const FILTER: [Action; 1] = [action(RET, "show", ActionId::Accept, Marks::One)];
 
+const SYMBOLS: [Action; 3] = [
+    action(RET, "go to", ActionId::Accept, Marks::One),
+    SPLITS_ONE[0],
+    SPLITS_ONE[1],
+];
+
 const GIT_STATUS: [Action; 5] = [
     action(RET, "open", ActionId::Accept, Marks::Many),
     SPLITS_MANY[0],
@@ -173,6 +179,7 @@ impl PickerKind {
             } => &SWITCH,
             Self::GitStatus { .. } => &GIT_STATUS,
             Self::Remotes { .. } => &REMOTES,
+            Self::Symbols { .. } | Self::WorkspaceSymbols { .. } => &SYMBOLS,
         }
     }
 
@@ -195,13 +202,18 @@ impl PickerKind {
     pub const fn previews(&self) -> bool {
         !matches!(
             self,
-            Self::Projects | Self::CodeActions | Self::Refs { .. } | Self::Remotes { .. }
+            Self::Projects
+                | Self::CodeActions
+                | Self::Refs { .. }
+                | Self::Remotes { .. }
+                | Self::Symbols { .. }
         )
     }
 
     /// The hint row: each action's keys, `/`-joined for one label, and
     /// its label; `tab mark` after `ret` and the splits when rows can be
-    /// marked, `A-p preview` last when rows have previews.
+    /// marked, the outline's fold keys, `A-p preview` last when rows have
+    /// previews.
     #[must_use]
     pub fn hints(&self) -> String {
         let mut parts: Vec<(String, &str)> = Vec::new();
@@ -223,6 +235,10 @@ impl PickerKind {
         if !marked {
             parts.push(("tab".to_owned(), "mark"));
         }
+        if let Self::Symbols { .. } = self {
+            parts.push(("A-h/A-l".to_owned(), "fold"));
+            parts.push(("A-H/A-L".to_owned(), "all"));
+        }
         if self.previews() {
             parts.push(("A-p".to_owned(), "preview"));
         }
@@ -240,8 +256,9 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::document::DocumentId;
 
-    fn kinds() -> [PickerKind; 12] {
+    fn kinds() -> [PickerKind; 14] {
         [
             PickerKind::Files {
                 root: PathBuf::from("/r"),
@@ -271,6 +288,12 @@ mod tests {
             },
             PickerKind::GitStatus {
                 root: PathBuf::from("/r"),
+            },
+            PickerKind::Symbols {
+                document: DocumentId(1),
+            },
+            PickerKind::WorkspaceSymbols {
+                document: DocumentId(1),
             },
         ]
     }
@@ -323,6 +346,14 @@ mod tests {
                 assert!(!reserved.contains(key), "{kind:?}: {key}");
             }
         }
+        for fold in ["A-h", "A-l", "A-H", "A-L"] {
+            let fold = Key::parse(fold).unwrap_or_else(|err| panic!("{fold}: {err}"));
+            assert!(!reserved.contains(&fold), "{fold}");
+            let symbols = PickerKind::Symbols {
+                document: DocumentId(1),
+            };
+            assert!(symbols.action(fold).is_none(), "{fold}");
+        }
     }
 
     #[test]
@@ -334,7 +365,8 @@ mod tests {
         assert_eq!(
             sending,
             [
-                false, false, false, true, true, false, true, false, false, false, false, false
+                false, false, false, true, true, false, true, false, false, false, false, false,
+                false, false
             ]
         );
     }
@@ -345,14 +377,16 @@ mod tests {
         assert_eq!(
             marking,
             [
-                true, true, false, true, true, false, true, false, false, false, false, true
+                true, true, false, true, true, false, true, false, false, false, false, true,
+                false, false
             ]
         );
         let previews: Vec<bool> = kinds().iter().map(PickerKind::previews).collect();
         assert_eq!(
             previews,
             [
-                true, true, true, true, true, false, true, false, false, false, false, true
+                true, true, true, true, true, false, true, false, false, false, false, true, false,
+                true
             ]
         );
     }
@@ -375,6 +409,8 @@ mod tests {
                 "ret show",
                 "ret switch",
                 "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-p preview",
+                "ret go to  C-v/C-s split  A-h/A-l fold  A-H/A-L all",
+                "ret go to  C-v/C-s split  A-p preview",
             ]
         );
     }

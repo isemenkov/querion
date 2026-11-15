@@ -91,6 +91,30 @@ owns no sockets and depends on no Glyph crate; `serde` and
   A code action answer mixes `Command`s and `CodeAction`s, told apart
   by `command` being a string; each item is decoded on its own, as
   `RawJson` cannot be read through an untagged enum.
+- Requests (change [079](../plans/changes/079-symbol-picker.md)):
+  `document_symbols(uri)` (`textDocument/documentSymbol`) and
+  `workspace_symbols(query)` (`workspace/symbol`, the empty query too),
+  only with `documentSymbolProvider` / `workspaceSymbolProvider`
+  (`Features::document_symbols`, `workspace_symbols`). Capabilities
+  offered: `textDocument.documentSymbol` with
+  `hierarchicalDocumentSymbolSupport: true`, `symbolKind.valueSet`
+  1–26, `tagSupport.valueSet: [1]`, `labelSupport: false`;
+  `workspace.symbol` with the same kinds and tags, no
+  `resolveSupport`. A document answer is `DocumentSymbol[]` (kept
+  nested), `SymbolInformation[]` or null; a flat list is nested by
+  range containment (ends included), the symbol another's
+  `containerName` names holding it when their ranges are equal, else
+  the earlier one, siblings in the server's order. A workspace answer
+  is `SymbolInformation[]` or `WorkspaceSymbol[]` (tried in that order)
+  as `WorkspaceSymbol { name, kind, deprecated, uri, range,
+  container_name }`, `range` `None` for a location naming only its
+  file. Deprecated is tag `1` or `deprecated: true`; unknown kinds are
+  kept. A recorded rust-analyzer answer for
+  `glyph-editor/src/editor.rs` is a test fixture
+  (`tests/fixtures/rust-analyzer-symbols.json`): impls are `Object`
+  (19) named `impl Trait for Type`, functions taking `self` `Method`
+  (6), the others `Function` (12), details are signatures
+  (`fn(&self) -> T`) and field and constant types.
 - `workspace/applyEdit` from the server becomes `Event::ApplyEdit { id,
   edit }` and waits for `answer_apply_edit(id, result)` (`{ applied }`,
   `failureReason` on refusal); one that does not decode is refused at
@@ -112,7 +136,9 @@ owns no sockets and depends on no Glyph crate; `serde` and
   equal ones once, server order), `PrepareRename` (`Prepared::Range {
   range, placeholder }` or `Default`; `None` for null and
   `defaultBehavior: false`), `Rename`, `CodeActions`,
-  `ResolvedAction`, `Executed`, `Formatting` (empty for null);
+  `ResolvedAction`, `Executed`, `Formatting` (empty for null),
+  (change 079) `DocumentSymbols` and `WorkspaceSymbols` (empty for
+  null);
   `Diagnostics` also carries each item's raw JSON;
   `Resolved { id, item }`, `SignatureHelp { id, help }` (`None` for no
   signatures) and `RequestFailed { id, message }`; `RequestCancelled`
@@ -196,6 +222,22 @@ owns no sockets and depends on no Glyph crate; `serde` and
   (`Location::from_units`, the line read once); closed files are read
   by one blocking job, each file once, a file that cannot be read or
   is over `WHOLE_FILE_LIMIT` giving its places by line alone.
+- Symbols (change [079](../plans/changes/079-symbol-picker.md)):
+  `Request::DocumentSymbols` and `Request::WorkspaceSymbols` become
+  task commands, each kind in a slot of its own, so a newer request
+  cancels the unanswered older one. A document's symbols are converted
+  to chars on the task against the rope the request was made on
+  (`SymbolNode`) and go to `Editor::document_symbols_result`; a
+  workspace answer's places are read as go-to locations are (open
+  documents now, closed files on one blocking job, a symbol known by
+  its file alone at the file's start) and go to
+  `Editor::workspace_symbols_result` as `WorkspaceSymbolRow`s. A
+  request that cannot reach a running server, or a server without the
+  feature, is answered at once with `the language server has not
+  started yet` / `the language server has no document symbols`, so
+  the outline falls back to the tree. `Request::SyntaxSymbols` is a
+  worker job (`glyph_syntax::symbols`), answered with
+  `Editor::syntax_symbols_result`.
 - Workspace edits (rename, code actions, `applyEdit`): `documentChanges`
   over `changes`; a file operation refuses the edit (`file operations are
   not supported`). Each document's edits are checked on the UI thread:
@@ -263,8 +305,10 @@ nothing.
 By priority: diagnostics (change 034), hover, completion and signature
 help (change 050), go to, references, formatting, code actions, rename
 (change 051), semantic tokens (on top of Tree-sitter highlights).
-Change annotations, file operations inside workspace edits, symbols, call and type
-hierarchy, inlay hints and code lens are not done.
+Document and workspace symbols (change 079, the symbol pickers) are
+done. Change annotations, file operations inside workspace edits,
+`workspaceSymbol/resolve`, call and type hierarchy, inlay hints and
+code lens are not done.
 Pull diagnostics, progress, `relatedInformation`, diagnostic tags,
 completion `commitCharacters`, item `command`s and `insertTextMode`
 are not read yet.

@@ -498,6 +498,11 @@ enum Outcome {
     Ranked(RankDone),
     Previewed(PreviewDone),
     Parsed(ParseDone),
+    /// The outline of a document's tree, for `Request::SyntaxSymbols`.
+    Symbols {
+        seq: u64,
+        symbols: Vec<glyph_syntax::SyntaxSymbol>,
+    },
     Lsp(LspDone),
     SessionWritten(Result<(), String>),
     Logo(Result<Image, String>),
@@ -601,6 +606,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         Outcome::Ranked(_) => JobKind::Rank,
         Outcome::Previewed(_) => JobKind::Preview,
         Outcome::Parsed(_) => JobKind::Parse,
+        Outcome::Symbols { .. } => JobKind::Symbols,
         Outcome::FileOpsResolved { .. } | Outcome::FileOps(_) => JobKind::FileOps,
         Outcome::Git(_) => JobKind::Git,
         Outcome::GitStatus(_) => JobKind::GitStatus,
@@ -773,18 +779,7 @@ impl App {
                 self.disk.checked(&mut self.editor, results);
                 self.redraw_soon();
             }
-            Outcome::Clipboard(ClipboardEvent::Pasted {
-                seq,
-                target,
-                result,
-            }) => self.pasted(seq, target, result),
-            Outcome::Clipboard(ClipboardEvent::Lost(target)) => {
-                debug!("another app took the {target:?} selection");
-                self.editor.set_selection_owned(target, false);
-            }
-            Outcome::Clipboard(ClipboardEvent::Disconnected) => {
-                self.editor.set_clipboard_available(false);
-            }
+            Outcome::Clipboard(event) => self.clipboard(event),
             Outcome::RecoveryWritten(done) => {
                 if let Some(message) = self.recovery.finish(done) {
                     self.editor.set_message(message);
@@ -809,6 +804,11 @@ impl App {
             Outcome::Ranked(done) => self.ranked(done),
             Outcome::Previewed(done) => self.previewed(done),
             Outcome::Parsed(done) => self.parsed(done),
+            Outcome::Symbols { seq, symbols } => {
+                if self.editor.syntax_symbols_result(seq, symbols) {
+                    self.redraw_soon();
+                }
+            }
             Outcome::Lsp(done) => {
                 self.lsp.finished(&mut self.editor, &self.workers, done);
                 self.redraw_soon();
@@ -838,6 +838,47 @@ impl App {
             Outcome::GitOperation(outcome) => self.git_operation_done(outcome),
             Outcome::Watched(changed) => self.watched(changed),
             Outcome::Located { path, lines } => self.located(path, &lines),
+        }
+    }
+
+    fn clipboard(&mut self, event: ClipboardEvent) {
+        match event {
+            ClipboardEvent::Pasted {
+                seq,
+                target,
+                result,
+            } => self.pasted(seq, target, result),
+            ClipboardEvent::Lost(target) => {
+                debug!("another app took the {target:?} selection");
+                self.editor.set_selection_owned(target, false);
+            }
+            ClipboardEvent::Disconnected => self.editor.set_clipboard_available(false),
+        }
+    }
+
+    /// Outlines a document's tree on a worker.
+    fn start_outline(
+        &self,
+        seq: u64,
+        grammar: glyph_syntax::Grammar,
+        tree: glyph_syntax::Tree,
+        text: glyph_core::Rope,
+    ) {
+        let started = self.workers.blocking(
+            move || Outcome::Symbols {
+                seq,
+                symbols: glyph_syntax::symbols(grammar, &tree, &text),
+            },
+            move |message| {
+                warn!("cannot outline the document: {message}");
+                Outcome::Symbols {
+                    seq,
+                    symbols: Vec::new(),
+                }
+            },
+        );
+        if let Err(message) = started {
+            warn!("{message}");
         }
     }
 
@@ -1798,7 +1839,8 @@ impl App {
                 | Request::Preview { .. }
                 | Request::PreviewDir { .. }
                 | Request::PreviewDiff { .. }
-                | Request::PreviewColors { .. }) => self.job(request),
+                | Request::PreviewColors { .. }
+                | Request::SyntaxSymbols { .. }) => self.job(request),
                 request => {
                     self.lsp.request(&mut self.editor, &self.workers, request);
                 }
@@ -1834,6 +1876,13 @@ impl App {
                 }
             }
             Request::ListFiles { picker, root } => self.start_walk(picker, root),
+            Request::SyntaxSymbols {
+                seq,
+                grammar,
+                tree,
+                text,
+                ..
+            } => self.start_outline(seq, grammar, tree, text),
             Request::ListDir {
                 explorer,
                 generation,

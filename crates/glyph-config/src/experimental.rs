@@ -38,6 +38,10 @@ pub const EXPERIMENTS: &[Experiment] = &[
         name: "git_log",
         about: "A read-only git log with a drawn commit graph, a branch and tag picker and commit details.",
     },
+    Experiment {
+        name: "symbols",
+        about: "A symbol outline of the focused file that shows each symbol's code as you move, and a workspace symbol search.",
+    },
 ];
 
 /// What every experimental command's name starts with.

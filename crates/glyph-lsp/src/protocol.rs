@@ -186,6 +186,7 @@ pub struct WorkspaceClientCapabilities {
     pub workspace_edit: WorkspaceEditCapabilities,
     pub execute_command: Empty,
     pub file_operations: FileOperationsCapabilities,
+    pub symbol: WorkspaceSymbolCapabilities,
 }
 
 /// The file operation messages the client sends, registered statically.
@@ -270,6 +271,7 @@ pub struct TextDocumentClientCapabilities {
     pub code_action: CodeActionCapabilities,
     pub formatting: Empty,
     pub range_formatting: Empty,
+    pub document_symbol: DocumentSymbolCapabilities,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -430,6 +432,10 @@ pub struct ServerCapabilities {
     pub document_formatting_provider: Option<Value>,
     #[serde(default)]
     pub document_range_formatting_provider: Option<Value>,
+    #[serde(default)]
+    pub document_symbol_provider: Option<Value>,
+    #[serde(default)]
+    pub workspace_symbol_provider: Option<Value>,
     #[serde(default)]
     pub execute_command_provider: Option<ExecuteCommandOptions>,
     #[serde(default)]
@@ -1016,6 +1022,180 @@ impl GotoResponse {
     }
 }
 
+/// `SymbolTag.Deprecated`.
+pub const DEPRECATED_TAG: u32 = 1;
+
+/// A symbol of `textDocument/documentSymbol`, nested: as the server
+/// gave it, or built from a flat list by range containment.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentSymbol {
+    pub name: String,
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// A `SymbolKind`, 1 to 26 known.
+    pub kind: u32,
+    #[serde(default)]
+    pub tags: Option<Vec<u32>>,
+    #[serde(default)]
+    pub deprecated: Option<bool>,
+    pub range: Range,
+    pub selection_range: Range,
+    #[serde(default)]
+    pub children: Option<Vec<DocumentSymbol>>,
+}
+
+impl DocumentSymbol {
+    /// Tagged deprecated, or flagged so the older way.
+    #[must_use]
+    pub fn is_deprecated(&self) -> bool {
+        deprecated(self.tags.as_deref(), self.deprecated)
+    }
+}
+
+fn deprecated(tags: Option<&[u32]>, flag: Option<bool>) -> bool {
+    flag == Some(true) || tags.is_some_and(|tags| tags.contains(&DEPRECATED_TAG))
+}
+
+/// `SymbolInformation`: a flat symbol with its whole range and the name
+/// of the symbol it is in.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SymbolInformation {
+    pub name: String,
+    pub kind: u32,
+    #[serde(default)]
+    pub tags: Option<Vec<u32>>,
+    #[serde(default)]
+    pub deprecated: Option<bool>,
+    pub location: Location,
+    #[serde(default)]
+    pub container_name: Option<String>,
+}
+
+/// The answer to `textDocument/documentSymbol`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum DocumentSymbolResponse {
+    Nested(Vec<DocumentSymbol>),
+    Flat(Vec<SymbolInformation>),
+}
+
+/// Where a `WorkspaceSymbol` is: a range, or only its file.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum WorkspaceSymbolLocation {
+    Range(Location),
+    File { uri: String },
+}
+
+/// `WorkspaceSymbol`, the 3.17 form of a workspace symbol.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawWorkspaceSymbol {
+    pub name: String,
+    pub kind: u32,
+    #[serde(default)]
+    pub tags: Option<Vec<u32>>,
+    pub location: WorkspaceSymbolLocation,
+    #[serde(default)]
+    pub container_name: Option<String>,
+}
+
+/// The answer to `workspace/symbol`: `SymbolInformation[]` or
+/// `WorkspaceSymbol[]`. A `SymbolInformation` fits both, so it is tried
+/// first.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum WorkspaceSymbolResponse {
+    Information(Vec<SymbolInformation>),
+    Symbols(Vec<RawWorkspaceSymbol>),
+}
+
+/// A workspace symbol: its range is `None` when the server named only
+/// its file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceSymbol {
+    pub name: String,
+    pub kind: u32,
+    pub deprecated: bool,
+    pub uri: String,
+    pub range: Option<Range>,
+    pub container_name: Option<String>,
+}
+
+impl WorkspaceSymbolResponse {
+    #[must_use]
+    pub fn symbols(self) -> Vec<WorkspaceSymbol> {
+        match self {
+            Self::Information(items) => items
+                .into_iter()
+                .map(|item| WorkspaceSymbol {
+                    deprecated: deprecated(item.tags.as_deref(), item.deprecated),
+                    name: item.name,
+                    kind: item.kind,
+                    uri: item.location.uri,
+                    range: Some(item.location.range),
+                    container_name: item.container_name,
+                })
+                .collect(),
+            Self::Symbols(items) => items
+                .into_iter()
+                .map(|item| {
+                    let (uri, range) = match item.location {
+                        WorkspaceSymbolLocation::Range(location) => {
+                            (location.uri, Some(location.range))
+                        }
+                        WorkspaceSymbolLocation::File { uri } => (uri, None),
+                    };
+                    WorkspaceSymbol {
+                        deprecated: deprecated(item.tags.as_deref(), None),
+                        name: item.name,
+                        kind: item.kind,
+                        uri,
+                        range,
+                        container_name: item.container_name,
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentSymbolParams {
+    pub text_document: TextDocumentIdentifier,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceSymbolParams {
+    pub query: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentSymbolCapabilities {
+    pub hierarchical_document_symbol_support: bool,
+    pub symbol_kind: SymbolKindSet,
+    pub tag_support: ValueSet,
+    pub label_support: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceSymbolCapabilities {
+    pub symbol_kind: SymbolKindSet,
+    pub tag_support: ValueSet,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SymbolKindSet {
+    pub value_set: Vec<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReferenceParams {
@@ -1291,7 +1471,13 @@ pub(crate) fn text_document_json() -> Value {
             "resolveSupport": {"properties": ["edit"]}
         },
         "formatting": {},
-        "rangeFormatting": {}
+        "rangeFormatting": {},
+        "documentSymbol": {
+            "hierarchicalDocumentSymbolSupport": true,
+            "symbolKind": {"valueSet": (1..=26).collect::<Vec<i64>>()},
+            "tagSupport": {"valueSet": [1]},
+            "labelSupport": false
+        }
     })
 }
 
@@ -1312,6 +1498,10 @@ pub(crate) fn workspace_json() -> Value {
             "willRename": true,
             "didRename": true,
             "didDelete": true
+        },
+        "symbol": {
+            "symbolKind": {"valueSet": (1..=26).collect::<Vec<i64>>()},
+            "tagSupport": {"valueSet": [1]}
         }
     })
 }

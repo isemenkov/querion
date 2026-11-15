@@ -172,6 +172,43 @@ ranges in and out, the editor converts to chars
   its byte ranges follow the edits, text typed since the parse has no
   nodes.
 
+## Symbols
+
+Since change [079](../plans/changes/079-symbol-picker.md), the outline
+the symbol picker falls back to without a language server
+([editing-model.md](editing-model.md#pickers)).
+`symbols(grammar, tree, text) -> Vec<SyntaxSymbol { name, kind,
+detail, range, selection, children }>` runs the grammar's
+`symbols.scm` (written for Glyph, MIT) over the whole tree; byte
+ranges in and out, run on a worker on a copy of the document's tree
+and text. Captures are `@symbol.<kind>` on a definition, `<kind>` an
+LSP `SymbolKind` in snake case (`SYMBOL_KINDS`, `symbol_kind`), and
+`@name` inside it; a test checks no other name is used. Definitions
+nest by containment, in text order; a tree with errors still gives the
+definitions that parsed.
+
+- `rust`: modules, structs and unions (`struct`), enums, variants
+  (`enum_member`), named fields, traits (`interface`), impls
+  (`object`, named `impl Trait for Type` or `impl Type` without the
+  impl's generics and selected by the type, as rust-analyzer does),
+  functions and signatures (`method` when they take `self`, else
+  `function`), consts and statics (`constant`), type aliases and
+  associated types (`type_parameter`), `macro_rules!` (`function`).
+  On `glyph-editor/src/editor.rs` the outline is rust-analyzer's: 388
+  symbols, the same names, kinds and nesting.
+- `json`: every pair, named by its key without the quotes, kind by
+  the value (object, array, string, number, boolean, null).
+- `toml`: tables (`object`) and arrays of tables (`array`) by their
+  key as written, and pairs by their key, kind by the value as for
+  JSON, an inline table `object`, dates `string`; tables are siblings
+  holding their pairs.
+- The detail is the definition's first line from the end of its name
+  to the start of its body (`block`, `field_declaration_list`,
+  `enum_variant_list`, `declaration_list`) or its end, whitespace
+  folded, a trailing `;` or `,` dropped, at most `DETAIL_CHARS` (120):
+  `(&self) -> u8`, `: Mode`, `: u8 = 1`. A pair's is its value's text
+  for scalars. Impls, macros and TOML tables have none.
+
 ## Measurements
 
 `make bench ARGS="--bench syntax"`, target `syntax` of `glyph-bench`
@@ -228,6 +265,12 @@ rope under 1 %), linear at 4–7 MB/s: at 1 MiB 275 ms (Rust), 198 ms
 The progress callback's check costs nothing measurable. Per-size
 tables, the walk replay and the survey of file sizes are in the plan's
 Status.
+
+Symbols (change [079](../plans/changes/079-symbol-picker.md),
+`make bench ARGS="--bench symbols"`): the outline of `editor.rs`
+repeated to 10 000 lines (about 900 symbols) takes 57 ms on a worker
+after the parse, nearly all of it the query cursor's walk of the tree
+(capping its start depth saved nothing).
 
 ## Later
 

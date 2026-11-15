@@ -34,6 +34,7 @@ pub(crate) enum JobKind {
     Rank,
     Preview,
     Parse,
+    Symbols,
     FileOps,
     Git,
     GitStatus,
@@ -46,7 +47,7 @@ pub(crate) enum JobKind {
 }
 
 impl JobKind {
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 25] = [
         Self::Fonts,
         Self::Open,
         Self::Save,
@@ -62,6 +63,7 @@ impl JobKind {
         Self::Rank,
         Self::Preview,
         Self::Parse,
+        Self::Symbols,
         Self::FileOps,
         Self::Git,
         Self::GitStatus,
@@ -90,6 +92,7 @@ impl JobKind {
             Self::Rank => "picker rank",
             Self::Preview => "preview",
             Self::Parse => "parse",
+            Self::Symbols => "outline",
             Self::FileOps => "file operations",
             Self::Git => "git",
             Self::GitStatus => "git status",

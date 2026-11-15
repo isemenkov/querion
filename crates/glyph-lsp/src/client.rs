@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -31,7 +31,10 @@ use crate::protocol::{
     WorkspaceClientCapabilities, WorkspaceEdit, WorkspaceEditCapabilities,
 };
 use crate::protocol::{
+    DocumentSymbol, DocumentSymbolCapabilities, DocumentSymbolParams, DocumentSymbolResponse,
     FileOperationsCapabilities, FileRename, FileUri, FilesParams, RenameFilesParams,
+    SymbolInformation, SymbolKindSet, WorkspaceSymbol, WorkspaceSymbolCapabilities,
+    WorkspaceSymbolParams, WorkspaceSymbolResponse,
 };
 
 /// The code unit positions are counted in, as the server chose it.
@@ -92,6 +95,10 @@ pub struct Features {
     pub commands: Vec<String>,
     pub formatting: bool,
     pub range_formatting: bool,
+    /// Whether `textDocument/documentSymbol` is answered.
+    pub document_symbols: bool,
+    /// Whether `workspace/symbol` is answered.
+    pub workspace_symbols: bool,
     /// The file operations the server hears of.
     pub file_operations: FileOperations,
 }
@@ -260,6 +267,17 @@ pub enum Event {
         id: RequestId,
         edits: Vec<TextEdit>,
     },
+    /// The answer to `textDocument/documentSymbol`, nested; empty for
+    /// null.
+    DocumentSymbols {
+        id: RequestId,
+        symbols: Vec<DocumentSymbol>,
+    },
+    /// The answer to `workspace/symbol`; empty for null.
+    WorkspaceSymbols {
+        id: RequestId,
+        symbols: Vec<WorkspaceSymbol>,
+    },
     /// The answer to `workspace/willRenameFiles`; `None` for null.
     WillRename {
         id: RequestId,
@@ -337,6 +355,8 @@ enum Pending {
     ResolveAction,
     Execute,
     Formatting,
+    DocumentSymbols,
+    WorkspaceSymbols,
     WillRename,
 }
 
@@ -667,6 +687,35 @@ impl Client {
             options,
         };
         Some(self.request(Pending::Formatting, "textDocument/rangeFormatting", &params))
+    }
+
+    /// `textDocument/documentSymbol`; `None` before the handshake or
+    /// when the server lacks it.
+    pub fn document_symbols(&mut self, uri: &str) -> Option<RequestId> {
+        if !self.is_ready() || !self.features.document_symbols {
+            return None;
+        }
+        let params = DocumentSymbolParams {
+            text_document: TextDocumentIdentifier {
+                uri: uri.to_owned(),
+            },
+        };
+        Some(self.request(
+            Pending::DocumentSymbols,
+            "textDocument/documentSymbol",
+            &params,
+        ))
+    }
+
+    /// `workspace/symbol` for `query`, which may be empty.
+    pub fn workspace_symbols(&mut self, query: &str) -> Option<RequestId> {
+        if !self.is_ready() || !self.features.workspace_symbols {
+            return None;
+        }
+        let params = WorkspaceSymbolParams {
+            query: query.to_owned(),
+        };
+        Some(self.request(Pending::WorkspaceSymbols, "workspace/symbol", &params))
     }
 
     /// `workspace/willRenameFiles`; `None` before the handshake or for
@@ -1117,6 +1166,20 @@ pub fn text_document_capabilities() -> TextDocumentClientCapabilities {
         },
         formatting: Empty {},
         range_formatting: Empty {},
+        document_symbol: DocumentSymbolCapabilities {
+            hierarchical_document_symbol_support: true,
+            symbol_kind: symbol_kinds(),
+            tag_support: ValueSet {
+                value_set: vec![i64::from(protocol::DEPRECATED_TAG)],
+            },
+            label_support: false,
+        },
+    }
+}
+
+fn symbol_kinds() -> SymbolKindSet {
+    SymbolKindSet {
+        value_set: (1..=26).collect(),
     }
 }
 
@@ -1139,6 +1202,12 @@ pub fn workspace_capabilities() -> WorkspaceClientCapabilities {
             will_rename: true,
             did_rename: true,
             did_delete: true,
+        },
+        symbol: WorkspaceSymbolCapabilities {
+            symbol_kind: symbol_kinds(),
+            tag_support: ValueSet {
+                value_set: vec![i64::from(protocol::DEPRECATED_TAG)],
+            },
         },
     }
 }
@@ -1213,6 +1282,8 @@ fn features_of(capabilities: &ServerCapabilities) -> Features {
         ),
         formatting: offered(capabilities.document_formatting_provider.as_ref()),
         range_formatting: offered(capabilities.document_range_formatting_provider.as_ref()),
+        document_symbols: offered(capabilities.document_symbol_provider.as_ref()),
+        workspace_symbols: offered(capabilities.workspace_symbol_provider.as_ref()),
         completion: capabilities
             .completion_provider
             .as_ref()
@@ -1367,8 +1438,130 @@ fn edit_answer(kind: Pending, id: RequestId, raw: &str) -> Option<Event> {
             },
             Err(err) => failed(&err),
         },
+        Pending::DocumentSymbols => {
+            match serde_json::from_str::<Option<DocumentSymbolResponse>>(raw) {
+                Ok(response) => Event::DocumentSymbols {
+                    id,
+                    symbols: match response {
+                        None => Vec::new(),
+                        Some(DocumentSymbolResponse::Nested(symbols)) => symbols,
+                        Some(DocumentSymbolResponse::Flat(items)) => nest(items),
+                    },
+                },
+                Err(err) => failed(&err),
+            }
+        }
+        Pending::WorkspaceSymbols => {
+            match serde_json::from_str::<Option<WorkspaceSymbolResponse>>(raw) {
+                Ok(response) => Event::WorkspaceSymbols {
+                    id,
+                    symbols: response.map_or_default(WorkspaceSymbolResponse::symbols),
+                },
+                Err(err) => failed(&err),
+            }
+        }
         _ => return None,
     })
+}
+
+/// Whether `outer` holds `inner`, ends included.
+fn holds(outer: &Range, inner: &Range) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
+}
+
+/// A flat list as a tree: each symbol inside the smallest one whose
+/// range holds its range, siblings in the server's order. Of symbols
+/// with equal ranges the one another's `containerName` names holds it,
+/// else the earlier one holds the later.
+#[must_use]
+fn nest(items: Vec<SymbolInformation>) -> Vec<DocumentSymbol> {
+    let ranges: Vec<Range> = items.iter().map(|item| item.location.range).collect();
+    let rank = tie_ranks(&items);
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (ra, rb) = (&ranges[a], &ranges[b]);
+        ra.start
+            .cmp(&rb.start)
+            .then(rb.end.cmp(&ra.end))
+            .then(rank[a].cmp(&rank[b]))
+            .then(a.cmp(&b))
+    });
+    let mut parent: Vec<Option<usize>> = vec![None; items.len()];
+    let mut stack: Vec<usize> = Vec::new();
+    for &n in &order {
+        while let Some(&top) = stack.last() {
+            if holds(&ranges[top], &ranges[n]) {
+                break;
+            }
+            stack.pop();
+        }
+        parent[n] = stack.last().copied();
+        stack.push(n);
+    }
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); items.len()];
+    let mut roots = Vec::new();
+    for (n, up) in parent.iter().enumerate() {
+        match up {
+            Some(up) => children[*up].push(n),
+            None => roots.push(n),
+        }
+    }
+    let mut slots: Vec<Option<SymbolInformation>> = items.into_iter().map(Some).collect();
+    roots
+        .into_iter()
+        .filter_map(|n| built(n, &children, &mut slots))
+        .collect()
+}
+
+fn built(
+    n: usize,
+    children: &[Vec<usize>],
+    slots: &mut [Option<SymbolInformation>],
+) -> Option<DocumentSymbol> {
+    let item = slots.get_mut(n)?.take()?;
+    let kids: Vec<DocumentSymbol> = children[n]
+        .iter()
+        .filter_map(|&kid| built(kid, children, slots))
+        .collect();
+    Some(DocumentSymbol {
+        name: item.name,
+        detail: None,
+        kind: item.kind,
+        tags: item.tags,
+        deprecated: item.deprecated,
+        range: item.location.range,
+        selection_range: item.location.range,
+        children: (!kids.is_empty()).then_some(kids),
+    })
+}
+
+/// Among symbols of equal ranges, how deep each sits by the
+/// `containerName`s naming one another: one named as the container of
+/// another ranks before it. A cycle of names is cut where it closes.
+fn tie_ranks(items: &[SymbolInformation]) -> Vec<usize> {
+    let mut named: HashMap<(&str, Range), usize> = HashMap::new();
+    for (n, item) in items.iter().enumerate() {
+        named
+            .entry((item.name.as_str(), item.location.range))
+            .or_insert(n);
+    }
+    let mut rank = vec![0; items.len()];
+    for (n, slot) in rank.iter_mut().enumerate() {
+        let mut seen = vec![n];
+        let mut at = n;
+        while let Some(container) = items[at].container_name.as_deref() {
+            let Some(&up) = named.get(&(container, items[at].location.range)) else {
+                break;
+            };
+            if seen.contains(&up) {
+                break;
+            }
+            seen.push(up);
+            at = up;
+        }
+        *slot = seen.len() - 1;
+    }
+    rank
 }
 
 /// Hover contents as one text: every `MarkedString` as markdown, code in

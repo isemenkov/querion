@@ -341,6 +341,31 @@ pub enum Request {
         trigger: SignatureTrigger,
         retrigger: bool,
     },
+    /// `textDocument/documentSymbol` for `document`, its changes sent
+    /// first; the answer goes to `Editor::document_symbols_result` with
+    /// `seq`, its ranges in chars of the text the request was made on.
+    DocumentSymbols {
+        document: DocumentId,
+        seq: u64,
+    },
+    /// The outline of `text` from `tree`, the document's tree as it is,
+    /// edited to the text when not parsed again yet; the answer goes to
+    /// `Editor::syntax_symbols_result` with `seq`.
+    SyntaxSymbols {
+        document: DocumentId,
+        seq: u64,
+        grammar: Grammar,
+        tree: Tree,
+        text: Rope,
+    },
+    /// `workspace/symbol` for `query` through `document`'s server; the
+    /// answer goes to `Editor::workspace_symbols_result` with `seq`, its
+    /// places read as go-to locations are.
+    WorkspaceSymbols {
+        document: DocumentId,
+        seq: u64,
+        query: String,
+    },
     /// Go to or list `kind` at `position` as `Hover` asks; the answer
     /// goes to `Editor::goto_result` with `seq`.
     Goto {

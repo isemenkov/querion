@@ -4,6 +4,24 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.28] - 2026-11-15 (untagged)
+
+### Added
+
+- **Experimental:** `exp_symbols` (experiment `symbols`): the focused
+  file's symbols as an outline in a box at the right, with guides,
+  fold markers, kind icons in their syntax colors, details such as
+  signatures and types, and line numbers. The view behind shows each
+  symbol as you move through the list; `esc` puts it back, `ret`
+  stays there with one jump back. `A-h` / `A-l` fold and unfold,
+  `A-H` / `A-L` all; typing keeps the matches' parents as dim rows,
+  and words like `@fn` or `!@field` filter by kind. The symbols come
+  from the language server, else from the file's syntax tree (Rust,
+  JSON, TOML).
+- **Experimental:** `exp_symbols_workspace`: searches the symbols of
+  the whole workspace through the language server as you type, with
+  a preview of each place.
+
 ## [0.5.27] - 2026-11-14 (untagged)
 
 ### Fixed

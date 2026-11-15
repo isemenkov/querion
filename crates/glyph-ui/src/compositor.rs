@@ -113,7 +113,7 @@ impl Compositor {
         self.components
             .iter()
             .zip(self.layout(editor, &frame))
-            .find_map(|(component, area)| component.picker_rows(area, &frame))
+            .find_map(|(component, area)| component.picker_rows(editor, area, &frame))
     }
 
     /// The columns and rows a popup may take in this layout, if a

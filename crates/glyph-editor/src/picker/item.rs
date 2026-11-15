@@ -28,6 +28,22 @@ pub enum CellStyle {
     Added,
     Changed,
     Deleted,
+    /// A symbol kind's icon, or its tag with icons off, in the syntax
+    /// color of the kind's capture; in the status text color when `dim`.
+    /// The text is the tag.
+    Kind {
+        kind: u32,
+        dim: bool,
+    },
+    /// A fold marker: open or folded, in the status text color. The text
+    /// is `▾` or `▸` and what follows.
+    Fold {
+        open: bool,
+    },
+    /// What a folded row shows after its name: `…` with what precedes.
+    Folded,
+    /// Struck through: a deprecated name.
+    Struck,
 }
 
 /// One cell of a row; the query matches the `matched` cells.
@@ -73,13 +89,25 @@ pub enum Cut {
     Right,
 }
 
+/// Where a cell shorter than its column sits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Right,
+}
+
 /// One column of a kind's rows: at most `max` cells wide; the `fill`
-/// column takes the room the others leave.
+/// column takes the room the others leave. An `inline` column's cell is
+/// drawn just before the next column's cell, inside that column's width,
+/// with no gap: their texts are cut and padded as one, so a row's lead
+/// (a tree's guides) can differ in width from row to row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Column {
     pub max: Option<usize>,
     pub cut: Cut,
     pub fill: bool,
+    pub align: Align,
+    pub inline: bool,
 }
 
 impl Column {
@@ -90,6 +118,16 @@ impl Column {
             max: None,
             cut: Cut::Left,
             fill: false,
+            align: Align::Left,
+            inline: false,
+        }
+    }
+
+    /// As `path`, cut at the right.
+    pub(crate) const fn shrink() -> Self {
+        Self {
+            cut: Cut::Right,
+            ..Self::path()
         }
     }
 
@@ -99,6 +137,8 @@ impl Column {
             max: Some(max),
             cut: Cut::Right,
             fill: false,
+            align: Align::Left,
+            inline: false,
         }
     }
 
@@ -107,6 +147,24 @@ impl Column {
             max: None,
             cut,
             fill: true,
+            align: Align::Left,
+            inline: false,
+        }
+    }
+
+    /// Drawn before the next column's cell, in its width.
+    pub(crate) const fn inline() -> Self {
+        Self {
+            inline: true,
+            ..Self::up_to(0)
+        }
+    }
+
+    /// Its cells right aligned.
+    pub(crate) const fn right(self) -> Self {
+        Self {
+            align: Align::Right,
+            ..self
         }
     }
 }
@@ -180,6 +238,11 @@ pub enum Target {
     AllRefs,
     /// A remote to push to, by name.
     Remote(String),
+    /// Symbol `symbol` of the open outline, and where its name is.
+    Symbol {
+        symbol: usize,
+        spot: Spot,
+    },
 }
 
 /// A command palette row beside its name.
@@ -236,16 +299,24 @@ impl Item {
     }
 }
 
-/// The widest cell of each column, cut to its `max`.
+/// The widest cell of each column, cut to its `max`; the cells of the
+/// inline columns before a column count as part of its cell, and an
+/// inline column's own width stays 0.
 pub(crate) fn widen(widths: &mut Vec<usize>, columns: &[Column], items: &[Item]) {
     if widths.len() < columns.len() {
         widths.resize(columns.len(), 0);
     }
     for item in items {
-        for (n, cell) in item.cells.iter().enumerate().take(columns.len()) {
-            let chars = columns[n]
-                .max
-                .map_or_else(|| cell.chars(), |max| cell.chars().min(max));
+        let mut lead = 0;
+        for (n, column) in columns.iter().enumerate() {
+            let cell = item.cells.get(n).map_or(0, Cell::chars);
+            if column.inline {
+                lead += cell;
+                continue;
+            }
+            let chars = lead + cell;
+            lead = 0;
+            let chars = column.max.map_or(chars, |max| chars.min(max));
             widths[n] = widths[n].max(chars);
         }
     }
@@ -395,6 +466,28 @@ mod tests {
         let spots = [Column::path(), Column::fill(Cut::Right)];
         assert_eq!(layout(&spots, &[12, 40], 30), [12, 16]);
         assert_eq!(layout(&spots, &[40, 40], 30), [30, 0]);
+    }
+
+    #[test]
+    fn inline_cells_count_in_the_next_column() {
+        let columns = [
+            Column::inline(),
+            Column::inline(),
+            Column::shrink(),
+            Column::up_to(7).right(),
+        ];
+        let mut widths = Vec::new();
+        widen(
+            &mut widths,
+            &columns,
+            &[
+                item(&["│ ├╴", "▾ ", "name", "12"]),
+                item(&["", "  ", "longer", "3"]),
+            ],
+        );
+        assert_eq!(widths, [0, 0, 10, 2]);
+        assert_eq!(layout(&columns, &widths, 30), [0, 0, 10, 2]);
+        assert_eq!(layout(&columns, &widths, 8), [0, 0, 4, 2]);
     }
 
     #[test]

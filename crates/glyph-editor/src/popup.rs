@@ -93,6 +93,8 @@ pub struct ServerFeatures {
     pub code_action: bool,
     pub formatting: bool,
     pub range_formatting: bool,
+    pub document_symbols: bool,
+    pub workspace_symbols: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -563,6 +565,7 @@ impl Editor {
             self.log_deadline(),
             self.git_diff_deadline(),
             self.commit_deadline(),
+            self.workspace_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -588,6 +591,7 @@ impl Editor {
         self.log_tick(now);
         self.git_diff_tick(now);
         self.commit_tick(now);
+        self.workspace_tick(now);
     }
 
     /// `markup` in the hover popup at `anchor`, closed as hover is.

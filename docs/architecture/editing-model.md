@@ -1110,7 +1110,9 @@ left out of completion and the palette). Current: `exp_explorer`,
 `exp_git_conflict_ours`, `exp_git_conflict_theirs`,
 `exp_git_conflict_base`, `exp_git_conflict_both`,
 `exp_git_conflict_both_reverse`, `exp_git_continue`, `exp_git_abort`
-([git.md](git.md#conflicts)).
+([git.md](git.md#conflicts)); `exp_symbols`, `exp_symbols_workspace`
+([pickers](#pickers)), which the docs show bound to `space s` and
+`space S` in `keymap.toml`.
 
 ## Dashboard
 
@@ -1358,7 +1360,10 @@ do nothing.
   { seq, index, disabled }`), `Refs { filter }` ([git log](#git-log))
   or `GitStatus { root }` (change
   [067](../plans/changes/067-git-status-picker.md),
-  [git.md](git.md#status-picker)).
+  [git.md](git.md#status-picker)), `Symbols { document }` and
+  `WorkspaceSymbols { document }` (change
+  [079](../plans/changes/079-symbol-picker.md), below, with
+  `Target::Symbol { symbol, spot }`).
   `Item { cells, target, bonus }` (change
   [081](../plans/changes/081-picker-foundation.md)) with `Target::Path`
   (absolute), `Target::Document`, `Target::Command(CommandEntry { run,
@@ -1371,8 +1376,12 @@ do nothing.
   color), `Modified` (`warning`), `Error`, `Warning`, `Info`, `Hint`,
   `Mark`, `Dir` (`explorer-dir`), and since change 067 `Added`
   (`diff-added`), `Changed` (`diff-changed`) and `Deleted`
-  (`diff-deleted`). Each kind has fixed columns (`PickerKind::columns()`, `Column
-  { max, cut, fill }`); the picker keeps the widest cell of each column
+  (`diff-deleted`), and since change 079 `Kind { kind, dim }` (a symbol
+  kind's icon or tag), `Fold { open }`, `Folded` and `Struck`
+  ([ui.md](ui.md#picker)). Each kind has fixed columns (`PickerKind::columns()`, `Column
+  { max, cut, fill, align, inline }`; an `inline` column's cell counts
+  in the next column's width and is drawn just before it, `align`
+  `Right` pads before the text); the picker keeps the widest cell of each column
   cut to its `max`, raised as items arrive, so drawing costs nothing per
   item. `picker::layout(columns, widths, room)` gives each column's
   cells in a row: empty columns are not shown, the others keep their
@@ -1484,6 +1493,81 @@ do nothing.
   (`with_activation_token`), so a launcher's or a parent Glyph's token
   focuses the window and is not handed to language servers or later
   children.
+- **Symbols** (`exp_symbols`, experiment `symbols`, change
+  [079](../plans/changes/079-symbol-picker.md), module
+  `glyph_editor::symbols`). The outline of the focused document as a
+  tree. Its symbols come from the document's language server when it
+  lists `documentSymbolProvider` (`Request::DocumentSymbols { document,
+  seq }`, the pending changes sent first), else from its Tree-sitter
+  tree (`Request::SyntaxSymbols { document, seq, grammar, tree, text }`,
+  [syntax.md](syntax.md#symbols)): without a server, before it is
+  ready, without the capability, or when its request fails. Neither:
+  `no symbols for this file`; an empty answer: `no symbols found`.
+  Answers (`Editor::document_symbols_result(seq, result)`,
+  `syntax_symbols_result(seq, symbols)`) are taken when their seq is
+  the one asked last, the outline is still open and the document's
+  version is the one asked on. The picker holds an `Outline` (the
+  symbols flattened in document order with parent, depth and subtree
+  end; folds by name path; the rows shown); its items are those rows,
+  built again on every query or fold change. Until the symbols land the
+  count has `…` (`walking`). The selection starts on the innermost
+  symbol whose range holds the cursor, else the last one starting
+  before it, else the first row, its ancestors unfolded.
+  - **Rows**: guides `│ ` `├╴` `└╴` from the root (by the rows shown),
+    fold marker `▾` (children shown) or `▸` (folded), the kind's tag
+    (`symbols::kind_tag`, two letters, `??` unknown; drawn as its
+    icon), the name, ` …` on a folded row, the detail (the server's
+    `detail` or the tree's header text, its first line folded, at most
+    120 chars) and the one-based line of the name; a deprecated name is
+    `Struck`.
+  - **Query**: empty, the tree with folds. Otherwise every symbol whose
+    name matches (`nucleo`, fzf atoms, smart case) and passes the kind
+    filter, with each ancestor as a context row (name and icon dim,
+    not matched), in document order, folds ignored; the selection goes
+    to the best scored match and moving skips context rows both ways,
+    wrapping. The count is matches / symbols. Kind filter: `@<tag>`
+    keeps a group, several `@` words any of theirs, `!@<tag>` drops
+    one; `@fn` (method, function, constructor), `@type` (class, enum,
+    interface, struct, type parameter), `@struct`, `@enum`, `@trait`,
+    `@field` (field, property), `@variant`, `@const`, `@var`, `@mod`
+    (module, namespace, package), `@key` (string, number, boolean,
+    array, object, key, null). An unknown tag matches nothing and the
+    count starts `no kind <tag> · `.
+  - **Folds**: `A-h` folds the selected symbol (on a leaf its parent,
+    the selection moving there), `A-l` unfolds it, `A-H` folds every
+    symbol with children, `A-L` unfolds all; nothing while the query is
+    not empty. Folds are kept per document by name path while Glyph
+    runs, so a refresh and the next opening keep them.
+  - **Follow**: while the outline is open the focused view shows the
+    selected symbol: its name selected (fitted to the mode as
+    `go_to_spot` does), the symbol's first line a third from the top;
+    no jump is pushed. Opening keeps the view's selection and top line
+    (the pattern prompt's saved place, `save_place`); `esc` / `C-c` put
+    them back unless the text or the mode changed; `ret` keeps the
+    place and pushes one jump from where the outline opened, so `C-o`
+    returns there; `C-v` / `C-s` put the view back, then open the
+    symbol in a new split.
+  - **Refresh**: when the document's version changes while the outline
+    is open the symbols are asked again; the selection stays on the
+    symbol with the same name path, else the innermost one holding the
+    cursor.
+  - **Resume**: `space .` asks for the focused document's symbols
+    again, with the query and the selection by name path.
+- **Workspace symbols** (`exp_symbols_workspace`, change 079). Needs a
+  server with `workspaceSymbolProvider` for the focused document (`no
+  language server for this file`, `the language server has no
+  workspace symbols`). Opens with `Request::WorkspaceSymbols { document,
+  seq, query }` for the empty query; a query typed since the one asked
+  is asked once typing pauses 60 ms (`WORKSPACE_PAUSE`, the editor's
+  `deadline` / `tick`), the server's older request cancelled by its
+  slot. `Editor::workspace_symbols_result(seq, rows)` takes an answer
+  newer than the one shown, its `WorkspaceSymbolRow { name, kind,
+  deprecated, container, location }`s becoming rows: the kind's tag,
+  the name (the one matched cell, ranked locally), the container
+  (`Dim`) and `<path>:<line>` (`Dim`, right-aligned, path relative to
+  the working directory), targets `Target::Spot`. The preview pane
+  shows the place; `ret` pushes a jump and goes there, opening a
+  closed file. Resume searches the query again.
 - **Commands** (`command_palette`, `space ?`, change
   [038](../plans/changes/038-command-palette.md)). Every registry
   command in name order, labelled by its name (but `exp_` commands
@@ -1529,6 +1613,8 @@ do nothing.
 | Locations | go to | go to in splits (many) | — |
 | Code actions | apply | — | — |
 | Changed files | open (many) | open in splits (many) | `A-s` stage, `A-u` unstage (many) |
+| Symbols | keep the place the view shows | put the view back, go to in a split | `A-h` / `A-l` fold / unfold, `A-H` / `A-L` all (kind keys, not actions) |
+| Workspace symbols | go to | go to in a split | — |
 
   With several rows `ret` opens the selected one when marked (else the
   first marked) in the focused view and the others as tabs
@@ -1615,7 +1701,8 @@ do nothing.
 | `down` / `C-n`, `up` / `C-p` | Next / previous row, wrapping |
 | `tab` / `S-tab` | **Breaking** (change 081): mark and move down / up; move only in kinds without marks |
 | `A-a` | Mark every row shown, or unmark them all |
-| `A-p` | Preview on / off for the run |
+| `A-p` | Preview on / off for the run; nothing in the outline |
+| `A-h` `A-l`, `A-H` `A-L` | Outline only: fold / unfold the selected symbol, fold / unfold all |
 | `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview by a line, by its height |
 | `C-up` / `C-down` | Older / newer query of the kind's history |
 | `pagedown` / `pageup` | By the rows shown, stopping at the last / first row |
