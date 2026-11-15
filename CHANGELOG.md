@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.4] - 2026-11-15 (untagged)
+
+### Added
+
+- Horizontal scroll: a view follows its cursor sideways with 3 cells
+  of room, so a cursor past the right edge of a long line is shown.
+  A tilt wheel, Shift with the wheel and touchpads scroll sideways; a
+  horizontal scrollbar shows over the text's bottom while a drawn line
+  is wider than the pane, and its thumb drags. A drag held past the
+  left or right edge scrolls sideways.
+
 ## [0.7.3] - 2026-11-15 (untagged)
 
 ### Added

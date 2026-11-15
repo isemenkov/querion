@@ -109,6 +109,24 @@ commands. It builds on `glyph-core` for text and transactions,
   it). Other views on an edited document keep their top line, clamped
   to the last line. Height 0 only clamps the top line. Since change
   064 all of this counts rows, not lines (below).
+- **Horizontal scroll** (change
+  [124](../plans/changes/124-horizontal-scroll.md)). `View::left()`
+  is the logical pixels of text scrolled off the left edge, 0 for a
+  new view and not saved in sessions. Every path that scrolls to the
+  cursor (above) and a column change in `set_view_size` set a follow
+  flag. Each frame, after the lines are shaped and before they are
+  drawn, the binary passes the UI's measure to `Editor::follow_x(view,
+  FollowX { cursor, width, widest, cell })`: the primary cursor's block
+  edges on its line (`None` when its line is not drawn), the text
+  area's width, the widest drawn row and the cell width, all in
+  logical pixels from shaping, so CJK, emoji and icons count at their
+  real width. With the flag set, `left` moves as little as it can so
+  the block lies inside the area with 3 cells on each side (fewer in
+  narrow areas, the block's left edge first when it is wider than the
+  area, an RTL span by its min and max), never below 0; the flag then
+  clears, so wheel and scrollbar scrolling are not pulled back. New
+  blocks (`set_blocks`) keep the flag as it was. Vertical scrolling
+  onto short lines keeps `left`.
 - **Virtual rows** (change
   [064](../plans/changes/064-virtual-rows.md), module `rows`). A view
   can show read-only rows that are not text: `Block { line, rows:
@@ -772,7 +790,10 @@ pixels, so every rule is tested without a window.
   autoscroll: the drag goes `lines` lines on from the primary cursor's
   line, to grapheme `column`, and the view scrolls to follow; the
   binary steps it every 50 ms while the pointer is past the text, one
-  line more per line height further out, up to 8. `release` offers
+  line more per line height further out, up to 8; past the left or
+  right edge it scrolls the view sideways by as many cells (one more
+  per cell width further out, up to 8) and drags to the text at the
+  pointer. `release` offers
   the selection as the primary selection, once.
 - `scroll_view(view, rows)` / `scroll_view_to(view, top)`: the wheel,
   the touchpad and the scrollbar, focus unchanged, in rows since
@@ -786,6 +807,15 @@ pixels, so every rule is tested without a window.
   no line is inside the band (a block taller than it) the cursor
   stays where it is, and nothing pulls the block above the cursor's
   line back into view, so the wheel moves row by row through it.
+- `scroll_view_x(view, dx)` / `scroll_view_x_to(view, left)`
+  (change 124): the wheel sideways and the horizontal scrollbar, in
+  logical pixels, focus and cursor unchanged. The binary scrolls
+  `scroll-lines × 2` cells per sideways notch (a tilt wheel, or the
+  vertical wheel with Shift held, which then does not scroll down) and
+  touchpads by their horizontal travel, the rest under a pixel kept
+  per view. The cursor may be off screen until it moves. `left`
+  stays in `0..=max(0, widest + cell − width)` of the last `follow_x`
+  measure, or up to where following left it when that is further.
 - `click_status(view)` focuses; `click_tab(document)` shows it in the
   focused view as `g n` does (a jump pushed); `close_tab(document)`
   closes it as `:bc` does, `Unsaved` for a modified one.

@@ -3,8 +3,9 @@ use std::ops;
 use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::{Range, RopeSlice};
 use glyph_editor::{
-    Conflict, Diagnostic, DiffMark, Document, DocumentId, Editor, Focus, LineInfo, LogView, Marker,
-    Mode, Role, RowMap, Stage, View, ViewId, ViewRow, VirtualRow, conflicts_in, cursor_position,
+    Conflict, Diagnostic, DiffMark, Document, DocumentId, Editor, Focus, FollowX, LineInfo,
+    LogView, Marker, Mode, Role, RowMap, Stage, View, ViewId, ViewRow, VirtualRow, conflicts_in,
+    cursor_position,
 };
 use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
 
@@ -61,6 +62,40 @@ impl EditorPane {
             columns: Self::columns(area, frame.cell_width),
         }
     }
+
+    /// What the view's text drew in `area` with its lines `shaped`: the
+    /// primary cursor's block from its line's start and the widest line.
+    pub(crate) fn follow(
+        self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+    ) -> Option<FollowX> {
+        let document = document_of(editor, self.view)?;
+        let text = document.text().slice(..);
+        let view = editor.view(self.view).ok()?;
+        let screen = Screen::new(view, text.len_lines(), area, frame.line_height);
+        let pos = cursor_position(text, view.selection().primary());
+        let line = text.char_to_line(pos);
+        let rows = Rows::new(
+            text,
+            shaped,
+            &screen,
+            LineTable::new(text, line..line + 1),
+            area,
+            frame,
+        );
+        let cursor = rows
+            .row(line)
+            .map(|row| rows.block_x(&row, pos, frame.cell_width));
+        Some(FollowX {
+            cursor,
+            width: area.width.max(0.0),
+            widest: rows.widest(),
+            cell: frame.cell_width,
+        })
+    }
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -78,6 +113,8 @@ pub(crate) struct Screen<'a> {
     /// The first drawn row.
     pub(crate) top: usize,
     pub(crate) rows: Vec<ViewRow>,
+    /// Logical pixels of text scrolled off the left edge.
+    pub(crate) left: f32,
 }
 
 impl<'a> Screen<'a> {
@@ -90,6 +127,7 @@ impl<'a> Screen<'a> {
             lines,
             top,
             rows: map.rows_from(top, count, lines).collect(),
+            left: view.left(),
         }
     }
 
@@ -353,6 +391,19 @@ impl Component for EditorPane {
 
     fn viewports(&self, _editor: &Editor, area: Rect, frame: &Frame<'_>, out: &mut Vec<Viewport>) {
         out.push(self.viewport(area, frame));
+    }
+
+    fn follows(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+        out: &mut Vec<(ViewId, FollowX)>,
+    ) {
+        if let Some(measured) = self.follow(editor, area, frame, shaped) {
+            out.push((self.view, measured));
+        }
     }
 
     fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
@@ -702,7 +753,7 @@ impl<'a> Rows<'a> {
             table,
             lines: screen.lines(),
             count: screen.rows.len().min(shaped.len()),
-            origin: (area.x, line_y(area, frame.line_height, 0)),
+            origin: (area.x - screen.left, line_y(area, frame.line_height, 0)),
             line_height: frame.line_height,
             clip: area,
         }
@@ -957,9 +1008,8 @@ impl<'a> Rows<'a> {
         }
     }
 
-    /// Over the grapheme at `pos`, or one cell on a line break or the end.
-    fn block(&self, pos: usize, cell: f32) -> Option<Rect> {
-        let row = self.row(self.table.line_of(pos))?;
+    /// The block's edges from its line's start, as `block`.
+    fn block_x(&self, row: &Row, pos: usize, cell: f32) -> (f32, f32) {
         let x1 = row.x(pos);
         let x2 = if pos < row.content_end {
             row.x(next_grapheme_boundary(self.text, pos).min(row.content_end))
@@ -967,7 +1017,22 @@ impl<'a> Rows<'a> {
             x1 + cell
         };
         let x2 = if (x2 - x1).abs() > 0.0 { x2 } else { x1 + cell };
+        (x1, x2)
+    }
+
+    /// Over the grapheme at `pos`, or one cell on a line break or the end.
+    fn block(&self, pos: usize, cell: f32) -> Option<Rect> {
+        let row = self.row(self.table.line_of(pos))?;
+        let (x1, x2) = self.block_x(&row, pos, cell);
         Some(self.rect(&row, x1, x2))
+    }
+
+    /// The widest drawn row.
+    fn widest(&self) -> f32 {
+        (0..self.count)
+            .filter_map(|n| self.shaped.get(n))
+            .map(|line| line.width())
+            .fold(0.0, f32::max)
     }
 
     fn bar(&self, pos: usize) -> Option<Rect> {

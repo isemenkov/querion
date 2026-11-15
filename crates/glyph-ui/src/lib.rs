@@ -22,7 +22,7 @@ pub use compositor::{Compositor, FrameInput};
 pub use dashboard::DashboardBox;
 pub use dock_pane::DockPane;
 pub use gutter::Gutter;
-pub use hit::{Bar, Hit, Side};
+pub use hit::{Bar, HBar, Hit, Side};
 pub use icons::Icon;
 pub use lines::{Lines, Shaped};
 pub use minibuffer::Minibuffer;

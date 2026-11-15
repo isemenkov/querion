@@ -27,6 +27,11 @@ pub enum Hit {
         view: ViewId,
         part: Bar,
     },
+    /// The horizontal scrollbar over the bottom of the view's text.
+    HScrollbar {
+        view: ViewId,
+        part: HBar,
+    },
     Status {
         view: ViewId,
     },
@@ -85,6 +90,16 @@ pub enum Bar {
     /// The free track: `top` puts the thumb's middle there, `grab` is
     /// half its height.
     Track { top: usize, grab: f32 },
+}
+
+/// Where on a horizontal scrollbar a press landed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HBar {
+    /// The thumb, `grab` pixels right of its left edge.
+    Thumb { grab: f32 },
+    /// The free track: `left` puts the thumb's middle there, `grab` is
+    /// half its width.
+    Track { left: f32, grab: f32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

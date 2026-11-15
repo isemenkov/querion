@@ -45,7 +45,7 @@ use crate::session::Restoring;
 use crate::surround;
 use crate::sync::Synced;
 use crate::typed;
-use crate::view::{View, ViewId};
+use crate::view::{FollowX, View, ViewId};
 use crate::window::{WindowId, WindowState};
 
 /// Lines kept visible above and below the primary cursor, fewer in views
@@ -2494,7 +2494,10 @@ impl Editor {
             .views
             .get_mut(&view)
             .ok_or(EditorError::UnknownView(view))?;
-        v.width = columns;
+        if v.width != columns {
+            v.width = columns;
+            v.follow = true;
+        }
         if v.height != rows {
             v.height = rows;
             self.scroll_to_cursor(view);
@@ -3254,7 +3257,31 @@ impl Editor {
         let top = scrolled_top(doc.rope.slice(..), &v.selection, &v.rows, at);
         if let Some(v) = self.views.get_mut(&view) {
             v.top = top;
+            v.follow = true;
         }
+    }
+
+    /// Takes what the UI drew of the view: with the cursor followed since
+    /// the last call, moves `left` to it as `FollowX::followed` does. The
+    /// wheel and the scrollbar scroll within what it measured. False when
+    /// `left` stayed.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`.
+    pub fn follow_x(&mut self, view: ViewId, measured: FollowX) -> Result<bool, EditorError> {
+        let v = self
+            .views
+            .get_mut(&view)
+            .ok_or(EditorError::UnknownView(view))?;
+        v.measured = measured;
+        if !std::mem::take(&mut v.follow) {
+            return Ok(false);
+        }
+        let left = measured.followed(v.left);
+        let moved = left.to_bits() != v.left.to_bits();
+        v.left = left;
+        Ok(moved)
     }
 
     /// Replaces the blocks `source` gave the view. The first shown row
@@ -3289,8 +3316,12 @@ impl Editor {
         let row = rows.top_row(v.top, lines);
         v.top = rows.top_at(row, lines);
         v.rows = Arc::new(rows);
+        let follow = v.follow;
         if shown {
             self.scroll_to_cursor_keeping(view, false);
+            if let Some(v) = self.views.get_mut(&view) {
+                v.follow = follow;
+            }
         }
         Ok(())
     }

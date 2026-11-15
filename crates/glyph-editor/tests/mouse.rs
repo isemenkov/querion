@@ -453,3 +453,115 @@ proptest! {
         }
     }
 }
+
+fn measured(cursor: Option<(f32, f32)>) -> glyph_editor::FollowX {
+    glyph_editor::FollowX {
+        cursor,
+        width: 200.0,
+        widest: 1000.0,
+        cell: 10.0,
+    }
+}
+
+fn left(editor: &Editor) -> f32 {
+    editor.focused_view().left()
+}
+
+#[test]
+fn a_moved_cursor_is_followed_sideways_once() {
+    let mut editor = setup(Mode::Normal, "#[a|]#bc");
+    let view = editor.focused();
+    assert_eq!(
+        editor.follow_x(view, measured(Some((500.0, 510.0)))),
+        Ok(true)
+    );
+    assert_eq!(left(&editor), 340.0);
+    assert_eq!(
+        editor.follow_x(view, measured(Some((900.0, 910.0)))),
+        Ok(false)
+    );
+    assert_eq!(left(&editor), 340.0);
+    run(&mut editor, "move_char_right", 1, Instant::now());
+    assert_eq!(
+        editor.follow_x(view, measured(Some((900.0, 910.0)))),
+        Ok(true)
+    );
+    assert_eq!(left(&editor), 740.0);
+    assert_eq!(editor.set_view_size(view, 10, 20), Ok(()));
+    assert_eq!(
+        editor.follow_x(view, measured(Some((100.0, 110.0)))),
+        Ok(true)
+    );
+    assert_eq!(left(&editor), 70.0);
+    assert_eq!(editor.set_view_size(view, 10, 20), Ok(()));
+    assert_eq!(
+        editor.follow_x(view, measured(Some((900.0, 910.0)))),
+        Ok(false)
+    );
+}
+
+#[test]
+fn the_wheel_scrolls_sideways_within_the_widest_line() {
+    let mut editor = setup(Mode::Normal, "a#[b|]#c");
+    let view = editor.focused();
+    assert_eq!(editor.follow_x(view, measured(None)), Ok(false));
+    assert_eq!(editor.scroll_view_x(view, -30.0), Ok(false));
+    assert_eq!(left(&editor), 0.0);
+    assert_eq!(editor.scroll_view_x(view, 300.0), Ok(true));
+    assert_eq!(left(&editor), 300.0);
+    assert_eq!(editor.scroll_view_x(view, 5000.0), Ok(true));
+    assert_eq!(left(&editor), 810.0);
+    assert_eq!(editor.scroll_view_x(view, 1.0), Ok(false));
+    assert_eq!(editor.scroll_view_x_to(view, -4.0), Ok(true));
+    assert_eq!(left(&editor), 0.0);
+    assert_eq!(state(&editor), "a#[b|]#c");
+    assert_eq!(
+        editor.follow_x(view, measured(Some((10.0, 20.0)))),
+        Ok(false)
+    );
+}
+
+#[test]
+fn a_view_followed_past_the_widest_line_scrolls_back_from_there() {
+    let mut editor = setup(Mode::Normal, "#[a|]#bc");
+    let view = editor.focused();
+    let far = glyph_editor::FollowX {
+        widest: 100.0,
+        ..measured(Some((990.0, 1000.0)))
+    };
+    assert_eq!(editor.follow_x(view, far), Ok(true));
+    assert_eq!(left(&editor), 830.0);
+    assert_eq!(editor.scroll_view_x(view, 10.0), Ok(false));
+    assert_eq!(editor.scroll_view_x(view, -30.0), Ok(true));
+    assert_eq!(left(&editor), 800.0);
+}
+
+#[test]
+fn new_blocks_do_not_follow_a_view_scrolled_sideways() {
+    let mut editor = setup(Mode::Normal, "#[a|]#bc\nd");
+    let view = editor.focused();
+    assert_eq!(editor.set_view_size(view, 10, 20), Ok(()));
+    assert_eq!(
+        editor.follow_x(view, measured(Some((0.0, 10.0)))),
+        Ok(false)
+    );
+    assert_eq!(editor.scroll_view_x(view, 300.0), Ok(true));
+    let block = glyph_editor::Block {
+        line: 1,
+        rows: vec![glyph_editor::VirtualRow {
+            text: "x".to_owned(),
+            spans: Vec::new(),
+            background: None,
+            marks: Vec::new(),
+        }],
+    };
+    assert_eq!(
+        editor.set_blocks(view, glyph_editor::BlockSource::Test, vec![block]),
+        Ok(())
+    );
+    assert_eq!(
+        editor.follow_x(view, measured(Some((0.0, 10.0)))),
+        Ok(false)
+    );
+    assert_eq!(left(&editor), 300.0);
+}

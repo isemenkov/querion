@@ -1,6 +1,8 @@
 //! 4K compositor frames of highlighted Rust as a cursor blink redraws
-//! them: one view against two side by side at different lines, and one
-//! cursor against 10 000 spread over the document or kept off screen.
+//! them: one view against two side by side at different lines, one
+//! cursor against 10 000 spread over the document or kept off screen,
+//! and a 4 KiB first line drawn from its start against scrolled 2000 px
+//! into it.
 
 #![allow(clippy::expect_used)]
 
@@ -16,6 +18,8 @@ const SOURCE: &str = include_str!("../../glyph-editor/src/editor.rs");
 const DOCUMENT_LINES: usize = 20_000;
 const SECOND_TOP: usize = 2_000;
 const OFF_SCREEN: usize = 1_000;
+const LONG_LINE: usize = 4096;
+const SCROLLED: f32 = 2000.0;
 
 fn main() {
     divan::main();
@@ -31,10 +35,14 @@ fn document() -> String {
 
 /// A Rust document open and parsed in the only view.
 fn editor() -> Editor {
+    editor_of(&document())
+}
+
+fn editor_of(text: &str) -> Editor {
     let mut editor = Editor::with_builtin_commands();
     let empty = editor.focused_view().document();
     let document = editor.open_document(
-        Rope::from_str(&document()),
+        Rope::from_str(text),
         Some(PathBuf::from("/p/src/editor.rs")),
     );
     editor.open_view(document).expect("a view");
@@ -127,6 +135,45 @@ fn cursors_4k(bencher: Bencher, cursors: usize) {
 #[divan::bench]
 fn cursors_off_screen_4k(bencher: Bencher) {
     bench_frames(bencher, with_cursors(10_000, OFF_SCREEN));
+}
+
+/// A 4 KiB line of Rust over the document, the view at its start, then
+/// scrolled 2000 px into it.
+#[divan::bench(args = [false, true])]
+fn long_line_4k(bencher: Bencher, scrolled: bool) {
+    let line: String = "let value = call(1, \"two\"); "
+        .chars()
+        .cycle()
+        .take(LONG_LINE)
+        .collect();
+    let mut editor = editor_of(&format!("{line}\n{}", document()));
+    let mut text = text_system();
+    let mut compositor = compositor();
+    let view = editor.focused();
+    for Viewport {
+        view,
+        rows,
+        columns,
+    } in compositor.viewports(&editor, &text, INPUT)
+    {
+        editor
+            .set_view_size(view, rows, columns)
+            .expect("view size");
+    }
+    compositor.shape(&editor, &mut text, INPUT);
+    for (view, measured) in compositor.follows(&editor, &text) {
+        editor.follow_x(view, measured).expect("followed");
+    }
+    if scrolled {
+        assert!(editor.scroll_view_x_to(view, SCROLLED).expect("scrolled"));
+    }
+    bencher.bench_local(|| {
+        compositor.shape(&editor, &mut text, INPUT);
+        for (view, measured) in compositor.follows(&editor, &text) {
+            editor.follow_x(view, measured).expect("followed");
+        }
+        black_box(compositor.render(&editor, &text))
+    });
 }
 
 /// `cursors` one-char ranges, the first on the first line and the others

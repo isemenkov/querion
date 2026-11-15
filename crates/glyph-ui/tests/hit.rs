@@ -8,7 +8,7 @@ use glyph_core::Selection;
 use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_editor::{Axis, Block, BlockSource, Invocation, Mode, VirtualRow};
 use glyph_render::Rect;
-use glyph_ui::{Bar, Hit, Side};
+use glyph_ui::{Bar, HBar, Hit, Side};
 
 fn middle(rect: Rect) -> f32 {
     rect.y + rect.height / 2.0
@@ -481,4 +481,78 @@ fn new_blocks_make_the_drawn_pane_stale() {
         Ok(())
     );
     assert_eq!(case.hit(point), Hit::None);
+}
+
+fn long_line_at_end() -> (Case, glyph_editor::ViewId) {
+    let line = "abcdefghij".repeat(20);
+    let mut case = Case::new(&format!("{line}\nshort"), None);
+    let end = line.len() - 1;
+    case = case.select(Selection::single(end, end + 1));
+    case.scene(true);
+    let view = case.editor.focused();
+    (case, view)
+}
+
+#[test]
+fn a_cursor_past_the_right_edge_scrolls_the_view_sideways() {
+    let (mut case, view) = long_line_at_end();
+    let left = case.editor.focused_view().left();
+    assert!(left > 0.0);
+    let area = case.text_area(view);
+    let block = block_at(&mut case, 199);
+    let cell = block.width;
+    assert!(block.x + block.width <= area.x + area.width - 3.0 * cell + 0.01);
+    assert!(block.x >= area.x);
+    assert_eq!(
+        case.hit((block.x + 1.0, middle(block))),
+        Hit::Text { view, pos: 199 }
+    );
+    assert_ne!(
+        case.hit((area.x + 1.0, middle(block))),
+        Hit::Text { view, pos: 0 }
+    );
+    let moved = case.editor.set_selection(view, Selection::single(0, 1));
+    assert_eq!(moved, Ok(()));
+    case.scene(true);
+    assert_eq!(case.editor.focused_view().left(), 0.0);
+}
+
+#[test]
+fn a_long_line_shows_a_horizontal_scrollbar_that_scrolls() {
+    let (case, view) = long_line_at_end();
+    let area = case.text_area(view);
+    let left = case.editor.focused_view().left();
+    let y = area.y + area.height - 4.0;
+    let Hit::HScrollbar {
+        part: HBar::Thumb { grab },
+        ..
+    } = case.hit((area.x + area.width - 20.0, y))
+    else {
+        panic!("no thumb at the right");
+    };
+    assert!(grab > 0.0);
+    let Hit::HScrollbar {
+        part: HBar::Track { left: to, .. },
+        ..
+    } = case.hit((area.x + 2.0, y))
+    else {
+        panic!("no track at the left");
+    };
+    assert_eq!(to, 0.0);
+    assert_eq!(case.scrollbar_left(view, area.x - 50.0, 0.0), Some(0.0));
+    let most = case.scrollbar_left(view, area.x + area.width, 0.0);
+    assert!(most.is_some_and(|most| (most - left).abs() < 0.5));
+}
+
+#[test]
+fn lines_that_fit_show_no_horizontal_scrollbar() {
+    let mut case = Case::new("one\ntwo", None);
+    case.scene(true);
+    let view = case.editor.focused();
+    let area = case.text_area(view);
+    assert!(matches!(
+        case.hit((area.x + 20.0, area.y + area.height - 4.0)),
+        Hit::Text { .. }
+    ));
+    assert_eq!(case.scrollbar_left(view, 50.0, 0.0), None);
 }

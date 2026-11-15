@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use glyph_editor::{DockSide, Editor, ViewId, cursor_position};
+use glyph_editor::{DockSide, Editor, FollowX, ViewId, cursor_position};
 use glyph_render::{ImageId, Layer, Rect, Scene, ShapeStats, TextSystem};
 
 use crate::component::{Component, Frame, Options, Over, Places, Size, Viewport};
@@ -30,6 +30,8 @@ pub struct Compositor {
     caret: Option<Rect>,
     /// The last frame's input and component areas, for hit tests.
     drawn: Option<(FrameInput, Vec<Rect>)>,
+    /// The input and areas `shape` laid out, until `render` draws them.
+    shaped: Option<(FrameInput, Vec<Rect>)>,
 }
 
 impl Compositor {
@@ -173,10 +175,16 @@ impl Compositor {
         }
     }
 
-    /// Lays out, collects every component's lines, shapes them in one
-    /// `TextSystem::shape_visible` call and renders one layer per
-    /// component.
+    /// `shape`, then `render`: a frame without the views following
+    /// their cursors sideways.
     pub fn frame(&mut self, editor: &Editor, text: &mut TextSystem, input: FrameInput) -> Scene {
+        self.shape(editor, text, input);
+        self.render(editor, text)
+    }
+
+    /// Lays out, collects every component's lines and shapes them in one
+    /// `TextSystem::shape_visible` call, for `follows` and `render`.
+    pub fn shape(&mut self, editor: &Editor, text: &mut TextSystem, input: FrameInput) {
         let frame = frame_for(&self.theme, self.options, self.logo, text, input);
         let areas = self.layout(editor, &frame);
         self.lines.clear();
@@ -187,8 +195,37 @@ impl Compositor {
             self.ranges.push(start..self.lines.len());
         }
         self.stats = text.shape_visible(self.lines.iter());
+        self.shaped = Some((input, areas));
+    }
+
+    /// What the frame `shape` made draws of each view, for
+    /// `Editor::follow_x` before `render`; `text` must still hold its
+    /// shaped lines.
+    #[must_use]
+    pub fn follows(&self, editor: &Editor, text: &TextSystem) -> Vec<(ViewId, FollowX)> {
+        let Some((input, areas)) = &self.shaped else {
+            return Vec::new();
+        };
+        let frame = frame_for(&self.theme, self.options, self.logo, text, *input);
+        let mut out = Vec::new();
+        for ((component, &area), range) in self.components.iter().zip(areas).zip(&self.ranges) {
+            let shaped = Shaped::new(text, range.clone());
+            component.follows(editor, area, &frame, &shaped, &mut out);
+        }
+        out
+    }
+
+    /// Renders one layer per component from the lines the last `shape`
+    /// shaped; an empty scene without one.
+    pub fn render(&mut self, editor: &Editor, text: &TextSystem) -> Scene {
+        let Some((input, areas)) = self.shaped.take() else {
+            return Scene {
+                background: self.theme.background,
+                layers: Vec::new(),
+            };
+        };
+        let frame = frame_for(&self.theme, self.options, self.logo, text, input);
         let mut caret = None;
-        let text = &*text;
         let layers = self
             .components
             .iter()
@@ -265,6 +302,15 @@ impl Compositor {
         self.components
             .iter()
             .find_map(|component| component.scrollbar_top(view, y, grab))
+    }
+
+    /// The `left` that puts the left of `view`'s horizontal scrollbar
+    /// thumb at `x - grab` in the last frame.
+    #[must_use]
+    pub fn scrollbar_left(&self, view: ViewId, x: f32, grab: f32) -> Option<f32> {
+        self.components
+            .iter()
+            .find_map(|component| component.scrollbar_left(view, x, grab))
     }
 
     /// Each dock's list rows and columns in this layout, 0 rows for one

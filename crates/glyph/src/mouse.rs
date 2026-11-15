@@ -58,11 +58,16 @@ impl Clicks {
     }
 }
 
-/// Wheel and touchpad travel turned into whole lines per view, the rest
-/// kept for the next event on that view.
+/// Cells one wheel notch scrolls sideways per line a notch scrolls down.
+const CELLS_PER_LINE: f32 = 2.0;
+
+/// Wheel and touchpad travel turned into whole lines and whole logical
+/// pixels sideways per view, the rest kept for the next event on that
+/// view.
 #[derive(Debug, Default)]
 pub(crate) struct Wheel {
     rest: BTreeMap<ViewId, f32>,
+    rest_x: BTreeMap<ViewId, f32>,
 }
 
 impl Wheel {
@@ -93,9 +98,40 @@ impl Wheel {
         whole as isize
     }
 
+    /// The logical pixels to scroll `view` right (left when negative): a
+    /// sideways notch, or a vertical one with `shift` held, is
+    /// `scroll_lines` times two cells `cell` wide, touchpad pixels
+    /// (physical, `scale` per logical pixel) their travel.
+    #[allow(clippy::cast_possible_truncation)]
+    pub(crate) fn pixels(
+        &mut self,
+        view: ViewId,
+        delta: MouseScrollDelta,
+        shift: bool,
+        scroll_lines: u8,
+        cell: f32,
+        scale: f32,
+    ) -> f32 {
+        let travel = match delta {
+            MouseScrollDelta::LineDelta(x, y) => {
+                let notches = if shift { x + y } else { x };
+                -notches * f32::from(scroll_lines) * CELLS_PER_LINE * cell
+            }
+            MouseScrollDelta::PixelDelta(position) => {
+                -(position.x as f32) / scale.max(f32::EPSILON)
+            }
+        };
+        let rest = self.rest_x.entry(view).or_default();
+        let sum = *rest + travel;
+        let whole = sum.trunc();
+        *rest = sum - whole;
+        whole
+    }
+
     /// Drops what views no longer shown kept.
     pub(crate) fn keep(&mut self, shown: impl Fn(ViewId) -> bool) {
         self.rest.retain(|&view, _| shown(view));
+        self.rest_x.retain(|&view, _| shown(view));
     }
 }
 
@@ -124,6 +160,9 @@ pub(crate) enum Held {
     Text { view: ViewId, column: usize },
     /// A scrollbar thumb, grabbed `grab` pixels below its top.
     Thumb { view: ViewId, grab: f32 },
+    /// A horizontal scrollbar thumb, grabbed `grab` pixels right of its
+    /// left edge.
+    HThumb { view: ViewId, grab: f32 },
     /// A dock's edge, resizing it.
     Edge { side: DockSide },
 }
@@ -215,6 +254,50 @@ mod tests {
         assert_eq!(Wheel::default().lines(view, pixels(100.0), 3, 0.0, 1.0), 0);
         wheel.keep(|_| false);
         assert!(wheel.rest.is_empty());
+    }
+
+    #[test]
+    fn sideways_notches_shift_and_touchpad_pixels_scroll_sideways() {
+        let view = glyph_editor::Editor::new().focused();
+        let notch = |x, y| MouseScrollDelta::LineDelta(x, y);
+        let pixels = |x, y| MouseScrollDelta::PixelDelta(PhysicalPosition::new(x, y));
+        let mut wheel = Wheel::default();
+        assert_eq!(
+            wheel.pixels(view, notch(-1.0, 0.0), false, 3, 10.0, 1.0),
+            60.0
+        );
+        assert_eq!(
+            wheel.pixels(view, notch(1.0, 0.0), false, 3, 10.0, 1.0),
+            -60.0
+        );
+        assert_eq!(
+            wheel.pixels(view, notch(0.0, -1.0), false, 3, 10.0, 1.0),
+            0.0
+        );
+        assert_eq!(
+            wheel.pixels(view, notch(0.0, -1.0), true, 3, 10.0, 1.0),
+            60.0
+        );
+        assert_eq!(
+            wheel.pixels(view, notch(0.0, 2.0), true, 1, 10.0, 1.0),
+            -40.0
+        );
+        let mut touchpad = Wheel::default();
+        assert_eq!(
+            touchpad.pixels(view, pixels(-0.6, 9.0), false, 3, 10.0, 1.0),
+            0.0
+        );
+        assert_eq!(
+            touchpad.pixels(view, pixels(-0.6, 9.0), false, 3, 10.0, 1.0),
+            1.0
+        );
+        assert_eq!(
+            touchpad.pixels(view, pixels(-30.0, 0.0), true, 3, 10.0, 2.0),
+            15.0
+        );
+        assert_eq!(wheel.lines(view, pixels(-30.0, 0.0), 3, 20.0, 1.0), 0);
+        touchpad.keep(|_| false);
+        assert!(touchpad.rest_x.is_empty());
     }
 
     #[test]

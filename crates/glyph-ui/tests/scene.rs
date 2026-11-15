@@ -191,9 +191,22 @@ fn caret_at_the_end_is_one_cell() {
 }
 
 #[test]
-fn caret_outside_the_pane_is_none() {
+fn caret_past_the_right_edge_is_scrolled_into_the_pane() {
     let mut case = Case::new(&"x".repeat(200), None).select(Selection::single(150, 151));
-    assert_eq!(case.caret(), None);
+    let caret = case.caret().unwrap_or_else(|| panic!("no caret"));
+    let parts: Vec<f32> = caret
+        .split(' ')
+        .map(|part| part.parse().unwrap_or_else(|err| panic!("{err}")))
+        .collect();
+    assert!(
+        parts[0] + parts[2] <= 400.0 - 3.0 * parts[2] + 0.01,
+        "{caret}"
+    );
+    assert!(case.editor.focused_view().left() > 0.0);
+}
+
+#[test]
+fn caret_outside_the_pane_is_none() {
     let mut tiny = Case::sized(CODE, None, (400.0, 15.0));
     assert_eq!(tiny.caret(), None);
 }

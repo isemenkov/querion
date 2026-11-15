@@ -140,7 +140,7 @@ pub use session::{
 };
 pub use sync::TextChange;
 pub use typed::{ArgKind, Completes, Line, TypedCommand, typed_commands};
-pub use view::{View, ViewId};
+pub use view::{FollowX, View, ViewId};
 pub use window::WindowId;
 pub use workspace_edit::{ActionRow, FileEdit, LspEdit, Prepared, WorkspaceEdit};
 

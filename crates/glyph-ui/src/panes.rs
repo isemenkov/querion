@@ -2,12 +2,12 @@ use std::cell::RefCell;
 use std::ops::Range;
 
 use glyph_core::position::line_content_len;
-use glyph_editor::{Area, DocumentId, Editor, Focus, Gaps, Top, ViewId, ViewRow};
+use glyph_editor::{Area, DocumentId, Editor, Focus, FollowX, Gaps, Top, View, ViewId, ViewRow};
 use glyph_render::{Layer, Rect, TextSystem};
 
 use crate::component::{Component, Frame, Size, Viewport, push_clipped};
 use crate::gutter::Gutter;
-use crate::hit::{Bar, Hit, clamp_into, contains};
+use crate::hit::{Bar, HBar, Hit, clamp_into, contains};
 use crate::lines::{Lines, Shaped};
 use crate::pane::{EditorPane, Screen, TOP_PADDING};
 use crate::scrollbar::{self, TickCache};
@@ -24,8 +24,9 @@ const GAPS: Gaps = Gaps {
 type PaneLines = (Range<usize>, Range<usize>, Range<usize>);
 
 /// Every view of the editor's layout in its own pane: the gutter left of
-/// the view's text, a scrollbar over the text's right edge, the status
-/// line below, a separator line between side-by-side panes.
+/// the view's text, a scrollbar over the text's right edge and one over
+/// its bottom for lines wider than it, the status line below, a
+/// separator line between side-by-side panes.
 #[derive(Debug, Default)]
 pub struct Panes {
     /// The frame lines each pane pushed last.
@@ -53,6 +54,41 @@ struct Drawn {
     rows: Range<usize>,
     line_height: f32,
     thumb: Option<Thumb>,
+    h_thumb: Option<HThumb>,
+}
+
+/// A horizontal scrollbar thumb as drawn, with the text width it stood
+/// for and the area's.
+#[derive(Debug, Clone, Copy)]
+struct HThumb {
+    rect: Rect,
+    track: Rect,
+    /// The band a press takes the bar in.
+    bar: Rect,
+    extent: f32,
+    width: f32,
+}
+
+impl HThumb {
+    fn new(text: Rect, measured: FollowX, left: f32) -> Option<Self> {
+        let extent = scrollbar::h_extent(measured.widest, text.width, left, measured.cell)?;
+        let track = scrollbar::h_track(text);
+        let (at, length) =
+            scrollbar::h_thumb(extent, text.width, left, track.width, 2.0 * measured.cell)?;
+        let top = track.y - scrollbar::MARGIN;
+        Some(Self {
+            rect: Rect::new(track.x + at, track.y, length, track.height),
+            track,
+            bar: Rect::new(track.x, top, track.width, text.y + text.height - top),
+            extent,
+            width: text.width,
+        })
+    }
+
+    fn left_at(&self, x: f32, grab: f32) -> Option<f32> {
+        let free = self.track.width - self.rect.width;
+        scrollbar::left_at(self.extent, self.width, free, x - grab - self.track.x)
+    }
 }
 
 /// A scrollbar thumb as drawn, with the rows of the text and of the view
@@ -132,7 +168,8 @@ impl Drawn {
         };
         let carets = shaped.visible_line(self.rows.start + n)?.carets();
         let len = line_content_len(text, line).unwrap_or_default();
-        Some(text.line_to_char(line) + carets.offset(x - self.text.x).min(len))
+        let left = editor.view(self.view).map_or(0.0, View::left);
+        Some(text.line_to_char(line) + carets.offset(x - self.text.x + left).min(len))
     }
 
     fn hit(&self, editor: &Editor, shaped: &TextSystem, point: (f32, f32)) -> Hit {
@@ -155,6 +192,31 @@ impl Drawn {
                 }
             };
             return Hit::Scrollbar { view, part };
+        }
+        if let Some(thumb) = self.h_thumb
+            && contains(thumb.bar, point)
+        {
+            let part = if contains(
+                Rect::new(
+                    thumb.rect.x,
+                    thumb.bar.y,
+                    thumb.rect.width,
+                    thumb.bar.height,
+                ),
+                point,
+            ) {
+                HBar::Thumb {
+                    grab: point.0 - thumb.rect.x,
+                }
+            } else {
+                let grab = thumb.rect.width / 2.0;
+                let left = editor.view(view).map_or(0.0, View::left);
+                HBar::Track {
+                    left: thumb.left_at(point.0, grab).unwrap_or(left),
+                    grab,
+                }
+            };
+            return Hit::HScrollbar { view, part };
         }
         if contains(self.text, point) {
             if let Some((_, ViewRow::Virtual { line, index })) = self.shown_at(editor, point.1) {
@@ -231,6 +293,7 @@ impl Panes {
         pane: &Pane,
         rows: Range<usize>,
         frame: &Frame<'_>,
+        measured: Option<FollowX>,
     ) -> Option<Drawn> {
         let view = editor.view(pane.view).ok()?;
         let document = editor.document(view.document()).ok()?;
@@ -267,6 +330,7 @@ impl Panes {
             rows: rows.start..rows.start + count.min(rows.len()),
             line_height: frame.line_height,
             thumb,
+            h_thumb: measured.and_then(|measured| HThumb::new(pane.text, measured, view.left())),
         })
     }
 
@@ -406,8 +470,17 @@ impl Component for Panes {
             panes
                 .iter()
                 .zip(ranges.iter())
-                .filter_map(|(pane, (_, text, _))| Self::record(editor, pane, text.clone(), frame)),
+                .filter_map(|(pane, (_, text, _))| {
+                    let measured =
+                        pane.editor()
+                            .follow(editor, pane.text, frame, &shaped.part(text.clone()));
+                    Self::record(editor, pane, text.clone(), frame, measured)
+                }),
         );
+        let h_thumbs: Vec<(ViewId, Rect)> = drawn
+            .iter()
+            .filter_map(|drawn| Some((drawn.view, drawn.h_thumb?.rect)))
+            .collect();
         drop(drawn);
         for (pane, (gutter, text, status)) in panes.iter().zip(ranges.iter()) {
             pane.gutter().render(
@@ -420,6 +493,9 @@ impl Component for Panes {
             pane.editor()
                 .render(editor, pane.text, frame, &shaped.part(text.clone()), layer);
             Self::scrollbar(editor, pane, &self.ticks, frame, layer);
+            if let Some(&(_, thumb)) = h_thumbs.iter().find(|(view, _)| *view == pane.view) {
+                scrollbar::draw_h(thumb, pane.focused, pane.text, frame, &mut layer.over);
+            }
             pane.status_bar().render(
                 editor,
                 pane.status,
@@ -486,11 +562,14 @@ impl Component for Panes {
             return None;
         }
         let carets = text.visible_line(drawn.rows.start + n)?.carets();
-        let x = drawn.text.x + carets.x(pos - rope.line_to_char(line));
-        let y = drawn.text.y + TOP_PADDING + n as f32 * drawn.line_height;
+        let left = editor.view(view).ok()?.left();
         let cell = text.cell_width();
-        (x < drawn.text.x + drawn.text.width && y < drawn.text.y + drawn.text.height)
-            .then(|| Rect::new(x, y, cell, drawn.line_height))
+        let x = drawn.text.x - left + carets.x(pos - rope.line_to_char(line));
+        let x = x
+            .min(drawn.text.x + drawn.text.width - cell)
+            .max(drawn.text.x);
+        let y = drawn.text.y + TOP_PADDING + n as f32 * drawn.line_height;
+        (y < drawn.text.y + drawn.text.height).then(|| Rect::new(x, y, cell, drawn.line_height))
     }
 
     fn text_area(&self, view: ViewId) -> Option<Rect> {
@@ -499,6 +578,29 @@ impl Component for Panes {
 
     fn scrollbar_top(&self, view: ViewId, y: f32, grab: f32) -> Option<usize> {
         self.drawn(view)?.thumb?.top_at(y, grab)
+    }
+
+    fn scrollbar_left(&self, view: ViewId, x: f32, grab: f32) -> Option<f32> {
+        self.drawn(view)?.h_thumb?.left_at(x, grab)
+    }
+
+    fn follows(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+        out: &mut Vec<(ViewId, FollowX)>,
+    ) {
+        let ranges = self.ranges.borrow();
+        for (pane, (_, text, _)) in Self::panes(editor, area, frame).iter().zip(ranges.iter()) {
+            if let Some(measured) =
+                pane.editor()
+                    .follow(editor, pane.text, frame, &shaped.part(text.clone()))
+            {
+                out.push((pane.view, measured));
+            }
+        }
     }
 
     fn caret(

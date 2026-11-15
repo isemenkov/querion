@@ -1,6 +1,6 @@
 use std::fmt;
 
-use glyph_editor::{DockSide, Editor, ViewId};
+use glyph_editor::{DockSide, Editor, FollowX, ViewId};
 use glyph_render::{ImageId, Layer, Quad, Rect, Rgba, TextSystem};
 
 use crate::hit::Hit;
@@ -239,6 +239,24 @@ pub trait Component: fmt::Debug {
     /// `y - grab`, as last drawn.
     fn scrollbar_top(&self, _view: ViewId, _y: f32, _grab: f32) -> Option<usize> {
         None
+    }
+
+    /// The `left` that puts the left of `view`'s horizontal scrollbar
+    /// thumb at `x - grab`, as last drawn.
+    fn scrollbar_left(&self, _view: ViewId, _x: f32, _grab: f32) -> Option<f32> {
+        None
+    }
+
+    /// Pushes what this component drew of each view it shows in `area`
+    /// with its lines `shaped`, for `Editor::follow_x`.
+    fn follows(
+        &self,
+        _editor: &Editor,
+        _area: Rect,
+        _frame: &Frame<'_>,
+        _shaped: &Shaped<'_>,
+        _out: &mut Vec<(ViewId, FollowX)>,
+    ) {
     }
 }
 

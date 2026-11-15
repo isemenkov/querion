@@ -50,7 +50,14 @@ research, "Custom-Drawing UI Component Architecture".
   component shows with its whole lines and text columns (`Viewport {
   view, rows, columns }`, columns since change 039); the binary passes
   them to `Editor::set_view_size` before building the frame, so
-  `glyph-ui` stays read-only. In the same
+  `glyph-ui` stays read-only. A frame is `Compositor::shape` (layout,
+  lines, one shaping pass), `follows` (what `Panes` drew of each view:
+  the cursor block's x span, the text width, the widest drawn row, from
+  the frame's own shaped lines) passed to `Editor::follow_x`, then
+  `render`; following moves only `left`, which no line depends on, so
+  nothing is shaped twice (change
+  [124](../plans/changes/124-horizontal-scroll.md)). `frame` is
+  `shape` then `render`, for callers that do not follow. In the same
   way `Compositor::picker_rows` gives the rows the picker box has room
   for and the preview pane's rows when the box is wide enough for one,
   passed to `Editor::set_picker_room` (changes 037,
@@ -120,8 +127,12 @@ places come from `glyph_editor::cursor_position`, x from `Carets`.
 Selections and cursors are drawn only for the ranges that reach the
 visible lines, found by binary search on the sorted ranges (change
 [097](../plans/changes/097-frame-hot-paths.md)), so thousands of
-cursors off screen cost nothing per frame. No
-horizontal scroll yet: a cursor past the right edge is not shown.
+cursors off screen cost nothing per frame. Since change 124 the text
+origin is shifted by `−View::left()` for everything drawn against the
+text: line and virtual rows, selections, search hits, inline changes'
+words, conflict badges, diagnostics, cursors and the input method's
+caret area; current-line, virtual-row and side backgrounds stay full
+width and the gutter does not move. Text stays clipped to its area.
 Since change 039 a pane has a `focused` flag; an unfocused pane draws
 text, highlights, hits, diagnostics and selections, but no current
 line, and every cursor as a block in `secondary-cursor` that does not
@@ -368,6 +379,21 @@ over the text's height) is `Bar::Thumb { grab }` on the thumb, else
 there; a drag maps the thumb's new top over the free height back to a
 top line (`scrollbar::top_at`: 0 at the track's top, `lines − rows` at
 its bottom, exactly), change 049.
+
+Horizontal (change [124](../plans/changes/124-horizontal-scroll.md)):
+over the bottom of the text area, 6 px tall and 2 px above its edge,
+from the text's left to 2 px left of the vertical bar, only when the
+widest drawn row is wider than the area or the view is scrolled
+(`scrollbar::h_extent`). With `extent = max(widest + cell, left +
+width)` the thumb is `max(width / extent × track, 2 cells)` long,
+capped to the track, its left at `left / (extent − width)` of the free
+length (`scrollbar::h_thumb`), in the same colors, no ticks. The width
+comes from the drawn rows only, so the thumb can change length while
+scrolling vertically. A press on the band (the bar and 2 px above it)
+is `HBar::Thumb { grab }` on the thumb, else `HBar::Track { left,
+grab }` with the `left` that centres the thumb there; a drag maps the
+thumb's left back to a `left` (`scrollbar::left_at`), through
+`Editor::scroll_view_x_to`.
 
 ### Tab bar
 
@@ -626,10 +652,12 @@ it costs no shaping and lands on the pixels shown.
 - `Minibuffer`: `Hit::Minibuffer` over its row.
 - `Panes`: `render` keeps each pane's rects, view, document, version
   and top line, its rows among the frame's shaped lines and its thumb.
-  In order: the scrollbar (`Hit::Scrollbar`), the text (`Hit::Text {
+  In order: the scrollbar (`Hit::Scrollbar`), the horizontal scrollbar
+  (`Hit::HScrollbar`, change 124), the text (`Hit::Text {
   view, pos }`: the grapheme boundary nearest the x on the row, the
   line's end right of its text, the text's end below its last line,
-  the 4 px top padding counted to the first row), the gutter
+  the 4 px top padding counted to the first row, x plus the view's
+  current `left`), the gutter
   (`Hit::Gutter { view, line }`), the status line (`Hit::Status`); a
   separator or empty space is `Hit::None`. A virtual row (change 064)
   in the text or the gutter is `Hit::Virtual { view, line, index }`;
@@ -651,8 +679,11 @@ it costs no shaping and lands on the pixels shown.
 For a drag the binary asks again with the view it pressed on:
 `Compositor::text_at(view, point)` moves the point inside that view's
 text area first (`None` when stale), `text_area(view)` tells how far
-past its top or bottom the pointer is (autoscroll), and
-`scrollbar_top(view, y, grab)` maps a thumb drag to a top row. A hit
+past its top, bottom or sides the pointer is (autoscroll),
+`scrollbar_top(view, y, grab)` maps a thumb drag to a top row and
+`scrollbar_left(view, x, grab)` a horizontal thumb drag to a `left`.
+`place` shifts by `left` too and puts a char scrolled off either side
+at the nearer edge, so popups anchored at the cursor follow it. A hit
 over a 4K frame of two panes costs about 6 µs (`glyph-bench`
 `typing::hit_4k`, eleven points in 66 µs).
 
@@ -663,7 +694,7 @@ over a 4K frame of two panes costs about 6 µs (`glyph-bench`
 | `Panes` | Every view of the layout tree, each a `Gutter` and an `EditorPane` with the scrollbar over its right edge, above its `StatusBar`, separators between side-by-side ones (change 039, gutter and scrollbar since 046) |
 | `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits; drawn by `Panes` |
 | `Gutter` | Sign cell (diagnostics, marks) and line numbers left of a view's text (change 046), git diff marks (change 061); drawn by `Panes` |
-| Scrollbar | Thumb sized to the visible part, diagnostic, search hit and git diff ticks (change 046, 061; `scrollbar` module drawn by `Panes`); thumb drag and track click (change 049) |
+| Scrollbar | Thumb sized to the visible part, diagnostic, search hit and git diff ticks (change 046, 061; `scrollbar` module drawn by `Panes`); thumb drag and track click (change 049); horizontal bar for long lines (change 124) |
 | `StatusBar` | One view's status line: mode, file, git branch (change 070), search hit count, position, language, encoding; file and position when unfocused |
 | `Minibuffer` | Prompt line with input, or the message |
 | `Picker` | Fuzzy list over the panes: files and buffers (change 037), commands (change 038); symbols later |

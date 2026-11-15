@@ -62,6 +62,72 @@ pub(crate) fn top_at(lines: usize, rows: usize, free: f32, at: f32) -> Option<us
     Some(((share * most as f64).round() as usize).min(most))
 }
 
+/// The horizontal track under `text`, left of the vertical bar.
+pub(crate) fn h_track(text: Rect) -> Rect {
+    let right = bar_x(text) - MARGIN;
+    Rect::new(
+        text.x,
+        text.y + text.height - MARGIN - WIDTH,
+        (right - text.x).max(0.0),
+        WIDTH,
+    )
+}
+
+/// What the horizontal thumb stands for: the text `extent` pixels wide
+/// seen `width` at a time; `None` when the drawn lines fit the area and
+/// the view is not scrolled.
+#[must_use]
+pub(crate) fn h_extent(widest: f32, width: f32, left: f32, cell: f32) -> Option<f32> {
+    (width > 0.0 && (widest > width || left > 0.0)).then(|| (widest + cell).max(left + width))
+}
+
+/// The horizontal thumb's left and width on a track `track` pixels
+/// wide, for a view `width` wide scrolled `left` over `extent` pixels;
+/// at least `least` wide, `None` when the extent fits.
+#[must_use]
+pub(crate) fn h_thumb(
+    extent: f32,
+    width: f32,
+    left: f32,
+    track: f32,
+    least: f32,
+) -> Option<(f32, f32)> {
+    if extent <= width || width <= 0.0 || track <= 0.0 {
+        return None;
+    }
+    let length = (width / extent * track).max(least).min(track);
+    let free = track - length;
+    let scrolled = (left / (extent - width)).clamp(0.0, 1.0);
+    Some((free * scrolled, length))
+}
+
+/// The `left` that puts the horizontal thumb's left `at` pixels along
+/// its track, `free` pixels of which the thumb leaves; `None` when the
+/// thumb fills the track.
+#[must_use]
+pub(crate) fn left_at(extent: f32, width: f32, free: f32, at: f32) -> Option<f32> {
+    if free <= 0.0 {
+        return None;
+    }
+    Some((at / free).clamp(0.0, 1.0) * (extent - width).max(0.0))
+}
+
+/// The horizontal thumb over `text`, drawn in its color.
+pub(crate) fn draw_h(
+    thumb: Rect,
+    focused: bool,
+    text: Rect,
+    frame: &Frame<'_>,
+    quads: &mut Vec<Quad>,
+) {
+    let color = if focused {
+        frame.theme.scrollbar_focused
+    } else {
+        frame.theme.scrollbar
+    };
+    push_clipped(quads, thumb, color, text);
+}
+
 /// What a tick on the scrollbar marks; the first is the most important.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Tick {
@@ -308,6 +374,41 @@ mod tests {
         assert!(close(thumb(1000, 10, 990, 200.0, 20.0), (160.0, 40.0)));
         assert!(close(thumb(100, 10, 95, 200.0, 5.0), (180.952, 19.048)));
         assert!(close(thumb(11, 10, 0, 30.0, 20.0), (0.0, 30.0)));
+    }
+
+    #[test]
+    fn the_horizontal_thumb_shows_only_for_long_or_scrolled_lines() {
+        assert_eq!(h_extent(100.0, 200.0, 0.0, 10.0), None);
+        assert_eq!(h_extent(200.0, 200.0, 0.0, 10.0), None);
+        assert_eq!(h_extent(201.0, 200.0, 0.0, 10.0), Some(211.0));
+        assert_eq!(h_extent(100.0, 200.0, 50.0, 10.0), Some(250.0));
+        assert_eq!(h_extent(900.0, 200.0, 0.0, 10.0), Some(910.0));
+        assert_eq!(h_extent(900.0, 0.0, 0.0, 10.0), None);
+    }
+
+    #[test]
+    fn the_horizontal_thumb_follows_the_view_and_maps_back() {
+        assert_eq!(h_thumb(200.0, 200.0, 0.0, 100.0, 20.0), None);
+        assert!(close(h_thumb(1000.0, 200.0, 0.0, 100.0, 10.0), (0.0, 20.0)));
+        assert!(close(
+            h_thumb(1000.0, 200.0, 400.0, 100.0, 10.0),
+            (40.0, 20.0)
+        ));
+        assert!(close(
+            h_thumb(1000.0, 200.0, 800.0, 100.0, 10.0),
+            (80.0, 20.0)
+        ));
+        assert!(close(
+            h_thumb(10_000.0, 200.0, 0.0, 100.0, 20.0),
+            (0.0, 20.0)
+        ));
+        assert!(close(h_thumb(250.0, 200.0, 0.0, 100.0, 20.0), (0.0, 80.0)));
+        assert_eq!(left_at(1000.0, 200.0, 80.0, 40.0), Some(400.0));
+        assert_eq!(left_at(1000.0, 200.0, 80.0, -5.0), Some(0.0));
+        assert_eq!(left_at(1000.0, 200.0, 80.0, 500.0), Some(800.0));
+        assert_eq!(left_at(1000.0, 200.0, 0.0, 5.0), None);
+        let track = h_track(Rect::new(10.0, 20.0, 300.0, 100.0));
+        assert_eq!(track, Rect::new(10.0, 112.0, 290.0, WIDTH));
     }
 
     #[test]

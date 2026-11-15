@@ -335,6 +335,43 @@ impl Editor {
         self.scroll_view_to(view, top.saturating_add_signed(rows))
     }
 
+    /// Scrolls the view `dx` logical pixels right (left when negative),
+    /// focus and cursor unchanged; see `scroll_view_x_to`.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`.
+    pub fn scroll_view_x(&mut self, view: ViewId, dx: f32) -> Result<bool, EditorError> {
+        let left = self.view(view)?.left();
+        self.scroll_view_x_to(view, left + dx)
+    }
+
+    /// Scrolls the view so `left` logical pixels of its text are off its
+    /// left edge, focus and cursor unchanged: not below 0, nor past the
+    /// widest drawn line and a cell after it at the right edge, unless
+    /// the view is past that already. False when nothing moved.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownView`.
+    pub fn scroll_view_x_to(&mut self, view: ViewId, left: f32) -> Result<bool, EditorError> {
+        let v = self
+            .views
+            .get_mut(&view)
+            .ok_or(EditorError::UnknownView(view))?;
+        let most = v.measured.max_left().max(v.left);
+        let left = if left.is_nan() {
+            v.left
+        } else {
+            left.clamp(0.0, most)
+        };
+        if left.to_bits() == v.left.to_bits() {
+            return Ok(false);
+        }
+        v.left = left;
+        Ok(true)
+    }
+
     /// Makes row `top` the view's first, not past its last row, focus
     /// unchanged. A primary cursor that would leave the scroll-off band
     /// moves to the nearest line inside it at its wanted column; in

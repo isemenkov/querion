@@ -8,13 +8,15 @@ layer 0
 layer 1
   under 0.00 4.00 50.00 20.00 #313244ff
   under 50.00 4.00 350.00 20.00 #313244ff
+  under 366.40 4.00 8.40 20.00 #585b70ff
   under 0.00 152.00 400.00 24.00 #181825ff
   text 0..1 at 12.40 4.00 clip 0.00 0.00 50.00 152.00 #b4befeff
     0 "  1"
-  text 1..2 at 50.00 4.00 clip 50.00 0.00 350.00 152.00 #cdd6f4ff
+  text 1..2 at -893.60 4.00 clip 50.00 0.00 350.00 152.00 #cdd6f4ff
     0 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
   text 2..3 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
     0 "NOR  [scratch]"
   text 3..4 at 257.60 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
     1 "1:151  UTF-8  LF"
+  over 240.02 144.00 70.48 6.00 #9399b299
 layer 2

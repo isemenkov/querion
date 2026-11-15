@@ -435,7 +435,13 @@ impl Case {
         if let Some((columns, rows)) = self.compositor.popup_size(&self.editor, &self.text, input) {
             self.editor.set_popup_size(columns, rows);
         }
-        self.compositor.frame(&self.editor, &mut self.text, input)
+        self.compositor.shape(&self.editor, &mut self.text, input);
+        for (view, measured) in self.compositor.follows(&self.editor, &self.text) {
+            self.editor
+                .follow_x(view, measured)
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+        self.compositor.render(&self.editor, &self.text)
     }
 
     pub(crate) fn snapshot(&mut self, cursor_visible: bool) -> String {
@@ -507,6 +513,10 @@ impl Case {
 
     pub(crate) fn scrollbar_top(&self, view: ViewId, y: f32, grab: f32) -> Option<usize> {
         self.compositor.scrollbar_top(view, y, grab)
+    }
+
+    pub(crate) fn scrollbar_left(&self, view: ViewId, x: f32, grab: f32) -> Option<f32> {
+        self.compositor.scrollbar_left(view, x, grab)
     }
 }
 

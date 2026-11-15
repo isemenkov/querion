@@ -40,6 +40,60 @@ pub struct View {
     pub(crate) changes_shown: bool,
     /// What the view's change blocks were last built from.
     pub(crate) changes_key: Option<ChangesKey>,
+    /// Logical pixels of text scrolled off the left edge.
+    pub(crate) left: f32,
+    /// Whether the next `Editor::follow_x` moves `left` to the primary
+    /// cursor.
+    pub(crate) follow: bool,
+    /// What the last `Editor::follow_x` measured.
+    pub(crate) measured: FollowX,
+}
+
+/// A view's text as the UI drew it, in logical pixels, for
+/// `Editor::follow_x`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FollowX {
+    /// The primary cursor's left and right edge on its line, from the
+    /// line's start; `None` when its line is not drawn.
+    pub cursor: Option<(f32, f32)>,
+    /// The text area.
+    pub width: f32,
+    /// The widest drawn line.
+    pub widest: f32,
+    pub cell: f32,
+}
+
+/// Cells kept between the primary cursor and the text area's side edges.
+pub(crate) const H_SCROLL_OFF: f32 = 3.0;
+
+impl FollowX {
+    /// The most `left` the wheel and the scrollbar scroll to: the widest
+    /// line and one cell after it at the right edge.
+    #[must_use]
+    pub fn max_left(&self) -> f32 {
+        (self.widest + self.cell - self.width).max(0.0)
+    }
+
+    /// `left` moved as little as it can so the cursor lies inside the
+    /// area with the scroll-off on both sides, less in narrow areas, its
+    /// left edge first when it is wider than the area; never below 0.
+    #[must_use]
+    pub fn followed(&self, left: f32) -> f32 {
+        let Some((a, b)) = self.cursor else {
+            return left;
+        };
+        let (start, end) = (a.min(b), a.max(b));
+        let room = (self.width - (end - start)).max(0.0) / 2.0;
+        let off = (H_SCROLL_OFF * self.cell).min(room);
+        let mut left = left;
+        if end + off > left + self.width {
+            left = end + off - self.width;
+        }
+        if start - off < left {
+            left = start - off;
+        }
+        left.max(0.0)
+    }
 }
 
 impl View {
@@ -57,6 +111,9 @@ impl View {
             jumps: JumpList::default(),
             changes_shown: false,
             changes_key: None,
+            left: 0.0,
+            follow: true,
+            measured: FollowX::default(),
         }
     }
 
@@ -135,5 +192,88 @@ impl View {
     #[must_use]
     pub const fn width(&self) -> usize {
         self.width
+    }
+
+    /// Logical pixels of text scrolled off the left edge.
+    #[must_use]
+    pub const fn left(&self) -> f32 {
+        self.left
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn at(cursor: (f32, f32), width: f32) -> FollowX {
+        FollowX {
+            cursor: Some(cursor),
+            width,
+            widest: 2000.0,
+            cell: 10.0,
+        }
+    }
+
+    #[test]
+    fn following_moves_the_least_with_the_scroll_off() {
+        assert_eq!(at((500.0, 510.0), 200.0).followed(0.0), 340.0);
+        assert_eq!(at((300.0, 310.0), 200.0).followed(340.0), 270.0);
+        assert_eq!(at((400.0, 410.0), 200.0).followed(340.0), 340.0);
+        assert_eq!(at((150.0, 160.0), 200.0).followed(0.0), 0.0);
+        assert_eq!(at((20.0, 30.0), 200.0).followed(340.0), 0.0);
+        assert_eq!(at((0.0, 10.0), 200.0).followed(340.0), 0.0);
+    }
+
+    #[test]
+    fn narrow_areas_shrink_the_scroll_off() {
+        assert_eq!(at((500.0, 510.0), 30.0).followed(0.0), 490.0);
+        assert_eq!(at((500.0, 510.0), 10.0).followed(0.0), 500.0);
+        assert_eq!(at((500.0, 530.0), 10.0).followed(0.0), 500.0);
+    }
+
+    #[test]
+    fn right_to_left_spans_follow_by_their_edges() {
+        assert_eq!(at((510.0, 500.0), 200.0).followed(0.0), 340.0);
+    }
+
+    #[test]
+    fn nothing_moves_without_a_drawn_cursor() {
+        let measured = FollowX {
+            cursor: None,
+            ..at((0.0, 0.0), 200.0)
+        };
+        assert_eq!(measured.followed(123.0), 123.0);
+    }
+
+    #[test]
+    fn the_wheel_stops_a_cell_past_the_widest_line() {
+        assert_eq!(at((0.0, 0.0), 200.0).max_left(), 1810.0);
+        let fits = FollowX {
+            widest: 100.0,
+            ..at((0.0, 0.0), 200.0)
+        };
+        assert_eq!(fits.max_left(), 0.0);
+    }
+
+    proptest! {
+        #[test]
+        fn a_followed_cursor_lies_inside_the_area(
+            start in 0.0_f32..5000.0,
+            len in 0.0_f32..40.0,
+            width in 0.0_f32..800.0,
+            left in 0.0_f32..5000.0,
+        ) {
+            let measured = at((start, start + len), width);
+            let after = measured.followed(left);
+            prop_assert!(after >= 0.0);
+            if len <= width {
+                prop_assert!(start >= after - 0.01);
+                prop_assert!(start + len <= after + width + 0.01);
+            } else {
+                prop_assert!((after - start).abs() < 0.01);
+            }
+        }
     }
 }

@@ -19,7 +19,7 @@ use glyph_render::{
     Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
 };
 use glyph_ui::{
-    Bar, Compositor, DashboardBox, DockPane, FrameInput, Hit, LineNumbers as UiLineNumbers,
+    Bar, Compositor, DashboardBox, DockPane, FrameInput, HBar, Hit, LineNumbers as UiLineNumbers,
     Minibuffer, Options, Panes, Picker as PickerBox, Popup, TabBar as TabBarBox, TabBarMode, Theme,
     Viewport as PaneViewport,
 };
@@ -3019,10 +3019,14 @@ impl App {
             self.after_input(now);
         }
         self.pointer.autoscroll = match held {
-            Held::Text { view, .. } if self.past_text(view, at).is_some() => {
+            Held::Text { view, .. }
+                if self.past_text(view, at).is_some() || self.past_side(view, at).is_some() =>
+            {
                 self.pointer.autoscroll.or(Some(now))
             }
-            Held::Text { .. } | Held::Thumb { .. } | Held::Edge { .. } => None,
+            Held::Text { .. } | Held::Thumb { .. } | Held::HThumb { .. } | Held::Edge { .. } => {
+                None
+            }
         };
     }
 
@@ -3050,6 +3054,13 @@ impl App {
                     return false;
                 };
                 let scrolled = self.editor.scroll_view_to(view, top);
+                self.report(scrolled)
+            }
+            Held::HThumb { view, grab } => {
+                let Some(left) = self.compositor.scrollbar_left(view, at.0, grab) else {
+                    return false;
+                };
+                let scrolled = self.editor.scroll_view_x_to(view, left);
                 self.report(scrolled)
             }
             Held::Edge { side } => self
@@ -3082,7 +3093,21 @@ impl App {
         }
     }
 
-    /// One autoscroll step when it is due.
+    /// How far left (negative) or right of the view's text the pointer
+    /// is.
+    fn past_side(&self, view: glyph_editor::ViewId, (x, _): (f32, f32)) -> Option<f32> {
+        let area = self.compositor.text_area(view)?;
+        if x < area.x {
+            Some(x - area.x)
+        } else if x >= area.x + area.width {
+            Some(x - (area.x + area.width) + 1.0)
+        } else {
+            None
+        }
+    }
+
+    /// One autoscroll step when it is due: lines past the top or bottom,
+    /// cells past the left or right edge.
     fn autoscroll(&mut self, now: Instant) {
         let (Some(due), Some(Held::Text { view, column }), Some(at)) =
             (self.pointer.autoscroll, self.pointer.held, self.pointer.at)
@@ -3093,23 +3118,39 @@ impl App {
         if now < due {
             return;
         }
-        let Some(past) = self.past_text(view, at) else {
+        let (past, side) = (self.past_text(view, at), self.past_side(view, at));
+        if past.is_none() && side.is_none() {
             self.pointer.autoscroll = None;
             return;
-        };
-        let line_height = self
-            .text
-            .as_ref()
-            .map_or(0.0, |text| text.settings().line_height);
-        let lines = mouse::autoscroll_lines(past.abs(), line_height);
-        #[allow(clippy::cast_possible_wrap)]
-        let lines = if past < 0.0 {
-            -(lines as isize)
-        } else {
-            lines as isize
-        };
-        let dragged = self.editor.drag_lines(view, lines, column);
-        if self.report(dragged) {
+        }
+        let (line_height, cell) = self.text.as_ref().map_or((0.0, 0.0), |text| {
+            (text.settings().line_height, text.cell_width())
+        });
+        let mut changed = false;
+        if let Some(side) = side {
+            #[allow(clippy::cast_precision_loss)]
+            let cells = mouse::autoscroll_lines(side.abs(), cell) as f32;
+            let dx = cells * cell * side.signum();
+            let scrolled = self.editor.scroll_view_x(view, dx);
+            changed |= self.report(scrolled);
+        }
+        if let Some(past) = past {
+            let lines = mouse::autoscroll_lines(past.abs(), line_height);
+            #[allow(clippy::cast_possible_wrap)]
+            let lines = if past < 0.0 {
+                -(lines as isize)
+            } else {
+                lines as isize
+            };
+            let dragged = self.editor.drag_lines(view, lines, column);
+            changed |= self.report(dragged);
+        } else if let Some(text) = &self.text
+            && let Some(pos) = self.compositor.text_at(&self.editor, text, view, at)
+        {
+            let dragged = self.editor.drag(view, pos);
+            changed |= self.report(dragged);
+        }
+        if changed {
             self.after_input(now);
         }
         self.pointer.autoscroll = Some(now + mouse::AUTOSCROLL_STEP);
@@ -3197,6 +3238,13 @@ impl App {
                 };
                 (result, Some(Held::Thumb { view, grab }))
             }
+            Hit::HScrollbar { view, part } => {
+                let (result, grab) = match part {
+                    HBar::Thumb { grab } => (Ok(false), grab),
+                    HBar::Track { left, grab } => (self.editor.scroll_view_x_to(view, left), grab),
+                };
+                (result, Some(Held::HThumb { view, grab }))
+            }
             Hit::Status { view } => (self.editor.click_status(view), None),
             Hit::Tab { document } | Hit::TabEdge { document, .. } => {
                 (self.editor.click_tab(document), None)
@@ -3215,7 +3263,10 @@ impl App {
         };
         let keep = match result {
             Ok(true) => true,
-            Ok(false) => matches!(held, Some(Held::Thumb { .. } | Held::Edge { .. })),
+            Ok(false) => matches!(
+                held,
+                Some(Held::Thumb { .. } | Held::HThumb { .. } | Held::Edge { .. })
+            ),
             Err(_) => false,
         };
         if keep {
@@ -3247,6 +3298,7 @@ impl App {
         | Hit::Gutter { view, .. }
         | Hit::Virtual { view, .. }
         | Hit::Scrollbar { view, .. }
+        | Hit::HScrollbar { view, .. }
         | Hit::Status { view }) = self.hit()
         else {
             return;
@@ -3255,18 +3307,33 @@ impl App {
             return;
         };
         let line_height = text.settings().line_height;
+        let cell = text.cell_width();
         let scale = running.scale;
         let editor = &self.editor;
         self.pointer.wheel.keep(|view| editor.view(view).is_ok());
-        let lines = self
+        let shift = self.modifiers.shift_key();
+        let dx = self
             .pointer
             .wheel
-            .lines(view, delta, self.scroll_lines, line_height, scale);
-        if lines == 0 {
-            return;
+            .pixels(view, delta, shift, self.scroll_lines, cell, scale);
+        let notch = matches!(delta, MouseScrollDelta::LineDelta(..));
+        let lines = if shift && notch {
+            0
+        } else {
+            self.pointer
+                .wheel
+                .lines(view, delta, self.scroll_lines, line_height, scale)
+        };
+        let mut changed = false;
+        if dx != 0.0 {
+            let scrolled = self.editor.scroll_view_x(view, dx);
+            changed |= self.report(scrolled);
         }
-        let scrolled = self.editor.scroll_view(view, lines);
-        if self.report(scrolled) {
+        if lines != 0 {
+            let scrolled = self.editor.scroll_view(view, lines);
+            changed |= self.report(scrolled);
+        }
+        if changed {
             self.after_input(now);
         }
     }
@@ -3408,7 +3475,13 @@ impl App {
         if let Some((columns, rows)) = self.compositor.popup_size(&self.editor, text, input) {
             self.editor.set_popup_size(columns, rows);
         }
-        let scene = self.compositor.frame(&self.editor, text, input);
+        self.compositor.shape(&self.editor, text, input);
+        for (view, measured) in self.compositor.follows(&self.editor, text) {
+            if let Err(error) = self.editor.follow_x(view, measured) {
+                warn!("{error}");
+            }
+        }
+        let scene = self.compositor.render(&self.editor, text);
         let caret = self.compositor.caret();
         if self.ime.allowed
             && caret != self.ime.area
