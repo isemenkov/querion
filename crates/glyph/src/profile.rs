@@ -30,6 +30,7 @@ pub(crate) enum JobKind {
     SessionWrite,
     Find,
     ListFiles,
+    Grep,
     ListDir,
     Rank,
     Preview,
@@ -47,7 +48,7 @@ pub(crate) enum JobKind {
 }
 
 impl JobKind {
-    const ALL: [Self; 25] = [
+    const ALL: [Self; 26] = [
         Self::Fonts,
         Self::Open,
         Self::Save,
@@ -59,6 +60,7 @@ impl JobKind {
         Self::SessionWrite,
         Self::Find,
         Self::ListFiles,
+        Self::Grep,
         Self::ListDir,
         Self::Rank,
         Self::Preview,
@@ -88,6 +90,7 @@ impl JobKind {
             Self::SessionWrite => "session write",
             Self::Find => "search",
             Self::ListFiles => "file list",
+            Self::Grep => "grep",
             Self::ListDir => "directory list",
             Self::Rank => "picker rank",
             Self::Preview => "preview",

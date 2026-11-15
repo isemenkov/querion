@@ -353,3 +353,60 @@ proptest! {
         }
     }
 }
+
+fn grep_kind() -> PickerKind {
+    PickerKind::Grep {
+        root: PathBuf::from("/r"),
+        options: GrepOptions::default(),
+        frozen: None,
+    }
+}
+
+#[test]
+fn a_live_picker_shows_its_rows_in_order_and_ranks_none() {
+    let mut p = Picker::new(PickerId(1), grep_kind(), Items::default(), false);
+    p.insert("zz");
+    let search = p.search_text("zz");
+    assert!(p.walking());
+    p.append(files(&["b", "a", "c"]).iter().cloned().collect(), false);
+    assert_eq!(shown(&p), ["b", "a", "c"]);
+    assert_eq!(p.wanted_ranking(), None);
+    key(&mut p, "tab");
+    assert_eq!((p.selected(), p.marked_count()), (Some(1), 1));
+    key(&mut p, "tab");
+    key(&mut p, "tab");
+    assert_eq!((p.selected(), p.marked_count()), (Some(0), 3));
+    assert_eq!(p.search(), search);
+    p.stop_search();
+    assert!(!p.walking());
+    assert!(p.search() > search);
+}
+
+#[test]
+fn backspace_at_the_start_drops_the_prefix() {
+    let mut p = picker(&["a"]);
+    p.set_prefix(Some(Prefix::Grep));
+    p.insert("x");
+    assert_eq!(key(&mut p, "backspace"), KeyResult::Done);
+    assert_eq!(key(&mut p, "backspace"), KeyResult::DropPrefix);
+    p.set_prefix(None);
+    assert_eq!(key(&mut p, "backspace"), KeyResult::Done);
+}
+
+#[test]
+fn grep_keys_toggle_options_and_freeze() {
+    let mut p = Picker::new(PickerId(1), grep_kind(), Items::default(), false);
+    assert_eq!(key(&mut p, "A-r"), KeyResult::Grep(GrepKey::Regex));
+    assert_eq!(key(&mut p, "A-c"), KeyResult::Grep(GrepKey::Case));
+    assert_eq!(key(&mut p, "A-w"), KeyResult::Grep(GrepKey::Word));
+    assert_eq!(key(&mut p, "A-f"), KeyResult::Grep(GrepKey::Freeze));
+    p.set_kind(PickerKind::Grep {
+        root: PathBuf::from("/r"),
+        options: GrepOptions::default(),
+        frozen: Some("x".to_owned()),
+    });
+    assert_eq!(key(&mut p, "A-r"), KeyResult::Other);
+    assert_eq!(key(&mut p, "A-f"), KeyResult::Grep(GrepKey::Freeze));
+    let mut files = picker(&["a"]);
+    assert_eq!(key(&mut files, "A-f"), KeyResult::Other);
+}

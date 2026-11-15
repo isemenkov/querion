@@ -388,6 +388,7 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(crate::git_branch::BUILTIN)
         .chain(crate::git_conflict::BUILTIN)
         .chain(crate::symbols::BUILTIN)
+        .chain(crate::grep::BUILTIN)
 }
 
 /// One edit at the cursor position of every range, at most one per

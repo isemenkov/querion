@@ -13,7 +13,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 175] = [
+const NAMES: [&str; 176] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -106,6 +106,7 @@ const NAMES: [&str; 175] = [
     "file_picker",
     "buffer_picker",
     "picker_resume",
+    "global_search",
     "exp_explorer",
     "exp_explorer_root",
     "exp_git_log",
@@ -193,9 +194,10 @@ const NAMES: [&str; 175] = [
 
 /// The commands that run from a panel too; every other one edits or
 /// moves in the text.
-const GLOBAL: [&str; 64] = [
+const GLOBAL: [&str; 65] = [
     "write",
     "command_mode",
+    "global_search",
     "file_picker",
     "buffer_picker",
     "project_picker",
@@ -260,8 +262,9 @@ const GLOBAL: [&str; 64] = [
     "panel_leave",
 ];
 
-const PICKERS: [&str; 7] = [
+const PICKERS: [&str; 8] = [
     "file_picker",
+    "global_search",
     "buffer_picker",
     "project_picker",
     "command_palette",
@@ -276,7 +279,7 @@ const MARK_CHARS: [char; 4] = ['a', 'b', 'Z', '1'];
 
 const SPOT_PICKERS: [&str; 2] = ["jump_picker", "marks_picker"];
 
-const PICKER_KEYS: [&str; 18] = [
+const PICKER_KEYS: [&str; 25] = [
     "a",
     "down",
     "up",
@@ -295,6 +298,13 @@ const PICKER_KEYS: [&str; 18] = [
     "left",
     "C-u",
     "x",
+    "A-r",
+    "A-c",
+    "A-w",
+    "A-f",
+    ">",
+    "/",
+    "?",
 ];
 
 const PATTERN_PROMPTS: [&str; 6] = [

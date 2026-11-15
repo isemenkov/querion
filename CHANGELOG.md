@@ -4,6 +4,30 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.30] - 2026-11-15 (untagged)
+
+### Added
+
+- Project grep: `space /`, the palette or `:grep [text]` search the
+  text of every file the file picker lists, again as you type. Plain
+  text with smart case by default; `A-r` regex, `A-c` case sensitive,
+  `A-w` whole word, shown in the title. Rows show the path, line and
+  column and the line with the match marked; the preview shows the
+  match in its file. Unsaved changes of open files are searched, binary
+  files skipped, at most 10 000 matches. `ret` goes there with one jump
+  back, `C-v` / `C-s` in splits, marked rows open several, `C-q` sends
+  them to Locations. `A-f` freezes the results to narrow them by fuzzy
+  matching on path and text, and back. `space .` searches again.
+- Quick-open prefixes in the file picker (`space f`): `>` commands, `/`
+  grep, `:` go to a line of the focused file, `?` the list of prefixes,
+  and `@` outline and `#` workspace symbols while their experiments are
+  on. `backspace` at the start goes back to files; `\>name` finds a
+  file starting with `>`.
+- Field filters in every picker: a query word `%path:src` matches one
+  column only, `!%path:test` drops its matches, so `%doc:register`
+  finds palette commands by their doc. An unknown column says which
+  exist.
+
 ## [0.5.29] - 2026-11-15 (untagged)
 
 ### Changed

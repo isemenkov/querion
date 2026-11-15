@@ -62,6 +62,10 @@ name = "picker"
 harness = false
 
 [[bench]]
+name = "grep"
+harness = false
+
+[[bench]]
 name = "preview_walk"
 harness = false
 

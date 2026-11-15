@@ -1,26 +1,34 @@
 mod action;
+mod filter;
 mod item;
+mod prefix;
 mod preview;
 mod rank;
+mod source;
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use glyph_config::{Key, KeyCode, Modifiers};
 
 pub use action::{Action, ActionId, Marks};
+pub use filter::unknown_column;
 pub(crate) use item::widen;
 pub use item::{
     Align, Cell, CellStyle, Column, CommandEntry, Cut, GAP, Item, Items, Run, Target, layout,
 };
+pub use prefix::{Prefix, split as split_prefix, unescape as unescape_prefix};
 pub(crate) use preview::{Cache, clamp_scroll, top};
 pub use preview::{
     DiffLine, PREVIEW_BYTES, PREVIEW_CACHE, PREVIEW_PARSE_BYTES, Preview, PreviewBody, PreviewFile,
     PreviewPane, diff_line, first_hunk, wants_colors,
 };
 pub use rank::{CellChar, Narrow, RANK_CAP, Ranked, Row, rank, rank_after};
+use source::Live;
+pub use source::Source;
 
 use crate::document::DocumentId;
 use crate::line::LineInput;
@@ -74,7 +82,49 @@ pub enum PickerKind {
     Symbols { document: DocumentId },
     /// The symbols the server of `document` finds in the workspace.
     WorkspaceSymbols { document: DocumentId },
+    /// The lines of the files under `root` matching the query, searched
+    /// again as it is typed; `frozen` holds the search text once the rows
+    /// are kept and the query ranks them.
+    Grep {
+        root: PathBuf,
+        options: GrepOptions,
+        frozen: Option<String>,
+    },
+    /// A line of `document` to go to, typed as `<line>` or
+    /// `<line>:<column>`.
+    Line { document: DocumentId },
+    /// The file picker's query prefixes.
+    Prefixes,
 }
+
+/// How grep matches its query: as a regex rather than literal text, case
+/// sensitive rather than smart case, whole words only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct GrepOptions {
+    pub regex: bool,
+    pub case: bool,
+    pub word: bool,
+}
+
+/// What `A-r`, `A-c`, `A-w` and `A-f` do in the grep picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrepKey {
+    Regex,
+    Case,
+    Word,
+    Freeze,
+}
+
+/// A part of a picker's title: its text in the text color, or with `on`
+/// in `picker-match` when true and the status color when false.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TitlePart {
+    pub text: String,
+    pub on: Option<bool>,
+}
+
+/// The pause in typing before grep searches again.
+pub const GREP_PAUSE: Duration = Duration::from_millis(80);
 
 /// What the refs picker's rows are chosen for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,43 +137,65 @@ pub enum RefsMode {
     Switch { root: PathBuf },
 }
 
-const FILES: [Column; 1] = [Column::fill(Cut::Left)];
+const FILES: [Column; 1] = [Column::fill(Cut::Left).named("path")];
 const BUFFERS: [Column; 4] = [
-    Column::path(),
+    Column::path().named("path"),
     Column::up_to(3),
     Column::up_to(6),
     Column::up_to(6),
 ];
 const COMMANDS: [Column; 3] = [
-    Column::up_to(32),
-    Column::up_to(24),
-    Column::fill(Cut::Right),
+    Column::up_to(32).named("name"),
+    Column::up_to(24).named("keys"),
+    Column::fill(Cut::Right).named("doc"),
 ];
-const SPOTS: [Column; 2] = [Column::path(), Column::fill(Cut::Right)];
-const MARKS: [Column; 3] = [Column::up_to(1), Column::path(), Column::fill(Cut::Right)];
-const CODE_ACTIONS: [Column; 2] = [Column::up_to(80), Column::fill(Cut::Right)];
+const SPOTS: [Column; 2] = [
+    Column::path().named("path"),
+    Column::fill(Cut::Right).named("text"),
+];
+const MARKS: [Column; 3] = [
+    Column::up_to(1).named("letter"),
+    Column::path().named("path"),
+    Column::fill(Cut::Right).named("text"),
+];
+const CODE_ACTIONS: [Column; 2] = [Column::up_to(80).named("title"), Column::fill(Cut::Right)];
 const REFS: [Column; 4] = [
     Column::up_to(1),
     Column::up_to(6),
-    Column::path(),
+    Column::path().named("name"),
     Column::up_to(12),
 ];
-const GIT_STATUS: [Column; 3] = [Column::up_to(1), Column::up_to(1), Column::path()];
-const REMOTES: [Column; 2] = [Column::up_to(24), Column::fill(Cut::Left)];
+const GIT_STATUS: [Column; 3] = [
+    Column::up_to(1),
+    Column::up_to(1),
+    Column::path().named("path"),
+];
+const REMOTES: [Column; 2] = [Column::up_to(24).named("name"), Column::fill(Cut::Left)];
 const SYMBOLS: [Column; 7] = [
     Column::inline(),
     Column::inline(),
     Column::inline(),
     Column::inline(),
-    Column::shrink(),
+    Column::shrink().named("name"),
     Column::fill(Cut::Right),
     Column::up_to(7).right(),
 ];
 const WORKSPACE_SYMBOLS: [Column; 4] = [
     Column::inline(),
-    Column::shrink(),
+    Column::shrink().named("name"),
     Column::fill(Cut::Right),
-    Column::path().right(),
+    Column::path().right().named("path"),
+];
+const GREP: [Column; 3] = [
+    Column::path().named("path"),
+    Column::up_to(12),
+    Column::fill(Cut::Right).named("text"),
+];
+const LINE: [Column; 1] = [Column::fill(Cut::Right)];
+const PREFIXES: [Column; 3] = [
+    Column::up_to(1),
+    Column::up_to(20).named("name"),
+    Column::fill(Cut::Right).named("doc"),
 ];
 
 impl PickerKind {
@@ -142,7 +214,42 @@ impl PickerKind {
             Self::Remotes { .. } => &REMOTES,
             Self::Symbols { .. } => &SYMBOLS,
             Self::WorkspaceSymbols { .. } => &WORKSPACE_SYMBOLS,
+            Self::Grep { .. } => &GREP,
+            Self::Line { .. } => &LINE,
+            Self::Prefixes => &PREFIXES,
         }
+    }
+
+    /// Where its items come from.
+    #[must_use]
+    pub const fn source(&self) -> Source {
+        match self {
+            Self::Grep { frozen: None, .. } => Source::Live {
+                debounce: GREP_PAUSE,
+            },
+            Self::Files { .. }
+            | Self::GitStatus { .. }
+            | Self::Symbols { .. }
+            | Self::WorkspaceSymbols { .. }
+            | Self::Grep { .. } => Source::Streamed,
+            Self::Buffers
+            | Self::Commands { .. }
+            | Self::Jumps
+            | Self::Marks
+            | Self::Projects
+            | Self::Locations { .. }
+            | Self::CodeActions
+            | Self::Refs { .. }
+            | Self::Remotes { .. }
+            | Self::Line { .. }
+            | Self::Prefixes => Source::Static,
+        }
+    }
+
+    /// Whether its rows are searched again per query rather than ranked.
+    #[must_use]
+    pub const fn is_live(&self) -> bool {
+        matches!(self.source(), Source::Live { .. })
     }
 
     /// The name its query history is kept under.
@@ -162,7 +269,23 @@ impl PickerKind {
             Self::Remotes { .. } => "remotes",
             Self::Symbols { .. } => "symbols",
             Self::WorkspaceSymbols { .. } => "workspace-symbols",
+            Self::Grep { .. } => "grep",
+            Self::Line { .. } => "line",
+            Self::Prefixes => "prefixes",
         }
+    }
+
+    /// The title a kind always shows, or shows when a prefix opened it.
+    const fn label(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Commands { .. } => Prefix::Commands.label(),
+            Self::Grep { .. } => Prefix::Grep.label(),
+            Self::Line { .. } => Prefix::Line.label(),
+            Self::Prefixes => Prefix::Help.label(),
+            Self::Symbols { .. } => Prefix::Outline.label(),
+            Self::WorkspaceSymbols { .. } => Prefix::WorkspaceSymbols.label(),
+            _ => return None,
+        })
     }
 }
 
@@ -179,6 +302,10 @@ pub(crate) enum KeyResult {
     PreviewPages(isize),
     /// Step through the kind's query history, `true` to older queries.
     History(bool),
+    /// A grep option or freezing toggled.
+    Grep(GrepKey),
+    /// The prefix deleted: back to the file picker with the query.
+    DropPrefix,
     /// Not a picker key.
     Other,
 }
@@ -276,6 +403,11 @@ pub struct Picker {
     pending: Option<Pending>,
     /// The outline whose rows are the items, for the symbols picker.
     outline: Option<Box<Outline>>,
+    /// The file picker prefix that opened it, drawn before the query.
+    prefix: Option<Prefix>,
+    /// What the count says in place of the matches, as grep's.
+    note: Option<String>,
+    live: Live,
 }
 
 impl Picker {
@@ -304,6 +436,9 @@ impl Picker {
             replace: false,
             pending: None,
             outline: None,
+            prefix: None,
+            note: None,
+            live: Live::default(),
         }
     }
 
@@ -418,6 +553,116 @@ impl Picker {
         &self.kind
     }
 
+    /// A kind of the same columns in place of the old: a grep option or
+    /// freezing changed.
+    pub(crate) fn set_kind(&mut self, kind: PickerKind) {
+        self.kind = kind;
+        self.ranked = None;
+        self.generation += 1;
+    }
+
+    /// The file picker prefix that opened it.
+    #[must_use]
+    pub const fn prefix(&self) -> Option<Prefix> {
+        self.prefix
+    }
+
+    pub(crate) const fn set_prefix(&mut self, prefix: Option<Prefix>) {
+        self.prefix = prefix;
+    }
+
+    /// What the count says in place of the matches.
+    #[must_use]
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref()
+    }
+
+    pub(crate) fn set_note(&mut self, note: Option<String>) {
+        self.note = note;
+    }
+
+    /// The title before the query: grep's with its options on or off
+    /// (`.*` regex, `Aa` case, `ab` whole word), or its search text once
+    /// frozen; the kind's name for the go-to-line and prefix lists and
+    /// when a prefix opened it. `None` for the others.
+    #[must_use]
+    pub fn title(&self) -> Option<Vec<TitlePart>> {
+        let part = |text: String, on| TitlePart { text, on };
+        if let PickerKind::Grep {
+            options, frozen, ..
+        } = &self.kind
+        {
+            let mut parts = vec![part("Grep".to_owned(), None)];
+            match frozen {
+                Some(text) => parts.push(part(format!("\"{text}\""), Some(false))),
+                None => {
+                    for (text, on) in [
+                        (".*", options.regex),
+                        ("Aa", options.case),
+                        ("ab", options.word),
+                    ] {
+                        parts.push(part(text.to_owned(), Some(on)));
+                    }
+                }
+            }
+            return Some(parts);
+        }
+        let label = self.kind.label()?;
+        let always = matches!(self.kind, PickerKind::Line { .. } | PickerKind::Prefixes);
+        (always || self.prefix.is_some()).then(|| vec![part(label.to_owned(), None)])
+    }
+
+    /// When the live search of the typed query is due.
+    #[must_use]
+    pub fn search_due(&self) -> Option<Instant> {
+        self.live.due
+    }
+
+    /// The live search whose answers are taken.
+    #[must_use]
+    pub const fn search(&self) -> u64 {
+        self.live.search
+    }
+
+    /// After a key: the live search waits for a pause in typing.
+    pub(crate) fn note_query(&mut self, now: Instant) {
+        if let Source::Live { debounce } = self.kind.source() {
+            let query = self.input.text().to_owned();
+            self.live.note(&query, now, debounce);
+        }
+    }
+
+    /// Starts the live search of the query when it is due at `now`: its
+    /// number, the rows kept until its first answer.
+    pub(crate) fn start_search(&mut self, now: Instant) -> Option<u64> {
+        let query = self.input.text().to_owned();
+        let search = self.live.take_due(&query, now)?;
+        self.replace = true;
+        self.walking = true;
+        Some(search)
+    }
+
+    /// Starts a live search of `text` now, as `start_search`.
+    pub(crate) fn search_text(&mut self, text: &str) -> u64 {
+        let search = self.live.start(text);
+        self.replace = true;
+        self.walking = true;
+        search
+    }
+
+    /// Ends the live search: its answers are dropped and the rows stay.
+    pub(crate) fn stop_search(&mut self) {
+        self.live.stop();
+        self.replace = false;
+        self.walking = false;
+    }
+
+    /// The live search failed: the rows stay.
+    pub(crate) const fn search_failed(&mut self) {
+        self.replace = false;
+        self.walking = false;
+    }
+
     #[must_use]
     pub fn query(&self) -> &str {
         self.input.text()
@@ -450,6 +695,9 @@ impl Picker {
     /// query.
     #[must_use]
     pub fn is_stale(&self) -> bool {
+        if self.kind.is_live() {
+            return self.walking || self.live.due.is_some();
+        }
         self.walking || (!self.query().is_empty() && self.shown_generation() < self.generation)
     }
 
@@ -460,7 +708,7 @@ impl Picker {
     }
 
     fn ranking(&self) -> Option<&Ranked> {
-        if self.query().is_empty() {
+        if self.query().is_empty() || self.kind.is_live() {
             return None;
         }
         self.ranked.as_ref().map(|(_, ranked)| ranked)
@@ -834,7 +1082,11 @@ impl Picker {
     /// The generation and query to rank when the newest is not asked for
     /// yet; marks it asked.
     pub(crate) fn wanted_ranking(&mut self) -> Option<(u64, String)> {
-        if self.outline.is_some() || self.query().is_empty() || self.asked >= self.generation {
+        if self.outline.is_some()
+            || self.kind.is_live()
+            || self.query().is_empty()
+            || self.asked >= self.generation
+        {
             return None;
         }
         self.asked = self.generation;
@@ -983,6 +1235,27 @@ impl Picker {
         }
         if let Some(result) = self.fold_key(key) {
             return result;
+        }
+        if let PickerKind::Grep { frozen, .. } = &self.kind
+            && alt
+        {
+            let grep = match key.code {
+                KeyCode::Char('r') if frozen.is_none() => Some(GrepKey::Regex),
+                KeyCode::Char('c') if frozen.is_none() => Some(GrepKey::Case),
+                KeyCode::Char('w') if frozen.is_none() => Some(GrepKey::Word),
+                KeyCode::Char('f') => Some(GrepKey::Freeze),
+                _ => None,
+            };
+            if let Some(grep) = grep {
+                return KeyResult::Grep(grep);
+            }
+        }
+        if key.code == KeyCode::Backspace
+            && plain
+            && self.prefix.is_some()
+            && self.input.cursor() == 0
+        {
+            return KeyResult::DropPrefix;
         }
         match key.code {
             KeyCode::Char('p') if alt => return KeyResult::TogglePreview,

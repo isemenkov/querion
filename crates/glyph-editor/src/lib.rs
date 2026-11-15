@@ -20,6 +20,7 @@ mod git_diff;
 pub mod git_log;
 mod git_status;
 mod git_sync;
+mod grep;
 mod indent;
 mod input;
 mod jump;
@@ -97,6 +98,7 @@ pub use glyph_git::{
     Segment,
 };
 pub use glyph_git::{Head as GitHead, Operation as GitOperation, RefEntry, Remote, SyncCommand};
+pub use grep::{GREP_CAP, GrepAnswer, GrepMatch};
 pub use indent::IndentUnit;
 pub use input::{INSERT_REGISTER, KeyPress, MAX_COUNT, Pending, REGISTER_PREFIX};
 pub use jump::{JUMP_LIMIT, JumpList, Spot, Where};
@@ -109,10 +111,10 @@ pub use navigate::{GotoKind, Location};
 pub use panel::{Panel, PanelId, PanelKind, PanelList, Row as PanelRow};
 pub use panels::{Focus, PanelSettings};
 pub use picker::{
-    Action, ActionId, Cell, CellChar, CellStyle, Column, CommandEntry, Cut, DiffLine, Item, Items,
-    Marks, Narrow, PREVIEW_BYTES, PREVIEW_PARSE_BYTES, Picker, PickerId, PickerKind, Preview,
-    PreviewBody, PreviewFile, PreviewPane, RANK_CAP, Ranked, RefsMode, Row, Run, Target, diff_line,
-    first_hunk, wants_colors,
+    Action, ActionId, Cell, CellChar, CellStyle, Column, CommandEntry, Cut, DiffLine, GREP_PAUSE,
+    GrepKey, GrepOptions, Item, Items, Marks, Narrow, PREVIEW_BYTES, PREVIEW_PARSE_BYTES, Picker,
+    PickerId, PickerKind, Prefix, Preview, PreviewBody, PreviewFile, PreviewPane, RANK_CAP, Ranked,
+    RefsMode, Row, Run, Source, Target, TitlePart, diff_line, first_hunk, wants_colors,
 };
 pub use popup::{
     CompletionSettings, CompletionTrigger, Doc, HoverPopup, MENU_CELLS, MENU_ROWS, Menu, Popups,

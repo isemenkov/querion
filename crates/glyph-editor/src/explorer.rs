@@ -72,6 +72,7 @@ pub const EXPLORER_COLUMNS: [Column; 6] = [
         fill: false,
         align: Align::Left,
         inline: false,
+        name: None,
     },
     Column {
         max: None,
@@ -79,6 +80,7 @@ pub const EXPLORER_COLUMNS: [Column; 6] = [
         fill: true,
         align: Align::Left,
         inline: false,
+        name: Some("name"),
     },
     Column {
         max: Some(32),
@@ -86,6 +88,7 @@ pub const EXPLORER_COLUMNS: [Column; 6] = [
         fill: false,
         align: Align::Left,
         inline: false,
+        name: None,
     },
     Column {
         max: Some(2),
@@ -93,6 +96,7 @@ pub const EXPLORER_COLUMNS: [Column; 6] = [
         fill: false,
         align: Align::Left,
         inline: false,
+        name: None,
     },
     Column {
         max: Some(6),
@@ -100,6 +104,7 @@ pub const EXPLORER_COLUMNS: [Column; 6] = [
         fill: false,
         align: Align::Left,
         inline: false,
+        name: None,
     },
     Column {
         max: Some(6),
@@ -107,6 +112,7 @@ pub const EXPLORER_COLUMNS: [Column; 6] = [
         fill: false,
         align: Align::Left,
         inline: false,
+        name: None,
     },
 ];
 

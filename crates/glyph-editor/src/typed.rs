@@ -40,7 +40,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 28] = [
+const TYPED: [TypedCommand; 29] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -231,6 +231,15 @@ const TYPED: [TypedCommand; 28] = [
         run: copy_location,
     },
     TypedCommand {
+        name: "grep",
+        aliases: &[],
+        doc: "Search the text of the files under the project root, the argument typed.",
+        args: ArgKind::Optional("text"),
+        bang: false,
+        delimited: false,
+        run: grep,
+    },
+    TypedCommand {
         name: "picker-resume",
         aliases: &[],
         doc: "Open the last closed picker again with its query, selection and marks.",
@@ -365,6 +374,13 @@ pub(crate) fn check(command: &TypedCommand, line: Line<'_>) -> Result<(), Editor
         }),
         _ => Ok(()),
     }
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn grep(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+    let text = line.argument.unwrap_or_default();
+    ctx.editor_mut().grep_picker(text, text.chars().count());
+    Ok(())
 }
 
 fn open(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {

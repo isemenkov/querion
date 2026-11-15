@@ -566,6 +566,7 @@ impl Editor {
             self.git_diff_deadline(),
             self.commit_deadline(),
             self.workspace_deadline(),
+            self.grep_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -592,6 +593,7 @@ impl Editor {
         self.git_diff_tick(now);
         self.commit_tick(now);
         self.workspace_tick(now);
+        self.grep_tick(now);
     }
 
     /// `markup` in the hover popup at `anchor`, closed as hover is.

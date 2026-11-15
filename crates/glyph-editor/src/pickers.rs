@@ -20,8 +20,8 @@ use crate::layout::Axis;
 use crate::mode::Mode;
 use crate::picker::{
     ActionId, Cache, Cell, CellStyle, CommandEntry, Item, Items, KeyResult, Marks, Picker,
-    PickerId, PickerKind, Preview, PreviewBody, PreviewFile, PreviewPane, Ranked, RefsMode, Run,
-    Target, clamp_scroll, first_hunk, top, wants_colors,
+    PickerId, PickerKind, Prefix, Preview, PreviewBody, PreviewFile, PreviewPane, Ranked, RefsMode,
+    Run, Target, clamp_scroll, first_hunk, top, wants_colors,
 };
 use crate::prompt::{self, HISTORY_LEN, Prompt, PromptKind};
 use crate::request::{Place, Request};
@@ -64,6 +64,7 @@ pub(crate) struct PickerState {
     /// Unix seconds now.
     pub(crate) clock: fn() -> u64,
     pub(crate) symbols: crate::symbols::SymbolState,
+    pub(crate) grep: crate::grep::GrepState,
 }
 
 impl Default for PickerState {
@@ -81,6 +82,7 @@ impl Default for PickerState {
             visited: None,
             clock: system_now,
             symbols: crate::symbols::SymbolState::default(),
+            grep: crate::grep::GrepState::default(),
         }
     }
 }
@@ -98,6 +100,7 @@ struct Resume {
     items: Items,
     /// The name path of the outline's selected symbol.
     symbol: Option<Vec<String>>,
+    prefix: Option<Prefix>,
 }
 
 impl Editor {
@@ -160,6 +163,11 @@ impl Editor {
     /// view back where it was.
     pub(crate) fn take_picker(&mut self) -> Option<Picker> {
         let picker = self.picker.take()?;
+        if let PickerKind::Grep { .. } = picker.kind() {
+            self.requests.push(Request::CancelGrep {
+                picker: picker.id(),
+            });
+        }
         self.forget_previews();
         let symbol = self.close_outline(&picker);
         self.pickers.last = Some(Resume {
@@ -172,6 +180,7 @@ impl Editor {
             preview_scroll: picker.preview_scroll(),
             items: picker.items().clone(),
             symbol,
+            prefix: picker.prefix(),
         });
         Some(picker)
     }
@@ -425,7 +434,10 @@ impl Editor {
             | PickerKind::GitStatus { .. }
             | PickerKind::Remotes { .. }
             | PickerKind::Symbols { .. }
-            | PickerKind::WorkspaceSymbols { .. } => None,
+            | PickerKind::WorkspaceSymbols { .. }
+            | PickerKind::Grep { .. }
+            | PickerKind::Line { .. }
+            | PickerKind::Prefixes => None,
         }
     }
 
@@ -484,21 +496,43 @@ impl Editor {
             }
             PickerKind::Symbols { .. } => {
                 self.open_outline(resume.symbol.clone(), &resume.query, resume.cursor);
+                self.resumed_prefix(resume.prefix);
                 return;
             }
             PickerKind::WorkspaceSymbols { .. } => {
                 self.open_workspace_symbols(&resume.query, resume.cursor);
+                self.resumed_prefix(resume.prefix);
                 return;
+            }
+            PickerKind::Grep { .. } => {
+                self.resume_grep(resume.kind.clone(), &resume.query, resume.cursor)
+            }
+            PickerKind::Line { .. } => {
+                self.line_picker(&resume.query, resume.cursor);
+                self.resumed_prefix(resume.prefix);
+                return;
+            }
+            PickerKind::Prefixes => {
+                self.prefix_picker(&resume.query, resume.cursor);
+                self.picker.as_ref().map(Picker::id)
             }
         };
         if opened.is_none() {
             return;
         }
+        self.resumed_prefix(resume.prefix);
         if let Some(picker) = &mut self.picker {
             picker.set_query(&resume.query, resume.cursor);
             picker.restore(resume.selected, resume.marks);
             picker.set_scroll(resume.scroll);
             picker.set_preview_scroll(resume.preview_scroll);
+        }
+    }
+
+    /// Gives the resumed picker the prefix it was opened with.
+    fn resumed_prefix(&mut self, prefix: Option<Prefix>) {
+        if let Some(picker) = &mut self.picker {
+            picker.set_prefix(prefix);
         }
     }
 
@@ -623,6 +657,7 @@ impl Editor {
                 && let Some(text) = printable(press.text.as_deref())
             {
                 picker.insert(text);
+                self.switch_typed_prefix();
                 return Ok(());
             }
             if let Some(fallback) = press.fallback {
@@ -630,6 +665,8 @@ impl Editor {
             }
         }
         match result {
+            KeyResult::Grep(key) => self.grep_key(key),
+            KeyResult::DropPrefix => self.drop_prefix(),
             KeyResult::Action(id) => return self.picker_action(id, now),
             KeyResult::Close => self.close_picker(),
             KeyResult::TogglePreview => self.pickers.preview_on = !self.pickers.preview_on,
@@ -645,8 +682,10 @@ impl Editor {
                 let name = picker.kind().name();
                 let history = self.pickers.history.get(name).cloned().unwrap_or_default();
                 picker.browse(&history, back);
+                self.switch_typed_prefix();
             }
-            KeyResult::Done | KeyResult::Other => {}
+            KeyResult::Done => self.switch_typed_prefix(),
+            KeyResult::Other => {}
         }
         Ok(())
     }
@@ -690,7 +729,7 @@ impl Editor {
             return Ok(());
         }
         let selected = picker.target().cloned();
-        let query = picker.query().to_owned();
+        let query = history_query(picker);
         if !query.is_empty() {
             let history = self
                 .pickers
@@ -739,6 +778,7 @@ impl Editor {
             PickerKind::Locations { title } => *title,
             PickerKind::Jumps => "jumps",
             PickerKind::Marks => "marks",
+            PickerKind::Grep { .. } => "grep",
             _ => "locations",
         };
         let kept = |item: &Item| {
@@ -753,7 +793,7 @@ impl Editor {
                 .map(|(item, _)| kept(item))
                 .collect()
         };
-        let query = picker.query().to_owned();
+        let query = history_query(picker);
         let name = picker.kind().name().to_owned();
         if !query.is_empty() {
             prompt::remember(self.pickers.history.entry(name).or_default(), &query);
@@ -823,7 +863,8 @@ impl Editor {
             | Target::Action { .. }
             | Target::Ref { .. }
             | Target::AllRefs
-            | Target::Remote(_) => Ok(()),
+            | Target::Remote(_)
+            | Target::Prefix(_) => Ok(()),
         }
     }
 
@@ -907,6 +948,10 @@ impl Editor {
             Target::Remote(remote) => {
                 self.close_picker();
                 self.push_to_remote(kind, remote);
+                return Ok(());
+            }
+            Target::Prefix(prefix) => {
+                self.open_prefix(prefix, "", 0);
                 return Ok(());
             }
             target @ (Target::Ref { .. } | Target::AllRefs) => {
@@ -1104,16 +1149,22 @@ impl Editor {
                 None => Some(Preview::File {
                     path: path.clone(),
                     line: 0,
+                    range: None,
                 }),
             },
             Target::Document(id) => document(*id, None),
             Target::Spot(spot) | Target::Mark { spot, .. } | Target::Symbol { spot, .. } => {
                 match &spot.at {
                     Where::Open(id) => document(*id, Some(spot)),
-                    Where::Closed { path, line, .. } => Some(Preview::File {
-                        path: path.clone(),
-                        line: *line,
-                    }),
+                    Where::Closed { path, line, .. } => {
+                        let primary = spot.selection.primary();
+                        Some(Preview::File {
+                            path: path.clone(),
+                            line: *line,
+                            range: (spot.selection != glyph_core::Selection::point(0))
+                                .then(|| primary.from()..primary.to()),
+                        })
+                    }
                 }
             }
             Target::Command(entry) => {
@@ -1133,7 +1184,8 @@ impl Editor {
             | Target::Action { .. }
             | Target::Ref { .. }
             | Target::AllRefs
-            | Target::Remote(_) => None,
+            | Target::Remote(_)
+            | Target::Prefix(_) => None,
         }
     }
 
@@ -1201,7 +1253,7 @@ impl Editor {
                     },
                 }
             }
-            Preview::File { path, line } => {
+            Preview::File { path, line, range } => {
                 let name = self.relative(&path);
                 let body = match self.pickers.cache.get(&path).map(AsRef::as_ref) {
                     None => PreviewBody::Loading,
@@ -1209,12 +1261,15 @@ impl Editor {
                     Some(PreviewFile::Listing(names)) => PreviewBody::Plain(names.clone()),
                     Some(PreviewFile::Text { text, syntax }) => {
                         let line = line.min(text.len_lines().saturating_sub(1));
+                        let range = range.filter(|range| {
+                            range.end <= text.len_chars() && text.char_to_line(range.start) == line
+                        });
                         PreviewBody::Text {
                             text,
                             syntax: syntax.as_ref(),
                             top: top(line, rows, scroll, text.len_lines()),
                             line,
-                            range: None,
+                            range,
                             diff: false,
                         }
                     }
@@ -1504,5 +1559,16 @@ impl Editor {
                 (kind, queries.into_iter().skip(skip).collect())
             })
             .collect();
+    }
+}
+
+/// The query a picker's history keeps: grep's search text, frozen or
+/// not; the typed query otherwise.
+fn history_query(picker: &Picker) -> String {
+    match picker.kind() {
+        PickerKind::Grep {
+            frozen: Some(text), ..
+        } => text.clone(),
+        _ => picker.query().to_owned(),
     }
 }

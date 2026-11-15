@@ -1363,7 +1363,10 @@ do nothing.
   [git.md](git.md#status-picker)), `Symbols { document }` and
   `WorkspaceSymbols { document }` (change
   [079](../plans/changes/079-symbol-picker.md), below, with
-  `Target::Symbol { symbol, spot }`).
+  `Target::Symbol { symbol, spot }`), `Grep { root, options, frozen }`,
+  `Line { document }` and `Prefixes` (change
+  [082](../plans/changes/082-picker-grep-and-prefixes.md), below, with
+  `Target::Prefix`).
   `Item { cells, target, bonus }` (change
   [081](../plans/changes/081-picker-foundation.md)) with `Target::Path`
   (absolute), `Target::Document`, `Target::Command(CommandEntry { run,
@@ -1378,8 +1381,11 @@ do nothing.
   (`diff-added`), `Changed` (`diff-changed`) and `Deleted`
   (`diff-deleted`), and since change 079 `Kind { kind, dim }` (a symbol
   kind's icon or tag), `Fold { open }`, `Folded` and `Struck`
-  ([ui.md](ui.md#picker)). Each kind has fixed columns (`PickerKind::columns()`, `Column
-  { max, cut, fill, align, inline }`; an `inline` column's cell counts
+  ([ui.md](ui.md#picker)). Since change 082 a cell also has `hits`,
+  char ranges drawn in `picker-match` whatever the query (grep's
+  matched range), empty for every other kind. Each kind has fixed columns (`PickerKind::columns()`, `Column
+  { max, cut, fill, align, inline, name }`, `name` since change 082 for
+  field filters, below; an `inline` column's cell counts
   in the next column's width and is drawn just before it, `align`
   `Right` pads before the text); the picker keeps the widest cell of each column
   cut to its `max`, raised as items arrive, so drawing costs nothing per
@@ -1396,7 +1402,10 @@ do nothing.
   matched); marks the letter (`Mark`, not matched) before them; code
   actions the title and `disabled: <reason>` (`Dim`); changed files
   the index and work tree letters (at most one cell each, not matched)
-  and the path (cut left).
+  and the path (cut left); grep the path (cut left), `<line>:<col>`
+  (`Dim`, at most 12) and the line's text (fill), path and text
+  matched; go to line one cell; prefixes the char (`Mark`), the
+  picker's name (at most 20) and what it opens (`Dim`).
 - **Ranking.** `picker::rank(items, query, kind, cap)` (pure, on a
   worker): `nucleo_matcher` with path bonuses for files, projects and
   changed files, the default
@@ -1423,6 +1432,11 @@ do nothing.
   items. From 20 000 items to score the scoring splits into equal parts
   on `min(available_parallelism, 8)` scoped threads, concatenated in
   item order, so results equal one thread's, ties included.
+  Since change 082 a query's `%<column>:<text>` words are scored
+  against that one cell (field filters, below), the other
+  words against the haystack, the scores added; a file query's `\`
+  before a prefix char is dropped. A live kind (grep while searching)
+  is not ranked: its rows are the search's, in its order.
 - **Generations.** Editing the query, and items arriving while the
   query is not empty, raise the picker's generation. `take_requests`
   queues one `Request::RankPicker { picker, generation, query, kind,
@@ -1569,12 +1583,104 @@ do nothing.
   the working directory), targets `Target::Spot`. The preview pane
   shows the place; `ret` pushes a jump and goes there, opening a
   closed file. Resume searches the query again.
+- **Live sources** (change
+  [082](../plans/changes/082-picker-grep-and-prefixes.md),
+  `picker/source.rs`). `PickerKind::source()` is `Static` (items given
+  once), `Streamed` (chunks appended: files, changed files, symbols,
+  frozen grep) or `Live { debounce }` (grep while searching: items
+  asked for again per query). In a live kind a query edit sets the
+  search due `debounce` later, again from each edit; the editor's
+  `deadline` / `tick` start it once due (`Picker::start_search`), which
+  raises the picker's search number, so answers of older searches are
+  dropped. The rows shown stay until the new search's first answer
+  replaces them (`replace_on_next_chunk`), selection and marks put back
+  by target; the count has `…` while a search is due or running. The
+  query typed back to the one asked last searches nothing.
+- **Grep** (`global_search`, `space /`, palette, `:grep [text]` with the
+  text as query, change 082, `glyph_editor::grep`). `PickerKind::Grep
+  { root, options, frozen }` over the project root, live with an 80 ms
+  pause (`GREP_PAUSE`). Each search is `Request::Grep { picker,
+  search, root, pattern, options, documents }`
+  ([concurrency.md](concurrency.md)); `documents` are the modified open
+  documents with a path, searched in their rope, so unsaved text is what
+  is found; scratch documents are not searched. An empty query asks
+  nothing, shows no rows and sends `Request::CancelGrep`, as freezing
+  and closing do.
+  - **Options** (`GrepOptions { regex, case, word }`): the query is
+    literal text with smart case by default; `A-r` toggles regex (the
+    `regex` crate syntax `/` uses), `A-c` case sensitive, `A-w` whole
+    word, each searching again at once. The options are kept for the
+    next grep while Glyph runs. The title is `Grep .* Aa ab`, each tag
+    in `picker-match` when on, in the status text color when off. A
+    pattern that does not parse shows the error's last line in place of
+    the count and keeps the rows.
+  - **Answers** (`Editor::grep_result(picker, search, answer)`): taken
+    when `picker` is the open grep picker and `search` its newest.
+    `GrepAnswer::Matches { matches, done, capped }` appends rows as
+    found; once `done` they are sorted by path, then line and column,
+    the selection kept on its row. `GrepAnswer::Failed(message)` keeps
+    the rows and shows the message. The count reads `<matches> in
+    <files> files` (`file` for one), `+` after the matches when the
+    search stopped at `GREP_CAP` (10 000).
+  - **Rows**: the path relative to the root, `<line>:<col>` one-based,
+    the line from its first non-blank char, the match as the cell's
+    `hits`; a line over 300 chars shows 300 from 100 before the match,
+    after `…`. Targets are spots: in the open document of the path
+    when there is one, else `Where::Closed` with the match selected
+    when its char in the file is known (files read whole, up to 64 MiB).
+  - **Actions and preview**: `ret` goes to the match pushing a jump,
+    `C-v` / `C-s` in splits, marks open several, `C-q` sends the marked
+    or shown rows to Locations ([panels](#panels)). The preview shows
+    the file at the match with its range on `search-hit`: an open
+    document from its rope, a closed file through `Preview::File {
+    path, line, range }` (the range marked when it lies on `line`).
+  - **Freeze**: `A-f` with a query keeps the rows (sorted when the
+    search still ran, which is stopped), moves the search text to the
+    title (`Grep "fn rank"`) and empties the query, which then fuzzy
+    ranks the rows on path and text (`Streamed`, options keys off).
+    `A-f` again goes back to the live search with the text as query.
+  - **Resume and history**: `space .` opens grep with its options and
+    query and searches again (the frozen text when frozen, staying
+    frozen). The query history keeps grep's search text, frozen or not,
+    under `grep`, apart from the file queries.
+- **Go to line** (`:` prefix, change 082). `PickerKind::Line {
+  document }` on the focused document: the query `<line>`,
+  `<line>:<col>` or `<line>,<col>` (one-based, the line clamped to the
+  document) gives one row `go to line N` or `go to line N, column C`,
+  the count `1–<lines>`; an empty query no row and `line <n> of
+  <lines>, type a line number`; other text `not a line number`. The
+  preview shows that line; `ret` goes there and pushes a jump.
+- **Prefixes** (change 082, `picker/prefix.rs`). In the file picker a
+  query starting with a prefix char switches the picker in place, the
+  rest of the query and the caret going to the new kind, which keeps
+  the prefix (`Picker::prefix`): the input row shows the char in place
+  of `> ` and the title the kind's name. `backspace` with the caret at
+  the start of a prefixed picker's query switches back to files with
+  the query kept. `\` first finds a file whose name starts with a
+  prefix char (`\>name`). The prefixes: `>` the command palette (no
+  count or register), `/` grep, `:` go to line, `@` the outline and
+  `#` workspace symbols (each only while its experiment is on), `?`
+  the list of those on (`PickerKind::Prefixes`), where `ret` switches
+  as typing the prefix would. Resume keeps the prefix.
+- **Field filters** (change 082, `picker/filter.rs`). In every picker
+  a query word `%<column>:<text>` matches `<text>` (fzf atoms: `'`,
+  `^`, `$`) against that column's cell alone, matched cell or not, its
+  chars marked; `!%<column>:<text>` drops the rows it matches; `\%`
+  keeps a plain word. Columns: files, projects, buffers and changed
+  files `path`; commands `name`, `keys`, `doc`; jumps, locations and
+  grep `path`, `text`; marks `letter`, `path`, `text`; branches and
+  tags, remotes and symbols `name`; workspace symbols `name`, `path`;
+  code actions `title`; prefixes `name`, `doc`; go to line none. A word naming no column of the kind matches
+  nothing, and the count starts `unknown column %<name>, columns:
+  <names> · `. A word without its `:` yet does not narrow the next
+  ranking, since a longer name may follow.
 - **Commands** (`command_palette`, `space ?`, change
   [038](../plans/changes/038-command-palette.md)). Every registry
   command in name order, labelled by its name (but `exp_` commands
   whose experiment is off, see
   [experimental commands](#experimental-commands)), then every `:` command
-  in table order as `:name`; only the label is matched, not the doc.
+  in table order as `:name`; only the label is matched, not the doc
+  (`%doc:<text>` matches the doc since change 082).
   While the query is empty the commands run from the palette come
   first, newest first (`Picker::set_order`, at most 50, kept across
   runs; change [045](../plans/changes/045-sessions.md)); with a query
@@ -1616,6 +1722,9 @@ do nothing.
 | Changed files | open (many) | open in splits (many) | `A-s` stage, `A-u` unstage (many) |
 | Symbols | go to | go to in a split | `A-h` / `A-l` fold / unfold, `A-H` / `A-L` all (kind keys, not actions) |
 | Workspace symbols | go to | go to in a split | — |
+| Grep | go to (many) | go to in splits (many) | `C-q` to Locations (many); `A-r` `A-c` `A-w` options, `A-f` freeze (grep keys, not actions) |
+| Go to line | go to | — | — |
+| Prefixes | switch to the prefix's picker | — | — |
 
   With several rows `ret` opens the selected one when marked (else the
   first marked) in the focused view and the others as tabs
@@ -1662,7 +1771,8 @@ do nothing.
   file previews its diff (`Preview::Diff`, [git.md](git.md#status-picker)),
   asked as `Request::PreviewDiff` through the same generation and cache.
   Commands preview
-  their doc, then `keys: <keys>`. The body is `Text { text, syntax,
+  their doc, then `keys: <keys>`. Since change 082 a grep or go-to-line
+  row previews its place, a closed file with the match's range. The body is `Text { text, syntax,
   top, line, range, diff }` with `line` a third from the top (a diff's
   first hunk), `Plain`,
   `Message` or `Loading` (title alone). `S-up` / `S-down` scroll it a
@@ -1676,6 +1786,8 @@ do nothing.
   again; locations come back as they were (the server is not asked);
   changed files read `git status` again with the kept rows shown until
   it answers.
+  Grep searches again, go to line and the prefix list are built again,
+  and a picker a prefix opened keeps its prefix (change 082).
   The selection and the marks are put back by target, as the items
   arrive, the selection only while the user has not moved. Code
   actions are not resumed (`nothing to resume`, as with nothing
@@ -1698,12 +1810,13 @@ do nothing.
 | Keys | Does |
 |---|---|
 | printable text (no `C-` / `A-`) | Insert into the query; `insert_text` (input method) too |
-| `backspace` `del`, `left` `right`, `home` / `C-a`, `end` / `C-e`, `C-u`, `C-w` | Edit the query as in the [prompt](#prompt); `backspace` on an empty query does nothing |
+| `backspace` `del`, `left` `right`, `home` / `C-a`, `end` / `C-e`, `C-u`, `C-w` | Edit the query as in the [prompt](#prompt); `backspace` on an empty query does nothing, at the start of a prefixed picker's query switches back to files |
 | `down` / `C-n`, `up` / `C-p` | Next / previous row, wrapping |
 | `tab` / `S-tab` | **Breaking** (change 081): mark and move down / up; move only in kinds without marks |
 | `A-a` | Mark every row shown, or unmark them all |
 | `A-p` | Preview on / off for the run |
 | `A-h` `A-l`, `A-H` `A-L` | Outline only: fold / unfold the selected symbol, fold / unfold all |
+| `A-r` `A-c` `A-w`, `A-f` | Grep only: regex, case sensitive, whole word on / off; freeze / search again |
 | `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview by a line, by its height |
 | `C-up` / `C-down` | Older / newer query of the kind's history |
 | `pagedown` / `pageup` | By the rows shown, stopping at the last / first row |

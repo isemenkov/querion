@@ -16,6 +16,7 @@ mod git_diff;
 mod git_log;
 mod git_status;
 mod git_sync;
+mod grep;
 mod keys;
 mod list_dir;
 mod log_file;

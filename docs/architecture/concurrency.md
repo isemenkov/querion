@@ -110,6 +110,32 @@ The terminal blueprint's `tokio` is not used.
   one not the newest asked. A panic after the text answer delivers a
   stopped parse, before it the `cannot read the file` message.
   `nucleo`'s own thread pool is not used.
+- **Grep** (change [082](../plans/changes/082-picker-grep-and-prefixes.md),
+  [editing-model.md](editing-model.md#grep)): `Request::Grep { picker,
+  search, root, pattern, options, documents }` starts a blocking job
+  (`grep::GrepJob`) walking the root with `ignore`'s parallel walker
+  (the file picker's filters, on `min(available_parallelism, 8)`
+  threads of its own) and searching each file with ripgrep's
+  `grep-searcher` and `grep-regex` (`RegexMatcherBuilder`: literal
+  unless regex, smart case unless case sensitive, whole word). Each
+  walker thread keeps two searchers and matchers, one for files whose
+  first line ends in `\n` and one for `\r\n` (`$` before `\r\n`).
+  A file up to 64 MiB is read whole: its BOM dropped, skipped when it
+  holds a NUL byte, so each match knows its char in the file; a larger
+  one is searched as a stream (binary detection quits on a NUL) and
+  gives the line only. The paths of `documents` (the modified open
+  ones) are searched in their rope's text instead. Each match is one
+  `GrepMatch { path, line, text, range, start }`. Matches go through
+  the `Spawner` in batches of 512 or every 50 ms, a file's matches in
+  one batch, the rest as the job's result with `capped`; the walk
+  stops once `GREP_CAP` (10 000) matches are kept. A pattern that does
+  not parse answers `GrepAnswer::Failed` with the error's last line.
+  The job's stop flag (`App::listings.grep`, with picker and search)
+  is set by a newer `Request::Grep`, by `Request::CancelGrep { picker
+  }` (an empty query, freezing, closing the picker) and by
+  `check_walk` once the open overlay is not the search's picker.
+  `Editor::grep_result` drops answers of a closed picker or an older
+  search.
 - **Explorer** (change [073](../plans/changes/073-file-explorer.md)):
   `Request::ListDir` is a blocking job (`list_dir::ListDir`) reading
   one directory with `ignore`'s `WalkBuilder` at depth 1 (the file

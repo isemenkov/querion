@@ -20,7 +20,7 @@ use crate::git_status::{StageFile, StatusAt};
 use crate::git_sync::Answer;
 use crate::layout::Axis;
 use crate::navigate::GotoKind;
-use crate::picker::{Items, Narrow, PickerId, PickerKind};
+use crate::picker::{GrepOptions, Items, Narrow, PickerId, PickerKind};
 use crate::popup::{CompletionTrigger, SignatureTrigger};
 use crate::register::{ClipText, SelectionTarget};
 use crate::sync::TextChange;
@@ -429,6 +429,23 @@ pub enum Request {
     ListFiles {
         picker: PickerId,
         root: PathBuf,
+    },
+    /// The lines matching `pattern` with `options` in the files under
+    /// `root` the file picker lists, at most `GREP_CAP` matches; the
+    /// files of `documents` searched in their text, not on disk; binary
+    /// files skipped. Stops the search running. The answers go to
+    /// `Editor::grep_result` with `picker` and `search`.
+    Grep {
+        picker: PickerId,
+        search: u64,
+        root: PathBuf,
+        pattern: String,
+        options: GrepOptions,
+        documents: Vec<(PathBuf, Rope)>,
+    },
+    /// Stop the search running for `picker`.
+    CancelGrep {
+        picker: PickerId,
     },
     /// `picker::rank_after` of `items` for `query` after `narrow`, the
     /// ranking shown; the answer goes to `Editor::picker_ranked` with

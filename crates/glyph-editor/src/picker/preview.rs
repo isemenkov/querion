@@ -32,10 +32,12 @@ pub enum Preview {
         line: usize,
         range: Option<Range<usize>>,
     },
-    /// A closed file, read on a worker.
+    /// A closed file, read on a worker; `range` (chars of the text) is
+    /// marked when it is on `line`.
     File {
         path: PathBuf,
         line: usize,
+        range: Option<Range<usize>>,
     },
     Text {
         title: String,

@@ -6,7 +6,7 @@ use glyph_core::grapheme::{snap_to_grapheme_next, snap_to_grapheme_prev};
 use glyph_core::position::line_content_len;
 use glyph_editor::explorer::EditRow;
 use glyph_editor::explorer::{EXPLORER_COLUMNS, EXPLORER_HINTS, EXPLORER_KEYS};
-use glyph_editor::picker::{Align, GAP, layout};
+use glyph_editor::picker::{Align, GAP, layout, unknown_column};
 use glyph_editor::symbols::kind_capture;
 use glyph_editor::{
     Cell, CellChar, CellStyle, Column, Cut, DiffLine, Editor, Explorer, ExplorerMode, Item,
@@ -285,7 +285,7 @@ impl Picker {
     ) -> Option<Rect> {
         let frame_box = Self::frame_box(area, frame);
         let (line, chars, row) = match Shown::of(editor)? {
-            Shown::Picker(picker) => (0, PROMPT.chars().count() + picker.cursor(), 0.0),
+            Shown::Picker(picker) => (0, input_row(picker, frame).2 + picker.cursor(), 0.0),
             Shown::Explorer(explorer) if explorer.mode() == ExplorerMode::Filter => (
                 2,
                 FILTER.chars().count() + explorer.filter_cursor(),
@@ -336,11 +336,16 @@ impl Picker {
                 let source = outline
                     .and_then(glyph_editor::symbols::Outline::source)
                     .map_or_else(String::new, |source| format!(" · {}", source.name()));
-                format!(
-                    "{unknown}{marked}{}/{}{stale}{source}",
-                    picker.matched(),
-                    picker.total()
-                )
+                let ranked = outline.is_none() && !picker.kind().is_live();
+                let column = ranked
+                    .then(|| unknown_column(picker.query(), picker.kind().columns()))
+                    .flatten()
+                    .map_or_else(String::new, |message| format!("{message} · "));
+                let count = picker.note().map_or_else(
+                    || format!("{}/{}", picker.matched(), picker.total()),
+                    str::to_owned,
+                );
+                format!("{unknown}{column}{marked}{count}{stale}{source}")
             }
             Shown::Explorer(explorer) => {
                 let stale = if explorer.is_stale() { "…" } else { "" };
@@ -521,7 +526,10 @@ impl Component for Picker {
         }
         let count = Self::count(editor, shown);
         match shown {
-            Shown::Picker(picker) => lines.push(0, &format!("{PROMPT}{}", picker.query())),
+            Shown::Picker(picker) => {
+                let (text, spans, _) = input_row(picker, frame);
+                lines.push_colored(0, RopeSlice::from(text.as_str()), spans);
+            }
             Shown::Explorer(_) => {
                 let label = editor.explorer_label().unwrap_or_default();
                 let room = Picker::cells(geometry.frame_box.width, frame)
@@ -785,6 +793,43 @@ impl Component for Picker {
     }
 }
 
+/// The input row: the title's parts, then `> ` or the prefix char and a
+/// space, then the query; the title's colors, and the chars before the
+/// query.
+fn input_row(picker: &Open, frame: &Frame<'_>) -> (String, Vec<ColorSpan>, usize) {
+    let mut text = String::new();
+    let mut spans = Vec::new();
+    for part in picker.title().unwrap_or_default() {
+        let start = text.len();
+        text.push_str(&part.text);
+        let color = match part.on {
+            None => None,
+            Some(true) => Some(frame.theme.picker_match),
+            Some(false) => Some(frame.theme.status_foreground),
+        };
+        if let Some(color) = color {
+            spans.push(ColorSpan {
+                bytes: start..text.len(),
+                color,
+            });
+        }
+        text.push(' ');
+    }
+    if !text.is_empty() {
+        text.push(' ');
+    }
+    match picker.prefix() {
+        Some(prefix) => {
+            text.push(prefix.char());
+            text.push(' ');
+        }
+        None => text.push_str(PROMPT),
+    }
+    let before = text.chars().count();
+    text.push_str(picker.query());
+    (text, spans, before)
+}
+
 /// The list's lines: the notes, or else the rows from the scroll on.
 fn list_lines(shown: Shown<'_>, rows: usize, room: usize, frame: &Frame<'_>, lines: &mut Lines) {
     if let Some(notes) = shown.notes() {
@@ -1004,12 +1049,14 @@ struct RowText {
 /// A char of a column's text with its color and whether it is struck.
 type Styled = (char, Option<Rgba>, bool);
 
-/// The styled chars of cell `n`, matched chars in `picker-match`.
+/// The styled chars of cell `n`, matched chars and the cell's hits in
+/// `picker-match`.
 fn styled(cell: &Cell, n: usize, indices: &[CellChar], frame: &Frame<'_>, out: &mut Vec<Styled>) {
     let style = style_color(cell.style, frame);
     let strike = cell.style == CellStyle::Struck;
     for (k, c) in cell_text(cell, frame.options.icons).chars().enumerate() {
-        let matched = indices.iter().any(|at| at.cell == n && at.index == k);
+        let matched = indices.iter().any(|at| at.cell == n && at.index == k)
+            || cell.hits.iter().any(|hit| hit.contains(&k));
         let color = if matched {
             Some(frame.theme.picker_match)
         } else {

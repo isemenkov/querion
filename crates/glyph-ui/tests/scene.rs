@@ -1859,3 +1859,71 @@ fn status_bar_shows_the_operation_after_the_branch() {
     let mut case = case;
     assert_snapshot!(case.snapshot(true));
 }
+
+/// `space /` with `query` searched and three matches answered, the last
+/// answer `capped`.
+fn grep_picker(case: Case, query: &str, capped: bool) -> Case {
+    let mut case = case.with_picker().keys("space /");
+    let now = Instant::now();
+    case.editor
+        .insert_text(query, now)
+        .unwrap_or_else(|err| panic!("{err}"));
+    case.editor.tick(now + std::time::Duration::from_secs(1));
+    let (picker, search) = case
+        .editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::Grep { picker, search, .. } => Some((picker, search)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no Grep"));
+    let found = |path: &str, line, text: &str, range| glyph_editor::GrepMatch {
+        path: std::path::PathBuf::from(path),
+        line,
+        text: text.to_owned(),
+        range,
+        start: None,
+    };
+    let matches = vec![
+        found("/tmp/src/main.rs", 0, "fn main() { rank(1); }", 12..16),
+        found(
+            "/tmp/src/rank.rs",
+            3,
+            "    pub fn rank(x: u8) -> u8 {",
+            11..15,
+        ),
+        found("/tmp/README.md", 9, "Ranks the rows.", 0..4),
+    ];
+    assert!(case.editor.grep_result(
+        picker,
+        search,
+        glyph_editor::GrepAnswer::Matches {
+            matches,
+            done: true,
+            capped,
+        }
+    ));
+    case
+}
+
+#[test]
+fn grep_rows_mark_the_match_and_the_title_the_options() {
+    let mut case = Case::sized(CODE, None, (900.0, 200.0));
+    case.editor.set_directories("/tmp".into(), "/tmp".into());
+    case.editor.set_picker_preview(false);
+    let mut case = grep_picker(case, "rank", false).keys("A-w");
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn a_frozen_grep_titles_its_search_and_a_capped_one_says_so() {
+    let mut case = Case::sized(CODE, None, (900.0, 200.0));
+    case.editor.set_directories("/tmp".into(), "/tmp".into());
+    case.editor.set_picker_preview(false);
+    let mut capped = grep_picker(case, "rank", true);
+    let count = capped.snapshot(true);
+    assert!(count.contains("3+ in 3 files"), "{count}");
+    let mut frozen = capped.keys("A-f");
+    assert_snapshot!(frozen.snapshot(true));
+}

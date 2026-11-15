@@ -492,6 +492,23 @@ icon and name inline, the container (fill, status text color) and
 `<path>:<line>` (right-aligned, cut at the left), in the centered box
 with its preview.
 
+Since change [082](../plans/changes/082-picker-grep-and-prefixes.md)
+the input row starts with the picker's title when it has one
+(`Picker::title()`, `TitlePart { text, on }`): grep's `Grep` and its
+option tags `.*` `Aa` `ab`, each in `picker-match` when on and in the
+status text color when off, or `Grep "<text>"` (the text in the status
+text color) once frozen; `Go to line` and `Prefixes`; the kind's name
+when a file picker prefix opened it. Two spaces follow, then the
+prefix char and a space in place of `> ` when a prefix opened the
+picker, then the query; the caret counts from there. A note
+(`Picker::note()`) takes the count's place: grep's `<matches>[+] in
+<files> files`, a pattern error, go to line's range or hint. In a
+ranked kind a field filter naming no column puts `unknown column
+%<name>, columns: <names> · ` before the count. Grep rows are the path
+(cut at the left), `<line>:<col>` (status text color) and the line
+(cut at the right); each cell's `hits` are drawn in `picker-match`
+like matched chars, so the found range shows whatever the query.
+
 The same component draws the explorer (change
 [073](../plans/changes/073-file-explorer.md),
 [editing-model.md](editing-model.md#explorer)) while no picker is open,

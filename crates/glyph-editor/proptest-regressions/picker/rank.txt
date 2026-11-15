@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c697f742b7ca45bdc280e132be0ec62e4da37a47e08d1a038d41c8ae20d3e3a7 # shrinks to start = [], steps = [Type('\\'), Type('/'), Append([Item { cells: [Cell { text: "/", style: Normal, matched: true, hits: [] }], target: Path("/x"), bonus: 0 }])], cap = 0

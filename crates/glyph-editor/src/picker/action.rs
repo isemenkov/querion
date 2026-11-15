@@ -147,6 +147,17 @@ const SYMBOLS: [Action; 3] = [
     SPLITS_ONE[1],
 ];
 
+const GREP: [Action; 4] = [
+    action(RET, "go to", ActionId::Accept, Marks::Many),
+    SPLITS_MANY[0],
+    SPLITS_MANY[1],
+    SEND,
+];
+
+const LINE: [Action; 1] = [action(RET, "go to", ActionId::Accept, Marks::One)];
+
+const PREFIXES: [Action; 1] = [action(RET, "type", ActionId::Accept, Marks::One)];
+
 const GIT_STATUS: [Action; 5] = [
     action(RET, "open", ActionId::Accept, Marks::Many),
     SPLITS_MANY[0],
@@ -180,6 +191,9 @@ impl PickerKind {
             Self::GitStatus { .. } => &GIT_STATUS,
             Self::Remotes { .. } => &REMOTES,
             Self::Symbols { .. } | Self::WorkspaceSymbols { .. } => &SYMBOLS,
+            Self::Grep { .. } => &GREP,
+            Self::Line { .. } => &LINE,
+            Self::Prefixes => &PREFIXES,
         }
     }
 
@@ -202,14 +216,18 @@ impl PickerKind {
     pub const fn previews(&self) -> bool {
         !matches!(
             self,
-            Self::Projects | Self::CodeActions | Self::Refs { .. } | Self::Remotes { .. }
+            Self::Projects
+                | Self::CodeActions
+                | Self::Refs { .. }
+                | Self::Remotes { .. }
+                | Self::Prefixes
         )
     }
 
     /// The hint row: each action's keys, `/`-joined for one label, and
     /// its label; `tab mark` after `ret` and the splits when rows can be
-    /// marked, the outline's fold keys, `A-p preview` last when rows have
-    /// previews.
+    /// marked, the outline's fold keys, grep's option and freeze keys,
+    /// `A-p preview` last when rows have previews.
     #[must_use]
     pub fn hints(&self) -> String {
         let mut parts: Vec<(String, &str)> = Vec::new();
@@ -235,6 +253,16 @@ impl PickerKind {
             parts.push(("A-h/A-l".to_owned(), "fold"));
             parts.push(("A-H/A-L".to_owned(), "all"));
         }
+        if let Self::Grep { frozen, .. } = self {
+            if frozen.is_some() {
+                parts.push(("A-f".to_owned(), "search"));
+            } else {
+                parts.push(("A-r".to_owned(), "regex"));
+                parts.push(("A-c".to_owned(), "case"));
+                parts.push(("A-w".to_owned(), "word"));
+                parts.push(("A-f".to_owned(), "freeze"));
+            }
+        }
         if self.previews() {
             parts.push(("A-p".to_owned(), "preview"));
         }
@@ -253,8 +281,9 @@ mod tests {
 
     use super::*;
     use crate::document::DocumentId;
+    use crate::picker::GrepOptions;
 
-    fn kinds() -> [PickerKind; 14] {
+    fn kinds() -> [PickerKind; 18] {
         [
             PickerKind::Files {
                 root: PathBuf::from("/r"),
@@ -291,6 +320,20 @@ mod tests {
             PickerKind::WorkspaceSymbols {
                 document: DocumentId(1),
             },
+            PickerKind::Grep {
+                root: PathBuf::from("/r"),
+                options: GrepOptions::default(),
+                frozen: None,
+            },
+            PickerKind::Grep {
+                root: PathBuf::from("/r"),
+                options: GrepOptions::default(),
+                frozen: Some("x".to_owned()),
+            },
+            PickerKind::Line {
+                document: DocumentId(1),
+            },
+            PickerKind::Prefixes,
         ]
     }
 
@@ -342,13 +385,18 @@ mod tests {
                 assert!(!reserved.contains(key), "{kind:?}: {key}");
             }
         }
-        for fold in ["A-h", "A-l", "A-H", "A-L"] {
+        for fold in ["A-h", "A-l", "A-H", "A-L", "A-r", "A-c", "A-w", "A-f"] {
             let fold = Key::parse(fold).unwrap_or_else(|err| panic!("{fold}: {err}"));
             assert!(!reserved.contains(&fold), "{fold}");
             let symbols = PickerKind::Symbols {
                 document: DocumentId(1),
             };
             assert!(symbols.action(fold).is_none(), "{fold}");
+            for kind in kinds() {
+                if let PickerKind::Grep { .. } = kind {
+                    assert!(kind.action(fold).is_none(), "{fold}");
+                }
+            }
         }
     }
 
@@ -362,7 +410,7 @@ mod tests {
             sending,
             [
                 false, false, false, true, true, false, true, false, false, false, false, false,
-                false, false
+                false, false, true, true, false, false
             ]
         );
     }
@@ -374,7 +422,7 @@ mod tests {
             marking,
             [
                 true, true, false, true, true, false, true, false, false, false, false, true,
-                false, false
+                false, false, true, true, false, false
             ]
         );
         let previews: Vec<bool> = kinds().iter().map(PickerKind::previews).collect();
@@ -382,7 +430,7 @@ mod tests {
             previews,
             [
                 true, true, true, true, true, false, true, false, false, false, false, true, true,
-                true
+                true, true, true, true, false
             ]
         );
     }
@@ -407,6 +455,10 @@ mod tests {
                 "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-p preview",
                 "ret go to  C-v/C-s split  A-h/A-l fold  A-H/A-L all  A-p preview",
                 "ret go to  C-v/C-s split  A-p preview",
+                "ret go to  C-v/C-s split  tab mark  C-q list  A-r regex  A-c case  A-w word  A-f freeze  A-p preview",
+                "ret go to  C-v/C-s split  tab mark  C-q list  A-f search  A-p preview",
+                "ret go to  A-p preview",
+                "ret type",
             ]
         );
     }

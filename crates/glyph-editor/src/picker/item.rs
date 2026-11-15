@@ -46,12 +46,14 @@ pub enum CellStyle {
     Struck,
 }
 
-/// One cell of a row; the query matches the `matched` cells.
+/// One cell of a row; the query matches the `matched` cells. `hits` are
+/// char ranges of the text drawn in `picker-match` whatever the query.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
     pub text: Box<str>,
     pub style: CellStyle,
     pub matched: bool,
+    pub hits: Box<[Range<usize>]>,
 }
 
 impl Cell {
@@ -61,6 +63,16 @@ impl Cell {
             text: text.into(),
             style,
             matched,
+            hits: Box::default(),
+        }
+    }
+
+    /// With `hits` drawn in `picker-match`.
+    #[must_use]
+    pub fn with_hits(self, hits: impl Into<Box<[Range<usize>]>>) -> Self {
+        Self {
+            hits: hits.into(),
+            ..self
         }
     }
 
@@ -100,7 +112,8 @@ pub enum Align {
 /// column takes the room the others leave. An `inline` column's cell is
 /// drawn just before the next column's cell, inside that column's width,
 /// with no gap: their texts are cut and padded as one, so a row's lead
-/// (a tree's guides) can differ in width from row to row.
+/// (a tree's guides) can differ in width from row to row. A query word
+/// `%<name>:<text>` matches the cell of the column with that `name`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Column {
     pub max: Option<usize>,
@@ -108,6 +121,7 @@ pub struct Column {
     pub fill: bool,
     pub align: Align,
     pub inline: bool,
+    pub name: Option<&'static str>,
 }
 
 impl Column {
@@ -120,6 +134,7 @@ impl Column {
             fill: false,
             align: Align::Left,
             inline: false,
+            name: None,
         }
     }
 
@@ -139,6 +154,7 @@ impl Column {
             fill: false,
             align: Align::Left,
             inline: false,
+            name: None,
         }
     }
 
@@ -149,6 +165,7 @@ impl Column {
             fill: true,
             align: Align::Left,
             inline: false,
+            name: None,
         }
     }
 
@@ -164,6 +181,14 @@ impl Column {
     pub(crate) const fn right(self) -> Self {
         Self {
             align: Align::Right,
+            ..self
+        }
+    }
+
+    /// Matched alone by `%<name>:` words.
+    pub(crate) const fn named(self, name: &'static str) -> Self {
+        Self {
+            name: Some(name),
             ..self
         }
     }
@@ -243,6 +268,8 @@ pub enum Target {
         symbol: usize,
         spot: Spot,
     },
+    /// A file picker prefix, to type.
+    Prefix(super::Prefix),
 }
 
 /// A command palette row beside its name.

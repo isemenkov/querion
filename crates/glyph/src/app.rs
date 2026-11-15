@@ -48,6 +48,7 @@ use crate::git_conflict::OperationJobs;
 use crate::git_log::{GitLogJobs, LogDone};
 use crate::git_status::{StatusDone, StatusJobs};
 use crate::git_sync::{SyncDone, SyncJobs};
+use crate::grep::{GrepJob, Grepped};
 use crate::list_dir::{DirListed, ListDir};
 use crate::logo::{self, Logo};
 use crate::lsp::{Groups, Lsp, LspDone};
@@ -140,7 +141,7 @@ pub(crate) fn run(
         ranker: Latest::default(),
         previewer: Latest::default(),
         preview_stop: (None, Arc::new(AtomicU64::new(0))),
-        walk: None,
+        listings: Listings::default(),
         parses: Parses::default(),
         git: Git::new(&config.experimental, groups.clone()),
         git_log: GitLogJobs::new(Runner::new(groups.clone())),
@@ -494,6 +495,7 @@ enum Outcome {
     Restored(Restored),
     Found(FindDone),
     Listed(Listed),
+    Grepped(Grepped),
     DirListed(DirListed),
     Ranked(RankDone),
     Previewed(PreviewDone),
@@ -602,6 +604,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         Outcome::SessionWritten(_) => JobKind::SessionWrite,
         Outcome::Found(_) => JobKind::Find,
         Outcome::Listed(_) => JobKind::ListFiles,
+        Outcome::Grepped(_) => JobKind::Grep,
         Outcome::DirListed(_) => JobKind::ListDir,
         Outcome::Ranked(_) => JobKind::Rank,
         Outcome::Previewed(_) => JobKind::Preview,
@@ -662,7 +665,7 @@ struct App {
     /// 0 once that picker is gone; a running parse for another one stops.
     preview_stop: (Option<PickerId>, Arc<AtomicU64>),
     /// The running file listing's picker and its stop flag.
-    walk: Option<(PickerId, Arc<AtomicBool>)>,
+    listings: Listings,
     parses: Parses,
     lsp: Lsp,
     git: Git,
@@ -680,6 +683,14 @@ struct App {
     /// A Glyph to start once the compositor's token arrives.
     launch: Option<Launch>,
     logo: Logo,
+}
+
+/// The file listing and the grep search running, each with its picker
+/// and what stops it.
+#[derive(Debug, Default)]
+struct Listings {
+    walk: Option<(PickerId, Arc<AtomicBool>)>,
+    grep: Option<(PickerId, u64, Arc<AtomicBool>)>,
 }
 
 /// A project waiting for the activation token asked for it, until
@@ -800,6 +811,7 @@ impl App {
             }
             Outcome::Found(done) => self.found(done),
             Outcome::Listed(listed) => self.listed(listed),
+            Outcome::Grepped(done) => self.grepped(done),
             Outcome::DirListed(listed) => self.dir_listed(listed),
             Outcome::Ranked(done) => self.ranked(done),
             Outcome::Previewed(done) => self.previewed(done),
@@ -1235,7 +1247,9 @@ impl App {
                 labels,
                 capped,
             } => {
-                self.walk.take_if(|(walking, _)| *walking == picker);
+                self.listings
+                    .walk
+                    .take_if(|(walking, _)| *walking == picker);
                 let taken = self.editor.picker_items(picker, labels, true);
                 if taken && capped {
                     self.editor
@@ -1245,7 +1259,9 @@ impl App {
             }
             Listed::Failed { picker, message } => {
                 warn!("cannot list files: {message}");
-                self.walk.take_if(|(walking, _)| *walking == picker);
+                self.listings
+                    .walk
+                    .take_if(|(walking, _)| *walking == picker);
                 self.editor.picker_error(picker, &message)
             }
         };
@@ -1420,10 +1436,21 @@ impl App {
     /// is no longer their own.
     fn check_walk(&mut self) {
         let listing = self.editor.listing_id();
-        if let Some((_, stop)) = self.walk.take_if(|(picker, _)| Some(*picker) != listing) {
+        if let Some((_, stop)) = self
+            .listings
+            .walk
+            .take_if(|(picker, _)| Some(*picker) != listing)
+        {
             stop.store(true, Ordering::Relaxed);
         }
         let open = self.editor.overlay_id();
+        if let Some((.., stop)) = self
+            .listings
+            .grep
+            .take_if(|(picker, ..)| Some(*picker) != open)
+        {
+            stop.store(true, Ordering::Relaxed);
+        }
         if self
             .preview_stop
             .0
@@ -1437,11 +1464,11 @@ impl App {
     /// Lists the files under `root` on a worker, stopping the listing
     /// that runs.
     fn start_walk(&mut self, picker: PickerId, root: PathBuf) {
-        if let Some((_, stop)) = self.walk.take() {
+        if let Some((_, stop)) = self.listings.walk.take() {
             stop.store(true, Ordering::Relaxed);
         }
         let stop = Arc::new(AtomicBool::new(false));
-        self.walk = Some((picker, Arc::clone(&stop)));
+        self.listings.walk = Some((picker, Arc::clone(&stop)));
         let walk = Walk::new(picker, root);
         let failed = walk.clone();
         let spawner = self.workers.spawner();
@@ -1454,8 +1481,76 @@ impl App {
         );
         if let Err(message) = started {
             warn!("{message}");
-            self.walk = None;
+            self.listings.walk = None;
             self.editor.picker_error(picker, &message);
+        }
+    }
+
+    /// Starts or stops a grep search.
+    fn grep(&mut self, request: Request) {
+        match request {
+            Request::Grep {
+                picker,
+                search,
+                root,
+                pattern,
+                options,
+                documents,
+            } => self.start_grep(GrepJob::new(
+                picker, search, root, pattern, options, documents,
+            )),
+            Request::CancelGrep { picker } => {
+                let running = self
+                    .listings
+                    .grep
+                    .take_if(|(running, ..)| *running == picker);
+                if let Some((.., stop)) = running {
+                    stop.store(true, Ordering::Relaxed);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Searches on a thread of its own, stopping the search that runs.
+    fn start_grep(&mut self, job: GrepJob) {
+        if let Some((.., stop)) = self.listings.grep.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        self.listings.grep = Some((job.picker, job.search, Arc::clone(&stop)));
+        let failed = job.clone();
+        let refused = job.clone();
+        let spawner = self.workers.spawner();
+        let started = self.workers.blocking(
+            move || {
+                let last = job.run(&stop, |batch| spawner.deliver(Outcome::Grepped(batch)));
+                Outcome::Grepped(last)
+            },
+            move |message| Outcome::Grepped(failed.failed(message)),
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+            self.listings.grep = None;
+            self.grepped(refused.failed(message));
+        }
+    }
+
+    /// Hands grep matches to the picker.
+    fn grepped(&mut self, done: Grepped) {
+        if let glyph_editor::GrepAnswer::Matches { done: true, .. }
+        | glyph_editor::GrepAnswer::Failed(_) = &done.answer
+        {
+            self.listings
+                .grep
+                .take_if(|(picker, search, _)| *picker == done.picker && *search == done.search);
+        }
+        if self
+            .editor
+            .grep_result(done.picker, done.search, done.answer)
+        {
+            self.requests();
+            self.redraw_soon();
         }
     }
 
@@ -1834,6 +1929,8 @@ impl App {
                 | Request::Parse { .. }
                 | Request::ParseHead { .. }
                 | Request::ListFiles { .. }
+                | Request::Grep { .. }
+                | Request::CancelGrep { .. }
                 | Request::ListDir { .. }
                 | Request::RankPicker { .. }
                 | Request::Preview { .. }
@@ -1876,6 +1973,7 @@ impl App {
                 }
             }
             Request::ListFiles { picker, root } => self.start_walk(picker, root),
+            request @ (Request::Grep { .. } | Request::CancelGrep { .. }) => self.grep(request),
             Request::SyntaxSymbols {
                 seq,
                 grammar,

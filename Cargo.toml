@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.5.29"
+version = "0.5.30"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -22,6 +22,9 @@ glyph-ui = { path = "crates/glyph-ui" }
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }
 divan = { version = "0.1.21", default-features = false }
 glyphon = "0.12.0"
+grep-matcher = "0.1.9"
+grep-regex = "0.1.14"
+grep-searcher = "0.1.17"
 globset = { version = "0.4.21", default-features = false }
 ignore = "0.4.34"
 imara-diff = "0.2.0"

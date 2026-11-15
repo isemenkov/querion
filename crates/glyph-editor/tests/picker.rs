@@ -957,3 +957,156 @@ fn a_gone_project_is_told_and_leaves_the_list() {
         [Path::new("/home/u/code/x")]
     );
 }
+
+fn kind_name(editor: &Editor) -> &'static str {
+    editor
+        .picker()
+        .map_or("none", |picker| picker.kind().name())
+}
+
+fn title_text(editor: &Editor) -> Option<String> {
+    let parts = editor.picker()?.title()?;
+    Some(
+        parts
+            .iter()
+            .map(|part| part.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+#[test]
+fn a_prefix_switches_the_file_picker_and_deleting_it_switches_back() {
+    let mut editor = editor();
+    listed(&mut editor, &["a.rs"], true);
+    type_text(&mut editor, ">sav");
+    assert_eq!(kind_name(&editor), "commands");
+    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
+    assert_eq!(picker.query(), "sav");
+    assert_eq!(picker.prefix(), Some(glyph_editor::Prefix::Commands));
+    assert_eq!(title_text(&editor).as_deref(), Some("Commands"));
+    keys(&mut editor, "home backspace");
+    assert_eq!(kind_name(&editor), "files");
+    assert_eq!(editor.picker().map(Picker::query), Some("sav"));
+    assert!(
+        editor
+            .take_requests()
+            .iter()
+            .any(|request| matches!(request, Request::ListFiles { .. }))
+    );
+    keys(&mut editor, "end C-u");
+    type_text(&mut editor, "/fn");
+    assert_eq!(kind_name(&editor), "grep");
+    assert_eq!(editor.picker().map(Picker::query), Some("fn"));
+    assert_eq!(title_text(&editor).as_deref(), Some("Grep .* Aa ab"));
+    keys(&mut editor, "backspace backspace backspace");
+    assert_eq!(kind_name(&editor), "files");
+    assert_eq!(editor.picker().map(Picker::query), Some(""));
+}
+
+#[test]
+fn an_escaped_prefix_char_finds_a_file_named_with_it() {
+    let mut editor = editor();
+    listed(&mut editor, &["a.rs", ">x.rs"], true);
+    type_text(&mut editor, "\\>x");
+    assert_eq!(kind_name(&editor), "files");
+    answer(&mut editor);
+    assert_eq!(rows(&editor), [">x.rs"]);
+    keys(&mut editor, "C-u");
+    type_text(&mut editor, "@x");
+    assert_eq!(kind_name(&editor), "files");
+}
+
+#[test]
+fn colon_goes_to_a_line_and_pushes_a_jump() {
+    let mut editor = editor();
+    open(&mut editor, "/w/a.rs", "one\ntwo\nthree\nfour\n");
+    listed(&mut editor, &["a.rs"], true);
+    type_text(&mut editor, ":");
+    assert_eq!(kind_name(&editor), "line");
+    assert_eq!(title_text(&editor).as_deref(), Some("Go to line"));
+    assert_eq!(
+        editor.picker().and_then(Picker::note),
+        Some("line 1 of 4, type a line number")
+    );
+    type_text(&mut editor, "x");
+    assert_eq!(
+        editor.picker().and_then(Picker::note),
+        Some("not a line number")
+    );
+    keys(&mut editor, "backspace");
+    type_text(&mut editor, "3:2");
+    assert_eq!(rows(&editor), ["go to line 3, column 2"]);
+    keys(&mut editor, "C-u");
+    type_text(&mut editor, "99");
+    assert_eq!(rows(&editor), ["go to line 4"]);
+    keys(&mut editor, "C-u");
+    type_text(&mut editor, "3");
+    let jumps = editor.focused_view().jumps().entries().len();
+    keys(&mut editor, "ret");
+    assert!(editor.picker().is_none());
+    assert_eq!(cursor_line(&editor), 2);
+    assert_eq!(editor.focused_view().jumps().entries().len(), jumps + 1);
+}
+
+#[test]
+fn question_mark_lists_the_prefixes_and_ret_types_one() {
+    let mut editor = editor();
+    listed(&mut editor, &["a.rs"], true);
+    type_text(&mut editor, "?");
+    assert_eq!(kind_name(&editor), "prefixes");
+    assert_eq!(
+        rows(&editor),
+        [
+            ">  Commands  Run a command",
+            "/  Grep  Search the text of the project's files",
+            ":  Go to line  Go to a line of the focused file",
+            "?  Prefixes  List the prefixes",
+        ]
+    );
+    keys(&mut editor, "down ret");
+    assert_eq!(kind_name(&editor), "grep");
+    assert_eq!(
+        editor.picker().and_then(Picker::prefix),
+        Some(glyph_editor::Prefix::Grep)
+    );
+}
+
+#[test]
+fn field_filters_match_one_column() {
+    let mut editor = editor();
+    keys(&mut editor, "space ?");
+    type_text(&mut editor, "%doc:'register");
+    answer(&mut editor);
+    let found = rows(&editor);
+    assert!(found.contains(&"yank".to_owned()), "{found:?}");
+    assert!(!found.contains(&"undo".to_owned()), "{found:?}");
+    keys(&mut editor, "esc");
+    listed(
+        &mut editor,
+        &["src/a.rs", "tests/a.rs", "src/test_b.rs", "b.rs"],
+        true,
+    );
+    type_text(&mut editor, "%path:src");
+    answer(&mut editor);
+    assert_eq!(rows(&editor), ["src/a.rs", "src/test_b.rs"]);
+    keys(&mut editor, "C-u");
+    type_text(&mut editor, "rs !%path:test");
+    answer(&mut editor);
+    assert_eq!(rows(&editor), ["b.rs", "src/a.rs"]);
+    keys(&mut editor, "C-u");
+    type_text(&mut editor, "%foo:x");
+    answer(&mut editor);
+    assert_eq!(rows(&editor), Vec::<String>::new());
+    assert_eq!(
+        picker::unknown_column(
+            "%foo:x",
+            PickerKind::Files {
+                root: PathBuf::from(ROOT)
+            }
+            .columns()
+        )
+        .as_deref(),
+        Some("unknown column %foo, columns: path")
+    );
+}

@@ -2245,6 +2245,7 @@ impl Editor {
             self.close_popups();
             let result = self.picker_key(press, now);
             self.note_workspace_query(now);
+            self.note_live_query(now);
             return result;
         }
         if self.explorer.is_some() {
@@ -2800,6 +2801,8 @@ impl Editor {
             let typed = printable(Some(text)).is_some();
             if typed {
                 picker.insert(text);
+                self.switch_typed_prefix();
+                self.note_live_query(now);
             }
             return Ok(typed);
         }

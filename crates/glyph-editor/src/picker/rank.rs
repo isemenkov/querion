@@ -8,7 +8,9 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 use super::PickerKind;
+use super::filter::{self, Parsed};
 use super::item::{GAP, Item, Items};
+use super::prefix;
 
 /// Ranked rows kept at most; `Ranked::total` still counts every match.
 pub const RANK_CAP: usize = 1000;
@@ -68,10 +70,13 @@ impl Narrow {
 /// Whether every match of `query` is a match of `before`. Typing on
 /// extends a word or adds one, which only removes matches; smart case
 /// and smart normalization only get stricter with more chars. A
-/// negation, a suffix anchor or an escape followed by more text can
-/// add matches.
+/// negation, a suffix anchor, an escape followed by more text or a
+/// field filter whose column name is still being typed can add matches.
 fn extends(before: &str, query: &str) -> bool {
-    query.starts_with(before) && !before.contains('!') && !before.ends_with(['$', '\\'])
+    query.starts_with(before)
+        && !before.contains('!')
+        && !before.ends_with(['$', '\\'])
+        && !filter::open_name(before)
 }
 
 /// The items to score, in item order: the earlier matches, then the
@@ -95,8 +100,11 @@ type Scored = (Reverse<u32>, usize, usize);
 /// The haystack is the item's matched cells joined by two spaces. The
 /// query is fzf syntax as `nucleo_matcher` parses it: words matched
 /// separately, `'` exact, `^` prefix, `$` suffix, `!` negation; smart
-/// case and smart normalization. Files, projects and changed files
-/// score with path bonuses.
+/// case and smart normalization. A word `%<column>:<text>` matches
+/// `<text>` against that named column's cell alone, `!%…` negated; one
+/// naming no column matches nothing. Files, projects and changed files
+/// score with path bonuses; a file query's `\` before a prefix char is
+/// dropped.
 #[must_use]
 pub fn rank(items: &Items, query: &str, kind: &PickerKind, cap: usize) -> Ranked {
     rank_after(items, query, kind, cap, None)
@@ -146,14 +154,27 @@ fn ranked_on(
         | PickerKind::Refs { .. }
         | PickerKind::Remotes { .. }
         | PickerKind::Symbols { .. }
-        | PickerKind::WorkspaceSymbols { .. } => Config::DEFAULT,
+        | PickerKind::WorkspaceSymbols { .. }
+        | PickerKind::Grep { .. }
+        | PickerKind::Line { .. }
+        | PickerKind::Prefixes => Config::DEFAULT,
     };
-    let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
+    let Some(patterns) = Patterns::of(query, kind) else {
+        return Ranked {
+            rows: Arc::from([]),
+            total: 0,
+            narrow: Narrow {
+                query: query.to_owned(),
+                items: items.clone(),
+                matched: Arc::from([]),
+            },
+        };
+    };
     let candidates = candidates.unwrap_or(Candidates {
         matched: &[],
         appended: 0..items.len(),
     });
-    let mut scored = score_split(items, &candidates, &pattern, &config, threads);
+    let mut scored = score_split(items, &candidates, &patterns, &config, threads);
     let total = scored.len();
     let all_matches: Arc<[usize]> = scored.iter().map(|&(_, _, n)| n).collect();
     if cap < scored.len() {
@@ -172,13 +193,9 @@ fn ranked_on(
         .into_iter()
         .filter_map(|(_, _, n)| {
             let item = items.get(n)?;
-            indices.clear();
-            pattern.indices(hay.of(item), &mut matcher, &mut indices);
-            indices.sort_unstable();
-            indices.dedup();
             Some(Row {
                 item: n,
-                indices: cell_chars(item, &indices),
+                indices: patterns.indices(item, &mut hay, &mut matcher, &mut indices),
             })
         })
         .collect();
@@ -193,12 +210,91 @@ fn ranked_on(
     }
 }
 
+/// The words matched against an item's haystack and the field filters,
+/// each against its cell.
+#[derive(Debug, Clone)]
+struct Patterns {
+    words: Pattern,
+    filters: Vec<(usize, Pattern)>,
+}
+
+impl Patterns {
+    /// The query's patterns for `kind`; `None` when a filter names no
+    /// column of it.
+    fn of(query: &str, kind: &PickerKind) -> Option<Self> {
+        let typed = match kind {
+            PickerKind::Files { .. } => prefix::unescape(query),
+            _ => query,
+        };
+        let Parsed::Words { rest, filters } = filter::parse(typed, kind.columns()) else {
+            return None;
+        };
+        let parse = |text: &str| Pattern::parse(text, CaseMatching::Smart, Normalization::Smart);
+        Some(Self {
+            words: parse(&rest),
+            filters: filters
+                .into_iter()
+                .map(|filter| (filter.cell, parse(&filter.atom)))
+                .collect(),
+        })
+    }
+
+    /// The chars of `item` the words and filters match, in cell order.
+    fn indices(
+        &self,
+        item: &Item,
+        hay: &mut Haystack,
+        matcher: &mut Matcher,
+        indices: &mut Vec<u32>,
+    ) -> Vec<CellChar> {
+        indices.clear();
+        self.words.indices(hay.of(item), matcher, indices);
+        indices.sort_unstable();
+        indices.dedup();
+        let mut chars = cell_chars(item, indices);
+        for (cell, filter) in &self.filters {
+            let Some(text) = item.cells.get(*cell) else {
+                continue;
+            };
+            indices.clear();
+            filter.indices(hay.cell(&text.text), matcher, indices);
+            chars.extend(indices.iter().map(|&index| CellChar {
+                cell: *cell,
+                index: index as usize,
+            }));
+        }
+        if !self.filters.is_empty() {
+            chars.sort_unstable();
+            chars.dedup();
+        }
+        chars
+    }
+
+    /// The item's score: the words' on the haystack plus each filter's on
+    /// its cell; `None` when one does not match.
+    fn score(
+        &self,
+        hay: &mut Haystack,
+        item: &Item,
+        matcher: &mut Matcher,
+    ) -> Option<(u32, usize)> {
+        let text = hay.of(item);
+        let len = text.len();
+        let mut score = self.words.score(text, matcher)?;
+        for (cell, filter) in &self.filters {
+            let cell = item.cells.get(*cell).map_or("", |cell| &cell.text);
+            score = score.saturating_add(filter.score(hay.cell(cell), matcher)?);
+        }
+        Some((score, len))
+    }
+}
+
 /// The candidates scored in `threads` equal parts, one on this thread,
 /// concatenated in order, so in item order.
 fn score_split(
     items: &Items,
     candidates: &Candidates<'_>,
-    pattern: &Pattern,
+    pattern: &Patterns,
     config: &Config,
     threads: usize,
 ) -> Vec<Scored> {
@@ -240,16 +336,15 @@ fn score(
     items: &Items,
     candidates: &Candidates<'_>,
     range: Range<usize>,
-    pattern: &Pattern,
+    pattern: &Patterns,
     config: &Config,
 ) -> Vec<Scored> {
     let mut matcher = Matcher::new(config.clone());
     let mut hay = Haystack::default();
     let mut scored = Vec::new();
     let mut one = |n: usize, item: &Item| {
-        let text = hay.of(item);
-        if let Some(score) = pattern.score(text, &mut matcher) {
-            scored.push((Reverse(score.saturating_add(item.bonus)), text.len(), n));
+        if let Some((score, len)) = pattern.score(&mut hay, item, &mut matcher) {
+            scored.push((Reverse(score.saturating_add(item.bonus)), len, n));
         }
     };
     let earlier = candidates.matched.len();
@@ -275,6 +370,7 @@ fn score(
 struct Haystack {
     text: String,
     chars: Vec<char>,
+    cell: Vec<char>,
 }
 
 impl Haystack {
@@ -302,6 +398,16 @@ impl Haystack {
         self.chars.clear();
         self.chars.extend(text.chars());
         Utf32Str::Unicode(&self.chars)
+    }
+
+    /// One cell's text, as `of` gives a haystack.
+    fn cell<'a>(&'a mut self, text: &'a str) -> Utf32Str<'a> {
+        if text.is_ascii() {
+            return Utf32Str::Ascii(text.as_bytes());
+        }
+        self.cell.clear();
+        self.cell.extend(text.chars());
+        Utf32Str::Unicode(&self.cell)
     }
 }
 
@@ -572,6 +678,10 @@ mod tests {
             _ => Config::DEFAULT,
         };
         let mut matcher = Matcher::new(config);
+        let query = match kind {
+            PickerKind::Files { .. } => prefix::unescape(query),
+            _ => query,
+        };
         let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
         let mut hay = Haystack::default();
         let mut scored: Vec<Scored> = items
@@ -690,6 +800,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_field_filter_scores_its_cell_and_marks_its_chars() {
+        let items = spots(&[
+            ("a", "src/a.rs:1:1", "let x"),
+            ("b", "test/b.rs:2:1", "let y"),
+        ]);
+        let found = rank(&items, "%path:src let", &PickerKind::Marks, RANK_CAP);
+        assert_eq!(found.total, 1);
+        assert_eq!(
+            found.rows[0].indices,
+            [at(1, 0), at(1, 1), at(1, 2), at(2, 0), at(2, 1), at(2, 2)]
+        );
+        let letter = rank(&items, "%letter:b", &PickerKind::Marks, RANK_CAP);
+        assert_eq!(
+            letter.rows.iter().map(|row| row.item).collect::<Vec<_>>(),
+            [1]
+        );
+        let negated = rank(&items, "!%path:test", &PickerKind::Marks, RANK_CAP);
+        assert_eq!(
+            negated.rows.iter().map(|row| row.item).collect::<Vec<_>>(),
+            [0]
+        );
+        let unknown = rank(&items, "%size:1", &PickerKind::Marks, RANK_CAP);
+        assert_eq!((unknown.rows.len(), unknown.total), (0, 0));
+        assert!(!extends("%pa", "%path:x"));
+        assert!(extends("%path:a", "%path:ab"));
     }
 
     #[test]
