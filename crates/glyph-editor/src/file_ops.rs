@@ -533,7 +533,9 @@ impl Editor {
         }
         explorer.clear_marks_of(outcome.done.iter().filter_map(FileOp::source));
         let request = explorer.relist_on(select);
+        let git = explorer.read_git();
         self.requests.push(request);
+        self.requests.push(git);
         self.forget_previews();
     }
 

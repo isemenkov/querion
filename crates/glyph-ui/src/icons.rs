@@ -1,6 +1,6 @@
-use glyph_editor::Severity;
 use glyph_editor::completion::kind_tag;
 use glyph_editor::symbols::kind_tag as symbol_tag;
+use glyph_editor::{GitMark, Severity};
 
 /// A mark the UI draws: a codicon from the bundled icon face, or with
 /// icons off the text mark Glyph showed before icons.
@@ -26,6 +26,8 @@ pub enum Icon {
     },
     /// After a folded outline row's name.
     Folded,
+    /// An explorer entry's git state.
+    Git(GitMark),
 }
 
 impl Icon {
@@ -53,7 +55,7 @@ impl Icon {
     }
 
     /// The text mark: `●` for a diagnostic, `[+]`, `[RO]`, the kind's
-    /// two-letter tag, nothing before a project.
+    /// two-letter tag, nothing before a project, a git state's letter.
     #[must_use]
     pub const fn text(self) -> &'static str {
         match self {
@@ -67,6 +69,7 @@ impl Icon {
             Self::Fold { open: true } => "▾",
             Self::Fold { open: false } => "▸",
             Self::Folded => "…",
+            Self::Git(mark) => mark.letter(),
         }
     }
 
@@ -89,6 +92,7 @@ impl Icon {
             Self::Fold { open: true } => "\u{eab4}",
             Self::Fold { open: false } => "\u{eab6}",
             Self::Folded => "\u{ea7c}",
+            Self::Git(mark) => git_glyph(mark),
             Self::Kind(kind) => match kind {
                 1 => "\u{ea93}",
                 2..=4 => "\u{ea8c}",
@@ -114,6 +118,19 @@ impl Icon {
                 _ => " ",
             },
         }
+    }
+}
+
+/// The codicon of a git state: `diff_modified`, `diff_renamed`,
+/// `diff_added` for an added or untracked file, `diff_removed`, `warning`
+/// for a conflict.
+const fn git_glyph(mark: GitMark) -> &'static str {
+    match mark {
+        GitMark::Changed => "\u{eade}",
+        GitMark::Renamed => "\u{eae0}",
+        GitMark::Added | GitMark::Untracked => "\u{eadc}",
+        GitMark::Deleted => "\u{eadf}",
+        GitMark::Conflict => "\u{ea6c}",
     }
 }
 
@@ -171,7 +188,41 @@ mod tests {
             Icon::Fold { open: false },
             Icon::Folded,
         ]);
+        icons.extend(GIT_MARKS.map(Icon::Git));
         icons
+    }
+
+    const GIT_MARKS: [GitMark; 6] = [
+        GitMark::Changed,
+        GitMark::Renamed,
+        GitMark::Added,
+        GitMark::Untracked,
+        GitMark::Deleted,
+        GitMark::Conflict,
+    ];
+
+    #[test]
+    fn git_states_take_their_codicon_or_letter() {
+        let shown: Vec<(u32, &str)> = GIT_MARKS
+            .iter()
+            .map(|&mark| {
+                (
+                    u32::from(Icon::Git(mark).glyph()),
+                    Icon::Git(mark).show(false),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (0xeade, "M"),
+                (0xeae0, "R"),
+                (0xeadc, "A"),
+                (0xeadc, "?"),
+                (0xeadf, "D"),
+                (0xea6c, "U")
+            ]
+        );
     }
 
     #[test]

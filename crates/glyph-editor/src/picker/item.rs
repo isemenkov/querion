@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::document::DocumentId;
+use crate::explorer_git::GitMark;
 use crate::jump::Spot;
 
 /// The gap drawn between two shown columns, and between the matched
@@ -44,6 +45,9 @@ pub enum CellStyle {
     Folded,
     /// Struck through: a deprecated name.
     Struck,
+    /// An explorer entry's git state: its icon, or its letter with icons
+    /// off, in the state's color. The text is the letter.
+    Git(GitMark),
 }
 
 /// One cell of a row; the query matches the `matched` cells. `hits` are
@@ -415,6 +419,19 @@ impl Items {
                 .iter()
                 .zip(&self.chunks)
                 .all(|((a, old), (b, new))| a == b && Arc::ptr_eq(old, new))
+    }
+
+    /// Each item replaced by what `change` makes of it, in the same order
+    /// and chunks.
+    pub(crate) fn map(&self, mut change: impl FnMut(&Item) -> Item) -> Self {
+        Self {
+            chunks: self
+                .chunks
+                .iter()
+                .map(|(start, items)| (*start, items.iter().map(&mut change).collect()))
+                .collect(),
+            len: self.len,
+        }
     }
 
     pub(crate) fn push(&mut self, chunk: Vec<Item>) {

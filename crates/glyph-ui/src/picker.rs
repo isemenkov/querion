@@ -1017,11 +1017,13 @@ fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
         CellStyle::Added => Some(frame.theme.diff_added),
         CellStyle::Changed => Some(frame.theme.diff_changed),
         CellStyle::Deleted => Some(frame.theme.diff_deleted),
+        CellStyle::Git(mark) => style_color(mark.name_style(), frame),
     }
 }
 
-/// A cell's text as drawn: a kind's tag, a fold marker or a folded mark
-/// as its icon when `icons`, the rest of the text kept.
+/// A cell's text as drawn: a kind's tag, a fold marker, a folded mark
+/// or a git state's letter as its icon when `icons`, the rest of the
+/// text kept.
 fn cell_text(cell: &Cell, icons: bool) -> Cow<'_, str> {
     let swap = |icon: Icon, skip: usize| {
         let rest: String = cell.text.chars().skip(skip).collect();
@@ -1030,6 +1032,7 @@ fn cell_text(cell: &Cell, icons: bool) -> Cow<'_, str> {
     match cell.style {
         CellStyle::Kind { kind, .. } if icons => swap(Icon::Symbol(kind), 2),
         CellStyle::Fold { open } if icons => swap(Icon::Fold { open }, 1),
+        CellStyle::Git(mark) if icons => swap(Icon::Git(mark), 1),
         CellStyle::Folded if icons => {
             Cow::Owned(cell.text.replace('…', &Icon::Folded.glyph().to_string()))
         }
@@ -1360,6 +1363,54 @@ mod tests {
                 .any(|span| span.bytes.contains(&tag) && span.color == theme.status_foreground)
         );
         assert_eq!(row.struck, Vec::<Range<usize>>::new());
+    }
+
+    #[test]
+    fn explorer_rows_draw_the_git_state_and_the_name_in_its_color() {
+        use glyph_editor::GitMark;
+        let theme = Theme::default();
+        let cases = [
+            (GitMark::Changed, "M", '\u{eade}', theme.diff_changed),
+            (GitMark::Renamed, "R", '\u{eae0}', theme.diff_changed),
+            (GitMark::Added, "A", '\u{eadc}', theme.diff_added),
+            (GitMark::Untracked, "?", '\u{eadc}', theme.status_foreground),
+            (GitMark::Deleted, "D", '\u{eadf}', theme.diff_deleted),
+            (GitMark::Conflict, "U", '\u{ea6c}', theme.diff_deleted),
+        ];
+        let widths = layout(&EXPLORER_COLUMNS, &[1, 3, 0, 1, 0, 0, 0], 20);
+        for (mark, letter, glyph, color) in cases {
+            let item = Item::new(
+                [
+                    Cell::styled("▸", CellStyle::Dir),
+                    Cell::new("src", mark.name_style(), true),
+                    Cell::styled("", CellStyle::Dim),
+                    Cell::styled(letter, CellStyle::Git(mark)),
+                    Cell::styled("", CellStyle::Normal),
+                    Cell::styled("", CellStyle::Normal),
+                    Cell::styled("", CellStyle::Normal),
+                ],
+                Target::Path(std::path::PathBuf::from("/w/src")),
+            );
+            let mut lengths = Vec::new();
+            for (icons, last) in [(false, letter.chars().next()), (true, Some(glyph))] {
+                let frame = frame(&theme, icons);
+                let row = row_text(&item, &[], &widths, &EXPLORER_COLUMNS, false, false, &frame);
+                assert_eq!(row.text.chars().last(), last, "{mark:?}");
+                let color_at = |byte: usize| {
+                    row.spans
+                        .iter()
+                        .find(|span| span.bytes.contains(&byte))
+                        .map(|span| span.color)
+                };
+                let name = row.text.find("src").unwrap_or_default();
+                let mark_at = row.text.char_indices().last().map_or(0, |(at, _)| at);
+                assert_eq!(color_at(name), Some(color), "{mark:?}");
+                assert_eq!(color_at(mark_at), Some(color), "{mark:?}");
+                assert_eq!(color_at(0), Some(theme.explorer_dir), "{mark:?}");
+                lengths.push(row.text.chars().count());
+            }
+            assert_eq!(lengths[0], lengths[1], "{mark:?}");
+        }
     }
 
     #[test]

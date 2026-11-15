@@ -3,9 +3,10 @@ use std::time::Instant;
 
 use glyph_core::Rope;
 use glyph_editor::{
-    Cell, CellStyle, Diagnostic, DirEntry, Editor, EntryKind, Explorer, ExplorerMode, Invocation,
-    PickerId, PreviewBody, PreviewFile, Prompt, PromptKind, Ranked, Request, Row,
+    Cell, CellStyle, Diagnostic, DirEntry, Editor, EntryKind, Explorer, ExplorerMode, GitMark,
+    Invocation, PickerId, PreviewBody, PreviewFile, Prompt, PromptKind, Ranked, Repo, Request, Row,
 };
+use glyph_git::{EntryKind as GitKind, Status, StatusEntry};
 
 use crate::common::{keys, try_keys};
 use crate::picker::{ROOT, editor, file_picker, open};
@@ -417,7 +418,7 @@ fn rows_mark_open_modified_documents_and_diagnostics_rolled_up() {
     let cells = |n: usize| -> Vec<String> {
         let explorer = explorer(&editor);
         explorer.row(n).map_or_else(Vec::new, |(item, _)| {
-            item.cells[3..]
+            item.cells[4..]
                 .iter()
                 .map(|cell| cell.text.to_string())
                 .collect()
@@ -548,4 +549,266 @@ fn clicks_select_and_a_double_click_opens() {
     assert_eq!(editor.click_explorer(0, 2), Ok(true));
     assert!(editor.explorer().is_none());
     assert!(try_keys(&mut editor, "j").is_ok());
+}
+
+/// A request as `(explorer, generation, dir)`.
+type Read = (PickerId, u64, PathBuf);
+
+/// The `ExplorerGitStatus` requests asked for and the `ListDir` ones,
+/// the others dropped.
+fn reads(editor: &mut Editor) -> (Vec<Read>, Vec<Read>) {
+    let mut git = Vec::new();
+    let mut lists = Vec::new();
+    for request in editor.take_requests() {
+        match request {
+            Request::ExplorerGitStatus {
+                explorer,
+                generation,
+                dir,
+            } => git.push((explorer, generation, dir)),
+            Request::ListDir {
+                explorer,
+                generation,
+                dir,
+                ..
+            } => lists.push((explorer, generation, dir)),
+            _ => {}
+        }
+    }
+    (git, lists)
+}
+
+fn git_repo(root: &str) -> Repo {
+    Repo {
+        root: PathBuf::from(root),
+        git_dir: Path::new(root).join(".git"),
+        common_dir: Path::new(root).join(".git"),
+    }
+}
+
+fn git_entry(letters: &str, path: &str) -> StatusEntry {
+    let letter = |c: char| (c != '.').then_some(c);
+    let mut chars = letters.chars();
+    let (x, y) = (chars.next().unwrap_or('.'), chars.next().unwrap_or('.'));
+    let kind = if letters == "??" {
+        GitKind::Untracked
+    } else {
+        GitKind::Changed
+    };
+    StatusEntry {
+        kind,
+        index: letter(x),
+        worktree: letter(y),
+        path: PathBuf::from(path),
+        old: None,
+    }
+}
+
+fn git_status(root: &str, entries: &[(&str, &str)]) -> (Repo, Status) {
+    (
+        git_repo(root),
+        Status {
+            head: true,
+            entries: entries
+                .iter()
+                .map(|(letters, path)| git_entry(letters, path))
+                .collect(),
+        },
+    )
+}
+
+/// Each row's git cell and the style of its name.
+fn git_cells(editor: &Editor) -> Vec<(String, String, CellStyle)> {
+    let explorer = explorer(editor);
+    (0..explorer.len())
+        .filter_map(|n| explorer.row(n))
+        .map(|(item, _)| {
+            (
+                item.cells[1].text.to_string(),
+                item.cells[3].text.to_string(),
+                item.cells[1].style,
+            )
+        })
+        .collect()
+}
+
+/// Opens the explorer, lists `names` and gives back its git read.
+fn open_with_git(editor: &mut Editor, names: &[&str]) -> Read {
+    run(editor, "file_explorer");
+    let (git, lists) = reads(editor);
+    let [(explorer, generation, _)] = lists.as_slice() else {
+        panic!("{lists:?}");
+    };
+    let entries = names.iter().map(|name| entry(name)).collect();
+    assert!(editor.explorer_listed(*explorer, *generation, entries, true));
+    let [read] = git.as_slice() else {
+        panic!("{git:?}");
+    };
+    read.clone()
+}
+
+#[test]
+fn rows_gain_their_git_state_when_it_comes_keeping_the_selection() {
+    let mut editor = on();
+    editor.set_picker_room(4, None);
+    let names = ["docs/", "src/", "a.rs", "b.rs", "c.rs", "d.rs"];
+    let (id, generation, dir) = open_with_git(&mut editor, &names);
+    assert_eq!(dir, PathBuf::from(ROOT));
+    assert!(git_cells(&editor).iter().all(|(_, git, _)| git.is_empty()));
+    keys(&mut editor, "G");
+    let (selected, scroll) = (explorer(&editor).selected(), explorer(&editor).scroll());
+    assert!(scroll > 0);
+    let status = git_status(
+        ROOT,
+        &[
+            (".M", "a.rs"),
+            ("??", "src/new.rs"),
+            (".D", "src/old.rs"),
+            ("A.", "docs/x.md"),
+            ("??", "d.rs"),
+        ],
+    );
+    assert!(editor.explorer_git_status(id, generation, Some(status)));
+    assert_eq!(
+        git_cells(&editor),
+        [
+            ("docs".to_owned(), "A".to_owned(), CellStyle::Added),
+            ("src".to_owned(), "D".to_owned(), CellStyle::Deleted),
+            ("a.rs".to_owned(), "M".to_owned(), CellStyle::Changed),
+            ("b.rs".to_owned(), String::new(), CellStyle::Normal),
+            ("c.rs".to_owned(), String::new(), CellStyle::Normal),
+            ("d.rs".to_owned(), "?".to_owned(), CellStyle::Dim),
+        ]
+    );
+    let row = explorer(&editor).row(1).map(|(item, _)| item.cells.clone());
+    let row = row.unwrap_or_else(|| panic!("no row"));
+    assert_eq!(row[0], Cell::styled("▸", CellStyle::Dir));
+    assert_eq!(row[3].style, CellStyle::Git(GitMark::Deleted));
+    assert_eq!(explorer(&editor).widths()[3], 1);
+    assert_eq!(explorer(&editor).selected(), selected);
+    assert_eq!(explorer(&editor).scroll(), scroll);
+    assert_eq!(editor.explorer_repo(), Some(&git_repo(ROOT)));
+
+    assert!(editor.explorer_git_status(id, generation, Some(git_status(ROOT, &[]))));
+    assert!(git_cells(&editor).iter().all(|(_, git, _)| git.is_empty()));
+    assert_eq!(explorer(&editor).widths()[3], 0);
+}
+
+#[test]
+fn an_older_git_read_or_one_for_a_closed_explorer_is_dropped() {
+    let mut editor = on();
+    let (id, generation, _) = open_with_git(&mut editor, &["a.rs"]);
+    editor.refresh_explorer_git();
+    let (git, _) = reads(&mut editor);
+    let [(_, newer, _)] = git.as_slice() else {
+        panic!("{git:?}");
+    };
+    let status = || Some(git_status(ROOT, &[(".M", "a.rs")]));
+    assert!(!editor.explorer_git_status(id, generation, status()));
+    assert_eq!(git_cells(&editor)[0].1, "");
+    assert!(editor.explorer_git_status(id, *newer, status()));
+    assert_eq!(git_cells(&editor)[0].1, "M");
+    keys(&mut editor, "q");
+    assert!(!editor.explorer_git_status(id, *newer, status()));
+    assert_eq!(editor.explorer_repo(), None);
+    let (again, first, _) = open_with_git(&mut editor, &["a.rs"]);
+    assert_ne!(again, id);
+    assert!(!editor.explorer_git_status(id, first, status()));
+    assert_eq!(git_cells(&editor)[0].1, "");
+}
+
+#[test]
+fn moving_in_the_repository_keeps_the_marks_and_out_of_it_reads_again() {
+    let mut editor = on();
+    let (id, generation, _) = open_with_git(&mut editor, &["src/", "a.rs"]);
+    let status = git_status(ROOT, &[("??", "src/new.rs"), (".M", "src/sub/lib.rs")]);
+    assert!(editor.explorer_git_status(id, generation, Some(status)));
+    keys(&mut editor, "l");
+    let (git, lists) = reads(&mut editor);
+    assert_eq!(git, Vec::<Read>::new());
+    let [(explorer, listed, dir)] = lists.as_slice() else {
+        panic!("{lists:?}");
+    };
+    assert_eq!(dir, Path::new("/w/src"));
+    let entries = ["sub/", "new.rs", "old.rs"].map(entry).to_vec();
+    assert!(editor.explorer_listed(*explorer, *listed, entries, true));
+    let shown: Vec<String> = git_cells(&editor)
+        .into_iter()
+        .map(|(_, git, _)| git)
+        .collect();
+    assert_eq!(shown, ["M", "?", ""]);
+
+    keys(&mut editor, "~");
+    let (git, _) = reads(&mut editor);
+    let [(_, outside, dir)] = git.as_slice() else {
+        panic!("{git:?}");
+    };
+    assert_eq!(dir, Path::new("/home/u"));
+    assert_eq!(editor.explorer_repo(), None);
+    assert!(editor.explorer_git_status(id, *outside, None));
+    assert_eq!(editor.message(), None);
+    keys(&mut editor, "_");
+    let (git, _) = reads(&mut editor);
+    assert_eq!(git.len(), 1, "{git:?}");
+}
+
+#[test]
+fn a_directory_below_the_root_takes_marks_relative_to_the_root() {
+    let mut editor = on();
+    open(&mut editor, "/w/crates/b.rs", "");
+    run(&mut editor, "file_explorer_in_current_buffer_directory");
+    let (git, lists) = reads(&mut editor);
+    let ([(id, generation, dir)], [(explorer, listed, _)]) = (git.as_slice(), lists.as_slice())
+    else {
+        panic!("{git:?} {lists:?}");
+    };
+    assert_eq!(dir, Path::new("/w/crates"));
+    let entries = ["a.rs", "b.rs"].map(entry).to_vec();
+    assert!(editor.explorer_listed(*explorer, *listed, entries, true));
+    let status = git_status(ROOT, &[(".M", "crates/b.rs"), (".M", "b.rs")]);
+    assert!(editor.explorer_git_status(*id, *generation, Some(status)));
+    let shown: Vec<String> = git_cells(&editor)
+        .into_iter()
+        .map(|(_, git, _)| git)
+        .collect();
+    assert_eq!(shown, ["", "M"]);
+}
+
+#[test]
+fn deep_search_rows_take_their_marks() {
+    let mut editor = on();
+    let (id, generation, _) = open_with_git(&mut editor, &["src/", "a.rs"]);
+    let status = git_status(ROOT, &[("??", "src/main.rs")]);
+    assert!(editor.explorer_git_status(id, generation, Some(status)));
+    keys(&mut editor, "tab");
+    let requests = editor.take_requests();
+    let [Request::ListFiles { picker, .. }] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    let labels = vec!["a.rs".to_owned(), "src/main.rs".to_owned()];
+    assert!(editor.picker_items(*picker, labels, true));
+    assert_eq!(
+        git_cells(&editor),
+        [
+            ("a.rs".to_owned(), String::new(), CellStyle::Normal),
+            ("src/main.rs".to_owned(), "?".to_owned(), CellStyle::Dim),
+        ]
+    );
+}
+
+#[test]
+fn a_save_in_the_repository_reads_the_git_state_again() {
+    let mut editor = on();
+    let doc = open(&mut editor, "/w/a.rs", "x");
+    let other = open(&mut editor, "/elsewhere/b.rs", "x");
+    let (id, generation, _) = open_with_git(&mut editor, &["a.rs"]);
+    assert!(editor.explorer_git_status(id, generation, Some(git_status(ROOT, &[]))));
+    editor
+        .mark_saved(other, glyph_core::Revision::ROOT)
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(reads(&mut editor).0, Vec::<Read>::new());
+    editor
+        .mark_saved(doc, glyph_core::Revision::ROOT)
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(reads(&mut editor).0.len(), 1);
 }

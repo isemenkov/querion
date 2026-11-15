@@ -9,7 +9,7 @@ use glyph_editor::{
 };
 
 use crate::common::keys;
-use crate::explorer::{answer, explorer, names, on, open_at, selected_name};
+use crate::explorer::{answer, entry, explorer, names, on, open_at, selected_name};
 use crate::picker::{editor, open};
 
 fn path(text: &str) -> PathBuf {
@@ -87,7 +87,24 @@ fn a_makes_a_new_file_under_the_selection() {
     assert_eq!(explorer(&editor).mode(), ExplorerMode::Rows);
     all_done(&mut editor, op, ops);
     assert_eq!(message(&editor), Some("created new.rs"));
-    answer(&mut editor, &["src/", "a.rs", "new.rs"]);
+    let requests = editor.take_requests();
+    assert!(
+        requests
+            .iter()
+            .any(|request| matches!(request, Request::ExplorerGitStatus { .. })),
+        "{requests:?}"
+    );
+    let listed = requests.iter().find_map(|request| match request {
+        Request::ListDir {
+            explorer,
+            generation,
+            ..
+        } => Some((*explorer, *generation)),
+        _ => None,
+    });
+    let (id, generation) = listed.unwrap_or_else(|| panic!("{requests:?}"));
+    let entries = ["src/", "a.rs", "new.rs"].map(entry).to_vec();
+    assert!(editor.explorer_listed(id, generation, entries, true));
     assert_eq!(selected_name(&editor).as_deref(), Some("new.rs"));
 }
 

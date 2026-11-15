@@ -793,6 +793,21 @@ struct RepoState {
     refreshes: Latest<u64>,
 }
 
+/// What a git dir is watched for besides the open documents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Watched {
+    Log,
+    Explorer,
+}
+
+/// Which of the git log's and the explorer's repositories a watched
+/// change was in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Touched {
+    pub(crate) log: bool,
+    pub(crate) explorer: bool,
+}
+
 /// The git side of the open documents.
 #[derive(Debug)]
 pub(crate) struct Git {
@@ -807,6 +822,8 @@ pub(crate) struct Git {
     watcher_tried: bool,
     /// The git dir of the open git log's repository, watched for it.
     log_dir: Option<PathBuf>,
+    /// The git dir of the explorer's repository, watched for its marks.
+    explorer_dir: Option<PathBuf>,
     diffs: Diffs,
     /// Index writes by document, one running at a time.
     writes: BTreeMap<DocumentId, Latest<WriteJob>>,
@@ -824,6 +841,7 @@ impl Git {
             watcher: None,
             watcher_tried: false,
             log_dir: None,
+            explorer_dir: None,
             diffs: Diffs::default(),
             writes: BTreeMap::new(),
         }
@@ -834,21 +852,58 @@ impl Git {
     where
         T: From<GitDone> + From<Changed<PathBuf>> + Send + 'static,
     {
-        if self.log_dir.as_ref() == repo.map(|repo| &repo.git_dir) {
+        self.watch_for(workers, Watched::Log, repo);
+    }
+
+    /// Watches the explorer's repository, `None` once the explorer closed
+    /// or shows none.
+    pub(crate) fn watch_explorer<T>(&mut self, workers: &Workers<T>, repo: Option<&Repo>)
+    where
+        T: From<GitDone> + From<Changed<PathBuf>> + Send + 'static,
+    {
+        self.watch_for(workers, Watched::Explorer, repo);
+    }
+
+    fn watch_for<T>(&mut self, workers: &Workers<T>, watched: Watched, repo: Option<&Repo>)
+    where
+        T: From<GitDone> + From<Changed<PathBuf>> + Send + 'static,
+    {
+        let slot = match watched {
+            Watched::Log => &mut self.log_dir,
+            Watched::Explorer => &mut self.explorer_dir,
+        };
+        if slot.as_ref() == repo.map(|repo| &repo.git_dir) {
             return;
         }
-        if let Some(old) = self.log_dir.take()
-            && !self.repos.contains_key(&old)
+        let old = slot.take();
+        *slot = repo.map(|repo| repo.git_dir.clone());
+        if let Some(old) = old
+            && !self.kept(&old)
             && let Some(watcher) = &self.watcher
         {
             watcher.unwatch(old);
         }
-        if let Some(repo) = repo {
-            self.log_dir = Some(repo.git_dir.clone());
-            if !self.repos.contains_key(&repo.git_dir) {
-                self.watch(workers, repo);
-            }
+        if let Some(repo) = repo
+            && !self.repos.contains_key(&repo.git_dir)
+            && self.other_slot(watched) != Some(&repo.git_dir)
+        {
+            self.watch(workers, repo);
         }
+    }
+
+    fn other_slot(&self, watched: Watched) -> Option<&PathBuf> {
+        match watched {
+            Watched::Log => self.explorer_dir.as_ref(),
+            Watched::Explorer => self.log_dir.as_ref(),
+        }
+    }
+
+    /// Whether the git dir is still watched for a document, the git log
+    /// or the explorer.
+    fn kept(&self, git_dir: &Path) -> bool {
+        self.repos.contains_key(git_dir)
+            || self.log_dir.as_deref() == Some(git_dir)
+            || self.explorer_dir.as_deref() == Some(git_dir)
     }
 
     fn live(&self) -> bool {
@@ -1107,7 +1162,7 @@ impl Git {
             .any(|other| other.repo.as_ref() == Some(&git_dir));
         if !used {
             self.repos.remove(&git_dir);
-            if self.log_dir.as_ref() == Some(&git_dir) {
+            if self.kept(&git_dir) {
                 return;
             }
             if let Some(watcher) = &self.watcher {
@@ -1399,13 +1454,14 @@ impl Git {
         }
     }
 
-    /// A change in a watched git dir; true when it is the git log's.
+    /// A change in a watched git dir: whether it is the git log's and
+    /// whether it is the explorer's.
     pub(crate) fn watched<T>(
         &mut self,
         editor: &mut Editor,
         workers: &Workers<T>,
         changed: Changed<PathBuf>,
-    ) -> bool
+    ) -> Touched
     where
         T: From<GitDone> + Send + 'static,
     {
@@ -1413,17 +1469,23 @@ impl Git {
             Changed::Paths(git_dir, paths) => {
                 debug!("git dir {} changed: {paths:?}", git_dir.display());
                 self.refresh_repo(editor, workers, &git_dir);
-                self.log_dir.as_ref() == Some(&git_dir)
+                Touched {
+                    log: self.log_dir.as_ref() == Some(&git_dir),
+                    explorer: self.explorer_dir.as_ref() == Some(&git_dir),
+                }
             }
             Changed::Overflow => {
                 self.refresh_all(editor, workers);
-                self.log_dir.is_some()
+                Touched {
+                    log: self.log_dir.is_some(),
+                    explorer: self.explorer_dir.is_some(),
+                }
             }
             Changed::Stopped => {
                 if self.watcher.take().is_some() {
                     warn!("watching git dirs stopped, git changes show on focus");
                 }
-                false
+                Touched::default()
             }
         }
     }
@@ -2084,6 +2146,35 @@ pub(crate) mod tests {
                 .as_deref()
                 == Some("one\ntwo\n")
         }));
+    }
+
+    #[test]
+    fn the_explorers_repository_is_watched_while_it_shows_it() {
+        let (_dir, root) = repo_dir("git-watch-explorer");
+        let mut harness = Harness::new();
+        let repo = found(&root.join("a.txt"));
+        harness.git.watch_explorer(&harness.workers, Some(&repo));
+        assert_eq!(harness.git.explorer_dir.as_ref(), Some(&repo.git_dir));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut touched = Touched::default();
+        while !touched.explorer && Instant::now() < deadline {
+            git(&root, &["commit", "--allow-empty", "-qm", "again"]);
+            thread::sleep(watch::DEBOUNCE * 3);
+            for out in harness.workers.take() {
+                if let Out::Watched(changed) = out {
+                    let now = harness
+                        .git
+                        .watched(&mut harness.editor, &harness.workers, changed);
+                    touched.explorer |= now.explorer;
+                    touched.log |= now.log;
+                }
+            }
+        }
+        assert!(touched.explorer);
+        assert!(!touched.log);
+        harness.git.watch_explorer(&harness.workers, None);
+        assert_eq!(harness.git.explorer_dir, None);
+        assert!(!harness.git.kept(&repo.git_dir));
     }
 
     #[test]

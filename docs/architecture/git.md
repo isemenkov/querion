@@ -345,6 +345,21 @@ changes` and opens nothing. Only the newest read's answer
   matches <glob>`; unstaging when none is staged: `no staged file
   matches <glob>`.
 
+### Explorer status
+
+Change [113](../plans/changes/113-explorer-git-status.md)
+([editing-model.md](editing-model.md#explorer)). While the explorer is
+open, `Request::ExplorerGitStatus { explorer, generation, dir }` reads
+the status of the repository holding the listed directory with the
+same read as the status picker (`read_status`, a blocking job on the
+status jobs). It is its own request, so it never replaces a pending
+status picker or `:git-add` read. At most one explorer read runs; a
+newer one waits in place of an older one. No repository and errors
+log at `debug` and show no marks. Triggers: opening the explorer, a
+move to a directory outside the repository shown, an explorer file
+operation, a save in the repository, focus gained and a change in its
+git dir ([watcher](#watcher)).
+
 ### Commit
 
 Change [068](../plans/changes/068-git-commit.md);
@@ -699,8 +714,11 @@ hunk take well under a millisecond.
 One inotify instance (`rustix::fs::inotify`), read as `smol::Async` on
 the worker executor, no thread of its own. The watcher is generic
 (directories in, debounced changed paths per key out). Per repository
-with an open document, and for the open git log's repository (a change
-there refreshes the log), it watches the git dir (`HEAD`, `index`,
+with an open document, for the open git log's repository (a change
+there refreshes the log) and since change
+[113](../plans/changes/113-explorer-git-status.md) for the repository
+whose state the open explorer shows (a change there reads its status
+again), it watches the git dir (`HEAD`, `index`,
 `MERGE_HEAD` and the other operation files), the common dir when it
 differs (`packed-refs`) and every directory under `refs/`, a watch
 added for each directory made later. Changes to `*.lock`, `objects`
@@ -708,7 +726,8 @@ and `logs` are ignored: git writes `<name>.lock` and renames it, so the
 rename is the change. Changes of one repository within 200 ms come out
 together and start one refresh; `IN_Q_OVERFLOW` refreshes every
 repository. Two worktrees sharing a common dir share its watches.
-Watches go when the repository's last document closes. A watch that
+Watches go when the repository has no open document, git log or
+explorer left. A watch that
 fails (`ENOSPC` past `fs.inotify.max_user_watches`, a file system
 without inotify) logs at `warn` once and that repository falls back to
 the other triggers.

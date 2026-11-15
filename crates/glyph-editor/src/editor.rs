@@ -1328,6 +1328,7 @@ impl Editor {
         }
         if let Some(path) = self.documents[&document].path().map(Path::to_path_buf) {
             self.refresh_explorer_for(&path);
+            self.refresh_explorer_git_for(&path);
         }
         Ok(())
     }

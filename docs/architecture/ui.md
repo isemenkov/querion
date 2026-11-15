@@ -520,6 +520,19 @@ with the caret while typed. In place of the rows: the key list after
 `?` (keys in `picker-match`), `empty` or `cannot read <dir>: <error>`
 in the status text color. The hint row is `EXPLORER_HINTS`.
 
+A row's cells (change
+[113](../plans/changes/113-explorer-git-status.md)): `▸` for a
+directory in `explorer-dir`, the name, a symlink's target, the git
+state (one cell, `CellStyle::Git`), `●` or `●+`, the error and
+warning counts. The git cell is the state's codicon with `icons =
+true` and its letter with `icons = false` (`cell_text` swaps it, as
+for a kind's tag); it and the name take the state's color, the name
+of a directory included (its `▸` keeps `explorer-dir`): `diff-changed`
+for changed and renamed, `diff-added` for added, the status text
+color for untracked, `diff-deleted` for deleted and conflicted. A
+column whose cells are all empty takes no room, so the git column
+shows only when a row has a state.
+
 ### Dashboard
 
 Change [053](../plans/changes/053-start-dashboard.md), an experiment
@@ -571,6 +584,7 @@ codicon from the bundled icon face ([render.md](render.md#fonts)),
 | Completion kind | VS Code's codicon per LSP `CompletionItemKind` (`Icon::for_kind`) | the two-letter tag of `completion::kind_tag` |
 | Symbol kind (change 079) | VS Code's codicon per LSP `SymbolKind` (`Icon::Symbol`; null takes `symbol_boolean` U+EA8F, `symbol_null` not being in `glyphnames.json` 3.5.1) | the two-letter tag of `symbols::kind_tag`, `??` unknown |
 | Outline fold marker, folded row | `cod-chevron_down` U+EAB4, `cod-chevron_right` U+EAB6, `cod-ellipsis` U+EA7C | `▾`, `▸`, `…` |
+| Explorer git state (change 113, `Icon::Git`): changed, renamed, added and untracked, deleted, conflicted | `cod-diff_modified` U+EADE, `cod-diff_renamed` U+EAE0, `cod-diff_added` U+EADC, `cod-diff_removed` U+EADF, `cod-warning` U+EA6C, in the state's color | `M`, `R`, `A` and `?`, `D`, `U` |
 
 Every icon takes one cell (the text system scales the icon face to the
 cell width), so the gutter's sign cell and the char-counted widths of

@@ -1393,8 +1393,9 @@ do nothing.
   `Mark`, `Dir` (`explorer-dir`), and since change 067 `Added`
   (`diff-added`), `Changed` (`diff-changed`) and `Deleted`
   (`diff-deleted`), and since change 079 `Kind { kind, dim }` (a symbol
-  kind's icon or tag), `Fold { open }`, `Folded` and `Struck`
-  ([ui.md](ui.md#picker)). Since change 082 a cell also has `hits`,
+  kind's icon or tag), `Fold { open }`, `Folded` and `Struck`, and
+  since change 113 `Git(GitMark)` (an explorer entry's git icon or
+  letter) ([ui.md](ui.md#picker)). Since change 082 a cell also has `hits`,
   char ranges drawn in `picker-match` whatever the query (grep's
   matched range), empty for every other kind. Each kind has fixed columns (`PickerKind::columns()`, `Column
   { max, cut, fill, align, inline, name }`, `name` since change 082 for
@@ -1866,10 +1867,32 @@ being a picker kind.
   (`natural_cmp`: digit runs as numbers, `a2` before `a10`, case
   folded). Cells `EXPLORER_COLUMNS`: `▸` on a directory
   (`CellStyle::Dir`), the name (directories in `explorer-dir`), `→
-  target` dimmed for a symlink, `●` open or `●+` modified, `E<n>`
-  `W<n>` diagnostics. On a directory the marks are rolled up from the
-  open documents below it, computed once per listing. No git column
-  until change [056](../plans/changes/056-git-backend.md) lands.
+  target` dimmed for a symlink, the git state, `●` open or `●+`
+  modified, `E<n>` `W<n>` diagnostics. On a directory the marks are
+  rolled up from the open documents below it, computed once per
+  listing.
+- Git state (change [113](../plans/changes/113-explorer-git-status.md),
+  `explorer_git.rs`): `Request::ExplorerGitStatus { explorer,
+  generation, dir }` reads `git status` of the repository holding the
+  directory; `Editor::explorer_git_status` takes the answer (the
+  repository and its status, `None` outside one or when the read
+  failed) unless the explorer closed or a newer read was asked, and
+  fills the rows' git cells in place, selection, scroll and filter
+  kept. Rows are listed at once without marks. `GitMarks` holds a
+  `GitMark` per path: a file's own (conflicted → `Conflict`,
+  untracked → `Untracked`, a `D` on either side → `Deleted`, index `A`
+  → `Added`, `R` or `C` → `Renamed`, else `Changed`), a directory the
+  strongest of the files under it (conflict > deleted > changed =
+  renamed > added > untracked, a rename counting as a change), deleted
+  files included. The name takes the state's style (`Changed`,
+  `Added`, `Dim`, `Deleted`). Read again on opening, on a move to a
+  directory outside the repository shown (or with none shown; the old
+  marks dropped), after an explorer file operation, after a save in
+  the repository, on focus gained and on a change in its git dir
+  (`refresh_explorer_git`; [git.md](git.md#watcher)). No repository, a
+  missing `git` or a failed read show no marks and no message. Out of
+  scope: rows for deleted files, nested repositories and submodules,
+  an ignored mark, staged versus unstaged.
 - Listings are tagged with a generation; an older one is dropped. A
   listing asked again (`refresh_explorer`: window focus, a save into
   the directory, `.`) keeps the rows until its first answer, then the

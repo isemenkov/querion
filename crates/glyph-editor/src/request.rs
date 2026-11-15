@@ -178,6 +178,14 @@ pub enum Request {
         at: StatusAt,
         glob: Option<String>,
     },
+    /// `git status` of the repository holding `dir` for the explorer
+    /// `explorer`; the answer goes to `Editor::explorer_git_status` with
+    /// `explorer` and `generation`.
+    ExplorerGitStatus {
+        explorer: PickerId,
+        generation: u64,
+        dir: PathBuf,
+    },
     /// Stage, or unstage, `files` of `repo`, one call for those without
     /// a text; `head` is whether `HEAD` names a commit. The open bases are
     /// read again and the outcome goes to `Editor::git_files_staged`.

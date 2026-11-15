@@ -978,8 +978,14 @@ impl App {
     /// A git dir changed; the git log reads its refs again when it is its
     /// repository's.
     fn watched(&mut self, changed: Changed<PathBuf>) {
-        if self.git.watched(&mut self.editor, &self.workers, changed) {
+        let touched = self.git.watched(&mut self.editor, &self.workers, changed);
+        if touched.log {
             self.editor.refresh_git_log();
+        }
+        if touched.explorer {
+            self.editor.refresh_explorer_git();
+        }
+        if touched.log || touched.explorer {
             self.requests();
         }
     }
@@ -1892,7 +1898,9 @@ impl App {
                 | Request::GitWriteIndex { .. }) => {
                     self.git.request(&self.workers, request);
                 }
-                request @ (Request::GitStatus { .. } | Request::GitStageFiles { .. }) => {
+                request @ (Request::GitStatus { .. }
+                | Request::ExplorerGitStatus { .. }
+                | Request::GitStageFiles { .. }) => {
                     self.git_status.request(&self.workers, request);
                 }
                 request @ (Request::GitCommitMessage { .. } | Request::GitCommit { .. }) => {
@@ -1943,6 +1951,8 @@ impl App {
                 }
             }
         }
+        self.git
+            .watch_explorer(&self.workers, self.editor.explorer_repo());
     }
 
     /// Starts the worker job a request asks for, or queues it behind the
@@ -2912,6 +2922,7 @@ impl ApplicationHandler<Wake> for App {
                     self.git.refresh_all(&mut self.editor, &self.workers);
                     self.editor.refresh_git_log();
                     self.editor.refresh_explorer();
+                    self.editor.refresh_explorer_git();
                     self.requests();
                 }
             }

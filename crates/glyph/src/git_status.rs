@@ -1,14 +1,15 @@
-//! The git status picker's jobs: reading the repository's status and
-//! staging or unstaging files, one write at a time.
+//! The git status picker's jobs: reading the repository's status,
+//! for the picker and for the explorer's marks, and staging or
+//! unstaging files, one write at a time.
 
 use std::collections::VecDeque;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use glyph_editor::{Editor, Repo, Request, StageFile, StageOutcome, StatusAt};
+use glyph_editor::{Editor, PickerId, Repo, Request, StageFile, StageOutcome, StatusAt};
 use glyph_git::{ADD_ARGS, REMOVE_CACHED_ARGS, RESTORE_ARGS, Status};
-use log::warn;
+use log::{debug, warn};
 
 use crate::git::{GitError, MAX_ANSWER, RunError, Runner, discover, discover_in, message};
 use crate::workers::Workers;
@@ -25,6 +26,18 @@ pub(crate) enum StatusDone {
         resolve: Option<String>,
         outcome: StageOutcome,
     },
+    Explorer {
+        read: ExplorerRead,
+        result: Result<Option<(Repo, Status)>, String>,
+    },
+}
+
+/// A status read for the explorer's marks.
+#[derive(Debug, Clone)]
+pub(crate) struct ExplorerRead {
+    explorer: PickerId,
+    generation: u64,
+    dir: PathBuf,
 }
 
 /// A stage or unstage waiting for the running one.
@@ -42,6 +55,9 @@ pub(crate) struct StatusJobs {
     runner: Runner,
     writing: bool,
     queue: VecDeque<StageJob>,
+    /// Whether an explorer read runs, and the newest one waiting for it.
+    exploring: bool,
+    explore_next: Option<ExplorerRead>,
 }
 
 impl StatusJobs {
@@ -50,6 +66,8 @@ impl StatusJobs {
             runner,
             writing: false,
             queue: VecDeque::new(),
+            exploring: false,
+            explore_next: None,
         }
     }
 
@@ -57,7 +75,8 @@ impl StatusJobs {
         &self.runner
     }
 
-    /// `GitStatus` and `GitStageFiles`; others are ignored.
+    /// `GitStatus`, `ExplorerGitStatus` and `GitStageFiles`; others are
+    /// ignored.
     pub(crate) fn request<T>(&mut self, workers: &Workers<T>, request: Request)
     where
         T: From<StatusDone> + Send + 'static,
@@ -98,7 +117,54 @@ impl StatusJobs {
                 });
                 self.start(workers);
             }
+            Request::ExplorerGitStatus {
+                explorer,
+                generation,
+                dir,
+            } => {
+                self.explore_next = Some(ExplorerRead {
+                    explorer,
+                    generation,
+                    dir,
+                });
+                self.explore(workers);
+            }
             _ => {}
+        }
+    }
+
+    /// Starts the waiting explorer read unless one runs.
+    fn explore<T>(&mut self, workers: &Workers<T>)
+    where
+        T: From<StatusDone> + Send + 'static,
+    {
+        if self.exploring {
+            return;
+        }
+        let Some(read) = self.explore_next.take() else {
+            return;
+        };
+        let runner = self.runner.clone();
+        let panicked = read.clone();
+        let started = workers.blocking(
+            move || {
+                let at = StatusAt {
+                    path: None,
+                    dir: read.dir.clone(),
+                };
+                let result = read_status(&runner, &at, None).map_err(|err| message(&err));
+                T::from(StatusDone::Explorer { read, result })
+            },
+            move |message| {
+                T::from(StatusDone::Explorer {
+                    read: panicked,
+                    result: Err(message),
+                })
+            },
+        );
+        match started {
+            Ok(()) => self.exploring = true,
+            Err(message) => warn!("{message}"),
         }
     }
 
@@ -165,6 +231,23 @@ impl StatusJobs {
                 self.writing = false;
                 self.start(workers);
                 true
+            }
+            StatusDone::Explorer { read, result } => {
+                self.exploring = false;
+                self.explore(workers);
+                let status = match result {
+                    Ok(Some(found)) => Some(found),
+                    Ok(None) => {
+                        debug!("explorer: no git repository at {}", read.dir.display());
+                        None
+                    }
+                    Err(why) => {
+                        debug!("explorer: cannot read the git status: {why}");
+                        None
+                    }
+                };
+                editor.explorer_git_status(read.explorer, read.generation, status);
+                false
             }
         }
     }
@@ -433,6 +516,39 @@ mod tests {
             dir: outside.path().to_path_buf(),
         };
         assert_eq!(read_status(&runner(), &at, None), Ok(None));
+    }
+
+    #[test]
+    fn a_directory_inside_the_repository_reads_its_whole_status() {
+        let (_dir, root) = repo_dir("git-status-explorer");
+        write(&root.join("sub/kept.txt"), "kept\n");
+        write(&root.join("sub/gone.txt"), "gone\n");
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-qm", "sub"]);
+        write(&root.join("sub/kept.txt"), "changed\n");
+        fs::remove_file(root.join("sub/gone.txt")).unwrap_or_else(|err| panic!("{err}"));
+        write(&root.join("sub/staged.txt"), "staged\n");
+        git(&root, &["add", "sub/staged.txt"]);
+        write(&root.join("sub/deep/new.txt"), "new\n");
+        let at = StatusAt {
+            path: None,
+            dir: root.join("sub/deep"),
+        };
+        let (repo, status) = read_status(&runner(), &at, None)
+            .unwrap_or_else(|err| panic!("{err:?}"))
+            .unwrap_or_else(|| panic!("no repository"));
+        assert_eq!(repo.root, root);
+        let mut listed = short(&status);
+        listed.sort();
+        assert_eq!(
+            listed,
+            [
+                ".D sub/gone.txt",
+                ".M sub/kept.txt",
+                "?? sub/deep/new.txt",
+                "A. sub/staged.txt"
+            ]
+        );
     }
 
     #[test]

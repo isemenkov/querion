@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.32] - 2026-11-15 (untagged)
+
+### Added
+
+- The file explorer shows each file's and directory's git state,
+  opened or not: an icon (or with `icons = false` a letter: `M`
+  changed, `R` renamed, `A` added, `?` untracked, `D` deleted, `U`
+  conflicted) after the name, which takes the state's color. A
+  directory shows the strongest state of the files under it. The
+  marks follow saves, file operations, focus and git commands.
+
 ## [0.5.31] - 2026-11-15 (untagged)
 
 ### Added

@@ -141,3 +141,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [110](plans/changes/110-outline-centered-picker.md) | Outline (`exp_symbols`) as a centered picker with a preview pane instead of the right-docked box with live follow (experiment) | done | 0.5.29 (untagged) |
 | [111](plans/changes/111-preview-kinds-doc.md) | Preview docs name every picker kind without previews: branches and tags, remotes too (docs) | done | — |
 | [112](plans/changes/112-git-explorer-symbols-core.md) | Explorer, git, git diff, git log and symbols as core features: no experiments, core command names, default keys | done | 0.5.31 (untagged) |
+| [113](plans/changes/113-explorer-git-status.md) | Git status in the explorer: an icon or letter per file and directory, opened or not | done | 0.5.32 (untagged) |
