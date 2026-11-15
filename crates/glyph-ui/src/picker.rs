@@ -10,7 +10,7 @@ use glyph_editor::picker::{Align, GAP, layout};
 use glyph_editor::symbols::kind_capture;
 use glyph_editor::{
     Cell, CellChar, CellStyle, Column, Cut, DiffLine, Editor, Explorer, ExplorerMode, Item,
-    Picker as Open, PickerKind, PreviewBody, PreviewPane, diff_line,
+    Picker as Open, PreviewBody, PreviewPane, diff_line,
 };
 use glyph_render::{ColorSpan, Layer, Rect, Rgba, TextRun, TextSystem};
 
@@ -36,13 +36,6 @@ const SEPARATOR: f32 = 1.0;
 const NUMBER_CELLS: usize = 3;
 const FILTER: &str = "/ ";
 const PATH_SEPARATOR: &str = " › ";
-/// The docked outline box's share of the fill area's width, and its
-/// least and most cells.
-const DOCK_SHARE: f32 = 0.4;
-const DOCK_MIN_CELLS: f32 = 48.0;
-const DOCK_MAX_CELLS: f32 = 90.0;
-/// Under this many cells of fill area the docked box takes all of it.
-const DOCK_FULL_BELOW: f32 = 96.0;
 /// A strike line's thickness and its height in the row, from the top.
 const STRIKE: f32 = 1.0;
 const STRIKE_AT: f32 = 0.55;
@@ -170,27 +163,8 @@ impl Picker {
         Self
     }
 
-    /// The box inside the fill area: centered, or `docked` at its right
-    /// as tall as the area but a cell above and below, 40 % of its width
-    /// within 48 to 90 cells, all of it under 96 cells.
-    fn frame_box(area: Rect, frame: &Frame<'_>, docked: bool) -> Rect {
-        if docked {
-            let cell = frame.cell_width;
-            let width = if area.width < DOCK_FULL_BELOW * cell {
-                area.width
-            } else {
-                (area.width * DOCK_SHARE)
-                    .clamp(DOCK_MIN_CELLS * cell, DOCK_MAX_CELLS * cell)
-                    .min(area.width)
-            };
-            let height = (area.height - 2.0 * frame.line_height).max(0.0);
-            return Rect::new(
-                area.x + area.width - width,
-                area.y + frame.line_height.min(area.height / 2.0),
-                width,
-                height,
-            );
-        }
+    /// The box centered in the fill area.
+    fn frame_box(area: Rect, frame: &Frame<'_>) -> Rect {
         let width = (area.width * WIDTH_SHARE).min(MAX_CELLS * frame.cell_width);
         let height = area.height * HEIGHT_SHARE;
         Rect::new(
@@ -228,20 +202,14 @@ impl Picker {
     /// The parts of the box; the preview shows when `preview` and the box
     /// is wide enough.
     #[allow(clippy::cast_precision_loss)]
-    fn geometry(area: Rect, frame: &Frame<'_>, preview: bool, docked: bool) -> Geometry {
-        Self::geometry_with(area, frame, preview, frame.options.picker_hints, docked)
+    fn geometry(area: Rect, frame: &Frame<'_>, preview: bool) -> Geometry {
+        Self::geometry_with(area, frame, preview, frame.options.picker_hints)
     }
 
     /// As `geometry`, with the hint row shown when `hints`.
     #[allow(clippy::cast_precision_loss)]
-    fn geometry_with(
-        area: Rect,
-        frame: &Frame<'_>,
-        preview: bool,
-        hints: bool,
-        docked: bool,
-    ) -> Geometry {
-        let frame_box = Self::frame_box(area, frame, docked);
+    fn geometry_with(area: Rect, frame: &Frame<'_>, preview: bool, hints: bool) -> Geometry {
+        let frame_box = Self::frame_box(area, frame);
         let rows = Self::rows(frame_box, frame.line_height, hints);
         let top = frame_box.y + PADDING.1 + frame.line_height;
         let height = rows as f32 * frame.line_height;
@@ -305,13 +273,7 @@ impl Picker {
 
     fn geometry_for(editor: &Editor, area: Rect, frame: &Frame<'_>) -> Geometry {
         let hints = frame.options.picker_hints || editor.file_question().is_some();
-        Self::geometry_with(
-            area,
-            frame,
-            editor.picker_shows_preview(),
-            hints,
-            docked(editor),
-        )
+        Self::geometry_with(area, frame, editor.picker_shows_preview(), hints)
     }
 
     /// The query's caret bar, before clipping.
@@ -321,7 +283,7 @@ impl Picker {
         frame: &Frame<'_>,
         shaped: &Shaped<'_>,
     ) -> Option<Rect> {
-        let frame_box = Self::frame_box(area, frame, docked(editor));
+        let frame_box = Self::frame_box(area, frame);
         let (line, chars, row) = match Shown::of(editor)? {
             Shown::Picker(picker) => (0, PROMPT.chars().count() + picker.cursor(), 0.0),
             Shown::Explorer(explorer) if explorer.mode() == ExplorerMode::Filter => (
@@ -504,14 +466,6 @@ impl Picker {
     }
 }
 
-/// Whether the picker box docks at the right: the outline's, so the
-/// code it shows stays in sight.
-fn docked(editor: &Editor) -> bool {
-    editor
-        .picker()
-        .is_some_and(|picker| matches!(picker.kind(), PickerKind::Symbols { .. }))
-}
-
 /// The cells of the preview's line numbers up to `end`.
 fn number_cells(end: usize) -> usize {
     (end.max(1).ilog10() as usize + 1).max(NUMBER_CELLS)
@@ -549,13 +503,8 @@ impl Component for Picker {
         })
     }
 
-    fn picker_rows(
-        &self,
-        editor: &Editor,
-        area: Rect,
-        frame: &Frame<'_>,
-    ) -> Option<(usize, Option<usize>)> {
-        let geometry = Self::geometry(area, frame, true, docked(editor));
+    fn picker_rows(&self, area: Rect, frame: &Frame<'_>) -> Option<(usize, Option<usize>)> {
+        let geometry = Self::geometry(area, frame, true);
         Some((
             geometry.rows,
             geometry.preview.map(|_| geometry.rows.saturating_sub(1)),
@@ -828,7 +777,7 @@ impl Component for Picker {
         frame: &Frame<'_>,
         shaped: &Shaped<'_>,
     ) -> Option<Rect> {
-        let frame_box = Self::frame_box(area, frame, docked(editor));
+        let frame_box = Self::frame_box(area, frame);
         if is_empty(frame_box) {
             return None;
         }
@@ -1211,7 +1160,7 @@ pub(crate) fn cut_right(text: &str, cells: usize) -> (String, usize) {
 
 #[cfg(test)]
 mod tests {
-    use glyph_editor::Target;
+    use glyph_editor::{PickerKind, Target};
 
     use super::*;
     use crate::theme::Theme;
@@ -1232,21 +1181,39 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_outline_box_docks_at_the_right() {
+    fn box_of(command: &str) -> Geometry {
         let theme = Theme::default();
         let frame = frame(&theme, true);
-        let wide = Picker::frame_box(Rect::new(0.0, 0.0, 1600.0, 800.0), &frame, true);
-        assert_eq!(wide, Rect::new(960.0, 20.0, 640.0, 760.0));
-        let huge = Picker::frame_box(Rect::new(0.0, 0.0, 3000.0, 800.0), &frame, true);
-        assert_eq!(huge.width, 900.0);
-        assert_eq!(huge.x, 2100.0);
-        let small = Picker::frame_box(Rect::new(0.0, 0.0, 1000.0, 800.0), &frame, true);
-        assert_eq!(small.width, 480.0);
-        let narrow = Picker::frame_box(Rect::new(10.0, 0.0, 950.0, 800.0), &frame, true);
-        assert_eq!(narrow, Rect::new(10.0, 20.0, 950.0, 760.0));
-        let centered = Picker::frame_box(Rect::new(0.0, 0.0, 1600.0, 800.0), &frame, false);
-        assert_eq!(centered.width, 1200.0);
+        let mut editor = Editor::with_builtin_commands();
+        let mut experiments = glyph_config::Experiments::default();
+        assert!(experiments.set("symbols", true));
+        editor.set_experiments(experiments);
+        let doc = editor.open_document(
+            glyph_core::Rope::from_str("fn main() {}\n"),
+            Some(std::path::PathBuf::from("/w/a.rs")),
+        );
+        assert!(editor.show_document(doc).is_ok());
+        let invocation = glyph_editor::Invocation {
+            count: None,
+            register: None,
+            char: None,
+            second_char: None,
+            now: std::time::Instant::now(),
+        };
+        assert!(editor.run(command, invocation).is_ok());
+        assert!(editor.picker().is_some(), "{command} opened no picker");
+        Picker::geometry_for(&editor, Rect::new(0.0, 0.0, 1600.0, 800.0), &frame)
+    }
+
+    #[test]
+    fn the_outline_box_is_the_centered_box_with_a_preview() {
+        let outline = box_of("exp_symbols");
+        let buffers = box_of("buffer_picker");
+        assert_eq!(outline.frame_box, buffers.frame_box);
+        assert_eq!(outline.frame_box, Rect::new(200.0, 120.0, 1200.0, 560.0));
+        assert_eq!(outline.list, buffers.list);
+        assert!(outline.preview.is_some());
+        assert_eq!(outline.preview, buffers.preview);
     }
 
     fn outline_item(name: CellStyle, kind: CellStyle, folded: &str) -> Item {

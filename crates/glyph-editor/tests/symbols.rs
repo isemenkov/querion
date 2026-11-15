@@ -8,8 +8,8 @@ use glyph_core::position::Encoding;
 use glyph_core::{ChangeSet, Edit, Rope, Selection, Transaction};
 use glyph_editor::symbols::{SymbolNode, SymbolSource, WORKSPACE_PAUSE, WorkspaceSymbolRow};
 use glyph_editor::{
-    DocumentId, Editor, EditorError, KeyPress, Keymap, Location, Mode, PickerKind, Request,
-    ServerFeatures, Where,
+    DocumentId, Editor, EditorError, KeyPress, Keymap, Location, Mode, PickerKind, PreviewBody,
+    Request, ServerFeatures, Where,
 };
 
 use crate::common::parse_trees;
@@ -369,20 +369,37 @@ fn answers_for_a_closed_outline_or_an_older_text_are_dropped() {
 }
 
 #[test]
-fn the_view_follows_the_selection_without_jumps_and_esc_puts_it_back() {
-    let (mut editor, _) = editor(0);
+fn moving_leaves_the_view_alone_and_the_preview_shows_the_symbol() {
+    let (mut editor, doc) = editor(0);
     let before = primary(&editor);
     let jumps = editor.focused_view().jumps().entries().len();
     keys(&mut editor, "space s");
     let request = symbol_request(&mut editor);
     answer_syntax(&mut editor, request);
     keys(&mut editor, "C-p");
+    editor.take_requests();
     assert_eq!(selected_name(&editor).as_deref(), Some("main"));
-    let main = at(&source(), "main", 0);
-    assert_eq!(primary(&editor), (main, main + 4));
-    let line = 71;
-    assert_eq!(editor.focused_view().top(), line - 10);
+    assert_eq!(primary(&editor), before);
+    assert_eq!(editor.focused_view().top(), 0);
     assert_eq!(editor.focused_view().jumps().entries().len(), jumps);
+    assert!(editor.picker_shows_preview());
+    let pane = editor
+        .picker_preview()
+        .unwrap_or_else(|| panic!("no preview"));
+    assert_eq!(pane.title, "a.rs:72");
+    let main = at(&source(), "main", 0);
+    let PreviewBody::Text {
+        text, line, range, ..
+    } = pane.body
+    else {
+        panic!("no text preview");
+    };
+    assert_eq!(
+        Some(text),
+        editor.document(doc).ok().map(glyph_editor::Document::text)
+    );
+    assert_eq!(line, 71);
+    assert_eq!(range, Some(main..main + 4));
     keys(&mut editor, "esc");
     assert!(editor.picker().is_none());
     assert_eq!(primary(&editor), before);
@@ -391,7 +408,21 @@ fn the_view_follows_the_selection_without_jumps_and_esc_puts_it_back() {
 }
 
 #[test]
-fn ret_keeps_the_place_and_pushes_one_jump_back() {
+fn a_p_turns_the_outlines_preview_off_and_on() {
+    let (mut editor, _) = editor(0);
+    keys(&mut editor, "space s");
+    let request = symbol_request(&mut editor);
+    answer_syntax(&mut editor, request);
+    keys(&mut editor, "A-p");
+    assert!(!editor.picker_shows_preview());
+    assert!(editor.picker_preview().is_none());
+    keys(&mut editor, "A-p");
+    assert!(editor.picker_shows_preview());
+    assert!(editor.picker_preview().is_some());
+}
+
+#[test]
+fn ret_selects_the_symbol_and_pushes_one_jump_back() {
     let (mut editor, _) = editor(0);
     let before = primary(&editor);
     let jumps = editor.focused_view().jumps().entries().len();
@@ -481,7 +512,11 @@ fn a_change_while_open_asks_again_and_keeps_the_selection() {
     assert!(answer_syntax(&mut editor, request));
     assert_eq!(selected_name(&editor).as_deref(), Some("new"));
     let new = at(&source(), "new", 0) + "// top\n".len();
-    assert_eq!(primary(&editor), (new, new + 3));
+    let range = editor.picker_preview().and_then(|pane| match pane.body {
+        PreviewBody::Text { range, .. } => range,
+        _ => None,
+    });
+    assert_eq!(range, Some(new..new + 3));
 }
 
 #[test]
@@ -491,7 +526,7 @@ fn select_mode_keeps_the_symbols_name_selected() {
     keys(&mut editor, "space s");
     let request = symbol_request(&mut editor);
     answer_syntax(&mut editor, request);
-    keys(&mut editor, "C-p");
+    keys(&mut editor, "C-p ret");
     let main = at(&source(), "main", 0);
     assert_eq!(primary(&editor), (main, main + 4));
 }

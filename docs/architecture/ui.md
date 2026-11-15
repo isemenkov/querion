@@ -484,14 +484,13 @@ status text color), fold marker, icon and name inline, then the folded
 mark, the detail (status text color, fill, cut at the right) and the
 one-based line (status text color, right-aligned); a context row's
 icon and name are dim. Its count reads `[no kind <tag> · ]<matched>/
-<symbols>[…] · lsp` (or `syntax`). The outline's box docks at the
-right of the fill area instead (the code the view shows stays in
-sight): a cell below its top and above its bottom, 40 % of its width
-within 48 to 90 cells, all of it when the area is under 96 cells; it
-has no preview pane. The workspace symbol rows are the icon and name
-inline, the container (fill, status text color) and `<path>:<line>`
-(right-aligned, cut at the left), in the centered box with its
-preview.
+<symbols>[…] · lsp` (or `syntax`). The outline is drawn in the
+centered box with its preview pane, as every picker (change
+[110](../plans/changes/110-outline-centered-picker.md); 079 docked it
+at the right without a preview). The workspace symbol rows are the
+icon and name inline, the container (fill, status text color) and
+`<path>:<line>` (right-aligned, cut at the left), in the centered box
+with its preview.
 
 The same component draws the explorer (change
 [073](../plans/changes/073-file-explorer.md),

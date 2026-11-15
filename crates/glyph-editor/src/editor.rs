@@ -85,8 +85,7 @@ enum Held {
     Text(String, Instant),
 }
 
-/// The focused view as a pattern prompt or the symbol outline found
-/// it, restored on `esc`.
+/// The focused view as a pattern prompt found it, restored on `esc`.
 #[derive(Debug)]
 struct Preview {
     view: ViewId,
@@ -1466,20 +1465,6 @@ impl Editor {
         });
     }
 
-    /// Forgets the kept place, the view staying where it is; the place as
-    /// a spot of its view.
-    pub(crate) fn keep_preview(&mut self) -> Option<(ViewId, Spot)> {
-        let preview = self.preview.take()?;
-        let view = self.views.get(&preview.view)?;
-        Some((
-            preview.view,
-            Spot {
-                at: Where::Open(view.document),
-                selection: preview.selection,
-            },
-        ))
-    }
-
     /// Puts the selection and top line the pattern prompt found back, if
     /// the text and the mode did not change since.
     pub(crate) fn end_preview(&mut self) {
@@ -2260,7 +2245,6 @@ impl Editor {
             self.close_popups();
             let result = self.picker_key(press, now);
             self.note_workspace_query(now);
-            self.follow_outline();
             return result;
         }
         if self.explorer.is_some() {
@@ -3112,7 +3096,6 @@ impl Editor {
         self.sync_conflicts();
         self.queue_find_all();
         self.queue_outline();
-        self.follow_outline();
         self.queue_ranking();
         self.queue_explorer_ranking();
         self.note_visit();

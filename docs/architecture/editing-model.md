@@ -1538,14 +1538,15 @@ do nothing.
     symbol with children, `A-L` unfolds all; nothing while the query is
     not empty. Folds are kept per document by name path while Glyph
     runs, so a refresh and the next opening keep them.
-  - **Follow**: while the outline is open the focused view shows the
-    selected symbol: its name selected (fitted to the mode as
-    `go_to_spot` does), the symbol's first line a third from the top;
-    no jump is pushed. Opening keeps the view's selection and top line
-    (the pattern prompt's saved place, `save_place`); `esc` / `C-c` put
-    them back unless the text or the mode changed; `ret` keeps the
-    place and pushes one jump from where the outline opened, so `C-o`
-    returns there; `C-v` / `C-s` put the view back, then open the
+  - **Preview** (change
+    [110](../plans/changes/110-outline-centered-picker.md), in place
+    of 079's live follow): moving through the outline leaves the
+    focused view, its selection and top line alone; the preview pane
+    shows the document at the selected symbol's name line with its
+    name range marked (`Target::Symbol` previews as its spot). `ret`
+    goes to the symbol as `ret` on any spot: one jump pushed from the
+    cursor, the name selected fitted to the mode, so `C-o` returns;
+    `esc` / `C-c` have nothing to put back; `C-v` / `C-s` open the
     symbol in a new split.
   - **Refresh**: when the document's version changes while the outline
     is open the symbols are asked again; the selection stays on the
@@ -1613,7 +1614,7 @@ do nothing.
 | Locations | go to | go to in splits (many) | — |
 | Code actions | apply | — | — |
 | Changed files | open (many) | open in splits (many) | `A-s` stage, `A-u` unstage (many) |
-| Symbols | keep the place the view shows | put the view back, go to in a split | `A-h` / `A-l` fold / unfold, `A-H` / `A-L` all (kind keys, not actions) |
+| Symbols | go to | go to in a split | `A-h` / `A-l` fold / unfold, `A-H` / `A-L` all (kind keys, not actions) |
 | Workspace symbols | go to | go to in a split | — |
 
   With several rows `ret` opens the selected one when marked (else the
@@ -1701,7 +1702,7 @@ do nothing.
 | `down` / `C-n`, `up` / `C-p` | Next / previous row, wrapping |
 | `tab` / `S-tab` | **Breaking** (change 081): mark and move down / up; move only in kinds without marks |
 | `A-a` | Mark every row shown, or unmark them all |
-| `A-p` | Preview on / off for the run; nothing in the outline |
+| `A-p` | Preview on / off for the run |
 | `A-h` `A-l`, `A-H` `A-L` | Outline only: fold / unfold the selected symbol, fold / unfold all |
 | `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview by a line, by its height |
 | `C-up` / `C-down` | Older / newer query of the kind's history |

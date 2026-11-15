@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.29] - 2026-11-15 (untagged)
+
+### Changed
+
+- **Experimental:** `exp_symbols` opens the outline in the centered
+  picker box with a preview pane of the selected symbol, as the other
+  pickers; `A-p` toggles it. Moving through the list no longer moves
+  the view behind; `ret` goes to the symbol with one jump back.
+
 ## [0.5.28] - 2026-11-15 (untagged)
 
 ### Added

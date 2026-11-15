@@ -985,7 +985,6 @@ impl Picker {
             return result;
         }
         match key.code {
-            KeyCode::Char('p') if alt && self.outline.is_some() => {}
             KeyCode::Char('p') if alt => return KeyResult::TogglePreview,
             KeyCode::Up if shift => return KeyResult::PreviewLines(-1),
             KeyCode::Down if shift => return KeyResult::PreviewLines(1),

@@ -138,3 +138,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [107](plans/changes/107-minor-dependency-updates.md) | Semver-compatible dependency updates: `wgpu` 30.0.2 fixes, `toml`, `toml_edit`, `trash`, `tree-sitter` (dependency bump) | landed | 0.5.20 (untagged) |
 | [108](plans/changes/108-similar-3.md) | `similar` 3: faster diff of formatting results, changed words measured (dependency bump) | landed | 0.5.21 (untagged) |
 | [109](plans/changes/109-kept-line-buffers.md) | Shaped lines kept in their own buffers: `prepare` borrows them instead of moving every visible line each frame (fix) | done | 0.5.27 (untagged) |
+| [110](plans/changes/110-outline-centered-picker.md) | Outline (`exp_symbols`) as a centered picker with a preview pane instead of the right-docked box with live follow (experiment) | done | 0.5.29 (untagged) |

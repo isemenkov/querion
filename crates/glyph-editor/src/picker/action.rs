@@ -202,11 +202,7 @@ impl PickerKind {
     pub const fn previews(&self) -> bool {
         !matches!(
             self,
-            Self::Projects
-                | Self::CodeActions
-                | Self::Refs { .. }
-                | Self::Remotes { .. }
-                | Self::Symbols { .. }
+            Self::Projects | Self::CodeActions | Self::Refs { .. } | Self::Remotes { .. }
         )
     }
 
@@ -385,7 +381,7 @@ mod tests {
         assert_eq!(
             previews,
             [
-                true, true, true, true, true, false, true, false, false, false, false, true, false,
+                true, true, true, true, true, false, true, false, false, false, false, true, true,
                 true
             ]
         );
@@ -409,7 +405,7 @@ mod tests {
                 "ret show",
                 "ret switch",
                 "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-p preview",
-                "ret go to  C-v/C-s split  A-h/A-l fold  A-H/A-L all",
+                "ret go to  C-v/C-s split  A-h/A-l fold  A-H/A-L all  A-p preview",
                 "ret go to  C-v/C-s split  A-p preview",
             ]
         );

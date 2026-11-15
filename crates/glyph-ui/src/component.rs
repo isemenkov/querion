@@ -132,12 +132,7 @@ pub trait Component: fmt::Debug {
     /// How many picker rows fit `area` and the preview pane's rows when
     /// the box has room for it, for `Editor::set_picker_room`, if this
     /// component draws the picker.
-    fn picker_rows(
-        &self,
-        _editor: &Editor,
-        _area: Rect,
-        _frame: &Frame<'_>,
-    ) -> Option<(usize, Option<usize>)> {
+    fn picker_rows(&self, _area: Rect, _frame: &Frame<'_>) -> Option<(usize, Option<usize>)> {
         None
     }
 

@@ -1,9 +1,9 @@
 //! The symbol outline of the focused document and the search of the
 //! workspace's symbols. The outline's symbols come from the document's
 //! language server, or else from its Tree-sitter tree; they show as a
-//! tree with guides, folds and a kind filter, and the view behind
-//! follows the selected row. The workspace search asks the server again
-//! for every query.
+//! tree with guides, folds and a kind filter, and the preview pane shows
+//! the selected symbol. The workspace search asks the server again for
+//! every query.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -21,7 +21,7 @@ use crate::jump::{Spot, Where};
 use crate::mode::Mode;
 use crate::navigate::Location;
 use crate::picker::{Cell, CellChar, CellStyle, Item, Items, Picker, PickerId, PickerKind, Target};
-use crate::request::{Place, Request};
+use crate::request::Request;
 
 /// The chars of a detail kept at most.
 pub const DETAIL_CHARS: usize = glyph_syntax::DETAIL_CHARS;
@@ -264,6 +264,7 @@ impl Outline {
         self.unknown.as_deref()
     }
 
+    #[cfg(test)]
     pub(crate) fn symbol(&self, n: usize) -> Option<&Symbol> {
         self.symbols.get(n)
     }
@@ -762,9 +763,6 @@ pub(crate) struct SymbolState {
     outline: Option<OutlineAsk>,
     /// The folds of each document's outline, by name path.
     folds: BTreeMap<DocumentId, BTreeSet<Vec<String>>>,
-    /// The symbol the view was moved to last: its picker, its index and
-    /// the outline's version.
-    followed: Option<(PickerId, usize, u64)>,
     /// The name path to select once the symbols land.
     select: Option<Vec<String>>,
     workspace: Option<WorkspaceAsk>,
@@ -805,9 +803,7 @@ impl Editor {
         if let Some(open) = &mut self.picker {
             open.set_query(query, cursor);
         }
-        self.save_place();
         self.pickers.symbols.select = select;
-        self.pickers.symbols.followed = None;
         self.ask_outline(picker, document, lsp);
     }
 
@@ -997,81 +993,8 @@ impl Editor {
         self.ask_outline(id, document, lsp);
     }
 
-    /// Shows the outline's selected symbol in the focused view: its name
-    /// selected, fitted to the mode, its first line a third from the top.
-    /// No jump is pushed.
-    pub(crate) fn follow_outline(&mut self) {
-        let Some(picker) = &self.picker else {
-            return;
-        };
-        let Some(outline) = picker.outline() else {
-            return;
-        };
-        let Some(n) = picker.selected_symbol() else {
-            return;
-        };
-        let key = (picker.id(), n, outline.version);
-        if self.pickers.symbols.followed == Some(key) {
-            return;
-        }
-        let Some(symbol) = outline.symbol(n) else {
-            return;
-        };
-        let (selection, start) = (symbol.selection, symbol.range.0);
-        let document = outline.document;
-        let view = self.focused;
-        let current = self
-            .documents
-            .get(&document)
-            .is_some_and(|doc| doc.version == outline.version);
-        if !current || self.focused_view().document != document {
-            return;
-        }
-        self.pickers.symbols.followed = Some(key);
-        self.land_spot(view, &Selection::single(selection.0, selection.1));
-        let Some(v) = self.views.get(&view) else {
-            return;
-        };
-        let text = self.documents[&document].rope.slice(..);
-        let lines = text.len_lines();
-        let line = text.char_to_line(start.min(text.len_chars()));
-        let row = v.rows.row_of(line, lines);
-        let top = v.rows.top_at(row.saturating_sub(v.height / 3), lines);
-        if let Some(v) = self.views.get_mut(&view) {
-            v.top = top;
-        }
-        self.scroll_to_cursor(view);
-    }
-
-    /// `ret` keeps the place the outline shows and pushes one jump from
-    /// where it was opened; a split puts the view back and opens the
-    /// symbol in the new split.
-    pub(crate) fn accept_symbol(&mut self, place: Place) -> Result<(), EditorError> {
-        let Some(spot) = self
-            .picker
-            .as_ref()
-            .and_then(|picker| match picker.target() {
-                Some(Target::Symbol { spot, .. }) => Some(spot.clone()),
-                _ => None,
-            })
-        else {
-            return Ok(());
-        };
-        if let Place::Split { .. } = place {
-            self.close_picker();
-            return self.open_spot(spot, place);
-        }
-        self.follow_outline();
-        let origin = self.keep_preview();
-        self.close_picker();
-        if let Some((view, origin)) = origin {
-            self.push_spot(view, origin);
-        }
-        Ok(())
-    }
-
-    /// What closing a picker does for the outline: its folds are kept,
-    /// the view goes back where it was. The selected symbol's name path.
+    /// What closing a picker does for the outline: its folds are kept.
+    /// The selected symbol's name path.
     pub(crate) fn close_outline(&mut self, picker: &Picker) -> Option<Vec<String>> {
         let outline = picker.outline()?;
         self.pickers
@@ -1079,8 +1002,6 @@ impl Editor {
             .folds
             .insert(outline.document, outline.folds().clone());
         self.pickers.symbols.outline = None;
-        self.pickers.symbols.followed = None;
-        self.end_preview();
         picker.selected_symbol().map(|n| outline.path(n))
     }
 

@@ -40,7 +40,7 @@ pub const EXPERIMENTS: &[Experiment] = &[
     },
     Experiment {
         name: "symbols",
-        about: "A symbol outline of the focused file that shows each symbol's code as you move, and a workspace symbol search.",
+        about: "A symbol outline of the focused file with a preview of each symbol's code, and a workspace symbol search.",
     },
 ];
 

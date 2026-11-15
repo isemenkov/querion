@@ -709,9 +709,6 @@ impl Editor {
         if let PickerKind::GitStatus { .. } = kind {
             return self.open_status_rows(targets, selected, place);
         }
-        if let PickerKind::Symbols { .. } = kind {
-            return self.accept_symbol(place);
-        }
         if let [target] = targets.as_slice() {
             return self.accept_target(&kind, target.clone(), place, now);
         }
@@ -1110,13 +1107,15 @@ impl Editor {
                 }),
             },
             Target::Document(id) => document(*id, None),
-            Target::Spot(spot) | Target::Mark { spot, .. } => match &spot.at {
-                Where::Open(id) => document(*id, Some(spot)),
-                Where::Closed { path, line, .. } => Some(Preview::File {
-                    path: path.clone(),
-                    line: *line,
-                }),
-            },
+            Target::Spot(spot) | Target::Mark { spot, .. } | Target::Symbol { spot, .. } => {
+                match &spot.at {
+                    Where::Open(id) => document(*id, Some(spot)),
+                    Where::Closed { path, line, .. } => Some(Preview::File {
+                        path: path.clone(),
+                        line: *line,
+                    }),
+                }
+            }
             Target::Command(entry) => {
                 let title = self
                     .picker
@@ -1134,8 +1133,7 @@ impl Editor {
             | Target::Action { .. }
             | Target::Ref { .. }
             | Target::AllRefs
-            | Target::Remote(_)
-            | Target::Symbol { .. } => None,
+            | Target::Remote(_) => None,
         }
     }
 
