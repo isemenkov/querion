@@ -91,6 +91,12 @@ pub enum Request {
     },
     /// Look for documents crashed sessions left and offer them.
     ScanRecovery,
+    /// Read the config files again and apply what changed.
+    ReloadConfig,
+    /// Use the theme `name` until the next config reload.
+    SetTheme {
+        name: String,
+    },
     /// The answer to the recovery offer: restore the documents, or
     /// discard them.
     Recover {

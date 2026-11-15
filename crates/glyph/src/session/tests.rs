@@ -131,6 +131,22 @@ fn the_workspace_is_kept_only_when_restoring_without_a_file() {
 }
 
 #[test]
+fn restore_session_set_later_decides_whether_the_workspace_is_kept() {
+    let dir = TestDir::new("session");
+    let paths = paths(&dir);
+    let root = Path::new("/p");
+    let kept = Files::new(&paths, Some(root), true, false).workspace;
+    let mut files = Files::new(&paths, Some(root), false, false);
+    files.set_restore(true);
+    assert_eq!(files.workspace, kept);
+    files.set_restore(false);
+    assert_eq!(files.workspace, None);
+    let mut given = Files::new(&paths, Some(root), true, true);
+    given.set_restore(true);
+    assert_eq!(given.workspace, None);
+}
+
+#[test]
 fn load_without_files_is_empty() {
     let dir = TestDir::new("session");
     let loaded = load(&files(&dir));

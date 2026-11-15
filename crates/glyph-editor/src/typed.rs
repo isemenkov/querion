@@ -29,7 +29,16 @@ pub struct TypedCommand {
     /// Whether the argument may follow the name with no space when it
     /// starts with a punctuation char, as in `s/a/b/`.
     pub delimited: bool,
+    /// What `tab` completes the argument from.
+    pub completes: Option<Completes>,
     pub run: fn(&mut Context<'_>, Line<'_>) -> Result<(), EditorError>,
+}
+
+/// The names a command's argument is completed from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Completes {
+    /// `Editor::theme_names`.
+    Themes,
 }
 
 /// A `:` line split into `name[!] [argument]`.
@@ -40,7 +49,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 30] = [
+const TYPED: [TypedCommand; 32] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -48,6 +57,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::Required("path"),
         bang: false,
         delimited: false,
+        completes: None,
         run: open,
     },
     TypedCommand {
@@ -57,6 +67,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::Optional("path"),
         bang: true,
         delimited: false,
+        completes: None,
         run: write,
     },
     TypedCommand {
@@ -66,6 +77,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: true,
         delimited: false,
+        completes: None,
         run: write_all,
     },
     TypedCommand {
@@ -75,6 +87,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: false,
         delimited: false,
+        completes: None,
         run: format,
     },
     TypedCommand {
@@ -84,6 +97,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::Optional("path"),
         bang: false,
         delimited: false,
+        completes: None,
         run: vsplit,
     },
     TypedCommand {
@@ -93,6 +107,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::Optional("path"),
         bang: false,
         delimited: false,
+        completes: None,
         run: hsplit,
     },
     TypedCommand {
@@ -102,6 +117,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: false,
         delimited: false,
+        completes: None,
         run: new_window,
     },
     TypedCommand {
@@ -111,6 +127,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: true,
         delimited: false,
+        completes: None,
         run: quit,
     },
     TypedCommand {
@@ -120,6 +137,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: true,
         delimited: false,
+        completes: None,
         run: quit_all,
     },
     TypedCommand {
@@ -129,6 +147,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: true,
         delimited: false,
+        completes: None,
         run: write_quit,
     },
     TypedCommand {
@@ -138,6 +157,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: false,
         delimited: false,
+        completes: None,
         run: log,
     },
     TypedCommand {
@@ -147,6 +167,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: false,
         delimited: false,
+        completes: None,
         run: profile,
     },
     TypedCommand {
@@ -156,6 +177,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: false,
         delimited: false,
+        completes: None,
         run: problems,
     },
     TypedCommand {
@@ -165,6 +187,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: false,
         delimited: false,
+        completes: None,
         run: locations,
     },
     TypedCommand {
@@ -174,6 +197,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: false,
         delimited: false,
+        completes: None,
         run: recover,
     },
     TypedCommand {
@@ -183,6 +207,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::Required("line number"),
         bang: false,
         delimited: false,
+        completes: None,
         run: goto,
     },
     TypedCommand {
@@ -192,6 +217,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::Required("pattern"),
         bang: false,
         delimited: true,
+        completes: None,
         run: replace,
     },
     TypedCommand {
@@ -201,7 +227,28 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: false,
         delimited: false,
+        completes: None,
         run: lsp_restart,
+    },
+    TypedCommand {
+        name: "config-reload",
+        aliases: &[],
+        doc: "Read config.toml, its theme, keymap.toml and languages.toml again and apply what changed.",
+        args: ArgKind::None,
+        bang: false,
+        delimited: false,
+        completes: None,
+        run: config_reload,
+    },
+    TypedCommand {
+        name: "theme",
+        aliases: &[],
+        doc: "Use a theme until the next config reload; without a name, show the theme in use.",
+        args: ArgKind::Optional("theme"),
+        bang: false,
+        delimited: false,
+        completes: Some(Completes::Themes),
+        run: theme,
     },
     TypedCommand {
         name: "buffer-next",
@@ -210,6 +257,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: false,
         delimited: false,
+        completes: None,
         run: buffer_next,
     },
     TypedCommand {
@@ -219,6 +267,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: false,
         delimited: false,
+        completes: None,
         run: buffer_previous,
     },
     TypedCommand {
@@ -228,6 +277,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: true,
         delimited: false,
+        completes: None,
         run: buffer_close,
     },
     TypedCommand {
@@ -237,6 +287,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: false,
         delimited: false,
+        completes: None,
         run: copy_location,
     },
     TypedCommand {
@@ -246,6 +297,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::Optional("text"),
         bang: false,
         delimited: false,
+        completes: None,
         run: grep,
     },
     TypedCommand {
@@ -255,6 +307,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: false,
         delimited: false,
+        completes: None,
         run: picker_resume,
     },
     TypedCommand {
@@ -264,6 +317,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::Required("path"),
         bang: false,
         delimited: false,
+        completes: None,
         run: explorer_move,
     },
     TypedCommand {
@@ -273,6 +327,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::Required("path"),
         bang: false,
         delimited: false,
+        completes: None,
         run: explorer_copy,
     },
     TypedCommand {
@@ -282,6 +337,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::None,
         bang: false,
         delimited: false,
+        completes: None,
         run: explorer_delete,
     },
     TypedCommand {
@@ -291,6 +347,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::Required("path"),
         bang: false,
         delimited: false,
+        completes: None,
         run: explorer_new,
     },
     TypedCommand {
@@ -300,6 +357,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::Required("glob"),
         bang: false,
         delimited: false,
+        completes: None,
         run: crate::git_status::git_add,
     },
     TypedCommand {
@@ -309,6 +367,7 @@ const TYPED: [TypedCommand; 30] = [
         args: ArgKind::Required("glob"),
         bang: false,
         delimited: false,
+        completes: None,
         run: crate::git_status::git_unstage,
     },
 ];
@@ -535,6 +594,26 @@ fn lsp_restart(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
         return Err(EditorError::NoLanguageServer);
     }
     ctx.request(Request::RestartLanguageServer { document });
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn config_reload(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+    ctx.request(Request::ReloadConfig);
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn theme(ctx: &mut Context<'_>, line: Line<'_>) -> Result<(), EditorError> {
+    if let Some(name) = line.argument {
+        ctx.request(Request::SetTheme {
+            name: name.to_owned(),
+        });
+    } else {
+        let editor = ctx.editor_mut();
+        let message = format!("theme {}", editor.theme_name());
+        editor.set_message(message);
+    }
     Ok(())
 }
 

@@ -278,6 +278,16 @@ The terminal blueprint's `tokio` is not used.
   base, at most one per document (`Diffs`, as parses), asked when the
   base changes and 100 ms after the last edit; a result for another
   version or base generation is dropped.
+- **Config reload** (change
+  [117](../plans/changes/117-config-reload.md),
+  [config.md](config.md#reload)): a blocking job reads and parses the
+  config files over clones of the settings and languages in use; the
+  UI thread resolves the keymap and applies. At most one read runs
+  (`config_watch::Reloads`); reads asked meanwhile wait as one and
+  start after the running one applied. The config-dir watcher is a
+  second `watch::Watcher` task, apart from the git one. `:theme` reads
+  its theme as a blocking job; a result older than the newest `:theme`
+  or reload start is dropped.
 - **Git log** (change [059](../plans/changes/059-git-log-view.md)):
   at most one load runs, a
   blocking job that discovers the repository, reads the refs, starts

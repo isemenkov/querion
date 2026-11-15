@@ -43,6 +43,11 @@ impl ThemeFile {
         parse_toml(source, file)
     }
 
+    /// The names of the built-in themes.
+    pub fn builtin_names() -> impl Iterator<Item = &'static str> {
+        BUILTIN.iter().map(|(name, _)| *name)
+    }
+
     /// The built-in theme of that name.
     #[must_use]
     pub fn builtin(name: &str) -> Option<Self> {
@@ -95,6 +100,10 @@ mod tests {
         );
         assert_eq!(Theme::default(), mocha.resolve());
         assert_eq!(ThemeFile::builtin("solarized"), None);
+        assert_eq!(
+            ThemeFile::builtin_names().collect::<Vec<_>>(),
+            [DEFAULT_THEME]
+        );
     }
 
     #[test]

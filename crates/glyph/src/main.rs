@@ -3,6 +3,7 @@ mod askpass;
 mod blink;
 mod clipboard;
 mod config_files;
+mod config_watch;
 mod disk;
 mod file;
 mod file_op;
@@ -95,35 +96,11 @@ fn main() {
         groups.clone(),
     );
     let mut editor = Editor::with_builtin_commands();
-    let loaded = config_files::load(
-        paths.as_ref().ok().map(|paths| paths.config.as_path()),
-        editor.registry(),
-    );
-    for problem in &loaded.problems {
-        warn!("{problem}");
-    }
-    if let Some(message) = config_files::startup_message(&loaded.problems) {
-        editor.set_message(message);
-    }
-    log::set_max_level(log_file::effective_level(
-        env_level,
-        loaded.settings.config.log_level,
-    ));
-    if let Ok(paths) = &paths {
-        debug!(
-            "config dir {}, state dir {}, cache dir {}",
-            paths.config.display(),
-            paths.state.display(),
-            paths.cache.display()
-        );
-        match config_files::sync_experiments(&paths.config, &loaded.config_text, EXPERIMENTS) {
-            Ok(Some(line)) => info!("{line}"),
-            Ok(None) => {}
-            Err(problem) => warn!("{problem}"),
-        }
-    }
+    let loaded = load_config(&paths, &mut editor, env_level);
     debug!("keymap has {} bindings", loaded.keymap.len());
     editor.set_languages(loaded.languages);
+    editor.set_theme_names(loaded.theme_names);
+    editor.set_theme_name(loaded.settings.config.theme.clone());
     editor.set_home(env::var_os("HOME").map(PathBuf::from));
     let root = set_directories(&mut editor, dir);
     let restore = loaded.settings.config.restore_session;
@@ -132,10 +109,15 @@ fn main() {
         .ok()
         .map(|paths| session::Files::new(paths, root.as_deref(), restore, file.is_some()));
     let workspace = load_session(session_files.as_ref(), &mut editor);
+    let config = app::ConfigFiles {
+        dir: paths.as_ref().ok().map(|paths| paths.config.clone()),
+        env_level,
+        settings: loaded.settings,
+    };
     let run = app::run(
         started,
         forced_present_mode(),
-        &loaded.settings,
+        config,
         editor,
         loaded.keymap,
         file,
@@ -156,6 +138,44 @@ fn main() {
         log::logger().flush();
         process::exit(1);
     }
+}
+
+/// The config files over the defaults, their problems logged and the
+/// first one shown, the log level they set, and the experiments list
+/// written into `config.toml`.
+fn load_config(
+    paths: &Result<Paths, PathsError>,
+    editor: &mut Editor,
+    env_level: Option<LevelFilter>,
+) -> config_files::Loaded {
+    let loaded = config_files::load(
+        paths.as_ref().ok().map(|paths| paths.config.as_path()),
+        editor.registry(),
+    );
+    for problem in &loaded.problems {
+        warn!("{problem}");
+    }
+    if let Some(message) = config_files::startup_message(&loaded.problems) {
+        editor.set_message(message);
+    }
+    log::set_max_level(log_file::effective_level(
+        env_level,
+        loaded.settings.config.log_level,
+    ));
+    if let Ok(paths) = paths {
+        debug!(
+            "config dir {}, state dir {}, cache dir {}",
+            paths.config.display(),
+            paths.state.display(),
+            paths.cache.display()
+        );
+        match config_files::sync_experiments(&paths.config, &loaded.config_text, EXPERIMENTS) {
+            Ok(Some(line)) => info!("{line}"),
+            Ok(None) => {}
+            Err(problem) => warn!("{problem}"),
+        }
+    }
+    loaded
 }
 
 fn forced_present_mode() -> Option<wgpu::PresentMode> {

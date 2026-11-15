@@ -23,8 +23,8 @@ agrees.
   previous keymap` (or `settings`). Since change
   [022](../plans/changes/022-minibuffer-and-commands.md) the
   minibuffer shows the first at start, with ` (N more in the log)`
-  when there are more; reload while running is S34, which calls the
-  same functions with the last good value.
+  when there are more. A [reload](#reload) uses the same rules with
+  the value in use as the last good one.
 - Read at start since [change 010](../plans/changes/010-config-and-keymap.md):
   `config.toml` and `keymap.toml`; `languages.toml` and the theme file
   since change [032](../plans/changes/032-tree-sitter-highlighting.md).
@@ -173,8 +173,9 @@ experiments: none.
   `added experimental features a, b`, `removed experimental feature
   c`). A write failure is a `warn` and start goes on. The `about`
   comment is written once and never rewritten, so edits to it stay.
-- An experiment is switched at start; reloading the config (S34) will
-  cover the table with the rest. There is no Cargo feature per
+- An experiment is switched at start and on a [reload](#reload); the
+  list is synced only at start, since a write while the user edits
+  `config.toml` would reload their buffer under them. There is no Cargo feature per
   experiment: one binary, and `make ci` builds one feature set.
 
 ### Colors
@@ -276,6 +277,45 @@ keyword = "#cba6f7"
 - Styles (bold, italic) are not read yet: they need bold and italic
   faces of the bundled font and split shaping runs (deferred in change
   032).
+- `:theme <name>` (change
+  [117](../plans/changes/117-config-reload.md)) uses another theme
+  for the run, under the `[colors]` of `config.toml`, without writing
+  the file; `:theme` alone shows `theme <name>` for the one in use, and
+  `tab` completes the built-in names and the `themes/*.toml` stems. An
+  unknown name (`no theme named <name>`) or a bad file changes nothing.
+  The next config reload uses the theme `config.toml` names again.
+
+## Reload
+
+Since change [117](../plans/changes/117-config-reload.md) the files
+apply while Glyph runs:
+
+- Triggers: saving `config.toml`, `keymap.toml`, `languages.toml` or a
+  `themes/*.toml` (an inotify watch on the config dir and its `themes`
+  dir, one reload per 200 ms burst of writes, saves by rename
+  included), and `:config-reload`. A config file that is a symlink
+  into another dir is not followed: its edits need `:config-reload`.
+  When the watch cannot start, `cannot watch the config dir, use
+  :config-reload: …` is logged once.
+- One reload reads all four files on a worker, the theme by the new
+  `config.toml`'s name; the keymap is resolved on the UI thread. One
+  read runs at a time; reads asked meanwhile wait as one, and the
+  waiting one reads over what the running one applied.
+- A bad file keeps the value in use, with the problems as at start.
+- Only what changed is applied: editor settings, panel docks (a size
+  only when its value changed, so a resized dock stays), drawing
+  options and theme in every window, the font (every window lays out
+  again), `log-level` (`GLYPH_LOG` still wins), `mouse`,
+  `scroll-lines`, the keymap (pending keys dropped) and the languages
+  (each document takes its language again; language servers whose
+  settings changed restart, ones whose language lost its server stop,
+  [lsp.md](lsp.md)). `restore-session` decides from then on whether the
+  workspace is written; restoring stays a start-only act.
+- Message: the first problem with ` (N more in the log)`; else
+  `reloaded <files>` naming the files whose result changed
+  (`reloaded config.toml, theme <name>, keymap.toml`), with `;
+  restarting <command>` per restarted server; else `config unchanged`
+  for `:config-reload` and nothing for a watch.
 
 ## `languages.toml`
 

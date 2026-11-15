@@ -40,21 +40,29 @@ pub(crate) struct Files {
     pub(crate) projects: PathBuf,
     /// The workspace file and the project root it must name.
     pub(crate) workspace: Option<(PathBuf, PathBuf)>,
+    /// The workspace file this run would keep with `restore-session` on.
+    keepable: Option<(PathBuf, PathBuf)>,
 }
 
 impl Files {
     /// The workspace is kept with `restore` on, no file given and a known
     /// project root.
     pub(crate) fn new(paths: &Paths, root: Option<&Path>, restore: bool, file_given: bool) -> Self {
-        let workspace = root.filter(|_| restore && !file_given).map(|root| {
+        let keepable = root.filter(|_| !file_given).map(|root| {
             let file = paths.sessions_dir().join(format!("{}.json", key(root)));
             (file, root.to_path_buf())
         });
         Self {
             history: paths.history_file(),
             projects: paths.projects_file(),
-            workspace,
+            workspace: keepable.clone().filter(|_| restore),
+            keepable,
         }
+    }
+
+    /// Whether writes from now on keep the workspace.
+    pub(crate) fn set_restore(&mut self, restore: bool) {
+        self.workspace = self.keepable.clone().filter(|_| restore);
     }
 }
 
@@ -266,6 +274,13 @@ impl Saver {
             running: None,
             done: None,
             told: false,
+        }
+    }
+
+    /// `restore-session` changed: whether writes keep the workspace.
+    pub(crate) fn set_restore(&mut self, restore: bool) {
+        if let Some(files) = &mut self.files {
+            files.set_restore(restore);
         }
     }
 

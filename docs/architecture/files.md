@@ -35,17 +35,22 @@ dir has no users yet.
 
 ## Config files
 
-`crates/glyph/src/config_files.rs` reads `<config dir>/config.toml` and
-`<config dir>/keymap.toml` on start with `fs::read_to_string`, after
-logging is up:
+`crates/glyph/src/config_files.rs` reads `<config dir>/config.toml`,
+its theme, `keymap.toml` and `languages.toml` with `fs::read_to_string`
+on start, after logging is up, and on each
+[reload](config.md#reload) on a worker:
 
 - A missing file (or config dir) means the built-in defaults, with no
   warning. Another read error rejects that file.
 - `load_config(dir, previous)` and `load_keymap(dir, registry,
   previous)` return the parsed value over the defaults, or `previous`
   for a bad file, and collect one line per problem; `main` logs each at
-  `warn`. At start `previous` is the built-in value; reload (S34)
-  passes the last good one.
+  `warn`. At start `previous` is the built-in value; a reload passes
+  the value in use. `read_all` does the reading and parsing (on a
+  worker for a reload), `resolve` the keymap against the registry.
+- `crates/glyph/src/config_watch.rs` watches the config dir and its
+  `themes` dir through a `watch::Watcher` of its own; changes to other
+  names are ignored.
 - The keymap is resolved against the built-in registry
   (`Editor::with_builtin_commands()`); nothing uses it before the event
   loop (S11), so `main` only logs its size at `debug`.

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use glyph_config::{
     Color, Config, ConfigError, DEFAULT_THEME, Experiment, KeymapFile, Languages, Synced, Theme,
@@ -19,11 +19,13 @@ pub(crate) const LANGUAGES_FILE: &str = "languages.toml";
 pub(crate) const THEMES_DIR: &str = "themes";
 
 /// `config.toml` with the theme it names under its `[colors]`, and the
-/// theme's syntax colors.
+/// theme's syntax colors; with the file's settings and the theme apart.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Settings {
     pub(crate) config: Config,
     pub(crate) syntax: BTreeMap<String, Color>,
+    user: UserConfig,
+    theme: Theme,
 }
 
 impl Settings {
@@ -38,7 +40,22 @@ impl Settings {
         };
         Self {
             config: user.apply(&below),
-            syntax: theme.syntax,
+            syntax: theme.syntax.clone(),
+            user: user.clone(),
+            theme,
+        }
+    }
+
+    /// The same `config.toml` over the theme `name` instead of the one it
+    /// names.
+    pub(crate) fn with_theme(&self, name: &str, theme: Theme) -> Self {
+        let user = UserConfig {
+            theme: Some(name.to_owned()),
+            ..self.user.clone()
+        };
+        Self {
+            user: self.user.clone(),
+            ..Self::over(&user, theme)
         }
     }
 }
@@ -58,34 +75,142 @@ pub(crate) struct Loaded {
     pub(crate) config_text: ConfigText,
     pub(crate) keymap: Keymap,
     pub(crate) languages: Languages,
+    /// The built-in themes and those of the `themes` dir, sorted.
+    pub(crate) theme_names: Vec<String>,
     /// One line each, for the log.
     pub(crate) problems: Vec<String>,
+}
+
+/// The files read and parsed, all but the keymap applied over what is
+/// in use; `resolve` finishes it where the commands are.
+#[derive(Debug)]
+pub(crate) struct Read {
+    settings: Settings,
+    config_text: ConfigText,
+    config_problems: Vec<String>,
+    keymap_path: PathBuf,
+    keymap: Result<KeymapFile, Vec<String>>,
+    languages: Languages,
+    languages_problems: Vec<String>,
+    theme_names: Vec<String>,
 }
 
 /// The files from `dir` over the built-in defaults; without a dir only
 /// the defaults.
 pub(crate) fn load(dir: Option<&Path>, registry: &Registry) -> Loaded {
-    let mut problems = Vec::new();
-    let builtin = builtin_keymap(registry);
-    let ((settings, config_text), keymap, languages) = match dir {
-        Some(dir) => (
-            load_config(dir, &Settings::defaults(), &mut problems),
-            load_keymap(dir, registry, &builtin, &mut problems),
-            load_languages(dir, &Languages::builtin(), &mut problems),
-        ),
-        None => (
-            (Settings::defaults(), ConfigText::Rejected),
-            builtin,
-            Languages::builtin(),
-        ),
+    let read = read_all(dir, &Settings::defaults(), &Languages::builtin());
+    resolve(read, registry, &builtin_keymap(registry))
+}
+
+/// Every file of `dir`, each bad one keeping its value of `previous` and
+/// `languages`; the defaults without a dir.
+pub(crate) fn read_all(dir: Option<&Path>, previous: &Settings, languages: &Languages) -> Read {
+    let Some(dir) = dir else {
+        return Read {
+            settings: Settings::defaults(),
+            config_text: ConfigText::Rejected,
+            config_problems: Vec::new(),
+            keymap_path: PathBuf::new(),
+            keymap: Ok(KeymapFile::default()),
+            languages: Languages::builtin(),
+            languages_problems: Vec::new(),
+            theme_names: theme_names(None),
+        };
     };
-    Loaded {
+    let mut config_problems = Vec::new();
+    let (settings, config_text) = load_config(dir, previous, &mut config_problems);
+    let mut languages_problems = Vec::new();
+    let languages = load_languages(dir, languages, &mut languages_problems);
+    Read {
         settings,
         config_text,
-        keymap,
+        config_problems,
+        keymap_path: dir.join(KEYMAP_FILE),
+        keymap: read_keymap(dir),
         languages,
+        languages_problems,
+        theme_names: theme_names(Some(dir)),
+    }
+}
+
+/// The keymap of `read` resolved against `registry`, or `previous` if
+/// it is bad.
+pub(crate) fn resolve(read: Read, registry: &Registry, previous: &Keymap) -> Loaded {
+    let mut problems = read.config_problems;
+    let keymap = resolve_keymap(
+        &read.keymap_path,
+        read.keymap,
+        registry,
+        previous,
+        &mut problems,
+    );
+    problems.extend(read.languages_problems);
+    Loaded {
+        settings: read.settings,
+        config_text: read.config_text,
+        keymap,
+        languages: read.languages,
+        theme_names: read.theme_names,
         problems,
     }
+}
+
+/// Which of the files a reload changed the result of.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Changes {
+    pub(crate) config: bool,
+    pub(crate) theme: bool,
+    pub(crate) keymap: bool,
+    pub(crate) languages: bool,
+}
+
+impl Changes {
+    pub(crate) fn between(
+        loaded: &Loaded,
+        settings: &Settings,
+        keymap: &Keymap,
+        languages: &Languages,
+    ) -> Self {
+        Self {
+            config: loaded.settings.user != settings.user,
+            theme: loaded.settings.theme != settings.theme
+                || loaded.settings.config.theme != settings.config.theme,
+            keymap: loaded.keymap != *keymap,
+            languages: loaded.languages != *languages,
+        }
+    }
+
+    /// The files named in the message, the theme by its name.
+    fn names(self, theme: &str) -> Vec<String> {
+        [
+            (self.config, CONFIG_FILE.to_owned()),
+            (self.theme, format!("theme {theme}")),
+            (self.keymap, KEYMAP_FILE.to_owned()),
+            (self.languages, LANGUAGES_FILE.to_owned()),
+        ]
+        .into_iter()
+        .filter_map(|(changed, name)| changed.then_some(name))
+        .collect()
+    }
+}
+
+/// The minibuffer line after a reload: its first problem, else what
+/// changed, else for a reload asked for that nothing did.
+pub(crate) fn reload_message(
+    problems: &[String],
+    changes: Changes,
+    theme: &str,
+    asked: bool,
+) -> Option<String> {
+    if let Some(message) = startup_message(problems) {
+        return Some(message);
+    }
+    let names = changes.names(theme);
+    if names.is_empty() {
+        return asked.then(|| "config unchanged".to_owned());
+    }
+    Some(format!("reloaded {}", names.join(", ")))
 }
 
 pub(crate) fn builtin_keymap(registry: &Registry) -> Keymap {
@@ -93,7 +218,8 @@ pub(crate) fn builtin_keymap(registry: &Registry) -> Keymap {
 }
 
 /// `config.toml` over the defaults and its theme, or `previous` if the
-/// file is bad; with the text it parsed from.
+/// file is bad; with the text it parsed from. A bad theme file keeps the
+/// theme of `previous`.
 pub(crate) fn load_config(
     dir: &Path,
     previous: &Settings,
@@ -113,7 +239,8 @@ pub(crate) fn load_config(
     match parsed {
         Ok((user, text)) => {
             let name = user.theme.as_deref().unwrap_or(DEFAULT_THEME);
-            (Settings::over(&user, load_theme(dir, name, problems)), text)
+            let theme = load_theme(dir, name, &previous.theme, problems);
+            (Settings::over(&user, theme), text)
         }
         Err(errors) => {
             reject(&path, "settings", errors, problems);
@@ -180,34 +307,94 @@ fn synced_line(created: bool, synced: &Synced) -> String {
     parts.join("; ")
 }
 
-/// `themes/<name>.toml` from `dir`, else the built-in theme of that name;
-/// the built-in default when there is neither or the file is bad.
-pub(crate) fn load_theme(dir: &Path, name: &str, problems: &mut Vec<String>) -> Theme {
+/// What looking for a theme by name found.
+enum Found {
+    Theme(Box<Theme>),
+    NotAName,
+    Missing,
+    /// The file is bad: its problems, the last naming the file.
+    Bad(Vec<String>),
+}
+
+/// `themes/<name>.toml` from `dir`, else the built-in theme of that name.
+fn find_theme(dir: Option<&Path>, name: &str) -> Found {
     if Path::new(name).file_name().and_then(|n| n.to_str()) != Some(name) {
-        problems.push(format!(
-            "theme {name:?} is not a file name, using {DEFAULT_THEME}"
-        ));
-        return Theme::default();
+        return Found::NotAName;
     }
+    let builtin = || ThemeFile::builtin(name).map(|file| Box::new(file.resolve()));
+    let Some(dir) = dir else {
+        return builtin().map_or(Found::Missing, Found::Theme);
+    };
     let path = dir.join(THEMES_DIR).join(format!("{name}.toml"));
-    let builtin = ThemeFile::builtin(name).map(|file| file.resolve());
     let parsed = match read(&path) {
         Ok(Some(source)) => ThemeFile::parse(&source, &path).map_err(|e| vec![e.to_string()]),
-        Ok(None) => {
-            return builtin.unwrap_or_else(|| {
-                problems.push(format!("no theme named {name}, using {DEFAULT_THEME}"));
-                Theme::default()
-            });
-        }
+        Ok(None) => return builtin().map_or(Found::Missing, Found::Theme),
         Err(problem) => Err(vec![problem]),
     };
     match parsed {
-        Ok(file) => file.resolve(),
+        Ok(file) => Found::Theme(Box::new(file.resolve())),
         Err(errors) => {
-            reject(&path, "theme", errors, problems);
-            builtin.unwrap_or_default()
+            let mut problems = Vec::new();
+            reject(&path, "theme", errors, &mut problems);
+            Found::Bad(problems)
         }
     }
+}
+
+/// `themes/<name>.toml` from `dir`, else the built-in theme of that name;
+/// the built-in default when there is neither, `previous` when the file
+/// is bad.
+pub(crate) fn load_theme(
+    dir: &Path,
+    name: &str,
+    previous: &Theme,
+    problems: &mut Vec<String>,
+) -> Theme {
+    match find_theme(Some(dir), name) {
+        Found::Theme(theme) => *theme,
+        Found::NotAName => {
+            problems.push(format!(
+                "theme {name:?} is not a file name, using {DEFAULT_THEME}"
+            ));
+            Theme::default()
+        }
+        Found::Missing => {
+            problems.push(format!("no theme named {name}, using {DEFAULT_THEME}"));
+            Theme::default()
+        }
+        Found::Bad(found) => {
+            problems.extend(found);
+            previous.clone()
+        }
+    }
+}
+
+/// The theme `name` asked for by `:theme`, or the problems that keep the
+/// one in use.
+pub(crate) fn switch_theme(dir: Option<&Path>, name: &str) -> Result<Theme, Vec<String>> {
+    match find_theme(dir, name) {
+        Found::Theme(theme) => Ok(*theme),
+        Found::NotAName | Found::Missing => Err(vec![format!("no theme named {name}")]),
+        Found::Bad(problems) => Err(problems),
+    }
+}
+
+/// The built-in theme names and the `.toml` stems of `dir`'s `themes`
+/// dir, sorted, each once.
+pub(crate) fn theme_names(dir: Option<&Path>) -> Vec<String> {
+    let mut names: Vec<String> = ThemeFile::builtin_names().map(str::to_owned).collect();
+    if let Some(entries) = dir.and_then(|dir| fs::read_dir(dir.join(THEMES_DIR)).ok()) {
+        names.extend(entries.flatten().filter_map(|entry| {
+            let path = entry.path();
+            if path.extension().is_none_or(|ext| ext != "toml") {
+                return None;
+            }
+            path.file_stem()?.to_str().map(str::to_owned)
+        }));
+    }
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 /// `languages.toml` over the built-in languages, or `previous` if the
@@ -233,20 +420,22 @@ pub(crate) fn load_languages(
     }
 }
 
-/// `keymap.toml` over the built-in keymap, or `previous` if the file is
-/// bad.
-pub(crate) fn load_keymap(
-    dir: &Path,
+fn read_keymap(dir: &Path) -> Result<KeymapFile, Vec<String>> {
+    let path = dir.join(KEYMAP_FILE);
+    match read(&path) {
+        Ok(None) => Ok(KeymapFile::default()),
+        Ok(Some(source)) => keymap::parse(&source, &path).map_err(lines),
+        Err(problem) => Err(vec![problem]),
+    }
+}
+
+fn resolve_keymap(
+    path: &Path,
+    user: Result<KeymapFile, Vec<String>>,
     registry: &Registry,
     previous: &Keymap,
     problems: &mut Vec<String>,
 ) -> Keymap {
-    let path = dir.join(KEYMAP_FILE);
-    let user = match read(&path) {
-        Ok(None) => Ok(KeymapFile::default()),
-        Ok(Some(source)) => keymap::parse(&source, &path).map_err(lines),
-        Err(problem) => Err(vec![problem]),
-    };
     let resolved = user.and_then(|user| {
         Keymap::resolve_with_warnings(&keymap::defaults(), &user, registry).map_err(lines)
     });
@@ -256,7 +445,7 @@ pub(crate) fn load_keymap(
             keymap
         }
         Err(errors) => {
-            reject(&path, "keymap", errors, problems);
+            reject(path, "keymap", errors, problems);
             previous.clone()
         }
     }
@@ -298,6 +487,23 @@ mod tests {
 
     use super::*;
     use crate::test_dir::TestDir;
+
+    /// `keymap.toml` over the built-in keymap, or `previous` if the file is
+    /// bad.
+    fn load_keymap(
+        dir: &Path,
+        registry: &Registry,
+        previous: &Keymap,
+        problems: &mut Vec<String>,
+    ) -> Keymap {
+        resolve_keymap(
+            &dir.join(KEYMAP_FILE),
+            read_keymap(dir),
+            registry,
+            previous,
+            problems,
+        )
+    }
 
     fn keys(text: &str) -> Vec<Key> {
         KeySequence::parse(text).map_or_default(|seq| seq.keys().to_vec())
@@ -451,13 +657,9 @@ mod tests {
     fn bad_config_keeps_the_previous_one() {
         let dir = TestDir::new("config");
         write(&dir, CONFIG_FILE, "log-level = \"loud\"\n");
-        let previous = Settings {
-            config: Config {
-                log_level: LogLevel::Trace,
-                ..Config::defaults()
-            },
-            syntax: BTreeMap::new(),
-        };
+        let mut previous = Settings::defaults();
+        previous.config.log_level = LogLevel::Trace;
+        previous.syntax = BTreeMap::new();
         let mut problems = Vec::new();
         let (settings, text) = load_config(dir.path(), &previous, &mut problems);
         assert_eq!(settings, previous);
@@ -598,7 +800,7 @@ mod tests {
         assert_eq!(loaded.settings.syntax, Settings::defaults().syntax);
 
         let mut problems = Vec::new();
-        let theme = load_theme(dir.path(), "../x", &mut problems);
+        let theme = load_theme(dir.path(), "../x", &Theme::default(), &mut problems);
         assert_eq!(theme, Theme::default());
         assert_eq!(
             problems,
@@ -782,5 +984,195 @@ mod tests {
             ConfigText::Rejected
         );
         assert!(!dir.path().join(KEYMAP_FILE).exists());
+    }
+
+    fn reload(dir: &TestDir, current: &Loaded) -> Loaded {
+        let registry = Editor::with_builtin_commands();
+        let read = read_all(Some(dir.path()), &current.settings, &current.languages);
+        resolve(read, registry.registry(), &current.keymap)
+    }
+
+    fn changes(loaded: &Loaded, current: &Loaded) -> Changes {
+        Changes::between(
+            loaded,
+            &current.settings,
+            &current.keymap,
+            &current.languages,
+        )
+    }
+
+    #[test]
+    fn a_bad_file_on_reload_keeps_what_is_in_use_not_the_default() {
+        let dir = TestDir::new("config");
+        write(
+            &dir,
+            CONFIG_FILE,
+            "log-level = \"debug\"\ntheme = \"mine\"\n",
+        );
+        write(&dir, KEYMAP_FILE, "[normal]\nu = \"redo\"\n");
+        write(
+            &dir,
+            LANGUAGES_FILE,
+            "[[language]]\nname = \"jsonc\"\ngrammar = \"json\"\nfile-types = [\"jsonc\"]\n",
+        );
+        let themes = themes(&dir);
+        write(
+            &dir,
+            "themes/mine.toml",
+            "[syntax]\nkeyword = \"#ff0000\"\n",
+        );
+        let current = load_from(&dir);
+        assert_eq!(current.problems, Vec::<String>::new());
+
+        write(&dir, CONFIG_FILE, "log-level = \"loud\"\n");
+        write(&dir, KEYMAP_FILE, "[normal]\nu = \n");
+        write(&dir, LANGUAGES_FILE, "[[language]]\nname = 1\n");
+        let loaded = reload(&dir, &current);
+        assert_eq!(loaded.settings, current.settings);
+        assert_eq!(loaded.keymap, current.keymap);
+        assert_eq!(loaded.languages, current.languages);
+        assert_eq!(loaded.config_text, ConfigText::Rejected);
+        assert_eq!(changes(&loaded, &current), Changes::default());
+        let kept: Vec<&String> = loaded
+            .problems
+            .iter()
+            .filter(|problem| problem.contains("not applied"))
+            .collect();
+        assert_eq!(kept.len(), 3, "{:?}", loaded.problems);
+
+        write(
+            &dir,
+            CONFIG_FILE,
+            "log-level = \"debug\"\ntheme = \"mine\"\n",
+        );
+        assert!(fs::write(themes.join("mine.toml"), "[syntax]\nkeyword = 1\n").is_ok());
+        let loaded = reload(&dir, &current);
+        assert_eq!(loaded.settings, current.settings);
+        let theme = format!(
+            "{} not applied, keeping the previous theme",
+            themes.join("mine.toml").display()
+        );
+        assert!(loaded.problems.contains(&theme), "{:?}", loaded.problems);
+    }
+
+    #[test]
+    fn changes_name_each_file_whose_result_changed() {
+        let dir = TestDir::new("config");
+        let current = load_from(&dir);
+        assert_eq!(
+            changes(&reload(&dir, &current), &current),
+            Changes::default()
+        );
+
+        write(&dir, CONFIG_FILE, "mouse = false\n");
+        let loaded = reload(&dir, &current);
+        let changed = changes(&loaded, &current);
+        assert_eq!(
+            changed,
+            Changes {
+                config: true,
+                ..Changes::default()
+            }
+        );
+        assert_eq!(
+            reload_message(&loaded.problems, changed, DEFAULT_THEME, false).as_deref(),
+            Some("reloaded config.toml")
+        );
+
+        write(&dir, CONFIG_FILE, "");
+        write(&dir, KEYMAP_FILE, "[normal]\nu = \"redo\"\n");
+        let _ = themes(&dir);
+        write(
+            &dir,
+            "themes/catppuccin-mocha.toml",
+            "[syntax]\nkeyword = \"#ff0000\"\n",
+        );
+        let loaded = reload(&dir, &current);
+        let changed = changes(&loaded, &current);
+        assert_eq!(
+            changed,
+            Changes {
+                theme: true,
+                keymap: true,
+                ..Changes::default()
+            }
+        );
+        assert_eq!(
+            reload_message(&[], changed, DEFAULT_THEME, true).as_deref(),
+            Some("reloaded theme catppuccin-mocha, keymap.toml")
+        );
+        assert_eq!(
+            reload_message(&[], Changes::default(), DEFAULT_THEME, true).as_deref(),
+            Some("config unchanged")
+        );
+        assert_eq!(
+            reload_message(&[], Changes::default(), DEFAULT_THEME, false),
+            None
+        );
+        let problems = ["a:1: bad".to_owned(), "b".to_owned()];
+        assert_eq!(
+            reload_message(&problems, changed, DEFAULT_THEME, true).as_deref(),
+            Some("a:1: bad (1 more in the log)")
+        );
+    }
+
+    #[test]
+    fn switching_the_theme_keeps_the_colors_of_config_toml_over_it() {
+        let dir = TestDir::new("config");
+        write(&dir, CONFIG_FILE, "[colors]\ncursor = \"#010203\"\n");
+        let themes = themes(&dir);
+        assert!(
+            fs::write(
+                themes.join("mine.toml"),
+                "[ui]\nbackground = \"#000000\"\ncursor = \"#ffffff\"\n"
+            )
+            .is_ok()
+        );
+        let current = load_from(&dir);
+        let theme = switch_theme(Some(dir.path()), "mine").unwrap_or_else(|e| panic!("{e:?}"));
+        let switched = current.settings.with_theme("mine", theme);
+        assert_eq!(switched.config.theme, "mine");
+        assert_eq!(switched.config.colors.background, Color::rgb(0, 0, 0));
+        assert_eq!(switched.config.colors.cursor, Color::rgb(1, 2, 3));
+
+        let loaded = reload(
+            &dir,
+            &Loaded {
+                settings: switched,
+                ..load_from(&dir)
+            },
+        );
+        assert_eq!(loaded.settings, current.settings);
+
+        assert_eq!(
+            switch_theme(Some(dir.path()), "nope"),
+            Err(vec!["no theme named nope".to_owned()])
+        );
+        assert_eq!(
+            switch_theme(Some(dir.path()), "../mine"),
+            Err(vec!["no theme named ../mine".to_owned()])
+        );
+        assert!(fs::write(themes.join("bad.toml"), "[ui]\ncaret = 1\n").is_ok());
+        let bad = switch_theme(Some(dir.path()), "bad")
+            .err()
+            .unwrap_or_default();
+        assert_eq!(bad.len(), 2, "{bad:?}");
+        assert_eq!(
+            switch_theme(None, DEFAULT_THEME).ok(),
+            Some(Theme::default())
+        );
+    }
+
+    #[test]
+    fn theme_names_are_the_builtin_ones_and_the_theme_files() {
+        let dir = TestDir::new("config");
+        assert_eq!(theme_names(Some(dir.path())), [DEFAULT_THEME]);
+        let themes = themes(&dir);
+        for name in ["b.toml", "a.toml", "notes.txt", "catppuccin-mocha.toml"] {
+            assert!(fs::write(themes.join(name), "").is_ok());
+        }
+        assert_eq!(theme_names(Some(dir.path())), ["a", "b", DEFAULT_THEME]);
+        assert_eq!(theme_names(None), [DEFAULT_THEME]);
+        assert_eq!(load_from(&dir).theme_names, ["a", "b", DEFAULT_THEME]);
     }
 }

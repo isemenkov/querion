@@ -11,7 +11,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use glyph_config::{Language, LanguageServer};
+use glyph_config::{Language, LanguageServer, Languages};
 use glyph_core::position::{Encoding, LineCol, clamped_char};
 use glyph_core::{ChangeSet, Edit, Rope, RopeSlice, diff};
 use glyph_editor::completion::TextEdit as ItemEdit;
@@ -1175,9 +1175,23 @@ impl Lsp {
     where
         T: From<LspDone> + Send + 'static,
     {
-        let Some(server) = self.servers.get_mut(key) else {
-            return;
-        };
+        if let Some(command) = self.start_again(editor, workers, key) {
+            editor.set_message(format!("restarting {command}"));
+        }
+    }
+
+    /// Stops the server if it runs and starts it with its crash count
+    /// reset; its command, `None` for an unknown server.
+    fn start_again<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        key: &ServerKey,
+    ) -> Option<String>
+    where
+        T: From<LspDone> + Send + 'static,
+    {
+        let server = self.servers.get_mut(key)?;
         if let State::Running { commands, .. } = &server.state {
             commands.try_send(Command::Shutdown).ok();
         }
@@ -1185,7 +1199,62 @@ impl Lsp {
         server.told_missing = false;
         let command = server.config.command.clone();
         self.start(editor, workers, key);
-        editor.set_message(format!("restarting {command}"));
+        Some(command)
+    }
+
+    /// After the languages changed: a server whose settings changed
+    /// starts again with the new ones, one whose language is gone or has
+    /// no server any more stops. The commands started again, in key
+    /// order.
+    pub(crate) fn reconfigure<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        languages: &Languages,
+    ) -> Vec<String>
+    where
+        T: From<LspDone> + Send + 'static,
+    {
+        if self.quitting {
+            return Vec::new();
+        }
+        let mut restarted = Vec::new();
+        let keys: Vec<ServerKey> = self.servers.keys().cloned().collect();
+        for key in keys {
+            let wanted = languages
+                .iter()
+                .find(|language| language.name == key.language)
+                .and_then(|language| language.language_server.clone());
+            let Some(server) = self.servers.get_mut(&key) else {
+                continue;
+            };
+            match wanted {
+                None => self.stop(editor, &key),
+                Some(config) if config != server.config => {
+                    server.config = config;
+                    restarted.extend(self.start_again(editor, workers, &key));
+                }
+                Some(_) => {}
+            }
+        }
+        restarted
+    }
+
+    /// Shuts the server down for good and forgets its documents.
+    fn stop(&mut self, editor: &mut Editor, key: &ServerKey) {
+        let Some(server) = self.servers.remove(key) else {
+            return;
+        };
+        if let State::Running { commands, .. } = &server.state {
+            commands.try_send(Command::Shutdown).ok();
+        }
+        info!(
+            "stopping {} for {}, its language has no server any more",
+            server.config.command,
+            key.root.display()
+        );
+        self.forget_documents(editor, key);
+        self.documents.retain(|_, doc| doc.key != *key);
     }
 
     /// The server's documents are closed for it: diagnostics cleared,
@@ -2750,6 +2819,7 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
             initialization_options: self.config.initialization_options.clone(),
         });
         let mut exited = false;
+        let mut closed = false;
         let mut asked = Asked::default();
         loop {
             let out = client.outgoing();
@@ -2764,11 +2834,22 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
                 return Ok(true);
             }
             let body = async { Step::Body(bodies.recv().await.ok()) };
-            let command = async { Step::Command(self.commands.recv().await.ok()) };
+            // A closed channel is ready at once; polled again, it would
+            // keep the server's output from being read.
+            let command = async {
+                if closed {
+                    future::pending::<()>().await;
+                }
+                Step::Command(self.commands.recv().await.ok())
+            };
             let events = match body.or(command).await {
                 Step::Body(None) => return Ok(false),
                 Step::Body(Some(body)) => client.receive(&body),
-                Step::Command(None | Some(Command::Shutdown)) => client.shutdown(),
+                Step::Command(None) => {
+                    closed = true;
+                    client.shutdown()
+                }
+                Step::Command(Some(Command::Shutdown)) => client.shutdown(),
                 Step::Command(Some(command)) => {
                     if let Some(answer) = apply(&mut client, command, &mut asked) {
                         self.deliver_answer(answer);

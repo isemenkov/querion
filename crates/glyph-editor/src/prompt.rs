@@ -111,10 +111,11 @@ pub(crate) struct Browse {
     typed: String,
 }
 
-/// Names matching what was typed before the first `tab`, and the one
-/// shown, if cycling started.
+/// Names matching what was typed before the first `tab`, the input
+/// before the name, and the one shown, if cycling started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Completion {
+    head: String,
     matches: Vec<String>,
     shown: Option<usize>,
 }
@@ -232,6 +233,17 @@ impl Prompt {
     /// `back` the previous one. Nothing happens without a match or when
     /// the input has a space or `!`.
     pub(crate) fn complete<'a>(&mut self, names: impl Iterator<Item = &'a str>, back: bool) {
+        self.complete_after(0, names, back);
+    }
+
+    /// As `complete`, for the input from byte `at` on, the text before it
+    /// kept.
+    pub(crate) fn complete_after<'a>(
+        &mut self,
+        at: usize,
+        names: impl Iterator<Item = &'a str>,
+        back: bool,
+    ) {
         self.browse = None;
         if let Some(completion) = &mut self.completion {
             let len = completion.matches.len();
@@ -242,15 +254,19 @@ impl Prompt {
                 (Some(n), true) => (n + len - 1) % len,
             };
             completion.shown = Some(next);
-            let name = completion.matches[next].clone();
-            self.set_input(name);
+            let input = format!("{}{}", completion.head, completion.matches[next]);
+            self.set_input(input);
             return;
         }
-        if self.line.text().contains([' ', '!']) {
+        let Some((head, typed)) = self.line.text().split_at_checked(at) else {
+            return;
+        };
+        if typed.contains([' ', '!']) {
             return;
         }
+        let (head, typed) = (head.to_owned(), typed.to_owned());
         let mut matches: Vec<String> = names
-            .filter(|name| name.starts_with(self.line.text()))
+            .filter(|name| name.starts_with(&typed))
             .map(str::to_owned)
             .collect();
         matches.sort_unstable();
@@ -268,11 +284,12 @@ impl Prompt {
         });
         let common = common.to_owned();
         let mut completion = Completion {
+            head,
             matches,
             shown: None,
         };
-        if common.len() > self.line.text().len() {
-            self.set_input(common);
+        if common.len() > typed.len() {
+            self.set_input(format!("{}{common}", completion.head));
         } else {
             let n = if back {
                 completion.matches.len() - 1
@@ -280,7 +297,7 @@ impl Prompt {
                 0
             };
             completion.shown = Some(n);
-            self.set_input(completion.matches[n].clone());
+            self.set_input(format!("{}{}", completion.head, completion.matches[n]));
         }
         self.completion = Some(completion);
     }

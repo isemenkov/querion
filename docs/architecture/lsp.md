@@ -265,6 +265,15 @@ owns no sockets and depends on no Glyph crate; `serde` and
   command logs once and shows `<command> not found`; a refused
   `initialize` shows `<command> failed to start: <reason>`. Neither
   restarts.
+- Config reload (change [117](../plans/changes/117-config-reload.md)):
+  after `languages.toml` changes, `Lsp::reconfigure` restarts each
+  server whose `[language.language-server]` (`command`, `args`,
+  `initialization-options`) changed, with the new settings and its
+  documents opened again, and shuts down for good one whose language is
+  gone or has no server any more, forgetting its documents; others are
+  untouched. A server task whose command channel closes (restart or
+  stop) shuts the server down and stops reading the channel, so the
+  server's output keeps being read until it exits.
 - Quit: `Shutdown` to every task (`shutdown`, then `exit`), at most 1 s
   for all, then `SIGKILL` to every process group, which also ends
   their children (rust-analyzer's `cargo check`, the proc-macro

@@ -200,6 +200,9 @@ pub struct Editor {
     auto_pairs: bool,
     pub(crate) dashboard_on_last_close: bool,
     experiments: Experiments,
+    /// The theme in use, and every theme `:theme` can switch to.
+    theme_name: String,
+    theme_names: Vec<String>,
     pub(crate) languages: Languages,
     pub(crate) marks: Marks,
     pub(crate) restoring: Restoring,
@@ -280,6 +283,8 @@ impl Editor {
             auto_pairs: true,
             dashboard_on_last_close: true,
             experiments: Experiments::default(),
+            theme_name: String::new(),
+            theme_names: Vec::new(),
             languages: Languages::builtin(),
             marks: Marks::default(),
             restoring: Restoring::default(),
@@ -547,6 +552,31 @@ impl Editor {
             self.ask_git(document);
         }
         Ok(())
+    }
+
+    #[must_use]
+    pub const fn languages(&self) -> &Languages {
+        &self.languages
+    }
+
+    /// The theme in use, which `:theme` names.
+    pub fn set_theme_name(&mut self, name: impl Into<String>) {
+        self.theme_name = name.into();
+    }
+
+    #[must_use]
+    pub fn theme_name(&self) -> &str {
+        &self.theme_name
+    }
+
+    /// The themes `:theme` completes.
+    pub fn set_theme_names(&mut self, names: Vec<String>) {
+        self.theme_names = names;
+    }
+
+    #[must_use]
+    pub fn theme_names(&self) -> &[String] {
+        &self.theme_names
     }
 
     /// The file types and grammars documents are highlighted by; every
@@ -2144,10 +2174,12 @@ impl Editor {
         &self.keymap
     }
 
-    /// Drops the pending keys.
+    /// Drops the pending keys of every window.
     pub fn set_keymap(&mut self, keymap: Keymap) {
         self.keymap = keymap;
-        self.window.pending.clear();
+        for window in self.all_windows_mut() {
+            window.pending.clear();
+        }
     }
 
     pub(crate) fn clear_pending(&mut self) {
@@ -2557,6 +2589,7 @@ impl Editor {
             search_history,
             registry,
             experiments,
+            theme_names,
             ..
         } = self
         else {
@@ -2628,17 +2661,7 @@ impl Editor {
             KeyCode::Down if plain => prompt.browse(history, false),
             KeyCode::Tab if search.is_some() => {}
             KeyCode::Tab if plain || key.mods == Modifiers::SHIFT => {
-                let names = typed::typed_commands()
-                    .iter()
-                    .map(|command| command.name)
-                    .filter(|name| command_on(experiments, name))
-                    .chain(
-                        registry
-                            .iter()
-                            .map(|command| command.name)
-                            .filter(|name| command_on(experiments, name)),
-                    );
-                prompt.complete(names, !plain);
+                complete_prompt(prompt, registry, experiments, theme_names, !plain);
             }
             _ => return None,
         }
@@ -3366,6 +3389,45 @@ fn same_place(documents: &BTreeMap<DocumentId, Document>, a: &Spot, b: &Spot) ->
         _ => false,
     };
     same_document && line(a) == line(b)
+}
+
+/// `tab` on the `:` line: an argument from what completes it, else a
+/// command name.
+fn complete_prompt(
+    prompt: &mut Prompt,
+    registry: &Registry,
+    experiments: &Experiments,
+    theme_names: &[String],
+    back: bool,
+) {
+    if let Some((at, completes)) = argument_completion(prompt.input()) {
+        let names = match completes {
+            typed::Completes::Themes => theme_names.iter().map(String::as_str),
+        };
+        prompt.complete_after(at, names, back);
+        return;
+    }
+    let names = typed::typed_commands()
+        .iter()
+        .map(|command| command.name)
+        .filter(|name| command_on(experiments, name))
+        .chain(
+            registry
+                .iter()
+                .map(|command| command.name)
+                .filter(|name| command_on(experiments, name)),
+        );
+    prompt.complete(names, back);
+}
+
+/// Where the argument of a `:` line starts and what completes it, once
+/// the name of a command with completed arguments and a space are typed.
+fn argument_completion(input: &str) -> Option<(usize, typed::Completes)> {
+    let start = input.len() - input.trim_start().len();
+    let (name, rest) = input[start..].split_once(' ')?;
+    let completes = typed::find(name)?.completes?;
+    let spaces = rest.len() - rest.trim_start_matches(' ').len();
+    Some((start + name.len() + 1 + spaces, completes))
 }
 
 fn command_on(experiments: &Experiments, name: &str) -> bool {

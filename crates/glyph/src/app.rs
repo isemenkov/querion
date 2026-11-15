@@ -23,7 +23,7 @@ use glyph_ui::{
     Minibuffer, Options, Panes, Picker as PickerBox, Popup, TabBar as TabBarBox, TabBarMode, Theme,
     Viewport as PaneViewport,
 };
-use log::{debug, info, warn};
+use log::{LevelFilter, debug, info, warn};
 use wayland_client::Connection;
 use wgpu::PresentMode;
 use winit::application::ApplicationHandler;
@@ -36,7 +36,8 @@ use winit::window::{ActivationToken, CursorIcon, Window, WindowId};
 
 use crate::blink::Blink;
 use crate::clipboard::{Clipboard, ClipboardEvent, PASTE_TIMEOUT};
-use crate::config_files::Settings;
+use crate::config_files::{self, Changes, Loaded as ConfigLoaded, Read, Settings};
+use crate::config_watch::{self, ConfigKey, Reloads};
 use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, SaveError};
 use crate::file_op::{self, FileOpDone, FileOpJob};
@@ -59,9 +60,9 @@ use crate::profile::{FrameSample, JobKind, Profile};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
 use crate::session::{self, Saver, SessionWrite};
 use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
-use crate::watch::Changed;
+use crate::watch::{self, Changed, Watcher};
 use crate::workers::{self, WakeFn, Workers};
-use crate::{keys, paths, project};
+use crate::{keys, log_file, paths, project};
 
 const LINE_HEIGHT_FACTOR: f32 = 1.2;
 const TAB_WIDTH: u16 = 4;
@@ -73,7 +74,7 @@ const SERVER_EXIT_WAIT: Duration = Duration::from_secs(1);
 pub(crate) fn run(
     started: Instant,
     forced: Option<PresentMode>,
-    settings: &Settings,
+    config_files: ConfigFiles,
     editor: Editor,
     keymap: Keymap,
     file: Option<PathBuf>,
@@ -104,13 +105,11 @@ pub(crate) fn run(
     let clipboard = connect_clipboard(&workers);
     let mut editor = editor;
     editor.set_clipboard_available(clipboard.available());
+    let config_state = ConfigState::new(config_files);
+    let settings = &config_state.settings;
     let config = &settings.config;
     apply_settings(&mut editor, config);
-    let text = text_settings(config);
-    workers.blocking(
-        move || Outcome::Fonts(Ok(Box::new(TextSystem::new(text)))),
-        |message| Outcome::Fonts(Err(message)),
-    )?;
+    load_fonts(&workers, config)?;
     let opening = file.is_some();
     let theme = theme(&config.colors, &settings.syntax);
     let (editor, mut compositor) = start_editor(editor, keymap, theme, file, workspace);
@@ -172,13 +171,24 @@ pub(crate) fn run(
         joined_tokens: BTreeMap::new(),
         launch: None,
         logo: Logo::default(),
+        config: config_state,
     };
+    app.watch_config();
     app.requests();
     app.scan_recovery(false);
     let ran = event_loop
         .run_app(&mut app)
         .map_err(|e| format!("the event loop failed: {e}"));
     finish(app, ran, shared)
+}
+
+/// Loads the fonts on a thread of their own.
+fn load_fonts(workers: &Workers<Outcome>, config: &Config) -> Result<(), String> {
+    let text = text_settings(config);
+    workers.blocking(
+        move || Outcome::Fonts(Ok(Box::new(TextSystem::new(text)))),
+        |message| Outcome::Fonts(Err(message)),
+    )
 }
 
 /// Stops the servers once the event loop is gone, writes the session
@@ -206,6 +216,15 @@ fn finish(
         end_session(&shared, saving);
     }
     Ok(())
+}
+
+/// The config dir, the `GLYPH_LOG` level, which wins over `log-level`,
+/// and the settings loaded at start.
+#[derive(Debug)]
+pub(crate) struct ConfigFiles {
+    pub(crate) dir: Option<PathBuf>,
+    pub(crate) env_level: Option<LevelFilter>,
+    pub(crate) settings: Settings,
 }
 
 /// Where the log goes, the recovery session and the session files, all
@@ -560,6 +579,18 @@ enum Outcome {
     GitBranch(BranchDone),
     GitOperation(OperationOutcome),
     Watched(Changed<PathBuf>),
+    /// The config files read again; `asked` by a command.
+    ConfigRead {
+        asked: bool,
+        read: Result<Box<Read>, String>,
+    },
+    /// The theme `:theme` asked for, as its `seq`-th switch.
+    ThemeRead {
+        seq: u64,
+        name: String,
+        result: Result<glyph_config::Theme, Vec<String>>,
+    },
+    ConfigWatched(Changed<ConfigKey>),
     /// The path a location reference shows, for `lines`.
     Located {
         path: Result<String, String>,
@@ -657,9 +688,11 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         Outcome::GitSync(_) => JobKind::GitSync,
         Outcome::GitOperation(_) => JobKind::GitOperation,
         Outcome::Logo(..) => JobKind::Logo,
+        Outcome::ConfigRead { .. } | Outcome::ThemeRead { .. } => JobKind::Config,
         Outcome::Clipboard(_)
         | Outcome::Lsp(_)
         | Outcome::Watched(_)
+        | Outcome::ConfigWatched(_)
         | Outcome::Located { .. }
         | Outcome::Joined(_) => {
             return None;
@@ -746,6 +779,33 @@ struct App {
     /// A Glyph to start once the compositor's token arrives.
     launch: Option<Launch>,
     logo: Logo,
+    config: ConfigState,
+}
+
+/// The settings in use and what reloads them.
+#[derive(Debug)]
+struct ConfigState {
+    settings: Settings,
+    dir: Option<PathBuf>,
+    env_level: Option<LevelFilter>,
+    reloads: Reloads,
+    watcher: Option<Watcher<ConfigKey>>,
+    /// Raised by each `:theme` and config reload; an older theme read is
+    /// dropped.
+    theme_seq: u64,
+}
+
+impl ConfigState {
+    fn new(files: ConfigFiles) -> Self {
+        Self {
+            settings: files.settings,
+            dir: files.dir,
+            env_level: files.env_level,
+            reloads: Reloads::default(),
+            watcher: None,
+            theme_seq: 0,
+        }
+    }
 }
 
 /// The file listings and the grep searches running, by picker, with
@@ -1015,7 +1075,9 @@ impl App {
                     "fonts ready {} µs after start",
                     self.started.elapsed().as_micros()
                 );
-                self.text = Some(*text);
+                let mut text = *text;
+                text.set_settings(text_settings(&self.config.settings.config));
+                self.text = Some(text);
                 self.redraw_soon();
             }
             Outcome::Fonts(Err(message)) => {
@@ -1089,6 +1151,9 @@ impl App {
             Outcome::GitBranch(done) => self.git_branch_done(done),
             Outcome::GitOperation(outcome) => self.git_operation_done(outcome),
             Outcome::Watched(changed) => self.watched(changed),
+            Outcome::ConfigRead { asked, read } => self.config_read(asked, read),
+            Outcome::ThemeRead { seq, name, result } => self.theme_read(seq, &name, result),
+            Outcome::ConfigWatched(changed) => self.config_watched(changed),
             Outcome::Located { path, lines } => self.located(path, &lines),
             Outcome::Joined(joined) => self.joined(joined),
         }
@@ -1262,6 +1327,258 @@ impl App {
         if touched.log || touched.explorer {
             self.requests();
         }
+    }
+
+    /// Watches the config dir, unless there is none.
+    fn watch_config(&mut self) {
+        let Some(dir) = self.config.dir.clone() else {
+            return;
+        };
+        let spawner = self.workers.spawner();
+        let sink: watch::Sink<ConfigKey> =
+            Arc::new(move |changed| spawner.deliver(Outcome::ConfigWatched(changed)));
+        match Watcher::start(sink) {
+            Ok((watcher, task)) => {
+                self.workers.spawn(
+                    async move {
+                        task.await;
+                        Outcome::ConfigWatched(Changed::Stopped)
+                    },
+                    |_| Outcome::ConfigWatched(Changed::Stopped),
+                );
+                watcher.watch(ConfigKey(dir.clone()), config_watch::spec(&dir));
+                self.config.watcher = Some(watcher);
+            }
+            Err(err) => warn!("cannot watch the config dir, use :config-reload: {err}"),
+        }
+    }
+
+    /// A config file changed; a new `themes` dir is watched too.
+    fn config_watched(&mut self, changed: Changed<ConfigKey>) {
+        match changed {
+            Changed::Paths(key, paths) => {
+                if paths.contains(&key.0.join(config_files::THEMES_DIR))
+                    && let Some(watcher) = &self.config.watcher
+                {
+                    let spec = config_watch::spec(&key.0);
+                    watcher.watch(key, spec);
+                }
+                self.reload_config(false);
+            }
+            Changed::Overflow => self.reload_config(false),
+            Changed::Stopped => {
+                if self.config.watcher.take().is_some() {
+                    warn!("config files are no longer watched, use :config-reload");
+                }
+            }
+        }
+    }
+
+    /// Reads the config files again on a worker; `asked` by a command.
+    fn reload_config(&mut self, asked: bool) {
+        if self.config.dir.is_none() {
+            if asked {
+                self.editor.set_message("no config dir, nothing to reload");
+            }
+            return;
+        }
+        if let Some(asked) = self.config.reloads.request(asked) {
+            self.start_reload(asked);
+        }
+    }
+
+    fn start_reload(&mut self, asked: bool) {
+        let mut next = Some(asked);
+        while let Some(asked) = next.take() {
+            self.config.theme_seq += 1;
+            let dir = self.config.dir.clone();
+            let previous = self.config.settings.clone();
+            let languages = self.editor.languages().clone();
+            let started = self.workers.blocking(
+                move || {
+                    let read = config_files::read_all(dir.as_deref(), &previous, &languages);
+                    Outcome::ConfigRead {
+                        asked,
+                        read: Ok(Box::new(read)),
+                    }
+                },
+                move |message| Outcome::ConfigRead {
+                    asked,
+                    read: Err(message),
+                },
+            );
+            match started {
+                Ok(()) => return,
+                Err(message) => {
+                    warn!("{message}");
+                    next = self.config.reloads.finished();
+                }
+            }
+        }
+    }
+
+    /// Applies a config read, then starts the one waiting, which reads
+    /// over what this one applied.
+    fn config_read(&mut self, asked: bool, read: Result<Box<Read>, String>) {
+        match read {
+            Ok(read) => self.apply_read(*read, asked),
+            Err(message) => {
+                warn!("cannot read the config files: {message}");
+                self.editor
+                    .set_message(format!("cannot read the config files: {message}"));
+            }
+        }
+        if let Some(next) = self.config.reloads.finished() {
+            self.start_reload(next);
+        }
+        self.requests();
+        self.redraw_soon();
+    }
+
+    fn apply_read(&mut self, read: Read, asked: bool) {
+        let loaded = config_files::resolve(read, self.editor.registry(), self.editor.keymap());
+        for problem in &loaded.problems {
+            warn!("{problem}");
+        }
+        let changes = Changes::between(
+            &loaded,
+            &self.config.settings,
+            self.editor.keymap(),
+            self.editor.languages(),
+        );
+        let ConfigLoaded {
+            settings,
+            keymap,
+            languages,
+            theme_names,
+            problems,
+            ..
+        } = loaded;
+        let theme = settings.config.theme.clone();
+        self.apply_config(settings);
+        if changes.keymap {
+            self.editor.set_keymap(keymap);
+        }
+        let mut restarted = Vec::new();
+        if changes.languages {
+            restarted = self
+                .lsp
+                .reconfigure(&mut self.editor, &self.workers, &languages);
+            self.editor.set_languages(languages);
+        }
+        self.editor.set_theme_names(theme_names);
+        let mut message = config_files::reload_message(&problems, changes, &theme, asked);
+        if changes != Changes::default()
+            && let Some(message) = &message
+        {
+            info!("{message}");
+        }
+        if !restarted.is_empty() {
+            let restarting = format!("restarting {}", restarted.join(", "));
+            message = Some(match message {
+                Some(message) => format!("{message}; {restarting}"),
+                None => restarting,
+            });
+        }
+        if let Some(message) = message {
+            self.editor.set_message(message);
+        }
+    }
+
+    /// Takes `settings` in place of the ones in use, handing on what
+    /// changed.
+    fn apply_config(&mut self, settings: Settings) {
+        let old = std::mem::replace(&mut self.config.settings, settings);
+        let config = self.config.settings.config.clone();
+        if old.config != config {
+            apply_settings(&mut self.editor, &config);
+            log::set_max_level(log_file::effective_level(
+                self.config.env_level,
+                config.log_level,
+            ));
+            self.pointer_on = config.mouse;
+            self.scroll_lines = config.scroll_lines;
+            self.saver.set_restore(config.restore_session);
+            if let Some(text) = &mut self.text {
+                text.set_settings(text_settings(&config));
+            }
+            let ui_options = options(&config);
+            if ui_options != self.ui_options {
+                self.ui_options = ui_options;
+                for compositor in self.compositors_mut() {
+                    compositor.set_options(ui_options);
+                }
+            }
+        }
+        if old.config.colors != config.colors || old.syntax != self.config.settings.syntax {
+            let theme = theme(&config.colors, &self.config.settings.syntax);
+            for compositor in self.compositors_mut() {
+                compositor.set_theme(theme.clone());
+            }
+        }
+        self.editor.set_theme_name(config.theme);
+    }
+
+    /// The compositor of every window, shown or not.
+    fn compositors_mut(&mut self) -> impl Iterator<Item = &mut Compositor> {
+        std::iter::once(&mut self.compositor)
+            .chain(self.parked.values_mut().map(|parts| &mut parts.compositor))
+    }
+
+    /// Reads the theme `name` on a worker for `:theme`.
+    fn switch_theme(&mut self, name: String) {
+        self.config.theme_seq += 1;
+        let seq = self.config.theme_seq;
+        let dir = self.config.dir.clone();
+        let job_name = name.clone();
+        let started = self.workers.blocking(
+            move || {
+                let result = config_files::switch_theme(dir.as_deref(), &job_name);
+                Outcome::ThemeRead {
+                    seq,
+                    name: job_name,
+                    result,
+                }
+            },
+            move |message| Outcome::ThemeRead {
+                seq,
+                name,
+                result: Err(vec![message]),
+            },
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+            self.editor.set_message(message);
+        }
+    }
+
+    /// The theme of the newest `:theme` goes under the `[colors]` of
+    /// `config.toml` until the next config reload.
+    fn theme_read(
+        &mut self,
+        seq: u64,
+        name: &str,
+        result: Result<glyph_config::Theme, Vec<String>>,
+    ) {
+        if seq != self.config.theme_seq {
+            return;
+        }
+        match result {
+            Ok(theme) => {
+                let settings = self.config.settings.with_theme(name, theme);
+                self.apply_config(settings);
+                self.editor.set_message(format!("theme {name}"));
+            }
+            Err(problems) => {
+                for problem in &problems {
+                    warn!("{problem}");
+                }
+                if let Some(message) = config_files::startup_message(&problems) {
+                    self.editor.set_message(message);
+                }
+            }
+        }
+        self.redraw_soon();
     }
 
     /// A save finished; git hooks may have moved the index or `HEAD`.
@@ -2165,6 +2482,8 @@ impl App {
                 },
                 Request::CopyLocation { path, lines } => self.copy_location(path, lines),
                 Request::ScanRecovery => self.scan_recovery(true),
+                Request::ReloadConfig => self.reload_config(true),
+                Request::SetTheme { name } => self.switch_theme(name),
                 Request::Recover { restore } => self.recover(restore),
                 Request::ResolveFileOps { op, ops } => self.resolve_file_ops(op, ops),
                 Request::FileOp { op, ops } => self.start_file_ops(op, ops),

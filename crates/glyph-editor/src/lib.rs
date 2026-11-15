@@ -139,7 +139,7 @@ pub use session::{
     VersionError, Versioned, Workspace, is_kept_register,
 };
 pub use sync::TextChange;
-pub use typed::{ArgKind, Line, TypedCommand, typed_commands};
+pub use typed::{ArgKind, Completes, Line, TypedCommand, typed_commands};
 pub use view::{View, ViewId};
 pub use window::WindowId;
 pub use workspace_edit::{ActionRow, FileEdit, LspEdit, Prepared, WorkspaceEdit};

@@ -4,6 +4,22 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-11-15 (untagged)
+
+### Added
+
+- Config reload: saving `config.toml`, `keymap.toml`, `languages.toml`
+  or the theme file applies it at once, and `:config-reload` reloads
+  them; a bad file keeps the last good settings. Language servers whose
+  settings changed restart.
+- `:theme <name>` switches the theme until the next config reload;
+  `tab` completes theme names.
+
+### Fixed
+
+- `:lsp-restart` on a running server left the old server process
+  running and a worker thread busy.
+
 ## [0.7.0] - 2026-11-15 (untagged)
 
 ### Added

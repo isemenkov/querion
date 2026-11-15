@@ -1449,3 +1449,83 @@ while recv; do :; done
     }
     assert!(started.elapsed() >= WILL_RENAME_WAIT.saturating_sub(Duration::from_millis(50)));
 }
+
+fn rust_languages(server: Option<(&str, &str)>) -> Languages {
+    let table = "[[language]]\nname = \"rust\"\ngrammar = \"rust\"\nfile-types = [\"rs\"]\nroots = [\"Cargo.toml\"]\n";
+    let source = match server {
+        Some((command, args)) => {
+            format!("{table}[language.language-server]\ncommand = {command:?}\nargs = [{args}]\n")
+        }
+        None => table.to_owned(),
+    };
+    let user = Languages::parse(&source, Path::new("languages.toml"), &["rust"])
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    Languages::builtin().merged(&user)
+}
+
+#[test]
+fn changed_server_settings_restart_it_and_a_removed_server_stops() {
+    let rest = r#"
+echo "$2" >> "$(dirname "$0")/args"
+while recv; do
+  printf '%s\n' "$body" >> "$(dirname "$0")/received"
+  case "$body" in
+    *'"method":"shutdown"'*)
+      id=$(printf '%s' "$body" | sed 's/.*"id":\([0-9]*\).*/\1/')
+      send '{"jsonrpc":"2.0","id":'"$id"',"result":null}' ;;
+    *'"method":"exit"'*) exit 0 ;;
+  esac
+done
+"#;
+    let dir = TestDir::new("lsp-reconfigure");
+    let script = dir.path().join("server.sh");
+    fs::write(&script, format!("{PRELUDE}{rest}")).unwrap_or_else(|e| panic!("{e}"));
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let command = script.display().to_string();
+    let starts = dir.path().join("starts").display().to_string();
+    let args = |arg: &str| format!("{starts:?}, {arg:?}");
+    let mut fixture = Fixture::with_args(dir, &command, &args("one"));
+    let doc = fixture.open("a.rs", "fn a() {}\n");
+    fixture.until("the first open", |f| {
+        f.file("received").matches("didOpen").count() == 1
+    });
+
+    let same = rust_languages(Some((&command, &args("one"))));
+    let restarted = fixture
+        .lsp
+        .reconfigure(&mut fixture.editor, &fixture.workers, &same);
+    assert_eq!(restarted, Vec::<String>::new());
+    assert_eq!(fixture.starts(), 1);
+
+    let two = rust_languages(Some((&command, &args("two"))));
+    let restarted = fixture
+        .lsp
+        .reconfigure(&mut fixture.editor, &fixture.workers, &two);
+    fixture.editor.set_languages(two);
+    assert_eq!(restarted, std::slice::from_ref(&command));
+    fixture.until("the second open", |f| {
+        f.file("received").matches("didOpen").count() == 2
+    });
+    assert_eq!(fixture.file("args"), "one\ntwo\n");
+    assert_eq!(fixture.lsp.servers.len(), 1);
+    assert!(fixture.lsp.documents.contains_key(&doc));
+
+    let none = rust_languages(None);
+    let restarted = fixture
+        .lsp
+        .reconfigure(&mut fixture.editor, &fixture.workers, &none);
+    fixture.editor.set_languages(none);
+    fixture.requests();
+    assert_eq!(restarted, Vec::<String>::new());
+    assert!(fixture.lsp.servers.is_empty());
+    assert!(fixture.lsp.documents.is_empty());
+    assert!(
+        fixture
+            .editor
+            .document(doc)
+            .is_ok_and(|d| d.diagnostics().is_empty() && !d.has_language_server())
+    );
+    let exited = fixture.wait(LIMIT, |f| f.lsp.groups.pids().is_empty());
+    assert!(exited, "{}", fixture.file("received"));
+}

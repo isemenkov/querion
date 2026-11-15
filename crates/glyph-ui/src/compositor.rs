@@ -50,6 +50,11 @@ impl Compositor {
         &self.theme
     }
 
+    /// Colors are read at draw time, so the next frame draws with it.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+    }
+
     pub const fn set_options(&mut self, options: Options) {
         self.options = options;
     }

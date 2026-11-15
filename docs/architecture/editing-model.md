@@ -1333,7 +1333,7 @@ not used; the keys are fixed:
 | `left` `right`, `home` / `C-a`, `end` / `C-e` | Move by graphemes, to the start, to the end |
 | `C-u` / `C-w` | Delete to the start / the word before the cursor |
 | `up` / `down` | Older / newer history line starting with what was typed before; past the newest the typed text returns |
-| `tab` / `S-tab` | Complete the command name: first the longest common prefix of the typed and registry names starting with the input, then the next / previous match in name order; nothing for no match or with a space or `!` in the input |
+| `tab` / `S-tab` | Complete the command name: first the longest common prefix of the typed and registry names starting with the input, then the next / previous match in name order; nothing for no match or with a space or `!` in the input. After the name and a space of a command whose `TypedCommand::completes` is set, the argument is completed the same way, the text before it kept: `theme` from `Editor::theme_names()` (change [117](../plans/changes/117-config-reload.md)) |
 | `ret` | Close, add the line to the history, run it |
 | `esc` / `C-c` | Close without running |
 
@@ -1381,6 +1381,8 @@ unless the mode is insert.
 | `recover` | `Request::ScanRecovery` (change [024](../plans/changes/024-crash-recovery.md)) |
 | `replace` / `s` `<d><regex><d><replacement>[<d>]` | [Replace](#search) in every range |
 | `lsp-restart` | `Request::RestartLanguageServer` for the focused document: the server starts again, its crash count reset, also after it stopped; without a server for the file `no language server for this file` (change [034](../plans/changes/034-lsp-foundation.md)) |
+| `config-reload` | `Request::ReloadConfig`: the binary reads the config files again and applies what changed ([config.md](config.md#reload), change [117](../plans/changes/117-config-reload.md)) |
+| `theme` `[name]` | With a name `Request::SetTheme`: the binary uses that theme until the next config reload; without one the message `theme <name>` for `Editor::theme_name()` (change 117) |
 | `buffer-next` / `bn`, `buffer-previous` / `bp` | `buffer_next` / `buffer_previous` (change 046) |
 | `buffer-close` / `bc` | `buffer_close`; a modified document is refused with `the document has unsaved changes, add ! to close it`, `!` closes it unsaved (change 046) |
 | `goto` / `g` `<line number>` | The cursors to the first grapheme of the 1-based line (`0` as `1`, past the end the last line), as `G` with a count; select mode extends; anything but a whole number is `not a line number: <arg>` (change [028](../plans/changes/028-motions.md)) |

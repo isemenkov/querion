@@ -362,6 +362,64 @@ fn tab_without_a_match_does_nothing() {
 }
 
 #[test]
+fn tab_after_theme_completes_theme_names() {
+    let mut editor = scratch("#[a|]#");
+    editor.set_theme_names(vec![
+        "catppuccin-latte".to_owned(),
+        "catppuccin-mocha".to_owned(),
+        "nord".to_owned(),
+    ]);
+    colon(&mut editor);
+    type_text(&mut editor, "theme  ca");
+    key(&mut editor, "tab");
+    assert_eq!(input(&editor), ("theme  catppuccin-".to_owned(), 18));
+    key(&mut editor, "tab");
+    assert_eq!(input(&editor).0, "theme  catppuccin-latte");
+    key(&mut editor, "tab");
+    assert_eq!(input(&editor).0, "theme  catppuccin-mocha");
+    key(&mut editor, "S-tab");
+    assert_eq!(input(&editor).0, "theme  catppuccin-latte");
+    key(&mut editor, "C-u");
+    type_text(&mut editor, "theme ");
+    key(&mut editor, "tab");
+    assert_eq!(input(&editor).0, "theme catppuccin-latte");
+    key(&mut editor, "C-u");
+    type_text(&mut editor, "theme x");
+    key(&mut editor, "tab");
+    assert_eq!(input(&editor).0, "theme x");
+    key(&mut editor, "C-u");
+    type_text(&mut editor, "theme nord x");
+    key(&mut editor, "tab");
+    assert_eq!(input(&editor).0, "theme nord x");
+    key(&mut editor, "C-u");
+    type_text(&mut editor, "write n");
+    key(&mut editor, "tab");
+    assert_eq!(input(&editor).0, "write n");
+}
+
+#[test]
+fn theme_and_config_reload_ask_the_binary() {
+    let mut editor = scratch("#[a|]#");
+    editor.set_theme_name("catppuccin-mocha");
+    assert_eq!(line(&mut editor, "theme"), Ok(()));
+    assert_eq!(editor.message(), Some("theme catppuccin-mocha"));
+    assert_eq!(taken(&mut editor), []);
+    assert_eq!(line(&mut editor, "theme nord"), Ok(()));
+    assert_eq!(
+        taken(&mut editor),
+        [Request::SetTheme {
+            name: "nord".to_owned()
+        }]
+    );
+    assert_eq!(line(&mut editor, "config-reload"), Ok(()));
+    assert_eq!(taken(&mut editor), [Request::ReloadConfig]);
+    assert_eq!(
+        line(&mut editor, "config-reload x"),
+        Err(EditorError::NoArgument("config-reload".to_owned()))
+    );
+}
+
+#[test]
 fn open_queues_the_path_as_typed() {
     let mut editor = scratch("#[a|]#");
     typed(&mut editor, "o  dir/my file.txt");

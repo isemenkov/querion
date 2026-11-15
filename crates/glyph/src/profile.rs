@@ -45,10 +45,11 @@ pub(crate) enum JobKind {
     GitSync,
     GitOperation,
     Logo,
+    Config,
 }
 
 impl JobKind {
-    const ALL: [Self; 26] = [
+    const ALL: [Self; 27] = [
         Self::Fonts,
         Self::Open,
         Self::Save,
@@ -75,6 +76,7 @@ impl JobKind {
         Self::GitSync,
         Self::GitOperation,
         Self::Logo,
+        Self::Config,
     ];
 
     const fn name(self) -> &'static str {
@@ -105,6 +107,7 @@ impl JobKind {
             Self::GitSync => "git sync",
             Self::GitOperation => "git operation",
             Self::Logo => "logo",
+            Self::Config => "config read",
         }
     }
 }
