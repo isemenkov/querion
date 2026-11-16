@@ -9,8 +9,9 @@ use crate::document::Document;
 use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::mode::Mode;
+use crate::mouse::Wanted;
 use crate::request::Request;
-use crate::rows::ViewRows;
+use crate::rows::{Top, ViewRows};
 use crate::view::{View, ViewId};
 
 /// A named action; it keeps no state between runs.
@@ -281,6 +282,40 @@ impl<'a> Context<'a> {
     pub(crate) fn set_sticky_x(&mut self, sticky: Option<(Selection, Vec<f32>)>) {
         let view = self.editor.focused();
         self.editor.set_sticky_x(view, sticky);
+    }
+
+    /// As `set_sticky` and `set_sticky_x` for what `Wanted` holds.
+    pub(crate) fn set_wanted(&mut self, sticky: Option<(Selection, Wanted)>) {
+        match sticky {
+            Some((selection, Wanted::Columns(columns))) => {
+                self.set_sticky(Some((selection, columns)));
+            }
+            Some((selection, Wanted::Xs(xs))) => self.set_sticky_x(Some((selection, xs))),
+            None => self.set_sticky(None),
+        }
+    }
+
+    /// Makes `top` the focused view's first row.
+    pub(crate) fn set_top(&mut self, top: Top) {
+        let view = self.editor.focused();
+        if let Some(v) = self.editor.views.get_mut(&view) {
+            v.top = top;
+        }
+    }
+
+    /// Makes this run the motion `repeat_last_motion` runs again, with
+    /// the same count and characters. Does nothing for a typed command.
+    pub(crate) fn repeatable(&mut self) {
+        if let Some(name) = self.command {
+            let invocation = Invocation {
+                count: self.count,
+                register: self.register,
+                char: self.char,
+                second_char: self.second_char,
+                now: self.now,
+            };
+            self.editor.last_motion = Some((name, invocation));
+        }
     }
 
     /// Remembers the selections expands replaced to reach `selection`;

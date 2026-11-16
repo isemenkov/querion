@@ -55,6 +55,11 @@ Not in `keymap.toml`; no binding may start with them.
 | `l`, `right` | `move_char_right` | Move each cursor one grapheme right within its line |
 | `home`, `g h` | `goto_line_start` | Move each cursor to the start of its line |
 | `end`, `g l` | `goto_line_end` | Move each cursor to the end of its line's content |
+| `g s` | `goto_first_nonwhitespace` | Move each cursor to the first non-blank character of its line |
+| `C-f`, `pagedown` | `page_down` | Scroll a page down, the cursors moving with the text |
+| `C-b`, `pageup` | `page_up` | Scroll a page up, the cursors moving with the text |
+| `C-d` | `page_cursor_half_down` | Scroll half a page down, the cursors moving with the text |
+| `C-u` | `page_cursor_half_up` | Scroll half a page up, the cursors moving with the text |
 | `w` | `move_next_word_start` | Select to the start of the next word |
 | `b` | `move_prev_word_start` | Select back to the start of the previous word |
 | `e` | `move_next_word_end` | Select to the end of the next word |
@@ -65,6 +70,7 @@ Not in `keymap.toml`; no binding may start with them.
 | `t` | `till_next_char` | Select up to before the next occurrence of the character typed next |
 | `F` | `find_prev_char` | Select back to the previous occurrence of the character typed next |
 | `T` | `till_prev_char` | Select back to after the previous occurrence of the character typed next |
+| `A-.` | `repeat_last_motion` | Repeat the last `f` `t` `F` `T`, `] p` `[ p`, `m i` or `m a` with its character and count |
 
 ### Go to (`g`)
 
@@ -73,6 +79,9 @@ Not in `keymap.toml`; no binding may start with them.
 | `g g` | `goto_file_start` | Go to the first line, or to line count |
 | `G` | `goto_line` | Go to line count, or to the last line |
 | `g e` | `goto_last_line` | Go to the last line |
+| `g t` | `goto_window_top` | Go to the top line on screen, or count lines below it |
+| `g c` | `goto_window_center` | Go to the middle line on screen |
+| `g b` | `goto_window_bottom` | Go to the bottom line on screen, or count lines above it |
 | `g n` | `buffer_next` | Show the next tab's document, or count tabs on |
 | `g p` | `buffer_previous` | Show the previous tab's document, or count tabs back |
 | `g d` | `goto_definition` | Go to the definition of the symbol under the cursor; several open a picker |
@@ -282,6 +291,8 @@ Keys without a binding, `C-` or `A-` type their text.
 | `right` | `move_char_right` | Move each cursor one grapheme right |
 | `home` | `goto_line_start` | Move each cursor to the start of its line |
 | `end` | `goto_line_end` | Move each cursor to the end of its line |
+| `pagedown` | `page_down` | Scroll a page down, the cursors moving with the text |
+| `pageup` | `page_up` | Scroll a page up, the cursors moving with the text |
 | `C-space`, `C-x` | `completion` | Ask the language server for completions at the cursor |
 | `C-k` | `signature_help` | Show the signature of the call around the cursor |
 | `C-s` | `write` | Save the document to its file |

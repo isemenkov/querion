@@ -13,7 +13,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 179] = [
+const NAMES: [&str; 188] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -83,6 +83,15 @@ const NAMES: [&str; 179] = [
     "goto_line",
     "goto_last_line",
     "match_brackets",
+    "page_down",
+    "page_up",
+    "page_cursor_half_down",
+    "page_cursor_half_up",
+    "goto_window_top",
+    "goto_window_center",
+    "goto_window_bottom",
+    "goto_first_nonwhitespace",
+    "repeat_last_motion",
     "change_selection",
     "change_selection_noyank",
     "search",
@@ -983,6 +992,7 @@ fn apply(editor: &mut Editor, step: &Step, now: Instant) -> Result<(), TestCaseE
                     EditorError::EmptyRegister(_)
                     | EditorError::OnlySelection
                     | EditorError::NoMatchingBracket
+                    | EditorError::NoTextObject(_)
                     | EditorError::NoSyntax
                     | EditorError::LastView,
                 ) => {}

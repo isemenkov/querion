@@ -21,6 +21,7 @@ use crate::jump;
 use crate::layout::{Axis, Direction as ViewDirection};
 use crate::mode::Mode;
 use crate::motion;
+use crate::mouse::Wanted;
 use crate::navigate;
 use crate::object;
 use crate::pairs;
@@ -28,7 +29,7 @@ use crate::popup;
 use crate::prompt::{Prompt, PromptKind};
 use crate::register::{CLIPBOARD, DEFAULT_REGISTER, SelectionTarget, is_register};
 use crate::request::Request;
-use crate::rows::ViewRows;
+use crate::rows::{Top, ViewRows};
 use crate::search;
 use crate::select;
 use crate::surround;
@@ -649,6 +650,60 @@ fn row_motion(
         let xs = order.iter().map(|&idx| xs[idx]).collect();
         (selection.clone(), xs)
     });
+    (selection, sticky)
+}
+
+/// The text row nearest `row`: at or below it when `down`, else at or
+/// above it, the other way when there is none.
+pub(crate) fn text_row_near(layout: &ViewRows<'_>, row: Top, down: bool) -> Option<Top> {
+    let (first, last) = (layout.first(), layout.last());
+    if down {
+        layout
+            .text_row_from(row, last)
+            .or_else(|| layout.text_row_until(row, first))
+    } else {
+        layout
+            .text_row_until(row, first)
+            .or_else(|| layout.text_row_from(row, last))
+    }
+}
+
+/// The selection moving each cursor by screen rows leaves: range `index`
+/// from its row to the text row nearest `to(index, row)`, below it when
+/// `down`, at the column or x the range wants; with what each range wants
+/// while the ranges stay apart and in order.
+pub(crate) fn screen_row_motion(
+    ctx: &Context<'_>,
+    layout: &ViewRows<'_>,
+    down: bool,
+    to: impl Fn(usize, Top) -> Top,
+) -> (Selection, Option<(Selection, Wanted)>) {
+    let mode = ctx.mode();
+    let text = ctx.text().slice(..);
+    let wanted = Wanted::of(ctx.view(), layout, mode);
+    let mut index = 0;
+    let mut moved = Vec::with_capacity(ctx.selection().len());
+    let selection = ctx.selection().transform(|range| {
+        let from = cursor::clamp(text, cursor::cursor_position(text, range), mode);
+        let target = to(index, layout.row_of_pos(from));
+        let pos = text_row_near(layout, target, down)
+            .map_or(from, |row| wanted.pos_on(layout, row, index, from, mode));
+        index += 1;
+        let to = match mode {
+            Mode::Select => cursor::extend(text, range, cursor::clamp(text, pos, mode)),
+            Mode::Normal | Mode::Insert => cursor::place(text, pos, mode),
+        };
+        moved.push(to);
+        to
+    });
+    let mut order: Vec<usize> = (0..moved.len()).collect();
+    order.sort_by_key(|&idx| (moved[idx].from(), moved[idx].to()));
+    let kept = selection.len() == moved.len()
+        && order
+            .iter()
+            .zip(selection.iter())
+            .all(|(&idx, range)| moved[idx] == *range);
+    let sticky = kept.then(|| (selection.clone(), wanted.reordered(&order)));
     (selection, sticky)
 }
 

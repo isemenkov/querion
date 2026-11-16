@@ -210,6 +210,9 @@ pub struct Editor {
     /// every new one.
     measure: Option<(Measure, u64)>,
     pub(crate) dashboard_on_last_close: bool,
+    /// The motion `repeat_last_motion` runs again, with what it was run
+    /// with.
+    pub(crate) last_motion: Option<(&'static str, Invocation)>,
     experiments: Experiments,
     /// The theme in use, and every theme `:theme` can switch to.
     theme_name: String,
@@ -298,6 +301,7 @@ impl Editor {
             blocked: RefCell::new(HashMap::new()),
             measure: None,
             dashboard_on_last_close: true,
+            last_motion: None,
             experiments: Experiments::default(),
             theme_name: String::new(),
             theme_names: Vec::new(),

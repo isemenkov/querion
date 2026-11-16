@@ -6,15 +6,18 @@
 use glyph_core::grapheme::{next_grapheme_boundary, prev_grapheme_boundary};
 use glyph_core::{Direction, Range, RopeSlice};
 
-use crate::command::{Command, Context, Scope};
-use crate::commands::{motion, span_motion};
+use crate::command::{Command, Context, Invocation, Scope};
+use crate::commands::{motion, screen_row_motion, span_motion, text_row_near};
 use crate::cursor;
 use crate::document::WHOLE_FILE_LIMIT;
+use crate::editor::scroll_off;
 use crate::error::EditorError;
 use crate::jump::jumping;
 use crate::mode::Mode;
+use crate::mouse::{band, top_within};
+use crate::rows::ViewRow;
 
-pub(crate) const BUILTIN: [Command; 16] = [
+pub(crate) const BUILTIN: [Command; 25] = [
     Command {
         name: "move_next_word_start",
         doc: "Select to the start of the next word.",
@@ -109,6 +112,60 @@ pub(crate) const BUILTIN: [Command; 16] = [
         name: "match_brackets",
         doc: "Go to the bracket matching the one under the cursor.",
         run: match_brackets,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "page_down",
+        doc: "Scroll a page down, the cursors moving with the text.",
+        run: page_down,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "page_up",
+        doc: "Scroll a page up, the cursors moving with the text.",
+        run: page_up,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "page_cursor_half_down",
+        doc: "Scroll half a page down, the cursors moving with the text.",
+        run: page_cursor_half_down,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "page_cursor_half_up",
+        doc: "Scroll half a page up, the cursors moving with the text.",
+        run: page_cursor_half_up,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "goto_window_top",
+        doc: "Go to the top line on screen, or count lines below it.",
+        run: goto_window_top,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "goto_window_center",
+        doc: "Go to the middle line on screen.",
+        run: goto_window_center,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "goto_window_bottom",
+        doc: "Go to the bottom line on screen, or count lines above it.",
+        run: goto_window_bottom,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "goto_first_nonwhitespace",
+        doc: "Go to the first non-blank character of the line.",
+        run: goto_first_nonwhitespace,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "repeat_last_motion",
+        doc: "Repeat the last find, paragraph or text object motion.",
+        run: repeat_last_motion,
         scope: Scope::Text,
     },
 ];
@@ -563,6 +620,7 @@ fn find_char(ctx: &mut Context<'_>, direction: Direction, till: bool) -> Result<
         ctx.wait_for_char();
         return Ok(());
     };
+    ctx.repeatable();
     let count = ctx.count();
     span_motion(ctx, |text, range| {
         find_span(text, range, c, count, direction, till, WHOLE_FILE_LIMIT)
@@ -586,6 +644,7 @@ fn till_prev_char(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 }
 
 fn goto_next_paragraph(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.repeatable();
     let count = ctx.count();
     span_motion(ctx, |text, range| {
         next_paragraph(text, range, count, WHOLE_FILE_LIMIT)
@@ -593,6 +652,7 @@ fn goto_next_paragraph(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 }
 
 fn goto_prev_paragraph(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.repeatable();
     let count = ctx.count();
     span_motion(ctx, |text, range| {
         prev_paragraph(text, range, count, WHOLE_FILE_LIMIT)
@@ -634,6 +694,162 @@ fn match_brackets(ctx: &mut Context<'_>) -> Result<(), EditorError> {
         return Err(EditorError::NoMatchingBracket);
     }
     ctx.set_selection(selection)
+}
+
+/// Scrolls the view `step(height)` rows down or up per count, as far as
+/// it goes, and moves each cursor as many rows at the column it wants,
+/// to the first or last line past the text's ends; the primary one stays
+/// inside the scroll-off band. Nothing before the view has a height.
+fn page_motion(
+    ctx: &mut Context<'_>,
+    step: impl Fn(usize) -> usize,
+    down: bool,
+) -> Result<(), EditorError> {
+    let height = ctx.view().height();
+    if height == 0 {
+        return Ok(());
+    }
+    let rows = step(height).max(1).saturating_mul(ctx.count());
+    let Some((selection, sticky, top)) = ctx.editor().layout_of(ctx.view()).map(|layout| {
+        let before = layout.clamp(ctx.view().top);
+        let top = if down {
+            top_within(&layout, before, layout.forward(before, rows), height)
+        } else {
+            layout.backward(before, rows)
+        };
+        let (low, high) = band(&layout, top, height);
+        let primary = ctx.selection().primary_index();
+        let (selection, sticky) = screen_row_motion(ctx, &layout, down, |index, row| {
+            let to = if down {
+                layout.forward(row, rows)
+            } else {
+                layout.backward(row, rows)
+            };
+            if index == primary {
+                to.clamp(low, high)
+            } else {
+                to
+            }
+        });
+        (selection, sticky, top)
+    }) else {
+        return Ok(());
+    };
+    ctx.set_selection(selection)?;
+    ctx.set_wanted(sticky);
+    ctx.set_top(top);
+    Ok(())
+}
+
+fn page_down(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    page_motion(ctx, |height| height.saturating_sub(2), true)
+}
+
+fn page_up(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    page_motion(ctx, |height| height.saturating_sub(2), false)
+}
+
+fn page_cursor_half_down(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    page_motion(ctx, |height| height / 2, true)
+}
+
+fn page_cursor_half_up(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    page_motion(ctx, |height| height / 2, false)
+}
+
+/// Where a screen motion goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Top,
+    Center,
+    Bottom,
+}
+
+/// Moves each cursor to the start of the text row on screen `at` names:
+/// the top or bottom one inside the scroll-off unless the view shows that
+/// end of the text, or count rows from that edge; select mode extends.
+fn window_motion(ctx: &mut Context<'_>, at: Screen) -> Result<(), EditorError> {
+    let height = ctx.view().height();
+    if height == 0 {
+        return Ok(());
+    }
+    let from_edge = ctx.count_given().map_or(0, |n| n.get() - 1);
+    let Some(pos) = ctx.editor().layout_of(ctx.view()).and_then(|layout| {
+        let top = layout.clamp(ctx.view().top);
+        let bottom = layout.forward(top, height - 1);
+        let shown = layout.distance(top, bottom, height).unwrap_or_default();
+        let off = scroll_off(height);
+        let (row, down) = match at {
+            Screen::Top => {
+                let edge = if top == layout.first() { 0 } else { off };
+                (layout.forward(top, from_edge.max(edge).min(shown)), true)
+            }
+            Screen::Center => (layout.forward(top, shown / 2), true),
+            Screen::Bottom => {
+                let edge = if bottom >= layout.last() { 0 } else { off };
+                (
+                    layout.backward(bottom, from_edge.max(edge).min(shown)),
+                    false,
+                )
+            }
+        };
+        let ViewRow::Line { line, part } = layout.at(text_row_near(&layout, row, down)?) else {
+            return None;
+        };
+        let (start, _) = layout.span(line, part);
+        Some(cursor::line_start(layout.text(), line) + start)
+    }) else {
+        return Ok(());
+    };
+    motion(ctx, |_, _, _, _| pos)
+}
+
+fn goto_window_top(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    window_motion(ctx, Screen::Top)
+}
+
+fn goto_window_center(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    window_motion(ctx, Screen::Center)
+}
+
+fn goto_window_bottom(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    window_motion(ctx, Screen::Bottom)
+}
+
+/// The first char of `line` that is no whitespace; the line's last
+/// cursor position on a blank line.
+pub(crate) fn first_nonwhitespace(text: RopeSlice<'_>, line: usize, mode: Mode) -> usize {
+    let start = cursor::line_start(text, line);
+    let end = cursor::line_content_end(text, line);
+    text.slice(start..end)
+        .chars()
+        .position(|c| !c.is_whitespace())
+        .map_or_else(|| cursor::line_last(text, line, mode), |at| start + at)
+}
+
+fn goto_first_nonwhitespace(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    motion(ctx, |text, pos, _, mode| {
+        first_nonwhitespace(text, cursor::line_of(text, pos), mode)
+    })
+}
+
+/// Runs the last repeatable motion again, count times, with the count
+/// and characters it had; nothing before the first.
+fn repeat_last_motion(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    let Some((name, invocation)) = ctx.editor().last_motion else {
+        return Ok(());
+    };
+    let Some(command) = ctx.editor().registry().get(name).copied() else {
+        return Ok(());
+    };
+    let invocation = Invocation {
+        now: ctx.now(),
+        ..invocation
+    };
+    for _ in 0..ctx.count() {
+        (command.run)(&mut Context::new(ctx.editor_mut(), Some(name), invocation))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

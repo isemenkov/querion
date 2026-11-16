@@ -207,3 +207,20 @@ fn horizontal_scroll_stays_off_while_wrapping() {
     assert_eq!(editor.scroll_view_x(view, 50.0), Ok(false));
     assert!(editor.focused_view().left().abs() < f32::EPSILON);
 }
+
+#[test]
+fn pages_and_screen_motions_count_wrapped_rows() {
+    let text = "aaaa bbbb cccc\n".repeat(30);
+    let mut editor = editor_with(&text, 10, 10);
+    let line = |n: usize| n * 15;
+    place(&mut editor, line(5));
+    assert_eq!(editor.focused_view().anchor(), Top::line(2));
+    run(&mut editor, "page_cursor_half_down", 1);
+    assert_eq!(editor.focused_view().anchor(), Top { line: 4, skip: 1 });
+    assert_eq!(cursor(&editor), line(7) + 10);
+    run(&mut editor, "goto_window_top", 1);
+    assert_eq!(cursor(&editor), line(6));
+    run(&mut editor, "goto_window_bottom", 1);
+    assert_eq!(cursor(&editor), line(7) + 10);
+    assert_eq!(editor.focused_view().anchor(), Top { line: 4, skip: 1 });
+}

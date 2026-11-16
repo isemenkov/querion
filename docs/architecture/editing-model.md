@@ -109,6 +109,21 @@ commands. It builds on `glyph-core` for text and transactions,
   it). Other views on an edited document keep their top line, clamped
   to the last line. Height 0 only clamps the top line. Since change
   064 all of this counts rows, not lines (below).
+- **Page moves** (change
+  [127](../plans/changes/127-page-and-screen-motions.md)).
+  `page_down` / `page_up` scroll the focused view by its height less
+  two rows, `page_cursor_half_down` / `page_cursor_half_up` by half
+  its height, times the count; the top stops where the wheel's does
+  (`mouse::top_within`). Every cursor moves as many rows at its
+  [sticky column](#cursor-model) (x while lines wrap), to the first or
+  last line past the text's ends, so the primary keeps its screen row;
+  it is held inside the scroll-off band of the new top, as the wheel
+  holds it. Height 0 does nothing. `goto_window_top` /
+  `goto_window_bottom` go to the start of the text row the scroll-off
+  away from the edge (the edge row itself when the view shows that end
+  of the text), a count `n` counting `n − 1` rows from it;
+  `goto_window_center` to the middle shown row. All of these count
+  screen rows, virtual and wrapped ones included, and push no jump.
 - **Horizontal scroll** (change
   [124](../plans/changes/124-horizontal-scroll.md)). `View::left()`
   is the logical pixels of text scrolled off the left edge, 0 for a
@@ -971,6 +986,9 @@ key bindings are in the [keymap](#keymap) section.
 | `move_char_left`, `move_char_right` | Move by graphemes within the line content, stop at its ends | steps |
 | `move_line_down`, `move_line_up` | Keep the wanted grapheme column across short lines ([sticky column](#cursor-model)), clamp to the line's last cursor place, stop at the first / last line | lines |
 | `goto_line_start`, `goto_line_end` | First grapheme; last content grapheme (normal) or content end (insert) | |
+| `goto_first_nonwhitespace` | First grapheme of the line that is no whitespace; on a blank line as `goto_line_end` | |
+| `page_down`, `page_up`, `page_cursor_half_down`, `page_cursor_half_up` | Scroll a page (height − 2 rows) / half a page, the cursors moving as many rows ([page moves](#editor-state)); also in insert mode | pages |
+| `goto_window_top`, `goto_window_center`, `goto_window_bottom` | Start of the top / middle / bottom text row on screen inside the scroll-off ([page moves](#editor-state)) | rows from the edge |
 | `insert_mode`, `append_mode` | Gap at the range start / end; append on a one-grapheme block over a line break or the end cursor stays before it | |
 | `open_below` | The line ending at the content end of each cursor's line and the new line's [indentation](#indentation), gap after it, insert mode; merges with the typing after it into one undo step | |
 | `normal_mode` | `Esc` as above; from select mode the ranges stay, [fitted](#cursor-model) to normal mode; in normal mode itself it hides the [search hits](#search) until the next search | |
@@ -1001,6 +1019,7 @@ key bindings are in the [keymap](#keymap) section.
 | `move_next_long_word_start`, `move_prev_long_word_start`, `move_next_long_word_end` | The same for WORDs, where word and punctuation graphemes are one class (`W` `B` `E`) | WORDs |
 | `find_next_char`, `till_next_char` | Wait for a character ([keymap](#keymap)), then select from the cursor to the next grapheme that is exactly it (`f`), or to the grapheme before it (`t`, not counting one right after the cursor); `ret` finds any line break, `tab` a tab; the search goes past line ends to the text end. No hit: nothing changes | hits |
 | `find_prev_char`, `till_prev_char` | The same backwards (`F`, `T`) | hits |
+| `repeat_last_motion` | Run the last `find_*` / `till_*`, paragraph or `select_textobject_*` again from the present selections with its character and count (Helix); the editor keeps one, set when such a command runs with its character. Nothing before the first. Its errors are the motion's | times |
 | `goto_next_diagnostic`, `goto_prev_diagnostic` | Select the next diagnostic starting after the cursor / the previous one starting before the selection, wrapping; an empty one selects the grapheme at it; without diagnostics the message `no diagnostics` (change [034](../plans/changes/034-lsp-foundation.md)) | diagnostics |
 | `goto_next_paragraph`, `goto_prev_paragraph` | Select to the start of the next paragraph / back to the start of this one (or of the one before on its first grapheme); a paragraph is a run of non-blank lines and the blank lines after it, a blank line one with no content (Helix) | paragraphs |
 | `goto_file_start` | First grapheme of the first line, or of line `count` | line |

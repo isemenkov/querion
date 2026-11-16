@@ -209,6 +209,7 @@ fn select_textobject(ctx: &mut Context<'_>, around: bool) -> Result<(), EditorEr
         return Ok(());
     };
     let object = Object::of(c).ok_or(EditorError::UnknownTextObject(c))?;
+    ctx.repeatable();
     let mode = ctx.mode();
     let mut found = false;
     let selection = {

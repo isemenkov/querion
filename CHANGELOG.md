@@ -4,6 +4,20 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.8] - 2026-11-16 (untagged)
+
+### Added
+
+- Page moves: `C-f` / `pagedown` and `C-b` / `pageup` scroll a page
+  (two rows of overlap), `C-d` and `C-u` half a page; the cursors move
+  with the text and a count multiplies. `pagedown` and `pageup` work in
+  insert mode too.
+- Screen motions: `g t`, `g c` and `g b` go to the top, middle and
+  bottom line on screen (a count on `g t` / `g b` counts lines from
+  that edge), `g s` to the first non-blank character of the line.
+- `A-.` (`repeat_last_motion`) repeats the last `f` `t` `F` `T`,
+  `] p` `[ p`, `m i` or `m a` with its character and count.
+
 ## [0.7.7] - 2026-11-15 (untagged)
 
 ### Changed

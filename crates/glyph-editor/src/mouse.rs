@@ -157,9 +157,83 @@ fn with_added(selection: &Selection, range: Range) -> Selection {
 
 /// What a vertical motion keeps per range: grapheme columns, or xs on
 /// wrapped rows.
-enum Wanted {
+pub(crate) enum Wanted {
     Columns(Vec<usize>),
     Xs(Vec<f32>),
+}
+
+impl Wanted {
+    /// What each range of `v` wants: what the last vertical motion left,
+    /// else where its cursor is now.
+    pub(crate) fn of(v: &crate::view::View, layout: &ViewRows<'_>, mode: Mode) -> Self {
+        let text = layout.text();
+        let at = |range: Range| cursor::clamp(text, cursor::cursor_position(text, range), mode);
+        if layout.wraps() {
+            return Self::Xs(v.sticky_xs().map_or_else(
+                || {
+                    v.selection()
+                        .iter()
+                        .map(|&range| layout.x_of(at(range)).unwrap_or_default())
+                        .collect()
+                },
+                <[f32]>::to_vec,
+            ));
+        }
+        Self::Columns(v.sticky_columns().map_or_else(
+            || {
+                v.selection()
+                    .iter()
+                    .map(|&range| cursor::grapheme_column(text, at(range)))
+                    .collect()
+            },
+            <[usize]>::to_vec,
+        ))
+    }
+
+    /// Where range `index` lands on the row `row` at what it wants;
+    /// `from` when `row` is no text row.
+    pub(crate) fn pos_on(
+        &self,
+        layout: &ViewRows<'_>,
+        row: Top,
+        index: usize,
+        from: usize,
+        mode: Mode,
+    ) -> usize {
+        let ViewRow::Line { line, part } = layout.at(row) else {
+            return from;
+        };
+        match self {
+            Self::Xs(xs) => {
+                let x = xs.get(index).copied().unwrap_or_default();
+                layout.pos_at_x(line, part, x).unwrap_or(from)
+            }
+            Self::Columns(columns) => {
+                let text = layout.text();
+                let column = columns.get(index).copied().unwrap_or_default();
+                let start = cursor::line_start(text, line);
+                cursor::lines_to_column(
+                    text,
+                    start,
+                    0,
+                    glyph_core::Direction::Forward,
+                    column,
+                    mode,
+                )
+            }
+        }
+    }
+
+    /// The wants of the ranges at the indices `order` lists, in its
+    /// order.
+    pub(crate) fn reordered(&self, order: &[usize]) -> Self {
+        match self {
+            Self::Columns(columns) => {
+                Self::Columns(order.iter().map(|&idx| columns[idx]).collect())
+            }
+            Self::Xs(xs) => Self::Xs(order.iter().map(|&idx| xs[idx]).collect()),
+        }
+    }
 }
 
 /// Where the primary cursor of `v` lands on the text row `target` at the
@@ -171,60 +245,14 @@ fn wanted_at(
     mode: Mode,
     target: Top,
 ) -> Option<(usize, Wanted)> {
-    let text = layout.text();
-    let index = v.selection().primary_index();
-    let pos = cursor::cursor_position(text, v.selection().primary());
-    if layout.wraps() {
-        let mut xs: Vec<f32> = v.sticky_xs().map_or_else(
-            || {
-                v.selection()
-                    .iter()
-                    .map(|&range| {
-                        let at = cursor::clamp(text, cursor::cursor_position(text, range), mode);
-                        layout.x_of(at).unwrap_or_default()
-                    })
-                    .collect()
-            },
-            <[f32]>::to_vec,
-        );
-        let x = xs.get(index).copied().unwrap_or_default();
-        let ViewRow::Line { line, part } = layout.at(target) else {
-            return None;
-        };
-        let to = layout.pos_at_x(line, part, x).unwrap_or(pos);
-        if let Some(slot) = xs.get_mut(index) {
-            *slot = x;
-        }
-        return Some((to, Wanted::Xs(xs)));
+    if !matches!(layout.at(target), ViewRow::Line { .. }) {
+        return None;
     }
-    let columns: Vec<usize> = v.sticky_columns().map_or_else(
-        || {
-            v.selection()
-                .iter()
-                .map(|&range| {
-                    let at = cursor::cursor_position(text, range);
-                    cursor::grapheme_column(text, cursor::clamp(text, at, mode))
-                })
-                .collect()
-        },
-        <[usize]>::to_vec,
-    );
-    let column = columns.get(index).copied().unwrap_or_default();
-    let line = cursor::line_of(text, pos);
-    let direction = if target.line > line {
-        glyph_core::Direction::Forward
-    } else {
-        glyph_core::Direction::Backward
-    };
-    let to = cursor::lines_to_column(
-        text,
-        pos,
-        target.line.abs_diff(line),
-        direction,
-        column,
-        mode,
-    );
-    Some((to, Wanted::Columns(columns)))
+    let wanted = Wanted::of(v, layout, mode);
+    let pos = cursor::cursor_position(layout.text(), v.selection().primary());
+    let index = v.selection().primary_index();
+    let to = wanted.pos_on(layout, target, index, pos, mode);
+    Some((to, wanted))
 }
 
 /// The rows a cursor may sit on with `top` the first of `height`: the
@@ -246,6 +274,24 @@ pub(crate) fn band(layout: &ViewRows<'_>, top: Top, height: usize) -> (Top, Top)
         layout.backward(bottom, off)
     };
     (low, high.max(low))
+}
+
+/// The first row a view `height` rows tall whose first row is `before`
+/// may scroll to on its way to `top`: down not past its last row less the
+/// scroll-off, unless `before` is past that already.
+pub(crate) fn top_within(layout: &ViewRows<'_>, before: Top, top: Top, height: usize) -> Top {
+    let last = layout.last();
+    let max_top = if height == 0 {
+        last
+    } else {
+        layout.backward(last, scroll_off(height))
+    };
+    let top = layout.clamp(top);
+    if top > before {
+        top.min(max_top.max(before))
+    } else {
+        top
+    }
 }
 
 impl Editor {
@@ -494,18 +540,7 @@ impl Editor {
             return Ok(false);
         };
         let before = layout.clamp(v.top);
-        let last = layout.last();
-        let max_top = if height == 0 {
-            last
-        } else {
-            layout.backward(last, scroll_off(height))
-        };
-        let top = layout.clamp(top);
-        let top = if top > before {
-            top.min(max_top.max(before))
-        } else {
-            top
-        };
+        let top = top_within(&layout, before, top, height);
         if top == before {
             return Ok(false);
         }

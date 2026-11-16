@@ -28,6 +28,7 @@ mod motions;
 mod mouse;
 mod navigation;
 mod objects;
+mod pages;
 mod pairs;
 mod panels;
 mod picker;
