@@ -1,5 +1,6 @@
-//! Language servers: one process per (language, root), each driven by one
-//! async task on the workers that owns its `glyph_lsp::Client`. The UI
+//! Language servers: one process per (server settings, root), shared by
+//! every language with those settings, each driven by one async task on
+//! the workers that owns its `glyph_lsp::Client`. The UI
 //! thread sends ropes and change lists and gets typed events back; all
 //! JSON is encoded and decoded in the task.
 
@@ -105,10 +106,49 @@ fn kill_group(pid: i32) {
     }
 }
 
+/// A server process: its settings and project root. Languages whose
+/// settings are equal share it in one root.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct ServerKey {
-    language: String,
+    command: String,
+    args: Vec<String>,
+    /// `initializationOptions` as JSON with object keys sorted.
+    options: Option<String>,
     root: PathBuf,
+}
+
+impl ServerKey {
+    fn new(config: &LanguageServer, root: PathBuf) -> Self {
+        Self {
+            command: config.command.clone(),
+            args: config.args.clone(),
+            options: config
+                .initialization_options
+                .as_ref()
+                .map(|options| sorted_keys(options).to_string()),
+            root,
+        }
+    }
+}
+
+/// The value with every object's keys in sorted order, so equal options
+/// written in another order give one key.
+fn sorted_keys(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            serde_json::Value::Object(
+                keys.into_iter()
+                    .map(|key| (key.clone(), sorted_keys(&map[key])))
+                    .collect(),
+            )
+        }
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(sorted_keys).collect())
+        }
+        other => other.clone(),
+    }
 }
 
 /// What the UI thread sends a server's task.
@@ -474,7 +514,9 @@ impl Lsp {
                         );
                         T::from(LspDone::Ended {
                             key: ServerKey {
-                                language: String::new(),
+                                command: String::new(),
+                                args: Vec::new(),
+                                options: None,
                                 root: PathBuf::new(),
                             },
                             generation: 0,
@@ -962,13 +1004,13 @@ impl Lsp {
             Ok(Some(edit)) => match self.editor_edit(editor, key, edit) {
                 Ok(edit) => Some(edit),
                 Err(message) => {
-                    warn!("{}: rename edit not applied: {message}", key.language);
+                    warn!("{}: rename edit not applied: {message}", key.command);
                     None
                 }
             },
             Ok(None) => None,
             Err(message) => {
-                warn!("{}: willRenameFiles failed: {message}", key.language);
+                warn!("{}: willRenameFiles failed: {message}", key.command);
                 None
             }
         };
@@ -1029,7 +1071,7 @@ impl Lsp {
             for key in &wait.left {
                 warn!(
                     "{}: no answer to willRenameFiles in time; moving without its edit",
-                    key.language
+                    key.command
                 );
             }
             editor.will_rename_result(wait.op, wait.edits);
@@ -1092,10 +1134,7 @@ impl Lsp {
         if !wanted || self.quitting {
             return;
         }
-        let key = ServerKey {
-            language: language.name.clone(),
-            root,
-        };
+        let key = ServerKey::new(&config, root);
         self.documents.insert(
             document,
             Doc {
@@ -1108,7 +1147,21 @@ impl Lsp {
                 open: false,
             },
         );
-        match self.servers.get(&key).map(|server| &server.state) {
+        self.serve(editor, workers, &key, config);
+    }
+
+    /// Starts the key's server if there is none, or opens the documents
+    /// waiting for it when it is ready.
+    fn serve<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        key: &ServerKey,
+        config: LanguageServer,
+    ) where
+        T: From<LspDone> + Send + 'static,
+    {
+        match self.servers.get(key).map(|server| &server.state) {
             None => {
                 self.servers.insert(
                     key.clone(),
@@ -1122,13 +1175,13 @@ impl Lsp {
                         told_missing: false,
                     },
                 );
-                self.start(editor, workers, &key);
+                self.start(editor, workers, key);
             }
             Some(State::Running {
                 ready: Some(ready), ..
             }) => {
                 let ready = *ready;
-                self.open_waiting(editor, &key, ready);
+                self.open_waiting(editor, key, ready);
             }
             Some(_) => {}
         }
@@ -1202,9 +1255,10 @@ impl Lsp {
         Some(command)
     }
 
-    /// After the languages changed: a server whose settings changed
-    /// starts again with the new ones, one whose language is gone or has
-    /// no server any more stops. The commands started again, in key
+    /// After the languages changed: each document goes to the server of
+    /// its language's new settings, or none when the language has no
+    /// server any more; a server left without documents stops. The
+    /// commands of the servers started for moved documents, in key
     /// order.
     pub(crate) fn reconfigure<T>(
         &mut self,
@@ -1218,24 +1272,61 @@ impl Lsp {
         if self.quitting {
             return Vec::new();
         }
-        let mut restarted = Vec::new();
-        let keys: Vec<ServerKey> = self.servers.keys().cloned().collect();
-        for key in keys {
+        let mut moved: BTreeMap<ServerKey, LanguageServer> = BTreeMap::new();
+        let mut dropped = Vec::new();
+        for (&id, doc) in &mut self.documents {
             let wanted = languages
                 .iter()
-                .find(|language| language.name == key.language)
+                .find(|language| language.name == doc.language)
                 .and_then(|language| language.language_server.clone());
-            let Some(server) = self.servers.get_mut(&key) else {
+            let Some(config) = wanted else {
+                dropped.push(id);
                 continue;
             };
-            match wanted {
-                None => self.stop(editor, &key),
-                Some(config) if config != server.config => {
-                    server.config = config;
-                    restarted.extend(self.start_again(editor, workers, &key));
-                }
-                Some(_) => {}
+            let key = ServerKey::new(&config, doc.key.root.clone());
+            if key == doc.key {
+                continue;
             }
+            if doc.open
+                && let Some(State::Running { commands, .. }) =
+                    self.servers.get(&doc.key).map(|server| &server.state)
+            {
+                commands
+                    .try_send(Command::Close {
+                        uri: doc.uri.clone(),
+                    })
+                    .ok();
+            }
+            doc.open = false;
+            editor.unsync(id);
+            editor.set_diagnostics(id, Vec::new()).ok();
+            doc.key = key.clone();
+            moved.insert(key, config);
+        }
+        for id in dropped {
+            if let Some(doc) = self.documents.remove(&id) {
+                editor.unsync(id);
+                editor.set_diagnostics(id, Vec::new()).ok();
+                if doc.open {
+                    self.send(&doc.key, Command::Close { uri: doc.uri });
+                }
+            }
+        }
+        let unused: Vec<ServerKey> = self
+            .servers
+            .keys()
+            .filter(|key| !self.documents.values().any(|doc| &doc.key == *key))
+            .cloned()
+            .collect();
+        for key in unused {
+            self.stop(editor, &key);
+        }
+        let mut restarted = Vec::new();
+        for (key, config) in moved {
+            if !self.servers.contains_key(&key) {
+                restarted.push(config.command.clone());
+            }
+            self.serve(editor, workers, &key, config);
         }
         restarted
     }
@@ -1249,7 +1340,7 @@ impl Lsp {
             commands.try_send(Command::Shutdown).ok();
         }
         info!(
-            "stopping {} for {}, its language has no server any more",
+            "stopping {} for {}, no document uses it any more",
             server.config.command,
             key.root.display()
         );

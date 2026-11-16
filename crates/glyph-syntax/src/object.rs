@@ -160,7 +160,8 @@ pub fn text_object(
                     nodes.partner = Some(capture.node);
                 }
             }
-            let Some((outer, result)) = candidate(text, object, around, &nodes) else {
+            let markers = syntax.grammar().line_comments();
+            let Some((outer, result)) = candidate(text, markers, object, around, &nodes) else {
                 continue;
             };
             let contains = outer.start <= bytes.start && outer.end >= bytes.end;
@@ -190,6 +191,7 @@ struct Captured<'tree> {
 /// selects, `None` for inside when the match has no inside capture.
 fn candidate(
     text: &Rope,
+    markers: &[&str],
     object: TextObject,
     around: bool,
     nodes: &Captured<'_>,
@@ -211,7 +213,7 @@ fn candidate(
             Some((outer, Some(result)))
         }
         TextObject::Comment => {
-            let joined = joined_comment(text, outer.or(inside)?);
+            let joined = joined_comment(text, markers, outer.or(inside)?);
             Some((joined.clone(), Some(joined)))
         }
         TextObject::Function | TextObject::Type => {
@@ -251,15 +253,20 @@ fn candidate(
     }
 }
 
+/// The text between the node's brackets without the whitespace at either
+/// end; the opening bracket may follow keywords (Go's `interface {`).
 fn between_brackets(text: &Rope, node: Node<'_>) -> Range<usize> {
     let count = node.child_count();
-    let (Some(open), Some(close)) = (
-        node.child(0),
-        count.checked_sub(1).and_then(|last| node.child(last)),
-    ) else {
+    let mut cursor = node.walk();
+    let open = node
+        .children(&mut cursor)
+        .take_while(|child| !child.is_named())
+        .find(|child| OPENING.contains(&child.kind()));
+    let close = count.checked_sub(1).and_then(|last| node.child(last));
+    let (Some(open), Some(close)) = (open, close) else {
         return node.byte_range();
     };
-    if count < 2 || !OPENING.contains(&open.kind()) || !CLOSING.contains(&close.kind()) {
+    if open.id() == close.id() || !CLOSING.contains(&close.kind()) {
         return node.byte_range();
     }
     let start = skip_whitespace(text, open.end_byte(), close.start_byte());
@@ -324,33 +331,38 @@ fn comma(token: Option<Node<'_>>) -> Option<Node<'_>> {
     token.filter(|token| token.kind() == ",")
 }
 
-fn joined_comment(text: &Rope, node: Node<'_>) -> Range<usize> {
-    if !own_line_comment(text, node) {
+fn joined_comment(text: &Rope, markers: &[&str], node: Node<'_>) -> Range<usize> {
+    if !own_line_comment(text, markers, node) {
         return node.byte_range();
     }
     let mut first = node;
     while let Some(prev) = first.prev_sibling()
-        && adjacent(text, prev, first)
+        && adjacent(text, markers, prev, first)
     {
         first = prev;
     }
     let mut last = node;
     while let Some(next) = last.next_sibling()
-        && adjacent(text, last, next)
+        && adjacent(text, markers, last, next)
     {
         last = next;
     }
     first.start_byte()..last.end_byte()
 }
 
-/// A `//` or `#` comment on one line with only whitespace before it.
-fn own_line_comment(text: &Rope, node: Node<'_>) -> bool {
+/// A comment opened by one of the grammar's line comment markers, on one
+/// line with only whitespace before it. A Lua long comment (`--[[`,
+/// `--[==[`) is not one.
+fn own_line_comment(text: &Rope, markers: &[&str], node: Node<'_>) -> bool {
     let start = node.start_byte();
     let end = node.end_byte();
     let Some(slice) = text.get_byte_slice(start..end) else {
         return false;
     };
-    let marked = slice.bytes().next() == Some(b'#') || slice.bytes().take(2).eq(*b"//");
+    let marked = markers.iter().any(|marker| {
+        slice.bytes().take(marker.len()).eq(marker.bytes())
+            && !(*marker == "--" && long_bracket(slice.bytes().skip(2)))
+    });
     let one_line = slice
         .bytes()
         .take(slice.len_bytes().saturating_sub(1))
@@ -359,10 +371,18 @@ fn own_line_comment(text: &Rope, node: Node<'_>) -> bool {
     marked && one_line && (line_start..start).all(|at| matches!(text.byte(at), b' ' | b'\t'))
 }
 
-fn adjacent(text: &Rope, first: Node<'_>, second: Node<'_>) -> bool {
+/// Whether the bytes open a Lua long bracket: `[`, any `=`, `[`.
+fn long_bracket(mut bytes: impl Iterator<Item = u8>) -> bool {
+    if bytes.next() != Some(b'[') {
+        return false;
+    }
+    bytes.find(|&b| b != b'=') == Some(b'[')
+}
+
+fn adjacent(text: &Rope, markers: &[&str], first: Node<'_>, second: Node<'_>) -> bool {
     first.kind_id() == second.kind_id()
-        && own_line_comment(text, first)
-        && own_line_comment(text, second)
+        && own_line_comment(text, markers, first)
+        && own_line_comment(text, markers, second)
         && text.byte_to_line(second.start_byte()) == text.byte_to_line(first.start_byte()) + 1
         && skip_whitespace(text, first.end_byte(), second.start_byte()) == second.start_byte()
 }
@@ -872,5 +892,320 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn new_grammars_select_their_objects() {
+        use TextObject::{Argument, Comment, Function, Key, Type, Value};
+        let cases: [(Grammar, &str, TextObject, bool, &str); 46] = [
+            (
+                Grammar::Go,
+                "func f(a int) {\n\tg(^a)\n}\n",
+                Function,
+                true,
+                "[func f(a int) {\n\tg(a)\n}]\n",
+            ),
+            (
+                Grammar::Go,
+                "func f(a int) {\n\tg(^a)\n}\n",
+                Function,
+                false,
+                "func f(a int) {\n\t[g(a)]\n}\n",
+            ),
+            (
+                Grammar::Go,
+                "func (p *P) M() {\n\t^x()\n}\n",
+                Function,
+                true,
+                "[func (p *P) M() {\n\tx()\n}]\n",
+            ),
+            (
+                Grammar::Go,
+                "type P struct {\n\t^X int\n}\n",
+                Type,
+                false,
+                "type P struct {\n\t[X int]\n}\n",
+            ),
+            (
+                Grammar::Go,
+                "type S interface {\n\t^A()\n}\n",
+                Type,
+                false,
+                "type S interface {\n\t[A()]\n}\n",
+            ),
+            (
+                Grammar::Go,
+                "func f() {\n\tg(a, ^b)\n}\n",
+                Argument,
+                true,
+                "func f() {\n\tg(a[, b])\n}\n",
+            ),
+            (
+                Grammar::Go,
+                "// a\n// ^b\nfunc f() {}\n",
+                Comment,
+                true,
+                "[// a\n// b]\nfunc f() {}\n",
+            ),
+            (
+                Grammar::Go,
+                "func f() {\n\t^x := 1\n}\n",
+                Key,
+                false,
+                "func f() {\n\t[x] := 1\n}\n",
+            ),
+            (
+                Grammar::Go,
+                "func f() {\n\tx := ^1\n}\n",
+                Value,
+                false,
+                "func f() {\n\tx := [1]\n}\n",
+            ),
+            (
+                Grammar::Python,
+                "def f(a):\n    x = 1\n    return ^x\n",
+                Function,
+                true,
+                "[def f(a):\n    x = 1\n    return x]\n",
+            ),
+            (
+                Grammar::Python,
+                "def f(a):\n    x = 1\n    return ^x\n",
+                Function,
+                false,
+                "def f(a):\n    [x = 1\n    return x]\n",
+            ),
+            (
+                Grammar::Python,
+                "g = lambda a: ^a + 1\n",
+                Function,
+                false,
+                "g = lambda a: [a + 1]\n",
+            ),
+            (
+                Grammar::Python,
+                "class A:\n    def f(self):\n        ^pass\n",
+                Type,
+                true,
+                "[class A:\n    def f(self):\n        pass]\n",
+            ),
+            (
+                Grammar::Python,
+                "f(a, ^b)\n",
+                Argument,
+                false,
+                "f(a, [b])\n",
+            ),
+            (
+                Grammar::Python,
+                "# a\n# ^b\nx = 1\n",
+                Comment,
+                true,
+                "[# a\n# b]\nx = 1\n",
+            ),
+            (Grammar::Python, "^x = 1\n", Key, false, "[x] = 1\n"),
+            (
+                Grammar::Python,
+                "d = {\"a\": ^1}\n",
+                Value,
+                false,
+                "d = {\"a\": [1]}\n",
+            ),
+            (Grammar::Python, "f(a=^1)\n", Key, true, "f([a=]1)\n"),
+            (
+                Grammar::Lua,
+                "function f(a)\n  return ^a\nend\n",
+                Function,
+                true,
+                "[function f(a)\n  return a\nend]\n",
+            ),
+            (
+                Grammar::Lua,
+                "function f(a)\n  return ^a\nend\n",
+                Function,
+                false,
+                "function f(a)\n  [return a]\nend\n",
+            ),
+            (
+                Grammar::Lua,
+                "local g = function() ^return 1 end\n",
+                Function,
+                true,
+                "local g = [function() return 1 end]\n",
+            ),
+            (
+                Grammar::Lua,
+                "local M = {\n  ^a = 1,\n}\n",
+                Type,
+                true,
+                "[local M = {\n  a = 1,\n}]\n",
+            ),
+            (
+                Grammar::Lua,
+                "local M = {\n  ^a = 1,\n}\n",
+                Type,
+                false,
+                "local M = {\n  [a = 1,]\n}\n",
+            ),
+            (Grammar::Lua, "f(a, ^b)\n", Argument, true, "f(a[, b])\n"),
+            (
+                Grammar::Lua,
+                "-- a\n-- ^b\nx = 1\n",
+                Comment,
+                true,
+                "[-- a\n-- b]\nx = 1\n",
+            ),
+            (
+                Grammar::Lua,
+                "--[[ a ]]\n-- ^b\nx = 1\n",
+                Comment,
+                true,
+                "--[[ a ]]\n[-- b]\nx = 1\n",
+            ),
+            (
+                Grammar::Lua,
+                "local t = { ^x = 1 }\n",
+                Key,
+                false,
+                "local t = { [x] = 1 }\n",
+            ),
+            (Grammar::Lua, "x = ^1\n", Value, false, "x = [1]\n"),
+            (
+                Grammar::Php,
+                "<?php\nfunction f($a) {\n    return ^$a;\n}\n",
+                Function,
+                false,
+                "<?php\nfunction f($a) {\n    [return $a;]\n}\n",
+            ),
+            (
+                Grammar::Php,
+                "<?php\nclass A {\n    public function f() {\n        ^g();\n    }\n}\n",
+                Function,
+                true,
+                "<?php\nclass A {\n    [public function f() {\n        g();\n    }]\n}\n",
+            ),
+            (
+                Grammar::Php,
+                "<?php\ninterface S {\n    ^public function f();\n}\n",
+                Type,
+                false,
+                "<?php\ninterface S {\n    [public function f();]\n}\n",
+            ),
+            (
+                Grammar::Php,
+                "<?php\nf($a, ^$b);\n",
+                Argument,
+                false,
+                "<?php\nf($a, [$b]);\n",
+            ),
+            (
+                Grammar::Php,
+                "<?php\n# a\n# ^b\n$x = 1;\n",
+                Comment,
+                true,
+                "<?php\n[# a\n# b]\n$x = 1;\n",
+            ),
+            (
+                Grammar::Php,
+                "<?php\n$a = ['k' => ^1];\n",
+                Value,
+                false,
+                "<?php\n$a = ['k' => [1]];\n",
+            ),
+            (
+                Grammar::Php,
+                "<?php\n^$x = 1;\n",
+                Key,
+                false,
+                "<?php\n[$x] = 1;\n",
+            ),
+            (
+                Grammar::Javascript,
+                "function f(a) {\n  return ^a;\n}\n",
+                Function,
+                false,
+                "function f(a) {\n  [return a;]\n}\n",
+            ),
+            (
+                Grammar::Javascript,
+                "const g = (a) => ^a + 1;\n",
+                Function,
+                true,
+                "const g = [(a) => a + 1];\n",
+            ),
+            (
+                Grammar::Javascript,
+                "class A {\n  ^m() {}\n}\n",
+                Type,
+                false,
+                "class A {\n  [m() {}]\n}\n",
+            ),
+            (
+                Grammar::Javascript,
+                "const o = { ^a: 1 };\n",
+                Key,
+                false,
+                "const o = { [a]: 1 };\n",
+            ),
+            (
+                Grammar::Javascript,
+                "let x = ^1;\n",
+                Value,
+                true,
+                "let x = [1;]\n",
+            ),
+            (
+                Grammar::Typescript,
+                "interface S {\n  ^a: number;\n}\n",
+                Type,
+                false,
+                "interface S {\n  [a: number;]\n}\n",
+            ),
+            (
+                Grammar::Typescript,
+                "type T = ^{ a: number };\n",
+                Type,
+                false,
+                "type T = { [a: number] };\n",
+            ),
+            (
+                Grammar::Typescript,
+                "function f<A, ^B>() {}\n",
+                Argument,
+                true,
+                "function f<A[, B]>() {}\n",
+            ),
+            (
+                Grammar::Typescript,
+                "interface S {\n  ^a: number;\n}\n",
+                Value,
+                false,
+                "interface S {\n  a: [number];\n}\n",
+            ),
+            (
+                Grammar::Tsx,
+                "const v = () => ^<div />;\n",
+                Function,
+                false,
+                "const v = () => [<div />];\n",
+            ),
+            (
+                Grammar::Tsx,
+                "enum E {\n  ^A,\n}\n",
+                Type,
+                false,
+                "enum E {\n  [A,]\n}\n",
+            ),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .filter_map(|&(grammar, marked, which, around, expected)| {
+                let found = object(grammar, marked, which, around);
+                (found.as_deref() != Some(expected))
+                    .then(|| format!("{grammar} {which:?} around={around} {marked:?}: {found:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

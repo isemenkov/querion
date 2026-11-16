@@ -288,7 +288,7 @@ fn has_datetime(value: &Value) -> bool {
 }
 
 impl Languages {
-    /// The built-in languages, one per compiled-in grammar.
+    /// The built-in languages: every compiled-in grammar has one or more.
     #[must_use]
     pub fn builtin() -> Self {
         Self::parse_with(DEFAULT, Path::new(DEFAULT_FILE), None).unwrap_or_default()
@@ -460,7 +460,18 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/languages.toml";
-    const GRAMMARS: [&str; 3] = ["json", "rust", "toml"];
+    const GRAMMARS: [&str; 10] = [
+        "go",
+        "javascript",
+        "json",
+        "lua",
+        "php",
+        "python",
+        "rust",
+        "toml",
+        "tsx",
+        "typescript",
+    ];
 
     fn parse(source: &str) -> Result<Languages, Vec<String>> {
         Languages::parse(source, Path::new(FILE), &GRAMMARS)
@@ -474,10 +485,29 @@ mod tests {
     }
 
     #[test]
-    fn builtin_has_the_three_grammars() {
+    fn builtin_has_a_language_for_every_grammar() {
         let builtin = Languages::builtin();
         let names: Vec<&str> = builtin.iter().map(|l| l.name.as_str()).collect();
-        assert_eq!(names, GRAMMARS);
+        assert_eq!(
+            names,
+            [
+                "go",
+                "javascript",
+                "javascriptreact",
+                "json",
+                "lua",
+                "php",
+                "python",
+                "rust",
+                "toml",
+                "typescript",
+                "typescriptreact",
+            ]
+        );
+        let mut grammars: Vec<&str> = builtin.iter().map(|l| l.grammar.as_str()).collect();
+        grammars.sort_unstable();
+        grammars.dedup();
+        assert_eq!(grammars, GRAMMARS);
         assert_eq!(
             Languages::parse(DEFAULT, Path::new(DEFAULT_FILE), &GRAMMARS),
             Ok(builtin.clone())
@@ -491,6 +521,38 @@ mod tests {
         assert_eq!(grammar_of(&builtin, ".rs"), None);
         assert_eq!(grammar_of(&builtin, "rs"), None);
         assert_eq!(grammar_of(&builtin, "/"), None);
+        let name_of = |path: &str| {
+            builtin
+                .language_for(Path::new(path))
+                .map(|language| language.name.as_str())
+        };
+        for (path, name) in [
+            ("main.go", "go"),
+            ("a.py", "python"),
+            ("a.pyi", "python"),
+            ("init.lua", "lua"),
+            ("index.php", "php"),
+            ("view.phtml", "php"),
+            ("a.js", "javascript"),
+            ("a.mjs", "javascript"),
+            ("a.cjs", "javascript"),
+            ("a.jsx", "javascriptreact"),
+            ("a.ts", "typescript"),
+            ("a.d.ts", "typescript"),
+            ("a.mts", "typescript"),
+            ("a.cts", "typescript"),
+            ("a.tsx", "typescriptreact"),
+        ] {
+            assert_eq!(name_of(path), Some(name), "{path}");
+        }
+        let server = |name: &str| {
+            builtin
+                .iter()
+                .find(|language| language.name == name)
+                .and_then(|language| language.language_server.clone())
+        };
+        assert_eq!(server("javascript"), server("typescriptreact"));
+        assert_eq!(server("javascriptreact"), server("typescript"));
     }
 
     #[test]
@@ -503,7 +565,9 @@ mod tests {
         };
         let merged = Languages::builtin().merged(&user);
         let names: Vec<&str> = merged.iter().map(|l| l.name.as_str()).collect();
-        assert_eq!(names, ["json", "rust", "toml", "jsonc"]);
+        assert_eq!(names.last(), Some(&"jsonc"));
+        assert_eq!(names.len(), Languages::builtin().iter().count() + 1);
+        assert!(names.contains(&"rust"));
         assert_eq!(grammar_of(&merged, "a.rs.in"), Some("rust"));
         assert_eq!(grammar_of(&merged, "a.jsonc"), Some("json"));
         assert_eq!(grammar_of(&merged, "/h/.babelrc"), Some("json"));
@@ -525,11 +589,11 @@ mod tests {
     fn unknown_grammars_and_repeated_names_are_all_reported() {
         assert_eq!(
             parse(
-                "[[language]]\nname = \"py\"\ngrammar = \"python\"\n\n[[language]]\nname = \"rust\"\ngrammar = \"rust\"\n\n[[language]]\nname = \"rust\"\ngrammar = \"rust\"\n"
+                "[[language]]\nname = \"py\"\ngrammar = \"cobol\"\n\n[[language]]\nname = \"rust\"\ngrammar = \"rust\"\n\n[[language]]\nname = \"rust\"\ngrammar = \"rust\"\n"
             ),
             Err(vec![
                 format!(
-                    "{FILE}:3: py: no built-in grammar \"python\", use one of json, rust, toml"
+                    "{FILE}:3: py: no built-in grammar \"cobol\", use one of go, javascript, json, lua, php, python, rust, toml, tsx, typescript"
                 ),
                 format!("{FILE}:10: language rust is already on line 6"),
             ])

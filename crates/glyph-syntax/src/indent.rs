@@ -26,6 +26,14 @@ pub struct Indent {
 /// the delimiter moves to the base indentation: on the new line itself
 /// (no level added) when nothing but them comes before `byte` on its
 /// line, else on a line after it.
+///
+/// A header ending in an `@indent.after` node (Python's `:`, Lua's
+/// `then` in a block not closed yet), with only spaces and tabs between
+/// it and `byte` and nothing but them or a comment after `byte` on the
+/// line, indents one level from the line its statement starts on (the
+/// node's own line inside an `ERROR`), unless an `@indent` node inside
+/// that statement applies first.
+///
 /// `None` inside an `@indent.ignore` node (strings, comments), outside
 /// every indent node, or without a tree.
 #[must_use]
@@ -37,7 +45,16 @@ pub fn indent_for_newline(syntax: &Syntax, text: &Rope, byte: usize) -> Option<I
     let byte = byte.min(text.len_bytes());
     let mut cursor = QueryCursor::new();
     cursor.set_max_start_depth(Some(0));
-    let mut at = tree.tree.root_node().descendant_for_byte_range(byte, byte);
+    let root = tree.tree.root_node();
+    let header = query
+        .capture_index_for_name("indent.after")
+        .and_then(|after| header_before(&mut cursor, query, after, root, text, byte));
+    let after = header.map(|(_, base_line)| Indent {
+        base_line,
+        levels: 1,
+        closing_on_next: false,
+    });
+    let mut at = root.descendant_for_byte_range(byte, byte);
     while let Some(node) = at {
         let captured = captures_on(&mut cursor, query, node, text);
         let inside = node.start_byte() < byte && byte < node.end_byte();
@@ -47,15 +64,88 @@ pub fn indent_for_newline(syntax: &Syntax, text: &Rope, byte: usize) -> Option<I
         if captured.contains(&indent)
             && let Some(found) = delimited(text, node, byte)
         {
-            return Some(found);
+            let header_inside = header.is_some_and(|(statement, _)| {
+                statement.id() != node.id()
+                    && node.start_byte() <= statement.start_byte()
+                    && statement.end_byte() <= node.end_byte()
+            });
+            return if header_inside { after } else { Some(found) };
         }
         at = node.parent();
+    }
+    after
+}
+
+/// The statement of the `@indent.after` node ending the text before
+/// `byte` on its line, and the line the indentation starts from; `None`
+/// when other text than a comment follows `byte` on the line.
+fn header_before<'tree>(
+    cursor: &mut QueryCursor,
+    query: &Query,
+    after: u32,
+    root: Node<'tree>,
+    text: &Rope,
+    byte: usize,
+) -> Option<(Node<'tree>, usize)> {
+    let line = text.byte_to_line(byte);
+    let line_start = text.line_to_byte(line);
+    let line_end = line_start + text.line(line).len_bytes();
+    let blank = |b: u8| b == b' ' || b == b'\t';
+    let mut end = byte;
+    while end > line_start && blank(text.byte(end - 1)) {
+        end -= 1;
+    }
+    if end == line_start {
+        return None;
+    }
+    let mut rest = byte;
+    while rest < line_end && blank(text.byte(rest)) {
+        rest += 1;
+    }
+    let comment_at = |at: usize| {
+        let mut node = root.descendant_for_byte_range(at, at + 1);
+        while let Some(found) = node.filter(|node| node.start_byte() == at) {
+            if found.is_extra() {
+                return true;
+            }
+            node = found.parent();
+        }
+        false
+    };
+    let rest_is_comment =
+        rest == line_end || matches!(text.byte(rest), b'\n' | b'\r') || comment_at(rest);
+    if !rest_is_comment {
+        return None;
+    }
+    let mut node = root.descendant_for_byte_range(end - 1, end)?;
+    while node.end_byte() == end {
+        let statement = node.parent()?;
+        if captures_in(cursor, query, statement, node, text).contains(&after) {
+            let base = if statement.is_error() {
+                node
+            } else {
+                statement
+            };
+            return Some((statement, text.byte_to_line(base.start_byte())));
+        }
+        node = statement;
     }
     None
 }
 
 /// The capture indices the query puts on `node` itself.
 fn captures_on(cursor: &mut QueryCursor, query: &Query, node: Node<'_>, text: &Rope) -> Vec<u32> {
+    captures_in(cursor, query, node, node, text)
+}
+
+/// The capture indices that patterns matching at `at` put on `node`.
+fn captures_in(
+    cursor: &mut QueryCursor,
+    query: &Query,
+    at: Node<'_>,
+    node: Node<'_>,
+    text: &Rope,
+) -> Vec<u32> {
     let source = |node: Node<'_>| {
         text.get_byte_slice(node.byte_range())
             .into_iter()
@@ -63,7 +153,7 @@ fn captures_on(cursor: &mut QueryCursor, query: &Query, node: Node<'_>, text: &R
             .map(str::as_bytes)
     };
     let mut found = Vec::new();
-    let mut matches = cursor.matches(query, node, source);
+    let mut matches = cursor.matches(query, at, source);
     while let Some(m) = matches.next() {
         found.extend(
             m.captures()
@@ -211,5 +301,85 @@ mod tests {
         let close = source.rfind('}').unwrap_or_default();
         assert_eq!(indent_in(Grammar::Rust, &text, close), closing(0));
         assert_eq!(indent_in(Grammar::Rust, &text, close - 1), at(0, false));
+    }
+
+    #[test]
+    fn python_block_headers_indent_after_their_colon() {
+        let python = |marked| indent(Grammar::Python, marked);
+        assert_eq!(python("def f():|\n"), at(0, false));
+        assert_eq!(python("class A:\n    def f(self):|\n"), at(1, false));
+        assert_eq!(python("if x:\n    a()\nelse:|\n"), at(2, false));
+        assert_eq!(python("if x:\n    a()\nelif y:|\n"), at(2, false));
+        assert_eq!(python("for a in b:|\n"), at(0, false));
+        assert_eq!(python("while x:|\n"), at(0, false));
+        assert_eq!(python("with open(a) as f:|\n"), at(0, false));
+        assert_eq!(
+            python("try:|\n    a()\nexcept E:\n    pass\n"),
+            at(0, false)
+        );
+        assert_eq!(python("def f(\n    a,\n):|\n    pass\n"), at(0, false));
+        assert_eq!(python("def f():|  # c\n"), at(0, false));
+        assert_eq!(python("def f():  |\n"), at(0, false));
+        assert_eq!(python("def f(): pass|\n"), None);
+        assert_eq!(python("def f():| pass\n"), None);
+        assert_eq!(python("def f():\n    x = 1|\n"), None);
+        assert_eq!(python("x = {\"a\": 1}|\n"), None);
+        assert_eq!(python("s = \"a:|b\"\n"), None);
+        assert_eq!(python("# a:|\n"), None);
+        assert_eq!(python("f(|a, b)\n"), at(0, false));
+        assert_eq!(python("x = [|]\n"), at(0, true));
+        assert_eq!(python("def f():\n    g(|)\n"), at(1, true));
+    }
+
+    #[test]
+    fn lua_keyword_blocks() {
+        let lua = |marked| indent(Grammar::Lua, marked);
+        assert_eq!(lua("function f()|\nend\n"), at(0, false));
+        assert_eq!(lua("function f()|end\n"), at(0, true));
+        assert_eq!(lua("function f()\n  a()\n|end\n"), closing(0));
+        assert_eq!(lua("if x then|\n  a()\nend\n"), at(0, false));
+        assert_eq!(lua("if x then\n  a()\nelse|\n  b()\nend\n"), at(0, false));
+        assert_eq!(lua("for i = 1, 3 do|\nend\n"), at(0, false));
+        assert_eq!(lua("while x do|\nend\n"), at(0, false));
+        assert_eq!(lua("do|\nend\n"), at(0, false));
+        assert_eq!(lua("local g = function()|\nend\n"), at(0, false));
+        assert_eq!(lua("repeat|\n  a()\nuntil x\n"), at(0, false));
+        assert_eq!(lua("local t = {|\n}\n"), at(0, false));
+        assert_eq!(lua("function f()|\n"), at(0, false));
+        assert_eq!(lua("if x then|\n"), at(0, false));
+        assert_eq!(lua("for i = 1, 3 do|\n"), at(0, false));
+        assert_eq!(lua("local t = {|\n"), at(0, false));
+        assert_eq!(lua("repeat|\n"), at(0, false));
+        assert_eq!(lua("function f()\n  if x then|\n"), at(1, false));
+        assert_eq!(lua("x = 1|\n"), None);
+        assert_eq!(lua("-- then|\n"), None);
+        assert_eq!(lua("s = \"do|\"\n"), None);
+    }
+
+    #[test]
+    fn brace_languages() {
+        let go = |marked| indent(Grammar::Go, marked);
+        assert_eq!(go("func f() {|\n}\n"), at(0, false));
+        assert_eq!(go("type S struct {|}\n"), at(0, true));
+        assert_eq!(go("type S interface {|\n}\n"), at(0, false));
+        assert_eq!(go("func f() {\n\tswitch x {|\n\t}\n}\n"), at(1, false));
+        assert_eq!(go("import (|\n)\n"), at(0, false));
+        assert_eq!(go("func f() {\n\ts := \"{|\"\n}\n"), None);
+        let js = |marked| indent(Grammar::Javascript, marked);
+        assert_eq!(js("function f() {|}\n"), at(0, true));
+        assert_eq!(js("const o = {|\n};\n"), at(0, false));
+        assert_eq!(js("const v = <div>{|a}</div>;\n"), at(0, false));
+        assert_eq!(js("const s = `a{|`;\n"), None);
+        let ts = |marked| indent(Grammar::Typescript, marked);
+        assert_eq!(ts("interface S {|\n}\n"), at(0, false));
+        assert_eq!(ts("enum E {|}\n"), at(0, true));
+        let tsx = |marked| indent(Grammar::Tsx, marked);
+        assert_eq!(tsx("const v = <div>{|a}</div>;\n"), at(0, false));
+        assert_eq!(tsx("type T = {|\n};\n"), at(0, false));
+        let php = |marked| indent(Grammar::Php, marked);
+        assert_eq!(php("<?php\nfunction f() {|\n}\n"), at(1, false));
+        assert_eq!(php("<?php\n$a = [|1];\n"), at(1, false));
+        assert_eq!(php("<?php\nclass A {|}\n"), at(1, true));
+        assert_eq!(php("<?php\n$s = \"{|\";\n"), None);
     }
 }

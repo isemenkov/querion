@@ -8,31 +8,68 @@ Pure: no threads, no I/O; the binary runs parses on workers.
 
 ## Grammars
 
-| Grammar | Crate | ABI | Highlight query | Text object and indent queries |
+| Grammar | Crate | ABI | Highlight query | Other queries |
 |---|---|---|---|---|
+| `go` | `tree-sitter-go` 0.25.0 | 15 | Glyph's own | Glyph's own |
+| `javascript` | `tree-sitter-javascript` 0.25.0 | 15 | the crate's, its JSX query, then Glyph's | Glyph's own |
 | `json` | `tree-sitter-json` 0.24.8 | 14 | Glyph's own | Glyph's own |
+| `lua` | `tree-sitter-lua` 0.5.0 | 15 | Glyph's own | Glyph's own |
+| `php` | `tree-sitter-php` 0.25.1 (`LANGUAGE_PHP`) | 15 | the crate's, then Glyph's | Glyph's own |
+| `python` | `tree-sitter-python` 0.25.0 | 15 | Glyph's own | Glyph's own |
 | `rust` | `tree-sitter-rust` 0.24.2 | 15 | the crate's | Glyph's own |
 | `toml` | `tree-sitter-toml-ng` 0.7.0 | 14 | Glyph's own | Glyph's own |
+| `tsx` | `tree-sitter-typescript` 0.23.2 (`LANGUAGE_TSX`) | 14 | JavaScript's, its JSX query, TypeScript's, then Glyph's | as `typescript`, with the JSX parts |
+| `typescript` | `tree-sitter-typescript` 0.23.2 (`LANGUAGE_TYPESCRIPT`) | 14 | JavaScript's, TypeScript's, then Glyph's | Glyph's own |
 
 - Runtime `tree-sitter` 0.27.2 loads ABI 13 to 15; a test loads every
   grammar and compiles its queries, so a refused ABI fails `make ci`,
-  not a run.
-- `Grammar` names them (`json`, `rust`, `toml`); `GRAMMARS` lists them
-  for `languages.toml` checks ([config.md](config.md#languagestoml)).
-  Each query is compiled once, on first use.
-- Query files: the grammar crates' MIT queries where they work, Glyph's
-  own (MIT) in `crates/glyph-syntax/queries/<name>/highlights.scm`
-  where they do not: the JSON crate's lists its key pattern before
-  `(string)`, so under the precedence below keys would lose their
-  color; the TOML crate's colors whole `pair` nodes and table keys as
-  types. Helix's MPL-2.0 queries are not used, so the repo and
-  `deny.toml` stay MIT-compatible without exceptions. The grammar
-  crates ship no text object or indent queries; Glyph writes its own
-  `textobjects.scm` and `indents.scm` for each (change
-  [033](../plans/changes/033-syntax-text-objects.md)).
+  not a run. All grammar crates share one `tree-sitter-language`.
+- `Grammar` names them; `GRAMMARS` lists them for `languages.toml`
+  checks ([config.md](config.md#languagestoml)). Each query is compiled
+  once, on first use, from its parts joined in order (`Queries` in
+  `grammar.rs`): a part is a crate's query or a file under
+  `crates/glyph-syntax/queries/<dir>/`. In a highlight query a later
+  part wins over an earlier one (below), so Glyph's part after a
+  crate's corrects it. `ecma/` holds the text object, indent and block
+  patterns JavaScript, TypeScript and TSX share, `jsx/` the JSX ones
+  of JavaScript and TSX (the TypeScript grammar has no JSX nodes);
+  TSX takes TypeScript's files.
+- Highlight queries (change
+  [120](../plans/changes/120-go-python-lua-php-js-ts.md)): the grammar
+  crates' MIT queries where they work under the precedence below,
+  Glyph's own (MIT) where they do not. The JSON crate's lists its key
+  pattern before `(string)`, so keys would lose their color; the TOML
+  crate's colors whole `pair` nodes and table keys as types. The Go
+  and Python crates' end with `(identifier) @variable` and
+  `(attribute) @property`, so function names and method calls lost
+  their color; the Lua crate's uses capture names no theme knows
+  (`@field`, `@parameter`, `@repeat`, `@conditional`). The PHP and
+  JavaScript crates' work and get a Glyph part: declaration names of
+  classes, interfaces, traits and enums as `type` (PHP left them plain,
+  JavaScript made class names `constructor`), parameters as
+  `variable.parameter`, attributes. TypeScript's crate query is written
+  to follow JavaScript's, as its `tree-sitter.json` lists; its
+  `^[A-Z]` identifiers as `type` would turn `LIMIT` and `const View =
+  () =>` into types, which Glyph's TypeScript part sets back to
+  `constant` and `function`. A test per grammar checks keywords,
+  strings, comments, function definitions and calls, methods, types,
+  properties, numbers, constants, parameters and (JSX, TSX) tags on
+  the fixtures in `crates/glyph-syntax/tests/fixtures/`. Helix's
+  MPL-2.0 queries and nvim-treesitter's Apache-2.0 ones are not used,
+  so the repo and `deny.toml` stay MIT-compatible without exceptions.
+- Capture names the bundled themes do not color, on purpose:
+  `variable` (plain text is the foreground already) and `embedded`
+  (`${…}` and f-string substitutions, colored by their contents). A
+  test checks every other capture name of every grammar has a theme
+  key by dotted prefix; change 120 added `module` and `tag`.
+- The grammar crates ship no text object, indent, symbol or block
+  queries; Glyph writes its own `textobjects.scm`, `indents.scm`,
+  `symbols.scm` and `blocks.scm` for each (changes
+  [033](../plans/changes/033-syntax-text-objects.md), 079, 132, 120).
 - Grammars as `.so` files at run time, user query files, injections
   (code in Markdown, doc comments) and shebang or modeline detection
-  are deferred (change 032's deferral table).
+  are deferred (change 032's deferral table; injections are change
+  [121](../plans/changes/121-injections.md)).
 
 ## Parsing
 
@@ -152,17 +189,41 @@ ranges in and out, the editor converts to chars
     value with a `,` or `;` right after it (its own next token, else
     the pair's). Queries: Rust `let`, assignments and compound
     assignments, `const` / `static`, field initializers and field
-    declarations (name / type); JSON and TOML pairs.
+    declarations (name / type); JSON and TOML pairs; since change
+    [120](../plans/changes/120-go-python-lua-php-js-ts.md) Go `:=`,
+    assignments, `var` / `const` specs, keyed elements and struct
+    fields; Python assignments (and annotated ones, name / type),
+    augmented assignments, dictionary pairs, keyword arguments; Lua
+    assignments and table fields; PHP assignments, `=>` array
+    elements, properties with defaults and constants; JavaScript and
+    TypeScript declarators, assignments, object pairs, class fields
+    and (TypeScript) property signatures (name / type).
+  - Functions, types and arguments per grammar (change 120): Go
+    functions, methods, function literals, interface methods, struct
+    and interface types (the inside of `interface {` is between its
+    braces), type aliases; Python `def` (inside: the body block) and
+    `lambda`, classes; Lua named and anonymous functions (inside: the
+    body before `end`), tables assigned to names as types, table fields
+    as arguments; PHP functions, methods, closures and arrow
+    functions, classes, interfaces, traits and enums; JavaScript
+    functions, generators, arrow functions, methods and classes,
+    TypeScript also signatures, abstract classes, interfaces, type
+    aliases and enums; parameter, argument and type argument lists
+    everywhere, Go composite literal and PHP array elements.
   - An inside node with brackets (a block, a field list) gives the text
-    between them without the whitespace at either end; `inside` of a
+    between them without the whitespace at either end, also when
+    keywords come before the opening bracket (Go's `interface {`); `inside` of a
     match without an inside capture (`struct S;`) is `None`.
   - An argument's around range is computed from its siblings, not the
     query: the comma after it and the whitespace after that, or for the
     last element the comma before it from the end of the previous
     element (and a trailing comma). Comments inside a list are not
     arguments (`Node::is_extra`).
-  - `//` and `#` comments each alone on adjacent lines, of one node
-    kind, join into one comment.
+  - Line comments each alone on adjacent lines, of one node kind, join
+    into one comment. `Grammar::line_comments` gives the markers: `//`
+    (Go, JavaScript, JSON, Rust, TypeScript, TSX), `#` (Python, TOML),
+    both (PHP), `--` (Lua, where a long comment `--[[` or `--[==[` is
+    not one).
 - `indent_for_newline(syntax, text, byte) -> Option<Indent { base_line,
   levels, closing_on_next }>` walks up from the node at `byte` through
   `indents.scm`: `@indent` nodes (blocks, declaration and field lists,
@@ -177,7 +238,27 @@ ranges in and out, the editor converts to chars
   nothing but them comes before `byte` on its line; `closing_on_next`
   when those spaces and tabs follow `byte` after other text, so the
   delimiter goes on a line of its own. A `MISSING` closing delimiter
-  (after an unclosed `{`) never splits.
+  (after an unclosed `{`) never splits. Keywords count as delimiters
+  (an anonymous first and last child): Lua's `function` … `end`,
+  `if` … `end`, `for`, `while` and `do` blocks indent as braces do, and
+  `function f()|end` splits the `end` onto its own line.
+- `@indent.after` (change
+  [120](../plans/changes/120-go-python-lua-php-js-ts.md)) is for
+  blocks without a closing delimiter and blocks not closed yet: a line
+  break after a captured node, with only spaces and tabs between it and
+  `byte` and nothing but them or a comment after `byte` on the line,
+  indents one level from the line the node's parent (the statement)
+  starts on, so `def f(\n    a,\n):` indents from the `def` line;
+  inside an `ERROR` node, from the captured node's own line. An
+  `@indent` node inside that statement (a bracket on the header line)
+  applies first; one around it (the header inside a call) gives way to
+  the header. Python: the `:` of `def`, `class`, `if`, `elif`, `else`,
+  `for`, `while`, `try`, `except`, `finally`, `with`, `match`, `case`
+  (a parsed header has an empty block, so the walk finds it); Lua:
+  `repeat`, and in `ERROR` nodes (a block whose `end` is not typed
+  yet) `then`, `else`, `do`, `repeat`, `{`, `(` and a parameter list.
+  Python dedent after `return` or on a typed `else` is change 033's
+  deferral.
 - The queries are compiled once per grammar and kind, like the
   highlight query. An edited tree not yet re-parsed is used as it is:
   its byte ranges follow the edits, text typed since the parse has no
@@ -213,10 +294,39 @@ definitions that parsed.
   key as written, and pairs by their key, kind by the value as for
   JSON, an inline table `object`, dates `string`; tables are siblings
   holding their pairs.
+- Since change [120](../plans/changes/120-go-python-lua-php-js-ts.md),
+  kinds as the servers give them (gopls, Pyright,
+  lua-language-server, Intelephense, tsserver), checked on the
+  fixtures, not against the servers (none runs in the dev container):
+  - `go`: functions, methods (named without the receiver), types
+    (`struct`, `interface`, else `class`), struct fields, interface
+    methods, package-level consts (`constant`) and vars (`variable`).
+  - `python`: classes, `def` (`method` directly in a class body,
+    decorated or not, else `function`), module-level assignments
+    (`constant` for an upper-case name, else `variable`).
+  - `lua`: functions named `f` or `M.f` (`function`), `M:f`
+    (`method`), top-level tables assigned to names (`object`),
+    functions assigned to names or table fields.
+  - `php`: namespaces, classes and traits (`class`), interfaces, enums
+    and their cases, functions, methods (`__construct` as
+    `constructor`), properties (also promoted constructor parameters),
+    constants.
+  - `javascript`, `typescript`, `tsx`: classes, functions and
+    generators, methods (`constructor` as `constructor`), class fields
+    (`property`), top-level declarators (`variable`, or `function` when
+    the value is a function or arrow function, as anywhere else), object
+    pairs holding functions (`method`); TypeScript also abstract
+    classes, interfaces with their method and property signatures,
+    type aliases (`type_parameter`, as rust-analyzer for Rust), enums
+    and members, namespaces (`module`).
+  - Two patterns giving one definition: the later one in the query
+    wins (the general pattern first, the special case after it).
 - The detail is the definition's first line from the end of its name
   to the start of its body (`block`, `field_declaration_list`,
-  `enum_variant_list`, `declaration_list`) or its end, whitespace
-  folded, a trailing `;` or `,` dropped, at most `DETAIL_CHARS` (120):
+  `enum_variant_list`, `declaration_list`, `statement_block`,
+  `class_body`, `compound_statement`, `enum_declaration_list`,
+  `interface_body`, `enum_body`, `struct_type`, `interface_type`) or
+  its end, whitespace folded, a trailing `;`, `,` or `:` dropped, at most `DETAIL_CHARS` (120):
   `(&self) -> u8`, `: Mode`, `: u8 = 1`. A pair's is its value's text
   for scalars. Impls, macros and TOML tables have none.
 
@@ -232,6 +342,21 @@ and arguments, arrays, tuples (expression, type, pattern), struct
 patterns, match blocks, `use` lists, token trees; JSON: objects and
 arrays; TOML: tables and arrays of tables (header to last key),
 arrays, inline tables. Every grammar that lands later ships one.
+Since change [120](../plans/changes/120-go-python-lua-php-js-ts.md):
+Go blocks, field lists, interface types, composite literals,
+parameter, argument and type parameter lists, `switch` and `select`
+statements, `import`, `var` and `const` groups; Python compound
+statements header to last line (`def`, `class`, `if` with its `elif`
+and `else`, `for`, `while`, `try`, `with`, `match`, `case`; its
+`block` node starts after the header) and brackets; Lua functions,
+`if`, `for`, `while`, `do`, `repeat` blocks, tables, argument and
+parameter lists; PHP statement and declaration blocks, `switch` and
+`match` blocks, arrays, argument and parameter lists, `use` groups;
+JavaScript, TypeScript and TSX statement blocks, class and `switch`
+bodies, objects, arrays and their patterns, argument and parameter
+lists, import and export lists, TypeScript interface bodies, object
+types, enum bodies, type parameter and argument lists and tuple
+types, JSX elements and expressions.
 
 - `code_blocks(syntax, text, bytes) -> Vec<Range<usize>>`: the nodes of
   those kinds overlapping `bytes` and spanning two or more lines, the
@@ -305,6 +430,11 @@ rope under 1 %), linear at 4–7 MB/s: at 1 MiB 275 ms (Rust), 198 ms
 The progress callback's check costs nothing measurable. Per-size
 tables, the walk replay and the survey of file sizes are in the plan's
 Status.
+
+Binary size and build time of the grammars of change
+[120](../plans/changes/120-go-python-lua-php-js-ts.md): release binary
+25.8 MB to 31.0 MB, clean `make build` unchanged at about 100 s
+([workspace.md](workspace.md#dependencies)).
 
 Symbols (change [079](../plans/changes/079-symbol-picker.md),
 `make bench ARGS="--bench symbols"`): the outline of `editor.rs`

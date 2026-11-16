@@ -276,10 +276,41 @@ Modified:
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Highlight, text object, indent and symbol queries per grammar | Also `blocks.scm` per grammar and `@key` / `@value` captures | Changes 132 and 128 landed after this plan and assign both to it; maintainer approved |
+| A crate query failing the precedence test is replaced by Glyph's own | Go, Python, Lua replaced; PHP, JavaScript, TypeScript and TSX keep the crate's with a Glyph part joined after it | Those crates' queries are good apart from declaration names, parameters and TypeScript's `^[A-Z]` types; a later part wins, so a short part fixes them and keeps upstream's coverage |
+| `queries/tsx/` with TypeScript's files included twice | Every query is a list of parts; `queries/ecma/` holds the patterns JavaScript, TypeScript and TSX share, `queries/jsx/` the JSX ones; TSX takes TypeScript's lists plus the JSX parts | The TypeScript grammar has no JSX nodes and JavaScript's has no TypeScript ones, so one file cannot serve all three |
+| New theme keys in both Catppuccin themes | `module` and `tag` in `catppuccin-mocha`, the only bundled theme; `variable` and `embedded` plain on purpose | There is one bundled theme |
+| Symbol details for new body kinds | Also: two patterns giving one definition, the later wins (before: the first match kept); Python `def` in a class body is a `method` (code, as Rust's `self` check); a trailing `:` dropped from details | Kinds such as `constant` for upper-case names and `constructor` for `__construct` need a special pattern after a general one; Python details would end in the header's `:` |
+| Inside of a bracketed node | Keywords may come before the opening bracket | Go's `interface {` would otherwise select the whole type |
+| Built-in entries as in the scope table | `python` and `lua` also set `auto-pairs` without the backticks | Neither language uses them; the default pairs would close every typed backtick |
+| — | `block.rs` test helper queries an empty range as one byte | The new fixtures hit an empty range inside a block, where the walk (rightly) returns the enclosing blocks and the reference query returned none |
+| Reconfigure: a server whose languages change settings apart is split | Implemented by moving documents: each goes to the server of its language's new settings, a server left without documents stops | Covers split, join and removal with one rule; restart messages name only servers started for moved documents |
+| A host check per language in Phase F | Not done | No language server of this change is installed on the development host; the maintainer runs it (see Status) |
 
 ## Status
 
-Planned.
+Done in 0.7.11 (untagged).
+
+- Measurements (Phase A.3, dev container, Xeon E5-2630 v4): release
+  binary 25 773 760 bytes before, 31 046 640 after (+5.3 MB, +20 %);
+  clean `make build` 101 s before, 98 s after (noise: the grammars'
+  C compiles in parallel).
+- `cargo tree -d`: one `tree-sitter-language` (0.1.9); no new
+  duplicate versions.
+- Highlights: Go, Python and Lua crate queries failed the precedence
+  test (function names `variable`, method calls `property`, Lua's
+  capture names unknown to themes) and were replaced; PHP, JavaScript,
+  TypeScript and TSX keep the crate's with a Glyph part (Deviations).
+- Host check (Phase F.2): not run. None of `gopls`,
+  `pyright-langserver`, `lua-language-server`,
+  `typescript-language-server`, `intelephense` is installed on the
+  development host. To do by the maintainer: install them (Arch
+  `gopls pyright lua-language-server typescript-language-server
+  typescript`, `npm i -g intelephense` with `licence.txt`), open a
+  sample project per language and check highlights, outline,
+  diagnostics, hover, completion, go to definition, rename and format;
+  for PHP also that Intelephense works with Glyph's `null` answer to
+  `workspace/configuration`.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

@@ -336,4 +336,186 @@ mod tests {
         let text = Rope::from_str("fn a() {}");
         assert_eq!(highlights(&Syntax::new(Grammar::Rust), &text, 0..9), []);
     }
+
+    /// The highlight name on the `nth` `needle` of the source, which one
+    /// span must cover whole.
+    fn on(grammar: Grammar, source: &str, needle: &str, nth: usize) -> &'static str {
+        let at = crate::fixtures::find(source, needle, nth);
+        let text = Rope::from_str(source);
+        highlights(&syntax(grammar, &text), &text, 0..source.len())
+            .into_iter()
+            .find(|span| span.bytes.start <= at && at + needle.len() <= span.bytes.end)
+            .map_or("", |span| span.highlight.name())
+    }
+
+    /// A grammar, its source and tokens: text, occurrence, capture name.
+    type Tokens = (
+        Grammar,
+        &'static str,
+        &'static [(&'static str, usize, &'static str)],
+    );
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn new_grammars_capture_their_tokens() {
+        use crate::fixtures::{GO, JAVASCRIPT, LUA, PHP, PYTHON, TSX, TYPESCRIPT};
+        let cases: [Tokens; 7] = [
+            (
+                Grammar::Go,
+                GO,
+                &[
+                    ("func", 0, "keyword"),
+                    ("package", 0, "keyword"),
+                    ("\"moved\"", 0, "string"),
+                    ("// Package", 0, "comment"),
+                    ("Move", 0, "function.method"),
+                    ("New", 0, "function"),
+                    ("Println", 0, "function.method"),
+                    ("Point", 0, "type"),
+                    ("float64", 0, "type.builtin"),
+                    ("X", 1, "property"),
+                    ("X", 2, "property"),
+                    ("1.5", 0, "number"),
+                    ("Limit", 0, "constant"),
+                    ("dx", 0, "variable.parameter"),
+                    ("shapes", 1, "module"),
+                ],
+            ),
+            (
+                Grammar::Python,
+                PYTHON,
+                &[
+                    ("class", 0, "keyword"),
+                    ("def", 0, "keyword"),
+                    ("\"log\"", 0, "string"),
+                    ("# Shapes", 0, "comment"),
+                    ("__init__", 0, "function"),
+                    ("area", 0, "function"),
+                    ("sqrt", 0, "function.method"),
+                    ("open", 0, "function.builtin"),
+                    ("Point", 0, "type"),
+                    ("int", 0, "type"),
+                    ("x", 1, "property"),
+                    ("1.5", 0, "number"),
+                    ("LIMIT", 0, "constant"),
+                    ("self", 0, "variable.builtin"),
+                    ("dx", 0, "variable.parameter"),
+                ],
+            ),
+            (
+                Grammar::Lua,
+                LUA,
+                &[
+                    ("local", 0, "keyword"),
+                    ("then", 0, "keyword"),
+                    ("end", 0, "keyword"),
+                    ("\"area\"", 0, "string"),
+                    ("-- Shapes", 0, "comment"),
+                    ("area", 0, "function"),
+                    ("scale", 0, "function.method"),
+                    ("double", 0, "function"),
+                    ("print", 0, "function.builtin"),
+                    ("area", 2, "function"),
+                    ("size", 0, "property"),
+                    ("x", 1, "property"),
+                    ("2.5", 0, "number"),
+                    ("w", 0, "variable.parameter"),
+                    ("self", 0, "variable.builtin"),
+                ],
+            ),
+            (
+                Grammar::Php,
+                PHP,
+                &[
+                    ("<?php", 0, "tag"),
+                    ("function", 0, "keyword"),
+                    ("\"made\"", 0, "string"),
+                    ("// Shapes", 0, "comment"),
+                    ("area", 0, "function.method"),
+                    ("make", 0, "function"),
+                    ("Shape", 0, "type"),
+                    ("Point", 0, "type"),
+                    ("int", 0, "type.builtin"),
+                    ("x", 0, "property"),
+                    ("1.5", 0, "number"),
+                    ("LIMIT", 0, "constant"),
+                    ("x", 1, "variable.parameter"),
+                    ("App", 0, "module"),
+                ],
+            ),
+            (
+                Grammar::Javascript,
+                JAVASCRIPT,
+                &[
+                    ("class", 0, "keyword"),
+                    ("const", 0, "keyword"),
+                    ("\"./math\"", 0, "string"),
+                    ("// Shapes", 0, "comment"),
+                    ("area", 0, "function"),
+                    ("move", 0, "function.method"),
+                    ("sqrt", 1, "function"),
+                    ("View", 0, "function"),
+                    ("Point", 0, "type"),
+                    ("size", 0, "property"),
+                    ("2.5", 0, "number"),
+                    ("LIMIT", 0, "constant"),
+                    ("dx", 0, "variable.parameter"),
+                    ("div", 0, "tag"),
+                    ("className", 0, "attribute"),
+                ],
+            ),
+            (
+                Grammar::Typescript,
+                TYPESCRIPT,
+                &[
+                    ("interface", 0, "keyword"),
+                    ("class", 0, "keyword"),
+                    ("\"./math\"", 0, "string"),
+                    ("// Shapes", 0, "comment"),
+                    ("make", 0, "function"),
+                    ("area", 0, "function.method"),
+                    ("area", 1, "function.method"),
+                    ("double", 0, "function"),
+                    ("Shape", 0, "type"),
+                    ("Point", 0, "type"),
+                    ("Size", 0, "type"),
+                    ("Color", 0, "type"),
+                    ("number", 0, "type.builtin"),
+                    ("width", 0, "property"),
+                    ("2.5", 0, "number"),
+                    ("LIMIT", 0, "constant"),
+                    ("Red", 0, "constant"),
+                    ("size", 0, "variable.parameter"),
+                ],
+            ),
+            (
+                Grammar::Tsx,
+                TSX,
+                &[
+                    ("interface", 0, "keyword"),
+                    ("\"view\"", 0, "string"),
+                    ("// A view", 0, "comment"),
+                    ("label", 0, "function"),
+                    ("View", 0, "function"),
+                    ("trim", 0, "function.method"),
+                    ("Props", 0, "type"),
+                    ("string", 0, "type.builtin"),
+                    ("title", 1, "property"),
+                    ("props", 0, "variable.parameter"),
+                    ("div", 0, "tag"),
+                    ("className", 0, "attribute"),
+                ],
+            ),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .flat_map(|&(grammar, source, expected)| {
+                expected.iter().filter_map(move |&(needle, nth, name)| {
+                    let found = on(grammar, source, needle, nth);
+                    (found != name).then(|| format!("{grammar}: {needle} #{nth} is {found:?}"))
+                })
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
 }

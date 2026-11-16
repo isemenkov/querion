@@ -4612,10 +4612,12 @@ mod tests {
 
     #[test]
     fn every_builtin_language_has_a_compiled_in_grammar() {
-        let grammars: Vec<Option<Grammar>> = Languages::builtin()
+        let mut grammars: Vec<Option<Grammar>> = Languages::builtin()
             .iter()
             .map(|language| Grammar::from_name(&language.grammar))
             .collect();
+        grammars.sort_unstable();
+        grammars.dedup();
         assert_eq!(grammars, glyph_syntax::GRAMMARS.map(Some));
     }
 

@@ -827,7 +827,7 @@ mod tests {
         write(
             &dir,
             LANGUAGES_FILE,
-            "[[language]]\nname = \"py\"\ngrammar = \"python\"\n",
+            "[[language]]\nname = \"py\"\ngrammar = \"cobol\"\n",
         );
         let mut problems = Vec::new();
         let kept = load_languages(dir.path(), &loaded.languages, &mut problems);
@@ -837,7 +837,7 @@ mod tests {
             problems,
             [
                 format!(
-                    "{}:3: py: no built-in grammar \"python\", use one of json, rust, toml",
+                    "{}:3: py: no built-in grammar \"cobol\", use one of go, javascript, json, lua, php, python, rust, toml, tsx, typescript",
                     path.display()
                 ),
                 format!(

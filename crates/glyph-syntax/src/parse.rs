@@ -353,4 +353,15 @@ fn c() {}
         assert_ne!(a.id(), b.id());
         assert_eq!(a.to_sexp(), b.to_sexp());
     }
+
+    #[test]
+    fn the_fixtures_parse_without_errors() {
+        for (grammar, source) in crate::fixtures::SAMPLES {
+            let tree = parse(grammar, &Rope::from_str(source), None);
+            assert!(
+                tree.is_some_and(|tree| !tree.tree.root_node().has_error()),
+                "{grammar}"
+            );
+        }
+    }
 }

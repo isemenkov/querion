@@ -107,7 +107,7 @@ mod tests {
             return Vec::new();
         };
         let mut cursor = tree_sitter::QueryCursor::new();
-        cursor.set_byte_range(bytes.clone());
+        cursor.set_byte_range(bytes.start..bytes.end.max(bytes.start + 1));
         let mut found = Vec::new();
         let mut matches = cursor.matches(query, tree.tree.root_node(), &[][..]);
         while let Some(m) = matches.next() {
@@ -136,7 +136,7 @@ mod tests {
                 "a = 1\n[t]\nx = [\n  1,\n]\n\n[[u]]\ny = { z = 2 }\nw = 3\n",
             ),
         ];
-        for (grammar, source) in samples {
+        for (grammar, source) in samples.into_iter().chain(crate::fixtures::SAMPLES) {
             let text = Rope::from_str(source);
             let syntax = syntax(grammar, &text);
             let lines = text.len_lines();
@@ -208,5 +208,19 @@ mod tests {
     fn toml_tables_run_from_their_header_to_their_last_key() {
         let source = "top = 1\n\n[a]\nx = 1\ny = [\n  1,\n]\nz = { w = 1 }\n\n[[b]]\nk = 2\n";
         assert_eq!(all(Grammar::Toml, source), [(2, 7), (4, 6), (9, 10)]);
+    }
+
+    #[test]
+    fn new_grammars_box_their_bodies() {
+        let python = "class A:\n    def f(self):\n        if x:\n            a()\n        else:\n            b()\n";
+        assert_eq!(all(Grammar::Python, python), [(0, 5), (1, 5), (2, 5)]);
+        let lua = "function f()\n  for i = 1, 2 do\n    a()\n  end\nend\n";
+        assert_eq!(all(Grammar::Lua, lua), [(0, 4), (1, 3)]);
+        let go = "type P struct {\n\tX int\n}\n\nfunc f() {\n\tg(\n\t\t1,\n\t)\n}\n";
+        assert_eq!(all(Grammar::Go, go), [(0, 2), (4, 8), (5, 7)]);
+        let tsx = "interface P {\n  a: number;\n}\nconst v = (\n  <div>\n    {a}\n  </div>\n);\n";
+        assert_eq!(all(Grammar::Tsx, tsx), [(0, 2), (4, 6)]);
+        let php = "<?php\nclass A {\n    function f() {\n        g();\n    }\n}\n";
+        assert_eq!(all(Grammar::Php, php), [(1, 5), (2, 4)]);
     }
 }

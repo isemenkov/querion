@@ -335,7 +335,7 @@ Which grammar highlights a file:
 ```toml
 [[language]]
 name = "jsonc"
-grammar = "json"            # a compiled-in grammar: json, rust, toml
+grammar = "json"            # a compiled-in grammar (list below)
 file-types = ["jsonc"]      # extensions without the dot; "d.ts" works
 file-names = [".babelrc"]   # whole file names
 roots = ["package.json"]    # file names marking a project root
@@ -350,11 +350,52 @@ args = ["--stdio"]                         # default empty
 provideFormatter = false
 ```
 
-- Built in (`crates/glyph-config/src/default_languages.toml`): `json`
-  (`.json`), `rust` (`.rs`, root `Cargo.toml`, server
-  `rust-analyzer`), `toml` (`.toml`, `Cargo.lock`). A user entry with a
-  built-in `name` replaces it in place, whole: a `rust` entry without
-  `[language.language-server]` turns the server off; a new name comes
+- Grammars: `go`, `javascript` (parses JSX too), `json`, `lua`, `php`
+  (HTML around `<?php` as plain text), `python`, `rust`, `toml`, `tsx`,
+  `typescript` ([syntax.md](syntax.md#grammars)).
+- Built in (`crates/glyph-config/src/default_languages.toml`), names
+  being the LSP `languageId`s Glyph sends; the servers are installed by
+  the user, Glyph ships none:
+
+  | Language | Grammar | File types | Roots | Server |
+  |---|---|---|---|---|
+  | `go` | `go` | `go` | `go.work`, `go.mod` | `gopls` |
+  | `javascript` | `javascript` | `js`, `mjs`, `cjs` | `package.json`, `jsconfig.json` | `typescript-language-server --stdio` |
+  | `javascriptreact` | `javascript` | `jsx` | as `javascript` | as `javascript` |
+  | `json` | `json` | `json` | | |
+  | `lua` | `lua` | `lua` | `.luarc.json`, `.luarc.jsonc`, `.stylua.toml`, `stylua.toml` | `lua-language-server` |
+  | `php` | `php` | `php`, `phtml` | `composer.json` | `intelephense --stdio` |
+  | `python` | `python` | `py`, `pyi` | `pyproject.toml`, `setup.py`, `setup.cfg`, `pyrightconfig.json`, `requirements.txt` | `pyright-langserver --stdio` |
+  | `rust` | `rust` | `rs` | `Cargo.toml` | `rust-analyzer` |
+  | `toml` | `toml` | `toml`, `Cargo.lock` | | |
+  | `typescript` | `typescript` | `ts`, `mts`, `cts` | `package.json`, `tsconfig.json` | as `javascript` |
+  | `typescriptreact` | `tsx` | `tsx` | as `typescript` | as `javascript` |
+
+  The four JavaScript and TypeScript languages of one root share one
+  `typescript-language-server` ([lsp.md](lsp.md#servers-in-the-binary)).
+  Arch packages: `gopls`, `pyright`, `lua-language-server`,
+  `typescript-language-server` with `typescript`; Intelephense from npm
+  (`npm i -g intelephense`), its licence key in its own `licence.txt`
+  (`~/intelephense/licence.txt`), never in Glyph's files. Pyright does
+  not format; a Ruff formatter is one entry away:
+
+  ```toml
+  [[language]]
+  name = "python"
+  grammar = "python"
+  file-types = ["py", "pyi"]
+  roots = ["pyproject.toml", "setup.py", "setup.cfg", "pyrightconfig.json", "requirements.txt"]
+  auto-pairs = { "(" = ")", "[" = "]", "{" = "}", '"' = '"', "'" = "'" }
+  formatter = { command = "ruff", args = ["format", "--stdin-filename", "%{path}", "-"] }
+
+  [language.language-server]
+  command = "pyright-langserver"
+  args = ["--stdio"]
+  ```
+
+  A user entry with a built-in `name` replaces it in place, whole: a
+  `rust` entry without `[language.language-server]` turns the server
+  off (so the example repeats the built-in keys); a new name comes
   after the built-in ones.
 - A file's language is the last entry naming its file name, else the
   last one with a matching extension (case-sensitive; a dot file such
@@ -362,8 +403,8 @@ provideFormatter = false
 - `name` and `grammar` are required; `file-types`, `file-names` and
   `roots` default to empty. Every unknown grammar, repeated `name` and
   empty server `command` is reported with its line (`py: no built-in
-  grammar "python", use one of json, rust, toml`), a syntax error or
-  unknown key alone.
+  grammar "cobol", use one of go, javascript, json, lua, php, python,
+  rust, toml, tsx, typescript`), a syntax error or unknown key alone.
 - `glyph-config` takes the list of grammar names from the caller and
   knows no grammar; the binary passes `glyph_syntax::GRAMMARS`.
 - Since change [034](../plans/changes/034-lsp-foundation.md):
@@ -383,7 +424,9 @@ provideFormatter = false
   (`true is the default, use false or a table of pairs …`, `a:
   auto-pairs is empty, use false to turn it off`); TOML itself rejects
   an opener given twice. The built-in `rust` entry has the default
-  pairs without `'`, so lifetimes (`&'a`) do not get a closer.
+  pairs without `'`, so lifetimes (`&'a`) do not get a closer; `python`
+  and `lua` have them without the backticks, which neither language
+  uses.
   `Language::auto_pairs` is `None` (default pairs), `Some(empty)` (off)
   or the pairs in file order; the toml crate reads tables sorted, so
   the entries are put back in order by their spans.

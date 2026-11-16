@@ -7,6 +7,8 @@
 
 mod block;
 mod edit;
+#[cfg(test)]
+mod fixtures;
 mod grammar;
 mod highlight;
 mod indent;

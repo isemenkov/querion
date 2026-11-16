@@ -1,0 +1,15 @@
+[
+  (block)
+  (field_declaration_list)
+  (interface_type)
+  (literal_value)
+  (parameter_list)
+  (argument_list)
+  (type_parameter_list)
+  (expression_switch_statement)
+  (type_switch_statement)
+  (select_statement)
+  (import_spec_list)
+  (var_spec_list)
+  (const_declaration)
+] @block

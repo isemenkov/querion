@@ -6,27 +6,122 @@ use tree_sitter::{Language, Query};
 /// A grammar compiled into the binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Grammar {
+    Go,
+    Javascript,
     Json,
+    Lua,
+    Php,
+    Python,
     Rust,
     Toml,
+    Tsx,
+    Typescript,
 }
 
-pub const GRAMMARS: [Grammar; 3] = [Grammar::Json, Grammar::Rust, Grammar::Toml];
+pub const GRAMMARS: [Grammar; 10] = [
+    Grammar::Go,
+    Grammar::Javascript,
+    Grammar::Json,
+    Grammar::Lua,
+    Grammar::Php,
+    Grammar::Python,
+    Grammar::Rust,
+    Grammar::Toml,
+    Grammar::Tsx,
+    Grammar::Typescript,
+];
 
-const JSON_HIGHLIGHTS: &str = include_str!("../queries/json/highlights.scm");
-const TOML_HIGHLIGHTS: &str = include_str!("../queries/toml/highlights.scm");
-const JSON_TEXTOBJECTS: &str = include_str!("../queries/json/textobjects.scm");
-const RUST_TEXTOBJECTS: &str = include_str!("../queries/rust/textobjects.scm");
-const TOML_TEXTOBJECTS: &str = include_str!("../queries/toml/textobjects.scm");
-const JSON_INDENTS: &str = include_str!("../queries/json/indents.scm");
-const RUST_INDENTS: &str = include_str!("../queries/rust/indents.scm");
-const TOML_INDENTS: &str = include_str!("../queries/toml/indents.scm");
-const JSON_SYMBOLS: &str = include_str!("../queries/json/symbols.scm");
-const RUST_SYMBOLS: &str = include_str!("../queries/rust/symbols.scm");
-const TOML_SYMBOLS: &str = include_str!("../queries/toml/symbols.scm");
-const JSON_BLOCKS: &str = include_str!("../queries/json/blocks.scm");
-const RUST_BLOCKS: &str = include_str!("../queries/rust/blocks.scm");
-const TOML_BLOCKS: &str = include_str!("../queries/toml/blocks.scm");
+macro_rules! scm {
+    ($dir:literal, $file:literal) => {
+        include_str!(concat!("../queries/", $dir, "/", $file, ".scm"))
+    };
+}
+
+macro_rules! queries {
+    ($dir:literal) => {
+        Queries {
+            highlights: &[scm!($dir, "highlights")],
+            textobjects: &[scm!($dir, "textobjects")],
+            indents: &[scm!($dir, "indents")],
+            symbols: &[scm!($dir, "symbols")],
+            blocks: &[scm!($dir, "blocks")],
+        }
+    };
+}
+
+/// A grammar's queries, each the concatenation of its parts; in a
+/// highlight query later parts win over earlier ones.
+struct Queries {
+    highlights: &'static [&'static str],
+    textobjects: &'static [&'static str],
+    indents: &'static [&'static str],
+    symbols: &'static [&'static str],
+    blocks: &'static [&'static str],
+}
+
+const GO: Queries = queries!("go");
+const JAVASCRIPT: Queries = Queries {
+    highlights: &[
+        tree_sitter_javascript::HIGHLIGHT_QUERY,
+        tree_sitter_javascript::JSX_HIGHLIGHT_QUERY,
+        scm!("javascript", "highlights"),
+    ],
+    textobjects: &[
+        scm!("ecma", "textobjects"),
+        scm!("javascript", "textobjects"),
+    ],
+    indents: &[scm!("ecma", "indents"), scm!("jsx", "indents")],
+    symbols: &[scm!("javascript", "symbols")],
+    blocks: &[scm!("ecma", "blocks"), scm!("jsx", "blocks")],
+};
+const JSON: Queries = queries!("json");
+const LUA: Queries = queries!("lua");
+const PHP: Queries = Queries {
+    highlights: &[tree_sitter_php::HIGHLIGHTS_QUERY, scm!("php", "highlights")],
+    ..queries!("php")
+};
+const PYTHON: Queries = queries!("python");
+const RUST: Queries = Queries {
+    highlights: &[tree_sitter_rust::HIGHLIGHTS_QUERY],
+    textobjects: &[scm!("rust", "textobjects")],
+    indents: &[scm!("rust", "indents")],
+    symbols: &[scm!("rust", "symbols")],
+    blocks: &[scm!("rust", "blocks")],
+};
+const TOML: Queries = queries!("toml");
+const TYPESCRIPT: Queries = Queries {
+    highlights: &[
+        tree_sitter_javascript::HIGHLIGHT_QUERY,
+        tree_sitter_typescript::HIGHLIGHTS_QUERY,
+        scm!("typescript", "highlights"),
+    ],
+    textobjects: &[
+        scm!("ecma", "textobjects"),
+        scm!("typescript", "textobjects"),
+    ],
+    indents: &[scm!("ecma", "indents"), scm!("typescript", "indents")],
+    symbols: &[scm!("typescript", "symbols")],
+    blocks: &[scm!("ecma", "blocks"), scm!("typescript", "blocks")],
+};
+const TSX: Queries = Queries {
+    highlights: &[
+        tree_sitter_javascript::HIGHLIGHT_QUERY,
+        tree_sitter_javascript::JSX_HIGHLIGHT_QUERY,
+        tree_sitter_typescript::HIGHLIGHTS_QUERY,
+        scm!("typescript", "highlights"),
+    ],
+    indents: &[
+        scm!("ecma", "indents"),
+        scm!("typescript", "indents"),
+        scm!("jsx", "indents"),
+    ],
+    blocks: &[
+        scm!("ecma", "blocks"),
+        scm!("typescript", "blocks"),
+        scm!("jsx", "blocks"),
+    ],
+    ..TYPESCRIPT
+};
 
 /// What a query of a grammar is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,9 +141,16 @@ impl Grammar {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Go => "go",
+            Self::Javascript => "javascript",
             Self::Json => "json",
+            Self::Lua => "lua",
+            Self::Php => "php",
+            Self::Python => "python",
             Self::Rust => "rust",
             Self::Toml => "toml",
+            Self::Tsx => "tsx",
+            Self::Typescript => "typescript",
         }
     }
 
@@ -60,29 +162,58 @@ impl Grammar {
     #[must_use]
     pub fn language(self) -> Language {
         match self {
+            Self::Go => tree_sitter_go::LANGUAGE.into(),
+            Self::Javascript => tree_sitter_javascript::LANGUAGE.into(),
             Self::Json => tree_sitter_json::LANGUAGE.into(),
+            Self::Lua => tree_sitter_lua::LANGUAGE.into(),
+            Self::Php => tree_sitter_php::LANGUAGE_PHP.into(),
+            Self::Python => tree_sitter_python::LANGUAGE.into(),
             Self::Rust => tree_sitter_rust::LANGUAGE.into(),
             Self::Toml => tree_sitter_toml_ng::LANGUAGE.into(),
+            Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+            Self::Typescript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
         }
     }
 
-    const fn source(self, kind: QueryKind) -> &'static str {
-        match (kind, self) {
-            (QueryKind::Highlights, Self::Json) => JSON_HIGHLIGHTS,
-            (QueryKind::Highlights, Self::Rust) => tree_sitter_rust::HIGHLIGHTS_QUERY,
-            (QueryKind::Highlights, Self::Toml) => TOML_HIGHLIGHTS,
-            (QueryKind::TextObjects, Self::Json) => JSON_TEXTOBJECTS,
-            (QueryKind::TextObjects, Self::Rust) => RUST_TEXTOBJECTS,
-            (QueryKind::TextObjects, Self::Toml) => TOML_TEXTOBJECTS,
-            (QueryKind::Indents, Self::Json) => JSON_INDENTS,
-            (QueryKind::Indents, Self::Rust) => RUST_INDENTS,
-            (QueryKind::Indents, Self::Toml) => TOML_INDENTS,
-            (QueryKind::Symbols, Self::Json) => JSON_SYMBOLS,
-            (QueryKind::Symbols, Self::Rust) => RUST_SYMBOLS,
-            (QueryKind::Symbols, Self::Toml) => TOML_SYMBOLS,
-            (QueryKind::Blocks, Self::Json) => JSON_BLOCKS,
-            (QueryKind::Blocks, Self::Rust) => RUST_BLOCKS,
-            (QueryKind::Blocks, Self::Toml) => TOML_BLOCKS,
+    /// The markers that open a line comment.
+    #[must_use]
+    pub const fn line_comments(self) -> &'static [&'static str] {
+        match self {
+            Self::Go
+            | Self::Javascript
+            | Self::Json
+            | Self::Rust
+            | Self::Tsx
+            | Self::Typescript => &["//"],
+            Self::Lua => &["--"],
+            Self::Php => &["//", "#"],
+            Self::Python | Self::Toml => &["#"],
+        }
+    }
+
+    const fn queries(self) -> &'static Queries {
+        match self {
+            Self::Go => &GO,
+            Self::Javascript => &JAVASCRIPT,
+            Self::Json => &JSON,
+            Self::Lua => &LUA,
+            Self::Php => &PHP,
+            Self::Python => &PYTHON,
+            Self::Rust => &RUST,
+            Self::Toml => &TOML,
+            Self::Tsx => &TSX,
+            Self::Typescript => &TYPESCRIPT,
+        }
+    }
+
+    const fn parts(self, kind: QueryKind) -> &'static [&'static str] {
+        let queries = self.queries();
+        match kind {
+            QueryKind::Highlights => queries.highlights,
+            QueryKind::TextObjects => queries.textobjects,
+            QueryKind::Indents => queries.indents,
+            QueryKind::Symbols => queries.symbols,
+            QueryKind::Blocks => queries.blocks,
         }
     }
 
@@ -93,7 +224,8 @@ impl Grammar {
             [const { [const { OnceLock::new() }; GRAMMARS.len()] }; KINDS];
         QUERIES[kind as usize][self as usize]
             .get_or_init(|| {
-                Query::new(&self.language(), self.source(kind)).map_err(|e| e.to_string())
+                Query::new(&self.language(), &self.parts(kind).join("\n"))
+                    .map_err(|e| e.to_string())
             })
             .as_ref()
             .map_err(String::as_str)
@@ -115,7 +247,11 @@ impl Grammar {
         KINDS[self as usize].get_or_init(|| {
             let language = self.language();
             let mut kinds = vec![false; language.node_kind_count()];
-            for name in block_kind_names(self.source(QueryKind::Blocks)) {
+            for name in self
+                .parts(QueryKind::Blocks)
+                .iter()
+                .flat_map(|part| block_kind_names(part))
+            {
                 let id = usize::from(language.id_for_node_kind(name, true));
                 if id != 0
                     && let Some(kind) = kinds.get_mut(id)
@@ -240,35 +376,43 @@ mod tests {
                 names(QueryKind::TextObjects).contains(&"comment.around"),
                 "{grammar}"
             );
-            assert_eq!(
-                names(QueryKind::Indents),
-                ["indent", "indent.ignore"],
-                "{grammar}"
-            );
-            assert_eq!(names(QueryKind::Blocks), ["block"], "{grammar}");
-            let source = grammar.source(QueryKind::Blocks);
-            let kinds: Vec<&str> = block_kind_names(source).collect();
-            assert!(!kinds.is_empty(), "{grammar}");
-            for kind in &kinds {
+            let indents = names(QueryKind::Indents);
+            assert!(indents.contains(&"indent"), "{grammar}");
+            for name in indents {
                 assert!(
-                    kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-                        && grammar.language().id_for_node_kind(kind, true) != 0,
-                    "{grammar}: {kind}"
+                    ["indent", "indent.ignore", "indent.after"].contains(name),
+                    "{grammar}: {name}"
                 );
             }
-            let plain: String = source.split_whitespace().collect();
-            let wrapped = |suffix: &str| {
-                kinds.iter().fold(String::new(), |mut out, k| {
-                    let _ = write!(out, "({k}){suffix}");
-                    out
-                })
-            };
-            let listed = format!("[{}]@block", wrapped(""));
-            let single = wrapped("@block");
-            assert!(plain == listed || plain == single, "{grammar}: {source}");
+            assert_eq!(names(QueryKind::Blocks), ["block"], "{grammar}");
+            let mut all: Vec<&str> = Vec::new();
+            for source in grammar.parts(QueryKind::Blocks) {
+                let kinds: Vec<&str> = block_kind_names(source).collect();
+                assert!(!kinds.is_empty(), "{grammar}");
+                for kind in &kinds {
+                    assert!(
+                        kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                            && grammar.language().id_for_node_kind(kind, true) != 0,
+                        "{grammar}: {kind}"
+                    );
+                }
+                let plain: String = source.split_whitespace().collect();
+                let wrapped = |suffix: &str| {
+                    kinds.iter().fold(String::new(), |mut out, k| {
+                        let _ = write!(out, "({k}){suffix}");
+                        out
+                    })
+                };
+                let listed = format!("[{}]@block", wrapped(""));
+                let single = wrapped("@block");
+                assert!(plain == listed || plain == single, "{grammar}: {source}");
+                all.extend(kinds);
+            }
+            all.sort_unstable();
+            all.dedup();
             assert_eq!(
                 grammar.block_kinds().iter().filter(|&&on| on).count(),
-                kinds.len(),
+                all.len(),
                 "{grammar}"
             );
         }

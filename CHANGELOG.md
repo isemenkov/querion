@@ -4,6 +4,27 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.11] - 2026-11-16 (untagged)
+
+### Added
+
+- Go, Python, Lua, PHP, JavaScript (with JSX) and TypeScript (with
+  TSX) out of the box: highlighting, indentation (Python's `:` blocks,
+  Lua's `then` … `end`), text objects including `k` / `v`, the outline
+  without a server and code blocks. Built-in languages `go`, `python`,
+  `lua`, `php`, `javascript`, `javascriptreact`, `typescript` and
+  `typescriptreact` start `gopls`, `pyright-langserver`,
+  `lua-language-server`, `intelephense` and
+  `typescript-language-server` when they are installed.
+- Theme keys `module` and `tag` in Catppuccin Mocha.
+
+### Changed
+
+- Languages with the same language server settings share one server
+  process per project: JavaScript, JSX, TypeScript and TSX files of a
+  project talk to one `typescript-language-server`. Changing one
+  language's server settings moves its files to a server of their own.
+
 ## [0.7.10] - 2026-11-16 (untagged)
 
 ### Added

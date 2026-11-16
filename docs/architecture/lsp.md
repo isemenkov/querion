@@ -152,11 +152,39 @@ owns no sockets and depends on no Glyph crate; `serde` and
 
 `crates/glyph/src/lsp.rs`.
 
-- One server per (language, root). The root is the highest directory
-  from the file's up to the nearest one holding `.git` that holds one
-  of the language's `roots`, else the file's directory, so one
-  `rust-analyzer` serves a whole Cargo workspace. The search stats
-  files, so it is a blocking job.
+- One server per (server settings, root): `ServerKey { command, args,
+  options, root }`, the options as JSON with object keys sorted. Since
+  change [120](../plans/changes/120-go-python-lua-php-js-ts.md) the
+  language is not part of it, so languages with equal settings share
+  one process in a root (`javascript`, `javascriptreact`, `typescript`
+  and `typescriptreact` share one `typescript-language-server`, and
+  cross-file features see the whole project); each document still
+  opens with its own language as `languageId`. The root is the highest
+  directory from the file's up to the nearest one holding `.git` that
+  holds one of the language's `roots`, else the file's directory, so
+  one `rust-analyzer` serves a whole Cargo workspace. The search stats
+  files, so it is a blocking job. Languages with equal settings but
+  different `roots` can find different roots and then run apart.
+- On a languages reload (`Lsp::reconfigure`) each document goes to the
+  server of its language's new settings: a document whose settings
+  changed is closed on its old server and opened on the new key's,
+  started if it does not run (its command goes into the `restarting`
+  message); a document whose language has no server any more is
+  dropped; a server left without documents shuts down. So changing one
+  of two sharing languages splits them, and making them equal again
+  joins them on the server that already runs.
+- Built-in servers ([config.md](config.md#languagestoml)): `gopls`,
+  `pyright-langserver --stdio`, `lua-language-server`,
+  `typescript-language-server --stdio` (needs `typescript` installed;
+  without it the server fails with its own message) and `intelephense
+  --stdio`, besides `rust-analyzer`. None runs in the dev container or
+  `make ci`; the script servers of the process tests cover the client.
+  Intelephense reads its licence key from `licence.txt` in its global
+  storage directory (`~/intelephense/licence.txt` by default) or from
+  `initializationOptions.licenceKey`; the built-in entry sets no key, so
+  it stays on the host and out of Glyph's files and repository. It asks
+  `workspace/configuration` for `intelephense`, which Glyph answers
+  with `null` (its defaults).
 - Started on the first `Request::LanguageServer` for its key:
   `std::process::Command` in the root with `process_group(0)`, turned
   into a `smol::process::Command` with piped stdin, stdout and stderr.
@@ -266,12 +294,14 @@ owns no sockets and depends on no Glyph crate; `serde` and
   `initialize` shows `<command> failed to start: <reason>`. Neither
   restarts.
 - Config reload (change [117](../plans/changes/117-config-reload.md)):
-  after `languages.toml` changes, `Lsp::reconfigure` restarts each
-  server whose `[language.language-server]` (`command`, `args`,
-  `initialization-options`) changed, with the new settings and its
-  documents opened again, and shuts down for good one whose language is
-  gone or has no server any more, forgetting its documents; others are
-  untouched. A server task whose command channel closes (restart or
+  after `languages.toml` changes, `Lsp::reconfigure` moves each
+  document whose language's `[language.language-server]` (`command`,
+  `args`, `initialization-options`) changed to a server with the new
+  settings, opened again there, forgets documents whose language is
+  gone or has no server any more, and shuts down for good a server left
+  without documents (since change
+  [120](../plans/changes/120-go-python-lua-php-js-ts.md), see the server
+  key above); others are untouched. A server task whose command channel closes (restart or
   stop) shuts the server down and stops reading the channel, so the
   server's output keeps being read until it exits.
 - Quit: `Shutdown` to every task (`shutdown`, then `exit`), at most 1 s

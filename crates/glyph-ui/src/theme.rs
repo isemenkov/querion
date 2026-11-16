@@ -241,4 +241,32 @@ mod tests {
         );
         assert_ne!(theme.error, theme.warning);
     }
+
+    #[test]
+    fn bundled_themes_color_every_capture_but_the_plain_ones() {
+        const PLAIN: [&str; 2] = ["embedded", "variable"];
+        for name in glyph_config::ThemeFile::builtin_names() {
+            let syntax = glyph_config::ThemeFile::builtin(name).map_or_default(|file| file.syntax);
+            let colored = |capture: &str| {
+                let mut capture = capture;
+                loop {
+                    if syntax.contains_key(capture) {
+                        return true;
+                    }
+                    match capture.rfind('.') {
+                        Some(dot) => capture = &capture[..dot],
+                        None => return false,
+                    }
+                }
+            };
+            let mut uncolored: Vec<&str> = glyph_syntax::GRAMMARS
+                .iter()
+                .flat_map(|grammar| grammar.highlight_names().iter().copied())
+                .filter(|capture| !colored(capture) && !PLAIN.contains(capture))
+                .collect();
+            uncolored.sort_unstable();
+            uncolored.dedup();
+            assert!(uncolored.is_empty(), "{name}: {uncolored:?}");
+        }
+    }
 }

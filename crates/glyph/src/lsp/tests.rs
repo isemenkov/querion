@@ -1529,3 +1529,127 @@ done
     let exited = fixture.wait(LIMIT, |f| f.lsp.groups.pids().is_empty());
     assert!(exited, "{}", fixture.file("received"));
 }
+
+fn script_languages(command: &str, js_args: &str, ts_args: &str) -> Languages {
+    let entry = |name: &str, grammar: &str, extension: &str, args: &str| {
+        format!(
+            "[[language]]\nname = {name:?}\ngrammar = {grammar:?}\nfile-types = [{extension:?}]\nroots = [\"package.json\"]\n[language.language-server]\ncommand = {command:?}\nargs = [{args}]\n"
+        )
+    };
+    let source = format!(
+        "{}\n{}",
+        entry("javascript", "javascript", "js", js_args),
+        entry("typescript", "typescript", "ts", ts_args)
+    );
+    let user = Languages::parse(
+        &source,
+        Path::new("languages.toml"),
+        &["javascript", "typescript"],
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    Languages::builtin().merged(&user)
+}
+
+#[test]
+fn languages_with_equal_settings_share_a_server_and_split_when_they_differ() {
+    let rest = r#"
+echo "$2" >> "$(dirname "$0")/args"
+while recv; do
+  printf '%s\n' "$body" >> "$(dirname "$0")/received-$2"
+  case "$body" in
+    *'"method":"shutdown"'*)
+      id=$(printf '%s' "$body" | sed 's/.*"id":\([0-9]*\).*/\1/')
+      send '{"jsonrpc":"2.0","id":'"$id"',"result":null}' ;;
+    *'"method":"exit"'*) exit 0 ;;
+  esac
+done
+"#;
+    let dir = TestDir::new("lsp-shared");
+    let script = dir.path().join("server.sh");
+    fs::write(&script, format!("{PRELUDE}{rest}")).unwrap_or_else(|e| panic!("{e}"));
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.path().join("package.json"), "{}").unwrap_or_else(|e| panic!("{e}"));
+    let command = script.display().to_string();
+    let starts = dir.path().join("starts").display().to_string();
+    let args = |arg: &str| format!("{starts:?}, {arg:?}");
+    let mut fixture = Fixture::with_args(dir, &command, &args("rust"));
+    let shared = script_languages(&command, &args("one"), &args("one"));
+    fixture.editor.set_languages(shared.clone());
+    let js = fixture.open("a.js", "let a = 1;\n");
+    let ts = fixture.open("b.ts", "let b: number = 1;\n");
+    fixture.until("both opens", |f| {
+        f.file("received-one").matches("didOpen").count() == 2
+    });
+    let received = fixture.file("received-one");
+    assert!(
+        received.contains(r#""languageId":"javascript""#),
+        "{received}"
+    );
+    assert!(
+        received.contains(r#""languageId":"typescript""#),
+        "{received}"
+    );
+    assert_eq!(fixture.starts(), 1);
+    assert_eq!(fixture.lsp.servers.len(), 1);
+
+    let restarted = fixture
+        .lsp
+        .reconfigure(&mut fixture.editor, &fixture.workers, &shared);
+    assert_eq!(restarted, Vec::<String>::new());
+
+    let split = script_languages(&command, &args("one"), &args("two"));
+    let restarted = fixture
+        .lsp
+        .reconfigure(&mut fixture.editor, &fixture.workers, &split);
+    fixture.editor.set_languages(split);
+    assert_eq!(restarted, std::slice::from_ref(&command));
+    fixture.until("the moved open", |f| {
+        f.file("received-two").matches("didOpen").count() == 1
+    });
+    assert_eq!(fixture.starts(), 2);
+    assert_eq!(fixture.lsp.servers.len(), 2);
+    assert!(
+        fixture
+            .file("received-two")
+            .contains(r#""languageId":"typescript""#)
+    );
+    let one = fixture.file("received-one");
+    assert_eq!(one.matches("didOpen").count(), 2, "{one}");
+    assert_eq!(one.matches("didClose").count(), 1, "{one}");
+    assert!(fixture.lsp.documents.get(&js).is_some_and(|doc| doc.open));
+    assert!(fixture.lsp.documents.get(&ts).is_some_and(|doc| doc.open));
+
+    let joined = script_languages(&command, &args("two"), &args("two"));
+    let restarted = fixture
+        .lsp
+        .reconfigure(&mut fixture.editor, &fixture.workers, &joined);
+    fixture.editor.set_languages(joined);
+    assert_eq!(restarted, Vec::<String>::new());
+    fixture.until("the joined open", |f| {
+        f.file("received-two").matches("didOpen").count() == 2
+    });
+    assert_eq!(fixture.lsp.servers.len(), 1);
+    assert_eq!(fixture.file("args"), "one\ntwo\n");
+}
+
+#[test]
+fn a_server_key_ignores_the_order_of_option_keys() {
+    let config = |options: &str| LanguageServer {
+        command: "s".to_owned(),
+        args: vec!["--stdio".to_owned()],
+        initialization_options: Some(
+            serde_json::from_str(options).unwrap_or_else(|e| panic!("{e}")),
+        ),
+    };
+    let key = |options: &str| ServerKey::new(&config(options), PathBuf::from("/p"));
+    assert_eq!(
+        key(r#"{"b": 1, "a": {"y": [1, {"d": 2, "c": 3}], "x": 0}}"#),
+        key(r#"{"a": {"x": 0, "y": [1, {"c": 3, "d": 2}]}, "b": 1}"#)
+    );
+    assert_ne!(key(r#"{"a": 1}"#), key(r#"{"a": 2}"#));
+    assert_ne!(
+        key("{}"),
+        ServerKey::new(&config("{}"), PathBuf::from("/q"))
+    );
+}
