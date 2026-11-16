@@ -4,7 +4,7 @@ use glyph_core::Rope;
 use streaming_iterator::StreamingIterator;
 use tree_sitter::{Node, QueryCursor};
 
-use crate::grammar::QueryKind;
+use crate::grammar::{Grammar, QueryKind};
 use crate::parse::Syntax;
 
 /// What `text_object` selects, from the grammar's `textobjects.scm`.
@@ -52,18 +52,22 @@ const OPENING: [&str; 3] = ["{", "(", "["];
 const CLOSING: [&str; 3] = ["}", ")", "]"];
 
 /// The smallest named node whose range strictly contains `bytes`; a node
-/// equal to them gives way to its parent. `None` past the root or
+/// equal to them gives way to its parent. Past an injected layer's root
+/// it goes on in the layer around it. `None` past the document's root or
 /// without a tree.
 #[must_use]
 pub fn expand(syntax: &Syntax, bytes: Range<usize>) -> Option<Range<usize>> {
     let tree = syntax.tree()?;
-    let mut node = tree
-        .tree
-        .root_node()
-        .named_descendant_for_byte_range(bytes.start, bytes.end)?;
+    tree.at(&bytes)
+        .into_iter()
+        .find_map(|layer| expand_in(layer.root, &bytes))
+}
+
+fn expand_in(root: Node<'_>, bytes: &Range<usize>) -> Option<Range<usize>> {
+    let mut node = root.named_descendant_for_byte_range(bytes.start, bytes.end)?;
     loop {
         let range = node.byte_range();
-        if range.start <= bytes.start && range.end >= bytes.end && range != bytes {
+        if range.start <= bytes.start && range.end >= bytes.end && range != *bytes {
             return Some(range);
         }
         node = named_parent(node)?;
@@ -71,15 +75,31 @@ pub fn expand(syntax: &Syntax, bytes: Range<usize>) -> Option<Range<usize>> {
 }
 
 /// The first named child inside `bytes` of the smallest named node
-/// covering them, going further down while that child is `bytes` itself.
+/// covering them, going further down while that child is `bytes` itself;
+/// with no such child, in the first injected layer inside `bytes`.
 /// `None` when there is none or without a tree.
 #[must_use]
 pub fn shrink(syntax: &Syntax, bytes: Range<usize>) -> Option<Range<usize>> {
     let tree = syntax.tree()?;
-    let mut node = tree
-        .tree
-        .root_node()
-        .named_descendant_for_byte_range(bytes.start, bytes.end)?;
+    let at = tree.at(&bytes);
+    let depth = at.first().map_or(0, crate::parse::LayerRef::depth);
+    at.first()
+        .and_then(|layer| shrink_in(layer.root, &bytes))
+        .or_else(|| {
+            tree.inside(&bytes)
+                .filter(|layer| layer.depth() > depth)
+                .find_map(|layer| {
+                    shrink_in(layer.root, &bytes).or_else(|| {
+                        let range = layer.root.byte_range();
+                        let range = range.start.max(bytes.start)..range.end.min(bytes.end);
+                        (range != bytes && !range.is_empty()).then_some(range)
+                    })
+                })
+        })
+}
+
+fn shrink_in(root: Node<'_>, bytes: &Range<usize>) -> Option<Range<usize>> {
+    let mut node = root.named_descendant_for_byte_range(bytes.start, bytes.end)?;
     loop {
         let child = {
             let mut cursor = node.walk();
@@ -89,7 +109,7 @@ pub fn shrink(syntax: &Syntax, bytes: Range<usize>) -> Option<Range<usize>> {
                     && child.start_byte() < child.end_byte()
             })?
         };
-        if child.byte_range() != bytes {
+        if child.byte_range() != *bytes {
             return Some(child.byte_range());
         }
         node = child;
@@ -116,7 +136,8 @@ fn named_parent(node: Node<'_>) -> Option<Node<'_>> {
 /// its line, are one comment. A key's around range runs up to its value
 /// and a value's adds the `,` or `;` after it, so for them the around
 /// range need not contain `bytes`; the match is chosen by the pair or
-/// assignment around both. `None` without a tree or a match.
+/// assignment around both. The innermost layer holding `bytes` with a
+/// match gives it. `None` without a tree or a match.
 #[must_use]
 pub fn text_object(
     syntax: &Syntax,
@@ -126,23 +147,34 @@ pub fn text_object(
     bytes: Range<usize>,
 ) -> Option<Range<usize>> {
     let tree = syntax.tree()?;
-    let query = syntax.grammar().query(QueryKind::TextObjects).ok()?;
+    tree.at(&bytes)
+        .into_iter()
+        .find_map(|layer| text_object_in(layer.grammar, layer.root, text, object, around, &bytes))
+}
+
+fn text_object_in(
+    grammar: Grammar,
+    root: Node<'_>,
+    text: &Rope,
+    object: TextObject,
+    around: bool,
+    bytes: &Range<usize>,
+) -> Option<Range<usize>> {
+    let query = grammar.query(QueryKind::TextObjects).ok()?;
     let capture = object.capture();
     let inside_index = query.capture_index_for_name(&format!("{capture}.inside"));
     let around_index = query.capture_index_for_name(&format!("{capture}.around"));
     let partner_index = object
         .partner()
         .and_then(|partner| query.capture_index_for_name(&format!("{}.inside", partner.capture())));
-    let start = tree
-        .tree
-        .root_node()
-        .descendant_for_byte_range(bytes.start, bytes.end)?;
+    let start = root.descendant_for_byte_range(bytes.start, bytes.end)?;
     let source = |node: Node<'_>| {
         text.get_byte_slice(node.byte_range())
             .into_iter()
             .flat_map(|slice| slice.chunks())
             .map(str::as_bytes)
     };
+    let markers = grammar.line_comments();
     let mut cursor = QueryCursor::new();
     cursor.set_max_start_depth(Some(0));
     let mut best: Option<(Range<usize>, Option<Range<usize>>)> = None;
@@ -160,7 +192,6 @@ pub fn text_object(
                     nodes.partner = Some(capture.node);
                 }
             }
-            let markers = syntax.grammar().line_comments();
             let Some((outer, result)) = candidate(text, markers, object, around, &nodes) else {
                 continue;
             };
@@ -392,7 +423,6 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::grammar::Grammar;
     use crate::parse::parse;
 
     fn syntax(grammar: Grammar, text: &Rope) -> Syntax {
@@ -1207,5 +1237,84 @@ mod tests {
             })
             .collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn objects_in_injected_code_come_from_its_layer() {
+        use TextObject::{Function, Key, Type, Value};
+        let script = "<div>\n<script>\nfunction f() {\n  re^turn 1;\n}\n</script>\n</div>\n";
+        assert_eq!(
+            object(Grammar::Html, script, Function, false),
+            Some(
+                "<div>\n<script>\nfunction f() {\n  [return 1;]\n}\n</script>\n</div>\n".to_owned()
+            )
+        );
+        assert_eq!(
+            object(Grammar::Html, script, Function, true),
+            Some(
+                "<div>\n<script>\n[function f() {\n  return 1;\n}]\n</script>\n</div>\n".to_owned()
+            )
+        );
+        assert_eq!(
+            object(
+                Grammar::Html,
+                "<p><script>l^et a;</script></p>\n",
+                Type,
+                true
+            ),
+            Some("<p>[<script>let a;</script>]</p>\n".to_owned())
+        );
+        assert_eq!(
+            object(
+                Grammar::Html,
+                "<style>.a { co^lor: red; }</style>\n",
+                Key,
+                false
+            ),
+            Some("<style>.a { [color]: red; }</style>\n".to_owned())
+        );
+        assert_eq!(
+            object(Grammar::Html, "<a href=\"^x\">y</a>\n", Value, false),
+            Some("<a href=[\"x\"]>y</a>\n".to_owned())
+        );
+        let page = "<p>\n<?php function g() { re^turn 1; } ?>\n</p>\n";
+        assert_eq!(
+            object(Grammar::Php, page, Function, false),
+            Some("<p>\n<?php function g() { [return 1;] } ?>\n</p>\n".to_owned())
+        );
+    }
+
+    #[test]
+    fn expand_leaves_an_injected_root_for_its_host() {
+        let source = "<p><script>a;</script></p>\n";
+        let text = Rope::from_str(source);
+        let syntax = syntax(Grammar::Html, &text);
+        let a = source.find("a;").unwrap_or_default();
+        let mut bytes = a..a + 1;
+        let mut seen = Vec::new();
+        while let Some(next) = expand(&syntax, bytes.clone()) {
+            seen.push(&source[next.clone()]);
+            bytes = next;
+        }
+        assert_eq!(
+            seen,
+            [
+                "a;",
+                "<script>a;</script>",
+                "<p><script>a;</script></p>",
+                "<p><script>a;</script></p>\n",
+            ]
+        );
+    }
+
+    #[test]
+    fn shrink_goes_into_an_injected_layer() {
+        let source = "<script>a; b;</script>\n";
+        let text = Rope::from_str(source);
+        let syntax = syntax(Grammar::Html, &text);
+        let raw = source.find("a;").unwrap_or_default()..source.find("</").unwrap_or_default();
+        assert_eq!(shrink(&syntax, raw).map(|r| &source[r]), Some("a;"));
+        let tag = 0..source.find('\n').unwrap_or_default();
+        assert_eq!(shrink(&syntax, tag).map(|r| &source[r]), Some("<script>"));
     }
 }

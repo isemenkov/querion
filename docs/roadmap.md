@@ -149,7 +149,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [118](plans/changes/118-line-height.md) | `line-height` in `config.toml`: line height as a factor of `font-size`, 1.0 to 2.0, default 1.2 | done | 0.7.2 (untagged) |
 | [119](plans/changes/119-install.md) | Install: `make install` (`~/.local`), `make install-system` (`/usr/local`), Arch `glyph-git` package checked by `make pkg`, desktop entry, icon, window app id `glyph` | done | 0.7.3 (untagged) |
 | [120](plans/changes/120-go-python-lua-php-js-ts.md) | Go, Python, Lua, PHP, JavaScript/JSX, TypeScript/TSX: grammars, queries, built-in languages and servers; one server process per settings and root | done | 0.7.11 (untagged) |
-| [121](plans/changes/121-injections.md) | Injections: code of one language inside another (HTML in PHP, script and style in HTML), layered parsing; HTML, CSS, SCSS languages and servers | planned | next patch (untagged) |
+| [121](plans/changes/121-injections.md) | Injections: code of one language inside another (HTML in PHP, script and style in HTML), layered parsing; HTML, CSS, SCSS languages and servers | done | 0.8.1 (untagged) |
 | [122](plans/changes/122-vue.md) | Vue 2 and 3: Vue grammar with block injections, several language servers per language, Volar hybrid mode with tsserver | planned | next patch (untagged) |
 | [123](plans/changes/123-markdown.md) | Markdown: block and inline grammar, fenced code in its language, heading outline, marksman | planned | next patch (untagged) |
 | [124](plans/changes/124-horizontal-scroll.md) | Horizontal scroll: the view follows the cursor sideways, Shift+wheel and touchpad scroll it, a horizontal scrollbar shows over long lines | done | 0.7.4 (untagged) |

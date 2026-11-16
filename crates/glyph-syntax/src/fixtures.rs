@@ -1,20 +1,28 @@
 use crate::grammar::Grammar;
 
+pub(crate) const CSS: &str = include_str!("../tests/fixtures/css/sample.css");
 pub(crate) const GO: &str = include_str!("../tests/fixtures/go/sample.go");
+pub(crate) const HTML: &str = include_str!("../tests/fixtures/html/sample.html");
 pub(crate) const JAVASCRIPT: &str = include_str!("../tests/fixtures/javascript/sample.jsx");
 pub(crate) const LUA: &str = include_str!("../tests/fixtures/lua/sample.lua");
 pub(crate) const PHP: &str = include_str!("../tests/fixtures/php/sample.php");
+pub(crate) const PHP_PAGE: &str = include_str!("../tests/fixtures/php/page.php");
 pub(crate) const PYTHON: &str = include_str!("../tests/fixtures/python/sample.py");
+pub(crate) const SCSS: &str = include_str!("../tests/fixtures/scss/sample.scss");
 pub(crate) const TSX: &str = include_str!("../tests/fixtures/tsx/sample.tsx");
 pub(crate) const TYPESCRIPT: &str = include_str!("../tests/fixtures/typescript/sample.ts");
 
 /// The fixture of each grammar that has one.
-pub(crate) const SAMPLES: [(Grammar, &str); 7] = [
+pub(crate) const SAMPLES: [(Grammar, &str); 11] = [
+    (Grammar::Css, CSS),
     (Grammar::Go, GO),
+    (Grammar::Html, HTML),
     (Grammar::Javascript, JAVASCRIPT),
     (Grammar::Lua, LUA),
     (Grammar::Php, PHP),
+    (Grammar::Php, PHP_PAGE),
     (Grammar::Python, PYTHON),
+    (Grammar::Scss, SCSS),
     (Grammar::Tsx, TSX),
     (Grammar::Typescript, TYPESCRIPT),
 ];

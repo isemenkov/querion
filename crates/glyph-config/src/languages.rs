@@ -460,14 +460,17 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/languages.toml";
-    const GRAMMARS: [&str; 10] = [
+    const GRAMMARS: [&str; 13] = [
+        "css",
         "go",
+        "html",
         "javascript",
         "json",
         "lua",
         "php",
         "python",
         "rust",
+        "scss",
         "toml",
         "tsx",
         "typescript",
@@ -491,7 +494,9 @@ mod tests {
         assert_eq!(
             names,
             [
+                "css",
                 "go",
+                "html",
                 "javascript",
                 "javascriptreact",
                 "json",
@@ -499,6 +504,7 @@ mod tests {
                 "php",
                 "python",
                 "rust",
+                "scss",
                 "toml",
                 "typescript",
                 "typescriptreact",
@@ -542,6 +548,10 @@ mod tests {
             ("a.mts", "typescript"),
             ("a.cts", "typescript"),
             ("a.tsx", "typescriptreact"),
+            ("index.html", "html"),
+            ("old.htm", "html"),
+            ("site.css", "css"),
+            ("site.scss", "scss"),
         ] {
             assert_eq!(name_of(path), Some(name), "{path}");
         }
@@ -553,6 +563,8 @@ mod tests {
         };
         assert_eq!(server("javascript"), server("typescriptreact"));
         assert_eq!(server("javascriptreact"), server("typescript"));
+        assert_eq!(server("css"), server("scss"));
+        assert!(server("html").is_some_and(|server| server.initialization_options.is_some()));
     }
 
     #[test]
@@ -593,7 +605,7 @@ mod tests {
             ),
             Err(vec![
                 format!(
-                    "{FILE}:3: py: no built-in grammar \"cobol\", use one of go, javascript, json, lua, php, python, rust, toml, tsx, typescript"
+                    "{FILE}:3: py: no built-in grammar \"cobol\", use one of css, go, html, javascript, json, lua, php, python, rust, scss, toml, tsx, typescript"
                 ),
                 format!("{FILE}:10: language rust is already on line 6"),
             ])

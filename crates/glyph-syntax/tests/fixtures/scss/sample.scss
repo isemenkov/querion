@@ -1,0 +1,22 @@
+// Theme
+@use "base";
+
+$gap: 4px;
+
+@mixin card($pad) {
+  padding: $pad;
+}
+
+@function double($n) {
+  @return $n * 2;
+}
+
+.list {
+  @include card(2px);
+  &:hover {
+    margin: double($gap);
+  }
+  .item-#{$gap} {
+    color: red;
+  }
+}

@@ -970,7 +970,7 @@ dependencies = [
 
 [[package]]
 name = "glyph"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "glyph-config",
  "glyph-core",
@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-bench"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "cosmic-text",
  "divan",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-config"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "proptest",
  "serde",
@@ -1031,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-core"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "imara-diff",
  "proptest",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-editor"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "glyph-config",
  "glyph-core",
@@ -1059,14 +1059,14 @@ dependencies = [
 
 [[package]]
 name = "glyph-git"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "glyph-lsp"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "globset",
  "proptest",
@@ -1076,7 +1076,7 @@ dependencies = [
 
 [[package]]
 name = "glyph-render"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "cosmic-text",
  "glyphon",
@@ -1090,27 +1090,30 @@ dependencies = [
 
 [[package]]
 name = "glyph-syntax"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "glyph-core",
  "proptest",
  "ropey",
  "streaming-iterator",
  "tree-sitter",
+ "tree-sitter-css",
  "tree-sitter-go",
+ "tree-sitter-html",
  "tree-sitter-javascript",
  "tree-sitter-json",
  "tree-sitter-lua",
  "tree-sitter-php",
  "tree-sitter-python",
  "tree-sitter-rust",
+ "tree-sitter-scss",
  "tree-sitter-toml-ng",
  "tree-sitter-typescript",
 ]
 
 [[package]]
 name = "glyph-ui"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "glyph-config",
  "glyph-core",
@@ -2846,10 +2849,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "tree-sitter-css"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5cbc5e18f29a2c6d6435891f42569525cf95435a3e01c2f1947abcde178686f"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
 name = "tree-sitter-go"
 version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8560a4d2f835cc0d4d2c2e03cbd0dde2f6114b43bc491164238d333e28b16ea"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-html"
+version = "0.23.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "261b708e5d92061ede329babaaa427b819329a9d427a1d710abb0f67bbef63ee"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -2919,6 +2942,16 @@ checksum = "439e577dbe07423ec2582ac62c7531120dbfccfa6e5f92406f93dd271a120e45"
 dependencies = [
  "cc",
  "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-scss"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33909a9ca86390ebbf3461e9949c4bbe2767d2d024b486306d27616641d4ba24"
+dependencies = [
+ "cc",
+ "tree-sitter",
 ]
 
 [[package]]

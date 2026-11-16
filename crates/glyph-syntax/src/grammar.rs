@@ -6,26 +6,32 @@ use tree_sitter::{Language, Query};
 /// A grammar compiled into the binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Grammar {
+    Css,
     Go,
+    Html,
     Javascript,
     Json,
     Lua,
     Php,
     Python,
     Rust,
+    Scss,
     Toml,
     Tsx,
     Typescript,
 }
 
-pub const GRAMMARS: [Grammar; 10] = [
+pub const GRAMMARS: [Grammar; 13] = [
+    Grammar::Css,
     Grammar::Go,
+    Grammar::Html,
     Grammar::Javascript,
     Grammar::Json,
     Grammar::Lua,
     Grammar::Php,
     Grammar::Python,
     Grammar::Rust,
+    Grammar::Scss,
     Grammar::Toml,
     Grammar::Tsx,
     Grammar::Typescript,
@@ -45,6 +51,7 @@ macro_rules! queries {
             indents: &[scm!($dir, "indents")],
             symbols: &[scm!($dir, "symbols")],
             blocks: &[scm!($dir, "blocks")],
+            injections: &[],
         }
     };
 }
@@ -57,9 +64,22 @@ struct Queries {
     indents: &'static [&'static str],
     symbols: &'static [&'static str],
     blocks: &'static [&'static str],
+    injections: &'static [&'static str],
 }
 
+const CSS: Queries = Queries {
+    highlights: &[tree_sitter_css::HIGHLIGHTS_QUERY, scm!("css", "highlights")],
+    ..queries!("css")
+};
 const GO: Queries = queries!("go");
+const HTML: Queries = Queries {
+    highlights: &[
+        tree_sitter_html::HIGHLIGHTS_QUERY,
+        scm!("html", "highlights"),
+    ],
+    injections: &[scm!("html", "injections")],
+    ..queries!("html")
+};
 const JAVASCRIPT: Queries = Queries {
     highlights: &[
         tree_sitter_javascript::HIGHLIGHT_QUERY,
@@ -73,11 +93,13 @@ const JAVASCRIPT: Queries = Queries {
     indents: &[scm!("ecma", "indents"), scm!("jsx", "indents")],
     symbols: &[scm!("javascript", "symbols")],
     blocks: &[scm!("ecma", "blocks"), scm!("jsx", "blocks")],
+    injections: &[],
 };
 const JSON: Queries = queries!("json");
 const LUA: Queries = queries!("lua");
 const PHP: Queries = Queries {
     highlights: &[tree_sitter_php::HIGHLIGHTS_QUERY, scm!("php", "highlights")],
+    injections: &[scm!("php", "injections")],
     ..queries!("php")
 };
 const PYTHON: Queries = queries!("python");
@@ -87,6 +109,18 @@ const RUST: Queries = Queries {
     indents: &[scm!("rust", "indents")],
     symbols: &[scm!("rust", "symbols")],
     blocks: &[scm!("rust", "blocks")],
+    injections: &[],
+};
+const SCSS: Queries = Queries {
+    highlights: &[
+        tree_sitter_css::HIGHLIGHTS_QUERY,
+        scm!("scss", "highlights"),
+    ],
+    textobjects: &[scm!("css", "textobjects"), scm!("scss", "textobjects")],
+    indents: &[scm!("css", "indents"), scm!("scss", "indents")],
+    symbols: &[scm!("css", "symbols"), scm!("scss", "symbols")],
+    blocks: &[scm!("css", "blocks"), scm!("scss", "blocks")],
+    injections: &[],
 };
 const TOML: Queries = queries!("toml");
 const TYPESCRIPT: Queries = Queries {
@@ -102,6 +136,7 @@ const TYPESCRIPT: Queries = Queries {
     indents: &[scm!("ecma", "indents"), scm!("typescript", "indents")],
     symbols: &[scm!("typescript", "symbols")],
     blocks: &[scm!("ecma", "blocks"), scm!("typescript", "blocks")],
+    injections: &[],
 };
 const TSX: Queries = Queries {
     highlights: &[
@@ -131,9 +166,10 @@ pub(crate) enum QueryKind {
     Indents,
     Symbols,
     Blocks,
+    Injections,
 }
 
-const KINDS: usize = 5;
+const KINDS: usize = 6;
 
 type Compiled = OnceLock<Result<Query, String>>;
 
@@ -141,13 +177,16 @@ impl Grammar {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Css => "css",
             Self::Go => "go",
+            Self::Html => "html",
             Self::Javascript => "javascript",
             Self::Json => "json",
             Self::Lua => "lua",
             Self::Php => "php",
             Self::Python => "python",
             Self::Rust => "rust",
+            Self::Scss => "scss",
             Self::Toml => "toml",
             Self::Tsx => "tsx",
             Self::Typescript => "typescript",
@@ -162,13 +201,16 @@ impl Grammar {
     #[must_use]
     pub fn language(self) -> Language {
         match self {
+            Self::Css => tree_sitter_css::LANGUAGE.into(),
             Self::Go => tree_sitter_go::LANGUAGE.into(),
+            Self::Html => tree_sitter_html::LANGUAGE.into(),
             Self::Javascript => tree_sitter_javascript::LANGUAGE.into(),
             Self::Json => tree_sitter_json::LANGUAGE.into(),
             Self::Lua => tree_sitter_lua::LANGUAGE.into(),
             Self::Php => tree_sitter_php::LANGUAGE_PHP.into(),
             Self::Python => tree_sitter_python::LANGUAGE.into(),
             Self::Rust => tree_sitter_rust::LANGUAGE.into(),
+            Self::Scss => tree_sitter_scss::language(),
             Self::Toml => tree_sitter_toml_ng::LANGUAGE.into(),
             Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Self::Typescript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
@@ -183,23 +225,28 @@ impl Grammar {
             | Self::Javascript
             | Self::Json
             | Self::Rust
+            | Self::Scss
             | Self::Tsx
             | Self::Typescript => &["//"],
             Self::Lua => &["--"],
             Self::Php => &["//", "#"],
             Self::Python | Self::Toml => &["#"],
+            Self::Css | Self::Html => &[],
         }
     }
 
     const fn queries(self) -> &'static Queries {
         match self {
+            Self::Css => &CSS,
             Self::Go => &GO,
+            Self::Html => &HTML,
             Self::Javascript => &JAVASCRIPT,
             Self::Json => &JSON,
             Self::Lua => &LUA,
             Self::Php => &PHP,
             Self::Python => &PYTHON,
             Self::Rust => &RUST,
+            Self::Scss => &SCSS,
             Self::Toml => &TOML,
             Self::Tsx => &TSX,
             Self::Typescript => &TYPESCRIPT,
@@ -214,6 +261,7 @@ impl Grammar {
             QueryKind::Indents => queries.indents,
             QueryKind::Symbols => queries.symbols,
             QueryKind::Blocks => queries.blocks,
+            QueryKind::Injections => queries.injections,
         }
     }
 
@@ -329,6 +377,7 @@ mod tests {
                 QueryKind::Indents,
                 QueryKind::Symbols,
                 QueryKind::Blocks,
+                QueryKind::Injections,
             ] {
                 assert_eq!(grammar.query(kind).err(), None, "{grammar} {kind:?}");
             }
@@ -377,10 +426,13 @@ mod tests {
                 "{grammar}"
             );
             let indents = names(QueryKind::Indents);
-            assert!(indents.contains(&"indent"), "{grammar}");
+            assert!(
+                indents.contains(&"indent") || indents.contains(&"indent.tag"),
+                "{grammar}"
+            );
             for name in indents {
                 assert!(
-                    ["indent", "indent.ignore", "indent.after"].contains(name),
+                    ["indent", "indent.tag", "indent.ignore", "indent.after"].contains(name),
                     "{grammar}: {name}"
                 );
             }
@@ -415,6 +467,16 @@ mod tests {
                 all.len(),
                 "{grammar}"
             );
+        }
+        for grammar in GRAMMARS {
+            let injections = grammar.query(QueryKind::Injections);
+            for name in injections.map_or(&[][..], Query::capture_names) {
+                assert!(
+                    ["injection.content", "injection.language"].contains(name)
+                        || name.starts_with('_'),
+                    "{grammar}: {name}"
+                );
+            }
         }
         let rust = Grammar::Rust.query(QueryKind::TextObjects);
         let rust = rust.map_or(&[][..], Query::capture_names);

@@ -248,7 +248,7 @@ mod tests {
             }
         }
         let mut out = Vec::new();
-        walk(tree.tree.root_node(), &mut out);
+        walk(tree.root.root_node(), &mut out);
         out
     }
 

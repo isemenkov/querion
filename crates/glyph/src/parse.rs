@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use glyph_core::Rope;
-use glyph_editor::{DocumentId, Grammar, Request, Tree};
+use glyph_editor::{DocumentId, Grammar, LanguageNames, Request, Tree};
 
 use crate::workers::Dropper;
 
@@ -21,6 +21,9 @@ pub(crate) struct ParseJob {
     pub(crate) old: Option<Tree>,
     /// Of the document's `HEAD` text.
     pub(crate) head: bool,
+    /// What the languages injected into the text are called; the app
+    /// sets them when the job starts.
+    pub(crate) names: LanguageNames,
 }
 
 /// A parse's tree, or why there is none.
@@ -53,6 +56,7 @@ impl ParseJob {
                 text,
                 old,
                 head: false,
+                names: LanguageNames::default(),
             }),
             Request::ParseHead {
                 document,
@@ -66,14 +70,16 @@ impl ParseJob {
                 text,
                 old: None,
                 head: true,
+                names: LanguageNames::default(),
             }),
             _ => None,
         }
     }
 
     pub(crate) fn run(self) -> ParseDone {
-        let tree = glyph_syntax::parse(self.grammar, &self.text, self.old.as_ref())
-            .ok_or_else(|| format!("the {} parser gave up", self.grammar));
+        let tree =
+            glyph_syntax::parse_with(self.grammar, &self.text, self.old.as_ref(), &self.names)
+                .ok_or_else(|| format!("the {} parser gave up", self.grammar));
         let changed = match (&self.old, &tree) {
             (Some(old), Ok(new)) => Some(glyph_syntax::changed_bytes(old, new)),
             _ => None,
@@ -152,6 +158,7 @@ mod tests {
             text: Rope::from_str("fn a() {}"),
             old: None,
             head: false,
+            names: LanguageNames::default(),
         }
     }
 

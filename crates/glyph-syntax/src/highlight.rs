@@ -12,8 +12,6 @@ use crate::parse::Syntax;
 /// 200 lines of code take.
 pub const HIGHLIGHT_LINE_LIMIT: usize = 4 * 1024;
 
-const UNPAINTED: u32 = u32::MAX;
-
 /// A capture name of a grammar's highlight query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Highlight {
@@ -41,67 +39,88 @@ pub struct Span {
 }
 
 /// The highlights of `bytes` from the syntax's tree, sorted and not
-/// overlapping, cut to `bytes`. Where captures overlap the smaller node
-/// wins; for one range the later pattern of the query wins, as in
-/// `tree-sitter-highlight`. Precedence goes by the whole nodes, so a
-/// byte's highlight does not depend on `bytes`. Empty without a tree.
+/// overlapping, cut to `bytes`. Where captures of one tree overlap the
+/// smaller node wins; for one range the later pattern of the query wins,
+/// as in `tree-sitter-highlight`. An injected layer paints over its host
+/// inside its ranges. Precedence goes by the whole nodes, so a byte's
+/// highlight does not depend on `bytes`. Empty without a tree.
 #[must_use]
 pub fn highlights(syntax: &Syntax, text: &Rope, bytes: Range<usize>) -> Vec<Span> {
-    let grammar = syntax.grammar();
-    let (Some(tree), Ok(query)) = (syntax.tree(), grammar.highlight_query()) else {
+    let Some(tree) = syntax.tree() else {
         return Vec::new();
     };
     let bytes = bytes.start.min(text.len_bytes())..bytes.end.min(text.len_bytes());
     if bytes.is_empty() {
         return Vec::new();
     }
-    let mut cursor = QueryCursor::new();
-    cursor.set_byte_range(bytes.clone());
-    let source = |node: Node<'_>| {
-        text.get_byte_slice(node.byte_range())
-            .into_iter()
-            .flat_map(|slice| slice.chunks())
-            .map(str::as_bytes)
-    };
+    let mut painted: Vec<Option<Highlight>> = vec![None; bytes.len()];
     let mut captures: Vec<(Range<usize>, usize, u32)> = Vec::new();
-    let mut matches = cursor.matches(query, tree.tree.root_node(), source);
-    while let Some(found) = matches.next() {
-        for capture in found.captures() {
-            let node = capture.node.byte_range();
-            if node.start < bytes.end && bytes.start < node.end {
-                captures.push((node, found.pattern_index, capture.index));
+    let mut cursor = QueryCursor::new();
+    for layer in tree.all() {
+        let Ok(query) = layer.grammar.highlight_query() else {
+            continue;
+        };
+        let clips: Vec<Range<usize>> = layer
+            .clips(&bytes)
+            .into_iter()
+            .filter(|clip| !clip.is_empty())
+            .collect();
+        let (Some(first), Some(last)) = (clips.first(), clips.last()) else {
+            continue;
+        };
+        captures.clear();
+        cursor.set_byte_range(first.start..last.end);
+        let source = |node: Node<'_>| {
+            text.get_byte_slice(node.byte_range())
+                .into_iter()
+                .flat_map(|slice| slice.chunks())
+                .map(str::as_bytes)
+        };
+        let mut matches = cursor.matches(query, layer.root, source);
+        while let Some(found) = matches.next() {
+            for capture in found.captures() {
+                let node = capture.node.byte_range();
+                if node.start < last.end && first.start < node.end {
+                    captures.push((node, found.pattern_index, capture.index));
+                }
+            }
+        }
+        captures.sort_unstable_by(|a, b| {
+            (a.0.start.cmp(&b.0.start))
+                .then(b.0.end.cmp(&a.0.end))
+                .then(a.1.cmp(&b.1))
+        });
+        for (node, _, index) in &captures {
+            let highlight = Some(Highlight {
+                grammar: layer.grammar,
+                index: *index,
+            });
+            let from = clips.partition_point(|clip| clip.end <= node.start);
+            for clip in clips[from..]
+                .iter()
+                .take_while(|clip| clip.start < node.end)
+            {
+                let start = node.start.max(clip.start) - bytes.start;
+                let end = node.end.min(clip.end) - bytes.start;
+                if start < end {
+                    painted[start..end].fill(highlight);
+                }
             }
         }
     }
-    captures.sort_unstable_by(|a, b| {
-        (a.0.start.cmp(&b.0.start))
-            .then(b.0.end.cmp(&a.0.end))
-            .then(a.1.cmp(&b.1))
-    });
-    let mut painted = vec![UNPAINTED; bytes.len()];
-    for (node, _, index) in &captures {
-        let start = node.start.max(bytes.start) - bytes.start;
-        let end = node.end.min(bytes.end) - bytes.start;
-        painted[start..end].fill(*index);
-    }
-    spans(grammar, &painted, bytes.start)
+    spans(&painted, bytes.start)
 }
 
-fn spans(grammar: Grammar, painted: &[u32], offset: usize) -> Vec<Span> {
+fn spans(painted: &[Option<Highlight>], offset: usize) -> Vec<Span> {
     let mut spans: Vec<Span> = Vec::new();
     let mut start = 0;
-    for (at, run) in painted.chunk_by(|a, b| a == b).map(|run| {
+    for run in painted.chunk_by(|a, b| a == b) {
         let at = start;
         start += run.len();
-        (at, run)
-    }) {
-        if run[0] != UNPAINTED {
+        if let Some(highlight) = run[0] {
             spans.push(Span {
                 bytes: offset + at..offset + at + run.len(),
-                highlight: Highlight {
-                    grammar,
-                    index: run[0],
-                },
+                highlight,
             });
         }
     }
@@ -299,6 +318,8 @@ mod tests {
                 Grammar::Json,
                 "{\n  \"a\": [\n    1,\n    \"x\\t\"\n  ]\n}\n",
             ),
+            (Grammar::Php, crate::fixtures::PHP_PAGE),
+            (Grammar::Html, crate::fixtures::HTML),
         ];
         for (grammar, source) in samples {
             let text = Rope::from_str(source);
@@ -504,6 +525,112 @@ mod tests {
                     ("props", 0, "variable.parameter"),
                     ("div", 0, "tag"),
                     ("className", 0, "attribute"),
+                ],
+            ),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .flat_map(|&(grammar, source, expected)| {
+                expected.iter().filter_map(move |&(needle, nth, name)| {
+                    let found = on(grammar, source, needle, nth);
+                    (found != name).then(|| format!("{grammar}: {needle} #{nth} is {found:?}"))
+                })
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn injected_code_takes_the_colors_of_its_language() {
+        use crate::fixtures::{HTML, PHP_PAGE};
+        let cases: [Tokens; 2] = [
+            (
+                Grammar::Php,
+                PHP_PAGE,
+                &[
+                    ("function", 0, "keyword"),
+                    ("title", 0, "function"),
+                    ("<?php", 0, "tag"),
+                    ("h1", 0, "tag"),
+                    ("class", 0, "attribute"),
+                    ("function", 1, "keyword"),
+                    ("greet", 0, "function"),
+                    ("\"hello \"", 0, "string"),
+                    ("who", 0, "variable.parameter"),
+                ],
+            ),
+            (
+                Grammar::Html,
+                HTML,
+                &[
+                    ("DOCTYPE", 0, "constant"),
+                    ("&amp;", 0, "escape"),
+                    ("<!-- The list -->", 0, "comment"),
+                    ("div", 0, "tag"),
+                    ("card", 0, "property"),
+                    ("color", 0, "property"),
+                    ("\"limit\"", 0, "string.special.key"),
+                    ("padding", 0, "property"),
+                    ("function", 0, "keyword"),
+                    ("area", 0, "function"),
+                    ("\"size\"", 0, "string"),
+                ],
+            ),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .flat_map(|&(grammar, source, expected)| {
+                expected.iter().filter_map(move |&(needle, nth, name)| {
+                    let found = on(grammar, source, needle, nth);
+                    (found != name).then(|| format!("{grammar}: {needle} #{nth} is {found:?}"))
+                })
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        let text = Rope::from_str(HTML);
+        let at = crate::fixtures::find(HTML, "{{ plain }}", 0);
+        let plain = highlights(&syntax(Grammar::Html, &text), &text, at..at + 11);
+        assert_eq!(plain, []);
+    }
+
+    #[test]
+    fn style_sheets_capture_their_tokens() {
+        use crate::fixtures::{CSS, SCSS};
+        let cases: [Tokens; 2] = [
+            (
+                Grammar::Css,
+                CSS,
+                &[
+                    ("/* Cards */", 0, "comment"),
+                    ("@import", 0, "keyword"),
+                    ("--gap", 0, "variable"),
+                    ("card", 0, "property"),
+                    ("a", 0, "tag"),
+                    ("hover", 0, "attribute"),
+                    ("main", 0, "property"),
+                    ("ff0000", 0, "string.special"),
+                    ("!important", 0, "keyword"),
+                    ("calc", 0, "function"),
+                    ("spin", 0, "constant"),
+                    ("from", 0, "keyword"),
+                ],
+            ),
+            (
+                Grammar::Scss,
+                SCSS,
+                &[
+                    ("// Theme", 0, "comment"),
+                    ("@use", 0, "keyword"),
+                    ("@mixin", 0, "keyword"),
+                    ("card", 0, "function"),
+                    ("$pad", 0, "variable.parameter"),
+                    ("double", 0, "function"),
+                    ("@return", 0, "keyword"),
+                    ("@include", 0, "keyword"),
+                    ("card", 1, "function"),
+                    ("list", 0, "property"),
+                    ("&", 0, "tag"),
+                    ("#{", 0, "punctuation.bracket"),
                 ],
             ),
         ];

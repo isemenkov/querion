@@ -151,4 +151,6 @@ pub use window::WindowId;
 pub use workspace_edit::{ActionRow, FileEdit, LspEdit, Prepared, WorkspaceEdit};
 pub use wrap::Measure;
 
-pub use glyph_syntax::{Grammar, HIGHLIGHT_LINE_LIMIT, Highlight, Span, Syntax, Tree};
+pub use glyph_syntax::{
+    Grammar, HIGHLIGHT_LINE_LIMIT, Highlight, LanguageNames, Span, Syntax, Tree,
+};

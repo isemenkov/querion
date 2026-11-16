@@ -4,6 +4,22 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-11-16 (untagged)
+
+### Added
+
+- Injections: code of one language inside another is parsed and
+  highlighted in its own language. PHP files color their HTML, and
+  HTML its `<script>` (JavaScript, TypeScript with `lang="ts"`, JSON
+  for JSON types), `<style>` (CSS, SCSS with `lang="scss"`) and
+  `style` attributes. Text objects, `expand` / `shrink`, indentation
+  and the outline work inside the injected code. Typing reparses only
+  the injected blocks it touches.
+- HTML (`html`, `htm`), CSS (`css`) and SCSS (`scss`) out of the box:
+  highlighting, text objects, indentation, outline and code blocks,
+  with `vscode-html-language-server` and `vscode-css-language-server`
+  as their language servers.
+
 ## [0.8.0] - 2026-11-16 (untagged)
 
 ### Changed

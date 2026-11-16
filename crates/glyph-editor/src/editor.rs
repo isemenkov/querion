@@ -14,7 +14,7 @@ use glyph_core::search::Query;
 use glyph_core::{
     ChangeSet, Edit, HistoryError, Range, Revision, Rope, RopeSlice, Selection, Transaction,
 };
-use glyph_syntax::{Grammar, HIGHLIGHT_LINE_LIMIT, Span, Syntax, Tree};
+use glyph_syntax::{Grammar, HIGHLIGHT_LINE_LIMIT, LanguageNames, Span, Syntax, Tree};
 
 use crate::command::{Command, Context, Invocation, Registry, Scope};
 use crate::commands::{self, Placement};
@@ -223,6 +223,8 @@ pub struct Editor {
     theme_name: String,
     theme_names: Vec<String>,
     pub(crate) languages: Languages,
+    /// What `languages` calls the languages injected into a document.
+    language_names: LanguageNames,
     pub(crate) marks: Marks,
     pub(crate) restoring: Restoring,
     pub(crate) asks: Asks,
@@ -313,6 +315,7 @@ impl Editor {
             theme_name: String::new(),
             theme_names: Vec::new(),
             languages: Languages::builtin(),
+            language_names: language_names(&Languages::builtin()),
             marks: Marks::default(),
             restoring: Restoring::default(),
             asks: Asks::default(),
@@ -586,6 +589,13 @@ impl Editor {
         &self.languages
     }
 
+    /// The grammars injected languages resolve to: by the languages'
+    /// names, then their file types, a later language winning.
+    #[must_use]
+    pub const fn language_names(&self) -> &LanguageNames {
+        &self.language_names
+    }
+
     /// The theme in use, which `:theme` names.
     pub fn set_theme_name(&mut self, name: impl Into<String>) {
         self.theme_name = name.into();
@@ -609,6 +619,7 @@ impl Editor {
     /// The file types and grammars documents are highlighted by; every
     /// open document takes its language again.
     pub fn set_languages(&mut self, languages: Languages) {
+        self.language_names = language_names(&languages);
         self.languages = languages;
         let ids: Vec<DocumentId> = self.documents.keys().copied().collect();
         for id in ids {
@@ -3568,6 +3579,25 @@ impl Editor {
     }
 }
 
+/// Each language's name, then each file type, later languages first.
+fn language_names(languages: &Languages) -> LanguageNames {
+    let grammars: Vec<(&glyph_config::Language, Grammar)> = languages
+        .iter()
+        .filter_map(|language| Some((language, Grammar::from_name(&language.grammar)?)))
+        .collect();
+    let names = grammars
+        .iter()
+        .rev()
+        .map(|&(language, grammar)| (language.name.clone(), grammar));
+    let types = grammars.iter().rev().flat_map(|&(language, grammar)| {
+        language
+            .file_types
+            .iter()
+            .map(move |file_type| (file_type.clone(), grammar))
+    });
+    LanguageNames::new(names.chain(types).collect::<Vec<_>>())
+}
+
 /// Whether two spots are on the same document with their primary
 /// cursors on the same line.
 fn same_place(documents: &BTreeMap<DocumentId, Document>, a: &Spot, b: &Spot) -> bool {
@@ -4834,6 +4864,67 @@ mod tests {
         }
         assert!(parse_now(&mut editor));
         assert_fresh(&editor, doc, view, "redo, parsed");
+    }
+
+    #[test]
+    fn kept_line_highlights_match_a_fresh_query_with_injected_layers() {
+        let source = "<p>\n<?php echo 1; ?>\n<script>\nlet a = \"x\";\nf(a);\n</script>\n<style>\n.b { c: d; }\n</style>\n</p>\n";
+        let mut editor = Editor::new();
+        let doc = editor.open_document(Rope::from_str(source), Some(PathBuf::from("/a/page.php")));
+        let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+        assert!(parse_now(&mut editor));
+        assert_fresh(&editor, doc, view, "parsed");
+        let script = source.find("<script>").unwrap_or_default();
+        let steps: Vec<Step> = vec![
+            (
+                "typed in the script",
+                Box::new(move |e| Edit::insert(line_start(e, doc, 3) + 9, "y")),
+            ),
+            (
+                "opened a string in the script",
+                Box::new(move |e| Edit::insert(line_start(e, doc, 4), "\"")),
+            ),
+            (
+                "typed before the script",
+                Box::new(move |e| Edit::insert(line_start(e, doc, 1), "<b>")),
+            ),
+            (
+                "removed the script tag",
+                Box::new(move |_| Edit::delete(script + 3, script + 3 + "<script>".len())),
+            ),
+            (
+                "typed in the style",
+                Box::new(move |e| Edit::insert(line_start(e, doc, 7) + 3, "x")),
+            ),
+        ];
+        for (step, make) in &steps {
+            let tx = edit(&editor, doc, make(&editor));
+            assert_eq!(editor.apply(view, &tx, Instant::now()), Ok(()), "{step}");
+            assert!(parse_now(&mut editor), "{step}");
+            assert_fresh(&editor, doc, view, &format!("{step}, parsed"));
+        }
+        while editor.undo(view) == Ok(true) {
+            assert!(parse_now(&mut editor));
+            assert_fresh(&editor, doc, view, "undo, parsed");
+        }
+        assert_eq!(text(&editor, doc), source);
+    }
+
+    #[test]
+    fn injected_languages_resolve_through_the_language_table() {
+        let mut editor = Editor::new();
+        let names = editor.language_names();
+        assert_eq!(names.grammar("javascript"), Some(Grammar::Javascript));
+        assert_eq!(names.grammar("htm"), Some(Grammar::Html));
+        assert_eq!(names.grammar("typescriptreact"), Some(Grammar::Tsx));
+        let user = Languages::parse(
+            "[[language]]\nname = \"css\"\ngrammar = \"scss\"\nfile-types = [\"css\"]\n",
+            std::path::Path::new("languages.toml"),
+            &glyph_syntax::GRAMMARS.map(Grammar::name),
+        )
+        .unwrap_or_else(|errors| panic!("{errors:?}"));
+        editor.set_languages(Languages::builtin().merged(&user));
+        assert_eq!(editor.language_names().grammar("css"), Some(Grammar::Scss));
     }
 
     #[test]

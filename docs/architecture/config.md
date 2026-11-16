@@ -359,7 +359,9 @@ provideFormatter = false
 
   | Language | Grammar | File types | Roots | Server |
   |---|---|---|---|---|
+  | `css` | `css` | `css` | | `vscode-css-language-server --stdio` |
   | `go` | `go` | `go` | `go.work`, `go.mod` | `gopls` |
+  | `html` | `html` | `html`, `htm` | | `vscode-html-language-server --stdio` |
   | `javascript` | `javascript` | `js`, `mjs`, `cjs` | `package.json`, `jsconfig.json` | `typescript-language-server --stdio` |
   | `javascriptreact` | `javascript` | `jsx` | as `javascript` | as `javascript` |
   | `json` | `json` | `json` | | |
@@ -367,6 +369,7 @@ provideFormatter = false
   | `php` | `php` | `php`, `phtml` | `composer.json` | `intelephense --stdio` |
   | `python` | `python` | `py`, `pyi` | `pyproject.toml`, `setup.py`, `setup.cfg`, `pyrightconfig.json`, `requirements.txt` | `pyright-langserver --stdio` |
   | `rust` | `rust` | `rs` | `Cargo.toml` | `rust-analyzer` |
+  | `scss` | `scss` | `scss` | | as `css` |
   | `toml` | `toml` | `toml`, `Cargo.lock` | | |
   | `typescript` | `typescript` | `ts`, `mts`, `cts` | `package.json`, `tsconfig.json` | as `javascript` |
   | `typescriptreact` | `tsx` | `tsx` | as `typescript` | as `javascript` |
@@ -374,7 +377,12 @@ provideFormatter = false
   The four JavaScript and TypeScript languages of one root share one
   `typescript-language-server` ([lsp.md](lsp.md#servers-in-the-binary)).
   Arch packages: `gopls`, `pyright`, `lua-language-server`,
-  `typescript-language-server` with `typescript`; Intelephense from npm
+  `typescript-language-server` with `typescript`,
+  `vscode-html-languageserver`, `vscode-css-languageserver` (change
+  [121](../plans/changes/121-injections.md); both get
+  `provideFormatter = true` in their `initialization-options`, which
+  they need to format, the HTML one also `embeddedLanguages` for CSS
+  and JavaScript inside HTML); Intelephense from npm
   (`npm i -g intelephense`), its licence key in its own `licence.txt`
   (`~/intelephense/licence.txt`), never in Glyph's files. Pyright does
   not format; a Ruff formatter is one entry away:
@@ -403,8 +411,8 @@ provideFormatter = false
 - `name` and `grammar` are required; `file-types`, `file-names` and
   `roots` default to empty. Every unknown grammar, repeated `name` and
   empty server `command` is reported with its line (`py: no built-in
-  grammar "cobol", use one of go, javascript, json, lua, php, python,
-  rust, toml, tsx, typescript`), a syntax error or unknown key alone.
+  grammar "cobol", use one of css, go, html, javascript, json, lua,
+  php, python, rust, scss, toml, tsx, typescript`), a syntax error or unknown key alone.
 - `glyph-config` takes the list of grammar names from the caller and
   knows no grammar; the binary passes `glyph_syntax::GRAMMARS`.
 - Since change [034](../plans/changes/034-lsp-foundation.md):

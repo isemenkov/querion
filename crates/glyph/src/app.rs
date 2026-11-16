@@ -1989,20 +1989,17 @@ impl App {
             return None;
         };
         let runner = self.git_status.runner().clone();
-        Some(PreviewJob {
-            picker,
-            generation,
-            path,
-            work: PreviewWork::Diff {
-                runner,
-                root,
-                old,
-                staged,
-            },
-        })
+        let work = PreviewWork::Diff {
+            runner,
+            root,
+            old,
+            staged,
+        };
+        Some(PreviewJob::new(picker, generation, path, work))
     }
 
-    fn request_preview(&mut self, job: PreviewJob) {
+    fn request_preview(&mut self, mut job: PreviewJob) {
+        job.names = self.editor.language_names().clone();
         self.preview_stop.0 = Some(job.picker);
         self.preview_stop.1.store(job.generation, Ordering::Relaxed);
         if let Some(job) = self.previewer.request(job) {
@@ -2625,12 +2622,12 @@ impl App {
                 generation,
                 path,
                 hidden,
-            } => self.request_preview(PreviewJob {
+            } => self.request_preview(PreviewJob::new(
                 picker,
                 generation,
                 path,
-                work: PreviewWork::List { hidden },
-            }),
+                PreviewWork::List { hidden },
+            )),
             Request::RankPicker {
                 picker,
                 generation,
@@ -2656,12 +2653,12 @@ impl App {
                 generation,
                 path,
                 grammar,
-            } => self.request_preview(PreviewJob {
+            } => self.request_preview(PreviewJob::new(
                 picker,
                 generation,
                 path,
-                work: PreviewWork::Read(grammar),
-            }),
+                PreviewWork::Read(grammar),
+            )),
             request @ Request::PreviewDiff { .. } => {
                 if let Some(job) = self.diff_preview(request) {
                     self.request_preview(job);
@@ -2673,12 +2670,12 @@ impl App {
                 path,
                 grammar,
                 text,
-            } => self.request_preview(PreviewJob {
+            } => self.request_preview(PreviewJob::new(
                 picker,
                 generation,
                 path,
-                work: PreviewWork::Colors(grammar, text),
-            }),
+                PreviewWork::Colors(grammar, text),
+            )),
             _ => {}
         }
     }
@@ -2930,7 +2927,8 @@ impl App {
     /// of the same document text try.
     fn start_parse(&mut self, job: ParseJob) {
         let mut next = Some(job);
-        while let Some(job) = next.take() {
+        while let Some(mut job) = next.take() {
+            job.names = self.editor.language_names().clone();
             let (document, head) = (job.document, job.head);
             let panicked = job.clone();
             let started = self.workers.blocking(

@@ -22,7 +22,7 @@ pub fn code_blocks(syntax: &Syntax, text: &Rope, bytes: Range<usize>) -> Vec<Ran
         range.start < bytes.end.max(bytes.start + 1) && bytes.start < range.end
     };
     let mut blocks = Vec::new();
-    let mut cursor = tree.tree.walk();
+    let mut cursor = tree.root.walk();
     loop {
         let node = cursor.node();
         let range = node.byte_range();
@@ -109,7 +109,7 @@ mod tests {
         let mut cursor = tree_sitter::QueryCursor::new();
         cursor.set_byte_range(bytes.start..bytes.end.max(bytes.start + 1));
         let mut found = Vec::new();
-        let mut matches = cursor.matches(query, tree.tree.root_node(), &[][..]);
+        let mut matches = cursor.matches(query, tree.root.root_node(), &[][..]);
         while let Some(m) = matches.next() {
             for capture in m.captures() {
                 let range = capture.node.byte_range();

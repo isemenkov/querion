@@ -10,13 +10,16 @@ Pure: no threads, no I/O; the binary runs parses on workers.
 
 | Grammar | Crate | ABI | Highlight query | Other queries |
 |---|---|---|---|---|
+| `css` | `tree-sitter-css` 0.25.0 | 15 | the crate's, then Glyph's | Glyph's own |
 | `go` | `tree-sitter-go` 0.25.0 | 15 | Glyph's own | Glyph's own |
+| `html` | `tree-sitter-html` 0.23.2 | 14 | the crate's, then Glyph's | Glyph's own, injections after the crate's |
 | `javascript` | `tree-sitter-javascript` 0.25.0 | 15 | the crate's, its JSX query, then Glyph's | Glyph's own |
 | `json` | `tree-sitter-json` 0.24.8 | 14 | Glyph's own | Glyph's own |
 | `lua` | `tree-sitter-lua` 0.5.0 | 15 | Glyph's own | Glyph's own |
 | `php` | `tree-sitter-php` 0.25.1 (`LANGUAGE_PHP`) | 15 | the crate's, then Glyph's | Glyph's own |
 | `python` | `tree-sitter-python` 0.25.0 | 15 | Glyph's own | Glyph's own |
 | `rust` | `tree-sitter-rust` 0.24.2 | 15 | the crate's | Glyph's own |
+| `scss` | `tree-sitter-scss` 1.0.0 (`language()`) | 14 | CSS's crate query, then Glyph's | CSS's files, then SCSS's |
 | `toml` | `tree-sitter-toml-ng` 0.7.0 | 14 | Glyph's own | Glyph's own |
 | `tsx` | `tree-sitter-typescript` 0.23.2 (`LANGUAGE_TSX`) | 14 | JavaScript's, its JSX query, TypeScript's, then Glyph's | as `typescript`, with the JSX parts |
 | `typescript` | `tree-sitter-typescript` 0.23.2 (`LANGUAGE_TYPESCRIPT`) | 14 | JavaScript's, TypeScript's, then Glyph's | Glyph's own |
@@ -66,10 +69,15 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   queries; Glyph writes its own `textobjects.scm`, `indents.scm`,
   `symbols.scm` and `blocks.scm` for each (changes
   [033](../plans/changes/033-syntax-text-objects.md), 079, 132, 120).
-- Grammars as `.so` files at run time, user query files, injections
-  (code in Markdown, doc comments) and shebang or modeline detection
-  are deferred (change 032's deferral table; injections are change
-  [121](../plans/changes/121-injections.md)).
+- Change [121](../plans/changes/121-injections.md) added `css`,
+  `html` and `scss`. The SCSS crate's own query uses capture names no
+  theme knows (`@spell`, `@keyword.repeat` beside plain ones) and
+  leaves the CSS tokens to CSS's query, so SCSS takes CSS's crate
+  query and a Glyph part with the SCSS keywords, mixins, functions and
+  placeholders; both CSS parts are written again for custom properties
+  (`--gap` as `variable`), which the crate's lists before `property`.
+- Grammars as `.so` files at run time, user query files and shebang or
+  modeline detection are deferred (change 032's deferral table).
 
 ## Parsing
 
@@ -113,6 +121,76 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   the edited old one. A token whose text changed but whose kind stayed
   may be left out; its line was queried again at the edit already.
 
+## Injections
+
+Since change [121](../plans/changes/121-injections.md): code of one
+language inside another parses as a layer of its own.
+
+- A grammar's `injections.scm` (the sixth query kind) names ranges of
+  its tree and their language with Tree-sitter's captures:
+  `@injection.content`, `@injection.language` (the language from the
+  node's text) or `#set! injection.language "<name>"`,
+  `#set! injection.combined` (every match of the pattern is one
+  layer: all HTML pieces of a PHP file are one HTML document) and
+  `#set! injection.include-children`. Without it a content node's
+  children are cut out of its ranges; the ranges are cut to the host
+  layer's, as `tree-sitter-highlight` 0.27.1 does (`intersect_ranges`).
+  For one content node the later pattern wins, and a language that
+  does not resolve (an empty name) leaves the node plain, so a
+  pattern can take a node back from an earlier one.
+- Injections: `php` `text` nodes as one combined `html` layer; `html`
+  `<script>` as `javascript`, with `lang="ts"` / `typescript` as
+  `typescript`, `lang="tsx"` as `tsx`, a JSON `type`
+  (`application/json`, `application/ld+json`, `importmap`,
+  `speculationrules`) as `json`, any other `type` than a JavaScript
+  one or `module` plain (`text/x-template`); `<style>` as `css`,
+  `lang="scss"` as `scss`; `style="…"` attributes as `scss`, since
+  the CSS grammar has no declarations outside a block and SCSS's
+  accepts them.
+- A language name resolves through `LanguageNames`: the language
+  table's names, then its file types, a later language first, then a
+  grammar's own name (`Editor::language_names`, rebuilt with the
+  table). The app hands it to every parse and preview job; `parse` and
+  `parse_until` without it use grammar names alone.
+- Layers live in the `Tree`: `parse` parses the document's tree, then
+  each tree's injections in turn, shallow first, down to depth 4 (PHP
+  → HTML → JavaScript is two; a grammar injecting itself stops
+  there). Each layer is a `tree_sitter::Tree` parsed with
+  `Parser::set_included_ranges`, with its grammar, ranges, depth, a
+  key it keeps across reparses and its host's key. `Tree::edit` moves
+  every layer that does not lie wholly before the edit, and records
+  the bytes each edit wrote; a copy of the tree shares the layers it
+  did not edit (`Arc` per layer).
+- With an old tree, the injections query runs only over the bytes
+  that may differ: the host's changed ranges against its old tree and
+  the edited bytes with one byte either side, grown by the ranges of
+  old layers the matches touch until nothing more is found. An old
+  layer away from them is kept with all its layers as it was; one
+  near them is reparsed from its old tree when a match of its grammar
+  overlaps it, else dropped; a combined layer keeps its ranges away
+  from them and takes the matched ones there. A layer also remembers
+  the bytes of all nodes its match captured, so an edit that ends the
+  match (an attribute name now spanning a PHP tag) drops it; one
+  whose ranges an edit deleted whole, or that left its host's ranges,
+  is never kept as it was. A proptest checks random edits of PHP and
+  HTML pages give the layers, ranges and trees a fresh parse gives,
+  where the fresh trees have no errors (in a broken tree Tree-sitter's
+  error recovery may differ between an incremental and a fresh parse,
+  as for one tree).
+- Tree-sitter does not lex again a token just before a range the old
+  tree lacked, nor drop one in a range the edits emptied, though the
+  token now changes; before reparsing a layer whose ranges changed,
+  Glyph edits the old tree's copy over the gap before each such range
+  without changing a byte, which makes it do so.
+- `parse_until`'s stop also stops the layers (it is asked before each
+  layer too); a stopped parse gives the document's tree without
+  layers, so a preview never waits for them.
+- `changed_bytes` covers every layer: a kept layer's changed ranges
+  (none for one kept as it was), all ranges of a new or dropped one;
+  the document tree's ranges are computed once in the parse and kept
+  in the new tree. The per-line cache drops the lines they reach as
+  before.
+
 ## Highlighting
 
 - `highlights(syntax, text, bytes)` runs the highlight query over the
@@ -126,6 +204,12 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   captures are ordered by their whole nodes, not their cut bounds, so
   a byte's color does not depend on where the range starts (change
   [099](../plans/changes/099-highlight-precedence.md)).
+- Each layer whose ranges overlap the bytes runs its grammar's query
+  over them, painted only inside its ranges and after its host, so a
+  deeper layer wins where it has a capture and its host's color stays
+  under the rest (a style attribute keeps `string` between its CSS
+  tokens), as `tree-sitter-highlight` nests them. A byte's color
+  still does not depend on the queried range.
 - The captures are painted onto the range byte by byte, outer first,
   then cut into sorted, non-overlapping `Span { bytes, highlight }`.
   `Highlight::name()` is the capture name (`function.method`); the UI
@@ -171,6 +255,14 @@ ranges in and out, the editor converts to chars
   `bytes`; `None` past the root. `shrink(syntax, bytes)`: the first
   named child inside `bytes` of the smallest named node covering them.
   Anonymous nodes (`(`, `,`) are never returned.
+- Layers (change [121](../plans/changes/121-injections.md)): the
+  innermost layer one of whose ranges holds `bytes` answers; `expand`
+  past its root goes on in its host, `shrink` without a child goes into
+  the first layer inside `bytes`, a text object without a match in the
+  layer is looked for in its host, and indentation outside every
+  indent node of the layer is its host's (`|` at the top of a
+  `<style>` indents from the `<style>` line). Comment joining uses
+  the layer's grammar's markers.
 - `text_object(syntax, text, object, around, bytes)` with `TextObject {
   Function, Type, Argument, Comment, Key, Value }` runs `textobjects.scm` on each
   ancestor of the node at `bytes` (`QueryCursor::set_max_start_depth(0)`,
@@ -223,7 +315,14 @@ ranges in and out, the editor converts to chars
     into one comment. `Grammar::line_comments` gives the markers: `//`
     (Go, JavaScript, JSON, Rust, TypeScript, TSX), `#` (Python, TOML),
     both (PHP), `--` (Lua, where a long comment `--[[` or `--[==[` is
-    not one).
+    not one), `//` for SCSS, none for CSS and HTML.
+  - HTML, CSS, SCSS (change 121): HTML elements, scripts and styles
+    as types (around only), attributes as arguments and as key and
+    value; CSS rule sets, `@media`, `@supports`, other at-rules,
+    keyframes and keyframe blocks as types with their block inside,
+    selectors and function arguments as arguments, declarations as
+    key (the property) and value (the first value); SCSS mixins and
+    functions as functions, their parameters as arguments.
 - `indent_for_newline(syntax, text, byte) -> Option<Indent { base_line,
   levels, closing_on_next }>` walks up from the node at `byte` through
   `indents.scm`: `@indent` nodes (blocks, declaration and field lists,
@@ -242,6 +341,13 @@ ranges in and out, the editor converts to chars
   (an anonymous first and last child): Lua's `function` … `end`,
   `if` … `end`, `for`, `while` and `do` blocks indent as braces do, and
   `function f()|end` splits the `end` onto its own line.
+- `@indent.tag` (change [121](../plans/changes/121-injections.md)):
+  an indent node whose delimiters are its first and last children,
+  named nodes, so an HTML element indents between its start and end
+  tags as braces do (`<div>|</div>` splits). HTML: elements with both
+  tags, scripts, styles; `@indent.ignore` on comments and quoted
+  attribute values. CSS and SCSS: blocks, keyframe lists, arguments,
+  parenthesized values, SCSS parameters and `#{…}`.
 - `@indent.after` (change
   [120](../plans/changes/120-go-python-lua-php-js-ts.md)) is for
   blocks without a closing delimiter and blocks not closed yet: a line
@@ -321,11 +427,22 @@ definitions that parsed.
     and members, namespaces (`module`).
   - Two patterns giving one definition: the later one in the query
     wins (the general pattern first, the special case after it).
+  - Since change [121](../plans/changes/121-injections.md), each layer
+    adds its own grammar's outline, nested by range (a PHP file's
+    functions beside its HTML script's, a script's functions under
+    it), a deeper layer winning one range: `html` elements with an
+    `id` (`field`, named by the id, as vscode-html names elements)
+    and scripts and styles (`module`), their detail the start tag
+    inside its brackets unless that is the name alone; `css` and
+    `scss` rule sets (`class`, named by the selectors), keyframes
+    (`module`), SCSS mixins and functions (`function`). Captures
+    starting with `_` serve predicates.
 - The detail is the definition's first line from the end of its name
   to the start of its body (`block`, `field_declaration_list`,
   `enum_variant_list`, `declaration_list`, `statement_block`,
   `class_body`, `compound_statement`, `enum_declaration_list`,
-  `interface_body`, `enum_body`, `struct_type`, `interface_type`) or
+  `interface_body`, `enum_body`, `struct_type`, `interface_type`,
+  `keyframe_block_list`) or
   its end, whitespace folded, a trailing `;`, `,` or `:` dropped, at most `DETAIL_CHARS` (120):
   `(&self) -> u8`, `: Mode`, `: u8 = 1`. A pair's is its value's text
   for scalars. Impls, macros and TOML tables have none.
@@ -356,7 +473,11 @@ JavaScript, TypeScript and TSX statement blocks, class and `switch`
 bodies, objects, arrays and their patterns, argument and parameter
 lists, import and export lists, TypeScript interface bodies, object
 types, enum bodies, type parameter and argument lists and tuple
-types, JSX elements and expressions.
+types, JSX elements and expressions. Since change
+[121](../plans/changes/121-injections.md): HTML elements, scripts and
+styles; CSS blocks, keyframe lists and arguments, SCSS parameters too.
+Code blocks come from the document's own tree only, not its layers
+(the plan's deferral table).
 
 - `code_blocks(syntax, text, bytes) -> Vec<Range<usize>>`: the nodes of
   those kinds overlapping `bytes` and spanning two or more lines, the
@@ -421,6 +542,33 @@ no `ERROR` nodes).
 - The memory of a 100 MB tree was not measured; the trees live only in
   the documents and the parse jobs.
 
+PHP and injections (change
+[121](../plans/changes/121-injections.md), `--bench syntax -- php`):
+`php_1m` is PHP code alone to 1 MB, `php_html_1m` a template piece
+(markup with `<?= ?>` tags and a loop, a `<style>`, a `<script>`, a
+PHP function) repeated to 1 MB: one combined HTML layer of 14 820
+ranges and 2 965 CSS and JavaScript layers.
+
+| Bench | `php_1m` | `php_html_1m` |
+|---|---|---|
+| First parse | 544 ms (1.8 MB/s) | 1.28 s (0.78 MB/s) |
+| Re-parse after one typed char (in PHP code / in a script) | 22.5 ms | 142 ms |
+| `Syntax::edit` of that char, tree shared with a parse job | 2.9 µs | 1.96 ms |
+| Highlight query, 200 visible lines | 0.98 ms | 1.74 ms |
+
+- Nearly all of the 142 ms is tree-sitter-php's own reparse of the
+  document tree: a bare parser took 153 ms for it in a separate run,
+  against 22 ms for PHP code without HTML, and pays it without
+  injections too.
+  The layers add the root's changed ranges (13 ms, kept for
+  `changed_bytes`), the HTML layer's reparse (3 ms) and the query of
+  the changed bytes; querying the whole tree and reparsing every layer
+  had cost 470 ms. `changed_bytes` then takes 4 ms.
+- `Syntax::edit` moves every layer after the edit, about 1 µs each
+  (Tree-sitter's edit and a copy of a layer a parse job still holds):
+  2 ms per key only with thousands of injections after the cursor,
+  microseconds for a page with a few.
+
 Picker preview (change
 [087](../plans/changes/087-preview-parse-cap-research.md),
 `make bench ARGS="--bench preview_walk"`, and `--bench picker --
@@ -448,8 +596,10 @@ after the parse, nearly all of it the query cursor's walk of the tree
   quote objects through the tree, counts for text objects, dedent on a
   typed closing delimiter, an `indent` setting: change 033's deferral
   table.
-- Injections, bold and italic styles, user grammars: change 032's
-  deferral table.
+- Bold and italic styles, user grammars: change 032's deferral table.
+- Code blocks of injected layers, layers moved lazily by an edit,
+  tree-sitter-php's slow reparse of HTML-heavy files, JSDoc, regex,
+  SQL and template injections: change 121's deferral table.
 
 ## Settled questions
 

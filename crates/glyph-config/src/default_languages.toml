@@ -1,4 +1,16 @@
 [[language]]
+name = "css"
+grammar = "css"
+file-types = ["css"]
+
+[language.language-server]
+command = "vscode-css-language-server"
+args = ["--stdio"]
+
+[language.language-server.initialization-options]
+provideFormatter = true
+
+[[language]]
 name = "go"
 grammar = "go"
 file-types = ["go"]
@@ -6,6 +18,19 @@ roots = ["go.work", "go.mod"]
 
 [language.language-server]
 command = "gopls"
+
+[[language]]
+name = "html"
+grammar = "html"
+file-types = ["html", "htm"]
+
+[language.language-server]
+command = "vscode-html-language-server"
+args = ["--stdio"]
+
+[language.language-server.initialization-options]
+provideFormatter = true
+embeddedLanguages = { css = true, javascript = true }
 
 [[language]]
 name = "javascript"
@@ -72,6 +97,18 @@ auto-pairs = { "(" = ")", "[" = "]", "{" = "}", '"' = '"', "`" = "`" }
 
 [language.language-server]
 command = "rust-analyzer"
+
+[[language]]
+name = "scss"
+grammar = "scss"
+file-types = ["scss"]
+
+[language.language-server]
+command = "vscode-css-language-server"
+args = ["--stdio"]
+
+[language.language-server.initialization-options]
+provideFormatter = true
 
 [[language]]
 name = "toml"

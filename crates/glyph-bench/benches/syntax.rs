@@ -120,3 +120,146 @@ fn highlight_one_long_line(bencher: Bencher, bytes: usize) {
         .counter(BytesCount::new(source.len()))
         .bench(|| highlights(&syntax, &rope, 0..source.len()));
 }
+
+const PHP_INPUTS: [&str; 2] = ["php_1m", "php_html_1m"];
+
+/// A template piece: markup with PHP output tags, a loop, a style and a
+/// script, then a PHP function.
+const PHP_PAGE: &str = r#"<div class="row">
+  <h2><?= $title ?></h2>
+  <ul>
+<?php foreach ($items as $item): ?>
+    <li class="item"><a href="<?= $item->url ?>"><?= $item->name ?></a></li>
+    <li class="item"><span title="<?= $item->hint ?>">more</span></li>
+<?php endforeach; ?>
+  </ul>
+  <table>
+    <tr><td>One</td><td><?= $one ?></td></tr>
+    <tr><td>Two</td><td><?= $two ?></td></tr>
+    <tr><td>Three</td><td><?= $three ?></td></tr>
+  </table>
+  <style>
+    .row { margin: 0 auto; color: #333; }
+  </style>
+  <script>
+    function toggle(id) {
+      const el = document.getElementById(id);
+      el.hidden = !el.hidden;
+    }
+  </script>
+</div>
+<?php
+function helper($x) { return $x * 2; }
+?>
+"#;
+
+/// PHP code alone, or PHP templates with HTML, scripts and styles, to
+/// the input size.
+fn php_rope_of(name: &str) -> Rope {
+    let (head, piece) = match name {
+        "php_1m" => ("<?php\n", PHP_CODE),
+        "php_html_1m" => ("", PHP_PAGE),
+        _ => panic!("unknown input {name}"),
+    };
+    let mut rope = Rope::from_str(head);
+    while rope.len_bytes() < 1_000_000 {
+        rope.insert(rope.len_chars(), piece);
+    }
+    rope
+}
+
+const PHP_CODE: &str = r#"
+class Point
+{
+    const LIMIT = 10;
+    private int $x = 0;
+
+    public function area(): float
+    {
+        $f = fn($a) => $a * 2;
+        return $f($this->x) + 1.5;
+    }
+}
+
+function make(int $x): Point
+{
+    echo "made";
+    return new Point($x);
+}
+"#;
+
+fn php_parsed(name: &str) -> (Rope, Tree) {
+    let rope = php_rope_of(name);
+    let tree = parse(Grammar::Php, &rope, None).expect("a tree");
+    assert!(!tree.has_error(), "{name}: parse errors");
+    (rope, tree)
+}
+
+/// One `x` typed into the name on the middle `$a` (PHP) or `el` (in a
+/// script) line.
+fn php_one_char(name: &str, rope: &Rope) -> ChangeSet {
+    let needle = if name == "php_1m" {
+        "$f = fn("
+    } else {
+        "const el"
+    };
+    let middle = rope.len_lines() / 2;
+    let line = (middle..rope.len_lines())
+        .find(|&line| rope.line(line).to_string().contains(needle))
+        .expect("a line");
+    let at = rope.line_to_char(line)
+        + rope.line(line).to_string().find(needle).expect("needle")
+        + needle.len();
+    ChangeSet::from_edits(rope.len_chars(), [Edit::insert(at, "x")]).expect("an edit")
+}
+
+#[divan::bench(args = PHP_INPUTS, sample_count = 5, sample_size = 1)]
+fn php_first_parse(bencher: Bencher, input: &str) {
+    let rope = php_rope_of(input);
+    bencher
+        .counter(BytesCount::new(rope.len_bytes()))
+        .bench(|| parse(Grammar::Php, black_box(&rope), None));
+}
+
+#[divan::bench(args = PHP_INPUTS, sample_count = 20, sample_size = 1)]
+fn php_reparse_after_one_char(bencher: Bencher, input: &str) {
+    let (rope, tree) = php_parsed(input);
+    let changes = php_one_char(input, &rope);
+    let mut after = rope.clone();
+    changes.apply(&mut after).expect("applies");
+    let edits = input_edits(&changes, &rope);
+    bencher
+        .with_inputs(|| {
+            let mut syntax = Syntax::new(Grammar::Php);
+            syntax.set_tree(tree.clone());
+            syntax.edit(&edits);
+            syntax
+        })
+        .bench_values(|syntax| parse(Grammar::Php, black_box(&after), syntax.tree()));
+}
+
+/// Moving the trees with a typed char, on the UI thread.
+#[divan::bench(args = PHP_INPUTS, sample_count = 20, sample_size = 1)]
+fn php_edit_one_char(bencher: Bencher, input: &str) {
+    let (rope, tree) = php_parsed(input);
+    let edits = input_edits(&php_one_char(input, &rope), &rope);
+    bencher
+        .with_inputs(|| {
+            let mut syntax = Syntax::new(Grammar::Php);
+            syntax.set_tree(tree.clone());
+            syntax
+        })
+        .bench_refs(|syntax| syntax.edit(black_box(&edits)));
+}
+
+#[divan::bench(args = PHP_INPUTS)]
+fn php_highlight_visible_lines(bencher: Bencher, input: &str) {
+    let (rope, tree) = php_parsed(input);
+    let mut syntax = Syntax::new(Grammar::Php);
+    syntax.set_tree(tree);
+    let top = rope.len_lines() / 2;
+    let bytes = rope.line_to_byte(top)..rope.line_to_byte(top + VISIBLE_LINES);
+    bencher
+        .counter(BytesCount::new(bytes.len()))
+        .bench(|| highlights(&syntax, &rope, black_box(bytes.clone())));
+}

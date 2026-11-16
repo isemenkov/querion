@@ -6,7 +6,9 @@ use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use glyph_core::Rope;
-use glyph_editor::{Grammar, PREVIEW_BYTES, PickerId, PreviewFile, Syntax, wants_colors};
+use glyph_editor::{
+    Grammar, LanguageNames, PREVIEW_BYTES, PickerId, PreviewFile, Syntax, wants_colors,
+};
 
 use crate::file::{BOM, HEAD};
 use crate::git::Runner;
@@ -18,6 +20,8 @@ pub(crate) struct PreviewJob {
     pub(crate) generation: u64,
     pub(crate) path: PathBuf,
     pub(crate) work: PreviewWork,
+    /// What the languages injected into a parsed text are called.
+    pub(crate) names: LanguageNames,
 }
 
 #[derive(Debug, Clone)]
@@ -56,6 +60,18 @@ pub(crate) enum PreviewAnswer {
 }
 
 impl PreviewJob {
+    /// A job whose parse resolves injected languages by grammar names
+    /// until `names` is set.
+    pub(crate) fn new(picker: PickerId, generation: u64, path: PathBuf, work: PreviewWork) -> Self {
+        Self {
+            picker,
+            generation,
+            path,
+            work,
+            names: LanguageNames::default(),
+        }
+    }
+
     /// Reads the file and hands its text to `send` when a parse follows,
     /// then parses until `stop` says true; the last answer is returned.
     pub(crate) fn run(
@@ -92,7 +108,8 @@ impl PreviewJob {
                 return self.answer(PreviewAnswer::File(file), true);
             }
         };
-        self.answer(PreviewAnswer::Colors(colors(grammar, &text, stop)), true)
+        let syntax = colors(grammar, &text, &self.names, stop);
+        self.answer(PreviewAnswer::Colors(syntax), true)
     }
 
     /// Whether the editor gets a text answer before the colors.
@@ -114,11 +131,16 @@ impl PreviewJob {
     }
 }
 
-fn colors(grammar: Grammar, text: &Rope, mut stop: impl FnMut() -> bool) -> Option<Syntax> {
+fn colors(
+    grammar: Grammar,
+    text: &Rope,
+    names: &LanguageNames,
+    mut stop: impl FnMut() -> bool,
+) -> Option<Syntax> {
     if stop() {
         return None;
     }
-    let tree = glyph_syntax::parse_until(grammar, text, stop)?;
+    let tree = glyph_syntax::parse_until_with(grammar, text, names, stop)?;
     let mut syntax = Syntax::new(grammar);
     syntax.set_tree(tree);
     Some(syntax)
@@ -240,12 +262,7 @@ mod tests {
     }
 
     fn job(path: PathBuf, work: PreviewWork) -> PreviewJob {
-        PreviewJob {
-            picker: picker(),
-            generation: 4,
-            path,
-            work,
-        }
+        PreviewJob::new(picker(), 4, path, work)
     }
 
     /// The answers of `job` in order, as `(text and parsed, or colored;
@@ -364,12 +381,12 @@ mod tests {
         let text =
             Rope::from_str(&String::from_utf8(rust(PREVIEW_PARSE_BYTES)).unwrap_or_default());
         let started = Instant::now();
-        let whole = colors(Grammar::Rust, &text, || false);
+        let whole = colors(Grammar::Rust, &text, &LanguageNames::default(), || false);
         let parse = started.elapsed();
         assert!(whole.is_some());
         let mut asked = 0;
         let started = Instant::now();
-        let stopped = colors(Grammar::Rust, &text, || {
+        let stopped = colors(Grammar::Rust, &text, &LanguageNames::default(), || {
             asked += 1;
             asked > 2
         });

@@ -837,7 +837,7 @@ mod tests {
             problems,
             [
                 format!(
-                    "{}:3: py: no built-in grammar \"cobol\", use one of go, javascript, json, lua, php, python, rust, toml, tsx, typescript",
+                    "{}:3: py: no built-in grammar \"cobol\", use one of css, go, html, javascript, json, lua, php, python, rust, scss, toml, tsx, typescript",
                     path.display()
                 ),
                 format!(

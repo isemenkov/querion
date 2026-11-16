@@ -45,7 +45,7 @@ const FUNCTION: u32 = 12;
 pub const DETAIL_CHARS: usize = 120;
 
 /// The children whose start ends a definition's detail.
-const BODIES: [&str; 12] = [
+const BODIES: [&str; 13] = [
     "block",
     "field_declaration_list",
     "enum_variant_list",
@@ -58,6 +58,7 @@ const BODIES: [&str; 12] = [
     "enum_body",
     "struct_type",
     "interface_type",
+    "keyframe_block_list",
 ];
 
 /// Values whose text is a pair's detail.
@@ -100,15 +101,44 @@ pub fn symbol_kind(capture: &str) -> Option<u32> {
     u32::try_from(at + 1).ok()
 }
 
-/// The outline of `text` from its tree and `grammar`'s symbols query:
-/// each definition inside the smallest one holding it, in text order.
-/// Two patterns giving one definition: the later one in the query wins.
-/// Empty without a query; a tree with errors still gives the
-/// definitions that parsed.
+/// The outline of `text` from its tree and `grammar`'s symbols query,
+/// with each injected layer's from its own grammar's: each definition
+/// inside the smallest one holding it, in text order. Two patterns
+/// giving one definition: the later one in the query wins, a deeper
+/// layer over its host. Empty without a query; a tree with errors still
+/// gives the definitions that parsed.
 #[must_use]
 pub fn symbols(grammar: Grammar, tree: &Tree, text: &Rope) -> Vec<SyntaxSymbol> {
+    let mut found: Vec<((u8, usize), SyntaxSymbol)> = Vec::new();
+    for layer in tree.all() {
+        let grammar = if layer.layer.is_none() {
+            grammar
+        } else {
+            layer.grammar
+        };
+        definitions(grammar, layer.root, text, layer.depth(), &mut found);
+    }
+    found.sort_by(|(a_order, a), (b_order, b)| {
+        a.range
+            .start
+            .cmp(&b.range.start)
+            .then(b.range.end.cmp(&a.range.end))
+            .then(b_order.cmp(a_order))
+    });
+    found.dedup_by(|later, kept| later.1.range == kept.1.range);
+    let found = found.into_iter().map(|(_, symbol)| symbol).collect();
+    nest(found)
+}
+
+fn definitions(
+    grammar: Grammar,
+    root: Node<'_>,
+    text: &Rope,
+    depth: u8,
+    found: &mut Vec<((u8, usize), SyntaxSymbol)>,
+) {
     let Ok(query) = grammar.query(QueryKind::Symbols) else {
-        return Vec::new();
+        return;
     };
     let names = query.capture_names();
     let mut cursor = QueryCursor::new();
@@ -118,8 +148,7 @@ pub fn symbols(grammar: Grammar, tree: &Tree, text: &Rope) -> Vec<SyntaxSymbol> 
             .flat_map(|slice| slice.chunks())
             .map(str::as_bytes)
     };
-    let mut found: Vec<(usize, SyntaxSymbol)> = Vec::new();
-    let mut matches = cursor.matches(query, tree.tree.root_node(), source);
+    let mut matches = cursor.matches(query, root, source);
     while let Some(found_match) = matches.next() {
         let mut definition = None;
         let mut name = None;
@@ -134,18 +163,11 @@ pub fn symbols(grammar: Grammar, tree: &Tree, text: &Rope) -> Vec<SyntaxSymbol> 
         let (Some((node, kind)), Some(name)) = (definition, name) else {
             continue;
         };
-        found.push((found_match.pattern_index, symbol(node, kind, name, text)));
+        found.push((
+            (depth, found_match.pattern_index),
+            symbol(node, kind, name, text),
+        ));
     }
-    found.sort_by(|(a_pattern, a), (b_pattern, b)| {
-        a.range
-            .start
-            .cmp(&b.range.start)
-            .then(b.range.end.cmp(&a.range.end))
-            .then(b_pattern.cmp(a_pattern))
-    });
-    found.dedup_by(|later, kept| later.1.range == kept.1.range);
-    let found = found.into_iter().map(|(_, symbol)| symbol).collect();
-    nest(found)
 }
 
 fn symbol(node: Node<'_>, kind: u32, name: Node<'_>, text: &Rope) -> SyntaxSymbol {
@@ -218,11 +240,24 @@ fn impl_name(node: Node<'_>, text: &Rope) -> String {
 }
 
 /// The definition's text after its name up to its body, or the value's
-/// text of a pair whose value is a scalar; none for an impl, a macro's
-/// rules or a TOML table.
+/// text of a pair whose value is a scalar, or a markup element's start
+/// tag inside its brackets unless that is the name alone; none for an
+/// impl, a macro's rules or a TOML table.
 fn detail(node: Node<'_>, name: Node<'_>, text: &Rope) -> Option<String> {
     let raw = match node.kind() {
         "impl_item" | "macro_definition" | "table" | "table_array_element" => return None,
+        "element" | "script_element" | "style_element" => {
+            let tag = node
+                .named_child(0)
+                .filter(|tag| tag.kind() == "start_tag")?;
+            let inner = slice(text, tag.byte_range());
+            let inner = inner.strip_prefix('<').unwrap_or(&inner);
+            let inner = folded(inner.strip_suffix('>').unwrap_or(inner));
+            if inner == slice(text, name.byte_range()) {
+                return None;
+            }
+            inner
+        }
         "pair" => {
             let last = node.named_child_count().checked_sub(1)?;
             let value = node.named_child(u32::try_from(last).ok()?)?;
@@ -308,7 +343,7 @@ mod tests {
 
     fn walk(symbols: &[SyntaxSymbol], depth: usize, text: &Rope, out: &mut Vec<String>) {
         for symbol in symbols {
-            let name = text.byte_slice(symbol.selection.clone()).to_string();
+            let name = folded(&text.byte_slice(symbol.selection.clone()).to_string());
             assert!(
                 symbol.name.contains(name.trim_matches('"')) || symbol.name.starts_with("impl"),
                 "{} {name}",
@@ -483,14 +518,14 @@ when = 1979-05-27
     }
 
     #[test]
-    fn every_capture_is_a_known_kind_or_the_name() {
+    fn every_capture_is_a_known_kind_the_name_or_a_predicate_one() {
         for grammar in GRAMMARS {
             let query = grammar.query(QueryKind::Symbols);
             let names = query.map_or(&[][..], tree_sitter::Query::capture_names);
             assert!(names.contains(&"name"), "{grammar}");
             for name in names {
                 assert!(
-                    *name == "name" || symbol_kind(name).is_some(),
+                    *name == "name" || symbol_kind(name).is_some() || name.starts_with('_'),
                     "{grammar}: {name}"
                 );
             }
@@ -607,5 +642,45 @@ when = 1979-05-27
         for (grammar, source, expected) in cases {
             assert_eq!(outline(grammar, source), expected, "{grammar}");
         }
+    }
+
+    #[test]
+    fn injected_layers_add_their_outline() {
+        assert_eq!(
+            outline(Grammar::Php, crate::fixtures::PHP_PAGE),
+            [
+                "12 title | (string $name): string",
+                "2 script",
+                "  12 greet | (who)",
+            ]
+        );
+        assert_eq!(
+            outline(Grammar::Html, crate::fixtures::HTML),
+            [
+                "2 style",
+                "  5 .card",
+                "2 script | script type=\"application/json\"",
+                "  16 limit | 3",
+                "8 main | div id=\"main\" class=\"list\" style=\"padding: 2px; color: red\"",
+                "2 script",
+                "  12 area | (w, h)",
+                "  13 label | = \"size\"",
+                "2 script | script type=\"text/x-template\"",
+            ]
+        );
+        assert_eq!(
+            outline(Grammar::Css, crate::fixtures::CSS),
+            ["5 :root", "5 .card > a:hover, #main", "5 .card", "2 spin",]
+        );
+        assert_eq!(
+            outline(Grammar::Scss, crate::fixtures::SCSS),
+            [
+                "12 card | ($pad)",
+                "12 double | ($n)",
+                "5 .list",
+                "  5 &:hover",
+                "  5 .item-#{$gap}",
+            ]
+        );
     }
 }

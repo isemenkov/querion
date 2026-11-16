@@ -2,7 +2,7 @@ use glyph_core::Rope;
 use streaming_iterator::StreamingIterator;
 use tree_sitter::{Node, Query, QueryCursor};
 
-use crate::grammar::QueryKind;
+use crate::grammar::{Grammar, QueryKind};
 use crate::parse::Syntax;
 
 /// How to indent a line opened at a byte, from the grammar's
@@ -34,42 +34,75 @@ pub struct Indent {
 /// node's own line inside an `ERROR`), unless an `@indent` node inside
 /// that statement applies first.
 ///
-/// `None` inside an `@indent.ignore` node (strings, comments), outside
-/// every indent node, or without a tree.
+/// An `@indent.tag` node (an HTML element) is an `@indent` node whose
+/// delimiters are its first and last children, its start and end tags.
+///
+/// The innermost layer holding `byte` decides; outside every indent node
+/// of it, the layer around it does. `None` inside an `@indent.ignore`
+/// node (strings, comments), outside every indent node, or without a
+/// tree.
 #[must_use]
 pub fn indent_for_newline(syntax: &Syntax, text: &Rope, byte: usize) -> Option<Indent> {
     let tree = syntax.tree()?;
-    let query = syntax.grammar().query(QueryKind::Indents).ok()?;
-    let indent = query.capture_index_for_name("indent")?;
-    let ignore = query.capture_index_for_name("indent.ignore");
     let byte = byte.min(text.len_bytes());
+    for layer in tree.at(&(byte..byte)) {
+        match indent_in(layer.grammar, layer.root, text, byte) {
+            Decided::Indent(indent) => return Some(indent),
+            Decided::Ignored => return None,
+            Decided::Outside => {}
+        }
+    }
+    None
+}
+
+/// What one layer says about a line break.
+enum Decided {
+    Indent(Indent),
+    Ignored,
+    Outside,
+}
+
+fn indent_in(grammar: Grammar, root: Node<'_>, text: &Rope, byte: usize) -> Decided {
+    let Ok(query) = grammar.query(QueryKind::Indents) else {
+        return Decided::Outside;
+    };
+    let indent = query.capture_index_for_name("indent");
+    let tag = query.capture_index_for_name("indent.tag");
+    let ignore = query.capture_index_for_name("indent.ignore");
     let mut cursor = QueryCursor::new();
     cursor.set_max_start_depth(Some(0));
-    let root = tree.tree.root_node();
     let header = query
         .capture_index_for_name("indent.after")
         .and_then(|after| header_before(&mut cursor, query, after, root, text, byte));
-    let after = header.map(|(_, base_line)| Indent {
-        base_line,
-        levels: 1,
-        closing_on_next: false,
+    let after = header.map_or(Decided::Outside, |(_, base_line)| {
+        Decided::Indent(Indent {
+            base_line,
+            levels: 1,
+            closing_on_next: false,
+        })
     });
     let mut at = root.descendant_for_byte_range(byte, byte);
     while let Some(node) = at {
         let captured = captures_on(&mut cursor, query, node, text);
+        let has = |index: Option<u32>| index.is_some_and(|index| captured.contains(&index));
         let inside = node.start_byte() < byte && byte < node.end_byte();
-        if inside && captured.iter().any(|&index| Some(index) == ignore) {
-            return None;
+        if inside && has(ignore) {
+            return Decided::Ignored;
         }
-        if captured.contains(&indent)
-            && let Some(found) = delimited(text, node, byte)
+        let tagged = has(tag);
+        if (tagged || has(indent))
+            && let Some(found) = delimited(text, node, byte, tagged)
         {
             let header_inside = header.is_some_and(|(statement, _)| {
                 statement.id() != node.id()
                     && node.start_byte() <= statement.start_byte()
                     && statement.end_byte() <= node.end_byte()
             });
-            return if header_inside { after } else { Some(found) };
+            return if header_inside {
+                after
+            } else {
+                Decided::Indent(found)
+            };
         }
         at = node.parent();
     }
@@ -165,14 +198,19 @@ fn captures_in(
     found
 }
 
-fn delimited(text: &Rope, node: Node<'_>, byte: usize) -> Option<Indent> {
+/// The indentation inside `node` between its first and last children,
+/// which are tokens, or with `tag` any nodes.
+fn delimited(text: &Rope, node: Node<'_>, byte: usize, tag: bool) -> Option<Indent> {
     let count = node.child_count();
     if count < 2 {
         return None;
     }
     let open = node.child(0)?;
     let close = node.child(count - 1)?;
-    if open.is_named() || close.is_named() || open.end_byte() > byte || close.start_byte() < byte {
+    if (!tag && (open.is_named() || close.is_named()))
+        || open.end_byte() > byte
+        || close.start_byte() < byte
+    {
         return None;
     }
     let blank = |from: usize, to: usize| {
@@ -194,7 +232,6 @@ mod tests {
     #![allow(clippy::unnecessary_wraps)]
 
     use super::*;
-    use crate::grammar::Grammar;
     use crate::parse::parse;
 
     fn indent(grammar: Grammar, marked: &str) -> Option<Indent> {
@@ -381,5 +418,36 @@ mod tests {
         assert_eq!(php("<?php\n$a = [|1];\n"), at(1, false));
         assert_eq!(php("<?php\nclass A {|}\n"), at(1, true));
         assert_eq!(php("<?php\n$s = \"{|\";\n"), None);
+    }
+
+    #[test]
+    fn html_tags_and_injected_blocks() {
+        let html = |marked| indent(Grammar::Html, marked);
+        assert_eq!(html("<div>|</div>\n"), at(0, true));
+        assert_eq!(html("<ul>\n  <li>a</li>|\n</ul>\n"), at(0, false));
+        assert_eq!(html("<ul>\n  <li>a</li>\n|</ul>\n"), closing(0));
+        assert_eq!(html("<p>a|"), None);
+        assert_eq!(html("<!-- a| -->\n"), None);
+        let style = "<style>\n  .a {|}\n</style>\n";
+        assert_eq!(html(style), at(1, true));
+        assert_eq!(html("<style>\n  .a {}|\n</style>\n"), at(0, false));
+        assert_eq!(html("<script>\nf(\"a|\");\n</script>\n"), None);
+        assert_eq!(
+            indent(
+                Grammar::Php,
+                "<div>\n<script>\nif (a) {|}\n</script>\n</div>\n"
+            ),
+            at(2, true)
+        );
+    }
+
+    #[test]
+    fn style_sheets() {
+        let css = |marked| indent(Grammar::Css, marked);
+        assert_eq!(css(".a {|}\n"), at(0, true));
+        assert_eq!(css(".a {\n  b: c;|\n}\n"), at(0, false));
+        assert_eq!(css("@media (a) {\n  .b {|}\n}\n"), at(1, true));
+        assert_eq!(css("a { b: \"c|\"; }\n"), None);
+        assert_eq!(indent(Grammar::Scss, "@mixin m($a,|) {}\n"), at(0, true));
     }
 }
