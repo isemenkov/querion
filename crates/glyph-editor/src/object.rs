@@ -1,6 +1,7 @@
 //! Selections that follow the syntax tree (expand, shrink, function,
-//! type, argument and comment objects) and plain text objects (words,
-//! paragraphs, bracket and quote pairs) that work in any file.
+//! type, argument, comment, key and value objects) and plain text
+//! objects (words, paragraphs, bracket, quote and tag pairs, and the
+//! scans of `object_scan`) that work in any file.
 
 use std::ops;
 
@@ -15,6 +16,8 @@ use crate::document::WHOLE_FILE_LIMIT;
 use crate::error::EditorError;
 use crate::mode::Mode;
 use crate::motion::{self, Class, PAIRS};
+use crate::object_scan;
+use crate::tag;
 
 pub(crate) const BUILTIN: [Command; 4] = [
     Command {
@@ -143,6 +146,12 @@ enum Object {
     Pair(char, char),
     Quote(char),
     AnyBracket,
+    AnyQuote,
+    Indentation,
+    Subword,
+    Number,
+    Url,
+    Tag,
 }
 
 impl Object {
@@ -159,6 +168,8 @@ impl Object {
             't' => Some(Self::Syntax(TextObject::Type)),
             'a' => Some(Self::Syntax(TextObject::Argument)),
             'c' => Some(Self::Syntax(TextObject::Comment)),
+            'k' => Some(Self::Syntax(TextObject::Key)),
+            'v' => Some(Self::Syntax(TextObject::Value)),
             'w' => Some(Self::Word { long: false }),
             'W' => Some(Self::Word { long: true }),
             'p' => Some(Self::Paragraph),
@@ -168,6 +179,12 @@ impl Object {
             '<' | '>' => pair('<'),
             '"' | '\'' | '`' => Some(Self::Quote(c)),
             'm' => Some(Self::AnyBracket),
+            'q' => Some(Self::AnyQuote),
+            'i' => Some(Self::Indentation),
+            's' => Some(Self::Subword),
+            'n' => Some(Self::Number),
+            'u' => Some(Self::Url),
+            'x' => Some(Self::Tag),
             _ => None,
         }
     }
@@ -186,6 +203,12 @@ impl Object {
             Self::Quote('\'') => "' pair",
             Self::Quote(_) => "` pair",
             Self::AnyBracket => "bracket pair",
+            Self::AnyQuote => "quote pair",
+            Self::Indentation => "indentation block",
+            Self::Subword => "subword",
+            Self::Number => "number",
+            Self::Url => "URL",
+            Self::Tag => "tag pair",
         }
     }
 }
@@ -211,6 +234,7 @@ fn select_textobject(ctx: &mut Context<'_>, around: bool) -> Result<(), EditorEr
     let object = Object::of(c).ok_or(EditorError::UnknownTextObject(c))?;
     ctx.repeatable();
     let mode = ctx.mode();
+    let tab_width = ctx.editor().tab_width;
     let mut found = false;
     let selection = {
         let syntax = match object {
@@ -225,7 +249,7 @@ fn select_textobject(ctx: &mut Context<'_>, around: bool) -> Result<(), EditorEr
                     glyph_syntax::text_object(syntax, rope, object, around, bytes(text, range))
                         .map(|bytes| selected(text, bytes, mode))
                 }
-                _ => plain(text, range, object, around)
+                _ => plain(text, range, object, around, tab_width)
                     .map(|(from, to)| fit(text, snap_out(text, Range::new(from, to), mode), mode)),
             };
             span.map_or(range, |span| {
@@ -246,6 +270,7 @@ fn plain(
     range: Range,
     object: Object,
     around: bool,
+    tab_width: usize,
 ) -> Option<(usize, usize)> {
     match object {
         Object::Word { long } => word(text, range, long, around),
@@ -257,8 +282,54 @@ fn plain(
             .filter_map(|pair| pair_ends(text, range, pair))
             .min_by_key(|&(open, close)| close - open)
             .map(|ends| inside_or_around(ends, around)),
+        Object::AnyQuote => any_quote(text, range, around),
+        Object::Indentation => object_scan::indentation(text, range, around, tab_width),
+        Object::Subword => object_scan::subword(text, range, around),
+        Object::Number => object_scan::number(text, range, around),
+        Object::Url => object_scan::url(text, range),
+        Object::Tag => element(text, range, around),
         Object::Syntax(_) => None,
     }
+}
+
+/// The first of the spans `spans` gives for counts 1, 2 and on that is
+/// not `range` itself, so repeating an object on its result takes the
+/// enclosing one; a cursor takes the first.
+fn grown(
+    text: RopeSlice<'_>,
+    range: Range,
+    mut spans: impl FnMut(usize) -> Option<(usize, usize)>,
+) -> Option<(usize, usize)> {
+    let cursor = is_cursor(text, range);
+    (1..)
+        .map_while(&mut spans)
+        .find(|&span| cursor || span != (range.from(), range.to()))
+}
+
+/// Of the `"`, `'` and `` ` `` pairs around `range` on its line, the
+/// smallest.
+fn any_quote(text: RopeSlice<'_>, range: Range, around: bool) -> Option<(usize, usize)> {
+    ['"', '\'', '`']
+        .into_iter()
+        .filter_map(|quote| {
+            grown(text, range, |count| {
+                quote_ends(text, range, quote, count).map(|ends| inside_or_around(ends, around))
+            })
+        })
+        .min_by_key(|&(from, to)| to - from)
+}
+
+/// The HTML or XML element around `range`: between its tags or with them.
+fn element(text: RopeSlice<'_>, range: Range, around: bool) -> Option<(usize, usize)> {
+    grown(text, range, |count| {
+        tag::enclosing(text, range, count).map(|element| {
+            if around {
+                (element.open.0, element.close.1)
+            } else {
+                (element.open.1, element.close.0)
+            }
+        })
+    })
 }
 
 const fn inside_or_around((open, close): (usize, usize), around: bool) -> (usize, usize) {
@@ -473,8 +544,8 @@ mod tests {
         assert_eq!(Object::of(')'), Some(Object::Pair('(', ')')));
         assert_eq!(Object::of('>'), Some(Object::Pair('<', '>')));
         assert_eq!(Object::of('`'), Some(Object::Quote('`')));
-        assert_eq!(Object::of('x'), None);
-        let names: Vec<_> = "ftacwWp([{<\"'`m"
+        assert_eq!(Object::of('z'), None);
+        let names: Vec<_> = "ftacwWp([{<\"'`mkvqisnux"
             .chars()
             .filter_map(Object::of)
             .map(Object::name)
@@ -496,7 +567,15 @@ mod tests {
                 "\" pair",
                 "' pair",
                 "` pair",
-                "bracket pair"
+                "bracket pair",
+                "key",
+                "value",
+                "quote pair",
+                "indentation block",
+                "subword",
+                "number",
+                "URL",
+                "tag pair"
             ]
         );
     }
@@ -551,8 +630,14 @@ mod tests {
             assert_eq!(pair(t, block(1), ('(', ')'), false), None);
         });
         with("{[a]}", |t| {
-            assert_eq!(plain(t, block(2), Object::AnyBracket, false), Some((2, 3)));
-            assert_eq!(plain(t, block(1), Object::AnyBracket, true), Some((1, 4)));
+            assert_eq!(
+                plain(t, block(2), Object::AnyBracket, false, 4),
+                Some((2, 3))
+            );
+            assert_eq!(
+                plain(t, block(1), Object::AnyBracket, true, 4),
+                Some((1, 4))
+            );
         });
     }
 
@@ -569,6 +654,96 @@ mod tests {
         with("\"a\nb\"", |t| {
             assert_eq!(quoted(t, block(1), '"', false), None);
         });
+    }
+
+    #[test]
+    fn any_quote_takes_the_nearest_and_grows() {
+        with("f(\"a 'b' `c`\", 'd')", |t| {
+            assert_eq!(any_quote(t, block(6), false), Some((6, 7)));
+            assert_eq!(any_quote(t, block(10), true), Some((9, 12)));
+            assert_eq!(any_quote(t, block(3), false), Some((3, 12)));
+            assert_eq!(any_quote(t, Range::new(6, 7), false), Some((6, 7)));
+            assert_eq!(any_quote(t, Range::new(5, 8), false), Some((3, 12)));
+            assert_eq!(any_quote(t, Range::new(5, 8), true), Some((2, 13)));
+            assert_eq!(any_quote(t, block(16), true), Some((15, 18)));
+            assert_eq!(any_quote(t, block(0), true), None);
+        });
+    }
+
+    #[test]
+    fn elements_nest_and_grow() {
+        let text = "<div><p>a <br/> b</p></div>";
+        with(text, |t| {
+            let at = |s: &str| text.find(s).unwrap_or_default();
+            assert_eq!(
+                element(t, block(at("a")), false),
+                Some((at("a"), at("</p>")))
+            );
+            assert_eq!(
+                element(t, block(at("b")), true),
+                Some((at("<p>"), at("</div>")))
+            );
+            let inside_p = Range::new(at("a"), at("</p>"));
+            assert_eq!(element(t, inside_p, false), Some((at("<p>"), at("</div>"))));
+            let around_p = Range::new(at("<p>"), at("</div>"));
+            assert_eq!(element(t, around_p, true), Some((0, text.len())));
+            assert_eq!(element(t, Range::new(0, text.len()), true), None);
+        });
+        with("<a></a>", |t| {
+            assert_eq!(element(t, block(1), false), Some((3, 3)));
+        });
+    }
+
+    const PIECES: [&str; 10] = [
+        "fn fooBar() {\n",
+        "    let x = -1.5e3_f64;\n",
+        "\tHTTPServer_v2 'a \"b\"'\n",
+        "\n",
+        "<div><p>é</p></div>",
+        "(https://x.org/a_(b)).\n",
+        "}\n",
+        "  0xFF_u8 `c`",
+        "e\u{301}\u{1f469}\u{200d}\u{1f4bb}kebab-case\r\n",
+        "end\n",
+    ];
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn plain_results_are_forward_ranges_on_grapheme_bounds(
+            pieces in proptest::collection::vec(0..PIECES.len(), 1..6),
+            at in proptest::prelude::any::<proptest::sample::Index>(),
+            len in 0..6_usize,
+            around in proptest::prelude::any::<bool>(),
+            select in proptest::prelude::any::<bool>(),
+        ) {
+            let source: String = pieces.iter().map(|&n| PIECES[n]).collect();
+            let rope = Rope::from_str(&source);
+            let t = rope.slice(..);
+            let from = at.index(t.len_chars() + 1);
+            let range = Range::new(from, (from + len).min(t.len_chars()));
+            let mode = if select { Mode::Select } else { Mode::Normal };
+            for object in [
+                Object::AnyQuote,
+                Object::Indentation,
+                Object::Subword,
+                Object::Number,
+                Object::Url,
+                Object::Tag,
+            ] {
+                if let Some((start, end)) = plain(t, range, object, around, 4) {
+                    proptest::prop_assert!(start <= end && end <= t.len_chars(), "{object:?}");
+                    let result = fit(t, snap_out(t, Range::new(start, end), mode), mode);
+                    proptest::prop_assert!(result.anchor <= result.head, "{object:?}");
+                    proptest::prop_assert!(
+                        glyph_core::grapheme::is_grapheme_boundary(t, result.from())
+                            && glyph_core::grapheme::is_grapheme_boundary(t, result.to()),
+                        "{object:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

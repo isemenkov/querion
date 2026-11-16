@@ -1145,6 +1145,14 @@ shrink follow the same rule.
 | `(` `)`, `[` `]`, `{` `}`, `<` `>` | The pair around the range, nested pairs of the same kind counted; a cursor on one of its brackets takes that bracket's pair | Between the brackets / with them |
 | `"` `'` `` ` `` | The quotes around the range on its line: the nearest before its start and the nearest after its end; a cursor on a quote pairs it with the next one when an even number of quotes come before it on the line, else with the one before; no escapes | Between the quotes / with them |
 | `m` | The nearest enclosing `()`, `[]` or `{}` pair | As the pairs |
+| `k` | Key of a pair or left side of an assignment: `let`, `=` and compound assignments, `const` / `static`, struct field initializers and declarations (Rust), pairs (JSON, TOML) | The key / up to the start of the value (`x: u8 = `) |
+| `v` | Value of the same | The value / with the `,` or `;` right after it |
+| `q` | The smallest `"`, `'` or `` ` `` pair around the range, by the quote rules above | Between the quotes / with them |
+| `i` | Indentation block: the lines around the range's lines indented at least as deep as the least indented of them (tabs by tab width), blank lines inside included; a range of blank lines alone takes the deeper indent of the nearest lines with content above and below | Those lines with their breaks, without blank lines at either end / plus the less indented line before (the header) and the line after when it starts with `}` `)` `]` or the word `end` |
+| `s` | Subword at the cursor: letters and digits split where digits start or end, before a capital after a lowercase letter, before the last capital of a run followed by a lowercase one (`HTTP` `Server`); on a `_` or `-` the part after it, else before | The part / with one `_` or `-` after it, else before it, when a part is on its other side |
+| `n` | Number literal on the line: decimal with fraction and exponent, `0x` / `0o` / `0b`, `_` between digits; not inside a word (`x1`) | Without sign and suffix / with a `-` or `+` before it that is not a binary operator (`a-1`) and the identifier after it (`u8`, `f64`, `n`) |
+| `u` | URL on the line: `scheme://` and the characters up to whitespace, a quote, `<`, `>` or an unbalanced closing bracket, without a trailing `.` `,` `;` `:` `!` `?` | The URL / the same |
+| `x` | HTML/XML element around the range, by the [surround](#surround) tag scan | Between its tags / with them |
 
 - Syntax objects (`f` `t` `a` `c`) come from the grammar's
   `textobjects.scm` ([syntax.md](syntax.md#text-objects-and-indentation));
@@ -1153,7 +1161,13 @@ shrink follow the same rule.
   two arguments selects the object enclosing the list. Their errors are
   the expand ones.
 - Plain objects need no tree and work in every file, inside strings and
-  comments too.
+  comments too. Since change
+  [128](../plans/changes/128-more-text-objects.md) `q`, `x` and the
+  inside of `i` on a range (not a cursor) equal to their result take
+  the enclosing one, so repeating grows; around `i` grows by itself.
+  The scans of `i`, `s`, `n` and `u` live in `glyph_editor::object_scan`;
+  `n` and `u` read at most `WHOLE_FILE_LIMIT` bytes of the line either
+  way.
 
 ### Surround
 

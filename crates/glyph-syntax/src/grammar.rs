@@ -226,6 +226,10 @@ mod tests {
             "parameter.inside",
             "comment.inside",
             "comment.around",
+            "key.inside",
+            "key.around",
+            "value.inside",
+            "value.around",
         ];
         for grammar in GRAMMARS {
             let names = |kind| grammar.query(kind).map_or(&[][..], Query::capture_names);

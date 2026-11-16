@@ -233,7 +233,7 @@ pub(crate) fn indent_width(text: RopeSlice<'_>, line: usize, tab_width: usize) -
 
 /// Whether `line` starts, after its indentation, with a closing bracket
 /// or the word `end`.
-fn closes(text: RopeSlice<'_>, line: usize) -> bool {
+pub(crate) fn closes(text: RopeSlice<'_>, line: usize) -> bool {
     let mut chars = text
         .line(line)
         .chars()

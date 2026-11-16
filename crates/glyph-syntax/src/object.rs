@@ -14,6 +14,8 @@ pub enum TextObject {
     Type,
     Argument,
     Comment,
+    Key,
+    Value,
 }
 
 impl TextObject {
@@ -24,13 +26,24 @@ impl TextObject {
             Self::Type => "type",
             Self::Argument => "argument",
             Self::Comment => "comment",
+            Self::Key => "key",
+            Self::Value => "value",
         }
     }
 
     const fn capture(self) -> &'static str {
         match self {
             Self::Argument => "parameter",
-            Self::Function | Self::Type | Self::Comment => self.name(),
+            Self::Function | Self::Type | Self::Comment | Self::Key | Self::Value => self.name(),
+        }
+    }
+
+    /// The object whose inside node the around range of this one needs.
+    const fn partner(self) -> Option<Self> {
+        match self {
+            Self::Key => Some(Self::Value),
+            Self::Value => Some(Self::Key),
+            Self::Function | Self::Type | Self::Argument | Self::Comment => None,
         }
     }
 }
@@ -100,7 +113,10 @@ fn named_parent(node: Node<'_>) -> Option<Node<'_>> {
 /// its brackets without the whitespace at either end. An argument's
 /// around range adds the comma and the whitespace after it, or before it
 /// for the last argument. Line comments on adjacent lines, each alone on
-/// its line, are one comment. `None` without a tree or a match.
+/// its line, are one comment. A key's around range runs up to its value
+/// and a value's adds the `,` or `;` after it, so for them the around
+/// range need not contain `bytes`; the match is chosen by the pair or
+/// assignment around both. `None` without a tree or a match.
 #[must_use]
 pub fn text_object(
     syntax: &Syntax,
@@ -114,6 +130,9 @@ pub fn text_object(
     let capture = object.capture();
     let inside_index = query.capture_index_for_name(&format!("{capture}.inside"));
     let around_index = query.capture_index_for_name(&format!("{capture}.around"));
+    let partner_index = object
+        .partner()
+        .and_then(|partner| query.capture_index_for_name(&format!("{}.inside", partner.capture())));
     let start = tree
         .tree
         .root_node()
@@ -131,16 +150,17 @@ pub fn text_object(
     while let Some(node) = at {
         let mut matches = cursor.matches(query, node, source);
         while let Some(found) = matches.next() {
-            let mut inside = None;
-            let mut outer = None;
+            let mut nodes = Captured::default();
             for capture in found.captures() {
                 if Some(capture.index) == inside_index {
-                    inside = Some(capture.node);
+                    nodes.inside = Some(capture.node);
                 } else if Some(capture.index) == around_index {
-                    outer = Some(capture.node);
+                    nodes.outer = Some(capture.node);
+                } else if Some(capture.index) == partner_index {
+                    nodes.partner = Some(capture.node);
                 }
             }
-            let Some((outer, result)) = candidate(text, object, around, inside, outer) else {
+            let Some((outer, result)) = candidate(text, object, around, &nodes) else {
                 continue;
             };
             let contains = outer.start <= bytes.start && outer.end >= bytes.end;
@@ -158,15 +178,27 @@ pub fn text_object(
     best.and_then(|(_, result)| result)
 }
 
-/// The around range of one match and the range it selects, `None` for
-/// inside when the match has no inside capture.
+/// The nodes one match captured for an object.
+#[derive(Default)]
+struct Captured<'tree> {
+    inside: Option<Node<'tree>>,
+    outer: Option<Node<'tree>>,
+    partner: Option<Node<'tree>>,
+}
+
+/// The range that decides between matches and the range one match
+/// selects, `None` for inside when the match has no inside capture.
 fn candidate(
     text: &Rope,
     object: TextObject,
     around: bool,
-    inside: Option<Node<'_>>,
-    outer: Option<Node<'_>>,
+    nodes: &Captured<'_>,
 ) -> Option<(Range<usize>, Option<Range<usize>>)> {
+    let Captured {
+        inside,
+        outer,
+        partner,
+    } = *nodes;
     match object {
         TextObject::Argument => {
             let node = inside.filter(|node| !node.is_extra())?;
@@ -190,6 +222,31 @@ fn candidate(
                 inside.map(|inside| between_brackets(text, inside))
             };
             Some((outer, result))
+        }
+        TextObject::Key => {
+            let key = inside?;
+            let pair = outer.map_or_else(|| key.byte_range(), |outer| outer.byte_range());
+            let result = match partner {
+                Some(value) if around && value.start_byte() >= key.end_byte() => {
+                    key.start_byte()..value.start_byte()
+                }
+                _ => key.byte_range(),
+            };
+            Some((pair, Some(result)))
+        }
+        TextObject::Value => {
+            let value = inside?;
+            let pair = outer.map_or_else(|| value.byte_range(), |outer| outer.byte_range());
+            let result = if around {
+                let end = next_token(value)
+                    .or_else(|| outer.and_then(next_token))
+                    .filter(|token| matches!(token.kind(), "," | ";"))
+                    .map_or(value.end_byte(), |token| token.end_byte());
+                value.start_byte()..end
+            } else {
+                value.byte_range()
+            };
+            Some((pair, Some(result)))
         }
     }
 }
@@ -647,9 +704,117 @@ mod tests {
             TextObject::Type,
             TextObject::Argument,
             TextObject::Comment,
+            TextObject::Key,
+            TextObject::Value,
         ]
         .map(TextObject::name);
-        assert_eq!(names, ["function", "type", "argument", "comment"]);
+        assert_eq!(
+            names,
+            ["function", "type", "argument", "comment", "key", "value"]
+        );
+    }
+
+    #[test]
+    fn rust_keys_and_values() {
+        use TextObject::{Key, Value};
+        let body = |marked: &str, which, around| {
+            rust(&format!("fn f() {{ {marked} }}\n"), which, around).map(|s| {
+                s.trim_start_matches("fn f() { ")
+                    .trim_end_matches(" }\n")
+                    .to_owned()
+            })
+        };
+        assert_eq!(
+            body("let ^x: u8 = 1;", Key, false),
+            Some("let [x]: u8 = 1;".to_owned())
+        );
+        assert_eq!(
+            body("let x: u8 = ^1;", Key, true),
+            Some("let [x: u8 = ]1;".to_owned())
+        );
+        assert_eq!(
+            body("let ^x = a + 1;", Value, false),
+            Some("let x = [a + 1];".to_owned())
+        );
+        assert_eq!(
+            body("let x = ^a + 1;", Value, true),
+            Some("let x = [a + 1;]".to_owned())
+        );
+        assert_eq!(body("a.b ^= 2;", Key, true), Some("[a.b = ]2;".to_owned()));
+        assert_eq!(body("a ^+= 2;", Value, true), Some("a += [2;]".to_owned()));
+        assert_eq!(
+            body("let a = { let ^b = 1; b };", Key, false),
+            Some("let a = { let [b] = 1; b };".to_owned())
+        );
+        assert_eq!(
+            body("let a = { let b = 1; ^b };", Key, false),
+            Some("let [a] = { let b = 1; b };".to_owned())
+        );
+        assert_eq!(
+            body("S { a: 1, ^b: 2 }", Value, true),
+            Some("S { a: 1, b: [2] }".to_owned())
+        );
+        assert_eq!(
+            body("S { ^a: 1, b: 2 }", Value, true),
+            Some("S { a: [1,] b: 2 }".to_owned())
+        );
+        assert_eq!(body("g(^x);", Key, false), None);
+        assert_eq!(
+            rust("const ^N: usize = 4;\n", Value, false),
+            Some("const N: usize = [4];\n".to_owned())
+        );
+        assert_eq!(
+            rust("static S: &str = ^\"a\";\n", Key, false),
+            Some("static [S]: &str = \"a\";\n".to_owned())
+        );
+        assert_eq!(
+            rust("struct S { ^a: u8, b: u16 }\n", Value, true),
+            Some("struct S { a: [u8,] b: u16 }\n".to_owned())
+        );
+        assert_eq!(
+            rust("struct S { a: u8, b: ^u16 }\n", Key, true),
+            Some("struct S { a: u8, [b: ]u16 }\n".to_owned())
+        );
+    }
+
+    #[test]
+    fn json_and_toml_keys_and_values() {
+        use TextObject::{Key, Value};
+        let json = |marked, which, around| object(Grammar::Json, marked, which, around);
+        assert_eq!(
+            json("{\"a\": ^1, \"b\": 2}", Key, false),
+            Some("{[\"a\"]: 1, \"b\": 2}".to_owned())
+        );
+        assert_eq!(
+            json("{\"a\": 1, ^\"b\": 2}", Key, true),
+            Some("{\"a\": 1, [\"b\": ]2}".to_owned())
+        );
+        assert_eq!(
+            json("{\"a\": ^1, \"b\": 2}", Value, true),
+            Some("{\"a\": [1,] \"b\": 2}".to_owned())
+        );
+        assert_eq!(
+            json("{\"a\": {\"b\": ^[1]}}", Value, false),
+            Some("{\"a\": {\"b\": [[1]]}}".to_owned())
+        );
+        assert_eq!(json("[^1]", Key, false), None);
+        let toml = |marked, which, around| object(Grammar::Toml, marked, which, around);
+        assert_eq!(
+            toml("a.b = ^1\n", Key, false),
+            Some("[a.b] = 1\n".to_owned())
+        );
+        assert_eq!(
+            toml("^a = 1\nb = 2\n", Value, true),
+            Some("a = [1]\nb = 2\n".to_owned())
+        );
+        assert_eq!(
+            toml("t = { ^a = 1, b = 2 }\n", Value, true),
+            Some("t = { a = [1,] b = 2 }\n".to_owned())
+        );
+        assert_eq!(
+            toml("t = { a = 1, b = ^2 }\n", Key, true),
+            Some("t = { a = 1, [b = ]2 }\n".to_owned())
+        );
     }
 
     const ITEMS: [&str; 8] = [
@@ -657,7 +822,7 @@ mod tests {
         "struct S { a: u8, b: String }\n",
         "// é comment\n// more\n",
         "impl S { fn new() -> Self { Self { a: 0, b: String::new() } } }\n",
-        "fn g() { let h = |x: u8| x * 2; h(3); }\n",
+        "fn g() { let h = |x: u8| x * 2; h(3); x += 1; }\n",
         "enum E { A, B(u8, char) }\n",
         "fn k() { println!(\"{}\", [1, 2, 3].len()); }\n",
         "/* block é */\n",
@@ -685,11 +850,20 @@ mod tests {
             if let Some(less) = shrink(&syntax, bytes.clone()) {
                 prop_assert!(less.start >= bytes.start && less.end <= bytes.end && less != bytes);
             }
-            for which in [TextObject::Function, TextObject::Type, TextObject::Argument, TextObject::Comment] {
+            for which in [
+                TextObject::Function,
+                TextObject::Type,
+                TextObject::Argument,
+                TextObject::Comment,
+                TextObject::Key,
+                TextObject::Value,
+            ] {
                 let outer = text_object(&syntax, &text, which, true, bytes.clone());
                 let inner = text_object(&syntax, &text, which, false, bytes.clone());
                 if let Some(outer) = &outer {
-                    prop_assert!(outer.start <= bytes.start && outer.end >= bytes.end, "{which:?}");
+                    if which.partner().is_none() {
+                        prop_assert!(outer.start <= bytes.start && outer.end >= bytes.end, "{which:?}");
+                    }
                     prop_assert!(source.is_char_boundary(outer.start) && source.is_char_boundary(outer.end));
                 }
                 if let (Some(outer), Some(inner)) = (outer, inner) {

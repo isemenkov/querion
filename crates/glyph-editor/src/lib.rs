@@ -38,6 +38,7 @@ mod motion;
 mod mouse;
 pub mod navigate;
 mod object;
+mod object_scan;
 mod pairs;
 pub mod panel;
 mod panels;

@@ -4,6 +4,22 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.10] - 2026-11-16 (untagged)
+
+### Added
+
+- More text objects after `m i` / `m a`: `i` indentation block (around
+  adds the header line and a closing `}` or `end` line), `q` the nearest
+  quote pair of any kind, `s` subword (a part of `camelCase`,
+  `snake_case` or `kebab-case`; around keeps one `_` or `-`), `n`
+  number literal (around adds the sign and type suffix), `u` URL, `x`
+  HTML/XML element. Repeating `i`, `q` or `x` on its result selects the
+  enclosing one.
+- Syntax objects `k` and `v`: the key and value of a pair, assignment,
+  `let`, `const` / `static`, struct field or field initializer (Rust)
+  and of JSON and TOML pairs. Around takes the key up to the value, or
+  the value with the `,` or `;` after it.
+
 ## [0.7.9] - 2026-11-16 (untagged)
 
 ### Added

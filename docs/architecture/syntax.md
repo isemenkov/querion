@@ -135,13 +135,24 @@ ranges in and out, the editor converts to chars
   named child inside `bytes` of the smallest named node covering them.
   Anonymous nodes (`(`, `,`) are never returned.
 - `text_object(syntax, text, object, around, bytes)` with `TextObject {
-  Function, Type, Argument, Comment }` runs `textobjects.scm` on each
+  Function, Type, Argument, Comment, Key, Value }` runs `textobjects.scm` on each
   ancestor of the node at `bytes` (`QueryCursor::set_max_start_depth(0)`,
   so only patterns rooted at that ancestor match) and takes, of the
   matches whose around range contains `bytes`, the smallest. Captures:
   `@function.inside` / `.around`, `@type.inside` / `.around`,
-  `@parameter.inside` (the argument object) and `@comment.inside` /
-  `.around`; a test checks no other name is used.
+  `@parameter.inside` (the argument object), `@comment.inside` /
+  `.around` and `@key.inside` / `@value.inside` with `@key.around` /
+  `@value.around` on the pair or assignment around both; a test checks
+  no other name is used.
+  - Key and value (change
+    [128](../plans/changes/128-more-text-objects.md)): each pattern
+    captures both, and the pair node decides between matches, so a
+    cursor on the value finds its key and the innermost assignment
+    wins. Around is computed: the key up to the value's start, the
+    value with a `,` or `;` right after it (its own next token, else
+    the pair's). Queries: Rust `let`, assignments and compound
+    assignments, `const` / `static`, field initializers and field
+    declarations (name / type); JSON and TOML pairs.
   - An inside node with brackets (a block, a field list) gives the text
     between them without the whitespace at either end; `inside` of a
     match without an inside capture (`struct S;`) is `None`.

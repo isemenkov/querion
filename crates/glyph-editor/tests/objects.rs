@@ -191,8 +191,20 @@ fn missing_and_unknown_objects() {
         EditorError::NoTextObject("function")
     );
     assert_eq!(
-        error("/a/main.rs", "struct #[S|]#;\n", "m i x"),
-        EditorError::UnknownTextObject('x')
+        error("/a/main.rs", "struct #[S|]#;\n", "m i z"),
+        EditorError::UnknownTextObject('z')
+    );
+    assert_eq!(
+        error("/a/main.rs", "fn f() { g(#[x|]#); }\n", "m i k"),
+        EditorError::NoTextObject("key")
+    );
+    assert_eq!(
+        error("/a/notes.txt", "#[a|]# b", "m i n"),
+        EditorError::NoTextObject("number")
+    );
+    assert_eq!(
+        error("/a/notes.txt", "#[a|]# b", "m a x"),
+        EditorError::NoTextObject("tag pair")
     );
     assert_eq!(
         error("/a/notes.txt", "(#[a|]#", "m i ("),
@@ -277,6 +289,90 @@ fn plain_objects_in_select_mode() {
         "fn f() {\n    g(#[a|]#, b);\n}\n",
         "m a a",
         "fn f() {\n    g(#[a, |]#b);\n}\n",
+        S,
+    );
+}
+
+#[test]
+fn keys_and_values() {
+    rust(
+        "fn f() {\n    let x = #[a|]# + 1;\n}\n",
+        "m i k",
+        "fn f() {\n    let #[x|]# = a + 1;\n}\n",
+    );
+    rust(
+        "fn f() {\n    let #[x|]# = a + 1;\n}\n",
+        "m a v",
+        "fn f() {\n    let x = #[a + 1;|]#\n}\n",
+    );
+    rust(
+        "fn f() {\n    let #[x|]# = a + 1;\n}\n",
+        "m a k",
+        "fn f() {\n    let #[x = |]#a + 1;\n}\n",
+    );
+    check_in(
+        "/a/data.json",
+        N,
+        "{\"a\": #[1|]#}",
+        "m i k",
+        "{#[\"a\"|]#: 1}",
+        N,
+    );
+}
+
+#[test]
+fn new_plain_objects() {
+    plain(
+        "a:\n    #[b|]#\n    c\nd\n",
+        "m i i",
+        "a:\n#[    b\n    c\n|]#d\n",
+    );
+    plain(
+        "a {\n    #[b|]#\n}\nd\n",
+        "m a i",
+        "#[a {\n    b\n}\n|]#d\n",
+    );
+    plain("f(\"x 'a#[b|]#'\")", "m i q", "f(\"x '#[ab|]#'\")");
+    plain("f(\"x 'a#[b|]#'\")", "m i q m i q", "f(\"#[x 'ab'|]#\")");
+    plain("let fooB#[a|]#r = 1", "m i s", "let foo#[Bar|]# = 1");
+    plain("foo_b#[a|]#r_baz", "m a s", "foo_#[bar_|]#baz");
+    plain("x = -1.#[5|]#e3;", "m a n", "x = #[-1.5e3|]#;");
+    plain("x = 0x#[F|]#F_u8;", "m i n", "x = #[0xFF|]#_u8;");
+    plain(
+        "see (https://x.#[o|]#rg/a).",
+        "m i u",
+        "see (#[https://x.org/a|]#).",
+    );
+    plain("<a><b>#[x|]#y</b></a>", "m i x", "<a><b>#[xy|]#</b></a>");
+    plain(
+        "<a><b>#[x|]#y</b></a>",
+        "m i x m i x",
+        "<a>#[<b>xy</b>|]#</a>",
+    );
+    plain("<a><b>#[x|]#y</b></a>", "m a x", "<a>#[<b>xy</b>|]#</a>");
+    plain(
+        "<a><b>#[x|]#y</b></a>",
+        "m a x m a x",
+        "#[<a><b>xy</b></a>|]#",
+    );
+}
+
+#[test]
+fn new_plain_objects_in_select_mode() {
+    check_in(
+        "/a/notes.txt",
+        N,
+        "let fooB#[a|]#r = 1",
+        "v m i s",
+        "let foo#[Bar|]# = 1",
+        S,
+    );
+    check_in(
+        "/a/notes.txt",
+        S,
+        "x = #[4|]#2;",
+        "m i n",
+        "x = #[42|]#;",
         S,
     );
 }

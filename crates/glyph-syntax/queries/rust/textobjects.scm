@@ -17,3 +17,11 @@
 (type_arguments (_) @parameter.inside)
 
 [(line_comment) (block_comment)] @comment.inside @comment.around
+
+(let_declaration pattern: (_) @key.inside value: (_) @value.inside) @key.around @value.around
+(assignment_expression left: (_) @key.inside right: (_) @value.inside) @key.around @value.around
+(compound_assignment_expr left: (_) @key.inside right: (_) @value.inside) @key.around @value.around
+(const_item name: (_) @key.inside value: (_) @value.inside) @key.around @value.around
+(static_item name: (_) @key.inside value: (_) @value.inside) @key.around @value.around
+(field_initializer field: (_) @key.inside value: (_) @value.inside) @key.around @value.around
+(field_declaration name: (_) @key.inside type: (_) @value.inside) @key.around @value.around
