@@ -28,6 +28,7 @@ use crate::indent::IndentUnit;
 use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::jump::{self, Marks, Spot, Where};
 use crate::keymap::Keymap;
+use crate::label::Labels;
 use crate::layout::{Axis, Direction, Layout};
 use crate::locations::Locations;
 use crate::mode::Mode;
@@ -208,8 +209,12 @@ pub struct Editor {
     pub(crate) blocked: RefCell<HashMap<ViewId, crate::code_block::Blocked>>,
     /// How the binary's fonts measure text, raised in generation on
     /// every new one.
-    measure: Option<(Measure, u64)>,
+    pub(crate) measure: Option<(Measure, u64)>,
     pub(crate) dashboard_on_last_close: bool,
+    /// The characters label jumps use, in order of preference.
+    pub(crate) jump_labels: Vec<char>,
+    /// The pair the last label jump was given, for `g w ret`.
+    pub(crate) last_label_pair: Option<(char, char)>,
     /// The motion `repeat_last_motion` runs again, with what it was run
     /// with.
     pub(crate) last_motion: Option<(&'static str, Invocation)>,
@@ -302,6 +307,8 @@ impl Editor {
             measure: None,
             dashboard_on_last_close: true,
             last_motion: None,
+            jump_labels: glyph_config::JUMP_LABELS_DEFAULT.chars().collect(),
+            last_label_pair: None,
             experiments: Experiments::default(),
             theme_name: String::new(),
             theme_names: Vec::new(),
@@ -2202,8 +2209,11 @@ impl Editor {
         }
     }
 
+    /// Drops the keys typed towards a binding and the labels of a label
+    /// jump.
     pub(crate) fn clear_pending(&mut self) {
         self.window.pending.clear();
+        self.window.labels = None;
     }
 
     /// The count and keys typed so far towards a binding.
@@ -2284,6 +2294,7 @@ impl Editor {
             return waiting.hold(Held::Key(press.clone(), now));
         }
         let result = self.dispatch_key(press, now);
+        self.settle_labels();
         self.settle_panels();
         self.settle_dashboard();
         self.settle_popups();
@@ -2326,8 +2337,15 @@ impl Editor {
         }
     }
 
-    fn dispatch_key(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
+    pub(crate) fn dispatch_key(
+        &mut self,
+        press: &KeyPress,
+        now: Instant,
+    ) -> Result<(), EditorError> {
         self.window.message = None;
+        if self.window.labels.as_ref().is_some_and(Labels::is_live) {
+            return self.label_key(press, now);
+        }
         if self.window.picker.is_some() {
             self.close_popups();
             let result = self.picker_key(press, now);

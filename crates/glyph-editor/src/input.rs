@@ -382,7 +382,7 @@ pub(crate) fn count_digit(key: Key) -> Option<usize> {
 /// The character a key gives a command waiting for one: `\n` for `ret`,
 /// `\t` for `tab`, else the first character of its text; none for a key
 /// with `C-` or `A-` or without printable text.
-fn char_argument(press: &KeyPress) -> Option<char> {
+pub(crate) fn char_argument(press: &KeyPress) -> Option<char> {
     if has_command_modifier(press.key) {
         return None;
     }

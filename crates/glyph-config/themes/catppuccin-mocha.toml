@@ -61,6 +61,10 @@ code-block-2 = "#cba6f712"
 code-block-3 = "#94e2d512"
 code-block-4 = "#fab38712"
 code-block-scope = "#7f849c"
+jump-label = "#11111b"
+jump-label-background = "#fab387"
+jump-label-preview = "#9399b2"
+jump-target = "#fab38733"
 
 [syntax]
 attribute = "#f9e2af"

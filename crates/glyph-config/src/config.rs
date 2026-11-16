@@ -4,6 +4,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use toml::de::{DeTable, DeValue};
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::color::Color;
 use crate::error::ConfigError;
@@ -335,6 +336,50 @@ impl TryFrom<i64> for ScrollLines {
     }
 }
 
+/// The characters label jumps use by default, in order of preference.
+pub const JUMP_LABELS_DEFAULT: &str = "sfnjklhodweimbuyvrgtaqpcxz";
+
+/// The characters label jumps use, in order of preference: at least two,
+/// each printable, a grapheme on its own and listed once.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct JumpLabels(Vec<char>);
+
+impl JumpLabels {
+    #[must_use]
+    pub fn get(&self) -> &[char] {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for JumpLabels {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, String> {
+        let mut labels: Vec<char> = Vec::new();
+        for c in value.chars() {
+            let shown = c.escape_debug();
+            if c.is_control() || c.is_whitespace() {
+                return Err(format!("`{shown}` is not a printable character"));
+            }
+            if format!("a{c}").graphemes(true).count() != 2 {
+                return Err(format!("`{shown}` is not a character on its own"));
+            }
+            if labels.contains(&c) {
+                return Err(format!("`{shown}` is listed twice"));
+            }
+            labels.push(c);
+        }
+        if labels.len() < 2 {
+            return Err(format!(
+                "needs at least two characters, got {}",
+                labels.len()
+            ));
+        }
+        Ok(Self(labels))
+    }
+}
+
 pub const TRIGGER_LEN_MIN: u8 = 1;
 pub const TRIGGER_LEN_MAX: u8 = 10;
 
@@ -482,6 +527,12 @@ pub struct Colors {
     pub code_block_3: Color,
     pub code_block_4: Color,
     pub code_block_scope: Color,
+    /// A label jump's label text, the cell under it, a label shown before
+    /// the second character, and the pairs it marks.
+    pub jump_label: Color,
+    pub jump_label_background: Color,
+    pub jump_label_preview: Color,
+    pub jump_target: Color,
 }
 
 impl Default for Colors {
@@ -547,6 +598,10 @@ impl Default for Colors {
             code_block_3: Color::rgba(0x94, 0xe2, 0xd5, 0x12),
             code_block_4: Color::rgba(0xfa, 0xb3, 0x87, 0x12),
             code_block_scope: Color::rgb(0x7f, 0x84, 0x9c),
+            jump_label: Color::rgb(0x11, 0x11, 0x1b),
+            jump_label_background: Color::rgb(0xfa, 0xb3, 0x87),
+            jump_label_preview: Color::rgb(0x93, 0x99, 0xb2),
+            jump_target: Color::rgba(0xfa, 0xb3, 0x87, 0x33),
         }
     }
 }
@@ -577,6 +632,8 @@ pub struct Config {
     pub mouse: bool,
     /// Lines one wheel notch scrolls.
     pub scroll_lines: u8,
+    /// The characters label jumps use, in order of preference.
+    pub jump_labels: Vec<char>,
     /// Whether typing in insert mode asks the language server for
     /// completions by itself.
     pub auto_completion: bool,
@@ -623,6 +680,7 @@ impl Config {
             code_blocks: true,
             mouse: true,
             scroll_lines: 3,
+            jump_labels: JUMP_LABELS_DEFAULT.chars().collect(),
             auto_completion: true,
             completion_trigger_len: 2,
             completion_delay: 250,
@@ -663,6 +721,7 @@ pub struct UserConfig {
     pub code_blocks: Option<bool>,
     pub mouse: Option<bool>,
     pub scroll_lines: Option<ScrollLines>,
+    pub jump_labels: Option<JumpLabels>,
     pub auto_completion: Option<bool>,
     pub completion_trigger_len: Option<TriggerLen>,
     pub completion_delay: Option<CompletionDelay>,
@@ -745,6 +804,10 @@ pub struct UserColors {
     pub code_block_3: Option<Color>,
     pub code_block_4: Option<Color>,
     pub code_block_scope: Option<Color>,
+    pub jump_label: Option<Color>,
+    pub jump_label_background: Option<Color>,
+    pub jump_label_preview: Option<Color>,
+    pub jump_target: Option<Color>,
 }
 
 impl UserColors {
@@ -825,6 +888,12 @@ impl UserColors {
             code_block_3: self.code_block_3.unwrap_or(below.code_block_3),
             code_block_4: self.code_block_4.unwrap_or(below.code_block_4),
             code_block_scope: self.code_block_scope.unwrap_or(below.code_block_scope),
+            jump_label: self.jump_label.unwrap_or(below.jump_label),
+            jump_label_background: self
+                .jump_label_background
+                .unwrap_or(below.jump_label_background),
+            jump_label_preview: self.jump_label_preview.unwrap_or(below.jump_label_preview),
+            jump_target: self.jump_target.unwrap_or(below.jump_target),
         }
     }
 }
@@ -873,6 +942,10 @@ impl UserConfig {
             scroll_lines: self
                 .scroll_lines
                 .map_or(below.scroll_lines, ScrollLines::get),
+            jump_labels: self
+                .jump_labels
+                .as_ref()
+                .map_or_else(|| below.jump_labels.clone(), |labels| labels.get().to_vec()),
             auto_completion: self.auto_completion.unwrap_or(below.auto_completion),
             completion_trigger_len: self
                 .completion_trigger_len
@@ -966,8 +1039,8 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `mouse`, `scroll-lines`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `mouse`, `scroll-lines`, `jump-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {
@@ -1561,6 +1634,54 @@ mod tests {
             );
         }
         assert!(parse("[panels]\nsize = 3\n").is_err());
+    }
+
+    #[test]
+    fn jump_labels_take_unique_printable_characters() {
+        assert_eq!(
+            Config::defaults().jump_labels,
+            "sfnjklhodweimbuyvrgtaqpcxz".chars().collect::<Vec<_>>()
+        );
+        let labels = parse("jump-labels = \"aoeuidhtns\"\n")
+            .map(|user| user.apply(&Config::defaults()).jump_labels);
+        assert_eq!(labels, Ok("aoeuidhtns".chars().collect()));
+        let labels = parse("jump-labels = \"\u{436}\u{4e2d}\"\n")
+            .map(|user| user.apply(&Config::defaults()).jump_labels);
+        assert_eq!(labels, Ok(vec!['\u{436}', '\u{4e2d}']));
+        for (value, error) in [
+            ("asdfa", "`a` is listed twice"),
+            ("", "needs at least two characters, got 0"),
+            ("a", "needs at least two characters, got 1"),
+            ("a b", "` ` is not a printable character"),
+            ("a\\tb", "`\\t` is not a printable character"),
+            ("ae\\u0301", "`\\u{301}` is not a character on its own"),
+        ] {
+            assert_eq!(
+                parse(&format!("jump-labels = \"{value}\"\n")),
+                Err(format!("{FILE}:1: jump-labels: {error}")),
+                "{value}"
+            );
+        }
+        assert_eq!(
+            parse("jump-labels = 3\n"),
+            Err(format!(
+                "{FILE}:1: jump-labels: invalid type: integer `3`, expected a string"
+            ))
+        );
+    }
+
+    #[test]
+    fn jump_colors_take_colors_overrides() {
+        let user = parse("[colors]\njump-label = \"#ffffff\"\njump-target = \"#10203040\"\n");
+        let colors = user.map(|user| user.apply(&Config::defaults()).colors);
+        assert_eq!(
+            colors,
+            Ok(Colors {
+                jump_label: Color::rgb(0xff, 0xff, 0xff),
+                jump_target: Color::rgba(0x10, 0x20, 0x30, 0x40),
+                ..Colors::default()
+            })
+        );
     }
 
     #[test]

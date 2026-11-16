@@ -66,6 +66,12 @@ pub struct Theme {
     /// the cursor's block.
     pub code_blocks: [Rgba; 4],
     pub code_block_scope: Rgba,
+    /// A label jump's label text, the cell under it, a label shown before
+    /// the second character, and the pairs it marks.
+    pub jump_label: Rgba,
+    pub jump_label_background: Rgba,
+    pub jump_label_preview: Rgba,
+    pub jump_target: Rgba,
     /// Highlight names such as `function.method` to text colors.
     pub syntax: BTreeMap<String, Rgba>,
 }
@@ -186,6 +192,10 @@ impl Default for Theme {
                 Rgba::new(0xfa, 0xb3, 0x87, 0x12),
             ],
             code_block_scope: Rgba::rgb(0x7f, 0x84, 0x9c),
+            jump_label: Rgba::rgb(0x11, 0x11, 0x1b),
+            jump_label_background: Rgba::rgb(0xfa, 0xb3, 0x87),
+            jump_label_preview: Rgba::rgb(0x93, 0x99, 0xb2),
+            jump_target: Rgba::new(0xfa, 0xb3, 0x87, 0x33),
             syntax: BTreeMap::new(),
         }
     }

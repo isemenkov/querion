@@ -133,6 +133,21 @@ text: line and virtual rows, selections, search hits, inline changes'
 words, conflict badges, diagnostics, cursors and the input method's
 caret area; current-line, virtual-row and side backgrounds stay full
 width and the gutter does not move. Text stays clipped to its area.
+Since change [126](../plans/changes/126-label-jump.md) a pane draws the
+marks of a [label jump](editing-model.md#label-jump) from
+`Editor::jump_marks(view)`: each pair as `jump-target` quads under the
+text (over the selections), and each label on the cell after its pair
+(over the third grapheme, or the empty cell after the line end), so the
+typed pair stays readable. The grapheme it covers keeps its place in
+the shaped row but is drawn clear (a transparent color span, the row's
+syntax spans cut around it), so its width stays and nothing moves; a
+wide grapheme or a tab is covered at its full width. A live label is a
+`jump-label-background` quad pushed after the selections and cursors'
+row quads and the label character in `jump-label`; a preview label has
+no quad and is drawn in `jump-label-preview`. Each label character is a
+line of its own that `lines` pushes after the pane's rows, drawn as a
+one-line `TextRun` after the text's run, cut to the text area and
+shifted by `left` like the rest.
 Since change 039 a pane has a `focused` flag; an unfocused pane draws
 text, highlights, hits, diagnostics and selections, but no current
 line, and every cursor as a block in `secondary-cursor` that does not
@@ -789,7 +804,10 @@ log's lane colors and badge fills (`git_lanes`, `git_head`,
 `git_branch`, `git_remote`, `git_tag`, change 059), the diff signs
 (`diff_added`, `diff_changed`, `diff_deleted`, `Theme::diff`, change
 061), the code block tints by depth and the cursor block's rule
-(`code_blocks`, `code_block_scope`, change 132), and
+(`code_blocks`, `code_block_scope`, change 132), the label jump's
+label text, cell, preview and pairs (`jump_label`,
+`jump_label_background`, `jump_label_preview`, `jump_target`, change
+126), and
 `syntax`, highlight
 names to text colors. `Theme::syntax_color(name)` takes the longest
 dotted prefix the table has (`function.method`, else `function`);

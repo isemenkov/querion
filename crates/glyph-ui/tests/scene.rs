@@ -2098,3 +2098,66 @@ fn nothing_is_tinted_with_code_blocks_off_or_on_the_dashboard() {
     let mut dashboard = Case::dashboard(common::SIZE, &["/w/a"]).code_blocks();
     assert!(!tinted(&mut dashboard));
 }
+
+fn jump_quads(scene: &glyph_render::Scene, color: Rgba) -> Vec<glyph_render::Rect> {
+    scene.layers[1]
+        .under
+        .iter()
+        .filter(|quad| quad.color == color)
+        .map(|quad| quad.rect)
+        .collect()
+}
+
+fn jump_runs(scene: &glyph_render::Scene, color: Rgba) -> Vec<(f32, f32)> {
+    scene.layers[1]
+        .text
+        .iter()
+        .filter(|run| run.color == color && run.lines.len() == 1)
+        .map(|run| run.origin)
+        .collect()
+}
+
+#[test]
+fn labels_sit_on_the_cell_after_their_pair() {
+    let theme = Theme::default();
+    let mut case = Case::new("x ab ab ab ab ab\n", None).keys("g w a b");
+    let scene = case.scene(true);
+    let targets = jump_quads(&scene, theme.jump_target);
+    let cells = jump_quads(&scene, theme.jump_label_background);
+    let runs = jump_runs(&scene, theme.jump_label);
+    assert_eq!(targets.len(), 5);
+    assert_eq!(cells.len(), 5);
+    assert_eq!(runs.len(), 5);
+    for ((target, cell), run) in targets.iter().zip(&cells).zip(&runs) {
+        assert!(
+            (target.x + target.width - cell.x).abs() < 0.01,
+            "{target:?} {cell:?}"
+        );
+        assert!((cell.y - target.y).abs() < 0.01);
+        assert!((run.0 - cell.x).abs() < 0.01 && (run.1 - cell.y).abs() < 0.01);
+    }
+    assert_eq!(jump_runs(&scene, theme.jump_label_preview), []);
+}
+
+#[test]
+fn preview_labels_are_dimmed_without_a_cell() {
+    let theme = Theme::default();
+    let mut case = Case::new("x ab ab ab ab ab ac\n", None).keys("g w a");
+    let scene = case.scene(true);
+    assert_eq!(jump_quads(&scene, theme.jump_target).len(), 6);
+    assert_eq!(jump_quads(&scene, theme.jump_label_background), []);
+    assert_eq!(jump_runs(&scene, theme.jump_label_preview).len(), 5);
+}
+
+#[test]
+fn views_without_targets_draw_no_labels() {
+    let theme = Theme::default();
+    let mut case = Case::new("x ab ab ab ab ab\n", None);
+    let scene = case.scene(true);
+    assert_eq!(jump_quads(&scene, theme.jump_target), []);
+    assert_eq!(jump_runs(&scene, theme.jump_label), []);
+    let mut case = case.keys("g w a b esc");
+    let scene = case.scene(true);
+    assert_eq!(jump_quads(&scene, theme.jump_target), []);
+    assert_eq!(jump_quads(&scene, theme.jump_label_background), []);
+}

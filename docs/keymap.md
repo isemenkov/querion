@@ -89,6 +89,7 @@ Not in `keymap.toml`; no binding may start with them.
 | `g y` | `goto_type_definition` | Go to the definition of the type of the symbol under the cursor |
 | `g i` | `goto_implementation` | Go to the implementations of the symbol under the cursor |
 | `g r` | `goto_references` | Pick from the references to the symbol under the cursor |
+| `g w` | `goto_label` | Jump to a place on screen: type its first two characters, then its label |
 
 ### Next and previous (`]` / `[`)
 

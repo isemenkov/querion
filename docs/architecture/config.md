@@ -49,6 +49,7 @@ error.
 | `soft-wrap` | `true`, `false`; `true` draws a line wider than its view on several rows instead of scrolling sideways, `j` / `k` moving by rows (change [125](../plans/changes/125-soft-wrap.md)); `toggle_soft_wrap` (`space w`) flips it until the next reload | `false` |
 | `code-blocks` | `true`, `false`; `true` tints each multi-line block of a document view by its nesting depth and rules the left edge of the cursor's block in the focused view (change [132](../plans/changes/132-code-blocks.md)); `toggle_code_blocks` (`space i`) flips it until the next reload | `true` |
 | `scroll-lines` | integer 1 to 100; lines one wheel notch scrolls (touchpads scroll by their travel, one line per line height) (change 049); a sideways notch or Shift with a vertical one scrolls twice as many cells (change 124) | `3` |
+| `jump-labels` | string of at least two characters, each printable (no space or control character), a grapheme on its own and listed once; the characters a [label jump](editing-model.md#label-jump) labels with, in order of preference, so another keyboard layout can put its home row first (change [126](../plans/changes/126-label-jump.md)). A bad value names the character (`jump-labels: `a` is listed twice`) | `"sfnjklhodweimbuyvrgtaqpcxz"` |
 | `auto-completion` | `true`, `false`; `true` makes typing in insert mode ask the language server for completions by itself: at once after a trigger character of the server, after `completion-delay` without a key once `completion-trigger-len` word chars are before the cursor ([editing-model.md](editing-model.md#popups), change [050](../plans/changes/050-lsp-popups.md)); `C-x` asks either way | `true` |
 | `completion-trigger-len` | integer 1 to 10; word chars before the cursor that start completion (change 050) | `2` |
 | `completion-delay` | integer 0 to 2000; milliseconds without a key before completion asks (change 050) | `250` |
@@ -241,6 +242,10 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `conflict-base-background` | a conflict's base lines (diff3) | overlay 2 `#9399b21a` (10 %) |
 | `code-block-1` … `code-block-4` | the tint of a code block by depth, cycling after the fourth (change [132](../plans/changes/132-code-blocks.md)) | blue `#89b4fa12`, mauve `#cba6f712`, teal `#94e2d512`, peach `#fab38712` (7 %) |
 | `code-block-scope` | the 1 px rule beside the cursor's block in the focused view | overlay1 `#7f849c` |
+| `jump-label` | a [label jump](editing-model.md#label-jump)'s label text (change [126](../plans/changes/126-label-jump.md)) | crust `#11111b` |
+| `jump-label-background` | the cell under a label | peach `#fab387` |
+| `jump-label-preview` | a label shown before the second character, with no cell under it | overlay 2 `#9399b2` |
+| `jump-target` | the background of each pair a label jump marks | peach `#fab38733` (20 %) |
 
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. `glyph_config::Color`

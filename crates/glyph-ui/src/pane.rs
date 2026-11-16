@@ -3,8 +3,8 @@ use std::ops;
 use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::{Range, RopeSlice};
 use glyph_editor::{
-    Conflict, Diagnostic, DiffMark, Document, DocumentId, Editor, Focus, FollowX, LineInfo,
-    LogView, Marker, Mode, Role, RowMap, Stage, Top, View, ViewId, ViewRow, VirtualRow,
+    Conflict, Diagnostic, DiffMark, Document, DocumentId, Editor, Focus, FollowX, JumpMark,
+    LineInfo, LogView, Marker, Mode, Role, RowMap, Stage, Top, View, ViewId, ViewRow, VirtualRow,
     conflicts_in, cursor_position,
 };
 use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
@@ -498,6 +498,7 @@ impl Component for EditorPane {
         }
         let spans = editor.highlights(self.view, screen.lines());
         let markers = markers(editor, view.document(), screen.lines());
+        let labels = shown_labels(&editor.jump_marks(self.view), table.chars());
         let mut next = 0;
         for (n, &row) in screen.rows.iter().enumerate() {
             let line = match row {
@@ -538,11 +539,22 @@ impl Component for EditorPane {
                     let bytes = span.bytes.start.max(from) - from..span.bytes.end.min(to) - from;
                     (!bytes.is_empty()).then_some(ColorSpan { bytes, color })
                 });
-            if let Some(chunk) = span.chunk {
-                lines.push_str_colored(line, &chunk[b0..b1], colors);
+            let row_end = if last {
+                span.content_end
             } else {
-                lines.push_colored(line, content.byte_slice(b0..b1), colors);
+                span.start + end
+            };
+            let hidden = covered(&labels, text, span, (span.start + start, row_end), |at| {
+                content.char_to_byte(at - span.start) - b0
+            });
+            if hidden.is_empty() {
+                push_row(lines, line, span, content, b0..b1, colors);
+            } else {
+                push_row(lines, line, span, content, b0..b1, hide(colors, &hidden));
             }
+        }
+        for &(_, label, _) in &labels {
+            lines.push(0, label.encode_utf8(&mut [0; 4]));
         }
     }
 
@@ -610,15 +622,8 @@ impl Component for EditorPane {
                 rows.underline(item, frame, &mut layer.under);
             }
         }
-        let first = shaped.lines().start;
-        if rows.count > 0 {
-            layer.text.push(TextRun {
-                lines: first..first + rows.count,
-                origin: rows.origin,
-                clip: area,
-                color: frame.theme.foreground,
-            });
-        }
+        let marks = editor.jump_marks(self.view);
+        rows.text(&marks, screen.rows.len(), frame, layer);
         if self.focused && !frame.cursor_visible {
             return;
         }
@@ -685,6 +690,86 @@ impl Component for EditorPane {
             rows.block(pos, frame.cell_width)
         }?;
         clipped(rect, area)
+    }
+}
+
+/// The labels of `marks` at the chars `from..=to`, each with the char
+/// after its pair it is drawn over and whether it is a preview.
+fn shown_labels(marks: &[JumpMark], (from, to): (usize, usize)) -> Vec<(usize, char, bool)> {
+    marks
+        .iter()
+        .filter_map(|mark| Some((mark.range.to(), mark.label?, mark.preview)))
+        .filter(|&(at, _, _)| from <= at && at <= to)
+        .collect()
+}
+
+/// The bytes, by `byte_of` a char, of the graphemes labels cover on the
+/// row holding the chars `from..to` of the line `span`, sorted.
+fn covered(
+    labels: &[(usize, char, bool)],
+    text: RopeSlice<'_>,
+    span: &LineSpan<'_>,
+    (from, to): (usize, usize),
+    byte_of: impl Fn(usize) -> usize,
+) -> Vec<ops::Range<usize>> {
+    let mut out: Vec<ops::Range<usize>> = labels
+        .iter()
+        .filter(|&&(at, _, _)| from <= at && at < to)
+        .map(|&(at, _, _)| {
+            let end = next_grapheme_boundary(text, at).min(span.content_end);
+            byte_of(at)..byte_of(end)
+        })
+        .collect();
+    out.sort_by_key(|bytes| bytes.start);
+    out.dedup();
+    out
+}
+
+/// `colors` with the bytes `hidden` cut out of them and drawn clear, so
+/// a label drawn there is the only text.
+fn hide(colors: impl Iterator<Item = ColorSpan>, hidden: &[ops::Range<usize>]) -> Vec<ColorSpan> {
+    let mut out = Vec::new();
+    for span in colors {
+        let mut at = span.bytes.start;
+        for cut in hidden
+            .iter()
+            .filter(|cut| cut.start < span.bytes.end && cut.end > span.bytes.start)
+        {
+            if cut.start > at {
+                out.push(ColorSpan {
+                    bytes: at..cut.start,
+                    color: span.color,
+                });
+            }
+            at = at.max(cut.end);
+        }
+        if at < span.bytes.end {
+            out.push(ColorSpan {
+                bytes: at..span.bytes.end,
+                color: span.color,
+            });
+        }
+    }
+    out.extend(hidden.iter().map(|cut| ColorSpan {
+        bytes: cut.clone(),
+        color: Rgba::new(0, 0, 0, 0),
+    }));
+    out.sort_by_key(|span| span.bytes.start);
+    out
+}
+
+fn push_row(
+    lines: &mut Lines,
+    line: usize,
+    span: &LineSpan<'_>,
+    content: RopeSlice<'_>,
+    bytes: ops::Range<usize>,
+    colors: impl IntoIterator<Item = ColorSpan>,
+) {
+    if let Some(chunk) = span.chunk {
+        lines.push_str_colored(line, &chunk[bytes], colors);
+    } else {
+        lines.push_colored(line, content.byte_slice(bytes), colors);
     }
 }
 
@@ -1165,6 +1250,52 @@ impl<'a> Rows<'a> {
         let row = self.row_at(pos)?;
         let (x1, x2) = self.block_x(&row, pos, cell);
         Some(self.rect(&row, x1, x2))
+    }
+
+    /// The drawn rows' text, the pairs of a label jump, and each label on
+    /// the cell after its pair, its text the frame's line `base` and on:
+    /// a live one over its own background, a preview one dimmed.
+    fn text(&self, marks: &[JumpMark], base: usize, frame: &Frame<'_>, layer: &mut Layer) {
+        let first = self.shaped.lines().start;
+        if self.count > 0 {
+            layer.text.push(TextRun {
+                lines: first..first + self.count,
+                origin: self.origin,
+                clip: self.clip,
+                color: frame.theme.foreground,
+            });
+        }
+        for mark in marks {
+            self.spans(mark.range, frame.theme.jump_target, frame, &mut layer.under);
+        }
+        let labels = shown_labels(marks, self.visible());
+        for (k, &(at, _, preview)) in labels.iter().enumerate() {
+            let n = base + k;
+            if self.shaped.get(n).is_none() {
+                continue;
+            }
+            let Some(row) = self.row_at(at) else {
+                continue;
+            };
+            let (x1, x2) = self.block_x(&row, at, frame.cell_width);
+            let color = if preview {
+                frame.theme.jump_label_preview
+            } else {
+                push_clipped(
+                    &mut layer.under,
+                    self.rect(&row, x1, x2),
+                    frame.theme.jump_label_background,
+                    self.clip,
+                );
+                frame.theme.jump_label
+            };
+            layer.text.push(TextRun {
+                lines: first + n..first + n + 1,
+                origin: (self.origin.0 + x1, row.y),
+                clip: self.clip,
+                color,
+            });
+        }
     }
 
     /// The widest drawn row.

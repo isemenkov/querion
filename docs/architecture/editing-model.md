@@ -533,7 +533,8 @@ selection }`.
 - **What pushes.** The spot before the move, when the command succeeds
   and the selection changed: `g g`, `G`, `g e`, `:goto`, `n`, `N`, a
   search accepted with `ret` (from where the prompt opened, not its
-  preview), `] d`, `[ d`, `' <c>`, a jump or mark picker row; and every
+  preview), `] d`, `[ d`, `' <c>`, a jump or mark picker row, a
+  [label jump](#label-jump) (in the view it lands in); and every
   other document shown in a view (`:open`, the file and buffer
   pickers, `open_file`, a split showing a document pushes in the new
   view), pushed before `show` replaces the document left, so the entry
@@ -1019,6 +1020,7 @@ key bindings are in the [keymap](#keymap) section.
 | `move_next_long_word_start`, `move_prev_long_word_start`, `move_next_long_word_end` | The same for WORDs, where word and punctuation graphemes are one class (`W` `B` `E`) | WORDs |
 | `find_next_char`, `till_next_char` | Wait for a character ([keymap](#keymap)), then select from the cursor to the next grapheme that is exactly it (`f`), or to the grapheme before it (`t`, not counting one right after the cursor); `ret` finds any line break, `tab` a tab; the search goes past line ends to the text end. No hit: nothing changes | hits |
 | `find_prev_char`, `till_prev_char` | The same backwards (`F`, `T`) | hits |
+| `goto_label` | Wait for two characters, then jump to a visible pair by its label ([label jump](#label-jump)) | |
 | `repeat_last_motion` | Run the last `find_*` / `till_*`, paragraph or `select_textobject_*` again from the present selections with its character and count (Helix); the editor keeps one, set when such a command runs with its character. Nothing before the first. Its errors are the motion's | times |
 | `goto_next_diagnostic`, `goto_prev_diagnostic` | Select the next diagnostic starting after the cursor / the previous one starting before the selection, wrapping; an empty one selects the grapheme at it; without diagnostics the message `no diagnostics` (change [034](../plans/changes/034-lsp-foundation.md)) | diagnostics |
 | `goto_next_paragraph`, `goto_prev_paragraph` | Select to the start of the next paragraph / back to the start of this one (or of the one before on its first grapheme); a paragraph is a run of non-blank lines and the blank lines after it, a blank line one with no content (Helix) | paragraphs |
@@ -1062,6 +1064,63 @@ expand, shrink and the text objects replace the ranges as in normal mode, and su
 `space y/p/P` act on the ranges and return to normal mode first (as
 Helix); `i`, `a`, `o` enter insert mode as from normal; `x`, `%`, the
 selection commands, `u` and `U` stay in select mode.
+
+### Label jump
+
+Change [126](../plans/changes/126-label-jump.md), module
+`glyph_editor::label`, after leap.nvim. `goto_label` (`g w` in normal
+and select mode) reaches a place on screen with two characters and at
+most one label.
+
+- **First character.** It waits as `f` does (status bar `g w`, then
+  `g w <c>`); committed text only, a key without text cancels. `ret` as
+  the first key repeats the last pair (nothing before the first).
+  Otherwise the pairs starting with that character are marked in every
+  view of the window (only the focused one in select mode), each with a
+  **preview** of the label it gets once its second character is typed:
+  labels are given per pair as below, so the preview is the live label.
+- **Targets.** A pair is a one-char grapheme matching the first
+  character followed by a one-char grapheme matching the second, or
+  `ret` for the line's end (the first grapheme is the line's last).
+  Matching is smart case per character: lowercase matches either case,
+  uppercase only itself. Only text rows of the view's visible rows count
+  (`ViewRows::rows_from(top, height)`): virtual rows, rows off screen
+  and, without wrapping, graphemes scrolled off sideways (by the
+  editor's `Measure` against `left` and the text width) are none. A
+  pair overlapping the one before it in its view is skipped (`aa` once
+  in `aaa`), as is the pair at the primary cursor. Only visible lines
+  are read, so documents without whole-file features work; two ASCII
+  chars other than CR LF skip the rope's grapheme walk.
+- **Order and labels.** `assign(targets, origin, labels, safe)` sorts
+  by distance from the primary cursor's screen row and column, the
+  focused view first, then the others by view. The **safe labels** are
+  the `jump-labels` characters with no single-key binding in the mode
+  (a prefix such as `g` counts as bound, as do digits and `"`), read
+  from the live keymap: `r`, `q`, `z` with the default keymap. With
+  one target Glyph jumps to it. When every target but the nearest fits
+  in the safe labels, Glyph **auto-jumps** to the nearest, which gets
+  no label, and labels the rest with safe labels; otherwise every
+  target is labeled from the full set in groups of its length.
+- **Keys while labels are shown.** A label jumps to its target (after
+  an auto-jump from where the cursor was before it, so `C-o` goes back
+  past both); `space` / `backspace` show the next / previous group,
+  wrapping, when there are several; `esc` / `C-c` drop the labels
+  (after an auto-jump the cursor stays there). Any other key drops them
+  too: after an auto-jump it then runs as a command (`d` deletes at the
+  target), else it is dropped. A click or an edit of a document they
+  were found in drops them as well.
+- **Landing.** The target's first grapheme becomes the only range in
+  normal mode; in select mode the primary range extends to it and the
+  others stay. A target in another view focuses it. The view's
+  selection before goes on that view's jump list.
+- **State.** `Labels` on the window (`Preview` marks, or `Live` with
+  the `Assigned` targets, the group shown and the place before an
+  auto-jump), with the documents and versions they were found in;
+  `Editor::jump_marks(view)` gives the UI each pair, its label and
+  whether it is a preview, nothing once a document changed. The git log
+  view has no targets. Changes [129](../plans/changes/129-syntax-node-labels.md)
+  and [130](../plans/changes/130-search-labels.md) reuse `LabelTarget`
+  and `assign`.
 
 ### Text objects
 

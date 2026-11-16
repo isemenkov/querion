@@ -410,6 +410,10 @@ pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme 
             rgba(colors.code_block_4),
         ],
         code_block_scope: rgba(colors.code_block_scope),
+        jump_label: rgba(colors.jump_label),
+        jump_label_background: rgba(colors.jump_label_background),
+        jump_label_preview: rgba(colors.jump_label_preview),
+        jump_target: rgba(colors.jump_target),
     }
 }
 
@@ -420,6 +424,7 @@ fn apply_settings(editor: &mut Editor, config: &Config) {
     editor.set_auto_pairs(config.auto_pairs);
     editor.set_soft_wrap(config.soft_wrap);
     editor.set_code_blocks(config.code_blocks);
+    editor.set_jump_labels(config.jump_labels.clone());
     editor.set_dashboard_on_last_close(config.dashboard_on_last_close);
     editor.set_auto_format(config.auto_format);
     editor.set_picker_preview(config.picker_preview);
@@ -3830,6 +3835,17 @@ mod tests {
     }
 
     #[test]
+    fn jump_labels_follow_the_config_on_start_and_reload() {
+        let mut editor = Editor::with_builtin_commands();
+        let mut config = Config::defaults();
+        apply_settings(&mut editor, &config);
+        assert_eq!(editor.jump_labels(), config.jump_labels.as_slice());
+        config.jump_labels = vec!['a', 'o', 'e'];
+        apply_settings(&mut editor, &config);
+        assert_eq!(editor.jump_labels(), ['a', 'o', 'e']);
+    }
+
+    #[test]
     fn code_blocks_follow_the_config_on_start_and_reload() {
         let mut editor = Editor::with_builtin_commands();
         let mut config = Config::defaults();
@@ -3988,6 +4004,10 @@ mod tests {
             code_block_3: Color::rgba(58, 0, 0, 58),
             code_block_4: Color::rgba(59, 0, 0, 59),
             code_block_scope: Color::rgba(60, 0, 0, 60),
+            jump_label: Color::rgba(61, 0, 0, 61),
+            jump_label_background: Color::rgba(62, 0, 0, 62),
+            jump_label_preview: Color::rgba(63, 0, 0, 63),
+            jump_target: Color::rgba(64, 0, 0, 64),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -4042,6 +4062,10 @@ mod tests {
                 conflict_base_background: Rgba::new(55, 0, 0, 55),
                 code_blocks: [56, 57, 58, 59].map(|n| Rgba::new(n, 0, 0, n)),
                 code_block_scope: Rgba::new(60, 0, 0, 60),
+                jump_label: Rgba::new(61, 0, 0, 61),
+                jump_label_background: Rgba::new(62, 0, 0, 62),
+                jump_label_preview: Rgba::new(63, 0, 0, 63),
+                jump_target: Rgba::new(64, 0, 0, 64),
                 syntax: BTreeMap::new(),
             }
         );

@@ -49,7 +49,7 @@ impl Measure {
     }
 
     /// The advance of `grapheme` starting `x` pixels into its row.
-    fn width(&self, grapheme: &str, x: f32) -> f32 {
+    pub(crate) fn width(&self, grapheme: &str, x: f32) -> f32 {
         if grapheme == "\t" {
             if self.tab > 0.0 {
                 return self.tab - x.rem_euclid(self.tab);

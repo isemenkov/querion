@@ -4,6 +4,21 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.9] - 2026-11-16 (untagged)
+
+### Added
+
+- Label jump: `g w` and the first two characters of a place on screen
+  mark every match in the window's views with a label; typing the label
+  jumps there (`space` / `backspace` show more labels). The labels show
+  dimmed after the first character, the nearest match is jumped to at
+  once when the rest fit in keys that do nothing on their own, and
+  `g w ret` repeats the last pair. In select mode it extends the
+  selection; `C-o` goes back.
+- `jump-labels` in `config.toml` sets the label characters, home row
+  first; theme colors `jump-label`, `jump-label-background`,
+  `jump-label-preview` and `jump-target`.
+
 ## [0.7.8] - 2026-11-16 (untagged)
 
 ### Added

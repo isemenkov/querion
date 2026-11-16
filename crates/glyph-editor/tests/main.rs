@@ -23,6 +23,7 @@ mod indent;
 mod jumps;
 mod keymap;
 mod keys;
+mod labels;
 mod lsp;
 mod motions;
 mod mouse;
