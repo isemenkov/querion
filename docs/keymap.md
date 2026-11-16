@@ -12,9 +12,9 @@ by spaces are pressed one after another (`space g c`).
 ## Design rules
 
 1. **One job per prefix.** `space` opens pickers and runs
-   project-wide actions, `space g` is git, `g` goes to, `]` / `[` go
-   to the next / previous thing, `m` selects by structure, `C-w`
-   works on views and docks.
+   project-wide actions, `space g` is git, `space t` toggles what
+   views show, `g` goes to, `]` / `[` go to the next / previous
+   thing, `m` selects by structure, `C-w` works on views and docks.
 2. **A bracket letter names a kind** and matches its picker where one
    exists: `d` diagnostics (`space d`), `g` changes (`space g g`), `l`
    locations (`space l`), `b` tabs (`space b`), `x` conflicts, `p`
@@ -219,8 +219,15 @@ Not in `keymap.toml`; no binding may start with them.
 | `space [` | `toggle_left_dock` | Show or hide the left dock |
 | `space ]` | `toggle_right_dock` | Show or hide the right dock |
 | `space -` | `toggle_bottom_dock` | Show or hide the bottom dock |
-| `space w` | `toggle_soft_wrap` | Wrap lines wider than the view, or stop wrapping them |
-| `space i` | `toggle_code_blocks` | Tint blocks of code by depth, or stop tinting them |
+
+### Toggles (`space t`)
+
+Each flips a `config.toml` setting until the next reload.
+
+| Keys | Command | What it does |
+|---|---|---|
+| `space t w` | `toggle_soft_wrap` | Wrap lines wider than the view, or stop wrapping them |
+| `space t b` | `toggle_code_blocks` | Tint blocks of code by depth, or stop tinting them |
 
 ### Git (`space g`)
 
@@ -347,6 +354,49 @@ The command palette shows these keys after the others, marked
 
 ## Fixed keys
 
+### Label jump
+
+While `g w` shows labels ([label jump](architecture/editing-model.md#label-jump)).
+
+| Keys | What it does |
+|---|---|
+| a character, then a second | Label the visible places with that pair; with one place, or with the rest fitting the safe labels, jump to the nearest at once |
+| `ret` as the second | The places where the first character ends a line |
+| `ret` as the first | The last pair again |
+| a label | Jump to its place |
+| `space` / `backspace` | Next / previous group of labels, when they do not all fit |
+| `esc`, `C-c` | Drop the labels |
+| any other key | Drop the labels; after a jump to the nearest place it runs as a command there |
+
+### Text objects and surround
+
+The character after `m i` or `m a` names the object, the one after
+`m s`, `m d` or `m r` the pair ([text objects](architecture/editing-model.md#text-objects),
+[surround](architecture/editing-model.md#surround)).
+
+| Character | Text object (`m i`, `m a`) |
+|---|---|
+| `f` / `t` / `a` / `c` | Function / type / argument / comment, from the grammar |
+| `w`, `W` | Word, WORD |
+| `p` | Paragraph |
+| `(` `)`, `[` `]`, `{` `}`, `<` `>` | That bracket pair |
+| `"` `'` `` ` `` | That quote pair on the line |
+| `m` | The nearest bracket pair of any kind |
+| `q` | The nearest quote pair of any kind |
+| `k` / `v` | Key / value of a pair or assignment |
+| `i` | Indentation block |
+| `s` | Subword (`camel`, `Case`, `snake`) |
+| `n` | Number |
+| `u` | URL |
+| `x` | HTML / XML element |
+
+| Character | Pair (`m s`, `m d`, `m r`) |
+|---|---|
+| `(` `)`, `[` `]`, `{` `}`, `<` `>` | That bracket pair |
+| `t` | An HTML / XML tag; adding and replacing ask for its name |
+| `m` | Delete and replace only: the nearest bracket pair of any kind |
+| other punctuation and symbols (`"` `'` `` ` `` `*` `_` `\|` …) | The character on both sides |
+
 ### Pickers
 
 Every key goes to an open picker.
@@ -468,6 +518,22 @@ d = "git_log_details"
 A key cannot both run a command and start a longer sequence in the
 same table. Keys outside the tables above are fixed.
 
+## Planned keys
+
+Keys that planned changes bind, so later changes do not take them.
+Each moves into the tables above when its change lands.
+
+| Keys | Command | Change | What it does |
+|---|---|---|---|
+| `m n` | `select_node_label` | [129](plans/changes/129-syntax-node-labels.md) | Label every syntax node around the cursor; a label selects it |
+| `A-k` / `A-j` | `move_text_up` / `move_text_down` | [131](plans/changes/131-move-text.md) | Move the selected lines up / down |
+| `A-h` / `A-l` | `move_text_left` / `move_text_right` | [131](plans/changes/131-move-text.md) | Move the selected text left / right, or shift its lines' indentation |
+| `tab` / `S-tab` | none (popup layer) | [134](plans/changes/134-snippet-tabstops.md) | While a snippet is active: next / previous tabstop (experiment) |
+| `space t d` | `toggle_inline_diagnostics` | [136](plans/changes/136-inline-diagnostics.md) | Show or hide diagnostics in the text |
+| `space K` | `open_diagnostic_docs` | [137](plans/changes/137-diagnostic-docs.md) | Open the documentation link of the diagnostic under the cursor |
+| `space D` | `copy_diagnostic` | [137](plans/changes/137-diagnostic-docs.md) | Copy the diagnostic under the cursor |
+| `space t c` | `toggle_color_preview` | [139](plans/changes/139-color-preview.md) | Show or hide swatches before colors |
+
 ## Not yet a command
 
 Useful keys other editors have that wait for a command first; each
@@ -475,5 +541,5 @@ would be its own change:
 
 - Insert mode: delete the word before the cursor (`C-w`).
 - Replace each selected character with the one typed next (`r`).
-- Toggle line comments.
+- Toggle line comments (`space c`, Helix's key).
 - Extend the selection by the line above.

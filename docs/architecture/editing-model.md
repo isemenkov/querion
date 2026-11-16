@@ -145,7 +145,7 @@ commands. It builds on `glyph-core` for text and transactions,
 - **Soft wrap** (change [125](../plans/changes/125-soft-wrap.md),
   modules `wrap` and `rows`). Off by default; `soft-wrap` in
   `config.toml` sets it (`Editor::set_soft_wrap`), `toggle_soft_wrap`
-  (`space w`) flips it for the run and says `soft wrap on` / `soft
+  (`space t w`) flips it for the run and says `soft wrap on` / `soft
   wrap off`. A view wraps when it is on, the binary gave a `Measure`
   (`Editor::set_measure`: a grapheme's advance in logical pixels, the
   tab stop and the line break's cell, from its fonts) and the UI gave
@@ -172,7 +172,7 @@ commands. It builds on `glyph-core` for text and transactions,
 - **Code blocks** (change [132](../plans/changes/132-code-blocks.md),
   module `code_block`). On by default; `code-blocks` in `config.toml`
   sets it (`Editor::set_code_blocks`), `toggle_code_blocks` (`space
-  i`) flips it for the run and says `code blocks on` / `code blocks
+  t b`) flips it for the run and says `code blocks on` / `code blocks
   off`. `Editor::code_blocks(view, lines) -> CodeBlocks { blocks,
   cursor }` gives the blocks of two or more lines overlapping the
   drawn lines, each `CodeBlock { lines, depth, indent }`: from the

@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-11-16 (untagged)
+
+### Changed
+
+- **Breaking:** `toggle_soft_wrap` moves from `space w` to `space t w`
+  and `toggle_code_blocks` from `space i` to `space t b`, under the
+  new toggle prefix `space t`.
+
 ## [0.7.11] - 2026-11-16 (untagged)
 
 ### Added

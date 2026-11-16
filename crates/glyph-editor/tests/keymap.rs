@@ -437,11 +437,16 @@ fn redesigned_keys_run_their_commands() {
         ("space J", "save_selection"),
         ("C-w left", "jump_view_left"),
         ("C-w right", "jump_view_right"),
+        ("space t w", "toggle_soft_wrap"),
+        ("space t b", "toggle_code_blocks"),
     ];
     for (k, command) in normal {
         assert_eq!(n(k), Lookup::Command(command), "{k}");
     }
     assert_eq!(n("space g"), Lookup::Prefix);
+    assert_eq!(n("space t"), Lookup::Prefix);
+    assert_eq!(n("space w"), Lookup::None);
+    assert_eq!(n("space i"), Lookup::None);
     assert_eq!(n("space G"), Lookup::None);
     assert_eq!(n("] q"), Lookup::None);
     assert_eq!(n("[ q"), Lookup::None);
