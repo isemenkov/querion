@@ -349,10 +349,14 @@ it the tree walk 25 µs).
 
 `Gutter::new(view, focused)` (change
 [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)), drawn by
-`Panes` left of each text area, as tall as it. From the left: 4 px,
+`Panes` left of each text area, as tall as it, filled with
+`gutter-background` in every pane, focused or not (change
+[145](../plans/changes/145-gutter-style.md)). From the left: 8 px,
 the sign cell (one cell, always there, so a first diagnostic or mark
-does not move the text), the number column, a 4 px diff column
-(change [061](../plans/changes/061-diff-signs.md)), one cell of gap. The
+does not move the text), one cell of gap, the number column, one cell
+of gap, a 4 px diff column (change
+[061](../plans/changes/061-diff-signs.md)), one cell of gap: width
+`8 + cell × (number cells + 4) + 4`. The
 number column has `max(3, digits of the line count)` cells
 (`Gutter::number_cells`, so the text moves one cell right when a
 document reaches 1000 lines) and none with `line-numbers = "off"`;
@@ -364,7 +368,8 @@ shows absolute numbers (counts are typed outside insert mode, as in
 Helix). Numbers are `line-number`, the focused pane's primary cursor
 line `line-number-current`; an unfocused pane numbers from its own
 primary cursor, relative as in normal mode, all in `line-number`. The
-focused pane's current-line highlight spans gutter and text. The sign
+focused pane's current-line highlight spans gutter and text, over
+the gutter's fill. The sign
 cell: the most severe diagnostic starting on the line draws its
 severity's icon (`cod-error`, `cod-warning`, `cod-info`,
 `cod-lightbulb`; change 075) or with `icons = false` `●`, in its
@@ -379,7 +384,9 @@ added or changed hunk a 3 px bar over its lines in `diff-added` or
 boundary it sits on in `diff-deleted`; filled when unstaged, at half
 alpha when partly staged, a 1 px outline when staged. Marks are
 clipped to the gutter, so a hunk starting above the view shows no top
-edge. With `line-numbers = "off"` the column follows the sign cell.
+edge. With `line-numbers = "off"` the number column and its gap go:
+8 px, the sign cell, one cell, the diff column, one cell
+(`8 + cell × 3 + 4`).
 Virtual rows (change 064) have no number and no sign; a run of
 numbers breaks around them, so each number sits at its line's row.
 With `git` on, a merge conflict of an unmerged file (change
@@ -401,14 +408,15 @@ Change [059](../plans/changes/059-git-log-view.md). For the
 [git log](editing-model.md#git-log) document (`gutter::log_of`) the
 gutter is the commit graph instead of signs and numbers: 4 px, 14 px
 per lane for the widest row loaded (12 lanes at most), 4 px
-(`graph::width`). `graph::draw` turns each visible whole row's
+(`graph::width`), on `gutter-background` like any gutter. `graph::draw` turns each visible whole row's
 `glyph_git::Row` into shapes (`render.md`): a segment is a straight
 2 px line within its half of the row (top to middle, middle to bottom,
 or through), an S-curve when it changes lane; a `Down` cut is a line
 from the middle ending in a chevron, an `Up` cut a chevron above the
 middle with the line from it, a `Fade` a line to the bottom at 25 %
 alpha. Dots go after every line: a 4 px disc, a merge a ring over a
-background disc, `HEAD` a 5 px disc over a 7 px background disc.
+`gutter-background` disc, `HEAD` a 5 px disc over a 7 px
+`gutter-background` disc.
 Colors are `git-lane-<index + 1>`; lines whose edge and dots whose row
 are off the ancestry of the primary cursor's commit
 (`Editor::git_log_highlight`) take 35 % alpha. `EditorPane` colors a
@@ -794,7 +802,8 @@ foreground, current line, selection, search hit (change
 cursor, status bar background and foreground, the dimmed status
 foreground of unfocused views and the split separator (change 039),
 the four diagnostic
-severities (`Theme::severity`, change 034), line numbers, the current
+severities (`Theme::severity`, change 034), the gutter's fill
+(`gutter_background`, change 145), line numbers, the current
 line's number, mark signs, the scrollbar thumb unfocused and focused
 and its search hit ticks (change 046), the popup box and border, the
 markup heading, code and link colors and the active signature

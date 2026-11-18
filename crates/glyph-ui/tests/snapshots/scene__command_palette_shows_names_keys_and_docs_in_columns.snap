@@ -1,23 +1,23 @@
 ---
 source: crates/glyph-ui/tests/scene.rs
-assertion_line: 767
 expression: case.snapshot(true)
 ---
 view top 0
 background #1e1e2eff
 layer 0
 layer 1
-  under 0.00 4.00 50.00 20.00 #313244ff
-  under 50.00 4.00 950.00 20.00 #313244ff
-  under 50.00 4.00 8.40 20.00 #585b70ff
+  under 0.00 0.00 70.80 152.00 #181825ff
+  under 0.00 4.00 70.80 20.00 #313244ff
+  under 70.80 4.00 929.20 20.00 #313244ff
+  under 70.80 4.00 8.40 20.00 #585b70ff
   under 0.00 152.00 1000.00 24.00 #181825ff
-  text 0..1 at 12.40 4.00 clip 0.00 0.00 50.00 152.00 #b4befeff
+  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 152.00 #b4befeff
     0 "  1"
-  text 1..4 at 12.40 24.00 clip 0.00 0.00 50.00 152.00 #45475aff
+  text 1..4 at 24.80 24.00 clip 0.00 0.00 70.80 152.00 #6c7086ff
     1 "  2"
     2 "  3"
     3 "  4"
-  text 4..8 at 50.00 4.00 clip 50.00 0.00 950.00 152.00 #cdd6f4ff
+  text 4..8 at 70.80 4.00 clip 70.80 0.00 929.20 152.00 #cdd6f4ff
     0 "fn main() {"
     1 "    body();"
     2 "}"

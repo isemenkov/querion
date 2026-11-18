@@ -6,6 +6,7 @@ view top 62
 background #1e1e2eff
 layer 0
 layer 1
+  under 0.00 0.00 36.00 152.00 #181825ff
   under 0.00 64.00 36.00 20.00 #313244ff
   under 36.00 64.00 604.00 20.00 #313244ff
   under 36.00 64.00 8.40 20.00 #585b70ff

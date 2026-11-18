@@ -4,6 +4,22 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.2] - 2026-11-18 (untagged)
+
+### Added
+
+- `gutter-background` theme key: the gutter of every view, the git
+  log's graph included, has its own fill, Mocha mantle `#181825` by
+  default. Themes that leave it unset get the default.
+
+### Changed
+
+- The gutter has room between its parts: 8 px, the sign, one cell,
+  the line numbers, one cell, the diff bar, one cell before the text.
+  It is about two cells wider; with line numbers off, one cell wider.
+- Line numbers are brighter (overlay0 `#6c7086` instead of surface1
+  `#45475a`), so they read on the tinted gutter.
+
 ## [0.8.1] - 2026-11-16 (untagged)
 
 ### Added

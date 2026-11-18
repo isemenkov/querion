@@ -209,7 +209,8 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `hint` | hint diagnostics | teal `#94e2d5` |
 | `picker-background` | the picker's box (change [037](../plans/changes/037-fuzzy-picker.md)) | mantle `#181825` |
 | `picker-match` | chars of a picker row the query matched | blue `#89b4fa` |
-| `line-number` | gutter line numbers (change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)) | surface1 `#45475a` |
+| `gutter-background` | the [gutter](ui.md#gutter) of every view, the git log's graph included (change [145](../plans/changes/145-gutter-style.md)) | mantle `#181825` |
+| `line-number` | gutter line numbers (change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)) | overlay0 `#6c7086` (change [145](../plans/changes/145-gutter-style.md)) |
 | `line-number-current` | the focused view's primary cursor line number; the bar under the focused tab | lavender `#b4befe` |
 | `mark` | mark letters in the gutter's sign cell | mauve `#cba6f7` |
 | `scrollbar` | scrollbar thumb of a view without focus | overlay0 at 40 % `#6c708666` |

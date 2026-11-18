@@ -182,7 +182,7 @@ fn status_bar_shows_the_count_before_the_range_count() {
 #[test]
 fn caret_is_the_block_in_normal_mode() {
     let mut case = Case::new(CODE, None).select(Selection::single(16, 17));
-    assert_eq!(case.caret(), Some("83.60 24.00 8.40 20.00".to_owned()));
+    assert_eq!(case.caret(), Some("104.40 24.00 8.40 20.00".to_owned()));
 }
 
 #[test]
@@ -190,13 +190,13 @@ fn caret_is_the_bar_in_insert_mode() {
     let mut case = Case::new(CODE, None)
         .mode(Mode::Insert)
         .select(Selection::point(11));
-    assert_eq!(case.caret(), Some("142.40 4.00 2.00 20.00".to_owned()));
+    assert_eq!(case.caret(), Some("163.20 4.00 2.00 20.00".to_owned()));
 }
 
 #[test]
 fn caret_at_the_end_is_one_cell() {
     let mut case = Case::new(CODE, None).select(Selection::point(26));
-    assert_eq!(case.caret(), Some("50.00 64.00 8.40 20.00".to_owned()));
+    assert_eq!(case.caret(), Some("70.80 64.00 8.40 20.00".to_owned()));
 }
 
 #[test]
@@ -396,7 +396,7 @@ fn caret_follows_the_prompt() {
     assert_eq!(case.editor.insert_text("ab", Instant::now()), Ok(true));
     assert_eq!(case.caret(), Some("33.20 178.00 2.00 20.00".to_owned()));
     let mut case = case.keys("esc");
-    assert_eq!(case.caret(), Some("50.00 4.00 8.40 20.00".to_owned()));
+    assert_eq!(case.caret(), Some("70.80 4.00 8.40 20.00".to_owned()));
 }
 
 #[test]
@@ -921,7 +921,7 @@ fn viewports_list_every_view_with_its_rows_and_columns() {
         .collect();
     assert_eq!(
         sizes,
-        [(views[0], 7, 17), (views[1], 3, 17), (views[2], 3, 17)]
+        [(views[0], 7, 15), (views[1], 3, 15), (views[2], 3, 15)]
     );
     for (view, rows, columns) in sizes {
         let size = case.editor.view(view).map(|v| (v.height(), v.width()));
@@ -933,9 +933,9 @@ fn viewports_list_every_view_with_its_rows_and_columns() {
 fn caret_comes_from_the_focused_pane() {
     let case = Case::new(CODE, Some("main.rs")).select(Selection::single(16, 17));
     let mut case = split(case, "C-w v");
-    assert_eq!(case.caret().as_deref(), Some("284.60 24.00 8.40 20.00"));
+    assert_eq!(case.caret().as_deref(), Some("305.40 24.00 8.40 20.00"));
     let mut case = split(case, "C-w h");
-    assert_eq!(case.caret().as_deref(), Some("83.60 24.00 8.40 20.00"));
+    assert_eq!(case.caret().as_deref(), Some("104.40 24.00 8.40 20.00"));
 }
 
 #[test]
@@ -1080,7 +1080,7 @@ fn line_numbers_off_keep_the_sign_cell() {
     };
     let items = vec![diagnostic(3, 7, Severity::Error, "e")];
     let mut case = with_diagnostics(Case::new(CODE, Some("main.rs")).options(options), items);
-    assert_eq!(case.viewports().0[0].columns, 44);
+    assert_eq!(case.viewports().0[0].columns, 43);
     assert_snapshot!(case.snapshot(true));
 }
 
@@ -1122,7 +1122,7 @@ fn diff_marks_follow_the_sign_cell_with_numbers_off() {
     let mut case = Case::new(CODE, Some("main.rs"))
         .options(options)
         .hunks(hunks);
-    assert_eq!(case.viewports().0[0].columns, 44);
+    assert_eq!(case.viewports().0[0].columns, 43);
     assert_snapshot!(case.snapshot(false));
 }
 

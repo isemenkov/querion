@@ -111,7 +111,7 @@ fn the_lower_half_of_a_tall_line_hits_that_line() {
 }
 
 #[test]
-fn the_diff_column_is_gutter() {
+fn each_part_of_the_gutter_is_gutter() {
     let hunk = glyph_editor::Hunk {
         base: 0..0,
         current: 1..2,
@@ -124,7 +124,18 @@ fn the_diff_column_is_gutter() {
     let view = case.editor.focused();
     let area = case.text_area(view);
     let row = area.y + 4.0 + 20.0 + 10.0;
-    for x in [area.x - 9.0, area.x - 7.0, area.x - 5.0] {
+    let cell = (area.x - 12.0) / 7.0;
+    let parts = [
+        4.0,
+        8.0 + cell * 0.5,
+        8.0 + cell * 1.5,
+        8.0 + cell * 3.5,
+        8.0 + cell * 5.5,
+        8.0 + cell * 6.0 + 2.0,
+        8.0 + cell * 6.5 + 4.0,
+        area.x - 0.5,
+    ];
+    for x in parts {
         assert_eq!(case.hit((x, row)), Hit::Gutter { view, line: 1 }, "{x}");
     }
     assert_eq!(case.hit((area.x + 1.0, row)), Hit::Text { view, pos: 4 });

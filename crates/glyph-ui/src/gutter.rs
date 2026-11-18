@@ -16,7 +16,7 @@ use crate::pane::EditorPane;
 use crate::pane::{Screen, TOP_PADDING, document_of, line_y};
 
 /// Left of the sign cell.
-const PADDING: f32 = 4.0;
+const PADDING: f32 = 8.0;
 
 /// The fewest cells the number column takes.
 const MIN_NUMBER_CELLS: usize = 3;
@@ -35,8 +35,9 @@ pub(crate) enum Sign {
     Mark(char),
 }
 
-/// Left of a view's text: 4 px, the sign cell, the line numbers right
-/// aligned, a 4 px diff column, one cell of gap; for
+/// Left of a view's text on `gutter-background`: 8 px, the sign cell,
+/// one cell of gap, the line numbers right aligned and one cell of gap
+/// (neither with numbers off), a 4 px diff column, one cell of gap; for
 /// the git log, its graph instead. The diff column marks the lines of
 /// each hunk, or the boundary of a deletion, in the color of its kind:
 /// filled when unstaged, half transparent when partly staged, outlined
@@ -76,7 +77,20 @@ impl Gutter {
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn width(lines: usize, numbers: LineNumbers, cell_width: f32) -> f32 {
-        PADDING + cell_width * (Self::number_cells(lines, numbers) + 2) as f32 + DIFF_WIDTH
+        Self::diff_x(Self::number_cells(lines, numbers), cell_width) + DIFF_WIDTH + cell_width
+    }
+
+    /// The x of the number column from the gutter's left edge.
+    fn numbers_x(cell_width: f32) -> f32 {
+        PADDING + 2.0 * cell_width
+    }
+
+    /// The x of the diff column from the gutter's left edge, after
+    /// `cells` number cells.
+    #[allow(clippy::cast_precision_loss)]
+    fn diff_x(cells: usize, cell_width: f32) -> f32 {
+        let numbers = if cells == 0 { 0 } else { cells + 1 };
+        PADDING + cell_width * (numbers + 2) as f32
     }
 
     /// The gutter's width for the view's document.
@@ -418,6 +432,7 @@ impl Component for Gutter {
         let shown = screen.lines();
         let y_n = |n: usize| line_y(area, frame.line_height, n);
         let y = |line: usize| screen.n_of(line).map(y_n);
+        push_clipped(&mut layer.under, area, frame.theme.gutter_background, area);
         if self.focused {
             for (n, _) in screen.rows_of(primary) {
                 let rect = Rect::new(area.x, y_n(n), area.width, frame.line_height);
@@ -439,8 +454,7 @@ impl Component for Gutter {
             );
             return;
         }
-        #[allow(clippy::cast_precision_loss)]
-        let column = area.x + PADDING + frame.cell_width * (self.cells(editor, frame) + 1) as f32;
+        let column = area.x + Self::diff_x(self.cells(editor, frame), frame.cell_width);
         self.diff_marks(editor, area, frame, &screen, column, &mut layer.under);
         self.conflict_marks(editor, area, frame, &screen, column, &mut layer.under);
         let first = shaped.lines().start;
@@ -452,7 +466,7 @@ impl Component for Gutter {
             .saturating_sub(signs.len() + dashes.len())
             .min(numbered.len());
         let theme = frame.theme;
-        let x = area.x + PADDING + frame.cell_width;
+        let x = area.x + Self::numbers_x(frame.cell_width);
         let mut k = 0;
         while k < numbers {
             let line = numbered[k];
@@ -613,8 +627,17 @@ mod tests {
         );
         assert_eq!(Gutter::number_cells(1000, LineNumbers::Relative), 4);
         assert_eq!(Gutter::number_cells(1000, LineNumbers::Off), 0);
-        let width = |numbers| Gutter::width(10, numbers, 10.0);
-        assert!((width(LineNumbers::Absolute) - 58.0).abs() < f32::EPSILON);
-        assert!((width(LineNumbers::Off) - 28.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn the_gutter_spaces_signs_numbers_and_diff_column() {
+        let width = |lines, numbers| Gutter::width(lines, numbers, 10.0);
+        assert!((width(10, LineNumbers::Absolute) - 82.0).abs() < f32::EPSILON);
+        assert!((width(1000, LineNumbers::Relative) - 92.0).abs() < f32::EPSILON);
+        assert!((width(1000, LineNumbers::Off) - 42.0).abs() < f32::EPSILON);
+        assert!((Gutter::numbers_x(10.0) - 28.0).abs() < f32::EPSILON);
+        assert!((Gutter::diff_x(3, 10.0) - 68.0).abs() < f32::EPSILON);
+        assert!((Gutter::diff_x(4, 10.0) - 78.0).abs() < f32::EPSILON);
+        assert!((Gutter::diff_x(0, 10.0) - 28.0).abs() < f32::EPSILON);
     }
 }

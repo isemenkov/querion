@@ -6,6 +6,7 @@ view top 0
 background #1e1e2eff
 layer 0
 layer 1
+  under 0.00 0.00 176.00 152.00 #181825ff
   under 0.00 4.00 176.00 20.00 #313244ff
   under 176.00 4.00 464.00 20.00 #313244ff
   under 176.00 4.00 8.40 20.00 #585b70ff
@@ -38,7 +39,7 @@ layer 1
   shape line 67.00,124.00 67.00,144.00 w2.0 #f9e2af59
   shape line 81.00,124.00 81.00,144.00 w2.0 #f5c2e759
   shape line 95.00,134.00 95.00,144.00 w2.0 #a6e3a159
-  shape disc 11.00,14.00 r7.0 #1e1e2eff
+  shape disc 11.00,14.00 r7.0 #181825ff
   shape disc 11.00,14.00 r5.0 #89b4faff
   shape disc 25.00,34.00 r4.0 #f38ba859
   shape disc 39.00,54.00 r4.0 #fab38759

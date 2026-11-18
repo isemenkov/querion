@@ -171,7 +171,7 @@ fn dot(
                 center,
                 radius: DOT_RADIUS,
                 ring: None,
-                color: theme.background,
+                color: theme.gutter_background,
             });
             shapes.push(Shape::Circle {
                 center,
@@ -185,7 +185,7 @@ fn dot(
                 center,
                 radius: HEAD_RADIUS + OUTLINE,
                 ring: None,
-                color: theme.background,
+                color: theme.gutter_background,
             });
             shapes.push(Shape::Circle {
                 center,
