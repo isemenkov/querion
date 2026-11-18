@@ -60,6 +60,8 @@ struct Drawn {
     status: Rect,
     /// The frame's shaped lines of the drawn rows.
     rows: Range<usize>,
+    /// Each drawn row's top.
+    ys: Vec<f32>,
     line_height: f32,
     thumb: Option<Thumb>,
     h_thumb: Option<HThumb>,
@@ -133,15 +135,22 @@ impl Drawn {
         })
     }
 
-    /// The text row under `y`, the top padding counted to the first.
+    /// The text row under `y`: the top padding counts to the first row,
+    /// a gap to the row below it, and below the drawn rows they go on one
+    /// line height apart.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn row(&self, y: f32) -> usize {
         if self.line_height <= 0.0 {
             return 0;
         }
-        ((y - self.text.y - TOP_PADDING) / self.line_height)
-            .floor()
-            .max(0.0) as usize
+        if let Some(n) = self.ys.iter().position(|&top| y < top + self.line_height) {
+            return n;
+        }
+        let below = self
+            .ys
+            .last()
+            .map_or(self.text.y + TOP_PADDING, |&top| top + self.line_height);
+        self.ys.len() + ((y - below) / self.line_height).floor().max(0.0) as usize
     }
 
     /// The drawn row under `y` and what it shows; `None` below the last
@@ -357,6 +366,7 @@ impl Panes {
             text: pane.text,
             status: pane.status,
             rows: rows.start..rows.start + count.min(rows.len()),
+            ys: screen.ys.clone(),
             line_height: frame.line_height,
             thumb,
             h_thumb,
@@ -590,7 +600,6 @@ impl Component for Panes {
         drawn.pos(editor, text, clamp_into(drawn.text, point)?)
     }
 
-    #[allow(clippy::cast_precision_loss)]
     fn place(&self, editor: &Editor, text: &TextSystem, view: ViewId, pos: usize) -> Option<Rect> {
         let drawn = self.drawn(view)?;
         if !drawn.current(editor) {
@@ -618,7 +627,7 @@ impl Component for Panes {
         let x = x
             .min(drawn.text.x + drawn.text.width - cell)
             .max(drawn.text.x);
-        let y = drawn.text.y + TOP_PADDING + n as f32 * drawn.line_height;
+        let y = *drawn.ys.get(n)?;
         (y < drawn.text.y + drawn.text.height).then(|| Rect::new(x, y, cell, drawn.line_height))
     }
 

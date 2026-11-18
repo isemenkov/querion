@@ -132,10 +132,10 @@ fn opaque_quad_fills_only_its_rect() {
     let scene = Scene {
         background: Rgba::rgb(0, 0, 0),
         layers: vec![Layer {
-            under: vec![Quad {
-                rect: Rect::new(4.0, 3.0, 8.0, 5.0),
-                color: Rgba::rgb(200, 100, 50),
-            }],
+            under: vec![Quad::new(
+                Rect::new(4.0, 3.0, 8.0, 5.0),
+                Rgba::rgb(200, 100, 50),
+            )],
             ..Layer::default()
         }],
     };

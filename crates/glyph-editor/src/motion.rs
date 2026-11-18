@@ -15,7 +15,7 @@ use crate::error::EditorError;
 use crate::jump::jumping;
 use crate::mode::Mode;
 use crate::mouse::{band, top_within};
-use crate::rows::ViewRow;
+use crate::rows::{ROW_UNITS, ViewRow};
 
 pub(crate) const BUILTIN: [Command; 25] = [
     Command {
@@ -776,7 +776,7 @@ fn window_motion(ctx: &mut Context<'_>, at: Screen) -> Result<(), EditorError> {
     let from_edge = ctx.count_given().map_or(0, |n| n.get() - 1);
     let Some(pos) = ctx.editor().layout_of(ctx.view()).and_then(|layout| {
         let top = layout.clamp(ctx.view().top);
-        let bottom = layout.forward(top, height - 1);
+        let bottom = layout.forward_units(top, height * ROW_UNITS);
         let shown = layout.distance(top, bottom, height).unwrap_or_default();
         let off = scroll_off(height);
         let (row, down) = match at {

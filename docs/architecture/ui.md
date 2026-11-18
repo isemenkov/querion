@@ -312,30 +312,61 @@ search hits, selections and diagnostics, so those stay over the tints
 and panels draw none.
 
 - A block spans its lines' rows, the virtual rows above every line but
-  its first and every row of a wrapped line included. Its left edge
-  is half a cell before its first line's indent (scrolled sideways
-  with the text), at least a quarter cell right of the block around
-  it and never left of the text area. Every block of the view shares
-  one right edge (change
-  [142](../plans/changes/142-code-block-width.md),
-  `code_block::right_edge`): the text's column zero plus the widest
-  drawn row (`Rows::widest`, the width horizontal scroll measures),
-  at least 100 cells, plus 2 cells, never past the text area; each
-  block ends half a cell further in per depth below 1. Ending the
-  boxes past the code rather than at the text area's edge cuts their
-  fill on wide screens (on a 4K Oland, blocks add 0.44 ms to the GPU
-  frame instead of 1.55 ms, [render.md](render.md)); the 100-cell floor
-  keeps the edge still while scrolling through ordinary code, and in
-  views narrower than that the boxes reach the text area's edge as
-  before.
+  its first and every row of a wrapped line included. Since change
+  [146](../plans/changes/146-code-block-style.md) its left edge is one
+  cell before its first line's indent (scrolled sideways with the
+  text), at least half a cell right of the block around it and never
+  left of the text area; its right edge is one cell in from the text
+  area's right edge per depth (depth 1 one cell in, depth 2 two), so
+  boxes are as wide as the pane whatever the code. Change
+  [142](../plans/changes/142-code-block-width.md) ended them past the
+  widest row to save fill; measured on presented frames that saving
+  is gone (see [render.md](render.md)).
 - Each row is cut into disjoint spans, one color each, so a pixel is
-  filled once whatever the depth (blended fill dominates frame time
-  on Oland, [render.md](render.md)); rows with the same spans merge
-  into one quad per span. Colors cycle through `code-block-1` to
-  `code-block-4` by depth; of two blocks of one depth meeting on a row
-  (`} else {`), the later one's.
-- In the focused view a 1 px rule in `code-block-scope` runs down the
-  left edge of the cursor's block over its drawn rows.
+  filled once whatever the depth; rows with the same spans and no
+  corners merge into one quad per span. Colors cycle through
+  `code-block-1` to `code-block-4` by depth; of two blocks of one depth
+  meeting on a row (`} else {`), the later one's.
+- Corners are rounded by 4 logical px, at most a quarter of the line
+  height and half a cell (the least step between a box and the one
+  around it, so a corner stays inside its parent). On a block's first
+  row (its first line's first row) and on its last drawn row before a
+  row it does not cover, the row is split into a band a radius high
+  at the top or bottom; there each corner's square is cut out of its
+  span and drawn as a corner quad (`Quad::corner`, [render.md](render.md))
+  with the box's color inside the arc and the box around it (or
+  nothing) outside. No bottom corners on the last drawn row, where the
+  block may go on, and no left corners when the view is scrolled
+  sideways past the block's indent.
+- Since change
+  [147](../plans/changes/147-code-block-vertical-padding.md) the rows
+  of a view with code blocks leave gaps a quarter line high where
+  blocks start and end ([editing-model.md](editing-model.md#editor-state)).
+  `Screen` keeps each drawn row's top (`ys`, prefix sums of rows and
+  gaps from the top padding), the gap above it split into units of
+  blocks ending and starting (`gaps`, none above the first row) and
+  the row above the first (`above`); it draws rows while their top
+  lies in the area. Every row-to-pixel site goes through it: text runs
+  split at each gap, gutter numbers and dashes, the current line,
+  cursors, selections, search hits, diagnostics, inline changes,
+  conflicts, virtual row backgrounds, labels, the caret (popups and
+  the IME area), and hit tests (`Drawn::row`: a gap hits the row
+  below it). Diff and conflict bars end at the bottom of their last
+  row, not across the gap after it. Highlights cover their rows, not
+  the gaps. The scrollbar still counts rows.
+- The tints are cut into slices: each gap unit, then each row. A gap
+  unit shows the blocks covering the rows on both sides; of the
+  blocks ending above it (top units) or starting below it (bottom
+  units), the outermost as many as the units reach, so an outer box
+  shows past an inner one on a shared boundary. A box's corners round
+  where it enters or leaves the slices (in a slice holding both, each
+  band takes at most half of it); a gap unit is a quarter line high,
+  the most a radius reaches. The code blocks asked for start at the
+  line above the first row, so blocks ending there take their units.
+- In the focused view a dashed rule 2 px wide in `code-block-scope`
+  runs one pixel inside the left edge of the cursor's block: one dash
+  per drawn row, half a line high and a quarter line down, so the
+  dashes stay put while scrolling.
 - The UI test harness turns blocks off so earlier scenes stay as
   drawn; `Case::code_blocks()` turns them on.
 
@@ -344,6 +375,11 @@ The 4K bench frame (`glyph-bench` `frames`, CPU only, medians,
 `code_blocks_key_4k`, a key in a 100 000-line nested file, 692 µs
 off, 801 µs on (the editor's block lookup on a cache miss 41 µs, of
 it the tree walk 25 µs).
+With gaps (change 147, 2026-11-18, runs alternated with the tree
+before 146): `code_blocks_4k` on 707–739 µs against 666–805 µs
+before, within noise; `code_blocks_key_4k` on 1.05–1.24 ms against
+0.85 ms before. A key changes the text, so the block edges are looked
+up again and the scroll and screen walks read a gap per row.
 
 ### Gutter
 

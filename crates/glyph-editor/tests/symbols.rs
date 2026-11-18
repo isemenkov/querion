@@ -79,10 +79,10 @@ fn editor_at(text: &str, path: &str, cursor: usize) -> (Editor, DocumentId) {
     editor
         .set_view_size(view, 30, 80)
         .unwrap_or_else(|err| panic!("{err}"));
+    parse_trees(&mut editor);
     editor
         .set_selection(view, Selection::point(cursor))
         .unwrap_or_else(|err| panic!("{err}"));
-    parse_trees(&mut editor);
     (editor, doc)
 }
 

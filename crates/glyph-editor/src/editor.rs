@@ -40,7 +40,7 @@ use crate::projects::RunProjects;
 use crate::prompt::{self, Prompt, PromptKind, SearchKind, TagAction};
 use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Place, Request};
-use crate::rows::{Block, BlockSource, Top, ViewRows, Wrap};
+use crate::rows::{Block, BlockSource, ROW_UNITS, Top, ViewRows, Wrap};
 use crate::search::{self, Hits};
 use crate::session::Restoring;
 use crate::surround;
@@ -207,6 +207,8 @@ pub struct Editor {
     /// Cells between tab stops.
     pub(crate) tab_width: usize,
     pub(crate) blocked: RefCell<HashMap<ViewId, crate::code_block::Blocked>>,
+    /// The block edges last looked up for a view's gaps.
+    pub(crate) block_edges: RefCell<Option<crate::code_block::Edges>>,
     /// How the binary's fonts measure text, raised in generation on
     /// every new one.
     pub(crate) measure: Option<(Measure, u64)>,
@@ -306,6 +308,7 @@ impl Editor {
             code_blocks: true,
             tab_width: 4,
             blocked: RefCell::new(HashMap::new()),
+            block_edges: RefCell::new(None),
             measure: None,
             dashboard_on_last_close: true,
             last_motion: None,
@@ -3073,7 +3076,11 @@ impl Editor {
     /// The rows `v` shows of its document.
     pub(crate) fn layout_of<'a>(&'a self, v: &'a View) -> Option<ViewRows<'a>> {
         let doc = self.documents.get(&v.document)?;
-        Some(ViewRows::new(&v.rows, doc.rope.slice(..), self.wrap_of(v)))
+        let rows = ViewRows::new(&v.rows, doc.rope.slice(..), self.wrap_of(v));
+        Some(match self.block_edges(v) {
+            Some(edges) => rows.with_edges(edges),
+            None => rows,
+        })
     }
 
     /// The rows the view shows of its document.
@@ -3478,7 +3485,8 @@ impl Editor {
         let text = doc.rope.slice(..);
         let shown = self.layout_of(v).is_some_and(|layout| {
             let row = layout.row_of_pos(cursor::cursor_position(text, v.selection.primary()));
-            v.height > 0 && layout.distance(v.top, row, v.height - 1).is_some()
+            let top = layout.clamp(v.top);
+            v.height > 0 && top <= row && row <= layout.forward_units(top, v.height * ROW_UNITS)
         });
         let rows = Arc::new(v.rows.with(source, blocks, generation));
         let v = self
@@ -3695,8 +3703,9 @@ struct Scroll {
     block: bool,
 }
 
-/// The top that keeps the primary cursor's row inside `height` rows
-/// with the scroll-off rows around it, moving as little as it can and
+/// The top that keeps the primary cursor's row inside `height` rows,
+/// counted in units with the gaps between rows, with the scroll-off
+/// rows around it, moving as little as it can and
 /// not past the last row. With `block`, the rows of the block above the
 /// cursor's line and the line's rows above it show too when they fit
 /// with it and the scroll-off below.
@@ -3714,14 +3723,15 @@ fn scrolled_top(
     let pos = cursor::cursor_position(text, selection.primary());
     let row = layout.row_of_pos(pos);
     let off = scroll_off(height);
+    let units = height * ROW_UNITS;
     let mut low = layout.backward(row, off);
-    if at.block && row.skip + 1 + off <= height {
+    if at.block && layout.units_between(Top::line(row.line), row) + off * ROW_UNITS <= units {
         low = low.min(Top::line(row.line));
     }
     let high = layout.forward(row, off);
     let mut new = top;
-    if high > layout.forward(new, height - 1) {
-        new = layout.backward(high, height - 1);
+    if high > layout.forward_units(new, units) {
+        new = layout.backward_units(high, units);
     }
     if low < new {
         new = low;

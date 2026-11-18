@@ -165,7 +165,28 @@ commands. It builds on `glyph-core` for text and transactions,
   the cursor, the scroll-off, the wheel, `set_blocks` and the band the
   wheel keeps the cursor in all walk rows from the top, so they cost
   the rows they cross, without wraps of off-screen lines; the same
-  code runs with wrap off. `j` / `k` move by rows, keeping the wanted
+  code runs with wrap off. Since change
+  [147](../plans/changes/147-code-block-vertical-padding.md) rows
+  have heights: with code blocks drawn, a view counts in units of a
+  quarter row (`ROW_UNITS` = 4), and before a row sits a gap of one
+  unit per code block whose last row is the row before and one per
+  block whose first line starts on it (after its virtual rows), at most
+  two (`MAX_GAP`), at least one of each kind when both meet
+  (`ViewRows::gap`). No gaps inside a wrapped line, with code blocks
+  off, or in the git log. A block whose last line is another's first
+  (`} else {`) ends above it and leaves no gap below. The first row on
+  screen does not show its own gap, so one row always fits. The block
+  edges come from the same blocks `Editor::code_blocks` draws, looked
+  up 64 lines at a time and kept per text version and tree (eight
+  chunks at most); with a grammar `code_blocks` reads its blocks from
+  the same chunks. `units`, `units_between`, `forward_units`,
+  `backward_units` and `fitting` walk by units; scrolling to the
+  cursor, the scroll-off band, `goto_window_*`, `set_blocks` and the
+  label jump count a view's `height × 4` units, the scroll-off and
+  page moves stay in rows (a page is `height − 2` rows of text, the
+  screen shows a few fewer). When the gaps leave no room for the
+  scroll-off on both sides, the one above wins, as before.
+  `j` / `k` move by rows, keeping the wanted
   x in pixels from the row's start (`View::sticky_x`); line motions
   (`x`, `%`, `gh`, `gl`, `home`, `end`) stay line based. While a view
   wraps, `left` stays 0 and sideways scrolling does nothing.
@@ -1084,7 +1105,8 @@ most one label.
   `ret` for the line's end (the first grapheme is the line's last).
   Matching is smart case per character: lowercase matches either case,
   uppercase only itself. Only text rows of the view's visible rows count
-  (`ViewRows::rows_from(top, height)`): virtual rows, rows off screen
+  (`ViewRows::rows_from(top, fitting)`, the rows that fit with their
+  gaps): virtual rows, rows off screen
   and, without wrapping, graphemes scrolled off sideways (by the
   editor's `Measure` against `left` and the text width) are none. A
   pair overlapping the one before it in its view is skipped (`aa` once

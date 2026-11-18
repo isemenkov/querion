@@ -335,10 +335,7 @@ fn reduced(scene: &Scene, damage: Rect, line_height: f32) -> Scene {
         .map(|(n, layer)| {
             let mut under: Vec<Quad> = Vec::new();
             if n == 0 {
-                under.push(Quad {
-                    rect: damage,
-                    color: scene.background,
-                });
+                under.push(Quad::new(damage, scene.background));
             }
             under.extend(layer.under.iter().filter(reaches).copied());
             let text = layer
@@ -1599,7 +1596,7 @@ impl Alone {
             "nothing" => layers = 0,
             "empty" => {}
             "three_empty" => layers = 3,
-            "quad" => layer.under.push(Quad { rect, color }),
+            "quad" => layer.under.push(Quad::new(rect, color)),
             "image" => {
                 let image = Image::new(64, 64, vec![255; 64 * 64 * 4]).expect("an image");
                 let image = renderer.add_image(&gpu, &image);

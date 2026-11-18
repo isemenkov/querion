@@ -235,11 +235,21 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
   naming lines that were not shaped) is returned as
   `RenderError::Text`; quads, images and shapes are drawn regardless.
 - Quads: own WGSL pipeline, one instance per rectangle (physical
-  `[left, top, right, bottom]` and premultiplied color, 32 bytes,
-  written with `f32::to_ne_bytes`), a 4-vertex triangle strip from
-  `vertex_index`, premultiplied-alpha blending, a viewport uniform. One
-  instance buffer for the frame, grown by doubling and never shrunk;
-  one draw per non-empty `under` / `over` group.
+  `[left, top, right, bottom]`, premultiplied color, premultiplied
+  color outside a corner and the corner's arc, 64 bytes, written with
+  `f32::to_ne_bytes`), a 4-vertex triangle strip from `vertex_index`,
+  premultiplied-alpha blending, a viewport uniform. One instance
+  buffer for the frame, grown by doubling and never shrunk; one draw
+  per non-empty `under` / `over` group.
+- Rounded corners (change 146): a `Quad` may carry a `Corner`
+  (`CornerAt`, radius in logical px, outside color). The arc's center
+  lies one radius in from that corner of the quad on both axes; the
+  fragment shader takes the distance past the arc, covers the pixel by
+  `clamp(0.5 - distance, 0, 1)` (one physical pixel of anti-aliasing)
+  and mixes the outside and inside colors by that, both premultiplied,
+  so a corner quad is one write per pixel blended like any quad. The
+  UI draws a box's corner squares this way, the box's color inside
+  and the box around it outside.
 - Fractional scale: each quad edge is `round(v × scale)` on its own,
   so 1 px selection edges and cursors stay crisp and adjacent quads
   share an edge; a quad thinner than half a physical pixel is dropped.
@@ -248,7 +258,10 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
   glyphs, so a scale change reshapes nothing. Clip rectangles snap like
   quads.
 - Text runs: a `TextRun` names a range of the lines of the last
-  `shape_visible`, an origin, a clip rectangle and a color. One
+  `shape_visible`, an origin, a clip rectangle and a color; its lines
+  are one line height apart, so the UI splits a view's text at the
+  gaps between rows into runs of their own (change
+  [147](../plans/changes/147-code-block-vertical-padding.md)). One
   `glyphon` text area per line of a run over that line's own `Buffer`
   in the line cache, one `TextRenderer` per layer (pooled) over one
   shared atlas, so pane and status bar text share the glyph cache.
@@ -542,6 +555,7 @@ Allocation figures are `divan`'s `AllocProfiler`.
 | Max 2D texture size | atlas fits | 4K target and atlas fit on Oland (no limit hit) |
 | 4K frame with 200 quads (change 014): the frame above through `Renderer`, plus one quad of 1280 × 10.8 px at alpha 160 under each line | under 4 ms on RADV | 2026-11-03: RADV 4.6–5.0 ms median over runs, of which `prepare` 2.7 ms; lavapipe 42.7 ms, `prepare` 3.3 ms |
 | Code block tints at 4K (changes 132, 142): `glyph-bench`'s nested Rust screen (six deep, 184 `under` quads) through the editor's compositor and `Renderer`, `render` + submit + `poll(Wait)` after one `prepare`, medians over 40 frames, three runs | blocks add under 0.5 ms on RADV | 2026-11-15, RADV (R7 240, Oland): off 0.17–0.25 ms; boxes to the text area's edge (132) 1.72–1.81 ms; boxes ending two cells past the widest row, at least 100 cells (142), 0.61–0.64 ms |
+| Code block tints at 4K, full width (change 146): the same screen and timing, headless, and with a 1×1 copy out of the target after each frame, which makes RADV resolve the fast clear as a present does; 200 warm-up frames, medians over 60 | full width adds under 0.8 ms on RADV | 2026-11-18, RADV (R7 240, Oland), clocks on `auto`: headless alone, off 0.22–0.28 ms, 142's edge 0.66–0.75 ms, full width 1.79–1.88 ms (opaque fills 1.69–1.80 ms); with the copy, off 1.74 ms, 142's edge 1.82 ms, full width 1.97 ms (opaque 1.91 ms) at high clock and +0.45–0.50 ms at low clock. In the editor, presented frames at 1906×1042: off 0.93 ms, 142's edge 1.01 ms, full width 0.95–0.98 ms (high clock); 1.72–1.76, 1.93–1.97 and 1.94 ms (low clock) |
 | 10 000 shapes at 4K, no text (change 057, `shapes_4k`): lane segments, fork curves, dots, rings and 36 × 16 px badges in turn, 40 px cells in rows 8 px apart (about 5 × overdraw), alpha 220 | recorded | 2026-11-13: RADV 3.7 ms median, of which `prepare` 1.9 ms; lavapipe 31 ms, `prepare` 2.6 ms |
 
 Key to frame submitted and startup were measured as in K2 (Locus
@@ -569,7 +583,20 @@ Findings:
   line, damage tracking).
 - Blended fill cost follows the area covered: code block boxes cut
   from the text area's width to past the code (change 142) took about
-  1.1 ms off a 4K Oland frame with the same quad count.
+  1.1 ms off a 4K Oland frame with the same quad count, measured
+  headless.
+- Headless frames understate what a cleared pixel costs: RADV clears
+  the target with a fast clear and never resolves it when nothing
+  reads the target, so pixels left at the background cost almost
+  nothing. A presented frame resolves it first, writing every pixel
+  still at the clear color. Forcing that resolve in the bench, or
+  timing presented frames in the editor, full-width code block boxes
+  cost about as much as boxes cut past the code (change 146). Opaque
+  fills with blending off saved 1–3 %: Oland is bound by pixels
+  written, not by reading them back, so quads stay blended.
+- Clocks on `auto` (`power_dpm_force_performance_level`) move between
+  states mid-run, by about 3.5 times; compare variants within one run,
+  after a warm-up.
 - Key to submit with text meets 4 ms only in a release build (RADV
   p99 2.2 ms); the debug build misses it (RADV p50 5.6 ms, against
   1.6 ms for K2's clear-only frame) because shaping and `prepare` run

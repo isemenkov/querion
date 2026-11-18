@@ -2,6 +2,7 @@
 //! grammar's `blocks.scm` or, without one, from indentation, each with
 //! its nesting depth and the indentation of its first line.
 
+use std::cell::RefCell;
 use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 
@@ -116,9 +117,16 @@ impl Editor {
                 cursor,
             };
         }
+        let edges = self.block_edges(v);
         let found = |window: Range<usize>| {
-            block_lines(syntax, text, self.tab_width, window)
-                .map_or_default(|ranges| levels(ranges, text.slice(..), self.tab_width))
+            let ranges = match edges
+                .as_ref()
+                .and_then(|edges| edges.ranges(window.clone()))
+            {
+                Some(ranges) => Some(ranges),
+                None => block_lines(syntax, text, self.tab_width, window),
+            };
+            ranges.map_or_default(|ranges| levels(ranges, text.slice(..), self.tab_width))
         };
         let blocks: Arc<[CodeBlock]> = found(lines.clone()).into();
         let away = away.map(|at| (at, innermost(&found(at..at + 1), at).cloned()));
@@ -141,6 +149,170 @@ impl Editor {
             },
         );
         CodeBlocks { blocks, cursor }
+    }
+}
+
+/// Lines one lookup of block edges covers, from a multiple of it.
+const EDGE_CHUNK: usize = 64;
+
+/// The chunks kept, the oldest dropped first.
+const EDGE_CHUNKS_KEPT: usize = 8;
+
+/// What block edges were found from: document, version, grammar, tree
+/// and tab width.
+type EdgesKey = (DocumentId, u64, Option<Grammar>, Option<u64>, usize);
+
+/// The first and last lines of a document's blocks, found a chunk of
+/// [`EDGE_CHUNK`] lines at a time: for each chunk, the sorted first
+/// lines of the blocks overlapping it and their sorted last lines. A
+/// last line that is another block's first line (`} else {`) is left
+/// out: the later block is drawn on that row, so the earlier one ends
+/// above it.
+#[derive(Debug)]
+pub(crate) struct Edges {
+    key: EdgesKey,
+    /// By chunk number, oldest first; a frame and its scrolling touch a
+    /// few.
+    chunks: Vec<(usize, Chunk)>,
+}
+
+/// The blocks overlapping one chunk and the line before it: their line
+/// ranges, sorted first lines and sorted last lines.
+#[derive(Debug, Default)]
+struct Chunk {
+    ranges: Vec<RangeInclusive<usize>>,
+    starts: Vec<usize>,
+    ends: Vec<usize>,
+}
+
+/// Where a view's code blocks start and end, from the same blocks
+/// `Editor::code_blocks` gives, kept in the editor while the text and
+/// tree stay the same.
+#[derive(Debug, Clone, Copy)]
+pub struct BlockEdges<'a> {
+    pub(crate) cache: &'a RefCell<Option<Edges>>,
+    pub(crate) key: EdgesKey,
+    pub(crate) syntax: Option<&'a Syntax>,
+    pub(crate) text: &'a Rope,
+    pub(crate) tab_width: usize,
+}
+
+impl BlockEdges<'_> {
+    /// The blocks whose last line is the one before `line` and those
+    /// whose first line is `line`.
+    pub(crate) fn at(&self, line: usize) -> (usize, usize) {
+        let count = |sorted: &[usize], at: usize| {
+            sorted.partition_point(|&n| n <= at) - sorted.partition_point(|&n| n < at)
+        };
+        self.with_chunk(line / EDGE_CHUNK, |chunk| {
+            let ends = line
+                .checked_sub(1)
+                .map_or(0, |above| count(&chunk.ends, above));
+            (ends, count(&chunk.starts, line))
+        })
+    }
+
+    /// The line ranges of the blocks overlapping `lines`, from the
+    /// chunks, when the grammar's tree gives them: those do not depend
+    /// on the lines asked, as blocks by indentation do.
+    pub(crate) fn ranges(&self, lines: Range<usize>) -> Option<Vec<RangeInclusive<usize>>> {
+        let syntax = self.syntax?;
+        if !syntax.grammar().has_blocks() || syntax.tree().is_none() {
+            return None;
+        }
+        let end = lines.end.min(self.text.len_lines());
+        let mut out: Vec<RangeInclusive<usize>> = Vec::new();
+        if lines.start >= end {
+            return Some(out);
+        }
+        for chunk in lines.start / EDGE_CHUNK..=(end - 1) / EDGE_CHUNK {
+            self.with_chunk(chunk, |chunk| {
+                out.extend(
+                    chunk
+                        .ranges
+                        .iter()
+                        .filter(|range| *range.start() < end && *range.end() >= lines.start)
+                        .cloned(),
+                );
+            });
+        }
+        out.sort_unstable_by(|a, b| a.start().cmp(b.start()).then(b.end().cmp(a.end())));
+        out.dedup();
+        Some(out)
+    }
+
+    fn with_chunk<T>(&self, at: usize, f: impl FnOnce(&Chunk) -> T) -> T {
+        let mut cache = self.cache.borrow_mut();
+        if cache.as_ref().is_none_or(|edges| edges.key != self.key) {
+            *cache = Some(Edges {
+                key: self.key,
+                chunks: Vec::new(),
+            });
+        }
+        let Some(edges) = cache.as_mut() else {
+            return f(&Chunk::default());
+        };
+        let found = edges
+            .chunks
+            .iter()
+            .position(|(n, _)| *n == at)
+            .unwrap_or_else(|| {
+                if edges.chunks.len() >= EDGE_CHUNKS_KEPT {
+                    edges.chunks.remove(0);
+                }
+                edges.chunks.push((at, self.chunk(at)));
+                edges.chunks.len() - 1
+            });
+        f(&edges.chunks[found].1)
+    }
+
+    /// The blocks overlapping chunk `chunk` and the line before it.
+    fn chunk(&self, chunk: usize) -> Chunk {
+        let start = chunk * EDGE_CHUNK;
+        let window = start.saturating_sub(1)..start + EDGE_CHUNK;
+        let mut ranges =
+            block_lines(self.syntax, self.text, self.tab_width, window).unwrap_or_default();
+        ranges.sort_unstable_by(|a, b| a.start().cmp(b.start()).then(b.end().cmp(a.end())));
+        ranges.dedup();
+        let mut starts: Vec<usize> = ranges.iter().map(|lines| *lines.start()).collect();
+        starts.sort_unstable();
+        let mut ends: Vec<usize> = ranges
+            .iter()
+            .map(|lines| *lines.end())
+            .filter(|end| starts.binary_search(end).is_err())
+            .collect();
+        ends.sort_unstable();
+        Chunk {
+            ranges,
+            starts,
+            ends,
+        }
+    }
+}
+
+impl Editor {
+    /// Where the view's code blocks start and end, for the gaps it
+    /// leaves there; `None` when it draws no blocks.
+    pub(crate) fn block_edges<'a>(&'a self, view: &crate::view::View) -> Option<BlockEdges<'a>> {
+        if !self.code_blocks || self.git_log_document() == Some(view.document) {
+            return None;
+        }
+        let doc = self.documents.get(&view.document)?;
+        let syntax = doc.syntax.as_ref();
+        let key = (
+            view.document,
+            doc.version,
+            syntax.map(Syntax::grammar),
+            syntax.and_then(|syntax| syntax.tree().map(glyph_syntax::Tree::id)),
+            self.tab_width,
+        );
+        Some(BlockEdges {
+            cache: &self.block_edges,
+            key,
+            syntax,
+            text: &doc.rope,
+            tab_width: self.tab_width,
+        })
     }
 }
 

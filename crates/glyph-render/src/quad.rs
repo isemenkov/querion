@@ -13,9 +13,9 @@ use wgpu::{
 };
 
 use crate::gpu::Gpu;
-use crate::scene::{Quad, is_empty};
+use crate::scene::{Corner, CornerAt, Quad, is_empty};
 
-pub(crate) const INSTANCE_BYTES: usize = 32;
+pub(crate) const INSTANCE_BYTES: usize = 64;
 const UNIFORM_BYTES: u64 = 16;
 const MIN_CAPACITY: u64 = 64;
 
@@ -59,18 +59,12 @@ impl QuadPass {
             bind_group_layouts: &[Some(&layout)],
             ..PipelineLayoutDescriptor::default()
         });
-        let attributes = [
-            VertexAttribute {
-                format: VertexFormat::Float32x4,
-                offset: 0,
-                shader_location: 0,
-            },
-            VertexAttribute {
-                format: VertexFormat::Float32x4,
-                offset: 16,
-                shader_location: 1,
-            },
-        ];
+        let attributes = [0, 16, 32, 48].map(|offset| VertexAttribute {
+            format: VertexFormat::Float32x4,
+            offset,
+            #[allow(clippy::cast_possible_truncation)]
+            shader_location: (offset / 16) as u32,
+        });
         let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("quads"),
             layout: Some(&pipeline_layout),
@@ -188,8 +182,11 @@ pub(crate) fn grown_capacity(capacity: u64, needed: u64) -> u64 {
 }
 
 /// Writes one instance per non-empty quad: physical
-/// `[left, top, right, bottom]` and the premultiplied color, as native
-/// endian `f32`s, with the instance range of each group.
+/// `[left, top, right, bottom]`, the premultiplied color, the
+/// premultiplied color outside its corner and the corner's arc as
+/// `[center x, center y, radius, outward]` (`outward` 0 for none, else
+/// 1 to 4 for top left, top right, bottom left, bottom right), as
+/// native endian `f32`s, with the instance range of each group.
 pub(crate) fn encode<'a>(
     groups: impl IntoIterator<Item = &'a [Quad]>,
     scale: f32,
@@ -211,10 +208,28 @@ pub(crate) fn encode<'a>(
             let rect = edges.map(|edge| edge as f32);
             bytes.extend(floats_bytes(&rect));
             bytes.extend(floats_bytes(&quad.color.premultiplied(srgb)));
+            let (outside, arc) = quad.corner.map_or(([0.0; 4], [0.0; 4]), |corner| {
+                (corner.outside.premultiplied(srgb), arc(rect, corner, scale))
+            });
+            bytes.extend(floats_bytes(&outside));
+            bytes.extend(floats_bytes(&arc));
             count += 1;
         }
         ranges.push(start..count);
     }
+}
+
+/// The corner's arc in physical pixels: its center `radius` in from the
+/// corner on both axes, the radius and the corner's code.
+fn arc([left, top, right, bottom]: [f32; 4], corner: Corner, scale: f32) -> [f32; 4] {
+    let radius = (corner.radius * scale).max(0.0);
+    let (x, y, code) = match corner.at {
+        CornerAt::TopLeft => (left + radius, top + radius, 1.0),
+        CornerAt::TopRight => (right - radius, top + radius, 2.0),
+        CornerAt::BottomLeft => (left + radius, bottom - radius, 3.0),
+        CornerAt::BottomRight => (right - radius, bottom - radius, 4.0),
+    };
+    [x, y, radius, code]
 }
 
 fn floats_bytes(floats: &[f32; 4]) -> [u8; 16] {
@@ -241,24 +256,49 @@ mod tests {
 
     #[test]
     fn one_instance_is_rect_then_premultiplied_color() {
-        let quad = Quad {
-            rect: Rect::new(1.0, 2.0, 3.0, 4.0),
-            color: Rgba::new(255, 0, 255, 51),
-        };
+        let quad = Quad::new(Rect::new(1.0, 2.0, 3.0, 4.0), Rgba::new(255, 0, 255, 51));
         let (mut bytes, mut ranges) = (Vec::new(), Vec::new());
         encode([&[quad][..]], 2.0, false, &mut bytes, &mut ranges);
         assert_eq!(bytes.len(), INSTANCE_BYTES);
-        assert_eq!(floats(&bytes), [2.0, 4.0, 8.0, 12.0, 0.2, 0.0, 0.2, 0.2]);
+        assert_eq!(
+            floats(&bytes),
+            [
+                2.0, 4.0, 8.0, 12.0, 0.2, 0.0, 0.2, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+            ]
+        );
         assert_eq!(ranges.len(), 1);
         assert_eq!(ranges[0], 0..1);
     }
 
     #[test]
-    fn groups_get_consecutive_ranges_and_empty_quads_are_dropped() {
-        let quad = |width| Quad {
-            rect: Rect::new(0.0, 0.0, width, 1.0),
-            color: Rgba::rgb(1, 2, 3),
+    fn a_corner_puts_its_arcs_center_one_radius_in_from_the_corner() {
+        let rect = Rect::new(10.0, 20.0, 4.0, 4.0);
+        let outside = Rgba::rgb(0, 0, 255);
+        let at = |at| {
+            let quad = Quad {
+                corner: Some(Corner {
+                    at,
+                    radius: 4.0,
+                    outside,
+                }),
+                ..Quad::new(rect, Rgba::rgb(255, 0, 0))
+            };
+            let (mut bytes, mut ranges) = (Vec::new(), Vec::new());
+            encode([&[quad][..]], 2.0, false, &mut bytes, &mut ranges);
+            floats(&bytes)[8..].to_vec()
         };
+        assert_eq!(
+            at(CornerAt::TopLeft),
+            [0.0, 0.0, 1.0, 1.0, 28.0, 48.0, 8.0, 1.0]
+        );
+        assert_eq!(at(CornerAt::TopRight)[4..], [20.0, 48.0, 8.0, 2.0]);
+        assert_eq!(at(CornerAt::BottomLeft)[4..], [28.0, 40.0, 8.0, 3.0]);
+        assert_eq!(at(CornerAt::BottomRight)[4..], [20.0, 40.0, 8.0, 4.0]);
+    }
+
+    #[test]
+    fn groups_get_consecutive_ranges_and_empty_quads_are_dropped() {
+        let quad = |width| Quad::new(Rect::new(0.0, 0.0, width, 1.0), Rgba::rgb(1, 2, 3));
         let first = [quad(1.0), quad(0.1), quad(2.0)];
         let second: [Quad; 0] = [];
         let third = [quad(5.0)];

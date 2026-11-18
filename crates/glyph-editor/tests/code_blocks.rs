@@ -2,7 +2,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use glyph_core::Selection;
-use glyph_editor::{CodeBlock, CodeBlocks, Editor, Mode};
+use glyph_editor::{
+    Block, BlockSource, CodeBlock, CodeBlocks, Editor, MAX_GAP, Measure, Mode, ROW_UNITS, Top,
+    VirtualRow, cursor_position,
+};
+use proptest::prelude::*;
 
 use crate::common::{file_editor, parse_trees, run, setup};
 
@@ -152,4 +156,183 @@ fn toggling_turns_every_views_blocks_off_and_on() {
 fn rust_editor() -> Editor {
     let marked = format!("#[|{}]#{}", &RUST[..1], &RUST[1..]);
     file_editor(Mode::Normal, &marked, "/p/a.rs")
+}
+
+fn gaps(editor: &Editor, lines: usize) -> Vec<(usize, usize)> {
+    let layout = editor
+        .view_rows(editor.focused())
+        .unwrap_or_else(|err| panic!("{err}"));
+    (0..lines).map(|line| layout.gap(Top::line(line))).collect()
+}
+
+#[test]
+fn gaps_open_where_blocks_start_and_end() {
+    let editor = rust_editor();
+    assert_eq!(
+        gaps(&editor, 10),
+        [
+            (0, 1),
+            (0, 1),
+            (0, 1),
+            (0, 0),
+            (0, 0),
+            (1, 1),
+            (0, 0),
+            (0, 0),
+            (1, 0),
+            (1, 0)
+        ],
+        "the if block ends where the else block starts, with no gap below"
+    );
+}
+
+#[test]
+fn a_boundary_holds_two_units_at_most_and_one_of_each_kind() {
+    let closed = "fn f() {\n    if a {\n        if b {\n            c\n        }}}\nx\n";
+    let editor = file_editor(Mode::Normal, &format!("#[|f]#{}", &closed[1..]), "/p/a.rs");
+    assert_eq!(gaps(&editor, 6)[5], (MAX_GAP, 0));
+    let reopened = format!("{}fn g() {{\n    d\n}}\n", &closed[..closed.len() - 2]);
+    let editor = file_editor(
+        Mode::Normal,
+        &format!("#[|f]#{}", &reopened[1..]),
+        "/p/a.rs",
+    );
+    assert_eq!(gaps(&editor, 6)[5], (1, 1));
+}
+
+#[test]
+fn a_blocks_gap_lies_below_the_virtual_rows_above_its_first_line() {
+    let mut editor = rust_editor();
+    let view = editor.focused();
+    let block = Block {
+        line: 1,
+        rows: vec![VirtualRow::default(); 2],
+    };
+    assert_eq!(
+        editor.set_blocks(view, BlockSource::Test, vec![block]),
+        Ok(())
+    );
+    let layout = editor.view_rows(view).unwrap_or_else(|err| panic!("{err}"));
+    let gap = |skip| layout.gap(Top { line: 1, skip });
+    assert_eq!([gap(0), gap(1), gap(2)], [(0, 0), (0, 0), (0, 1)]);
+    let layout = editor.view_rows(view).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(layout.gap(Top { line: 5, skip: 0 }), (1, 1));
+}
+
+#[test]
+fn no_gap_inside_a_wrapped_line() {
+    let long = format!("fn f() {{\n    {}\n}}\n", "a ".repeat(40));
+    let mut editor = file_editor(Mode::Normal, &format!("#[|f]#{}", &long[1..]), "/p/a.rs");
+    let view = editor.focused();
+    assert_eq!(editor.set_view_size(view, 20, 20), Ok(()));
+    assert_eq!(editor.set_view_width(view, 201.0), Ok(()));
+    editor.set_measure(Measure::cells(10.0, 4));
+    editor.set_soft_wrap(true);
+    let layout = editor.view_rows(view).unwrap_or_else(|err| panic!("{err}"));
+    assert!(layout.parts(1) > 2);
+    let first = layout.line_row(0, 0);
+    assert_eq!(layout.gap(first), (0, 1));
+    for part in 0..layout.parts(1) {
+        assert_eq!(layout.gap(layout.line_row(1, part)), (0, 0), "part {part}");
+    }
+    assert_eq!(layout.gap(layout.line_row(2, 0)), (0, 0));
+    assert_eq!(layout.gap(layout.line_row(3, 0)), (1, 0));
+}
+
+#[test]
+fn code_blocks_off_leave_no_gaps() {
+    let mut editor = rust_editor();
+    editor.set_code_blocks(false);
+    assert!(gaps(&editor, 10).iter().all(|&gap| gap == (0, 0)));
+}
+
+#[test]
+fn unit_walks_count_the_gaps_but_the_first_rows() {
+    let editor = rust_editor();
+    let layout = editor
+        .view_rows(editor.focused())
+        .unwrap_or_else(|err| panic!("{err}"));
+    let row = |line| Top::line(line);
+    assert_eq!(layout.units(row(3)), ROW_UNITS);
+    assert_eq!(layout.units(row(5)), ROW_UNITS + 2);
+    assert_eq!(layout.units_between(row(0), row(2)), 3 * ROW_UNITS + 2);
+    assert_eq!(layout.units_between(row(1), row(0)), 0);
+    assert_eq!(layout.forward_units(row(0), 3 * ROW_UNITS + 1), row(1));
+    assert_eq!(layout.forward_units(row(0), 3 * ROW_UNITS + 2), row(2));
+    assert_eq!(layout.forward_units(row(3), 3 * ROW_UNITS + 1), row(4));
+    assert_eq!(layout.forward_units(row(3), 3 * ROW_UNITS + 2), row(5));
+    assert_eq!(layout.forward_units(row(3), 1), row(3));
+    assert_eq!(layout.backward_units(row(6), 2 * ROW_UNITS - 1), row(6));
+    assert_eq!(layout.backward_units(row(6), 2 * ROW_UNITS), row(5));
+    assert_eq!(layout.backward_units(row(5), 2 * ROW_UNITS + 2), row(4));
+    assert_eq!(layout.backward_units(row(2), 99), row(0));
+    assert_eq!(layout.fitting(row(0), 3), 2);
+    assert_eq!(layout.fitting(row(6), 3), 2);
+    assert_eq!(layout.fitting(row(6), 4), 3);
+    assert_eq!(layout.fitting(row(6), 0), 0);
+}
+
+#[test]
+fn the_cursor_stays_on_screen_with_the_gaps_above_it() {
+    let mut editor = rust_editor();
+    let view = editor.focused();
+    assert_eq!(editor.set_view_size(view, 5, 80), Ok(()));
+    let text = editor.focused_document().text().clone();
+    for line in 0..9 {
+        let pos = text.line_to_char(line);
+        assert_eq!(editor.set_selection(view, Selection::point(pos)), Ok(()));
+        let layout = editor.view_rows(view).unwrap_or_else(|err| panic!("{err}"));
+        let top = layout.clamp(editor.focused_view().anchor());
+        let row = layout.row_of_pos(pos);
+        assert!(top <= row, "line {line}");
+        assert!(
+            layout.units_between(top, row) <= 5 * ROW_UNITS,
+            "line {line}: top {top:?}"
+        );
+    }
+}
+
+#[test]
+fn turning_code_blocks_off_keeps_the_cursor_on_screen() {
+    let mut editor = rust_editor();
+    let view = editor.focused();
+    assert_eq!(editor.set_view_size(view, 4, 80), Ok(()));
+    let pos = editor.focused_document().text().line_to_char(7);
+    assert_eq!(editor.set_selection(view, Selection::point(pos)), Ok(()));
+    editor.set_code_blocks(false);
+    let layout = editor.view_rows(view).unwrap_or_else(|err| panic!("{err}"));
+    let top = layout.clamp(editor.focused_view().anchor());
+    assert!(layout.units_between(top, layout.row_of_pos(pos)) <= 4 * ROW_UNITS);
+}
+
+proptest! {
+    #[test]
+    fn the_cursor_and_its_scroll_off_fit_the_view_with_gaps(
+        depths in prop::collection::vec(0..5_usize, 1..60),
+        height in 1..20_usize,
+        line in any::<usize>(),
+    ) {
+        let text: String = depths
+            .iter()
+            .flat_map(|&depth| ["    ".repeat(depth), "x\n".to_owned()])
+            .collect();
+        let mut editor = Editor::with_builtin_commands();
+        let doc = editor.open_document(glyph_core::Rope::from_str(&text), None);
+        let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
+        prop_assert_eq!(editor.set_view_size(view, height, 80), Ok(()));
+        let line = line % depths.len();
+        let pos = editor.focused_document().text().line_to_char(line);
+        prop_assert_eq!(editor.set_selection(view, Selection::point(pos)), Ok(()));
+        let layout = editor.view_rows(view).unwrap_or_else(|err| panic!("{err}"));
+        let text = layout.text();
+        let row = layout.row_of_pos(cursor_position(text, editor.focused_view().selection().primary()));
+        let top = layout.clamp(editor.focused_view().anchor());
+        prop_assert!(top <= row);
+        let units = height * ROW_UNITS;
+        prop_assert!(layout.units_between(top, row) <= units);
+        let off = 3.min(height.saturating_sub(1) / 2);
+        if top != layout.first() {
+            prop_assert!(layout.backward(row, off) >= top);
+        }
+    }
 }

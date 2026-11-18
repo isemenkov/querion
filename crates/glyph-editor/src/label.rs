@@ -251,7 +251,7 @@ fn scan(
     let text = layout.text();
     let mut buf = [0u8; 4];
     for (n, row) in layout
-        .rows_from(layout.clamp(top), height)
+        .rows_from(layout.clamp(top), layout.fitting(top, height))
         .into_iter()
         .enumerate()
     {

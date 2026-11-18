@@ -273,7 +273,7 @@ pub(crate) fn clipped(rect: Rect, clip: Rect) -> Option<Rect> {
 
 pub(crate) fn push_clipped(quads: &mut Vec<Quad>, rect: Rect, color: Rgba, clip: Rect) {
     if let Some(rect) = clipped(rect, clip) {
-        quads.push(Quad { rect, color });
+        quads.push(Quad::new(rect, color));
     }
 }
 

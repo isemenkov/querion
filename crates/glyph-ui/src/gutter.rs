@@ -13,7 +13,7 @@ use crate::graph;
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 use crate::pane::EditorPane;
-use crate::pane::{Screen, TOP_PADDING, document_of, line_y};
+use crate::pane::{Screen, document_of};
 
 /// Left of the sign cell.
 const PADDING: f32 = 8.0;
@@ -175,13 +175,12 @@ impl Gutter {
             .is_ok_and(glyph_editor::View::changes_shown);
         let shown = screen.lines();
         for hunk in changes.hunks_in(shown) {
-            let old = (inline && !hunk.base.is_empty())
-                .then(|| old_mark(hunk, area, frame.line_height, screen, x));
+            let old = (inline && !hunk.base.is_empty()).then(|| old_mark(hunk, screen, x));
             if let Some(rect) = old {
                 sign(rect, frame.theme.diff_deleted, hunk.stage, area, quads);
             }
             if old.is_none() || !hunk.current.is_empty() {
-                let rect = mark(hunk, area, frame.line_height, screen, x);
+                let rect = mark(hunk, screen, x);
                 sign(rect, frame.theme.diff(hunk.kind), hunk.stage, area, quads);
             }
         }
@@ -202,10 +201,10 @@ impl Gutter {
         let Ok(document) = editor.view(self.view).map(glyph_editor::View::document) else {
             return;
         };
-        let y = |at: Top| row_y(area, frame.line_height, screen.index(at));
+        let y = |at: Top| screen.y(screen.index(at));
         for conflict in conflicts_in(editor.git_conflicts(document), screen.lines()) {
             let from = y(first_row(screen, conflict.whole.start));
-            let to = y(Top::line(conflict.whole.end));
+            let to = screen.bottom_above(screen.index(Top::line(conflict.whole.end)));
             let rect = Rect::new(x, from, BAR, to - from);
             push_clipped(quads, rect, frame.theme.conflict, area);
         }
@@ -229,15 +228,14 @@ fn sign(rect: Rect, color: Rgba, stage: Stage, area: Rect, quads: &mut Vec<Quad>
 /// Where the mark of the old rows of `hunk` sits with the changes shown:
 /// over the last rows of the block above its first current line, as many
 /// as its lines at `HEAD`.
-#[allow(clippy::cast_precision_loss)]
-fn old_mark(hunk: &Hunk, area: Rect, line_height: f32, screen: &Screen<'_>, x: f32) -> Rect {
-    let y = |n: isize| row_y(area, line_height, n);
+fn old_mark(hunk: &Hunk, screen: &Screen<'_>, x: f32) -> Rect {
     let line = screen.index(first_row(screen, hunk.current.start));
     let base = isize::try_from(hunk.base.len()).unwrap_or(isize::MAX);
     let first = line
         .saturating_sub(base)
         .max(screen.index(Top::line(hunk.current.start)));
-    Rect::new(x, y(first), BAR, y(line) - y(first))
+    let top = screen.y(first);
+    Rect::new(x, top, BAR, screen.bottom_above(line) - top)
 }
 
 /// The first text row of `line`, after its block.
@@ -246,12 +244,6 @@ fn first_row(screen: &Screen<'_>, line: usize) -> Top {
         line,
         skip: screen.map.block_len(line, screen.lines),
     }
-}
-
-/// The y of drawn row `n`, which may lie outside the area.
-#[allow(clippy::cast_precision_loss)]
-fn row_y(area: Rect, line_height: f32, n: isize) -> f32 {
-    area.y + TOP_PADDING + n as f32 * line_height
 }
 
 /// The drawn rows showing lines at `HEAD` of the inline changes.
@@ -277,10 +269,9 @@ fn old_rows(screen: &Screen<'_>) -> Vec<(usize, usize)> {
 /// Where the mark of `hunk` sits in the diff column at `x` of the drawn
 /// rows: over its lines and the blocks between them, or for a deletion
 /// across the boundary it sits on, above the block there.
-#[allow(clippy::cast_precision_loss)]
-fn mark(hunk: &Hunk, area: Rect, line_height: f32, screen: &Screen<'_>, x: f32) -> Rect {
-    let y = |at: Top| row_y(area, line_height, screen.index(at));
-    let end = y(Top::line(hunk.current.end));
+fn mark(hunk: &Hunk, screen: &Screen<'_>, x: f32) -> Rect {
+    let y = |at: Top| screen.y(screen.index(at));
+    let end = screen.bottom_above(screen.index(Top::line(hunk.current.end)));
     if hunk.current.is_empty() {
         Rect::new(x, end - DELETED / 2.0, BAR, DELETED)
     } else {
@@ -430,7 +421,7 @@ impl Component for Gutter {
             return;
         };
         let shown = screen.lines();
-        let y_n = |n: usize| line_y(area, frame.line_height, n);
+        let y_n = |n: usize| screen.y(n.cast_signed());
         let y = |line: usize| screen.n_of(line).map(y_n);
         push_clipped(&mut layer.under, area, frame.theme.gutter_background, area);
         if self.focused {
@@ -477,6 +468,7 @@ impl Component for Gutter {
                 && !current
                 && !(self.focused && numbered[end] == primary)
                 && screen.n_of(numbered[end]) == Some(n + end - k)
+                && !screen.gap_above(n + end - k)
             {
                 end += 1;
             }
@@ -517,7 +509,7 @@ impl Component for Gutter {
         dashes_at(
             &dashes,
             from..shaped.lines().end,
-            (x, y_n(0)),
+            (x, &y_n),
             area,
             frame,
             layer,
@@ -525,13 +517,12 @@ impl Component for Gutter {
     }
 }
 
-/// The `-` of each old row in `dashes`, shaped as `lines`, at `origin`
-/// for the first drawn row.
-#[allow(clippy::cast_precision_loss)]
+/// The `-` of each old row in `dashes`, shaped as `lines`, at `x` and
+/// the top `y` gives each drawn row.
 fn dashes_at(
     dashes: &[(usize, usize)],
     lines: Range<usize>,
-    origin: (f32, f32),
+    (x, y): (f32, &dyn Fn(usize) -> f32),
     area: Rect,
     frame: &Frame<'_>,
     layer: &mut Layer,
@@ -539,7 +530,7 @@ fn dashes_at(
     for (at, &(n, _)) in lines.zip(dashes) {
         layer.text.push(TextRun {
             lines: at..at + 1,
-            origin: (origin.0, origin.1 + n as f32 * frame.line_height),
+            origin: (x, y(n)),
             clip: area,
             color: frame.theme.diff_deleted,
         });

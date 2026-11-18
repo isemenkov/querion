@@ -4,8 +4,9 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
 use glyph_render::{
-    ColorSpan, Gpu, Image, ImageDraw, Layer, OffscreenTarget, Quad, Rect, RenderError, Renderer,
-    Rgba, Scene, Shape, TextDrawError, TextRun, TextSettings, TextSystem, Viewport,
+    ColorSpan, Corner, CornerAt, Gpu, Image, ImageDraw, Layer, OffscreenTarget, Quad, Rect,
+    RenderError, Renderer, Rgba, Scene, Shape, TextDrawError, TextRun, TextSettings, TextSystem,
+    Viewport,
 };
 use wgpu::TextureFormat;
 
@@ -40,10 +41,7 @@ fn text_system() -> TextSystem {
 }
 
 fn quad(x: f32, y: f32, width: f32, height: f32, color: Rgba) -> Quad {
-    Quad {
-        rect: Rect::new(x, y, width, height),
-        color,
-    }
+    Quad::new(Rect::new(x, y, width, height), color)
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -783,4 +781,67 @@ fn shapes_lie_between_images_and_text() {
         Rgba::rgb(255, 200, 0)
     ));
     check("shapes_and_text", (width, height, &pixels));
+}
+
+#[test]
+fn a_corner_quad_is_its_color_inside_the_arc_and_outside_beyond_it() {
+    let Some(gpu) = open() else { return };
+    let mut text = text_system();
+    text.shape_visible::<(usize, &str)>([]);
+    let (red, blue) = (Rgba::rgb(255, 0, 0), Rgba::rgb(0, 0, 255));
+    let corner = Quad {
+        corner: Some(Corner {
+            at: CornerAt::TopLeft,
+            radius: 8.0,
+            outside: blue,
+        }),
+        ..quad(0.0, 0.0, 8.0, 8.0, red)
+    };
+    let scene = Scene {
+        background: Rgba::rgb(0, 0, 0),
+        layers: vec![Layer {
+            under: vec![corner],
+            ..Layer::default()
+        }],
+    };
+    let (width, _, pixels, result) = draw(&gpu, &mut text, &scene, (16.0, 16.0), 1.0);
+    assert_eq!(result, Ok(()));
+    assert_eq!(pixel(&pixels, width, (7, 7)), [255, 0, 0, 255]);
+    assert_eq!(pixel(&pixels, width, (7, 2)), [255, 0, 0, 255]);
+    assert_eq!(pixel(&pixels, width, (0, 0)), [0, 0, 255, 255]);
+    let [r, g, b, a] = pixel(&pixels, width, (2, 2));
+    assert!(r > 0 && b > 0 && g == 0 && a == 255, "{r} {g} {b} {a}");
+    assert_eq!(pixel(&pixels, width, (12, 12)), [0, 0, 0, 255]);
+}
+
+#[test]
+fn a_translucent_corner_blends_inside_and_outside_over_the_target() {
+    let Some(gpu) = open() else { return };
+    let mut text = text_system();
+    text.shape_visible::<(usize, &str)>([]);
+    let half = |r, g, b| Rgba::new(r, g, b, 128);
+    let corner = Quad {
+        corner: Some(Corner {
+            at: CornerAt::BottomRight,
+            radius: 8.0,
+            outside: half(0, 0, 255),
+        }),
+        ..quad(8.0, 8.0, 8.0, 8.0, half(255, 0, 0))
+    };
+    let scene = Scene {
+        background: Rgba::rgb(0, 255, 0),
+        layers: vec![Layer {
+            under: vec![corner],
+            ..Layer::default()
+        }],
+    };
+    let (width, _, pixels, result) = draw(&gpu, &mut text, &scene, (16.0, 16.0), 1.0);
+    assert_eq!(result, Ok(()));
+    let (inside, outside) = (
+        pixel(&pixels, width, (9, 9)),
+        pixel(&pixels, width, (15, 15)),
+    );
+    assert!(near(inside, Rgba::rgb(188, 188, 0)), "{inside:?}");
+    assert!(near(outside, Rgba::rgb(0, 188, 188)), "{outside:?}");
+    assert_eq!(pixel(&pixels, width, (2, 2)), [0, 255, 0, 255]);
 }

@@ -4,8 +4,16 @@ use std::sync::Arc;
 
 use glyph_core::RopeSlice;
 
+use crate::code_block::BlockEdges;
 use crate::markup::{Role, RoleSpan};
 use crate::wrap::{self, Measure, WrapCache};
+
+/// The units of one row: heights in a view count quarter rows, so gaps
+/// stay whole numbers.
+pub const ROW_UNITS: usize = 4;
+
+/// The most gap units between two rows.
+pub const MAX_GAP: usize = 2;
 
 /// One read-only row a view shows between lines: not text of the
 /// document, it has no line number and never holds a cursor.
@@ -309,6 +317,8 @@ pub struct ViewRows<'a> {
     text: RopeSlice<'a>,
     lines: usize,
     wrap: Option<Wrap<'a>>,
+    /// Where code blocks start and end, when the view leaves gaps there.
+    edges: Option<BlockEdges<'a>>,
     /// The last line asked for and its breaks.
     last: RefCell<Option<(usize, Arc<[usize]>)>>,
 }
@@ -320,8 +330,127 @@ impl<'a> ViewRows<'a> {
             text,
             lines: text.len_lines(),
             wrap,
+            edges: None,
             last: RefCell::new(None),
         }
+    }
+
+    /// The rows with gaps where `edges`' blocks start and end.
+    #[must_use]
+    pub(crate) const fn with_edges(mut self, edges: BlockEdges<'a>) -> Self {
+        self.edges = Some(edges);
+        self
+    }
+
+    /// The gap above the row at `top`, in units: one per code block
+    /// whose last row is the row before and one per block whose first
+    /// line starts at the row (after its virtual rows), at most
+    /// [`MAX_GAP`], at least one of each kind when both are there.
+    /// Returned as the units of the blocks ending, then of those
+    /// starting; none inside a wrapped line or without gaps. The first
+    /// row on screen does not show its own gap.
+    #[must_use]
+    pub fn gap(&self, top: Top) -> (usize, usize) {
+        let Some(edges) = self.edges else {
+            return (0, 0);
+        };
+        if top.line > self.lines {
+            return (0, 0);
+        }
+        let block = self.map.block_len(top.line, self.lines);
+        let at_start = top.skip == 0;
+        let at_line = top.line < self.lines && top.skip == block;
+        if !at_start && !at_line {
+            return (0, 0);
+        }
+        let (ends, starts) = edges.at(top.line);
+        let ends = if at_start { ends } else { 0 };
+        let starts = if at_line { starts } else { 0 };
+        let ends = ends.min(MAX_GAP - starts.min(1));
+        (ends, starts.min(MAX_GAP - ends))
+    }
+
+    /// The units of the row at `top` with the gap above it.
+    #[must_use]
+    pub fn units(&self, top: Top) -> usize {
+        let (ends, starts) = self.gap(top);
+        ROW_UNITS + ends + starts
+    }
+
+    /// The units the rows from `from` to `to` take with `from` first on
+    /// screen, whose own gap is not shown; 0 when `to` is above `from`.
+    #[must_use]
+    pub fn units_between(&self, from: Top, to: Top) -> usize {
+        let (mut at, to) = (self.clamp(from), self.clamp(to));
+        if at > to {
+            return 0;
+        }
+        let mut units = ROW_UNITS;
+        while at < to {
+            let next = self.forward(at, 1);
+            if next == at {
+                break;
+            }
+            units += self.units(next);
+            at = next;
+        }
+        units
+    }
+
+    /// The last row from `from` that fits in `units` with `from` first
+    /// on screen; `from` itself at least.
+    #[must_use]
+    pub fn forward_units(&self, from: Top, units: usize) -> Top {
+        if self.edges.is_none() {
+            return self.forward(from, (units / ROW_UNITS).saturating_sub(1));
+        }
+        let mut at = self.clamp(from);
+        let mut used = ROW_UNITS;
+        loop {
+            let next = self.forward(at, 1);
+            if next == at {
+                return at;
+            }
+            used += self.units(next);
+            if used > units {
+                return at;
+            }
+            at = next;
+        }
+    }
+
+    /// The first row up from `to` that, first on screen, shows the rows
+    /// down to `to` in `units`; `to` itself at least.
+    #[must_use]
+    pub fn backward_units(&self, to: Top, units: usize) -> Top {
+        if self.edges.is_none() {
+            return self.backward(to, (units / ROW_UNITS).saturating_sub(1));
+        }
+        let mut at = self.clamp(to);
+        let mut used = ROW_UNITS;
+        loop {
+            let next = self.backward(at, 1);
+            if next == at {
+                return at;
+            }
+            used += self.units(at);
+            if used > units {
+                return at;
+            }
+            at = next;
+        }
+    }
+
+    /// The rows from `top` that fit `height` rows of a view with their
+    /// gaps, at least one when `height` is not 0.
+    #[must_use]
+    pub fn fitting(&self, top: Top, height: usize) -> usize {
+        if height == 0 {
+            return 0;
+        }
+        let top = self.clamp(top);
+        let bottom = self.forward_units(top, height * ROW_UNITS);
+        self.distance(top, bottom, height).unwrap_or(height) + 1
     }
 
     /// Whether lines wrap.

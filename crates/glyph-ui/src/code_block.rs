@@ -1,52 +1,57 @@
-//! Code blocks drawn as boxes under the text: each row cut into
-//! disjoint spans, one color each, so a pixel is filled once whatever
-//! the depth, and rows with the same spans merged into one quad per
+//! Code blocks drawn as boxes under the text, as wide as the text area
+//! less their padding, with rounded corners and room in the gaps above
+//! their first row and below their last. The drawn area is cut into
+//! slices, each row and each gap unit, and each slice into disjoint
+//! spans, one color each, so a pixel is filled once whatever the depth;
+//! slices with the same spans and no corners merge into one quad per
 //! span.
 
-use glyph_editor::{CodeBlock, ViewRow};
-use glyph_render::{Quad, Rect, Rgba};
+use glyph_editor::{CodeBlock, ROW_UNITS, ViewRow};
+use glyph_render::{Corner, CornerAt, Quad, Rect, Rgba};
 
-use crate::component::push_clipped;
+use crate::component::{clipped, push_clipped};
 
-/// The fewest cells a box spans from the text's column zero, rustfmt's
-/// width, so the edge stays put while scrolling through ordinary code.
-const MIN_COLUMNS: f32 = 100.0;
+/// The radius of a box's corners in logical pixels, before
+/// [`Place::radius`] clamps it.
+const CORNER: f32 = 4.0;
 
-/// The cells between the widest drawn row and the outermost box's edge.
-const PAD_COLUMNS: f32 = 2.0;
-
-/// The right edge every box of a view shares before its depth padding:
-/// two cells past the widest drawn row, at least as far as 100 cells
-/// from the text's column zero, and never past the text area. Boxes
-/// end there rather than at the text area's edge, as each pixel they
-/// cover costs fill.
-pub(crate) fn right_edge(origin: f32, widest: f32, cell: f32, clip: Rect) -> f32 {
-    (origin + widest.max(MIN_COLUMNS * cell) + PAD_COLUMNS * cell).min(clip.x + clip.width)
-}
+/// The width of the rule beside the cursor's block.
+const RULE_WIDTH: f32 = 2.0;
 
 /// Where a view's rows are drawn.
 pub(crate) struct Place<'a> {
-    /// The drawn rows, the first at `top`.
+    /// The drawn rows.
     pub(crate) rows: &'a [ViewRow],
-    pub(crate) top: f32,
+    /// Each drawn row's top.
+    pub(crate) ys: &'a [f32],
+    /// The gap units above each drawn row: of blocks ending, of blocks
+    /// starting.
+    pub(crate) gaps: &'a [(usize, usize)],
     pub(crate) line_height: f32,
     /// The text area.
     pub(crate) clip: Rect,
     /// The x of the text's column zero, scrolled.
     pub(crate) origin: f32,
     pub(crate) cell: f32,
-    /// The right edge of the outermost boxes, from [`right_edge`].
-    pub(crate) right: f32,
+}
+
+/// A box's left and right edge, and whether its left edge is cut off:
+/// scrolled sideways past its indent, it runs on left of the text area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Edge {
+    left: f32,
+    right: f32,
+    cut: bool,
 }
 
 impl Place<'_> {
-    /// Each block's left and right edge, in the order of `blocks`: the
-    /// left half a cell before its indent, at least a quarter cell right
-    /// of the block around it and never left of the text area; the right
-    /// at the shared edge, half a cell further in per depth.
+    /// Each block's edges, in the order of `blocks`: the left a cell
+    /// before its indent, at least half a cell right of the block around
+    /// it and never left of the text area; the right a cell in from the
+    /// text area's right edge per depth.
     #[allow(clippy::cast_precision_loss)]
-    fn edges(&self, blocks: &[CodeBlock]) -> Vec<(f32, f32)> {
-        let mut edges: Vec<(f32, f32)> = Vec::with_capacity(blocks.len());
+    fn edges(&self, blocks: &[CodeBlock]) -> Vec<Edge> {
+        let mut edges: Vec<Edge> = Vec::with_capacity(blocks.len());
         let mut open: Vec<usize> = Vec::new();
         for (n, block) in blocks.iter().enumerate() {
             while open.last().is_some_and(|&outer| {
@@ -55,22 +60,78 @@ impl Place<'_> {
             }) {
                 open.pop();
             }
-            let mut left =
-                (self.origin + block.indent as f32 * self.cell - self.cell / 2.0).max(self.clip.x);
+            let indent = self.origin + block.indent as f32 * self.cell;
+            let mut left = (indent - self.cell).max(self.clip.x);
             if let Some(&outer) = open.last() {
-                left = left.max(edges[outer].0 + self.cell / 4.0);
+                left = left.max(edges[outer].left + self.cell / 2.0);
             }
-            let right = self.right - block.depth.saturating_sub(1) as f32 * self.cell / 2.0;
-            edges.push((left, right));
+            let right = self.clip.x + self.clip.width - block.depth.max(1) as f32 * self.cell;
+            edges.push(Edge {
+                left,
+                right,
+                cut: indent < self.clip.x - 0.01 && left <= self.clip.x,
+            });
             open.push(n);
         }
         edges
     }
 
-    #[allow(clippy::cast_precision_loss)]
-    fn y(&self, n: usize) -> f32 {
-        self.top + n as f32 * self.line_height
+    /// The corner radius: [`CORNER`], at most a quarter of the line
+    /// height (one gap unit) and half a cell, the least step between a
+    /// box and the one around it, so a corner stays inside its parent.
+    fn radius(&self) -> f32 {
+        CORNER.min(self.line_height / 4.0).min(self.cell / 2.0)
     }
+
+    /// The slices of the drawn rows, top down: each row's gap units,
+    /// then the row.
+    #[allow(clippy::cast_precision_loss)]
+    fn slices(&self) -> Vec<Slice> {
+        let unit = self.line_height / ROW_UNITS as f32;
+        let mut out = Vec::with_capacity(self.rows.len());
+        for (n, &y) in self.ys.iter().enumerate().take(self.rows.len()) {
+            let (ends, starts) = self.gaps.get(n).copied().unwrap_or_default();
+            let total = ends + starts;
+            for k in 0..total {
+                let at = if k < ends {
+                    Unit::End(k)
+                } else {
+                    Unit::Start(total - 1 - k)
+                };
+                out.push(Slice {
+                    y: y - (total - k) as f32 * unit,
+                    height: unit,
+                    row: n,
+                    unit: Some((at, ends, starts)),
+                });
+            }
+            out.push(Slice {
+                y,
+                height: self.line_height,
+                row: n,
+                unit: None,
+            });
+        }
+        out
+    }
+}
+
+/// A gap unit: the `n`th of the blocks ending above the row, from the
+/// top, or of the blocks starting on it, from the row up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unit {
+    End(usize),
+    Start(usize),
+}
+
+/// A band of the drawn area: a row, or one gap unit above row `row`
+/// with that gap's units of blocks ending and starting.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Slice {
+    y: f32,
+    height: f32,
+    row: usize,
+    unit: Option<(Unit, usize, usize)>,
 }
 
 /// Whether `row` lies in `block`: its lines' text, and the virtual rows
@@ -82,33 +143,79 @@ fn covers(block: &CodeBlock, row: ViewRow) -> bool {
     }
 }
 
+/// Whether `row` is the first row of `block`'s first line.
+fn starts(block: &CodeBlock, row: ViewRow) -> bool {
+    row == ViewRow::Line {
+        line: *block.lines.start(),
+        part: 0,
+    }
+}
+
+/// The blocks each slice shows, by index into `blocks`. A row shows the
+/// blocks covering it; a gap unit the blocks covering the rows on both
+/// sides, and of the blocks ending above it or starting below it, the
+/// outermost as many as the units of their kind reach it: a block whose
+/// last line is another's first (`} else {`) does not end there, the
+/// later block is drawn on its last row.
+fn shown(blocks: &[CodeBlock], place: &Place<'_>, slice: &Slice, out: &mut Vec<usize>) {
+    out.clear();
+    let row = place.rows[slice.row];
+    let Some((unit, ends, starts_n)) = slice.unit else {
+        out.extend((0..blocks.len()).filter(|&n| covers(&blocks[n], row)));
+        return;
+    };
+    let Some(&above) = slice.row.checked_sub(1).and_then(|n| place.rows.get(n)) else {
+        return;
+    };
+    let mut ending: Vec<usize> = Vec::new();
+    let mut starting: Vec<usize> = Vec::new();
+    for (n, block) in blocks.iter().enumerate() {
+        let (up, down) = (covers(block, above), covers(block, row));
+        if up && down {
+            out.push(n);
+        } else if up
+            && !blocks
+                .iter()
+                .any(|other| other.lines.start() == block.lines.end())
+        {
+            ending.push(n);
+        } else if down && starts(block, row) {
+            starting.push(n);
+        }
+    }
+    let by_depth = |list: &mut Vec<usize>| list.sort_by_key(|&n| (blocks[n].depth, n));
+    match unit {
+        Unit::End(k) => {
+            by_depth(&mut ending);
+            out.extend(ending.iter().take(ends.saturating_sub(k)));
+        }
+        Unit::Start(d) => {
+            by_depth(&mut starting);
+            out.extend(starting.iter().take(starts_n.saturating_sub(d)));
+        }
+    }
+    out.sort_unstable();
+}
+
 /// A row's spans: x from, x to and color.
 type Spans = Vec<(f32, f32, Rgba)>;
 
-/// The disjoint spans of one row from the blocks covering it, outermost
-/// first: each block's color from its left edge to the next one's and
-/// from the next one's right edge to its own. Of two blocks of one depth
-/// meeting on the row, the later one counts.
-fn row_spans(
-    blocks: &[CodeBlock],
-    edges: &[(f32, f32)],
-    colors: &[Rgba; 4],
-    row: ViewRow,
-    out: &mut Spans,
-) {
-    out.clear();
-    let mut chain: Vec<(usize, f32, f32)> = Vec::new();
-    for (n, block) in blocks.iter().enumerate() {
-        if !covers(block, row) {
-            continue;
-        }
+/// The blocks a slice draws, outermost first: index, left and right.
+type Chain = Vec<(usize, f32, f32)>;
+
+/// The chain of the blocks `shown`, each cut to the one around it. Of
+/// two blocks of one depth, the later one counts.
+fn chain(blocks: &[CodeBlock], edges: &[Edge], shown: &[usize], chain: &mut Chain) {
+    chain.clear();
+    for &n in shown {
+        let block = &blocks[n];
         while chain
             .last()
             .is_some_and(|&(at, _, _)| blocks[at].depth >= block.depth)
         {
             chain.pop();
         }
-        let (mut left, mut right) = edges[n];
+        let (mut left, mut right) = (edges[n].left, edges[n].right);
         if let Some(&(_, outer_left, outer_right)) = chain.last() {
             left = left.max(outer_left);
             right = right.min(outer_right);
@@ -118,7 +225,17 @@ fn row_spans(
         }
         chain.push((n, left, right));
     }
-    let color = |at: usize| colors[(blocks[at].depth.max(1) - 1) % colors.len()];
+}
+
+fn color_of(blocks: &[CodeBlock], colors: &[Rgba; 4], at: usize) -> Rgba {
+    colors[(blocks[at].depth.max(1) - 1) % colors.len()]
+}
+
+/// The disjoint spans of a chain: each block's color from its left edge
+/// to the next one's and from the next one's right edge to its own.
+fn spans(blocks: &[CodeBlock], colors: &[Rgba; 4], chain: &Chain, out: &mut Spans) {
+    out.clear();
+    let color = |at| color_of(blocks, colors, at);
     for pair in chain.windows(2) {
         let ((outer, left, _), (_, inner_left, _)) = (pair[0], pair[1]);
         if inner_left > left {
@@ -136,8 +253,146 @@ fn row_spans(
     }
 }
 
-/// The blocks' tints over the drawn rows, rows with the same spans in
-/// one quad per span.
+/// A rounded corner in a slice: which, the x of its square's left side
+/// and the color beyond its arc.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SliceCorner {
+    at: CornerAt,
+    x: f32,
+    outside: Rgba,
+}
+
+/// The corners of the chain's blocks in a slice: the top ones of blocks
+/// not drawn in the slice above (on the first slice, of blocks starting
+/// on it), the bottom ones of blocks not drawn in the slice below. None
+/// at the bottom of the drawn rows, where blocks may go on, and none on
+/// a left edge the text area cuts.
+#[allow(clippy::too_many_arguments)]
+fn corners(
+    blocks: &[CodeBlock],
+    edges: &[Edge],
+    colors: &[Rgba; 4],
+    chain: &Chain,
+    (above, below): (Option<&Chain>, Option<&Chain>),
+    first: ViewRow,
+    radius: f32,
+    out: &mut Vec<SliceCorner>,
+) {
+    out.clear();
+    let drawn = |chain: &Chain, at: usize| chain.iter().any(|&(n, _, _)| n == at);
+    for (k, &(at, left, right)) in chain.iter().enumerate() {
+        let outside = if k == 0 {
+            Rgba::TRANSPARENT
+        } else {
+            color_of(blocks, colors, chain[k - 1].0)
+        };
+        let top = above.map_or_else(|| starts(&blocks[at], first), |above| !drawn(above, at));
+        let bottom = below.is_some_and(|below| !drawn(below, at));
+        for (on, left_at, right_at) in [
+            (top, CornerAt::TopLeft, CornerAt::TopRight),
+            (bottom, CornerAt::BottomLeft, CornerAt::BottomRight),
+        ] {
+            if !on {
+                continue;
+            }
+            if !edges[at].cut {
+                out.push(SliceCorner {
+                    at: left_at,
+                    x: left,
+                    outside,
+                });
+            }
+            out.push(SliceCorner {
+                at: right_at,
+                x: right - radius,
+                outside,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.x.total_cmp(&b.x));
+}
+
+fn is_top(at: CornerAt) -> bool {
+    matches!(at, CornerAt::TopLeft | CornerAt::TopRight)
+}
+
+/// The spans over `y..y + height`, each with the corner squares that lie
+/// in it cut out and drawn as corner quads `radius` wide.
+fn band(
+    spans: &Spans,
+    corners: &[SliceCorner],
+    (y, height): (f32, f32),
+    radius: f32,
+    clip: Rect,
+    quads: &mut Vec<Quad>,
+) {
+    for &(x1, x2, color) in spans {
+        let mut from = x1;
+        for corner in corners {
+            if corner.x < from - 0.01 || corner.x + radius > x2 + 0.01 {
+                continue;
+            }
+            let square = Rect::new(corner.x, y, radius, height);
+            if clipped(square, clip) != Some(square) {
+                continue;
+            }
+            push_clipped(
+                quads,
+                Rect::new(from, y, corner.x - from, height),
+                color,
+                clip,
+            );
+            quads.push(Quad {
+                corner: Some(Corner {
+                    at: corner.at,
+                    radius,
+                    outside: corner.outside,
+                }),
+                ..Quad::new(square, color)
+            });
+            from = corner.x + radius;
+        }
+        push_clipped(quads, Rect::new(from, y, x2 - from, height), color, clip);
+    }
+}
+
+/// One slice's spans with its corners: a band a radius high at the top
+/// and the bottom where it has corners there, at most half the slice
+/// each, plain between.
+fn rounded(
+    spans: &Spans,
+    corners: &[SliceCorner],
+    (y, height): (f32, f32),
+    radius: f32,
+    clip: Rect,
+    quads: &mut Vec<Quad>,
+) {
+    let (top, bottom): (Vec<SliceCorner>, Vec<SliceCorner>) =
+        corners.iter().partition(|corner| is_top(corner.at));
+    let reach = if !top.is_empty() && !bottom.is_empty() {
+        radius.min(height / 2.0)
+    } else {
+        radius.min(height)
+    };
+    let from = if top.is_empty() { y } else { y + reach };
+    let to = if bottom.is_empty() {
+        y + height
+    } else {
+        y + height - reach
+    };
+    if !top.is_empty() {
+        band(spans, &top, (y, reach), radius, clip, quads);
+    }
+    if to > from {
+        band(spans, &[], (from, to - from), radius, clip, quads);
+    }
+    if !bottom.is_empty() {
+        band(spans, &bottom, (to, reach), radius, clip, quads);
+    }
+}
+
+/// The blocks' tints over the drawn rows and the gaps between them,
+/// slices with the same spans and no corners in one quad per span.
 pub(crate) fn tints(
     blocks: &[CodeBlock],
     place: &Place<'_>,
@@ -148,44 +403,85 @@ pub(crate) fn tints(
         return;
     }
     let edges = place.edges(blocks);
-    let mut run: (usize, Spans) = (0, Vec::new());
-    let mut spans = Vec::new();
+    let radius = place.radius();
+    let slices = place.slices();
+    let mut drawn = Vec::new();
+    let chains: Vec<Chain> = slices
+        .iter()
+        .map(|slice| {
+            shown(blocks, place, slice, &mut drawn);
+            let mut out = Vec::new();
+            chain(blocks, &edges, &drawn, &mut out);
+            out
+        })
+        .collect();
     let flush = |from: usize, to: usize, spans: &Spans, quads: &mut Vec<Quad>| {
-        let (y, height) = (place.y(from), place.y(to) - place.y(from));
-        for &(x1, x2, color) in spans {
-            push_clipped(quads, Rect::new(x1, y, x2 - x1, height), color, place.clip);
-        }
+        let y = slices[from].y;
+        let height = slices[to - 1].y + slices[to - 1].height - y;
+        band(spans, &[], (y, height), radius, place.clip, quads);
     };
-    for (n, &row) in place.rows.iter().enumerate() {
-        row_spans(blocks, &edges, colors, row, &mut spans);
-        if n == 0 {
-            std::mem::swap(&mut run.1, &mut spans);
+    let mut run: Option<(usize, Spans)> = None;
+    let (mut slice_spans, mut slice_corners) = (Vec::new(), Vec::new());
+    for (n, slice) in slices.iter().enumerate() {
+        spans(blocks, colors, &chains[n], &mut slice_spans);
+        corners(
+            blocks,
+            &edges,
+            colors,
+            &chains[n],
+            (n.checked_sub(1).map(|at| &chains[at]), chains.get(n + 1)),
+            place.rows[0],
+            radius,
+            &mut slice_corners,
+        );
+        if slice_corners.is_empty() && run.as_ref().is_some_and(|(_, spans)| *spans == slice_spans)
+        {
             continue;
         }
-        if spans != run.1 {
-            flush(run.0, n, &run.1, quads);
-            run.0 = n;
-            std::mem::swap(&mut run.1, &mut spans);
+        if let Some((from, spans)) = run.take() {
+            flush(from, n, &spans, quads);
+        }
+        if slice_corners.is_empty() {
+            run = Some((n, slice_spans.clone()));
+        } else {
+            rounded(
+                &slice_spans,
+                &slice_corners,
+                (slice.y, slice.height),
+                radius,
+                place.clip,
+                quads,
+            );
         }
     }
-    flush(run.0, place.rows.len(), &run.1, quads);
+    if let Some((from, spans)) = run {
+        flush(from, slices.len(), &spans, quads);
+    }
 }
 
-/// A rule one pixel wide down the left edge of `cursor`, one of
-/// `blocks`, over its drawn rows.
-pub(crate) fn rule(blocks: &[CodeBlock], cursor: &CodeBlock, place: &Place<'_>) -> Option<Rect> {
-    let at = blocks
+/// A dashed rule [`RULE_WIDTH`] wide one pixel inside the left edge of
+/// `cursor`, one of `blocks`: on each of its drawn rows one dash half a
+/// line high, a quarter line down, so the dashes stay put as the view
+/// scrolls.
+pub(crate) fn rule(blocks: &[CodeBlock], cursor: &CodeBlock, place: &Place<'_>) -> Vec<Rect> {
+    let Some(at) = blocks.iter().position(|block| block.lines == cursor.lines) else {
+        return Vec::new();
+    };
+    let left = place.edges(blocks)[at].left + 1.0;
+    place
+        .rows
         .iter()
-        .position(|block| block.lines == cursor.lines)?;
-    let (left, _) = *place.edges(blocks).get(at)?;
-    let first = place.rows.iter().position(|&row| covers(cursor, row))?;
-    let last = place.rows.iter().rposition(|&row| covers(cursor, row))?;
-    Some(Rect::new(
-        left,
-        place.y(first),
-        1.0,
-        place.y(last + 1) - place.y(first),
-    ))
+        .zip(place.ys)
+        .filter(|&(&row, _)| covers(cursor, row))
+        .map(|(_, &y)| {
+            Rect::new(
+                left,
+                y + place.line_height / 4.0,
+                RULE_WIDTH,
+                place.line_height / 2.0,
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -211,15 +507,43 @@ mod tests {
         (0..n).map(|line| ViewRow::Line { line, part: 0 }).collect()
     }
 
-    fn place(rows: &[ViewRow]) -> Place<'_> {
-        Place {
-            rows,
-            top: 0.0,
-            line_height: 10.0,
-            clip: Rect::new(100.0, 0.0, 200.0, 100.0),
-            origin: 100.0,
-            cell: 8.0,
-            right: 300.0,
+    /// Rows 20 px apart with the gaps `gaps`, 5 px a unit.
+    struct Drawn {
+        rows: Vec<ViewRow>,
+        ys: Vec<f32>,
+        gaps: Vec<(usize, usize)>,
+    }
+
+    impl Drawn {
+        #[allow(clippy::cast_precision_loss)]
+        fn new(rows: Vec<ViewRow>, gaps: Vec<(usize, usize)>) -> Self {
+            let mut y = 0.0;
+            let ys = (0..rows.len())
+                .map(|n| {
+                    let (ends, starts) = gaps.get(n).copied().unwrap_or_default();
+                    y += (ends + starts) as f32 * 5.0;
+                    let at = y;
+                    y += 20.0;
+                    at
+                })
+                .collect();
+            Self { rows, ys, gaps }
+        }
+
+        fn plain(n: usize) -> Self {
+            Self::new(lines(n), Vec::new())
+        }
+
+        fn place(&self) -> Place<'_> {
+            Place {
+                rows: &self.rows,
+                ys: &self.ys,
+                gaps: &self.gaps,
+                line_height: 20.0,
+                clip: Rect::new(100.0, 0.0, 200.0, 300.0),
+                origin: 108.0,
+                cell: 8.0,
+            }
         }
     }
 
@@ -233,136 +557,291 @@ mod tests {
         a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
     }
 
-    #[test]
-    fn nested_boxes_fill_each_pixel_once_with_rows_merged() {
-        let rows = lines(6);
-        let blocks = [block(0..=5, 1, 0), block(1..=4, 2, 4), block(2..=3, 3, 8)];
-        let quads = quads(&blocks, &place(&rows));
+    fn area(quads: &[Quad]) -> f32 {
+        quads.iter().map(|q| q.rect.width * q.rect.height).sum()
+    }
+
+    fn assert_disjoint(quads: &[Quad]) {
         for (n, a) in quads.iter().enumerate() {
             for b in &quads[n + 1..] {
                 assert!(!overlap(a.rect, b.rect), "{a:?} {b:?}");
             }
         }
-        let area: f32 = quads.iter().map(|q| q.rect.width * q.rect.height).sum();
-        assert!((area - 200.0 * 60.0).abs() < 0.01, "{area}");
-        assert_eq!(quads.len(), 1 + 3 + 5 + 3 + 1);
-        let full = quads.iter().find(|q| q.rect.y == 0.0).map(|q| q.rect);
-        assert_eq!(full, Some(Rect::new(100.0, 0.0, 200.0, 10.0)));
-        let inner: Vec<Rect> = quads
-            .iter()
-            .filter(|q| q.color == COLORS[2])
-            .map(|q| q.rect)
-            .collect();
-        assert_eq!(inner, [Rect::new(160.0, 20.0, 132.0, 20.0)]);
     }
 
-    #[test]
-    fn a_child_opening_on_its_parents_line_steps_a_quarter_cell() {
-        let rows = lines(3);
-        let blocks = [block(0..=2, 1, 0), block(0..=1, 2, 0)];
-        let edges = place(&rows).edges(&blocks);
-        assert_eq!(edges, [(100.0, 300.0), (102.0, 296.0)]);
-    }
-
-    #[test]
-    fn spans_are_cut_to_the_text_area_and_follow_the_scroll() {
-        let rows = lines(2);
-        let scrolled = Place {
-            origin: 100.0 - 80.0,
-            ..place(&rows)
-        };
-        let blocks = [block(0..=1, 1, 4), block(0..=1, 2, 16)];
-        let edges = scrolled.edges(&blocks);
-        assert_eq!(edges, [(100.0, 300.0), (144.0, 296.0)]);
-        for quad in quads(&blocks, &scrolled) {
-            assert!(quad.rect.x >= 100.0 && quad.rect.x + quad.rect.width <= 300.0);
+    fn edge(left: f32, right: f32) -> Edge {
+        Edge {
+            left,
+            right,
+            cut: false,
         }
     }
 
-    #[test]
-    fn short_rows_end_the_boxes_two_cells_past_a_hundred() {
-        let clip = Rect::new(100.0, 0.0, 2000.0, 100.0);
-        assert_eq!(right_edge(100.0, 40.0, 8.0, clip), 100.0 + 800.0 + 16.0);
+    fn corners(quads: &[Quad]) -> Vec<(CornerAt, Rect, Rgba)> {
+        quads
+            .iter()
+            .filter_map(|q| q.corner.map(|c| (c.at, q.rect, c.outside)))
+            .collect()
+    }
+
+    /// The top and bottom of the area tinted `color`.
+    fn extent(quads: &[Quad], color: Rgba) -> (f32, f32) {
+        quads
+            .iter()
+            .filter(|q| q.color == color)
+            .fold((f32::MAX, f32::MIN), |(top, bottom), q| {
+                (top.min(q.rect.y), bottom.max(q.rect.y + q.rect.height))
+            })
     }
 
     #[test]
-    fn a_wider_row_moves_the_edge_two_cells_past_it() {
-        let clip = Rect::new(100.0, 0.0, 2000.0, 100.0);
-        assert_eq!(right_edge(100.0, 1000.0, 8.0, clip), 100.0 + 1000.0 + 16.0);
-    }
-
-    #[test]
-    fn the_edge_stops_at_the_text_area() {
-        let clip = Rect::new(100.0, 0.0, 500.0, 100.0);
-        assert_eq!(right_edge(100.0, 40.0, 8.0, clip), 600.0);
-        assert_eq!(right_edge(100.0, 3000.0, 8.0, clip), 600.0);
-    }
-
-    #[test]
-    fn scrolled_sideways_the_edge_follows_the_origin() {
-        let clip = Rect::new(100.0, 0.0, 2000.0, 100.0);
+    fn boxes_run_to_the_text_areas_edge_a_cell_in_per_depth() {
+        let rows = Drawn::plain(6);
+        let blocks = [block(0..=5, 1, 0), block(1..=4, 2, 4), block(2..=3, 3, 8)];
+        let edges = rows.place().edges(&blocks);
         assert_eq!(
-            right_edge(100.0 - 80.0, 40.0, 8.0, clip),
-            20.0 + 800.0 + 16.0
+            edges,
+            [edge(100.0, 292.0), edge(132.0, 284.0), edge(164.0, 276.0)]
         );
     }
 
     #[test]
-    fn boxes_end_at_the_shared_edge_stepping_in_by_depth() {
-        let rows = lines(4);
-        let narrow = Place {
-            right: 250.0,
-            ..place(&rows)
+    fn nested_boxes_fill_each_pixel_once_with_their_corners() {
+        let rows = Drawn::plain(6);
+        let blocks = [block(0..=5, 1, 0), block(1..=4, 2, 4), block(2..=3, 3, 8)];
+        let quads = quads(&blocks, &rows.place());
+        assert_disjoint(&quads);
+        assert!(
+            (area(&quads) - 192.0 * 120.0).abs() < 0.01,
+            "{}",
+            area(&quads)
+        );
+        let corners = corners(&quads);
+        assert_eq!(corners.len(), 2 + 4 + 4);
+        assert!(corners.contains(&(
+            CornerAt::TopLeft,
+            Rect::new(132.0, 20.0, 4.0, 4.0),
+            COLORS[0]
+        )));
+        assert!(corners.contains(&(
+            CornerAt::BottomRight,
+            Rect::new(272.0, 76.0, 4.0, 4.0),
+            COLORS[1]
+        )));
+        let inner = quads.iter().filter(|q| q.color == COLORS[2]);
+        let inner_area: f32 = inner.map(|q| q.rect.width * q.rect.height).sum();
+        assert!((inner_area - 112.0 * 40.0).abs() < 0.01, "{inner_area}");
+    }
+
+    #[test]
+    fn boxes_grow_into_their_gap_units_the_outer_one_further() {
+        let blocks = [block(0..=5, 1, 0), block(1..=4, 2, 4), block(1..=3, 3, 8)];
+        let rows = Drawn::new(
+            lines(6),
+            vec![(0, 0), (0, 2), (0, 0), (0, 0), (1, 0), (1, 0)],
+        );
+        let quads = quads(&blocks, &rows.place());
+        assert_disjoint(&quads);
+        let (first, fourth, fifth) = (rows.ys[1], rows.ys[4], rows.ys[5]);
+        assert_eq!(
+            extent(&quads, COLORS[1]).0,
+            first - 10.0,
+            "outer starting box"
+        );
+        assert_eq!(extent(&quads, COLORS[2]), (first - 5.0, fourth));
+        assert_eq!(extent(&quads, COLORS[1]).1, fifth);
+        let tinted = area(&quads);
+        let whole = 192.0 * (rows.ys[5] + 20.0);
+        assert!((tinted - whole).abs() < 0.01, "{tinted} {whole}");
+    }
+
+    #[test]
+    fn a_capped_gap_shows_the_outermost_blocks() {
+        let blocks = [block(0..=3, 1, 0), block(1..=3, 2, 4), block(2..=3, 3, 8)];
+        let rows = Drawn::new(lines(5), vec![(0, 0), (0, 0), (0, 0), (0, 0), (2, 0)]);
+        let quads = quads(&blocks, &rows.place());
+        assert_disjoint(&quads);
+        let third = rows.ys[3];
+        assert_eq!(extent(&quads, COLORS[0]).1, third + 30.0);
+        assert_eq!(extent(&quads, COLORS[1]).1, third + 25.0);
+        assert_eq!(extent(&quads, COLORS[2]).1, third + 20.0);
+    }
+
+    #[test]
+    fn an_else_block_takes_its_first_row_and_the_one_before_ends_above_it() {
+        let blocks = [block(0..=6, 1, 0), block(1..=3, 2, 4), block(3..=5, 2, 4)];
+        let rows = Drawn::new(
+            lines(7),
+            vec![(0, 0), (0, 1), (0, 0), (0, 1), (0, 0), (0, 0), (1, 0)],
+        );
+        let quads = quads(&blocks, &rows.place());
+        assert_disjoint(&quads);
+        let third = rows.ys[3];
+        let corners = corners(&quads);
+        assert!(corners.contains(&(
+            CornerAt::BottomLeft,
+            Rect::new(132.0, third - 9.0, 4.0, 4.0),
+            COLORS[0]
+        )));
+        assert!(corners.contains(&(
+            CornerAt::TopLeft,
+            Rect::new(132.0, third - 5.0, 4.0, 4.0),
+            COLORS[0]
+        )));
+    }
+
+    #[test]
+    fn the_outermost_corners_open_onto_the_background() {
+        let rows = Drawn::plain(3);
+        let blocks = [block(0..=1, 1, 2)];
+        let quads = quads(&blocks, &rows.place());
+        let corners: Vec<(CornerAt, Rgba)> = corners(&quads)
+            .into_iter()
+            .map(|(at, _, outside)| (at, outside))
+            .collect();
+        assert_eq!(
+            corners,
+            [
+                (CornerAt::TopLeft, Rgba::TRANSPARENT),
+                (CornerAt::TopRight, Rgba::TRANSPARENT),
+                (CornerAt::BottomLeft, Rgba::TRANSPARENT),
+                (CornerAt::BottomRight, Rgba::TRANSPARENT),
+            ]
+        );
+        assert_disjoint(&quads);
+        assert!((area(&quads) - 176.0 * 40.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn plain_rows_with_the_same_spans_merge() {
+        let rows = Drawn::plain(8);
+        let blocks = [block(0..=7, 1, 0)];
+        let quads = quads(&blocks, &rows.place());
+        let plain: Vec<Rect> = quads
+            .iter()
+            .filter(|q| q.corner.is_none() && q.rect.height > 4.0)
+            .map(|q| q.rect)
+            .collect();
+        assert!(
+            plain.contains(&Rect::new(100.0, 20.0, 192.0, 140.0)),
+            "{plain:?}"
+        );
+    }
+
+    #[test]
+    fn a_child_opening_on_its_parents_line_steps_half_a_cell() {
+        let rows = Drawn::plain(3);
+        let blocks = [block(0..=2, 1, 0), block(0..=1, 2, 0)];
+        let edges = rows.place().edges(&blocks);
+        assert_eq!(edges[1], edge(104.0, 284.0));
+        let quads = quads(&blocks, &rows.place());
+        assert_disjoint(&quads);
+        assert!((area(&quads) - 192.0 * 60.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn scrolled_sideways_a_cut_left_edge_stays_square() {
+        let rows = Drawn::plain(2);
+        let scrolled = Place {
+            origin: 108.0 - 80.0,
+            ..rows.place()
         };
-        let blocks = [block(0..=3, 1, 0), block(1..=2, 2, 4), block(1..=2, 3, 8)];
-        let edges = narrow.edges(&blocks);
-        let rights: Vec<f32> = edges.iter().map(|e| e.1).collect();
-        assert_eq!(rights, [250.0, 246.0, 242.0]);
-        let quads = quads(&blocks, &narrow);
-        for (n, a) in quads.iter().enumerate() {
-            assert!(a.rect.x + a.rect.width <= 250.0, "{a:?}");
-            for b in &quads[n + 1..] {
-                assert!(!overlap(a.rect, b.rect), "{a:?} {b:?}");
-            }
-        }
-        let area: f32 = quads.iter().map(|q| q.rect.width * q.rect.height).sum();
-        assert!((area - 150.0 * 40.0).abs() < 0.01, "{area}");
+        let blocks = [block(0..=0, 1, 4)];
+        let edges = scrolled.edges(&blocks);
+        assert_eq!(
+            edges,
+            [Edge {
+                left: 100.0,
+                right: 292.0,
+                cut: true
+            }]
+        );
+        let corners: Vec<CornerAt> = corners(&quads(&blocks, &scrolled))
+            .into_iter()
+            .map(|(at, _, _)| at)
+            .collect();
+        assert_eq!(corners, [CornerAt::TopRight, CornerAt::BottomRight]);
+    }
+
+    #[test]
+    fn the_radius_is_clamped_by_the_line_height_and_the_cell() {
+        let rows = Drawn::plain(1);
+        let short = Place {
+            line_height: 12.0,
+            ..rows.place()
+        };
+        assert!((short.radius() - 3.0).abs() < f32::EPSILON);
+        let narrow = Place {
+            cell: 5.0,
+            ..rows.place()
+        };
+        assert!((narrow.radius() - 2.5).abs() < f32::EPSILON);
+        assert!((rows.place().radius() - CORNER).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn no_bottom_corners_on_the_last_drawn_row_or_top_ones_above_the_first_line() {
+        let blocks = [block(0..=5, 1, 0)];
+        let below = Drawn::new(lines(2)[1..].to_vec(), Vec::new());
+        assert!(
+            quads(&blocks, &below.place())
+                .iter()
+                .all(|q| q.corner.is_none())
+        );
+        let rows = Drawn::plain(2);
+        let corners: Vec<CornerAt> = corners(&quads(&blocks, &rows.place()))
+            .into_iter()
+            .map(|(at, _, _)| at)
+            .collect();
+        assert_eq!(corners, [CornerAt::TopLeft, CornerAt::TopRight]);
     }
 
     #[test]
     fn colors_cycle_after_four_depths() {
-        let rows = lines(1);
+        let rows = Drawn::plain(1);
         let blocks: Vec<CodeBlock> = (1..=5)
             .map(|depth| block(0..=1, depth, depth * 2))
             .collect();
-        let mut spans = Vec::new();
-        let edges = place(&rows).edges(&blocks);
-        row_spans(&blocks, &edges, &COLORS, rows[0], &mut spans);
-        let middle = spans.iter().map(|s| s.2).nth(4);
+        let (mut links, mut out) = (Vec::new(), Vec::new());
+        let edges = rows.place().edges(&blocks);
+        let all: Vec<usize> = (0..blocks.len()).collect();
+        chain(&blocks, &edges, &all, &mut links);
+        spans(&blocks, &COLORS, &links, &mut out);
+        let middle = out.iter().map(|s| s.2).nth(4);
         assert_eq!(middle, Some(COLORS[0]));
     }
 
     #[test]
     fn virtual_rows_above_the_first_line_stay_out() {
-        let rows = [
-            ViewRow::Virtual { line: 1, index: 0 },
-            ViewRow::Line { line: 1, part: 0 },
-            ViewRow::Virtual { line: 2, index: 0 },
-            ViewRow::Line { line: 2, part: 0 },
-        ];
+        let rows = Drawn::plain(0);
+        let rows = Drawn::new(
+            vec![
+                ViewRow::Virtual { line: 1, index: 0 },
+                ViewRow::Line { line: 1, part: 0 },
+                ViewRow::Virtual { line: 2, index: 0 },
+                ViewRow::Line { line: 2, part: 0 },
+                ViewRow::Line { line: 3, part: 0 },
+            ],
+            rows.gaps,
+        );
         let blocks = [block(1..=2, 1, 0)];
-        let quads = quads(&blocks, &place(&rows));
-        assert_eq!(quads.len(), 1);
-        assert_eq!(quads[0].rect, Rect::new(100.0, 10.0, 200.0, 30.0));
+        let quads = quads(&blocks, &rows.place());
+        assert_disjoint(&quads);
+        assert!(quads.iter().all(|q| q.rect.y >= 20.0 && q.rect.y < 80.0));
+        assert!((area(&quads) - 192.0 * 60.0).abs() < 0.01);
     }
 
     #[test]
-    fn the_rule_runs_down_the_cursor_blocks_left_edge() {
-        let rows = lines(6);
+    fn the_rule_dashes_each_row_of_the_cursors_block() {
+        let rows = Drawn::new(lines(6), vec![(0, 0), (0, 1)]);
         let blocks = [block(0..=5, 1, 0), block(1..=4, 2, 4)];
-        let rule = rule(&blocks, &blocks[1], &place(&rows));
-        assert_eq!(rule, Some(Rect::new(128.0, 10.0, 1.0, 40.0)));
+        let rule = rule(&blocks, &blocks[1], &rows.place());
+        let expect: Vec<Rect> = rows.ys[1..=4]
+            .iter()
+            .map(|&y| Rect::new(133.0, y + 5.0, 2.0, 10.0))
+            .collect();
+        assert_eq!(rule, expect);
         let gone = block(9..=12, 1, 0);
-        assert_eq!(super::rule(&blocks, &gone, &place(&rows)), None);
+        assert_eq!(super::rule(&blocks, &gone, &rows.place()), []);
     }
 }

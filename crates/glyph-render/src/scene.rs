@@ -97,10 +97,42 @@ pub(crate) fn is_empty([left, top, right, bottom]: [i32; 4]) -> bool {
     right <= left || bottom <= top
 }
 
+/// The corner of a rectangle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CornerAt {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+/// A quad's rounded corner: the arc of `radius` logical pixels at `at`,
+/// the quad's color inside it and `outside` beyond it, anti-aliased
+/// over one physical pixel. The quad should lie within `radius` of
+/// that corner on both axes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Corner {
+    pub at: CornerAt,
+    pub radius: f32,
+    pub outside: Rgba,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quad {
     pub rect: Rect,
     pub color: Rgba,
+    pub corner: Option<Corner>,
+}
+
+impl Quad {
+    #[must_use]
+    pub const fn new(rect: Rect, color: Rgba) -> Self {
+        Self {
+            rect,
+            color,
+            corner: None,
+        }
+    }
 }
 
 /// Lines `lines` of the last `TextSystem::shape_visible`, drawn from

@@ -11,7 +11,9 @@ use glyph_editor::{
     Base, Block, BlockSource, Changes, Editor, FileText, HIT_CAP, Hunk, KeyPress, Keymap, Measure,
     Mode, ObjectId, Place, RecentProjects, Repo, Request, Side, ViewId,
 };
-use glyph_render::{ImageId, Quad, Rect, Rgba, Scene, Shape, ShapedLine, TextSettings, TextSystem};
+use glyph_render::{
+    CornerAt, ImageId, Quad, Rect, Rgba, Scene, Shape, ShapedLine, TextSettings, TextSystem,
+};
 use glyph_ui::{
     Compositor, DashboardBox, DockPane, FrameInput, Hit, Minibuffer, Options, Panes, Picker, Popup,
     TabBar, Theme, Viewport,
@@ -567,7 +569,22 @@ fn rect(r: Rect) -> String {
 
 fn quads(out: &mut String, kind: &str, quads: &[Quad]) {
     for quad in quads {
-        let _ = writeln!(out, "  {kind} {} {}", rect(quad.rect), color(quad.color));
+        let _ = write!(out, "  {kind} {} {}", rect(quad.rect), color(quad.color));
+        if let Some(corner) = quad.corner {
+            let at = match corner.at {
+                CornerAt::TopLeft => "tl",
+                CornerAt::TopRight => "tr",
+                CornerAt::BottomLeft => "bl",
+                CornerAt::BottomRight => "br",
+            };
+            let _ = write!(
+                out,
+                " corner {at} r{:.1} outside {}",
+                corner.radius,
+                color(corner.outside)
+            );
+        }
+        out.push('\n');
     }
 }
 

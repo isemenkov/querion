@@ -4,8 +4,8 @@ use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::{Range, RopeSlice};
 use glyph_editor::{
     Conflict, Diagnostic, DiffMark, Document, DocumentId, Editor, Focus, FollowX, JumpMark,
-    LineInfo, LogView, Marker, Mode, Role, RowMap, Stage, Top, View, ViewId, ViewRow, VirtualRow,
-    conflicts_in, cursor_position,
+    LineInfo, LogView, Marker, Mode, ROW_UNITS, Role, RowMap, Stage, Top, View, ViewId, ViewRow,
+    VirtualRow, conflicts_in, cursor_position,
 };
 use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
 
@@ -121,9 +121,20 @@ pub(crate) struct Screen<'a> {
     pub(crate) wraps: bool,
     /// Logical pixels of text scrolled off the left edge.
     pub(crate) left: f32,
+    /// Each drawn row's top, below the gap above it.
+    pub(crate) ys: Vec<f32>,
+    /// The gap above each drawn row in units, of the code blocks ending
+    /// above it and of those starting on it; none above the first.
+    pub(crate) gaps: Vec<(usize, usize)>,
+    /// The row above the first drawn one, when there is one.
+    pub(crate) above: Option<ViewRow>,
+    /// The first row's top.
+    pub(crate) origin: f32,
+    pub(crate) line_height: f32,
 }
 
 impl<'a> Screen<'a> {
+    #[allow(clippy::cast_precision_loss)]
     pub(crate) fn new(
         editor: &'a Editor,
         id: ViewId,
@@ -132,9 +143,33 @@ impl<'a> Screen<'a> {
     ) -> Option<Self> {
         let view = editor.view(id).ok()?;
         let layout = editor.view_rows(id).ok()?;
-        let count = rows_in(area, line_height, f32::ceil);
         let top = layout.clamp(view.anchor());
-        let rows = layout.rows_from(top, count);
+        let origin = area.y + TOP_PADDING;
+        let bottom = area.y + area.height;
+        let unit = line_height / ROW_UNITS as f32;
+        let (mut rows, mut ys, mut gaps) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut at, mut y) = (top, origin);
+        while line_height > 0.0 && y < bottom {
+            let gap = if rows.is_empty() {
+                (0, 0)
+            } else {
+                layout.gap(at)
+            };
+            y += (gap.0 + gap.1) as f32 * unit;
+            if y >= bottom {
+                break;
+            }
+            rows.push(layout.at(at));
+            ys.push(y);
+            gaps.push(gap);
+            y += line_height;
+            let next = layout.forward(at, 1);
+            if next == at {
+                break;
+            }
+            at = next;
+        }
+        let above = (top != layout.first()).then(|| layout.at(layout.backward(top, 1)));
         let spans = rows
             .iter()
             .map(|row| match *row {
@@ -153,7 +188,39 @@ impl<'a> Screen<'a> {
             spans,
             wraps: layout.wraps(),
             left: view.left(),
+            ys,
+            gaps,
+            above,
+            origin,
+            line_height,
         })
+    }
+
+    /// The top of drawn row `n`, which may lie outside the drawn rows:
+    /// rows above them and below them one line height apart.
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_wrap)]
+    pub(crate) fn y(&self, n: isize) -> f32 {
+        let len = self.ys.len() as isize;
+        match usize::try_from(n) {
+            Ok(at) if n < len => self.ys[at],
+            _ if n < 0 || len == 0 => {
+                self.ys.first().copied().unwrap_or(self.origin) + n as f32 * self.line_height
+            }
+            _ => self.ys[self.ys.len() - 1] + (n - len + 1) as f32 * self.line_height,
+        }
+    }
+
+    /// The bottom of the row above drawn row `n`: where a mark over rows
+    /// up to `n` ends, leaving out the gap above `n`.
+    pub(crate) fn bottom_above(&self, n: isize) -> f32 {
+        self.y(n - 1) + self.line_height
+    }
+
+    /// Whether drawn row `n` has a gap above it.
+    pub(crate) fn gap_above(&self, n: usize) -> bool {
+        self.gaps
+            .get(n)
+            .is_some_and(|&(ends, starts)| ends + starts > 0)
     }
 
     /// The drawn row showing the first row of `line`.
@@ -929,9 +996,8 @@ impl<'a> Rows<'a> {
         }
     }
 
-    #[allow(clippy::cast_precision_loss)]
     fn y_of(&self, n: usize) -> f32 {
-        self.origin.1 + n as f32 * self.line_height
+        self.screen.y(n.cast_signed())
     }
 
     /// Each drawn virtual row's background across the pane and its marks
@@ -980,27 +1046,26 @@ impl<'a> Rows<'a> {
         frame: &Frame<'_>,
         quads: &mut Vec<Quad>,
     ) {
-        let found = editor.code_blocks(view, self.lines.clone());
+        let above = match self.screen.above {
+            Some(ViewRow::Line { line, .. }) => line,
+            Some(ViewRow::Virtual { line, .. }) => line.saturating_sub(1),
+            None => self.lines.start,
+        };
+        let found = editor.code_blocks(view, above.min(self.lines.start)..self.lines.end);
         let place = crate::code_block::Place {
             rows: &self.screen.rows[..self.count],
-            top: self.origin.1,
+            ys: &self.screen.ys[..self.count],
+            gaps: &self.screen.gaps[..self.count],
             line_height: self.line_height,
             clip: self.clip,
             origin: self.origin.0,
             cell: frame.cell_width,
-            right: crate::code_block::right_edge(
-                self.origin.0,
-                self.widest(),
-                frame.cell_width,
-                self.clip,
-            ),
         };
         crate::code_block::tints(&found.blocks, &place, &frame.theme.code_blocks, quads);
-        if focused
-            && let Some(cursor) = &found.cursor
-            && let Some(rect) = crate::code_block::rule(&found.blocks, cursor, &place)
-        {
-            push_clipped(quads, rect, frame.theme.code_block_scope, self.clip);
+        if focused && let Some(cursor) = &found.cursor {
+            for rect in crate::code_block::rule(&found.blocks, cursor, &place) {
+                push_clipped(quads, rect, frame.theme.code_block_scope, self.clip);
+            }
         }
     }
 
@@ -1257,13 +1322,18 @@ impl<'a> Rows<'a> {
     /// a live one over its own background, a preview one dimmed.
     fn text(&self, marks: &[JumpMark], base: usize, frame: &Frame<'_>, layer: &mut Layer) {
         let first = self.shaped.lines().start;
-        if self.count > 0 {
+        let mut from = 0;
+        for n in 1..=self.count {
+            if n < self.count && !self.screen.gap_above(n) {
+                continue;
+            }
             layer.text.push(TextRun {
-                lines: first..first + self.count,
-                origin: self.origin,
+                lines: first + from..first + n,
+                origin: (self.origin.0, self.y_of(from)),
                 clip: self.clip,
                 color: frame.theme.foreground,
             });
+            from = n;
         }
         for mark in marks {
             self.spans(mark.range, frame.theme.jump_target, frame, &mut layer.under);

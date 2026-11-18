@@ -12,7 +12,7 @@ use crate::editor::{Editor, scroll_off};
 use crate::error::EditorError;
 use crate::mode::Mode;
 use crate::motion::{self, Class};
-use crate::rows::{Top, ViewRow, ViewRows};
+use crate::rows::{ROW_UNITS, Top, ViewRow, ViewRows};
 use crate::view::ViewId;
 
 /// What a press and the drag after it select by.
@@ -255,8 +255,9 @@ fn wanted_at(
     Some((to, wanted))
 }
 
-/// The rows a cursor may sit on with `top` the first of `height`: the
-/// scroll-off kept from each edge but at the text's ends.
+/// The rows a cursor may sit on with `top` the first of `height`, the
+/// gaps between rows counted: the scroll-off kept from each edge but at
+/// the text's ends.
 pub(crate) fn band(layout: &ViewRows<'_>, top: Top, height: usize) -> (Top, Top) {
     if height == 0 {
         return (top, top);
@@ -267,7 +268,7 @@ pub(crate) fn band(layout: &ViewRows<'_>, top: Top, height: usize) -> (Top, Top)
     } else {
         layout.forward(top, off)
     };
-    let bottom = layout.forward(top, height - 1);
+    let bottom = layout.forward_units(top, height * ROW_UNITS);
     let high = if bottom == layout.last() {
         bottom
     } else {

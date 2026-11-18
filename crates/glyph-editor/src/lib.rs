@@ -67,7 +67,7 @@ mod window;
 pub mod workspace_edit;
 mod wrap;
 
-pub use code_block::{CodeBlock, CodeBlocks};
+pub use code_block::{BlockEdges, CodeBlock, CodeBlocks};
 pub use command::{Command, Context, Invocation, Registry, Scope};
 pub use completion::CompletionItem;
 pub use cursor::{cursor_position, grapheme_column};
@@ -137,7 +137,9 @@ pub use register::{
     SelectionTarget, is_register,
 };
 pub use request::{PasteError, Place, Request};
-pub use rows::{Block, BlockSource, RowMap, Top, ViewRow, ViewRows, VirtualRow};
+pub use rows::{
+    Block, BlockSource, MAX_GAP, ROW_UNITS, RowMap, Top, ViewRow, ViewRows, VirtualRow,
+};
 pub use search::{HIT_CAP, Hits};
 pub use session::{
     History, RECENT_COMMANDS, REGISTER_CAP, RunHistory, SESSION_VERSION, SavedAxis, SavedDock,

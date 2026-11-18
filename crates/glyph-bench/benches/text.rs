@@ -197,14 +197,16 @@ mod frame {
     fn scene(line_height: f32) -> Scene {
         let (width, height) = (FRAME.0 as f32, FRAME.1 as f32);
         let under = (0..FRAME_QUADS)
-            .map(|n| Quad {
-                rect: Rect::new(
-                    (n % 7) as f32 * 40.0,
-                    n as f32 * line_height,
-                    width / 3.0,
-                    line_height,
-                ),
-                color: Rgba::new(60, 90, 160, 160),
+            .map(|n| {
+                Quad::new(
+                    Rect::new(
+                        (n % 7) as f32 * 40.0,
+                        n as f32 * line_height,
+                        width / 3.0,
+                        line_height,
+                    ),
+                    Rgba::new(60, 90, 160, 160),
+                )
             })
             .collect();
         Scene {

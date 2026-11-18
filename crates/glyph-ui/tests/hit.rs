@@ -635,3 +635,45 @@ fn a_wrapping_view_shows_no_horizontal_scrollbar() {
     ));
     assert_eq!(case.scrollbar_left(view, 50.0, 0.0), None);
 }
+
+const NESTED: &str = "fn f(x: u8) {\n    if x > 1 {\n        g(|y| {\n            y\n        });\n    } else {\n        h();\n    }\n}\n";
+
+fn padded() -> Case {
+    Case::sized(NESTED, Some("main.rs"), (400.0, 300.0))
+        .code_blocks()
+        .parsed()
+}
+
+#[test]
+fn rows_with_gaps_hit_their_own_line_and_a_gap_the_row_below() {
+    let mut case = padded();
+    let view = case.editor.focused();
+    let text = case.editor.focused_document().text().clone();
+    for line in 0..9 {
+        let pos = text.line_to_char(line);
+        let block = block_at(&mut case, pos);
+        let point = (block.x + 1.0, middle(block));
+        assert_eq!(case.hit(point), Hit::Text { view, pos }, "line {line}");
+    }
+    let above = block_at(&mut case, text.line_to_char(4));
+    let below = block_at(&mut case, text.line_to_char(5));
+    assert!(
+        below.y > above.y + above.height,
+        "a gap between lines 5 and 6"
+    );
+    let gap = (below.x + 1.0, above.y + above.height + 1.0);
+    assert_eq!(case.text_at(view, gap), Some(text.line_to_char(5)));
+}
+
+#[test]
+fn a_drag_across_a_gap_selects_both_sides() {
+    let mut case = padded();
+    let view = case.editor.focused();
+    let text = case.editor.focused_document().text().clone();
+    let first = block_at(&mut case, text.line_to_char(3));
+    let last = block_at(&mut case, text.line_to_char(6));
+    let from = case.text_at(view, (first.x + 1.0, middle(first)));
+    let to = case.text_at(view, (last.x + 1.0, middle(last)));
+    assert_eq!(from, Some(text.line_to_char(3)));
+    assert_eq!(to, Some(text.line_to_char(6)));
+}

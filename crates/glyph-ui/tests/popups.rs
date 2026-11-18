@@ -375,3 +375,22 @@ fn completion_kinds_show_as_icons_in_one_cell() {
     );
     assert_snapshot!(case.layer(LAYER));
 }
+
+#[test]
+fn hover_sits_below_the_cursor_on_a_view_with_gaps() {
+    let nested = "fn f(x: u8) {\n    if x > 1 {\n        g(|y| {\n            y\n        });\n    } else {\n        h();\n    }\n}\n";
+    let case = served(nested, (500.0, 400.0)).code_blocks().parsed();
+    let case = at(case, 80);
+    let mut case = hover(case, "```rust\nfn h()\n```");
+    let cursor = caret(&mut case);
+    assert!(
+        (cursor.y - (4.0 + 5.0 * 20.0 + 20.0)).abs() < 0.01,
+        "{cursor:?} below the gaps"
+    );
+    let boxes = borders(&mut case);
+    assert_eq!(boxes.len(), 1);
+    assert!(
+        (boxes[0].y - (cursor.y + cursor.height)).abs() < 0.01,
+        "{boxes:?} {cursor:?}"
+    );
+}

@@ -2034,7 +2034,7 @@ fn block_tints_never_overlap_and_lie_between_the_current_line_and_the_selection(
 }
 
 #[test]
-fn in_a_wide_window_the_boxes_end_past_the_code_not_at_the_edge() {
+fn boxes_run_to_the_text_areas_right_edge_whatever_the_window_width() {
     let theme = Theme::default();
     let edges = |width: f32| {
         let mut case = Case::sized(NESTED, Some("main.rs"), (width, 200.0))
@@ -2042,21 +2042,89 @@ fn in_a_wide_window_the_boxes_end_past_the_code_not_at_the_edge() {
             .parsed()
             .select(Selection::single(70, 71));
         let scene = case.scene(true);
-        scene.layers[1]
+        let area = case.text_area(case.editor.focused());
+        let right = scene.layers[1]
             .under
             .iter()
             .filter(|quad| block_colors(&theme).contains(&quad.color))
             .map(|quad| quad.rect.x + quad.rect.width)
-            .fold(0.0, f32::max)
+            .fold(0.0, f32::max);
+        (area.x + area.width, right)
     };
-    let wide = edges(2000.0);
-    assert!(wide < 2000.0 - 500.0, "{wide}");
-    assert!((wide - edges(3000.0)).abs() < 0.01, "{wide}");
-    let narrow = edges(common::SIZE.0);
-    assert!(
-        narrow > common::SIZE.0 - 20.0 && narrow <= common::SIZE.0,
-        "{narrow}"
-    );
+    for width in [common::SIZE.0, 2000.0, 3000.0] {
+        let (area, right) = edges(width);
+        assert!(
+            right < area && right > area - 20.0,
+            "{width}: {right} {area}"
+        );
+    }
+}
+
+#[test]
+fn boxes_round_their_corners_onto_the_box_around_them() {
+    let theme = Theme::default();
+    let mut case = Case::sized(NESTED, Some("main.rs"), (common::SIZE.0, 400.0))
+        .code_blocks()
+        .parsed()
+        .select(Selection::single(70, 71));
+    let scene = case.scene(true);
+    let corners: Vec<_> = scene.layers[1]
+        .under
+        .iter()
+        .filter_map(|quad| quad.corner.map(|corner| (quad.color, corner.outside)))
+        .collect();
+    assert_ne!(corners, [] as [(Rgba, Rgba); 0]);
+    let [one, two, ..] = theme.code_blocks;
+    assert!(corners.contains(&(one, Rgba::TRANSPARENT)), "{corners:?}");
+    assert!(corners.contains(&(two, one)), "{corners:?}");
+}
+
+/// The tops of the rows `runs` draw from the runs in `color`.
+fn run_rows(scene: &glyph_render::Scene, color: Rgba) -> Vec<f32> {
+    scene.layers[1]
+        .text
+        .iter()
+        .filter(|run| run.color == color)
+        .flat_map(|run| {
+            let first = run.origin.1;
+            run.lines.clone().scan(first, |y, _| {
+                let at = *y;
+                *y += 20.0;
+                Some(at)
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn with_gaps_numbers_and_highlights_stay_on_their_rows() {
+    let theme = Theme::default();
+    let mut case = Case::sized(NESTED, Some("main.rs"), (common::SIZE.0, 300.0))
+        .code_blocks()
+        .parsed()
+        .select(Selection::single(30, 90));
+    let scene = case.scene(true);
+    let rows = run_rows(&scene, theme.foreground);
+    let mut numbers = run_rows(&scene, theme.line_number);
+    numbers.extend(run_rows(&scene, theme.line_number_current));
+    numbers.sort_by(f32::total_cmp);
+    assert_eq!(rows.len(), 10);
+    assert_eq!(numbers, rows);
+    let steps: Vec<f32> = rows.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    assert!(steps.iter().any(|&step| step > 20.0), "{steps:?}");
+    let selected: Vec<glyph_render::Rect> = scene.layers[1]
+        .under
+        .iter()
+        .filter(|quad| quad.color == theme.selection)
+        .map(|quad| quad.rect)
+        .collect();
+    assert!(selected.len() > 2);
+    for rect in selected {
+        assert!(
+            rows.iter().any(|&y| (y - rect.y).abs() < 0.01) && rect.height <= 20.0,
+            "{rect:?} {rows:?}"
+        );
+    }
 }
 
 #[test]
@@ -2068,12 +2136,17 @@ fn only_the_focused_view_rules_its_cursor_block() {
         .select(Selection::single(70, 71))
         .keys("C-w v");
     let scene = case.scene(true);
-    let rules = scene.layers[1]
+    let rules: Vec<f32> = scene.layers[1]
         .under
         .iter()
         .filter(|quad| quad.color == theme.code_block_scope)
-        .count();
-    assert_eq!(rules, 1);
+        .map(|quad| quad.rect.x)
+        .collect();
+    assert_ne!(rules, [] as [f32; 0]);
+    assert!(
+        rules.iter().all(|&x| (x - rules[0]).abs() < 0.01),
+        "{rules:?}"
+    );
 }
 
 #[test]

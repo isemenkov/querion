@@ -4,6 +4,35 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.4] - 2026-11-18 (untagged)
+
+### Changed
+
+- Code blocks have room above their first line and below their last:
+  a gap a quarter line high per block where blocks start and end, at
+  most half a line between two rows. With code blocks on, a screen
+  shows a few rows fewer, and lines below shift a little when typing
+  opens or closes a block. Scrolling keeps the cursor and its
+  scroll-off on screen with the gaps counted; a click in a gap goes to
+  the line below.
+
+## [0.8.3] - 2026-11-18 (untagged)
+
+### Changed
+
+- Code blocks run to the text area's right edge, one cell in per
+  depth, instead of ending past the code; on a presented frame they
+  cost about as much either way.
+- Code block boxes have more room around the code (a cell before the
+  indent, half a cell inside the box around them) and rounded
+  corners.
+- New default code block tints that tell depths apart: blue
+  `#89b4fa24`, yellow `#f9e2af17`, mauve `#cba6f724`, teal `#94e2d517`
+  (was blue, mauve, teal and peach at 7 %). Themes that set
+  `code-block-1` to `code-block-4` keep their colors.
+- The rule beside the cursor's block is a 2 px dashed line instead of
+  a solid 1 px one.
+
 ## [0.8.2] - 2026-11-18 (untagged)
 
 ### Added
