@@ -12,7 +12,7 @@ use glyph_editor::{
     Cell, CellChar, CellStyle, Column, Cut, DiffLine, Editor, Explorer, ExplorerMode, Item,
     Picker as Open, PreviewBody, PreviewPane, diff_line,
 };
-use glyph_render::{ColorSpan, Layer, Rect, Rgba, TextRun, TextSystem};
+use glyph_render::{ColorSpan, Face, Layer, Rect, Rgba, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Over, Size, clipped, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
@@ -262,10 +262,12 @@ impl Picker {
             ColorSpan {
                 bytes: 0..head.len(),
                 color: frame.theme.status_foreground,
+                face: Face::Regular,
             },
             ColorSpan {
                 bytes: head.len()..shown.len(),
                 color: frame.theme.foreground,
+                face: Face::Regular,
             },
         ];
         (shown, spans)
@@ -407,6 +409,7 @@ impl Picker {
                         let colors = color.map(|color| ColorSpan {
                             bytes: 0..slice.len_bytes(),
                             color,
+                            face: Face::Regular,
                         });
                         lines.push_colored(*index, slice, colors);
                         *index += 1;
@@ -436,6 +439,7 @@ impl Picker {
                         } else {
                             frame.theme.line_number
                         },
+                        face: Face::Regular,
                     }];
                     while spans.get(next).is_some_and(|span| span.bytes.end <= from) {
                         next += 1;
@@ -445,10 +449,16 @@ impl Picker {
                             .iter()
                             .take_while(|span| span.bytes.start < to)
                             .filter_map(|span| {
-                                let color = frame.theme.syntax_color(span.highlight.name())?;
                                 let bytes = span.bytes.start.max(from) - from + shift
                                     ..span.bytes.end.min(to) - from + shift;
-                                (!bytes.is_empty()).then_some(ColorSpan { bytes, color })
+                                if bytes.is_empty() {
+                                    return None;
+                                }
+                                frame.theme.syntax_span(
+                                    span.highlight.name(),
+                                    bytes,
+                                    frame.theme.foreground,
+                                )
                             }),
                     );
                     lines.push_colored(*index, RopeSlice::from(shown.as_str()), colors);
@@ -811,6 +821,7 @@ fn input_row(picker: &Open, frame: &Frame<'_>) -> (String, Vec<ColorSpan>, usize
             spans.push(ColorSpan {
                 bytes: start..text.len(),
                 color,
+                face: Face::Regular,
             });
         }
         text.push(' ');
@@ -841,6 +852,7 @@ fn list_lines(shown: Shown<'_>, rows: usize, room: usize, frame: &Frame<'_>, lin
             let spans = vec![ColorSpan {
                 bytes: 0..first.len(),
                 color,
+                face: Face::Regular,
             }];
             lines.push_colored(n, RopeSlice::from(text.as_str()), spans);
         }
@@ -968,6 +980,7 @@ fn edit_text(
         spans.push(ColorSpan {
             bytes: icon_start..text.len(),
             color: frame.theme.explorer_error,
+            face: Face::Regular,
         });
     } else {
         let icon_color = if edit.inserted {
@@ -978,11 +991,13 @@ fn edit_text(
         spans.push(ColorSpan {
             bytes: icon_start..icon_end,
             color: icon_color,
+            face: Face::Regular,
         });
         if name_start < text.len() {
             spans.push(ColorSpan {
                 bytes: name_start..text.len(),
                 color: frame.theme.foreground,
+                face: Face::Regular,
             });
         }
     }
@@ -1005,9 +1020,9 @@ fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
         | CellStyle::Fold { .. }
         | CellStyle::Folded
         | CellStyle::Kind { dim: true, .. } => Some(frame.theme.status_foreground),
-        CellStyle::Kind { kind, dim: false } => {
-            kind_capture(kind).and_then(|capture| frame.theme.syntax_color(capture))
-        }
+        CellStyle::Kind { kind, dim: false } => kind_capture(kind)
+            .and_then(|capture| frame.theme.syntax_style(capture))
+            .and_then(|style| style.color),
         CellStyle::Modified | CellStyle::Warning => Some(frame.theme.warning),
         CellStyle::Error => Some(frame.theme.error),
         CellStyle::Info => Some(frame.theme.info),
@@ -1159,6 +1174,7 @@ fn row_text(
                 _ => spans.push(ColorSpan {
                     bytes: start..text.len(),
                     color,
+                    face: Face::Regular,
                 }),
             }
         }

@@ -213,8 +213,9 @@ language inside another parses as a layer of its own.
 - The captures are painted onto the range byte by byte, outer first,
   then cut into sorted, non-overlapping `Span { bytes, highlight }`.
   `Highlight::name()` is the capture name (`function.method`); the UI
-  maps it to a theme color by its longest dotted prefix
-  ([ui.md](ui.md#theme)).
+  maps it to a theme color and face by its longest dotted prefix
+  ([ui.md](ui.md#theme)); bold and italic since change
+  [149](../plans/changes/149-theme-font-styles.md).
 - `Editor::highlights(view, lines)` covers the visible lines; a line
   over `HIGHLIGHT_LINE_LIMIT` bytes (4 KiB) gets none. The query costs
   about 0.4 µs per byte of one dense line (below), so 4 KiB costs about
@@ -596,7 +597,8 @@ after the parse, nearly all of it the query cursor's walk of the tree
   quote objects through the tree, counts for text objects, dedent on a
   typed closing delimiter, an `indent` setting: change 033's deferral
   table.
-- Bold and italic styles, user grammars: change 032's deferral table.
+- User grammars: change 032's deferral table. Underline and
+  strikethrough per highlight name: change 149's deferral table.
 - Code blocks of injected layers, layers moved lazily by an edit,
   tree-sitter-php's slow reparse of HTML-heavy files, JSDoc, regex,
   SQL and template injections: change 121's deferral table.

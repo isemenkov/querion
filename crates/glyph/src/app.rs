@@ -337,14 +337,24 @@ fn completion_settings(config: &Config) -> CompletionSettings {
     }
 }
 
-pub(crate) fn theme(colors: &Colors, syntax: &BTreeMap<String, Color>) -> Theme {
+pub(crate) fn theme(
+    colors: &Colors,
+    syntax: &BTreeMap<String, glyph_config::SyntaxStyle>,
+) -> Theme {
     const fn rgba(Color(channels): Color) -> Rgba {
         Rgba(channels)
     }
     Theme {
         syntax: syntax
             .iter()
-            .map(|(name, &color)| (name.clone(), rgba(color)))
+            .map(|(name, style)| {
+                let style = glyph_ui::SyntaxStyle {
+                    color: style.color.map(rgba),
+                    bold: style.bold,
+                    italic: style.italic,
+                };
+                (name.clone(), style)
+            })
             .collect(),
         background: rgba(colors.background),
         foreground: rgba(colors.foreground),
@@ -3929,14 +3939,35 @@ mod tests {
     }
 
     #[test]
-    fn syntax_colors_map_by_name() {
-        let syntax = BTreeMap::from([("keyword".to_owned(), Color::rgba(1, 2, 3, 4))]);
+    fn syntax_styles_map_by_name() {
+        let syntax = BTreeMap::from([
+            (
+                "keyword".to_owned(),
+                glyph_config::SyntaxStyle::from(Color::rgba(1, 2, 3, 4)),
+            ),
+            (
+                "constant".to_owned(),
+                glyph_config::SyntaxStyle {
+                    color: None,
+                    bold: true,
+                    italic: true,
+                },
+            ),
+        ]);
         let theme = theme(&Colors::default(), &syntax);
         assert_eq!(
-            theme.syntax_color("keyword.control"),
-            Some(Rgba::new(1, 2, 3, 4))
+            theme.syntax_style("keyword.control"),
+            Some(glyph_ui::SyntaxStyle::from(Rgba::new(1, 2, 3, 4)))
         );
-        assert_eq!(theme.syntax.len(), 1);
+        assert_eq!(
+            theme.syntax_style("constant"),
+            Some(glyph_ui::SyntaxStyle {
+                color: None,
+                bold: true,
+                italic: true,
+            })
+        );
+        assert_eq!(theme.syntax.len(), 2);
     }
 
     #[test]

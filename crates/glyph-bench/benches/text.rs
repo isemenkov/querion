@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used)]
 
-use glyph_render::{TextSettings, TextSystem};
+use glyph_render::{ColorSpan, Face, Rgba, TextSettings, TextSystem};
 
 #[global_allocator]
 static ALLOC: divan::AllocProfiler = divan::AllocProfiler::system();
@@ -57,6 +57,29 @@ fn numbered(lines: &[impl AsRef<str>]) -> impl Iterator<Item = (usize, &str)> {
     lines.iter().map(AsRef::as_ref).enumerate()
 }
 
+/// A span over each word of `line`, in `face` for every word, or the
+/// faces in turn for `None`.
+fn word_spans(line: &str, face: Option<Face>) -> Vec<ColorSpan> {
+    const FACES: [Face; 4] = [Face::Regular, Face::Bold, Face::Italic, Face::BoldItalic];
+    let mut spans = Vec::new();
+    let mut start = None;
+    for (at, c) in line.char_indices().chain([(line.len(), ' ')]) {
+        match (start, c.is_whitespace()) {
+            (None, false) => start = Some(at),
+            (Some(from), true) => {
+                spans.push(ColorSpan {
+                    bytes: from..at,
+                    color: Rgba::rgb(0xcf, 0x8e, 0x6d),
+                    face: face.unwrap_or(FACES[spans.len() % FACES.len()]),
+                });
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    spans
+}
+
 /// Option B: the caller passes the visible lines, `glyph-render` caches
 /// one shaped line per distinct text.
 mod visible_only {
@@ -64,8 +87,11 @@ mod visible_only {
 
     use divan::Bencher;
 
+    use glyph_render::{ColorSpan, Face};
+
     use super::{
         EDITED, LONG_LINE_CHARS, VISIBLE, file_lines, numbered, source_lines, text_system,
+        word_spans,
     };
 
     #[divan::bench]
@@ -76,6 +102,36 @@ mod visible_only {
             text.clear_cache();
             black_box(text.shape_visible(numbered(&lines)))
         });
+    }
+
+    fn cold_spans(bencher: Bencher, face: Option<Face>) {
+        let mut text = text_system();
+        let lines = file_lines(VISIBLE);
+        let spans: Vec<Vec<ColorSpan>> = lines.iter().map(|line| word_spans(line, face)).collect();
+        bencher.bench_local(|| {
+            text.clear_cache();
+            black_box(
+                text.shape_visible(
+                    lines
+                        .iter()
+                        .zip(&spans)
+                        .enumerate()
+                        .map(|(n, (line, spans))| (n, *line, spans.as_slice())),
+                ),
+            )
+        });
+    }
+
+    /// Every word in its own color span, all regular.
+    #[divan::bench]
+    fn cold_colored(bencher: Bencher) {
+        cold_spans(bencher, Some(Face::Regular));
+    }
+
+    /// Every word in its own span, the four faces in turn.
+    #[divan::bench]
+    fn cold_styled(bencher: Bencher) {
+        cold_spans(bencher, None);
     }
 
     #[divan::bench]

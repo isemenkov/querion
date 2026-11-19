@@ -33,4 +33,4 @@ pub use picker::Picker;
 pub use popup::Popup;
 pub use status_bar::StatusBar;
 pub use tab_bar::TabBar;
-pub use theme::Theme;
+pub use theme::{SyntaxStyle, Theme};

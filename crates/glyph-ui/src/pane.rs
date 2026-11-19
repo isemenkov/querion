@@ -7,7 +7,7 @@ use glyph_editor::{
     LineInfo, LogView, Marker, Mode, ROW_UNITS, Role, RowMap, Stage, Top, View, ViewId, ViewRow,
     VirtualRow, conflicts_in, cursor_position,
 };
-use glyph_render::{Carets, ColorSpan, Layer, Quad, Rect, Rgba, TextRun};
+use glyph_render::{Carets, ColorSpan, Face, Layer, Quad, Rect, Rgba, TextRun};
 
 use crate::component::{Component, Frame, Size, Viewport, clipped, is_empty, push_clipped};
 use crate::graph;
@@ -494,9 +494,11 @@ fn row_colors(row: &VirtualRow, frame: &Frame<'_>) -> Vec<ColorSpan> {
     row.spans
         .iter()
         .filter_map(|span| {
-            let color = crate::popup::role_color(frame.theme, span.role)?;
             let bytes = span.bytes.start.min(row.text.len())..span.bytes.end.min(row.text.len());
-            (!bytes.is_empty()).then_some(ColorSpan { bytes, color })
+            if bytes.is_empty() {
+                return None;
+            }
+            crate::popup::role_span(frame.theme, span.role, bytes, frame.theme.foreground)
         })
         .collect()
 }
@@ -602,9 +604,13 @@ impl Component for EditorPane {
                 .iter()
                 .take_while(|span| span.bytes.start < to)
                 .filter_map(|span| {
-                    let color = frame.theme.syntax_color(span.highlight.name())?;
                     let bytes = span.bytes.start.max(from) - from..span.bytes.end.min(to) - from;
-                    (!bytes.is_empty()).then_some(ColorSpan { bytes, color })
+                    if bytes.is_empty() {
+                        return None;
+                    }
+                    frame
+                        .theme
+                        .syntax_span(span.highlight.name(), bytes, frame.theme.foreground)
                 });
             let row_end = if last {
                 span.content_end
@@ -806,6 +812,7 @@ fn hide(colors: impl Iterator<Item = ColorSpan>, hidden: &[ops::Range<usize>]) -
                 out.push(ColorSpan {
                     bytes: at..cut.start,
                     color: span.color,
+                    face: span.face,
                 });
             }
             at = at.max(cut.end);
@@ -814,12 +821,14 @@ fn hide(colors: impl Iterator<Item = ColorSpan>, hidden: &[ops::Range<usize>]) -
             out.push(ColorSpan {
                 bytes: at..span.bytes.end,
                 color: span.color,
+                face: span.face,
             });
         }
     }
     out.extend(hidden.iter().map(|cut| ColorSpan {
         bytes: cut.clone(),
         color: Rgba::new(0, 0, 0, 0),
+        face: Face::Regular,
     }));
     out.sort_by_key(|span| span.bytes.start);
     out
@@ -888,12 +897,14 @@ fn push_marker(
 ) {
     let dim = frame
         .theme
-        .syntax_color("comment")
+        .syntax_style("comment")
+        .and_then(|style| style.color)
         .unwrap_or(frame.theme.status_inactive_foreground);
     let mut shown = String::from(text);
     let mut colors = vec![ColorSpan {
         bytes: 0..shown.len(),
         color: dim,
+        face: Face::Regular,
     }];
     if let Some(badge) = marker.and_then(badge_text) {
         shown.push_str(BADGE_GAP);
@@ -902,6 +913,7 @@ fn push_marker(
         colors.push(ColorSpan {
             bytes: start..shown.len(),
             color: frame.theme.background,
+            face: Face::Regular,
         });
     }
     lines.push_colored(line, RopeSlice::from(shown.as_str()), colors);
@@ -922,12 +934,14 @@ fn log_colors(line: RopeSlice<'_>, info: Option<&LineInfo>, frame: &Frame<'_>) -
         .map(|(range, _)| ColorSpan {
             bytes: byte(range.start)..byte(range.end),
             color: frame.theme.background,
+            face: Face::Regular,
         })
         .collect();
     if let Some(right) = info.right.filter(|&right| right < chars) {
         colors.push(ColorSpan {
             bytes: byte(right)..line.len_bytes(),
             color: frame.theme.status_inactive_foreground,
+            face: Face::Regular,
         });
     }
     colors

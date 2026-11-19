@@ -1,7 +1,7 @@
 use glyph_core::RopeSlice;
 use glyph_core::grapheme::snap_to_grapheme_next;
 use glyph_editor::{Dashboard, DashboardRow, Editor};
-use glyph_render::{ColorSpan, ImageDraw, Layer, Rect, TextRun, TextSystem};
+use glyph_render::{ColorSpan, Face, ImageDraw, Layer, Rect, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Over, Size, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
@@ -176,6 +176,7 @@ impl DashboardBox {
         let mut spans = vec![ColorSpan {
             bytes: 0..text.len(),
             color: frame.theme.picker_match,
+            face: Face::Regular,
         }];
         text.push_str(GAP);
         let prefix_cells = if project && plan.label_cells > prefix_cells(frame) {
@@ -201,6 +202,7 @@ impl DashboardBox {
             spans.push(ColorSpan {
                 bytes: start..text.len(),
                 color: frame.theme.status_foreground,
+                face: Face::Regular,
             });
         }
         (text, spans)
@@ -233,6 +235,7 @@ impl Component for DashboardBox {
                     let spans = [ColorSpan {
                         bytes: 0..HEADING.len(),
                         color: frame.theme.status_foreground,
+                        face: Face::Regular,
                     }];
                     lines.push_colored(n + 1, RopeSlice::from(HEADING), spans);
                 }

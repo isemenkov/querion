@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
+use std::ops::Range;
+
 use glyph_editor::{DiffMark, HunkKind, Severity};
-use glyph_render::Rgba;
+use glyph_render::{ColorSpan, Face, Rgba};
 
 /// The colors panes draw with. The default is the built-in Dark theme,
 /// the same values as `glyph_config::Colors::default()`, without syntax
@@ -73,8 +75,33 @@ pub struct Theme {
     pub jump_label_background: Rgba,
     pub jump_label_preview: Rgba,
     pub jump_target: Rgba,
-    /// Highlight names such as `function.method` to text colors.
-    pub syntax: BTreeMap<String, Rgba>,
+    /// Highlight names such as `function.method` to text styles.
+    pub syntax: BTreeMap<String, SyntaxStyle>,
+}
+
+/// How a highlight name draws: its color, or the text color for
+/// `None`, and its face.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SyntaxStyle {
+    pub color: Option<Rgba>,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl SyntaxStyle {
+    #[must_use]
+    pub const fn face(&self) -> Face {
+        Face::new(self.bold, self.italic)
+    }
+}
+
+impl From<Rgba> for SyntaxStyle {
+    fn from(color: Rgba) -> Self {
+        Self {
+            color: Some(color),
+            ..Self::default()
+        }
+    }
 }
 
 impl Theme {
@@ -112,17 +139,29 @@ impl Theme {
         Rgba([r, g, b, if staged { a / 2 } else { a }])
     }
 
-    /// The color of the longest dotted prefix of `name` the theme has:
-    /// `function.method`, else `function`; `None` draws the foreground.
+    /// The style of the longest dotted prefix of `name` the theme has,
+    /// whole: `function.method`, else `function`; `None` draws plain.
     #[must_use]
-    pub fn syntax_color(&self, name: &str) -> Option<Rgba> {
+    pub fn syntax_style(&self, name: &str) -> Option<SyntaxStyle> {
         let mut name = name;
         loop {
-            if let Some(&color) = self.syntax.get(name) {
-                return Some(color);
+            if let Some(&style) = self.syntax.get(name) {
+                return Some(style);
             }
             name = &name[..name.rfind('.')?];
         }
+    }
+
+    /// `bytes` drawn as the highlight `name`, in `text` when its style
+    /// has no color; `None` when the theme leaves the name plain.
+    #[must_use]
+    pub fn syntax_span(&self, name: &str, bytes: Range<usize>, text: Rgba) -> Option<ColorSpan> {
+        let style = self.syntax_style(name)?;
+        Some(ColorSpan {
+            bytes,
+            color: style.color.unwrap_or(text),
+            face: style.face(),
+        })
     }
 }
 
@@ -208,9 +247,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn syntax_color_falls_back_by_dotted_prefix() {
-        let red = Rgba::rgb(255, 0, 0);
-        let blue = Rgba::rgb(0, 0, 255);
+    fn syntax_style_falls_back_by_dotted_prefix() {
+        let red = SyntaxStyle::from(Rgba::rgb(255, 0, 0));
+        let blue = SyntaxStyle::from(Rgba::rgb(0, 0, 255));
         let theme = Theme {
             syntax: BTreeMap::from([
                 ("function".to_owned(), red),
@@ -218,14 +257,73 @@ mod tests {
             ]),
             ..Theme::default()
         };
-        assert_eq!(theme.syntax_color("function"), Some(red));
-        assert_eq!(theme.syntax_color("function.method"), Some(red));
-        assert_eq!(theme.syntax_color("function.macro"), Some(blue));
-        assert_eq!(theme.syntax_color("function.macro.x"), Some(blue));
-        assert_eq!(theme.syntax_color("functions"), None);
-        assert_eq!(theme.syntax_color("keyword"), None);
-        assert_eq!(theme.syntax_color(""), None);
-        assert_eq!(Theme::default().syntax_color("function"), None);
+        assert_eq!(theme.syntax_style("function"), Some(red));
+        assert_eq!(theme.syntax_style("function.method"), Some(red));
+        assert_eq!(theme.syntax_style("function.macro"), Some(blue));
+        assert_eq!(theme.syntax_style("function.macro.x"), Some(blue));
+        assert_eq!(theme.syntax_style("functions"), None);
+        assert_eq!(theme.syntax_style("keyword"), None);
+        assert_eq!(theme.syntax_style(""), None);
+        assert_eq!(Theme::default().syntax_style("function"), None);
+    }
+
+    #[test]
+    fn the_longest_prefix_entry_wins_whole() {
+        let purple = Rgba::rgb(0xc7, 0x7d, 0xbb);
+        let orange = Rgba::rgb(0xcf, 0x8e, 0x6d);
+        let theme = Theme {
+            syntax: BTreeMap::from([
+                (
+                    "constant".to_owned(),
+                    SyntaxStyle {
+                        color: Some(purple),
+                        bold: false,
+                        italic: true,
+                    },
+                ),
+                ("constant.builtin".to_owned(), SyntaxStyle::from(orange)),
+                (
+                    "markup.strong".to_owned(),
+                    SyntaxStyle {
+                        color: None,
+                        bold: true,
+                        italic: false,
+                    },
+                ),
+            ]),
+            ..Theme::default()
+        };
+        let text = theme.foreground;
+        let span = |name: &str| theme.syntax_span(name, 0..3, text);
+        assert_eq!(
+            span("constant.character"),
+            Some(ColorSpan {
+                bytes: 0..3,
+                color: purple,
+                face: Face::Italic,
+            })
+        );
+        assert_eq!(
+            span("constant.builtin.boolean"),
+            Some(ColorSpan {
+                bytes: 0..3,
+                color: orange,
+                face: Face::Regular,
+            })
+        );
+        assert_eq!(
+            span("markup.strong"),
+            Some(ColorSpan {
+                bytes: 0..3,
+                color: text,
+                face: Face::Bold,
+            })
+        );
+        assert_eq!(
+            theme.syntax_style("markup.strong").and_then(|s| s.color),
+            None
+        );
+        assert_eq!(span("markup"), None);
     }
 
     #[test]

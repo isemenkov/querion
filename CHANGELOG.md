@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.2] - 2026-11-19 (untagged)
+
+### Added
+
+- Theme `[syntax]` entries can set bold and italic: a value is a color
+  or an inline table `{ color, bold, italic }`, for example
+  `constant = { color = "#c77dbb", italic = true }`. Styled text draws
+  in the bundled JetBrains Mono Bold, Italic and Bold Italic faces, or
+  in the faces of the configured `font-family`.
+- The `dark` theme draws constants and doc comments in italic.
+
 ## [0.9.1] - 2026-11-19 (untagged)
 
 ### Security

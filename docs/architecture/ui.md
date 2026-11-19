@@ -854,9 +854,15 @@ label text, cell, preview and pairs (`jump_label`,
 `jump_label_background`, `jump_label_preview`, `jump_target`, change
 126), and
 `syntax`, highlight
-names to text colors. `Theme::syntax_color(name)` takes the longest
-dotted prefix the table has (`function.method`, else `function`);
-`None` draws the foreground. The binary converts
+names to `SyntaxStyle { color, bold, italic }` (change
+[149](../plans/changes/149-theme-font-styles.md)).
+`Theme::syntax_style(name)` takes the entry of the longest dotted
+prefix the table has (`function.method`, else `function`), whole;
+`None` draws plain. `Theme::syntax_span(name, bytes, text)` makes the
+`ColorSpan` panes, picker previews and popup code draw: the style's
+color, or `text` (the foreground) when it has none, and its face
+(`Face::new(bold, italic)`). Marker lines and symbol kinds take only
+the color. The binary converts
 `glyph_config::Colors` and the theme's syntax table into a
 `glyph_ui::Theme`; `glyph-ui` does not depend on `glyph-config`, so
 `Theme::default()` repeats the built-in `dark` UI values (change

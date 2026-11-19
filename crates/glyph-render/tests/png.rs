@@ -4,7 +4,7 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
 use glyph_render::{
-    ColorSpan, Corner, CornerAt, Gpu, Image, ImageDraw, Layer, OffscreenTarget, Quad, Rect,
+    ColorSpan, Corner, CornerAt, Face, Gpu, Image, ImageDraw, Layer, OffscreenTarget, Quad, Rect,
     RenderError, Renderer, Rgba, Scene, Shape, TextDrawError, TextRun, TextSettings, TextSystem,
     Viewport,
 };
@@ -314,21 +314,59 @@ fn text_in_two_colors() {
         ColorSpan {
             bytes: 0..2,
             color: Rgba::rgb(203, 166, 247),
+            face: Face::Regular,
         },
         ColorSpan {
             bytes: 3..7,
             color: Rgba::rgb(137, 180, 250),
+            face: Face::Regular,
         },
     ];
     let second = [ColorSpan {
         bytes: 12..17,
         color: Rgba::rgb(250, 179, 135),
+        face: Face::Regular,
     }];
     text.shape_visible([(0, LINES[0], &first[..]), (1, LINES[1], &second[..])]);
     let scene = text_scene(full_clip());
     let (width, height, pixels, result) = draw(&gpu, &mut text, &scene, TEXT_SIZE, 1.0);
     assert_eq!(result, Ok(()));
     check("text_colored", (width, height, &pixels));
+}
+
+#[test]
+fn text_in_bold_and_italic() {
+    let Some(gpu) = open() else { return };
+    let color = Rgba::rgb(203, 166, 247);
+    let styled = |line: usize, face| ColorSpan {
+        bytes: 0..LINES[line].len(),
+        color,
+        face,
+    };
+    let mut text = text_system();
+    let plain = [[styled(0, Face::Regular)], [styled(1, Face::Regular)]];
+    text.shape_visible([(0, LINES[0], &plain[0][..]), (1, LINES[1], &plain[1][..])]);
+    let scene = text_scene(full_clip());
+    let (_, _, regular, result) = draw(&gpu, &mut text, &scene, TEXT_SIZE, 1.0);
+    assert_eq!(result, Ok(()));
+    let first = [styled(0, Face::Bold)];
+    let second = [
+        ColorSpan {
+            bytes: 0..6,
+            color,
+            face: Face::Italic,
+        },
+        ColorSpan {
+            bytes: 6..LINES[1].len(),
+            color,
+            face: Face::BoldItalic,
+        },
+    ];
+    text.shape_visible([(0, LINES[0], &first[..]), (1, LINES[1], &second[..])]);
+    let (width, height, pixels, result) = draw(&gpu, &mut text, &scene, TEXT_SIZE, 1.0);
+    assert_eq!(result, Ok(()));
+    assert!(compare(&pixels, &regular).0 > 0);
+    check("text_styled", (width, height, &pixels));
 }
 
 const REPEAT_SIZE: (f32, f32) = (120.0, 88.0);
@@ -370,6 +408,7 @@ fn a_line_shown_twice_draws_like_two_shaped_lines() {
     let apart = [ColorSpan {
         bytes: 0..0,
         color: FOREGROUND,
+        face: Face::Regular,
     }];
     let Some(shared) = draw_repeats([
         (0, LINES[0], &[]),

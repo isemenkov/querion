@@ -17,7 +17,7 @@ pub use scene::{
 };
 pub use surface::{DrawError, Drawn, WindowSurface};
 pub use text::{
-    Advances, Carets, ColorSpan, ICON_FAMILY, ICONS, LineText, MIN_CACHE_LINES, ShapeStats,
+    Advances, Carets, ColorSpan, Face, ICON_FAMILY, ICONS, LineText, MIN_CACHE_LINES, ShapeStats,
     ShapedLine, TextSettings, TextSystem,
 };
 pub use text_draw::TextDrawError;

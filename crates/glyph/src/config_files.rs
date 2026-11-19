@@ -4,8 +4,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use glyph_config::{
-    Color, Config, ConfigError, DEFAULT_THEME, Experiment, KeymapFile, Languages, Synced, Theme,
-    ThemeFile, UserConfig, keymap,
+    Config, ConfigError, DEFAULT_THEME, Experiment, KeymapFile, Languages, Synced, SyntaxStyle,
+    Theme, ThemeFile, UserConfig, keymap,
 };
 use glyph_core::Rope;
 use glyph_editor::{Encoding, Keymap, Registry};
@@ -23,7 +23,7 @@ pub(crate) const THEMES_DIR: &str = "themes";
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Settings {
     pub(crate) config: Config,
-    pub(crate) syntax: BTreeMap<String, Color>,
+    pub(crate) syntax: BTreeMap<String, SyntaxStyle>,
     user: UserConfig,
     theme: Theme,
 }
@@ -482,7 +482,7 @@ fn read(path: &Path) -> Result<Option<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use glyph_config::{Key, KeySequence, LogLevel};
+    use glyph_config::{Color, Key, KeySequence, LogLevel};
     use glyph_editor::{Editor, Lookup, Mode};
 
     use super::*;
@@ -722,7 +722,7 @@ mod tests {
         assert_eq!(settings.config, Config::defaults());
         assert_eq!(
             settings.syntax.get("keyword"),
-            Some(&Color::rgb(0xcf, 0x8e, 0x6d))
+            Some(&SyntaxStyle::from(Color::rgb(0xcf, 0x8e, 0x6d)))
         );
     }
 
@@ -750,7 +750,10 @@ mod tests {
         assert_eq!(colors.foreground, Config::defaults().colors.foreground);
         assert_eq!(
             loaded.settings.syntax,
-            BTreeMap::from([("keyword".to_owned(), Color::rgb(0xff, 0, 0))])
+            BTreeMap::from([(
+                "keyword".to_owned(),
+                SyntaxStyle::from(Color::rgb(0xff, 0, 0))
+            )])
         );
     }
 
@@ -762,7 +765,10 @@ mod tests {
         let loaded = load_from(&dir);
         assert_eq!(
             loaded.settings.syntax,
-            BTreeMap::from([("string".to_owned(), Color::rgb(0, 0xff, 0))])
+            BTreeMap::from([(
+                "string".to_owned(),
+                SyntaxStyle::from(Color::rgb(0, 0xff, 0))
+            )])
         );
     }
 

@@ -70,8 +70,8 @@ jump-target = "#cf8e6d33"
 [syntax]
 attribute = "#b3ae60"
 comment = "#7a7e85"
-"comment.documentation" = "#5f826b"
-constant = "#c77dbb"
+"comment.documentation" = { color = "#5f826b", italic = true }
+constant = { color = "#c77dbb", italic = true }
 "constant.builtin" = "#cf8e6d"
 escape = "#cf8e6d"
 function = "#56a8f5"

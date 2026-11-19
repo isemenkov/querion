@@ -5,7 +5,7 @@ use glyph_core::RopeSlice;
 use glyph_core::grapheme::snap_to_grapheme_prev;
 use glyph_editor::completion::matched_all;
 use glyph_editor::{Editor, MarkupRow, Menu, Role};
-use glyph_render::{ColorSpan, Layer, Rect, Rgba, TextRun, TextSystem};
+use glyph_render::{ColorSpan, Face, Layer, Rect, Rgba, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Over, Places, Size, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
@@ -138,9 +138,27 @@ pub(crate) fn role_color(theme: &Theme, role: Role) -> Option<Rgba> {
         Role::Dim => Some(theme.status_inactive_foreground),
         Role::Severity(severity) => Some(theme.severity(severity)),
         Role::Active => Some(theme.signature_active),
-        Role::Syntax(name) => theme.syntax_color(name),
+        Role::Syntax(name) => theme.syntax_style(name).and_then(|style| style.color),
         Role::Diff { mark, staged } => Some(theme.diff_mark(mark, staged)),
     }
+}
+
+/// `bytes` drawn in `role`'s color and face, in `text` when the role
+/// is a highlight name whose style has no color.
+pub(crate) fn role_span(
+    theme: &Theme,
+    role: Role,
+    bytes: std::ops::Range<usize>,
+    text: Rgba,
+) -> Option<ColorSpan> {
+    if let Role::Syntax(name) = role {
+        return theme.syntax_span(name, bytes, text);
+    }
+    role_color(theme, role).map(|color| ColorSpan {
+        bytes,
+        color,
+        face: Face::Regular,
+    })
 }
 
 fn push_rows(rows: &[MarkupRow], theme: &Theme, lines: &mut Lines) -> Part {
@@ -148,12 +166,10 @@ fn push_rows(rows: &[MarkupRow], theme: &Theme, lines: &mut Lines) -> Part {
     let mut widest = 0;
     for (n, row) in rows.iter().enumerate() {
         widest = widest.max(cells(&row.text));
-        let colors = row.spans.iter().filter_map(|span| {
-            role_color(theme, span.role).map(|color| ColorSpan {
-                bytes: span.bytes.clone(),
-                color,
-            })
-        });
+        let colors = row
+            .spans
+            .iter()
+            .filter_map(|span| role_span(theme, span.role, span.bytes.clone(), theme.foreground));
         lines.push_colored(n, RopeSlice::from(row.text.as_str()), colors);
     }
     Part {
@@ -188,6 +204,7 @@ fn menu_row(
         spans.push(ColorSpan {
             bytes: 0..kind.len(),
             color: dim,
+            face: Face::Regular,
         });
     }
     let room = width.saturating_sub(kind_cells + 1);
@@ -198,6 +215,7 @@ fn menu_row(
         spans.push(ColorSpan {
             bytes: label_start..row.len(),
             color: dim,
+            face: Face::Regular,
         });
     }
     let kept = cells(&label) - usize::from(label.ends_with('…') && label != item.label);
@@ -207,6 +225,7 @@ fn menu_row(
             spans.push(ColorSpan {
                 bytes: at..at + c.len_utf8(),
                 color: theme.picker_match,
+                face: Face::Regular,
             });
         }
     }
@@ -222,6 +241,7 @@ fn menu_row(
         spans.push(ColorSpan {
             bytes: start..row.len(),
             color: dim,
+            face: Face::Regular,
         });
     }
     spans.sort_by_key(|span| span.bytes.start);
@@ -233,10 +253,14 @@ fn menu_row(
                     let end = last.bytes.end;
                     last.bytes.end = span.bytes.start;
                     let tail = span.bytes.end..end;
-                    let color = last.color;
+                    let (color, face) = (last.color, last.face);
                     kept.push(span);
                     if !tail.is_empty() {
-                        kept.push(ColorSpan { bytes: tail, color });
+                        kept.push(ColorSpan {
+                            bytes: tail,
+                            color,
+                            face,
+                        });
                     }
                 }
             }

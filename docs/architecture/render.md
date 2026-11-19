@@ -341,20 +341,30 @@ Decided by spike K3 (change 013). Module `glyph_render::text`
   &[ColorSpan])` to `TextSystem::shape_visible`; `glyph-render` has no
   rope type.
 - Line cache: one shaped and laid-out `cosmic-text` `BufferLine` per
-  distinct line text and colors, the only line of its own `Buffer`
+  distinct line text and spans, the only line of its own `Buffer`
   (metrics of the settings it was shaped with) so a frame draws it in
   place, keyed by a hash of the text, the color
   spans plus family, size, line height, tab width and ligatures; a hit
   also compares the text and the spans.
 - Syntax colors (change
   [032](../plans/changes/032-tree-sitter-highlighting.md)): each
-  `ColorSpan { bytes, color }` becomes an `Attrs::color` span in the
-  line's `AttrsList`; `glyphon` draws a glyph in its `color_opt` and
+  `ColorSpan { bytes, color, face }` becomes an `Attrs::color` span in
+  the line's `AttrsList`; `glyphon` draws a glyph in its `color_opt` and
   the rest in the run's color. Color does not split shaping runs
   (`Attrs::compatible` compares family, stretch, style and weight
   only), so a ligature across a color change stays one glyph in the
   first char's color. A recolored line (a new parse) misses the cache
   and is shaped again.
+- Faces (change [149](../plans/changes/149-theme-font-styles.md)):
+  `Face` is `Regular` (default), `Bold`, `Italic` or `BoldItalic`;
+  the span's attrs get `Weight::BOLD` and `Style::Italic` to match.
+  Weight and style do split shaping runs, so a ligature across a style
+  change splits into its chars, as in JetBrains IDEs. The face is part
+  of the span, so of the cache key and compare. Icons keep their own
+  span (size, regular face). Measured below: 200 lines shaped cold
+  with every word in its own span take 7.1–7.6 ms all regular and
+  8.8–9.4 ms with the four faces in turn (6.5 ms without spans);
+  only cache misses pay it.
   Least recently used entries go once the cache holds more than
   `max(256, 3 × visible lines)`. Equal lines (blank lines, `}`) share
   one entry. Scrolling one line shapes one line.
@@ -470,6 +480,28 @@ What the fonts did (dev image, JetBrains Mono 14 px):
   use it, so they do not depend on the image's font packages. Only
   Regular is bundled; bold and italic theme styles are deferred (change
   [032](../plans/changes/032-tree-sitter-highlighting.md)).
+- Bold, Italic and Bold Italic faces (change
+  [149](../plans/changes/149-theme-font-styles.md)): JetBrains Mono
+  2.304 `fonts/ttf/JetBrainsMono-Bold.ttf` (277 828 bytes, SHA-256
+  `5590990c82e097397517f275f430af4546e1c45cff408bde4255dad142479dcb`),
+  `-Italic.ttf` (276 840 bytes,
+  `9d0a1f7a708e6af183f1193b7e81d40da294f5c67682c085d8401c60aac8ded4`)
+  and `-BoldItalic.ttf` (279 832 bytes,
+  `4039d5ce0ed225bf9c8b2c8c6436290ae2f356b7e90d70fa666227238324aa3b`)
+  from the release archive `JetBrainsMono-2.304.zip` (SHA-256
+  `6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf`),
+  whose Regular matches the bundled one byte for byte and whose
+  `OFL.txt` is the one already bundled. Static faces, compiled in
+  and loaded with Regular, so the bundled database holds five faces.
+  All four have the same 600-unit advance: a styled line is as wide as
+  the plain one. `fontdb` matching picks a family's bold or italic face
+  by weight and style, so an installed `font-family` with those faces
+  uses them. A family without an italic face is slanted by
+  `cosmic-text` 0.19.0 (`CacheKeyFlags::FAKE_ITALIC`, a 14° skew at
+  raster time); one without a bold face draws bold spans in its
+  regular weight (no synthetic bold). A bold face wider than the
+  regular one would break the cell grid; common coding fonts keep one
+  advance, and nothing enforces it.
 - Icon face (change [075](../plans/changes/075-nerd-font-icons.md)):
   the codicon block U+EA60–U+EC84 (`cod-add` to `cod-new_session`,
   540 glyphs) of `SymbolsNerdFontMono-Regular.ttf` from the Nerd Fonts
@@ -545,6 +577,7 @@ Allocation figures are `divan`'s `AllocProfiler`.
 |---|---|---|
 | Shape 200 visible lines, option B, cold (empty cache) | recorded | 7.8 ms median |
 | … warm (all cached) | under 1 ms | 36 µs |
+| … cold, a span per word (change 149, 2026-11-19, `visible_only::cold_*`, medians of two runs) | recorded | no spans 6.5 ms; all regular 7.1–7.6 ms; Regular, Bold, Italic, Bold Italic in turn 8.8–9.4 ms |
 | … one line changed | under 1 ms | 55 µs |
 | Option A: `set_text` of a 100 000-line file, shape the first 200 lines | recorded | 32 ms, 48.5 MB allocated |
 | Option A: one-line edit, `shape_until_scroll` | recorded | 7 µs |

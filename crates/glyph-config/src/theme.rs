@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::de::{self, MapAccess, Visitor, value::MapAccessDeserializer};
+use serde::{Deserialize, Deserializer};
 
 use crate::color::Color;
 use crate::config::{Colors, UserColors, parse_toml};
@@ -12,21 +14,81 @@ pub const DEFAULT_THEME: &str = "dark";
 const BUILTIN: [(&str, &str); 1] = [(DEFAULT_THEME, include_str!("../themes/dark.toml"))];
 
 /// A `themes/<name>.toml`: `[ui]` with the keys of `[colors]`, and
-/// `[syntax]` from highlight names such as `function.method` to colors.
+/// `[syntax]` from highlight names such as `function.method` to styles.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThemeFile {
     #[serde(default)]
     pub ui: UserColors,
     #[serde(default)]
-    pub syntax: BTreeMap<String, Color>,
+    pub syntax: BTreeMap<String, SyntaxStyle>,
 }
 
 /// A theme's colors with the built-in defaults under its `[ui]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
     pub colors: Colors,
-    pub syntax: BTreeMap<String, Color>,
+    pub syntax: BTreeMap<String, SyntaxStyle>,
+}
+
+/// A `[syntax]` value: a color, written `"#rrggbb"`, or a table
+/// `{ color, bold, italic }` whose keys are all optional. No color
+/// draws in the text color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SyntaxStyle {
+    pub color: Option<Color>,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl From<Color> for SyntaxStyle {
+    fn from(color: Color) -> Self {
+        Self {
+            color: Some(color),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SyntaxTable {
+    color: Option<Color>,
+    #[serde(default)]
+    bold: bool,
+    #[serde(default)]
+    italic: bool,
+}
+
+struct SyntaxVisitor;
+
+impl<'de> Visitor<'de> for SyntaxVisitor {
+    type Value = SyntaxStyle;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a color or a table of color, bold and italic")
+    }
+
+    fn visit_str<E: de::Error>(self, text: &str) -> Result<SyntaxStyle, E> {
+        Color::try_from(text.to_owned())
+            .map(SyntaxStyle::from)
+            .map_err(E::custom)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<SyntaxStyle, A::Error> {
+        let table = SyntaxTable::deserialize(MapAccessDeserializer::new(map))?;
+        Ok(SyntaxStyle {
+            color: table.color,
+            bold: table.bold,
+            italic: table.italic,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for SyntaxStyle {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(SyntaxVisitor)
+    }
 }
 
 impl ThemeFile {
@@ -93,7 +155,27 @@ mod tests {
         assert_eq!(dark.resolve().colors, Colors::default());
         assert_eq!(
             dark.syntax.get("keyword"),
-            Some(&Color::rgb(0xcf, 0x8e, 0x6d))
+            Some(&SyntaxStyle::from(Color::rgb(0xcf, 0x8e, 0x6d)))
+        );
+        assert_eq!(
+            dark.syntax.get("constant"),
+            Some(&SyntaxStyle {
+                color: Some(Color::rgb(0xc7, 0x7d, 0xbb)),
+                bold: false,
+                italic: true,
+            })
+        );
+        assert_eq!(
+            dark.syntax
+                .get("comment.documentation")
+                .map(|style| style.italic),
+            Some(true)
+        );
+        assert_eq!(
+            dark.syntax
+                .get("constant.builtin")
+                .map(|style| style.italic),
+            Some(false)
         );
         assert_eq!(Theme::default(), dark.resolve());
         assert_eq!(ThemeFile::builtin("solarized"), None);
@@ -199,7 +281,10 @@ mod tests {
         );
         assert_eq!(
             resolved.syntax,
-            BTreeMap::from([("function.method".to_owned(), Color::rgb(0xff, 0, 0))])
+            BTreeMap::from([(
+                "function.method".to_owned(),
+                SyntaxStyle::from(Color::rgb(0xff, 0, 0))
+            )])
         );
         assert_eq!(
             parse("").map(|theme| theme.resolve().colors),
@@ -230,7 +315,75 @@ mod tests {
         assert_eq!(
             parse("[syntax]\nfunction.method = \"#123456\"\n"),
             Err(format!(
-                "{FILE}:2: syntax.function: invalid type: map, expected a string"
+                "{FILE}:2: syntax.function: unknown field `method`, expected one of `color`, `bold`, `italic`"
+            ))
+        );
+    }
+
+    #[test]
+    fn syntax_values_are_colors_or_style_tables() {
+        let theme = parse(concat!(
+            "[syntax]\n",
+            "comment = \"#7a7e85\"\n",
+            "constant = { color = \"#c77dbb\", italic = true }\n",
+            "\"markup.strong\" = { bold = true }\n",
+            "\"markup.plain\" = {}\n",
+        ));
+        let Ok(theme) = theme else {
+            panic!("{theme:?}");
+        };
+        assert_eq!(
+            theme.syntax,
+            BTreeMap::from([
+                (
+                    "comment".to_owned(),
+                    SyntaxStyle::from(Color::rgb(0x7a, 0x7e, 0x85))
+                ),
+                (
+                    "constant".to_owned(),
+                    SyntaxStyle {
+                        color: Some(Color::rgb(0xc7, 0x7d, 0xbb)),
+                        bold: false,
+                        italic: true,
+                    }
+                ),
+                ("markup.plain".to_owned(), SyntaxStyle::default()),
+                (
+                    "markup.strong".to_owned(),
+                    SyntaxStyle {
+                        color: None,
+                        bold: true,
+                        italic: false,
+                    }
+                ),
+            ])
+        );
+    }
+
+    #[test]
+    fn bad_style_tables_have_line_and_key() {
+        assert_eq!(
+            parse("[syntax]\n\nconstant = { color = \"#c77dbb\", underline = true }\n"),
+            Err(format!(
+                "{FILE}:3: syntax.constant: unknown field `underline`, expected one of `color`, `bold`, `italic`"
+            ))
+        );
+        assert_eq!(
+            parse("[syntax]\nconstant = { italic = \"yes\" }\n"),
+            Err(format!(
+                "{FILE}:2: syntax.constant.italic: invalid type: string \"yes\", expected a boolean"
+            ))
+        );
+        assert_eq!(
+            parse("[syntax]\nconstant = { color = \"#12\" }\n"),
+            Err(format!(
+                "{FILE}:2: syntax.constant.color: \"#12\" is not a color, use #rrggbb or #rrggbbaa"
+            ))
+        );
+        assert_eq!(
+            parse("[syntax]\nconstant = 3\n"),
+            Err(format!(
+                "{FILE}:2: syntax.constant: invalid type: integer `3`, expected a color or a table of color, bold and italic"
             ))
         );
     }

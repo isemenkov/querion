@@ -143,7 +143,7 @@ impl<'a> Shaped<'a> {
 #[cfg(test)]
 mod tests {
     use glyph_core::Rope;
-    use glyph_render::Rgba;
+    use glyph_render::{Face, Rgba};
 
     use super::*;
 
@@ -154,6 +154,7 @@ mod tests {
         let red = ColorSpan {
             bytes: 0..2,
             color: Rgba::rgb(255, 0, 0),
+            face: Face::Regular,
         };
         lines.push(4, "abc");
         lines.push_rope(0, rope.slice(..3));

@@ -588,22 +588,47 @@ fn quads(out: &mut String, kind: &str, quads: &[Quad]) {
     }
 }
 
-/// The glyphs drawn in a color of their own, by byte range, when there
-/// are any.
-fn glyph_colors(out: &mut String, line: &ShapedLine<'_>) {
-    let glyphs: Vec<_> = line.glyphs().collect();
-    if glyphs.iter().all(|glyph| glyph.color_opt.is_none()) {
+/// The glyphs drawn in a color or face of their own, by byte range,
+/// when there are any; a face other than regular follows the color.
+fn glyph_colors(out: &mut String, line: &ShapedLine<'_>, text: &TextSystem) {
+    let face = |id| {
+        text.font_system().db().face(id).map_or("", |face| {
+            match (
+                face.weight.0 >= 600,
+                format!("{:?}", face.style) == "Italic",
+            ) {
+                (false, false) => "",
+                (true, false) => " bold",
+                (false, true) => " italic",
+                (true, true) => " bold italic",
+            }
+        })
+    };
+    let glyphs: Vec<_> = line
+        .glyphs()
+        .map(|glyph| (glyph, face(glyph.font_id)))
+        .collect();
+    if glyphs
+        .iter()
+        .all(|(glyph, face)| glyph.color_opt.is_none() && face.is_empty())
+    {
         return;
     }
-    for run in glyphs.chunk_by(|a, b| a.color_opt == b.color_opt) {
-        if let Some(argb) = run[0].color_opt {
-            let [a, r, g, b] = argb.0.to_be_bytes();
+    for run in glyphs.chunk_by(|(a, x), (b, y)| a.color_opt == b.color_opt && x == y) {
+        let (first, face) = run[0];
+        let shown = first.color_opt.map_or_else(
+            || "plain".to_owned(),
+            |argb| {
+                let [a, r, g, b] = argb.0.to_be_bytes();
+                color(Rgba([r, g, b, a]))
+            },
+        );
+        if first.color_opt.is_some() || !face.is_empty() {
             let _ = writeln!(
                 out,
-                "      {}..{} {}",
-                run[0].start,
-                run[run.len() - 1].end,
-                color(Rgba([r, g, b, a]))
+                "      {}..{} {shown}{face}",
+                first.start,
+                run[run.len() - 1].0.end,
             );
         }
     }
@@ -689,7 +714,7 @@ pub(crate) fn dump(scene: &Scene, text: &TextSystem) -> String {
             );
             for line in run.lines.clone().filter_map(|n| text.visible_line(n)) {
                 let _ = writeln!(out, "    {} {:?}", line.index(), line.text());
-                glyph_colors(&mut out, &line);
+                glyph_colors(&mut out, &line, text);
             }
         }
         quads(&mut out, "over", &layer.over);

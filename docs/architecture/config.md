@@ -275,26 +275,35 @@ color (types, modules, operators, punctuation, parameters) have no
 [ui]                      # the keys of [colors]; a missing one takes dark's
 background = "#1e1f22"
 
-[syntax]                  # highlight name to color
+[syntax]                  # highlight name to color or style
 keyword = "#cf8e6d"
 "function.macro" = "#56a8f5"
+constant = { color = "#c77dbb", italic = true }
+"markup.strong" = { bold = true }
 ```
 
 - `[syntax]` keys are highlight names, the capture names of the
   grammars' highlight queries ([syntax.md](syntax.md#highlighting)).
-  A name without a color takes the color of its longest dotted prefix
-  (`function.method` → `function`), else the text color. Dotted names
-  are quoted: unquoted, TOML reads `function.method = …` as a table
-  and the file is rejected (`syntax.function: invalid type: map,
-  expected a string`).
-- Unknown keys outside `[syntax]` and bad colors are errors with file
-  and line, as in `config.toml`.
+  A value is a color string, or since change
+  [149](../plans/changes/149-theme-font-styles.md) an inline table
+  with optional `color`, `bold` and `italic` (booleans, default
+  `false`); a table without `color` draws in the text color. A name
+  without an entry takes the entry of its longest dotted prefix
+  (`function.method` → `function`), whole, else the text color: under
+  an italic `constant`, `"constant.builtin" = "#cf8e6d"` is upright.
+  Dotted names are quoted: unquoted, TOML reads `function.method = …`
+  as a table and the file is rejected (`syntax.function: unknown field
+  `method`, expected one of `color`, `bold`, `italic``).
+- Built-in `dark` sets `constant` and `comment.documentation` italic,
+  as the scheme's constants and doc comments.
+- Unknown keys outside `[syntax]`, unknown keys in a style table,
+  non-boolean styles and bad colors are errors with file and line, as
+  in `config.toml`.
 - A `theme` naming no user file and no built-in theme logs `no theme
   named <name>, using dark` and uses it; a name that is
   not a plain file name (`../x`) likewise.
-- Styles (bold, italic) are not read yet: they need bold and italic
-  faces of the bundled font and split shaping runs (deferred in change
-  032).
+- Bold and italic draw in the family's bold and italic faces
+  ([render.md](render.md#fonts)). UI keys stay plain colors.
 - `:theme <name>` (change
   [117](../plans/changes/117-config-reload.md)) uses another theme
   for the run, under the `[colors]` of `config.toml`, without writing

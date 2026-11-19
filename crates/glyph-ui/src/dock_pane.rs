@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use glyph_core::RopeSlice;
 use glyph_editor::dock::{BOTTOM_MIN, SIDE_MIN};
 use glyph_editor::{DockSide, Editor, Focus, Panel, PanelId, PanelRow};
-use glyph_render::{ColorSpan, Layer, Rect, Rgba, TextRun, TextSystem};
+use glyph_render::{ColorSpan, Face, Layer, Rect, Rgba, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Size, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
@@ -221,6 +221,7 @@ fn row_text(row: &PanelRow, columns: usize, frame: &Frame<'_>) -> RowText {
             colors.push(ColorSpan {
                 bytes: start..text.len(),
                 color,
+                face: Face::Regular,
             });
         }
     };
@@ -252,7 +253,11 @@ fn row_text(row: &PanelRow, columns: usize, frame: &Frame<'_>) -> RowText {
                 Some(last) if last.bytes.end == bytes.start && last.color == color => {
                     last.bytes.end = bytes.end;
                 }
-                _ => colors.push(ColorSpan { bytes, color }),
+                _ => colors.push(ColorSpan {
+                    bytes,
+                    color,
+                    face: Face::Regular,
+                }),
             }
         }
     }
@@ -266,6 +271,7 @@ fn row_text(row: &PanelRow, columns: usize, frame: &Frame<'_>) -> RowText {
         colors.push(ColorSpan {
             bytes: start..text.len(),
             color: dim,
+            face: Face::Regular,
         });
     }
     RowText {

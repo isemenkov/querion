@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 use cosmic_text::{
     Attrs, AttrsList, Buffer, BufferLine, Color, Ellipsize, Fallback, Family, FeatureTag,
     FontFeatures, FontSystem, Hinting, LayoutGlyph, LineEnding, Metrics, PlatformFallback, Shaping,
-    Wrap, fontdb,
+    Style, Weight, Wrap, fontdb,
 };
 use log::{debug, warn};
 use unicode_script::Script;
@@ -20,7 +20,12 @@ use crate::scene::Rgba;
 
 pub const MIN_CACHE_LINES: usize = 256;
 const CACHE_PER_VISIBLE: usize = 3;
-const BUNDLED_FONT: &[u8] = include_bytes!("../fonts/JetBrainsMono-Regular.ttf");
+const BUNDLED_FONTS: [&[u8]; 4] = [
+    include_bytes!("../fonts/JetBrainsMono-Regular.ttf"),
+    include_bytes!("../fonts/JetBrainsMono-Bold.ttf"),
+    include_bytes!("../fonts/JetBrainsMono-Italic.ttf"),
+    include_bytes!("../fonts/JetBrainsMono-BoldItalic.ttf"),
+];
 const ICON_FONT: &[u8] = include_bytes!("../fonts/SymbolsNerdFontMono-Codicons.ttf");
 /// The family of the bundled icon face.
 pub const ICON_FAMILY: &str = "Symbols Nerd Font Mono";
@@ -44,11 +49,49 @@ pub struct TextSettings {
     pub ligatures: bool,
 }
 
-/// Bytes of a line drawn in `color` instead of the run's color.
+/// The face of the family a span is drawn in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Face {
+    #[default]
+    Regular,
+    Bold,
+    Italic,
+    BoldItalic,
+}
+
+impl Face {
+    #[must_use]
+    pub const fn new(bold: bool, italic: bool) -> Self {
+        match (bold, italic) {
+            (false, false) => Self::Regular,
+            (true, false) => Self::Bold,
+            (false, true) => Self::Italic,
+            (true, true) => Self::BoldItalic,
+        }
+    }
+
+    const fn weight(self) -> Weight {
+        match self {
+            Self::Bold | Self::BoldItalic => Weight::BOLD,
+            Self::Regular | Self::Italic => Weight::NORMAL,
+        }
+    }
+
+    const fn style(self) -> Style {
+        match self {
+            Self::Italic | Self::BoldItalic => Style::Italic,
+            Self::Regular | Self::Bold => Style::Normal,
+        }
+    }
+}
+
+/// Bytes of a line drawn in `color` and `face` instead of the run's
+/// color and the regular face.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ColorSpan {
     pub bytes: Range<usize>,
     pub color: Rgba,
+    pub face: Face,
 }
 
 /// A visible line for `TextSystem::shape_visible`: its index, text and
@@ -432,7 +475,11 @@ fn shape_line(
         if span.bytes.start < end {
             list.add_span(
                 span.bytes.start..end,
-                &attrs.clone().color(Color::rgba(r, g, b, a)),
+                &attrs
+                    .clone()
+                    .color(Color::rgba(r, g, b, a))
+                    .weight(span.face.weight())
+                    .style(span.face.style()),
             );
         }
     }
@@ -534,7 +581,9 @@ impl Advances {
 }
 
 fn load_bundled(db: &mut fontdb::Database) {
-    db.load_font_data(BUNDLED_FONT.to_vec());
+    for font in BUNDLED_FONTS {
+        db.load_font_data(font.to_vec());
+    }
     db.load_font_data(ICON_FONT.to_vec());
 }
 
@@ -793,10 +842,12 @@ mod tests {
         let red = [ColorSpan {
             bytes: 0..2,
             color: Rgba::rgb(255, 0, 0),
+            face: Face::Regular,
         }];
         let blue = [ColorSpan {
             bytes: 0..2,
             color: Rgba::rgb(0, 0, 255),
+            face: Face::Regular,
         }];
         assert_eq!(text.shape_visible([(0, "fn x")]).shaped, 1);
         assert_eq!(text.shape_visible([(0, "fn x", &red[..])]).shaped, 1);
@@ -818,6 +869,7 @@ mod tests {
         let split = [ColorSpan {
             bytes: 1..2,
             color: Rgba::rgb(255, 0, 0),
+            face: Face::Regular,
         }];
         text.shape_visible([(0, "a->b", &split[..])]);
         let colored: Vec<u16> = text
@@ -832,6 +884,7 @@ mod tests {
         let past = [ColorSpan {
             bytes: 1..99,
             color: Rgba::rgb(255, 0, 0),
+            face: Face::Regular,
         }];
         text.shape_visible([(0, "ab", &past[..])]);
         assert_eq!(glyph_colors(&text), [None, Some(0xffff_0000)]);
@@ -851,7 +904,124 @@ mod tests {
     fn bundled_font_has_the_default_family() {
         let text = TextSystem::bundled_only(settings());
         assert_eq!(text.family(), Some("JetBrains Mono"));
-        assert_eq!(text.font_system().db().len(), 2);
+        assert_eq!(text.font_system().db().len(), 5);
+    }
+
+    fn span(bytes: Range<usize>, face: Face) -> ColorSpan {
+        ColorSpan {
+            bytes,
+            color: Rgba::rgb(255, 0, 0),
+            face,
+        }
+    }
+
+    fn glyph_faces(text: &mut TextSystem, line: &str, spans: &[ColorSpan]) -> Vec<String> {
+        text.shape_visible([(0, line, spans)]);
+        let ids: Vec<fontdb::ID> = text
+            .visible_line(0)
+            .map_or_default(|line| line.glyphs().map(|glyph| glyph.font_id).collect());
+        ids.into_iter()
+            .map(|id| {
+                text.font_system()
+                    .db()
+                    .face(id)
+                    .map_or_default(|face| face.post_script_name.clone())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn styled_spans_come_from_their_faces() {
+        let mut text = system();
+        let spans = [
+            span(0..1, Face::Bold),
+            span(1..2, Face::Italic),
+            span(2..3, Face::BoldItalic),
+            span(3..4, Face::Regular),
+        ];
+        assert_eq!(
+            glyph_faces(&mut text, "abcde", &spans),
+            [
+                "JetBrainsMono-Bold",
+                "JetBrainsMono-Italic",
+                "JetBrainsMono-BoldItalic",
+                "JetBrainsMono-Regular",
+                "JetBrainsMono-Regular",
+            ]
+        );
+    }
+
+    #[test]
+    fn styled_lines_keep_the_plain_advance() {
+        let mut text = system();
+        let line = "fn main() -> i32 { 0 }";
+        text.shape_visible([(0, line)]);
+        let plain = text.visible_line(0).map(|line| line.width());
+        for face in [Face::Bold, Face::Italic, Face::BoldItalic] {
+            let spans = [span(0..line.len(), face)];
+            text.shape_visible([(0, line, &spans[..])]);
+            let styled = text.visible_line(0).map(|line| line.width());
+            assert!(
+                plain.zip(styled).is_some_and(|(a, b)| (a - b).abs() < 1e-3),
+                "{face:?}: {plain:?} against {styled:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn faces_are_part_of_the_cache_key() {
+        let mut text = system();
+        let regular = [span(0..2, Face::Regular)];
+        let bold = [span(0..2, Face::Bold)];
+        assert_eq!(text.shape_visible([(0, "fn x", &regular[..])]).shaped, 1);
+        assert_eq!(text.shape_visible([(0, "fn x", &bold[..])]).shaped, 1);
+        assert_eq!(text.cached_lines(), 2);
+        assert_eq!(text.shape_visible([(0, "fn x", &regular[..])]).hits, 1);
+    }
+
+    #[test]
+    fn a_style_change_splits_a_ligature() {
+        let mut text = system();
+        let plain = glyph_ids(&mut text, "a->b");
+        let split = [span(2..3, Face::Bold)];
+        text.shape_visible([(0, "a->b", &split[..])]);
+        let styled: Vec<u16> = text
+            .visible_line(0)
+            .map_or_default(|line| line.glyphs().map(|glyph| glyph.glyph_id).collect());
+        assert_eq!(styled.len(), plain.len());
+        assert_ne!(styled, plain);
+    }
+
+    #[test]
+    fn a_family_without_the_face_slants_italic_and_keeps_bold_regular() {
+        let mut db = fontdb::Database::new();
+        db.load_font_data(BUNDLED_FONTS[0].to_vec());
+        let fonts = FontSystem::new_with_locale_and_db_and_fallback(
+            BUNDLED_LOCALE.to_owned(),
+            db,
+            IconFallback::new(),
+        );
+        let mut text = TextSystem::with_fonts(fonts, settings());
+        let flags = |text: &mut TextSystem, face| {
+            let spans = [span(0..1, face)];
+            text.shape_visible([(0, "a", &spans[..])]);
+            text.visible_line(0).map_or_default(|line| {
+                line.glyphs()
+                    .map(|glyph| (glyph.font_id, glyph.cache_key_flags))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let regular = flags(&mut text, Face::Regular);
+        let bold = flags(&mut text, Face::Bold);
+        let italic = flags(&mut text, Face::Italic);
+        assert_eq!(regular.len(), 1);
+        assert_eq!(bold, regular);
+        assert_eq!(italic[0].0, regular[0].0);
+        assert!(
+            italic[0]
+                .1
+                .contains(cosmic_text::CacheKeyFlags::FAKE_ITALIC)
+        );
     }
 
     #[test]
@@ -957,6 +1127,7 @@ mod tests {
         let red = [ColorSpan {
             bytes: 0..5,
             color: Rgba::rgb(255, 0, 0),
+            face: Face::Regular,
         }];
         text.shape_visible([(0, "a\u{ea87}b", &red[..])]);
         assert_eq!(glyph_colors(&text), [Some(0xffff_0000); 3]);

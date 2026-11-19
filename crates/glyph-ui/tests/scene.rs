@@ -12,7 +12,7 @@ use glyph_editor::{
     RoleSpan, Severity, Stage, VirtualRow,
 };
 use glyph_render::Rgba;
-use glyph_ui::{LineNumbers, Minibuffer, Options, StatusBar, TabBarMode, Theme};
+use glyph_ui::{LineNumbers, Minibuffer, Options, StatusBar, SyntaxStyle, TabBarMode, Theme};
 use insta::assert_snapshot;
 
 const CODE: &str = "fn main() {\n    body();\n}\n";
@@ -26,15 +26,63 @@ fn empty_scratch() {
 fn highlighted_rust_under_a_selection() {
     let theme = Theme {
         syntax: BTreeMap::from([
-            ("keyword".to_owned(), Rgba::rgb(0xcb, 0xa6, 0xf7)),
-            ("function".to_owned(), Rgba::rgb(0x89, 0xb4, 0xfa)),
-            ("punctuation".to_owned(), Rgba::rgb(0x93, 0x99, 0xb2)),
+            (
+                "keyword".to_owned(),
+                SyntaxStyle::from(Rgba::rgb(0xcb, 0xa6, 0xf7)),
+            ),
+            (
+                "function".to_owned(),
+                SyntaxStyle::from(Rgba::rgb(0x89, 0xb4, 0xfa)),
+            ),
+            (
+                "punctuation".to_owned(),
+                SyntaxStyle::from(Rgba::rgb(0x93, 0x99, 0xb2)),
+            ),
         ]),
         ..Theme::default()
     };
     let mut case = Case::themed(CODE, Some("main.rs"), common::SIZE, theme)
         .parsed()
         .select(Selection::single(3, 17));
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn styled_highlights_draw_in_their_faces() {
+    let theme = Theme {
+        syntax: BTreeMap::from([
+            (
+                "keyword".to_owned(),
+                SyntaxStyle {
+                    color: Some(Rgba::rgb(0xcf, 0x8e, 0x6d)),
+                    bold: true,
+                    italic: false,
+                },
+            ),
+            (
+                "function".to_owned(),
+                SyntaxStyle {
+                    color: None,
+                    bold: false,
+                    italic: true,
+                },
+            ),
+            (
+                "punctuation".to_owned(),
+                SyntaxStyle {
+                    color: Some(Rgba::rgb(0x93, 0x99, 0xb2)),
+                    bold: true,
+                    italic: true,
+                },
+            ),
+            (
+                "punctuation.delimiter".to_owned(),
+                SyntaxStyle::from(Rgba::rgb(0xbc, 0xbe, 0xc4)),
+            ),
+        ]),
+        ..Theme::default()
+    };
+    let mut case = Case::themed(CODE, Some("main.rs"), common::SIZE, theme).parsed();
     assert_snapshot!(case.snapshot(true));
 }
 
@@ -804,8 +852,14 @@ fn jump_rows_show_the_place_and_the_line() {
 fn a_wide_picker_previews_the_rust_document_beside_the_list() {
     let theme = Theme {
         syntax: BTreeMap::from([
-            ("keyword".to_owned(), Rgba::rgb(0xcb, 0xa6, 0xf7)),
-            ("function".to_owned(), Rgba::rgb(0x89, 0xb4, 0xfa)),
+            (
+                "keyword".to_owned(),
+                SyntaxStyle::from(Rgba::rgb(0xcb, 0xa6, 0xf7)),
+            ),
+            (
+                "function".to_owned(),
+                SyntaxStyle::from(Rgba::rgb(0x89, 0xb4, 0xfa)),
+            ),
         ]),
         ..Theme::default()
     };
@@ -1804,8 +1858,14 @@ const INLINE_TEXT: &str = "fn main() {\n    let a = two();\n    b();\n    c();\n
 fn in_git() -> Case {
     let theme = Theme {
         syntax: BTreeMap::from([
-            ("keyword".to_owned(), Rgba::rgb(0xcb, 0xa6, 0xf7)),
-            ("function".to_owned(), Rgba::rgb(0x89, 0xb4, 0xfa)),
+            (
+                "keyword".to_owned(),
+                SyntaxStyle::from(Rgba::rgb(0xcb, 0xa6, 0xf7)),
+            ),
+            (
+                "function".to_owned(),
+                SyntaxStyle::from(Rgba::rgb(0x89, 0xb4, 0xfa)),
+            ),
         ]),
         ..Theme::default()
     };
