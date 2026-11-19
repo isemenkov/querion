@@ -269,15 +269,13 @@ mod frame {
             background: Rgba::rgb(0, 0, 0),
             layers: vec![Layer {
                 under,
-                images: Vec::new(),
-                shapes: Vec::new(),
                 text: vec![TextRun {
                     lines: 0..VISIBLE,
                     origin: (0.0, 0.0),
                     clip: Rect::new(0.0, 0.0, width, height),
                     color: Rgba::rgb(220, 220, 220),
                 }],
-                over: Vec::new(),
+                ..Layer::default()
             }],
         }
     }

@@ -215,7 +215,8 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
 `renderer`; `text_draw` draws the text runs.
 
 - A frame is a `Scene { background, layers }` in logical pixels. Each
-  `Layer` holds `under` quads, `images` (since change
+  `Layer` holds a `base` (since change
+  [167](../plans/changes/167-code-block-opaque-fill.md)), `under` quads, `images` (since change
   [053](../plans/changes/053-start-dashboard.md)), `shapes` (since
   change [057](../plans/changes/057-shape-pipeline.md)), `text` runs
   and `over` quads, drawn in that order; later layers cover earlier ones. No z-index sort:
@@ -240,7 +241,30 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
   `f32::to_ne_bytes`), a 4-vertex triangle strip from `vertex_index`,
   premultiplied-alpha blending, a viewport uniform. One instance
   buffer for the frame, grown by doubling and never shrunk; one draw
-  per non-empty `under` / `over` group.
+  per non-empty group.
+- Base quads (change [167](../plans/changes/167-code-block-opaque-fill.md)):
+  `Layer::base` is a `Base { color, quads }`, translucent quads meant
+  to be blended in order over `color`, which must be what lies under
+  them (the scene's background where no earlier layer or quad draws).
+  `prepare` flattens them on the CPU (`quad::flatten`): a sweep over
+  bands at every physical top and bottom edge, per band cells at the
+  left and right edges of the quads crossing it, each cell's quads
+  composited bottom up over `color` as the clear stores it, in the
+  target's blend space (linear on an sRGB target). A corner's color
+  and outside are both composited over what lies under it, and quads
+  over a corner go over both, since blending is affine in what it
+  covers; the arc stays the corner square's. Cells of one look join
+  across, then down (equal left and right edges). The disjoint opaque
+  pieces are drawn first in the layer by a second pipeline of the same
+  shader without blending: each pixel is written once, where stacked
+  blended quads wrote it once per quad. A cell under a second corner
+  keeps its quads from that corner on as pieces blended over it (one
+  instance draws one arc). The pane puts its row backgrounds and marks,
+  the current line and the code block tints in its base over the
+  theme's background; everything drawn after the tints (the cursor
+  block's rule, inline changes, conflicts, search hits, selections)
+  stays in `under`. Images equal the blended ones within 2 per
+  channel (no 8-bit rounding between quads).
 - Rounded corners (change 146): a `Quad` may carry a `Corner`
   (`CornerAt`, its `square` in logical px, outside color). The quad
   may be any part of the square (change
@@ -605,6 +629,7 @@ Allocation figures are `divan`'s `AllocProfiler`.
 | 4K frame with 200 quads (change 014): the frame above through `Renderer`, plus one quad of 1280 × 10.8 px at alpha 160 under each line | under 4 ms on RADV | 2026-11-03: RADV 4.6–5.0 ms median over runs, of which `prepare` 2.7 ms; lavapipe 42.7 ms, `prepare` 3.3 ms |
 | Code block tints at 4K (changes 132, 142): `glyph-bench`'s nested Rust screen (six deep, 184 `under` quads) through the editor's compositor and `Renderer`, `render` + submit + `poll(Wait)` after one `prepare`, medians over 40 frames, three runs | blocks add under 0.5 ms on RADV | 2026-11-15, RADV (R7 240, Oland): off 0.17–0.25 ms; boxes to the text area's edge (132) 1.72–1.81 ms; boxes ending two cells past the widest row, at least 100 cells (142), 0.61–0.64 ms |
 | Code block tints at 4K, full width (change 146): the same screen and timing, headless, and with a 1×1 copy out of the target after each frame, which makes RADV resolve the fast clear as a present does; 200 warm-up frames, medians over 60 | full width adds under 0.8 ms on RADV | 2026-11-18, RADV (R7 240, Oland), clocks on `auto`: headless alone, off 0.22–0.28 ms, 142's edge 0.66–0.75 ms, full width 1.79–1.88 ms (opaque fills 1.69–1.80 ms); with the copy, off 1.74 ms, 142's edge 1.82 ms, full width 1.97 ms (opaque 1.91 ms) at high clock and +0.45–0.50 ms at low clock. In the editor, presented frames at 1906×1042: off 0.93 ms, 142's edge 1.01 ms, full width 0.95–0.98 ms (high clock); 1.72–1.76, 1.93–1.97 and 1.94 ms (low clock) |
+| Base quads at 4K and 1080p (change [167](../plans/changes/167-code-block-opaque-fill.md)): `typing` `full_4k` / `full_1080p`, headless and with `GLYPH_BENCH_RESOLVE=1` (a 1×1 copy after each frame), before (0.11.5) and after, two runs each | 4K `type_char` draw at or below 1.7 ms headless | 2026-11-19, RADV (R7 240, Oland): 4K `type_char` draw headless 2412 → 1634 / 1595 µs, `move_cursor` 2363 → 1681 / 1586, `scroll_line` 2453 → 1684 / 1609; resolved 2828 / 2821 → 2045 / 2007 µs; 1080p `type_char` headless 779 → 588 / 558, resolved 842 / 845 → 642 / 646 µs. Quad `prepare` 150 → 201–213 µs (747 base quads flattened). lavapipe 4K `type_char` draw 12.2 ms (change 164's product: 16.6–17.4 ms) |
 | 10 000 shapes at 4K, no text (change 057, `shapes_4k`): lane segments, fork curves, dots, rings and 36 × 16 px badges in turn, 40 px cells in rows 8 px apart (about 5 × overdraw), alpha 220 | recorded | 2026-11-13: RADV 3.7 ms median, of which `prepare` 1.9 ms; lavapipe 31 ms, `prepare` 2.6 ms |
 
 Key to frame submitted and startup were measured as in K2 (Locus
@@ -642,7 +667,15 @@ Findings:
   timing presented frames in the editor, full-width code block boxes
   cost about as much as boxes cut past the code (change 146). Opaque
   fills with blending off saved 1–3 %: Oland is bound by pixels
-  written, not by reading them back, so quads stay blended.
+  written, not by reading them back. What pays is writing each pixel
+  once: change 167 composites the stacked backgrounds, current line
+  and tints into disjoint opaque pieces, and the 4K typing draw drops
+  by about 0.8 ms headless and with the resolve forced alike.
+- Clearing to the base color that covers the most pixels and drawing
+  the background as quads where no base lies does not pay (change
+  167): on the 4K typing screen no base color covers more than the
+  background shows, and at 1080p, where one does, the draw is no
+  faster headless or with the resolve forced.
 - Clocks on `auto` (`power_dpm_force_performance_level`) move between
   states mid-run, by about 3.5 times; compare variants within one run,
   after a warm-up.

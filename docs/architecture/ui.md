@@ -257,7 +257,8 @@ line rows as before, virtual rows with their text and spans in their
 roles' colors (`popup::role_color`), pushed among the lines with
 `Lines::push_colored` so they are shaped and cached like lines and
 drawn in the same text run. A virtual row with a background role gets
-a full-width quad in `under` in that role's color at a quarter of its
+a full-width quad in the layer's `base` (`under` before change
+[167](../plans/changes/167-code-block-opaque-fill.md)) in that role's color at a quarter of its
 alpha, the inline changes' `Role::Diff` colors as they are (they are
 backgrounds); its `marks` get quads under their text in their role's
 color. Selections, search hits, diagnostics, the current line and
@@ -321,10 +322,15 @@ components on their own build their own.
 
 Since change [132](../plans/changes/132-code-blocks.md) a document
 view draws its code blocks (`Editor::code_blocks`,
-[editing-model.md](editing-model.md#editor-state)) as `under` quads
+[editing-model.md](editing-model.md#editor-state)) as quads
 after the current line and before the inline changes, conflicts,
 search hits, selections and diagnostics, so those stay over the tints
-(module `code_block`). The git log, the dashboard, pickers, previews
+(module `code_block`). Since change
+[167](../plans/changes/167-code-block-opaque-fill.md) the row
+backgrounds and their marks, the current line and the tints go in the
+pane layer's `base` over the theme's background, which the renderer
+draws as opaque composited pieces; the cursor block's rule and
+everything after it stay in `under`. The git log, the dashboard, pickers, previews
 and panels draw none.
 
 - A block spans its lines' rows, the virtual rows above every line but

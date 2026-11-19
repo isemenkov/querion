@@ -2195,14 +2195,16 @@ fn block_tints_never_overlap_and_lie_between_the_current_line_and_the_selection(
         .search("y")
         .select(Selection::single(40, 50));
     let scene = case.scene(true);
-    let under = &scene.layers[1].under;
-    let tints: Vec<usize> = (0..under.len())
-        .filter(|&n| block_colors(&theme).contains(&under[n].color))
+    let layer = &scene.layers[1];
+    assert_eq!(layer.base.color, theme.background);
+    let base = &layer.base.quads;
+    let tints: Vec<usize> = (0..base.len())
+        .filter(|&n| block_colors(&theme).contains(&base[n].color))
         .collect();
     assert_ne!(tints, [] as [usize; 0]);
     for (n, &a) in tints.iter().enumerate() {
         for &b in &tints[n + 1..] {
-            let (a, b) = (under[a].rect, under[b].rect);
+            let (a, b) = (base[a].rect, base[b].rect);
             let apart = a.x + a.width <= b.x
                 || b.x + b.width <= a.x
                 || a.y + a.height <= b.y
@@ -2210,14 +2212,23 @@ fn block_tints_never_overlap_and_lie_between_the_current_line_and_the_selection(
             assert!(apart, "{a:?} {b:?}");
         }
     }
-    let at = |color: Rgba| under.iter().position(|quad| quad.color == color);
-    let current = at(theme.current_line).unwrap_or_else(|| panic!("no current line"));
+    let current = base
+        .iter()
+        .position(|quad| quad.color == theme.current_line)
+        .unwrap_or_else(|| panic!("no current line"));
+    assert!(current < tints[0], "current line under the tints");
+    assert!(
+        !base
+            .iter()
+            .any(|quad| quad.color == theme.selection || quad.color == theme.search_hit),
+        "selection or hit in the base"
+    );
+    let at = |color: Rgba| layer.under.iter().position(|quad| quad.color == color);
     let selection = at(theme.selection).unwrap_or_else(|| panic!("no selection"));
     let hit = at(theme.search_hit).unwrap_or_else(|| panic!("no hit"));
-    assert!(current < tints[0], "current line under the tints");
-    assert!(tints[tints.len() - 1] < hit && hit < selection);
-    let text_left = under[current].rect.x;
-    assert!(tints.iter().all(|&n| under[n].rect.x >= text_left - 0.01));
+    assert!(hit < selection);
+    let text_left = base[current].rect.x;
+    assert!(tints.iter().all(|&n| base[n].rect.x >= text_left - 0.01));
 }
 
 #[test]
@@ -2231,7 +2242,8 @@ fn boxes_run_to_the_text_areas_right_edge_whatever_the_window_width() {
         let scene = case.scene(true);
         let area = case.text_area(case.editor.focused());
         let right = scene.layers[1]
-            .under
+            .base
+            .quads
             .iter()
             .filter(|quad| block_colors(&theme).contains(&quad.color))
             .map(|quad| quad.rect.x + quad.rect.width)
@@ -2256,7 +2268,8 @@ fn boxes_round_their_corners_onto_the_box_around_them() {
         .select(Selection::single(70, 71));
     let scene = case.scene(true);
     let corners: Vec<_> = scene.layers[1]
-        .under
+        .base
+        .quads
         .iter()
         .filter_map(|quad| quad.corner.map(|corner| (quad.color, corner.outside)))
         .collect();
@@ -2274,7 +2287,8 @@ fn boxes_ending_with_the_document_round_their_bottom_corners() {
         .keys("g e");
     let scene = case.scene(true);
     let bottom: Vec<_> = scene.layers[1]
-        .under
+        .base
+        .quads
         .iter()
         .filter_map(|quad| quad.corner)
         .filter(|corner| corner.outside == Rgba::TRANSPARENT)
@@ -2377,7 +2391,7 @@ fn nothing_is_tinted_with_code_blocks_off_or_on_the_dashboard() {
         scene
             .layers
             .iter()
-            .flat_map(|layer| &layer.under)
+            .flat_map(|layer| layer.base.quads.iter().chain(&layer.under))
             .any(|quad| {
                 block_colors(&theme).contains(&quad.color) || quad.color == theme.code_block_scope
             })

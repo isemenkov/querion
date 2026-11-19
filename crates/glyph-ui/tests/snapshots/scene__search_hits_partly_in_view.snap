@@ -6,9 +6,10 @@ view top 27
 background #1e1f22ff
 layer 0
 layer 1
+  base #1e1f22ff
+  base 70.80 64.00 329.20 20.00 #26282eff
   under 0.00 0.00 70.80 152.00 #1e1f22ff
   under 0.00 64.00 70.80 20.00 #26282eff
-  under 70.80 64.00 329.20 20.00 #26282eff
   under 70.80 4.00 8.40 20.00 #114957ff
   under 121.20 4.00 8.40 20.00 #114957ff
   under 129.60 4.00 8.40 20.00 #114957ff

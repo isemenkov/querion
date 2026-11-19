@@ -6,9 +6,10 @@ view top 0
 background #1e1f22ff
 layer 0
 layer 1
+  base #1e1f22ff
+  base 70.80 24.00 329.20 20.00 #26282eff
   under 0.00 0.00 70.80 152.00 #1e1f22ff
   under 0.00 24.00 70.80 20.00 #26282eff
-  under 70.80 24.00 329.20 20.00 #26282eff
   under 0.00 152.00 400.00 24.00 #2b2d30ff
   text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 152.00 #4b5059ff
     0 "  1"

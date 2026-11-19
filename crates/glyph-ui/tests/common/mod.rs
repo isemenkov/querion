@@ -505,13 +505,16 @@ impl Case {
         dump(&layer, &self.text)
     }
 
-    /// The boxes the `n`th layer of a frame draws: its quads in `color`.
+    /// The boxes the `n`th layer of a frame draws: its base and under
+    /// quads in `color`.
     pub(crate) fn boxes(&mut self, n: usize, color: Rgba) -> Vec<Rect> {
         let scene = self.scene(true);
         scene.layers.get(n).map_or_default(|layer| {
             layer
-                .under
+                .base
+                .quads
                 .iter()
+                .chain(&layer.under)
                 .filter(|quad| quad.color == color)
                 .map(|quad| quad.rect)
                 .collect()
@@ -693,6 +696,10 @@ pub(crate) fn dump(scene: &Scene, text: &TextSystem) -> String {
     let mut out = format!("background {}\n", color(scene.background));
     for (n, layer) in scene.layers.iter().enumerate() {
         let _ = writeln!(out, "layer {n}");
+        if !layer.base.quads.is_empty() {
+            let _ = writeln!(out, "  base {}", color(layer.base.color));
+        }
+        quads(&mut out, "base", &layer.base.quads);
         quads(&mut out, "under", &layer.under);
         for draw in &layer.images {
             let (width, height) = draw.image.size();

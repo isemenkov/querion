@@ -205,6 +205,11 @@ impl OffscreenTarget {
     }
 
     #[must_use]
+    pub fn texture(&self) -> &Texture {
+        &self.texture
+    }
+
+    #[must_use]
     pub fn format(&self) -> TextureFormat {
         self.texture.format()
     }

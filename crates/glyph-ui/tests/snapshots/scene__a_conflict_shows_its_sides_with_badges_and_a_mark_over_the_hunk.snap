@@ -6,12 +6,13 @@ view top 0
 background #1e1f22ff
 layer 0
 layer 1
+  base #1e1f22ff
+  base 70.80 4.00 329.20 20.00 #26282eff
   under 0.00 0.00 70.80 152.00 #1e1f22ff
   under 0.00 4.00 70.80 20.00 #26282eff
   under 58.40 4.00 3.00 20.00 #549159ff
   under 58.40 24.00 3.00 120.00 #375fadff
   under 58.40 24.00 3.00 100.00 #de6a66ff
-  under 70.80 4.00 329.20 20.00 #26282eff
   under 70.80 44.00 329.20 20.00 #548af71f
   under 70.80 84.00 329.20 20.00 #c77dbb1f
   under 70.80 4.00 8.40 20.00 #5a5d63ff

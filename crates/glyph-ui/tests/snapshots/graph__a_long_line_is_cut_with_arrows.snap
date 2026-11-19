@@ -6,9 +6,10 @@ view top 62
 background #1e1f22ff
 layer 0
 layer 1
+  base #1e1f22ff
+  base 36.00 64.00 604.00 20.00 #26282eff
   under 0.00 0.00 36.00 152.00 #1e1f22ff
   under 0.00 64.00 36.00 20.00 #26282eff
-  under 36.00 64.00 604.00 20.00 #26282eff
   under 36.00 64.00 8.40 20.00 #5a5d63ff
   under 0.00 152.00 640.00 24.00 #2b2d30ff
   shape line 11.00,4.00 11.00,14.00 w2.0 #548af759

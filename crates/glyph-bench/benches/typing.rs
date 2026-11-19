@@ -23,7 +23,7 @@ use glyph_core::search::{Query, find_all};
 use glyph_core::{ChangeSet, Edit, Range, Rope, Selection};
 use glyph_editor::{Axis, DockSide, Editor, HIT_CAP, KeyPress, Keymap, Mode, Request, ViewId};
 use glyph_render::{
-    Gpu, Image, ImageDraw, Layer, OffscreenTarget, Quad, Rect, Renderer, Rgba, Scene, Shape,
+    Base, Gpu, Image, ImageDraw, Layer, OffscreenTarget, Quad, Rect, Renderer, Rgba, Scene, Shape,
     TextRun, TextSettings, TextSystem, Viewport,
 };
 use glyph_syntax::{Grammar, Syntax, changed_bytes, highlights, input_edits, parse};
@@ -31,14 +31,13 @@ use glyph_ui::{
     Component, Compositor, Frame, FrameInput, Hit, Lines, Minibuffer, Panes, Shaped, Size, TabBar,
     Theme, Viewport as PaneViewport,
 };
-use research::fill::{self, Fill, Pipelines, Split};
 use research::{Chunked, Pending, map_now, map_window, shift_spans};
 use wgpu::{
-    BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, CommandEncoderDescriptor,
-    Extent3d, LoadOp, MapMode, Operations, PollType, RenderPassColorAttachment,
-    RenderPassDescriptor, StoreOp, TexelCopyBufferInfo, TexelCopyBufferLayout, Texture,
-    TextureDescriptor, TextureDimension, TextureFormat, TextureUsages, TextureView,
-    TextureViewDescriptor,
+    Buffer, BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, CommandEncoderDescriptor,
+    Extent3d, LoadOp, MapMode, Operations, Origin3d, PollType, RenderPassColorAttachment,
+    RenderPassDescriptor, StoreOp, TexelCopyBufferInfo, TexelCopyBufferLayout,
+    TexelCopyTextureInfo, Texture, TextureAspect, TextureDescriptor, TextureDimension,
+    TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
 };
 
 const SOURCES: [&str; 6] = [
@@ -62,6 +61,7 @@ const CHECK_STEPS: usize = 6;
 const TOLERANCE: u8 = 2;
 const GPU_ENV: &str = "GLYPH_BENCH_GPU";
 const BUDGET_ENV: &str = "GLYPH_BENCH_BUDGET";
+const RESOLVE_ENV: &str = "GLYPH_BENCH_RESOLVE";
 /// Twice the slowest full-redraw median of change 025 per backend and
 /// size, rounded up to 0.5 ms, for the maintainer's RADV (R7 240) and
 /// lavapipe in the dev image.
@@ -243,7 +243,11 @@ fn rect_bits(rect: Rect) -> [u32; 4] {
 fn items(scene: &Scene, text: &TextSystem, line_height: f32, out: &mut Vec<Item>) {
     out.clear();
     for (n, layer) in scene.layers.iter().enumerate() {
-        for (side, quads) in [(0u8, &layer.under), (2, &layer.over)] {
+        for (side, quads) in [
+            (3u8, &layer.base.quads),
+            (0, &layer.under),
+            (2, &layer.over),
+        ] {
             for quad in quads {
                 let mut hasher = DefaultHasher::new();
                 (n, side, rect_bits(quad.rect), quad.color).hash(&mut hasher);
@@ -356,6 +360,10 @@ fn reduced(scene: &Scene, damage: Rect, line_height: f32) -> Scene {
                 })
                 .collect();
             Layer {
+                base: Base {
+                    color: layer.base.color,
+                    quads: layer.base.quads.iter().filter(reaches).copied().collect(),
+                },
                 under,
                 images: layer
                     .images
@@ -501,6 +509,8 @@ struct Typing {
     presented: Texture,
     previous: Vec<Item>,
     next: Vec<Item>,
+    resolve: bool,
+    probe: Buffer,
 }
 
 impl Typing {
@@ -529,6 +539,12 @@ impl Typing {
             size,
             TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_DST | TextureUsages::COPY_SRC,
         );
+        let probe = gpu.device().create_buffer(&BufferDescriptor {
+            label: Some("resolve probe"),
+            size: u64::from(COPY_BYTES_PER_ROW_ALIGNMENT),
+            usage: BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let mut typing = Self {
             gpu,
             text,
@@ -545,6 +561,8 @@ impl Typing {
             presented,
             previous: Vec::new(),
             next: Vec::new(),
+            resolve: env::var(RESOLVE_ENV).is_ok_and(|value| value == "1"),
+            probe,
         };
         typing.place_cursor();
         typing.scene = typing.frame();
@@ -640,10 +658,44 @@ impl Typing {
             result = renderer.render(pass);
         });
         result.expect("render");
+        if self.resolve && !retained {
+            self.copy_one_pixel();
+        }
         self.gpu
             .device()
             .poll(PollType::wait_indefinitely())
             .expect("poll");
+    }
+
+    /// Copies one pixel out of the target, which makes RADV resolve its
+    /// fast clear as presenting the frame does.
+    fn copy_one_pixel(&self) {
+        let mut encoder = self
+            .gpu
+            .device()
+            .create_command_encoder(&CommandEncoderDescriptor { label: None });
+        encoder.copy_texture_to_buffer(
+            TexelCopyTextureInfo {
+                texture: self.full.texture(),
+                mip_level: 0,
+                origin: Origin3d::ZERO,
+                aspect: TextureAspect::All,
+            },
+            TexelCopyBufferInfo {
+                buffer: &self.probe,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(COPY_BYTES_PER_ROW_ALIGNMENT),
+                    rows_per_image: Some(1),
+                },
+            },
+            Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.gpu.queue().submit([encoder.finish()]);
     }
 
     /// Draws the prepared scene into the retained texture inside
@@ -1556,7 +1608,8 @@ fn split_4k(bencher: Bencher, case: &str) {
     );
     for (n, layer) in typing.scene.layers.iter().enumerate() {
         eprintln!(
-            "  layer {n}: {} quads under, {} over, {} text runs, {} lines",
+            "  layer {n}: {} quads in the base, {} under, {} over, {} text runs, {} lines",
+            layer.base.quads.len(),
             layer.under.len(),
             layer.over.len(),
             layer.text.len(),
@@ -1730,6 +1783,7 @@ fn prepare_split_4k(bencher: Bencher, case: &str) {
         let parts = [
             keep_parts(&scene, |_| Layer::default()),
             keep_parts(&scene, |layer| Layer {
+                base: layer.base.clone(),
                 under: layer.under.clone(),
                 over: layer.over.clone(),
                 ..Layer::default()
@@ -1777,7 +1831,7 @@ fn prepare_split_4k(bencher: Bencher, case: &str) {
         layers.len(),
         layers
             .iter()
-            .map(|l| l.under.len() + l.over.len())
+            .map(|l| l.base.quads.len() + l.under.len() + l.over.len())
             .sum::<usize>(),
         layers.iter().map(|l| l.images.len()).sum::<usize>(),
         layers.iter().map(|l| l.shapes.len()).sum::<usize>(),
@@ -1828,295 +1882,4 @@ fn per_line(runs: &[TextRun], line_height: f32) -> Vec<TextRun> {
             })
         })
         .collect()
-}
-
-/// Change 164's scenes and candidates: `off` and `on` the typing scene
-/// with code blocks off and on, `without` it on less the tints, `alone`
-/// the tints alone, `plain` them with corners drawn square; (a) to (f)
-/// as the plan names them and the stacks `bde`, `cde` and `fbde`.
-const BLOCK_CASES: [&str; 14] = [
-    "off", "on", "without", "alone", "plain", "a", "b", "c", "d", "e", "f", "bde", "cde", "fbde",
-];
-
-/// Cells from the text area's left that candidate (f) caps the tints
-/// at: change 142's floor of 100 cells plus its 2.
-const CAP_CELLS: f32 = 102.0;
-
-/// A candidate's draw: background fills for a target not cleared, the
-/// scene before the tints, the opaque and blended tints, the rest.
-#[derive(Debug, Default)]
-struct Plan164 {
-    background: Vec<Fill>,
-    opaque: Vec<Fill>,
-    blended: Vec<Fill>,
-}
-
-fn plan_164(case: &str, split: &Split, size: (u32, u32), cap: i32) -> Plan164 {
-    let srgb = FORMAT.is_srgb();
-    let fills: Vec<Fill> = split
-        .blocks
-        .iter()
-        .filter_map(|quad| Fill::of(quad, 1.0, srgb))
-        .collect();
-    let stacked = |flat: fill::Flat| fill::Flat {
-        opaque: fill::merged(&flat.opaque, true, true),
-        blended: fill::merged(&flat.blended, true, true),
-    };
-    let background = |opaque: &[Fill]| {
-        fill::complement(
-            opaque,
-            size,
-            fill::premultiplied_background(&split.before, srgb),
-        )
-    };
-    match case {
-        "a" => Plan164 {
-            blended: fills,
-            ..Plan164::default()
-        },
-        "b" | "c" | "bde" | "cde" | "fbde" => {
-            let mut flat = fill::flatten(split, 1.0, srgb);
-            if case.starts_with('f') {
-                flat = fill::Flat {
-                    opaque: fill::capped(&flat.opaque, cap),
-                    blended: fill::capped(&flat.blended, cap),
-                };
-            }
-            if case.ends_with("de") {
-                flat = stacked(flat);
-            }
-            Plan164 {
-                background: if case.starts_with('c') {
-                    background(&flat.opaque)
-                } else {
-                    Vec::new()
-                },
-                opaque: flat.opaque,
-                blended: flat.blended,
-            }
-        }
-        "d" => Plan164 {
-            blended: fill::merged(&fills, true, false),
-            ..Plan164::default()
-        },
-        "e" => Plan164 {
-            blended: fill::merged(&fills, false, true),
-            ..Plan164::default()
-        },
-        "f" => Plan164 {
-            blended: fill::capped(&fills, cap),
-            ..Plan164::default()
-        },
-        _ => panic!("unknown candidate {case}"),
-    }
-}
-
-/// The scene a case draws through the product's `Renderer` alone, or
-/// `None` for a candidate.
-fn scene_164(case: &str, scene: &Scene, split: &Split) -> Option<Scene> {
-    let tints = |blocks: Vec<Quad>| Scene {
-        background: scene.background,
-        layers: vec![Layer {
-            under: blocks,
-            ..Layer::default()
-        }],
-    };
-    match case {
-        "off" | "on" => Some(scene.clone()),
-        "without" => {
-            let mut without = split.before.clone();
-            let mut layers = split.after.layers.iter().cloned();
-            if let (Some(last), Some(first)) = (without.layers.last_mut(), layers.next()) {
-                let under = std::mem::take(&mut last.under);
-                *last = first;
-                last.under.splice(0..0, under);
-            }
-            without.layers.extend(layers);
-            Some(without)
-        }
-        "alone" => Some(tints(split.blocks.clone())),
-        "plain" => Some(tints(
-            split
-                .blocks
-                .iter()
-                .map(|quad| Quad::new(quad.rect, quad.color))
-                .collect(),
-        )),
-        _ => None,
-    }
-}
-
-/// The renderers and pipelines that draw a candidate.
-#[derive(Debug)]
-struct Candidate {
-    before: Renderer,
-    after: Renderer,
-    pipelines: Pipelines,
-    viewport: Viewport,
-}
-
-impl Candidate {
-    fn new(gpu: &Gpu, size: (u32, u32)) -> Self {
-        Self {
-            before: Renderer::new(gpu, FORMAT),
-            after: Renderer::new(gpu, FORMAT),
-            pipelines: Pipelines::new(gpu, FORMAT, size),
-            viewport: Viewport { size, scale: 1.0 },
-        }
-    }
-
-    /// Prepares and draws `plan` into the typing bench's target; the
-    /// times of both.
-    fn draw(&mut self, typing: &mut Typing, split: &Split, plan: &Plan164) -> (Duration, Duration) {
-        let start = Instant::now();
-        self.before
-            .prepare(&typing.gpu, &mut typing.text, &split.before, self.viewport)
-            .expect("prepare before");
-        self.after
-            .prepare(&typing.gpu, &mut typing.text, &split.after, self.viewport)
-            .expect("prepare after");
-        let batches = [
-            Pipelines::upload(&typing.gpu, &plan.background, true),
-            Pipelines::upload(&typing.gpu, &plan.opaque, true),
-            Pipelines::upload(&typing.gpu, &plan.blended, false),
-        ];
-        let prepared = start.elapsed();
-        let start = Instant::now();
-        let clear = plan
-            .background
-            .is_empty()
-            .then_some(split.before.background);
-        let (before, after, pipelines) = (&self.before, &self.after, &self.pipelines);
-        fill::pass(
-            &typing.gpu,
-            typing.full.view(),
-            clear,
-            FORMAT.is_srgb(),
-            |pass| {
-                pipelines.draw(pass, &batches[0]);
-                before.render(pass).expect("render before");
-                pipelines.draw(pass, &batches[1]);
-                pipelines.draw(pass, &batches[2]);
-                after.render(pass).expect("render after");
-            },
-        );
-        let drawn = start.elapsed();
-        self.before.trim();
-        self.after.trim();
-        (prepared, drawn)
-    }
-}
-
-/// Change 164: the typing scene's draw with its code block tints drawn
-/// as the case says, `prepare` and draw timed apart, the scene kept;
-/// each candidate's image is checked against the product's first.
-#[allow(clippy::cast_possible_truncation)]
-fn blocks(bencher: Bencher, case: &str, size: (u32, u32)) {
-    let mut typing = Typing::new(Case::TypeChar, size);
-    if case == "off" {
-        typing.editor.set_code_blocks(false);
-        typing.scene = typing.frame();
-    }
-    let scene = typing.scene.clone();
-    let theme = Theme::default();
-    let split = fill::split(&scene, &theme.code_blocks);
-    assert!(
-        split.is_some() != (case == "off"),
-        "code blocks {} in the typing scene",
-        if case == "off" { "drawn" } else { "missing" }
-    );
-    let split = split.unwrap_or_else(|| Split {
-        before: scene.clone(),
-        blocks: Vec::new(),
-        after: Scene::default(),
-    });
-    let product = scene_164(case, &scene, &split);
-    let mut candidate = Candidate::new(&typing.gpu, size);
-    let left = split
-        .blocks
-        .iter()
-        .map(|quad| quad.rect.x)
-        .fold(f32::MAX, f32::min);
-    let cap = (left + CAP_CELLS * typing.text.cell_width()).round() as i32;
-    let quads = |scene: &Scene| {
-        scene
-            .layers
-            .iter()
-            .map(|layer| layer.under.len() + layer.over.len())
-            .sum::<usize>()
-    };
-    let mut counts = format!("{} quads in the scene", quads(&scene));
-    if product.is_none() {
-        typing.prepare(&scene);
-        typing.draw(&scene, false);
-        let reference = typing.full.read(&typing.gpu).expect("read back");
-        let plan = plan_164(case, &split, size, cap);
-        let _ = write!(
-            counts,
-            ", {} tints: {} background, {} opaque, {} blended",
-            split.blocks.len(),
-            plan.background.len(),
-            plan.opaque.len(),
-            plan.blended.len()
-        );
-        candidate.draw(&mut typing, &split, &plan);
-        let image = typing.full.read(&typing.gpu).expect("read back");
-        if !case.starts_with('f') {
-            let worst = image
-                .iter()
-                .zip(&reference)
-                .map(|(a, b)| a.abs_diff(*b))
-                .max()
-                .unwrap_or_default();
-            let wrong = image
-                .iter()
-                .zip(&reference)
-                .filter(|(a, b)| a.abs_diff(**b) > TOLERANCE)
-                .count();
-            assert!(
-                worst <= TOLERANCE,
-                "candidate {case} differs from the product's image by up to {worst} in {wrong} channels"
-            );
-        }
-    }
-    let mut rows = Vec::new();
-    bencher.bench_local(|| {
-        let start = Instant::now();
-        let mut row = vec![Duration::ZERO; 3];
-        if let Some(product) = &product {
-            typing.prepare(product);
-            row[1] = start.elapsed();
-            let at = Instant::now();
-            typing.draw(product, false);
-            row[2] = at.elapsed();
-            typing.renderer.trim();
-        } else {
-            let plan = plan_164(case, &split, size, cap);
-            row[0] = start.elapsed();
-            let (prepare, draw) = candidate.draw(&mut typing, &split, &plan);
-            row[1] = prepare;
-            row[2] = draw;
-        }
-        rows.push(row);
-    });
-    report_medians(
-        &format!(
-            "blocks {case} {} on {}",
-            label(size),
-            typing.gpu.adapter_info().name
-        ),
-        &["transform", "prepare", "draw"],
-        &rows,
-    );
-    eprintln!("  {counts}");
-}
-
-#[divan::bench(args = BLOCK_CASES, sample_count = 50)]
-fn blocks_4k(bencher: Bencher, case: &str) {
-    blocks(bencher, case, UHD);
-}
-
-#[divan::bench(args = BLOCK_CASES, sample_count = 50)]
-fn blocks_1080p(bencher: Bencher, case: &str) {
-    blocks(bencher, case, HD);
 }

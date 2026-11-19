@@ -1,7 +1,5 @@
-//! Bench-only stand-ins for the candidates of changes 098 and 164;
-//! none of this is product code.
-
-pub(crate) mod fill;
+//! Bench-only stand-ins for the candidates of change 098; none of
+//! this is product code.
 
 use std::ops;
 use std::sync::Arc;

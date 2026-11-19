@@ -1,8 +1,8 @@
 use std::sync::mpsc;
 
 use glyph_render::{
-    Gpu, Layer, OffscreenTarget, Quad, Rect, Renderer, Rgba, Scene, TextSettings, TextSystem,
-    Viewport,
+    Base, Corner, CornerAt, Gpu, Layer, OffscreenTarget, Quad, Rect, Renderer, Rgba, Scene,
+    TextSettings, TextSystem, Viewport,
 };
 use wgpu::{
     BufferDescriptor, BufferUsages, CommandEncoderDescriptor, Extent3d, MapMode, Origin3d,
@@ -115,12 +115,7 @@ fn clear_on_srgb_target_stores_the_srgb_color() {
     assert_near(&pixels.unwrap_or_default()[..4], [128, 0, 255, 255]);
 }
 
-#[test]
-fn opaque_quad_fills_only_its_rect() {
-    let Some(gpu) = open() else { return };
-    let (width, height) = (16u32, 12u32);
-    let format = TextureFormat::Rgba8UnormSrgb;
-    let target = OffscreenTarget::new(&gpu, (width, height), format);
+fn no_text() -> TextSystem {
     let mut text = TextSystem::bundled_only(TextSettings {
         family: "JetBrains Mono".to_owned(),
         font_size: 14.0,
@@ -129,6 +124,115 @@ fn opaque_quad_fills_only_its_rect() {
         ligatures: true,
     });
     text.shape_visible::<(usize, &str)>([]);
+    text
+}
+
+fn drawn(gpu: &Gpu, scene: &Scene, size: (u32, u32), scale: f32, format: TextureFormat) -> Vec<u8> {
+    let target = OffscreenTarget::new(gpu, size, format);
+    let mut text = no_text();
+    let mut renderer = Renderer::new(gpu, format);
+    let viewport = Viewport { size, scale };
+    assert_eq!(renderer.prepare(gpu, &mut text, scene, viewport), Ok(()));
+    let mut render_result = Ok(());
+    gpu.draw(target.view(), format, scene.background, |pass| {
+        render_result = renderer.render(pass);
+    });
+    assert_eq!(render_result, Ok(()));
+    let pixels = target.read(gpu);
+    assert!(pixels.is_some(), "read back failed");
+    pixels.unwrap_or_default()
+}
+
+fn corner(rect: Rect, at: CornerAt, color: Rgba, outside: Rgba) -> Quad {
+    Quad {
+        corner: Some(Corner {
+            at,
+            square: rect,
+            outside,
+        }),
+        ..Quad::new(rect, color)
+    }
+}
+
+#[test]
+fn a_base_draws_what_its_quads_draw_blended_under() {
+    let Some(gpu) = open() else { return };
+    let (outer, inner) = (Rgba::new(84, 138, 247, 40), Rgba::new(199, 125, 187, 60));
+    let quads = vec![
+        Quad::new(Rect::new(0.0, 4.0, 40.0, 6.0), Rgba::new(255, 255, 255, 12)),
+        Quad::new(Rect::new(2.0, 2.0, 36.0, 24.0), outer),
+        corner(
+            Rect::new(8.0, 6.0, 6.0, 6.0),
+            CornerAt::TopLeft,
+            inner,
+            outer,
+        ),
+        Quad::new(Rect::new(14.0, 6.0, 24.0, 6.0), inner),
+        Quad::new(Rect::new(8.0, 12.0, 30.0, 8.0), inner),
+        corner(
+            Rect::new(2.0, 20.0, 6.0, 6.0),
+            CornerAt::BottomLeft,
+            outer,
+            Rgba::TRANSPARENT,
+        ),
+        corner(
+            Rect::new(32.0, 20.0, 6.0, 6.0),
+            CornerAt::BottomRight,
+            Rgba::new(255, 0, 0, 90),
+            Rgba::new(0, 255, 0, 30),
+        ),
+        Quad::new(Rect::new(20.0, 0.0, 3.0, 28.0), Rgba::new(250, 200, 0, 70)),
+    ];
+    let after = vec![Quad::new(
+        Rect::new(10.0, 8.0, 12.0, 10.0),
+        Rgba::new(0, 120, 255, 80),
+    )];
+    let background = Rgba::rgb(30, 31, 34);
+    let blended = Scene {
+        background,
+        layers: vec![Layer {
+            under: quads.iter().chain(&after).copied().collect(),
+            ..Layer::default()
+        }],
+    };
+    let based = Scene {
+        background,
+        layers: vec![Layer {
+            base: Base {
+                color: background,
+                quads,
+            },
+            under: after,
+            ..Layer::default()
+        }],
+    };
+    for format in [TextureFormat::Rgba8UnormSrgb, TextureFormat::Rgba8Unorm] {
+        for scale in [1.0, 1.5] {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let size = ((40.0 * scale) as u32 + 2, (28.0 * scale) as u32 + 2);
+            let want = drawn(&gpu, &blended, size, scale, format);
+            let got = drawn(&gpu, &based, size, scale, format);
+            let worst = want
+                .iter()
+                .zip(&got)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap_or_default();
+            assert!(
+                worst <= 2,
+                "{format:?} at {scale}: base differs from blending by up to {worst}"
+            );
+        }
+    }
+}
+
+#[test]
+fn opaque_quad_fills_only_its_rect() {
+    let Some(gpu) = open() else { return };
+    let (width, height) = (16u32, 12u32);
+    let format = TextureFormat::Rgba8UnormSrgb;
+    let target = OffscreenTarget::new(&gpu, (width, height), format);
+    let mut text = no_text();
     let scene = Scene {
         background: Rgba::rgb(0, 0, 0),
         layers: vec![Layer {

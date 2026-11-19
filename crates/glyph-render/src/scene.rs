@@ -192,10 +192,21 @@ pub enum Shape {
     },
 }
 
-/// Drawn in field order: `under`, then `images`, then `shapes`, then
-/// `text`, then `over`.
+/// Quads blended in order over `color`, drawn without blending as the
+/// pixels that blending gives, only where a quad lies. `color` must be
+/// what lies under the quads when their layer is drawn: the scene's
+/// background where no earlier layer or quad draws.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Base {
+    pub color: Rgba,
+    pub quads: Vec<Quad>,
+}
+
+/// Drawn in field order: `base`, then `under`, then `images`, then
+/// `shapes`, then `text`, then `over`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layer {
+    pub base: Base,
     pub under: Vec<Quad>,
     pub images: Vec<ImageDraw>,
     pub shapes: Vec<Shape>,

@@ -4,7 +4,7 @@ use wgpu::{RenderPass, TextureFormat};
 
 use crate::gpu::Gpu;
 use crate::image::{Image, ImageId, ImagePass};
-use crate::quad::QuadPass;
+use crate::quad::{Part, QuadPass};
 use crate::scene::{Scene, TextRun};
 use crate::shape::ShapePass;
 use crate::text::TextSystem;
@@ -45,8 +45,8 @@ impl From<TextDrawError> for RenderError {
     }
 }
 
-/// Draws a `Scene`: per layer the quads under the text, the images, the
-/// shapes, the text, then the quads over it. Quads, images and shapes
+/// Draws a `Scene`: per layer its base, the quads under the text, the
+/// images, the shapes, the text, then the quads over it. Quads, images and shapes
 /// are drawn even when text fails.
 #[derive(Debug)]
 pub struct Renderer {
@@ -97,15 +97,8 @@ impl Renderer {
         viewport: Viewport,
     ) -> Result<(), RenderError> {
         self.layers = scene.layers.len();
-        self.quads.prepare(
-            gpu,
-            viewport.size,
-            viewport.scale,
-            scene
-                .layers
-                .iter()
-                .flat_map(|layer| [layer.under.as_slice(), layer.over.as_slice()]),
-        );
+        self.quads
+            .prepare(gpu, viewport.size, viewport.scale, &scene.layers);
         self.images.prepare(
             gpu,
             viewport.size,
@@ -139,7 +132,8 @@ impl Renderer {
     pub fn render(&self, pass: &mut RenderPass<'_>) -> Result<(), RenderError> {
         let mut result = Ok(());
         for layer in 0..self.layers {
-            self.quads.render(pass, 2 * layer);
+            self.quads.render(pass, layer, Part::Base);
+            self.quads.render(pass, layer, Part::Under);
             self.images.render(pass, layer);
             self.shapes.render(pass, layer);
             if self.text_ready
@@ -147,7 +141,7 @@ impl Renderer {
             {
                 result = result.and(Err(error.into()));
             }
-            self.quads.render(pass, 2 * layer + 1);
+            self.quads.render(pass, layer, Part::Over);
         }
         result
     }

@@ -506,7 +506,8 @@ impl EditorPane {
         }
         let table = LineTable::new(text, screen.lines());
         let rows = Rows::new(view, text, shaped, screen, &table, area, frame);
-        rows.backgrounds(frame, &mut layer.under);
+        layer.base.color = frame.theme.background;
+        rows.backgrounds(frame, &mut layer.base.quads);
         let selection = view.selection();
         let primary_line = rows
             .table
@@ -514,10 +515,10 @@ impl EditorPane {
         if self.focused {
             for row in rows.rows_of(primary_line) {
                 let rect = Rect::new(area.x, row.y, area.width, frame.line_height);
-                push_clipped(&mut layer.under, rect, frame.theme.current_line, area);
+                push_clipped(&mut layer.base.quads, rect, frame.theme.current_line, area);
             }
         }
-        rows.code_blocks(editor, self.view, self.focused, frame, &mut layer.under);
+        rows.code_blocks(editor, self.view, self.focused, frame, layer);
         rows.changes(view, document, frame, &mut layer.under);
         rows.conflicts(editor, view.document(), frame, layer);
         if let Some(hits) = editor
@@ -901,15 +902,16 @@ impl<'a> Rows<'a> {
         }
     }
 
-    /// The view's code blocks tinted by depth under the drawn rows, and
-    /// in the focused view a rule beside the cursor's block.
+    /// The view's code blocks tinted by depth under the drawn rows, in
+    /// the layer's base, and in the focused view a rule beside the
+    /// cursor's block.
     fn code_blocks(
         &self,
         editor: &Editor,
         view: ViewId,
         focused: bool,
         frame: &Frame<'_>,
-        quads: &mut Vec<Quad>,
+        layer: &mut Layer,
     ) {
         let above = match self.screen.above {
             Some(ViewRow::Line { line, .. }) => line,
@@ -927,10 +929,20 @@ impl<'a> Rows<'a> {
             cell: frame.cell_width,
             end: self.screen.end && self.count == self.screen.rows.len(),
         };
-        crate::code_block::tints(&found.blocks, &place, &frame.theme.code_blocks, quads);
+        crate::code_block::tints(
+            &found.blocks,
+            &place,
+            &frame.theme.code_blocks,
+            &mut layer.base.quads,
+        );
         if focused && let Some(cursor) = &found.cursor {
             for rect in crate::code_block::rule(&found.blocks, cursor, &place) {
-                push_clipped(quads, rect, frame.theme.code_block_scope, self.clip);
+                push_clipped(
+                    &mut layer.under,
+                    rect,
+                    frame.theme.code_block_scope,
+                    self.clip,
+                );
             }
         }
     }

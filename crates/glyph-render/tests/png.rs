@@ -4,9 +4,9 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
 use glyph_render::{
-    ColorSpan, Corner, CornerAt, Face, Gpu, Image, ImageDraw, Layer, OffscreenTarget, Quad, Rect,
-    RenderError, Renderer, Rgba, Scene, Shape, TextDrawError, TextRun, TextSettings, TextSystem,
-    Viewport,
+    Base, ColorSpan, Corner, CornerAt, Face, Gpu, Image, ImageDraw, Layer, OffscreenTarget, Quad,
+    Rect, RenderError, Renderer, Rgba, Scene, Shape, TextDrawError, TextRun, TextSettings,
+    TextSystem, Viewport,
 };
 use wgpu::TextureFormat;
 
@@ -212,6 +212,7 @@ fn quads_scene() -> Scene {
         background: BACKGROUND,
         layers: vec![
             Layer {
+                base: Base::default(),
                 under: vec![
                     quad(2.0, 2.0, 18.0, 10.0, Rgba::rgb(220, 60, 60)),
                     quad(12.0, 6.0, 14.0, 12.0, Rgba::new(60, 90, 220, 128)),
@@ -225,6 +226,7 @@ fn quads_scene() -> Scene {
                 over: vec![quad(16.0, 3.0, 6.0, 6.0, Rgba::new(240, 220, 40, 128))],
             },
             Layer {
+                base: Base::default(),
                 under: vec![quad(6.0, 10.0, 12.0, 16.0, Rgba::new(60, 200, 90, 200))],
                 images: Vec::new(),
                 shapes: Vec::new(),
