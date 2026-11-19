@@ -2060,6 +2060,17 @@ fn nested_rust_blocks_tint_by_depth_with_a_rule_on_the_cursors() {
 }
 
 #[test]
+fn sibling_functions_part_on_the_background() {
+    let mut case = Case::new(
+        "fn a() {\n    x();\n}\nfn b() {\n    y();\n}\n",
+        Some("main.rs"),
+    )
+    .code_blocks()
+    .parsed();
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
 fn block_tints_never_overlap_and_lie_between_the_current_line_and_the_selection() {
     let theme = Theme::default();
     let mut case = Case::new(NESTED, Some("main.rs"))

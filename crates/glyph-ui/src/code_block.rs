@@ -25,9 +25,9 @@ pub(crate) struct Place<'a> {
     pub(crate) rows: &'a [ViewRow],
     /// Each drawn row's top.
     pub(crate) ys: &'a [f32],
-    /// The gap units above each drawn row: of blocks ending, of blocks
-    /// starting.
-    pub(crate) gaps: &'a [(usize, usize)],
+    /// The gap units above each drawn row: of blocks ending, of the
+    /// separator between siblings, of blocks starting.
+    pub(crate) gaps: &'a [(usize, usize, usize)],
     pub(crate) line_height: f32,
     /// The text area.
     pub(crate) clip: Rect,
@@ -100,11 +100,13 @@ impl Place<'_> {
         let unit = self.line_height / ROW_UNITS as f32;
         let mut out = Vec::with_capacity(self.rows.len());
         for (n, &y) in self.ys.iter().enumerate().take(self.rows.len()) {
-            let (ends, starts) = self.gaps.get(n).copied().unwrap_or_default();
-            let total = ends + starts;
+            let (ends, between, starts) = self.gaps.get(n).copied().unwrap_or_default();
+            let total = ends + between + starts;
             for k in 0..total {
                 let at = if k < ends {
                     Unit::End(k)
+                } else if k < ends + between {
+                    Unit::Between
                 } else {
                     Unit::Start(total - 1 - k)
                 };
@@ -127,10 +129,12 @@ impl Place<'_> {
 }
 
 /// A gap unit: the `n`th of the blocks ending above the row, from the
-/// top, or of the blocks starting on it, from the row up.
+/// top, the separator between siblings, or the `n`th of the blocks
+/// starting on the row, from the row up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Unit {
     End(usize),
+    Between,
     Start(usize),
 }
 
@@ -144,12 +148,29 @@ struct Slice {
     unit: Option<(Unit, usize, usize)>,
 }
 
-/// Whether `row` lies in `block`: its lines' text, and the virtual rows
-/// above every line but the first.
-fn covers(block: &CodeBlock, row: ViewRow) -> bool {
+/// The last line each of `blocks` is drawn on: the one above its last
+/// when a block no deeper starts there (`} else {`), as that row is the
+/// later block's.
+fn drawn_ends(blocks: &[CodeBlock]) -> Vec<usize> {
+    blocks
+        .iter()
+        .map(|block| {
+            let end = *block.lines.end();
+            let shared = *block.lines.start() < end
+                && blocks
+                    .iter()
+                    .any(|other| *other.lines.start() == end && other.depth <= block.depth);
+            if shared { end - 1 } else { end }
+        })
+        .collect()
+}
+
+/// Whether `row` lies in `block`, drawn down to line `last`: its lines'
+/// text, and the virtual rows above every line but the first.
+fn covers(block: &CodeBlock, last: usize, row: ViewRow) -> bool {
     match row {
-        ViewRow::Line { line, .. } => block.lines.contains(&line),
-        ViewRow::Virtual { line, .. } => *block.lines.start() < line && line <= *block.lines.end(),
+        ViewRow::Line { line, .. } => *block.lines.start() <= line && line <= last,
+        ViewRow::Virtual { line, .. } => *block.lines.start() < line && line <= last,
     }
 }
 
@@ -161,17 +182,24 @@ fn starts(block: &CodeBlock, row: ViewRow) -> bool {
     }
 }
 
-/// The blocks each slice shows, by index into `blocks`. A row shows the
-/// blocks covering it; a gap unit the blocks covering the rows on both
-/// sides, and of the blocks ending above it or starting below it, the
-/// outermost as many as the units of their kind reach it: a block whose
-/// last line is another's first (`} else {`) does not end there, the
-/// later block is drawn on its last row.
-fn shown(blocks: &[CodeBlock], place: &Place<'_>, slice: &Slice, out: &mut Vec<usize>) {
+/// The blocks each slice shows, by index into `blocks`, each drawn down
+/// to its line in `last`. A row shows the blocks covering it; a gap
+/// unit the blocks covering the rows on both sides, and of the blocks
+/// ending above it or starting below it, the outermost as many as the
+/// units of their kind reach it; the separator shows no more. A block
+/// whose last line is a deeper one's first does not end there, that
+/// block is drawn on its last row.
+fn shown(
+    blocks: &[CodeBlock],
+    last: &[usize],
+    place: &Place<'_>,
+    slice: &Slice,
+    out: &mut Vec<usize>,
+) {
     out.clear();
     let row = place.rows[slice.row];
     let Some((unit, ends, starts_n)) = slice.unit else {
-        out.extend((0..blocks.len()).filter(|&n| covers(&blocks[n], row)));
+        out.extend((0..blocks.len()).filter(|&n| covers(&blocks[n], last[n], row)));
         return;
     };
     let Some(&above) = slice.row.checked_sub(1).and_then(|n| place.rows.get(n)) else {
@@ -180,13 +208,13 @@ fn shown(blocks: &[CodeBlock], place: &Place<'_>, slice: &Slice, out: &mut Vec<u
     let mut ending: Vec<usize> = Vec::new();
     let mut starting: Vec<usize> = Vec::new();
     for (n, block) in blocks.iter().enumerate() {
-        let (up, down) = (covers(block, above), covers(block, row));
+        let (up, down) = (covers(block, last[n], above), covers(block, last[n], row));
         if up && down {
             out.push(n);
         } else if up
             && !blocks
                 .iter()
-                .any(|other| other.lines.start() == block.lines.end())
+                .any(|other| other.lines.start() == block.lines.end() && other.depth > block.depth)
         {
             ending.push(n);
         } else if down && starts(block, row) {
@@ -199,6 +227,7 @@ fn shown(blocks: &[CodeBlock], place: &Place<'_>, slice: &Slice, out: &mut Vec<u
             by_depth(&mut ending);
             out.extend(ending.iter().take(ends.saturating_sub(k)));
         }
+        Unit::Between => {}
         Unit::Start(d) => {
             by_depth(&mut starting);
             out.extend(starting.iter().take(starts_n.saturating_sub(d)));
@@ -470,11 +499,12 @@ pub(crate) fn tints(
     let edges = place.edges(blocks);
     let radius = place.radius();
     let slices = place.slices();
+    let last = drawn_ends(blocks);
     let mut drawn = Vec::new();
     let chains: Vec<Chain> = slices
         .iter()
         .map(|slice| {
-            shown(blocks, place, slice, &mut drawn);
+            shown(blocks, &last, place, slice, &mut drawn);
             let mut out = Vec::new();
             chain(blocks, &edges, &drawn, &mut out);
             out
@@ -525,25 +555,26 @@ pub(crate) fn tints(
 }
 
 /// A dashed rule [`RULE_WIDTH`] wide one pixel inside the left edge of
-/// `cursor`, one of `blocks`: on each of its drawn rows one dash half a
-/// line high, a quarter line down, so the dashes stay put as the view
-/// scrolls.
+/// `cursor`, one of `blocks`: on each of its drawn rows one dash three
+/// quarters of a line high, an eighth of a line down, so the dashes
+/// stay put as the view scrolls.
 pub(crate) fn rule(blocks: &[CodeBlock], cursor: &CodeBlock, place: &Place<'_>) -> Vec<Rect> {
     let Some(at) = blocks.iter().position(|block| block.lines == cursor.lines) else {
         return Vec::new();
     };
     let left = place.edges(blocks)[at].left + 1.0;
+    let last = drawn_ends(blocks)[at];
     place
         .rows
         .iter()
         .zip(place.ys)
-        .filter(|&(&row, _)| covers(cursor, row))
+        .filter(|&(&row, _)| covers(cursor, last, row))
         .map(|(_, &y)| {
             Rect::new(
                 left,
-                y + place.line_height / 4.0,
+                y + place.line_height / 8.0,
                 RULE_WIDTH,
-                place.line_height / 2.0,
+                place.line_height * 0.75,
             )
         })
         .collect()
@@ -576,17 +607,17 @@ mod tests {
     struct Drawn {
         rows: Vec<ViewRow>,
         ys: Vec<f32>,
-        gaps: Vec<(usize, usize)>,
+        gaps: Vec<(usize, usize, usize)>,
     }
 
     impl Drawn {
         #[allow(clippy::cast_precision_loss)]
-        fn new(rows: Vec<ViewRow>, gaps: Vec<(usize, usize)>) -> Self {
+        fn new(rows: Vec<ViewRow>, gaps: Vec<(usize, usize, usize)>) -> Self {
             let mut y = 0.0;
             let ys = (0..rows.len())
                 .map(|n| {
-                    let (ends, starts) = gaps.get(n).copied().unwrap_or_default();
-                    y += (ends + starts) as f32 * 5.0;
+                    let (ends, between, starts) = gaps.get(n).copied().unwrap_or_default();
+                    y += (ends + between + starts) as f32 * 5.0;
                     let at = y;
                     y += 20.0;
                     at
@@ -718,7 +749,14 @@ mod tests {
         let blocks = [block(0..=5, 1, 0), block(1..=4, 2, 4), block(1..=3, 3, 8)];
         let rows = Drawn::new(
             lines(6),
-            vec![(0, 0), (0, 2), (0, 0), (0, 0), (1, 0), (1, 0)],
+            vec![
+                (0, 0, 0),
+                (0, 0, 2),
+                (0, 0, 0),
+                (0, 0, 0),
+                (1, 0, 0),
+                (1, 0, 0),
+            ],
         );
         let quads = quads(&blocks, &rows.place());
         assert_disjoint(&quads);
@@ -738,7 +776,10 @@ mod tests {
     #[test]
     fn a_capped_gap_shows_the_outermost_blocks() {
         let blocks = [block(0..=3, 1, 0), block(1..=3, 2, 4), block(2..=3, 3, 8)];
-        let rows = Drawn::new(lines(5), vec![(0, 0), (0, 0), (0, 0), (0, 0), (2, 0)]);
+        let rows = Drawn::new(
+            lines(5),
+            vec![(0, 0, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0), (2, 0, 0)],
+        );
         let quads = quads(&blocks, &rows.place());
         assert_disjoint(&quads);
         let third = rows.ys[3];
@@ -752,23 +793,73 @@ mod tests {
         let blocks = [block(0..=6, 1, 0), block(1..=3, 2, 4), block(3..=5, 2, 4)];
         let rows = Drawn::new(
             lines(7),
-            vec![(0, 0), (0, 1), (0, 0), (0, 1), (0, 0), (0, 0), (1, 0)],
+            vec![
+                (0, 0, 0),
+                (0, 0, 1),
+                (0, 0, 0),
+                (1, 1, 1),
+                (0, 0, 0),
+                (0, 0, 0),
+                (1, 0, 0),
+            ],
         );
         let quads = quads(&blocks, &rows.place());
         assert_disjoint(&quads);
         let whole = 192.0 * (rows.ys[6] + 20.0);
         assert!((area(&quads) - whole).abs() < 0.01, "{}", area(&quads));
         let third = rows.ys[3];
+        let between = |q: &&Quad| q.rect.y >= third - 10.0 && q.rect.y < third - 5.0;
+        assert!(
+            quads.iter().filter(between).all(|q| q.color == COLORS[0]),
+            "{quads:?}"
+        );
         let corners = corners(&quads);
         assert!(corners.contains(&(
             CornerAt::BottomLeft,
-            Rect::new(132.0, third - 13.0, 8.0, 8.0),
+            Rect::new(132.0, third - 18.0, 8.0, 8.0),
             COLORS[0]
         )));
         assert!(corners.contains(&(
             CornerAt::TopLeft,
             Rect::new(132.0, third - 5.0, 8.0, 8.0),
             COLORS[0]
+        )));
+        let ifs = rule(&blocks, &blocks[1], &rows.place());
+        assert_eq!(
+            ifs.iter().map(|r| r.y).collect::<Vec<_>>(),
+            [rows.ys[1] + 2.5, rows.ys[2] + 2.5],
+            "the shared row is the else block's"
+        );
+    }
+
+    #[test]
+    fn top_level_siblings_part_on_the_background() {
+        let blocks = [block(0..=1, 1, 0), block(2..=3, 1, 0)];
+        let rows = Drawn::new(lines(4), vec![(0, 0, 0), (0, 0, 0), (1, 1, 1)]);
+        let quads = quads(&blocks, &rows.place());
+        assert_disjoint(&quads);
+        assert!(
+            quads
+                .iter()
+                .all(|q| !overlap(q.rect, Rect::new(100.0, 45.0, 200.0, 5.0))),
+            "{quads:?}"
+        );
+        assert!(
+            (area(&quads) - 192.0 * 90.0).abs() < 0.01,
+            "{}",
+            area(&quads)
+        );
+        let corners = corners(&quads);
+        assert_eq!(corners.len(), 6);
+        assert!(corners.contains(&(
+            CornerAt::BottomRight,
+            Rect::new(284.0, 37.0, 8.0, 8.0),
+            Rgba::TRANSPARENT
+        )));
+        assert!(corners.contains(&(
+            CornerAt::TopLeft,
+            Rect::new(100.0, 50.0, 8.0, 8.0),
+            Rgba::TRANSPARENT
         )));
     }
 
@@ -869,7 +960,7 @@ mod tests {
     #[test]
     fn a_corner_crossing_slices_is_cut_into_pieces_naming_its_square() {
         let blocks = [block(1..=2, 1, 0)];
-        let units = Drawn::new(lines(3), vec![(0, 0), (0, 2), (0, 0)]);
+        let units = Drawn::new(lines(3), vec![(0, 0, 0), (0, 0, 2), (0, 0, 0)]);
         let quads = quads(&blocks, &units.place());
         assert_disjoint(&quads);
         let square = Rect::new(100.0, 20.0, 8.0, 8.0);
@@ -881,7 +972,7 @@ mod tests {
                 Rect::new(100.0, 25.0, 8.0, 3.0)
             ]
         );
-        let unit = Drawn::new(lines(3), vec![(0, 0), (0, 1), (0, 0)]);
+        let unit = Drawn::new(lines(3), vec![(0, 0, 0), (0, 0, 1), (0, 0, 0)]);
         let quads = super::tests::quads(&blocks, &unit.place());
         assert_disjoint(&quads);
         assert!(
@@ -901,7 +992,7 @@ mod tests {
     #[test]
     fn a_parents_corner_piece_stops_at_its_childs_edge() {
         let blocks = [block(1..=3, 1, 0), block(1..=2, 2, 0)];
-        let rows = Drawn::new(lines(4), vec![(0, 0), (0, 2), (0, 0), (1, 0)]);
+        let rows = Drawn::new(lines(4), vec![(0, 0, 0), (0, 0, 2), (0, 0, 0), (1, 0, 0)]);
         let quads = quads(&blocks, &rows.place());
         assert_disjoint(&quads);
         let parent = Rect::new(100.0, 20.0, 8.0, 8.0);
@@ -1027,12 +1118,12 @@ mod tests {
 
     #[test]
     fn the_rule_dashes_each_row_of_the_cursors_block() {
-        let rows = Drawn::new(lines(6), vec![(0, 0), (0, 1)]);
+        let rows = Drawn::new(lines(6), vec![(0, 0, 0), (0, 0, 1)]);
         let blocks = [block(0..=5, 1, 0), block(1..=4, 2, 4)];
         let rule = rule(&blocks, &blocks[1], &rows.place());
         let expect: Vec<Rect> = rows.ys[1..=4]
             .iter()
-            .map(|&y| Rect::new(133.0, y + 5.0, 2.0, 10.0))
+            .map(|&y| Rect::new(133.0, y + 2.5, 2.0, 15.0))
             .collect();
         assert_eq!(rule, expect);
         let gone = block(9..=12, 1, 0);

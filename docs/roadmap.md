@@ -181,4 +181,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [150](plans/changes/150-call-highlights.md) | Calls apart from definitions: `function.call` and `function.method.call` captures in every grammar; Dark draws calls in the text color | done | 0.9.3 (untagged) |
 | [151](plans/changes/151-trash-jiff.md) | `trash` 5.4.0 with `jiff` instead of the unmaintained `chrono` (RUSTSEC-2026-0543), unblocking `cargo deny` | done | 0.9.1 (untagged) |
 | [152](plans/changes/152-code-block-corners.md) | Code block corners rounded by 8 px across gap units and rows (corner pieces naming their square), bottom corners at the document's end, clipped corners kept (fix) | done | 0.9.4 (untagged) |
-| [153](plans/changes/153-sibling-block-gaps.md) | One gap unit in the parent's tint between sibling code blocks and `} else {` blocks; cursor block rule with 3/4-line dashes in `#868a91` | planned | next patch |
+| [153](plans/changes/153-sibling-block-gaps.md) | One gap unit in the parent's tint between sibling code blocks and `} else {` blocks; cursor block rule with 3/4-line dashes in `#868a91` | done | 0.9.5 (untagged) |

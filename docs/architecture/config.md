@@ -242,7 +242,7 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `conflict-theirs-background` | a conflict's `theirs` lines | `#c77dbb1f` (12 %) |
 | `conflict-base-background` | a conflict's base lines (diff3) | `#868a911a` (10 %) |
 | `code-block-1` … `code-block-4` | the tint of a code block by depth, cycling after the fourth (change [132](../plans/changes/132-code-blocks.md)); cool and warm, strong and light alternate so neighbouring depths stand apart (change [146](../plans/changes/146-code-block-style.md)) | `#548af724` (14 %), `#f2c55c14` (8 %), `#c77dbb24` (14 %), `#2aacb814` (8 %) |
-| `code-block-scope` | the dashed 2 px rule beside the cursor's block in the focused view | `#6f737a` |
+| `code-block-scope` | the dashed 2 px rule beside the cursor's block in the focused view | `#868a91` |
 | `jump-label` | a [label jump](editing-model.md#label-jump)'s label text (change [126](../plans/changes/126-label-jump.md)) | `#1e1f22` |
 | `jump-label-background` | the cell under a label | `#cf8e6d` |
 | `jump-label-preview` | a label shown before the second character, with no cell under it | `#868a91` |

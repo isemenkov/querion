@@ -600,7 +600,7 @@ impl Default for Colors {
             code_block_2: Color::rgba(0xf2, 0xc5, 0x5c, 0x14),
             code_block_3: Color::rgba(0xc7, 0x7d, 0xbb, 0x24),
             code_block_4: Color::rgba(0x2a, 0xac, 0xb8, 0x14),
-            code_block_scope: Color::rgb(0x6f, 0x73, 0x7a),
+            code_block_scope: Color::rgb(0x86, 0x8a, 0x91),
             jump_label: Color::rgb(0x1e, 0x1f, 0x22),
             jump_label_background: Color::rgb(0xcf, 0x8e, 0x6d),
             jump_label_preview: Color::rgb(0x86, 0x8a, 0x91),

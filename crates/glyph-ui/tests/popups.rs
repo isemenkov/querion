@@ -384,7 +384,7 @@ fn hover_sits_below_the_cursor_on_a_view_with_gaps() {
     let mut case = hover(case, "```rust\nfn h()\n```");
     let cursor = caret(&mut case);
     assert!(
-        (cursor.y - (4.0 + 5.0 * 20.0 + 20.0)).abs() < 0.01,
+        (cursor.y - (4.0 + 5.0 * 20.0 + 25.0)).abs() < 0.01,
         "{cursor:?} below the gaps"
     );
     let boxes = borders(&mut case);

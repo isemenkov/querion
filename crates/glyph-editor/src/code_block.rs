@@ -164,10 +164,11 @@ type EdgesKey = (DocumentId, u64, Option<Grammar>, Option<u64>, usize);
 
 /// The first and last lines of a document's blocks, found a chunk of
 /// [`EDGE_CHUNK`] lines at a time: for each chunk, the sorted first
-/// lines of the blocks overlapping it and their sorted last lines. A
-/// last line that is another block's first line (`} else {`) is left
-/// out: the later block is drawn on that row, so the earlier one ends
-/// above it.
+/// lines of the blocks overlapping it and their sorted last drawn
+/// lines. A block whose last line is the first line of a block no
+/// deeper (`} else {`) is drawn down to the line above, as that row is
+/// the later block's; one whose last line is a deeper block's first is
+/// left out, its end hidden under that block.
 #[derive(Debug)]
 pub(crate) struct Edges {
     key: EdgesKey,
@@ -177,12 +178,15 @@ pub(crate) struct Edges {
 }
 
 /// The blocks overlapping one chunk and the line before it: their line
-/// ranges, sorted first lines and sorted last lines.
+/// ranges, sorted first lines, sorted last drawn lines, and the sorted
+/// lines where the outermost block ending above and the outermost one
+/// starting there have one depth.
 #[derive(Debug, Default)]
 struct Chunk {
     ranges: Vec<RangeInclusive<usize>>,
     starts: Vec<usize>,
     ends: Vec<usize>,
+    siblings: Vec<usize>,
 }
 
 /// Where a view's code blocks start and end, from the same blocks
@@ -198,9 +202,10 @@ pub struct BlockEdges<'a> {
 }
 
 impl BlockEdges<'_> {
-    /// The blocks whose last line is the one before `line` and those
-    /// whose first line is `line`.
-    pub(crate) fn at(&self, line: usize) -> (usize, usize) {
+    /// The blocks whose last drawn line is the one before `line`, those
+    /// whose first line is `line`, and whether the outermost of each
+    /// have one depth: siblings.
+    pub(crate) fn at(&self, line: usize) -> (usize, bool, usize) {
         let count = |sorted: &[usize], at: usize| {
             sorted.partition_point(|&n| n <= at) - sorted.partition_point(|&n| n < at)
         };
@@ -208,7 +213,8 @@ impl BlockEdges<'_> {
             let ends = line
                 .checked_sub(1)
                 .map_or(0, |above| count(&chunk.ends, above));
-            (ends, count(&chunk.starts, line))
+            let siblings = chunk.siblings.binary_search(&line).is_ok();
+            (ends, siblings, count(&chunk.starts, line))
         })
     }
 
@@ -274,18 +280,42 @@ impl BlockEdges<'_> {
             block_lines(self.syntax, self.text, self.tab_width, window).unwrap_or_default();
         ranges.sort_unstable_by(|a, b| a.start().cmp(b.start()).then(b.end().cmp(a.end())));
         ranges.dedup();
-        let mut starts: Vec<usize> = ranges.iter().map(|lines| *lines.start()).collect();
-        starts.sort_unstable();
-        let mut ends: Vec<usize> = ranges
+        let depths = depths(&ranges);
+        let mut opening: Vec<(usize, usize)> = ranges
             .iter()
-            .map(|lines| *lines.end())
-            .filter(|end| starts.binary_search(end).is_err())
+            .zip(&depths)
+            .map(|(lines, &depth)| (*lines.start(), depth))
             .collect();
-        ends.sort_unstable();
+        opening.sort_unstable();
+        let starts: Vec<usize> = opening.iter().map(|&(line, _)| line).collect();
+        let outermost = |line: usize| {
+            let at = opening.partition_point(|&(start, _)| start < line);
+            opening
+                .get(at)
+                .filter(|&&(start, _)| start == line)
+                .map(|&(_, depth)| depth)
+        };
+        let mut closing: Vec<(usize, usize)> = ranges
+            .iter()
+            .zip(&depths)
+            .filter_map(|(lines, &depth)| {
+                drawn_end(lines, depth, outermost(*lines.end())).map(|end| (end, depth))
+            })
+            .collect();
+        closing.sort_unstable();
+        let ends: Vec<usize> = closing.iter().map(|&(line, _)| line).collect();
+        let siblings: Vec<usize> = closing
+            .chunk_by(|a, b| a.0 == b.0)
+            .filter_map(|run| {
+                let (end, depth) = run[0];
+                (outermost(end + 1) == Some(depth)).then_some(end + 1)
+            })
+            .collect();
         Chunk {
             ranges,
             starts,
             ends,
+            siblings,
         }
     }
 }
@@ -343,6 +373,42 @@ pub(crate) fn block_lines(
     }
 }
 
+/// The last line a block of `lines` and `depth` is drawn on, given the
+/// depth of the outermost block starting on its last line: the line
+/// above when that one is no deeper, as the row is the later block's;
+/// `None` when it is deeper and covers the end.
+fn drawn_end(
+    lines: &RangeInclusive<usize>,
+    depth: usize,
+    starting: Option<usize>,
+) -> Option<usize> {
+    match starting {
+        _ if lines.start() == lines.end() => Some(*lines.end()),
+        Some(other) if other <= depth => Some(lines.end() - 1),
+        Some(_) => None,
+        None => Some(*lines.end()),
+    }
+}
+
+/// The depth of each of `ranges`, sorted by first line, the longer
+/// first, without duplicates.
+fn depths(ranges: &[RangeInclusive<usize>]) -> Vec<usize> {
+    let mut open: Vec<&RangeInclusive<usize>> = Vec::new();
+    ranges
+        .iter()
+        .map(|lines| {
+            while open
+                .last()
+                .is_some_and(|outer| outer.end() < lines.end() || outer.start() > lines.start())
+            {
+                open.pop();
+            }
+            open.push(lines);
+            open.len()
+        })
+        .collect()
+}
+
 /// The blocks of `ranges` with their depths and indents, sorted by first
 /// line, the longer first, one per line range.
 pub(crate) fn levels(
@@ -352,22 +418,14 @@ pub(crate) fn levels(
 ) -> Vec<CodeBlock> {
     ranges.sort_unstable_by(|a, b| a.start().cmp(b.start()).then(b.end().cmp(a.end())));
     ranges.dedup();
-    let mut open: Vec<RangeInclusive<usize>> = Vec::new();
+    let depths = depths(&ranges);
     ranges
         .into_iter()
-        .map(|lines| {
-            while open
-                .last()
-                .is_some_and(|outer| outer.end() < lines.end() || outer.start() > lines.start())
-            {
-                open.pop();
-            }
-            open.push(lines.clone());
-            CodeBlock {
-                indent: indent_width(text, *lines.start(), tab_width).unwrap_or(0),
-                depth: open.len(),
-                lines,
-            }
+        .zip(depths)
+        .map(|(lines, depth)| CodeBlock {
+            indent: indent_width(text, *lines.start(), tab_width).unwrap_or(0),
+            depth,
+            lines,
         })
         .collect()
 }

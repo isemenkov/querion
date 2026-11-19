@@ -232,7 +232,7 @@ impl Default for Theme {
                 Rgba::new(0xc7, 0x7d, 0xbb, 0x24),
                 Rgba::new(0x2a, 0xac, 0xb8, 0x14),
             ],
-            code_block_scope: Rgba::rgb(0x6f, 0x73, 0x7a),
+            code_block_scope: Rgba::rgb(0x86, 0x8a, 0x91),
             jump_label: Rgba::rgb(0x1e, 0x1f, 0x22),
             jump_label_background: Rgba::rgb(0xcf, 0x8e, 0x6d),
             jump_label_preview: Rgba::rgb(0x86, 0x8a, 0x91),

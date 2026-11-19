@@ -173,8 +173,16 @@ commands. It builds on `glyph-core` for text and transactions,
   block whose first line starts on it (after its virtual rows), at most
   two (`MAX_GAP`), at least one of each kind when both meet
   (`ViewRows::gap`). No gaps inside a wrapped line, with code blocks
-  off, or in the git log. A block whose last line is another's first
-  (`} else {`) ends above it and leaves no gap below. The first row on
+  off, or in the git log. A block whose last line is the first line of
+  a block no deeper (`} else {`) ends on the line above, with its end
+  unit; one whose last line is a deeper block's first leaves no gap
+  below. Since change
+  [153](../plans/changes/153-sibling-block-gaps.md), where the
+  outermost block ending above a line and the outermost starting on it
+  have one depth (siblings, or two top-level blocks) and no virtual
+  rows part them, one separator unit lies between the end and start
+  units, so a boundary holds three units at most; `gap` returns
+  `(ends, between, starts)`. The first row on
   screen does not show its own gap, so one row always fits. The block
   edges come from the same blocks `Editor::code_blocks` draws, looked
   up 64 lines at a time and kept per text version and tree (eight

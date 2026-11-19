@@ -325,8 +325,10 @@ and panels draw none.
 - Each row is cut into disjoint spans, one color each, so a pixel is
   filled once whatever the depth; rows with the same spans that no
   corner crosses merge into one quad per span. Colors cycle through
-  `code-block-1` to `code-block-4` by depth; of two blocks of one depth
-  meeting on a row (`} else {`), the later one's.
+  `code-block-1` to `code-block-4` by depth. A block whose last line
+  is the first line of a block no deeper (`} else {`) is drawn down to
+  the line above; the shared row is the later block's (change
+  [153](../plans/changes/153-sibling-block-gaps.md)).
 - Corners are rounded by 8 logical px (change
   [152](../plans/changes/152-code-block-corners.md)), at most half a
   line (a box is at least a row high) and at most `d / (1 − 1/√2)`,
@@ -354,7 +356,8 @@ and panels draw none.
   blocks start and end ([editing-model.md](editing-model.md#editor-state)).
   `Screen` keeps each drawn row's top (`ys`, prefix sums of rows and
   gaps from the top padding), the gap above it split into units of
-  blocks ending and starting (`gaps`, none above the first row) and
+  blocks ending, of the separator between siblings and of blocks
+  starting (`gaps`, none above the first row) and
   the row above the first (`above`); it draws rows while their top
   lies in the area. Every row-to-pixel site goes through it: text runs
   split at each gap, gutter numbers and dashes, the current line,
@@ -368,14 +371,22 @@ and panels draw none.
   unit shows the blocks covering the rows on both sides; of the
   blocks ending above it (top units) or starting below it (bottom
   units), the outermost as many as the units reach, so an outer box
-  shows past an inner one on a shared boundary. A box's corners round
+  shows past an inner one on a shared boundary. The separator unit
+  between siblings (change
+  [153](../plans/changes/153-sibling-block-gaps.md)) shows only the
+  blocks covering both sides: the parent's tint, or the background
+  between top-level blocks, so siblings read as two boxes on their
+  parent and round their corners at it. A box's corners round
   where it enters or leaves the slices, across as many slices as the
   radius reaches. The code blocks asked for start at the
   line above the first row, so blocks ending there take their units.
 - In the focused view a dashed rule 2 px wide in `code-block-scope`
   runs one pixel inside the left edge of the cursor's block: one dash
-  per drawn row, half a line high and a quarter line down, so the
-  dashes stay put while scrolling.
+  per drawn row, three quarters of a line high and an eighth of a line
+  down (change [153](../plans/changes/153-sibling-block-gaps.md); was
+  half a line, a quarter down), so the dashes stay put while
+  scrolling. Its rows are the block's drawn rows, so the `if` block's
+  rule stops above `} else {`.
 - The UI test harness turns blocks off so earlier scenes stay as
   drawn; `Case::code_blocks()` turns them on.
 

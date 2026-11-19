@@ -158,7 +158,7 @@ fn rust_editor() -> Editor {
     file_editor(Mode::Normal, &marked, "/p/a.rs")
 }
 
-fn gaps(editor: &Editor, lines: usize) -> Vec<(usize, usize)> {
+fn gaps(editor: &Editor, lines: usize) -> Vec<(usize, usize, usize)> {
     let layout = editor
         .view_rows(editor.focused())
         .unwrap_or_else(|err| panic!("{err}"));
@@ -171,18 +171,76 @@ fn gaps_open_where_blocks_start_and_end() {
     assert_eq!(
         gaps(&editor, 10),
         [
-            (0, 1),
-            (0, 1),
-            (0, 1),
-            (0, 0),
-            (0, 0),
-            (1, 1),
-            (0, 0),
-            (0, 0),
-            (1, 0),
-            (1, 0)
+            (0, 0, 1),
+            (0, 0, 1),
+            (0, 0, 1),
+            (0, 0, 0),
+            (0, 0, 0),
+            (1, 1, 1),
+            (0, 0, 0),
+            (0, 0, 0),
+            (1, 0, 0),
+            (1, 0, 0)
         ],
-        "the if block ends where the else block starts, with no gap below"
+        "the if block ends above the else block, a separator between them"
+    );
+}
+
+#[test]
+fn consecutive_siblings_get_a_separator_and_parents_and_children_none() {
+    let source = "fn a() {
+    x
+}
+fn b() {
+    if c {
+        d
+    }
+}
+";
+    let editor = file_editor(Mode::Normal, &format!("#[|f]#{}", &source[1..]), "/p/a.rs");
+    assert_eq!(
+        gaps(&editor, 9),
+        [
+            (0, 0, 1),
+            (0, 0, 0),
+            (0, 0, 0),
+            (1, 1, 1),
+            (0, 0, 1),
+            (0, 0, 0),
+            (0, 0, 0),
+            (1, 0, 0),
+            (1, 0, 0)
+        ]
+    );
+}
+
+#[test]
+fn siblings_by_indentation_get_a_separator() {
+    let editor = setup(
+        Mode::Normal,
+        "#[|a]#:
+  b
+c:
+  d
+  e:
+    f
+  g:
+    h
+",
+    );
+    assert_eq!(
+        gaps(&editor, 9),
+        [
+            (0, 0, 1),
+            (0, 0, 0),
+            (1, 1, 1),
+            (0, 0, 0),
+            (0, 0, 1),
+            (0, 0, 0),
+            (1, 1, 1),
+            (0, 0, 0),
+            (2, 0, 0)
+        ]
     );
 }
 
@@ -190,14 +248,14 @@ fn gaps_open_where_blocks_start_and_end() {
 fn a_boundary_holds_two_units_at_most_and_one_of_each_kind() {
     let closed = "fn f() {\n    if a {\n        if b {\n            c\n        }}}\nx\n";
     let editor = file_editor(Mode::Normal, &format!("#[|f]#{}", &closed[1..]), "/p/a.rs");
-    assert_eq!(gaps(&editor, 6)[5], (MAX_GAP, 0));
+    assert_eq!(gaps(&editor, 6)[5], (MAX_GAP, 0, 0));
     let reopened = format!("{}fn g() {{\n    d\n}}\n", &closed[..closed.len() - 2]);
     let editor = file_editor(
         Mode::Normal,
         &format!("#[|f]#{}", &reopened[1..]),
         "/p/a.rs",
     );
-    assert_eq!(gaps(&editor, 6)[5], (1, 1));
+    assert_eq!(gaps(&editor, 6)[5], (1, 1, 1));
 }
 
 #[test]
@@ -214,9 +272,9 @@ fn a_blocks_gap_lies_below_the_virtual_rows_above_its_first_line() {
     );
     let layout = editor.view_rows(view).unwrap_or_else(|err| panic!("{err}"));
     let gap = |skip| layout.gap(Top { line: 1, skip });
-    assert_eq!([gap(0), gap(1), gap(2)], [(0, 0), (0, 0), (0, 1)]);
+    assert_eq!([gap(0), gap(1), gap(2)], [(0, 0, 0), (0, 0, 0), (0, 0, 1)]);
     let layout = editor.view_rows(view).unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(layout.gap(Top { line: 5, skip: 0 }), (1, 1));
+    assert_eq!(layout.gap(Top { line: 5, skip: 0 }), (1, 1, 1));
 }
 
 #[test]
@@ -231,19 +289,23 @@ fn no_gap_inside_a_wrapped_line() {
     let layout = editor.view_rows(view).unwrap_or_else(|err| panic!("{err}"));
     assert!(layout.parts(1) > 2);
     let first = layout.line_row(0, 0);
-    assert_eq!(layout.gap(first), (0, 1));
+    assert_eq!(layout.gap(first), (0, 0, 1));
     for part in 0..layout.parts(1) {
-        assert_eq!(layout.gap(layout.line_row(1, part)), (0, 0), "part {part}");
+        assert_eq!(
+            layout.gap(layout.line_row(1, part)),
+            (0, 0, 0),
+            "part {part}"
+        );
     }
-    assert_eq!(layout.gap(layout.line_row(2, 0)), (0, 0));
-    assert_eq!(layout.gap(layout.line_row(3, 0)), (1, 0));
+    assert_eq!(layout.gap(layout.line_row(2, 0)), (0, 0, 0));
+    assert_eq!(layout.gap(layout.line_row(3, 0)), (1, 0, 0));
 }
 
 #[test]
 fn code_blocks_off_leave_no_gaps() {
     let mut editor = rust_editor();
     editor.set_code_blocks(false);
-    assert!(gaps(&editor, 10).iter().all(|&gap| gap == (0, 0)));
+    assert!(gaps(&editor, 10).iter().all(|&gap| gap == (0, 0, 0)));
 }
 
 #[test]
@@ -254,17 +316,19 @@ fn unit_walks_count_the_gaps_but_the_first_rows() {
         .unwrap_or_else(|err| panic!("{err}"));
     let row = |line| Top::line(line);
     assert_eq!(layout.units(row(3)), ROW_UNITS);
-    assert_eq!(layout.units(row(5)), ROW_UNITS + 2);
+    assert_eq!(layout.units(row(5)), ROW_UNITS + 3);
     assert_eq!(layout.units_between(row(0), row(2)), 3 * ROW_UNITS + 2);
     assert_eq!(layout.units_between(row(1), row(0)), 0);
     assert_eq!(layout.forward_units(row(0), 3 * ROW_UNITS + 1), row(1));
     assert_eq!(layout.forward_units(row(0), 3 * ROW_UNITS + 2), row(2));
     assert_eq!(layout.forward_units(row(3), 3 * ROW_UNITS + 1), row(4));
-    assert_eq!(layout.forward_units(row(3), 3 * ROW_UNITS + 2), row(5));
+    assert_eq!(layout.forward_units(row(3), 3 * ROW_UNITS + 2), row(4));
+    assert_eq!(layout.forward_units(row(3), 3 * ROW_UNITS + 3), row(5));
     assert_eq!(layout.forward_units(row(3), 1), row(3));
     assert_eq!(layout.backward_units(row(6), 2 * ROW_UNITS - 1), row(6));
     assert_eq!(layout.backward_units(row(6), 2 * ROW_UNITS), row(5));
-    assert_eq!(layout.backward_units(row(5), 2 * ROW_UNITS + 2), row(4));
+    assert_eq!(layout.backward_units(row(5), 2 * ROW_UNITS + 2), row(5));
+    assert_eq!(layout.backward_units(row(5), 2 * ROW_UNITS + 3), row(4));
     assert_eq!(layout.backward_units(row(2), 99), row(0));
     assert_eq!(layout.fitting(row(0), 3), 2);
     assert_eq!(layout.fitting(row(6), 3), 2);

@@ -12,7 +12,8 @@ use crate::wrap::{self, Measure, WrapCache};
 /// stay whole numbers.
 pub const ROW_UNITS: usize = 4;
 
-/// The most gap units between two rows.
+/// The most gap units of blocks ending and starting between two rows;
+/// a separator between siblings adds one.
 pub const MAX_GAP: usize = 2;
 
 /// One read-only row a view shows between lines: not text of the
@@ -345,36 +346,40 @@ impl<'a> ViewRows<'a> {
     /// The gap above the row at `top`, in units: one per code block
     /// whose last row is the row before and one per block whose first
     /// line starts at the row (after its virtual rows), at most
-    /// [`MAX_GAP`], at least one of each kind when both are there.
-    /// Returned as the units of the blocks ending, then of those
-    /// starting; none inside a wrapped line or without gaps. The first
-    /// row on screen does not show its own gap.
+    /// [`MAX_GAP`], at least one of each kind when both are there,
+    /// and one more between them when the outermost of each have one
+    /// depth and no virtual rows part them. Returned as the units of
+    /// the blocks ending, the separator, and those starting; none
+    /// inside a wrapped line or without gaps. The first row on screen
+    /// does not show its own gap.
     #[must_use]
-    pub fn gap(&self, top: Top) -> (usize, usize) {
+    pub fn gap(&self, top: Top) -> (usize, usize, usize) {
         let Some(edges) = self.edges else {
-            return (0, 0);
+            return (0, 0, 0);
         };
         if top.line > self.lines {
-            return (0, 0);
+            return (0, 0, 0);
         }
         let block = self.map.block_len(top.line, self.lines);
         let at_start = top.skip == 0;
         let at_line = top.line < self.lines && top.skip == block;
         if !at_start && !at_line {
-            return (0, 0);
+            return (0, 0, 0);
         }
-        let (ends, starts) = edges.at(top.line);
+        let (ends, siblings, starts) = edges.at(top.line);
         let ends = if at_start { ends } else { 0 };
         let starts = if at_line { starts } else { 0 };
         let ends = ends.min(MAX_GAP - starts.min(1));
-        (ends, starts.min(MAX_GAP - ends))
+        let starts = starts.min(MAX_GAP - ends);
+        let between = usize::from(siblings && ends > 0 && starts > 0);
+        (ends, between, starts)
     }
 
     /// The units of the row at `top` with the gap above it.
     #[must_use]
     pub fn units(&self, top: Top) -> usize {
-        let (ends, starts) = self.gap(top);
-        ROW_UNITS + ends + starts
+        let (ends, between, starts) = self.gap(top);
+        ROW_UNITS + ends + between + starts
     }
 
     /// The units the rows from `from` to `to` take with `from` first on

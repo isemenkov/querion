@@ -4,6 +4,20 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.5] - 2026-11-19 (untagged)
+
+### Changed
+
+- Sibling code blocks no longer touch: consecutive blocks of one depth
+  (two functions in a row) and an `if` block with its `} else {` block
+  are parted by a quarter line in the tint of the block around them,
+  or the background at the top level, each box with its own rounded
+  corners. The `if` block now ends above the `} else {` line. Files
+  with many sibling blocks show a few rows fewer per screen.
+- The rule beside the cursor's block has longer dashes with shorter
+  gaps, and `code-block-scope` defaults to `#868a91` (was `#6f737a`),
+  lighter on the block tints.
+
 ## [0.9.4] - 2026-11-19 (untagged)
 
 ### Fixed

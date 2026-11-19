@@ -124,8 +124,9 @@ pub(crate) struct Screen<'a> {
     /// Each drawn row's top, below the gap above it.
     pub(crate) ys: Vec<f32>,
     /// The gap above each drawn row in units, of the code blocks ending
-    /// above it and of those starting on it; none above the first.
-    pub(crate) gaps: Vec<(usize, usize)>,
+    /// above it, of the separator between siblings and of those
+    /// starting on it; none above the first.
+    pub(crate) gaps: Vec<(usize, usize, usize)>,
     /// The row above the first drawn one, when there is one.
     pub(crate) above: Option<ViewRow>,
     /// The first row's top.
@@ -153,11 +154,11 @@ impl<'a> Screen<'a> {
         let (mut at, mut y, mut end) = (top, origin, false);
         while line_height > 0.0 && y < bottom {
             let gap = if rows.is_empty() {
-                (0, 0)
+                (0, 0, 0)
             } else {
                 layout.gap(at)
             };
-            y += (gap.0 + gap.1) as f32 * unit;
+            y += (gap.0 + gap.1 + gap.2) as f32 * unit;
             if y >= bottom {
                 break;
             }
@@ -224,7 +225,7 @@ impl<'a> Screen<'a> {
     pub(crate) fn gap_above(&self, n: usize) -> bool {
         self.gaps
             .get(n)
-            .is_some_and(|&(ends, starts)| ends + starts > 0)
+            .is_some_and(|&(ends, between, starts)| ends + between + starts > 0)
     }
 
     /// The drawn row showing the first row of `line`.
