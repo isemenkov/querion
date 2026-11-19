@@ -241,7 +241,7 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `conflict-ours-background` | a conflict's `ours` lines | `#548af71f` (12 %) |
 | `conflict-theirs-background` | a conflict's `theirs` lines | `#c77dbb1f` (12 %) |
 | `conflict-base-background` | a conflict's base lines (diff3) | `#868a911a` (10 %) |
-| `code-block-1` … `code-block-4` | the tint of a code block by depth, cycling after the fourth (change [132](../plans/changes/132-code-blocks.md)); cool and warm, strong and light alternate so neighbouring depths stand apart (change [146](../plans/changes/146-code-block-style.md)) | `#548af724` (14 %), `#f2c55c14` (8 %), `#c77dbb24` (14 %), `#2aacb814` (8 %) |
+| `code-block-1` … `code-block-4` | the tint of a code block by depth, cycling after the fourth (change [132](../plans/changes/132-code-blocks.md)); a ramp of cool grays, lighter per depth, so nesting reads as elevation without competing with syntax colors; text keeps 4.5 : 1 through depth 4 (change [154](../plans/changes/154-gray-code-blocks.md)) | `#a8adb80d` (5 %), `#a8adb816` (9 %), `#a8adb81f` (12 %), `#a8adb828` (16 %) |
 | `code-block-scope` | the dashed 2 px rule beside the cursor's block in the focused view | `#868a91` |
 | `jump-label` | a [label jump](editing-model.md#label-jump)'s label text (change [126](../plans/changes/126-label-jump.md)) | `#1e1f22` |
 | `jump-label-background` | the cell under a label | `#cf8e6d` |

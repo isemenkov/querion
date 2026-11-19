@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.6] - 2026-11-19 (untagged)
+
+### Changed
+
+- Code blocks in Dark are tinted in cool grays, each depth lighter
+  than the one around it, instead of blue, yellow, mauve and teal:
+  `code-block-1` to `code-block-4` default to `#a8adb8` at 5, 9, 12
+  and 16 %. Nesting reads as elevation and no longer competes with
+  syntax colors.
+
 ## [0.9.5] - 2026-11-19 (untagged)
 
 ### Changed
