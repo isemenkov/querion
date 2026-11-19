@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.4] - 2026-11-19 (untagged)
+
+### Added
+
+- Benchmarks of what code block boxes cost the GPU to draw and of
+  ways to draw them cheaper (`blocks_4k`, `blocks_1080p` in the
+  `typing` bench); no change to the editor.
+
 ## [0.11.3] - 2026-11-19 (untagged)
 
 ### Fixed
