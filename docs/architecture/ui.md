@@ -659,7 +659,17 @@ status text color), fold marker, icon and name inline, then the folded
 mark, the detail (status text color, fill, cut at the right) and the
 one-based line (status text color, right-aligned); a context row's
 icon and name are dim. Its count reads `[no kind <tag> · ]<matched>/
-<symbols>[…] · lsp` (or `syntax`). The outline is drawn in the
+<symbols>[…] · lsp` (or `syntax`). The git status tree's rows (change
+[161](../plans/changes/161-git-status-tree.md)) are laid out the same:
+guides, fold marker, icon and name inline, the folded mark (a header's
+file count before it, dim), a rename's old path (status text color,
+fill, cut at the left) and the change letter (right-aligned, at most
+two cells). Its icon column is an inline icon column
+(`Column::inline_icon`): the `CellStyle::File` icon is drawn with a
+space after it with icons on and counts as `INLINE_ICON` (2) cells in
+the next column's width; with icons off a folder has no `▸`, the fold
+marker standing for it, and a file nothing. A header's name is in the
+text color, a folder's in `explorer-dir`, a context row's dim. The outline is drawn in the
 centered box with its preview pane, as every picker (change
 [110](../plans/changes/110-outline-centered-picker.md); 079 docked it
 at the right without a preview). The workspace symbol rows are the
@@ -684,6 +694,17 @@ ranked kind a field filter naming no column puts `unknown column
 (cut at the right); each cell's `hits` are drawn in `picker-match`
 like matched chars, so the found range shows whatever the query.
 
+Since change [160](../plans/changes/160-file-type-icons.md) the rows
+whose cells name a file start with an icon column (`Column::icon()`,
+one `CellStyle::File(FileIcon)` cell, not matched): Files, Buffers,
+Jumps, Locations (references, definitions, …), Marks (after the
+letter), Grep and Git status (after the two letters). With `icons =
+true` the column is one cell wide (`picker::layout(…, icons)`) and
+`cell_text` draws the file type's icon ([icons](#icons)) in its
+`file-icon-*` color; with `icons = false` the cell's text is empty, so
+the column takes no room and no gap and the rows read as before. The
+Projects picker keeps its single path column.
+
 The same component draws the explorer (change
 [073](../plans/changes/073-file-explorer.md),
 [editing-model.md](editing-model.md#explorer)) while no picker is open,
@@ -699,13 +720,18 @@ with the caret while typed. In place of the rows: the key list after
 in the status text color. The hint row is `EXPLORER_HINTS`.
 
 A row's cells (change
-[113](../plans/changes/113-explorer-git-status.md)): `▸` for a
-directory in `explorer-dir`, the name, a symlink's target, the git
+[113](../plans/changes/113-explorer-git-status.md)): the entry's icon
+cell (change [160](../plans/changes/160-file-type-icons.md),
+`CellStyle::File`): with `icons = true` `cod-folder` in `explorer-dir`
+for a directory and the file type's icon in its `file-icon-*` color
+for a file, in the deep search's rows too; with `icons = false` `▸`
+for a directory in `explorer-dir` and nothing for a file. Then the
+name, a symlink's target, the git
 state (one cell, `CellStyle::Git`), `●` or `●+`, the error and
 warning counts. The git cell is the state's codicon with `icons =
 true` and its letter with `icons = false` (`cell_text` swaps it, as
 for a kind's tag); it and the name take the state's color, the name
-of a directory included (its `▸` keeps `explorer-dir`): `diff-changed`
+of a directory included (its icon keeps its color): `diff-changed`
 for changed and renamed, `diff-added` for added, the status text
 color for untracked, `diff-deleted` for deleted and conflicted. A
 column whose cells are all empty takes no room, so the git column
@@ -749,7 +775,7 @@ would compile in `assets/glyph_logo_on_light.png` instead
 
 Change [075](../plans/changes/075-nerd-font-icons.md). `Icon` in
 `glyph-ui/src/icons.rs` names each mark the UI draws: `glyph()` is its
-codicon from the bundled icon face ([render.md](render.md#fonts)),
+icon from the bundled icon face ([render.md](render.md#fonts)),
 `text()` the text mark from before icons, `show(icons)` picks one by
 `Options::icons` (`icons` in `config.toml`, default `true`).
 
@@ -761,9 +787,50 @@ codicon from the bundled icon face ([render.md](render.md#fonts)),
 | Dashboard, before each recent project | `cod-folder` U+EA83 | nothing |
 | Completion kind | VS Code's codicon per LSP `CompletionItemKind` (`Icon::for_kind`) | the two-letter tag of `completion::kind_tag` |
 | Symbol kind (change 079) | VS Code's codicon per LSP `SymbolKind` (`Icon::Symbol`; null takes `symbol_boolean` U+EA8F, `symbol_null` not being in `glyphnames.json` 3.5.1) | the two-letter tag of `symbols::kind_tag`, `??` unknown |
-| Outline fold marker, folded row | `cod-chevron_down` U+EAB4, `cod-chevron_right` U+EAB6, `cod-ellipsis` U+EA7C | `▾`, `▸`, `…` |
+| Outline and git status fold marker, folded row | `cod-chevron_down` U+EAB4, `cod-chevron_right` U+EAB6, `cod-ellipsis` U+EA7C | `▾`, `▸`, `…` |
 | Minibuffer, linked windows (change 115, `Icon::Windows`) | `cod-multiple_windows` U+EB23 before `N/M` | `[N/M]` |
+| Explorer and file picker rows (change 160, `Icon::File(FileIcon)`): directory, file of a known type, any other file | `cod-folder` U+EA83 in `explorer-dir`; the type's Seti-UI icon (`dev-rust` U+E7A8 for `Cargo.toml` and `Cargo.lock`) in its `file-icon-*` color; `cod-file` U+EA7B in `file-icon` | `▸`; nothing; nothing |
 | Explorer git state (change 113, `Icon::Git`): changed, renamed, added and untracked, deleted, conflicted | `cod-diff_modified` U+EADE, `cod-diff_renamed` U+EAE0, `cod-diff_added` U+EADC, `cod-diff_removed` U+EADF, `cod-warning` U+EA6C, in the state's color | `M`, `R`, `A` and `?`, `D`, `U` |
+
+`FileIcon::for_name(name, is_dir)` in `glyph-editor`
+(`file_icon.rs`) picks a file's type: a directory is `Folder`; a file
+goes by its last path part's exact name (`Cargo.toml`, `Cargo.lock`,
+`go.mod`, `go.sum`, `.git`, `.gitignore`, `.gitattributes`,
+`.gitmodules`, `Dockerfile`, `Containerfile`, `.dockerignore`,
+`compose.yaml`/`.yml`, `docker-compose.yaml`/`.yml`, `Makefile`,
+`makefile`, `GNUmakefile`, `.env`, `.editorconfig`), then a `LICENSE`,
+`LICENCE`, `COPYING` or `README` prefix, then its last extension in
+any case (a dotfile's name after the dot counts as one), else `File`.
+It runs per row (grep can list tens of thousands) without allocating.
+`FileIcon::color()` gives the color group (`FileColor`, one
+`file-icon-*` key each; none for the folder).
+
+| Files | Seti-UI icon | Color key |
+|---|---|---|
+| `.rs`; `Cargo.toml`, `Cargo.lock` | `seti-rust` U+E68B; `dev-rust` U+E7A8 | `file-icon-rust` |
+| `.toml`, `.ini`, `.conf`, `.cfg`, `.env`, `.editorconfig` | `seti-config` U+E615 | `file-icon-config` |
+| `.yaml`, `.yml` | `seti-yml` U+E6A8 | `file-icon-config` |
+| `.json`, `.jsonc`, `.json5` | `seti-json` U+E60B | `file-icon-json` |
+| `.md`, `.markdown`; `README*` | `seti-markdown` U+E609; `seti-info` U+E66A | `file-icon-markdown` |
+| `.sh`, `.bash`, `.zsh`, `.fish` | `seti-shell` U+E691 | `file-icon-shell` |
+| `.py` | `seti-python` U+E606 | `file-icon-python` |
+| `.js`, `.mjs`, `.cjs` | `seti-javascript` U+E60C | `file-icon-javascript` |
+| `.ts`, `.mts`, `.cts`; `.tsx`, `.jsx` | `seti-typescript` U+E628; `seti-react` U+E625 | `file-icon-typescript` |
+| `.vue` | `seti-vue` U+E6A0 | `file-icon-vue` |
+| `.html`, `.htm` | `seti-html` U+E60E | `file-icon-html` |
+| `.css`; `.scss`, `.sass` | `seti-css` U+E614; `seti-sass` U+E603 | `file-icon-css` |
+| `.c`, `.h`; `.cpp`, `.hpp`, `.cc`, `.cxx`, `.hh` | `seti-c` U+E649; `seti-cpp` U+E646 | `file-icon-c` |
+| `.go`, `go.mod`, `go.sum` | `seti-go` U+E627 | `file-icon-go` |
+| `.lua` | `seti-lua` U+E620 | `file-icon-lua` |
+| `.php` | `seti-php` U+E608 | `file-icon-php` |
+| `.git`, `.gitignore`, `.gitattributes`, `.gitmodules` | `seti-git` U+E65D | `file-icon-git` |
+| `Dockerfile`, `Containerfile`, `.dockerignore`, `*.dockerfile`, compose files | `seti-docker` U+E650 | `file-icon-docker` |
+| `Makefile`, `makefile`, `GNUmakefile`, `*.mk` | `seti-makefile` U+E673 | `file-icon-make` |
+| `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico`, `.bmp`; `.svg` | `seti-image` U+E60D; `seti-svg` U+E698 | `file-icon-image` |
+| `.zip`, `.tar`, `.gz`, `.xz`, `.zst`, `.7z`, `.bz2`, `.tgz` | `seti-zip` U+E6AA | `file-icon-archive` |
+| `.lock` other than `Cargo.lock` | `seti-lock` U+E672 | `file-icon-lock` |
+| `LICENSE*`, `LICENCE*`, `COPYING*` | `seti-license` U+E60A | `file-icon-license` |
+| anything else (`.txt`, `.log`, …) | `cod-file` U+EA7B | `file-icon` |
 
 Every icon takes one cell (the text system scales the icon face to the
 cell width), so the gutter's sign cell and the char-counted widths of
@@ -881,7 +948,9 @@ log's lane colors and badge fills (`git_lanes`, `git_head`,
 (`code_blocks`, `code_block_scope`, change 132), the label jump's
 label text, cell, preview and pairs (`jump_label`,
 `jump_label_background`, `jump_label_preview`, `jump_target`, change
-126), and
+126), the file type icons by color group (`file_icons`, indexed by
+`FileColor`, `Theme::file_icon`, change
+[160](../plans/changes/160-file-type-icons.md)), and
 `syntax`, highlight
 names to `SyntaxStyle { color, bold, italic }` (change
 [149](../plans/changes/149-theme-font-styles.md)).

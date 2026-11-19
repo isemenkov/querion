@@ -296,23 +296,58 @@ changes` and opens nothing. Only the newest read's answer
   untracked (`?`) entries in pieces split anywhere; ignored ones (`!`)
   are skipped; `# branch.oid (initial)` tells a repository without
   commits.
-- **Rows**: the index letter, the work tree letter (`M`, `T`, `A`,
-  `D`, `R`, `C`, `U`, `?`, empty for none) and the path relative to the
-  root, a rename as `old → new`; `A` and `?` in `diff-added`, `M`, `R`,
-  `T`, `C` in `diff-changed`, `D` and `U` in `diff-deleted`, an
-  untracked `??` dim. Conflicted first, then staged (an index letter),
-  unstaged and untracked, each by path. Targets are `Target::Path`, so
-  marks and the selection follow a file whatever its letters. A file
-  removed from the index and untracked (`git rm --cached`) is one row,
-  `D?`.
-- **Open** (`ret`, `C-v`, `C-s`, as files): a file gone from the work
-  tree is not opened (`deleted in the work tree`). The views opened
-  show the file's changes (`git_diff_toggle` on),
-  once the document arrives.
-- **Stage** (`A-s`) and **unstage** (`A-u`) apply to the marked rows,
-  else the selected one; `A-a A-s` stages every row shown. The picker
-  stays open; once written the status is read again and the rows
-  replaced, the query, selection and marks kept by path. A file open
+- **Rows** (a tree since change
+  [161](../plans/changes/161-git-status-tree.md),
+  `glyph_editor::git_tree::ChangeTree` on the shared picker tree,
+  [editing-model.md](editing-model.md#pickers)): a header row per
+  non-empty group, `Conflicts`, `Staged`, `Changes`, `Untracked`
+  (`ChangeGroup`), with its file count dim, then the group's files
+  under their folders, folders before files, each by name; a folder
+  whose only child is one folder is one row (`crates/glyph-editor/src`).
+  A conflicted file is in `Conflicts` with both letters (`UU`, `AA`,
+  `DU`, …); else a file with index changes has a row in `Staged` (the
+  index letter) and one with work tree changes a row in `Changes` (the
+  work tree letter), so `MM` shows in both; an untracked file is in
+  `Untracked` (`?`), as is a file removed from the index and untracked
+  (`git rm --cached`, `D` in `Staged` and `?` in `Untracked`). A row is
+  guides, fold marker, icon (`cod-folder` for a folder, the file's type
+  icon) and name, then a rename's or copy's old path dim on its `R` /
+  `C` row, then the letter right-aligned: `A` in `diff-added`, `M`,
+  `R`, `T`, `C` in `diff-changed`, `D` in `diff-deleted`, a conflict's
+  letters in `diff-deleted`, `?` dim. Targets are `Target::Change {
+  group, path, dir }` (absolute path; a header's is the root with
+  `dir`), so the two rows of one file are told apart and marks and the
+  selection keep across reads. The first file row is selected on
+  opening.
+- **Folds**: `A-h` / `A-l` / `A-H` / `A-L` as in the outline, and
+  `ret` on a folder or header row toggles its fold (with no rows
+  marked). Folds are kept per repository root by group and folder path
+  while Glyph runs (`StatusState::folds`, kept through a project
+  switch), so the read after a stage, `space .` and the next opening
+  keep them; everything starts unfolded. A marked row folded away
+  stays marked and counted.
+- **Query**: empty, the tree with folds. Otherwise every file whose
+  path relative to the root matches (`nucleo`, smart case; `%path:`
+  words too, an unknown column matching nothing), with its folders and
+  header as dim context rows, in tree order, folds ignored; the
+  selection goes to the best match and moving skips context rows. The
+  matched chars inside the name are drawn in `picker-match`. The count
+  is matched files / file rows.
+- **Open** (`ret`, `C-v`, `C-s`, as files): the files of the marked
+  rows, else of the selected one, each once; a folder or header row
+  stands for every file under it in its group. A file gone from the
+  work tree is not opened (`deleted in the work tree`). The views
+  opened show the file's changes (`git_diff_toggle` on), once the
+  document arrives.
+- **Stage** (`A-s`) and **unstage** (`A-u`) apply to the files of the
+  marked rows, else of the selected one, each file once, a folder or
+  header row standing for its files; on either row of an `MM` file
+  they stage or unstage the file. `A-a` marks every row shown but
+  context rows, so `A-a A-s` stages every file shown. The picker stays
+  open; once written the status is read again and the tree built
+  again, the query, folds and marks kept by target and the selection on
+  its row, else on the nearest folder above it in its group, else its
+  header. A file open
   with unsaved edits stages its text (066's blob write: `ls-files -s`,
   `hash-object -w --stdin --path`, `update-index --add --cacheinfo`
   with the entry's mode, stage 2's for a conflict), so staging matches
@@ -330,16 +365,19 @@ changes` and opens nothing. Only the newest read's answer
   the open documents' bases are read again.
 - **Preview**: `Preview::Diff { root, path, old, staged }`, read on the
   preview worker as `git diff --no-color --no-ext-diff -M [--cached] --
-  <path> [<old>]`: staged when the row has index changes only, else
-  the work tree's; an untracked file previews as a file. At most
+  <path> [<old>]`: staged on a `Staged` row (with a rename's old path),
+  the work tree's on a `Conflicts` or `Changes` row; an `Untracked`
+  row previews as a file, a folder or header row has none. The preview
+  cache keeps a file and its staged and work tree diffs apart. At most
   `PREVIEW_BYTES` (`diff too large to preview`), none `no changes`.
   Drawn without line numbers, a third from the top at the first hunk:
   lines before it and `@@` lines dim, `+` lines in `diff-added`, `-`
   lines in `diff-deleted`. The cache is emptied each time the rows are
   read again.
-- **Resume and history**: `space .` reads the status again, the kept
-  rows shown until it answers, and puts back query, selection and
-  marks by path; queries are kept as `git-status`.
+- **Resume and history**: `space .` reads the status again, the tree
+  of the rows read last shown until it answers, and puts back query,
+  folds, selection and marks by target; queries are kept as
+  `git-status`.
 - **By glob**: `:git-add <glob>` and `:git-unstage <glob>` read
   `git status … -- ':(glob)<glob>'` in the root (`*` within a
   directory, `**` across) with `GIT_LITERAL_PATHSPECS=0`

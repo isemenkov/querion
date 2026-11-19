@@ -4,6 +4,43 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.2] - 2026-11-19 (untagged)
+
+### Changed
+
+- The git status picker shows the changed files as a tree per group:
+  `Conflicts`, `Staged`, `Changes` and `Untracked` header rows with
+  their counts, the files under their folders with file type icons, a
+  chain of single folders as one row (`crates/glyph-editor/src`). A
+  file with staged and unstaged changes has a row in `Staged` and one
+  in `Changes`, each with its own letter and diff preview; a rename's
+  old path shows after its name. `A-h` / `A-l` / `A-H` / `A-L` and
+  `ret` on a folder or header fold it, kept per repository while Glyph
+  runs. `A-s`, `A-u` and `ret` on a folder or header row act on every
+  file under it. A query matches the files' paths and shows their
+  folders dim.
+
+### Fixed
+
+- A tree picker (the outline, the git status picker) resumed with a
+  query no longer shows `…` after its rows came.
+
+## [0.11.1] - 2026-11-19 (untagged)
+
+### Added
+
+- File type icons with `icons = true`: the explorer shows a folder
+  icon for directories and an icon per file type (Rust, TOML, YAML,
+  JSON, Markdown, shell, Python, JavaScript, TypeScript, Go, C, git,
+  Docker, Makefile, images, archives, lock files, licenses, …) in its
+  language's color; the Files, Buffers, Grep, Jumps, Marks, Git
+  status and references / definitions pickers show the same icon
+  before each path. The colors are the new theme keys `file-icon` and
+  `file-icon-<group>` (`file-icon-rust`, `file-icon-config`, …). With
+  `icons = false` rows look as before.
+- The bundled icon face adds the Nerd Fonts Seti-UI and Devicons
+  blocks (MIT), about 400 KB more in the binary.
+
 ## [0.11.0] - 2026-11-19 (untagged)
 
 ### Changed

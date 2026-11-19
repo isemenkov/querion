@@ -1,8 +1,8 @@
 use glyph_editor::completion::kind_tag;
 use glyph_editor::symbols::kind_tag as symbol_tag;
-use glyph_editor::{GitMark, Severity};
+use glyph_editor::{FileIcon, GitMark, Severity};
 
-/// A mark the UI draws: a codicon from the bundled icon face, or with
+/// A mark the UI draws: an icon from the bundled icon face, or with
 /// icons off the text mark Glyph showed before icons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
@@ -30,6 +30,8 @@ pub enum Icon {
     Git(GitMark),
     /// Before the window number in the minibuffer of linked windows.
     Windows,
+    /// A file's type or a directory, before its name.
+    File(FileIcon),
 }
 
 impl Icon {
@@ -58,7 +60,7 @@ impl Icon {
 
     /// The text mark: `●` for a diagnostic, `[+]`, `[RO]`, the kind's
     /// two-letter tag, nothing before a project or a window number, a git
-    /// state's letter.
+    /// state's letter, `▸` for a directory and nothing for a file.
     #[must_use]
     pub const fn text(self) -> &'static str {
         match self {
@@ -73,6 +75,7 @@ impl Icon {
             Self::Fold { open: false } => "▸",
             Self::Folded => "…",
             Self::Git(mark) => mark.letter(),
+            Self::File(icon) => icon.text(),
         }
     }
 
@@ -97,6 +100,7 @@ impl Icon {
             Self::Folded => "\u{ea7c}",
             Self::Git(mark) => git_glyph(mark),
             Self::Windows => "\u{eb23}",
+            Self::File(icon) => file_glyph(icon),
             Self::Kind(kind) => match kind {
                 1 => "\u{ea93}",
                 2..=4 => "\u{ea8c}",
@@ -138,6 +142,44 @@ const fn git_glyph(mark: GitMark) -> &'static str {
     }
 }
 
+/// A file type's Seti-UI icon, `dev-rust` for Cargo's files, the
+/// codicons `folder` and `file` for a directory and any other file.
+const fn file_glyph(icon: FileIcon) -> &'static str {
+    match icon {
+        FileIcon::Folder => "\u{ea83}",
+        FileIcon::File => "\u{ea7b}",
+        FileIcon::Rust => "\u{e68b}",
+        FileIcon::Cargo => "\u{e7a8}",
+        FileIcon::Config => "\u{e615}",
+        FileIcon::Yaml => "\u{e6a8}",
+        FileIcon::Json => "\u{e60b}",
+        FileIcon::Markdown => "\u{e609}",
+        FileIcon::Readme => "\u{e66a}",
+        FileIcon::Shell => "\u{e691}",
+        FileIcon::Python => "\u{e606}",
+        FileIcon::JavaScript => "\u{e60c}",
+        FileIcon::TypeScript => "\u{e628}",
+        FileIcon::React => "\u{e625}",
+        FileIcon::Vue => "\u{e6a0}",
+        FileIcon::Html => "\u{e60e}",
+        FileIcon::Css => "\u{e614}",
+        FileIcon::Sass => "\u{e603}",
+        FileIcon::C => "\u{e649}",
+        FileIcon::Cpp => "\u{e646}",
+        FileIcon::Go => "\u{e627}",
+        FileIcon::Lua => "\u{e620}",
+        FileIcon::Php => "\u{e608}",
+        FileIcon::Git => "\u{e65d}",
+        FileIcon::Docker => "\u{e650}",
+        FileIcon::Make => "\u{e673}",
+        FileIcon::Image => "\u{e60d}",
+        FileIcon::Svg => "\u{e698}",
+        FileIcon::Archive => "\u{e6aa}",
+        FileIcon::Lock => "\u{e672}",
+        FileIcon::License => "\u{e60a}",
+    }
+}
+
 /// The codicon VS Code shows for a symbol kind; a space for an unknown
 /// one. `symbol_null` is not in `glyphnames.json` 3.5.1, so null takes
 /// `symbol_boolean`, the same codepoint.
@@ -170,7 +212,7 @@ const fn symbol_glyph(kind: u32) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use glyph_render::{ICON_FAMILY, ICONS, TextSettings, TextSystem};
+    use glyph_render::{ICON_FAMILY, TextSettings, TextSystem, is_icon};
 
     use super::*;
 
@@ -194,7 +236,53 @@ mod tests {
         ]);
         icons.extend(GIT_MARKS.map(Icon::Git));
         icons.push(Icon::Windows);
+        icons.extend(FILE_ICONS.map(Icon::File));
         icons
+    }
+
+    const FILE_ICONS: [FileIcon; 31] = [
+        FileIcon::Folder,
+        FileIcon::File,
+        FileIcon::Rust,
+        FileIcon::Cargo,
+        FileIcon::Config,
+        FileIcon::Yaml,
+        FileIcon::Json,
+        FileIcon::Markdown,
+        FileIcon::Readme,
+        FileIcon::Shell,
+        FileIcon::Python,
+        FileIcon::JavaScript,
+        FileIcon::TypeScript,
+        FileIcon::React,
+        FileIcon::Vue,
+        FileIcon::Html,
+        FileIcon::Css,
+        FileIcon::Sass,
+        FileIcon::C,
+        FileIcon::Cpp,
+        FileIcon::Go,
+        FileIcon::Lua,
+        FileIcon::Php,
+        FileIcon::Git,
+        FileIcon::Docker,
+        FileIcon::Make,
+        FileIcon::Image,
+        FileIcon::Svg,
+        FileIcon::Archive,
+        FileIcon::Lock,
+        FileIcon::License,
+    ];
+
+    #[test]
+    fn file_icons_are_a_folder_and_types_with_a_directory_mark() {
+        for icon in FILE_ICONS {
+            let text = if icon == FileIcon::Folder { "▸" } else { "" };
+            assert_eq!(Icon::File(icon).show(false), text, "{icon:?}");
+        }
+        assert_eq!(Icon::File(FileIcon::Folder).glyph(), '\u{ea83}');
+        assert_eq!(Icon::File(FileIcon::Rust).glyph(), '\u{e68b}');
+        assert_eq!(Icon::File(FileIcon::Cargo).glyph(), '\u{e7a8}');
     }
 
     const GIT_MARKS: [GitMark; 6] = [
@@ -231,10 +319,10 @@ mod tests {
     }
 
     #[test]
-    fn every_icon_is_one_char_of_the_codicon_block() {
+    fn every_icon_is_one_char_of_the_icon_face() {
         for icon in all() {
             assert_eq!(icon.show(true).chars().count(), 1, "{icon:?}");
-            assert!(ICONS.contains(&icon.glyph()), "{icon:?}");
+            assert!(is_icon(icon.glyph()), "{icon:?}");
         }
         for kind in [0, 26, 99] {
             assert_eq!(Icon::for_kind(kind).glyph(), ' ');
@@ -282,32 +370,37 @@ mod tests {
 
     #[test]
     fn every_icon_shapes_from_the_icon_face_in_one_cell() {
-        let mut text = TextSystem::bundled_only(TextSettings {
-            family: "JetBrains Mono".to_owned(),
-            font_size: 14.0,
-            line_height: 20.0,
-            tab_width: 4,
-            ligatures: true,
-        });
-        let cell = text.cell_width();
-        for icon in all() {
-            text.shape_visible([(0, icon.show(true))]);
-            let glyphs: Vec<_> = text.visible_line(0).map_or_default(|line| {
-                line.glyphs()
-                    .map(|g| (g.glyph_id, g.w, g.font_id))
-                    .collect()
+        for font_size in [12.0, 14.0, 18.0] {
+            let mut text = TextSystem::bundled_only(TextSettings {
+                family: "JetBrains Mono".to_owned(),
+                font_size,
+                line_height: font_size * 1.4,
+                tab_width: 4,
+                ligatures: true,
             });
-            assert_eq!(glyphs.len(), 1, "{icon:?}");
-            let (id, width, font) = glyphs[0];
-            assert_ne!(id, 0, "{icon:?}");
-            assert!((width - cell).abs() < 1e-3, "{icon:?} is {width} wide");
-            let face = text.font_system().db().face(font);
-            assert_eq!(
-                face.and_then(|face| face.families.first())
-                    .map(|(name, _)| name.as_str()),
-                Some(ICON_FAMILY),
-                "{icon:?}"
-            );
+            let cell = text.cell_width();
+            for icon in all() {
+                text.shape_visible([(0, icon.show(true))]);
+                let glyphs: Vec<_> = text.visible_line(0).map_or_default(|line| {
+                    line.glyphs()
+                        .map(|g| (g.glyph_id, g.w, g.font_id))
+                        .collect()
+                });
+                assert_eq!(glyphs.len(), 1, "{icon:?}");
+                let (id, width, font) = glyphs[0];
+                assert_ne!(id, 0, "{icon:?}");
+                assert!(
+                    (width - cell).abs() < 1e-3,
+                    "{icon:?} is {width} wide at {font_size}"
+                );
+                let face = text.font_system().db().face(font);
+                assert_eq!(
+                    face.and_then(|face| face.families.first())
+                        .map(|(name, _)| name.as_str()),
+                    Some(ICON_FAMILY),
+                    "{icon:?}"
+                );
+            }
         }
     }
 }

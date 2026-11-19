@@ -26,11 +26,21 @@ const BUNDLED_FONTS: [&[u8]; 4] = [
     include_bytes!("../fonts/JetBrainsMono-Italic.ttf"),
     include_bytes!("../fonts/JetBrainsMono-BoldItalic.ttf"),
 ];
-const ICON_FONT: &[u8] = include_bytes!("../fonts/SymbolsNerdFontMono-Codicons.ttf");
+const ICON_FONT: &[u8] = include_bytes!("../fonts/SymbolsNerdFontMono-Icons.ttf");
 /// The family of the bundled icon face.
 pub const ICON_FAMILY: &str = "Symbols Nerd Font Mono";
-/// The codicon block of the bundled icon face.
-pub const ICONS: std::ops::RangeInclusive<char> = '\u{ea60}'..='\u{ec84}';
+/// The blocks of the bundled icon face: Seti-UI, Devicons, codicons.
+pub const ICONS: [std::ops::RangeInclusive<char>; 3] = [
+    '\u{e5fa}'..='\u{e6bb}',
+    '\u{e700}'..='\u{e958}',
+    '\u{ea60}'..='\u{ec84}',
+];
+
+/// Whether `c` lies in a block of the bundled icon face.
+#[must_use]
+pub fn is_icon(c: char) -> bool {
+    ICONS.iter().any(|block| block.contains(&c))
+}
 const PROBE_ICON: &str = "\u{ea87}";
 const BUNDLED_LOCALE: &str = "en-US";
 const LIGATURE_FEATURES: [FeatureTag; 3] = [
@@ -485,7 +495,7 @@ fn shape_line(
     }
     if let Some(size) = look.icon_size {
         let metrics = Metrics::new(size, look.settings.line_height);
-        for (at, c) in text.char_indices().filter(|(_, c)| ICONS.contains(c)) {
+        for (at, c) in text.char_indices().filter(|&(_, c)| is_icon(c)) {
             let color = colors
                 .iter()
                 .find(|span| span.bytes.contains(&at))
@@ -1097,7 +1107,10 @@ mod tests {
 
     fn assert_icons_from_the_icon_face(text: &mut TextSystem) {
         let cell = text.cell_width();
-        for icon in ['\u{ea60}', '\u{ea87}', '\u{ec84}'] {
+        for icon in [
+            '\u{e5fa}', '\u{e68b}', '\u{e6bb}', '\u{e700}', '\u{e7a8}', '\u{e958}', '\u{ea60}',
+            '\u{ea87}', '\u{ec84}',
+        ] {
             let faces = faces_of(text, &icon.to_string());
             assert_eq!(faces.len(), 1, "{icon:?}");
             let (id, width, family) = &faces[0];

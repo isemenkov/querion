@@ -301,10 +301,11 @@ impl Picker {
                 let geometry = Self::geometry_for(editor, area, frame);
                 let offset = usize::from(explorer.filter().is_some());
                 let line = 2 + offset + shown;
-                let x = shaped
-                    .get(line)?
-                    .carets()
-                    .x(edit_prefix(explorer, geometry.room) + edit.cursor);
+                let x = shaped.get(line)?.carets().x(edit_prefix(
+                    explorer,
+                    geometry.room,
+                    frame.options.icons,
+                ) + edit.cursor);
                 #[allow(clippy::cast_precision_loss)]
                 let y = geometry.list.y + (offset + shown) as f32 * frame.line_height;
                 return Some(Rect::new(
@@ -866,7 +867,7 @@ fn list_lines(shown: Shown<'_>, rows: usize, room: usize, frame: &Frame<'_>, lin
             Shown::Explorer(explorer) => (&EXPLORER_COLUMNS[..], explorer.widths(), true),
         };
         let room = room.saturating_sub(if marks { MARK.chars().count() } else { 0 });
-        let widths = layout(columns, widths, room);
+        let widths = layout(columns, widths, room, frame.options.icons);
         for d in shown.scroll()..shown.scroll() + rows {
             let edit = match shown {
                 Shown::Explorer(explorer) => explorer.edit_row(),
@@ -916,7 +917,7 @@ fn struck(
     let columns = picker.kind().columns();
     let marks = picker.kind().marks();
     let room = room.saturating_sub(if marks { MARK.chars().count() } else { 0 });
-    let widths = layout(columns, picker.widths(), room);
+    let widths = layout(columns, picker.widths(), room, frame.options.icons);
     let mut out = Vec::new();
     for n in 0..rows {
         let at = picker.scroll() + n;
@@ -941,9 +942,9 @@ fn struck(
 
 /// The chars before the name in an edited row: the mark cells, the icon
 /// column and the gap.
-fn edit_prefix(explorer: &Explorer, room: usize) -> usize {
+fn edit_prefix(explorer: &Explorer, room: usize, icons: bool) -> usize {
     let room = room.saturating_sub(MARK.chars().count());
-    let widths = layout(&EXPLORER_COLUMNS, explorer.widths(), room);
+    let widths = layout(&EXPLORER_COLUMNS, explorer.widths(), room, icons);
     let icon = widths.first().copied().unwrap_or(0).max(1);
     MARK.chars().count() + icon + GAP.chars().count()
 }
@@ -958,14 +959,19 @@ fn edit_text(
     frame: &Frame<'_>,
 ) -> (String, Vec<ColorSpan>) {
     let icon_width = widths.first().copied().unwrap_or(0).max(1);
-    let icon = if edit.inserted {
-        "+".to_owned()
-    } else {
-        explorer
-            .row(edit.row)
-            .and_then(|(item, _)| item.cells.first())
-            .map_or_else(String::new, |cell| cell.text.to_string())
-    };
+    let entry = explorer
+        .row(edit.row)
+        .and_then(|(item, _)| item.cells.first())
+        .filter(|_| !edit.inserted);
+    let (icon, icon_color) = entry.map_or_else(
+        || ("+".to_owned(), Some(frame.theme.status_foreground)),
+        |cell| {
+            (
+                cell_text(cell, frame.options.icons).into_owned(),
+                style_color(cell.style, frame),
+            )
+        },
+    );
     let mut text = UNMARKED.to_owned();
     let icon_start = text.len();
     text.push_str(&icon);
@@ -983,14 +989,9 @@ fn edit_text(
             face: Face::Regular,
         });
     } else {
-        let icon_color = if edit.inserted {
-            frame.theme.status_foreground
-        } else {
-            frame.theme.explorer_dir
-        };
         spans.push(ColorSpan {
             bytes: icon_start..icon_end,
-            color: icon_color,
+            color: icon_color.unwrap_or(frame.theme.explorer_dir),
             face: Face::Regular,
         });
         if name_start < text.len() {
@@ -1033,12 +1034,15 @@ fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
         CellStyle::Changed => Some(frame.theme.diff_changed),
         CellStyle::Deleted => Some(frame.theme.diff_deleted),
         CellStyle::Git(mark) => style_color(mark.name_style(), frame),
+        CellStyle::File(icon) => Some(icon.color().map_or(frame.theme.explorer_dir, |color| {
+            frame.theme.file_icon(color)
+        })),
     }
 }
 
-/// A cell's text as drawn: a kind's tag, a fold marker, a folded mark
-/// or a git state's letter as its icon when `icons`, the rest of the
-/// text kept.
+/// A cell's text as drawn: a kind's tag, a fold marker, a folded mark,
+/// a git state's letter or a file's mark as its icon when `icons`, the
+/// rest of the text kept.
 fn cell_text(cell: &Cell, icons: bool) -> Cow<'_, str> {
     let swap = |icon: Icon, skip: usize| {
         let rest: String = cell.text.chars().skip(skip).collect();
@@ -1048,6 +1052,7 @@ fn cell_text(cell: &Cell, icons: bool) -> Cow<'_, str> {
         CellStyle::Kind { kind, .. } if icons => swap(Icon::Symbol(kind), 2),
         CellStyle::Fold { open } if icons => swap(Icon::Fold { open }, 1),
         CellStyle::Git(mark) if icons => swap(Icon::Git(mark), 1),
+        CellStyle::File(icon) if icons => Cow::Borrowed(Icon::File(icon).show(true)),
         CellStyle::Folded if icons => {
             Cow::Owned(cell.text.replace('…', &Icon::Folded.glyph().to_string()))
         }
@@ -1087,7 +1092,8 @@ fn styled(cell: &Cell, n: usize, indices: &[CellChar], frame: &Frame<'_>, out: &
 /// A row as drawn: the mark cells, then each shown column's text cut and
 /// padded to its width with the gap between, trailing spaces cut. An
 /// inline column's text goes before the next column's, cut and padded
-/// with it; a right-aligned column is padded before its text. Matched
+/// with it, an inline file icon with a space after it when icons are on;
+/// a right-aligned column is padded before its text. Matched
 /// chars in `picker-match`.
 fn row_text(
     item: &Item,
@@ -1114,6 +1120,9 @@ fn row_text(
         let cell = item.cells.get(n).unwrap_or(&empty);
         if column.inline {
             styled(cell, n, indices, frame, &mut lead);
+            if column.icon && frame.options.icons && matches!(cell.style, CellStyle::File(_)) {
+                lead.push((' ', None, false));
+            }
             continue;
         }
         if width == 0 {
@@ -1226,7 +1235,7 @@ pub(crate) fn cut_right(text: &str, cells: usize) -> (String, usize) {
 
 #[cfg(test)]
 mod tests {
-    use glyph_editor::{PickerKind, Target};
+    use glyph_editor::{FileColor, FileIcon, PickerKind, Target};
 
     use super::*;
     use crate::theme::Theme;
@@ -1310,7 +1319,7 @@ mod tests {
             document: Editor::new().focused_view().document(),
         };
         let columns = kind.columns();
-        let widths = layout(columns, &[0, 0, 0, 0, 14, 13, 3], room);
+        let widths = layout(columns, &[0, 0, 0, 0, 14, 13, 3], room, true);
         let indices = [CellChar { cell: 3, index: 1 }];
         row_text(item, &indices, &widths, columns, false, false, &frame)
     }
@@ -1402,11 +1411,10 @@ mod tests {
             (GitMark::Deleted, "D", '\u{eadf}', theme.diff_deleted),
             (GitMark::Conflict, "U", '\u{ea6c}', theme.diff_deleted),
         ];
-        let widths = layout(&EXPLORER_COLUMNS, &[1, 3, 0, 1, 0, 0, 0], 20);
         for (mark, letter, glyph, color) in cases {
             let item = Item::new(
                 [
-                    Cell::styled("▸", CellStyle::Dir),
+                    Cell::icon(FileIcon::Folder),
                     Cell::new("src", mark.name_style(), true),
                     Cell::styled("", CellStyle::Dim),
                     Cell::styled(letter, CellStyle::Git(mark)),
@@ -1419,6 +1427,7 @@ mod tests {
             let mut lengths = Vec::new();
             for (icons, last) in [(false, letter.chars().next()), (true, Some(glyph))] {
                 let frame = frame(&theme, icons);
+                let widths = layout(&EXPLORER_COLUMNS, &[1, 3, 0, 1, 0, 0, 0], 20, icons);
                 let row = row_text(&item, &[], &widths, &EXPLORER_COLUMNS, false, false, &frame);
                 assert_eq!(row.text.chars().last(), last, "{mark:?}");
                 let color_at = |byte: usize| {
@@ -1436,6 +1445,151 @@ mod tests {
             }
             assert_eq!(lengths[0], lengths[1], "{mark:?}");
         }
+    }
+
+    fn explorer_row(icon: FileIcon, name: &str) -> Item {
+        Item::new(
+            [
+                Cell::icon(icon),
+                Cell::new(name, CellStyle::Normal, true),
+                Cell::styled("", CellStyle::Dim),
+                Cell::styled("", CellStyle::Normal),
+                Cell::styled("", CellStyle::Normal),
+                Cell::styled("", CellStyle::Normal),
+                Cell::styled("", CellStyle::Normal),
+            ],
+            Target::Path(std::path::PathBuf::from("/w").join(name)),
+        )
+    }
+
+    #[test]
+    fn explorer_rows_draw_type_icons_in_their_colors() {
+        let mut theme = Theme::default();
+        let rows = [
+            explorer_row(FileIcon::Folder, "src"),
+            explorer_row(FileIcon::Rust, "main.rs"),
+        ];
+        let draw = |theme: &Theme, icons: bool| {
+            let frame = frame(theme, icons);
+            let widths = layout(&EXPLORER_COLUMNS, &[1, 7, 0, 0, 0, 0, 0], 20, icons);
+            rows.iter()
+                .map(|item| row_text(item, &[], &widths, &EXPLORER_COLUMNS, false, false, &frame))
+                .collect::<Vec<_>>()
+        };
+        let shown = draw(&theme, true);
+        assert_eq!(shown[0].text, "\u{ea83}  src");
+        assert_eq!(shown[1].text, "\u{e68b}  main.rs");
+        assert_eq!(shown[0].spans[0].color, theme.explorer_dir);
+        assert_eq!(shown[1].spans[0].color, theme.file_icon(FileColor::Rust));
+        assert_eq!(shown[1].spans[0].bytes, 0..3);
+        let plain = draw(&theme, false);
+        assert_eq!(plain[0].text, "▸  src");
+        assert_eq!(plain[1].text, "   main.rs");
+        theme.file_icons[FileColor::Rust.index()] = Rgba::rgb(1, 2, 3);
+        assert_eq!(draw(&theme, true)[1].spans[0].color, Rgba::rgb(1, 2, 3));
+    }
+
+    #[test]
+    fn status_tree_rows_draw_the_icon_inline_and_the_letter_last() {
+        let theme = Theme::default();
+        let columns = PickerKind::GitStatus {
+            root: std::path::PathBuf::from("/w"),
+        }
+        .columns();
+        let target = Target::Path(std::path::PathBuf::from("/w/src"));
+        let folder = Item::new(
+            [
+                Cell::styled("├╴", CellStyle::Dim),
+                Cell::styled("▾ ", CellStyle::Fold { open: true }),
+                Cell::styled("", CellStyle::File(FileIcon::Folder)),
+                Cell::styled("src", CellStyle::Dir),
+                Cell::styled("", CellStyle::Normal),
+                Cell::styled("", CellStyle::Normal),
+                Cell::styled("", CellStyle::Normal),
+            ],
+            target.clone(),
+        );
+        let file = Item::new(
+            [
+                Cell::styled("│ └╴", CellStyle::Dim),
+                Cell::styled("  ", CellStyle::Normal),
+                Cell::styled("", CellStyle::File(FileIcon::Rust)),
+                Cell::styled("b.rs", CellStyle::Normal),
+                Cell::styled("", CellStyle::Normal),
+                Cell::styled("old.rs", CellStyle::Dim),
+                Cell::styled("M", CellStyle::Changed),
+            ],
+            target,
+        );
+        let draw = |item: &Item, icons: bool| {
+            let frame = frame(&theme, icons);
+            let widths = layout(columns, &[0, 0, 0, 0, 12, 6, 1], 23, icons);
+            row_text(item, &[], &widths, columns, true, false, &frame)
+        };
+        let open = Icon::Fold { open: true }.glyph();
+        assert_eq!(draw(&folder, true).text, format!("  ├╴{open} \u{ea83} src"));
+        assert_eq!(draw(&file, true).text, "  │ └╴  \u{e68b} b.rs  old.rs  M");
+        assert_eq!(draw(&folder, false).text, "  ├╴▾ src");
+        assert_eq!(draw(&file, false).text, "  │ └╴  b.rs    old.rs  M");
+        let shown = draw(&file, true);
+        let color_at = |byte: usize| {
+            shown
+                .spans
+                .iter()
+                .find(|span| span.bytes.contains(&byte))
+                .map(|span| span.color)
+        };
+        let icon = shown.text.find('\u{e68b}').unwrap_or_default();
+        let letter = shown.text.rfind('M').unwrap_or_default();
+        assert_eq!(color_at(icon), Some(theme.file_icon(FileColor::Rust)));
+        assert_eq!(color_at(letter), Some(theme.diff_changed));
+        let folder = draw(&folder, true);
+        let at = folder.text.find('\u{ea83}').unwrap_or_default();
+        assert!(
+            folder
+                .spans
+                .iter()
+                .any(|span| span.bytes.contains(&at) && span.color == theme.explorer_dir)
+        );
+    }
+
+    #[test]
+    fn file_rows_take_an_icon_column_only_with_icons() {
+        let theme = Theme::default();
+        let columns = PickerKind::Files {
+            root: std::path::PathBuf::from("/w"),
+        }
+        .columns();
+        let item = Item::new(
+            [Cell::file_icon("src/lib.rs"), Cell::matched("src/lib.rs")],
+            Target::Path(std::path::PathBuf::from("/w/src/lib.rs")),
+        );
+        let lib = [
+            CellChar { cell: 1, index: 4 },
+            CellChar { cell: 1, index: 5 },
+        ];
+        let draw = |icons: bool| {
+            let frame = frame(&theme, icons);
+            let widths = layout(columns, &[0, 10], 30, icons);
+            row_text(&item, &lib, &widths, columns, false, false, &frame)
+        };
+        let shown = draw(true);
+        assert_eq!(shown.text, "\u{e68b}  src/lib.rs");
+        let color_at = |row: &RowText, byte: usize| {
+            row.spans
+                .iter()
+                .find(|span| span.bytes.contains(&byte))
+                .map(|span| span.color)
+        };
+        assert_eq!(color_at(&shown, 0), Some(theme.file_icon(FileColor::Rust)));
+        let at = shown.text.find("li").unwrap_or_default();
+        assert_eq!(color_at(&shown, at), Some(theme.picker_match));
+        assert_eq!(color_at(&shown, at + 1), Some(theme.picker_match));
+        assert_ne!(color_at(&shown, at + 2), Some(theme.picker_match));
+        let plain = draw(false);
+        assert_eq!(plain.text, "src/lib.rs");
+        assert_eq!(color_at(&plain, 4), Some(theme.picker_match));
+        assert_eq!(color_at(&plain, 3), None);
     }
 
     #[test]

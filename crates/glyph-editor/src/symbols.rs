@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use glyph_core::{RopeSlice, Selection};
 use glyph_syntax::SyntaxSymbol;
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
-use nucleo_matcher::{Config, Matcher, Utf32Str};
+use nucleo_matcher::{Config, Matcher};
 
 use crate::command::{Command, Context, Scope};
 use crate::document::DocumentId;
@@ -20,6 +20,7 @@ use crate::error::EditorError;
 use crate::jump::{Spot, Where};
 use crate::mode::Mode;
 use crate::navigate::Location;
+use crate::picker::tree::{FOLDED, Folds, NAME_CELL, Node, Tree, haystack};
 use crate::picker::{Cell, CellChar, CellStyle, Item, Items, Picker, PickerId, PickerKind, Target};
 use crate::request::Request;
 
@@ -162,25 +163,6 @@ pub(crate) struct Symbol {
     pub(crate) selection: (usize, usize),
     /// Zero-based, of the selection's start.
     pub(crate) line: usize,
-    pub(crate) parent: Option<usize>,
-    pub(crate) depth: usize,
-    /// One past its last descendant.
-    pub(crate) end: usize,
-}
-
-impl Symbol {
-    pub(crate) const fn has_children(&self, at: usize) -> bool {
-        self.end > at + 1
-    }
-}
-
-/// A row shown: its symbol, whether it is only there as the ancestor
-/// of a match, and the chars of its name the query matched.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Shown {
-    symbol: usize,
-    context: bool,
-    indices: Vec<CellChar>,
 }
 
 /// The outline of one document: its symbols, the folds, and the rows
@@ -191,30 +173,12 @@ pub struct Outline {
     /// The document's version the symbols are for.
     pub(crate) version: u64,
     symbols: Vec<Symbol>,
+    tree: Tree,
     source: Option<SymbolSource>,
     /// The name paths of the folded symbols.
     folds: BTreeSet<Vec<String>>,
-    folded: Vec<bool>,
-    rows: Vec<Shown>,
-    matched: usize,
     unknown: Option<String>,
-    /// The row of the best scored match, while the query is not empty.
-    best: Option<usize>,
-    searching: bool,
 }
-
-/// The cells of the name column: guides, fold marker, icon and name
-/// drawn inline before the folded mark.
-pub(crate) const NAME_CELL: usize = 3;
-
-const LAST: &str = "└╴";
-const MIDDLE: &str = "├╴";
-const THROUGH: &str = "│ ";
-const PAST: &str = "  ";
-const OPEN: &str = "▾ ";
-const CLOSED: &str = "▸ ";
-const LEAF: &str = "  ";
-const FOLDED: &str = " …";
 
 impl Outline {
     /// No symbols yet, `folds` folded once they land.
@@ -224,14 +188,10 @@ impl Outline {
             document,
             version: 0,
             symbols: Vec::new(),
+            tree: Tree::default(),
             source: None,
             folds,
-            folded: Vec::new(),
-            rows: Vec::new(),
-            matched: 0,
             unknown: None,
-            best: None,
-            searching: false,
         }
     }
 
@@ -255,13 +215,17 @@ impl Outline {
     /// The symbols the query matched; every symbol while it is empty.
     #[must_use]
     pub const fn matched(&self) -> usize {
-        self.matched
+        self.tree.matched()
     }
 
     /// The tag of an `@` word that names no kind.
     #[must_use]
     pub fn unknown_kind(&self) -> Option<&str> {
         self.unknown.as_deref()
+    }
+
+    pub(crate) const fn tree(&self) -> &Tree {
+        &self.tree
     }
 
     #[cfg(test)]
@@ -283,17 +247,19 @@ impl Outline {
         version: u64,
     ) {
         let mut symbols = Vec::new();
-        flatten(nodes, None, 0, text, &mut symbols);
+        let mut tree = Vec::new();
+        flatten(nodes, None, 0, text, &mut symbols, &mut tree);
         self.symbols = symbols;
+        self.tree.set_nodes(tree);
         self.source = Some(source);
         self.version = version;
-        self.folded = if self.folds.is_empty() {
-            vec![false; self.symbols.len()]
-        } else {
-            (0..self.symbols.len())
-                .map(|n| self.symbols[n].has_children(n) && self.folds.contains(&self.path(n)))
-                .collect()
-        };
+        if !self.folds.is_empty() {
+            for n in 0..self.symbols.len() {
+                if self.tree.has_children(n) && self.folds.contains(&self.path(n)) {
+                    self.tree.set_folded(n, true);
+                }
+            }
+        }
     }
 
     /// The names from the root down to symbol `n`.
@@ -302,7 +268,7 @@ impl Outline {
         let mut at = Some(n);
         while let Some(symbol) = at.and_then(|n| self.symbols.get(n)) {
             path.push(symbol.name.clone());
-            at = symbol.parent;
+            at = at.and_then(|n| self.tree.parent(n));
         }
         path.reverse();
         path
@@ -313,15 +279,16 @@ impl Outline {
         let mut at: Option<usize> = None;
         for name in path {
             let range = match at {
-                Some(n) => n + 1..self.symbols[n].end,
+                Some(n) => n + 1..self.tree.node(n)?.end,
                 None => 0..self.symbols.len(),
             };
-            let depth = at.map_or(0, |n| self.symbols[n].depth + 1);
-            at = Some(
-                range
-                    .into_iter()
-                    .find(|&m| self.symbols[m].depth == depth && self.symbols[m].name == *name)?,
-            );
+            let depth = at
+                .and_then(|n| self.tree.node(n))
+                .map_or(0, |node| node.depth + 1);
+            at = Some(range.into_iter().find(|&m| {
+                self.tree.node(m).is_some_and(|node| node.depth == depth)
+                    && self.symbols[m].name == *name
+            })?);
         }
         at
     }
@@ -329,12 +296,13 @@ impl Outline {
     /// The innermost symbol whose range holds `pos`; else the last one
     /// starting before it; `None` before the first.
     pub(crate) fn at(&self, pos: usize) -> Option<usize> {
+        let depth = |n: usize| self.tree.node(n).map_or(0, |node| node.depth);
         let holding = (0..self.symbols.len())
             .filter(|&n| {
                 let (start, end) = self.symbols[n].range;
                 start <= pos && pos < end.max(start + 1)
             })
-            .max_by_key(|&n| self.symbols[n].depth);
+            .max_by_key(|&n| depth(n));
         holding.or_else(|| {
             (0..self.symbols.len())
                 .rev()
@@ -344,69 +312,11 @@ impl Outline {
 
     /// Unfolds every ancestor of symbol `n`.
     pub(crate) fn reveal(&mut self, n: usize) {
-        let mut at = self.symbols.get(n).and_then(|symbol| symbol.parent);
+        let mut at = self.tree.parent(n);
         while let Some(up) = at {
             self.set_fold(up, false);
-            at = self.symbols[up].parent;
+            at = self.tree.parent(up);
         }
-    }
-
-    fn set_fold(&mut self, n: usize, folded: bool) {
-        if self.folded.get(n) == Some(&folded) {
-            return;
-        }
-        let path = self.path(n);
-        if folded {
-            self.folds.insert(path);
-        } else {
-            self.folds.remove(&path);
-        }
-        if let Some(slot) = self.folded.get_mut(n) {
-            *slot = folded;
-        }
-    }
-
-    /// Folds symbol `n`, or its parent for a leaf; the symbol now on the
-    /// folded row. Nothing while searching.
-    pub(crate) fn fold(&mut self, n: usize) -> Option<usize> {
-        if self.searching {
-            return None;
-        }
-        let symbol = self.symbols.get(n)?;
-        let target = if symbol.has_children(n) {
-            n
-        } else {
-            symbol.parent?
-        };
-        self.set_fold(target, true);
-        Some(target)
-    }
-
-    pub(crate) fn unfold(&mut self, n: usize) {
-        if !self.searching && self.symbols.get(n).is_some() {
-            self.set_fold(n, false);
-        }
-    }
-
-    /// Folds every symbol with children, or unfolds every one.
-    pub(crate) fn fold_all(&mut self, folded: bool) {
-        if self.searching {
-            return;
-        }
-        for n in 0..self.symbols.len() {
-            if self.symbols[n].has_children(n) {
-                self.set_fold(n, folded);
-            } else if !folded {
-                self.set_fold(n, false);
-            }
-        }
-        if !folded {
-            self.folds.clear();
-        }
-    }
-
-    pub(crate) const fn searching(&self) -> bool {
-        self.searching
     }
 
     /// The rows for `query`: with an empty query the tree, folds
@@ -416,163 +326,79 @@ impl Outline {
     pub fn refresh(&mut self, query: &str) {
         let parsed = Query::parse(query);
         self.unknown.clone_from(&parsed.unknown);
-        self.best = None;
-        self.searching = !parsed.empty;
-        self.rows.clear();
         if parsed.empty {
-            let mut n = 0;
-            while n < self.symbols.len() {
-                self.rows.push(Shown {
-                    symbol: n,
-                    context: false,
-                    indices: Vec::new(),
-                });
-                n = if self.folded.get(n) == Some(&true) {
-                    self.symbols[n].end
-                } else {
-                    n + 1
-                };
-            }
-            self.matched = self.symbols.len();
+            self.tree.show_all();
             return;
         }
         let pattern = (!parsed.text.is_empty())
             .then(|| Pattern::parse(&parsed.text, CaseMatching::Smart, Normalization::Smart));
         let mut matcher = Matcher::new(Config::DEFAULT);
         let mut chars = Vec::new();
-        let mut scores: Vec<Option<u32>> = vec![None; self.symbols.len()];
-        for (n, symbol) in self.symbols.iter().enumerate() {
-            if !parsed.keeps(symbol.kind) {
-                continue;
-            }
-            scores[n] = match &pattern {
-                None => Some(0),
-                Some(pattern) => pattern.score(haystack(&symbol.name, &mut chars), &mut matcher),
-            };
-        }
-        let mut shown = vec![false; self.symbols.len()];
-        for n in (0..self.symbols.len()).rev() {
-            if scores[n].is_some() || shown[n] {
-                shown[n] = true;
-                if let Some(up) = self.symbols[n].parent {
-                    shown[up] = true;
+        let scores: Vec<Option<u32>> = self
+            .symbols
+            .iter()
+            .map(|symbol| {
+                if !parsed.keeps(symbol.kind) {
+                    return None;
                 }
-            }
-        }
-        let mut best: Option<(u32, usize)> = None;
+                match &pattern {
+                    None => Some(0),
+                    Some(pattern) => {
+                        pattern.score(haystack(&symbol.name, &mut chars), &mut matcher)
+                    }
+                }
+            })
+            .collect();
+        let symbols = &self.symbols;
         let mut indices = Vec::new();
-        for n in (0..self.symbols.len()).filter(|&n| shown[n]) {
-            let mut cells = Vec::new();
-            if let (Some(score), Some(pattern)) = (scores[n], &pattern) {
-                indices.clear();
-                pattern.indices(
-                    haystack(&self.symbols[n].name, &mut chars),
-                    &mut matcher,
-                    &mut indices,
-                );
-                indices.sort_unstable();
-                indices.dedup();
-                cells = indices
-                    .iter()
-                    .map(|&index| CellChar {
-                        cell: NAME_CELL,
-                        index: index as usize,
-                    })
-                    .collect();
-                if best.is_none_or(|(kept, _)| score > kept) {
-                    best = Some((score, self.rows.len()));
-                }
-            } else if scores[n].is_some() && best.is_none() {
-                best = Some((0, self.rows.len()));
-            }
-            self.rows.push(Shown {
-                symbol: n,
-                context: scores[n].is_none(),
-                indices: cells,
-            });
-        }
-        self.matched = scores.iter().filter(|score| score.is_some()).count();
-        self.best = best.map(|(_, row)| row);
+        self.tree.show_matches(&scores, |n| {
+            let Some(pattern) = &pattern else {
+                return Vec::new();
+            };
+            indices.clear();
+            pattern.indices(
+                haystack(&symbols[n].name, &mut chars),
+                &mut matcher,
+                &mut indices,
+            );
+            indices.sort_unstable();
+            indices.dedup();
+            indices
+                .iter()
+                .map(|&index| CellChar {
+                    cell: NAME_CELL,
+                    index: index as usize,
+                })
+                .collect()
+        });
     }
 
-    /// The row of the best scored match while searching.
-    pub(crate) const fn best(&self) -> Option<usize> {
-        self.best
-    }
-
+    #[cfg(test)]
     pub(crate) fn row_symbol(&self, row: usize) -> Option<usize> {
-        self.rows.get(row).map(|shown| shown.symbol)
+        self.tree.row_node(row)
     }
 
-    pub(crate) fn row_of(&self, symbol: usize) -> Option<usize> {
-        self.rows.iter().position(|shown| shown.symbol == symbol)
-    }
-
+    #[cfg(test)]
     /// Whether row `row` is only an ancestor of a match.
     pub(crate) fn is_context(&self, row: usize) -> bool {
-        self.rows.get(row).is_some_and(|shown| shown.context)
-    }
-
-    pub(crate) fn indices(&self, row: usize) -> &[CellChar] {
-        self.rows
-            .get(row)
-            .map_or(&[], |shown| shown.indices.as_slice())
-    }
-
-    /// The row of `symbol`, else of its nearest shown ancestor.
-    pub(crate) fn row_near(&self, symbol: usize) -> Option<usize> {
-        let mut at = Some(symbol);
-        while let Some(n) = at {
-            if let Some(row) = self.row_of(n) {
-                return Some(row);
-            }
-            at = self.symbols.get(n).and_then(|symbol| symbol.parent);
-        }
-        None
+        self.tree.is_context(row)
     }
 
     /// The rows as picker items: guides, fold marker, icon and name
     /// drawn inline, then the folded mark, the detail and the line.
     #[must_use]
     pub fn items(&self) -> Vec<Item> {
-        let mut last_child = vec![false; self.rows.len()];
-        let mut seen = vec![false; self.symbols.len() + 1];
-        for (row, shown) in self.rows.iter().enumerate().rev() {
-            let parent = self.symbols[shown.symbol].parent.map_or(0, |up| up + 1);
-            if !seen[parent] {
-                seen[parent] = true;
-                last_child[row] = true;
-            }
-        }
-        let mut lasts: Vec<bool> = Vec::new();
-        let mut items = Vec::with_capacity(self.rows.len());
-        for (row, shown) in self.rows.iter().enumerate() {
-            let n = shown.symbol;
-            let symbol = &self.symbols[n];
-            lasts.truncate(symbol.depth);
-            let mut guides = String::new();
-            if symbol.depth > 0 {
-                for &last in lasts.iter().skip(1) {
-                    guides.push_str(if last { PAST } else { THROUGH });
-                }
-                guides.push_str(if last_child[row] { LAST } else { MIDDLE });
-            }
-            lasts.push(last_child[row]);
-            let shown_kids = self
-                .rows
-                .get(row + 1)
-                .is_some_and(|next| self.symbols[next.symbol].parent == Some(n));
-            let folded = !self.searching && self.folded.get(n) == Some(&true);
-            let fold = if shown_kids {
-                Cell::styled(OPEN, CellStyle::Fold { open: true })
-            } else if folded && symbol.has_children(n) {
-                Cell::styled(CLOSED, CellStyle::Fold { open: false })
-            } else {
-                Cell::styled(LEAF, CellStyle::Normal)
+        let leads = self.tree.leads();
+        let mut items = Vec::with_capacity(leads.len());
+        for (row, lead) in leads.into_iter().enumerate() {
+            let Some(n) = self.tree.row_node(row) else {
+                continue;
             };
+            let symbol = &self.symbols[n];
+            let context = self.tree.is_context(row);
             let mut tag = kind_tag(symbol.kind).to_owned();
             tag.push(' ');
-            let name_style = if shown.context {
+            let name_style = if context {
                 CellStyle::Dim
             } else if symbol.deprecated {
                 CellStyle::Struck
@@ -580,17 +406,17 @@ impl Outline {
                 CellStyle::Normal
             };
             let cells = [
-                Cell::styled(guides, CellStyle::Dim),
-                fold,
+                lead.guides,
+                lead.fold,
                 Cell::styled(
                     tag,
                     CellStyle::Kind {
                         kind: symbol.kind,
-                        dim: shown.context,
+                        dim: context,
                     },
                 ),
-                Cell::new(symbol.name.as_str(), name_style, !shown.context),
-                if folded && symbol.has_children(n) {
+                Cell::new(symbol.name.as_str(), name_style, !context),
+                if lead.folded {
                     Cell::styled(FOLDED, CellStyle::Folded)
                 } else {
                     Cell::styled("", CellStyle::Normal)
@@ -616,13 +442,26 @@ impl Outline {
     }
 }
 
-fn haystack<'a>(name: &'a str, chars: &'a mut Vec<char>) -> Utf32Str<'a> {
-    if name.is_ascii() {
-        return Utf32Str::Ascii(name.as_bytes());
+impl Folds for Outline {
+    fn tree(&self) -> &Tree {
+        &self.tree
     }
-    chars.clear();
-    chars.extend(name.chars());
-    Utf32Str::Unicode(chars)
+
+    fn set_fold(&mut self, n: usize, folded: bool) {
+        if !self.tree.set_folded(n, folded) {
+            return;
+        }
+        let path = self.path(n);
+        if folded {
+            self.folds.insert(path);
+        } else {
+            self.folds.remove(&path);
+        }
+    }
+
+    fn forget_folds(&mut self) {
+        self.folds.clear();
+    }
 }
 
 fn flatten(
@@ -631,6 +470,7 @@ fn flatten(
     depth: usize,
     text: RopeSlice<'_>,
     out: &mut Vec<Symbol>,
+    tree: &mut Vec<Node>,
 ) {
     let len = text.len_chars();
     for node in nodes {
@@ -645,12 +485,14 @@ fn flatten(
             range,
             selection,
             line: text.char_to_line(selection.0),
+        });
+        tree.push(Node {
             parent,
             depth,
             end: at + 1,
         });
-        flatten(node.children, Some(at), depth + 1, text, out);
-        out[at].end = out.len();
+        flatten(node.children, Some(at), depth + 1, text, out, tree);
+        tree[at].end = out.len();
     }
 }
 
@@ -1602,7 +1444,7 @@ mod tests {
             let shown: Vec<usize> = (0..picker.len()).filter_map(|row| outline.row_symbol(row)).collect();
             prop_assert!(shown.windows(2).all(|pair| pair[0] < pair[1]));
             for &n in &shown {
-                if let Some(up) = outline.symbol(n).and_then(|symbol| symbol.parent) {
+                if let Some(up) = outline.tree().parent(n) {
                     prop_assert!(shown.contains(&up));
                 }
             }

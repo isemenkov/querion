@@ -506,26 +506,35 @@ What the fonts did (dev image, JetBrains Mono 14 px):
   regular weight (no synthetic bold). A bold face wider than the
   regular one would break the cell grid; common coding fonts keep one
   advance, and nothing enforces it.
-- Icon face (change [075](../plans/changes/075-nerd-font-icons.md)):
-  the codicon block U+EA60–U+EC84 (`cod-add` to `cod-new_session`,
-  540 glyphs) of `SymbolsNerdFontMono-Regular.ttf` from the Nerd Fonts
-  v3.5.1 `NerdFontsSymbolsOnly.tar.xz` (archive SHA-256
-  `01172f37…23a69996`, font `fe471e53…0df0e749`), cut by
-  `docker/icons-subset.sh` with `pyftsubset` (fonttools 4.60.1, in a
-  throwaway `python:3.13-slim` container) into
-  `crates/glyph-render/fonts/SymbolsNerdFontMono-Codicons.ttf`
-  (SHA-256 `7c244e2a…5c2e748c`, 154 752 bytes), compiled in with
-  `include_bytes!` and loaded after JetBrains Mono by both
-  constructors. Family `Symbols Nerd Font Mono` (`ICON_FAMILY`), block
-  `ICONS`. The script downloads the pinned archive and the Codicons
-  license, checks both hashes, and writes the font and the licenses;
-  rerun it to regenerate. The whole block is kept so later changes
-  (git signs, explorer) pick icons without a new cut. Licenses beside
-  it: `NerdFonts-LICENSE`, the archive's own `LICENSE` file (MIT,
-  Ryan L McIntyre), and `Codicons-LICENSE`, CC BY 4.0 from
-  `microsoft/vscode-codicons` v0.0.45 (SHA-256 `af5e0308…92aec665`).
-  Attribution: icons are Codicons by Microsoft Corporation, CC BY 4.0,
-  through Nerd Fonts; cut to the codicon block, otherwise unchanged.
+- Icon face (change [075](../plans/changes/075-nerd-font-icons.md),
+  file type blocks since change
+  [160](../plans/changes/160-file-type-icons.md)): three blocks of
+  `SymbolsNerdFontMono-Regular.ttf` from the Nerd Fonts v3.5.1
+  `NerdFontsSymbolsOnly.tar.xz` (archive SHA-256 `01172f37…23a69996`,
+  font `fe471e53…0df0e749`): Seti-UI and Nerd Fonts' custom icons
+  U+E5FA–U+E6BB (194 codepoints), Devicons U+E700–U+E958 (601) and
+  codicons U+EA60–U+EC84 (`cod-add` to `cod-new_session`, 540 glyphs).
+  `docker/icons-subset.sh` cuts them with `pyftsubset` (fonttools
+  4.60.1, in a throwaway `python:3.13-slim` container) into
+  `crates/glyph-render/fonts/SymbolsNerdFontMono-Icons.ttf` (SHA-256
+  `aba02fcf…31ea4c1bc2`, 550 648 bytes; the codicon block alone was
+  154 752, the Seti block adds about 63 KB and Devicons about 330 KB),
+  compiled in with `include_bytes!` and loaded after JetBrains Mono by
+  both constructors. Family `Symbols Nerd Font Mono` (`ICON_FAMILY`),
+  blocks `ICONS` (`is_icon(c)`). The script downloads the pinned
+  archive and the three icon set licenses, checks every hash, and
+  writes the font and the licenses; rerun it to regenerate. Whole
+  blocks are kept so later changes pick icons without a new cut.
+  Licenses beside it: `NerdFonts-LICENSE`, the archive's own `LICENSE`
+  file (MIT, Ryan L McIntyre); `Codicons-LICENSE`, CC BY 4.0 from
+  `microsoft/vscode-codicons` v0.0.45 (SHA-256 `af5e0308…92aec665`);
+  `SetiUI-LICENSE`, MIT from `jesseweed/seti-ui` `LICENSE.md` at
+  commit `2d6c5e68` (SHA-256 `d4d2d888…64575b88`); `Devicons-LICENSE`,
+  MIT from `vorillaz/devicons` `LICENSE` at commit `ed0c5672`
+  (SHA-256 `508a77d2…5c8874d1`). Attribution: icons are Codicons by
+  Microsoft Corporation, CC BY 4.0, Seti-UI icons by Jesse Weed, MIT,
+  and Devicons from `vorillaz/devicons`, MIT, through Nerd Fonts; cut to
+  the three blocks, otherwise unchanged.
 - `IconFallback` (change 075): a `cosmic-text` `Fallback` that returns
   the platform lists with `Symbols Nerd Font Mono` first in
   `common_fallback`. `cosmic-text` 0.19.0 tries the `font-family`
@@ -540,7 +549,7 @@ What the fonts did (dev image, JetBrains Mono 14 px):
   its glyphs are 1 em square (2048 units), 1.67 cells of JetBrains
   Mono. On every settings change `TextSystem` shapes `cod-error` and
   compares its advance with `cell_width`; when they differ, chars in
-  `ICONS` are shaped in their own `Attrs::metrics` span at
+  the `ICONS` blocks are shaped in their own `Attrs::metrics` span at
   `font-size × cell / advance`, so each icon is exactly one cell in
   any family (8.4 px at 14 px JetBrains Mono), keeping its span's
   color. A Nerd Font Mono family whose icons already are one cell is
@@ -549,7 +558,10 @@ What the fonts did (dev image, JetBrains Mono 14 px):
 - Startup (change 075, dev image, release, 313 system faces):
   `TextSystem::new` took 20–23 ms with the icon face against 45–62 ms
   for the constructor before it, six runs each: building the font
-  database a second time does not slow startup.
+  database a second time does not slow startup. With the three-block
+  face (change 160, same setup) it took
+  13.5–22.5 ms against 13.3–17.6 ms with the codicon face alone, six
+  runs each: a few ms to parse the larger face.
 - `TextSystem::cell_width()` (change 015): the advance of `0` in the
   family in use at the current size, measured on every settings
   change. The editor pane uses it for a block cursor on a line break

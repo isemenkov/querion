@@ -1711,19 +1711,28 @@ do nothing.
   (`diff-deleted`), and since change 079 `Kind { kind, dim }` (a symbol
   kind's icon or tag), `Fold { open }`, `Folded` and `Struck`, and
   since change 113 `Git(GitMark)` (an explorer entry's git icon or
-  letter) ([ui.md](ui.md#picker)). Since change 082 a cell also has `hits`,
+  letter), and since change
+  [160](../plans/changes/160-file-type-icons.md) `File(FileIcon)` (a
+  file's type icon or a directory's folder with icons on, its text
+  `▸` for a directory and empty for a file with icons off;
+  `Cell::file_icon(name)`, `Cell::icon(icon)`) ([ui.md](ui.md#picker)). Since change 082 a cell also has `hits`,
   char ranges drawn in `picker-match` whatever the query (grep's
   matched range), empty for every other kind. Each kind has fixed columns (`PickerKind::columns()`, `Column
-  { max, cut, fill, align, inline, name }`, `name` since change 082 for
-  field filters, below; an `inline` column's cell counts
+  { max, cut, fill, align, inline, icon, name }`, `name` since change
+  082 for field filters, below; `icon` since change 160 for the
+  `File` cell's column (`Column::icon()`); an `inline` column's cell counts
   in the next column's width and is drawn just before it, `align`
   `Right` pads before the text); the picker keeps the widest cell of each column
   cut to its `max`, raised as items arrive, so drawing costs nothing per
-  item. `picker::layout(columns, widths, room)` gives each column's
-  cells in a row: empty columns are not shown, the others keep their
+  item. `picker::layout(columns, widths, room, icons)` gives each
+  column's cells in a row: an icon column is one cell with `icons` and
+  as wide as its texts without; empty columns are not shown, the others keep their
   width with two spaces between, a column without `max` (a path)
   shrinks when they do not fit, the `fill` column takes the rest and
-  is not shown without room. Rows per kind: files and projects one
+  is not shown without room. Since change 160 the rows naming a file
+  start with an icon column (not matched): files, buffers, jumps,
+  locations and grep first, marks after the letter, changed files
+  after the two letters. Rows per kind: files and projects one
   path (cut left); buffers the name (cut left), `[+]` when modified,
   `E<n>` and `W<n>` counts of its error and warning diagnostics (at
   opening, empty when none); commands name (at most 32), keys (`Dim`, at
@@ -1861,9 +1870,17 @@ do nothing.
   `syntax_symbols_result(seq, symbols)`) are taken when their seq is
   the one asked last, the outline is still open and the document's
   version is the one asked on. The picker holds an `Outline` (the
-  symbols flattened in document order with parent, depth and subtree
-  end; folds by name path; the rows shown); its items are those rows,
-  built again on every query or fold change. Until the symbols land the
+  symbols; folds by name path) on the shared picker tree
+  (`picker::tree::Tree`, since change
+  [161](../plans/changes/161-git-status-tree.md): nodes flattened in
+  order with parent, depth and subtree end, which are folded, the rows
+  shown for a query with context rows and the best match, the guides
+  and fold markers; the `Folds` trait folds by the owner's keys); its
+  items are those rows, built again on every query or fold change. The
+  git status picker's tree ([git.md](git.md#status-picker)) is the
+  other user, so both fold, search and skip context rows alike; the
+  picker keeps a tree's marks by target, those folded away or not
+  matched kept and counted. Until the symbols land the
   count has `…` (`walking`). The selection starts on the innermost
   symbol whose range holds the cursor, else the last one starting
   before it, else the first row, its ancestors unfolded.
@@ -2155,7 +2172,7 @@ do nothing.
 | `tab` / `S-tab` | **Breaking** (change 081): mark and move down / up; move only in kinds without marks |
 | `A-a` | Mark every row shown, or unmark them all |
 | `A-p` | Preview on / off for the run |
-| `A-h` `A-l`, `A-H` `A-L` | Outline only: fold / unfold the selected symbol, fold / unfold all |
+| `A-h` `A-l`, `A-H` `A-L` | Outline and git status: fold / unfold the selected row, fold / unfold all |
 | `A-r` `A-c` `A-w`, `A-f` | Grep only: regex, case sensitive, whole word on / off; freeze / search again |
 | `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview by a line, by its height |
 | `C-up` / `C-down` | Older / newer query of the kind's history |
@@ -2191,8 +2208,10 @@ being a picker kind.
 - Rows: `Request::ListDir` answers with `DirEntry`s (name, kind, a
   symlink's target), directories first, each group in natural order
   (`natural_cmp`: digit runs as numbers, `a2` before `a10`, case
-  folded). Cells `EXPLORER_COLUMNS`: `▸` on a directory
-  (`CellStyle::Dir`), the name (directories in `explorer-dir`), `→
+  folded). Cells `EXPLORER_COLUMNS`: the entry's icon cell
+  (`CellStyle::File(FileIcon::for_name(name, is_dir))`, change 160:
+  folder or file type icon with icons, `▸` on a directory and nothing
+  on a file without; the deep search's rows too), the name (directories in `explorer-dir`), `→
   target` dimmed for a symlink, the git state, `●` open or `●+`
   modified, `E<n>` `W<n>` diagnostics. On a directory the marks are
   rolled up from the open documents below it, computed once per

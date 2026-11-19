@@ -464,7 +464,7 @@ impl Editor {
 
     /// The place `<name>:<line>:<column>` and the line's text, one-based,
     /// or `<name>:<line>` when only the line is known.
-    pub(crate) fn location_cells(&self, location: &Location) -> [Cell; 2] {
+    pub(crate) fn location_cells(&self, location: &Location) -> [Cell; 3] {
         let name = self.relative(&location.path);
         let (place, text) = match &location.text {
             Some(text) => (
@@ -473,7 +473,11 @@ impl Editor {
             ),
             None => (format!("{name}:{}", location.line + 1), String::new()),
         };
-        [Cell::matched(place), Cell::new(text, CellStyle::Dim, true)]
+        [
+            Cell::file_icon(&name),
+            Cell::matched(place),
+            Cell::new(text, CellStyle::Dim, true),
+        ]
     }
 
     /// The spot a location jumps to: in its document while it is open,

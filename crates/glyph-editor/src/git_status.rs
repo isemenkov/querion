@@ -1,6 +1,6 @@
-//! The git status picker: the repository's changed files, opened,
-//! staged and unstaged from it, and the `:` commands that stage or
-//! unstage the changed files a glob matches.
+//! The git status picker: the repository's changed files as a tree per
+//! group, opened, staged and unstaged from it, and the `:` commands that
+//! stage or unstage the changed files a glob matches.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -12,7 +12,8 @@ use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::git::Repo;
 use crate::git_diff::file_bytes;
-use crate::picker::{Cell, CellStyle, Item, Items, PickerId, PickerKind, Preview, Target};
+use crate::git_tree::{ChangeFile, ChangeGroup, ChangeTree, change_files};
+use crate::picker::{Picker, PickerId, PickerKind, Preview, Target};
 use crate::request::{Place, Request};
 use crate::typed::Line;
 
@@ -80,46 +81,19 @@ pub(crate) struct StatusState {
     /// Files opened from the picker whose view shows their changes once
     /// they arrive.
     show_changes: BTreeSet<PathBuf>,
+    /// The picker's folds of each repository root, while Glyph runs.
+    folds: BTreeMap<PathBuf, BTreeSet<(ChangeGroup, PathBuf)>>,
 }
 
 impl StatusState {
-    /// Emptied for another project; the sequence goes on, so a late
-    /// answer for this one matches nothing.
+    /// Emptied for another project but the folds; the sequence goes on,
+    /// so a late answer for this one matches nothing.
     pub(crate) fn leave(&mut self) {
         *self = Self {
             seq: self.seq,
+            folds: std::mem::take(&mut self.folds),
             ..Self::default()
         };
-    }
-}
-
-/// The order of a row's group: conflicted, staged, unstaged, untracked.
-fn group(entry: &StatusEntry) -> u8 {
-    match (entry.kind, entry.index) {
-        (EntryKind::Conflicted, _) => 0,
-        (EntryKind::Untracked, _) => 3,
-        (_, Some(_)) => 1,
-        (_, None) => 2,
-    }
-}
-
-fn letter_cell(letter: Option<char>, untracked: bool) -> Cell {
-    let style = match letter {
-        _ if untracked => CellStyle::Dim,
-        Some('A' | '?') => CellStyle::Added,
-        Some('M' | 'R' | 'T' | 'C') => CellStyle::Changed,
-        Some('D' | 'U') => CellStyle::Deleted,
-        _ => CellStyle::Normal,
-    };
-    Cell::styled(letter.map_or_default(String::from), style)
-}
-
-/// The path shown: relative to the root, a rename as `old → new`.
-fn shown_path(entry: &StatusEntry) -> String {
-    let new = entry.path.to_string_lossy();
-    match &entry.old {
-        Some(old) => format!("{} → {new}", old.to_string_lossy()),
-        None => new.into_owned(),
     }
 }
 
@@ -154,24 +128,6 @@ fn by_path(root: &Path, status: Status) -> BTreeMap<PathBuf, StatusEntry> {
     entries
 }
 
-fn items(entries: &BTreeMap<PathBuf, StatusEntry>) -> Items {
-    let mut rows: Vec<(&PathBuf, &StatusEntry)> = entries.iter().collect();
-    rows.sort_by(|(_, x), (_, y)| (group(x), &x.path).cmp(&(group(y), &y.path)));
-    rows.into_iter()
-        .map(|(path, entry)| {
-            let untracked = entry.kind == EntryKind::Untracked;
-            Item::new(
-                [
-                    letter_cell(entry.index, untracked),
-                    letter_cell(entry.worktree, untracked),
-                    Cell::matched(shown_path(entry)),
-                ],
-                Target::Path(path.clone()),
-            )
-        })
-        .collect()
-}
-
 impl Editor {
     fn ask_status(&mut self, at: StatusAt, glob: Option<String>, purpose: StatusFor) {
         self.git_status.seq += 1;
@@ -204,18 +160,44 @@ impl Editor {
         self.ask_status(at, None, StatusFor::Picker(picker));
     }
 
-    /// Opens the status picker again with `items` until the status is
-    /// read anew.
-    pub(crate) fn resume_git_status(&mut self, root: &Path, items: Items) -> Option<PickerId> {
-        let kind = PickerKind::GitStatus {
-            root: root.to_path_buf(),
-        };
-        let id = self.open_picker(kind, items, true)?;
-        if let Some(picker) = &mut self.window.picker {
-            picker.replace_on_next_chunk();
+    /// Opens the status picker again with the rows read last for `root`
+    /// until the status is read anew.
+    pub(crate) fn resume_git_status(&mut self, root: &Path) -> Option<PickerId> {
+        let id = self.open_status_picker(root)?;
+        let kept = self
+            .git_status
+            .rows
+            .as_ref()
+            .filter(|rows| rows.repo.root == root)
+            .map(|rows| change_files(rows.entries.values()));
+        if let (Some(files), Some(picker)) = (kept, &mut self.window.picker) {
+            picker.change_changes(|changes| {
+                changes.set_files(&files);
+                None
+            });
         }
         self.refresh_git_status(id, root);
         Some(id)
+    }
+
+    /// Opens an empty status picker of `root` with its folds.
+    fn open_status_picker(&mut self, root: &Path) -> Option<PickerId> {
+        let folds = self.git_status.folds.get(root).cloned().unwrap_or_default();
+        let changes = ChangeTree::new(root.to_path_buf(), folds);
+        let kind = PickerKind::GitStatus {
+            root: root.to_path_buf(),
+        };
+        self.open_picker_with(|id| Picker::with_changes(id, kind, changes))
+    }
+
+    /// What closing a picker does for the status picker: its folds are
+    /// kept for its root.
+    pub(crate) fn close_status(&mut self, picker: &Picker) {
+        if let Some(changes) = picker.changes() {
+            self.git_status
+                .folds
+                .insert(changes.root().to_path_buf(), changes.folds().clone());
+        }
     }
 
     /// The answer to `Request::GitStatus` `seq`: the repository and its
@@ -264,19 +246,28 @@ impl Editor {
                 }
                 let root = repo.root.clone();
                 self.set_status_rows(repo, status);
-                let items = self.status_items();
-                self.open_picker(PickerKind::GitStatus { root }, items, false);
+                let files = self.status_files();
+                if self.open_status_picker(&root).is_some()
+                    && let Some(picker) = &mut self.window.picker
+                {
+                    picker.change_changes(|changes| {
+                        changes.set_files(&files);
+                        changes.first_file()
+                    });
+                    picker.stop_walking();
+                }
             }
             StatusFor::Picker(_) => {
                 self.set_status_rows(repo, status);
-                let items = self.status_items();
+                let files = self.status_files();
                 self.forget_previews();
                 if let Some(picker) = &mut self.window.picker {
-                    if picker.walking() {
-                        picker.append(items.iter().cloned().collect(), true);
-                    } else {
-                        picker.replace_items(items);
-                    }
+                    let selected = picker.target().cloned();
+                    picker.change_changes(|changes| {
+                        changes.set_files(&files);
+                        selected.and_then(|target| changes.node_near(&target))
+                    });
+                    picker.stop_walking();
                 }
             }
         }
@@ -302,61 +293,91 @@ impl Editor {
         });
     }
 
-    fn status_items(&self) -> Items {
+    fn status_files(&self) -> Vec<ChangeFile> {
         self.git_status
             .rows
             .as_ref()
-            .map_or_default(|rows| items(&rows.entries))
+            .map_or_default(|rows| change_files(rows.entries.values()))
+    }
+
+    /// The absolute paths of the files the status rows `targets` stand
+    /// for, each once, in order: a folder or header row stands for every
+    /// file under it in its group.
+    fn status_paths(&self, targets: &[Target]) -> Vec<PathBuf> {
+        let Some(changes) = self.window.picker.as_ref().and_then(Picker::changes) else {
+            return Vec::new();
+        };
+        let mut seen = BTreeSet::new();
+        targets
+            .iter()
+            .flat_map(|target| changes.files_of(target))
+            .map(|(_, path)| path)
+            .filter(|path| seen.insert(path.clone()))
+            .collect()
     }
 
     fn status_entry(&self, path: &Path) -> Option<&StatusEntry> {
         self.git_status.rows.as_ref()?.entries.get(path)
     }
 
-    /// The preview of a status row: its diff, the file for an untracked
-    /// one.
+    /// The preview of a status file row: its staged diff in `Staged`, its
+    /// work tree diff in `Conflicts` and `Changes`, the file in
+    /// `Untracked`. None for a folder or header.
     pub(crate) fn status_preview(&self, root: &Path, target: &Target) -> Option<Preview> {
-        let Target::Path(path) = target else {
+        let Target::Change {
+            group,
+            path,
+            dir: false,
+        } = target
+        else {
             return None;
         };
         let entry = self.status_entry(path)?;
-        if entry.kind == EntryKind::Untracked {
-            return self.preview_of(target);
+        let staged = *group == ChangeGroup::Staged;
+        if *group == ChangeGroup::Untracked {
+            return self.preview_of(&Target::Path(path.clone()));
         }
         Some(Preview::Diff {
             root: root.to_path_buf(),
             path: path.clone(),
-            old: entry.old.as_ref().map(|old| root.join(old)),
-            staged: entry.index.is_some() && entry.worktree.is_none(),
+            old: entry
+                .old
+                .as_ref()
+                .filter(|_| staged)
+                .map(|old| root.join(old)),
+            staged,
         })
     }
 
-    /// Opens the status rows `targets` at `place`, the one selected
-    /// first, others as tabs; a file deleted in the work tree is not
-    /// opened. The views show the files' changes.
+    /// Opens the files of the status rows `targets` at `place`, the
+    /// selected row's first, others as tabs; a file deleted in the work
+    /// tree is not opened. The views show the files' changes.
     ///
     /// # Errors
     ///
     /// `NoRoom` for a split.
     pub(crate) fn open_status_rows(
         &mut self,
-        targets: Vec<Target>,
+        targets: &[Target],
         selected: Option<Target>,
         place: Place,
     ) -> Result<(), EditorError> {
-        let (gone, targets): (Vec<Target>, Vec<Target>) =
-            targets.into_iter().partition(|target| match target {
-                Target::Path(path) => self.status_entry(path).is_some_and(deleted),
-                _ => true,
-            });
+        let first = selected.map_or_default(|target| self.status_paths(&[target]));
+        let (gone, paths): (Vec<PathBuf>, Vec<PathBuf>) = self
+            .status_paths(targets)
+            .into_iter()
+            .partition(|path| self.status_entry(path).is_some_and(deleted));
+        let targets: Vec<Target> = paths.into_iter().map(Target::Path).collect();
         if targets.is_empty() {
             if !gone.is_empty() {
                 self.set_message("deleted in the work tree");
             }
             return Ok(());
         }
-        let first = selected
-            .filter(|target| targets.contains(target))
+        let first = first
+            .into_iter()
+            .map(Target::Path)
+            .find(|target| targets.contains(target))
             .unwrap_or_else(|| targets[0].clone());
         self.close_picker();
         if let Place::Split { axis, .. } = place {
@@ -409,17 +430,15 @@ impl Editor {
         true
     }
 
-    /// Stages, or unstages, the status rows `targets`.
+    /// Stages, or unstages, the files of the status rows `targets`.
     pub(crate) fn stage_rows(&mut self, targets: &[Target], unstage: bool) {
+        let paths = self.status_paths(targets);
         let Some(rows) = &self.git_status.rows else {
             return;
         };
-        let entries: Vec<StatusEntry> = targets
+        let entries: Vec<StatusEntry> = paths
             .iter()
-            .filter_map(|target| match target {
-                Target::Path(path) => rows.entries.get(path).cloned(),
-                _ => None,
-            })
+            .filter_map(|path| rows.entries.get(path).cloned())
             .collect();
         let (repo, head) = (rows.repo.clone(), rows.head);
         self.write_stage(&repo, head, &entries, unstage, None);
@@ -573,62 +592,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_go_conflicted_staged_unstaged_untracked_each_by_path() {
-        let status = Status {
-            head: true,
-            entries: vec![
-                entry(EntryKind::Untracked, Some('?'), Some('?'), "a-new"),
-                entry(EntryKind::Changed, None, Some('M'), "b"),
-                entry(EntryKind::Changed, Some('M'), Some('M'), "c"),
-                entry(EntryKind::Conflicted, Some('U'), Some('U'), "d"),
-                entry(EntryKind::Changed, Some('A'), None, "a"),
-                entry(EntryKind::Changed, None, Some('D'), "a-gone"),
-            ],
-        };
-        let items = items(&by_path(Path::new("/r"), status));
-        let labels: Vec<String> = items.iter().map(Item::label).collect();
-        assert_eq!(
-            labels,
-            [
-                "U  U  d",
-                "A  a",
-                "M  M  c",
-                "D  a-gone",
-                "M  b",
-                "?  ?  a-new"
-            ]
-        );
-        let styles: Vec<(CellStyle, CellStyle)> = items
-            .iter()
-            .map(|item| (item.cells[0].style, item.cells[1].style))
-            .collect();
-        assert_eq!(
-            styles,
-            [
-                (CellStyle::Deleted, CellStyle::Deleted),
-                (CellStyle::Added, CellStyle::Normal),
-                (CellStyle::Changed, CellStyle::Changed),
-                (CellStyle::Normal, CellStyle::Deleted),
-                (CellStyle::Normal, CellStyle::Changed),
-                (CellStyle::Dim, CellStyle::Dim),
-            ]
-        );
-        assert!(
-            items
-                .iter()
-                .all(|item| !item.cells[0].matched && item.cells[2].matched)
-        );
-        assert_eq!(
-            items.get(0).map(|item| &item.target),
-            Some(&Target::Path(PathBuf::from("/r/d")))
-        );
-    }
-
-    #[test]
-    fn a_rename_shows_both_paths_and_an_index_removal_joins_its_untracked_file() {
-        let mut renamed = entry(EntryKind::Renamed, Some('R'), None, "new");
-        renamed.old = Some(PathBuf::from("old"));
-        assert_eq!(shown_path(&renamed), "old → new");
+    fn an_index_removal_joins_its_untracked_file() {
         let status = Status {
             head: true,
             entries: vec![

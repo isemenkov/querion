@@ -574,6 +574,7 @@ mod tests {
                 Item::new(
                     [
                         Cell::styled(*letter, CellStyle::Mark),
+                        Cell::file_icon(place),
                         Cell::matched(*place),
                         Cell::new(*text, CellStyle::Dim, true),
                     ],
@@ -590,12 +591,12 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(
             rows[0].indices,
-            [at(1, 2), at(1, 3), at(2, 0), at(2, 1), at(2, 2)]
+            [at(2, 2), at(2, 3), at(3, 0), at(3, 1), at(3, 2)]
         );
         let rows = rank(&items, "a", &PickerKind::Marks, RANK_CAP);
         assert_eq!(rows.total, 0);
         let rows = rank(&items, "fn", &PickerKind::Marks, RANK_CAP).rows;
-        assert_eq!(rows[0].indices, [at(2, 0), at(2, 1)]);
+        assert_eq!(rows[0].indices, [at(3, 0), at(3, 1)]);
     }
 
     #[test]
@@ -606,7 +607,7 @@ mod tests {
             .collect::<Vec<_>>()[0];
         assert_eq!(
             cell_chars(item, &[0, 1, 2, 3, 4, 5]),
-            [at(1, 0), at(1, 1), at(2, 0), at(2, 1)]
+            [at(2, 0), at(2, 1), at(3, 0), at(3, 1)]
         );
         assert_eq!(cell_chars(item, &[9]), []);
     }
@@ -812,7 +813,7 @@ mod tests {
         assert_eq!(found.total, 1);
         assert_eq!(
             found.rows[0].indices,
-            [at(1, 0), at(1, 1), at(1, 2), at(2, 0), at(2, 1), at(2, 2)]
+            [at(2, 0), at(2, 1), at(2, 2), at(3, 0), at(3, 1), at(3, 2)]
         );
         let letter = rank(&items, "%letter:b", &PickerKind::Marks, RANK_CAP);
         assert_eq!(

@@ -157,7 +157,7 @@ fn rows_come_as_found_then_sorted_by_path_and_line() {
     assert!(!picker(&editor).is_stale());
     assert_eq!(picker(&editor).note(), Some("3 in 2 files"));
     let (item, _) = picker(&editor).row(1).unwrap_or_else(|| panic!("no row"));
-    assert_eq!(item.cells[2].hits.to_vec(), vec![8..12]);
+    assert_eq!(item.cells[3].hits.to_vec(), vec![8..12]);
 }
 
 #[test]

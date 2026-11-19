@@ -536,6 +536,31 @@ pub struct Colors {
     pub jump_label_background: Color,
     pub jump_label_preview: Color,
     pub jump_target: Color,
+    /// File type icons in the explorer and the file pickers: any other
+    /// file, then one color per group of file types.
+    pub file_icon: Color,
+    pub file_icon_rust: Color,
+    pub file_icon_config: Color,
+    pub file_icon_json: Color,
+    pub file_icon_markdown: Color,
+    pub file_icon_shell: Color,
+    pub file_icon_python: Color,
+    pub file_icon_javascript: Color,
+    pub file_icon_typescript: Color,
+    pub file_icon_vue: Color,
+    pub file_icon_html: Color,
+    pub file_icon_css: Color,
+    pub file_icon_c: Color,
+    pub file_icon_go: Color,
+    pub file_icon_lua: Color,
+    pub file_icon_php: Color,
+    pub file_icon_git: Color,
+    pub file_icon_docker: Color,
+    pub file_icon_make: Color,
+    pub file_icon_image: Color,
+    pub file_icon_archive: Color,
+    pub file_icon_lock: Color,
+    pub file_icon_license: Color,
 }
 
 impl Default for Colors {
@@ -606,6 +631,29 @@ impl Default for Colors {
             jump_label_background: Color::rgb(0xcf, 0x8e, 0x6d),
             jump_label_preview: Color::rgb(0x86, 0x8a, 0x91),
             jump_target: Color::rgba(0xcf, 0x8e, 0x6d, 0x33),
+            file_icon: Color::rgb(0x9d, 0xa0, 0xa8),
+            file_icon_rust: Color::rgb(0xde, 0xa5, 0x84),
+            file_icon_config: Color::rgb(0x8c, 0x9b, 0xb0),
+            file_icon_json: Color::rgb(0xcb, 0xcb, 0x41),
+            file_icon_markdown: Color::rgb(0x51, 0x9a, 0xba),
+            file_icon_shell: Color::rgb(0x89, 0xe0, 0x51),
+            file_icon_python: Color::rgb(0xff, 0xbc, 0x03),
+            file_icon_javascript: Color::rgb(0xcb, 0xcb, 0x41),
+            file_icon_typescript: Color::rgb(0x51, 0x9a, 0xba),
+            file_icon_vue: Color::rgb(0x8d, 0xc1, 0x49),
+            file_icon_html: Color::rgb(0xe4, 0x4d, 0x26),
+            file_icon_css: Color::rgb(0x42, 0xa5, 0xf5),
+            file_icon_c: Color::rgb(0x59, 0x9e, 0xff),
+            file_icon_go: Color::rgb(0x00, 0xad, 0xd8),
+            file_icon_lua: Color::rgb(0x51, 0xa0, 0xcf),
+            file_icon_php: Color::rgb(0xa0, 0x74, 0xc4),
+            file_icon_git: Color::rgb(0xf1, 0x4c, 0x28),
+            file_icon_docker: Color::rgb(0x45, 0x8e, 0xe6),
+            file_icon_make: Color::rgb(0x6d, 0x80, 0x86),
+            file_icon_image: Color::rgb(0xa0, 0x74, 0xc4),
+            file_icon_archive: Color::rgb(0xec, 0xa5, 0x17),
+            file_icon_lock: Color::rgb(0xbb, 0xbb, 0xbb),
+            file_icon_license: Color::rgb(0xd0, 0xbf, 0x41),
         }
     }
 }
@@ -813,10 +861,34 @@ pub struct UserColors {
     pub jump_label_background: Option<Color>,
     pub jump_label_preview: Option<Color>,
     pub jump_target: Option<Color>,
+    pub file_icon: Option<Color>,
+    pub file_icon_rust: Option<Color>,
+    pub file_icon_config: Option<Color>,
+    pub file_icon_json: Option<Color>,
+    pub file_icon_markdown: Option<Color>,
+    pub file_icon_shell: Option<Color>,
+    pub file_icon_python: Option<Color>,
+    pub file_icon_javascript: Option<Color>,
+    pub file_icon_typescript: Option<Color>,
+    pub file_icon_vue: Option<Color>,
+    pub file_icon_html: Option<Color>,
+    pub file_icon_css: Option<Color>,
+    pub file_icon_c: Option<Color>,
+    pub file_icon_go: Option<Color>,
+    pub file_icon_lua: Option<Color>,
+    pub file_icon_php: Option<Color>,
+    pub file_icon_git: Option<Color>,
+    pub file_icon_docker: Option<Color>,
+    pub file_icon_make: Option<Color>,
+    pub file_icon_image: Option<Color>,
+    pub file_icon_archive: Option<Color>,
+    pub file_icon_lock: Option<Color>,
+    pub file_icon_license: Option<Color>,
 }
 
 impl UserColors {
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn apply(&self, below: &Colors) -> Colors {
         Colors {
             background: self.background.unwrap_or(below.background),
@@ -900,6 +972,33 @@ impl UserColors {
                 .unwrap_or(below.jump_label_background),
             jump_label_preview: self.jump_label_preview.unwrap_or(below.jump_label_preview),
             jump_target: self.jump_target.unwrap_or(below.jump_target),
+            file_icon: self.file_icon.unwrap_or(below.file_icon),
+            file_icon_rust: self.file_icon_rust.unwrap_or(below.file_icon_rust),
+            file_icon_config: self.file_icon_config.unwrap_or(below.file_icon_config),
+            file_icon_json: self.file_icon_json.unwrap_or(below.file_icon_json),
+            file_icon_markdown: self.file_icon_markdown.unwrap_or(below.file_icon_markdown),
+            file_icon_shell: self.file_icon_shell.unwrap_or(below.file_icon_shell),
+            file_icon_python: self.file_icon_python.unwrap_or(below.file_icon_python),
+            file_icon_javascript: self
+                .file_icon_javascript
+                .unwrap_or(below.file_icon_javascript),
+            file_icon_typescript: self
+                .file_icon_typescript
+                .unwrap_or(below.file_icon_typescript),
+            file_icon_vue: self.file_icon_vue.unwrap_or(below.file_icon_vue),
+            file_icon_html: self.file_icon_html.unwrap_or(below.file_icon_html),
+            file_icon_css: self.file_icon_css.unwrap_or(below.file_icon_css),
+            file_icon_c: self.file_icon_c.unwrap_or(below.file_icon_c),
+            file_icon_go: self.file_icon_go.unwrap_or(below.file_icon_go),
+            file_icon_lua: self.file_icon_lua.unwrap_or(below.file_icon_lua),
+            file_icon_php: self.file_icon_php.unwrap_or(below.file_icon_php),
+            file_icon_git: self.file_icon_git.unwrap_or(below.file_icon_git),
+            file_icon_docker: self.file_icon_docker.unwrap_or(below.file_icon_docker),
+            file_icon_make: self.file_icon_make.unwrap_or(below.file_icon_make),
+            file_icon_image: self.file_icon_image.unwrap_or(below.file_icon_image),
+            file_icon_archive: self.file_icon_archive.unwrap_or(below.file_icon_archive),
+            file_icon_lock: self.file_icon_lock.unwrap_or(below.file_icon_lock),
+            file_icon_license: self.file_icon_license.unwrap_or(below.file_icon_license),
         }
     }
 }
@@ -1046,7 +1145,7 @@ mod tests {
 
     const FILE: &str = "/c/glyph/config.toml";
     const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `mouse`, `scroll-lines`, `jump-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {
@@ -1705,6 +1804,19 @@ mod tests {
             Ok(Colors {
                 jump_label: Color::rgb(0xff, 0xff, 0xff),
                 jump_target: Color::rgba(0x10, 0x20, 0x30, 0x40),
+                ..Colors::default()
+            })
+        );
+    }
+
+    #[test]
+    fn file_icon_colors_take_colors_overrides() {
+        let user = parse("[colors]\nfile-icon-rust = \"#102030\"\n");
+        let colors = user.map(|user| user.apply(&Config::defaults()).colors);
+        assert_eq!(
+            colors,
+            Ok(Colors {
+                file_icon_rust: Color::rgb(0x10, 0x20, 0x30),
                 ..Colors::default()
             })
         );

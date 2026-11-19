@@ -3,8 +3,9 @@ use std::time::Instant;
 
 use glyph_core::Rope;
 use glyph_editor::{
-    Cell, CellStyle, Diagnostic, DirEntry, Editor, EntryKind, Explorer, ExplorerMode, GitMark,
-    Invocation, PickerId, PreviewBody, PreviewFile, Prompt, PromptKind, Ranked, Repo, Request, Row,
+    Cell, CellStyle, Diagnostic, DirEntry, Editor, EntryKind, Explorer, ExplorerMode, FileIcon,
+    GitMark, Invocation, PickerId, PreviewBody, PreviewFile, Prompt, PromptKind, Ranked, Repo,
+    Request, Row,
 };
 use glyph_git::{EntryKind as GitKind, Status, StatusEntry};
 
@@ -105,7 +106,7 @@ fn the_root_lists_and_rows_come_in_order() {
     let first = explorer(&editor)
         .row(0)
         .map(|(item, _)| item.cells[0].clone());
-    assert_eq!(first, Some(Cell::styled("▸", CellStyle::Dir)));
+    assert_eq!(first, Some(Cell::icon(FileIcon::Folder)));
 }
 
 #[test]
@@ -682,7 +683,7 @@ fn rows_gain_their_git_state_when_it_comes_keeping_the_selection() {
     );
     let row = explorer(&editor).row(1).map(|(item, _)| item.cells.clone());
     let row = row.unwrap_or_else(|| panic!("no row"));
-    assert_eq!(row[0], Cell::styled("▸", CellStyle::Dir));
+    assert_eq!(row[0], Cell::icon(FileIcon::Folder));
     assert_eq!(row[3].style, CellStyle::Git(GitMark::Deleted));
     assert_eq!(explorer(&editor).widths()[3], 1);
     assert_eq!(explorer(&editor).selected(), selected);

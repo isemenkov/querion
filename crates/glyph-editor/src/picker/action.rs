@@ -230,7 +230,7 @@ impl PickerKind {
 
     /// The hint row: each action's keys, `/`-joined for one label, and
     /// its label; `tab mark` after `ret` and the splits when rows can be
-    /// marked, the outline's fold keys, grep's option and freeze keys,
+    /// marked, the fold keys of the outline and the git status tree, grep's option and freeze keys,
     /// `A-p preview` last when rows have previews.
     #[must_use]
     pub fn hints(&self) -> String {
@@ -253,7 +253,7 @@ impl PickerKind {
         if !marked {
             parts.push(("tab".to_owned(), "mark"));
         }
-        if let Self::Symbols { .. } = self {
+        if let Self::Symbols { .. } | Self::GitStatus { .. } = self {
             parts.push(("A-h/A-l".to_owned(), "fold"));
             parts.push(("A-H/A-L".to_owned(), "all"));
         }
@@ -397,7 +397,7 @@ mod tests {
             };
             assert!(symbols.action(fold).is_none(), "{fold}");
             for kind in kinds() {
-                if let PickerKind::Grep { .. } = kind {
+                if let PickerKind::Grep { .. } | PickerKind::GitStatus { .. } = kind {
                     assert!(kind.action(fold).is_none(), "{fold}");
                 }
             }
@@ -456,7 +456,7 @@ mod tests {
                 "ret go to",
                 "ret show",
                 "ret switch",
-                "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-p preview",
+                "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  A-H/A-L all  A-p preview",
                 "ret go to  C-v/C-s split  A-h/A-l fold  A-H/A-L all  A-p preview",
                 "ret go to  C-v/C-s split  A-p preview",
                 "ret go to  C-v/C-s split  tab mark  C-q list  A-r regex  A-c case  A-w word  A-f freeze  A-p preview",

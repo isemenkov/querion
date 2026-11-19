@@ -301,6 +301,7 @@ impl Editor {
         let (text, hit) = cut_line(&found.text, &found.range);
         let place = format!("{}:{}", found.line + 1, found.range.start + 1);
         let cells = [
+            Cell::file_icon(&label),
             Cell::matched(label),
             Cell::styled(place, CellStyle::Dim),
             Cell::matched(text).with_hits([hit]),
@@ -594,9 +595,9 @@ fn parse_line(query: &str) -> Option<(usize, Option<usize>)> {
 /// A grep row's place: its path, then line and column.
 fn sort_key(item: &Item) -> (Box<str>, usize, usize) {
     let text = |n: usize| item.cells.get(n).map_or("", |cell| &cell.text);
-    let (line, column) = text(1).split_once(':').unwrap_or_default();
+    let (line, column) = text(2).split_once(':').unwrap_or_default();
     (
-        text(0).into(),
+        text(1).into(),
         line.parse().unwrap_or(0),
         column.parse().unwrap_or(0),
     )

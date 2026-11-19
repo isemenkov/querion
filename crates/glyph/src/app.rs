@@ -339,6 +339,7 @@ fn completion_settings(config: &Config) -> CompletionSettings {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn theme(
     colors: &Colors,
     syntax: &BTreeMap<String, glyph_config::SyntaxStyle>,
@@ -427,6 +428,31 @@ pub(crate) fn theme(
         jump_label_background: rgba(colors.jump_label_background),
         jump_label_preview: rgba(colors.jump_label_preview),
         jump_target: rgba(colors.jump_target),
+        file_icons: [
+            rgba(colors.file_icon),
+            rgba(colors.file_icon_rust),
+            rgba(colors.file_icon_config),
+            rgba(colors.file_icon_json),
+            rgba(colors.file_icon_markdown),
+            rgba(colors.file_icon_shell),
+            rgba(colors.file_icon_python),
+            rgba(colors.file_icon_javascript),
+            rgba(colors.file_icon_typescript),
+            rgba(colors.file_icon_vue),
+            rgba(colors.file_icon_html),
+            rgba(colors.file_icon_css),
+            rgba(colors.file_icon_c),
+            rgba(colors.file_icon_go),
+            rgba(colors.file_icon_lua),
+            rgba(colors.file_icon_php),
+            rgba(colors.file_icon_git),
+            rgba(colors.file_icon_docker),
+            rgba(colors.file_icon_make),
+            rgba(colors.file_icon_image),
+            rgba(colors.file_icon_archive),
+            rgba(colors.file_icon_lock),
+            rgba(colors.file_icon_license),
+        ],
     }
 }
 
@@ -4240,6 +4266,29 @@ mod tests {
             jump_label_background: Color::rgba(62, 0, 0, 62),
             jump_label_preview: Color::rgba(63, 0, 0, 63),
             jump_target: Color::rgba(64, 0, 0, 64),
+            file_icon: Color::rgba(67, 0, 0, 67),
+            file_icon_rust: Color::rgba(68, 0, 0, 68),
+            file_icon_config: Color::rgba(69, 0, 0, 69),
+            file_icon_json: Color::rgba(70, 0, 0, 70),
+            file_icon_markdown: Color::rgba(71, 0, 0, 71),
+            file_icon_shell: Color::rgba(72, 0, 0, 72),
+            file_icon_python: Color::rgba(73, 0, 0, 73),
+            file_icon_javascript: Color::rgba(74, 0, 0, 74),
+            file_icon_typescript: Color::rgba(75, 0, 0, 75),
+            file_icon_vue: Color::rgba(76, 0, 0, 76),
+            file_icon_html: Color::rgba(77, 0, 0, 77),
+            file_icon_css: Color::rgba(78, 0, 0, 78),
+            file_icon_c: Color::rgba(79, 0, 0, 79),
+            file_icon_go: Color::rgba(80, 0, 0, 80),
+            file_icon_lua: Color::rgba(81, 0, 0, 81),
+            file_icon_php: Color::rgba(82, 0, 0, 82),
+            file_icon_git: Color::rgba(83, 0, 0, 83),
+            file_icon_docker: Color::rgba(84, 0, 0, 84),
+            file_icon_make: Color::rgba(85, 0, 0, 85),
+            file_icon_image: Color::rgba(86, 0, 0, 86),
+            file_icon_archive: Color::rgba(87, 0, 0, 87),
+            file_icon_lock: Color::rgba(88, 0, 0, 88),
+            file_icon_license: Color::rgba(89, 0, 0, 89),
         };
         assert_eq!(
             theme(&colors, &BTreeMap::new()),
@@ -4299,6 +4348,10 @@ mod tests {
                 jump_label_background: Rgba::new(62, 0, 0, 62),
                 jump_label_preview: Rgba::new(63, 0, 0, 63),
                 jump_target: Rgba::new(64, 0, 0, 64),
+                file_icons: std::array::from_fn(|n| {
+                    let n = u8::try_from(n).map_or(0, |n| n + 67);
+                    Rgba::new(n, 0, 0, n)
+                }),
                 syntax: BTreeMap::new(),
             }
         );

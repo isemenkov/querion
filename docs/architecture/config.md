@@ -60,7 +60,7 @@ error.
 | `tab-bar` | `multiple`, `always`, `never`; when the [tab bar](ui.md#tab-bar) is shown: with two or more tabs, always, or never (change 046) | `multiple` |
 | `picker-preview` | `true`, `false`; whether pickers show the selected row's [preview](editing-model.md#pickers) beside the list when the box has 80 cells for it; `A-p` toggles it for the run (change [081](../plans/changes/081-picker-foundation.md)) | `true` |
 | `picker-hints` | `true`, `false`; whether pickers list their keys in a row at the bottom of the box ([ui.md](ui.md#picker)) (change 081) | `true` |
-| `icons` | `true`, `false`; `true` draws the UI's marks as Nerd Font icons from the bundled icon face: diagnostic signs, the modified and read-only marks, completion kinds, recent projects ([ui.md](ui.md#icons), change [075](../plans/changes/075-nerd-font-icons.md)); `false` keeps the text marks (`●`, `[+]`, `[RO]`, two-letter kinds) | `true` |
+| `icons` | `true`, `false`; `true` draws the UI's marks as Nerd Font icons from the bundled icon face: diagnostic signs, the modified and read-only marks, completion kinds, recent projects ([ui.md](ui.md#icons), change [075](../plans/changes/075-nerd-font-icons.md)), file type icons in the explorer and the file pickers (change [160](../plans/changes/160-file-type-icons.md)); `false` keeps the text marks (`●`, `[+]`, `[RO]`, two-letter kinds) | `true` |
 | `theme` | name of a [theme](#themes) without `.toml` (change [032](../plans/changes/032-tree-sitter-highlighting.md)) | `dark` (change [148](../plans/changes/148-dark-theme.md)) |
 | `[colors]` | table of the color keys in [Colors](#colors); each is optional, over the theme's `[ui]` | the theme's |
 | `[panels]` | table of the [panel keys](#panels); each is optional (change [080](../plans/changes/080-panels.md)) | as listed there |
@@ -222,7 +222,7 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `markup-code` | code in hover text and documentation (highlighted fences take the syntax colors) | `#d5b778` |
 | `markup-link` | links in hover text and documentation | `#548af7` |
 | `signature-active` | the active parameter in signature help | `#83acfc` |
-| `explorer-dir` | directory names and `▸` in the file explorer (change [073](../plans/changes/073-file-explorer.md)) | `#dfe1e5` |
+| `explorer-dir` | directory names, `▸` and with icons the folder icon in the file explorer (change [073](../plans/changes/073-file-explorer.md)) | `#dfe1e5` |
 | `explorer-error` | a file explorer row whose typed name cannot be used (change [074](../plans/changes/074-file-operations.md)) | `#f75464` |
 | `panel-background` | the rows of a panel in a dock, and the active tab of its header (change [080](../plans/changes/080-panels.md)) | `#2b2d30` |
 | `git-lane-1` … `git-lane-8` | the git log graph's branch colors by color index, `git-lane-1` for `HEAD`'s branch (change [059](../plans/changes/059-git-log-view.md)) | `#548af7`, `#cf8e6d`, `#73bd79`, `#c77dbb`, `#f2c55c`, `#2aacb8`, `#f75464`, `#fa7db1` |
@@ -247,6 +247,29 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `jump-label-background` | the cell under a label | `#cf8e6d` |
 | `jump-label-preview` | a label shown before the second character, with no cell under it | `#868a91` |
 | `jump-target` | the background of each pair a label jump marks | `#cf8e6d33` (20 %) |
+| `file-icon` | any other file's icon (`cod-file`) in the explorer and the file pickers ([ui.md](ui.md#icons), change [160](../plans/changes/160-file-type-icons.md)) | `#9da0a8` |
+| `file-icon-rust` | Rust: `.rs`, `Cargo.toml`, `Cargo.lock` | `#dea584` |
+| `file-icon-config` | config: `.toml`, `.ini`, `.conf`, `.cfg`, `.env`, `.editorconfig`, `.yaml`, `.yml` | `#8c9bb0` |
+| `file-icon-json` | JSON | `#cbcb41` |
+| `file-icon-markdown` | Markdown and `README*` | `#519aba` |
+| `file-icon-shell` | shell scripts | `#89e051` |
+| `file-icon-python` | Python | `#ffbc03` |
+| `file-icon-javascript` | JavaScript | `#cbcb41` |
+| `file-icon-typescript` | TypeScript, `.jsx`, `.tsx` | `#519aba` |
+| `file-icon-vue` | Vue | `#8dc149` |
+| `file-icon-html` | HTML | `#e44d26` |
+| `file-icon-css` | CSS, Sass | `#42a5f5` |
+| `file-icon-c` | C and C++ | `#599eff` |
+| `file-icon-go` | Go, `go.mod`, `go.sum` | `#00add8` |
+| `file-icon-lua` | Lua | `#51a0cf` |
+| `file-icon-php` | PHP | `#a074c4` |
+| `file-icon-git` | `.git*` files | `#f14c28` |
+| `file-icon-docker` | Dockerfiles and compose files | `#458ee6` |
+| `file-icon-make` | Makefiles, `.mk` | `#6d8086` |
+| `file-icon-image` | images and SVG | `#a074c4` |
+| `file-icon-archive` | archives | `#eca517` |
+| `file-icon-lock` | lock files other than `Cargo.lock` | `#bbbbbb` |
+| `file-icon-license` | `LICENSE*`, `COPYING*` | `#d0bf41` |
 
 The cursor colors are dark surfaces, not an accent, because the block
 is drawn under the character in `foreground`. The defaults are the

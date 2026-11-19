@@ -5,6 +5,7 @@ mod prefix;
 mod preview;
 mod rank;
 mod source;
+pub(crate) mod tree;
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
@@ -16,6 +17,7 @@ use glyph_config::{Key, KeyCode, Modifiers};
 
 pub use action::{Action, ActionId, Marks};
 pub use filter::unknown_column;
+pub(crate) use filter::{Parsed, parse as parse_filters};
 pub(crate) use item::widen;
 pub use item::{
     Align, Cell, CellStyle, Column, CommandEntry, Cut, GAP, Item, Items, Run, Target, layout,
@@ -31,9 +33,11 @@ use source::Live;
 pub use source::Source;
 
 use crate::document::DocumentId;
+use crate::git_tree::ChangeTree;
 use crate::line::LineInput;
 use crate::prompt::{self, Browse};
 use crate::symbols::Outline;
+use tree::TreeView;
 
 /// Never reused within an editor, so answers for a closed picker are
 /// told apart from the open one's.
@@ -137,8 +141,10 @@ pub enum RefsMode {
     Switch { root: PathBuf },
 }
 
-const FILES: [Column; 1] = [Column::fill(Cut::Left).named("path")];
-const BUFFERS: [Column; 4] = [
+const FILES: [Column; 2] = [Column::icon(), Column::fill(Cut::Left).named("path")];
+const PROJECTS: [Column; 1] = [Column::fill(Cut::Left).named("path")];
+const BUFFERS: [Column; 5] = [
+    Column::icon(),
     Column::path().named("path"),
     Column::up_to(3),
     Column::up_to(6),
@@ -149,12 +155,14 @@ const COMMANDS: [Column; 3] = [
     Column::up_to(24).named("keys"),
     Column::fill(Cut::Right).named("doc"),
 ];
-const SPOTS: [Column; 2] = [
+const SPOTS: [Column; 3] = [
+    Column::icon(),
     Column::path().named("path"),
     Column::fill(Cut::Right).named("text"),
 ];
-const MARKS: [Column; 3] = [
+const MARKS: [Column; 4] = [
     Column::up_to(1).named("letter"),
+    Column::icon(),
     Column::path().named("path"),
     Column::fill(Cut::Right).named("text"),
 ];
@@ -165,10 +173,14 @@ const REFS: [Column; 4] = [
     Column::path().named("name"),
     Column::up_to(12),
 ];
-const GIT_STATUS: [Column; 3] = [
-    Column::up_to(1),
-    Column::up_to(1),
-    Column::path().named("path"),
+pub(crate) const GIT_STATUS: [Column; 7] = [
+    Column::inline(),
+    Column::inline(),
+    Column::inline_icon(),
+    Column::inline(),
+    Column::shrink().named("path"),
+    Column::fill(Cut::Left),
+    Column::up_to(2).right(),
 ];
 const REMOTES: [Column; 2] = [Column::up_to(24).named("name"), Column::fill(Cut::Left)];
 const SYMBOLS: [Column; 7] = [
@@ -186,7 +198,8 @@ const WORKSPACE_SYMBOLS: [Column; 4] = [
     Column::fill(Cut::Right),
     Column::path().right().named("path"),
 ];
-const GREP: [Column; 3] = [
+const GREP: [Column; 4] = [
+    Column::icon(),
     Column::path().named("path"),
     Column::up_to(12),
     Column::fill(Cut::Right).named("text"),
@@ -203,7 +216,8 @@ impl PickerKind {
     #[must_use]
     pub const fn columns(&self) -> &'static [Column] {
         match self {
-            Self::Files { .. } | Self::Projects => &FILES,
+            Self::Files { .. } => &FILES,
+            Self::Projects => &PROJECTS,
             Self::Buffers => &BUFFERS,
             Self::Commands { .. } => &COMMANDS,
             Self::Jumps | Self::Locations { .. } => &SPOTS,
@@ -401,8 +415,11 @@ pub struct Picker {
     /// The next chunk replaces the items, for a resumed file list.
     replace: bool,
     pending: Option<Pending>,
-    /// The outline whose rows are the items, for the symbols picker.
-    outline: Option<Box<Outline>>,
+    /// The tree whose rows are the items: the symbols picker's outline,
+    /// the git status picker's changes.
+    tree: Option<Box<TreeView>>,
+    /// The marked targets of a tree's rows folded away or not matched.
+    hidden_marks: Vec<Target>,
     /// The file picker prefix that opened it, drawn before the query.
     prefix: Option<Prefix>,
     /// What the count says in place of the matches, as grep's.
@@ -435,7 +452,8 @@ impl Picker {
             preview: None,
             replace: false,
             pending: None,
-            outline: None,
+            tree: None,
+            hidden_marks: Vec::new(),
             prefix: None,
             note: None,
             live: Live::default(),
@@ -444,34 +462,93 @@ impl Picker {
 
     /// A picker of `outline`'s rows, waiting for its symbols.
     pub(crate) fn with_outline(id: PickerId, kind: PickerKind, outline: Outline) -> Self {
+        Self::with_tree(id, kind, TreeView::Outline(outline))
+    }
+
+    /// A picker of `changes`' rows, waiting for the status.
+    pub(crate) fn with_changes(id: PickerId, kind: PickerKind, changes: ChangeTree) -> Self {
+        Self::with_tree(id, kind, TreeView::Changes(changes))
+    }
+
+    fn with_tree(id: PickerId, kind: PickerKind, tree: TreeView) -> Self {
         let mut picker = Self::new(id, kind, Items::default(), true);
-        picker.outline = Some(Box::new(outline));
+        picker.tree = Some(Box::new(tree));
         picker
     }
 
     /// The outline of a symbols picker.
     #[must_use]
     pub fn outline(&self) -> Option<&Outline> {
-        self.outline.as_deref()
+        match self.tree.as_deref()? {
+            TreeView::Outline(outline) => Some(outline),
+            TreeView::Changes(_) => None,
+        }
     }
 
-    /// Changes the outline, then shows its rows for the query: the
-    /// selection on the row of the symbol `change` gives, else on the
-    /// best match while searching, else where it was; never on a context
-    /// row.
+    /// The changed files of a git status picker.
+    #[must_use]
+    pub fn changes(&self) -> Option<&ChangeTree> {
+        match self.tree.as_deref()? {
+            TreeView::Changes(changes) => Some(changes),
+            TreeView::Outline(_) => None,
+        }
+    }
+
+    /// Changes the outline as `change_tree`.
     pub(crate) fn change_outline(&mut self, change: impl FnOnce(&mut Outline) -> Option<usize>) {
-        let before = self.selected_symbol();
-        let Some(outline) = self.outline.as_deref_mut() else {
+        self.change_tree(|tree| match tree {
+            TreeView::Outline(outline) => change(outline),
+            TreeView::Changes(_) => None,
+        });
+    }
+
+    /// Changes the changed files as `change_tree`.
+    pub(crate) fn change_changes(&mut self, change: impl FnOnce(&mut ChangeTree) -> Option<usize>) {
+        self.change_tree(|tree| match tree {
+            TreeView::Changes(changes) => change(changes),
+            TreeView::Outline(_) => None,
+        });
+    }
+
+    /// Changes the tree, then shows its rows for the query: the
+    /// selection on the row of the node `change` gives, else of a
+    /// resume's target, else on the best match while searching, else
+    /// where it was; never on a context row. The marks stay on their
+    /// targets, those hidden kept while their node is in the tree.
+    pub(crate) fn change_tree(&mut self, change: impl FnOnce(&mut TreeView) -> Option<usize>) {
+        let before = self.selected_node();
+        let mut marks = self.marked_targets();
+        let pending = self.pending.take();
+        let Some(tree) = self.tree.as_deref_mut() else {
+            self.pending = pending;
             return;
         };
-        let select = change(outline);
-        outline.refresh(self.input.text());
+        let select = change(tree);
+        let (wanted, kept) = pending.map_or((None, Vec::new()), |p| (p.selected, p.marks));
+        marks.extend(kept);
+        let select = select.or_else(|| wanted.and_then(|target| tree.node_of(&target)));
+        tree.refresh(self.input.text());
+        let view = tree.tree();
         let row = match select.or(before) {
-            Some(symbol) if select.is_some() || !outline.searching() => outline.row_near(symbol),
+            Some(node) if select.is_some() || !view.searching() => view.row_near(node),
             _ => None,
         }
-        .or_else(|| outline.searching().then(|| outline.best()).flatten());
-        let items = outline.items();
+        .or_else(|| view.searching().then(|| view.best()).flatten());
+        let items = tree.items();
+        self.marked.clear();
+        self.hidden_marks.clear();
+        for target in marks {
+            let Some(node) = tree.node_of(&target) else {
+                continue;
+            };
+            match tree.tree().row_of(node) {
+                Some(row) => {
+                    self.marked.insert(row);
+                }
+                None if !self.hidden_marks.contains(&target) => self.hidden_marks.push(target),
+                None => {}
+            }
+        }
         self.widths.clear();
         item::widen(&mut self.widths, self.kind.columns(), &items);
         self.items = items.into_iter().collect();
@@ -483,18 +560,29 @@ impl Picker {
     /// The symbol on the selected row of a symbols picker.
     #[must_use]
     pub fn selected_symbol(&self) -> Option<usize> {
-        let outline = self.outline.as_deref()?;
-        outline.row_symbol(self.selected()?)
+        self.outline()?;
+        self.selected_node()
+    }
+
+    /// The node on the selected row of a tree picker.
+    fn selected_node(&self) -> Option<usize> {
+        let tree = self.tree.as_deref()?;
+        tree.tree().row_node(self.selected()?)
+    }
+
+    /// Whether row `row` of a tree picker is only an ancestor of a match.
+    #[must_use]
+    pub fn is_context(&self, row: usize) -> bool {
+        self.tree
+            .as_deref()
+            .is_some_and(|tree| tree.tree().is_context(row))
     }
 
     /// Moves the selection off a context row, the way `forward` says,
     /// wrapping; stays when every row is one.
     fn skip_context(&mut self, forward: bool) {
-        let Some(outline) = self.outline.as_deref() else {
-            return;
-        };
         let len = self.len();
-        if len == 0 || !outline.is_context(self.selected.min(len - 1)) {
+        if len == 0 || !self.is_context(self.selected.min(len - 1)) {
             return;
         }
         let start = self.selected.min(len - 1);
@@ -504,38 +592,62 @@ impl Picker {
             } else {
                 (start + len - step) % len
             };
-            if !outline.is_context(row) {
+            if !self.is_context(row) {
                 self.selected = row;
                 return;
             }
         }
     }
 
-    /// The fold keys of the outline: `A-h` folds the selected row (a
-    /// leaf's parent), `A-l` unfolds it, `A-H` and `A-L` fold and unfold
-    /// every row. `None` for other keys.
+    /// Toggles the fold of the selected row when `ret` folds it rather
+    /// than opening it: a git status folder or header. False otherwise.
+    pub(crate) fn toggle_selected_fold(&mut self) -> bool {
+        let Some(node) = self.selected_node() else {
+            return false;
+        };
+        let Some(tree) = self.tree.as_deref() else {
+            return false;
+        };
+        if !tree.toggles(node) {
+            return false;
+        }
+        let folded = tree.tree().is_folded(node);
+        self.change_tree(|tree| {
+            if folded {
+                tree.unfold(node);
+            } else {
+                tree.fold(node);
+            }
+            Some(node)
+        });
+        true
+    }
+
+    /// The fold keys of a tree: `A-h` folds the selected row (a leaf's
+    /// parent), `A-l` unfolds it, `A-H` and `A-L` fold and unfold every
+    /// row. `None` for other keys.
     fn fold_key(&mut self, key: Key) -> Option<KeyResult> {
-        self.outline.as_ref()?;
+        self.tree.as_ref()?;
         if key.mods != Modifiers::ALT {
             return None;
         }
-        let selected = self.selected_symbol();
+        let selected = self.selected_node();
         match key.code {
             KeyCode::Char('h') => {
-                self.change_outline(|outline| selected.and_then(|n| outline.fold(n)));
+                self.change_tree(|tree| selected.and_then(|n| tree.fold(n)));
             }
-            KeyCode::Char('l') => self.change_outline(|outline| {
+            KeyCode::Char('l') => self.change_tree(|tree| {
                 if let Some(n) = selected {
-                    outline.unfold(n);
+                    tree.unfold(n);
                 }
+                selected
+            }),
+            KeyCode::Char('H') => self.change_tree(|tree| {
+                tree.fold_all(true);
                 None
             }),
-            KeyCode::Char('H') => self.change_outline(|outline| {
-                outline.fold_all(true);
-                None
-            }),
-            KeyCode::Char('L') => self.change_outline(|outline| {
-                outline.fold_all(false);
+            KeyCode::Char('L') => self.change_tree(|tree| {
+                tree.fold_all(false);
                 None
             }),
             _ => return None,
@@ -692,9 +804,12 @@ impl Picker {
     }
 
     /// Whether more items may come or the rows shown are not yet for the
-    /// query.
+    /// query; a tree's rows are for it once they come.
     #[must_use]
     pub fn is_stale(&self) -> bool {
+        if self.tree.is_some() {
+            return self.walking;
+        }
         if self.kind.is_live() {
             return self.walking || self.live.due.is_some();
         }
@@ -727,30 +842,30 @@ impl Picker {
     }
 
     /// How many items the rows shown come from: all matches of the
-    /// ranking, or every item; the outline's matched symbols.
+    /// ranking, or every item; a tree's matched nodes.
     #[must_use]
     pub fn matched(&self) -> usize {
-        if let Some(outline) = &self.outline {
-            return outline.matched();
+        if let Some(tree) = &self.tree {
+            return tree.matched();
         }
         self.ranking()
             .map_or(self.items.len(), |ranked| ranked.total)
     }
 
-    /// What the count is out of: every item, or every symbol of the
-    /// outline.
+    /// What the count is out of: every item, every symbol of the
+    /// outline, or every changed file's row.
     #[must_use]
     pub fn total(&self) -> usize {
-        self.outline
+        self.tree
             .as_ref()
-            .map_or(self.items.len(), |outline| outline.len())
+            .map_or(self.items.len(), |tree| tree.total())
     }
 
     /// Row `n`'s item and its matched chars.
     #[must_use]
     pub fn row(&self, n: usize) -> Option<(&Item, &[CellChar])> {
-        if let Some(outline) = &self.outline {
-            return Some((self.items.get(n)?, outline.indices(n)));
+        if let Some(tree) = &self.tree {
+            return Some((self.items.get(n)?, tree.tree().indices(n)));
         }
         match self.ranking() {
             Some(ranked) => {
@@ -867,22 +982,25 @@ impl Picker {
         self.marked.contains(&item)
     }
 
+    /// The marked rows, a tree's hidden ones counted.
     #[must_use]
     pub fn marked_count(&self) -> usize {
-        self.marked.len()
+        self.marked.len() + self.hidden_marks.len()
     }
 
-    /// The marked items' targets in item order.
     /// The marked items in item order.
     pub(crate) fn marked_items(&self) -> impl Iterator<Item = &Item> {
         self.marked.iter().filter_map(|&n| self.items.get(n))
     }
 
+    /// The marked items' targets in item order, then a tree's hidden
+    /// ones.
     pub(crate) fn marked_targets(&self) -> Vec<Target> {
         self.marked
             .iter()
             .filter_map(|&n| self.items.get(n))
             .map(|item| item.target.clone())
+            .chain(self.hidden_marks.iter().cloned())
             .collect()
     }
 
@@ -1032,6 +1150,12 @@ impl Picker {
     /// or as the items arrive.
     pub(crate) fn restore(&mut self, selected: Option<Target>, marks: Vec<Target>) {
         self.pending = Some(Pending { selected, marks });
+        if self.tree.is_some() {
+            if !self.items.is_empty() {
+                self.change_tree(|_| None);
+            }
+            return;
+        }
         self.settle_pending(0, !self.walking && !self.replace);
     }
 
@@ -1088,7 +1212,7 @@ impl Picker {
     /// The generation and query to rank when the newest is not asked for
     /// yet; marks it asked.
     pub(crate) fn wanted_ranking(&mut self) -> Option<(u64, String)> {
-        if self.outline.is_some()
+        if self.tree.is_some()
             || self.kind.is_live()
             || self.query().is_empty()
             || self.asked >= self.generation
@@ -1110,10 +1234,10 @@ impl Picker {
 
     fn replace_query(&mut self, edit: impl FnOnce(&mut LineInput)) {
         let before = self.input.text().to_owned();
-        if self.outline.is_some() {
+        if self.tree.is_some() {
             edit(&mut self.input);
             if self.input.text() != before {
-                self.change_outline(|_| None);
+                self.change_tree(|_| None);
             }
             return;
         }
@@ -1210,13 +1334,16 @@ impl Picker {
         self.step(forward);
     }
 
-    /// Marks every row shown, or unmarks them all when every one is
-    /// marked.
+    /// Marks every row shown but context rows, or unmarks them all when
+    /// every one is marked.
     fn mark_all(&mut self) {
         if !self.kind.marks() {
             return;
         }
-        let shown: Vec<usize> = (0..self.len()).filter_map(|n| self.item_of(n)).collect();
+        let shown: Vec<usize> = (0..self.len())
+            .filter(|&n| !self.is_context(n))
+            .filter_map(|n| self.item_of(n))
+            .collect();
         if shown.iter().all(|item| self.marked.contains(item)) {
             for item in &shown {
                 self.marked.remove(item);

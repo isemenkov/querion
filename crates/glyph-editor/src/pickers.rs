@@ -48,9 +48,9 @@ pub(crate) struct PickerState {
     /// The rows of the preview pane when the box has room for it.
     pub(crate) preview_rows: Option<usize>,
     pub(crate) cache: Cache,
-    /// The closed file whose preview was asked for last, and the
-    /// generation it was asked with.
-    asked: Option<(PathBuf, u64)>,
+    /// The closed file whose preview was asked for last, whether it is a
+    /// staged or work tree diff, and the generation it was asked with.
+    asked: Option<(PathBuf, Option<bool>, u64)>,
     /// The kept closed file whose colors were asked for last, and the
     /// generation they were asked with.
     coloring: Option<(PathBuf, u64)>,
@@ -184,6 +184,7 @@ impl Editor {
         }
         self.forget_previews();
         let symbol = self.close_outline(&picker);
+        self.close_status(&picker);
         self.pickers.last = Some(Resume {
             kind: picker.kind().clone(),
             query: picker.query().to_owned(),
@@ -252,7 +253,7 @@ impl Editor {
     }
 
     /// Its name, `[+]` when modified, its errors and warnings counted.
-    fn buffer_cells(&self, doc: &Document) -> [Cell; 4] {
+    fn buffer_cells(&self, doc: &Document) -> [Cell; 5] {
         let count = |severity| {
             doc.diagnostics()
                 .iter()
@@ -268,8 +269,10 @@ impl Editor {
             Cell::styled(text, style)
         };
         let modified = if doc.is_modified() { "[+]" } else { "" };
+        let name = self.document_name(doc);
         [
-            Cell::matched(self.document_name(doc)),
+            Cell::file_icon(&name),
+            Cell::matched(name),
             Cell::styled(modified, CellStyle::Modified),
             counted('E', count(crate::Severity::Error), CellStyle::Error),
             counted('W', count(crate::Severity::Warning), CellStyle::Warning),
@@ -368,28 +371,42 @@ impl Editor {
 
     /// The place `<name>:<line>:<column>` and the line's text of the
     /// primary cursor, one-based; the place alone in a closed document.
-    fn spot_cells(&self, spot: &Spot) -> [Cell; 2] {
-        let (place, line) = match &spot.at {
+    fn spot_cells(&self, spot: &Spot) -> [Cell; 3] {
+        let (icon, place, line) = match &spot.at {
             Where::Open(id) => {
                 let Some(doc) = self.documents.get(id) else {
-                    return [Cell::matched(""), Cell::new("", CellStyle::Dim, true)];
+                    return [
+                        Cell::file_icon(""),
+                        Cell::matched(""),
+                        Cell::new("", CellStyle::Dim, true),
+                    ];
                 };
                 let text = doc.rope.slice(..);
                 let pos = cursor::cursor_position(text, spot.selection.primary());
                 let line = text.char_to_line(pos);
                 let column = cursor::grapheme_column(text, pos);
                 let shown: String = text.line(line).chars().take(SPOT_TEXT_CHARS).collect();
+                let name = self.document_name(doc);
                 (
-                    format!("{}:{}:{}", self.document_name(doc), line + 1, column + 1),
+                    Cell::file_icon(&name),
+                    format!("{name}:{}:{}", line + 1, column + 1),
                     shown.trim().to_owned(),
                 )
             }
-            Where::Closed { path, line, column } => (
-                format!("{}:{}:{}", self.relative(path), line + 1, column + 1),
-                String::new(),
-            ),
+            Where::Closed { path, line, column } => {
+                let name = self.relative(path);
+                (
+                    Cell::file_icon(&name),
+                    format!("{name}:{}:{}", line + 1, column + 1),
+                    String::new(),
+                )
+            }
         };
-        [Cell::matched(place), Cell::new(line, CellStyle::Dim, true)]
+        [
+            icon,
+            Cell::matched(place),
+            Cell::new(line, CellStyle::Dim, true),
+        ]
     }
 
     /// A picker of the focused view's jump list, the newest first.
@@ -418,9 +435,14 @@ impl Editor {
         self.marks
             .iter()
             .map(|(name, spot)| {
-                let [place, line] = self.spot_cells(spot);
+                let [icon, place, line] = self.spot_cells(spot);
                 Item::new(
-                    [Cell::styled(name.to_string(), CellStyle::Mark), place, line],
+                    [
+                        Cell::styled(name.to_string(), CellStyle::Mark),
+                        icon,
+                        place,
+                        line,
+                    ],
                     Target::Mark {
                         name,
                         spot: spot.clone(),
@@ -504,7 +526,7 @@ impl Editor {
             }
             PickerKind::GitStatus { root } => {
                 let root = root.clone();
-                self.resume_git_status(&root, resume.items.clone())
+                self.resume_git_status(&root)
             }
             PickerKind::Commands { count, register } => {
                 self.command_palette(*count, *register);
@@ -617,7 +639,10 @@ impl Editor {
                 let path = root.join(&label);
                 let score = self.pickers.frecency.score(&path, now);
                 scores.push((score, current.as_deref() == Some(path.as_path())));
-                let mut item = Item::new([Cell::matched(label)], Target::Path(path));
+                let mut item = Item::new(
+                    [Cell::file_icon(&label), Cell::matched(label)],
+                    Target::Path(path),
+                );
                 item.bonus = frecency::bonus(score);
                 item
             })
@@ -766,7 +791,18 @@ impl Editor {
             self.send_picker_rows();
             return Ok(());
         }
+        let unmarked = picker.marked_count() == 0;
+        if id == ActionId::Accept
+            && unmarked
+            && let Some(open) = &mut self.window.picker
+            && open.toggle_selected_fold()
+        {
+            return Ok(());
+        }
         let targets = self.action_targets(action.marks);
+        let Some(picker) = &self.window.picker else {
+            return Ok(());
+        };
         if targets.is_empty() {
             return Ok(());
         }
@@ -802,7 +838,7 @@ impl Editor {
             _ => Place::Focused,
         };
         if let PickerKind::GitStatus { .. } = kind {
-            return self.open_status_rows(targets, selected, place);
+            return self.open_status_rows(&targets, selected, place);
         }
         if let [target] = targets.as_slice() {
             return self.accept_target(&kind, target.clone(), place, now);
@@ -920,6 +956,7 @@ impl Editor {
             | Target::Ref { .. }
             | Target::AllRefs
             | Target::Remote(_)
+            | Target::Change { .. }
             | Target::Prefix(_) => Ok(()),
         }
     }
@@ -1014,6 +1051,7 @@ impl Editor {
                 self.open_prefix(prefix, "", 0);
                 return Ok(());
             }
+            Target::Change { .. } => return Ok(()),
             target @ (Target::Ref { .. } | Target::AllRefs) => {
                 self.close_picker();
                 match kind {
@@ -1256,6 +1294,7 @@ impl Editor {
             | Target::Ref { .. }
             | Target::AllRefs
             | Target::Remote(_)
+            | Target::Change { .. }
             | Target::Prefix(_) => None,
         }
     }
@@ -1327,7 +1366,7 @@ impl Editor {
             }
             Preview::File { path, line, range } => {
                 let name = self.relative(&path);
-                let body = match self.pickers.cache.get(&path).map(AsRef::as_ref) {
+                let body = match self.pickers.cache.get(&path, None).map(AsRef::as_ref) {
                     None => PreviewBody::Loading,
                     Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
                     Some(PreviewFile::Listing(names)) => PreviewBody::Plain(names.clone()),
@@ -1353,7 +1392,8 @@ impl Editor {
             }
             Preview::Diff { path, staged, .. } => {
                 let name = self.relative(&path);
-                let body = match self.pickers.cache.get(&path).map(AsRef::as_ref) {
+                let kept = self.pickers.cache.get(&path, Some(staged));
+                let body = match kept.map(AsRef::as_ref) {
                     None | Some(PreviewFile::Listing(_)) => PreviewBody::Loading,
                     Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
                     Some(PreviewFile::Text { text, .. }) => {
@@ -1380,7 +1420,7 @@ impl Editor {
                 body: PreviewBody::Plain(text),
             },
             Preview::Dir { path } => {
-                let body = match self.pickers.cache.get(&path).map(AsRef::as_ref) {
+                let body = match self.pickers.cache.get(&path, None).map(AsRef::as_ref) {
                     None | Some(PreviewFile::Text { .. }) => PreviewBody::Loading,
                     Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
                     Some(PreviewFile::Listing(names)) if names.is_empty() => {
@@ -1421,14 +1461,14 @@ impl Editor {
             }
             _ => return,
         };
-        if let Some(file) = self.pickers.cache.get(&path) {
+        if let Some(file) = self.pickers.cache.get(&path, None) {
             let text = match file.as_ref() {
                 PreviewFile::Text { text, syntax: None } if !dir => Some(text.clone()),
                 PreviewFile::Text { .. } | PreviewFile::Message(_) | PreviewFile::Listing(_) => {
                     None
                 }
             };
-            self.pickers.cache.touch(&path);
+            self.pickers.cache.touch(&path, None);
             self.queue_colors(id, path, text);
             return;
         }
@@ -1436,13 +1476,13 @@ impl Editor {
             .pickers
             .asked
             .as_ref()
-            .is_some_and(|(asked, _)| *asked == path)
+            .is_some_and(|(asked, diff, _)| *asked == path && diff.is_none())
         {
             return;
         }
         self.pickers.generation += 1;
         let generation = self.pickers.generation;
-        self.pickers.asked = Some((path.clone(), generation));
+        self.pickers.asked = Some((path.clone(), None, generation));
         if dir {
             let hidden = self.window.explorer.as_ref().is_some_and(Explorer::hidden);
             self.requests.push(Request::PreviewDir {
@@ -1472,21 +1512,21 @@ impl Editor {
         old: Option<PathBuf>,
         staged: bool,
     ) {
-        if self.pickers.cache.get(&path).is_some() {
-            self.pickers.cache.touch(&path);
+        if self.pickers.cache.get(&path, Some(staged)).is_some() {
+            self.pickers.cache.touch(&path, Some(staged));
             return;
         }
         if self
             .pickers
             .asked
             .as_ref()
-            .is_some_and(|(asked, _)| *asked == path)
+            .is_some_and(|(asked, diff, _)| *asked == path && *diff == Some(staged))
         {
             return;
         }
         self.pickers.generation += 1;
         let generation = self.pickers.generation;
-        self.pickers.asked = Some((path.clone(), generation));
+        self.pickers.asked = Some((path.clone(), Some(staged), generation));
         self.requests.push(Request::PreviewDiff {
             picker,
             generation,
@@ -1548,19 +1588,18 @@ impl Editor {
                 .pickers
                 .asked
                 .as_ref()
-                .is_none_or(|(_, asked)| *asked != generation)
+                .is_none_or(|(_, _, asked)| *asked != generation)
         {
             return false;
         }
-        self.pickers.asked = None;
-        let diff = matches!(self.overlay_preview(), Some((Preview::Diff { .. }, _, _)));
+        let diff = self.pickers.asked.take().and_then(|(_, diff, _)| diff);
         if let PreviewFile::Text { text, syntax: None } = &file
-            && !diff
+            && diff.is_none()
             && wants_colors(text, self.preview_grammar(&path))
         {
             self.pickers.coloring = Some((path.clone(), generation));
         }
-        self.pickers.cache.put(path, file);
+        self.pickers.cache.put(path, diff, file);
         true
     }
 

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use std::ops::Range;
 
-use glyph_editor::{DiffMark, HunkKind, Severity};
+use glyph_editor::{DiffMark, FileColor, HunkKind, Severity};
 use glyph_render::{ColorSpan, Face, Rgba};
 
 /// The colors panes draw with. The default is the built-in Dark theme,
@@ -75,6 +75,8 @@ pub struct Theme {
     pub jump_label_background: Rgba,
     pub jump_label_preview: Rgba,
     pub jump_target: Rgba,
+    /// File type icons, by `FileColor` index.
+    pub file_icons: [Rgba; FileColor::ALL.len()],
     /// Highlight names such as `function.method` to text styles.
     pub syntax: BTreeMap<String, SyntaxStyle>,
 }
@@ -137,6 +139,12 @@ impl Theme {
             DiffMark::NewWord => self.diff_added_word,
         };
         Rgba([r, g, b, if staged { a / 2 } else { a }])
+    }
+
+    /// A file type icon's color.
+    #[must_use]
+    pub const fn file_icon(&self, color: FileColor) -> Rgba {
+        self.file_icons[color.index()]
     }
 
     /// The style of the longest dotted prefix of `name` the theme has,
@@ -237,6 +245,31 @@ impl Default for Theme {
             jump_label_background: Rgba::rgb(0xcf, 0x8e, 0x6d),
             jump_label_preview: Rgba::rgb(0x86, 0x8a, 0x91),
             jump_target: Rgba::new(0xcf, 0x8e, 0x6d, 0x33),
+            file_icons: [
+                Rgba::rgb(0x9d, 0xa0, 0xa8),
+                Rgba::rgb(0xde, 0xa5, 0x84),
+                Rgba::rgb(0x8c, 0x9b, 0xb0),
+                Rgba::rgb(0xcb, 0xcb, 0x41),
+                Rgba::rgb(0x51, 0x9a, 0xba),
+                Rgba::rgb(0x89, 0xe0, 0x51),
+                Rgba::rgb(0xff, 0xbc, 0x03),
+                Rgba::rgb(0xcb, 0xcb, 0x41),
+                Rgba::rgb(0x51, 0x9a, 0xba),
+                Rgba::rgb(0x8d, 0xc1, 0x49),
+                Rgba::rgb(0xe4, 0x4d, 0x26),
+                Rgba::rgb(0x42, 0xa5, 0xf5),
+                Rgba::rgb(0x59, 0x9e, 0xff),
+                Rgba::rgb(0x00, 0xad, 0xd8),
+                Rgba::rgb(0x51, 0xa0, 0xcf),
+                Rgba::rgb(0xa0, 0x74, 0xc4),
+                Rgba::rgb(0xf1, 0x4c, 0x28),
+                Rgba::rgb(0x45, 0x8e, 0xe6),
+                Rgba::rgb(0x6d, 0x80, 0x86),
+                Rgba::rgb(0xa0, 0x74, 0xc4),
+                Rgba::rgb(0xec, 0xa5, 0x17),
+                Rgba::rgb(0xbb, 0xbb, 0xbb),
+                Rgba::rgb(0xd0, 0xbf, 0x41),
+            ],
             syntax: BTreeMap::new(),
         }
     }

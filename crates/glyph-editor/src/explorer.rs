@@ -12,6 +12,7 @@ use glyph_config::{Key, KeyCode, Modifiers};
 use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::explorer_git::{GitMark, GitMarks};
+use crate::file_icon::FileIcon;
 use crate::file_ops::{FileOp, Plan, check_name, extension_start, free_name};
 use crate::git::Repo;
 use crate::input::{KeyPress, has_command_modifier, printable};
@@ -65,9 +66,9 @@ pub const EXPLORER_KEYS: &[(&str, &str)] = &[
     ),
 ];
 
-/// The cells of a row: `▸` for a directory, the name, a symlink's
-/// target, the git state, `●` open or `●+` modified, errors and
-/// warnings counted.
+/// The cells of a row: the entry's type icon (`▸` for a directory with
+/// icons off), the name, a symlink's target, the git state, `●` open or
+/// `●+` modified, errors and warnings counted.
 pub const EXPLORER_COLUMNS: [Column; 7] = [
     Column {
         max: Some(1),
@@ -75,6 +76,7 @@ pub const EXPLORER_COLUMNS: [Column; 7] = [
         fill: false,
         align: Align::Left,
         inline: false,
+        icon: true,
         name: None,
     },
     Column {
@@ -83,6 +85,7 @@ pub const EXPLORER_COLUMNS: [Column; 7] = [
         fill: true,
         align: Align::Left,
         inline: false,
+        icon: false,
         name: Some("name"),
     },
     Column {
@@ -91,6 +94,7 @@ pub const EXPLORER_COLUMNS: [Column; 7] = [
         fill: false,
         align: Align::Left,
         inline: false,
+        icon: false,
         name: None,
     },
     Column {
@@ -99,6 +103,7 @@ pub const EXPLORER_COLUMNS: [Column; 7] = [
         fill: false,
         align: Align::Left,
         inline: false,
+        icon: false,
         name: None,
     },
     Column {
@@ -107,6 +112,7 @@ pub const EXPLORER_COLUMNS: [Column; 7] = [
         fill: false,
         align: Align::Left,
         inline: false,
+        icon: false,
         name: None,
     },
     Column {
@@ -115,6 +121,7 @@ pub const EXPLORER_COLUMNS: [Column; 7] = [
         fill: false,
         align: Align::Left,
         inline: false,
+        icon: false,
         name: None,
     },
     Column {
@@ -123,13 +130,13 @@ pub const EXPLORER_COLUMNS: [Column; 7] = [
         fill: false,
         align: Align::Left,
         inline: false,
+        icon: false,
         name: None,
     },
 ];
 
 const NAME_COLUMN: usize = 1;
 const GIT_COLUMN: usize = 3;
-const DIR_MARK: &str = "▸";
 const LINK_ARROW: &str = "→ ";
 
 /// What a directory entry is; a symlink is what it points to, `Other`
@@ -1531,7 +1538,7 @@ impl Editor {
                 let is_dir = entry.kind == EntryKind::Dir;
                 let path = dir.join(&entry.name);
                 let mark = self.explorer_git_mark(&path);
-                let icon = if is_dir { DIR_MARK } else { "" };
+                let icon = FileIcon::for_name(&entry.name, is_dir);
                 let link = entry
                     .link
                     .as_ref()
@@ -1539,7 +1546,7 @@ impl Editor {
                 let [open, errors, warnings] = mark_cells(marks.get(&entry.name).copied());
                 let item = Item::new(
                     [
-                        Cell::styled(icon, CellStyle::Dir),
+                        Cell::icon(icon),
                         Cell::new(entry.name, name_style(is_dir, mark), true),
                         Cell::styled(link, CellStyle::Dim),
                         git_cell(mark),
@@ -1617,7 +1624,7 @@ impl Editor {
                 let mark = self.explorer_git_mark(&path);
                 Item::new(
                     [
-                        Cell::styled("", CellStyle::Dir),
+                        Cell::file_icon(&label),
                         Cell::new(label, name_style(false, mark), true),
                         Cell::styled("", CellStyle::Dim),
                         git_cell(mark),

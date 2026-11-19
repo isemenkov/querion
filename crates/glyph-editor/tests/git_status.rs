@@ -3,13 +3,13 @@ use std::time::Instant;
 
 use glyph_core::Rope;
 use glyph_editor::{
-    Editor, EditorError, FileText, Invocation, Place, PreviewBody, PreviewFile, Repo, Request,
-    StageFile, StageOutcome, StatusAt, Target,
+    ChangeGroup, Editor, EditorError, FileText, Invocation, Place, PreviewBody, PreviewFile, Repo,
+    Request, StageFile, StageOutcome, StatusAt, Target,
 };
 use glyph_git::{EntryKind, Status, StatusEntry};
 
 use crate::common::keys;
-use crate::picker::{ROOT, editor, rows};
+use crate::picker::{ROOT, editor, type_text};
 
 fn repo() -> Repo {
     Repo {
@@ -104,27 +104,95 @@ fn opened(editor: &mut Editor, status: Status) {
     assert_eq!(glob, None);
     assert_eq!(at.dir, PathBuf::from(ROOT));
     assert!(editor.git_status_result(seq, Ok(Some((repo(), status)))));
+    editor.set_picker_room(20, None);
+}
+
+/// Each row as its lead, name, folded mark and letter, `*` before the
+/// selected one and `~` before a context row.
+fn rows(editor: &Editor) -> Vec<String> {
+    let Some(picker) = editor.picker() else {
+        return Vec::new();
+    };
+    (0..picker.len())
+        .filter_map(|n| {
+            let (item, _) = picker.row(n)?;
+            let mark = if picker.selected() == Some(n) {
+                "*"
+            } else if picker.is_context(n) {
+                "~"
+            } else {
+                ""
+            };
+            let lead: String = item.cells[..=4].iter().map(|cell| &*cell.text).collect();
+            Some(
+                format!("{mark}{lead} {}", item.cells[6].text)
+                    .trim_end()
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn change(group: ChangeGroup, path: &str, dir: bool) -> Target {
+    Target::Change {
+        group,
+        path: PathBuf::from(ROOT).join(path),
+        dir,
+    }
+}
+
+fn selected_target(editor: &Editor) -> Option<Target> {
+    let picker = editor.picker()?;
+    picker.selected_item().map(|item| item.target.clone())
+}
+
+fn staged_paths(editor: &mut Editor) -> Vec<Vec<PathBuf>> {
+    writes(editor)
+        .into_iter()
+        .map(|(_, _, files)| files.into_iter().map(|file| file.path).collect())
+        .collect()
+}
+
+fn opens(editor: &mut Editor) -> Vec<(PathBuf, Place)> {
+    editor
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::Open { path, place } => Some((path, place)),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
-fn rows_go_conflicted_staged_unstaged_untracked_with_the_hints() {
+fn rows_are_a_tree_per_group_with_the_first_file_selected() {
     let mut editor = editor();
     opened(&mut editor, status());
     assert_eq!(
         rows(&editor),
         [
-            "U  U  both.rs",
-            "M  a.rs",
-            "R  old.rs → new.rs",
-            "D  gone.rs",
-            "M  src/b.rs",
-            "?  ?  notes.md",
+            "▾ Conflicts 1",
+            "*└╴  both.rs UU",
+            "▾ Staged 2",
+            "├╴  a.rs M",
+            "└╴  new.rs R",
+            "▾ Changes 2",
+            "├╴▾ src",
+            "│ └╴  b.rs M",
+            "└╴  gone.rs D",
+            "▾ Untracked 1",
+            "└╴  notes.md ?",
         ]
     );
     let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
     assert_eq!(
+        picker.row(4).map(|(item, _)| &*item.cells[5].text),
+        Some("old.rs")
+    );
+    assert_eq!((picker.matched(), picker.total()), (6, 6));
+    assert_eq!(
         picker.kind().hints(),
-        "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-p preview"
+        "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  A-H/A-L all  A-p preview"
     );
 }
 
@@ -151,140 +219,6 @@ fn a_clean_tree_or_no_repository_opens_no_picker_and_old_answers_are_dropped() {
     assert_eq!(editor.message(), Some("not a git repository"));
 }
 
-#[test]
-fn ret_opens_marked_rows_as_tabs_and_a_deleted_file_says_so() {
-    let mut editor = editor();
-    opened(&mut editor, status());
-    keys(&mut editor, "down down down");
-    keys(&mut editor, "ret");
-    assert_eq!(editor.message(), Some("deleted in the work tree"));
-    assert!(editor.picker().is_some());
-    keys(&mut editor, "up up tab tab tab");
-    keys(&mut editor, "ret");
-    let opens: Vec<(PathBuf, Place)> = editor
-        .take_requests()
-        .into_iter()
-        .filter_map(|request| match request {
-            Request::Open { path, place } => Some((path, place)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        opens,
-        [
-            (PathBuf::from("/w/a.rs"), Place::Focused),
-            (PathBuf::from("/w/new.rs"), Place::Tab),
-        ]
-    );
-    assert!(editor.picker().is_none());
-    assert_eq!(editor.message(), Some("deleted in the work tree"));
-}
-
-#[test]
-fn a_s_and_a_u_send_the_selected_or_marked_files() {
-    let mut editor = editor();
-    opened(&mut editor, status());
-    keys(&mut editor, "down A-s");
-    assert_eq!(writes(&mut editor), [(true, false, vec![file("a.rs")])]);
-    assert!(editor.picker().is_some());
-    keys(&mut editor, "A-a A-s");
-    let staged: Vec<PathBuf> = writes(&mut editor)
-        .into_iter()
-        .flat_map(|(_, _, files)| files)
-        .map(|file| file.path)
-        .collect();
-    assert_eq!(
-        staged,
-        [
-            "both.rs", "a.rs", "new.rs", "gone.rs", "src/b.rs", "notes.md"
-        ]
-        .map(PathBuf::from)
-    );
-    keys(&mut editor, "A-u");
-    let mut renamed = file("new.rs");
-    renamed.old = Some(PathBuf::from("old.rs"));
-    assert_eq!(
-        writes(&mut editor),
-        [(true, true, vec![file("a.rs"), renamed])]
-    );
-    keys(&mut editor, "A-a up A-u");
-    assert_eq!(writes(&mut editor), Vec::new());
-    assert_eq!(editor.message(), Some("cannot unstage a conflicted file"));
-}
-
-#[test]
-fn an_open_modified_document_stages_its_shown_text() {
-    let mut editor = editor();
-    editor.open_file(
-        PathBuf::from("/w/src/b.rs"),
-        FileText::new(Rope::from_str("disk\n")),
-        Place::Focused,
-    );
-    keys(&mut editor, "i x esc");
-    editor.take_requests();
-    opened(&mut editor, status());
-    keys(&mut editor, "down down down down A-s");
-    let files = writes(&mut editor).remove(0).2;
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].path, PathBuf::from("src/b.rs"));
-    assert_eq!(files[0].text.as_deref(), Some(&b"xdisk\n"[..]));
-}
-
-#[test]
-fn a_write_says_how_it_went_and_reads_the_status_again_keeping_marks() {
-    let mut editor = editor();
-    opened(&mut editor, status());
-    keys(&mut editor, "down tab tab");
-    editor.take_requests();
-    editor.git_files_staged(
-        false,
-        None,
-        &StageOutcome {
-            done: 2,
-            failed: Vec::new(),
-        },
-    );
-    assert_eq!(editor.message(), Some("staged 2 files"));
-    let (seq, at, glob) = one_read(&mut editor);
-    assert_eq!(glob, None);
-    assert_eq!(
-        at,
-        StatusAt {
-            path: None,
-            dir: PathBuf::from(ROOT)
-        }
-    );
-    let mut after = status();
-    after.entries[0] = entry(EntryKind::Changed, "M.", "src/b.rs");
-    assert!(editor.git_status_result(seq, Ok(Some((repo(), after)))));
-    assert_eq!(
-        rows(&editor)[1..4],
-        ["M  a.rs", "R  old.rs → new.rs", "M  src/b.rs"]
-    );
-    assert_eq!(
-        editor.picker().map(glyph_editor::Picker::marked_count),
-        Some(2)
-    );
-    editor.git_files_staged(
-        true,
-        None,
-        &StageOutcome {
-            done: 0,
-            failed: vec![(PathBuf::from("a.rs"), "fatal: no".to_owned())],
-        },
-    );
-    assert_eq!(editor.message(), Some("cannot unstage a.rs: fatal: no"));
-    editor.git_files_staged(
-        false,
-        None,
-        &StageOutcome {
-            done: 1,
-            failed: Vec::new(),
-        },
-    );
-    assert_eq!(editor.message(), Some("staged 1 file"));
-}
-
 fn diff_asked(editor: &mut Editor) -> Option<(u64, PathBuf, Option<PathBuf>, bool)> {
     editor
         .take_requests()
@@ -306,15 +240,104 @@ fn diff_asked(editor: &mut Editor) -> Option<(u64, PathBuf, Option<PathBuf>, boo
 }
 
 #[test]
-fn the_preview_is_the_staged_or_work_tree_diff_or_the_untracked_file() {
+fn ret_folds_a_folder_and_opens_files_and_marked_folders_as_tabs() {
     let mut editor = editor();
     opened(&mut editor, status());
-    editor.set_picker_room(10, Some(9));
+    picker_select(&mut editor, 8);
+    keys(&mut editor, "ret");
+    assert_eq!(editor.message(), Some("deleted in the work tree"));
+    assert!(editor.picker().is_some());
+    keys(&mut editor, "up up ret");
+    assert_eq!(rows(&editor)[6], "*├╴▸ src …");
+    assert_eq!(rows(&editor).len(), 10);
+    keys(&mut editor, "ret");
+    assert_eq!(rows(&editor).len(), 11);
+    picker_select(&mut editor, 3);
+    keys(&mut editor, "tab down down tab");
+    editor.take_requests();
+    keys(&mut editor, "ret");
     assert_eq!(
-        diff_asked(&mut editor).map(|(_, path, _, staged)| (path, staged)),
-        Some((PathBuf::from("/w/both.rs"), false))
+        opens(&mut editor),
+        [
+            (PathBuf::from("/w/src/b.rs"), Place::Focused),
+            (PathBuf::from("/w/a.rs"), Place::Tab),
+        ]
     );
-    keys(&mut editor, "down");
+    assert!(editor.picker().is_none());
+}
+
+/// Selects row `n` of the open picker as a click does.
+fn picker_select(editor: &mut Editor, n: usize) {
+    let scroll = editor.picker().map_or(0, glyph_editor::Picker::scroll);
+    editor
+        .click_picker(n - scroll, 1, Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+}
+
+#[test]
+fn a_s_and_a_u_send_the_files_of_rows_folders_and_headers_once() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    picker_select(&mut editor, 3);
+    keys(&mut editor, "A-s");
+    assert_eq!(writes(&mut editor), [(true, false, vec![file("a.rs")])]);
+    assert!(editor.picker().is_some());
+    picker_select(&mut editor, 5);
+    keys(&mut editor, "A-s");
+    assert_eq!(
+        staged_paths(&mut editor),
+        [vec![PathBuf::from("src/b.rs"), PathBuf::from("gone.rs")]]
+    );
+    keys(&mut editor, "A-a A-s");
+    assert_eq!(
+        staged_paths(&mut editor),
+        [[
+            "both.rs", "a.rs", "new.rs", "src/b.rs", "gone.rs", "notes.md"
+        ]
+        .map(PathBuf::from)]
+    );
+    keys(&mut editor, "A-u");
+    let mut renamed = file("new.rs");
+    renamed.old = Some(PathBuf::from("old.rs"));
+    assert_eq!(
+        writes(&mut editor),
+        [(true, true, vec![file("a.rs"), renamed.clone()])]
+    );
+    keys(&mut editor, "A-a");
+    picker_select(&mut editor, 2);
+    keys(&mut editor, "A-u");
+    assert_eq!(
+        writes(&mut editor),
+        [(true, true, vec![file("a.rs"), renamed])]
+    );
+    picker_select(&mut editor, 1);
+    keys(&mut editor, "A-u");
+    assert_eq!(writes(&mut editor), Vec::new());
+    assert_eq!(editor.message(), Some("cannot unstage a conflicted file"));
+}
+
+#[test]
+fn a_file_staged_and_changed_has_a_row_in_each_group_with_its_diff() {
+    let mut editor = editor();
+    let both = Status {
+        head: true,
+        entries: vec![
+            entry(EntryKind::Changed, "MM", "a.rs"),
+            entry(EntryKind::Untracked, "??", "notes.md"),
+        ],
+    };
+    opened(&mut editor, both);
+    assert_eq!(
+        rows(&editor),
+        [
+            "▾ Staged 1",
+            "*└╴  a.rs M",
+            "▾ Changes 1",
+            "└╴  a.rs M",
+            "▾ Untracked 1",
+            "└╴  notes.md ?",
+        ]
+    );
     editor.set_picker_room(10, Some(9));
     let (generation, path, _, staged) =
         diff_asked(&mut editor).unwrap_or_else(|| panic!("no diff asked"));
@@ -341,6 +364,38 @@ fn the_preview_is_the_staged_or_work_tree_diff_or_the_untracked_file() {
     ));
     keys(&mut editor, "down");
     editor.set_picker_room(10, Some(9));
+    assert_eq!(diff_asked(&mut editor), None);
+    assert!(editor.picker_preview().is_none());
+    keys(&mut editor, "down");
+    editor.set_picker_room(10, Some(9));
+    assert_eq!(
+        diff_asked(&mut editor).map(|(_, path, _, staged)| (path, staged)),
+        Some((PathBuf::from("/w/a.rs"), false))
+    );
+    keys(&mut editor, "up up");
+    editor.set_picker_room(10, Some(9));
+    assert_eq!(diff_asked(&mut editor), None);
+    assert_eq!(
+        editor.picker_preview().map(|pane| pane.title),
+        Some("a.rs (staged)".to_owned())
+    );
+    keys(&mut editor, "down down A-s");
+    assert_eq!(writes(&mut editor), [(true, false, vec![file("a.rs")])]);
+    keys(&mut editor, "tab up up tab A-u");
+    assert_eq!(writes(&mut editor), [(true, true, vec![file("a.rs")])]);
+}
+
+#[test]
+fn the_preview_is_the_staged_or_work_tree_diff_or_the_untracked_file() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    editor.set_picker_room(12, Some(11));
+    assert_eq!(
+        diff_asked(&mut editor).map(|(_, path, _, staged)| (path, staged)),
+        Some((PathBuf::from("/w/both.rs"), false))
+    );
+    picker_select(&mut editor, 4);
+    editor.set_picker_room(12, Some(11));
     assert_eq!(
         diff_asked(&mut editor).map(|(_, path, old, staged)| (path, old, staged)),
         Some((
@@ -349,8 +404,14 @@ fn the_preview_is_the_staged_or_work_tree_diff_or_the_untracked_file() {
             true
         ))
     );
-    keys(&mut editor, "down down down");
-    editor.set_picker_room(10, Some(9));
+    picker_select(&mut editor, 7);
+    editor.set_picker_room(12, Some(11));
+    assert_eq!(
+        diff_asked(&mut editor).map(|(_, path, old, staged)| (path, old, staged)),
+        Some((PathBuf::from("/w/src/b.rs"), None, false))
+    );
+    picker_select(&mut editor, 10);
+    editor.set_picker_room(12, Some(11));
     let read = editor
         .take_requests()
         .into_iter()
@@ -362,33 +423,191 @@ fn the_preview_is_the_staged_or_work_tree_diff_or_the_untracked_file() {
 }
 
 #[test]
-fn space_dot_reads_the_status_again_and_keeps_query_and_marks() {
+fn an_open_modified_document_stages_its_shown_text() {
+    let mut editor = editor();
+    editor.open_file(
+        PathBuf::from("/w/src/b.rs"),
+        FileText::new(Rope::from_str("disk\n")),
+        Place::Focused,
+    );
+    keys(&mut editor, "i x esc");
+    editor.take_requests();
+    opened(&mut editor, status());
+    picker_select(&mut editor, 7);
+    keys(&mut editor, "A-s");
+    let files = writes(&mut editor).remove(0).2;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, PathBuf::from("src/b.rs"));
+    assert_eq!(files[0].text.as_deref(), Some(&b"xdisk\n"[..]));
+}
+
+#[test]
+fn a_write_says_how_it_went_and_reads_the_status_again_keeping_marks_and_folds() {
     let mut editor = editor();
     opened(&mut editor, status());
-    keys(&mut editor, "down tab esc");
-    keys(&mut editor, "space .");
+    picker_select(&mut editor, 3);
+    keys(&mut editor, "tab tab");
+    picker_select(&mut editor, 9);
+    keys(&mut editor, "A-h");
+    picker_select(&mut editor, 6);
+    editor.take_requests();
+    editor.git_files_staged(
+        false,
+        None,
+        &StageOutcome {
+            done: 2,
+            failed: Vec::new(),
+        },
+    );
+    assert_eq!(editor.message(), Some("staged 2 files"));
+    let (seq, at, glob) = one_read(&mut editor);
+    assert_eq!(glob, None);
+    assert_eq!(
+        at,
+        StatusAt {
+            path: None,
+            dir: PathBuf::from(ROOT)
+        }
+    );
+    let mut after = status();
+    after.entries[0] = entry(EntryKind::Changed, "M.", "src/b.rs");
+    assert!(editor.git_status_result(seq, Ok(Some((repo(), after)))));
+    assert_eq!(
+        rows(&editor),
+        [
+            "▾ Conflicts 1",
+            "└╴  both.rs UU",
+            "▾ Staged 3",
+            "├╴▾ src",
+            "│ └╴  b.rs M",
+            "├╴  a.rs M",
+            "└╴  new.rs R",
+            "*▾ Changes 1",
+            "└╴  gone.rs D",
+            "▸ Untracked 1 …",
+        ]
+    );
+    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
+    assert_eq!(picker.marked_count(), 2);
+    assert!(picker.is_marked(5) && picker.is_marked(6));
+    editor.git_files_staged(
+        true,
+        None,
+        &StageOutcome {
+            done: 0,
+            failed: vec![(PathBuf::from("a.rs"), "fatal: no".to_owned())],
+        },
+    );
+    assert_eq!(editor.message(), Some("cannot unstage a.rs: fatal: no"));
+    editor.git_files_staged(
+        false,
+        None,
+        &StageOutcome {
+            done: 1,
+            failed: Vec::new(),
+        },
+    );
+    assert_eq!(editor.message(), Some("staged 1 file"));
+}
+
+#[test]
+fn marks_folded_away_stay_and_count() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    picker_select(&mut editor, 7);
+    keys(&mut editor, "tab");
+    picker_select(&mut editor, 6);
+    keys(&mut editor, "A-h");
+    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
+    assert_eq!(picker.marked_count(), 1);
+    keys(&mut editor, "A-s");
+    assert_eq!(staged_paths(&mut editor), [vec![PathBuf::from("src/b.rs")]]);
+    keys(&mut editor, "A-l");
+    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
+    assert!(picker.is_marked(7));
+}
+
+#[test]
+fn a_query_shows_matching_files_under_dim_folders_and_headers() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    type_text(&mut editor, "src");
+    assert_eq!(rows(&editor), ["~▾ Changes 2", "~└╴▾ src", "*  └╴  b.rs M"]);
+    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
+    assert_eq!((picker.matched(), picker.total()), (1, 6));
+    keys(&mut editor, "backspace backspace backspace");
+    type_text(&mut editor, ".rs");
+    assert_eq!(rows(&editor).len(), 9);
+    picker_select(&mut editor, 3);
+    keys(&mut editor, "down");
+    assert_eq!(
+        selected_target(&editor),
+        Some(change(ChangeGroup::Staged, "new.rs", false))
+    );
+    keys(&mut editor, "down");
+    assert_eq!(
+        selected_target(&editor),
+        Some(change(ChangeGroup::Changes, "src/b.rs", false))
+    );
+    keys(&mut editor, "A-h");
+    assert_eq!(rows(&editor).len(), 9);
+    keys(&mut editor, "A-a A-s");
+    assert_eq!(
+        staged_paths(&mut editor),
+        [["both.rs", "a.rs", "new.rs", "src/b.rs", "gone.rs"].map(PathBuf::from)]
+    );
+}
+
+#[test]
+fn space_dot_reads_the_status_again_and_keeps_marks_and_folds_and_so_does_the_next_opening() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    picker_select(&mut editor, 3);
+    keys(&mut editor, "tab");
+    picker_select(&mut editor, 6);
+    keys(&mut editor, "A-h");
+    picker_select(&mut editor, 4);
+    keys(&mut editor, "esc space .");
     let (seq, at, glob) = one_read(&mut editor);
     assert_eq!(glob, None);
     assert_eq!(at.dir, PathBuf::from(ROOT));
-    assert_eq!(rows(&editor).len(), 6);
+    assert_eq!(rows(&editor).len(), 10);
     let mut after = status();
     after.entries.remove(3);
     assert!(editor.git_status_result(seq, Ok(Some((repo(), after)))));
-    assert_eq!(rows(&editor).len(), 5);
+    assert_eq!(rows(&editor).len(), 8);
     let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
+    assert!(!picker.is_stale());
     assert_eq!(picker.marked_count(), 1);
-    assert!(picker.is_marked(1));
+    assert!(picker.is_marked(3));
     assert_eq!(
-        picker.selected_item().map(|item| &item.target),
-        Some(&Target::Path(PathBuf::from("/w/new.rs")))
+        selected_target(&editor),
+        Some(change(ChangeGroup::Staged, "new.rs", false))
     );
+    keys(&mut editor, "esc");
+    opened(&mut editor, status());
+    assert_eq!(rows(&editor)[6], "├╴▸ src …");
+}
+
+#[test]
+fn a_resumed_query_shows_its_matches_and_is_not_stale_once_read() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    type_text(&mut editor, "src");
+    keys(&mut editor, "esc space .");
+    let (seq, _, _) = one_read(&mut editor);
+    assert_eq!(rows(&editor), ["~▾ Changes 2", "~└╴▾ src", "*  └╴  b.rs M"]);
+    assert!(editor.git_status_result(seq, Ok(Some((repo(), status())))));
+    assert_eq!(rows(&editor).len(), 3);
+    assert!(editor.picker().is_some_and(|picker| !picker.is_stale()));
 }
 
 #[test]
 fn opening_shows_the_changes_in_the_view() {
     let mut editor = editor();
     opened(&mut editor, status());
-    keys(&mut editor, "down ret");
+    picker_select(&mut editor, 3);
+    keys(&mut editor, "ret");
     editor.take_requests();
     assert!(!editor.focused_view().changes_shown());
     editor.open_file(

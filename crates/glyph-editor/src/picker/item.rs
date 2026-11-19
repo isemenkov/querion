@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use crate::document::DocumentId;
 use crate::explorer_git::GitMark;
+use crate::file_icon::FileIcon;
+use crate::git_tree::ChangeGroup;
 use crate::jump::Spot;
 
 /// The gap drawn between two shown columns, and between the matched
@@ -48,6 +50,9 @@ pub enum CellStyle {
     /// An explorer entry's git state: its icon, or its letter with icons
     /// off, in the state's color. The text is the letter.
     Git(GitMark),
+    /// A file or directory's type icon with icons on, in its color; with
+    /// icons off the text, `▸` for a directory and nothing for a file.
+    File(FileIcon),
 }
 
 /// One cell of a row; the query matches the `matched` cells. `hits` are
@@ -92,6 +97,18 @@ impl Cell {
         Self::new(text, style, false)
     }
 
+    /// The type icon of the file `name`, a name or a path, not matched.
+    #[must_use]
+    pub fn file_icon(name: &str) -> Self {
+        Self::icon(FileIcon::for_name(name, false))
+    }
+
+    /// `icon`'s cell, its text the mark shown with icons off.
+    #[must_use]
+    pub fn icon(icon: FileIcon) -> Self {
+        Self::styled(icon.text(), CellStyle::File(icon))
+    }
+
     #[must_use]
     pub fn chars(&self) -> usize {
         self.text.chars().count()
@@ -118,6 +135,9 @@ pub enum Align {
 /// with no gap: their texts are cut and padded as one, so a row's lead
 /// (a tree's guides) can differ in width from row to row. A query word
 /// `%<name>:<text>` matches the cell of the column with that `name`.
+/// An `icon` column holds `CellStyle::File` cells: one cell wide with
+/// icons on, as wide as its texts with icons off; an inline one is drawn
+/// with a space after its icon and counts as `INLINE_ICON` cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Column {
     pub max: Option<usize>,
@@ -125,6 +145,7 @@ pub struct Column {
     pub fill: bool,
     pub align: Align,
     pub inline: bool,
+    pub icon: bool,
     pub name: Option<&'static str>,
 }
 
@@ -138,6 +159,7 @@ impl Column {
             fill: false,
             align: Align::Left,
             inline: false,
+            icon: false,
             name: None,
         }
     }
@@ -158,6 +180,7 @@ impl Column {
             fill: false,
             align: Align::Left,
             inline: false,
+            icon: false,
             name: None,
         }
     }
@@ -169,7 +192,16 @@ impl Column {
             fill: true,
             align: Align::Left,
             inline: false,
+            icon: false,
             name: None,
+        }
+    }
+
+    /// A file type icon before a path.
+    pub(crate) const fn icon() -> Self {
+        Self {
+            icon: true,
+            ..Self::up_to(1)
         }
     }
 
@@ -178,6 +210,14 @@ impl Column {
         Self {
             inline: true,
             ..Self::up_to(0)
+        }
+    }
+
+    /// A file type icon drawn inline before the next column's cell.
+    pub(crate) const fn inline_icon() -> Self {
+        Self {
+            icon: true,
+            ..Self::inline()
         }
     }
 
@@ -203,9 +243,18 @@ impl Column {
 /// `max`). Empty columns are not shown; the others keep their width and a
 /// gap between them. A column without `max` shrinks when they do not fit,
 /// the `fill` column takes what is left and is not shown without room.
+/// With `icons` an icon column is one cell wide.
 #[must_use]
-pub fn layout(columns: &[Column], widths: &[usize], room: usize) -> Vec<usize> {
-    let width = |n: usize| widths.get(n).copied().unwrap_or(0);
+pub fn layout(columns: &[Column], widths: &[usize], room: usize, icons: bool) -> Vec<usize> {
+    let width = |n: usize| {
+        if columns[n].inline {
+            0
+        } else if icons && columns[n].icon {
+            1
+        } else {
+            widths.get(n).copied().unwrap_or(0)
+        }
+    };
     let shown: Vec<usize> = (0..columns.len()).filter(|&n| width(n) > 0).collect();
     let mut out = vec![0; columns.len()];
     let fill = shown.iter().copied().find(|&n| columns[n].fill);
@@ -267,6 +316,13 @@ pub enum Target {
     AllRefs,
     /// A remote to push to, by name.
     Remote(String),
+    /// A row of the git status picker: a file of `group`, or with `dir`
+    /// a folder or, at the root, the group's header; `path` absolute.
+    Change {
+        group: ChangeGroup,
+        path: PathBuf,
+        dir: bool,
+    },
     /// Symbol `symbol` of the open outline, and where its name is.
     Symbol {
         symbol: usize,
@@ -330,6 +386,9 @@ impl Item {
     }
 }
 
+/// The cells an inline icon and the space after it take with icons on.
+pub(crate) const INLINE_ICON: usize = 2;
+
 /// The widest cell of each column, cut to its `max`; the cells of the
 /// inline columns before a column count as part of its cell, and an
 /// inline column's own width stays 0.
@@ -342,7 +401,11 @@ pub(crate) fn widen(widths: &mut Vec<usize>, columns: &[Column], items: &[Item])
         for (n, column) in columns.iter().enumerate() {
             let cell = item.cells.get(n).map_or(0, Cell::chars);
             if column.inline {
-                lead += cell;
+                lead += if column.icon {
+                    cell.max(INLINE_ICON)
+                } else {
+                    cell
+                };
                 continue;
             }
             let chars = lead + cell;
@@ -487,13 +550,13 @@ mod tests {
             Column::up_to(24),
             Column::fill(Cut::Right),
         ];
-        assert_eq!(layout(&palette, &[10, 5, 40], 40), [10, 5, 21]);
-        assert_eq!(layout(&palette, &[10, 5, 40], 17), [10, 5, 0]);
-        assert_eq!(layout(&palette, &[10, 5, 40], 8), [10, 5, 0]);
-        assert_eq!(layout(&palette, &[10, 0, 40], 20), [10, 0, 8]);
+        assert_eq!(layout(&palette, &[10, 5, 40], 40, false), [10, 5, 21]);
+        assert_eq!(layout(&palette, &[10, 5, 40], 17, false), [10, 5, 0]);
+        assert_eq!(layout(&palette, &[10, 5, 40], 8, false), [10, 5, 0]);
+        assert_eq!(layout(&palette, &[10, 0, 40], 20, false), [10, 0, 8]);
         let files = [Column::fill(Cut::Left)];
-        assert_eq!(layout(&files, &[100], 30), [30]);
-        assert_eq!(layout(&files, &[0], 30), [0]);
+        assert_eq!(layout(&files, &[100], 30, false), [30]);
+        assert_eq!(layout(&files, &[0], 30, false), [0]);
     }
 
     #[test]
@@ -504,12 +567,12 @@ mod tests {
             Column::up_to(6),
             Column::up_to(6),
         ];
-        assert_eq!(layout(&buffers, &[30, 3, 2, 0], 50), [30, 3, 2, 0]);
-        assert_eq!(layout(&buffers, &[30, 3, 2, 0], 20), [11, 3, 2, 0]);
-        assert_eq!(layout(&buffers, &[30, 3, 2, 0], 3), [1, 3, 2, 0]);
+        assert_eq!(layout(&buffers, &[30, 3, 2, 0], 50, false), [30, 3, 2, 0]);
+        assert_eq!(layout(&buffers, &[30, 3, 2, 0], 20, false), [11, 3, 2, 0]);
+        assert_eq!(layout(&buffers, &[30, 3, 2, 0], 3, false), [1, 3, 2, 0]);
         let spots = [Column::path(), Column::fill(Cut::Right)];
-        assert_eq!(layout(&spots, &[12, 40], 30), [12, 16]);
-        assert_eq!(layout(&spots, &[40, 40], 30), [30, 0]);
+        assert_eq!(layout(&spots, &[12, 40], 30, false), [12, 16]);
+        assert_eq!(layout(&spots, &[40, 40], 30, false), [30, 0]);
     }
 
     #[test]
@@ -530,8 +593,21 @@ mod tests {
             ],
         );
         assert_eq!(widths, [0, 0, 10, 2]);
-        assert_eq!(layout(&columns, &widths, 30), [0, 0, 10, 2]);
-        assert_eq!(layout(&columns, &widths, 8), [0, 0, 4, 2]);
+        assert_eq!(layout(&columns, &widths, 30, false), [0, 0, 10, 2]);
+        assert_eq!(layout(&columns, &widths, 8, false), [0, 0, 4, 2]);
+    }
+
+    #[test]
+    fn an_icon_column_is_one_cell_with_icons_and_its_texts_without() {
+        let columns = [Column::icon(), Column::fill(Cut::Left)];
+        let mut widths = Vec::new();
+        widen(&mut widths, &columns, &[item(&["", "src/main.rs"])]);
+        assert_eq!(widths, [0, 11]);
+        assert_eq!(layout(&columns, &widths, 20, true), [1, 17]);
+        assert_eq!(layout(&columns, &widths, 20, false), [0, 20]);
+        widen(&mut widths, &columns, &[item(&["▸", "src"])]);
+        assert_eq!(layout(&columns, &widths, 20, false), [1, 17]);
+        assert_eq!(layout(&columns, &widths, 20, true), [1, 17]);
     }
 
     #[test]

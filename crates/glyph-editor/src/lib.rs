@@ -11,6 +11,7 @@ mod editor;
 mod error;
 pub mod explorer;
 pub mod explorer_git;
+mod file_icon;
 pub mod file_ops;
 pub mod format;
 pub mod frecency;
@@ -22,6 +23,7 @@ mod git_diff;
 pub mod git_log;
 mod git_status;
 mod git_sync;
+mod git_tree;
 mod grep;
 mod indent;
 mod input;
@@ -82,6 +84,7 @@ pub use editor::{Editor, MAX_HELD};
 pub use error::EditorError;
 pub use explorer::{DirEntry, EntryKind, Explorer, ExplorerMode};
 pub use explorer_git::GitMark;
+pub use file_icon::{FileColor, FileIcon};
 pub use file_ops::{FileOp, FileOpFailure, FileOpsOutcome, Followed};
 pub use format::{FORMAT_SAVE_WAIT, FormatSource};
 pub use frecency::Visit;
@@ -102,6 +105,7 @@ pub use git_log::{
 };
 pub use git_status::{StageFile, StageOutcome, StatusAt};
 pub use git_sync::{Answer, SyncOutcome};
+pub use git_tree::{ChangeGroup, ChangeTree};
 pub use glyph_core::diff::LineHunk;
 pub use glyph_git::{
     Commit, Cut as GraphCut, CutKind, Edge, Half, Ref, RefKind, Row as GraphRow, RowKind, RowSet,
