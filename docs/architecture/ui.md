@@ -787,7 +787,9 @@ it costs no shaping and lands on the pixels shown.
 - `DashboardBox` (change 053): while the dashboard shows, the whole
   panes' area is `Hit::Dashboard { row }`, `row` the index into
   `Dashboard::rows` of the row box under the point (the selection's
-  box), `None` between rows; the panes under it get nothing.
+  box), `None` between rows; the panes under it get nothing. A click
+  on a project row switches to it, a `ctrl`+click opens it in a new
+  window (change 157).
 - `Minibuffer`: `Hit::Minibuffer` over its row.
 - `Panes`: `render` keeps each pane's rects, view, document, version
   and top line, its rows among the frame's shaped lines and its thumb.

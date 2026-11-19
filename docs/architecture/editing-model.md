@@ -299,7 +299,9 @@ commands. It builds on `glyph-core` for text and transactions,
   language server requests since change 034 ([below](#language-servers));
   `ListFiles` and `RankPicker` since change 037 ([pickers](#pickers));
   `OpenProject { root }` since change
-  [052](../plans/changes/052-recent-projects.md) ([pickers](#pickers));
+  [052](../plans/changes/052-recent-projects.md) ([pickers](#pickers)),
+  with `how` (`ProjectOpen::Switch` / `NewWindow`) since change
+  [157](../plans/changes/157-switch-project-in-place.md);
   `NewWindow { window }` and `CloseWindow { window }` since change 115
   ([windows](#windows)).
 
@@ -646,6 +648,47 @@ of keeping and restoring them.
   the registers set since start (seeded values do not count).
   `RunHistory::merge(file)` is the merge of [files.md](files.md#sessions).
   `seed_history(history)` takes a saved history as this run's start.
+
+### Switching project
+
+Change [157](../plans/changes/157-switch-project-in-place.md). A
+process has one project root (picker, language server roots, session
+key, instance socket), so a switch changes the whole Glyph, in the
+focused window.
+
+- **Waiting** (`switch::Switch` in the binary). The pick waits as a
+  quit does: for running saves and a commit; any modified document
+  cancels it with `not switched: <name> not saved` (`… and N more`),
+  the names from `Disk::quit_step`. A later pick replaces a waiting
+  one; picking this project or a quit drops it.
+- **Claim.** With the activation token asked as for a new window,
+  `instance::claim` runs for the new root on a worker, with no files.
+  When another Glyph owns it (`Claim::Joined`), that one opens a
+  linked window with the token and this one quits as `:quit-all` with
+  nothing unsaved. An answer for a root no longer wanted is dropped;
+  one arriving after a save or commit started claims again later, one
+  after a document was modified cancels.
+- **Leaving.** `Editor::leave_project` closes every document (through
+  `remove_document`, so servers, git and the git log hear of it), every
+  window but the active one (`Request::CloseWindow`) and, in that
+  one, its views, popups, picker, panels and explorer; marks, jump
+  lists, locations, a pending restore, the asks waiting for answers,
+  the file operation and git states (each `leave()` keeping its
+  sequence) go too. The window keeps its id with a fresh
+  `WindowState` holding one view on a new empty scratch. History,
+  registers, settings, the theme, the recent projects, the explorer's
+  place per root and every id counter stay, so a late answer for what
+  was closed matches nothing.
+- **Entering.** The binary writes the left session first, then
+  `set_current_dir(root)`, `set_directories(root, project_root)`, the
+  root first in the recent projects, the new root's workspace read
+  alone (`session::load_workspace`; history and projects are in
+  memory). With one and `restore-session` on,
+  `restore_session(workspace.active_first())`: `Workspace::active_first`
+  rotates the windows so the saved active one fills the kept window
+  and the others open as at start. Otherwise, or when nothing is left
+  to restore, the dashboard shows. The status bar says `switched to
+  <root>`.
 
 ## Language servers
 
@@ -1431,12 +1474,15 @@ their code hiding it; this avoids that.
   after `space` is still `space f`). `j` / `down` / `tab` / `C-n` and
   `k` / `up` / `S-tab` / `C-p` move the selection, wrapping (`C-n` /
   `C-p` since change 114); `ret` runs the selected
-  row; a row's key runs it; `esc` closes. Any other key goes to the
+  row; a row's key runs it; `C-o` opens the selected project row in a
+  new window and does nothing on a menu row (change 157); `esc` closes. Any other key goes to the
   keymap as if the dashboard were not there: `:` and `space f` work,
   a digit with no project row is a count.
 - Running a row: a command runs as from the palette (`run_entry`), so
   a picker, the palette or the `:` line opens over the dashboard; a
-  project row queues `Request::OpenProject`; New file closes the
+  project row queues `Request::OpenProject` with `ProjectOpen::Switch`
+  (`ret`, its digit, a click) or `NewWindow` (`C-o`, a `ctrl`+click,
+  `click_dashboard` taking the `how`); New file closes the
   dashboard, showing a new empty scratch unless the focused document
   already is one.
 - Closing: the dashboard remembers the panes under it (focused view,
@@ -1771,24 +1817,29 @@ do nothing.
   project root and without those whose directory was gone when the
   list was read; label the root, `~` for `$HOME` given by
   `Editor::set_home`. `ret` closes the picker and queues
-  `Request::OpenProject { root }`; `C-v` / `C-s` do nothing. The
+  `Request::OpenProject { root, how: ProjectOpen::Switch }`, `C-o`
+  (hint `new window`, `ActionId::NewWindow`) the same with
+  `ProjectOpen::NewWindow` (change
+  [157](../plans/changes/157-switch-project-in-place.md)); `C-v` /
+  `C-s` do nothing. The
   binary checks the root is still a directory, else
   `Editor::project_gone` says `<root> no longer exists` and drops it
-  from the list. Otherwise it asks the compositor for an activation
+  from the list. A root whose project root is this Glyph's own (change
+  [115](../plans/changes/115-linked-windows.md)) starts nothing: a
+  switch closes the dashboard, a new window opens a linked
+  [window](#windows), since a Glyph started there would only join this
+  one. Otherwise:
+  - **Switch** (change 157, [below](#switching-project)): this Glyph
+    becomes the one of `root` in the window it was picked from.
+  - **New window**: the binary asks the compositor for an activation
   token (`xdg_activation_v1`, winit's `request_activation_token`) and,
   on `WindowEvent::ActivationTokenDone` or without one after 500 ms,
   starts `std::env::current_exe()` with no arguments, working dir
   `root`, stdin, stdout and stderr null, in a process group of its own,
   `XDG_ACTIVATION_TOKEN` set when a token came; one start at a time. A
   thread of its own waits for the child, so it never stays a zombie.
-  Since change [115](../plans/changes/115-linked-windows.md) a root
-  whose project root is this Glyph's own starts nothing: with only the
-  scratch open the dashboard closes, otherwise a linked
-  [window](#windows) opens, since a Glyph started there would only
-  join this one.
-  When no document has a path and none is modified (only the scratch)
-  this Glyph then quits, as `:quit` would; otherwise it
-  says `started Glyph in <root>` and both stay open. A failed start
+  This Glyph stays (until change 157 it quit when only the scratch was
+  open) and says `started Glyph in <root>`. A failed start
   says `cannot start Glyph in <root>: <error>`. At start Glyph takes
   `XDG_ACTIVATION_TOKEN` out of its environment before any thread
   starts (`project::take_activation_token`, winit's
@@ -2005,7 +2056,7 @@ do nothing.
 | Commands | run | — | — |
 | Jumps | go to | go to in a split | `A-d` remove (many) |
 | Marks | go to | go to in a split | `A-d` delete (many) |
-| Projects | open in a new Glyph | — | `A-d` forget |
+| Projects | switch to it | — | `C-o` new window, `A-d` forget |
 | Locations | go to | go to in splits (many) | — |
 | Code actions | apply | — | — |
 | Changed files | open (many) | open in splits (many) | `A-s` stage, `A-u` unstage (many) |

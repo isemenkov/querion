@@ -27,6 +27,15 @@ use crate::sync::TextChange;
 use crate::view::ViewId;
 use crate::window::WindowId;
 
+/// How a picked project opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectOpen {
+    /// This Glyph changes to the project in its window.
+    Switch,
+    /// The project opens in a window of its own; this Glyph stays.
+    NewWindow,
+}
+
 /// An effect that needs I/O; the binary carries it out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -67,9 +76,10 @@ pub enum Request {
     OpenLog,
     /// Report the session's frame and job timings, then start over.
     ProfileReport,
-    /// Start a Glyph in the recent project at `root`.
+    /// Go to the recent project at `root`, `how` it was picked.
     OpenProject {
         root: PathBuf,
+        how: ProjectOpen,
     },
     /// Offer `text` to other apps as `target`.
     SetSelection {

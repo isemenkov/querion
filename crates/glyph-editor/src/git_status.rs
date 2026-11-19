@@ -82,6 +82,17 @@ pub(crate) struct StatusState {
     show_changes: BTreeSet<PathBuf>,
 }
 
+impl StatusState {
+    /// Emptied for another project; the sequence goes on, so a late
+    /// answer for this one matches nothing.
+    pub(crate) fn leave(&mut self) {
+        *self = Self {
+            seq: self.seq,
+            ..Self::default()
+        };
+    }
+}
+
 /// The order of a row's group: conflicted, staged, unstaged, untracked.
 fn group(entry: &StatusEntry) -> u8 {
     match (entry.kind, entry.index) {

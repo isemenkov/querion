@@ -42,21 +42,36 @@ pub(crate) struct Files {
     pub(crate) workspace: Option<(PathBuf, PathBuf)>,
     /// The workspace file this run would keep with `restore-session` on.
     keepable: Option<(PathBuf, PathBuf)>,
+    /// Where the workspaces are.
+    sessions: PathBuf,
 }
 
 impl Files {
     /// The workspace is kept with `restore` on, no file given and a known
     /// project root.
     pub(crate) fn new(paths: &Paths, root: Option<&Path>, restore: bool, file_given: bool) -> Self {
-        let keepable = root.filter(|_| !file_given).map(|root| {
-            let file = paths.sessions_dir().join(format!("{}.json", key(root)));
-            (file, root.to_path_buf())
-        });
+        let sessions = paths.sessions_dir();
+        let keepable = root
+            .filter(|_| !file_given)
+            .map(|root| workspace_of(&sessions, root));
         Self {
             history: paths.history_file(),
             projects: paths.projects_file(),
             workspace: keepable.clone().filter(|_| restore),
             keepable,
+            sessions,
+        }
+    }
+
+    /// The same files for a run in `root` started without a file.
+    pub(crate) fn with_root(&self, root: &Path, restore: bool) -> Self {
+        let keepable = Some(workspace_of(&self.sessions, root));
+        Self {
+            history: self.history.clone(),
+            projects: self.projects.clone(),
+            workspace: keepable.clone().filter(|_| restore),
+            keepable,
+            sessions: self.sessions.clone(),
         }
     }
 
@@ -64,6 +79,12 @@ impl Files {
     pub(crate) fn set_restore(&mut self, restore: bool) {
         self.workspace = self.keepable.clone().filter(|_| restore);
     }
+}
+
+/// The workspace file of `root` in `sessions`, and the root it names.
+fn workspace_of(sessions: &Path, root: &Path) -> (PathBuf, PathBuf) {
+    let file = sessions.join(format!("{}.json", key(root)));
+    (file, root.to_path_buf())
 }
 
 /// What the files held, and what could not be read, as messages.
@@ -97,29 +118,43 @@ pub(crate) fn load(files: &Files) -> Loaded {
                 .push(format!("cannot read the recent projects: {err}"));
         }
     }
+    match load_workspace(files) {
+        Ok(workspace) => loaded.workspace = workspace,
+        Err(problem) => loaded.problems.push(problem),
+    }
+    loaded
+}
+
+/// Reads the workspace file alone; none without one, or when it names
+/// another root.
+///
+/// # Errors
+///
+/// What could not be read, as a message.
+pub(crate) fn load_workspace(files: &Files) -> Result<Option<Workspace>, String> {
     let Some((file, root)) = &files.workspace else {
-        return loaded;
+        return Ok(None);
     };
     match read::<Workspace>(file) {
         Ok(Some(workspace)) if workspace.root == *root => {
             debug!("restoring the session in {}", file.display());
-            loaded.workspace = Some(workspace);
+            Ok(Some(workspace))
         }
-        Ok(Some(workspace)) => debug!(
-            "{} is the session of {}, not {}",
-            file.display(),
-            workspace.root.display(),
-            root.display()
-        ),
-        Ok(None) => {}
+        Ok(Some(workspace)) => {
+            debug!(
+                "{} is the session of {}, not {}",
+                file.display(),
+                workspace.root.display(),
+                root.display()
+            );
+            Ok(None)
+        }
+        Ok(None) => Ok(None),
         Err(err) => {
             warn!("cannot read {}: {err}", file.display());
-            loaded
-                .problems
-                .push(format!("cannot read the saved session: {err}"));
+            Err(format!("cannot read the saved session: {err}"))
         }
     }
-    loaded
 }
 
 /// The file's value; `None` when there is no file.
@@ -313,6 +348,28 @@ impl Saver {
     pub(crate) fn quit(&mut self, editor: &Editor) -> Option<SessionWrite> {
         let snapshot = self.snapshot(editor)?;
         self.job(snapshot)
+    }
+
+    /// The files of the project being switched to, or none without files.
+    pub(crate) fn files_for(&self, root: &Path, restore: bool) -> Option<Files> {
+        self.files
+            .as_ref()
+            .map(|files| files.with_root(root, restore))
+    }
+
+    /// The write of the project left, to run before any other, and
+    /// `files` from then on. A job of the left project still running
+    /// when it is done writes nothing.
+    pub(crate) fn switch(&mut self, editor: &Editor, files: Option<Files>) -> Option<SessionWrite> {
+        let left = self.snapshot(editor).and_then(|snapshot| {
+            let running = self.running.take();
+            let job = self.job(snapshot);
+            self.running = running;
+            job
+        });
+        self.files = files;
+        self.done = None;
+        left
     }
 
     fn snapshot(&self, editor: &Editor) -> Option<Snapshot> {

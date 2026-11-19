@@ -4,6 +4,22 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-11-19 (untagged)
+
+### Changed
+
+- **Breaking:** picking a project on the dashboard or in the project
+  picker (`space o`) switches this Glyph to it in the same window
+  instead of starting a second Glyph: the session of the project left
+  is saved, its files and other windows close, and the picked
+  project's session comes back (or the dashboard shows). Modified
+  files refuse the switch, as they refuse a quit. When the project is
+  already open in another Glyph, that one opens a window and this one
+  quits.
+- `C-o` on a project (dashboard and project picker, hint `new window`)
+  and a `ctrl`+click on a dashboard project open it in a new window as
+  before; this Glyph now stays open after that.
+
 ## [0.9.8] - 2026-11-19 (untagged)
 
 ### Changed

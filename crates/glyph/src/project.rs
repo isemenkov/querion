@@ -9,7 +9,6 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use glyph_editor::Editor;
 use log::warn;
 use winit::platform::startup_notify;
 use winit::window::ActivationToken;
@@ -77,14 +76,6 @@ pub(crate) fn is_own(root: &Path, own: &Path) -> bool {
     crate::walk::project_root(root) == own
 }
 
-/// Whether this Glyph quits once another one started: nothing with a
-/// path open and nothing modified.
-pub(crate) fn replaced(editor: &Editor) -> bool {
-    editor
-        .documents()
-        .all(|(_, doc)| doc.path().is_none() && !doc.is_modified())
-}
-
 /// `program` with no arguments in `root`, without input or output, in a
 /// process group of its own so a signal to this one's group spares it,
 /// given `token` to take the focus with.
@@ -129,9 +120,6 @@ mod tests {
     use std::fs;
     use std::os::unix::ffi::OsStrExt as _;
     use std::time::Instant;
-
-    use glyph_core::Rope;
-    use glyph_editor::{FileText, Mode, Place};
 
     use super::*;
     use crate::test_dir::TestDir;
@@ -234,24 +222,6 @@ mod tests {
         );
         assert_eq!(recorded_root(&dir.path().join("a.txt"), &home, None), None);
         assert_eq!(recorded_root(&home.join("a"), Path::new(""), None), None);
-    }
-
-    #[test]
-    fn only_an_untouched_scratch_or_sample_is_replaced() {
-        let mut editor = Editor::with_builtin_commands();
-        assert!(replaced(&editor));
-        editor.open_document(Rope::from_str("sample\n"), None);
-        assert!(replaced(&editor));
-        editor.set_mode(Mode::Insert);
-        assert_eq!(editor.insert_text("x", Instant::now()), Ok(true));
-        assert!(!replaced(&editor));
-        let mut editor = Editor::with_builtin_commands();
-        editor.open_file(
-            PathBuf::from("/p/a.txt"),
-            FileText::new(Rope::from_str("a\n")),
-            Place::Focused,
-        );
-        assert!(!replaced(&editor));
     }
 
     #[test]

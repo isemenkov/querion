@@ -14,7 +14,7 @@ use crate::error::EditorError;
 use crate::layout::Layout;
 use crate::mode::Mode;
 use crate::picker::Run;
-use crate::request::Request;
+use crate::request::{ProjectOpen, Request};
 use crate::typed;
 use crate::view::ViewId;
 
@@ -25,7 +25,7 @@ pub const DASHBOARD_PROJECTS: usize = 9;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DashboardAction {
     Run(Run),
-    /// Starts Glyph in the project, as the project picker does.
+    /// Goes to the project, as the project picker does.
     Project(PathBuf),
     /// Closes the dashboard on an empty scratch document.
     NewFile,
@@ -54,6 +54,8 @@ pub struct Dashboard {
 pub(crate) enum Step {
     Moved,
     Run(usize),
+    /// Opens the project of row `n` in a new window.
+    NewWindow(usize),
     Close,
     /// Not a dashboard key: the keymap gets it.
     Pass,
@@ -117,7 +119,8 @@ impl Dashboard {
 
     /// `j` / `down` / `tab` / `C-n` and `k` / `up` / `S-tab` / `C-p` move
     /// the selection, wrapping; `ret` runs it; a row's own key runs that
-    /// row; `esc` closes. Any other key passes.
+    /// row; `C-o` opens the selected project in a new window and does
+    /// nothing on a menu row; `esc` closes. Any other key passes.
     pub(crate) fn key(&mut self, key: Key) -> Step {
         let plain = key.mods == Modifiers::NONE;
         let shift = key.mods == Modifiers::SHIFT;
@@ -125,6 +128,14 @@ impl Dashboard {
         match key.code {
             KeyCode::Char('n') if ctrl => self.step(true),
             KeyCode::Char('p') if ctrl => self.step(false),
+            KeyCode::Char('o') if ctrl => {
+                let project = (self.menu..self.rows.len()).contains(&self.selected);
+                return if project {
+                    Step::NewWindow(self.selected)
+                } else {
+                    Step::Moved
+                };
+            }
             KeyCode::Down | KeyCode::Tab | KeyCode::Char('j') if plain => self.step(true),
             KeyCode::Up | KeyCode::Char('k') if plain => self.step(false),
             KeyCode::Tab if shift => self.step(false),
@@ -276,12 +287,18 @@ impl Editor {
             .is_some_and(|shown| shown.dashboard.select(n))
     }
 
-    /// A click on dashboard row `n` selects and runs it.
+    /// A click on dashboard row `n` selects and runs it; a project row
+    /// opens `how` asked.
     ///
     /// # Errors
     ///
     /// As the row's command.
-    pub fn click_dashboard(&mut self, n: usize, now: Instant) -> Result<bool, EditorError> {
+    pub fn click_dashboard(
+        &mut self,
+        n: usize,
+        how: ProjectOpen,
+        now: Instant,
+    ) -> Result<bool, EditorError> {
         if self
             .dashboard()
             .is_none_or(|dashboard| n >= dashboard.rows().len())
@@ -289,7 +306,7 @@ impl Editor {
             return Ok(false);
         }
         self.hover_dashboard(n);
-        self.run_dashboard_row(n, now)?;
+        self.run_dashboard_row(n, how, now)?;
         self.settle_dashboard();
         Ok(true)
     }
@@ -311,19 +328,25 @@ impl Editor {
                 self.window.dashboard = None;
                 Some(Ok(()))
             }
-            Step::Run(n) => Some(self.run_dashboard_row(n, now)),
+            Step::Run(n) => Some(self.run_dashboard_row(n, ProjectOpen::Switch, now)),
+            Step::NewWindow(n) => Some(self.run_dashboard_row(n, ProjectOpen::NewWindow, now)),
             Step::Pass => None,
         }
     }
 
-    fn run_dashboard_row(&mut self, n: usize, now: Instant) -> Result<(), EditorError> {
+    fn run_dashboard_row(
+        &mut self,
+        n: usize,
+        how: ProjectOpen,
+        now: Instant,
+    ) -> Result<(), EditorError> {
         let Some(row) = self.dashboard().and_then(|d| d.rows().get(n)).cloned() else {
             return Ok(());
         };
         match row.action {
             DashboardAction::Run(run) => self.run_entry(run, Invocation::new(now)),
             DashboardAction::Project(root) => {
-                self.requests.push(Request::OpenProject { root });
+                self.requests.push(Request::OpenProject { root, how });
                 Ok(())
             }
             DashboardAction::NewFile => {
@@ -439,6 +462,18 @@ mod tests {
         dashboard.key(key("j"));
         assert_eq!(dashboard.key(key("ret")), Step::Run(1));
         assert_eq!(dashboard.key(key("esc")), Step::Close);
+    }
+
+    #[test]
+    fn c_o_opens_a_selected_project_in_a_new_window() {
+        let mut dashboard = dashboard();
+        assert_eq!(dashboard.key(key("C-o")), Step::Moved);
+        dashboard.key(key("k"));
+        assert_eq!(dashboard.key(key("C-o")), Step::NewWindow(4));
+        dashboard.key(key("j"));
+        dashboard.key(key("j"));
+        assert_eq!(dashboard.key(key("C-o")), Step::Moved);
+        assert_eq!(dashboard.selected(), 1);
     }
 
     #[test]

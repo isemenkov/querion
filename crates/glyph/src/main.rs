@@ -32,6 +32,7 @@ mod profile;
 mod project;
 mod recovery;
 mod session;
+mod switch;
 #[cfg(test)]
 mod test_dir;
 mod trash;

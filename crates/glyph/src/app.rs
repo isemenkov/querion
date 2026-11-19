@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use glyph_config::{Color, Colors, Config, LineNumbers, PanelDock, TabBar};
 use glyph_editor::{
     CompletionSettings, DockSide, Editor, EditorError, ExplorerMode, Focus, Keymap, Measure, Mode,
-    OperationOutcome, PanelSettings, PasteError, PickerId, Place, PreviewFile, PromptKind, Request,
-    SelectionTarget, Unit, Workspace, grapheme_column,
+    OperationOutcome, PanelSettings, PasteError, PickerId, Place, PreviewFile, ProjectOpen,
+    PromptKind, Request, SelectionTarget, Unit, Workspace, grapheme_column,
 };
 use glyph_render::{
     Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
@@ -60,10 +60,11 @@ use crate::preview::{PreviewAnswer, PreviewDone, PreviewJob, PreviewWork};
 use crate::profile::{FrameSample, JobKind, Profile};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
 use crate::session::{self, Saver, SessionWrite};
+use crate::switch::{Claimed, Next, Switch};
 use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
 use crate::watch::{self, Changed, Watcher};
 use crate::workers::{self, WakeFn, Workers};
-use crate::{keys, log_file, paths, project};
+use crate::{instance, keys, log_file, paths, project, walk};
 
 const TAB_WIDTH: u16 = 4;
 const WORKER_THREADS: usize = 2;
@@ -167,9 +168,10 @@ pub(crate) fn run(
         saver: Saver::new(session),
         quit_write: None,
         activation,
-        _instance: instance,
+        instance,
         joined_tokens: BTreeMap::new(),
         launch: None,
+        switch: Switch::default(),
         logo: Logo::default(),
         config: config_state,
     };
@@ -566,6 +568,9 @@ enum Outcome {
     Opened {
         /// The window the open was asked in.
         window: glyph_editor::WindowId,
+        /// The switch count when it was asked; an open asked in a project
+        /// left since is dropped.
+        epoch: u64,
         path: PathBuf,
         place: Place,
         result: io::Result<Loaded>,
@@ -598,6 +603,12 @@ enum Outcome {
     Logo(glyph_editor::WindowId, Result<Image, String>),
     /// Another start in the project handed over its files.
     Joined(crate::instance::Joined),
+    /// The socket of the project at `root` claimed for a switch; `None`
+    /// when the claim failed.
+    Claimed {
+        root: PathBuf,
+        claim: Option<instance::Claim>,
+    },
     /// A batch's operations with directory targets resolved.
     FileOpsResolved {
         op: u64,
@@ -727,7 +738,8 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         | Outcome::Watched(_)
         | Outcome::ConfigWatched(_)
         | Outcome::Located { .. }
-        | Outcome::Joined(_) => {
+        | Outcome::Joined(_)
+        | Outcome::Claimed { .. } => {
             return None;
         }
     })
@@ -806,11 +818,15 @@ struct App {
     /// Given to the window when it opens.
     activation: Option<ActivationToken>,
     /// Answers the starts that join this Glyph; dropped, its socket goes.
-    _instance: Option<crate::instance::Listening>,
+    #[allow(dead_code)]
+    instance: Option<crate::instance::Listening>,
     /// The token of each window a joining start asked for.
     joined_tokens: BTreeMap<glyph_editor::WindowId, String>,
-    /// A Glyph to start once the compositor's token arrives.
+    /// A Glyph to start, or a switch to claim, once the compositor's
+    /// token arrives.
     launch: Option<Launch>,
+    /// A switch to another project waiting to happen.
+    switch: Switch,
     logo: Logo,
     config: ConfigState,
 }
@@ -850,10 +866,11 @@ struct Listings {
 }
 
 /// A project waiting for the activation token asked for it, until
-/// `deadline`.
+/// `deadline`, to open `how` it was picked.
 #[derive(Debug)]
 struct Launch {
     root: PathBuf,
+    how: ProjectOpen,
     serial: AsyncRequestSerial,
     deadline: Instant,
 }
@@ -1121,11 +1138,18 @@ impl App {
             }
             Outcome::Opened {
                 window,
+                epoch,
                 path,
                 place,
                 result,
                 project,
-            } => self.opened(window, path, place, result, project),
+            } => {
+                if epoch == self.switch.epoch() {
+                    self.opened(window, path, place, result, project);
+                } else {
+                    debug!("dropped {}, opened for a project left", path.display());
+                }
+            }
             Outcome::Saved(done) => self.saved(done),
             Outcome::Checked(results) => {
                 self.disk.checked(&mut self.editor, results);
@@ -1192,6 +1216,7 @@ impl App {
             Outcome::ConfigWatched(changed) => self.config_watched(changed),
             Outcome::Located { path, lines } => self.located(path, &lines),
             Outcome::Joined(joined) => self.joined(joined),
+            Outcome::Claimed { root, claim } => self.claimed(&root, claim),
         }
     }
 
@@ -2499,7 +2524,7 @@ impl App {
                 }
                 Request::NewWindow { window } => self.ask_window_token(window),
                 Request::CloseWindow { window } => self.close_window(window),
-                Request::OpenProject { root } => self.open_project(root),
+                Request::OpenProject { root, how } => self.open_project(root, how),
                 Request::ProfileReport => self.profile_report(),
                 Request::OpenLog => match self.log.clone() {
                     Some(path) => self.open_file(&path, Place::Focused),
@@ -2721,6 +2746,7 @@ impl App {
         let session_root = self.editor.project_root().to_path_buf();
         let home = env::var_os("HOME").map(PathBuf::from);
         let window = self.editor.active_window();
+        let epoch = self.switch.epoch();
         let started = self.workers.blocking(
             move || {
                 let result = file_io::read(&path);
@@ -2729,6 +2755,7 @@ impl App {
                     .flatten();
                 Outcome::Opened {
                     window,
+                    epoch,
                     path,
                     place,
                     result,
@@ -2737,6 +2764,7 @@ impl App {
             },
             move |message| Outcome::Opened {
                 window,
+                epoch,
                 path: failed,
                 place,
                 result: Err(io::Error::other(message)),
@@ -2756,22 +2784,44 @@ impl App {
         }
     }
 
-    /// Starts a Glyph in `root` once the compositor gave a token to focus
-    /// it with, or at once without a window or token support; one start
-    /// at a time.
-    fn open_project(&mut self, root: PathBuf) {
+    /// Goes to the project at `root`: this Glyph switches to it, or it
+    /// opens in a new window. Its own project only closes the dashboard
+    /// on a switch, and opens a linked window otherwise.
+    fn open_project(&mut self, root: PathBuf, how: ProjectOpen) {
         if !root.is_dir() {
             info!("{} no longer exists", root.display());
             self.editor.project_gone(&root);
             return;
         }
-        if project::is_own(&root, self.editor.project_root()) {
-            self.open_own_project();
-            return;
+        let own = project::is_own(&root, self.editor.project_root());
+        match how {
+            ProjectOpen::Switch if own => {
+                self.switch.stay();
+                self.launch
+                    .take_if(|launch| launch.how == ProjectOpen::Switch);
+                self.editor.close_dashboard();
+                self.redraw_soon();
+            }
+            ProjectOpen::Switch => {
+                info!("switching to {} once saves are done", root.display());
+                self.switch.pick(root);
+            }
+            ProjectOpen::NewWindow if own => {
+                self.editor.new_window();
+                self.requests();
+                self.redraw_soon();
+            }
+            ProjectOpen::NewWindow => {
+                if self.launch.is_none() {
+                    self.ask_launch_token(root, how);
+                }
+            }
         }
-        if self.launch.is_some() {
-            return;
-        }
+    }
+
+    /// Asks the shown window for a token the project's window takes the
+    /// focus with, or goes on at once without a window or token support.
+    fn ask_launch_token(&mut self, root: PathBuf, how: ProjectOpen) {
         let asked = self.running.as_ref().map(|running| {
             running
                 .window
@@ -2782,25 +2832,20 @@ impl App {
             Some(Ok(serial)) => {
                 self.launch = Some(Launch {
                     root,
+                    how,
                     serial,
                     deadline: Instant::now() + project::TOKEN_WAIT,
                 });
             }
-            Some(Err(_)) | None => self.launch(&root, None),
+            Some(Err(_)) | None => self.launched(&root, how, None),
         }
     }
 
-    /// This Glyph's own project, picked: with only the scratch open the
-    /// dashboard closes; otherwise a linked window opens. A Glyph started
-    /// for it would only join this one.
-    fn open_own_project(&mut self) {
-        if project::replaced(&self.editor) {
-            self.editor.close_dashboard();
-        } else {
-            self.editor.new_window();
+    fn launched(&mut self, root: &std::path::Path, how: ProjectOpen, token: Option<String>) {
+        match how {
+            ProjectOpen::NewWindow => self.launch(root, token.as_deref()),
+            ProjectOpen::Switch => self.claim(root.to_path_buf(), token),
         }
-        self.requests();
-        self.redraw_soon();
     }
 
     fn token_done(&mut self, serial: AsyncRequestSerial, token: ActivationToken) {
@@ -2814,7 +2859,7 @@ impl App {
             return;
         }
         if let Some(launch) = self.launch.take_if(|launch| launch.serial == serial) {
-            self.launch(&launch.root, Some(&token.into_raw()));
+            self.launched(&launch.root, launch.how, Some(token.into_raw()));
         }
     }
 
@@ -2829,11 +2874,12 @@ impl App {
         }
         if let Some(launch) = self.launch.take_if(|launch| launch.deadline <= now) {
             debug!("no activation token in time");
-            self.launch(&launch.root, None);
+            self.launched(&launch.root, launch.how, None);
         }
     }
 
-    /// This Glyph quits after the start when nothing would be lost by it.
+    /// Starts a Glyph in `root`, or hands a window to the one running
+    /// there; this one stays.
     fn launch(&mut self, root: &std::path::Path, token: Option<&str>) {
         let started =
             env::current_exe().and_then(|exe| project::start(project::command(&exe, root, token)));
@@ -2841,11 +2887,7 @@ impl App {
         match started {
             Ok(()) => {
                 info!("started Glyph in {}", root.display());
-                if project::replaced(&self.editor) {
-                    self.quitting = Some(self.quitting.unwrap_or(false));
-                } else {
-                    self.editor.set_message(format!("started Glyph in {label}"));
-                }
+                self.editor.set_message(format!("started Glyph in {label}"));
             }
             Err(err) => {
                 warn!("cannot start Glyph in {}: {err}", root.display());
@@ -2854,6 +2896,157 @@ impl App {
             }
         }
         self.redraw_soon();
+    }
+
+    /// Goes on with a waiting switch once no save, commit or other start
+    /// runs: modified documents cancel it, else the token is asked for.
+    /// A quit asked meanwhile drops it.
+    fn settle_switch(&mut self) {
+        if self.quitting.is_some() {
+            self.switch.stay();
+            return;
+        }
+        let busy = self.launch.is_some() || self.git_commit.busy();
+        match self
+            .switch
+            .settle(self.disk.quit_step(&self.editor, false), busy)
+        {
+            Next::Wait => {}
+            Next::Claim(root) => self.ask_launch_token(root, ProjectOpen::Switch),
+            Next::Cancel(message) => {
+                info!("{message}");
+                self.editor.set_message(message);
+                self.redraw_soon();
+            }
+        }
+    }
+
+    /// Asks the socket of `root`'s project on a worker whether a Glyph
+    /// runs there, handing it `token` if so.
+    fn claim(&mut self, root: PathBuf, token: Option<String>) {
+        let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        let project = walk::project_root(&root);
+        let wanted = root.clone();
+        let failed = root.clone();
+        self.switch.claiming(root.clone());
+        let started = self.workers.blocking(
+            move || {
+                let claim = instance::claim(runtime.as_deref(), &project, &[], token.as_deref());
+                Outcome::Claimed {
+                    root,
+                    claim: Some(claim),
+                }
+            },
+            move |message| {
+                warn!("cannot claim {}: {message}", failed.display());
+                Outcome::Claimed {
+                    root: failed,
+                    claim: None,
+                }
+            },
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+            self.switch.failed(&wanted);
+            self.editor.set_message(message);
+            self.redraw_soon();
+        }
+    }
+
+    /// The claim for a switch answered: a Glyph running there took the
+    /// window, so this one quits; else this one switches, unless another
+    /// project was picked meanwhile or documents were modified.
+    fn claimed(&mut self, root: &std::path::Path, claim: Option<instance::Claim>) {
+        let (joined, listening) = match claim {
+            None => {
+                if self.switch.failed(root) {
+                    let label = self.editor.root_label(root);
+                    self.editor.set_message(format!("cannot switch to {label}"));
+                    self.redraw_soon();
+                }
+                return;
+            }
+            Some(instance::Claim::Joined) => (true, None),
+            Some(instance::Claim::Own(listening)) => (false, Some(listening)),
+            Some(instance::Claim::Alone) => (false, None),
+        };
+        let step = self.disk.quit_step(&self.editor, false);
+        let busy = self.git_commit.busy() || self.quitting.is_some();
+        match self.switch.claimed(root, joined, step, busy) {
+            Claimed::Drop => {}
+            Claimed::Quit => {
+                info!("{} runs in another Glyph, quitting", root.display());
+                self.quitting = Some(false);
+            }
+            Claimed::Switch => self.switch_to(root, listening),
+            Claimed::Cancel(message) => {
+                info!("{message}");
+                self.editor.set_message(message);
+                self.redraw_soon();
+            }
+        }
+    }
+
+    /// Makes this Glyph the one of `root`, in the focused window: the
+    /// session left is written, the language servers stop, everything of
+    /// it closes, and the new project's session is restored, or the
+    /// dashboard shown.
+    fn switch_to(&mut self, root: &std::path::Path, listening: Option<instance::Listening>) {
+        info!("switching to {}", root.display());
+        self.editor.show_window(self.focused).ok();
+        self.sync_window();
+        let project = walk::project_root(root);
+        let restore = self.config.settings.config.restore_session;
+        let files = self.saver.files_for(&project, restore);
+        if let Some(job) = self.saver.switch(&self.editor, files.clone())
+            && let Err(err) = job.run()
+        {
+            warn!("cannot save the session: {err}");
+        }
+        self.editor.leave_project();
+        self.switch.switched();
+        self.opening = false;
+        self.requests();
+        self.lsp.stop_all(&mut self.editor);
+        if let Some(listening) = &listening {
+            let spawner = self.workers.spawner();
+            listening.deliver(move |joined| spawner.deliver(Outcome::Joined(joined)));
+        }
+        self.instance = listening;
+        if let Err(err) = env::set_current_dir(root) {
+            warn!("cannot change to {}: {err}", root.display());
+        }
+        self.editor.set_directories(root.to_path_buf(), project);
+        self.editor
+            .touch_project(root.to_path_buf(), project::now());
+        let (workspace, problem) = match files.as_ref().map(session::load_workspace) {
+            Some(Ok(workspace)) => (workspace, None),
+            Some(Err(problem)) => (None, Some(problem)),
+            None => (None, None),
+        };
+        let restoring = workspace.is_some_and(|workspace| {
+            self.editor.restore_session(workspace.active_first());
+            self.editor.is_restoring()
+        });
+        if !restoring {
+            self.editor.show_dashboard();
+        }
+        let label = self.editor.root_label(root);
+        let message = match problem {
+            Some(problem) => format!("switched to {label}; {problem}"),
+            None => format!("switched to {label}"),
+        };
+        self.editor.set_message(message);
+        self.requests();
+        self.check_walk();
+        self.recovery.sync(&self.editor, Instant::now(), false);
+        self.redraw_soon();
+    }
+
+    /// Goes on with a waiting switch, then a waiting quit.
+    fn settle(&mut self, event_loop: &ActiveEventLoop) {
+        self.settle_switch();
+        self.settle_quit(event_loop);
     }
 
     /// Exits for a pending quit once no save or commit runs, unless it is not forced
@@ -2868,7 +3061,8 @@ impl App {
         match self.disk.quit_step(&self.editor, force) {
             QuitStep::Wait => {}
             QuitStep::Exit => self.exit(event_loop),
-            QuitStep::Cancel(message) => {
+            QuitStep::Cancel(names) => {
+                let message = format!("not quit: {names} not saved");
                 info!("{message}");
                 self.quitting = None;
                 self.editor.set_message(message);
@@ -3284,7 +3478,14 @@ impl App {
             Hit::Tab { document } | Hit::TabEdge { document, .. } => {
                 (self.editor.click_tab(document), None)
             }
-            Hit::Dashboard { row: Some(row) } => (self.editor.click_dashboard(row, now), None),
+            Hit::Dashboard { row: Some(row) } => {
+                let how = if self.modifiers.control_key() {
+                    ProjectOpen::NewWindow
+                } else {
+                    ProjectOpen::Switch
+                };
+                (self.editor.click_dashboard(row, how, now), None)
+            }
             Hit::Panel { side, row } => (self.editor.click_panel(side, row, count), None),
             Hit::PanelTab { panel, .. } => (Ok(self.editor.click_panel_tab(panel)), None),
             Hit::DockEdge { side } => (Ok(false), Some(Held::Edge { side })),
@@ -3606,7 +3807,7 @@ impl ApplicationHandler<Wake> for App {
             }
         }
         self.recovery.sync(&self.editor, Instant::now(), false);
-        self.settle_quit(event_loop);
+        self.settle(event_loop);
     }
 
     fn window_event(
@@ -3702,7 +3903,7 @@ impl ApplicationHandler<Wake> for App {
             }
             _ => {}
         }
-        self.settle_quit(event_loop);
+        self.settle(event_loop);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -3718,7 +3919,7 @@ impl ApplicationHandler<Wake> for App {
         {
             running.window.request_redraw();
         }
-        self.settle_quit(event_loop);
+        self.settle(event_loop);
         self.write_recovery(now);
         self.write_session(now);
         if self.lsp.tick(&mut self.editor, &self.workers, now) {

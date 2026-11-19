@@ -74,6 +74,17 @@ pub(crate) struct BranchState {
     asked: Option<(u64, Option<PickerId>)>,
 }
 
+impl BranchState {
+    /// Emptied for another project; the sequence goes on, so a late
+    /// answer for this one matches nothing.
+    pub(crate) fn leave(&mut self) {
+        *self = Self {
+            seq: self.seq,
+            ..Self::default()
+        };
+    }
+}
+
 impl Document {
     /// Where `HEAD` of the document's repository is; `None` outside one
     /// and before the first read.

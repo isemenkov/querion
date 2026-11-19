@@ -8,8 +8,8 @@ use glyph_config::{KeySequence, Languages};
 use glyph_core::Rope;
 use glyph_editor::{
     Axis, DashboardAction, Editor, EditorError, FileText, Invocation, Keymap, Mode, Place,
-    PromptKind, RecentProjects, Request, Run, SESSION_VERSION, SavedLayout, SavedSelection,
-    SavedView, Workspace,
+    ProjectOpen, PromptKind, RecentProjects, Request, Run, SESSION_VERSION, SavedLayout,
+    SavedSelection, SavedView, Workspace,
 };
 
 const ROOT: &str = "/w";
@@ -369,7 +369,8 @@ fn a_project_row_opens_the_project() {
     assert_eq!(
         taken(&mut editor),
         [Request::OpenProject {
-            root: PathBuf::from("/old")
+            root: PathBuf::from("/old"),
+            how: ProjectOpen::Switch,
         }]
     );
     let mut editor = shown();
@@ -377,7 +378,24 @@ fn a_project_row_opens_the_project() {
     assert_eq!(
         taken(&mut editor),
         [Request::OpenProject {
-            root: PathBuf::from("/home/u/code/x")
+            root: PathBuf::from("/home/u/code/x"),
+            how: ProjectOpen::Switch,
+        }]
+    );
+}
+
+#[test]
+fn c_o_opens_the_selected_project_in_a_new_window() {
+    let mut editor = shown();
+    keys(&mut editor, "C-o");
+    assert_eq!(taken(&mut editor), []);
+    assert!(editor.dashboard().is_some());
+    keys(&mut editor, "j j j j j j C-o");
+    assert_eq!(
+        taken(&mut editor),
+        [Request::OpenProject {
+            root: PathBuf::from("/home/u/code/x"),
+            how: ProjectOpen::NewWindow,
         }]
     );
 }
@@ -420,17 +438,37 @@ fn hover_selects_and_a_click_runs() {
     assert!(!editor.hover_dashboard(4));
     assert!(!editor.hover_dashboard(40));
     assert_eq!(selected(&editor), Some(4));
-    assert_eq!(editor.click_dashboard(40, Instant::now()), Ok(false));
-    assert_eq!(editor.click_dashboard(7, Instant::now()), Ok(true));
+    let switch = ProjectOpen::Switch;
+    assert_eq!(
+        editor.click_dashboard(40, switch, Instant::now()),
+        Ok(false)
+    );
+    assert_eq!(editor.click_dashboard(7, switch, Instant::now()), Ok(true));
     assert_eq!(
         taken(&mut editor),
         [Request::OpenProject {
-            root: PathBuf::from("/old")
+            root: PathBuf::from("/old"),
+            how: ProjectOpen::Switch,
         }]
     );
-    assert_eq!(editor.click_dashboard(4, Instant::now()), Ok(true));
+    let new_window = ProjectOpen::NewWindow;
+    assert_eq!(
+        editor.click_dashboard(7, new_window, Instant::now()),
+        Ok(true)
+    );
+    assert_eq!(
+        taken(&mut editor),
+        [Request::OpenProject {
+            root: PathBuf::from("/old"),
+            how: ProjectOpen::NewWindow,
+        }]
+    );
+    assert_eq!(
+        editor.click_dashboard(4, new_window, Instant::now()),
+        Ok(true)
+    );
     assert!(editor.dashboard().is_none());
-    assert_eq!(editor.click_dashboard(0, Instant::now()), Ok(false));
+    assert_eq!(editor.click_dashboard(0, switch, Instant::now()), Ok(false));
 }
 
 #[test]

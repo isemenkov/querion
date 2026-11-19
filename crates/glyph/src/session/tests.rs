@@ -593,3 +593,71 @@ fn an_old_shape_workspace_is_told_left_and_replaced_by_the_next_write() {
     assert_eq!(loaded.problems, Vec::<String>::new());
     assert_eq!(loaded.workspace, editor.session());
 }
+
+#[test]
+fn a_switch_writes_the_left_workspace_and_then_the_new_one() {
+    let dir = TestDir::new("session");
+    let left = files(&dir);
+    let mut editor = editor_on("/p/a.txt");
+    let mut saver = Saver::new(Some(left.clone()));
+    let new = saver
+        .files_for(Path::new("/q"), true)
+        .unwrap_or_else(|| panic!("no files"));
+    assert_eq!(new.history, left.history);
+    assert_eq!(new.projects, left.projects);
+    assert_ne!(workspace_file(&new), workspace_file(&left));
+    let job = saver
+        .switch(&editor, Some(new.clone()))
+        .unwrap_or_else(|| panic!("no job"));
+    job.run().unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(load_workspace(&left), Ok(editor.session()));
+    assert_eq!(load_workspace(&new), Ok(None));
+    editor.leave_project();
+    editor.set_directories(PathBuf::from("/q"), PathBuf::from("/q"));
+    editor.open_file(
+        PathBuf::from("/q/b.txt"),
+        FileText::new(Rope::from_str("b\n")),
+        Place::Focused,
+    );
+    let job = saver.quit(&editor).unwrap_or_else(|| panic!("no job"));
+    job.run().unwrap_or_else(|err| panic!("{err}"));
+    let back = load_workspace(&new)
+        .unwrap_or_else(|err| panic!("{err}"))
+        .unwrap_or_else(|| panic!("no workspace"));
+    assert_eq!(back.root, PathBuf::from("/q"));
+    assert!(
+        load_workspace(&left).is_ok_and(|kept| kept.is_some_and(|ws| ws.root == Path::new("/p")))
+    );
+}
+
+#[test]
+fn a_switch_without_restore_keeps_no_workspace() {
+    let dir = TestDir::new("session");
+    let saver = Saver::new(Some(files(&dir)));
+    let new = saver
+        .files_for(Path::new("/q"), false)
+        .unwrap_or_else(|| panic!("no files"));
+    assert_eq!(new.workspace, None);
+    assert_eq!(Saver::new(None).files_for(Path::new("/q"), true), None);
+}
+
+#[test]
+fn a_switch_job_outranks_a_running_idle_one() {
+    let dir = TestDir::new("session");
+    let left = files(&dir);
+    let editor = editor_on("/p/a.txt");
+    let mut saver = Saver::new(Some(left.clone()));
+    let start = Instant::now();
+    saver.input(start);
+    let idle = saver
+        .start(&editor, start + Duration::from_secs(60))
+        .unwrap_or_else(|| panic!("no idle job"));
+    let new = saver.files_for(Path::new("/q"), true);
+    let switch = saver
+        .switch(&editor, new)
+        .unwrap_or_else(|| panic!("no job"));
+    switch.run().unwrap_or_else(|err| panic!("{err}"));
+    fs::remove_file(workspace_file(&left)).unwrap_or_else(|err| panic!("{err}"));
+    idle.run().unwrap_or_else(|err| panic!("{err}"));
+    assert!(!workspace_file(&left).exists());
+}

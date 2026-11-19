@@ -1094,6 +1094,19 @@ impl Lsp {
         }
     }
 
+    /// Stops every server for a switch to another project; what they
+    /// were asked and still answer is dropped, and servers start again as
+    /// documents of the new project open.
+    pub(crate) fn stop_all(&mut self, editor: &mut Editor) {
+        let keys: Vec<ServerKey> = self.servers.keys().cloned().collect();
+        for key in keys {
+            self.stop(editor, &key);
+        }
+        self.documents.clear();
+        self.follows.clear();
+        self.renames = None;
+    }
+
     /// Whether a server's task still runs.
     pub(crate) fn running(&self) -> bool {
         self.servers

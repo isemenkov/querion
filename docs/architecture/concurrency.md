@@ -221,6 +221,22 @@ The terminal blueprint's `tokio` is not used.
   one shared `Mutex` with the newest written sequence number: the quit
   write waits for a running idle job, and an idle job that runs after
   it writes nothing.
+- **Switching project** (change
+  [157](../plans/changes/157-switch-project-in-place.md),
+  [editing-model.md](editing-model.md#switching-project)): the new
+  root's socket is claimed on a blocking job (the lock waits up to 1 s,
+  a hand-off 500 ms each way); its answer comes back as an outcome
+  carrying the root, and one for a root no longer wanted is dropped,
+  its listener with it. The switch itself runs on the UI thread: the
+  left session written with the next sequence number under the shared
+  `Mutex` (so a running idle job of the left root writes nothing after
+  it), `leave_project`, the language servers stopped (`Lsp::stop_all`;
+  a late answer finds no server and is dropped), the old listener
+  dropped only after the new one is bound, then
+  `env::set_current_dir`, process-wide but only touched on this
+  thread. A file read asked before a switch carries the switch count
+  (`epoch`) and is dropped when it lands after one; every other result
+  is keyed by ids the switch never reuses.
 - **Started Glyphs** (change
   [052](../plans/changes/052-recent-projects.md)): opening a recent
   project spawns a Glyph on the UI thread and hands the `Child` to a

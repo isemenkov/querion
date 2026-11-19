@@ -15,6 +15,8 @@ pub enum ActionId {
     RemoveJump,
     DeleteMark,
     ForgetProject,
+    /// Open the project in a new window.
+    NewWindow,
     /// Keep the marked rows, else every matched row, in the Locations
     /// panel.
     SendToList,
@@ -55,6 +57,7 @@ const C_S: Key = key(KeyCode::Char('s'), Modifiers::CTRL);
 const A_D: Key = key(KeyCode::Char('d'), Modifiers::ALT);
 const A_W: Key = key(KeyCode::Char('w'), Modifiers::ALT);
 const C_Q: Key = key(KeyCode::Char('q'), Modifiers::CTRL);
+const C_O: Key = key(KeyCode::Char('o'), Modifiers::CTRL);
 const A_S: Key = key(KeyCode::Char('s'), Modifiers::ALT);
 const A_U: Key = key(KeyCode::Char('u'), Modifiers::ALT);
 
@@ -119,8 +122,9 @@ const MARKS: [Action; 5] = [
     staying(A_D, "delete", ActionId::DeleteMark, Marks::Many),
 ];
 
-const PROJECTS: [Action; 2] = [
+const PROJECTS: [Action; 3] = [
     action(RET, "open", ActionId::Accept, Marks::One),
+    action(C_O, "new window", ActionId::NewWindow, Marks::One),
     staying(A_D, "forget", ActionId::ForgetProject, Marks::One),
 ];
 
@@ -446,7 +450,7 @@ mod tests {
                 "ret run  A-p preview",
                 "ret go to  C-v/C-s split  tab mark  C-q list  A-d remove  A-p preview",
                 "ret go to  C-v/C-s split  tab mark  C-q list  A-d delete  A-p preview",
-                "ret open  A-d forget",
+                "ret open  C-o new window  A-d forget",
                 "ret go to  C-v/C-s split  tab mark  C-q list  A-p preview",
                 "ret apply",
                 "ret go to",

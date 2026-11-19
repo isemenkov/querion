@@ -47,6 +47,7 @@ pub mod picker;
 mod pickers;
 pub mod popup;
 mod problems;
+mod project;
 mod projects;
 mod prompt;
 mod register;
@@ -136,7 +137,7 @@ pub use register::{
     BLACK_HOLE, CLIPBOARD, ClipText, DEFAULT_REGISTER, PRIMARY, Registers, SEARCH_REGISTER,
     SelectionTarget, is_register,
 };
-pub use request::{PasteError, Place, Request};
+pub use request::{PasteError, Place, ProjectOpen, Request};
 pub use rows::{
     Block, BlockSource, MAX_GAP, ROW_UNITS, RowMap, Top, ViewRow, ViewRows, VirtualRow,
 };

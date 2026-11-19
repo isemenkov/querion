@@ -24,7 +24,7 @@ use crate::picker::{
     Run, Target, clamp_scroll, first_hunk, top, wants_colors,
 };
 use crate::prompt::{self, HISTORY_LEN, Prompt, PromptKind};
-use crate::request::{Place, Request};
+use crate::request::{Place, ProjectOpen, Request};
 use crate::session::RECENT_COMMANDS;
 use crate::typed::{self, ArgKind};
 
@@ -84,6 +84,20 @@ impl Default for PickerState {
             symbols: crate::symbols::SymbolState::default(),
             grep: crate::grep::GrepState::default(),
         }
+    }
+}
+
+impl PickerState {
+    /// Emptied for another project; the preview toggle, the queries, the
+    /// file visits and the generation stay.
+    pub(crate) fn leave(&mut self) {
+        self.cache = Cache::default();
+        self.asked = None;
+        self.coloring = None;
+        self.last = None;
+        self.visited = None;
+        self.symbols = crate::symbols::SymbolState::default();
+        self.grep.leave();
     }
 }
 
@@ -771,6 +785,15 @@ impl Editor {
                 .or_default();
             prompt::remember(history, &query);
         }
+        if let (ActionId::NewWindow, [Target::Project(root)]) = (id, targets.as_slice()) {
+            let root = root.clone();
+            self.close_picker();
+            self.requests.push(Request::OpenProject {
+                root,
+                how: ProjectOpen::NewWindow,
+            });
+            return Ok(());
+        }
         let place = match id {
             ActionId::Split(axis) => Place::Split {
                 from: self.window.focused,
@@ -967,7 +990,10 @@ impl Editor {
             }
             Target::Project(root) => {
                 self.close_picker();
-                self.requests.push(Request::OpenProject { root });
+                self.requests.push(Request::OpenProject {
+                    root,
+                    how: ProjectOpen::Switch,
+                });
                 return Ok(());
             }
             Target::Action {
@@ -1083,7 +1109,7 @@ impl Editor {
             }
             ActionId::Stage => self.stage_rows(targets, false),
             ActionId::Unstage => self.stage_rows(targets, true),
-            ActionId::Accept | ActionId::Split(_) | ActionId::SendToList => {}
+            ActionId::Accept | ActionId::Split(_) | ActionId::SendToList | ActionId::NewWindow => {}
         }
     }
 

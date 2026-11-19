@@ -129,6 +129,17 @@ pub(crate) struct SyncState {
     asking: Option<Question>,
 }
 
+impl SyncState {
+    /// Emptied for another project; the sequence goes on, so a late
+    /// answer for this one matches nothing.
+    pub(crate) fn leave(&mut self) {
+        *self = Self {
+            seq: self.seq,
+            ..Self::default()
+        };
+    }
+}
+
 impl Editor {
     /// `git_push`, `git_pull`, `git_fetch`: asks for the
     /// command in the focused document's repository, else the working

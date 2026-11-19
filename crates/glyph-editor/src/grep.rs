@@ -64,6 +64,16 @@ pub(crate) struct GrepState {
     capped: bool,
 }
 
+impl GrepState {
+    /// Emptied for another project; the options stay.
+    pub(crate) fn leave(&mut self) {
+        *self = Self {
+            options: self.options,
+            ..Self::default()
+        };
+    }
+}
+
 pub(crate) const BUILTIN: [Command; 1] = [Command {
     name: "global_search",
     doc: "Search the text of the files under the project root.",

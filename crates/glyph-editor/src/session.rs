@@ -89,6 +89,19 @@ pub struct Workspace {
     pub marks: BTreeMap<char, SavedSpot>,
 }
 
+impl Workspace {
+    /// The same windows, the active one first and the others in the order
+    /// they follow it, for a restore into the window shown now.
+    #[must_use]
+    pub fn active_first(mut self) -> Self {
+        if self.active < self.windows.len() {
+            self.windows.rotate_left(self.active);
+            self.active = 0;
+        }
+        self
+    }
+}
+
 /// One window's views and docks as they were left.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]

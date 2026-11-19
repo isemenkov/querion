@@ -291,6 +291,14 @@ pub(crate) struct Asks {
 }
 
 impl Asks {
+    /// Emptied for another project; the sequence goes on.
+    pub(crate) fn leave(&mut self) {
+        *self = Self {
+            seq: self.seq,
+            ..Self::default()
+        };
+    }
+
     pub(crate) fn next_seq(&mut self, window: WindowId) -> u64 {
         self.seq += 1;
         self.from.insert(self.seq, window);

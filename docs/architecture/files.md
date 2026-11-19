@@ -529,6 +529,16 @@ for input. The projects file is written also when Glyph started with a
 file, and only when the merge changes what is on disk (no file is made
 for an empty list).
 
+**Switching project** (change
+[157](../plans/changes/157-switch-project-in-place.md)). A switch
+writes the left project's session at once on the main thread
+(`Saver::switch`: a job of the next sequence number, so an idle job of
+the left project still running writes nothing after it), then the
+`Saver` holds the new root's files (`Files::with_root`, the same
+history and projects files). The new root's workspace is read alone
+(`session::load_workspace`), only with `restore-session` on; the
+history and projects already in memory are merged at the next write.
+
 **Two Glyphs.** The workspace is last writer wins. The history file is
 read again at every write and merged: per list the file's lines not in
 this run's, then this run's, one of each line (the newest), the oldest

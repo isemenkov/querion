@@ -695,6 +695,14 @@ impl Editor {
         }
     }
 
+    /// Drops what was drawn or offered for views and documents.
+    pub(crate) fn forget_view_caches(&mut self) {
+        self.highlighted.get_mut().clear();
+        self.blocked.get_mut().clear();
+        *self.block_edges.get_mut() = None;
+        self.offered = None;
+    }
+
     /// Removes the document, telling its server first. Spots on it keep
     /// its path, or go with a document without one.
     pub(crate) fn remove_document(&mut self, id: DocumentId) {

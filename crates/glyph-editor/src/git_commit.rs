@@ -84,6 +84,17 @@ pub(crate) struct CommitState {
     running: Option<(Instant, bool)>,
 }
 
+impl CommitState {
+    /// Emptied for another project; the sequence goes on, so a late
+    /// answer for this one matches nothing.
+    pub(crate) fn leave(&mut self) {
+        *self = Self {
+            seq: self.seq,
+            ..Self::default()
+        };
+    }
+}
+
 impl Editor {
     /// `git_commit` and `git_commit_amend`: writes the message
     /// document of the focused document's repository, else the working

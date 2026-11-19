@@ -9,8 +9,8 @@ use glyph_config::{Key, KeyCode, Languages, Modifiers};
 use glyph_core::Rope;
 use glyph_editor::{
     Axis, CommandEntry, DocumentId, Editor, FileText, Item, KeyPress, Keymap, Mode, Picker,
-    PickerId, PickerKind, Place, PromptKind, RANK_CAP, Ranked, ReadOnly, RecentProjects, Request,
-    Run, Target, picker, typed_commands,
+    PickerId, PickerKind, Place, ProjectOpen, PromptKind, RANK_CAP, Ranked, ReadOnly,
+    RecentProjects, Request, Run, Target, picker, typed_commands,
 };
 
 pub(crate) const ROOT: &str = "/w";
@@ -919,7 +919,22 @@ fn space_o_lists_the_recent_projects_newest_first() {
     assert_eq!(
         taken(&mut editor),
         [Request::OpenProject {
-            root: PathBuf::from("/home/u")
+            root: PathBuf::from("/home/u"),
+            how: ProjectOpen::Switch,
+        }]
+    );
+}
+
+#[test]
+fn c_o_in_the_project_picker_opens_a_new_window() {
+    let mut editor = seeded(&["/gone"]);
+    keys(&mut editor, "space o down C-o");
+    assert!(editor.picker().is_none());
+    assert_eq!(
+        taken(&mut editor),
+        [Request::OpenProject {
+            root: PathBuf::from("/home/u"),
+            how: ProjectOpen::NewWindow,
         }]
     );
 }

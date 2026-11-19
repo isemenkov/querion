@@ -303,6 +303,16 @@ pub(crate) struct FileOps {
     window: Option<WindowId>,
 }
 
+impl FileOps {
+    /// Emptied for another project; batch numbers go on.
+    pub(crate) fn leave(&mut self) {
+        *self = Self {
+            next: self.next,
+            ..Self::default()
+        };
+    }
+}
+
 /// What the open documents did when a batch ended, for the binary's
 /// stamps and recovery files.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

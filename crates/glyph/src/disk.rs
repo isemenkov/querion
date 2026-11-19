@@ -65,7 +65,8 @@ pub(crate) enum QuitStep {
     /// A save is running.
     Wait,
     Exit,
-    /// Documents are still modified; the message says which.
+    /// Documents are still modified: the first one's name, and how many
+    /// more, as `a.txt and 2 more`.
     Cancel(String),
 }
 
@@ -302,7 +303,7 @@ impl Disk {
                     1 => first.name(),
                     n => format!("{} and {} more", first.name(), n - 1),
                 };
-                QuitStep::Cancel(format!("not quit: {names} not saved"))
+                QuitStep::Cancel(names)
             }
             _ => QuitStep::Exit,
         }
@@ -905,10 +906,7 @@ mod tests {
         s.type_text("x");
         let job = s.write().unwrap_or_else(|| panic!("save held"));
         assert!(s.finish(&job).is_none());
-        assert_eq!(
-            s.quit_step(false),
-            QuitStep::Cancel("not quit: a.txt not saved".to_owned())
-        );
+        assert_eq!(s.quit_step(false), QuitStep::Cancel("a.txt".to_owned()));
     }
 
     #[test]
@@ -922,7 +920,7 @@ mod tests {
         s.editor.mark_unsaved(other).ok();
         assert_eq!(
             s.quit_step(false),
-            QuitStep::Cancel("not quit: a.txt and 1 more not saved".to_owned())
+            QuitStep::Cancel("a.txt and 1 more".to_owned())
         );
     }
 

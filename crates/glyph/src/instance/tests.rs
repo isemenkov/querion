@@ -194,3 +194,26 @@ fn the_owner_s_exit_removes_its_socket() {
     let owner = claim(Some(dir.path()), Path::new(ROOT), &[], None);
     assert!(matches!(owner, Claim::Own(_)), "{owner:?}");
 }
+
+#[test]
+fn a_switched_glyph_answers_for_the_new_root_only() {
+    let dir = TestDir::new("instance-switch");
+    let old = own(&dir);
+    let new = match claim(Some(dir.path()), Path::new("/q"), &[], None) {
+        Claim::Own(listening) => listening,
+        other => panic!("{other:?}"),
+    };
+    drop(old);
+    let got = joins(&new);
+    let joined = claim(Some(dir.path()), Path::new("/q"), &[], Some("token-2"));
+    assert!(matches!(joined, Claim::Joined), "{joined:?}");
+    assert_eq!(
+        got.recv_timeout(Duration::from_secs(5)),
+        Ok(Joined {
+            files: Vec::new(),
+            token: Some("token-2".to_owned()),
+        })
+    );
+    let owner = claim(Some(dir.path()), Path::new(ROOT), &[], None);
+    assert!(matches!(owner, Claim::Own(_)), "{owner:?}");
+}

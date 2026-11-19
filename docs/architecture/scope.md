@@ -33,7 +33,9 @@ feature priorities and phasing. Overridden there:
   auto-pairs, surround, marks, sessions.
 - **Could:** DAP, file tree panel, embedded terminal, snippets, pipe
   selection through shell commands, recent projects (change
-  [052](../plans/changes/052-recent-projects.md)), a start dashboard
+  [052](../plans/changes/052-recent-projects.md); switched to in place
+  since change [157](../plans/changes/157-switch-project-in-place.md)),
+  a start dashboard
   (changes [053](../plans/changes/053-start-dashboard.md),
   [054](../plans/changes/054-dashboard-core.md)), Git (diff signs and
   hunks, changed files, diff viewer, read-only branch log; change

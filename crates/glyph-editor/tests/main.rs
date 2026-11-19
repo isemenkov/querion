@@ -24,6 +24,7 @@ mod jumps;
 mod keymap;
 mod keys;
 mod labels;
+mod leave_project;
 mod lsp;
 mod motions;
 mod mouse;
