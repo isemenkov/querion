@@ -14,7 +14,7 @@ use crate::component::{clipped, push_clipped};
 
 /// The radius of a box's corners in logical pixels, before
 /// [`Place::radius`] clamps it.
-const CORNER: f32 = 8.0;
+pub(crate) const CORNER: f32 = 8.0;
 
 /// The width of the rule beside the cursor's block.
 const RULE_WIDTH: f32 = 2.0;

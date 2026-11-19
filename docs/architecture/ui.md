@@ -582,8 +582,14 @@ it (`Minibuffer::indicator`). With one window nothing is shown.
 
 `Picker` (change [037](../plans/changes/037-fuzzy-picker.md)): last in
 the stack, an `Overlay`. While `Editor::picker()` is open: a box
-centered in the fill area, 90 % of its width up to 120 cells and 70 %
-of its height, on `picker-background`. The top row has `> ` and the
+centered in the fill area, 80 % of its width and 80 % of its height
+(change [158](../plans/changes/158-picker-box-style.md)): a rounded
+box (8 px radius, as code blocks) in `picker-border` with one inset
+by 1 px (7 px radius) in `picker-background` over it, both drawn as
+quads with `Corner`s whose transparent outside lets what lies under
+the picker show past the arcs. Row highlights (selection, the
+preview's current line and hits) are clipped to the inset box, so
+they never cover the border. The top row has `> ` and the
 query with a 2 px bar caret, and on the right `<matched>/<total>` in
 the status text color, `…` after it while files are still listed or
 the rows shown are not yet ranked for the query; the query is clipped

@@ -28,21 +28,34 @@ layer 1
     1 "1:1  UTF-8  LF"
 layer 2
 layer 3
-  under 50.00 26.40 900.00 123.20 #2b2d30ff
-  under 50.00 50.40 900.00 20.00 #214283ff
-  text 10..11 at 58.00 30.40 clip 50.00 26.40 842.00 123.20 #bcbec4ff
+  under 108.00 17.60 784.00 140.80 #43454aff
+  under 100.00 25.60 8.00 124.80 #43454aff
+  under 892.00 25.60 8.00 124.80 #43454aff
+  under 100.00 17.60 8.00 8.00 #43454aff corner tl square 100.00 17.60 8.00 8.00 outside #00000000
+  under 892.00 17.60 8.00 8.00 #43454aff corner tr square 892.00 17.60 8.00 8.00 outside #00000000
+  under 100.00 150.40 8.00 8.00 #43454aff corner bl square 100.00 150.40 8.00 8.00 outside #00000000
+  under 892.00 150.40 8.00 8.00 #43454aff corner br square 892.00 150.40 8.00 8.00 outside #00000000
+  under 108.00 18.60 784.00 138.80 #2b2d30ff
+  under 101.00 25.60 7.00 124.80 #2b2d30ff
+  under 892.00 25.60 7.00 124.80 #2b2d30ff
+  under 101.00 18.60 7.00 7.00 #2b2d30ff corner tl square 101.00 18.60 7.00 7.00 outside #00000000
+  under 892.00 18.60 7.00 7.00 #2b2d30ff corner tr square 892.00 18.60 7.00 7.00 outside #00000000
+  under 101.00 150.40 7.00 7.00 #2b2d30ff corner bl square 101.00 150.40 7.00 7.00 outside #00000000
+  under 892.00 150.40 7.00 7.00 #2b2d30ff corner br square 892.00 150.40 7.00 7.00 outside #00000000
+  under 101.00 41.60 798.00 20.00 #214283ff
+  text 10..11 at 108.00 21.60 clip 100.00 17.60 742.00 140.80 #bcbec4ff
     0 "> search_sel"
-  text 11..12 at 900.00 30.40 clip 50.00 26.40 900.00 123.20 #9da0a8ff
+  text 11..12 at 850.00 21.60 clip 100.00 17.60 800.00 140.80 #9da0a8ff
     1 "2/221"
-  text 12..14 at 58.00 50.40 clip 50.00 50.40 900.00 60.00 #bcbec4ff
+  text 12..14 at 108.00 41.60 clip 100.00 41.60 800.00 80.00 #bcbec4ff
     0 "search_selection                  space a, space c, space…  Search for the selected texts."
       0..10 #548af7ff
       34..60 #9da0a8ff
       62..92 #9da0a8ff
-    1 "search_selection_detect_word_bo…  *                         Search for the selected texts, as whole word…"
+    1 "search_selection_detect_word_bo…  *                         Search for the selected texts, a…"
       0..10 #548af7ff
       36..37 #9da0a8ff
-      62..109 #9da0a8ff
-  text 14..15 at 58.00 110.40 clip 50.00 26.40 900.00 123.20 #9da0a8ff
+      62..97 #9da0a8ff
+  text 14..15 at 108.00 121.60 clip 100.00 17.60 800.00 140.80 #9da0a8ff
     0 "ret run  A-p preview"
-  over 158.80 30.40 2.00 20.00 #5a5d63ff
+  over 208.80 21.60 2.00 20.00 #5a5d63ff

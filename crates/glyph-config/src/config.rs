@@ -463,6 +463,8 @@ pub struct Colors {
     pub picker_background: Color,
     /// The chars of a picker row the query matched.
     pub picker_match: Color,
+    /// The 1 px line around the picker's box.
+    pub picker_border: Color,
     /// Fills the gutter of every view.
     pub gutter_background: Color,
     pub line_number: Color,
@@ -557,6 +559,7 @@ impl Default for Colors {
             hint: Color::rgb(0x86, 0x8a, 0x91),
             picker_background: Color::rgb(0x2b, 0x2d, 0x30),
             picker_match: Color::rgb(0x54, 0x8a, 0xf7),
+            picker_border: Color::rgb(0x43, 0x45, 0x4a),
             gutter_background: Color::rgb(0x1e, 0x1f, 0x22),
             line_number: Color::rgb(0x4b, 0x50, 0x59),
             line_number_current: Color::rgb(0xa1, 0xa3, 0xab),
@@ -764,6 +767,7 @@ pub struct UserColors {
     pub hint: Option<Color>,
     pub picker_background: Option<Color>,
     pub picker_match: Option<Color>,
+    pub picker_border: Option<Color>,
     pub gutter_background: Option<Color>,
     pub line_number: Option<Color>,
     pub line_number_current: Option<Color>,
@@ -837,6 +841,7 @@ impl UserColors {
             hint: self.hint.unwrap_or(below.hint),
             picker_background: self.picker_background.unwrap_or(below.picker_background),
             picker_match: self.picker_match.unwrap_or(below.picker_match),
+            picker_border: self.picker_border.unwrap_or(below.picker_border),
             gutter_background: self.gutter_background.unwrap_or(below.gutter_background),
             line_number: self.line_number.unwrap_or(below.line_number),
             line_number_current: self
@@ -1045,7 +1050,7 @@ mod tests {
 
     const FILE: &str = "/c/glyph/config.toml";
     const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `mouse`, `scroll-lines`, `jump-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `picker-border`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {
@@ -1247,6 +1252,7 @@ mod tests {
             colors.hint,
             colors.picker_background,
             colors.picker_match,
+            colors.picker_border,
             colors.gutter_background,
             colors.line_number,
             colors.line_number_current,
@@ -1276,6 +1282,7 @@ mod tests {
                 "#868a91ff",
                 "#2b2d30ff",
                 "#548af7ff",
+                "#43454aff",
                 "#1e1f22ff",
                 "#4b5059ff",
                 "#a1a3abff",
@@ -1324,6 +1331,7 @@ mod tests {
             "hint",
             "picker-background",
             "picker-match",
+            "picker-border",
             "gutter-background",
             "line-number",
             "line-number-current",
@@ -1357,6 +1365,7 @@ mod tests {
                 colors.hint,
                 colors.picker_background,
                 colors.picker_match,
+                colors.picker_border,
                 colors.gutter_background,
                 colors.line_number,
                 colors.line_number_current,

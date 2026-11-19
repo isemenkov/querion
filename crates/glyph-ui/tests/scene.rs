@@ -757,6 +757,27 @@ fn buffer_picker_lists_the_documents() {
 }
 
 #[test]
+fn the_picker_selection_stays_inside_the_border() {
+    let mut case = Case::new(CODE, Some("/tmp/main.rs"));
+    case.editor.open_document(Rope::from_str("x"), None);
+    let mut case = case.with_picker().keys("space b down");
+    let theme = Theme::default();
+    let border = case.boxes(3, theme.picker_border);
+    assert_eq!(border.len(), 7);
+    let left = border.iter().map(|r| r.x).fold(f32::INFINITY, f32::min);
+    let right = border
+        .iter()
+        .map(|r| r.x + r.width)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let selection = case.boxes(3, theme.selection);
+    assert_eq!(selection.len(), 1);
+    let row = selection[0];
+    assert!(row.x >= left + 1.0, "{row:?} {left}");
+    assert!(row.x + row.width <= right - 1.0, "{row:?} {right}");
+    assert!(row.width >= right - left - 2.0 - 1e-3, "{row:?}");
+}
+
+#[test]
 fn a_short_window_shows_only_the_picker_input() {
     let mut case = file_picker(Case::sized(CODE, None, (400.0, 74.0)), &["a.rs"], true, "a");
     assert_eq!(case.viewports().1, Some((0, None)));
@@ -865,7 +886,7 @@ fn a_wide_picker_previews_the_rust_document_beside_the_list() {
     };
     let case = Case::themed(CODE, Some("/tmp/main.rs"), (1000.0, 300.0), theme).parsed();
     let mut case = case.keys("j").with_picker().keys("space b");
-    assert_eq!(case.viewports().1, Some((7, Some(6))));
+    assert_eq!(case.viewports().1, Some((8, Some(7))));
     assert_snapshot!(case.layer(3));
 }
 
@@ -874,7 +895,7 @@ fn a_narrow_box_leaves_the_preview_out() {
     let mut case = Case::new(CODE, Some("/tmp/main.rs"))
         .with_picker()
         .keys("space b");
-    assert_eq!(case.viewports().1, Some((3, None)));
+    assert_eq!(case.viewports().1, Some((4, None)));
     let layer = case.layer(3);
     assert!(!layer.contains("main.rs:1"), "{layer}");
 }
@@ -887,7 +908,7 @@ fn hints_off_give_the_row_to_the_list() {
     };
     let case = Case::new(CODE, Some("/tmp/main.rs")).options(options);
     let mut case = case.with_picker().keys("space b");
-    assert_eq!(case.viewports().1, Some((4, None)));
+    assert_eq!(case.viewports().1, Some((5, None)));
     assert!(!case.layer(3).contains("ret show"));
 }
 

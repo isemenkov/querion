@@ -4,24 +4,37 @@ expression: case.layer(3)
 ---
 background #1e1f22ff
 layer 0
-  under 50.00 41.40 900.00 193.20 #2b2d30ff
-  under 50.00 65.40 410.80 20.00 #214283ff
-  under 464.50 65.40 1.00 140.00 #393b40ff
-  text 10..11 at 58.00 45.40 clip 50.00 41.40 858.80 193.20 #bcbec4ff
+  under 108.00 27.60 784.00 220.80 #43454aff
+  under 100.00 35.60 8.00 204.80 #43454aff
+  under 892.00 35.60 8.00 204.80 #43454aff
+  under 100.00 27.60 8.00 8.00 #43454aff corner tl square 100.00 27.60 8.00 8.00 outside #00000000
+  under 892.00 27.60 8.00 8.00 #43454aff corner tr square 892.00 27.60 8.00 8.00 outside #00000000
+  under 100.00 240.40 8.00 8.00 #43454aff corner bl square 100.00 240.40 8.00 8.00 outside #00000000
+  under 892.00 240.40 8.00 8.00 #43454aff corner br square 892.00 240.40 8.00 8.00 outside #00000000
+  under 108.00 28.60 784.00 218.80 #2b2d30ff
+  under 101.00 35.60 7.00 204.80 #2b2d30ff
+  under 892.00 35.60 7.00 204.80 #2b2d30ff
+  under 101.00 28.60 7.00 7.00 #2b2d30ff corner tl square 101.00 28.60 7.00 7.00 outside #00000000
+  under 892.00 28.60 7.00 7.00 #2b2d30ff corner tr square 892.00 28.60 7.00 7.00 outside #00000000
+  under 101.00 240.40 7.00 7.00 #2b2d30ff corner bl square 101.00 240.40 7.00 7.00 outside #00000000
+  under 892.00 240.40 7.00 7.00 #2b2d30ff corner br square 892.00 240.40 7.00 7.00 outside #00000000
+  under 101.00 51.60 359.40 20.00 #214283ff
+  under 464.10 51.60 1.00 160.00 #393b40ff
+  text 10..11 at 108.00 31.60 clip 100.00 27.60 758.80 220.80 #bcbec4ff
     0 "/ › w"
       0..6 #9da0a8ff
       6..7 #bcbec4ff
-  text 11..12 at 916.80 45.40 clip 50.00 41.40 900.00 193.20 #9da0a8ff
+  text 11..12 at 866.80 31.60 clip 100.00 27.60 800.00 220.80 #9da0a8ff
     1 "2/2"
-  text 12..14 at 58.00 65.40 clip 50.00 65.40 410.80 140.00 #bcbec4ff
+  text 12..14 at 108.00 51.60 clip 100.00 51.60 360.40 160.00 #bcbec4ff
     0 "  ▸  src"
       2..5 #dfe1e5ff
       7..10 #dfe1e5ff
     1 "     a.rs"
-  text 14..15 at 58.00 205.40 clip 50.00 41.40 900.00 193.20 #9da0a8ff
+  text 14..15 at 108.00 211.60 clip 100.00 27.60 800.00 220.80 #9da0a8ff
     0 "ret open  h up  / filter  tab deep  v preview  ? keys"
-  text 15..16 at 477.20 65.40 clip 469.20 65.40 480.80 140.00 #9da0a8ff
+  text 15..16 at 476.80 51.60 clip 468.80 51.60 430.20 160.00 #9da0a8ff
     1 "src/"
-  text 16..18 at 477.20 85.40 clip 469.20 65.40 480.80 140.00 #bcbec4ff
+  text 16..18 at 476.80 71.60 clip 468.80 51.60 430.20 160.00 #bcbec4ff
     2 "lib.rs"
     3 "main.rs"

@@ -4,6 +4,19 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.1] - 2026-11-19 (untagged)
+
+### Added
+
+- Theme key `picker-border` (default `#43454a`): the 1 px line around
+  the picker's box.
+
+### Changed
+
+- The picker box is 80 % of the window's width and height, with no
+  cap on wide windows, and is drawn with 8 px rounded corners inside a
+  1 px `picker-border` line.
+
 ## [0.10.0] - 2026-11-19 (untagged)
 
 ### Changed

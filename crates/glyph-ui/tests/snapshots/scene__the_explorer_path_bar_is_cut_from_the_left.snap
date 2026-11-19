@@ -4,15 +4,28 @@ expression: layer
 ---
 background #1e1f22ff
 layer 0
-  under 15.00 26.40 270.00 123.20 #2b2d30ff
-  under 15.00 50.40 270.00 20.00 #214283ff
-  text 10..11 at 23.00 30.40 clip 15.00 26.40 228.80 123.20 #bcbec4ff
-    0 "…nested › levels › inside"
-      0..25 #9da0a8ff
-      25..31 #bcbec4ff
-  text 11..12 at 251.80 30.40 clip 15.00 26.40 270.00 123.20 #9da0a8ff
+  under 38.00 17.60 224.00 140.80 #43454aff
+  under 30.00 25.60 8.00 124.80 #43454aff
+  under 262.00 25.60 8.00 124.80 #43454aff
+  under 30.00 17.60 8.00 8.00 #43454aff corner tl square 30.00 17.60 8.00 8.00 outside #00000000
+  under 262.00 17.60 8.00 8.00 #43454aff corner tr square 262.00 17.60 8.00 8.00 outside #00000000
+  under 30.00 150.40 8.00 8.00 #43454aff corner bl square 30.00 150.40 8.00 8.00 outside #00000000
+  under 262.00 150.40 8.00 8.00 #43454aff corner br square 262.00 150.40 8.00 8.00 outside #00000000
+  under 38.00 18.60 224.00 138.80 #2b2d30ff
+  under 31.00 25.60 7.00 124.80 #2b2d30ff
+  under 262.00 25.60 7.00 124.80 #2b2d30ff
+  under 31.00 18.60 7.00 7.00 #2b2d30ff corner tl square 31.00 18.60 7.00 7.00 outside #00000000
+  under 262.00 18.60 7.00 7.00 #2b2d30ff corner tr square 262.00 18.60 7.00 7.00 outside #00000000
+  under 31.00 150.40 7.00 7.00 #2b2d30ff corner bl square 31.00 150.40 7.00 7.00 outside #00000000
+  under 262.00 150.40 7.00 7.00 #2b2d30ff corner br square 262.00 150.40 7.00 7.00 outside #00000000
+  under 31.00 41.60 238.00 20.00 #214283ff
+  text 10..11 at 38.00 21.60 clip 30.00 17.60 198.80 140.80 #bcbec4ff
+    0 "…ed › levels › inside"
+      0..21 #9da0a8ff
+      21..27 #bcbec4ff
+  text 11..12 at 236.80 21.60 clip 30.00 17.60 240.00 140.80 #9da0a8ff
     1 "1/1"
-  text 12..13 at 23.00 50.40 clip 15.00 50.40 270.00 60.00 #bcbec4ff
+  text 12..13 at 38.00 41.60 clip 30.00 41.60 240.00 80.00 #bcbec4ff
     0 "  x"
-  text 13..14 at 23.00 110.40 clip 15.00 26.40 270.00 123.20 #9da0a8ff
-    0 "ret open  h up  / filter  tab…"
+  text 13..14 at 38.00 121.60 clip 30.00 17.60 240.00 140.80 #9da0a8ff
+    0 "ret open  h up  / filter …"

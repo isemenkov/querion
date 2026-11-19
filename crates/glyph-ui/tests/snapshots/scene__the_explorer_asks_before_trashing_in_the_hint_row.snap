@@ -4,20 +4,34 @@ expression: layer
 ---
 background #1e1f22ff
 layer 0
-  under 20.00 26.40 360.00 123.20 #2b2d30ff
-  under 20.00 50.40 360.00 20.00 #214283ff
-  text 10..11 at 28.00 30.40 clip 20.00 26.40 318.80 123.20 #bcbec4ff
+  under 48.00 17.60 304.00 140.80 #43454aff
+  under 40.00 25.60 8.00 124.80 #43454aff
+  under 352.00 25.60 8.00 124.80 #43454aff
+  under 40.00 17.60 8.00 8.00 #43454aff corner tl square 40.00 17.60 8.00 8.00 outside #00000000
+  under 352.00 17.60 8.00 8.00 #43454aff corner tr square 352.00 17.60 8.00 8.00 outside #00000000
+  under 40.00 150.40 8.00 8.00 #43454aff corner bl square 40.00 150.40 8.00 8.00 outside #00000000
+  under 352.00 150.40 8.00 8.00 #43454aff corner br square 352.00 150.40 8.00 8.00 outside #00000000
+  under 48.00 18.60 304.00 138.80 #2b2d30ff
+  under 41.00 25.60 7.00 124.80 #2b2d30ff
+  under 352.00 25.60 7.00 124.80 #2b2d30ff
+  under 41.00 18.60 7.00 7.00 #2b2d30ff corner tl square 41.00 18.60 7.00 7.00 outside #00000000
+  under 352.00 18.60 7.00 7.00 #2b2d30ff corner tr square 352.00 18.60 7.00 7.00 outside #00000000
+  under 41.00 150.40 7.00 7.00 #2b2d30ff corner bl square 41.00 150.40 7.00 7.00 outside #00000000
+  under 352.00 150.40 7.00 7.00 #2b2d30ff corner br square 352.00 150.40 7.00 7.00 outside #00000000
+  under 41.00 41.60 318.00 20.00 #214283ff
+  text 10..11 at 48.00 21.60 clip 40.00 17.60 278.80 140.80 #bcbec4ff
     0 "/ › w"
       0..6 #9da0a8ff
       6..7 #bcbec4ff
-  text 11..12 at 346.80 30.40 clip 20.00 26.40 360.00 123.20 #9da0a8ff
+  text 11..12 at 326.80 21.60 clip 40.00 17.60 320.00 140.80 #9da0a8ff
     1 "5/5"
-  text 12..15 at 28.00 50.40 clip 20.00 50.40 360.00 60.00 #bcbec4ff
+  text 12..16 at 48.00 41.60 clip 40.00 41.60 320.00 80.00 #bcbec4ff
     1 "  ▸  docs"
       2..5 #dfe1e5ff
       7..11 #dfe1e5ff
     2 "     Cargo.toml"
-    3 "     link                    → ../target"
-      29..42 #9da0a8ff
-  text 15..16 at 28.00 110.40 clip 20.00 26.40 360.00 123.20 #9da0a8ff
+    3 "     link                → ../target"
+      25..38 #9da0a8ff
+    4 "     README.md"
+  text 16..17 at 48.00 121.60 clip 40.00 17.60 320.00 140.80 #9da0a8ff
     0 "trash docs?  y / n"

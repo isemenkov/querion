@@ -12,8 +12,11 @@ use glyph_editor::{
     Cell, CellChar, CellStyle, Column, Cut, DiffLine, Editor, Explorer, ExplorerMode, Item,
     Picker as Open, PreviewBody, PreviewPane, diff_line,
 };
-use glyph_render::{ColorSpan, Face, Layer, Rect, Rgba, TextRun, TextSystem};
+use glyph_render::{
+    ColorSpan, Corner, CornerAt, Face, Layer, Quad, Rect, Rgba, TextRun, TextSystem,
+};
 
+use crate::code_block::CORNER;
 use crate::component::{Component, Frame, Over, Size, clipped, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
 use crate::icons::Icon;
@@ -22,9 +25,9 @@ use crate::lines::{Lines, Shaped};
 const PADDING: (f32, f32) = (8.0, 4.0);
 const BAR_WIDTH: f32 = 2.0;
 const PROMPT: &str = "> ";
-const WIDTH_SHARE: f32 = 0.9;
-const MAX_CELLS: f32 = 120.0;
-const HEIGHT_SHARE: f32 = 0.7;
+const WIDTH_SHARE: f32 = 0.8;
+const HEIGHT_SHARE: f32 = 0.8;
+const BORDER: f32 = 1.0;
 /// Box cells the preview needs beside the list.
 const PREVIEW_MIN_CELLS: usize = 80;
 /// The list's share of the box when the preview shows.
@@ -164,8 +167,8 @@ impl Picker {
     }
 
     /// The box centered in the fill area.
-    fn frame_box(area: Rect, frame: &Frame<'_>) -> Rect {
-        let width = (area.width * WIDTH_SHARE).min(MAX_CELLS * frame.cell_width);
+    fn frame_box(area: Rect) -> Rect {
+        let width = area.width * WIDTH_SHARE;
         let height = area.height * HEIGHT_SHARE;
         Rect::new(
             area.x + (area.width - width) / 2.0,
@@ -209,7 +212,7 @@ impl Picker {
     /// As `geometry`, with the hint row shown when `hints`.
     #[allow(clippy::cast_precision_loss)]
     fn geometry_with(area: Rect, frame: &Frame<'_>, preview: bool, hints: bool) -> Geometry {
-        let frame_box = Self::frame_box(area, frame);
+        let frame_box = Self::frame_box(area);
         let rows = Self::rows(frame_box, frame.line_height, hints);
         let top = frame_box.y + PADDING.1 + frame.line_height;
         let height = rows as f32 * frame.line_height;
@@ -285,7 +288,7 @@ impl Picker {
         frame: &Frame<'_>,
         shaped: &Shaped<'_>,
     ) -> Option<Rect> {
-        let frame_box = Self::frame_box(area, frame);
+        let frame_box = Self::frame_box(area);
         let (line, chars, row) = match Shown::of(editor)? {
             Shown::Picker(picker) => (0, input_row(picker, frame).2 + picker.cursor(), 0.0),
             Shown::Explorer(explorer) if explorer.mode() == ExplorerMode::Filter => (
@@ -597,11 +600,18 @@ impl Component for Picker {
         if is_empty(frame_box) || shaped.len() < 2 + offset {
             return;
         }
-        push_clipped(
+        let inner = inset(frame_box, BORDER);
+        push_rounded(
             &mut layer.under,
             frame_box,
+            CORNER,
+            frame.theme.picker_border,
+        );
+        push_rounded(
+            &mut layer.under,
+            inner,
+            CORNER - BORDER,
             frame.theme.picker_background,
-            frame_box,
         );
         let first = shaped.lines().start;
         let y = frame_box.y + PADDING.1;
@@ -649,7 +659,7 @@ impl Component for Picker {
                 geometry.list.width,
                 frame.line_height,
             );
-            push_clipped(&mut layer.under, rect, frame.theme.selection, frame_box);
+            push_clipped(&mut layer.under, rect, frame.theme.selection, inner);
         }
         if shown > 0 {
             layer.text.push(TextRun {
@@ -700,7 +710,7 @@ impl Component for Picker {
                 frame.theme.separator,
                 frame_box,
             );
-            let clip = clipped(rect, frame_box).unwrap_or(rect);
+            let clip = clipped(rect, inner).unwrap_or(rect);
             let origin = (rect.x + PADDING.0, rect.y);
             let end = shaped.lines().end;
             if next < end {
@@ -795,7 +805,7 @@ impl Component for Picker {
         frame: &Frame<'_>,
         shaped: &Shaped<'_>,
     ) -> Option<Rect> {
-        let frame_box = Self::frame_box(area, frame);
+        let frame_box = Self::frame_box(area);
         if is_empty(frame_box) {
             return None;
         }
@@ -1192,6 +1202,66 @@ fn row_text(
     }
 }
 
+/// `rect` shrunk by `by` on every side.
+fn inset(rect: Rect, by: f32) -> Rect {
+    Rect::new(
+        rect.x + by,
+        rect.y + by,
+        (rect.width - 2.0 * by).max(0.0),
+        (rect.height - 2.0 * by).max(0.0),
+    )
+}
+
+/// `rect` in `color` with corners of `radius`, at most half its shorter
+/// side: a corner square at each corner, transparent beyond its arc so
+/// what lies under the box shows there, and the strips between them.
+fn push_rounded(quads: &mut Vec<Quad>, rect: Rect, radius: f32, color: Rgba) {
+    if is_empty(rect) {
+        return;
+    }
+    let radius = radius.min(rect.width / 2.0).min(rect.height / 2.0).max(0.0);
+    let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
+    let strips = [
+        Rect::new(
+            rect.x + radius,
+            rect.y,
+            rect.width - 2.0 * radius,
+            rect.height,
+        ),
+        Rect::new(rect.x, rect.y + radius, radius, rect.height - 2.0 * radius),
+        Rect::new(
+            right - radius,
+            rect.y + radius,
+            radius,
+            rect.height - 2.0 * radius,
+        ),
+    ];
+    for strip in strips {
+        if !is_empty(strip) {
+            quads.push(Quad::new(strip, color));
+        }
+    }
+    if radius <= 0.0 {
+        return;
+    }
+    for (at, x, y) in [
+        (CornerAt::TopLeft, rect.x, rect.y),
+        (CornerAt::TopRight, right - radius, rect.y),
+        (CornerAt::BottomLeft, rect.x, bottom - radius),
+        (CornerAt::BottomRight, right - radius, bottom - radius),
+    ] {
+        let square = Rect::new(x, y, radius, radius);
+        quads.push(Quad {
+            corner: Some(Corner {
+                at,
+                square,
+                outside: Rgba::TRANSPARENT,
+            }),
+            ..Quad::new(square, color)
+        });
+    }
+}
+
 /// `text` in at most `cells` chars, cut at the left after a `…`, and how
 /// many chars of `text` the shown chars start after, the `…` counted as
 /// one of them.
@@ -1273,10 +1343,102 @@ mod tests {
         let outline = box_of("symbol_picker");
         let buffers = box_of("buffer_picker");
         assert_eq!(outline.frame_box, buffers.frame_box);
-        assert_eq!(outline.frame_box, Rect::new(200.0, 120.0, 1200.0, 560.0));
+        assert_eq!(outline.frame_box, Rect::new(160.0, 80.0, 1280.0, 640.0));
         assert_eq!(outline.list, buffers.list);
         assert!(outline.preview.is_some());
         assert_eq!(outline.preview, buffers.preview);
+    }
+
+    #[test]
+    fn the_box_takes_its_share_of_a_very_wide_area() {
+        let area = Rect::new(0.0, 0.0, 10000.0, 800.0);
+        assert_eq!(
+            Picker::frame_box(area),
+            Rect::new(1000.0, 80.0, 8000.0, 640.0)
+        );
+    }
+
+    fn rounded(rect: Rect, radius: f32) -> Vec<Quad> {
+        let mut quads = Vec::new();
+        push_rounded(&mut quads, rect, radius, Rgba::rgb(1, 2, 3));
+        quads
+    }
+
+    fn overlap(a: Rect, b: Rect) -> bool {
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    }
+
+    #[test]
+    fn a_rounded_box_has_four_corners_and_strips_that_tile_it() {
+        let rect = Rect::new(10.0, 20.0, 100.0, 50.0);
+        let quads = rounded(rect, 8.0);
+        let corners: Vec<(CornerAt, Rect, Rgba)> = quads
+            .iter()
+            .filter_map(|quad| {
+                let corner = quad.corner?;
+                assert_eq!(corner.square, quad.rect);
+                Some((corner.at, corner.square, corner.outside))
+            })
+            .collect();
+        assert_eq!(
+            corners,
+            [
+                (
+                    CornerAt::TopLeft,
+                    Rect::new(10.0, 20.0, 8.0, 8.0),
+                    Rgba::TRANSPARENT
+                ),
+                (
+                    CornerAt::TopRight,
+                    Rect::new(102.0, 20.0, 8.0, 8.0),
+                    Rgba::TRANSPARENT
+                ),
+                (
+                    CornerAt::BottomLeft,
+                    Rect::new(10.0, 62.0, 8.0, 8.0),
+                    Rgba::TRANSPARENT
+                ),
+                (
+                    CornerAt::BottomRight,
+                    Rect::new(102.0, 62.0, 8.0, 8.0),
+                    Rgba::TRANSPARENT
+                ),
+            ]
+        );
+        for (n, a) in quads.iter().enumerate() {
+            assert_eq!(clipped(a.rect, rect), Some(a.rect));
+            for b in &quads[n + 1..] {
+                assert!(!overlap(a.rect, b.rect), "{a:?} {b:?}");
+            }
+        }
+        let area: f32 = quads
+            .iter()
+            .map(|quad| quad.rect.width * quad.rect.height)
+            .sum();
+        assert!((area - rect.width * rect.height).abs() < 1e-3, "{area}");
+    }
+
+    #[test]
+    fn a_radius_past_half_the_box_is_clamped() {
+        let quads = rounded(Rect::new(0.0, 0.0, 10.0, 6.0), 8.0);
+        let squares: Vec<Rect> = quads
+            .iter()
+            .filter_map(|quad| quad.corner.map(|corner| corner.square))
+            .collect();
+        assert_eq!(
+            squares,
+            [
+                Rect::new(0.0, 0.0, 3.0, 3.0),
+                Rect::new(7.0, 0.0, 3.0, 3.0),
+                Rect::new(0.0, 3.0, 3.0, 3.0),
+                Rect::new(7.0, 3.0, 3.0, 3.0),
+            ]
+        );
+        let area: f32 = quads
+            .iter()
+            .map(|quad| quad.rect.width * quad.rect.height)
+            .sum();
+        assert!((area - 60.0).abs() < 1e-3, "{area}");
     }
 
     fn outline_item(name: CellStyle, kind: CellStyle, folded: &str) -> Item {

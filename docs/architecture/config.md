@@ -209,6 +209,7 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `hint` | hint diagnostics | `#868a91` |
 | `picker-background` | the picker's box (change [037](../plans/changes/037-fuzzy-picker.md)) | `#2b2d30` |
 | `picker-match` | chars of a picker row the query matched | `#548af7` |
+| `picker-border` | the 1 px line around the picker's rounded box (change [158](../plans/changes/158-picker-box-style.md)) | `#43454a` |
 | `gutter-background` | the [gutter](ui.md#gutter) of every view, the git log's graph included (change [145](../plans/changes/145-gutter-style.md)) | `#1e1f22` |
 | `line-number` | gutter line numbers (change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)) | `#4b5059` |
 | `line-number-current` | the focused view's primary cursor line number; the bar under the focused tab | `#a1a3ab` |
