@@ -75,6 +75,8 @@ constant = { color = "#c77dbb", italic = true }
 "constant.builtin" = "#cf8e6d"
 escape = "#cf8e6d"
 function = "#56a8f5"
+"function.call" = "#bcbec4"
+"function.method.call" = "#bcbec4"
 keyword = "#cf8e6d"
 label = "#32b8af"
 number = "#2aacb8"

@@ -29,8 +29,8 @@
 (generic_type (identifier) @type)
 (class_definition name: (identifier) @type)
 
-(call function: (identifier) @function)
-(call function: (attribute attribute: (identifier) @function.method))
+(call function: (identifier) @function.call)
+(call function: (attribute attribute: (identifier) @function.method.call))
 
 ((call function: (identifier) @function.builtin)
   (#any-of? @function.builtin

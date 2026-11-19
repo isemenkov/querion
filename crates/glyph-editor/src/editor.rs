@@ -4762,7 +4762,7 @@ mod tests {
         assert!(parse_now(&mut editor));
         let reparsed = editor.highlights(view, 0..1);
         assert!(!Arc::ptr_eq(&edited, &reparsed));
-        assert_eq!(reparsed[0].highlight.name(), "function");
+        assert_eq!(reparsed[0].highlight.name(), "function.call");
     }
 
     #[test]

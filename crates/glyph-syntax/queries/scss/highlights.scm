@@ -25,7 +25,8 @@
 
 (mixin_statement name: (identifier) @function)
 (function_statement name: (identifier) @function)
-(include_statement (identifier) @function)
+(include_statement (identifier) @function.call)
+(function_name) @function.call
 
 (parameters (parameter) @variable.parameter)
 (arguments (variable) @variable.parameter)

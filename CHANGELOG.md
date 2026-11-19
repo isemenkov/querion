@@ -4,6 +4,18 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.3] - 2026-11-19 (untagged)
+
+### Added
+
+- Calls have their own highlight names: `function.call` for a called
+  function and `function.method.call` for a called method, apart from
+  definitions (`function`, `function.method`), in Rust, Go, Python,
+  Lua, PHP, JavaScript, TypeScript, TSX, CSS and SCSS. Themes without
+  these keys color calls as before.
+- The `dark` theme draws calls in the text color and declarations in
+  blue, as the JetBrains scheme.
+
 ## [0.9.2] - 2026-11-19 (untagged)
 
 ### Added

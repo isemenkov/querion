@@ -46,12 +46,12 @@
 
 (function_call
   name: [
-    (identifier) @function
-    (dot_index_expression field: (identifier) @function)
+    (identifier) @function.call
+    (dot_index_expression field: (identifier) @function.call)
   ])
 
 (function_call
-  name: (method_index_expression method: (identifier) @function.method))
+  name: (method_index_expression method: (identifier) @function.method.call))
 
 (function_call
   name: (identifier) @function.builtin

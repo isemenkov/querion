@@ -33,8 +33,8 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   `grammar.rs`): a part is a crate's query or a file under
   `crates/glyph-syntax/queries/<dir>/`. In a highlight query a later
   part wins over an earlier one (below), so Glyph's part after a
-  crate's corrects it. `ecma/` holds the text object, indent and block
-  patterns JavaScript, TypeScript and TSX share, `jsx/` the JSX ones
+  crate's corrects it. `ecma/` holds the highlight, text object,
+  indent and block patterns JavaScript, TypeScript and TSX share, `jsx/` the JSX ones
   of JavaScript and TSX (the TypeScript grammar has no JSX nodes);
   TSX takes TypeScript's files.
 - Highlight queries (change
@@ -65,6 +65,24 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   (`${…}` and f-string substitutions, colored by their contents). A
   test checks every other capture name of every grammar has a theme
   key by dotted prefix; change 120 added `module` and `tag`.
+- Calls apart from definitions (change
+  [150](../plans/changes/150-call-highlights.md)), after
+  nvim-treesitter's names: a called function is `function.call`, a
+  called method `function.method.call`; definitions and signatures
+  keep `function` and `function.method`. A theme without the call keys
+  colors them by prefix as before. Rust, Go, Python, Lua, PHP,
+  JavaScript, TypeScript, TSX, CSS and SCSS emit them. Rust's crate
+  query and the JavaScript and TypeScript ones capture calls as
+  `function`, so a Glyph part after them takes the call nodes back
+  (`rust/highlights.scm`, `ecma/highlights.scm` before the language's
+  own part); Go, Python, Lua, PHP and the style sheets write them in
+  their own part. Kept as before: `function.builtin` calls (Go's
+  `len`, Python's `print`, Lua's `print`, JavaScript's `require`),
+  JavaScript's `^[A-Z]` calls as `constructor`, Rust methods defined in
+  an `impl` as `function` (the crate query does not tell them apart).
+  PHP static calls `S::m()` and `$s?->m()` are method calls. CSS function
+  values (`rgb(…)`) and SCSS `@include` targets and function calls are
+  `function.call`; SCSS `@mixin` and `@function` names stay `function`.
 - The grammar crates ship no text object, indent, symbol or block
   queries; Glyph writes its own `textobjects.scm`, `indents.scm`,
   `symbols.scm` and `blocks.scm` for each (changes

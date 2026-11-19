@@ -278,6 +278,7 @@ background = "#1e1f22"
 [syntax]                  # highlight name to color or style
 keyword = "#cf8e6d"
 "function.macro" = "#56a8f5"
+"function.call" = "#bcbec4"
 constant = { color = "#c77dbb", italic = true }
 "markup.strong" = { bold = true }
 ```
@@ -295,7 +296,10 @@ constant = { color = "#c77dbb", italic = true }
   as a table and the file is rejected (`syntax.function: unknown field
   `method`, expected one of `color`, `bold`, `italic``).
 - Built-in `dark` sets `constant` and `comment.documentation` italic,
-  as the scheme's constants and doc comments.
+  as the scheme's constants and doc comments. Since change
+  [150](../plans/changes/150-call-highlights.md) it draws
+  `function.call` and `function.method.call` in the text color, as the
+  scheme draws calls, and declarations in `function`'s blue.
 - Unknown keys outside `[syntax]`, unknown keys in a style table,
   non-boolean styles and bad colors are errors with file and line, as
   in `config.toml`.

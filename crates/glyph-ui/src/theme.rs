@@ -259,6 +259,7 @@ mod tests {
         };
         assert_eq!(theme.syntax_style("function"), Some(red));
         assert_eq!(theme.syntax_style("function.method"), Some(red));
+        assert_eq!(theme.syntax_style("function.method.call"), Some(red));
         assert_eq!(theme.syntax_style("function.macro"), Some(blue));
         assert_eq!(theme.syntax_style("function.macro.x"), Some(blue));
         assert_eq!(theme.syntax_style("functions"), None);

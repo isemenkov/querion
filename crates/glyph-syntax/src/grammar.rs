@@ -84,6 +84,7 @@ const JAVASCRIPT: Queries = Queries {
     highlights: &[
         tree_sitter_javascript::HIGHLIGHT_QUERY,
         tree_sitter_javascript::JSX_HIGHLIGHT_QUERY,
+        scm!("ecma", "highlights"),
         scm!("javascript", "highlights"),
     ],
     textobjects: &[
@@ -104,7 +105,10 @@ const PHP: Queries = Queries {
 };
 const PYTHON: Queries = queries!("python");
 const RUST: Queries = Queries {
-    highlights: &[tree_sitter_rust::HIGHLIGHTS_QUERY],
+    highlights: &[
+        tree_sitter_rust::HIGHLIGHTS_QUERY,
+        scm!("rust", "highlights"),
+    ],
     textobjects: &[scm!("rust", "textobjects")],
     indents: &[scm!("rust", "indents")],
     symbols: &[scm!("rust", "symbols")],
@@ -127,6 +131,7 @@ const TYPESCRIPT: Queries = Queries {
     highlights: &[
         tree_sitter_javascript::HIGHLIGHT_QUERY,
         tree_sitter_typescript::HIGHLIGHTS_QUERY,
+        scm!("ecma", "highlights"),
         scm!("typescript", "highlights"),
     ],
     textobjects: &[
@@ -143,6 +148,7 @@ const TSX: Queries = Queries {
         tree_sitter_javascript::HIGHLIGHT_QUERY,
         tree_sitter_javascript::JSX_HIGHLIGHT_QUERY,
         tree_sitter_typescript::HIGHLIGHTS_QUERY,
+        scm!("ecma", "highlights"),
         scm!("typescript", "highlights"),
     ],
     indents: &[

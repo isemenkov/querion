@@ -179,7 +179,7 @@ mod tests {
                 (";", "punctuation.delimiter"),
                 ("// c", "comment"),
                 (".", "punctuation.delimiter"),
-                ("bar", "function.method"),
+                ("bar", "function.method.call"),
                 ("(", "punctuation.bracket"),
                 ("1", "constant.builtin"),
                 (")", "punctuation.bracket"),
@@ -257,7 +257,7 @@ mod tests {
             .collect();
         assert_eq!(
             found,
-            pairs(&[("Some", "function"), ("MAX", "constructor")])
+            pairs(&[("Some", "function.call"), ("MAX", "constructor")])
         );
     }
 
@@ -391,7 +391,7 @@ mod tests {
                     ("// Package", 0, "comment"),
                     ("Move", 0, "function.method"),
                     ("New", 0, "function"),
-                    ("Println", 0, "function.method"),
+                    ("Println", 0, "function.method.call"),
                     ("Point", 0, "type"),
                     ("float64", 0, "type.builtin"),
                     ("X", 1, "property"),
@@ -412,7 +412,7 @@ mod tests {
                     ("# Shapes", 0, "comment"),
                     ("__init__", 0, "function"),
                     ("area", 0, "function"),
-                    ("sqrt", 0, "function.method"),
+                    ("sqrt", 0, "function.method.call"),
                     ("open", 0, "function.builtin"),
                     ("Point", 0, "type"),
                     ("int", 0, "type"),
@@ -436,7 +436,7 @@ mod tests {
                     ("scale", 0, "function.method"),
                     ("double", 0, "function"),
                     ("print", 0, "function.builtin"),
-                    ("area", 2, "function"),
+                    ("area", 2, "function.call"),
                     ("size", 0, "property"),
                     ("x", 1, "property"),
                     ("2.5", 0, "number"),
@@ -474,7 +474,7 @@ mod tests {
                     ("// Shapes", 0, "comment"),
                     ("area", 0, "function"),
                     ("move", 0, "function.method"),
-                    ("sqrt", 1, "function"),
+                    ("sqrt", 1, "function.call"),
                     ("View", 0, "function"),
                     ("Point", 0, "type"),
                     ("size", 0, "property"),
@@ -518,13 +518,136 @@ mod tests {
                     ("// A view", 0, "comment"),
                     ("label", 0, "function"),
                     ("View", 0, "function"),
-                    ("trim", 0, "function.method"),
+                    ("trim", 0, "function.method.call"),
                     ("Props", 0, "type"),
                     ("string", 0, "type.builtin"),
                     ("title", 1, "property"),
                     ("props", 0, "variable.parameter"),
                     ("div", 0, "tag"),
                     ("className", 0, "attribute"),
+                ],
+            ),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .flat_map(|&(grammar, source, expected)| {
+                expected.iter().filter_map(move |&(needle, nth, name)| {
+                    let found = on(grammar, source, needle, nth);
+                    (found != name).then(|| format!("{grammar}: {needle} #{nth} is {found:?}"))
+                })
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn calls_are_apart_from_definitions() {
+        let cases: [Tokens; 10] = [
+            (
+                Grammar::Rust,
+                "fn f() {}\nimpl S { fn m(&self) {} }\nfn g(s: S) { f(); a::f(); s.m(); f::<u8>(); s.m::<u8>(); }\n",
+                &[
+                    ("f", 0, "function"),
+                    ("m", 0, "function"),
+                    ("f", 1, "function.call"),
+                    ("f", 2, "function.call"),
+                    ("m", 1, "function.method.call"),
+                    ("f", 3, "function.call"),
+                    ("m", 2, "function.method.call"),
+                ],
+            ),
+            (
+                Grammar::Go,
+                "package p\nfunc f() {}\nfunc (s S) m() {}\nfunc g(s S) { f(); s.m(); len(s) }\n",
+                &[
+                    ("f", 0, "function"),
+                    ("m", 0, "function.method"),
+                    ("f", 1, "function.call"),
+                    ("m", 1, "function.method.call"),
+                    ("len", 0, "function.builtin"),
+                ],
+            ),
+            (
+                Grammar::Python,
+                "def f():\n    pass\nf()\ns.m()\nprint(s)\n",
+                &[
+                    ("f", 0, "function"),
+                    ("f", 1, "function.call"),
+                    ("m", 0, "function.method.call"),
+                    ("print", 0, "function.builtin"),
+                ],
+            ),
+            (
+                Grammar::Lua,
+                "function f() end\nfunction M:m() end\nf()\nM.f()\nM:m()\nprint(f)\n",
+                &[
+                    ("f", 0, "function"),
+                    ("m", 0, "function.method"),
+                    ("f", 1, "function.call"),
+                    ("f", 2, "function.call"),
+                    ("m", 1, "function.method.call"),
+                    ("print", 0, "function.builtin"),
+                ],
+            ),
+            (
+                Grammar::Php,
+                "<?php\nfunction f() {}\nclass S { function m() {} }\nf(); \\a\\f(); $s->m(); $s?->m(); S::m();\n",
+                &[
+                    ("f", 0, "function"),
+                    ("m", 0, "function.method"),
+                    ("f", 1, "function.call"),
+                    ("f", 2, "function.call"),
+                    ("m", 1, "function.method.call"),
+                    ("m", 2, "function.method.call"),
+                    ("m", 3, "function.method.call"),
+                ],
+            ),
+            (
+                Grammar::Javascript,
+                "function f() {}\nclass S { m() {} }\nf(); s.m(); new Foo(); Bar(); require(\"x\");\n",
+                &[
+                    ("f", 0, "function"),
+                    ("m", 0, "function.method"),
+                    ("f", 1, "function.call"),
+                    ("m", 1, "function.method.call"),
+                    ("Foo", 0, "constructor"),
+                    ("Bar", 0, "constructor"),
+                    ("require", 0, "function.builtin"),
+                ],
+            ),
+            (
+                Grammar::Typescript,
+                "function f(): void {}\nclass S { m(): void {} }\nf(); s.m();\n",
+                &[
+                    ("f", 0, "function"),
+                    ("m", 0, "function.method"),
+                    ("f", 1, "function.call"),
+                    ("m", 1, "function.method.call"),
+                ],
+            ),
+            (
+                Grammar::Tsx,
+                "function f(): void {}\nconst v = <p>{f()}{s.m()}</p>;\n",
+                &[
+                    ("f", 0, "function"),
+                    ("f", 1, "function.call"),
+                    ("m", 0, "function.method.call"),
+                ],
+            ),
+            (
+                Grammar::Css,
+                "a { color: rgb(0, 0, 0); }\n",
+                &[("rgb", 0, "function.call")],
+            ),
+            (
+                Grammar::Scss,
+                "@mixin m() {}\n@function f($n) { @return $n; }\na { @include m; width: f(1px); }\n",
+                &[
+                    ("m", 0, "function"),
+                    ("f", 0, "function"),
+                    ("m", 1, "function.call"),
+                    ("f", 1, "function.call"),
                 ],
             ),
         ];
@@ -610,7 +733,7 @@ mod tests {
                     ("main", 0, "property"),
                     ("ff0000", 0, "string.special"),
                     ("!important", 0, "keyword"),
-                    ("calc", 0, "function"),
+                    ("calc", 0, "function.call"),
                     ("spin", 0, "constant"),
                     ("from", 0, "keyword"),
                 ],
@@ -625,9 +748,10 @@ mod tests {
                     ("card", 0, "function"),
                     ("$pad", 0, "variable.parameter"),
                     ("double", 0, "function"),
+                    ("double", 1, "function.call"),
                     ("@return", 0, "keyword"),
                     ("@include", 0, "keyword"),
-                    ("card", 1, "function"),
+                    ("card", 1, "function.call"),
                     ("list", 0, "property"),
                     ("&", 0, "tag"),
                     ("#{", 0, "punctuation.bracket"),

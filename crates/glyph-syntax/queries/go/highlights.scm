@@ -20,9 +20,9 @@
 (method_declaration name: (field_identifier) @function.method)
 (method_elem name: (field_identifier) @function.method)
 
-(call_expression function: (identifier) @function)
+(call_expression function: (identifier) @function.call)
 (call_expression
-  function: (selector_expression field: (field_identifier) @function.method))
+  function: (selector_expression field: (field_identifier) @function.method.call))
 
 ((call_expression function: (identifier) @function.builtin)
   (#match? @function.builtin "^(append|cap|clear|close|complex|copy|delete|imag|len|make|max|min|new|panic|print|println|real|recover)$"))
