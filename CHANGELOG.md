@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.3] - 2026-11-19 (untagged)
+
+### Fixed
+
+- Drawing a frame takes about half the CPU time it did, and a wheel
+  notch with soft wrap on about a sixth: each pane works out its rows
+  once per frame instead of nine times, reading its lines' lengths in
+  one pass over the text and measuring each wrapped line once.
+
 ## [0.11.2] - 2026-11-19 (untagged)
 
 ### Changed

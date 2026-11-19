@@ -304,6 +304,21 @@ covers every row of the cursor's line, in text and gutter.
 `Viewport` carries the text area's width in logical pixels for
 `Editor::set_view_width`.
 
+Since change [162](../plans/changes/162-screen-rows-once.md) `Panes`
+builds each pane's `Screen` once per frame, in `lines` (the frame's
+`shape`), and keeps it with what it was built from (view, document
+version, top, blocks generation, wrap, text area, line height) for
+`follows`, `render` and `caret`, which before built it again, nine
+times per pane per frame in all. `Screen` holds no borrow of the
+editor and nothing that depends on `View::left`, the one thing
+`Editor::follow_x` changes between `shape` and `render`; a pane whose
+key no longer matches builds a new one and keeps it. `Screen::new`
+hands the view's `ViewRows` the lines that can fit
+(`ViewRows::with_lines`), so a row's span reads its line's length
+from one rope walk instead of the rope's tree, and a wrapped line's
+breaks are looked up once. `EditorPane` and `Gutter` used as
+components on their own build their own.
+
 Since change [132](../plans/changes/132-code-blocks.md) a document
 view draws its code blocks (`Editor::code_blocks`,
 [editing-model.md](editing-model.md#editor-state)) as `under` quads

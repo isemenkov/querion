@@ -1,8 +1,9 @@
 use std::cell::RefCell;
 use std::ops::Range;
+use std::rc::Rc;
 
 use glyph_core::grapheme::prev_grapheme_boundary;
-use glyph_core::position::line_content_len;
+use glyph_core::line_table::LineTable;
 use glyph_editor::{
     Area, DocumentId, Editor, Focus, FollowX, Gaps, RowMap, Top, View, ViewId, ViewRow,
 };
@@ -37,6 +38,48 @@ pub struct Panes {
     ticks: TickCache,
     /// Each pane as the last frame drew it.
     drawn: RefCell<Vec<Drawn>>,
+    /// Each pane's rows as the last `lines` built them, for the rest of
+    /// its frame.
+    screens: RefCell<Vec<Kept>>,
+}
+
+/// A pane's rows with what they were built from.
+#[derive(Debug)]
+struct Kept {
+    key: Key,
+    screen: Rc<Screen>,
+}
+
+/// What a pane's rows are built from but for how far the view is
+/// scrolled sideways, which `Editor::follow_x` changes between a
+/// frame's `shape` and `render`. Anything else that changes there
+/// would change the shaped lines too.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Key {
+    view: ViewId,
+    document: DocumentId,
+    version: u64,
+    top: Top,
+    blocks: u64,
+    wraps: bool,
+    area: Rect,
+    line_height: f32,
+}
+
+impl Key {
+    fn of(editor: &Editor, pane: &Pane, line_height: f32) -> Option<Self> {
+        let view = editor.view(pane.view).ok()?;
+        Some(Self {
+            view: pane.view,
+            document: view.document(),
+            version: editor.document(view.document()).ok()?.version(),
+            top: view.anchor(),
+            blocks: view.rows().generation(),
+            wraps: editor.wraps(pane.view),
+            area: pane.text,
+            line_height,
+        })
+    }
 }
 
 /// A pane as drawn: its places, what its text showed, its thumb.
@@ -302,9 +345,32 @@ impl Panes {
             .cloned()
     }
 
+    /// The pane's rows as the frame keeps them, built again and kept
+    /// when the view changed since `lines` built them.
+    fn screen(&self, editor: &Editor, pane: &Pane, frame: &Frame<'_>) -> Option<Rc<Screen>> {
+        let key = Key::of(editor, pane, frame.line_height)?;
+        let mut screens = self.screens.borrow_mut();
+        if let Some(kept) = screens.iter().find(|kept| kept.key == key) {
+            return Some(Rc::clone(&kept.screen));
+        }
+        let screen = Rc::new(Screen::new(
+            editor,
+            pane.view,
+            pane.text,
+            frame.line_height,
+        )?);
+        screens.retain(|kept| kept.key.view != pane.view || kept.key.area != pane.text);
+        screens.push(Kept {
+            key,
+            screen: Rc::clone(&screen),
+        });
+        Some(screen)
+    }
+
     fn record(
         editor: &Editor,
         pane: &Pane,
+        screen: &Screen,
         rows: Range<usize>,
         frame: &Frame<'_>,
         measured: Option<FollowX>,
@@ -312,8 +378,8 @@ impl Panes {
         let view = editor.view(pane.view).ok()?;
         let document = editor.document(view.document()).ok()?;
         let text = document.text().slice(..);
-        let screen = Screen::new(editor, pane.view, pane.text, frame.line_height)?;
-        let (total, top_row) = scroll_place(editor, view, &screen);
+        let table = LineTable::new(text, screen.lines());
+        let (total, top_row) = scroll_place(editor, view, screen);
         let shown_rows = EditorPane::rows(pane.text, frame.line_height);
         let shown = if screen.wraps {
             screen.lines().len().min(shown_rows)
@@ -339,8 +405,9 @@ impl Panes {
             .zip(&screen.spans)
             .map(|(&row, &(start, end, last))| match row {
                 ViewRow::Line { line, .. } => {
-                    let at = text.line_to_char(line);
-                    let len = line_content_len(text, line).unwrap_or_default();
+                    let (at, len) = table
+                        .get(line)
+                        .map_or((0, 0), |span| (span.start, span.len()));
                     let end = if last { len } else { end };
                     (row, at + start, at + end, last)
                 }
@@ -405,6 +472,7 @@ impl Panes {
     fn scrollbar(
         editor: &Editor,
         pane: &Pane,
+        screen: &Screen,
         ticks: &TickCache,
         frame: &Frame<'_>,
         layer: &mut Layer,
@@ -418,10 +486,7 @@ impl Panes {
         let hits = editor
             .search_hits()
             .filter(|hits| hits.document() == view.document());
-        let Some(screen) = Screen::new(editor, pane.view, pane.text, frame.line_height) else {
-            return;
-        };
-        let (_, top) = scroll_place(editor, view, &screen);
+        let (_, top) = scroll_place(editor, view, screen);
         let rows = EditorPane::rows(pane.text, frame.line_height);
         let unwrapped = RowMap::default();
         let (shown, map) = if screen.wraps {
@@ -447,7 +512,7 @@ impl Panes {
 
 /// The scrollbar's whole and the first drawn row in it: rows, or lines
 /// while the view wraps.
-fn scroll_place(editor: &Editor, view: &View, screen: &Screen<'_>) -> (usize, usize) {
+fn scroll_place(editor: &Editor, view: &View, screen: &Screen) -> (usize, usize) {
     let lines = editor
         .document(view.document())
         .map_or(1, |doc| doc.text().len_lines());
@@ -500,12 +565,27 @@ impl Component for Panes {
 
     fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
         let mut ranges = self.ranges.borrow_mut();
+        let mut screens = self.screens.borrow_mut();
         ranges.clear();
+        screens.clear();
         for pane in Self::panes(editor, area, frame) {
             let start = lines.len();
-            pane.gutter().lines(editor, pane.gutter, frame, lines);
+            let screen = Screen::new(editor, pane.view, pane.text, frame.line_height);
+            let key = Key::of(editor, &pane, frame.line_height);
+            if let Some(screen) = &screen {
+                pane.gutter()
+                    .lines_in(editor, screen, pane.gutter, frame, lines);
+            }
             let text = lines.len();
-            pane.editor().lines(editor, pane.text, frame, lines);
+            if let Some(screen) = &screen {
+                pane.editor().lines_in(editor, screen, frame, lines);
+            }
+            if let (Some(screen), Some(key)) = (screen, key) {
+                screens.push(Kept {
+                    key,
+                    screen: Rc::new(screen),
+                });
+            }
             let status = lines.len();
             pane.status_bar().lines(editor, pane.status, frame, lines);
             ranges.push((start..text, text..status, status..lines.len()));
@@ -524,35 +604,49 @@ impl Component for Panes {
         let views: Vec<ViewId> = panes.iter().map(|pane| pane.view).collect();
         self.ticks.keep(&views);
         let ranges = self.ranges.borrow();
+        let screens: Vec<Option<Rc<Screen>>> = panes
+            .iter()
+            .map(|pane| self.screen(editor, pane, frame))
+            .collect();
         let mut drawn = self.drawn.borrow_mut();
         drawn.clear();
-        drawn.extend(
-            panes
-                .iter()
-                .zip(ranges.iter())
-                .filter_map(|(pane, (_, text, _))| {
-                    let measured =
-                        pane.editor()
-                            .follow(editor, pane.text, frame, &shaped.part(text.clone()));
-                    Self::record(editor, pane, text.clone(), frame, measured)
-                }),
-        );
+        drawn.extend(panes.iter().zip(ranges.iter()).zip(&screens).filter_map(
+            |((pane, (_, text, _)), screen)| {
+                let screen = screen.as_deref()?;
+                let shaped = shaped.part(text.clone());
+                let measured = pane
+                    .editor()
+                    .follow(editor, screen, pane.text, frame, &shaped);
+                Self::record(editor, pane, screen, text.clone(), frame, measured)
+            },
+        ));
         let h_thumbs: Vec<(ViewId, Rect)> = drawn
             .iter()
             .filter_map(|drawn| Some((drawn.view, drawn.h_thumb?.rect)))
             .collect();
         drop(drawn);
-        for (pane, (gutter, text, status)) in panes.iter().zip(ranges.iter()) {
-            pane.gutter().render(
-                editor,
-                pane.gutter,
-                frame,
-                &shaped.part(gutter.clone()),
-                layer,
-            );
-            pane.editor()
-                .render(editor, pane.text, frame, &shaped.part(text.clone()), layer);
-            Self::scrollbar(editor, pane, &self.ticks, frame, layer);
+        for ((pane, (gutter, text, status)), screen) in
+            panes.iter().zip(ranges.iter()).zip(&screens)
+        {
+            if let Some(screen) = screen {
+                pane.gutter().render_in(
+                    editor,
+                    screen,
+                    pane.gutter,
+                    frame,
+                    &shaped.part(gutter.clone()),
+                    layer,
+                );
+                pane.editor().render_in(
+                    editor,
+                    screen,
+                    pane.text,
+                    frame,
+                    &shaped.part(text.clone()),
+                    layer,
+                );
+                Self::scrollbar(editor, pane, screen, &self.ticks, frame, layer);
+            }
             if let Some(&(_, thumb)) = h_thumbs.iter().find(|(view, _)| *view == pane.view) {
                 scrollbar::draw_h(thumb, pane.focused, pane.text, frame, &mut layer.over);
             }
@@ -653,9 +747,13 @@ impl Component for Panes {
     ) {
         let ranges = self.ranges.borrow();
         for (pane, (_, text, _)) in Self::panes(editor, area, frame).iter().zip(ranges.iter()) {
-            if let Some(measured) =
-                pane.editor()
-                    .follow(editor, pane.text, frame, &shaped.part(text.clone()))
+            let Some(screen) = self.screen(editor, pane, frame) else {
+                continue;
+            };
+            let shaped = shaped.part(text.clone());
+            if let Some(measured) = pane
+                .editor()
+                .follow(editor, &screen, pane.text, frame, &shaped)
             {
                 out.push((pane.view, measured));
             }
@@ -676,8 +774,149 @@ impl Component for Panes {
             .zip(ranges.iter())
             .find(|(pane, _)| pane.focused)
             .and_then(|(pane, (_, text, _))| {
-                pane.editor()
-                    .caret(editor, pane.text, frame, &shaped.part(text.clone()))
+                let screen = self.screen(editor, pane, frame)?;
+                pane.editor().caret_in(
+                    editor,
+                    &screen,
+                    pane.text,
+                    frame,
+                    &shaped.part(text.clone()),
+                )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write;
+    use std::path::PathBuf;
+
+    use glyph_core::{Rope, Selection};
+    use glyph_editor::{Axis, Measure};
+    use glyph_render::{Scene, TextSettings};
+
+    use super::*;
+    use crate::compositor::{Compositor, FrameInput};
+    use crate::pane::SCREENS_BUILT;
+    use crate::theme::Theme;
+
+    const INPUT: FrameInput = FrameInput {
+        size: (640.0, 400.0),
+        cursor_visible: true,
+    };
+
+    fn text_system() -> TextSystem {
+        TextSystem::bundled_only(TextSettings {
+            family: "JetBrains Mono".to_owned(),
+            font_size: 14.0,
+            line_height: 20.0,
+            tab_width: 4,
+            ligatures: true,
+        })
+    }
+
+    fn editor_of(text: &str, wrap: bool) -> Editor {
+        let mut editor = Editor::with_builtin_commands();
+        let empty = editor.focused_view().document();
+        let document = editor.open_document(Rope::from_str(text), Some(PathBuf::from("/p/a.txt")));
+        editor.open_view(document).expect("a view");
+        editor.close_document(empty).expect("closed scratch");
+        editor.set_measure(Measure::cells(8.0, 4));
+        editor.set_soft_wrap(wrap);
+        editor
+    }
+
+    fn compositor(editor: &mut Editor, text: &TextSystem) -> Compositor {
+        let mut compositor = Compositor::new(Theme::default());
+        compositor.push(Box::new(Panes::new()));
+        for viewport in compositor.viewports(editor, text, INPUT) {
+            editor
+                .set_view_size(viewport.view, viewport.rows, viewport.columns)
+                .expect("sized");
+            editor
+                .set_view_width(viewport.view, viewport.width)
+                .expect("width");
+        }
+        compositor
+    }
+
+    fn numbered(tail: &str) -> String {
+        let mut text = String::new();
+        for n in 0..400 {
+            let _ = writeln!(text, "line {n}{tail}");
+        }
+        text
+    }
+
+    fn built() -> usize {
+        SCREENS_BUILT.with(std::cell::Cell::take)
+    }
+
+    /// `shape`, `follows` with their scrolls applied, `render`, the
+    /// caret, as the binary draws a frame.
+    fn frame(compositor: &mut Compositor, editor: &mut Editor, text: &mut TextSystem) -> Scene {
+        compositor.shape(editor, text, INPUT);
+        for (view, measured) in compositor.follows(editor, text) {
+            editor.follow_x(view, measured).expect("followed");
+        }
+        let scene = compositor.render(editor, text);
+        let _ = compositor.caret();
+        scene
+    }
+
+    #[test]
+    fn a_frame_builds_each_panes_rows_once() {
+        let lines = numbered(" of the text");
+        for wrap in [false, true] {
+            let mut editor = editor_of(&lines, wrap);
+            editor.split_view(Axis::Vertical).expect("a split");
+            let mut text = text_system();
+            let mut compositor = compositor(&mut editor, &text);
+            let _ = built();
+            frame(&mut compositor, &mut editor, &mut text);
+            assert_eq!(built(), 2, "wrap {wrap}");
+            compositor.frame(&editor, &mut text, INPUT);
+            assert_eq!(built(), 2, "wrap {wrap}");
+        }
+    }
+
+    #[test]
+    fn a_follow_that_scrolls_sideways_draws_what_a_fresh_frame_draws() {
+        let long = format!("{}\nshort\n", "word ".repeat(400));
+        let mut editor = editor_of(&long, false);
+        let view = editor.focused();
+        let end = 1500;
+        editor
+            .set_selection(view, Selection::single(end, end + 1))
+            .expect("moved");
+        let mut text = text_system();
+        let mut compositor = compositor(&mut editor, &text);
+        let _ = built();
+        let left = editor.view(view).expect("a view").left();
+        let scene = frame(&mut compositor, &mut editor, &mut text);
+        assert_eq!(built(), 1);
+        assert!(editor.view(view).expect("a view").left() > left);
+        let mut fresh = Compositor::new(Theme::default());
+        fresh.push(Box::new(Panes::new()));
+        assert_eq!(scene, fresh.frame(&editor, &mut text, INPUT));
+        assert_eq!(compositor.caret(), fresh.caret());
+    }
+
+    #[test]
+    fn rows_changed_between_shape_and_render_are_built_again() {
+        let lines = numbered("");
+        let mut editor = editor_of(&lines, false);
+        let view = editor.focused();
+        let mut text = text_system();
+        let mut compositor = compositor(&mut editor, &text);
+        compositor.shape(&editor, &mut text, INPUT);
+        let _ = built();
+        assert!(editor.scroll_view(view, 9).expect("scrolled"));
+        compositor.render(&editor, &text);
+        let _ = compositor.caret();
+        assert_eq!(built(), 1);
+        compositor.shape(&editor, &mut text, INPUT);
+        compositor.render(&editor, &text);
+        assert_eq!(built(), 1);
     }
 }

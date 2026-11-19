@@ -57,6 +57,22 @@ checked and returns `PositionError` instead of panicking.
   256 units are found by walking the line, faster than the rope's
   unit conversions on lines of code.
 
+## Line tables
+
+`line_table` module (change
+[162](../plans/changes/162-screen-rows-once.md), moved from
+`glyph-ui`, where change [102](../plans/changes/102-pane-rope-walks.md)
+added it). `LineTable::new(text, lines)` reads a run of lines in one
+pass over the rope's chunks from the first one: each line's char
+offsets of its start, content end and break end, its byte offsets, and
+its text without the break borrowed from its chunk when it lies in
+one (a line across chunks slices the rope). `line_of` finds a char's
+line by binary search inside the run, by the rope outside it. The
+panes and `ViewRows::with_lines` use it. Tests compare it with the
+rope's own lookups for every text of up to four of `a`, `日`, `👍`,
+`\u{85}`, `\r`, `\n`, `\r\n` and every run of its lines, and over a
+text of many chunks.
+
 ## Diff
 
 `diff::diff(old, new)` (change

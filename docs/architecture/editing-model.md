@@ -157,7 +157,13 @@ commands. It builds on `glyph-core` for text and transactions,
   breaks like a grapheme but never leaves the break alone on a row.
   Continuation rows start at x 0. Breaks are char offsets per line,
   computed when asked and cached per view by line text hash (cleared
-  on a new width or measure, started over past 8192 lines).
+  on a new width or measure, started over past 8192 lines). Since
+  change [162](../plans/changes/162-screen-rows-once.md) a `ViewRows`
+  also keeps each line's breaks for its own life (started over past
+  4096 lines), so a walk and the spans read after it hash a line once,
+  and `ViewRows::with_lines` reads the offsets and text of the lines a
+  walk will cross in one pass over the rope's chunks
+  ([core.md](core.md#line-tables)); lines outside them use the rope.
   `ViewRows` (`Editor::view_rows`) walks a view's rows: blocks, then
   each line's rows (`ViewRow::Line { line, part }`); `Top { line,
   skip }` counts block rows then line rows, so a top can sit inside a

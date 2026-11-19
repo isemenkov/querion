@@ -1,11 +1,12 @@
 use std::ops;
 
 use glyph_core::grapheme::next_grapheme_boundary;
+use glyph_core::line_table::{LineSpan, LineTable};
 use glyph_core::{Range, RopeSlice};
 use glyph_editor::{
     Conflict, Diagnostic, DiffMark, Document, DocumentId, Editor, Focus, FollowX, JumpMark,
     LineInfo, LogView, Marker, Mode, ROW_UNITS, Role, RowMap, Stage, Top, View, ViewId, ViewRow,
-    VirtualRow, conflicts_in, cursor_position,
+    ViewRows, VirtualRow, conflicts_in, cursor_position,
 };
 use glyph_render::{Carets, ColorSpan, Face, Layer, Quad, Rect, Rgba, TextRun};
 
@@ -69,6 +70,7 @@ impl EditorPane {
     pub(crate) fn follow(
         self,
         editor: &Editor,
+        screen: &Screen,
         area: Rect,
         frame: &Frame<'_>,
         shaped: &Shaped<'_>,
@@ -76,17 +78,10 @@ impl EditorPane {
         let document = document_of(editor, self.view)?;
         let text = document.text().slice(..);
         let view = editor.view(self.view).ok()?;
-        let screen = Screen::new(editor, self.view, area, frame.line_height)?;
         let pos = cursor_position(text, view.selection().primary());
         let line = text.char_to_line(pos);
-        let rows = Rows::new(
-            text,
-            shaped,
-            &screen,
-            LineTable::new(text, line..line + 1),
-            area,
-            frame,
-        );
+        let table = LineTable::new(text, line..line + 1);
+        let rows = Rows::new(view, text, shaped, screen, &table, area, frame);
         let cursor = rows
             .row_at(pos)
             .map(|row| rows.block_x(&row, pos, frame.cell_width));
@@ -107,20 +102,29 @@ fn rows_in(area: Rect, line_height: f32, round: fn(f32) -> f32) -> usize {
     round(((area.height - TOP_PADDING) / line_height).max(0.0)) as usize
 }
 
-/// The rows of a view drawn in an area, the last one maybe cut.
-pub(crate) struct Screen<'a> {
-    pub(crate) map: &'a RowMap,
+#[cfg(test)]
+thread_local! {
+    /// The screens built on this thread.
+    pub(crate) static SCREENS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The rows of a view drawn in an area, the last one maybe cut. It
+/// holds no borrow of the editor, so a frame keeps it from `shape` to
+/// `render`: it does not depend on how far the view is scrolled
+/// sideways, the one thing that changes between them.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Screen {
     pub(crate) lines: usize,
     /// The first drawn row.
     pub(crate) top: Top,
     pub(crate) rows: Vec<ViewRow>,
+    /// Each drawn row as `Top` counts it.
+    tops: Vec<Top>,
     /// Each drawn text row's char offsets from its line's start, its
     /// line's content end on its last row, and whether it is that row.
     pub(crate) spans: Vec<(usize, usize, bool)>,
     /// Whether the view wraps its lines.
     pub(crate) wraps: bool,
-    /// Logical pixels of text scrolled off the left edge.
-    pub(crate) left: f32,
     /// Each drawn row's top, below the gap above it.
     pub(crate) ys: Vec<f32>,
     /// The gap above each drawn row in units, of the code blocks ending
@@ -136,21 +140,27 @@ pub(crate) struct Screen<'a> {
     pub(crate) end: bool,
 }
 
-impl<'a> Screen<'a> {
-    #[allow(clippy::cast_precision_loss)]
-    pub(crate) fn new(
-        editor: &'a Editor,
-        id: ViewId,
-        area: Rect,
-        line_height: f32,
-    ) -> Option<Self> {
+impl Screen {
+    /// The view's rows in `area`, the offsets of the lines they may show
+    /// read in one pass over the text.
+    pub(crate) fn new(editor: &Editor, id: ViewId, area: Rect, line_height: f32) -> Option<Self> {
+        #[cfg(test)]
+        SCREENS_BUILT.with(|built| built.set(built.get() + 1));
         let view = editor.view(id).ok()?;
         let layout = editor.view_rows(id).ok()?;
         let top = layout.clamp(view.anchor());
+        let most = rows_in(area, line_height, f32::ceil) + 1;
+        let layout = layout.with_lines(top.line..top.line.saturating_add(most));
+        Some(Self::from_layout(&layout, top, area, line_height))
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn from_layout(layout: &ViewRows<'_>, top: Top, area: Rect, line_height: f32) -> Self {
         let origin = area.y + TOP_PADDING;
         let bottom = area.y + area.height;
         let unit = line_height / ROW_UNITS as f32;
-        let (mut rows, mut ys, mut gaps) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut rows, mut tops, mut ys, mut gaps) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let (mut at, mut y, mut end) = (top, origin, false);
         while line_height > 0.0 && y < bottom {
             let gap = if rows.is_empty() {
@@ -163,6 +173,7 @@ impl<'a> Screen<'a> {
                 break;
             }
             rows.push(layout.at(at));
+            tops.push(at);
             ys.push(y);
             gaps.push(gap);
             y += line_height;
@@ -184,21 +195,20 @@ impl<'a> Screen<'a> {
                 ViewRow::Virtual { .. } => (0, 0, true),
             })
             .collect();
-        Some(Self {
-            map: layout.map(),
+        Self {
             lines: layout.lines(),
             top,
             rows,
+            tops,
             spans,
             wraps: layout.wraps(),
-            left: view.left(),
             ys,
             gaps,
             above,
             origin,
             line_height,
             end,
-        })
+        }
     }
 
     /// The top of drawn row `n`, which may lie outside the drawn rows:
@@ -246,32 +256,19 @@ impl<'a> Screen<'a> {
             })
     }
 
-    /// The rows above `line`'s first row and its own up to `skip`, as
-    /// `Top` counts them.
-    fn skip_of(&self, row: ViewRow) -> (usize, usize) {
-        match row {
-            ViewRow::Virtual { line, index } => (line, index),
-            ViewRow::Line { line, part } => (line, self.map.block_len(line, self.lines) + part),
-        }
-    }
-
     /// The drawn row of `at`, counted on from the drawn rows of its line
     /// when it is not drawn; -1 above them all, one past them below.
     #[allow(clippy::cast_possible_wrap)]
     pub(crate) fn index(&self, at: Top) -> isize {
         let found = self
-            .rows
+            .tops
             .iter()
             .enumerate()
-            .find(|(_, row)| self.skip_of(**row).0 == at.line);
-        if let Some((n, row)) = found {
-            let (_, skip) = self.skip_of(*row);
-            return n as isize + at.skip as isize - skip as isize;
+            .find(|(_, top)| top.line == at.line);
+        if let Some((n, top)) = found {
+            return n as isize + at.skip as isize - top.skip as isize;
         }
-        let before = self
-            .rows
-            .first()
-            .is_none_or(|row| at.line < self.skip_of(*row).0);
+        let before = self.tops.first().is_none_or(|top| at.line < top.line);
         if before && !self.rows.is_empty() {
             -1
         } else {
@@ -298,199 +295,13 @@ impl<'a> Screen<'a> {
         }
     }
 
-    /// The `n`th drawn row's virtual row, when it shows one.
-    pub(crate) fn virtual_row(&self, n: usize) -> Option<&'a VirtualRow> {
+    /// The `n`th drawn row's virtual row in the view's `map`, when it
+    /// shows one.
+    pub(crate) fn virtual_row<'m>(&self, map: &'m RowMap, n: usize) -> Option<&'m VirtualRow> {
         match *self.rows.get(n)? {
-            ViewRow::Virtual { line, index } => self.map.virtual_row(line, index, self.lines),
+            ViewRow::Virtual { line, index } => map.virtual_row(line, index, self.lines),
             ViewRow::Line { .. } => None,
         }
-    }
-}
-
-/// One text line: char offsets of its start, content end and break end,
-/// byte offsets of its start and content end, and its text without the
-/// break when it lies in one chunk.
-#[derive(Debug, Clone, Copy)]
-struct LineSpan<'a> {
-    start: usize,
-    content_end: usize,
-    end: usize,
-    byte: usize,
-    content_byte_end: usize,
-    chunk: Option<&'a str>,
-}
-
-/// The spans of a run of lines, walked with one rope iterator.
-struct LineTable<'a> {
-    text: RopeSlice<'a>,
-    first: usize,
-    /// The char `first` starts at; the text's end past its last line.
-    at: usize,
-    spans: Vec<LineSpan<'a>>,
-}
-
-impl<'a> LineTable<'a> {
-    fn new(text: RopeSlice<'a>, lines: ops::Range<usize>) -> Self {
-        let lines = lines.start..lines.end.min(text.len_lines());
-        let first = lines.start;
-        let at = if first < text.len_lines() {
-            text.line_to_char(first)
-        } else {
-            text.len_chars()
-        };
-        let mut walk = Walk {
-            text,
-            spans: Vec::with_capacity(lines.len()),
-            char: at,
-            byte: 0,
-            head: None,
-            split: false,
-            chars: 0,
-            bytes: 0,
-        };
-        if !lines.is_empty() {
-            walk.byte = text.line_to_byte(first);
-            walk.run(lines.len());
-        }
-        Self {
-            text,
-            first,
-            at,
-            spans: walk.spans,
-        }
-    }
-
-    fn get(&self, line: usize) -> Option<&LineSpan<'a>> {
-        self.spans.get(line.checked_sub(self.first)?)
-    }
-
-    /// The span's text without its break.
-    fn content(&self, span: &LineSpan<'a>) -> RopeSlice<'a> {
-        span.chunk.map_or_else(
-            || self.text.byte_slice(span.byte..span.content_byte_end),
-            RopeSlice::from,
-        )
-    }
-
-    /// The chars of the lines, from the first one's start to the last
-    /// one's break end.
-    fn chars(&self) -> (usize, usize) {
-        (self.at, self.spans.last().map_or(self.at, |span| span.end))
-    }
-
-    /// The line holding `char`, from the table when it is in it.
-    fn line_of(&self, char: usize) -> usize {
-        let (from, to) = self.chars();
-        if (from..to).contains(&char) {
-            self.first + self.spans.partition_point(|span| span.start <= char) - 1
-        } else {
-            self.text.char_to_line(char)
-        }
-    }
-}
-
-/// Lines read from the rope's chunks in one pass; a line inside one
-/// chunk borrows its text from it, one across chunks slices the rope.
-struct Walk<'a> {
-    text: RopeSlice<'a>,
-    spans: Vec<LineSpan<'a>>,
-    /// Where the current line starts.
-    char: usize,
-    byte: usize,
-    /// The current line's content so far, while it lies in one chunk.
-    head: Option<&'a str>,
-    split: bool,
-    chars: usize,
-    bytes: usize,
-}
-
-impl<'a> Walk<'a> {
-    fn run(&mut self, want: usize) {
-        let (chunks, chunk_byte, _, _) = self.text.chunks_at_byte(self.byte);
-        let mut skip = self.byte - chunk_byte;
-        let mut after_cr = false;
-        for chunk in chunks {
-            let mut rest = chunk.get(skip..).unwrap_or_default();
-            skip = 0;
-            if after_cr {
-                after_cr = false;
-                if let Some(tail) = rest.strip_prefix('\n') {
-                    self.push(2);
-                    rest = tail;
-                } else {
-                    self.push(1);
-                }
-                if self.spans.len() == want {
-                    return;
-                }
-            }
-            while let Some(at) = rest.bytes().position(|b| b == b'\n' || b == b'\r') {
-                self.extend(&rest[..at]);
-                let tail = &rest[at + 1..];
-                if rest.as_bytes()[at] == b'\n' {
-                    self.push(1);
-                    rest = tail;
-                } else if tail.is_empty() {
-                    after_cr = true;
-                    rest = tail;
-                    break;
-                } else if let Some(tail) = tail.strip_prefix('\n') {
-                    self.push(2);
-                    rest = tail;
-                } else {
-                    self.push(1);
-                    rest = tail;
-                }
-                if self.spans.len() == want {
-                    return;
-                }
-            }
-            self.extend(rest);
-        }
-        if after_cr {
-            self.push(1);
-        }
-        if self.spans.len() < want {
-            self.push(0);
-        }
-    }
-
-    fn extend(&mut self, piece: &'a str) {
-        if piece.is_empty() {
-            return;
-        }
-        if self.head.is_none() && !self.split {
-            self.head = Some(piece);
-        } else {
-            self.head = None;
-            self.split = true;
-        }
-        self.chars += piece.chars().count();
-        self.bytes += piece.len();
-    }
-
-    /// Ends the current line with a break of `break_len` ASCII chars.
-    fn push(&mut self, break_len: usize) {
-        let chunk = if self.split {
-            None
-        } else {
-            Some(self.head.unwrap_or_default())
-        };
-        let content_end = self.char + self.chars;
-        self.spans.push(LineSpan {
-            start: self.char,
-            content_end,
-            end: content_end + break_len,
-            byte: self.byte,
-            content_byte_end: self.byte + self.bytes,
-            chunk,
-        });
-        self.char = content_end + break_len;
-        self.byte += self.bytes + break_len;
-        self.head = None;
-        self.split = false;
-        self.chars = 0;
-        self.bytes = 0;
     }
 }
 
@@ -543,19 +354,58 @@ impl Component for EditorPane {
         shaped: &Shaped<'_>,
         out: &mut Vec<(ViewId, FollowX)>,
     ) {
-        if let Some(measured) = self.follow(editor, area, frame, shaped) {
+        let Some(screen) = Screen::new(editor, self.view, area, frame.line_height) else {
+            return;
+        };
+        if let Some(measured) = self.follow(editor, &screen, area, frame, shaped) {
             out.push((self.view, measured));
         }
     }
 
     fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
+        if let Some(screen) = Screen::new(editor, self.view, area, frame.line_height) {
+            self.lines_in(editor, &screen, frame, lines);
+        }
+    }
+
+    fn render(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+        layer: &mut Layer,
+    ) {
+        if let Some(screen) = Screen::new(editor, self.view, area, frame.line_height) {
+            self.render_in(editor, &screen, area, frame, shaped, layer);
+        }
+    }
+
+    fn caret(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+    ) -> Option<Rect> {
+        let screen = Screen::new(editor, self.view, area, frame.line_height)?;
+        self.caret_in(editor, &screen, area, frame, shaped)
+    }
+}
+
+impl EditorPane {
+    /// Pushes the text lines of `screen`, the view's rows.
+    pub(crate) fn lines_in(
+        self,
+        editor: &Editor,
+        screen: &Screen,
+        frame: &Frame<'_>,
+        lines: &mut Lines,
+    ) {
         let Some(text) = text_of(editor, self.view) else {
             return;
         };
         let Ok(view) = editor.view(self.view) else {
-            return;
-        };
-        let Some(screen) = Screen::new(editor, self.view, area, frame.line_height) else {
             return;
         };
         let table = LineTable::new(text, screen.lines());
@@ -578,7 +428,7 @@ impl Component for EditorPane {
             let line = match row {
                 ViewRow::Line { line, .. } => line,
                 ViewRow::Virtual { line, .. } => {
-                    let shown = screen.virtual_row(n);
+                    let shown = screen.virtual_row(view.rows(), n);
                     let text = shown.map_or("", |row| row.text.as_str());
                     let colors = shown.map_or_default(|row| row_colors(row, frame));
                     lines.push_str_colored(line, text, colors);
@@ -636,9 +486,11 @@ impl Component for EditorPane {
         }
     }
 
-    fn render(
-        &self,
+    /// Draws `screen`, the view's rows in `area`.
+    pub(crate) fn render_in(
+        self,
         editor: &Editor,
+        screen: &Screen,
         area: Rect,
         frame: &Frame<'_>,
         shaped: &Shaped<'_>,
@@ -652,17 +504,8 @@ impl Component for EditorPane {
         if is_empty(area) {
             return;
         }
-        let Some(screen) = Screen::new(editor, self.view, area, frame.line_height) else {
-            return;
-        };
-        let rows = Rows::new(
-            text,
-            shaped,
-            &screen,
-            LineTable::new(text, screen.lines()),
-            area,
-            frame,
-        );
+        let table = LineTable::new(text, screen.lines());
+        let rows = Rows::new(view, text, shaped, screen, &table, area, frame);
         rows.backgrounds(frame, &mut layer.under);
         let selection = view.selection();
         let primary_line = rows
@@ -735,12 +578,13 @@ impl Component for EditorPane {
         }
     }
 
-    /// The primary cursor's block or bar, cut to the pane; `None` when the
-    /// view is not focused, a prompt or a picker has the input or the
-    /// cursor is outside the pane.
-    fn caret(
-        &self,
+    /// The primary cursor's block or bar in `screen`, cut to the pane;
+    /// `None` when the view is not focused, a prompt or a picker has the
+    /// input or the cursor is outside the pane.
+    pub(crate) fn caret_in(
+        self,
         editor: &Editor,
+        screen: &Screen,
         area: Rect,
         frame: &Frame<'_>,
         shaped: &Shaped<'_>,
@@ -757,11 +601,10 @@ impl Component for EditorPane {
         let document = document_of(editor, self.view)?;
         let text = document.text().slice(..);
         let view = editor.view(self.view).ok()?;
-        let screen = Screen::new(editor, self.view, area, frame.line_height)?;
         let pos = cursor_position(text, view.selection().primary());
         let line = text.char_to_line(pos);
         let table = LineTable::new(text, line..line + 1);
-        let rows = Rows::new(text, shaped, &screen, table, area, frame);
+        let rows = Rows::new(view, text, shaped, screen, &table, area, frame);
         let rect = if editor.mode() == Mode::Insert {
             rows.bar(pos)
         } else {
@@ -965,8 +808,9 @@ pub(crate) fn document_of(editor: &Editor, view: ViewId) -> Option<&Document> {
 struct Rows<'a> {
     text: RopeSlice<'a>,
     shaped: &'a Shaped<'a>,
-    screen: &'a Screen<'a>,
-    table: LineTable<'a>,
+    screen: &'a Screen,
+    map: &'a RowMap,
+    table: &'a LineTable<'a>,
     /// The drawn lines.
     lines: ops::Range<usize>,
     count: usize,
@@ -995,10 +839,11 @@ impl Row<'_> {
 
 impl<'a> Rows<'a> {
     fn new(
+        view: &'a View,
         text: RopeSlice<'a>,
         shaped: &'a Shaped<'a>,
-        screen: &'a Screen<'a>,
-        table: LineTable<'a>,
+        screen: &'a Screen,
+        table: &'a LineTable<'a>,
         area: Rect,
         frame: &Frame<'_>,
     ) -> Self {
@@ -1006,10 +851,11 @@ impl<'a> Rows<'a> {
             text,
             shaped,
             screen,
+            map: view.rows(),
             table,
             lines: screen.lines(),
             count: screen.rows.len().min(shaped.len()),
-            origin: (area.x - screen.left, line_y(area, frame.line_height, 0)),
+            origin: (area.x - view.left(), line_y(area, frame.line_height, 0)),
             line_height: frame.line_height,
             clip: area,
         }
@@ -1023,7 +869,7 @@ impl<'a> Rows<'a> {
     /// under their text.
     fn backgrounds(&self, frame: &Frame<'_>, quads: &mut Vec<Quad>) {
         for n in 0..self.count {
-            let Some(row) = self.screen.virtual_row(n) else {
+            let Some(row) = self.screen.virtual_row(self.map, n) else {
                 continue;
             };
             let y = self.y_of(n);
@@ -1405,7 +1251,104 @@ impl<'a> Rows<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write;
+    use std::path::PathBuf;
+
+    use glyph_core::Rope;
+    use glyph_editor::{Block, BlockSource, Measure, Request};
+
     use super::*;
+
+    /// Rust nested four deep, every tenth line too long for one row,
+    /// some lines ending in CR LF, over many rope chunks.
+    fn nested() -> String {
+        let mut text = String::from("mod m {\n");
+        for n in 0..60 {
+            text.push_str("    fn f() {\n        if a {\n            match b {\r\n");
+            for k in 0..8 {
+                if k == 3 {
+                    let _ = writeln!(text, "                call({});", "x, ".repeat(30 + n));
+                } else {
+                    text.push_str("                call(1, 2);\n");
+                }
+            }
+            text.push_str("            }\n        }\n    }\n");
+        }
+        text.push_str("}\n");
+        text
+    }
+
+    fn editor_of(text: &str, wrap: bool, blocks: bool) -> (Editor, ViewId) {
+        let mut editor = Editor::with_builtin_commands();
+        let empty = editor.focused_view().document();
+        let document = editor.open_document(Rope::from_str(text), Some(PathBuf::from("/p/m.rs")));
+        editor.open_view(document).expect("a view");
+        editor.close_document(empty).expect("closed scratch");
+        editor.set_measure(Measure::cells(8.0, 4));
+        editor.set_soft_wrap(wrap);
+        editor.set_code_blocks(blocks);
+        for request in editor.take_requests() {
+            if let Request::Parse {
+                document,
+                version,
+                grammar,
+                text,
+                old,
+            } = request
+            {
+                let tree = glyph_syntax::parse(grammar, &text, old.as_ref()).expect("a tree");
+                assert!(editor.parse_result(document, version, tree, None).is_ok());
+            }
+        }
+        let view = editor.focused();
+        editor.set_view_size(view, 30, 60).expect("sized");
+        editor.set_view_width(view, 480.0).expect("width");
+        let virtual_rows = [5, 6, 40, 200]
+            .into_iter()
+            .map(|line| Block {
+                line,
+                rows: vec![VirtualRow::default(); 2],
+            })
+            .collect();
+        editor
+            .set_blocks(view, BlockSource::Test, virtual_rows)
+            .expect("blocks");
+        (editor, view)
+    }
+
+    #[test]
+    fn screens_from_a_line_table_equal_screens_from_the_rope() {
+        let text = nested();
+        assert!(Rope::from_str(&text).chunks().count() > 10);
+        let area = Rect::new(0.0, 0.0, 480.0, 610.0);
+        for (wrap, blocks) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (mut editor, view) = editor_of(&text, wrap, blocks);
+            let (mut gaps, mut parts) = (false, false);
+            loop {
+                let screen = Screen::new(&editor, view, area, 20.0).expect("a screen");
+                let layout = editor.view_rows(view).expect("rows");
+                let top = layout.clamp(editor.view(view).expect("a view").anchor());
+                assert_eq!(
+                    screen,
+                    Screen::from_layout(&layout, top, area, 20.0),
+                    "wrap {wrap}, blocks {blocks}, top {top:?}"
+                );
+                gaps |= (0..screen.rows.len()).any(|n| screen.gap_above(n));
+                parts |= screen
+                    .rows
+                    .iter()
+                    .any(|row| matches!(row, ViewRow::Line { part: 1.., .. }));
+                if !editor.scroll_view(view, 7).expect("scrolled") {
+                    break;
+                }
+            }
+            assert_eq!(
+                (gaps, parts),
+                (blocks, wrap),
+                "wrap {wrap}, blocks {blocks}"
+            );
+        }
+    }
 
     #[test]
     fn rows_count_whole_lines_below_the_padding() {
@@ -1418,96 +1361,6 @@ mod tests {
         assert_eq!(EditorPane::rows(area(500.0), 20.0), 24);
         assert_eq!(EditorPane::rows(area(500.0), 0.0), 0);
         assert_eq!(rows_in(area(500.0), 20.0, f32::ceil), 25);
-    }
-
-    fn texts(alphabet: &[&str], max: usize) -> Vec<String> {
-        let mut all = vec![String::new()];
-        let mut last = vec![String::new()];
-        for _ in 0..max {
-            last = last
-                .iter()
-                .flat_map(|text| alphabet.iter().map(move |part| format!("{text}{part}")))
-                .collect();
-            all.extend(last.iter().cloned());
-        }
-        all
-    }
-
-    fn assert_table_matches_rope(text: &str, lines: ops::Range<usize>) {
-        let rope = glyph_core::Rope::from_str(text);
-        let text = rope.slice(..);
-        let table = LineTable::new(text, lines.clone());
-        for line in lines.clone() {
-            let span = table.get(line).expect("a span per line");
-            let start = text.line_to_char(line);
-            let len = glyph_core::position::line_content_len(text, line).expect("a line");
-            let end = if line + 1 < text.len_lines() {
-                text.line_to_char(line + 1)
-            } else {
-                text.len_chars()
-            };
-            assert_eq!(
-                (span.start, span.content_end, span.end, span.byte),
-                (start, start + len, end, text.char_to_byte(start)),
-                "{text:?} line {line}"
-            );
-            assert_eq!(table.content(span), text.slice(start..start + len));
-            assert_eq!(span.content_byte_end, text.char_to_byte(start + len));
-        }
-        assert!(table.get(lines.end).is_none());
-        for char in 0..=text.len_chars() {
-            assert_eq!(
-                table.line_of(char),
-                text.char_to_line(char),
-                "{text:?} {lines:?} char {char}"
-            );
-        }
-    }
-
-    #[test]
-    fn line_table_equals_the_ropes_own_lookups() {
-        for text in texts(&["a", "日", "👍", "\u{85}", "\r", "\n", "\r\n"], 4) {
-            let count = glyph_core::Rope::from_str(&text).len_lines();
-            for first in 0..=count {
-                for last in first..=count {
-                    assert_table_matches_rope(&text, first..last);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn line_table_equals_the_ropes_own_lookups_across_chunks() {
-        let parts = ["a", "日", "👍", "\r", "\n", "\r\n"];
-        let mut seed = 7_u64;
-        let mut text = String::new();
-        for _ in 0..30 {
-            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            let len = usize::try_from(seed >> 54).expect("a short line");
-            for i in 0..len {
-                text.push_str(parts[(i + len) % 3]);
-            }
-            text.push_str(parts[3 + usize::try_from(seed >> 62).expect("a part") % 3]);
-        }
-        let rope = glyph_core::Rope::from_str(&text);
-        assert!(rope.chunks().count() > 10);
-        let count = rope.len_lines();
-        for (first, last) in [(0, count), (3, 17), (count - 1, count), (count, count)] {
-            assert_table_matches_rope(&text, first..last);
-        }
-    }
-
-    #[test]
-    fn line_table_of_an_empty_run_spans_no_chars() {
-        let rope = glyph_core::Rope::from_str("ab\ncd");
-        let table = LineTable::new(rope.slice(..), 1..1);
-        assert_eq!(table.chars(), (3, 3));
-        let table = LineTable::new(rope.slice(..), 2..2);
-        assert_eq!(table.chars(), (5, 5));
-        let empty = glyph_core::Rope::from_str("");
-        let table = LineTable::new(empty.slice(..), 0..1);
-        assert_eq!(table.chars(), (0, 0));
-        assert_eq!(table.line_of(0), 0);
     }
 
     #[test]

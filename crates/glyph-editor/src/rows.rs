@@ -1,8 +1,10 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::ops;
 use std::sync::Arc;
 
 use glyph_core::RopeSlice;
+use glyph_core::line_table::LineTable;
 
 use crate::code_block::BlockEdges;
 use crate::markup::{Role, RoleSpan};
@@ -11,6 +13,9 @@ use crate::wrap::{self, Measure, WrapCache};
 /// The units of one row: heights in a view count quarter rows, so gaps
 /// stay whole numbers.
 pub const ROW_UNITS: usize = 4;
+
+/// Lines whose breaks a `ViewRows` keeps before it starts over.
+const KEPT_LINES: usize = 4096;
 
 /// The most gap units of blocks ending and starting between two rows;
 /// a separator between siblings adds one.
@@ -320,8 +325,10 @@ pub struct ViewRows<'a> {
     wrap: Option<Wrap<'a>>,
     /// Where code blocks start and end, when the view leaves gaps there.
     edges: Option<BlockEdges<'a>>,
-    /// The last line asked for and its breaks.
-    last: RefCell<Option<(usize, Arc<[usize]>)>>,
+    /// The offsets of the lines a walk will cross, when known.
+    table: Option<LineTable<'a>>,
+    /// The breaks of each line asked for.
+    kept: RefCell<BTreeMap<usize, Arc<[usize]>>>,
 }
 
 impl<'a> ViewRows<'a> {
@@ -332,8 +339,17 @@ impl<'a> ViewRows<'a> {
             lines: text.len_lines(),
             wrap,
             edges: None,
-            last: RefCell::new(None),
+            table: None,
+            kept: RefCell::default(),
         }
+    }
+
+    /// The rows with the offsets of `lines` read in one pass over the
+    /// text, for walks that cross them.
+    #[must_use]
+    pub fn with_lines(mut self, lines: ops::Range<usize>) -> Self {
+        self.table = Some(LineTable::new(self.text, lines));
+        self
     }
 
     /// The rows with gaps where `edges`' blocks start and end.
@@ -486,9 +502,7 @@ impl<'a> ViewRows<'a> {
         let Some(wrap) = self.wrap.filter(|_| line < self.lines) else {
             return Arc::default();
         };
-        if let Some((at, breaks)) = &*self.last.borrow()
-            && *at == line
-        {
+        if let Some(breaks) = self.kept.borrow().get(&line) {
             return Arc::clone(breaks);
         }
         let breaks = wrap.cache.breaks(
@@ -496,14 +510,33 @@ impl<'a> ViewRows<'a> {
             wrap.width,
             (wrap.measure, wrap.generation),
         );
-        *self.last.borrow_mut() = Some((line, Arc::clone(&breaks)));
+        let mut kept = self.kept.borrow_mut();
+        if kept.len() >= KEPT_LINES {
+            kept.clear();
+        }
+        kept.insert(line, Arc::clone(&breaks));
         breaks
     }
 
     fn content(&self, line: usize) -> RopeSlice<'a> {
+        if let Some(table) = &self.table
+            && let Some(span) = table.get(line)
+        {
+            return table.content(span);
+        }
         let start = self.text.line_to_char(line);
-        let len = glyph_core::position::line_content_len(self.text, line).unwrap_or_default();
-        self.text.slice(start..start + len)
+        self.text.slice(start..start + self.content_len(line))
+    }
+
+    /// The chars of `line` without its break; 0 for the line count.
+    fn content_len(&self, line: usize) -> usize {
+        if line >= self.lines {
+            return 0;
+        }
+        match self.table.as_ref().and_then(|table| table.get(line)) {
+            Some(span) => span.len(),
+            None => glyph_core::position::line_content_len(self.text, line).unwrap_or_default(),
+        }
     }
 
     /// The rows of `line`; 0 for the line count.
@@ -523,11 +556,7 @@ impl<'a> ViewRows<'a> {
     #[must_use]
     pub fn span(&self, line: usize, part: usize) -> (usize, usize) {
         let breaks = self.breaks(line);
-        let len = if line < self.lines {
-            glyph_core::position::line_content_len(self.text, line).unwrap_or_default()
-        } else {
-            0
-        };
+        let len = self.content_len(line);
         let start = part
             .checked_sub(1)
             .and_then(|at| breaks.get(at))
@@ -806,6 +835,7 @@ impl<'a> ViewRows<'a> {
 
 #[cfg(test)]
 mod tests {
+    use glyph_core::Rope;
     use proptest::prelude::*;
 
     use super::*;
@@ -902,7 +932,125 @@ mod tests {
         assert_eq!(map.line_until(99, lines), Some(4));
     }
 
+    fn wrap<'a>(measure: &'a Measure, cache: &'a WrapCache, cells: usize) -> Wrap<'a> {
+        #[allow(clippy::cast_precision_loss)]
+        let width = cells as f32 * 10.0 + 1.0;
+        Wrap {
+            measure,
+            generation: 1,
+            width,
+            cache,
+        }
+    }
+
+    fn assert_same_rows(a: &ViewRows<'_>, b: &ViewRows<'_>) -> Result<(), TestCaseError> {
+        let lines = a.lines();
+        for line in 0..=lines {
+            prop_assert_eq!(a.parts(line), b.parts(line), "line {}", line);
+            for part in 0..=a.parts(line) {
+                prop_assert_eq!(a.span(line, part), b.span(line, part), "line {}", line);
+            }
+            for offset in 0..12 {
+                prop_assert_eq!(a.part_of(line, offset), b.part_of(line, offset));
+            }
+        }
+        let mut at = a.first();
+        for _ in 0..=a.map().total(lines) * 4 {
+            prop_assert_eq!(a.forward(at, 1), b.forward(at, 1));
+            prop_assert_eq!(a.backward(at, 2), b.backward(at, 2));
+            let next = a.forward(at, 1);
+            if next == at {
+                break;
+            }
+            at = next;
+        }
+        let chars = a.text().len_chars();
+        for pos in (0..=chars).step_by(1 + chars / 100) {
+            prop_assert_eq!(a.x_of(pos), b.x_of(pos), "pos {}", pos);
+        }
+        Ok(())
+    }
+
+    fn long_text(seed: u64, lines: usize) -> String {
+        let parts = ["a", " ", "日", "👍", "bb", "\t"];
+        let mut seed = seed;
+        let mut text = String::new();
+        for _ in 0..lines {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let len = usize::try_from(seed >> 56).expect("a short line");
+            for i in 0..len {
+                text.push_str(parts[(i * 7 + len) % parts.len()]);
+            }
+            text.push_str(if seed >> 63 == 0 { "\n" } else { "\r\n" });
+        }
+        text
+    }
+
+    #[test]
+    fn rows_from_a_line_table_equal_those_from_the_rope_across_chunks() {
+        let text = long_text(11, 120);
+        let rope = Rope::from_str(&text);
+        assert!(rope.chunks().count() > 10);
+        let measure = Measure::cells(10.0, 4);
+        let blocks = map(&[(0, 1), (7, 2), (50, 1), (500, 2)]);
+        let lines = rope.len_lines();
+        for cells in [3, 17, 80] {
+            for range in [0..lines, 5..40, lines - 3..lines + 5, 60..61] {
+                let (one, two) = (WrapCache::default(), WrapCache::default());
+                let rope_rows =
+                    ViewRows::new(&blocks, rope.slice(..), Some(wrap(&measure, &one, cells)));
+                let table_rows =
+                    ViewRows::new(&blocks, rope.slice(..), Some(wrap(&measure, &two, cells)))
+                        .with_lines(range.clone());
+                assert_same_rows(&rope_rows, &table_rows).expect("same rows");
+            }
+            let unwrapped = ViewRows::new(&blocks, rope.slice(..), None).with_lines(0..lines);
+            assert_same_rows(&ViewRows::new(&blocks, rope.slice(..), None), &unwrapped)
+                .expect("same rows");
+        }
+    }
+
+    #[test]
+    fn a_line_is_looked_up_once_per_view_rows() {
+        let text = long_text(3, 40);
+        let rope = Rope::from_str(&text);
+        let measure = Measure::cells(10.0, 4);
+        let cache = WrapCache::default();
+        let blocks = map(&[(2, 1)]);
+        let rows = ViewRows::new(&blocks, rope.slice(..), Some(wrap(&measure, &cache, 9)))
+            .with_lines(0..20);
+        let lines = rope.len_lines();
+        for line in 0..lines {
+            let _ = rows.span(line, 0);
+            let _ = rows.parts(line);
+            let _ = rows.part_of(line, 3);
+        }
+        let _ = rows.forward(rows.first(), usize::MAX / 2);
+        let _ = rows.backward(rows.last(), usize::MAX / 2);
+        assert_eq!(
+            cache.lookups.load(std::sync::atomic::Ordering::Relaxed),
+            lines
+        );
+    }
+
     proptest! {
+        #[test]
+        fn rows_from_a_line_table_equal_those_from_the_rope(
+            text in "[a b日\t\r\n]{0,80}",
+            cells in 1usize..12,
+            from in 0usize..12,
+            len in 0usize..12,
+        ) {
+            let rope = Rope::from_str(&text);
+            let measure = Measure::cells(10.0, 4);
+            let blocks = map(&[(1, 1), (3, 2)]);
+            let (one, two) = (WrapCache::default(), WrapCache::default());
+            let rope_rows = ViewRows::new(&blocks, rope.slice(..), Some(wrap(&measure, &one, cells)));
+            let table_rows = ViewRows::new(&blocks, rope.slice(..), Some(wrap(&measure, &two, cells)))
+                .with_lines(from..from + len);
+            assert_same_rows(&rope_rows, &table_rows)?;
+        }
+
         #[test]
         fn every_line_maps_back_and_rows_are_ordered(
             blocks in prop::collection::vec((0usize..40, 0usize..5), 0..12),

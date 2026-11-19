@@ -171,6 +171,8 @@ pub(crate) fn offset_at(
 #[derive(Default)]
 pub(crate) struct WrapCache {
     inner: Mutex<Inner>,
+    #[cfg(test)]
+    pub(crate) lookups: std::sync::atomic::AtomicUsize,
 }
 
 #[derive(Default)]
@@ -201,6 +203,9 @@ impl WrapCache {
         width: f32,
         (measure, generation): (&Measure, u64),
     ) -> Arc<[usize]> {
+        #[cfg(test)]
+        self.lookups
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut hasher = DefaultHasher::new();
         for chunk in line.chunks() {
             hasher.write(chunk.as_bytes());

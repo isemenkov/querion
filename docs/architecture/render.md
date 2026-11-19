@@ -835,6 +835,37 @@ Change [029](../plans/changes/029-profiling.md) (S35).
 
   What is left of `prepare` is `glyphon`'s per-glyph work; one run
   per line now costs the same as the runs of the frame.
+- **A pane's rows built once per frame** (change
+  [162](../plans/changes/162-screen-rows-once.md)). Each pane's
+  `Screen` was built nine times per frame, and each build asked the
+  rope's tree for every drawn row's line and, with soft wrap on, hashed
+  every visible line's text two or more times for the wrap cache.
+  `Panes` now builds it once in `shape` and keeps it to `render`
+  ([ui.md](ui.md)); `ViewRows` reads the lines' lengths from one pass
+  over the rope's chunks and keeps each line's breaks
+  ([editing-model.md](editing-model.md)). Medians, 2026-11-19, two
+  runs where two are given:
+
+| Case | Before 162 | After 162 |
+|---|---|---|
+| `frames split_4k 1` (dev container) | 712 µs | 199 µs |
+| `frames split_4k 2` | 1.99 ms | 543 µs |
+| `frames wheel_wrapped_4k false` | 1.33 ms | 432 µs |
+| `frames wheel_wrapped_4k true` | 4.94 ms | 826 µs |
+| `frames long_line_4k false` | 818 µs | 229 µs |
+| `frames code_blocks_4k true` | 770 µs | 373 µs |
+| `frames code_blocks_key_4k true` | 1.08 ms | 668 µs |
+| `typing full_4k type_char` frame, RADV | 1577–1595 µs | 632–794 µs |
+| `typing full_4k type_char` frame, lavapipe | 1138–1141 µs | 622–634 µs |
+| `typing full_1080p type_char` frame, RADV | 511–573 µs | 255–294 µs |
+| `typing split_4k type_char` panes `lines` + `render`, RADV | 1207–1248 µs | 644 µs |
+| `typing split_4k type_char` frame, lavapipe | 1140–1144 µs | 618–623 µs |
+
+  The 4K typing frame on RADV still misses its 2.5 ms budget (sum
+  3.8–4.2 ms): the draw (2.3–2.4 ms) is changes
+  [163](../plans/changes/163-code-block-edges-across-edits.md) and
+  [164](../plans/changes/164-code-block-fill-research.md), `prepare`
+  [165](../plans/changes/165-text-prepare-research.md).
 
 ## Platform integration
 

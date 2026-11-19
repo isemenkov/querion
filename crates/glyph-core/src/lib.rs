@@ -2,6 +2,7 @@ pub mod change;
 pub mod diff;
 pub mod grapheme;
 pub mod history;
+pub mod line_table;
 pub mod position;
 pub mod search;
 pub mod selection;

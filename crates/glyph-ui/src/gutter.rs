@@ -3,8 +3,8 @@ use std::ops::Range;
 
 use glyph_core::RopeSlice;
 use glyph_editor::{
-    Diagnostic, DiffMark, Editor, Hunk, LogView, Mode, Role, Severity, Stage, Top, ViewId, ViewRow,
-    conflicts_in, cursor_position,
+    Diagnostic, DiffMark, Editor, Hunk, LogView, Mode, Role, RowMap, Severity, Stage, Top, ViewId,
+    ViewRow, conflicts_in, cursor_position,
 };
 use glyph_render::{Layer, Quad, Rect, Rgba, TextRun};
 
@@ -116,19 +116,17 @@ impl Gutter {
             && (!self.focused || editor.mode() != Mode::Insert)
     }
 
-    /// The drawn rows, the primary cursor's line and whether numbers
+    /// The primary cursor's line, the view's rows and whether numbers
     /// are relative.
     fn layout<'a>(
         self,
         editor: &'a Editor,
-        area: Rect,
         frame: &Frame<'_>,
-    ) -> Option<(Screen<'a>, usize, bool)> {
+    ) -> Option<(usize, &'a RowMap, bool)> {
         let view = editor.view(self.view).ok()?;
         let text = document_of(editor, self.view)?.text().slice(..);
-        let screen = Screen::new(editor, self.view, area, frame.line_height)?;
         let primary = text.char_to_line(cursor_position(text, view.selection().primary()));
-        Some((screen, primary, self.relative(editor, frame)))
+        Some((primary, view.rows(), self.relative(editor, frame)))
     }
 
     fn signs(self, editor: &Editor, lines: Range<usize>) -> Vec<(usize, Sign)> {
@@ -147,10 +145,10 @@ impl Gutter {
         self,
         editor: &Editor,
         frame: &Frame<'_>,
-        screen: &Screen<'_>,
+        (map, screen): (&RowMap, &Screen),
     ) -> Vec<(usize, usize)> {
         if self.cells(editor, frame) > 0 {
-            old_rows(screen)
+            old_rows(map, screen)
         } else {
             Vec::new()
         }
@@ -163,7 +161,7 @@ impl Gutter {
         editor: &Editor,
         area: Rect,
         frame: &Frame<'_>,
-        screen: &Screen<'_>,
+        (map, screen): (&RowMap, &Screen),
         x: f32,
         quads: &mut Vec<Quad>,
     ) {
@@ -175,12 +173,12 @@ impl Gutter {
             .is_ok_and(glyph_editor::View::changes_shown);
         let shown = screen.lines();
         for hunk in changes.hunks_in(shown) {
-            let old = (inline && !hunk.base.is_empty()).then(|| old_mark(hunk, screen, x));
+            let old = (inline && !hunk.base.is_empty()).then(|| old_mark(hunk, map, screen, x));
             if let Some(rect) = old {
                 sign(rect, frame.theme.diff_deleted, hunk.stage, area, quads);
             }
             if old.is_none() || !hunk.current.is_empty() {
-                let rect = mark(hunk, screen, x);
+                let rect = mark(hunk, map, screen, x);
                 sign(rect, frame.theme.diff(hunk.kind), hunk.stage, area, quads);
             }
         }
@@ -194,7 +192,7 @@ impl Gutter {
         editor: &Editor,
         area: Rect,
         frame: &Frame<'_>,
-        screen: &Screen<'_>,
+        (map, screen): (&RowMap, &Screen),
         x: f32,
         quads: &mut Vec<Quad>,
     ) {
@@ -203,7 +201,7 @@ impl Gutter {
         };
         let y = |at: Top| screen.y(screen.index(at));
         for conflict in conflicts_in(editor.git_conflicts(document), screen.lines()) {
-            let from = y(first_row(screen, conflict.whole.start));
+            let from = y(first_row(map, screen, conflict.whole.start));
             let to = screen.bottom_above(screen.index(Top::line(conflict.whole.end)));
             let rect = Rect::new(x, from, BAR, to - from);
             push_clipped(quads, rect, frame.theme.conflict, area);
@@ -228,8 +226,8 @@ fn sign(rect: Rect, color: Rgba, stage: Stage, area: Rect, quads: &mut Vec<Quad>
 /// Where the mark of the old rows of `hunk` sits with the changes shown:
 /// over the last rows of the block above its first current line, as many
 /// as its lines at `HEAD`.
-fn old_mark(hunk: &Hunk, screen: &Screen<'_>, x: f32) -> Rect {
-    let line = screen.index(first_row(screen, hunk.current.start));
+fn old_mark(hunk: &Hunk, map: &RowMap, screen: &Screen, x: f32) -> Rect {
+    let line = screen.index(first_row(map, screen, hunk.current.start));
     let base = isize::try_from(hunk.base.len()).unwrap_or(isize::MAX);
     let first = line
         .saturating_sub(base)
@@ -239,18 +237,18 @@ fn old_mark(hunk: &Hunk, screen: &Screen<'_>, x: f32) -> Rect {
 }
 
 /// The first text row of `line`, after its block.
-fn first_row(screen: &Screen<'_>, line: usize) -> Top {
+fn first_row(map: &RowMap, screen: &Screen, line: usize) -> Top {
     Top {
         line,
-        skip: screen.map.block_len(line, screen.lines),
+        skip: map.block_len(line, screen.lines),
     }
 }
 
 /// The drawn rows showing lines at `HEAD` of the inline changes.
-fn old_rows(screen: &Screen<'_>) -> Vec<(usize, usize)> {
+fn old_rows(map: &RowMap, screen: &Screen) -> Vec<(usize, usize)> {
     (0..screen.rows.len())
         .filter_map(|n| {
-            let row = screen.virtual_row(n)?;
+            let row = screen.virtual_row(map, n)?;
             let old = matches!(
                 row.background,
                 Some(Role::Diff {
@@ -269,13 +267,13 @@ fn old_rows(screen: &Screen<'_>) -> Vec<(usize, usize)> {
 /// Where the mark of `hunk` sits in the diff column at `x` of the drawn
 /// rows: over its lines and the blocks between them, or for a deletion
 /// across the boundary it sits on, above the block there.
-fn mark(hunk: &Hunk, screen: &Screen<'_>, x: f32) -> Rect {
+fn mark(hunk: &Hunk, map: &RowMap, screen: &Screen, x: f32) -> Rect {
     let y = |at: Top| screen.y(screen.index(at));
     let end = screen.bottom_above(screen.index(Top::line(hunk.current.end)));
     if hunk.current.is_empty() {
         Rect::new(x, end - DELETED / 2.0, BAR, DELETED)
     } else {
-        let from = y(first_row(screen, hunk.current.start));
+        let from = y(first_row(map, screen, hunk.current.start));
         Rect::new(x, from, BAR, end - from)
     }
 }
@@ -296,7 +294,7 @@ const fn half(Rgba([r, g, b, a]): Rgba) -> Rgba {
 }
 
 /// The drawn lines that get a number, on their first row, in row order.
-fn numbered<'a>(screen: &'a Screen<'_>) -> impl Iterator<Item = usize> + 'a {
+fn numbered(screen: &Screen) -> impl Iterator<Item = usize> + '_ {
     screen.rows.iter().filter_map(|row| match *row {
         ViewRow::Line { line, part: 0 } => Some(line),
         ViewRow::Line { .. } | ViewRow::Virtual { .. } => None,
@@ -376,17 +374,46 @@ impl Component for Gutter {
     }
 
     fn lines(&self, editor: &Editor, area: Rect, frame: &Frame<'_>, lines: &mut Lines) {
+        if let Some(screen) = Screen::new(editor, self.view, area, frame.line_height) {
+            self.lines_in(editor, &screen, area, frame, lines);
+        }
+    }
+
+    fn render(
+        &self,
+        editor: &Editor,
+        area: Rect,
+        frame: &Frame<'_>,
+        shaped: &Shaped<'_>,
+        layer: &mut Layer,
+    ) {
+        if let Some(screen) = Screen::new(editor, self.view, area, frame.line_height) {
+            self.render_in(editor, &screen, area, frame, shaped, layer);
+        }
+    }
+}
+
+impl Gutter {
+    /// Pushes the gutter's lines for `screen`, the view's rows in `area`.
+    pub(crate) fn lines_in(
+        self,
+        editor: &Editor,
+        screen: &Screen,
+        area: Rect,
+        frame: &Frame<'_>,
+        lines: &mut Lines,
+    ) {
         if is_empty(area) || log_of(editor, self.view).is_some() {
             return;
         }
-        let Some((screen, primary, relative)) = self.layout(editor, area, frame) else {
+        let Some((primary, map, relative)) = self.layout(editor, frame) else {
             return;
         };
         let shown = screen.lines();
         let cells = self.cells(editor, frame);
         if cells > 0 {
             let mut label = String::new();
-            for line in numbered(&screen) {
+            for line in numbered(screen) {
                 label.clear();
                 let _ = write!(label, "{:>cells$}", number(line, primary, relative));
                 lines.push(line, &label);
@@ -401,14 +428,16 @@ impl Component for Gutter {
             }
         }
         let dash = format!("{:>cells$}", "-");
-        for (_, line) in self.dashes(editor, frame, &screen) {
+        for (_, line) in self.dashes(editor, frame, (map, screen)) {
             lines.push(line, &dash);
         }
     }
 
-    fn render(
-        &self,
+    /// Draws the gutter of `screen`, the view's rows in `area`.
+    pub(crate) fn render_in(
+        self,
         editor: &Editor,
+        screen: &Screen,
         area: Rect,
         frame: &Frame<'_>,
         shaped: &Shaped<'_>,
@@ -417,7 +446,7 @@ impl Component for Gutter {
         if is_empty(area) {
             return;
         }
-        let Some((screen, primary, _)) = self.layout(editor, area, frame) else {
+        let Some((primary, map, _)) = self.layout(editor, frame) else {
             return;
         };
         let shown = screen.lines();
@@ -446,12 +475,12 @@ impl Component for Gutter {
             return;
         }
         let column = area.x + Self::diff_x(self.cells(editor, frame), frame.cell_width);
-        self.diff_marks(editor, area, frame, &screen, column, &mut layer.under);
-        self.conflict_marks(editor, area, frame, &screen, column, &mut layer.under);
+        self.diff_marks(editor, area, frame, (map, screen), column, &mut layer.under);
+        self.conflict_marks(editor, area, frame, (map, screen), column, &mut layer.under);
         let first = shaped.lines().start;
         let signs = self.signs(editor, shown.clone());
-        let numbered: Vec<usize> = numbered(&screen).collect();
-        let dashes = self.dashes(editor, frame, &screen);
+        let numbered: Vec<usize> = numbered(screen).collect();
+        let dashes = self.dashes(editor, frame, (map, screen));
         let numbers = shaped
             .len()
             .saturating_sub(signs.len() + dashes.len())
