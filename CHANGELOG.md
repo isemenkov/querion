@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.5] - 2026-11-19 (untagged)
+
+### Added
+
+- Benchmarks of what code blocks cost a typed key and the frame
+  after it, and of ways to keep them across edits instead of
+  finding them again (`code_blocks_edit_*`, `edges_*` in the `frames`
+  bench); no change to the editor.
+
 ## [0.11.4] - 2026-11-19 (untagged)
 
 ### Added

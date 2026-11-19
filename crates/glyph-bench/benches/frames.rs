@@ -5,15 +5,23 @@
 //! into it, one wheel notch over a 100 000-line file of long lines
 //! with soft wrap off against on, and a Rust file nested six deep with
 //! code blocks off against on, drawn as is and after a typed key in the
-//! middle of 100 000 lines.
+//! middle of 100 000 lines. Then code block edges across one edit (a
+//! char typed, a backspace, a line break, 10 lines pasted) in that Rust
+//! and in the same blocks as plain text, at 1 000, 20 000 and 200 000
+//! lines: the editor's key and frame, and change 163's candidates for
+//! keeping the edges, key, frame and new tree apart.
 
 #![allow(clippy::expect_used)]
+
+#[allow(dead_code)]
+#[path = "research/edges.rs"]
+mod edges;
 
 use std::path::PathBuf;
 use std::time::Instant;
 
 use divan::{Bencher, black_box};
-use glyph_core::{Range, Rope, Selection};
+use glyph_core::{ChangeSet, Edit, Range, Rope, Selection, Transaction};
 use glyph_editor::{Axis, Editor, Invocation, Measure, Mode, Request};
 use glyph_render::{TextSettings, TextSystem};
 use glyph_ui::{Compositor, FrameInput, Minibuffer, Panes, TabBar, Theme, Viewport};
@@ -52,12 +60,13 @@ fn editor() -> Editor {
 }
 
 fn editor_of(text: &str) -> Editor {
+    editor_at(text, "/p/src/editor.rs")
+}
+
+fn editor_at(text: &str, path: &str) -> Editor {
     let mut editor = Editor::with_builtin_commands();
     let empty = editor.focused_view().document();
-    let document = editor.open_document(
-        Rope::from_str(text),
-        Some(PathBuf::from("/p/src/editor.rs")),
-    );
+    let document = editor.open_document(Rope::from_str(text), Some(PathBuf::from(path)));
     editor.open_view(document).expect("a view");
     editor.close_document(empty).expect("closed scratch");
     for request in editor.take_requests() {
@@ -339,4 +348,406 @@ fn with_cursors(cursors: usize, from: usize) -> Editor {
         .set_selection(view, Selection::new(ranges, 0).expect("a selection"))
         .expect("selection");
     editor
+}
+
+const EDIT_CASES: [&str; 24] = [
+    "rust/char/1k",
+    "rust/char/20k",
+    "rust/char/200k",
+    "rust/backspace/1k",
+    "rust/backspace/20k",
+    "rust/backspace/200k",
+    "rust/newline/1k",
+    "rust/newline/20k",
+    "rust/newline/200k",
+    "rust/paste/1k",
+    "rust/paste/20k",
+    "rust/paste/200k",
+    "plain/char/1k",
+    "plain/char/20k",
+    "plain/char/200k",
+    "plain/backspace/1k",
+    "plain/backspace/20k",
+    "plain/backspace/200k",
+    "plain/newline/1k",
+    "plain/newline/20k",
+    "plain/newline/200k",
+    "plain/paste/1k",
+    "plain/paste/20k",
+    "plain/paste/200k",
+];
+
+const RUST_CASES: [&str; 12] = [
+    "rust/char/1k",
+    "rust/char/20k",
+    "rust/char/200k",
+    "rust/backspace/1k",
+    "rust/backspace/20k",
+    "rust/backspace/200k",
+    "rust/newline/1k",
+    "rust/newline/20k",
+    "rust/newline/200k",
+    "rust/paste/1k",
+    "rust/paste/20k",
+    "rust/paste/200k",
+];
+
+const PLAIN_CASES: [&str; 12] = [
+    "plain/char/1k",
+    "plain/char/20k",
+    "plain/char/200k",
+    "plain/backspace/1k",
+    "plain/backspace/20k",
+    "plain/backspace/200k",
+    "plain/newline/1k",
+    "plain/newline/20k",
+    "plain/newline/200k",
+    "plain/paste/1k",
+    "plain/paste/20k",
+    "plain/paste/200k",
+];
+
+/// Rows a 4K view shows, as the model walks them.
+const SCREEN: usize = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Char,
+    Backspace,
+    Newline,
+    Paste,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct EditCase {
+    tree: bool,
+    kind: Kind,
+    lines: usize,
+}
+
+impl EditCase {
+    fn parse(case: &str) -> Self {
+        let mut parts = case.split('/');
+        let tree = parts.next() == Some("rust");
+        let kind = match parts.next() {
+            Some("char") => Kind::Char,
+            Some("backspace") => Kind::Backspace,
+            Some("newline") => Kind::Newline,
+            _ => Kind::Paste,
+        };
+        let lines = match parts.next() {
+            Some("1k") => 1_000,
+            Some("20k") => 20_000,
+            _ => 200_000,
+        };
+        Self { tree, kind, lines }
+    }
+
+    /// The nested Rust, or its blocks dedented out of the module as
+    /// plain text, so lines at indent zero come every block.
+    fn text(self) -> String {
+        let rust = nested(self.lines);
+        if self.tree {
+            return rust;
+        }
+        let mut plain = String::with_capacity(rust.len());
+        for line in rust
+            .lines()
+            .filter(|line| *line != "mod m {" && *line != "}")
+        {
+            plain.push_str(line.strip_prefix("    ").unwrap_or(line));
+            plain.push('\n');
+        }
+        plain
+    }
+
+    const fn path(self) -> &'static str {
+        if self.tree {
+            "/p/src/nested.rs"
+        } else {
+            "/p/nested.txt"
+        }
+    }
+
+    /// The edit at the call line nearest the middle and the one taking
+    /// it back.
+    fn edits(self, text: &Rope) -> (Edit, Edit) {
+        let line = middle_call(text);
+        let end = text.line_to_char(line + 1) - 1;
+        let paste = NESTED_LINE.repeat(10);
+        match self.kind {
+            Kind::Char => (Edit::insert(end, "x"), Edit::delete(end, end + 1)),
+            Kind::Backspace => (Edit::delete(end - 1, end), Edit::insert(end - 1, ";")),
+            Kind::Newline => (Edit::insert(end, "\n"), Edit::delete(end, end + 1)),
+            Kind::Paste => {
+                let at = end + 1;
+                let len = paste.chars().count();
+                (Edit::insert(at, paste), Edit::delete(at, at + len))
+            }
+        }
+    }
+}
+
+fn middle_call(text: &Rope) -> usize {
+    (text.len_lines() / 2..text.len_lines())
+        .find(|&line| text.line(line).to_string().trim() == NESTED_LINE.trim())
+        .expect("a call line")
+}
+
+/// One editor key and its reverse of `case`, with a 4K frame after
+/// each when `frames`.
+fn code_blocks_edit(bencher: Bencher, case: &str, frames: bool) {
+    let case = EditCase::parse(case);
+    let mut editor = editor_at(&case.text(), case.path());
+    let mut text = text_system();
+    let mut compositor = compositor();
+    for Viewport {
+        view,
+        rows,
+        columns,
+        width,
+    } in compositor.viewports(&editor, &text, INPUT)
+    {
+        editor
+            .set_view_size(view, rows, columns)
+            .expect("view size");
+        editor.set_view_width(view, width).expect("view width");
+    }
+    let view = editor.focused();
+    let document = editor.focused_document().text().clone();
+    let (forward, back) = case.edits(&document);
+    let at = forward.to;
+    editor
+        .set_selection(view, Selection::point(at))
+        .expect("moved");
+    black_box(compositor.frame(&editor, &mut text, INPUT));
+    let apply = |editor: &mut Editor, edit: &Edit| {
+        let len = editor.focused_document().text().len_chars();
+        let changes = ChangeSet::from_edits(len, [edit.clone()]).expect("an edit");
+        editor
+            .apply(view, &Transaction::new(changes), Instant::now())
+            .expect("applied");
+        let _ = editor.take_requests();
+    };
+    bencher.bench_local(|| {
+        apply(&mut editor, &forward);
+        if frames {
+            black_box(compositor.frame(&editor, &mut text, INPUT));
+        }
+        apply(&mut editor, &back);
+        if frames {
+            black_box(compositor.frame(&editor, &mut text, INPUT));
+        }
+    });
+}
+
+/// The editor's key and its reverse, with no frame: the follow builds
+/// the edges the keys drop.
+#[divan::bench(args = EDIT_CASES, sample_count = 30)]
+fn code_blocks_edit_key(bencher: Bencher, case: &str) {
+    code_blocks_edit(bencher, case, false);
+}
+
+/// The editor's key and its reverse, a 4K frame after each.
+#[divan::bench(args = EDIT_CASES, sample_count = 30)]
+fn code_blocks_edit_frame(bencher: Bencher, case: &str) {
+    code_blocks_edit(bencher, case, true);
+}
+
+thread_local! {
+    static BASES: std::cell::RefCell<Vec<((bool, usize), edges::Doc)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The document of `case` with its tree, parsed once per size.
+fn base(case: EditCase) -> edges::Doc {
+    BASES.with_borrow_mut(|bases| {
+        if let Some((_, doc)) = bases
+            .iter()
+            .find(|(key, _)| *key == (case.tree, case.lines))
+        {
+            return doc.clone();
+        }
+        let text = Rope::from_str(&case.text());
+        let syntax = case.tree.then(|| {
+            let grammar = glyph_syntax::Grammar::from_name("rust").expect("rust");
+            let mut syntax = glyph_syntax::Syntax::new(grammar);
+            syntax.set_tree(glyph_syntax::parse(grammar, &text, None).expect("a tree"));
+            syntax
+        });
+        let doc = edges::Doc {
+            text,
+            syntax,
+            tab_width: 4,
+        };
+        bases.push(((case.tree, case.lines), doc.clone()));
+        doc
+    })
+}
+
+/// One document's edges under a candidate with a 4K screen around the
+/// call line nearest the middle.
+#[derive(Clone)]
+struct Edging {
+    doc: edges::Doc,
+    edges: edges::Edges,
+    edit: Edit,
+    top: usize,
+}
+
+impl Edging {
+    fn new(case: &str, candidate: edges::Candidate) -> Self {
+        let case = EditCase::parse(case);
+        let doc = base(case);
+        let (edit, _) = case.edits(&doc.text);
+        let top = middle_call(&doc.text) - SCREEN / 2;
+        let mut edging = Self {
+            doc,
+            edges: edges::Edges::new(candidate),
+            edit,
+            top,
+        };
+        edging.frame();
+        edging
+    }
+
+    /// The edit with the tree edited, then the follow's walk over the
+    /// screen.
+    fn key(&mut self) {
+        let before = self.doc.text.clone();
+        let changes =
+            ChangeSet::from_edits(before.len_chars(), [self.edit.clone()]).expect("an edit");
+        if let Some(syntax) = &mut self.doc.syntax {
+            syntax.edit(&glyph_syntax::input_edits(&changes, &before));
+        }
+        changes.apply(&mut self.doc.text).expect("applied");
+        let lines = edges::Lines::of(&self.edit, &before);
+        self.edges.edited(&before, &self.doc, lines);
+        for line in self.top..self.top + SCREEN {
+            black_box(self.edges.at(&self.doc, line));
+        }
+    }
+
+    /// The blocks a frame tints and the gaps of its rows.
+    fn frame(&mut self) {
+        black_box(
+            self.edges
+                .blocks(&self.doc, self.top - 1..self.top + SCREEN),
+        );
+        for line in self.top..self.top + SCREEN {
+            black_box(self.edges.at(&self.doc, line));
+        }
+    }
+
+    /// The tree parsed after the key and the bytes it changed.
+    fn parsed(&self) -> (glyph_syntax::Tree, Vec<std::ops::Range<usize>>) {
+        let syntax = self.doc.syntax.as_ref().expect("a grammar");
+        let old = syntax.tree().expect("a tree");
+        let grammar = syntax.grammar();
+        let new = glyph_syntax::parse(grammar, &self.doc.text, Some(old)).expect("a tree");
+        let changed = glyph_syntax::changed_bytes(old, &new);
+        (new, changed)
+    }
+}
+
+fn edges_key(bencher: Bencher, case: &str, candidate: edges::Candidate) {
+    let edging = Edging::new(case, candidate);
+    bencher
+        .with_inputs(|| edging.clone())
+        .bench_local_values(|mut edging| {
+            edging.key();
+            edging
+        });
+}
+
+fn edges_frame(bencher: Bencher, case: &str, candidate: edges::Candidate) {
+    let mut edging = Edging::new(case, candidate);
+    edging.key();
+    bencher
+        .with_inputs(|| edging.clone())
+        .bench_local_values(|mut edging| {
+            edging.frame();
+            edging
+        });
+}
+
+fn edges_parse(bencher: Bencher, case: &str, candidate: edges::Candidate) {
+    let mut edging = Edging::new(case, candidate);
+    edging.key();
+    edging.frame();
+    let (tree, changed) = edging.parsed();
+    bencher
+        .with_inputs(|| (edging.clone(), tree.clone()))
+        .bench_local_values(|(mut edging, tree)| {
+            if let Some(syntax) = &mut edging.doc.syntax {
+                syntax.set_tree(tree);
+            }
+            edging.edges.reparsed(&edging.doc, &changed);
+            edging.frame();
+            edging
+        });
+}
+
+/// (a) The edit drops every chunk; the follow rebuilds the screen's.
+#[divan::bench(args = EDIT_CASES)]
+fn edges_a_key(bencher: Bencher, case: &str) {
+    edges_key(bencher, case, edges::Candidate::Now);
+}
+
+/// (b) Chunks mapped through the edit, those it may change rebuilt.
+#[divan::bench(args = EDIT_CASES)]
+fn edges_b_key(bencher: Bencher, case: &str) {
+    edges_key(bencher, case, edges::Candidate::Mapped);
+}
+
+/// (c) As (b), each line's indent kept; differs from (b) without a
+/// tree only.
+#[divan::bench(args = PLAIN_CASES)]
+fn edges_c_key(bencher: Bencher, case: &str) {
+    edges_key(bencher, case, edges::Candidate::Indents);
+}
+
+/// (d) As (b), the edited chunk kept stale until the new tree; differs
+/// from (a) with a tree only.
+#[divan::bench(args = RUST_CASES)]
+fn edges_d_key(bencher: Bencher, case: &str) {
+    edges_key(bencher, case, edges::Candidate::TreeKept);
+}
+
+/// The frame after (a)'s key.
+#[divan::bench(args = EDIT_CASES)]
+fn edges_a_frame(bencher: Bencher, case: &str) {
+    edges_frame(bencher, case, edges::Candidate::Now);
+}
+
+#[divan::bench(args = EDIT_CASES)]
+fn edges_b_frame(bencher: Bencher, case: &str) {
+    edges_frame(bencher, case, edges::Candidate::Mapped);
+}
+
+#[divan::bench(args = PLAIN_CASES)]
+fn edges_c_frame(bencher: Bencher, case: &str) {
+    edges_frame(bencher, case, edges::Candidate::Indents);
+}
+
+#[divan::bench(args = RUST_CASES)]
+fn edges_d_frame(bencher: Bencher, case: &str) {
+    edges_frame(bencher, case, edges::Candidate::TreeKept);
+}
+
+/// The new tree after the key and its frame: the chunks it changed
+/// dropped, then the frame.
+#[divan::bench(args = RUST_CASES)]
+fn edges_a_parse(bencher: Bencher, case: &str) {
+    edges_parse(bencher, case, edges::Candidate::Now);
+}
+
+#[divan::bench(args = RUST_CASES)]
+fn edges_b_parse(bencher: Bencher, case: &str) {
+    edges_parse(bencher, case, edges::Candidate::Mapped);
+}
+
+#[divan::bench(args = RUST_CASES)]
+fn edges_d_parse(bencher: Bencher, case: &str) {
+    edges_parse(bencher, case, edges::Candidate::TreeKept);
 }
