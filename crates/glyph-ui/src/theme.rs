@@ -65,8 +65,8 @@ pub struct Theme {
     pub conflict_ours_background: Rgba,
     pub conflict_theirs_background: Rgba,
     pub conflict_base_background: Rgba,
-    /// The tints of code blocks by depth, cycling, and the rule beside
-    /// the cursor's block.
+    /// The tints of code blocks by depth, going back and forth past the
+    /// fourth, and the rule beside the cursor's block.
     pub code_blocks: [Rgba; 4],
     pub code_block_scope: Rgba,
     /// A label jump's label text, the cell under it, a label shown before

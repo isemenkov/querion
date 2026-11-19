@@ -522,8 +522,8 @@ pub struct Colors {
     pub conflict_ours_background: Color,
     pub conflict_theirs_background: Color,
     pub conflict_base_background: Color,
-    /// The tints of code blocks by depth, cycling after the fourth, and
-    /// the rule beside the cursor's block.
+    /// The tints of code blocks by depth, going back and forth past the
+    /// fourth (1 2 3 4 3 2 1 …), and the rule beside the cursor's block.
     pub code_block_1: Color,
     pub code_block_2: Color,
     pub code_block_3: Color,

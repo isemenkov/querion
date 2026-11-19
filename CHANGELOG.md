@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.8] - 2026-11-19 (untagged)
+
+### Changed
+
+- Code blocks nested deeper than four walk the tints back instead of
+  starting over: depths go 1 2 3 4 3 2 1 2 …, so a fifth-level block
+  is one step from its parent instead of dropping to the faintest tint.
+
 ## [0.9.7] - 2026-11-19 (untagged)
 
 ### Changed

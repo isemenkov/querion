@@ -184,3 +184,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [153](plans/changes/153-sibling-block-gaps.md) | One gap unit in the parent's tint between sibling code blocks and `} else {` blocks; cursor block rule with 3/4-line dashes in `#868a91` | done | 0.9.5 (untagged) |
 | [154](plans/changes/154-gray-code-blocks.md) | Code block tints in Dark become a ramp of cool grays, lighter per depth (`#a8adb8` at 5 / 9 / 12 / 16 %) | done | 0.9.6 (untagged) |
 | [155](plans/changes/155-code-block-gray-steps.md) | Wider steps between Dark's gray code block tints (`#a8adb8` at 4 / 9 / 15 / 22 %) | done | 0.9.7 (untagged) |
+| [156](plans/changes/156-code-block-tint-bounce.md) | Code block tints walk back and forth past depth 4 (1 2 3 4 3 2 1 …) instead of wrapping to the first | done | 0.9.8 (untagged) |

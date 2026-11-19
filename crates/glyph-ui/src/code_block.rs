@@ -281,7 +281,9 @@ fn chain(blocks: &[CodeBlock], edges: &[Edge], shown: &[usize], chain: &mut Chai
 }
 
 fn color_of(blocks: &[CodeBlock], colors: &[Rgba; 4], at: usize) -> Rgba {
-    colors[(blocks[at].depth.max(1) - 1) % colors.len()]
+    let n = colors.len();
+    let i = (blocks[at].depth.max(1) - 1) % (2 * n - 2);
+    colors[if i < n { i } else { 2 * n - 2 - i }]
 }
 
 /// The disjoint spans of a chain: each block's color from its left edge
@@ -1082,18 +1084,15 @@ mod tests {
     }
 
     #[test]
-    fn colors_cycle_after_four_depths() {
-        let rows = Drawn::plain(1);
-        let blocks: Vec<CodeBlock> = (1..=5)
+    fn colors_bounce_back_after_four_depths() {
+        let blocks: Vec<CodeBlock> = (1..=10)
             .map(|depth| block(0..=1, depth, depth * 2))
             .collect();
-        let (mut links, mut out) = (Vec::new(), Vec::new());
-        let edges = rows.place().edges(&blocks);
-        let all: Vec<usize> = (0..blocks.len()).collect();
-        chain(&blocks, &edges, &all, &mut links);
-        spans(&blocks, &COLORS, &links, &mut out);
-        let middle = out.iter().map(|s| s.color).nth(4);
-        assert_eq!(middle, Some(COLORS[0]));
+        let by_depth: Vec<Rgba> = (0..blocks.len())
+            .map(|at| color_of(&blocks, &COLORS, at))
+            .collect();
+        let tints = [0, 1, 2, 3, 2, 1, 0, 1, 2, 3].map(|i| COLORS[i]);
+        assert_eq!(by_depth, tints);
     }
 
     #[test]
