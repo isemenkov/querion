@@ -34,30 +34,47 @@ layer 2
 layer 3
 layer 4
 layer 5
-  under 0.00 84.00 640.00 252.00 #2b2d30ff
-  under 0.00 84.00 640.00 1.00 #393b40ff
-  under 0.00 85.00 640.00 24.00 #2b2d30ff
-  under 0.00 85.00 134.40 24.00 #2b2d30ff
-  under 0.00 107.00 134.40 2.00 #a1a3abff
-  under 0.00 109.00 640.00 24.00 #214283ff
-  text 10..11 at 8.40 87.00 clip 0.00 85.00 134.40 24.00 #9da0a8ff
+  under 8.00 84.00 624.00 252.00 #43454aff
+  under 0.00 92.00 8.00 244.00 #43454aff
+  under 632.00 92.00 8.00 244.00 #43454aff
+  under 0.00 84.00 8.00 8.00 #43454aff corner tl square 0.00 84.00 8.00 8.00 outside #00000000
+  under 632.00 84.00 8.00 8.00 #43454aff corner tr square 632.00 84.00 8.00 8.00 outside #00000000
+  under 8.00 85.00 624.00 250.00 #2b2d30ff
+  under 1.00 92.00 7.00 243.00 #2b2d30ff
+  under 632.00 92.00 7.00 243.00 #2b2d30ff
+  under 1.00 85.00 7.00 7.00 #2b2d30ff corner tl square 1.00 85.00 7.00 7.00 outside #00000000
+  under 632.00 85.00 7.00 7.00 #2b2d30ff corner tr square 632.00 85.00 7.00 7.00 outside #00000000
+  under 8.00 85.00 624.00 24.00 #2b2d30ff
+  under 1.00 92.00 7.00 17.00 #2b2d30ff
+  under 632.00 92.00 7.00 17.00 #2b2d30ff
+  under 1.00 85.00 7.00 7.00 #2b2d30ff corner tl square 1.00 85.00 7.00 7.00 outside #00000000
+  under 632.00 85.00 7.00 7.00 #2b2d30ff corner tr square 632.00 85.00 7.00 7.00 outside #00000000
+  under 8.00 85.00 127.40 24.00 #2b2d30ff
+  under 1.00 92.00 7.00 17.00 #2b2d30ff
+  under 1.00 85.00 7.00 7.00 #2b2d30ff corner tl square 1.00 85.00 7.00 7.00 outside #00000000
+  under 8.00 107.00 127.40 2.00 #a1a3abff
+  under 1.00 107.00 7.00 2.00 #a1a3abff
+  under 8.00 109.00 624.00 24.00 #214283ff
+  under 1.00 109.00 7.00 24.00 #214283ff
+  under 632.00 109.00 7.00 24.00 #214283ff
+  text 10..11 at 9.40 87.00 clip 1.00 85.00 134.40 24.00 #9da0a8ff
     0 "Problems E1 W1"
-  text 11..12 at 142.80 87.00 clip 134.40 85.00 92.40 24.00 #6f737aff
+  text 11..12 at 143.80 87.00 clip 135.40 85.00 92.40 24.00 #6f737aff
     1 "Locations"
-  text 12..13 at 8.40 111.00 clip 0.00 109.00 640.00 227.00 #bcbec4ff
+  text 12..13 at 9.40 111.00 clip 1.00 109.00 638.00 226.00 #bcbec4ff
     2 "▾ main.rs"
       0..4 #6f737aff
-  text 13..14 at 589.60 111.00 clip 0.00 109.00 640.00 227.00 #6f737aff
+  text 13..14 at 588.60 111.00 clip 1.00 109.00 638.00 226.00 #6f737aff
     3 "E1 W1"
-  text 14..15 at 8.40 135.00 clip 0.00 109.00 640.00 227.00 #bcbec4ff
+  text 14..15 at 9.40 135.00 clip 1.00 109.00 638.00 226.00 #bcbec4ff
     4 "  ● cannot find function `body` in this scope  rustc E0425"
       2..6 #f75464ff
       49..60 #6f737aff
-  text 15..16 at 606.40 135.00 clip 0.00 109.00 640.00 227.00 #6f737aff
+  text 15..16 at 605.40 135.00 clip 1.00 109.00 638.00 226.00 #6f737aff
     5 "2:5"
-  text 16..17 at 8.40 159.00 clip 0.00 109.00 640.00 227.00 #bcbec4ff
+  text 16..17 at 9.40 159.00 clip 1.00 109.00 638.00 226.00 #bcbec4ff
     6 "  ● function `main` is never used  rustc E0425"
       2..6 #f2c55cff
       37..48 #6f737aff
-  text 17..18 at 606.40 159.00 clip 0.00 109.00 640.00 227.00 #6f737aff
+  text 17..18 at 605.40 159.00 clip 1.00 109.00 638.00 226.00 #6f737aff
     7 "1:4"

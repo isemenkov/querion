@@ -454,6 +454,9 @@ pub struct Colors {
     pub status_inactive_foreground: Color,
     /// The line between side-by-side views.
     pub separator: Color,
+    /// The 1 px line around every framed box: the picker, the docks
+    /// and the popups.
+    pub border: Color,
     /// Diagnostic underlines and gutter signs by severity.
     pub error: Color,
     pub warning: Color,
@@ -463,8 +466,6 @@ pub struct Colors {
     pub picker_background: Color,
     /// The chars of a picker row the query matched.
     pub picker_match: Color,
-    /// The 1 px line around the picker's box.
-    pub picker_border: Color,
     /// Fills the gutter of every view.
     pub gutter_background: Color,
     pub line_number: Color,
@@ -479,8 +480,6 @@ pub struct Colors {
     pub scrollbar_hit: Color,
     /// The box of a popup.
     pub popup_background: Color,
-    /// The line around a popup's box.
-    pub popup_border: Color,
     /// Headings in hover text and documentation.
     pub markup_heading: Color,
     /// Code in hover text and documentation.
@@ -553,13 +552,13 @@ impl Default for Colors {
             status_foreground: Color::rgb(0x9d, 0xa0, 0xa8),
             status_inactive_foreground: Color::rgb(0x6f, 0x73, 0x7a),
             separator: Color::rgb(0x39, 0x3b, 0x40),
+            border: Color::rgb(0x43, 0x45, 0x4a),
             error: Color::rgb(0xf7, 0x54, 0x64),
             warning: Color::rgb(0xf2, 0xc5, 0x5c),
             info: Color::rgb(0x56, 0xa8, 0xf5),
             hint: Color::rgb(0x86, 0x8a, 0x91),
             picker_background: Color::rgb(0x2b, 0x2d, 0x30),
             picker_match: Color::rgb(0x54, 0x8a, 0xf7),
-            picker_border: Color::rgb(0x43, 0x45, 0x4a),
             gutter_background: Color::rgb(0x1e, 0x1f, 0x22),
             line_number: Color::rgb(0x4b, 0x50, 0x59),
             line_number_current: Color::rgb(0xa1, 0xa3, 0xab),
@@ -568,7 +567,6 @@ impl Default for Colors {
             scrollbar_focused: Color::rgba(0xff, 0xff, 0xff, 0x4d),
             scrollbar_hit: Color::rgb(0x72, 0xd6, 0xd6),
             popup_background: Color::rgb(0x2b, 0x2d, 0x30),
-            popup_border: Color::rgb(0x43, 0x45, 0x4a),
             markup_heading: Color::rgb(0xcf, 0x8e, 0x6d),
             markup_code: Color::rgb(0xd5, 0xb7, 0x78),
             markup_link: Color::rgb(0x54, 0x8a, 0xf7),
@@ -761,13 +759,13 @@ pub struct UserColors {
     pub status_foreground: Option<Color>,
     pub status_inactive_foreground: Option<Color>,
     pub separator: Option<Color>,
+    pub border: Option<Color>,
     pub error: Option<Color>,
     pub warning: Option<Color>,
     pub info: Option<Color>,
     pub hint: Option<Color>,
     pub picker_background: Option<Color>,
     pub picker_match: Option<Color>,
-    pub picker_border: Option<Color>,
     pub gutter_background: Option<Color>,
     pub line_number: Option<Color>,
     pub line_number_current: Option<Color>,
@@ -776,7 +774,6 @@ pub struct UserColors {
     pub scrollbar_focused: Option<Color>,
     pub scrollbar_hit: Option<Color>,
     pub popup_background: Option<Color>,
-    pub popup_border: Option<Color>,
     pub markup_heading: Option<Color>,
     pub markup_code: Option<Color>,
     pub markup_link: Option<Color>,
@@ -835,13 +832,13 @@ impl UserColors {
                 .status_inactive_foreground
                 .unwrap_or(below.status_inactive_foreground),
             separator: self.separator.unwrap_or(below.separator),
+            border: self.border.unwrap_or(below.border),
             error: self.error.unwrap_or(below.error),
             warning: self.warning.unwrap_or(below.warning),
             info: self.info.unwrap_or(below.info),
             hint: self.hint.unwrap_or(below.hint),
             picker_background: self.picker_background.unwrap_or(below.picker_background),
             picker_match: self.picker_match.unwrap_or(below.picker_match),
-            picker_border: self.picker_border.unwrap_or(below.picker_border),
             gutter_background: self.gutter_background.unwrap_or(below.gutter_background),
             line_number: self.line_number.unwrap_or(below.line_number),
             line_number_current: self
@@ -852,7 +849,6 @@ impl UserColors {
             scrollbar_focused: self.scrollbar_focused.unwrap_or(below.scrollbar_focused),
             scrollbar_hit: self.scrollbar_hit.unwrap_or(below.scrollbar_hit),
             popup_background: self.popup_background.unwrap_or(below.popup_background),
-            popup_border: self.popup_border.unwrap_or(below.popup_border),
             markup_heading: self.markup_heading.unwrap_or(below.markup_heading),
             markup_code: self.markup_code.unwrap_or(below.markup_code),
             markup_link: self.markup_link.unwrap_or(below.markup_link),
@@ -1050,7 +1046,7 @@ mod tests {
 
     const FILE: &str = "/c/glyph/config.toml";
     const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `mouse`, `scroll-lines`, `jump-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `picker-border`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `popup-border`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {
@@ -1246,13 +1242,13 @@ mod tests {
             colors.status_foreground,
             colors.status_inactive_foreground,
             colors.separator,
+            colors.border,
             colors.error,
             colors.warning,
             colors.info,
             colors.hint,
             colors.picker_background,
             colors.picker_match,
-            colors.picker_border,
             colors.gutter_background,
             colors.line_number,
             colors.line_number_current,
@@ -1276,13 +1272,13 @@ mod tests {
                 "#9da0a8ff",
                 "#6f737aff",
                 "#393b40ff",
+                "#43454aff",
                 "#f75464ff",
                 "#f2c55cff",
                 "#56a8f5ff",
                 "#868a91ff",
                 "#2b2d30ff",
                 "#548af7ff",
-                "#43454aff",
                 "#1e1f22ff",
                 "#4b5059ff",
                 "#a1a3abff",
@@ -1325,13 +1321,13 @@ mod tests {
             "status-foreground",
             "status-inactive-foreground",
             "separator",
+            "border",
             "error",
             "warning",
             "info",
             "hint",
             "picker-background",
             "picker-match",
-            "picker-border",
             "gutter-background",
             "line-number",
             "line-number-current",
@@ -1359,13 +1355,13 @@ mod tests {
                 colors.status_foreground,
                 colors.status_inactive_foreground,
                 colors.separator,
+                colors.border,
                 colors.error,
                 colors.warning,
                 colors.info,
                 colors.hint,
                 colors.picker_background,
                 colors.picker_match,
-                colors.picker_border,
                 colors.gutter_background,
                 colors.line_number,
                 colors.line_number_current,
@@ -1423,6 +1419,18 @@ mod tests {
                 "{FILE}:3: colors: unknown field `caret`, expected one of {COLOR_KEYS}"
             ))
         );
+    }
+
+    #[test]
+    fn the_old_border_keys_are_unknown() {
+        for key in ["picker-border", "popup-border"] {
+            assert_eq!(
+                parse(&format!("[colors]\n{key} = \"#123456\"\n")),
+                Err(format!(
+                    "{FILE}:2: colors: unknown field `{key}`, expected one of {COLOR_KEYS}"
+                ))
+            );
+        }
     }
 
     #[test]

@@ -187,3 +187,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [156](plans/changes/156-code-block-tint-bounce.md) | Code block tints walk back and forth past depth 4 (1 2 3 4 3 2 1 …) instead of wrapping to the first | done | 0.9.8 (untagged) |
 | [157](plans/changes/157-switch-project-in-place.md) | Picking a project on the dashboard or `space o` switches this Glyph to it in place; `C-o` (dashboard also ctrl+click) opens it in a new window | done | 0.10.0 (untagged) |
 | [158](plans/changes/158-picker-box-style.md) | Picker box 80 % × 80 % of the window (no 120-cell cap), 1 px `picker-border` border and 8 px rounded corners | done | 0.10.1 (untagged) |
+| [159](plans/changes/159-panel-frame.md) | Docks framed by a 1 px border with 8 px rounded pane-facing corners; `picker-border` and `popup-border` become one `border` key (breaking) | done | 0.11.0 (untagged) |

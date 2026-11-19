@@ -762,7 +762,7 @@ fn the_picker_selection_stays_inside_the_border() {
     case.editor.open_document(Rope::from_str("x"), None);
     let mut case = case.with_picker().keys("space b down");
     let theme = Theme::default();
-    let border = case.boxes(3, theme.picker_border);
+    let border = case.boxes(3, theme.border);
     assert_eq!(border.len(), 7);
     let left = border.iter().map(|r| r.x).fold(f32::INFINITY, f32::min);
     let right = border
@@ -1813,6 +1813,101 @@ fn a_narrow_window_hides_the_docks() {
         case.editor.focused_on(),
         glyph_editor::Focus::View(_)
     ));
+}
+
+#[test]
+fn docks_are_framed_with_their_pane_facing_corners_rounded() {
+    use glyph_editor::{DockSide, PanelSettings};
+    use glyph_render::CornerAt;
+    let theme = Theme::default();
+    for (side, keys, rounded) in [
+        (
+            DockSide::Left,
+            "space [ j",
+            [CornerAt::TopRight, CornerAt::BottomRight],
+        ),
+        (
+            DockSide::Right,
+            "space ] j",
+            [CornerAt::TopLeft, CornerAt::BottomLeft],
+        ),
+        (
+            DockSide::Bottom,
+            "space - j",
+            [CornerAt::TopLeft, CornerAt::TopRight],
+        ),
+    ] {
+        let mut case = Case::sized(CODE, Some("main.rs"), (640.0, 360.0));
+        case.editor.set_panel_settings(PanelSettings {
+            problems: side,
+            ..PanelSettings::default()
+        });
+        problems(&mut case);
+        let mut case = case.with_docks().keys(keys);
+        let scene = case.scene(true);
+        let dock = scene
+            .layers
+            .iter()
+            .find(|layer| {
+                layer
+                    .under
+                    .iter()
+                    .any(|quad| quad.color == theme.border && quad.corner.is_some())
+            })
+            .unwrap_or_else(|| panic!("{side:?}: no framed dock"));
+        let quads: Vec<_> = dock.under.iter().collect();
+        let border: Vec<_> = quads
+            .iter()
+            .filter(|quad| quad.color == theme.border)
+            .collect();
+        let at: Vec<CornerAt> = border
+            .iter()
+            .filter_map(|quad| quad.corner.map(|corner| corner.at))
+            .collect();
+        assert_eq!(at, rounded, "{side:?}");
+        let (left, top, right, bottom) = border.iter().fold(
+            (f32::INFINITY, f32::INFINITY, 0.0_f32, 0.0_f32),
+            |(l, t, r, b), quad| {
+                (
+                    l.min(quad.rect.x),
+                    t.min(quad.rect.y),
+                    r.max(quad.rect.x + quad.rect.width),
+                    b.max(quad.rect.y + quad.rect.height),
+                )
+            },
+        );
+        if side != DockSide::Bottom {
+            let size = case.editor.docks().get(side).size();
+            assert!(
+                (right - left - (f32::from(size) * 8.4 + 2.0)).abs() < 1e-3,
+                "{side:?} {left} {right}"
+            );
+        }
+        let inside = |quad: &&&glyph_render::Quad| {
+            quad.rect.x >= left + 1.0 - 1e-3
+                && quad.rect.y >= top + 1.0 - 1e-3
+                && quad.rect.x + quad.rect.width <= right - 1.0 + 1e-3
+                && quad.rect.y + quad.rect.height <= bottom - 1.0 + 1e-3
+        };
+        let within = |quad: &&&glyph_render::Quad| {
+            quad.rect.x >= left - 1e-3
+                && quad.rect.y >= top - 1e-3
+                && quad.rect.x + quad.rect.width <= right + 1e-3
+                && quad.rect.y + quad.rect.height <= bottom + 1e-3
+        };
+        let fills: Vec<_> = quads
+            .iter()
+            .filter(|quad| quad.color != theme.border)
+            .filter(within)
+            .collect();
+        assert!(
+            fills.iter().any(|quad| quad.color == theme.selection),
+            "{side:?}"
+        );
+        for quad in &fills {
+            assert!(inside(quad), "{side:?} {quad:?}");
+        }
+    }
 }
 
 fn virtual_rows(line: usize, texts: &[&str], background: Option<Role>) -> Block {

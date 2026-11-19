@@ -203,13 +203,13 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `status-foreground` | status bar text | `#9da0a8` |
 | `status-inactive-foreground` | status line text of a view without focus (change [039](../plans/changes/039-splits.md)) | `#6f737a` |
 | `separator` | the 1 px line between side-by-side views (change 039) | `#393b40` |
+| `border` | the 1 px line around every framed box: the picker, the docks and the popups (change [159](../plans/changes/159-panel-frame.md), before it `picker-border` and `popup-border`) | `#43454a` |
 | `error` | error diagnostics: underline, gutter sign (change [034](../plans/changes/034-lsp-foundation.md)) | `#f75464` |
 | `warning` | warning diagnostics | `#f2c55c` |
 | `info` | information diagnostics, and unknown severities | `#56a8f5` |
 | `hint` | hint diagnostics | `#868a91` |
 | `picker-background` | the picker's box (change [037](../plans/changes/037-fuzzy-picker.md)) | `#2b2d30` |
 | `picker-match` | chars of a picker row the query matched | `#548af7` |
-| `picker-border` | the 1 px line around the picker's rounded box (change [158](../plans/changes/158-picker-box-style.md)) | `#43454a` |
 | `gutter-background` | the [gutter](ui.md#gutter) of every view, the git log's graph included (change [145](../plans/changes/145-gutter-style.md)) | `#1e1f22` |
 | `line-number` | gutter line numbers (change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)) | `#4b5059` |
 | `line-number-current` | the focused view's primary cursor line number; the bar under the focused tab | `#a1a3ab` |
@@ -218,7 +218,6 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `scrollbar-focused` | scrollbar thumb of the focused view | `#ffffff4d` (30 %) |
 | `scrollbar-hit` | search hit ticks on the scrollbar (diagnostic ticks take their severity's color) | `#72d6d6` |
 | `popup-background` | the box of the hover popup, the completion menu and its documentation, signature help (change [050](../plans/changes/050-lsp-popups.md)) | `#2b2d30` |
-| `popup-border` | the 1 px line around a popup's box | `#43454a` |
 | `markup-heading` | headings in hover text and documentation | `#cf8e6d` |
 | `markup-code` | code in hover text and documentation (highlighted fences take the syntax colors) | `#d5b778` |
 | `markup-link` | links in hover text and documentation | `#548af7` |

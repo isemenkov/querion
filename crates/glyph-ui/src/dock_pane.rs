@@ -3,21 +3,23 @@ use std::cell::RefCell;
 use glyph_core::RopeSlice;
 use glyph_editor::dock::{BOTTOM_MIN, SIDE_MIN};
 use glyph_editor::{DockSide, Editor, Focus, Panel, PanelId, PanelRow};
-use glyph_render::{ColorSpan, Face, Layer, Rect, Rgba, TextRun, TextSystem};
+use glyph_render::{ColorSpan, Face, Layer, Quad, Rect, Rgba, TextRun, TextSystem};
 
-use crate::component::{Component, Frame, Size, is_empty, push_clipped};
+use crate::code_block::CORNER;
+use crate::component::{Component, Frame, Size, clipped, is_empty, push_clipped};
 use crate::hit::{Hit, contains};
 use crate::lines::{Lines, Shaped};
 use crate::minibuffer::Minibuffer;
 use crate::picker::cut_right;
+use crate::rounded::{Corners, RoundedBox, inset};
 use crate::status_bar::StatusBar;
 use crate::tab_bar::TabBar;
 
-/// The line between a dock and the panes.
-const SEPARATOR: f32 = 1.0;
+/// The line around a dock.
+const BORDER: f32 = 1.0;
 /// Above and below the text of a row.
 const ROW_PAD: f32 = 2.0;
-/// The band over the separator a drag resizes the dock from.
+/// The band over the pane-facing border a drag resizes the dock from.
 const EDGE_BAND: f32 = 6.0;
 const UNDERLINE: f32 = 2.0;
 const BAR_WIDTH: f32 = 2.0;
@@ -27,8 +29,8 @@ const MIN_PANE_ROWS: f32 = 3.0;
 const GAP: &str = "  ";
 
 /// One dock: a header row with a tab per panel, or the filter line
-/// while one is typed, over the active panel's rows. A 1 px separator
-/// lies on the edge towards the panes.
+/// while one is typed, over the active panel's rows, framed by a 1 px
+/// border with the corners towards the panes rounded.
 #[derive(Debug)]
 pub struct DockPane {
     side: DockSide,
@@ -38,7 +40,7 @@ pub struct DockPane {
 /// What the last frame drew where, for hits.
 #[derive(Debug, Default, Clone)]
 struct Drawn {
-    separator: Option<Rect>,
+    edge: Option<Rect>,
     header: Rect,
     tabs: Vec<(f32, f32, PanelId)>,
     rows_top: f32,
@@ -80,40 +82,26 @@ impl DockPane {
         matches!(editor.focused_on(), Focus::Panel(id) if editor.docks().side_of(id) == Some(self.side))
     }
 
-    /// The rect inside the separator.
-    fn content(&self, area: Rect) -> Rect {
+    /// The rect inside the border.
+    fn content(area: Rect) -> Rect {
+        inset(area, BORDER)
+    }
+
+    /// The border line towards the panes.
+    fn edge(&self, area: Rect) -> Rect {
         match self.side {
-            DockSide::Left => Rect::new(
-                area.x,
-                area.y,
-                (area.width - SEPARATOR).max(0.0),
-                area.height,
-            ),
-            DockSide::Right => Rect::new(
-                area.x + SEPARATOR,
-                area.y,
-                (area.width - SEPARATOR).max(0.0),
-                area.height,
-            ),
-            DockSide::Bottom => Rect::new(
-                area.x,
-                area.y + SEPARATOR,
-                area.width,
-                (area.height - SEPARATOR).max(0.0),
-            ),
+            DockSide::Left => Rect::new(area.x + area.width - BORDER, area.y, BORDER, area.height),
+            DockSide::Right => Rect::new(area.x, area.y, BORDER, area.height),
+            DockSide::Bottom => Rect::new(area.x, area.y, area.width, BORDER),
         }
     }
 
-    fn separator(&self, area: Rect) -> Rect {
+    /// The corners towards the panes.
+    fn corners(&self) -> Corners {
         match self.side {
-            DockSide::Left => Rect::new(
-                area.x + area.width - SEPARATOR,
-                area.y,
-                SEPARATOR,
-                area.height,
-            ),
-            DockSide::Right => Rect::new(area.x, area.y, SEPARATOR, area.height),
-            DockSide::Bottom => Rect::new(area.x, area.y, area.width, SEPARATOR),
+            DockSide::Left => Corners::RIGHT,
+            DockSide::Right => Corners::LEFT,
+            DockSide::Bottom => Corners::TOP,
         }
     }
 
@@ -123,11 +111,11 @@ impl DockPane {
         clippy::cast_sign_loss,
         clippy::cast_precision_loss
     )]
-    fn cells(&self, area: Rect, frame: &Frame<'_>) -> (usize, usize) {
+    fn cells(area: Rect, frame: &Frame<'_>) -> (usize, usize) {
         if is_empty(area) || frame.cell_width <= 0.0 {
             return (0, 0);
         }
-        let content = self.content(area);
+        let content = Self::content(area);
         let row = Self::row_height(frame.line_height);
         let rows = ((content.height / row).floor() as usize).saturating_sub(1);
         let columns = (content.width / frame.cell_width).floor() as usize;
@@ -164,8 +152,8 @@ fn plan(editor: &Editor, frame: &Frame<'_>) -> [Option<f32>; 3] {
     let docks = editor.docks();
     let cell = frame.cell_width;
     let row = DockPane::row_height(frame.line_height);
-    let side_px = |cells: u16| f32::from(cells) * cell + SEPARATOR;
-    let bottom_px = |rows: u16| (f32::from(rows) + 1.0) * row + SEPARATOR;
+    let side_px = |cells: u16| f32::from(cells) * cell + 2.0 * BORDER;
+    let bottom_px = |rows: u16| (f32::from(rows) + 1.0) * row + 2.0 * BORDER;
     let shown = |side: DockSide| docks.get(side).is_shown();
     let width = frame.size.0.max(0.0);
     let height = (frame.size.1 - Minibuffer::height(frame.line_height)).max(0.0);
@@ -297,7 +285,7 @@ impl Component for DockPane {
         area: Rect,
         frame: &Frame<'_>,
     ) -> Option<(DockSide, usize, usize)> {
-        let (rows, columns) = self.cells(area, frame);
+        let (rows, columns) = Self::cells(area, frame);
         Some((self.side, rows, columns))
     }
 
@@ -313,10 +301,11 @@ impl Component for DockPane {
             return None;
         }
         let cells = match side {
-            DockSide::Left => (x - area.x - SEPARATOR) / frame.cell_width,
-            DockSide::Right => (area.x + area.width - x - SEPARATOR) / frame.cell_width,
+            DockSide::Left => (x - area.x - 2.0 * BORDER) / frame.cell_width,
+            DockSide::Right => (area.x + area.width - x - 2.0 * BORDER) / frame.cell_width,
             DockSide::Bottom => {
-                (area.y + area.height - y - SEPARATOR) / Self::row_height(frame.line_height) - 1.0
+                (area.y + area.height - y - 2.0 * BORDER) / Self::row_height(frame.line_height)
+                    - 1.0
             }
         };
         Some(cells.round().clamp(0.0, f32::from(u16::MAX)) as u16)
@@ -337,7 +326,7 @@ impl Component for DockPane {
                 n += 1;
             }
         }
-        let (_, columns) = self.cells(area, frame);
+        let (_, columns) = Self::cells(area, frame);
         let room = columns.saturating_sub(2);
         for row in list.shown() {
             let drawn = row_text(&row, room, frame);
@@ -364,15 +353,20 @@ impl Component for DockPane {
         let theme = frame.theme;
         let focused = self.focused(editor);
         let list = panel.list();
-        push_clipped(&mut layer.under, area, theme.panel_background, area);
-        let separator = self.separator(area);
-        push_clipped(&mut layer.under, separator, theme.separator, area);
-        drawn.separator = Some(separator);
-        let content = self.content(area);
+        RoundedBox::new(area, CORNER, self.corners()).fill(&mut layer.under, theme.border);
+        drawn.edge = Some(self.edge(area));
+        let content = Self::content(area);
+        let inner = RoundedBox::new(content, CORNER - BORDER, self.corners());
+        inner.fill(&mut layer.under, theme.panel_background);
+        let push = |quads: &mut Vec<Quad>, rect: Rect, color: Rgba, clip: Rect| {
+            if let Some(rect) = clipped(rect, clip) {
+                inner.push(quads, rect, color);
+            }
+        };
         let row = Self::row_height(frame.line_height);
         let pad = frame.cell_width;
         let header = Rect::new(content.x, content.y, content.width, row.min(content.height));
-        push_clipped(&mut layer.under, header, theme.status_background, content);
+        push(&mut layer.under, header, theme.status_background, content);
         drawn.header = header;
         let first = shaped.lines().start;
         let text_y = |top: f32| top + ROW_PAD;
@@ -402,11 +396,11 @@ impl Component for DockPane {
                 let tab = Rect::new(x, header.y, width, header.height);
                 let current = Some(*id) == active;
                 if current {
-                    push_clipped(&mut layer.under, tab, theme.panel_background, header);
+                    push(&mut layer.under, tab, theme.panel_background, header);
                     if focused {
                         let bar =
                             Rect::new(x, header.y + header.height - UNDERLINE, width, UNDERLINE);
-                        push_clipped(&mut layer.under, bar, theme.line_number_current, header);
+                        push(&mut layer.under, bar, theme.line_number_current, header);
                     }
                 }
                 layer.text.push(TextRun {
@@ -450,7 +444,7 @@ impl Component for DockPane {
                 } else {
                     theme.current_line
                 };
-                push_clipped(&mut layer.under, rect, color, rows_area);
+                push(&mut layer.under, rect, color, rows_area);
             }
             layer.text.push(TextRun {
                 lines: first + n..first + n + 1,
@@ -482,7 +476,7 @@ impl Component for DockPane {
             return None;
         }
         let cursor = panel.list().filter_cursor()?;
-        let content = self.content(area);
+        let content = Self::content(area);
         let x = content.x + frame.cell_width + (2 + cursor) as f32 * frame.cell_width;
         Some(Rect::new(
             x,
@@ -502,21 +496,15 @@ impl Component for DockPane {
         point: (f32, f32),
     ) -> Option<Hit> {
         let drawn = self.drawn.borrow();
-        let separator = drawn.separator?;
+        let edge = drawn.edge?;
         let half = EDGE_BAND / 2.0;
         let band = match self.side {
-            DockSide::Left | DockSide::Right => Rect::new(
-                separator.x + SEPARATOR / 2.0 - half,
-                separator.y,
-                EDGE_BAND,
-                separator.height,
-            ),
-            DockSide::Bottom => Rect::new(
-                separator.x,
-                separator.y + SEPARATOR / 2.0 - half,
-                separator.width,
-                EDGE_BAND,
-            ),
+            DockSide::Left | DockSide::Right => {
+                Rect::new(edge.x + BORDER / 2.0 - half, edge.y, EDGE_BAND, edge.height)
+            }
+            DockSide::Bottom => {
+                Rect::new(edge.x, edge.y + BORDER / 2.0 - half, edge.width, EDGE_BAND)
+            }
         };
         if contains(band, point) {
             return Some(Hit::DockEdge { side: self.side });
@@ -640,16 +628,14 @@ mod tests {
     fn rows_and_columns_fit_the_area() {
         let theme = Theme::default();
         let frame = frame(&theme, (400.0, 300.0));
-        let left = DockPane::new(DockSide::Left);
         assert_eq!(
-            left.cells(Rect::new(0.0, 0.0, 121.0, 240.0), &frame),
+            DockPane::cells(Rect::new(0.0, 0.0, 122.0, 242.0), &frame),
             (9, 12)
         );
-        let bottom = DockPane::new(DockSide::Bottom);
         assert_eq!(
-            bottom.cells(Rect::new(0.0, 0.0, 400.0, 97.0), &frame),
-            (3, 40)
+            DockPane::cells(Rect::new(0.0, 0.0, 400.0, 98.0), &frame),
+            (3, 39)
         );
-        assert_eq!(bottom.cells(Rect::default(), &frame), (0, 0));
+        assert_eq!(DockPane::cells(Rect::default(), &frame), (0, 0));
     }
 }

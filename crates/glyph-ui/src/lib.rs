@@ -13,6 +13,7 @@ mod pane;
 mod panes;
 mod picker;
 mod popup;
+mod rounded;
 mod scrollbar;
 mod status_bar;
 mod tab_bar;

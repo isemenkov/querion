@@ -47,7 +47,7 @@ fn at(mut case: Case, pos: usize) -> Case {
 }
 
 fn borders(case: &mut Case) -> Vec<Rect> {
-    case.boxes(LAYER, Theme::default().popup_border)
+    case.boxes(LAYER, Theme::default().border)
 }
 
 fn caret(case: &mut Case) -> Rect {

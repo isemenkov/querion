@@ -4,6 +4,19 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-11-19 (untagged)
+
+### Changed
+
+- **Breaking:** theme keys `picker-border` and `popup-border` are
+  replaced by one `border` key (default `#43454a`), the 1 px line
+  around the picker, the docks and the popups. Configs and themes
+  setting the old keys must use `border`.
+- Docks are framed by a 1 px `border` line on all four sides, with
+  8 px rounded corners towards the panes, instead of a 1 px
+  `separator` line on the pane side. A dock is 1 px larger per axis,
+  so its list keeps its rows and columns.
+
 ## [0.10.1] - 2026-11-19 (untagged)
 
 ### Added

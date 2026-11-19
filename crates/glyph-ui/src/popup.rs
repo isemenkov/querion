@@ -21,7 +21,7 @@ const DOC_CELLS: usize = 60;
 
 /// The hover popup, the completion menu with the selected item's
 /// documentation beside it, and the signature help box of the focused
-/// view, each a box on `popup-background` with a `popup-border` line,
+/// view, each a box on `popup-background` with a `border` line,
 /// anchored where the panes drew the anchor char in this frame: below
 /// its line, above when there is no room, pushed left to stay in the
 /// window. Nothing is drawn for an anchor out of view.
@@ -345,7 +345,7 @@ impl Component for Popup {
             cursor,
         } = frame.places;
         let mut draw = |part: &Part, at: Rect, selected: Option<usize>, layer: &mut Layer| {
-            push_clipped(&mut layer.under, at, frame.theme.popup_border, area);
+            push_clipped(&mut layer.under, at, frame.theme.border, area);
             let inner = Rect::new(
                 at.x + BORDER,
                 at.y + BORDER,

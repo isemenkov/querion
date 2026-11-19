@@ -39,9 +39,10 @@ research, "Custom-Drawing UI Component Architecture".
 - Dock sizes: `Compositor::dock_sizes` gives each dock's list rows and
   columns as drawn (0 rows when not drawn), passed to
   `Editor::set_dock_size` before the viewports, so the editor stays in
-  cells. A side dock is `size × cell_width` plus its 1 px separator,
-  the bottom dock `(size + 1) × (line height + 4 px)` (the rows and
-  the header) plus its separator. On a window too small the panes keep
+  cells. A side dock is `size × cell_width` plus 2 px of its 1 px
+  border, the bottom dock `(size + 1) × (line height + 4 px)` (the
+  rows and the header) plus 2 px of border (change
+  [159](../plans/changes/159-panel-frame.md)). On a window too small the panes keep
   20 columns and 3 rows with their status line: the bottom dock
   shrinks to its minimum first, then the right, then the left, then
   they are not drawn in that order; the editor's sizes stay, so the
@@ -207,7 +208,7 @@ the minibuffer and before the picker, so pickers lie over it. It draws
 the editor's popups of the focused view only (`Editor::popups()`): the
 hover popup, the completion menu with the selected item's
 documentation beside it, and the signature box, each a box of 1 px
-`popup-border` around `popup-background` with 4 px padding and its
+`border` around `popup-background` with 4 px padding and its
 lines on top. A box goes below the anchor's line, above it when there
 is no room below (the side with more room when neither fits), its text
 starting at the anchor's left edge, pushed left to stay in the window;
@@ -584,9 +585,9 @@ it (`Minibuffer::indicator`). With one window nothing is shown.
 the stack, an `Overlay`. While `Editor::picker()` is open: a box
 centered in the fill area, 80 % of its width and 80 % of its height
 (change [158](../plans/changes/158-picker-box-style.md)): a rounded
-box (8 px radius, as code blocks) in `picker-border` with one inset
-by 1 px (7 px radius) in `picker-background` over it, both drawn as
-quads with `Corner`s whose transparent outside lets what lies under
+box (8 px radius, as code blocks) in `border` with one inset
+by 1 px (7 px radius) in `picker-background` over it, both drawn
+through the shared `RoundedBox` as quads with `Corner`s whose transparent outside lets what lies under
 the picker show past the arcs. Row highlights (selection, the
 preview's current line and hits) are clipped to the inset box, so
 they never cover the border. The top row has `> ` and the
@@ -819,8 +820,8 @@ it costs no shaping and lands on the pixels shown.
   old rows.
 - `TabBar`: the tab or `…` under the x, else `Hit::None`.
 - `DockPane` (change 080), asked before the panes: `Hit::DockEdge {
-  side }` over a 6 px band centred on the separator (the 1 px line is
-  too thin to grab; the band reaches 3 px into the panes),
+  side }` over a 6 px band centred on the border line towards the
+  panes (the 1 px line is too thin to grab; the band reaches 3 px into the panes),
   `Hit::PanelTab { side, panel }` over a tab of the header,
   `Hit::Panel { side, row }` over a row, `row` from the first shown,
   else `Hit::None` inside the dock. `Compositor::dock_cells_at(side,
@@ -851,7 +852,7 @@ over a 4K frame of two panes costs about 6 µs (`glyph-bench`
 | `Popup` | Hover with diagnostics, the completion menu and its documentation, signature help, anchored at a document position (change 050) |
 | `TabBar` | One tab per open document over the panes (change 046); click shows, middle click closes (change 049) |
 | `DashboardBox` | The start dashboard over the panes: logo, version, menu, recent projects; hover selects, click runs (changes 053, 054) |
-| `DockPane` | One dock (left, right or bottom, change 080): a header row on `status-background` with a tab per panel (title and count, the active one on `panel-background`, with the tab bar's 2 px `line-number-current` bar while the dock has focus), or the filter line `/ query` with a bar caret while one is typed; under it the active panel's rows on `panel-background`: indentation by depth, chevron `▾`/`▸`, severity `●` in its color, the label (cut at the right with `…`), the detail dimmed in `status-inactive-foreground` as room allows, the right column right-aligned and never cut; the selected row on `selection` while the panel has focus, on `current-line` otherwise; filter matches in `picker-match`; a 1 px separator on the edge towards the panes |
+| `DockPane` | One dock (left, right or bottom, change 080): a header row on `status-background` with a tab per panel (title and count, the active one on `panel-background`, with the tab bar's 2 px `line-number-current` bar while the dock has focus), or the filter line `/ query` with a bar caret while one is typed; under it the active panel's rows on `panel-background`: indentation by depth, chevron `▾`/`▸`, severity `●` in its color, the label (cut at the right with `…`), the detail dimmed in `status-inactive-foreground` as room allows, the right column right-aligned and never cut; the selected row on `selection` while the panel has focus, on `current-line` otherwise; filter matches in `picker-match`. Framed (change [159](../plans/changes/159-panel-frame.md)) by a 1 px `border` line on all four sides, the corners towards the panes rounded by 8 px (left dock: right corners; right dock: left corners; bottom dock: top corners), the window-edge ones square; the inner fill's corners are 7 px, and header, active tab, focus bar and selected row are pushed through the inner `RoundedBox` (`rounded.rs`), so none squares off past an arc |
 
 Splits are the editor's layout tree, drawn by `Panes` (change 039).
 
