@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.7] - 2026-11-19 (untagged)
+
+### Changed
+
+- The gray code block tints in Dark are further apart, so each depth
+  stands out from the next: `code-block-1` to `code-block-4` default
+  to `#a8adb8` at 4, 9, 15 and 22 % (were 5, 9, 12 and 16 %).
+
 ## [0.9.6] - 2026-11-19 (untagged)
 
 ### Changed
