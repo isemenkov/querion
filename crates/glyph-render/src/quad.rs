@@ -209,7 +209,7 @@ pub(crate) fn encode<'a>(
             bytes.extend(floats_bytes(&rect));
             bytes.extend(floats_bytes(&quad.color.premultiplied(srgb)));
             let (outside, arc) = quad.corner.map_or(([0.0; 4], [0.0; 4]), |corner| {
-                (corner.outside.premultiplied(srgb), arc(rect, corner, scale))
+                (corner.outside.premultiplied(srgb), arc(corner, scale))
             });
             bytes.extend(floats_bytes(&outside));
             bytes.extend(floats_bytes(&arc));
@@ -219,10 +219,13 @@ pub(crate) fn encode<'a>(
     }
 }
 
-/// The corner's arc in physical pixels: its center `radius` in from the
-/// corner on both axes, the radius and the corner's code.
-fn arc([left, top, right, bottom]: [f32; 4], corner: Corner, scale: f32) -> [f32; 4] {
-    let radius = (corner.radius * scale).max(0.0);
+/// The corner's arc in physical pixels: the square snapped like a rect,
+/// its radius the snapped square's shorter side, its center one radius
+/// in from the square's corner on both axes, and the corner's code.
+fn arc(corner: Corner, scale: f32) -> [f32; 4] {
+    #[allow(clippy::cast_precision_loss)]
+    let [left, top, right, bottom] = corner.square.to_physical(scale).map(|edge| edge as f32);
+    let radius = (right - left).min(bottom - top).max(0.0);
     let (x, y, code) = match corner.at {
         CornerAt::TopLeft => (left + radius, top + radius, 1.0),
         CornerAt::TopRight => (right - radius, top + radius, 2.0),
@@ -278,7 +281,7 @@ mod tests {
             let quad = Quad {
                 corner: Some(Corner {
                     at,
-                    radius: 4.0,
+                    square: rect,
                     outside,
                 }),
                 ..Quad::new(rect, Rgba::rgb(255, 0, 0))
@@ -294,6 +297,29 @@ mod tests {
         assert_eq!(at(CornerAt::TopRight)[4..], [20.0, 48.0, 8.0, 2.0]);
         assert_eq!(at(CornerAt::BottomLeft)[4..], [28.0, 40.0, 8.0, 3.0]);
         assert_eq!(at(CornerAt::BottomRight)[4..], [20.0, 40.0, 8.0, 4.0]);
+    }
+
+    #[test]
+    fn a_piece_of_a_square_takes_its_arc_from_the_whole_square() {
+        let square = Rect::new(10.0, 20.0, 8.0, 8.0);
+        let arc = |rect, at| {
+            let quad = Quad {
+                corner: Some(Corner {
+                    at,
+                    square,
+                    outside: Rgba::rgb(0, 0, 255),
+                }),
+                ..Quad::new(rect, Rgba::rgb(255, 0, 0))
+            };
+            let (mut bytes, mut ranges) = (Vec::new(), Vec::new());
+            encode([&[quad][..]], 1.5, false, &mut bytes, &mut ranges);
+            floats(&bytes)
+        };
+        let lower = arc(Rect::new(10.0, 24.0, 8.0, 4.0), CornerAt::TopLeft);
+        assert_eq!(lower[..4], [15.0, 36.0, 27.0, 42.0]);
+        assert_eq!(lower[12..], [27.0, 42.0, 12.0, 1.0]);
+        let left = arc(Rect::new(10.0, 20.0, 3.0, 8.0), CornerAt::BottomRight);
+        assert_eq!(left[12..], [15.0, 30.0, 12.0, 4.0]);
     }
 
     #[test]

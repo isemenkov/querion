@@ -831,7 +831,7 @@ fn a_corner_quad_is_its_color_inside_the_arc_and_outside_beyond_it() {
     let corner = Quad {
         corner: Some(Corner {
             at: CornerAt::TopLeft,
-            radius: 8.0,
+            square: Rect::new(0.0, 0.0, 8.0, 8.0),
             outside: blue,
         }),
         ..quad(0.0, 0.0, 8.0, 8.0, red)
@@ -862,7 +862,7 @@ fn a_translucent_corner_blends_inside_and_outside_over_the_target() {
     let corner = Quad {
         corner: Some(Corner {
             at: CornerAt::BottomRight,
-            radius: 8.0,
+            square: Rect::new(8.0, 8.0, 8.0, 8.0),
             outside: half(0, 0, 255),
         }),
         ..quad(8.0, 8.0, 8.0, 8.0, half(255, 0, 0))
@@ -883,4 +883,45 @@ fn a_translucent_corner_blends_inside_and_outside_over_the_target() {
     assert!(near(inside, Rgba::rgb(188, 188, 0)), "{inside:?}");
     assert!(near(outside, Rgba::rgb(0, 188, 188)), "{outside:?}");
     assert_eq!(pixel(&pixels, width, (2, 2)), [0, 255, 0, 255]);
+}
+
+#[test]
+fn a_corner_split_into_pieces_draws_the_whole_corners_pixels() {
+    let Some(gpu) = open() else { return };
+    let mut text = text_system();
+    text.shape_visible::<(usize, &str)>([]);
+    let (red, blue) = (Rgba::rgb(255, 0, 0), Rgba::rgb(0, 0, 255));
+    let square = Rect::new(2.0, 2.0, 12.0, 12.0);
+    let piece = |rect: Rect| Quad {
+        corner: Some(Corner {
+            at: CornerAt::TopRight,
+            square,
+            outside: blue,
+        }),
+        ..Quad::new(rect, red)
+    };
+    let mut render = |under: Vec<Quad>, scale: f32| {
+        let scene = Scene {
+            background: Rgba::rgb(0, 0, 0),
+            layers: vec![Layer {
+                under,
+                ..Layer::default()
+            }],
+        };
+        let (_, _, pixels, result) = draw(&gpu, &mut text, &scene, (16.0, 16.0), scale);
+        assert_eq!(result, Ok(()));
+        pixels
+    };
+    for scale in [1.0, 1.25, 2.0] {
+        let whole = render(vec![piece(square)], scale);
+        let pieces = render(
+            vec![
+                piece(Rect::new(2.0, 2.0, 12.0, 3.3)),
+                piece(Rect::new(2.0, 5.3, 7.0, 8.7)),
+                piece(Rect::new(9.0, 5.3, 5.0, 8.7)),
+            ],
+            scale,
+        );
+        assert_eq!(whole, pieces, "at scale {scale}");
+    }
 }

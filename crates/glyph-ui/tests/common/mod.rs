@@ -579,8 +579,8 @@ fn quads(out: &mut String, kind: &str, quads: &[Quad]) {
             };
             let _ = write!(
                 out,
-                " corner {at} r{:.1} outside {}",
-                corner.radius,
+                " corner {at} square {} outside {}",
+                rect(corner.square),
                 color(corner.outside)
             );
         }

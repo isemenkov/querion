@@ -323,21 +323,31 @@ and panels draw none.
   widest row to save fill; measured on presented frames that saving
   is gone (see [render.md](render.md)).
 - Each row is cut into disjoint spans, one color each, so a pixel is
-  filled once whatever the depth; rows with the same spans and no
-  corners merge into one quad per span. Colors cycle through
+  filled once whatever the depth; rows with the same spans that no
+  corner crosses merge into one quad per span. Colors cycle through
   `code-block-1` to `code-block-4` by depth; of two blocks of one depth
   meeting on a row (`} else {`), the later one's.
-- Corners are rounded by 4 logical px, at most a quarter of the line
-  height and half a cell (the least step between a box and the one
-  around it, so a corner stays inside its parent). On a block's first
-  row (its first line's first row) and on its last drawn row before a
-  row it does not cover, the row is split into a band a radius high
-  at the top or bottom; there each corner's square is cut out of its
-  span and drawn as a corner quad (`Quad::corner`, [render.md](render.md))
-  with the box's color inside the arc and the box around it (or
-  nothing) outside. No bottom corners on the last drawn row, where the
-  block may go on, and no left corners when the view is scrolled
-  sideways past the block's indent.
+- Corners are rounded by 8 logical px (change
+  [152](../plans/changes/152-code-block-corners.md)), at most half a
+  line (a box is at least a row high) and at most `d / (1 − 1/√2)`,
+  `d` the least step between a box and the one around it (half a
+  cell, one gap unit): a corner square that far in lies inside its
+  parent's arc. Each run of slices a block is drawn in gets its corner
+  squares (radius × radius) once: top ones where the run starts below
+  the first slice or the block starts on the first row, bottom ones
+  where it ends above the last slice or the drawn rows end with the
+  document (`Screen::end`). A square may cross several slices (gap
+  units and the row); a slice it crosses is split into bands at the
+  squares' tops and bottoms, and in each band each span is cut by the
+  squares of its own block into corner pieces (`Quad::corner`,
+  [render.md](render.md)) that name the whole square, so the arc runs
+  on across pieces, with the box's color inside and the box around it
+  (or nothing) outside. A deeper box's span inside a parent's square
+  stays plain. Pieces crossing the text area's edge are clipped like
+  any quad. No bottom corners on the last drawn row while the document
+  goes on (the block's end gap lies below), no left corners when the
+  view is scrolled sideways past the block's indent, and none on a box
+  narrower than two radii.
 - Since change
   [147](../plans/changes/147-code-block-vertical-padding.md) the rows
   of a view with code blocks leave gaps a quarter line high where
@@ -359,9 +369,8 @@ and panels draw none.
   blocks ending above it (top units) or starting below it (bottom
   units), the outermost as many as the units reach, so an outer box
   shows past an inner one on a shared boundary. A box's corners round
-  where it enters or leaves the slices (in a slice holding both, each
-  band takes at most half of it); a gap unit is a quarter line high,
-  the most a radius reaches. The code blocks asked for start at the
+  where it enters or leaves the slices, across as many slices as the
+  radius reaches. The code blocks asked for start at the
   line above the first row, so blocks ending there take their units.
 - In the focused view a dashed rule 2 px wide in `code-block-scope`
   runs one pixel inside the left edge of the cursor's block: one dash

@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.4] - 2026-11-19 (untagged)
+
+### Fixed
+
+- Code block boxes show rounded corners: the radius is 8 px (it was 4,
+  which read as square), smaller only on small fonts. Boxes that end
+  with the document round their bottom corners, and a box scrolled
+  partly out of the text area keeps the rounded part that shows.
+
 ## [0.9.3] - 2026-11-19 (untagged)
 
 ### Added

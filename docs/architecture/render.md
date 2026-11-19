@@ -242,14 +242,18 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
   buffer for the frame, grown by doubling and never shrunk; one draw
   per non-empty `under` / `over` group.
 - Rounded corners (change 146): a `Quad` may carry a `Corner`
-  (`CornerAt`, radius in logical px, outside color). The arc's center
-  lies one radius in from that corner of the quad on both axes; the
+  (`CornerAt`, its `square` in logical px, outside color). The quad
+  may be any part of the square (change
+  [152](../plans/changes/152-code-block-corners.md)), so one arc can
+  span several quads. The encoder snaps the square like a rect; the
+  radius is its shorter physical side and the arc's center lies one
+  radius in from its `at` corner on both axes; the
   fragment shader takes the distance past the arc, covers the pixel by
   `clamp(0.5 - distance, 0, 1)` (one physical pixel of anti-aliasing)
   and mixes the outside and inside colors by that, both premultiplied,
   so a corner quad is one write per pixel blended like any quad. The
-  UI draws a box's corner squares this way, the box's color inside
-  and the box around it outside.
+  UI draws a box's corner squares this way, cut into pieces by its
+  slices, the box's color inside and the box around it outside.
 - Fractional scale: each quad edge is `round(v × scale)` on its own,
   so 1 px selection edges and cursors stay crisp and adjacent quads
   share an edge; a quad thinner than half a physical pixel is dropped.

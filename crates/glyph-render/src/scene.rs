@@ -106,14 +106,15 @@ pub enum CornerAt {
     BottomRight,
 }
 
-/// A quad's rounded corner: the arc of `radius` logical pixels at `at`,
-/// the quad's color inside it and `outside` beyond it, anti-aliased
-/// over one physical pixel. The quad should lie within `radius` of
-/// that corner on both axes.
+/// A quad's rounded corner: the arc filling `square`, a radius wide and
+/// high, at its corner `at`, the quad's color inside it and `outside`
+/// beyond it, anti-aliased over one physical pixel. The quad may be any
+/// part of the square, so a corner split over several quads draws one
+/// continuous arc.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Corner {
     pub at: CornerAt,
-    pub radius: f32,
+    pub square: Rect,
     pub outside: Rgba,
 }
 

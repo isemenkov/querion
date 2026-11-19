@@ -3,8 +3,9 @@
 //! their first row and below their last. The drawn area is cut into
 //! slices, each row and each gap unit, and each slice into disjoint
 //! spans, one color each, so a pixel is filled once whatever the depth;
-//! slices with the same spans and no corners merge into one quad per
-//! span.
+//! slices with the same spans that no corner crosses merge into one quad
+//! per span. A corner's square may cross several slices; each slice cuts
+//! out its piece, which names the whole square so the arc runs on.
 
 use glyph_editor::{CodeBlock, ROW_UNITS, ViewRow};
 use glyph_render::{Corner, CornerAt, Quad, Rect, Rgba};
@@ -13,7 +14,7 @@ use crate::component::{clipped, push_clipped};
 
 /// The radius of a box's corners in logical pixels, before
 /// [`Place::radius`] clamps it.
-const CORNER: f32 = 4.0;
+const CORNER: f32 = 8.0;
 
 /// The width of the rule beside the cursor's block.
 const RULE_WIDTH: f32 = 2.0;
@@ -33,6 +34,8 @@ pub(crate) struct Place<'a> {
     /// The x of the text's column zero, scrolled.
     pub(crate) origin: f32,
     pub(crate) cell: f32,
+    /// Whether the last drawn row is the view's last.
+    pub(crate) end: bool,
 }
 
 /// A box's left and right edge, and whether its left edge is cut off:
@@ -76,11 +79,18 @@ impl Place<'_> {
         edges
     }
 
-    /// The corner radius: [`CORNER`], at most a quarter of the line
-    /// height (one gap unit) and half a cell, the least step between a
-    /// box and the one around it, so a corner stays inside its parent.
+    /// The corner radius: [`CORNER`], at most half a line, as a box is
+    /// at least a row high, and at most what keeps a box's corner inside
+    /// the arc of the box around it: a box lies at least `step` (half a
+    /// cell, one gap unit) in from its parent on both axes, and its
+    /// corner lies inside the parent's arc while `step` is at least
+    /// `radius (1 - 1/√2)`.
+    #[allow(clippy::cast_precision_loss)]
     fn radius(&self) -> f32 {
-        CORNER.min(self.line_height / 4.0).min(self.cell / 2.0)
+        let step = (self.cell / 2.0).min(self.line_height / ROW_UNITS as f32);
+        CORNER
+            .min(self.line_height / 2.0)
+            .min(step / (1.0 - std::f32::consts::FRAC_1_SQRT_2))
     }
 
     /// The slices of the drawn rows, top down: each row's gap units,
@@ -197,8 +207,22 @@ fn shown(blocks: &[CodeBlock], place: &Place<'_>, slice: &Slice, out: &mut Vec<u
     out.sort_unstable();
 }
 
-/// A row's spans: x from, x to and color.
-type Spans = Vec<(f32, f32, Rgba)>;
+/// A part of a slice one block colors.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Span {
+    from: f32,
+    to: f32,
+    color: Rgba,
+    block: usize,
+}
+
+/// Whether two slices' spans draw the same.
+fn same_look(a: &[Span], b: &[Span]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(a, b)| (a.from, a.to, a.color) == (b.from, b.to, b.color))
+}
 
 /// The blocks a slice draws, outermost first: index, left and right.
 type Chain = Vec<(usize, f32, f32)>;
@@ -233,166 +257,207 @@ fn color_of(blocks: &[CodeBlock], colors: &[Rgba; 4], at: usize) -> Rgba {
 
 /// The disjoint spans of a chain: each block's color from its left edge
 /// to the next one's and from the next one's right edge to its own.
-fn spans(blocks: &[CodeBlock], colors: &[Rgba; 4], chain: &Chain, out: &mut Spans) {
+fn spans(blocks: &[CodeBlock], colors: &[Rgba; 4], chain: &Chain, out: &mut Vec<Span>) {
     out.clear();
-    let color = |at| color_of(blocks, colors, at);
+    let span = |from, to, block| Span {
+        from,
+        to,
+        color: color_of(blocks, colors, block),
+        block,
+    };
     for pair in chain.windows(2) {
         let ((outer, left, _), (_, inner_left, _)) = (pair[0], pair[1]);
         if inner_left > left {
-            out.push((left, inner_left, color(outer)));
+            out.push(span(left, inner_left, outer));
         }
     }
     if let Some(&(inner, left, right)) = chain.last() {
-        out.push((left, right, color(inner)));
+        out.push(span(left, right, inner));
     }
     for pair in chain.windows(2).rev() {
         let ((outer, _, right), (_, _, inner_right)) = (pair[0], pair[1]);
         if right > inner_right {
-            out.push((inner_right, right, color(outer)));
+            out.push(span(inner_right, right, outer));
         }
     }
 }
 
-/// A rounded corner in a slice: which, the x of its square's left side
-/// and the color beyond its arc.
+/// How far apart two edges may be and still count as one.
+const EPSILON: f32 = 0.01;
+
+/// A box's rounded corner: which, its square a radius wide and high at
+/// that corner of the box, and the color beyond its arc.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct SliceCorner {
+struct Square {
+    block: usize,
     at: CornerAt,
-    x: f32,
+    rect: Rect,
     outside: Rgba,
 }
 
-/// The corners of the chain's blocks in a slice: the top ones of blocks
-/// not drawn in the slice above (on the first slice, of blocks starting
-/// on it), the bottom ones of blocks not drawn in the slice below. None
-/// at the bottom of the drawn rows, where blocks may go on, and none on
-/// a left edge the text area cuts.
-#[allow(clippy::too_many_arguments)]
-fn corners(
+impl Square {
+    fn crosses(&self, y: f32, bottom: f32) -> bool {
+        self.rect.y < bottom - EPSILON && self.rect.y + self.rect.height > y + EPSILON
+    }
+}
+
+/// The corner squares of each run of slices a block is drawn in: top
+/// ones where the run starts below the first slice or the block starts
+/// on the first row, bottom ones where it ends above the last slice or
+/// the drawn rows end with the document. None on a left edge the text
+/// area cuts, on a box narrower than two radii or on a run lower than
+/// two radii.
+fn squares(
     blocks: &[CodeBlock],
     edges: &[Edge],
     colors: &[Rgba; 4],
-    chain: &Chain,
-    (above, below): (Option<&Chain>, Option<&Chain>),
-    first: ViewRow,
+    place: &Place<'_>,
+    (slices, chains): (&[Slice], &[Chain]),
     radius: f32,
-    out: &mut Vec<SliceCorner>,
-) {
-    out.clear();
-    let drawn = |chain: &Chain, at: usize| chain.iter().any(|&(n, _, _)| n == at);
-    for (k, &(at, left, right)) in chain.iter().enumerate() {
-        let outside = if k == 0 {
-            Rgba::TRANSPARENT
-        } else {
-            color_of(blocks, colors, chain[k - 1].0)
+) -> Vec<Square> {
+    let mut out = Vec::new();
+    let find = |chain: &Chain, block: usize| chain.iter().position(|&(at, _, _)| at == block);
+    let mut corners = |chain: &Chain, k: usize, y: f32, (left_at, right_at)| {
+        let (block, left, right) = chain[k];
+        if right - left < 2.0 * radius - EPSILON {
+            return;
+        }
+        let outside = k.checked_sub(1).map_or(Rgba::TRANSPARENT, |outer| {
+            color_of(blocks, colors, chain[outer].0)
+        });
+        let square = |x, at| Square {
+            block,
+            at,
+            rect: Rect::new(x, y, radius, radius),
+            outside,
         };
-        let top = above.map_or_else(|| starts(&blocks[at], first), |above| !drawn(above, at));
-        let bottom = below.is_some_and(|below| !drawn(below, at));
-        for (on, left_at, right_at) in [
-            (top, CornerAt::TopLeft, CornerAt::TopRight),
-            (bottom, CornerAt::BottomLeft, CornerAt::BottomRight),
-        ] {
-            if !on {
+        if !edges[block].cut {
+            out.push(square(left, left_at));
+        }
+        out.push(square(right - radius, right_at));
+    };
+    for (block, code) in blocks.iter().enumerate() {
+        let mut n = 0;
+        while n < slices.len() {
+            let Some(first) = find(&chains[n], block) else {
+                n += 1;
                 continue;
+            };
+            let mut end = n;
+            while end + 1 < slices.len() && find(&chains[end + 1], block).is_some() {
+                end += 1;
             }
-            if !edges[at].cut {
-                out.push(SliceCorner {
-                    at: left_at,
-                    x: left,
-                    outside,
-                });
+            let top = slices[n].y;
+            let bottom = slices[end].y + slices[end].height;
+            if bottom - top >= 2.0 * radius - EPSILON {
+                if n > 0 || starts(code, place.rows[0]) {
+                    corners(
+                        &chains[n],
+                        first,
+                        top,
+                        (CornerAt::TopLeft, CornerAt::TopRight),
+                    );
+                }
+                if end + 1 < slices.len() || place.end {
+                    let last = find(&chains[end], block).unwrap_or(first);
+                    corners(
+                        &chains[end],
+                        last,
+                        bottom - radius,
+                        (CornerAt::BottomLeft, CornerAt::BottomRight),
+                    );
+                }
             }
-            out.push(SliceCorner {
-                at: right_at,
-                x: right - radius,
-                outside,
-            });
+            n = end + 1;
         }
     }
-    out.sort_by(|a, b| a.x.total_cmp(&b.x));
+    out
 }
 
-fn is_top(at: CornerAt) -> bool {
-    matches!(at, CornerAt::TopLeft | CornerAt::TopRight)
-}
-
-/// The spans over `y..y + height`, each with the corner squares that lie
-/// in it cut out and drawn as corner quads `radius` wide.
+/// The spans over `y..bottom`, each cut by the squares of its own block
+/// in `squares` into corner pieces that name their whole square and
+/// plain rects, all cut to `clip`.
 fn band(
-    spans: &Spans,
-    corners: &[SliceCorner],
-    (y, height): (f32, f32),
-    radius: f32,
+    spans: &[Span],
+    squares: &[Square],
+    (y, bottom): (f32, f32),
     clip: Rect,
     quads: &mut Vec<Quad>,
 ) {
-    for &(x1, x2, color) in spans {
-        let mut from = x1;
-        for corner in corners {
-            if corner.x < from - 0.01 || corner.x + radius > x2 + 0.01 {
-                continue;
-            }
-            let square = Rect::new(corner.x, y, radius, height);
-            if clipped(square, clip) != Some(square) {
-                continue;
-            }
+    let mut pieces: Vec<&Square> = Vec::new();
+    for span in spans {
+        pieces.clear();
+        pieces.extend(squares.iter().filter(|square| {
+            square.block == span.block
+                && square.rect.x < span.to - EPSILON
+                && square.rect.x + square.rect.width > span.from + EPSILON
+        }));
+        pieces.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+        let mut from = span.from;
+        for square in &pieces {
+            let left = square.rect.x.max(from);
+            let right = (square.rect.x + square.rect.width).min(span.to);
             push_clipped(
                 quads,
-                Rect::new(from, y, corner.x - from, height),
-                color,
+                Rect::new(from, y, left - from, bottom - y),
+                span.color,
                 clip,
             );
-            quads.push(Quad {
-                corner: Some(Corner {
-                    at: corner.at,
-                    radius,
-                    outside: corner.outside,
-                }),
-                ..Quad::new(square, color)
-            });
-            from = corner.x + radius;
+            if let Some(rect) = clipped(Rect::new(left, y, right - left, bottom - y), clip) {
+                quads.push(Quad {
+                    corner: Some(Corner {
+                        at: square.at,
+                        square: square.rect,
+                        outside: square.outside,
+                    }),
+                    ..Quad::new(rect, span.color)
+                });
+            }
+            from = right;
         }
-        push_clipped(quads, Rect::new(from, y, x2 - from, height), color, clip);
+        push_clipped(
+            quads,
+            Rect::new(from, y, span.to - from, bottom - y),
+            span.color,
+            clip,
+        );
     }
 }
 
-/// One slice's spans with its corners: a band a radius high at the top
-/// and the bottom where it has corners there, at most half the slice
-/// each, plain between.
+/// A slice some squares cross, cut into bands at the squares' tops and
+/// bottoms.
 fn rounded(
-    spans: &Spans,
-    corners: &[SliceCorner],
-    (y, height): (f32, f32),
-    radius: f32,
+    spans: &[Span],
+    squares: &[Square],
+    (y, bottom): (f32, f32),
     clip: Rect,
     quads: &mut Vec<Quad>,
 ) {
-    let (top, bottom): (Vec<SliceCorner>, Vec<SliceCorner>) =
-        corners.iter().partition(|corner| is_top(corner.at));
-    let reach = if !top.is_empty() && !bottom.is_empty() {
-        radius.min(height / 2.0)
-    } else {
-        radius.min(height)
-    };
-    let from = if top.is_empty() { y } else { y + reach };
-    let to = if bottom.is_empty() {
-        y + height
-    } else {
-        y + height - reach
-    };
-    if !top.is_empty() {
-        band(spans, &top, (y, reach), radius, clip, quads);
+    let mut cuts = vec![y, bottom];
+    for square in squares {
+        for at in [square.rect.y, square.rect.y + square.rect.height] {
+            if at > y + EPSILON && at < bottom - EPSILON {
+                cuts.push(at);
+            }
+        }
     }
-    if to > from {
-        band(spans, &[], (from, to - from), radius, clip, quads);
-    }
-    if !bottom.is_empty() {
-        band(spans, &bottom, (to, reach), radius, clip, quads);
+    cuts.sort_by(f32::total_cmp);
+    cuts.dedup_by(|a, b| (*a - *b).abs() < EPSILON);
+    let mut active = Vec::new();
+    for pair in cuts.windows(2) {
+        active.clear();
+        active.extend(
+            squares
+                .iter()
+                .filter(|square| square.crosses(pair[0], pair[1])),
+        );
+        band(spans, &active, (pair[0], pair[1]), clip, quads);
     }
 }
 
 /// The blocks' tints over the drawn rows and the gaps between them,
-/// slices with the same spans and no corners in one quad per span.
+/// slices with the same spans that no corner crosses in one quad per
+/// span.
 pub(crate) fn tints(
     blocks: &[CodeBlock],
     place: &Place<'_>,
@@ -415,40 +480,40 @@ pub(crate) fn tints(
             out
         })
         .collect();
-    let flush = |from: usize, to: usize, spans: &Spans, quads: &mut Vec<Quad>| {
+    let squares = squares(blocks, &edges, colors, place, (&slices, &chains), radius);
+    let flush = |from: usize, to: usize, spans: &[Span], quads: &mut Vec<Quad>| {
         let y = slices[from].y;
-        let height = slices[to - 1].y + slices[to - 1].height - y;
-        band(spans, &[], (y, height), radius, place.clip, quads);
+        let bottom = slices[to - 1].y + slices[to - 1].height;
+        band(spans, &[], (y, bottom), place.clip, quads);
     };
-    let mut run: Option<(usize, Spans)> = None;
-    let (mut slice_spans, mut slice_corners) = (Vec::new(), Vec::new());
+    let mut run: Option<(usize, Vec<Span>)> = None;
+    let (mut slice_spans, mut crossing) = (Vec::new(), Vec::new());
     for (n, slice) in slices.iter().enumerate() {
+        let bottom = slice.y + slice.height;
         spans(blocks, colors, &chains[n], &mut slice_spans);
-        corners(
-            blocks,
-            &edges,
-            colors,
-            &chains[n],
-            (n.checked_sub(1).map(|at| &chains[at]), chains.get(n + 1)),
-            place.rows[0],
-            radius,
-            &mut slice_corners,
+        crossing.clear();
+        crossing.extend(
+            squares
+                .iter()
+                .filter(|square| square.crosses(slice.y, bottom)),
         );
-        if slice_corners.is_empty() && run.as_ref().is_some_and(|(_, spans)| *spans == slice_spans)
+        if crossing.is_empty()
+            && run
+                .as_ref()
+                .is_some_and(|(_, spans)| same_look(spans, &slice_spans))
         {
             continue;
         }
         if let Some((from, spans)) = run.take() {
             flush(from, n, &spans, quads);
         }
-        if slice_corners.is_empty() {
+        if crossing.is_empty() {
             run = Some((n, slice_spans.clone()));
         } else {
             rounded(
                 &slice_spans,
-                &slice_corners,
-                (slice.y, slice.height),
-                radius,
+                &crossing,
+                (slice.y, bottom),
                 place.clip,
                 quads,
             );
@@ -543,6 +608,7 @@ mod tests {
                 clip: Rect::new(100.0, 0.0, 200.0, 300.0),
                 origin: 108.0,
                 cell: 8.0,
+                end: false,
             }
         }
     }
@@ -577,10 +643,24 @@ mod tests {
         }
     }
 
+    /// Each corner's square once, in the order its first piece comes.
     fn corners(quads: &[Quad]) -> Vec<(CornerAt, Rect, Rgba)> {
+        let mut out: Vec<(CornerAt, Rect, Rgba)> = Vec::new();
+        for corner in quads.iter().filter_map(|q| q.corner) {
+            let corner = (corner.at, corner.square, corner.outside);
+            if !out.contains(&corner) {
+                out.push(corner);
+            }
+        }
+        out
+    }
+
+    /// The pieces naming `square`.
+    fn pieces(quads: &[Quad], square: Rect) -> Vec<Rect> {
         quads
             .iter()
-            .filter_map(|q| q.corner.map(|c| (c.at, q.rect, c.outside)))
+            .filter(|q| q.corner.is_some_and(|c| c.square == square))
+            .map(|q| q.rect)
             .collect()
     }
 
@@ -620,12 +700,12 @@ mod tests {
         assert_eq!(corners.len(), 2 + 4 + 4);
         assert!(corners.contains(&(
             CornerAt::TopLeft,
-            Rect::new(132.0, 20.0, 4.0, 4.0),
+            Rect::new(132.0, 20.0, 8.0, 8.0),
             COLORS[0]
         )));
         assert!(corners.contains(&(
             CornerAt::BottomRight,
-            Rect::new(272.0, 76.0, 4.0, 4.0),
+            Rect::new(268.0, 72.0, 8.0, 8.0),
             COLORS[1]
         )));
         let inner = quads.iter().filter(|q| q.color == COLORS[2]);
@@ -676,16 +756,18 @@ mod tests {
         );
         let quads = quads(&blocks, &rows.place());
         assert_disjoint(&quads);
+        let whole = 192.0 * (rows.ys[6] + 20.0);
+        assert!((area(&quads) - whole).abs() < 0.01, "{}", area(&quads));
         let third = rows.ys[3];
         let corners = corners(&quads);
         assert!(corners.contains(&(
             CornerAt::BottomLeft,
-            Rect::new(132.0, third - 9.0, 4.0, 4.0),
+            Rect::new(132.0, third - 13.0, 8.0, 8.0),
             COLORS[0]
         )));
         assert!(corners.contains(&(
             CornerAt::TopLeft,
-            Rect::new(132.0, third - 5.0, 4.0, 4.0),
+            Rect::new(132.0, third - 5.0, 8.0, 8.0),
             COLORS[0]
         )));
     }
@@ -719,7 +801,7 @@ mod tests {
         let quads = quads(&blocks, &rows.place());
         let plain: Vec<Rect> = quads
             .iter()
-            .filter(|q| q.corner.is_none() && q.rect.height > 4.0)
+            .filter(|q| q.corner.is_none())
             .map(|q| q.rect)
             .collect();
         assert!(
@@ -766,21 +848,115 @@ mod tests {
     #[test]
     fn the_radius_is_clamped_by_the_line_height_and_the_cell() {
         let rows = Drawn::plain(1);
+        assert!((rows.place().radius() - 8.0).abs() < f32::EPSILON);
         let short = Place {
             line_height: 12.0,
             ..rows.place()
         };
-        assert!((short.radius() - 3.0).abs() < f32::EPSILON);
+        assert!((short.radius() - 6.0).abs() < 0.001, "{}", short.radius());
         let narrow = Place {
-            cell: 5.0,
+            cell: 4.0,
             ..rows.place()
         };
-        assert!((narrow.radius() - 2.5).abs() < f32::EPSILON);
-        assert!((rows.place().radius() - CORNER).abs() < f32::EPSILON);
+        let most = 2.0 / (1.0 - std::f32::consts::FRAC_1_SQRT_2);
+        assert!(
+            (narrow.radius() - most).abs() < 0.001,
+            "{}",
+            narrow.radius()
+        );
     }
 
     #[test]
-    fn no_bottom_corners_on_the_last_drawn_row_or_top_ones_above_the_first_line() {
+    fn a_corner_crossing_slices_is_cut_into_pieces_naming_its_square() {
+        let blocks = [block(1..=2, 1, 0)];
+        let units = Drawn::new(lines(3), vec![(0, 0), (0, 2), (0, 0)]);
+        let quads = quads(&blocks, &units.place());
+        assert_disjoint(&quads);
+        let square = Rect::new(100.0, 20.0, 8.0, 8.0);
+        assert!(corners(&quads).contains(&(CornerAt::TopLeft, square, Rgba::TRANSPARENT)));
+        assert_eq!(
+            pieces(&quads, square),
+            [
+                Rect::new(100.0, 20.0, 8.0, 5.0),
+                Rect::new(100.0, 25.0, 8.0, 3.0)
+            ]
+        );
+        let unit = Drawn::new(lines(3), vec![(0, 0), (0, 1), (0, 0)]);
+        let quads = super::tests::quads(&blocks, &unit.place());
+        assert_disjoint(&quads);
+        assert!(
+            (area(&quads) - 192.0 * 45.0).abs() < 0.01,
+            "{}",
+            area(&quads)
+        );
+        assert_eq!(
+            pieces(&quads, Rect::new(284.0, 20.0, 8.0, 8.0)),
+            [
+                Rect::new(284.0, 20.0, 8.0, 5.0),
+                Rect::new(284.0, 25.0, 8.0, 3.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_parents_corner_piece_stops_at_its_childs_edge() {
+        let blocks = [block(1..=3, 1, 0), block(1..=2, 2, 0)];
+        let rows = Drawn::new(lines(4), vec![(0, 0), (0, 2), (0, 0), (1, 0)]);
+        let quads = quads(&blocks, &rows.place());
+        assert_disjoint(&quads);
+        let parent = Rect::new(100.0, 20.0, 8.0, 8.0);
+        assert_eq!(
+            pieces(&quads, parent),
+            [
+                Rect::new(100.0, 20.0, 8.0, 5.0),
+                Rect::new(100.0, 25.0, 4.0, 3.0)
+            ]
+        );
+        assert!(
+            quads
+                .iter()
+                .filter(|q| q.color == COLORS[0] && q.rect.y >= 25.0 && q.rect.y < 28.0)
+                .all(|q| q.rect.x + q.rect.width <= 104.0 || q.rect.x >= 276.0),
+            "{quads:?}"
+        );
+        let whole = 192.0 * (rows.ys[3] + 20.0 - 20.0);
+        assert!(
+            (area(&quads) - whole).abs() < 0.01,
+            "{} {whole}",
+            area(&quads)
+        );
+    }
+
+    #[test]
+    fn a_corner_half_above_the_text_area_is_clipped() {
+        let rows = Drawn::plain(3);
+        let place = Place {
+            clip: Rect::new(100.0, 4.0, 200.0, 300.0),
+            ..rows.place()
+        };
+        let quads = quads(&[block(0..=1, 1, 2)], &place);
+        let square = Rect::new(116.0, 0.0, 8.0, 8.0);
+        assert_eq!(pieces(&quads, square), [Rect::new(116.0, 4.0, 8.0, 4.0)]);
+        assert!(
+            (area(&quads) - 176.0 * 36.0).abs() < 0.01,
+            "{}",
+            area(&quads)
+        );
+    }
+
+    #[test]
+    fn a_box_narrower_than_two_radii_stays_square() {
+        let rows = Drawn::plain(3);
+        let quads = quads(&[block(0..=1, 1, 23)], &rows.place());
+        assert_eq!(quads.len(), 1);
+        assert_eq!(
+            quads[0],
+            Quad::new(Rect::new(284.0, 0.0, 8.0, 40.0), COLORS[0])
+        );
+    }
+
+    #[test]
+    fn bottom_corners_on_the_last_drawn_row_only_at_the_documents_end() {
         let blocks = [block(0..=5, 1, 0)];
         let below = Drawn::new(lines(2)[1..].to_vec(), Vec::new());
         assert!(
@@ -789,11 +965,29 @@ mod tests {
                 .all(|q| q.corner.is_none())
         );
         let rows = Drawn::plain(2);
-        let corners: Vec<CornerAt> = corners(&quads(&blocks, &rows.place()))
-            .into_iter()
-            .map(|(at, _, _)| at)
-            .collect();
-        assert_eq!(corners, [CornerAt::TopLeft, CornerAt::TopRight]);
+        let at = |place: &Place<'_>| -> Vec<CornerAt> {
+            corners(&quads(&blocks, place))
+                .into_iter()
+                .map(|(at, _, _)| at)
+                .collect()
+        };
+        assert_eq!(at(&rows.place()), [CornerAt::TopLeft, CornerAt::TopRight]);
+        let end = Place {
+            end: true,
+            ..rows.place()
+        };
+        assert_eq!(
+            at(&end),
+            [
+                CornerAt::TopLeft,
+                CornerAt::TopRight,
+                CornerAt::BottomLeft,
+                CornerAt::BottomRight
+            ]
+        );
+        let quads = quads(&blocks, &end);
+        assert_disjoint(&quads);
+        assert!((area(&quads) - 192.0 * 40.0).abs() < 0.01);
     }
 
     #[test]
@@ -807,7 +1001,7 @@ mod tests {
         let all: Vec<usize> = (0..blocks.len()).collect();
         chain(&blocks, &edges, &all, &mut links);
         spans(&blocks, &COLORS, &links, &mut out);
-        let middle = out.iter().map(|s| s.2).nth(4);
+        let middle = out.iter().map(|s| s.color).nth(4);
         assert_eq!(middle, Some(COLORS[0]));
     }
 

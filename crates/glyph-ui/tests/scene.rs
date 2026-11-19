@@ -2139,6 +2139,39 @@ fn boxes_round_their_corners_onto_the_box_around_them() {
     assert!(corners.contains(&(two, one)), "{corners:?}");
 }
 
+#[test]
+fn boxes_ending_with_the_document_round_their_bottom_corners() {
+    let mut case = Case::new(NESTED.trim_end(), Some("main.rs"))
+        .code_blocks()
+        .parsed()
+        .keys("g e");
+    let scene = case.scene(true);
+    let bottom: Vec<_> = scene.layers[1]
+        .under
+        .iter()
+        .filter_map(|quad| quad.corner)
+        .filter(|corner| corner.outside == Rgba::TRANSPARENT)
+        .map(|corner| corner.at)
+        .collect();
+    assert!(
+        bottom.contains(&glyph_render::CornerAt::BottomLeft)
+            && bottom.contains(&glyph_render::CornerAt::BottomRight),
+        "{bottom:?}"
+    );
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn a_wrapped_line_in_a_box_keeps_its_corners() {
+    let body = format!("    let x = \"{}\";", "abcdefghi ".repeat(6));
+    let text = format!("fn f() {{\n{body}\n}}\n");
+    let mut case = Case::new(&text, Some("main.rs"))
+        .code_blocks()
+        .parsed()
+        .wrapped();
+    assert_snapshot!(case.snapshot(true));
+}
+
 /// The tops of the rows `runs` draw from the runs in `color`.
 fn run_rows(scene: &glyph_render::Scene, color: Rgba) -> Vec<f32> {
     scene.layers[1]

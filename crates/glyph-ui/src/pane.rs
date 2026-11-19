@@ -131,6 +131,8 @@ pub(crate) struct Screen<'a> {
     /// The first row's top.
     pub(crate) origin: f32,
     pub(crate) line_height: f32,
+    /// Whether the last drawn row is the view's last.
+    pub(crate) end: bool,
 }
 
 impl<'a> Screen<'a> {
@@ -148,7 +150,7 @@ impl<'a> Screen<'a> {
         let bottom = area.y + area.height;
         let unit = line_height / ROW_UNITS as f32;
         let (mut rows, mut ys, mut gaps) = (Vec::new(), Vec::new(), Vec::new());
-        let (mut at, mut y) = (top, origin);
+        let (mut at, mut y, mut end) = (top, origin, false);
         while line_height > 0.0 && y < bottom {
             let gap = if rows.is_empty() {
                 (0, 0)
@@ -165,6 +167,7 @@ impl<'a> Screen<'a> {
             y += line_height;
             let next = layout.forward(at, 1);
             if next == at {
+                end = true;
                 break;
             }
             at = next;
@@ -193,6 +196,7 @@ impl<'a> Screen<'a> {
             above,
             origin,
             line_height,
+            end,
         })
     }
 
@@ -1074,6 +1078,7 @@ impl<'a> Rows<'a> {
             clip: self.clip,
             origin: self.origin.0,
             cell: frame.cell_width,
+            end: self.screen.end && self.count == self.screen.rows.len(),
         };
         crate::code_block::tints(&found.blocks, &place, &frame.theme.code_blocks, quads);
         if focused && let Some(cursor) = &found.cursor {
