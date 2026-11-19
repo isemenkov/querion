@@ -3,7 +3,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use glyph_core::{ChangeSet, History, Revision, Rope, RopeSlice, Selection};
-use glyph_syntax::{Grammar, Syntax, input_edits};
+use glyph_syntax::{Grammar, Syntax, Tree, input_edits};
+
+use crate::code_block::Edges;
 
 use crate::diagnostic::{self, Diagnostic};
 use crate::git::GitState;
@@ -130,6 +132,8 @@ pub struct Document {
     pub(crate) syntax: Option<Syntax>,
     /// The highlights per line, for the text and the tree.
     pub(crate) line_spans: RefCell<LineSpans>,
+    /// Where the code blocks start and end, for the text and the tree.
+    pub(crate) block_edges: RefCell<Edges>,
     /// The version the last parse was asked for at.
     pub(crate) parse_asked: Option<u64>,
     /// The language whose server was asked for, and the path it was
@@ -171,6 +175,7 @@ impl Document {
             shown: 0,
             syntax: None,
             line_spans: RefCell::default(),
+            block_edges: RefCell::default(),
             parse_asked: None,
             server: None,
             synced: None,
@@ -304,15 +309,19 @@ impl Document {
     }
 
     /// The text before an edit, for `edited`; `None` without syntax,
-    /// git changes and not synced.
+    /// git changes and kept block edges and not synced.
     pub(crate) fn before_edit(&self) -> Option<Rope> {
-        (self.syntax.is_some() || self.synced.is_some() || self.git.changes.is_some())
-            .then(|| self.rope.clone())
+        (self.syntax.is_some()
+            || self.synced.is_some()
+            || self.git.changes.is_some()
+            || self.block_edges.borrow().holds())
+        .then(|| self.rope.clone())
     }
 
-    /// After `changes` turned `before` into the text: moves the tree,
-    /// the highlights, the diagnostics and the git changes, and queues
-    /// the changes for the server.
+    /// After `changes` turned `before` into the text, before the version
+    /// is raised: moves the tree, the highlights, the block edges, the
+    /// diagnostics and the git changes, and queues the changes for the
+    /// server.
     pub(crate) fn edited(&mut self, before: Option<Rope>, changes: &ChangeSet) {
         diagnostic::map_diagnostics(&mut self.diagnostics, changes);
         let Some(before) = before else {
@@ -321,12 +330,24 @@ impl Document {
         if let Some(git) = &mut self.git.changes {
             git.map(changes, &before, &self.rope);
         }
+        let tree = self
+            .syntax
+            .as_ref()
+            .and_then(|syntax| syntax.tree().map(Tree::id));
         if let Some(syntax) = &mut self.syntax {
             syntax.edit(&input_edits(changes, &before));
             self.line_spans
                 .get_mut()
                 .edited(changes, &before, &self.rope);
         }
+        self.block_edges.get_mut().edited(
+            &before,
+            &self.rope,
+            changes,
+            self.syntax.as_ref(),
+            self.version,
+            tree,
+        );
         if let Some(synced) = &mut self.synced {
             synced
                 .pending

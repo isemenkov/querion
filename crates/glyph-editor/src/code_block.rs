@@ -2,17 +2,17 @@
 //! grammar's `blocks.scm` or, without one, from indentation, each with
 //! its nesting depth and the indentation of its first line.
 
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 
-use glyph_core::{Rope, RopeSlice};
-use glyph_syntax::{Grammar, Syntax};
+use glyph_core::{ChangeSet, Operation, Rope, RopeSlice};
+use glyph_syntax::{Grammar, Syntax, Tree};
 
 use crate::cursor::cursor_position;
 use crate::document::DocumentId;
 use crate::editor::Editor;
-use crate::view::ViewId;
+use crate::view::{View, ViewId};
 
 /// The blocks a view was given last, for frames over the same lines of
 /// the same text and tree.
@@ -58,8 +58,12 @@ pub struct CodeBlocks {
 }
 
 impl Editor {
-    /// Whether document views tint their blocks.
+    /// Whether document views tint their blocks; off drops the edges
+    /// documents keep for them.
     pub fn set_code_blocks(&mut self, on: bool) {
+        if !on {
+            self.drop_block_edges();
+        }
         self.code_blocks = on;
     }
 
@@ -70,7 +74,17 @@ impl Editor {
 
     /// The cells between tab stops, for the indent of blocks.
     pub fn set_tab_width(&mut self, cells: u16) {
-        self.tab_width = usize::from(cells.max(1));
+        let cells = usize::from(cells.max(1));
+        if cells != self.tab_width {
+            self.drop_block_edges();
+        }
+        self.tab_width = cells;
+    }
+
+    fn drop_block_edges(&mut self) {
+        for doc in self.documents.values_mut() {
+            doc.block_edges.get_mut().clear();
+        }
     }
 
     /// The blocks of the view's document overlapping `lines` and the
@@ -88,15 +102,15 @@ impl Editor {
         else {
             return CodeBlocks::default();
         };
-        if !self.code_blocks || self.git_log_document() == Some(v.document) {
+        let Some(edges) = self.block_edges(v) else {
             return CodeBlocks::default();
-        }
+        };
         let text = &doc.rope;
         let line = text.char_to_line(cursor_position(text.slice(..), v.selection.primary()));
         let away = (!lines.contains(&line)).then_some(line);
         let syntax = doc.syntax.as_ref();
         let grammar = syntax.map(Syntax::grammar);
-        let tree = syntax.and_then(|syntax| syntax.tree().map(glyph_syntax::Tree::id));
+        let tree = syntax.and_then(|syntax| syntax.tree().map(Tree::id));
         let mut blocked = self.blocked.borrow_mut();
         let kept = blocked.get(&view).filter(|last| {
             last.document == v.document
@@ -117,19 +131,8 @@ impl Editor {
                 cursor,
             };
         }
-        let edges = self.block_edges(v);
-        let found = |window: Range<usize>| {
-            let ranges = match edges
-                .as_ref()
-                .and_then(|edges| edges.ranges(window.clone()))
-            {
-                Some(ranges) => Some(ranges),
-                None => block_lines(syntax, text, self.tab_width, window),
-            };
-            ranges.map_or_default(|ranges| levels(ranges, text.slice(..), self.tab_width))
-        };
-        let blocks: Arc<[CodeBlock]> = found(lines.clone()).into();
-        let away = away.map(|at| (at, innermost(&found(at..at + 1), at).cloned()));
+        let blocks: Arc<[CodeBlock]> = edges.blocks(lines.clone()).into();
+        let away = away.map(|at| (at, innermost(&edges.blocks(at..at + 1), at).cloned()));
         let cursor = match &away {
             Some((_, block)) => block.clone(),
             None => innermost(blocks.iter(), line).cloned(),
@@ -150,136 +153,119 @@ impl Editor {
         );
         CodeBlocks { blocks, cursor }
     }
+
+    /// Where the view's code blocks start and end, for the gaps it
+    /// leaves there and the blocks it tints; `None` when it draws no
+    /// blocks.
+    pub(crate) fn block_edges<'a>(&'a self, view: &View) -> Option<BlockEdges<'a>> {
+        if !self.code_blocks || self.git_log_document() == Some(view.document) {
+            return None;
+        }
+        let doc = self.documents.get(&view.document)?;
+        let syntax = doc.syntax.as_ref();
+        if syntax.is_some_and(|syntax| syntax.grammar().has_blocks() && syntax.tree().is_none()) {
+            return None;
+        }
+        Some(BlockEdges {
+            edges: &doc.block_edges,
+            syntax,
+            text: &doc.rope,
+            tab_width: self.tab_width,
+            version: doc.version,
+        })
+    }
 }
 
-/// Lines one lookup of block edges covers, from a multiple of it.
+/// Lines a chunk of block edges covers when built, from a multiple of
+/// it or the end of the chunk before.
 const EDGE_CHUNK: usize = 64;
 
 /// The chunks kept, the oldest dropped first.
 const EDGE_CHUNKS_KEPT: usize = 8;
 
-/// What block edges were found from: document, version, grammar, tree
-/// and tab width.
-type EdgesKey = (DocumentId, u64, Option<Grammar>, Option<u64>, usize);
+/// The most regions an edit may have for its chunks to be mapped; past
+/// it, a rebuild costs no more than mapping.
+const MAPPED_REGIONS: usize = 16;
 
-/// The first and last lines of a document's blocks, found a chunk of
-/// [`EDGE_CHUNK`] lines at a time: for each chunk, the sorted first
-/// lines of the blocks overlapping it and their sorted last drawn
-/// lines. A block whose last line is the first line of a block no
-/// deeper (`} else {`) is drawn down to the line above, as that row is
-/// the later block's; one whose last line is a deeper block's first is
-/// left out, its end hidden under that block.
-#[derive(Debug)]
-pub(crate) struct Edges {
-    key: EdgesKey,
-    /// By chunk number, oldest first; a frame and its scrolling touch a
-    /// few.
-    chunks: Vec<(usize, Chunk)>,
+/// The most lines a new tree's changed ranges may cover for its chunks
+/// to be compared: the lines the chunks kept can cover. Past it the
+/// comparison would cost more than the rebuild.
+const COMPARED_LINES: usize = EDGE_CHUNK * EDGE_CHUNKS_KEPT;
+
+/// What block edges are found from besides the text: grammar and tab
+/// width.
+type EdgesKey = (Option<Grammar>, usize);
+
+/// A document's text, tree and tab width as its block edges read them.
+#[derive(Clone, Copy)]
+struct Source<'a> {
+    syntax: Option<&'a Syntax>,
+    text: &'a Rope,
+    tab_width: usize,
 }
 
-/// The blocks overlapping one chunk and the line before it: their line
-/// ranges, sorted first lines, sorted last drawn lines, and the sorted
-/// lines where the outermost block ending above and the outermost one
-/// starting there have one depth.
-#[derive(Debug, Default)]
+impl Source<'_> {
+    fn by_tree(self) -> bool {
+        self.syntax
+            .is_some_and(|syntax| syntax.grammar().has_blocks())
+    }
+
+    fn key(self) -> EdgesKey {
+        (self.syntax.map(Syntax::grammar), self.tab_width)
+    }
+
+    /// The tree the blocks come from; `None` by indentation.
+    fn tree(self) -> Option<u64> {
+        self.syntax
+            .filter(|_| self.by_tree())
+            .and_then(|syntax| syntax.tree().map(Tree::id))
+    }
+}
+
+/// The first and last lines of a document's blocks, found a chunk of
+/// lines at a time and kept across edits: each edit maps the chunks
+/// through it and drops those it may change, and each new tree drops
+/// those it changed. For each chunk, the sorted first lines of the
+/// blocks overlapping it and their sorted last drawn lines. A block
+/// whose last line is the first line of a block no deeper (`} else {`)
+/// is drawn down to the line above, as that row is the later block's;
+/// one whose last line is a deeper block's first is left out, its end
+/// hidden under that block. Documents blocked by indentation also keep
+/// what the scan reads of each line.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Edges {
+    key: Option<EdgesKey>,
+    /// The document version the chunks are for.
+    version: u64,
+    /// Whether the chunks follow an edit whose version is not raised
+    /// yet: the editor maps an edit, then moves its views (reading
+    /// the edges), then raises the version, so both versions are the
+    /// edited text's.
+    raised: bool,
+    tree: Option<u64>,
+    /// Oldest first, apart; a frame and its scrolling touch a few.
+    chunks: Vec<Chunk>,
+    sigs: Option<Sigs>,
+    #[cfg(test)]
+    built: usize,
+}
+
+/// The blocks overlapping a chunk's lines and the line before them:
+/// their line ranges, sorted first lines, sorted last drawn lines, and
+/// the sorted lines where the outermost block ending above and the
+/// outermost one starting there have one depth.
+#[derive(Debug, Clone, Default)]
 struct Chunk {
+    lines: Range<usize>,
     ranges: Vec<RangeInclusive<usize>>,
     starts: Vec<usize>,
     ends: Vec<usize>,
     siblings: Vec<usize>,
 }
 
-/// Where a view's code blocks start and end, from the same blocks
-/// `Editor::code_blocks` gives, kept in the editor while the text and
-/// tree stay the same.
-#[derive(Debug, Clone, Copy)]
-pub struct BlockEdges<'a> {
-    pub(crate) cache: &'a RefCell<Option<Edges>>,
-    pub(crate) key: EdgesKey,
-    pub(crate) syntax: Option<&'a Syntax>,
-    pub(crate) text: &'a Rope,
-    pub(crate) tab_width: usize,
-}
-
-impl BlockEdges<'_> {
-    /// The blocks whose last drawn line is the one before `line`, those
-    /// whose first line is `line`, and whether the outermost of each
-    /// have one depth: siblings.
-    pub(crate) fn at(&self, line: usize) -> (usize, bool, usize) {
-        let count = |sorted: &[usize], at: usize| {
-            sorted.partition_point(|&n| n <= at) - sorted.partition_point(|&n| n < at)
-        };
-        self.with_chunk(line / EDGE_CHUNK, |chunk| {
-            let ends = line
-                .checked_sub(1)
-                .map_or(0, |above| count(&chunk.ends, above));
-            let siblings = chunk.siblings.binary_search(&line).is_ok();
-            (ends, siblings, count(&chunk.starts, line))
-        })
-    }
-
-    /// The line ranges of the blocks overlapping `lines`, from the
-    /// chunks, when the grammar's tree gives them: those do not depend
-    /// on the lines asked, as blocks by indentation do.
-    pub(crate) fn ranges(&self, lines: Range<usize>) -> Option<Vec<RangeInclusive<usize>>> {
-        let syntax = self.syntax?;
-        if !syntax.grammar().has_blocks() || syntax.tree().is_none() {
-            return None;
-        }
-        let end = lines.end.min(self.text.len_lines());
-        let mut out: Vec<RangeInclusive<usize>> = Vec::new();
-        if lines.start >= end {
-            return Some(out);
-        }
-        for chunk in lines.start / EDGE_CHUNK..=(end - 1) / EDGE_CHUNK {
-            self.with_chunk(chunk, |chunk| {
-                out.extend(
-                    chunk
-                        .ranges
-                        .iter()
-                        .filter(|range| *range.start() < end && *range.end() >= lines.start)
-                        .cloned(),
-                );
-            });
-        }
-        out.sort_unstable_by(|a, b| a.start().cmp(b.start()).then(b.end().cmp(a.end())));
-        out.dedup();
-        Some(out)
-    }
-
-    fn with_chunk<T>(&self, at: usize, f: impl FnOnce(&Chunk) -> T) -> T {
-        let mut cache = self.cache.borrow_mut();
-        if cache.as_ref().is_none_or(|edges| edges.key != self.key) {
-            *cache = Some(Edges {
-                key: self.key,
-                chunks: Vec::new(),
-            });
-        }
-        let Some(edges) = cache.as_mut() else {
-            return f(&Chunk::default());
-        };
-        let found = edges
-            .chunks
-            .iter()
-            .position(|(n, _)| *n == at)
-            .unwrap_or_else(|| {
-                if edges.chunks.len() >= EDGE_CHUNKS_KEPT {
-                    edges.chunks.remove(0);
-                }
-                edges.chunks.push((at, self.chunk(at)));
-                edges.chunks.len() - 1
-            });
-        f(&edges.chunks[found].1)
-    }
-
-    /// The blocks overlapping chunk `chunk` and the line before it.
-    fn chunk(&self, chunk: usize) -> Chunk {
-        let start = chunk * EDGE_CHUNK;
-        let window = start.saturating_sub(1)..start + EDGE_CHUNK;
-        let mut ranges =
-            block_lines(self.syntax, self.text, self.tab_width, window).unwrap_or_default();
-        ranges.sort_unstable_by(|a, b| a.start().cmp(b.start()).then(b.end().cmp(a.end())));
-        ranges.dedup();
+impl Chunk {
+    fn new(lines: Range<usize>, mut ranges: Vec<RangeInclusive<usize>>) -> Self {
+        sort_ranges(&mut ranges);
         let depths = depths(&ranges);
         let mut opening: Vec<(usize, usize)> = ranges
             .iter()
@@ -311,55 +297,749 @@ impl BlockEdges<'_> {
                 (outermost(end + 1) == Some(depth)).then_some(end + 1)
             })
             .collect();
-        Chunk {
+        Self {
+            lines,
             ranges,
             starts,
             ends,
             siblings,
         }
     }
-}
 
-impl Editor {
-    /// Where the view's code blocks start and end, for the gaps it
-    /// leaves there; `None` when it draws no blocks.
-    pub(crate) fn block_edges<'a>(&'a self, view: &crate::view::View) -> Option<BlockEdges<'a>> {
-        if !self.code_blocks || self.git_log_document() == Some(view.document) {
-            return None;
-        }
-        let doc = self.documents.get(&view.document)?;
-        let syntax = doc.syntax.as_ref();
-        let key = (
-            view.document,
-            doc.version,
-            syntax.map(Syntax::grammar),
-            syntax.and_then(|syntax| syntax.tree().map(glyph_syntax::Tree::id)),
-            self.tab_width,
-        );
-        Some(BlockEdges {
-            cache: &self.block_edges,
-            key,
-            syntax,
-            text: &doc.rope,
-            tab_width: self.tab_width,
-        })
+    /// Whether `lines` meet the lines the chunk read: its own and the
+    /// one above.
+    fn reads(&self, lines: &RangeInclusive<usize>) -> bool {
+        self.lines.start.saturating_sub(1) <= *lines.end() && *lines.start() < self.lines.end
+    }
+
+    /// Whether one of its blocks starts or ends on one of `lines`.
+    fn ends_in(&self, lines: &RangeInclusive<usize>) -> bool {
+        self.ranges
+            .iter()
+            .any(|range| lines.contains(range.start()) || lines.contains(range.end()))
     }
 }
 
-/// The line ranges of the blocks overlapping `window`: from the grammar
-/// when it has a tree and a blocks query, else from indentation; `None`
-/// while a grammar's first tree is not there yet.
-pub(crate) fn block_lines(
-    syntax: Option<&Syntax>,
-    text: &Rope,
+/// Where a view's code blocks start and end, from the edges its
+/// document keeps.
+#[derive(Debug, Clone, Copy)]
+pub struct BlockEdges<'a> {
+    pub(crate) edges: &'a RefCell<Edges>,
+    pub(crate) syntax: Option<&'a Syntax>,
+    pub(crate) text: &'a Rope,
+    pub(crate) tab_width: usize,
+    pub(crate) version: u64,
+}
+
+impl<'a> BlockEdges<'a> {
+    const fn source(&self) -> Source<'a> {
+        Source {
+            syntax: self.syntax,
+            text: self.text,
+            tab_width: self.tab_width,
+        }
+    }
+
+    fn edges(&self) -> RefMut<'a, Edges> {
+        let source = self.source();
+        let mut edges = self.edges.borrow_mut();
+        edges.follow(source.key(), self.version, source.tree());
+        edges
+    }
+
+    /// The blocks whose last drawn line is the one before `line`, those
+    /// whose first line is `line`, and whether the outermost of each
+    /// have one depth: siblings.
+    pub(crate) fn at(&self, line: usize) -> (usize, bool, usize) {
+        self.edges().at(self.source(), line)
+    }
+
+    /// The blocks overlapping `lines` with their depths and indents, as
+    /// `Editor::code_blocks` gives them: from the chunks with a tree, as
+    /// those do not depend on the lines asked, from a scan of the lines
+    /// by indentation.
+    pub(crate) fn blocks(&self, lines: Range<usize>) -> Vec<CodeBlock> {
+        self.edges().blocks(self.source(), lines)
+    }
+}
+
+impl Edges {
+    /// Starts over when what the chunks were found from changed; the
+    /// line signatures stay with a new tree.
+    fn follow(&mut self, key: EdgesKey, version: u64, tree: Option<u64>) {
+        if self.key != Some(key) || !self.is_for(version) {
+            self.chunks.clear();
+            self.sigs = None;
+        } else if self.tree != tree {
+            self.chunks.clear();
+        }
+        self.key = Some(key);
+        self.raised &= version == self.version;
+        self.version = version;
+        self.tree = tree;
+    }
+
+    /// Whether the chunks are for the text at `version`.
+    const fn is_for(&self, version: u64) -> bool {
+        version == self.version || (self.raised && version == self.version + 1)
+    }
+
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Whether there is anything to keep across an edit.
+    pub(crate) fn holds(&self) -> bool {
+        !self.chunks.is_empty() || self.sigs.is_some()
+    }
+
+    fn reader<'s>(&'s mut self, source: Source<'s>) -> Reader<'s> {
+        let sigs = if source.by_tree() {
+            None
+        } else {
+            let len = source.text.len_lines();
+            if self.sigs.as_ref().is_none_or(|sigs| sigs.len() != len) {
+                self.sigs = Some(Sigs::new(len));
+            }
+            self.sigs.as_mut()
+        };
+        Reader {
+            text: source.text.slice(..),
+            tab_width: source.tab_width,
+            sigs,
+        }
+    }
+
+    fn at(&mut self, source: Source<'_>, line: usize) -> (usize, bool, usize) {
+        let count = |sorted: &[usize], at: usize| {
+            sorted.partition_point(|&n| n <= at) - sorted.partition_point(|&n| n < at)
+        };
+        let found = self.chunk(source, line);
+        let chunk = &self.chunks[found];
+        let ends = line
+            .checked_sub(1)
+            .map_or(0, |above| count(&chunk.ends, above));
+        let siblings = chunk.siblings.binary_search(&line).is_ok();
+        (ends, siblings, count(&chunk.starts, line))
+    }
+
+    fn blocks(&mut self, source: Source<'_>, lines: Range<usize>) -> Vec<CodeBlock> {
+        let ranges = if source.by_tree() {
+            self.ranges(source, lines)
+        } else {
+            scan(source, &mut self.reader(source), lines)
+        };
+        levels(ranges, &mut self.reader(source))
+    }
+
+    fn ranges(&mut self, source: Source<'_>, lines: Range<usize>) -> Vec<RangeInclusive<usize>> {
+        let end = lines.end.min(source.text.len_lines());
+        let mut out: Vec<RangeInclusive<usize>> = Vec::new();
+        let mut line = lines.start;
+        while line < end {
+            let found = self.chunk(source, line);
+            let chunk = &self.chunks[found];
+            out.extend(
+                chunk
+                    .ranges
+                    .iter()
+                    .filter(|range| *range.start() < end && *range.end() >= lines.start)
+                    .cloned(),
+            );
+            line = chunk.lines.end;
+        }
+        sort_ranges(&mut out);
+        out
+    }
+
+    /// The chunk holding `line`, built over the lines between its
+    /// neighbours, at most [`EDGE_CHUNK`] from a multiple of it, when
+    /// missing.
+    fn chunk(&mut self, source: Source<'_>, line: usize) -> usize {
+        if let Some(found) = self
+            .chunks
+            .iter()
+            .position(|chunk| chunk.lines.contains(&line))
+        {
+            return found;
+        }
+        let grid = line - line % EDGE_CHUNK;
+        let start = self
+            .chunks
+            .iter()
+            .map(|chunk| chunk.lines.end)
+            .filter(|&end| end <= line)
+            .max()
+            .map_or(grid, |end| end.max(grid));
+        let end = self
+            .chunks
+            .iter()
+            .map(|chunk| chunk.lines.start)
+            .filter(|&start| start > line)
+            .min()
+            .map_or(grid + EDGE_CHUNK, |start| start.min(grid + EDGE_CHUNK));
+        let ranges = scan(source, &mut self.reader(source), start.saturating_sub(1)..end);
+        if self.chunks.len() >= EDGE_CHUNKS_KEPT {
+            self.chunks.remove(0);
+        }
+        #[cfg(test)]
+        {
+            self.built += 1;
+        }
+        self.chunks.push(Chunk::new(start..end, ranges));
+        self.chunks.len() - 1
+    }
+
+    /// Follows `changes`, which turned `before` into `after`: `version`
+    /// and `tree` are the document's before them, `syntax` its tree
+    /// edited by them. Several regions are mapped one at a time from the
+    /// last, so each one's lines stay those of the text it was made to.
+    pub(crate) fn edited(
+        &mut self,
+        before: &Rope,
+        after: &Rope,
+        changes: &ChangeSet,
+        syntax: Option<&Syntax>,
+        version: u64,
+        tree: Option<u64>,
+    ) {
+        if changes.is_identity() || !self.holds() {
+            return;
+        }
+        let Some(key) = self.key else {
+            return;
+        };
+        let source = Source {
+            syntax,
+            text: after,
+            tab_width: key.1,
+        };
+        let by_tree = source.by_tree();
+        if key != source.key() || !self.is_for(version) || (by_tree && self.tree != tree) {
+            self.clear();
+            return;
+        }
+        self.version = version;
+        self.raised = true;
+        self.tree = source.tree();
+        let regions = regions(changes);
+        if regions.len() > MAPPED_REGIONS {
+            self.chunks.clear();
+            self.sigs = None;
+            return;
+        }
+        let mut current = before.clone();
+        for region in regions.iter().rev() {
+            let previous = current.clone();
+            if regions.len() == 1 {
+                current = after.clone();
+            } else {
+                current.remove(region.from..region.to);
+                current.insert(region.from, &region.text);
+            }
+            let Some(lines) = Lines::of(region, &previous, &current) else {
+                self.chunks.clear();
+                self.sigs = None;
+                return;
+            };
+            if by_tree {
+                self.edit_by_tree(lines);
+            } else {
+                self.edit_by_indent(&previous, &current, lines, key.1);
+            }
+        }
+    }
+
+    /// Drops the chunks that read an edited line or have a block
+    /// starting or ending on one; moves the ones after the edit and the
+    /// blocks ending after it.
+    fn edit_by_tree(&mut self, lines: Lines) {
+        let edited = lines.start..=lines.old_end;
+        let delta = lines.delta();
+        let chunks = std::mem::take(&mut self.chunks);
+        for chunk in chunks {
+            if chunk.reads(&edited) || chunk.ends_in(&edited) {
+                continue;
+            }
+            if delta == 0 {
+                self.chunks.push(chunk);
+                continue;
+            }
+            let at = lines.moved(chunk.lines.start)..lines.moved(chunk.lines.end);
+            let ranges = chunk
+                .ranges
+                .iter()
+                .map(|range| lines.moved(*range.start())..=lines.moved(*range.end()))
+                .collect();
+            self.chunks.push(Chunk::new(at, ranges));
+        }
+    }
+
+    /// Follows one region in a document blocked by indentation: the
+    /// chunks mapped, all of them dropped when the region may change
+    /// blocks no chunk shows it touching, and the line signatures
+    /// spliced.
+    fn edit_by_indent(&mut self, before: &Rope, after: &Rope, lines: Lines, tab_width: usize) {
+        let new: Vec<Sig> = (lines.start..=lines.new_end)
+            .map(|line| Sig::of(after.slice(..), line, tab_width))
+            .collect();
+        if self
+            .sigs
+            .as_ref()
+            .is_some_and(|sigs| sigs.len() != before.len_lines())
+        {
+            self.sigs = None;
+        }
+        let keep = self.map_by_indent(before, lines, &new, tab_width);
+        if let Some(sigs) = &mut self.sigs {
+            let packed: Vec<u32> = new.iter().map(|sig| sig.packed()).collect();
+            if !sigs.splice(lines.start..=lines.old_end, &packed) {
+                self.sigs = None;
+            }
+        }
+        if !keep {
+            self.chunks.clear();
+        }
+    }
+
+    /// Chunks mapped through a region of a document blocked by
+    /// indentation, `new` the signatures of its lines after it; false
+    /// when the region may change blocks no chunk shows it touching, and
+    /// every chunk must go. An edit that keeps its lines' indents and
+    /// closings keeps every chunk.
+    fn map_by_indent(&mut self, before: &Rope, lines: Lines, new: &[Sig], tab_width: usize) -> bool {
+        let old_text = before.slice(..);
+        let old_sig = |line: usize| match self.sigs.as_ref().and_then(|sigs| sigs.get(line)) {
+            Some(packed) if packed != UNKNOWN => Sig::unpacked(packed),
+            _ => Sig::of(old_text, line, tab_width),
+        };
+        let old: Vec<Sig> = (lines.start..=lines.old_end).map(old_sig).collect();
+        if old == new {
+            return true;
+        }
+        let low = (0..lines.start)
+            .rev()
+            .find(|&line| old_sig(line).indent.is_some())
+            .unwrap_or(0);
+        let high = (lines.old_end + 1..before.len_lines())
+            .find(|&line| old_sig(line).indent.is_some())
+            .unwrap_or(before.len_lines());
+        let after = (high < before.len_lines())
+            .then(|| old_sig(high).indent)
+            .flatten();
+        let least = |sigs: &[Sig]| sigs.iter().filter_map(|sig| sig.indent).min();
+        let (old_least, new_least) = (least(&old), least(new));
+        if after.is_some_and(|after| {
+            old_least.is_some_and(|least| least < after)
+                || new_least.is_some_and(|least| least < after)
+        }) {
+            return false;
+        }
+        let Some(floor) = [old_least, new_least, after].into_iter().flatten().min() else {
+            return false;
+        };
+        // Deeper lines in the region can make `low` open a block, so a
+        // chunk reading `low` changes though it reads no edited line.
+        let read = low.min(lines.start)..=lines.old_end;
+        let delta = lines.delta();
+        let chunks = std::mem::take(&mut self.chunks);
+        'chunks: for chunk in chunks {
+            if chunk.reads(&read) {
+                continue;
+            }
+            let mut ranges = Vec::with_capacity(chunk.ranges.len());
+            for range in &chunk.ranges {
+                let (start, end) = (*range.start(), *range.end());
+                if end < low {
+                    ranges.push(range.clone());
+                } else if start > high {
+                    ranges.push(lines.shift(start)..=lines.shift(end));
+                } else if start < low
+                    && end > high
+                    && old_sig(start).indent.is_some_and(|indent| indent < floor)
+                {
+                    ranges.push(start..=lines.shift(end));
+                } else {
+                    continue 'chunks;
+                }
+            }
+            self.chunks.push(if delta == 0 {
+                chunk
+            } else {
+                Chunk::new(
+                    lines.moved(chunk.lines.start)..lines.moved(chunk.lines.end),
+                    ranges,
+                )
+            });
+        }
+        true
+    }
+
+    /// Follows a new tree in `syntax`, `changed` its byte ranges in
+    /// `text` that differ from the tree before, `tree`; `None` drops
+    /// every chunk. The chunks the changed ranges meet are dropped.
+    /// Tree-sitter's changed ranges can leave out a block whose end
+    /// moved, so the blocks over each changed range are compared too,
+    /// old against new, and the ends of the ones that differ count as
+    /// changed.
+    pub(crate) fn reparsed(
+        &mut self,
+        syntax: &Syntax,
+        text: &Rope,
+        tab_width: usize,
+        version: u64,
+        tree: Option<u64>,
+        changed: Option<&[Range<usize>]>,
+    ) {
+        let source = Source {
+            syntax: Some(syntax),
+            text,
+            tab_width,
+        };
+        if !source.by_tree() {
+            return;
+        }
+        let current = self.key == Some(source.key())
+            && self.is_for(version)
+            && tree.is_some()
+            && self.tree == tree;
+        match changed {
+            Some(changed) if current && !self.chunks.is_empty() => self.drop_changed(source, changed),
+            _ => self.chunks.clear(),
+        }
+        self.tree = source.tree();
+    }
+
+    fn drop_changed(&mut self, source: Source<'_>, changed: &[Range<usize>]) {
+        let text = source.text;
+        let mut changed: Vec<RangeInclusive<usize>> = changed
+            .iter()
+            .map(|bytes| {
+                let start = bytes.start.min(text.len_bytes());
+                let end = bytes.end.min(text.len_bytes());
+                text.byte_to_line(start)..=text.byte_to_line(end.saturating_sub(1).max(start))
+            })
+            .collect();
+        changed.sort_unstable_by_key(|lines| *lines.start());
+        let mut merged: Vec<RangeInclusive<usize>> = Vec::with_capacity(changed.len());
+        for lines in changed {
+            match merged.last_mut() {
+                Some(last) if *lines.start() <= last.end() + 1 => {
+                    *last = *last.start()..=*last.end().max(lines.end());
+                }
+                _ => merged.push(lines),
+            }
+        }
+        let covered: usize = merged.iter().map(|lines| lines.end() - lines.start() + 1).sum();
+        if covered > COMPARED_LINES {
+            self.chunks.clear();
+            return;
+        }
+        let mut dirty = merged.clone();
+        for lines in &merged {
+            let window = *lines.start()..lines.end() + 1;
+            let mut new = scan(source, &mut Reader::plain(text.slice(..), source.tab_width), window);
+            sort_ranges(&mut new);
+            let mut old: Vec<RangeInclusive<usize>> = self
+                .chunks
+                .iter()
+                .flat_map(|chunk| chunk.ranges.iter())
+                .filter(|range| range.start() <= lines.end() && range.end() >= lines.start())
+                .cloned()
+                .collect();
+            sort_ranges(&mut old);
+            for range in old
+                .iter()
+                .filter(|range| !new.contains(range))
+                .chain(new.iter().filter(|range| !old.contains(range)))
+            {
+                dirty.push(*range.start()..=*range.start());
+                dirty.push(*range.end()..=*range.end());
+            }
+        }
+        self.chunks.retain(|chunk| {
+            dirty
+                .iter()
+                .all(|lines| !chunk.reads(lines) && !chunk.ends_in(lines))
+        });
+    }
+}
+
+/// One region of an edit: chars `from..to` of the text it was made to
+/// replaced by `text`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Region {
+    from: usize,
+    to: usize,
+    text: String,
+}
+
+/// The regions of `changes`, in order.
+fn regions(changes: &ChangeSet) -> Vec<Region> {
+    let mut out: Vec<Region> = Vec::new();
+    let mut pos = 0;
+    let mut open = false;
+    for op in changes.ops() {
+        if !open && !matches!(op, Operation::Retain(_)) {
+            out.push(Region {
+                from: pos,
+                to: pos,
+                text: String::new(),
+            });
+            open = true;
+        }
+        match op {
+            Operation::Retain(n) => {
+                open = false;
+                pos += n;
+            }
+            Operation::Delete(n) => {
+                pos += n;
+                if let Some(region) = out.last_mut() {
+                    region.to = pos;
+                }
+            }
+            Operation::Insert(text) => {
+                if let Some(region) = out.last_mut() {
+                    region.text.push_str(text);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The lines one region replaced: `start..=old_end` before it,
+/// `start..=new_end` after.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Lines {
+    start: usize,
+    old_end: usize,
+    new_end: usize,
+}
+
+impl Lines {
+    /// The lines of `region`, which turned `before` into `after`; a line
+    /// break joined with one beside the region (`\r` and `\n`) counts
+    /// its line as edited. `None` when the lines after the region do not
+    /// match up.
+    fn of(region: &Region, before: &Rope, after: &Rope) -> Option<Self> {
+        let inserted = region.text.chars().count();
+        let start = before
+            .char_to_line(region.from)
+            .min(after.char_to_line(region.from));
+        let old_end = before.char_to_line(region.to);
+        let new_end = after.char_to_line(region.from + inserted);
+        (before.len_lines() - old_end == after.len_lines() - new_end).then_some(Self {
+            start,
+            old_end,
+            new_end,
+        })
+    }
+
+    const fn delta(self) -> isize {
+        self.new_end.cast_signed() - self.old_end.cast_signed()
+    }
+
+    const fn shift(self, line: usize) -> usize {
+        line.saturating_add_signed(self.delta())
+    }
+
+    /// `line` before the region after it, for a line outside it.
+    const fn moved(self, line: usize) -> usize {
+        if line > self.old_end {
+            self.shift(line)
+        } else {
+            line
+        }
+    }
+}
+
+/// What the indentation scan reads of a line: its indent, `None` when
+/// blank, and whether it closes a block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sig {
+    indent: Option<usize>,
+    closes: bool,
+}
+
+/// A line not measured yet.
+const UNKNOWN: u32 = u32::MAX;
+const BLANK: u32 = u32::MAX - 1;
+
+impl Sig {
+    fn of(text: RopeSlice<'_>, line: usize, tab_width: usize) -> Self {
+        let indent = indent_width(text, line, tab_width);
+        Self {
+            indent,
+            closes: indent.is_some() && closes(text, line),
+        }
+    }
+
+    /// The indent shifted up one bit, the closing in the lowest; a
+    /// width past `u32` saturates.
+    fn packed(self) -> u32 {
+        self.indent.map_or(BLANK, |indent| {
+            u32::try_from(indent << 1).unwrap_or(BLANK - 1) | u32::from(self.closes)
+        })
+    }
+
+    fn unpacked(packed: u32) -> Self {
+        if packed == BLANK {
+            return Self {
+                indent: None,
+                closes: false,
+            };
+        }
+        Self {
+            indent: Some((packed >> 1) as usize),
+            closes: packed & 1 == 1,
+        }
+    }
+}
+
+/// The lines a leaf of line signatures holds at most.
+const SIG_LEAF: usize = 1024;
+
+/// Each line's packed [`Sig`], in leaves so an edit that adds or
+/// removes lines moves one leaf, not every line after it.
+#[derive(Debug, Clone)]
+struct Sigs {
+    leaves: Vec<Vec<u32>>,
+    /// The first line of each leaf.
+    starts: Vec<usize>,
+    len: usize,
+}
+
+impl Sigs {
+    fn new(len: usize) -> Self {
+        let leaves = (0..len)
+            .step_by(SIG_LEAF)
+            .map(|start| vec![UNKNOWN; (len - start).min(SIG_LEAF)])
+            .collect();
+        let mut sigs = Self {
+            leaves,
+            starts: Vec::new(),
+            len,
+        };
+        sigs.restart();
+        sigs
+    }
+
+    fn restart(&mut self) {
+        self.starts.clear();
+        let mut at = 0;
+        for leaf in &self.leaves {
+            self.starts.push(at);
+            at += leaf.len();
+        }
+        self.len = at;
+    }
+
+    const fn len(&self) -> usize {
+        self.len
+    }
+
+    fn find(&self, line: usize) -> Option<(usize, usize)> {
+        (line < self.len).then(|| {
+            let leaf = self.starts.partition_point(|&start| start <= line) - 1;
+            (leaf, line - self.starts[leaf])
+        })
+    }
+
+    fn get(&self, line: usize) -> Option<u32> {
+        let (leaf, at) = self.find(line)?;
+        Some(self.leaves[leaf][at])
+    }
+
+    fn set(&mut self, line: usize, packed: u32) {
+        if let Some((leaf, at)) = self.find(line) {
+            self.leaves[leaf][at] = packed;
+        }
+    }
+
+    /// Replaces the signatures of `lines` with `new`; false when the
+    /// lines are not all there.
+    fn splice(&mut self, lines: RangeInclusive<usize>, new: &[u32]) -> bool {
+        let (start, end) = (*lines.start(), *lines.end());
+        let (Some((mut first, from)), Some((mut last, to))) = (self.find(start), self.find(end))
+        else {
+            return false;
+        };
+        if end + 1 - start == new.len() {
+            for (line, &packed) in (start..).zip(new) {
+                self.set(line, packed);
+            }
+            return true;
+        }
+        let mut merged = Vec::with_capacity(from + new.len() + self.leaves[last].len() - to);
+        merged.extend_from_slice(&self.leaves[first][..from]);
+        merged.extend_from_slice(new);
+        merged.extend_from_slice(&self.leaves[last][to + 1..]);
+        if merged.len() < SIG_LEAF / 2 {
+            if last + 1 < self.leaves.len() {
+                last += 1;
+                merged.extend_from_slice(&self.leaves[last]);
+            } else if first > 0 {
+                first -= 1;
+                merged.splice(0..0, self.leaves[first].iter().copied());
+            }
+        }
+        let pieces = merged.len().div_ceil(SIG_LEAF).max(1);
+        let size = merged.len().div_ceil(pieces).max(1);
+        let leaves: Vec<Vec<u32>> = merged.chunks(size).map(<[u32]>::to_vec).collect();
+        self.leaves.splice(first..=last, leaves);
+        self.restart();
+        true
+    }
+}
+
+/// Reads lines for the indentation scan: from the text, or from a
+/// document's kept signatures, measuring and keeping the unknown ones.
+#[derive(Debug)]
+pub(crate) struct Reader<'a> {
+    text: RopeSlice<'a>,
     tab_width: usize,
+    sigs: Option<&'a mut Sigs>,
+}
+
+impl<'a> Reader<'a> {
+    /// A reader of the text alone.
+    pub(crate) const fn plain(text: RopeSlice<'a>, tab_width: usize) -> Self {
+        Self {
+            text,
+            tab_width,
+            sigs: None,
+        }
+    }
+
+    fn sig(&mut self, line: usize) -> Sig {
+        let Some(sigs) = self.sigs.as_deref_mut() else {
+            return Sig::of(self.text, line, self.tab_width);
+        };
+        match sigs.get(line) {
+            Some(packed) if packed != UNKNOWN => Sig::unpacked(packed),
+            _ => {
+                let sig = Sig::of(self.text, line, self.tab_width);
+                sigs.set(line, sig.packed());
+                sig
+            }
+        }
+    }
+}
+
+/// The line ranges of the blocks overlapping `window`: from the tree
+/// when the grammar has a blocks query, else from indentation.
+fn scan(
+    source: Source<'_>,
+    reader: &mut Reader<'_>,
     window: Range<usize>,
-) -> Option<Vec<RangeInclusive<usize>>> {
+) -> Vec<RangeInclusive<usize>> {
+    let text = source.text;
     let end = window.end.min(text.len_lines());
     let window = window.start.min(end)..end;
-    match syntax {
+    match source.syntax {
         Some(syntax) if syntax.grammar().has_blocks() => {
-            syntax.tree()?;
             let bytes = text.line_to_byte(window.start)..text.line_to_byte(window.end);
             let mut lines: Vec<RangeInclusive<usize>> =
                 glyph_syntax::code_blocks(syntax, text, bytes)
@@ -367,10 +1047,16 @@ pub(crate) fn block_lines(
                     .map(|range| text.byte_to_line(range.start)..=text.byte_to_line(range.end - 1))
                     .collect();
             lines.dedup();
-            Some(lines)
+            lines
         }
-        _ => Some(indent_blocks(text.slice(..), tab_width, window)),
+        _ => indent_blocks(reader, window),
     }
+}
+
+/// Sorted by first line, the longer first, without duplicates.
+fn sort_ranges(ranges: &mut Vec<RangeInclusive<usize>>) {
+    ranges.sort_unstable_by(|a, b| a.start().cmp(b.start()).then(b.end().cmp(a.end())));
+    ranges.dedup();
 }
 
 /// The last line a block of `lines` and `depth` is drawn on, given the
@@ -413,17 +1099,15 @@ fn depths(ranges: &[RangeInclusive<usize>]) -> Vec<usize> {
 /// line, the longer first, one per line range.
 pub(crate) fn levels(
     mut ranges: Vec<RangeInclusive<usize>>,
-    text: RopeSlice<'_>,
-    tab_width: usize,
+    reader: &mut Reader<'_>,
 ) -> Vec<CodeBlock> {
-    ranges.sort_unstable_by(|a, b| a.start().cmp(b.start()).then(b.end().cmp(a.end())));
-    ranges.dedup();
+    sort_ranges(&mut ranges);
     let depths = depths(&ranges);
     ranges
         .into_iter()
         .zip(depths)
         .map(|(lines, depth)| CodeBlock {
-            indent: indent_width(text, *lines.start(), tab_width).unwrap_or(0),
+            indent: reader.sig(*lines.start()).indent.unwrap_or(0),
             depth,
             lines,
         })
@@ -490,19 +1174,18 @@ struct Open {
 /// The blocks by indentation overlapping `window`: a line, the lines
 /// after it indented deeper (blank lines among them count) and the next
 /// line when it has the first one's indent and starts with a closing
-/// bracket or `end`. Widths are compared with tabs expanded to
-/// `tab_width`. A block still open past the window ends at the first
-/// non-blank line after it.
+/// bracket or `end`. Widths are compared with tabs expanded to the
+/// reader's tab width. A block still open past the window ends at the
+/// first non-blank line after it.
 pub(crate) fn indent_blocks(
-    text: RopeSlice<'_>,
-    tab_width: usize,
+    reader: &mut Reader<'_>,
     window: Range<usize>,
 ) -> Vec<RangeInclusive<usize>> {
-    let len = text.len_lines();
+    let len = reader.text.len_lines();
     if window.start >= len {
         return Vec::new();
     }
-    let start = anchor(text, tab_width, window.start);
+    let start = anchor(reader, window.start);
     let mut blocks = Vec::new();
     let mut open: Vec<Open> = Vec::new();
     let mut previous = start;
@@ -513,7 +1196,8 @@ pub(crate) fn indent_blocks(
     };
     let mut line = start;
     while line < len {
-        let Some(indent) = indent_width(text, line, tab_width) else {
+        let sig = reader.sig(line);
+        let Some(indent) = sig.indent else {
             line += 1;
             continue;
         };
@@ -525,7 +1209,7 @@ pub(crate) fn indent_blocks(
         if open.last().is_some_and(|top| top.indent == indent)
             && let Some(top) = open.pop()
         {
-            let last = if previous > top.line && closes(text, line) {
+            let last = if previous > top.line && sig.closes {
                 line
             } else {
                 previous
@@ -552,10 +1236,13 @@ pub(crate) fn indent_blocks(
 /// or above it at indent zero that does not close a block, as no block
 /// starting above that line reaches below it; the first line without
 /// one.
-fn anchor(text: RopeSlice<'_>, tab_width: usize, line: usize) -> usize {
+fn anchor(reader: &mut Reader<'_>, line: usize) -> usize {
     (0..=line)
         .rev()
-        .find(|&at| indent_width(text, at, tab_width) == Some(0) && !closes(text, at))
+        .find(|&at| {
+            let sig = reader.sig(at);
+            sig.indent == Some(0) && !sig.closes
+        })
         .unwrap_or(0)
 }
 
@@ -565,7 +1252,7 @@ mod tests {
 
     fn scan(source: &str, tab_width: usize) -> Vec<(usize, usize)> {
         let text = Rope::from_str(source);
-        indent_blocks(text.slice(..), tab_width, 0..text.len_lines())
+        indent_blocks(&mut Reader::plain(text.slice(..), tab_width), 0..text.len_lines())
             .into_iter()
             .map(|lines| (*lines.start(), *lines.end()))
             .collect()
@@ -623,9 +1310,9 @@ mod tests {
         let body = "    x\n".repeat(50);
         let source = format!("top\nf {{\n  g {{\n{body}  }}\n}}\nafter\n");
         let text = Rope::from_str(&source);
-        let window = indent_blocks(text.slice(..), 4, 20..30);
+        let window = indent_blocks(&mut Reader::plain(text.slice(..), 4), 20..30);
         assert_eq!(window, [2..=30, 1..=30]);
-        let whole = indent_blocks(text.slice(..), 4, 0..text.len_lines());
+        let whole = indent_blocks(&mut Reader::plain(text.slice(..), 4), 0..text.len_lines());
         assert_eq!(
             sorted(whole.iter().map(|l| (*l.start(), *l.end())).collect()),
             [(1, 54), (2, 53)]
@@ -635,7 +1322,10 @@ mod tests {
     #[test]
     fn depth_counts_distinct_line_ranges() {
         let text = Rope::from_str("a\n  b\n    c\n  d\ne\n");
-        let blocks = levels(vec![1..=3, 0..=4, 1..=3, 0..=4, 2..=3], text.slice(..), 4);
+        let blocks = levels(
+            vec![1..=3, 0..=4, 1..=3, 0..=4, 2..=3],
+            &mut Reader::plain(text.slice(..), 4),
+        );
         let shown: Vec<_> = blocks
             .iter()
             .map(|block| {
@@ -653,7 +1343,10 @@ mod tests {
     #[test]
     fn siblings_meeting_on_one_line_share_a_depth() {
         let text = Rope::from_str("");
-        let blocks = levels(vec![0..=6, 1..=3, 3..=5], text.slice(..), 4);
+        let blocks = levels(
+            vec![0..=6, 1..=3, 3..=5],
+            &mut Reader::plain(text.slice(..), 4),
+        );
         let depths: Vec<_> = blocks.iter().map(|block| block.depth).collect();
         assert_eq!(depths, [1, 2, 2]);
     }
@@ -661,7 +1354,10 @@ mod tests {
     #[test]
     fn the_cursor_block_is_the_innermost_and_the_opened_one_on_a_shared_line() {
         let text = Rope::from_str("");
-        let blocks = levels(vec![0..=6, 1..=3, 3..=5], text.slice(..), 4);
+        let blocks = levels(
+            vec![0..=6, 1..=3, 3..=5],
+            &mut Reader::plain(text.slice(..), 4),
+        );
         let at = |line| innermost(&blocks, line).map(|block| *block.lines.start());
         assert_eq!(at(0), Some(0));
         assert_eq!(at(1), Some(1));
@@ -670,4 +1366,411 @@ mod tests {
         assert_eq!(at(6), Some(0));
         assert_eq!(at(7), None);
     }
+
+    use std::fmt::Write as _;
+
+    use glyph_core::Edit;
+
+    type Fresh = (Vec<(usize, bool, usize)>, Vec<Vec<CodeBlock>>);
+
+    /// A document's text, tree and kept edges, edited as `Document`
+    /// edits them.
+    struct Fixture {
+        text: Rope,
+        syntax: Option<Syntax>,
+        edges: RefCell<Edges>,
+        version: u64,
+    }
+
+    impl Fixture {
+        fn new(source: &str, tree: bool) -> Self {
+            let text = Rope::from_str(source);
+            let syntax = tree.then(|| {
+                let mut syntax = Syntax::new(Grammar::Rust);
+                syntax.set_tree(
+                    glyph_syntax::parse(Grammar::Rust, &text, None)
+                        .unwrap_or_else(|| panic!("a tree")),
+                );
+                syntax
+            });
+            Self {
+                text,
+                syntax,
+                edges: RefCell::default(),
+                version: 0,
+            }
+        }
+
+        fn edges(&self) -> BlockEdges<'_> {
+            BlockEdges {
+                edges: &self.edges,
+                syntax: self.syntax.as_ref(),
+                text: &self.text,
+                tab_width: 4,
+                version: self.version,
+            }
+        }
+
+        fn kept(&self) -> usize {
+            self.edges.borrow().chunks.len()
+        }
+
+        fn touch(&self, lines: Range<usize>) {
+            for line in lines {
+                self.edges().at(line);
+            }
+        }
+
+        fn fresh(&self) -> Fresh {
+            let cache = RefCell::default();
+            let fresh = BlockEdges {
+                edges: &cache,
+                ..self.edges()
+            };
+            let len = self.text.len_lines();
+            (
+                (0..len).map(|line| fresh.at(line)).collect(),
+                (0..len)
+                    .step_by(23)
+                    .map(|start| fresh.blocks(start..start + 40))
+                    .collect(),
+            )
+        }
+
+        fn assert_fresh(&self, at: &str) {
+            let (lines, blocks) = self.fresh();
+            for (line, want) in lines.iter().enumerate() {
+                assert_eq!(self.edges().at(line), *want, "line {line}, {at}");
+            }
+            for (start, want) in (0..self.text.len_lines()).step_by(23).zip(&blocks) {
+                assert_eq!(
+                    &self.edges().blocks(start..start + 40),
+                    want,
+                    "from {start}, {at}"
+                );
+            }
+        }
+
+        fn edit(&mut self, edits: Vec<Edit>) {
+            let before = self.text.clone();
+            let changes = ChangeSet::from_edits(before.len_chars(), edits)
+                .unwrap_or_else(|err| panic!("{err}"));
+            let tree = self
+                .syntax
+                .as_ref()
+                .and_then(|syntax| syntax.tree().map(Tree::id));
+            if let Some(syntax) = &mut self.syntax {
+                syntax.edit(&glyph_syntax::input_edits(&changes, &before));
+            }
+            changes
+                .apply(&mut self.text)
+                .unwrap_or_else(|err| panic!("{err}"));
+            self.edges.get_mut().edited(
+                &before,
+                &self.text,
+                &changes,
+                self.syntax.as_ref(),
+                self.version,
+                tree,
+            );
+            self.version += 1;
+        }
+
+        fn reparse(&mut self) {
+            let Some(syntax) = &mut self.syntax else {
+                return;
+            };
+            let old = syntax.tree().cloned().unwrap_or_else(|| panic!("a tree"));
+            let new = glyph_syntax::parse(Grammar::Rust, &self.text, Some(&old))
+                .unwrap_or_else(|| panic!("a tree"));
+            let changed = glyph_syntax::changed_bytes(&old, &new);
+            syntax.set_tree(new);
+            self.edges.get_mut().reparsed(
+                syntax,
+                &self.text,
+                4,
+                self.version,
+                Some(old.id()),
+                Some(&changed),
+            );
+        }
+
+        fn line_end(&self, line: usize) -> usize {
+            self.text.line_to_char(line + 1) - 1
+        }
+    }
+
+    fn functions(count: usize) -> String {
+        let body = "    call(1, 2);\n".repeat(20);
+        let mut out = String::new();
+        for n in 0..count {
+            let _ = write!(out, "fn f{n}() {{\n{body}}}\n");
+        }
+        out
+    }
+
+    #[test]
+    fn chunks_around_an_edit_are_kept_and_the_ones_it_reads_dropped() {
+        let mut fixture = Fixture::new(&functions(14), true);
+        fixture.touch(0..300);
+        assert_eq!(fixture.kept(), 5);
+        let at = fixture.line_end(130);
+        fixture.edit(vec![Edit::insert(at, "x")]);
+        assert_eq!(fixture.kept(), 4, "the chunk of line 130 dropped");
+        fixture.assert_fresh("a char in line 130");
+        let at = fixture.text.line_to_char(64);
+        fixture.touch(0..300);
+        fixture.edit(vec![Edit::insert(at, "    call(3);\n")]);
+        assert_eq!(fixture.kept(), 4, "the chunk starting at line 64 dropped");
+        fixture.assert_fresh("a line at line 64");
+        fixture.reparse();
+        fixture.assert_fresh("the new tree");
+        let at = fixture.text.line_to_char(5);
+        fixture.edit(vec![Edit::delete(at, fixture.text.line_to_char(6))]);
+        fixture.assert_fresh("line 5 deleted");
+        fixture.reparse();
+        fixture.assert_fresh("the new tree");
+    }
+
+    #[test]
+    fn a_new_tree_drops_the_chunks_whose_blocks_it_moved() {
+        let mut fixture = Fixture::new(&functions(14), true);
+        fixture.touch(0..300);
+        let at = fixture.line_end(44);
+        fixture.edit(vec![Edit::insert(at, " {")]);
+        fixture.assert_fresh("an opening brace");
+        fixture.reparse();
+        fixture.assert_fresh("the tree of the opened block");
+        let at = fixture.text.line_to_char(200);
+        fixture.edit(vec![Edit::insert(at, "}\n")]);
+        fixture.reparse();
+        fixture.assert_fresh("the tree of the closed block");
+    }
+
+    #[test]
+    fn a_dedent_cuts_a_block_far_below() {
+        let source = format!("a:\n{}c\n", "    b\n".repeat(200));
+        let mut fixture = Fixture::new(&source, false);
+        fixture.touch(140..160);
+        let at = fixture.text.line_to_char(10);
+        fixture.edit(vec![Edit::delete(at, at + 4)]);
+        fixture.assert_fresh("line 10 dedented");
+        assert_eq!(fixture.edges().at(10), (1, true, 1));
+    }
+
+    #[test]
+    fn a_line_past_the_edit_opens_a_block() {
+        let source = format!("{}{}", "a\n".repeat(100), "    b\n".repeat(100));
+        let mut fixture = Fixture::new(&source, false);
+        fixture.touch(0..200);
+        let at = fixture.text.line_to_char(99);
+        fixture.edit(vec![Edit::insert(at, "    ")]);
+        fixture.assert_fresh("line 99 indented");
+        let at = fixture.text.line_to_char(150);
+        fixture.edit(vec![Edit::insert(at, "c\n")]);
+        fixture.assert_fresh("a line at indent zero inside the block");
+        let at = fixture.line_end(20);
+        fixture.edit(vec![Edit::insert(at, "\n        d")]);
+        fixture.assert_fresh("a deeper line under line 20");
+    }
+
+    #[test]
+    fn deeper_lines_make_the_line_above_the_edit_open_a_block() {
+        let mut fixture = Fixture::new(&"a\n".repeat(200), false);
+        fixture.touch(0..64);
+        let at = fixture.text.line_to_char(64);
+        fixture.edit(vec![Edit::insert(at, "\n    b\n")]);
+        fixture.assert_fresh("deeper lines under line 63");
+        assert_eq!(fixture.edges().at(63), (0, false, 1));
+    }
+
+    #[test]
+    fn an_edit_keeping_indents_keeps_every_chunk() {
+        let source = format!("a:\n{}c\n", "    b\n".repeat(200));
+        let mut fixture = Fixture::new(&source, false);
+        fixture.touch(0..201);
+        let kept = fixture.kept();
+        let at = fixture.line_end(100);
+        fixture.edit(vec![Edit::insert(at, "x")]);
+        assert_eq!(fixture.kept(), kept);
+        fixture.assert_fresh("a char");
+    }
+
+    #[test]
+    fn else_siblings_across_a_chunk_edge_stay_siblings() {
+        let source = format!(
+            "fn f() {{\n    if a {{\n{}    }} else {{\n{}    }}\n}}\n",
+            "        x();\n".repeat(62),
+            "        y();\n".repeat(6)
+        );
+        for tree in [true, false] {
+            let mut fixture = Fixture::new(&source, tree);
+            fixture.touch(60..70);
+            assert!(fixture.edges().at(64).1, "siblings at line 64, tree {tree}");
+            let at = fixture.line_end(66);
+            fixture.edit(vec![Edit::insert(at, "x")]);
+            fixture.reparse();
+            fixture.assert_fresh("a char below the else");
+            let at = fixture.line_end(10);
+            fixture.edit(vec![Edit::insert(at, "\n        z();")]);
+            fixture.reparse();
+            fixture.assert_fresh("a line above the else");
+            assert!(fixture.edges().at(65).1, "siblings at line 65, tree {tree}");
+        }
+    }
+
+    #[test]
+    fn several_regions_map_from_the_last() {
+        for tree in [true, false] {
+            let mut fixture = Fixture::new(&functions(14), tree);
+            fixture.touch(0..300);
+            let edits = vec![
+                Edit::insert(fixture.line_end(30), "\n    call(4);"),
+                Edit::insert(fixture.line_end(130), "x"),
+                Edit::insert(fixture.text.line_to_char(250), "    call(5);\n    call(6);\n"),
+            ];
+            fixture.edit(edits);
+            fixture.assert_fresh("three cursors");
+            fixture.reparse();
+            fixture.assert_fresh("the new tree");
+        }
+    }
+
+    #[test]
+    fn a_version_change_outside_edited_starts_over() {
+        let source = format!("a:\n{}c\n", "    b\n".repeat(200));
+        let mut fixture = Fixture::new(&source, false);
+        fixture.touch(0..201);
+        assert!(fixture.edges.borrow().holds());
+        fixture.text = Rope::from_str(&format!("a:\n{}c\n", "  b\n".repeat(150)));
+        fixture.version += 1;
+        fixture.assert_fresh("the text replaced");
+        fixture.version += 1;
+        let at = fixture.text.line_to_char(3);
+        fixture.edit(vec![Edit::insert(at, "x")]);
+        assert!(!fixture.edges.borrow().holds(), "an edit at another version");
+        fixture.assert_fresh("an edit at another version");
+    }
+
+    #[test]
+    fn chunks_read_before_the_version_is_raised_are_kept() {
+        let source = format!("a:\n{}c\n", "    b\n".repeat(200));
+        let mut fixture = Fixture::new(&source, false);
+        fixture.touch(100..110);
+        let at = fixture.line_end(105);
+        fixture.edit(vec![Edit::insert(at, "x")]);
+        fixture.version -= 1;
+        fixture.touch(100..110);
+        fixture.version += 1;
+        fixture.touch(100..110);
+        assert_eq!(fixture.kept(), 1);
+        fixture.assert_fresh("read before and after the raise");
+        fixture.version += 1;
+        fixture.touch(100..110);
+        assert!(
+            fixture.edges.borrow().sigs.is_none() || fixture.kept() == 1,
+            "a second raise without an edit starts over"
+        );
+    }
+
+    #[test]
+    fn edges_survive_a_key_through_the_editor() {
+        let text = format!("a:\n{}c\n", "    b\n".repeat(2000));
+        for path in ["/p/a.txt", "/p/a.rs"] {
+            let mut editor = Editor::new();
+            let doc = editor.open_document(Rope::from_str(&text), Some(path.into()));
+            let view = editor
+                .open_view(doc)
+                .unwrap_or_else(|err| panic!("{err}"));
+            for request in editor.take_requests() {
+                if let crate::Request::Parse {
+                    document,
+                    version,
+                    grammar,
+                    text,
+                    old,
+                } = request
+                {
+                    let tree = glyph_syntax::parse(grammar, &text, old.as_ref())
+                        .unwrap_or_else(|| panic!("a tree"));
+                    assert!(editor.parse_result(document, version, tree, None).is_ok());
+                }
+            }
+            assert!(editor.set_view_size(view, 60, 120).is_ok());
+            let at = editor.documents[&doc].rope.line_to_char(1051) - 1;
+            assert_eq!(
+                editor.set_selection(view, glyph_core::Selection::point(at)),
+                Ok(())
+            );
+            let read = |editor: &Editor| {
+                let edges = editor
+                    .block_edges(&editor.views[&view])
+                    .unwrap_or_else(|| panic!("edges"));
+                for line in 1000..1100 {
+                    edges.at(line);
+                }
+                editor.documents[&doc].block_edges.borrow().built
+            };
+            let before = read(&editor);
+            let len = editor.documents[&doc].rope.len_chars();
+            let changes = ChangeSet::from_edits(len, [Edit::insert(at, "x")])
+                .unwrap_or_else(|err| panic!("{err}"));
+            assert!(
+                editor
+                    .apply(
+                        view,
+                        &glyph_core::Transaction::new(changes),
+                        std::time::Instant::now()
+                    )
+                    .is_ok()
+            );
+            assert!(
+                read(&editor) <= before + 1,
+                "{path}: the key and its scroll rebuild the edited chunk at most"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_break_joined_across_a_region_counts_its_line() {
+        let before = Rope::from_str("a\rX\nb");
+        let after = Rope::from_str("a\r\nb");
+        let region = Region {
+            from: 2,
+            to: 3,
+            text: String::new(),
+        };
+        assert_eq!(
+            Lines::of(&region, &before, &after),
+            Some(Lines {
+                start: 0,
+                old_end: 1,
+                new_end: 0
+            })
+        );
+    }
+
+    #[test]
+    fn a_signature_splice_across_a_leaf_boundary() {
+        let mut sigs = Sigs::new(3000);
+        let mut want: Vec<u32> = (0..3000).collect();
+        for (line, &packed) in want.iter().enumerate() {
+            sigs.set(line, packed);
+        }
+        let mut check = |sigs: &mut Sigs, lines: RangeInclusive<usize>, new: Vec<u32>| {
+            assert!(sigs.splice(lines.clone(), &new));
+            want.splice(lines, new);
+            assert_eq!(sigs.len(), want.len());
+            let all: Vec<u32> = (0..sigs.len()).filter_map(|line| sigs.get(line)).collect();
+            assert_eq!(all, want);
+            assert!(sigs.leaves.iter().all(|leaf| leaf.len() <= SIG_LEAF));
+        };
+        check(&mut sigs, 1020..=1030, vec![7, 8, 9]);
+        check(&mut sigs, 1000..=1000, (0..2500).collect());
+        check(&mut sigs, 10..=4000, vec![1]);
+        check(&mut sigs, 0..=0, vec![5]);
+        assert!(!sigs.splice(0..=sigs.len(), &[]));
+        assert!(sigs.leaves.len() <= 2);
+    }
 }
+

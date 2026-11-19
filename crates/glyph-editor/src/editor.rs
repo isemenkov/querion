@@ -207,8 +207,6 @@ pub struct Editor {
     /// Cells between tab stops.
     pub(crate) tab_width: usize,
     pub(crate) blocked: RefCell<HashMap<ViewId, crate::code_block::Blocked>>,
-    /// The block edges last looked up for a view's gaps.
-    pub(crate) block_edges: RefCell<Option<crate::code_block::Edges>>,
     /// How the binary's fonts measure text, raised in generation on
     /// every new one.
     pub(crate) measure: Option<(Measure, u64)>,
@@ -308,7 +306,6 @@ impl Editor {
             code_blocks: true,
             tab_width: 4,
             blocked: RefCell::new(HashMap::new()),
-            block_edges: RefCell::new(None),
             measure: None,
             dashboard_on_last_close: true,
             last_motion: None,
@@ -699,7 +696,6 @@ impl Editor {
     pub(crate) fn forget_view_caches(&mut self) {
         self.highlighted.get_mut().clear();
         self.blocked.get_mut().clear();
-        *self.block_edges.get_mut() = None;
         self.offered = None;
     }
 
@@ -1022,7 +1018,16 @@ impl Editor {
         let Some(syntax) = doc.syntax.as_mut() else {
             return Err(tree);
         };
+        let before = syntax.tree().map(Tree::id);
         let replaced = syntax.set_tree(tree);
+        doc.block_edges.get_mut().reparsed(
+            syntax,
+            &doc.rope,
+            self.tab_width,
+            doc.version,
+            before,
+            changed.as_deref(),
+        );
         let line_spans = doc.line_spans.get_mut();
         match changed {
             Some(changed) => line_spans.drop_bytes(&doc.rope, &changed),

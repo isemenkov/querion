@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.7] - 2026-11-19 (untagged)
+
+### Fixed
+
+- Typing with code blocks on is fast again: each document keeps where
+  its blocks start and end across edits, finding again only the part
+  an edit or a new parse can change, and text without a grammar keeps
+  each line's indent, so the frame after a key no longer rescans the
+  screen's lines. What is drawn stays the same.
+
 ## [0.11.6] - 2026-11-19 (untagged)
 
 ### Fixed

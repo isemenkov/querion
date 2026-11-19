@@ -1,10 +1,11 @@
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Instant;
 
-use glyph_core::Selection;
+use glyph_core::{ChangeSet, Edit, Rope, Selection, Transaction};
 use glyph_editor::{
-    Block, BlockSource, CodeBlock, CodeBlocks, Editor, MAX_GAP, Measure, Mode, ROW_UNITS, Top,
-    VirtualRow, cursor_position,
+    Block, BlockSource, CodeBlock, CodeBlocks, Editor, MAX_GAP, Measure, Mode, ROW_UNITS, Request,
+    Top, VirtualRow, cursor_position,
 };
 use proptest::prelude::*;
 
@@ -398,5 +399,273 @@ proptest! {
         if top != layout.first() {
             prop_assert!(layout.backward(row, off) >= top);
         }
+    }
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        usize::try_from(self.next() % (n.max(1) as u64)).unwrap_or(0)
+    }
+}
+
+/// About `lines` lines of braces, `end` and colon blocks up to four
+/// deep, with blank lines and `} else {` among them, often back at the
+/// top.
+fn program(rng: &mut Rng, lines: usize) -> String {
+    let mut out = String::new();
+    let mut open: Vec<&str> = Vec::new();
+    for _ in 0..lines {
+        let pad = "    ".repeat(open.len());
+        let roll = rng.below(20);
+        if roll < 4 && open.len() < 4 {
+            let (head, close) = [
+                ("fn f() {", "}"),
+                ("do", "end"),
+                ("block:", ""),
+                ("if a {", "}"),
+            ][rng.below(4)];
+            let _ = writeln!(out, "{pad}{head}");
+            open.push(close);
+        } else if roll < 9 && !open.is_empty() {
+            let close = open.pop().unwrap_or_default();
+            let pad = "    ".repeat(open.len());
+            if close == "}" && rng.below(3) == 0 {
+                let _ = writeln!(out, "{pad}}} else {{");
+                open.push("}");
+            } else if !close.is_empty() {
+                let _ = writeln!(out, "{pad}{close}");
+            }
+        } else if roll < 10 {
+            out.push('\n');
+        } else {
+            let _ = writeln!(out, "{pad}call(1, 2);");
+        }
+    }
+    while let Some(close) = open.pop() {
+        if !close.is_empty() {
+            let _ = writeln!(out, "{}{close}", "    ".repeat(open.len()));
+        }
+    }
+    out
+}
+
+fn paste(rng: &mut Rng) -> String {
+    (0..10)
+        .map(|_| {
+            let pad = " ".repeat(rng.below(5) * 2);
+            match rng.below(4) {
+                0 => format!("{pad}if b {{\n"),
+                1 => format!("{pad}}}\n"),
+                2 => "\n".to_owned(),
+                _ => format!("{pad}call(3);\n"),
+            }
+        })
+        .collect()
+}
+
+/// A char, a backspace, a line break, a paste, a whole line deleted,
+/// an indent added or taken, a `}` line or ` {` on one line.
+fn random_edit(rng: &mut Rng, text: &Rope, line: usize) -> Edit {
+    let start = text.line_to_char(line);
+    let body = text.line(line).chars().take_while(|&c| c != '\n').count();
+    let end = start + body;
+    let next = (end + 1).min(text.len_chars());
+    match rng.below(10) {
+        0 => Edit::insert(end, "x"),
+        1 if body > 0 => Edit::delete(end - 1, end),
+        2 => Edit::insert(end, "\n"),
+        3 => Edit::insert(start, paste(rng)),
+        4 if next > start => Edit::delete(start, next),
+        5 => Edit::insert(start, "  "),
+        6 if body > 0 && text.char(start) == ' ' => Edit::delete(start, start + 1),
+        7 => Edit::insert(start, "}\n"),
+        8 => Edit::insert(end, " {"),
+        _ => Edit::insert(end, ";"),
+    }
+}
+
+/// One edit at a random line, or one at each of two to four lines for
+/// several cursors.
+fn random_edits(rng: &mut Rng, text: &Rope) -> Vec<Edit> {
+    let count = if rng.below(4) == 0 { 2 + rng.below(3) } else { 1 };
+    let mut lines: Vec<usize> = (0..count).map(|_| rng.below(text.len_lines())).collect();
+    lines.sort_unstable();
+    lines.dedup();
+    lines
+        .into_iter()
+        .map(|line| random_edit(rng, text, line))
+        .collect()
+}
+
+fn walk_editor(text: &str, path: &str) -> Editor {
+    let mut editor = file_editor(Mode::Normal, "#[|]#", "/p/scratch.txt");
+    let scratch = editor.focused_view().document();
+    let document = editor.open_document(Rope::from_str(text), Some(path.into()));
+    editor
+        .open_view(document)
+        .unwrap_or_else(|err| panic!("{err}"));
+    editor
+        .close_document(scratch)
+        .unwrap_or_else(|err| panic!("{err}"));
+    parse_trees(&mut editor);
+    editor
+}
+
+fn apply(editor: &mut Editor, edits: &[Edit]) {
+    let view = editor.focused();
+    let len = editor.focused_document().text().len_chars();
+    let changes =
+        ChangeSet::from_edits(len, edits.iter().cloned()).unwrap_or_else(|err| panic!("{err}"));
+    editor
+        .apply(view, &Transaction::new(changes), Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+}
+
+/// Gives the editor the tree of the last parse it asked for.
+fn parse_last(editor: &mut Editor) {
+    let asked = editor.take_requests().into_iter().rev().find_map(|request| match request {
+        Request::Parse {
+            document,
+            version,
+            grammar,
+            text,
+            old,
+        } => Some((document, version, grammar, text, old)),
+        _ => None,
+    });
+    let Some((document, version, grammar, text, old)) = asked else {
+        return;
+    };
+    let tree =
+        glyph_syntax::parse(grammar, &text, old.as_ref()).unwrap_or_else(|| panic!("no tree"));
+    let changed = old
+        .as_ref()
+        .map(|old| glyph_syntax::changed_bytes(old, &tree));
+    assert!(
+        editor
+            .parse_result(document, version, tree, changed)
+            .is_ok()
+    );
+}
+
+type Answers = (Vec<(usize, usize, usize)>, Vec<CodeBlocks>);
+
+/// Every line's gap and the blocks of windows over the document.
+fn answers(editor: &Editor) -> Answers {
+    let lines = editor.focused_document().text().len_lines();
+    let windows = (0..lines)
+        .step_by(29)
+        .map(|start| editor.code_blocks(editor.focused(), start..start + 50))
+        .collect();
+    (gaps(editor, lines), windows)
+}
+
+/// What the screen around `line` and a screen far from it read.
+fn touch(editor: &Editor, line: usize, far: usize) {
+    let layout = editor
+        .view_rows(editor.focused())
+        .unwrap_or_else(|err| panic!("{err}"));
+    let len = editor.focused_document().text().len_lines();
+    for at in (line.saturating_sub(50)..line + 50).chain(far..far + 50) {
+        let _ = layout.gap(Top::line(at.min(len - 1)));
+    }
+    let _ = editor.code_blocks(editor.focused(), line.saturating_sub(50)..line + 50);
+}
+
+/// The editor's answers equal those of an editor given the same edits
+/// and trees with its kept edges dropped before each look.
+fn assert_fresh(kept: &Editor, fresh: &mut Editor, at: &str) {
+    fresh.set_code_blocks(false);
+    fresh.set_code_blocks(true);
+    let (gaps, windows) = answers(kept);
+    let (fresh_gaps, fresh_windows) = answers(fresh);
+    for (line, (got, want)) in gaps.iter().zip(&fresh_gaps).enumerate() {
+        assert_eq!(got, want, "gap of line {line}, {at}");
+    }
+    for (n, (got, want)) in windows.iter().zip(&fresh_windows).enumerate() {
+        assert_eq!(got, want, "window {n}, {at}");
+    }
+}
+
+fn edge_walk(path: &str, seed: u64) {
+    let mut rng = Rng(seed);
+    let text = program(&mut rng, 300);
+    let mut kept = walk_editor(&text, path);
+    let mut fresh = walk_editor(&text, path);
+    touch(&kept, 150, 0);
+    let mut pending = 0;
+    for step in 0..100 {
+        let edits = random_edits(&mut rng, kept.focused_document().text());
+        apply(&mut kept, &edits);
+        apply(&mut fresh, &edits);
+        let len = kept.focused_document().text().len_lines();
+        let line = kept
+            .focused_document()
+            .text()
+            .char_to_line(edits[0].from.min(kept.focused_document().text().len_chars()));
+        touch(&kept, line, rng.below(len));
+        assert_fresh(&kept, &mut fresh, &format!("{path} seed {seed} after edit {step} {edits:?}"));
+        pending += 1;
+        if pending >= 3 || rng.below(2) == 0 {
+            pending = 0;
+            parse_last(&mut kept);
+            parse_last(&mut fresh);
+            assert_fresh(&kept, &mut fresh, &format!("{path} after parse {step}"));
+        } else {
+            let _ = kept.take_requests();
+            let _ = fresh.take_requests();
+        }
+    }
+}
+
+#[test]
+fn kept_edges_match_fresh_ones_with_a_tree() {
+    for seed in 1u64..=3 {
+        edge_walk("/p/a.rs", seed.wrapping_mul(0x2545_F491_4F6C_DD1D));
+    }
+}
+
+#[test]
+fn kept_edges_match_fresh_ones_by_indentation() {
+    for seed in 1u64..=3 {
+        edge_walk("/p/a.txt", seed.wrapping_mul(0x2545_F491_4F6C_DD1D));
+    }
+}
+
+#[test]
+fn a_reload_maps_the_edges_through_its_changes() {
+    let mut rng = Rng(7);
+    let text = program(&mut rng, 300);
+    for path in ["/p/a.rs", "/p/a.txt"] {
+        let mut kept = walk_editor(&text, path);
+        let mut fresh = walk_editor(&text, path);
+        touch(&kept, 150, 0);
+        let other = program(&mut rng, 280);
+        for editor in [&mut kept, &mut fresh] {
+            let document = editor.focused_view().document();
+            let doc = editor.focused_document();
+            let (len, version) = (doc.text().len_chars(), doc.version());
+            let half = other.len() / 2;
+            let changes =
+                ChangeSet::from_edits(len, [Edit::replace(len / 2, len, &other[half..])])
+                    .unwrap_or_else(|err| panic!("{err}"));
+            let mut new = doc.text().clone();
+            changes
+                .apply(&mut new)
+                .unwrap_or_else(|err| panic!("{err}"));
+            let file = glyph_editor::FileText::new(new);
+            assert_eq!(editor.reload(document, version, &changes, &file), Ok(true));
+            parse_last(editor);
+        }
+        assert_fresh(&kept, &mut fresh, &format!("{path} reloaded"));
     }
 }

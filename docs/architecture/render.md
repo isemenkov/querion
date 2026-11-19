@@ -899,6 +899,11 @@ Change [029](../plans/changes/029-profiling.md) (S35).
   [163](../plans/changes/163-code-block-edges-across-edits.md) and
   [164](../plans/changes/164-code-block-fill-research.md), `prepare`
   [165](../plans/changes/165-text-prepare-research.md).
+  Since change [168](../plans/changes/168-code-block-edges-kept.md)
+  documents keep their code block edges across edits: in the dev
+  image `typing full_4k type_char`'s key went from 195 to 93 µs and
+  its frame from 627 to 415 µs, `frames code_blocks_key_4k true`
+  from 526–532 to 404–427 µs (off 200–243 µs).
 
 ## Platform integration
 

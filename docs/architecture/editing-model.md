@@ -190,10 +190,29 @@ commands. It builds on `glyph-core` for text and transactions,
   units, so a boundary holds three units at most; `gap` returns
   `(ends, between, starts)`. The first row on
   screen does not show its own gap, so one row always fits. The block
-  edges come from the same blocks `Editor::code_blocks` draws, looked
-  up 64 lines at a time and kept per text version and tree (eight
-  chunks at most); with a grammar `code_blocks` reads its blocks from
-  the same chunks. `units`, `units_between`, `forward_units`,
+  edges come from the same blocks `Editor::code_blocks` draws, found
+  64 lines at a time (eight chunks at most) and, since change
+  [168](../plans/changes/168-code-block-edges-kept.md), kept per
+  document across edits (`Document::block_edges`, keyed by grammar
+  and tab width). Each edit maps the chunks through it, region by
+  region from the last (over 16 regions drop them all): with a tree,
+  a chunk reading an edited line (or the one above its own) or with a
+  block starting or ending on one is dropped, the ones after move.
+  Without one, an edit keeping its lines' indents and closings keeps
+  every chunk; otherwise the chunks reading the lines from the last
+  non-blank one above the edit through it, or holding a block the
+  edit can reach, are dropped, and all of them when the edit can open
+  or close a block past them. A new tree drops the chunks its changed
+  ranges meet and those holding a block whose ends differ over those
+  ranges, old against new, as tree-sitter's changed ranges can miss a
+  block whose end moved; changed ranges over 512 lines drop all. A
+  version change outside an edit (the git log's text) starts over.
+  Documents blocked by indentation also keep each line's indent and
+  closing (4 bytes a line, in leaves of up to 1024 lines, measured on
+  first read and spliced on each edit), read by the chunks and by the
+  window scan of `code_blocks`; turning code blocks off or changing
+  the tab width drops all of it. With a grammar `code_blocks` reads
+  its blocks from the same chunks. `units`, `units_between`, `forward_units`,
   `backward_units` and `fitting` walk by units; scrolling to the
   cursor, the scroll-off band, `goto_window_*`, `set_blocks` and the
   label jump count a view's `height × 4` units, the scroll-off and
