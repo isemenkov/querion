@@ -177,3 +177,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [146](plans/changes/146-code-block-style.md) | Code blocks full width with inner padding and rounded corners (corner quads), distinct default tints, 2 px dashed cursor rule | done | 0.8.3 (untagged) |
 | [147](plans/changes/147-code-block-vertical-padding.md) | Code blocks get vertical padding: quarter-row gaps where boxes start and end, view rows with heights through drawing, scrolling and hit tests | done | 0.8.4 (untagged) |
 | [148](plans/changes/148-dark-theme.md) | Built-in `dark` theme from the JetBrains New UI Dark scheme (`#1e1f22`) replaces `catppuccin-mocha` as the only built-in and the default (breaking) | done | 0.9.0 (untagged) |
+| [151](plans/changes/151-trash-jiff.md) | `trash` 5.4.0 with `jiff` instead of the unmaintained `chrono` (RUSTSEC-2026-0543), unblocking `cargo deny` | done | 0.9.1 (untagged) |

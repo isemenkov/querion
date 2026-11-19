@@ -4,6 +4,13 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-11-19 (untagged)
+
+### Security
+
+- `trash` 5.4.0 writes the trash's deletion date with `jiff`, dropping
+  the unmaintained `chrono` (RUSTSEC-2026-0543).
+
 ## [0.9.0] - 2026-11-19 (untagged)
 
 ### Changed
