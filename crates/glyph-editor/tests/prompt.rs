@@ -365,32 +365,32 @@ fn tab_without_a_match_does_nothing() {
 fn tab_after_theme_completes_theme_names() {
     let mut editor = scratch("#[a|]#");
     editor.set_theme_names(vec![
-        "catppuccin-latte".to_owned(),
-        "catppuccin-mocha".to_owned(),
-        "nord".to_owned(),
+        "solar-dark".to_owned(),
+        "solar-light".to_owned(),
+        "tokyo".to_owned(),
     ]);
     colon(&mut editor);
-    type_text(&mut editor, "theme  ca");
+    type_text(&mut editor, "theme  so");
     key(&mut editor, "tab");
-    assert_eq!(input(&editor), ("theme  catppuccin-".to_owned(), 18));
+    assert_eq!(input(&editor), ("theme  solar-".to_owned(), 13));
     key(&mut editor, "tab");
-    assert_eq!(input(&editor).0, "theme  catppuccin-latte");
+    assert_eq!(input(&editor).0, "theme  solar-dark");
     key(&mut editor, "tab");
-    assert_eq!(input(&editor).0, "theme  catppuccin-mocha");
+    assert_eq!(input(&editor).0, "theme  solar-light");
     key(&mut editor, "S-tab");
-    assert_eq!(input(&editor).0, "theme  catppuccin-latte");
+    assert_eq!(input(&editor).0, "theme  solar-dark");
     key(&mut editor, "C-u");
     type_text(&mut editor, "theme ");
     key(&mut editor, "tab");
-    assert_eq!(input(&editor).0, "theme catppuccin-latte");
+    assert_eq!(input(&editor).0, "theme solar-dark");
     key(&mut editor, "C-u");
     type_text(&mut editor, "theme x");
     key(&mut editor, "tab");
     assert_eq!(input(&editor).0, "theme x");
     key(&mut editor, "C-u");
-    type_text(&mut editor, "theme nord x");
+    type_text(&mut editor, "theme tokyo x");
     key(&mut editor, "tab");
-    assert_eq!(input(&editor).0, "theme nord x");
+    assert_eq!(input(&editor).0, "theme tokyo x");
     key(&mut editor, "C-u");
     type_text(&mut editor, "write n");
     key(&mut editor, "tab");
@@ -400,9 +400,9 @@ fn tab_after_theme_completes_theme_names() {
 #[test]
 fn theme_and_config_reload_ask_the_binary() {
     let mut editor = scratch("#[a|]#");
-    editor.set_theme_name("catppuccin-mocha");
+    editor.set_theme_name("dark");
     assert_eq!(line(&mut editor, "theme"), Ok(()));
-    assert_eq!(editor.message(), Some("theme catppuccin-mocha"));
+    assert_eq!(editor.message(), Some("theme dark"));
     assert_eq!(taken(&mut editor), []);
     assert_eq!(line(&mut editor, "theme nord"), Ok(()));
     assert_eq!(

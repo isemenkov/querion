@@ -61,7 +61,7 @@ error.
 | `picker-preview` | `true`, `false`; whether pickers show the selected row's [preview](editing-model.md#pickers) beside the list when the box has 80 cells for it; `A-p` toggles it for the run (change [081](../plans/changes/081-picker-foundation.md)) | `true` |
 | `picker-hints` | `true`, `false`; whether pickers list their keys in a row at the bottom of the box ([ui.md](ui.md#picker)) (change 081) | `true` |
 | `icons` | `true`, `false`; `true` draws the UI's marks as Nerd Font icons from the bundled icon face: diagnostic signs, the modified and read-only marks, completion kinds, recent projects ([ui.md](ui.md#icons), change [075](../plans/changes/075-nerd-font-icons.md)); `false` keeps the text marks (`●`, `[+]`, `[RO]`, two-letter kinds) | `true` |
-| `theme` | name of a [theme](#themes) without `.toml` (change [032](../plans/changes/032-tree-sitter-highlighting.md)) | `catppuccin-mocha` |
+| `theme` | name of a [theme](#themes) without `.toml` (change [032](../plans/changes/032-tree-sitter-highlighting.md)) | `dark` (change [148](../plans/changes/148-dark-theme.md)) |
 | `[colors]` | table of the color keys in [Colors](#colors); each is optional, over the theme's `[ui]` | the theme's |
 | `[panels]` | table of the [panel keys](#panels); each is optional (change [080](../plans/changes/080-panels.md)) | as listed there |
 | `[experimental]` | table of [experiment](#experimental-features) name to `true` / `false` (change [043](../plans/changes/043-experimental-features.md)) | every one off |
@@ -190,66 +190,67 @@ either case; alpha `ff` when left out). Anything else is an error:
 `config.toml:4: colors.cursor: "#12345" is not a color, use #rrggbb or
 #rrggbbaa`. Unset keys keep the default, unknown keys are errors.
 
-| Key | Draws | Default (Mocha) |
+| Key | Draws | Default (Dark) |
 |---|---|---|
-| `background` | editor background | base `#1e1e2e` |
-| `foreground` | text | text `#cdd6f4` |
-| `current-line` | line under the primary cursor | surface0 `#313244` |
-| `selection` | selected text | overlay2 at 25 % `#9399b240` |
-| `search-hit` | every match of the last search, under the selections (change [031](../plans/changes/031-search-and-replace.md)) | yellow at 20 % `#f9e2af33` |
-| `cursor` | primary cursor (block and bar) | surface2 `#585b70` |
-| `secondary-cursor` | other cursors | surface1 `#45475a` |
-| `status-background` | status bar | mantle `#181825` |
-| `status-foreground` | status bar text | subtext1 `#bac2de` |
-| `status-inactive-foreground` | status line text of a view without focus (change [039](../plans/changes/039-splits.md)) | overlay1 `#7f849c` |
-| `separator` | the 1 px line between side-by-side views (change 039) | surface0 `#313244` |
-| `error` | error diagnostics: underline, gutter sign (change [034](../plans/changes/034-lsp-foundation.md)) | red `#f38ba8` |
-| `warning` | warning diagnostics | yellow `#f9e2af` |
-| `info` | information diagnostics, and unknown severities | sky `#89dceb` |
-| `hint` | hint diagnostics | teal `#94e2d5` |
-| `picker-background` | the picker's box (change [037](../plans/changes/037-fuzzy-picker.md)) | mantle `#181825` |
-| `picker-match` | chars of a picker row the query matched | blue `#89b4fa` |
-| `gutter-background` | the [gutter](ui.md#gutter) of every view, the git log's graph included (change [145](../plans/changes/145-gutter-style.md)) | mantle `#181825` |
-| `line-number` | gutter line numbers (change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)) | overlay0 `#6c7086` (change [145](../plans/changes/145-gutter-style.md)) |
-| `line-number-current` | the focused view's primary cursor line number; the bar under the focused tab | lavender `#b4befe` |
-| `mark` | mark letters in the gutter's sign cell | mauve `#cba6f7` |
-| `scrollbar` | scrollbar thumb of a view without focus | overlay0 at 40 % `#6c708666` |
-| `scrollbar-focused` | scrollbar thumb of the focused view | overlay2 at 60 % `#9399b299` |
-| `scrollbar-hit` | search hit ticks on the scrollbar (diagnostic ticks take their severity's color) | yellow `#f9e2af` |
-| `popup-background` | the box of the hover popup, the completion menu and its documentation, signature help (change [050](../plans/changes/050-lsp-popups.md)) | mantle `#181825` |
-| `popup-border` | the 1 px line around a popup's box | surface1 `#45475a` |
-| `markup-heading` | headings in hover text and documentation | blue `#89b4fa` |
-| `markup-code` | code in hover text and documentation (highlighted fences take the syntax colors) | peach `#fab387` |
-| `markup-link` | links in hover text and documentation | sapphire `#74c7ec` |
-| `signature-active` | the active parameter in signature help | yellow `#f9e2af` |
-| `explorer-dir` | directory names and `▸` in the file explorer (change [073](../plans/changes/073-file-explorer.md)) | lavender `#b4befe` |
-| `explorer-error` | a file explorer row whose typed name cannot be used (change [074](../plans/changes/074-file-operations.md)) | red `#f38ba8` |
-| `panel-background` | the rows of a panel in a dock, and the active tab of its header (change [080](../plans/changes/080-panels.md)) | mantle `#181825` |
-| `git-lane-1` … `git-lane-8` | the git log graph's branch colors by color index, `git-lane-1` for `HEAD`'s branch (change [059](../plans/changes/059-git-log-view.md)) | blue `#89b4fa`, peach `#fab387`, green `#a6e3a1`, mauve `#cba6f7`, yellow `#f9e2af`, teal `#94e2d5`, red `#f38ba8`, pink `#f5c2e7` |
-| `git-head` | the badge of the branch `HEAD` points to in the git log | green `#a6e3a1` |
-| `git-branch` | a local branch's badge in the git log | blue `#89b4fa` |
-| `git-remote` | a remote branch's badge in the git log | mauve `#cba6f7` |
-| `git-tag` | a tag's badge in the git log | yellow `#f9e2af` |
-| `diff-added` | added lines in the gutter's diff column and on the scrollbar (change [061](../plans/changes/061-diff-signs.md)) | green `#a6e3a1` |
-| `diff-changed` | changed lines in the diff column and on the scrollbar | blue `#89b4fa` |
-| `diff-deleted` | deleted lines' boundary in the diff column and on the scrollbar | red `#f38ba8` |
-| `diff-added-background` | the lines of added and changed hunks with the inline changes shown (change [065](../plans/changes/065-inline-changes.md)) | green `#a6e3a11f` (12 %) |
-| `diff-added-word` | changed words on those lines | green `#a6e3a14d` (30 %) |
-| `diff-deleted-background` | the old rows above a change with the inline changes shown | red `#f38ba826` (15 %) |
-| `diff-deleted-word` | changed words on the old rows | red `#f38ba859` (35 %) |
-| `conflict` | merge conflict bars in the diff column, scrollbar ticks, side badges and the operation in the status line (change [071](../plans/changes/071-git-conflicts.md)) | peach `#fab387` |
-| `conflict-ours-background` | a conflict's `ours` lines | blue `#89b4fa1f` (12 %) |
-| `conflict-theirs-background` | a conflict's `theirs` lines | mauve `#cba6f71f` (12 %) |
-| `conflict-base-background` | a conflict's base lines (diff3) | overlay 2 `#9399b21a` (10 %) |
-| `code-block-1` … `code-block-4` | the tint of a code block by depth, cycling after the fourth (change [132](../plans/changes/132-code-blocks.md)); cool and warm, strong and light alternate so neighbouring depths stand apart (change [146](../plans/changes/146-code-block-style.md)) | blue `#89b4fa24` (14 %), yellow `#f9e2af17` (9 %), mauve `#cba6f724` (14 %), teal `#94e2d517` (9 %) |
-| `code-block-scope` | the dashed 2 px rule beside the cursor's block in the focused view | overlay1 `#7f849c` |
-| `jump-label` | a [label jump](editing-model.md#label-jump)'s label text (change [126](../plans/changes/126-label-jump.md)) | crust `#11111b` |
-| `jump-label-background` | the cell under a label | peach `#fab387` |
-| `jump-label-preview` | a label shown before the second character, with no cell under it | overlay 2 `#9399b2` |
-| `jump-target` | the background of each pair a label jump marks | peach `#fab38733` (20 %) |
+| `background` | editor background | `#1e1f22` |
+| `foreground` | text | `#bcbec4` |
+| `current-line` | line under the primary cursor | `#26282e` |
+| `selection` | selected text | `#214283` |
+| `search-hit` | every match of the last search, under the selections (change [031](../plans/changes/031-search-and-replace.md)) | `#114957` |
+| `cursor` | primary cursor (block and bar) | `#5a5d63` |
+| `secondary-cursor` | other cursors | `#43454a` |
+| `status-background` | status bar | `#2b2d30` |
+| `status-foreground` | status bar text | `#9da0a8` |
+| `status-inactive-foreground` | status line text of a view without focus (change [039](../plans/changes/039-splits.md)) | `#6f737a` |
+| `separator` | the 1 px line between side-by-side views (change 039) | `#393b40` |
+| `error` | error diagnostics: underline, gutter sign (change [034](../plans/changes/034-lsp-foundation.md)) | `#f75464` |
+| `warning` | warning diagnostics | `#f2c55c` |
+| `info` | information diagnostics, and unknown severities | `#56a8f5` |
+| `hint` | hint diagnostics | `#868a91` |
+| `picker-background` | the picker's box (change [037](../plans/changes/037-fuzzy-picker.md)) | `#2b2d30` |
+| `picker-match` | chars of a picker row the query matched | `#548af7` |
+| `gutter-background` | the [gutter](ui.md#gutter) of every view, the git log's graph included (change [145](../plans/changes/145-gutter-style.md)) | `#1e1f22` |
+| `line-number` | gutter line numbers (change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)) | `#4b5059` |
+| `line-number-current` | the focused view's primary cursor line number; the bar under the focused tab | `#a1a3ab` |
+| `mark` | mark letters in the gutter's sign cell | `#b189f5` |
+| `scrollbar` | scrollbar thumb of a view without focus | `#ffffff26` (15 %) |
+| `scrollbar-focused` | scrollbar thumb of the focused view | `#ffffff4d` (30 %) |
+| `scrollbar-hit` | search hit ticks on the scrollbar (diagnostic ticks take their severity's color) | `#72d6d6` |
+| `popup-background` | the box of the hover popup, the completion menu and its documentation, signature help (change [050](../plans/changes/050-lsp-popups.md)) | `#2b2d30` |
+| `popup-border` | the 1 px line around a popup's box | `#43454a` |
+| `markup-heading` | headings in hover text and documentation | `#cf8e6d` |
+| `markup-code` | code in hover text and documentation (highlighted fences take the syntax colors) | `#d5b778` |
+| `markup-link` | links in hover text and documentation | `#548af7` |
+| `signature-active` | the active parameter in signature help | `#83acfc` |
+| `explorer-dir` | directory names and `▸` in the file explorer (change [073](../plans/changes/073-file-explorer.md)) | `#dfe1e5` |
+| `explorer-error` | a file explorer row whose typed name cannot be used (change [074](../plans/changes/074-file-operations.md)) | `#f75464` |
+| `panel-background` | the rows of a panel in a dock, and the active tab of its header (change [080](../plans/changes/080-panels.md)) | `#2b2d30` |
+| `git-lane-1` … `git-lane-8` | the git log graph's branch colors by color index, `git-lane-1` for `HEAD`'s branch (change [059](../plans/changes/059-git-log-view.md)) | `#548af7`, `#cf8e6d`, `#73bd79`, `#c77dbb`, `#f2c55c`, `#2aacb8`, `#f75464`, `#fa7db1` |
+| `git-head` | the badge of the branch `HEAD` points to in the git log | `#73bd79` |
+| `git-branch` | a local branch's badge in the git log | `#548af7` |
+| `git-remote` | a remote branch's badge in the git log | `#c77dbb` |
+| `git-tag` | a tag's badge in the git log | `#f2c55c` |
+| `diff-added` | added lines in the gutter's diff column and on the scrollbar (change [061](../plans/changes/061-diff-signs.md)) | `#549159` |
+| `diff-changed` | changed lines in the diff column and on the scrollbar | `#375fad` |
+| `diff-deleted` | deleted lines' boundary in the diff column and on the scrollbar | `#f75464` |
+| `diff-added-background` | the lines of added and changed hunks with the inline changes shown (change [065](../plans/changes/065-inline-changes.md)) | `#5491592e` (18 %) |
+| `diff-added-word` | changed words on those lines | `#54915966` (40 %) |
+| `diff-deleted-background` | the old rows above a change with the inline changes shown | `#f754641f` (12 %) |
+| `diff-deleted-word` | changed words on the old rows | `#f754644d` (30 %) |
+| `conflict` | merge conflict bars in the diff column, scrollbar ticks, side badges and the operation in the status line (change [071](../plans/changes/071-git-conflicts.md)) | `#de6a66` |
+| `conflict-ours-background` | a conflict's `ours` lines | `#548af71f` (12 %) |
+| `conflict-theirs-background` | a conflict's `theirs` lines | `#c77dbb1f` (12 %) |
+| `conflict-base-background` | a conflict's base lines (diff3) | `#868a911a` (10 %) |
+| `code-block-1` … `code-block-4` | the tint of a code block by depth, cycling after the fourth (change [132](../plans/changes/132-code-blocks.md)); cool and warm, strong and light alternate so neighbouring depths stand apart (change [146](../plans/changes/146-code-block-style.md)) | `#548af724` (14 %), `#f2c55c14` (8 %), `#c77dbb24` (14 %), `#2aacb814` (8 %) |
+| `code-block-scope` | the dashed 2 px rule beside the cursor's block in the focused view | `#6f737a` |
+| `jump-label` | a [label jump](editing-model.md#label-jump)'s label text (change [126](../plans/changes/126-label-jump.md)) | `#1e1f22` |
+| `jump-label-background` | the cell under a label | `#cf8e6d` |
+| `jump-label-preview` | a label shown before the second character, with no cell under it | `#868a91` |
+| `jump-target` | the background of each pair a label jump marks | `#cf8e6d33` (20 %) |
 
 The cursor colors are dark surfaces, not an accent, because the block
-is drawn under the character in `foreground`. `glyph_config::Color`
+is drawn under the character in `foreground`. The defaults are the
+built-in `dark` theme's ([Themes](#themes)). `glyph_config::Color`
 holds the four bytes so `glyph-config` stays free of `glyph-render`;
 the binary converts them. Since change
 [032](../plans/changes/032-tree-sitter-highlighting.md) the theme sets
@@ -260,17 +261,23 @@ configs written before keep their meaning.
 
 `themes/<name>.toml` in the config dir, `<name>` from the `theme` key.
 A user file wins over the built-in theme of the same name; the only
-built-in theme is `catppuccin-mocha`
-(`crates/glyph-config/themes/catppuccin-mocha.toml`, colors from the
-Catppuccin style guide, MIT).
+built-in theme is `dark` (`crates/glyph-config/themes/dark.toml`,
+change [148](../plans/changes/148-dark-theme.md)), converted by hand
+from the JetBrains New UI Dark editor scheme on `#1e1f22`. Glyph keys
+the scheme has no attribute for take colors from its own palette:
+flat greys for surfaces, its accents for marks, low-alpha tints of
+those accents for backgrounds. Captures the scheme draws in the text
+color (types, modules, operators, punctuation, parameters) have no
+`[syntax]` key. Before 0.9.0 the built-in theme was
+`catppuccin-mocha`; a copy of it in `themes/` brings it back.
 
 ```toml
-[ui]                      # the keys of [colors]; a missing one takes Mocha's
-background = "#1e1e2e"
+[ui]                      # the keys of [colors]; a missing one takes dark's
+background = "#1e1f22"
 
 [syntax]                  # highlight name to color
-keyword = "#cba6f7"
-"function.macro" = "#f5e0dc"
+keyword = "#cf8e6d"
+"function.macro" = "#56a8f5"
 ```
 
 - `[syntax]` keys are highlight names, the capture names of the
@@ -283,7 +290,7 @@ keyword = "#cba6f7"
 - Unknown keys outside `[syntax]` and bad colors are errors with file
   and line, as in `config.toml`.
 - A `theme` naming no user file and no built-in theme logs `no theme
-  named <name>, using catppuccin-mocha` and uses it; a name that is
+  named <name>, using dark` and uses it; a name that is
   not a plain file name (`../x`) likewise.
 - Styles (bold, italic) are not read yet: they need bold and italic
   faces of the bundled font and split shaping runs (deferred in change

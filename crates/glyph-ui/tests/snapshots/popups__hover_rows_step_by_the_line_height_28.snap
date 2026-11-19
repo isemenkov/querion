@@ -2,12 +2,12 @@
 source: crates/glyph-ui/tests/popups.rs
 expression: case.layer(LAYER)
 ---
-background #1e1e2eff
+background #1e1f22ff
 layer 0
-  under 99.40 60.00 127.60 94.00 #45475aff
-  under 100.40 61.00 125.60 92.00 #181825ff
-  text 10..13 at 104.40 65.00 clip 104.40 65.00 117.60 84.00 #cdd6f4ff
+  under 99.40 60.00 127.60 94.00 #43454aff
+  under 100.40 61.00 125.60 92.00 #2b2d30ff
+  text 10..13 at 104.40 65.00 clip 104.40 65.00 117.60 84.00 #bcbec4ff
     0 "fn body()"
     1 ""
     2 "Runs the body."
-      9..13 #cba6f7ff
+      9..13 #b189f5ff

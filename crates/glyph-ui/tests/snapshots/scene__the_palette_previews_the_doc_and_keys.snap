@@ -1,27 +1,26 @@
 ---
 source: crates/glyph-ui/tests/scene.rs
-assertion_line: 774
 expression: case.layer(3)
 ---
-background #1e1e2eff
+background #1e1f22ff
 layer 0
-  under 50.00 41.40 900.00 193.20 #181825ff
-  under 50.00 65.40 410.80 20.00 #9399b240
-  under 464.50 65.40 1.00 140.00 #313244ff
-  text 10..11 at 58.00 45.40 clip 50.00 41.40 842.00 193.20 #cdd6f4ff
+  under 50.00 41.40 900.00 193.20 #2b2d30ff
+  under 50.00 65.40 410.80 20.00 #214283ff
+  under 464.50 65.40 1.00 140.00 #393b40ff
+  text 10..11 at 58.00 45.40 clip 50.00 41.40 842.00 193.20 #bcbec4ff
     0 "> search_selection_d"
-  text 11..12 at 900.00 45.40 clip 50.00 41.40 900.00 193.20 #bac2deff
+  text 11..12 at 900.00 45.40 clip 50.00 41.40 900.00 193.20 #9da0a8ff
     1 "1/221"
-  text 12..13 at 58.00 65.40 clip 50.00 65.40 410.80 140.00 #cdd6f4ff
+  text 12..13 at 58.00 65.40 clip 50.00 65.40 410.80 140.00 #bcbec4ff
     0 "search_selection_detect_word_bo…  *"
-      0..18 #89b4faff
-      36..37 #bac2deff
-  text 13..14 at 58.00 205.40 clip 50.00 41.40 900.00 193.20 #bac2deff
+      0..18 #548af7ff
+      36..37 #9da0a8ff
+  text 13..14 at 58.00 205.40 clip 50.00 41.40 900.00 193.20 #9da0a8ff
     0 "ret run  A-p preview"
-  text 14..15 at 477.20 65.40 clip 469.20 65.40 480.80 140.00 #bac2deff
+  text 14..15 at 477.20 65.40 clip 469.20 65.40 480.80 140.00 #9da0a8ff
     1 "search_selection_detect_word_boundaries"
-  text 15..18 at 477.20 85.40 clip 469.20 65.40 480.80 140.00 #cdd6f4ff
+  text 15..18 at 477.20 85.40 clip 469.20 65.40 480.80 140.00 #bcbec4ff
     2 "Search for the selected texts, as whole words where they…"
     3 ""
     4 "keys: *"
-  over 226.00 45.40 2.00 20.00 #585b70ff
+  over 226.00 45.40 2.00 20.00 #5a5d63ff

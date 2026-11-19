@@ -1,27 +1,26 @@
 ---
 source: crates/glyph-ui/tests/scene.rs
-assertion_line: 1151
 expression: case.layer(3)
 ---
-background #1e1e2eff
+background #1e1f22ff
 layer 0
-  under 20.00 26.40 360.00 123.20 #181825ff
-  under 20.00 70.40 360.00 20.00 #9399b240
-  text 10..11 at 28.00 30.40 clip 20.00 26.40 318.80 123.20 #cdd6f4ff
+  under 20.00 26.40 360.00 123.20 #2b2d30ff
+  under 20.00 70.40 360.00 20.00 #214283ff
+  text 10..11 at 28.00 30.40 clip 20.00 26.40 318.80 123.20 #bcbec4ff
     0 "~ › code › glyph"
-      0..15 #bac2deff
-      15..20 #cdd6f4ff
-  text 11..12 at 346.80 30.40 clip 20.00 26.40 360.00 123.20 #bac2deff
+      0..15 #9da0a8ff
+      15..20 #bcbec4ff
+  text 11..12 at 346.80 30.40 clip 20.00 26.40 360.00 123.20 #9da0a8ff
     1 "1/5"
-  text 12..13 at 28.00 50.40 clip 20.00 26.40 360.00 123.20 #cdd6f4ff
+  text 12..13 at 28.00 50.40 clip 20.00 26.40 360.00 123.20 #bcbec4ff
     2 "/ rs"
-  text 13..14 at 28.00 70.40 clip 20.00 50.40 360.00 60.00 #cdd6f4ff
+  text 13..14 at 28.00 70.40 clip 20.00 50.40 360.00 60.00 #bcbec4ff
     0 "  ▸  crates"
-      2..5 #b4befeff
-      7..8 #b4befeff
-      8..9 #89b4faff
-      9..12 #b4befeff
-      12..13 #89b4faff
-  text 14..15 at 28.00 110.40 clip 20.00 26.40 360.00 123.20 #bac2deff
+      2..5 #dfe1e5ff
+      7..8 #dfe1e5ff
+      8..9 #548af7ff
+      9..12 #dfe1e5ff
+      12..13 #548af7ff
+  text 14..15 at 28.00 110.40 clip 20.00 26.40 360.00 123.20 #9da0a8ff
     0 "ret open  h up  / filter  tab deep  v p…"
-  over 61.60 50.40 2.00 20.00 #585b70ff
+  over 61.60 50.40 2.00 20.00 #5a5d63ff

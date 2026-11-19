@@ -7,12 +7,9 @@ use crate::color::Color;
 use crate::config::{Colors, UserColors, parse_toml};
 use crate::error::ConfigError;
 
-pub const DEFAULT_THEME: &str = "catppuccin-mocha";
+pub const DEFAULT_THEME: &str = "dark";
 
-const BUILTIN: [(&str, &str); 1] = [(
-    DEFAULT_THEME,
-    include_str!("../themes/catppuccin-mocha.toml"),
-)];
+const BUILTIN: [(&str, &str); 1] = [(DEFAULT_THEME, include_str!("../themes/dark.toml"))];
 
 /// A `themes/<name>.toml`: `[ui]` with the keys of `[colors]`, and
 /// `[syntax]` from highlight names such as `function.method` to colors.
@@ -57,7 +54,7 @@ impl ThemeFile {
             .and_then(|(_, source)| Self::parse(source, Path::new(name)).ok())
     }
 
-    /// A missing `[ui]` key takes the built-in Catppuccin Mocha color.
+    /// A missing `[ui]` key takes the built-in Dark color.
     #[must_use]
     pub fn resolve(&self) -> Theme {
         Theme {
@@ -86,33 +83,31 @@ mod tests {
     }
 
     #[test]
-    fn builtin_mocha_ui_is_the_default_colors() {
+    fn builtin_dark_ui_is_the_default_colors() {
         for (name, source) in BUILTIN {
             assert!(ThemeFile::parse(source, Path::new(name)).is_ok(), "{name}");
         }
-        let Some(mocha) = ThemeFile::builtin(DEFAULT_THEME) else {
+        let Some(dark) = ThemeFile::builtin(DEFAULT_THEME) else {
             panic!("no built-in {DEFAULT_THEME}");
         };
-        assert_eq!(mocha.resolve().colors, Colors::default());
+        assert_eq!(dark.resolve().colors, Colors::default());
         assert_eq!(
-            mocha.syntax.get("keyword"),
-            Some(&Color::rgb(0xcb, 0xa6, 0xf7))
+            dark.syntax.get("keyword"),
+            Some(&Color::rgb(0xcf, 0x8e, 0x6d))
         );
-        assert_eq!(Theme::default(), mocha.resolve());
+        assert_eq!(Theme::default(), dark.resolve());
         assert_eq!(ThemeFile::builtin("solarized"), None);
-        assert_eq!(
-            ThemeFile::builtin_names().collect::<Vec<_>>(),
-            [DEFAULT_THEME]
-        );
+        assert_eq!(ThemeFile::builtin("catppuccin-mocha"), None);
+        assert_eq!(ThemeFile::builtin_names().collect::<Vec<_>>(), ["dark"]);
     }
 
     #[test]
-    fn builtin_mocha_sets_every_ui_key() {
+    fn builtin_dark_sets_every_ui_key() {
         let source = BUILTIN[0].1;
-        let Ok(mocha) = parse(source) else {
+        let Ok(dark) = parse(source) else {
             panic!("bad built-in theme");
         };
-        let ui = mocha.ui;
+        let ui = dark.ui;
         assert!(
             [
                 ui.background,

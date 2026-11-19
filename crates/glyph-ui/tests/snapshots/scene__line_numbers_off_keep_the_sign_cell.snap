@@ -3,24 +3,24 @@ source: crates/glyph-ui/tests/scene.rs
 expression: case.snapshot(true)
 ---
 view top 0
-background #1e1e2eff
+background #1e1f22ff
 layer 0
 layer 1
-  under 0.00 0.00 37.20 152.00 #181825ff
-  under 0.00 4.00 37.20 20.00 #313244ff
-  under 37.20 4.00 362.80 20.00 #313244ff
-  under 62.40 22.00 33.60 2.00 #f38ba8ff
-  under 37.20 4.00 8.40 20.00 #585b70ff
-  under 0.00 152.00 400.00 24.00 #181825ff
-  text 0..1 at 8.00 4.00 clip 0.00 0.00 37.20 152.00 #f38ba8ff
+  under 0.00 0.00 37.20 152.00 #1e1f22ff
+  under 0.00 4.00 37.20 20.00 #26282eff
+  under 37.20 4.00 362.80 20.00 #26282eff
+  under 62.40 22.00 33.60 2.00 #f75464ff
+  under 37.20 4.00 8.40 20.00 #5a5d63ff
+  under 0.00 152.00 400.00 24.00 #2b2d30ff
+  text 0..1 at 8.00 4.00 clip 0.00 0.00 37.20 152.00 #f75464ff
     0 "●"
-  text 1..5 at 37.20 4.00 clip 37.20 0.00 362.80 152.00 #cdd6f4ff
+  text 1..5 at 37.20 4.00 clip 37.20 0.00 362.80 152.00 #bcbec4ff
     0 "fn main() {"
     1 "    body();"
     2 "}"
     3 ""
-  text 5..6 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
+  text 5..6 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #9da0a8ff
     0 "NOR  main.rs"
-  text 6..7 at 190.40 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
+  text 6..7 at 190.40 154.00 clip 0.00 152.00 400.00 24.00 #9da0a8ff
     1 "E1  1:1  rust  UTF-8  LF"
 layer 2

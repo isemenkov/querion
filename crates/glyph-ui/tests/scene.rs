@@ -1625,7 +1625,7 @@ fn the_explorer_draws_a_name_in_use_in_the_error_color() {
     let mut case = explorer(Case::new(CODE, None), "/w", &ENTRIES).keys("j j R C-u d o c s");
     assert_eq!(case.editor.message(), Some("docs already exists"));
     let layer = case.layer(3);
-    assert!(layer.contains("#f38ba8ff"), "{layer}");
+    assert!(layer.contains("#f75464ff"), "{layer}");
     assert_snapshot!(layer);
 }
 

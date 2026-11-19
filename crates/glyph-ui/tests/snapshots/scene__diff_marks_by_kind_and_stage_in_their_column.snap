@@ -3,28 +3,28 @@ source: crates/glyph-ui/tests/scene.rs
 expression: case.snapshot(false)
 ---
 view top 0
-background #1e1e2eff
+background #1e1f22ff
 layer 0
 layer 1
-  under 0.00 0.00 70.80 252.00 #181825ff
-  under 0.00 4.00 70.80 20.00 #313244ff
-  under 58.40 0.00 3.00 1.00 #f38ba8ff
-  under 58.40 7.00 3.00 1.00 #f38ba8ff
-  under 58.40 1.00 1.00 6.00 #f38ba8ff
-  under 60.40 1.00 1.00 6.00 #f38ba8ff
-  under 58.40 24.00 3.00 40.00 #a6e3a1ff
-  under 58.40 84.00 3.00 20.00 #89b4fa7f
-  under 58.40 120.00 3.00 8.00 #f38ba8ff
-  under 58.40 144.00 3.00 1.00 #89b4faff
-  under 58.40 183.00 3.00 1.00 #89b4faff
-  under 58.40 145.00 1.00 38.00 #89b4faff
-  under 60.40 145.00 1.00 38.00 #89b4faff
-  under 58.40 200.00 3.00 8.00 #f38ba87f
-  under 70.80 4.00 329.20 20.00 #313244ff
-  under 0.00 252.00 400.00 24.00 #181825ff
-  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 252.00 #b4befeff
+  under 0.00 0.00 70.80 252.00 #1e1f22ff
+  under 0.00 4.00 70.80 20.00 #26282eff
+  under 58.40 0.00 3.00 1.00 #f75464ff
+  under 58.40 7.00 3.00 1.00 #f75464ff
+  under 58.40 1.00 1.00 6.00 #f75464ff
+  under 60.40 1.00 1.00 6.00 #f75464ff
+  under 58.40 24.00 3.00 40.00 #549159ff
+  under 58.40 84.00 3.00 20.00 #375fad7f
+  under 58.40 120.00 3.00 8.00 #f75464ff
+  under 58.40 144.00 3.00 1.00 #375fadff
+  under 58.40 183.00 3.00 1.00 #375fadff
+  under 58.40 145.00 1.00 38.00 #375fadff
+  under 60.40 145.00 1.00 38.00 #375fadff
+  under 58.40 200.00 3.00 8.00 #f754647f
+  under 70.80 4.00 329.20 20.00 #26282eff
+  under 0.00 252.00 400.00 24.00 #2b2d30ff
+  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 252.00 #a1a3abff
     0 "  1"
-  text 1..11 at 24.80 24.00 clip 0.00 0.00 70.80 252.00 #6c7086ff
+  text 1..11 at 24.80 24.00 clip 0.00 0.00 70.80 252.00 #4b5059ff
     1 "  2"
     2 "  3"
     3 "  4"
@@ -35,7 +35,7 @@ layer 1
     8 "  9"
     9 " 10"
     10 " 11"
-  text 11..22 at 70.80 4.00 clip 70.80 0.00 329.20 252.00 #cdd6f4ff
+  text 11..22 at 70.80 4.00 clip 70.80 0.00 329.20 252.00 #bcbec4ff
     0 "line 0"
     1 "line 1"
     2 "line 2"
@@ -47,8 +47,8 @@ layer 1
     8 "line 8"
     9 "line 9"
     10 ""
-  text 22..23 at 8.00 254.00 clip 0.00 252.00 400.00 24.00 #bac2deff
+  text 22..23 at 8.00 254.00 clip 0.00 252.00 400.00 24.00 #9da0a8ff
     0 "NOR  notes.txt"
-  text 23..24 at 274.40 254.00 clip 0.00 252.00 400.00 24.00 #bac2deff
+  text 23..24 at 274.40 254.00 clip 0.00 252.00 400.00 24.00 #9da0a8ff
     1 "1:1  UTF-8  LF"
 layer 2

@@ -717,12 +717,12 @@ mod tests {
     }
 
     #[test]
-    fn the_default_settings_are_mocha_with_its_syntax_colors() {
+    fn the_default_settings_are_dark_with_its_syntax_colors() {
         let settings = Settings::defaults();
         assert_eq!(settings.config, Config::defaults());
         assert_eq!(
             settings.syntax.get("keyword"),
-            Some(&Color::rgb(0xcb, 0xa6, 0xf7))
+            Some(&Color::rgb(0xcf, 0x8e, 0x6d))
         );
     }
 
@@ -758,13 +758,7 @@ mod tests {
     fn a_user_theme_wins_over_the_builtin_of_its_name() {
         let dir = TestDir::new("config");
         let themes = themes(&dir);
-        assert!(
-            fs::write(
-                themes.join("catppuccin-mocha.toml"),
-                "[syntax]\nstring = \"#00ff00\"\n"
-            )
-            .is_ok()
-        );
+        assert!(fs::write(themes.join("dark.toml"), "[syntax]\nstring = \"#00ff00\"\n").is_ok());
         let loaded = load_from(&dir);
         assert_eq!(
             loaded.settings.syntax,
@@ -777,12 +771,19 @@ mod tests {
         let dir = TestDir::new("config");
         write(&dir, CONFIG_FILE, "theme = \"nope\"\n");
         let loaded = load_from(&dir);
-        assert_eq!(
-            loaded.problems,
-            ["no theme named nope, using catppuccin-mocha"]
-        );
+        assert_eq!(loaded.problems, ["no theme named nope, using dark"]);
         assert_eq!(loaded.settings.syntax, Settings::defaults().syntax);
         assert_eq!(loaded.settings.config.theme, "nope");
+
+        write(&dir, CONFIG_FILE, "theme = \"catppuccin-mocha\"\n");
+        let loaded = load_from(&dir);
+        assert_eq!(
+            loaded.problems,
+            ["no theme named catppuccin-mocha, using dark"]
+        );
+        assert_eq!(loaded.settings.config.colors, Config::defaults().colors);
+        assert_eq!(loaded.settings.syntax, Settings::defaults().syntax);
+        write(&dir, CONFIG_FILE, "theme = \"nope\"\n");
 
         let themes = themes(&dir);
         assert!(fs::write(themes.join("nope.toml"), "[ui]\ncaret = \"#000000\"\n").is_ok());
@@ -802,10 +803,7 @@ mod tests {
         let mut problems = Vec::new();
         let theme = load_theme(dir.path(), "../x", &Theme::default(), &mut problems);
         assert_eq!(theme, Theme::default());
-        assert_eq!(
-            problems,
-            ["theme \"../x\" is not a file name, using catppuccin-mocha"]
-        );
+        assert_eq!(problems, ["theme \"../x\" is not a file name, using dark"]);
     }
 
     #[test]
@@ -1084,7 +1082,7 @@ mod tests {
         let _ = themes(&dir);
         write(
             &dir,
-            "themes/catppuccin-mocha.toml",
+            "themes/dark.toml",
             "[syntax]\nkeyword = \"#ff0000\"\n",
         );
         let loaded = reload(&dir, &current);
@@ -1099,7 +1097,7 @@ mod tests {
         );
         assert_eq!(
             reload_message(&[], changed, DEFAULT_THEME, true).as_deref(),
-            Some("reloaded theme catppuccin-mocha, keymap.toml")
+            Some("reloaded theme dark, keymap.toml")
         );
         assert_eq!(
             reload_message(&[], Changes::default(), DEFAULT_THEME, true).as_deref(),
@@ -1168,7 +1166,7 @@ mod tests {
         let dir = TestDir::new("config");
         assert_eq!(theme_names(Some(dir.path())), [DEFAULT_THEME]);
         let themes = themes(&dir);
-        for name in ["b.toml", "a.toml", "notes.txt", "catppuccin-mocha.toml"] {
+        for name in ["b.toml", "a.toml", "notes.txt", "dark.toml"] {
             assert!(fs::write(themes.join(name), "").is_ok());
         }
         assert_eq!(theme_names(Some(dir.path())), ["a", "b", DEFAULT_THEME]);

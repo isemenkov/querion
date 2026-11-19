@@ -3,23 +3,23 @@ source: crates/glyph-ui/tests/scene.rs
 expression: case.snapshot(false)
 ---
 view top 0
-background #1e1e2eff
+background #1e1f22ff
 layer 0
 layer 1
-  under 0.00 0.00 70.80 152.00 #181825ff
-  under 0.00 4.00 70.80 20.00 #313244ff
-  under 58.40 4.00 3.00 140.00 #fab387ff
-  under 70.80 4.00 329.20 20.00 #313244ff
-  under 70.80 24.00 329.20 20.00 #89b4fa1f
-  under 70.80 64.00 329.20 20.00 #9399b21a
-  under 70.80 104.00 329.20 20.00 #cba6f71f
-  under 0.00 152.00 400.00 24.00 #181825ff
-  shape box 186.40 6.00 37.60 16.00 r4.0 #fab387ff
-  shape box 186.40 46.00 37.60 16.00 r4.0 #fab387ff
-  shape box 211.60 126.00 54.40 16.00 r4.0 #fab387ff
-  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 152.00 #b4befeff
+  under 0.00 0.00 70.80 152.00 #1e1f22ff
+  under 0.00 4.00 70.80 20.00 #26282eff
+  under 58.40 4.00 3.00 140.00 #de6a66ff
+  under 70.80 4.00 329.20 20.00 #26282eff
+  under 70.80 24.00 329.20 20.00 #548af71f
+  under 70.80 64.00 329.20 20.00 #868a911a
+  under 70.80 104.00 329.20 20.00 #c77dbb1f
+  under 0.00 152.00 400.00 24.00 #2b2d30ff
+  shape box 186.40 6.00 37.60 16.00 r4.0 #de6a66ff
+  shape box 186.40 46.00 37.60 16.00 r4.0 #de6a66ff
+  shape box 211.60 126.00 54.40 16.00 r4.0 #de6a66ff
+  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 152.00 #a1a3abff
     0 "  1"
-  text 1..8 at 24.80 24.00 clip 0.00 0.00 70.80 152.00 #6c7086ff
+  text 1..8 at 24.80 24.00 clip 0.00 0.00 70.80 152.00 #4b5059ff
     1 "  2"
     2 "  3"
     3 "  4"
@@ -27,26 +27,26 @@ layer 1
     5 "  6"
     6 "  7"
     7 "  8"
-  text 8..16 at 70.80 4.00 clip 70.80 0.00 329.20 152.00 #cdd6f4ff
+  text 8..16 at 70.80 4.00 clip 70.80 0.00 329.20 152.00 #bcbec4ff
     0 "<<<<<<< HEAD  ours"
-      0..12 #7f849cff
-      14..18 #1e1e2eff
+      0..12 #6f737aff
+      14..18 #1e1f22ff
     1 "ours"
     2 "||||||| base  base"
-      0..12 #7f849cff
-      14..18 #1e1e2eff
+      0..12 #6f737aff
+      14..18 #1e1f22ff
     3 "old"
     4 "======="
-      0..7 #7f849cff
+      0..7 #6f737aff
     5 "theirs"
     6 ">>>>>>> feature  theirs"
-      0..15 #7f849cff
-      17..23 #1e1e2eff
+      0..15 #6f737aff
+      17..23 #1e1f22ff
     7 ""
-  text 16..17 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
+  text 16..17 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #9da0a8ff
     0 "NOR  a.txt  main"
-  text 17..18 at 274.40 154.00 clip 0.00 152.00 400.00 24.00 #bac2deff
+  text 17..18 at 274.40 154.00 clip 0.00 152.00 400.00 24.00 #9da0a8ff
     1 "1:1  UTF-8  LF"
-  over 392.00 0.00 6.00 116.00 #fab387ff
-  over 392.00 0.00 6.00 133.00 #9399b299
+  over 392.00 0.00 6.00 116.00 #de6a66ff
+  over 392.00 0.00 6.00 133.00 #ffffff4d
 layer 2

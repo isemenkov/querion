@@ -2,20 +2,20 @@
 source: crates/glyph-ui/tests/popups.rs
 expression: case.layer(LAYER)
 ---
-background #1e1e2eff
+background #1e1f22ff
 layer 0
-  under 116.20 104.00 77.20 50.00 #45475aff
-  under 117.20 105.00 75.20 48.00 #181825ff
-  under 117.20 109.00 75.20 20.00 #9399b240
-  under 116.20 54.00 161.20 30.00 #45475aff
-  under 117.20 55.00 159.20 28.00 #181825ff
-  text 16..18 at 121.20 109.00 clip 121.20 109.00 67.20 40.00 #cdd6f4ff
+  under 116.20 104.00 77.20 50.00 #43454aff
+  under 117.20 105.00 75.20 48.00 #2b2d30ff
+  under 117.20 109.00 75.20 20.00 #214283ff
+  under 116.20 54.00 161.20 30.00 #43454aff
+  under 117.20 55.00 159.20 28.00 #2b2d30ff
+  text 16..18 at 121.20 109.00 clip 121.20 109.00 67.20 40.00 #bcbec4ff
     0 "va alpha"
-      0..2 #7f849cff
+      0..2 #6f737aff
     1 "va beta"
-      0..2 #7f849cff
-  text 18..19 at 121.20 59.00 clip 121.20 59.00 151.20 20.00 #cdd6f4ff
+      0..2 #6f737aff
+  text 18..19 at 121.20 59.00 clip 121.20 59.00 151.20 20.00 #bcbec4ff
     0 "fn f(a: u8, b: u8)"
-      0..12 #fab387ff
-      12..17 #f9e2afff
-      17..18 #fab387ff
+      0..12 #d5b778ff
+      12..17 #83acfcff
+      17..18 #d5b778ff

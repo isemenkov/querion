@@ -859,7 +859,8 @@ dotted prefix the table has (`function.method`, else `function`);
 `None` draws the foreground. The binary converts
 `glyph_config::Colors` and the theme's syntax table into a
 `glyph_ui::Theme`; `glyph-ui` does not depend on `glyph-config`, so
-`Theme::default()` repeats the Mocha UI values (with an empty syntax
+`Theme::default()` repeats the built-in `dark` UI values (change
+[148](../plans/changes/148-dark-theme.md)) (with an empty syntax
 table) for tests and the bench, and a test in the binary keeps the two
 equal.
 

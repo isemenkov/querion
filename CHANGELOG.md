@@ -4,6 +4,23 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-11-19 (untagged)
+
+### Changed
+
+- **Breaking:** The default theme is `dark`, after the JetBrains New
+  UI Dark editor scheme: background `#1e1f22`, text `#bcbec4`, keywords
+  `#cf8e6d`, functions `#56a8f5`, strings `#6aab73`, numbers
+  `#2aacb8`, fields and constants `#c77dbb`. Types, modules, operators,
+  punctuation and parameters draw in the text color. A theme file or
+  `[colors]` table missing a key takes Dark's color for it.
+
+### Removed
+
+- **Breaking:** The built-in `catppuccin-mocha` theme. A config naming
+  it gets `dark` with a message; a copy of the old file in `themes/`
+  brings it back.
+
 ## [0.8.4] - 2026-11-18 (untagged)
 
 ### Changed

@@ -3826,9 +3826,9 @@ mod tests {
             theme(&Colors::default(), &BTreeMap::new()),
             Theme::default()
         );
-        let mocha = Settings::defaults();
+        let defaults = Settings::defaults();
         assert_eq!(
-            theme(&mocha.config.colors, &BTreeMap::new()),
+            theme(&defaults.config.colors, &BTreeMap::new()),
             Theme::default()
         );
     }

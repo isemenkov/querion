@@ -1,19 +1,18 @@
 ---
 source: crates/glyph-ui/tests/scene.rs
-assertion_line: 1236
 expression: layer
 ---
-background #1e1e2eff
+background #1e1f22ff
 layer 0
-  under 15.00 26.40 270.00 123.20 #181825ff
-  under 15.00 50.40 270.00 20.00 #9399b240
-  text 10..11 at 23.00 30.40 clip 15.00 26.40 228.80 123.20 #cdd6f4ff
+  under 15.00 26.40 270.00 123.20 #2b2d30ff
+  under 15.00 50.40 270.00 20.00 #214283ff
+  text 10..11 at 23.00 30.40 clip 15.00 26.40 228.80 123.20 #bcbec4ff
     0 "…nested › levels › inside"
-      0..25 #bac2deff
-      25..31 #cdd6f4ff
-  text 11..12 at 251.80 30.40 clip 15.00 26.40 270.00 123.20 #bac2deff
+      0..25 #9da0a8ff
+      25..31 #bcbec4ff
+  text 11..12 at 251.80 30.40 clip 15.00 26.40 270.00 123.20 #9da0a8ff
     1 "1/1"
-  text 12..13 at 23.00 50.40 clip 15.00 50.40 270.00 60.00 #cdd6f4ff
+  text 12..13 at 23.00 50.40 clip 15.00 50.40 270.00 60.00 #bcbec4ff
     0 "  x"
-  text 13..14 at 23.00 110.40 clip 15.00 26.40 270.00 123.20 #bac2deff
+  text 13..14 at 23.00 110.40 clip 15.00 26.40 270.00 123.20 #9da0a8ff
     0 "ret open  h up  / filter  tab…"

@@ -3,37 +3,37 @@ source: crates/glyph-ui/tests/scene.rs
 expression: case.snapshot(true)
 ---
 view top 0
-background #1e1e2eff
+background #1e1f22ff
 layer 0
-  under 0.00 0.00 300.00 24.00 #181825ff
-  under 84.00 0.00 1.00 24.00 #313244ff
-  under 177.40 0.00 1.00 24.00 #313244ff
-  under 178.40 0.00 84.00 24.00 #1e1e2eff
-  under 178.40 22.00 84.00 2.00 #b4befeff
-  under 262.40 0.00 1.00 24.00 #313244ff
-  text 0..1 at 8.40 2.00 clip 0.00 0.00 84.00 24.00 #7f849cff
+  under 0.00 0.00 300.00 24.00 #2b2d30ff
+  under 84.00 0.00 1.00 24.00 #393b40ff
+  under 177.40 0.00 1.00 24.00 #393b40ff
+  under 178.40 0.00 84.00 24.00 #1e1f22ff
+  under 178.40 22.00 84.00 2.00 #a1a3abff
+  under 262.40 0.00 1.00 24.00 #393b40ff
+  text 0..1 at 8.40 2.00 clip 0.00 0.00 84.00 24.00 #6f737aff
     0 "first.rs"
-  text 1..2 at 93.40 2.00 clip 85.00 0.00 92.40 24.00 #7f849cff
+  text 1..2 at 93.40 2.00 clip 85.00 0.00 92.40 24.00 #6f737aff
     1 "second.rs"
-  text 2..3 at 186.80 2.00 clip 178.40 0.00 84.00 24.00 #bac2deff
+  text 2..3 at 186.80 2.00 clip 178.40 0.00 84.00 24.00 #9da0a8ff
     2 "third.rs"
-  text 6..7 at 271.80 2.00 clip 0.00 0.00 300.00 24.00 #7f849cff
+  text 6..7 at 271.80 2.00 clip 0.00 0.00 300.00 24.00 #6f737aff
     6 "…"
 layer 1
-  under 0.00 24.00 70.80 128.00 #181825ff
-  under 0.00 28.00 70.80 20.00 #313244ff
-  under 70.80 28.00 229.20 20.00 #313244ff
-  under 70.80 28.00 8.40 20.00 #585b70ff
-  under 0.00 152.00 300.00 24.00 #181825ff
-  text 7..8 at 24.80 28.00 clip 0.00 24.00 70.80 128.00 #b4befeff
+  under 0.00 24.00 70.80 128.00 #1e1f22ff
+  under 0.00 28.00 70.80 20.00 #26282eff
+  under 70.80 28.00 229.20 20.00 #26282eff
+  under 70.80 28.00 8.40 20.00 #5a5d63ff
+  under 0.00 152.00 300.00 24.00 #2b2d30ff
+  text 7..8 at 24.80 28.00 clip 0.00 24.00 70.80 128.00 #a1a3abff
     0 "  1"
-  text 8..9 at 24.80 48.00 clip 0.00 24.00 70.80 128.00 #6c7086ff
+  text 8..9 at 24.80 48.00 clip 0.00 24.00 70.80 128.00 #4b5059ff
     1 "  2"
-  text 9..11 at 70.80 28.00 clip 70.80 24.00 229.20 128.00 #cdd6f4ff
+  text 9..11 at 70.80 28.00 clip 70.80 24.00 229.20 128.00 #bcbec4ff
     0 "x"
     1 ""
-  text 11..12 at 8.00 154.00 clip 0.00 152.00 300.00 24.00 #bac2deff
+  text 11..12 at 8.00 154.00 clip 0.00 152.00 300.00 24.00 #9da0a8ff
     0 "NOR  third.rs"
-  text 12..13 at 124.00 154.00 clip 0.00 152.00 300.00 24.00 #bac2deff
+  text 12..13 at 124.00 154.00 clip 0.00 152.00 300.00 24.00 #9da0a8ff
     1 "1:1  rust  UTF-8  LF"
 layer 2

@@ -176,3 +176,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [145](plans/changes/145-gutter-style.md) | Roomier, tinted gutter: 8 px, sign, gap, numbers, gap, diff bar, gap; `gutter-background` theme key (Mocha mantle `#181825`); line numbers in overlay0 `#6c7086` | done | 0.8.2 (untagged) |
 | [146](plans/changes/146-code-block-style.md) | Code blocks full width with inner padding and rounded corners (corner quads), distinct default tints, 2 px dashed cursor rule | done | 0.8.3 (untagged) |
 | [147](plans/changes/147-code-block-vertical-padding.md) | Code blocks get vertical padding: quarter-row gaps where boxes start and end, view rows with heights through drawing, scrolling and hit tests | done | 0.8.4 (untagged) |
+| [148](plans/changes/148-dark-theme.md) | Built-in `dark` theme from the JetBrains New UI Dark scheme (`#1e1f22`) replaces `catppuccin-mocha` as the only built-in and the default (breaking) | done | 0.9.0 (untagged) |

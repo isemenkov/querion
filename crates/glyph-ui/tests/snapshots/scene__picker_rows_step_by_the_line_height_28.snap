@@ -3,39 +3,39 @@ source: crates/glyph-ui/tests/scene.rs
 expression: case.snapshot(true)
 ---
 view top 0
-background #1e1e2eff
+background #1e1f22ff
 layer 0
 layer 1
-  under 0.00 0.00 70.80 136.00 #181825ff
-  under 0.00 4.00 70.80 28.00 #313244ff
-  under 70.80 4.00 329.20 28.00 #313244ff
-  under 70.80 4.00 8.40 28.00 #585b70ff
-  under 0.00 136.00 400.00 32.00 #181825ff
-  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 136.00 #b4befeff
+  under 0.00 0.00 70.80 136.00 #1e1f22ff
+  under 0.00 4.00 70.80 28.00 #26282eff
+  under 70.80 4.00 329.20 28.00 #26282eff
+  under 70.80 4.00 8.40 28.00 #5a5d63ff
+  under 0.00 136.00 400.00 32.00 #2b2d30ff
+  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 136.00 #a1a3abff
     0 "  1"
-  text 1..4 at 24.80 32.00 clip 0.00 0.00 70.80 136.00 #6c7086ff
+  text 1..4 at 24.80 32.00 clip 0.00 0.00 70.80 136.00 #4b5059ff
     1 "  2"
     2 "  3"
     3 "  4"
-  text 4..8 at 70.80 4.00 clip 70.80 0.00 329.20 136.00 #cdd6f4ff
+  text 4..8 at 70.80 4.00 clip 70.80 0.00 329.20 136.00 #bcbec4ff
     0 "fn main() {"
     1 "    body();"
     2 "}"
     3 ""
-  text 8..9 at 8.00 138.00 clip 0.00 136.00 400.00 32.00 #bac2deff
+  text 8..9 at 8.00 138.00 clip 0.00 136.00 400.00 32.00 #9da0a8ff
     0 "NOR  main.rs"
-  text 9..10 at 224.00 138.00 clip 0.00 136.00 400.00 32.00 #bac2deff
+  text 9..10 at 224.00 138.00 clip 0.00 136.00 400.00 32.00 #9da0a8ff
     1 "1:1  rust  UTF-8  LF"
 layer 2
 layer 3
-  under 20.00 25.20 360.00 117.60 #181825ff
-  under 20.00 57.20 360.00 28.00 #9399b240
-  text 10..11 at 28.00 29.20 clip 20.00 25.20 318.80 117.60 #cdd6f4ff
+  under 20.00 25.20 360.00 117.60 #2b2d30ff
+  under 20.00 57.20 360.00 28.00 #214283ff
+  text 10..11 at 28.00 29.20 clip 20.00 25.20 318.80 117.60 #bcbec4ff
     0 "> "
-  text 11..12 at 346.80 29.20 clip 20.00 25.20 360.00 117.60 #bac2deff
+  text 11..12 at 346.80 29.20 clip 20.00 25.20 360.00 117.60 #9da0a8ff
     1 "4/4"
-  text 12..13 at 28.00 57.20 clip 20.00 57.20 360.00 28.00 #cdd6f4ff
+  text 12..13 at 28.00 57.20 clip 20.00 57.20 360.00 28.00 #bcbec4ff
     1 "  src/editor.rs"
-  text 13..14 at 28.00 85.20 clip 20.00 25.20 360.00 117.60 #bac2deff
+  text 13..14 at 28.00 85.20 clip 20.00 25.20 360.00 117.60 #9da0a8ff
     0 "ret open  C-v/C-s split  tab mark  A-p …"
-  over 44.80 29.20 2.00 28.00 #585b70ff
+  over 44.80 29.20 2.00 28.00 #5a5d63ff

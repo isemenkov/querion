@@ -3,86 +3,86 @@ source: crates/glyph-ui/tests/graph.rs
 expression: case.snapshot(true)
 ---
 view top 0
-background #1e1e2eff
+background #1e1f22ff
 layer 0
 layer 1
-  under 0.00 0.00 176.00 152.00 #181825ff
-  under 0.00 4.00 176.00 20.00 #313244ff
-  under 176.00 4.00 464.00 20.00 #313244ff
-  under 176.00 4.00 8.40 20.00 #585b70ff
-  under 0.00 152.00 640.00 24.00 #181825ff
-  shape line 11.00,14.00 11.00,24.00 w2.0 #89b4faff
-  shape line 11.00,24.00 11.00,44.00 w2.0 #89b4faff
-  shape line 25.00,34.00 25.00,44.00 w2.0 #f38ba859
-  shape line 11.00,44.00 11.00,64.00 w2.0 #89b4faff
-  shape line 25.00,44.00 25.00,64.00 w2.0 #f38ba859
-  shape line 39.00,54.00 39.00,64.00 w2.0 #fab38759
-  shape line 11.00,64.00 11.00,84.00 w2.0 #89b4faff
-  shape line 25.00,64.00 25.00,84.00 w2.0 #f38ba859
-  shape line 39.00,64.00 39.00,84.00 w2.0 #fab38759
-  shape line 53.00,74.00 53.00,84.00 w2.0 #a6e3a159
-  shape line 11.00,84.00 11.00,104.00 w2.0 #89b4faff
-  shape line 25.00,84.00 25.00,104.00 w2.0 #f38ba859
-  shape line 39.00,84.00 39.00,104.00 w2.0 #fab38759
-  shape line 53.00,84.00 53.00,104.00 w2.0 #a6e3a159
-  shape line 67.00,94.00 67.00,104.00 w2.0 #f9e2af59
-  shape line 11.00,104.00 11.00,124.00 w2.0 #89b4faff
-  shape line 25.00,104.00 25.00,124.00 w2.0 #f38ba859
-  shape line 39.00,104.00 39.00,124.00 w2.0 #fab38759
-  shape line 53.00,104.00 53.00,124.00 w2.0 #a6e3a159
-  shape line 67.00,104.00 67.00,124.00 w2.0 #f9e2af59
-  shape line 81.00,114.00 81.00,124.00 w2.0 #f5c2e759
-  shape line 11.00,124.00 11.00,144.00 w2.0 #89b4faff
-  shape line 25.00,124.00 25.00,144.00 w2.0 #f38ba859
-  shape line 39.00,124.00 39.00,144.00 w2.0 #fab38759
-  shape line 53.00,124.00 53.00,144.00 w2.0 #a6e3a159
-  shape line 67.00,124.00 67.00,144.00 w2.0 #f9e2af59
-  shape line 81.00,124.00 81.00,144.00 w2.0 #f5c2e759
-  shape line 95.00,134.00 95.00,144.00 w2.0 #a6e3a159
-  shape disc 11.00,14.00 r7.0 #181825ff
-  shape disc 11.00,14.00 r5.0 #89b4faff
-  shape disc 25.00,34.00 r4.0 #f38ba859
-  shape disc 39.00,54.00 r4.0 #fab38759
-  shape disc 53.00,74.00 r4.0 #a6e3a159
-  shape disc 67.00,94.00 r4.0 #f9e2af59
-  shape disc 81.00,114.00 r4.0 #f5c2e759
-  shape disc 95.00,134.00 r4.0 #a6e3a159
-  shape box 174.00 6.00 37.60 16.00 r4.0 #a6e3a1ff
-  shape box 174.00 26.00 20.80 16.00 r4.0 #89b4faff
-  shape box 174.00 46.00 20.80 16.00 r4.0 #89b4faff
-  shape box 174.00 66.00 20.80 16.00 r4.0 #89b4faff
-  shape box 174.00 86.00 20.80 16.00 r4.0 #89b4faff
-  shape box 174.00 106.00 20.80 16.00 r4.0 #89b4faff
-  shape box 174.00 126.00 20.80 16.00 r4.0 #89b4faff
-  shape box 176.00 4.00 8.40 20.00 r0.0 #585b70ff
-  text 0..8 at 176.00 4.00 clip 176.00 0.00 464.00 152.00 #cdd6f4ff
+  under 0.00 0.00 176.00 152.00 #1e1f22ff
+  under 0.00 4.00 176.00 20.00 #26282eff
+  under 176.00 4.00 464.00 20.00 #26282eff
+  under 176.00 4.00 8.40 20.00 #5a5d63ff
+  under 0.00 152.00 640.00 24.00 #2b2d30ff
+  shape line 11.00,14.00 11.00,24.00 w2.0 #548af7ff
+  shape line 11.00,24.00 11.00,44.00 w2.0 #548af7ff
+  shape line 25.00,34.00 25.00,44.00 w2.0 #f7546459
+  shape line 11.00,44.00 11.00,64.00 w2.0 #548af7ff
+  shape line 25.00,44.00 25.00,64.00 w2.0 #f7546459
+  shape line 39.00,54.00 39.00,64.00 w2.0 #cf8e6d59
+  shape line 11.00,64.00 11.00,84.00 w2.0 #548af7ff
+  shape line 25.00,64.00 25.00,84.00 w2.0 #f7546459
+  shape line 39.00,64.00 39.00,84.00 w2.0 #cf8e6d59
+  shape line 53.00,74.00 53.00,84.00 w2.0 #73bd7959
+  shape line 11.00,84.00 11.00,104.00 w2.0 #548af7ff
+  shape line 25.00,84.00 25.00,104.00 w2.0 #f7546459
+  shape line 39.00,84.00 39.00,104.00 w2.0 #cf8e6d59
+  shape line 53.00,84.00 53.00,104.00 w2.0 #73bd7959
+  shape line 67.00,94.00 67.00,104.00 w2.0 #f2c55c59
+  shape line 11.00,104.00 11.00,124.00 w2.0 #548af7ff
+  shape line 25.00,104.00 25.00,124.00 w2.0 #f7546459
+  shape line 39.00,104.00 39.00,124.00 w2.0 #cf8e6d59
+  shape line 53.00,104.00 53.00,124.00 w2.0 #73bd7959
+  shape line 67.00,104.00 67.00,124.00 w2.0 #f2c55c59
+  shape line 81.00,114.00 81.00,124.00 w2.0 #fa7db159
+  shape line 11.00,124.00 11.00,144.00 w2.0 #548af7ff
+  shape line 25.00,124.00 25.00,144.00 w2.0 #f7546459
+  shape line 39.00,124.00 39.00,144.00 w2.0 #cf8e6d59
+  shape line 53.00,124.00 53.00,144.00 w2.0 #73bd7959
+  shape line 67.00,124.00 67.00,144.00 w2.0 #f2c55c59
+  shape line 81.00,124.00 81.00,144.00 w2.0 #fa7db159
+  shape line 95.00,134.00 95.00,144.00 w2.0 #73bd7959
+  shape disc 11.00,14.00 r7.0 #1e1f22ff
+  shape disc 11.00,14.00 r5.0 #548af7ff
+  shape disc 25.00,34.00 r4.0 #f7546459
+  shape disc 39.00,54.00 r4.0 #cf8e6d59
+  shape disc 53.00,74.00 r4.0 #73bd7959
+  shape disc 67.00,94.00 r4.0 #f2c55c59
+  shape disc 81.00,114.00 r4.0 #fa7db159
+  shape disc 95.00,134.00 r4.0 #73bd7959
+  shape box 174.00 6.00 37.60 16.00 r4.0 #73bd79ff
+  shape box 174.00 26.00 20.80 16.00 r4.0 #548af7ff
+  shape box 174.00 46.00 20.80 16.00 r4.0 #548af7ff
+  shape box 174.00 66.00 20.80 16.00 r4.0 #548af7ff
+  shape box 174.00 86.00 20.80 16.00 r4.0 #548af7ff
+  shape box 174.00 106.00 20.80 16.00 r4.0 #548af7ff
+  shape box 174.00 126.00 20.80 16.00 r4.0 #548af7ff
+  shape box 176.00 4.00 8.40 20.00 r0.0 #5a5d63ff
+  text 0..8 at 176.00 4.00 clip 176.00 0.00 464.00 152.00 #bcbec4ff
     0 "main c100  Ann                   1970-01-01  0000000"
-      0..4 #1e1e2eff
-      11..52 #7f849cff
+      0..4 #1e1f22ff
+      11..52 #6f737aff
     1 "b0 c50  Ann                   1970-01-01  0000000"
-      0..2 #1e1e2eff
-      8..49 #7f849cff
+      0..2 #1e1f22ff
+      8..49 #6f737aff
     2 "b1 c51  Ann                   1970-01-01  0000000"
-      0..2 #1e1e2eff
-      8..49 #7f849cff
+      0..2 #1e1f22ff
+      8..49 #6f737aff
     3 "b2 c52  Ann                   1970-01-01  0000000"
-      0..2 #1e1e2eff
-      8..49 #7f849cff
+      0..2 #1e1f22ff
+      8..49 #6f737aff
     4 "b3 c53  Ann                   1970-01-01  0000000"
-      0..2 #1e1e2eff
-      8..49 #7f849cff
+      0..2 #1e1f22ff
+      8..49 #6f737aff
     5 "b4 c54  Ann                   1970-01-01  0000000"
-      0..2 #1e1e2eff
-      8..49 #7f849cff
+      0..2 #1e1f22ff
+      8..49 #6f737aff
     6 "b5 c55  Ann                   1970-01-01  0000000"
-      0..2 #1e1e2eff
-      8..49 #7f849cff
+      0..2 #1e1f22ff
+      8..49 #6f737aff
     7 "b6 c56  Ann                   1970-01-01  0000000"
-      0..2 #1e1e2eff
-      8..49 #7f849cff
-  text 8..9 at 8.00 154.00 clip 0.00 152.00 640.00 24.00 #bac2deff
+      0..2 #1e1f22ff
+      8..49 #6f737aff
+  text 8..9 at 8.00 154.00 clip 0.00 152.00 640.00 24.00 #9da0a8ff
     0 "NOR  git log [RO]"
-  text 9..10 at 514.40 154.00 clip 0.00 152.00 640.00 24.00 #bac2deff
+  text 9..10 at 514.40 154.00 clip 0.00 152.00 640.00 24.00 #9da0a8ff
     1 "1:1  UTF-8  LF"
-  over 632.00 0.00 6.00 70.93 #9399b299
+  over 632.00 0.00 6.00 70.93 #ffffff4d
 layer 2

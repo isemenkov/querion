@@ -3,51 +3,51 @@ source: crates/glyph-ui/tests/scene.rs
 expression: versionless(&mut case)
 ---
 view top 0
-background #1e1e2eff
+background #1e1f22ff
 layer 0
 layer 1
-  under 0.00 0.00 70.80 252.00 #181825ff
-  under 0.00 4.00 70.80 20.00 #313244ff
-  under 70.80 4.00 129.20 20.00 #313244ff
-  under 70.80 4.00 8.40 20.00 #585b70ff
-  under 0.00 252.00 200.00 24.00 #181825ff
-  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 252.00 #b4befeff
+  under 0.00 0.00 70.80 252.00 #1e1f22ff
+  under 0.00 4.00 70.80 20.00 #26282eff
+  under 70.80 4.00 129.20 20.00 #26282eff
+  under 70.80 4.00 8.40 20.00 #5a5d63ff
+  under 0.00 252.00 200.00 24.00 #2b2d30ff
+  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 252.00 #a1a3abff
     0 "  1"
-  text 1..2 at 70.80 4.00 clip 70.80 0.00 129.20 252.00 #cdd6f4ff
+  text 1..2 at 70.80 4.00 clip 70.80 0.00 129.20 252.00 #bcbec4ff
     0 ""
-  text 2..3 at 8.00 254.00 clip 0.00 252.00 200.00 24.00 #bac2deff
+  text 2..3 at 8.00 254.00 clip 0.00 252.00 200.00 24.00 #9da0a8ff
     0 "NOR  [scratch]"
-  text 3..4 at 74.40 254.00 clip 0.00 252.00 200.00 24.00 #bac2deff
+  text 3..4 at 74.40 254.00 clip 0.00 252.00 200.00 24.00 #9da0a8ff
     1 "1:1  UTF-8  LF"
 layer 2
-  under 0.00 0.00 200.00 276.00 #1e1e2eff
-  under 2.60 200.00 193.20 20.00 #9399b240
-  text 4..5 at <x> 0.00 clip 0.00 0.00 200.00 276.00 #cdd6f4ff
+  under 0.00 0.00 200.00 276.00 #1e1f22ff
+  under 2.60 200.00 193.20 20.00 #214283ff
+  text 4..5 at <x> 0.00 clip 0.00 0.00 200.00 276.00 #bcbec4ff
     0 "Glyph <version>"
-  text 5..15 at 11.00 40.00 clip 0.00 0.00 200.00 276.00 #cdd6f4ff
+  text 5..15 at 11.00 40.00 clip 0.00 0.00 200.00 276.00 #bcbec4ff
     1 "f  Find file  space f"
-      0..1 #89b4faff
-      14..21 #bac2deff
+      0..1 #548af7ff
+      14..21 #9da0a8ff
     2 "e  …explorer  space e"
-      0..1 #89b4faff
-      16..23 #bac2deff
+      0..1 #548af7ff
+      16..23 #9da0a8ff
     3 "o  …projects  space o"
-      0..1 #89b4faff
-      16..23 #bac2deff
+      0..1 #548af7ff
+      16..23 #9da0a8ff
     4 "p  … palette  space ?"
-      0..1 #89b4faff
-      16..23 #bac2deff
+      0..1 #548af7ff
+      16..23 #9da0a8ff
     5 "n  New file"
-      0..1 #89b4faff
+      0..1 #548af7ff
     6 "q  Quit       :qa"
-      0..1 #89b4faff
-      14..17 #bac2deff
+      0..1 #548af7ff
+      14..17 #9da0a8ff
     7 ""
     8 "Recent projects"
-      0..15 #bac2deff
+      0..15 #9da0a8ff
     9 "1  …/project"
-      0..1 #89b4faff
+      0..1 #548af7ff
     10 "2  /tmp"
-      0..1 #89b4faff
+      0..1 #548af7ff
 layer 3
 layer 4
