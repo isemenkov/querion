@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 cosmic-text.workspace = true
-glyphon.workspace = true
+etagere.workspace = true
 log.workspace = true
 unicode-script.workspace = true
 unicode-segmentation.workspace = true

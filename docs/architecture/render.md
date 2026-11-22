@@ -28,9 +28,9 @@ What Locus offers decides what Glyph can use (checked against
 | Layer | Choice | Notes |
 |---|---|---|
 | Window, input | `winit` 0.30.13 | Features `wayland`, `wayland-dlopen`, `rwh_06` only (no `x11`, no client-side decorations). Used by the `glyph` binary only |
-| GPU | `wgpu` 30.0.2 | Features `std`, `vulkan` only. `glyph-render` takes any `wgpu` window handle, so it has no `winit` dependency |
-| Text | `cosmic-text` 0.19.0 | Features `std`, `swash`. Font discovery (`fontdb` 0.23), shaping (`harfrust`), outlines (`skrifa`), raster (`swash`), color emoji. See [Text](#text) |
-| Glyph drawing | `glyphon` 0.12.0 | `cosmic-text` on `wgpu` 30: mask and color glyph atlases (`etagere`, LRU trim), one instanced draw. Turns on `cosmic-text`'s default features (`fontconfig` = `fontconfig-parser`) and `wgpu`'s `wgsl` |
+| GPU | `wgpu` 30.0.2 | Features `std`, `vulkan`, `wgsl` only. `glyph-render` takes any `wgpu` window handle, so it has no `winit` dependency |
+| Text | `cosmic-text` 0.19.0 | Features `std`, `swash`, `fontconfig` (`fontconfig-parser`). Font discovery (`fontdb` 0.23), shaping (`harfrust`), outlines (`skrifa`), raster (`swash`), color emoji. See [Text](#text) |
+| Glyph drawing | Own text pass, `etagere` 0.3.0 | Since change [166](../plans/changes/166-text-prepare-kept.md): mask and color glyph textures packed with `etagere`, rasterized by `cosmic-text`'s `SwashCache`, glyph instances kept per shaped line, one instanced draw per layer ([Drawing](#drawing)). `glyphon` 0.12.0 drew text from change 013 to 165 |
 
 ### `wgpu` and `glyphon` churn
 
@@ -50,9 +50,12 @@ Change 025 (spike K4). What a bump can break, by `grep` over
   `SurfaceConfiguration` and `SurfaceColorSpace`,
   `get_current_texture` with `CurrentSurfaceTexture`), `PresentMode`,
   `CompositeAlphaMode`, the quad pipeline's descriptor types.
-- `glyphon`: `Cache`, `TextAtlas`, `TextRenderer`, `Viewport`,
-  `Resolution`, `TextArea`, `TextBounds`, `PrepareError`,
-  `RenderError`, all in `text_draw.rs`.
+- The text pass (change 166): its pipeline, shader and bind groups
+  in `text_draw.rs`; the glyph textures (`create_texture`,
+  `Queue::write_texture`, `copy_texture_to_texture`) in
+  `glyph_atlas.rs`. Until change 166, `glyphon`'s `Cache`,
+  `TextAtlas`, `TextRenderer`, `Viewport`, `Resolution`, `TextArea`,
+  `TextBounds`, `PrepareError` and `RenderError` stood here.
 
 History, release dates from crates.io; call sites are those of
 today's code that each major's breaking entries in the `wgpu`
@@ -77,14 +80,16 @@ changelog would have changed (read, not compiled):
   moved `cosmic-text` (0.12 to 0.19 over the period).
 - No `wgpu` major after 30.0.1 existed on 2026-11-04, so no trial
   bump was run.
-- Cadence ([risks](risks.md)): bump `wgpu` only together with the
-  `glyphon` release for it, at most once per major, never ahead of
-  `glyphon`; a major `glyphon` skips is skipped too.
+- Cadence ([risks](risks.md)): until change 166, `wgpu` was bumped
+  only together with the `glyphon` release for it. Since Glyph draws
+  its own text, a `wgpu` bump is a planned change like any other,
+  at most once per major.
 
-`wgpu` provides no 2D renderer. Text is drawn with `glyphon` (decided
-in change 013, see [Text](#text)); Glyph owns the rest: a quad pipeline
-for rectangles (selections, cursors, panels), since change 014 (S09,
-see [Renderer](#renderer)).
+`wgpu` provides no 2D renderer. Text was drawn with `glyphon` from
+change 013 to 165 and by Glyph's own text pass since change 166 (see
+[Drawing](#drawing)); Glyph also owns a quad pipeline for rectangles
+(selections, cursors, panels), since change 014 (S09, see
+[Renderer](#renderer)).
 
 ## Strategy
 
@@ -227,8 +232,10 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
 - `Rgba` is sRGB with straight alpha. On an sRGB target (the surface K2
   picked, the PNG tests) quads and the background are converted to
   linear on the CPU; on a non-sRGB target the sRGB values go as they
-  are. Text colors go to `glyphon`, which converts in its shader
-  (`ColorMode::Accurate`).
+  are. Text colors go to the text pass as sRGB bytes, which its
+  shader converts to linear on an sRGB target, as `glyphon`'s
+  `ColorMode::Accurate` did (since change 166 they also stay as they
+  are on a non-sRGB target, as quads do).
 - `Renderer::prepare(gpu, &mut TextSystem, &Scene, Viewport)` then
   `render(&mut RenderPass)`; `Viewport { size (physical), scale }`.
   `Gpu::draw` / `WindowSurface::draw` clear to the scene's background
@@ -281,21 +288,21 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
 - Fractional scale: each quad edge is `round(v × scale)` on its own,
   so 1 px selection edges and cursors stay crisp and adjacent quads
   share an edge; a quad thinner than half a physical pixel is dropped.
-  Text is shaped and cached in logical units; `glyphon`'s
-  `TextArea::scale` rasterizes at `font size × scale` and places
-  glyphs, so a scale change reshapes nothing. Clip rectangles snap like
+  Text is shaped and cached in logical units; the text pass
+  rasterizes at `font size × scale` and places glyphs, so a scale
+  change reshapes nothing. Clip rectangles snap like
   quads.
 - Text runs: a `TextRun` names a range of the lines of the last
   `shape_visible`, an origin, a clip rectangle and a color; its lines
   are one line height apart, so the UI splits a view's text at the
   gaps between rows into runs of their own (change
   [147](../plans/changes/147-code-block-vertical-padding.md)). One
-  `glyphon` text area per line of a run over that line's own `Buffer`
-  in the line cache, one `TextRenderer` per layer (pooled) over one
-  shared atlas, so pane and status bar text share the glyph cache.
-  Since change [109](../plans/changes/109-kept-line-buffers.md)
-  `prepare` borrows the lines in place; a line in two runs, or shown
-  twice, is one buffer in two areas.
+  text area per line of a run over that line's own `Buffer` in the
+  line cache; every layer's glyphs share one atlas and one instance
+  buffer, a draw range per layer. Since change
+  [109](../plans/changes/109-kept-line-buffers.md) `prepare` borrows
+  the lines in place; a line in two runs, or shown twice, is one
+  buffer in two areas.
 - Images (change [053](../plans/changes/053-start-dashboard.md), the
   dashboard's logo): `Image` is width, height and straight-alpha sRGB
   RGBA8 pixels, no file format, so the crate stays format-free and the
@@ -377,8 +384,8 @@ Decided by spike K3 (change 013). Module `glyph_render::text`
 - Syntax colors (change
   [032](../plans/changes/032-tree-sitter-highlighting.md)): each
   `ColorSpan { bytes, color, face }` becomes an `Attrs::color` span in
-  the line's `AttrsList`; `glyphon` draws a glyph in its `color_opt` and
-  the rest in the run's color. Color does not split shaping runs
+  the line's `AttrsList`; the text pass draws a glyph in its
+  `color_opt` and the rest in the run's color. Color does not split shaping runs
   (`Attrs::compatible` compares family, stretch, style and weight
   only), so a ligature across a color change stays one glyph in the
   first char's color. A recolored line (a new parse) misses the cache
@@ -413,32 +420,69 @@ Decided by spike K3 (change 013). Module `glyph_render::text`
 
 ### Drawing
 
-- `TextPass` (crate-private since change 014) holds `glyphon`'s atlas
-  and viewport and a pool of `TextRenderer`s (see
-  [Renderer](#renderer)). `prepare` takes the font system and the
-  visible lines' buffers from `TextSystem` at once and gives `glyphon`
-  one `TextArea` per line of each run: line `k` sits below the run's
-  origin by the heights of the run's lines before it (each layout
-  line's `line_height_opt`, else the buffer's line height), as they
-  would stack in one buffer, with the run's clip and color. Nothing
-  moves or is cloned (change
-  [109](../plans/changes/109-kept-line-buffers.md); until then the
-  lines moved into one buffer per run and back). `glyphon` only reads
-  the lines' cached shape and layout, so nothing is reshaped.
+Since change [166](../plans/changes/166-text-prepare-kept.md) Glyph
+draws text with its own pass in `glyph-render`; `glyphon` 0.12 did
+from change 013 to 165, redoing every glyph of every visible line each
+frame (352 µs of text `prepare` for a typed char at 4K on RADV, change
+[165](../plans/changes/165-text-prepare-research.md)).
+
+- Areas: `TextPass::prepare` takes the font system and the visible
+  lines from `TextSystem` at once and makes one area per line of each
+  run: line `k` sits below the run's origin by the heights of the run's
+  lines before it (each layout line's `line_height_opt`, else the
+  buffer's line height), as they would stack in one buffer, with the
+  run's clip and color. Nothing is reshaped, moved or cloned (change
+  [109](../plans/changes/109-kept-line-buffers.md)).
+- Glyph atlas (`glyph_atlas.rs`): a mask texture (`R8Unorm`) and a
+  color texture (`Rgba8UnormSrgb`, color emoji, which `swash` reads
+  from Noto Color Emoji's CBDT), packed with `etagere`'s bucketed
+  allocator, rasterized by `cosmic-text`'s `SwashCache`, keyed by its
+  `CacheKey`. Each starts at 256² and doubles on a failed allocation,
+  copying itself into the larger texture so places stay, up to 4096²
+  for masks and 2048² for color (16 MiB each) or the device limit.
+  Full at the cap, the atlas is cleared whole and starts a new epoch;
+  the frame is built again once, and a frame whose own glyphs do not
+  fit is `TextDrawError::AtlasFull` (logged at `debug` with the
+  epoch). No per-glyph use marks: an editor's glyph set is small, and
+  marking each frame's glyphs was the cost this pass removes.
+- Kept instances: each line cache entry keeps its glyph instances
+  (quad relative to the line's origin, atlas place, own color if any)
+  for up to four (scale, origin fraction, atlas epoch) variants, the
+  most recently used kept. An area's origin splits into whole pixels,
+  towards zero, and the fraction left; the variant is placed for the
+  fraction as `glyphon` placed glyphs (`LayoutGlyph::physical`, the
+  `CacheKey`'s subpixel bin, `line_y` rounded) and the whole pixels
+  move it, so glyphs and places equal `glyphon`'s. Epochs are unique
+  across atlases, so two renderers over one `TextSystem` never share
+  instances. Each entry carries a generation, new each time a line is
+  shaped, so a line reshaped under the same key is told apart.
+- Frame assembly: per area, the variant's instances moved into place,
+  the layout run left out when outside the area's bounds and each
+  glyph cut to the bounds within the screen, as `glyphon` did. Per
+  layer the last frame's areas are kept with (line key, generation,
+  origin, clip, color) and their byte range: an area equal at the
+  same index copies its bytes, layers equal to the last frame's at the
+  same place, from the first on, are left as they are (a blink or a
+  hover copies and writes nothing), and only byte ranges that moved or
+  changed are written, joined across gaps under 4 KiB, one
+  `write_buffer` each.
+  The frame's size, scale and atlas epoch must equal the last frame's
+  for any reuse. Instances are 24 bytes (position, size, atlas place,
+  color, mask or color), one buffer for every layer grown by doubling,
+  a draw range per layer.
+- Shader (`text.wgsl`): one instanced triangle strip per glyph, the
+  texel fetched with `textureLoad`, mask coverage times the text color
+  (converted to linear on an sRGB target), color glyphs as they are,
+  alpha blended. Glyphs land on integer physical pixels at the
+  viewport's scale.
 - The text draws in the same render pass as the clear
-  (`Gpu::draw` / `WindowSurface::draw` take a pass callback);
-  `Renderer::trim` after each frame frees unused atlas space.
-- Glyphs land on integer physical pixels (`glyphon` default) at the
-  viewport's scale. Color emoji go through `glyphon`'s color atlas
-  (`swash` reads Noto Color Emoji's CBDT).
-- `glyphon` stays (no own atlas): the 4K frame is at the 4 ms target
-  on RADV and 2.5 ms of it is `prepare` on the CPU, which rebuilds
-  every glyph's vertex each frame; an own atlas would not change that.
-  If S09 or S35 miss the target, the lever is caching vertices per
-  line, a change of its own. Cost: `glyphon` releases follow `wgpu`
-  majors, so a `wgpu` bump waits for it ([risks](risks.md)).
-- `glyphon` does not expose atlas sizes, so the spike logs glyph
-  counts only (`debug`, on frames that shaped a line).
+  (`Gpu::draw` / `WindowSurface::draw` take a pass callback). There is
+  no `Renderer::trim` (since change 166); `Renderer::render` keeps its
+  `Result` though nothing in it fails any more.
+- Costs (change 165): own code for what `glyphon` maintained, and its
+  glyph rasterization bugs are Glyph's; in return a `wgpu` bump no
+  longer waits for a `glyphon` release ([risks](risks.md)). Line cache
+  entries grow by their instances, under 1 MiB at 4K.
 
 ### Char offsets and x (`Carets`)
 
@@ -478,8 +522,9 @@ What the fonts did (dev image, JetBrains Mono 14 px):
 
 ### Fonts
 
-- `fontdb` through `cosmic-text`'s `FontSystem`. `glyphon` turns on
-  `fontdb`'s `fontconfig` feature, which is `fontconfig-parser`: a
+- `fontdb` through `cosmic-text`'s `FontSystem`. `cosmic-text`'s
+  `fontconfig` feature (on explicitly since change 166; `glyphon` turned
+  it on before) turns on `fontdb`'s, which is `fontconfig-parser`: a
   pure Rust reader of `fonts.conf` for font directories, not the C
   library, so no aliases and no fontconfig fallback order. Fallback is
   `cosmic-text`'s own per-script list, with the bundled icon family
@@ -868,6 +913,16 @@ Change [029](../plans/changes/029-profiling.md) (S35).
 
   What is left of `prepare` is `glyphon`'s per-glyph work; one run
   per line now costs the same as the runs of the frame.
+- **Glyph instances kept per line** (change
+  [166](../plans/changes/166-text-prepare-kept.md)): Glyph's own text
+  pass replaces `glyphon`. Text-only `prepare` at 4K on RADV, two
+  runs: a typed char 383–415 → 54–86 µs, a cursor move 430–452 →
+  29–33 µs, a blink 386–497 → 16 µs, a one-line scroll 455–492 →
+  94–106 µs, a wheel notch 497–503 → 125–128 µs, two panes 816–1076
+  → 79–99 µs, the command palette 1270–1592 → 72–73 µs. `full_4k`
+  `prepare` 844 → 256–368 µs and sum 3.02 → 2.23–2.67 ms for a typed
+  char, 3.02 → 2.60–2.63 ms for a scroll. All cases and lavapipe in
+  the plan.
 - **A pane's rows built once per frame** (change
   [162](../plans/changes/162-screen-rows-once.md)). Each pane's
   `Screen` was built nine times per frame, and each build asked the

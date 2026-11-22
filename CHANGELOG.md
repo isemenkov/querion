@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.9] - 2026-11-22 (untagged)
+
+### Fixed
+
+- Typing, scrolling and cursor blinks spend far less time preparing
+  text: Glyph now draws text itself, keeping each line's glyphs
+  between frames and updating only what changed (a typed char at 4K
+  takes about a fifth of the time it did). What is drawn stays the
+  same.
+
 ## [0.11.8] - 2026-11-22 (untagged)
 
 ### Added

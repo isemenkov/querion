@@ -1,8 +1,6 @@
 //! Bench-only stand-ins for the candidates of change 098; none of
 //! this is product code.
 
-pub(crate) mod text_prepare;
-
 use std::ops;
 use std::sync::Arc;
 

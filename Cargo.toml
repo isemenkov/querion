@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.11.8"
+version = "0.11.9"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -19,9 +19,9 @@ glyph-git = { path = "crates/glyph-git" }
 glyph-lsp = { path = "crates/glyph-lsp" }
 glyph-render = { path = "crates/glyph-render" }
 glyph-ui = { path = "crates/glyph-ui" }
-cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }
+cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash", "fontconfig"] }
 divan = { version = "0.1.21", default-features = false }
-glyphon = "0.12.0"
+etagere = "0.3.0"
 grep-matcher = "0.1.9"
 grep-regex = "0.1.14"
 grep-searcher = "0.1.17"
@@ -64,7 +64,7 @@ unicode-segmentation = "1.13.3"
 wayland-client = { version = "0.31.15", default-features = false }
 wayland-protocols = { version = "0.32.13", default-features = false, features = ["client", "staging"] }
 wayland-server = { version = "0.31.14", default-features = false }
-wgpu = { version = "30.0.2", default-features = false, features = ["std", "vulkan"] }
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"] }
 winit = { version = "0.30.13", default-features = false, features = ["wayland", "wayland-dlopen", "rwh_06"] }
 
 [profile.release]

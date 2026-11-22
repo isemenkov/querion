@@ -927,3 +927,297 @@ fn a_corner_split_into_pieces_draws_the_whole_corners_pixels() {
         assert_eq!(whole, pieces, "at scale {scale}");
     }
 }
+
+const SESSION_SIZE: (f32, f32) = (220.0, 140.0);
+const SESSION_ROWS: usize = 5;
+const SESSION_TOP: f32 = 14.0;
+const GUTTER: Rgba = Rgba::rgb(110, 115, 140);
+const CURRENT: Rgba = Rgba::rgb(240, 200, 120);
+
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    Type(char),
+    Move(usize),
+    Blink,
+    Scroll(usize),
+    Popup(bool),
+    Split(bool),
+    Scale(f32),
+}
+
+/// Where a frame's lines start among the shaped lines.
+struct Shown {
+    first: (usize, usize),
+    second: Option<(usize, usize)>,
+    status: usize,
+    popup: usize,
+}
+
+/// An editor's worth of text: a tab bar, panes with gutters, a status
+/// line, a popup, as `glyph-ui` lays them out.
+struct Session {
+    lines: Vec<String>,
+    top: usize,
+    cursor: usize,
+    cursor_on: bool,
+    popup: bool,
+    split: bool,
+    scale: f32,
+}
+
+impl Session {
+    fn new() -> Self {
+        let lines = (0..40)
+            .map(|n| match n % 4 {
+                0 => format!("fn item_{n}() -> u32 {{"),
+                1 => format!("    let x{n} = {n} * 7; // ok"),
+                2 => format!("    x{} + 1", n - 1),
+                _ => "}".to_owned(),
+            })
+            .collect();
+        Self {
+            lines,
+            top: 0,
+            cursor: 2,
+            cursor_on: true,
+            popup: false,
+            split: false,
+            scale: 1.0,
+        }
+    }
+
+    fn apply(&mut self, step: Step) {
+        match step {
+            Step::Type(c) => self.lines[self.cursor].push(c),
+            Step::Move(lines) => self.cursor += lines,
+            Step::Blink => self.cursor_on = !self.cursor_on,
+            Step::Scroll(lines) => {
+                self.top += lines;
+                self.cursor = self.cursor.max(self.top);
+            }
+            Step::Popup(open) => self.popup = open,
+            Step::Split(open) => self.split = open,
+            Step::Scale(scale) => self.scale = scale,
+        }
+    }
+
+    /// Shapes the frame's lines in screen order: the tab bar's, each
+    /// pane's gutter and body, the status line's and the popup's.
+    fn shape(&self, text: &mut TextSystem) -> Shown {
+        let mut shown: Vec<(String, Vec<ColorSpan>)> = vec![
+            ("main.rs".to_owned(), Vec::new()),
+            ("lib.rs".to_owned(), Vec::new()),
+        ];
+        let pane = |shown: &mut Vec<(String, Vec<ColorSpan>)>, top: usize| {
+            let gutter = shown.len();
+            for row in top..top + SESSION_ROWS {
+                let number = format!("{:>3}", row + 1);
+                let color = if row == self.cursor { CURRENT } else { GUTTER };
+                let spans = vec![ColorSpan {
+                    bytes: 0..number.len(),
+                    color,
+                    face: Face::Regular,
+                }];
+                shown.push((number, spans));
+            }
+            let body = shown.len();
+            shown.extend(
+                self.lines[top..top + SESSION_ROWS]
+                    .iter()
+                    .map(|line| (line.clone(), Vec::new())),
+            );
+            (gutter, body)
+        };
+        let first = pane(&mut shown, self.top);
+        let second = self.split.then(|| pane(&mut shown, self.top + 7));
+        let status = shown.len();
+        shown.push((
+            format!(
+                "NOR  main.rs  {}:{}",
+                self.cursor + 1,
+                self.lines[self.cursor].len()
+            ),
+            Vec::new(),
+        ));
+        let popup = shown.len();
+        if self.popup {
+            shown.push(("item_4  fn() -> u32".to_owned(), Vec::new()));
+            shown.push(("item_8  fn() -> u32".to_owned(), Vec::new()));
+        }
+        text.shape_visible(
+            shown
+                .iter()
+                .enumerate()
+                .map(|(n, (line, spans))| (n, line.as_str(), spans.as_slice())),
+        );
+        Shown {
+            first,
+            second,
+            status,
+            popup,
+        }
+    }
+
+    /// Shapes the frame's lines and returns its scene.
+    #[allow(clippy::cast_precision_loss)]
+    fn frame(&self, text: &mut TextSystem) -> Scene {
+        let Shown {
+            first,
+            second,
+            status,
+            popup,
+        } = self.shape(text);
+        let width = SESSION_SIZE.0;
+        let pane_height = SESSION_ROWS as f32 * 20.0;
+        let pane_width = if self.split { width / 2.0 } else { width };
+        let mut runs = Vec::new();
+        let mut pane_runs = |(gutter, body): (usize, usize), left: f32| {
+            runs.push(TextRun {
+                lines: gutter..gutter + SESSION_ROWS,
+                origin: (left + 2.0, SESSION_TOP),
+                clip: Rect::new(left, SESSION_TOP, 28.0, pane_height),
+                color: GUTTER,
+            });
+            runs.push(TextRun {
+                lines: body..body + SESSION_ROWS,
+                origin: (left + 30.4, SESSION_TOP),
+                clip: Rect::new(left + 30.0, SESSION_TOP, pane_width - 30.0, pane_height),
+                color: FOREGROUND,
+            });
+        };
+        pane_runs(first, 0.0);
+        if let Some(second) = second {
+            pane_runs(second, width / 2.0 + 0.3);
+        }
+        runs.push(TextRun {
+            lines: status..status + 1,
+            origin: (4.0, SESSION_TOP + pane_height + 2.0),
+            clip: Rect::new(0.0, SESSION_TOP + pane_height, width, 22.0),
+            color: FOREGROUND,
+        });
+        let under = if self.cursor_on && self.cursor >= self.top {
+            let row = (self.cursor - self.top) as f32;
+            vec![quad(
+                30.4 + self.lines[self.cursor].len() as f32 * 8.4,
+                SESSION_TOP + row * 20.0,
+                2.0,
+                20.0,
+                FOREGROUND,
+            )]
+        } else {
+            Vec::new()
+        };
+        let mut layers = vec![
+            Layer {
+                text: vec![TextRun {
+                    lines: 0..2,
+                    origin: (4.0, -3.0),
+                    clip: Rect::new(0.0, 0.0, width, SESSION_TOP),
+                    color: GUTTER,
+                }],
+                ..Layer::default()
+            },
+            Layer {
+                under,
+                text: runs,
+                ..Layer::default()
+            },
+        ];
+        if self.popup {
+            let rect = Rect::new(40.0, 30.5, 150.0, 44.0);
+            layers.push(Layer {
+                base: Base {
+                    color: BACKGROUND,
+                    quads: vec![Quad::new(rect, Rgba::rgb(50, 54, 70))],
+                },
+                text: vec![TextRun {
+                    lines: popup..popup + 2,
+                    origin: (44.25, 32.5),
+                    clip: rect,
+                    color: FOREGROUND,
+                }],
+                ..Layer::default()
+            });
+        }
+        Scene {
+            background: BACKGROUND,
+            layers,
+        }
+    }
+}
+
+/// Draws `steps` through one renderer kept across frames and checks
+/// every frame against a fresh renderer's.
+fn check_session(steps: &[Step]) {
+    let Some(gpu) = open() else { return };
+    let mut text = text_system();
+    let mut session = Session::new();
+    let mut kept = Renderer::new(&gpu, FORMAT);
+    for (n, step) in [None].into_iter().chain(steps.iter().map(Some)).enumerate() {
+        if let Some(&step) = step {
+            session.apply(step);
+        }
+        let scene = session.frame(&mut text);
+        let scale = session.scale;
+        let (_, _, long, result) =
+            draw_with(&gpu, &mut text, &mut kept, &scene, SESSION_SIZE, scale);
+        assert_eq!(result, Ok(()), "frame {n} after {step:?}");
+        let (_, _, fresh, result) = draw(&gpu, &mut text, &scene, SESSION_SIZE, scale);
+        assert_eq!(result, Ok(()), "frame {n} after {step:?}");
+        let (bad, _) = compare(&long, &fresh);
+        assert_eq!(bad, 0, "frame {n} after {step:?}: {bad} pixels differ");
+    }
+}
+
+#[test]
+fn typing_and_moving_draw_as_a_fresh_renderer() {
+    check_session(&[
+        Step::Type('x'),
+        Step::Type('y'),
+        Step::Move(1),
+        Step::Type('z'),
+        Step::Blink,
+        Step::Blink,
+        Step::Blink,
+    ]);
+}
+
+#[test]
+fn scrolling_draws_as_a_fresh_renderer() {
+    check_session(&[
+        Step::Scroll(1),
+        Step::Scroll(1),
+        Step::Scroll(3),
+        Step::Type('x'),
+        Step::Scroll(3),
+        Step::Scroll(1),
+    ]);
+}
+
+#[test]
+fn popups_and_split_panes_draw_as_a_fresh_renderer() {
+    check_session(&[
+        Step::Popup(true),
+        Step::Type('x'),
+        Step::Popup(false),
+        Step::Split(true),
+        Step::Type('y'),
+        Step::Scroll(1),
+        Step::Popup(true),
+        Step::Split(false),
+        Step::Popup(false),
+    ]);
+}
+
+#[test]
+fn a_scale_change_draws_as_a_fresh_renderer() {
+    check_session(&[
+        Step::Scale(1.5),
+        Step::Type('x'),
+        Step::Scroll(1),
+        Step::Scale(2.0),
+        Step::Scale(1.0),
+        Step::Type('y'),
+        Step::Scale(1.5),
+    ]);
+}

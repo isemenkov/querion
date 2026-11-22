@@ -33,9 +33,6 @@ use glyph_ui::{
     Component, Compositor, Frame, FrameInput, Hit, Lines, Minibuffer, Panes, Picker, Shaped, Size,
     TabBar, Theme, Viewport as PaneViewport,
 };
-use research::text_prepare::{
-    Changes, KeptModel, Lines as ModelLines, TextModel, Trim, Way, changes, layer_keys,
-};
 use research::{Chunked, Pending, map_now, map_window, shift_spans};
 use wgpu::{
     Buffer, BufferDescriptor, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, CommandEncoderDescriptor,
@@ -812,7 +809,6 @@ impl Typing {
         self.prepare(&scene);
         let prepared = Instant::now();
         self.draw(&scene, false);
-        self.renderer.trim();
         let drawn = Instant::now();
         self.scene = scene;
         [
@@ -844,7 +840,6 @@ impl Typing {
         let prepared = Instant::now();
         let scissor = damaged.and_then(|rect| scissor(rect, self.size));
         self.draw_damaged(scissor);
-        self.renderer.trim();
         let drawn = Instant::now();
         self.scene = scene;
         let area = scissor.map_or(0.0, |[_, _, width, height]| {
@@ -1667,7 +1662,6 @@ fn split_4k(bencher: Bencher, case: &str) {
         row.push(at.elapsed());
         let at = Instant::now();
         typing.draw(&scene, false);
-        typing.renderer.trim();
         row.push(at.elapsed());
         rows.push(row);
     });
@@ -1793,7 +1787,6 @@ impl Alone {
             .device()
             .poll(PollType::wait_indefinitely())
             .expect("poll");
-        self.renderer.trim();
     }
 }
 
@@ -1884,7 +1877,6 @@ fn prepare_split_4k(bencher: Bencher, case: &str) {
             row.push(at.elapsed());
         }
         typing.draw(&scene, false);
-        typing.renderer.trim();
         rows.push(row);
         typing.scene = scene;
     });
@@ -1955,254 +1947,94 @@ fn per_line(runs: &[TextRun], line_height: f32) -> Vec<TextRun> {
         .collect()
 }
 
-/// Change 165: frames between which a skipping candidate forgets the
-/// glyphs in use and prepares every renderer.
-const TRIM_EVERY: u32 = 64;
-/// Change 165: the same, short enough that the image check crosses it.
-const CHECK_TRIM_EVERY: u32 = 4;
 const TEXT_CHECK_STEPS: usize = 12;
-const WAYS: [(Way, &str); 3] = [
-    (Way::Now, "(a)"),
-    (Way::SkipLayer, "(b)"),
-    (Way::SkipGroup, "(c)"),
-];
 
-/// Change 165: the text candidates over one typing session's frames,
-/// each with its own renderers and atlas, drawing text alone.
-#[derive(Debug)]
-struct TextBench {
-    lines: ModelLines,
-    models: Vec<TextModel>,
-    kept: KeptModel,
-    target: OffscreenTarget,
-    previous: Vec<Vec<research::text_prepare::AreaKey>>,
-    changes: Vec<Changes>,
-    renderers: [usize; 3],
-    skipped: [usize; 3],
-    glyphs: [usize; 3],
-    fresh: [usize; 3],
-    shaped: usize,
-    written: usize,
-    frames: usize,
+/// Frames of `case` drawn as text alone through the kept renderer must
+/// equal a fresh renderer's.
+fn check_text(typing: &mut Typing) {
+    for _ in 0..TEXT_CHECK_STEPS {
+        typing.key();
+        let scene = typing.frame();
+        let text = text_only(&scene);
+        typing.prepare(&text);
+        typing.draw(&text, false);
+        let kept = typing.full.read(&typing.gpu).expect("read back");
+        let mut fresh = Renderer::new(&typing.gpu, FORMAT);
+        fresh
+            .prepare(
+                &typing.gpu,
+                &mut typing.text,
+                &text,
+                Viewport {
+                    size: typing.size,
+                    scale: 1.0,
+                },
+            )
+            .expect("prepare");
+        typing
+            .gpu
+            .draw(typing.full.view(), FORMAT, text.background, |pass| {
+                fresh.render(pass).expect("render");
+            });
+        let image = typing.full.read(&typing.gpu).expect("read back");
+        let worst = kept
+            .iter()
+            .zip(&image)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or_default();
+        assert!(
+            worst <= TOLERANCE,
+            "{:?} step {}: the kept renderer differs from a fresh one by up to {worst}",
+            typing.case,
+            typing.step
+        );
+        typing.scene = scene;
+    }
 }
 
-impl TextBench {
-    fn new(typing: &Typing, trim_every: u32) -> Self {
-        let models = WAYS
-            .iter()
-            .map(|&(way, _)| {
-                let trim = if way == Way::Now {
-                    Trim::EveryFrame
-                } else {
-                    Trim::Every(trim_every)
-                };
-                TextModel::new(&typing.gpu, FORMAT, way, trim)
-            })
-            .collect();
-        Self {
-            lines: ModelLines::new(&typing.text),
-            models,
-            kept: KeptModel::new(&typing.gpu),
-            target: OffscreenTarget::new(&typing.gpu, typing.size, FORMAT),
-            previous: Vec::new(),
-            changes: Vec::new(),
-            renderers: [0; 3],
-            skipped: [0; 3],
-            glyphs: [0; 3],
-            fresh: [0; 3],
-            shaped: 0,
-            written: 0,
-            frames: 0,
-        }
-    }
-
-    /// Forgets the counts so far, keeping the last frame's areas.
-    fn reset(&mut self) {
-        self.changes.clear();
-        self.renderers = [0; 3];
-        self.skipped = [0; 3];
-        self.glyphs = [0; 3];
-        self.fresh = [0; 3];
-        self.shaped = 0;
-        self.written = 0;
-        self.frames = 0;
-    }
-
-    fn draw(&self, gpu: &Gpu, model: usize, background: Rgba) {
-        let model = &self.models[model];
-        gpu.draw(self.target.view(), FORMAT, background, |pass| {
-            model.render(pass);
-        });
-        gpu.device()
-            .poll(PollType::wait_indefinitely())
-            .expect("poll");
-    }
-
-    /// One frame through every candidate: per way its `prepare` and
-    /// draw, then (d)'s `prepare`; with `images`, each way's image after
-    /// its draw.
-    fn step(
-        &mut self,
-        typing: &Typing,
-        scene: &Scene,
-        images: bool,
-    ) -> (Vec<Duration>, Vec<Vec<u8>>) {
-        let gpu = &typing.gpu;
-        self.shaped += self.lines.sync(&typing.text);
-        let layers: Vec<&[TextRun]> = scene.layers.iter().map(|l| l.text.as_slice()).collect();
-        let keys = layer_keys(&layers, &self.lines, 1.0);
-        self.changes.resize(keys.len(), Changes::default());
-        for (n, next) in keys.iter().enumerate() {
-            let counted = changes(self.previous.get(n).map_or(&[], Vec::as_slice), next);
-            let total = &mut self.changes[n];
-            total.equal += counted.equal;
-            total.moved += counted.moved;
-            total.changed += counted.changed;
-        }
-        self.previous = keys;
-        let mut row = Vec::new();
-        let mut shots = Vec::new();
-        for n in 0..self.models.len() {
-            let at = Instant::now();
-            let prepared = self.models[n].prepare(gpu, &mut self.lines, &layers, typing.size, 1.0);
-            row.push(at.elapsed());
-            let at = Instant::now();
-            self.draw(gpu, n, scene.background);
-            row.push(at.elapsed());
-            if images {
-                shots.push(self.target.read(gpu).expect("read back"));
-            }
-            self.models[n].trim();
-            self.renderers[n] += prepared.renderers;
-            self.skipped[n] += prepared.skipped;
-            self.glyphs[n] += prepared.glyphs;
-            self.fresh[n] += prepared.fresh;
-        }
-        let at = Instant::now();
-        self.kept
-            .prepare(gpu, &mut self.lines, &layers, typing.size, 1.0);
-        row.push(at.elapsed());
-        gpu.queue().submit([]);
-        self.written += self.kept.written;
-        self.frames += 1;
-        (row, shots)
-    }
-
-    /// Frames whose images from (b) and (c) must equal (a)'s.
-    fn check(typing: &mut Typing) {
-        let mut bench = Self::new(typing, CHECK_TRIM_EVERY);
-        for _ in 0..TEXT_CHECK_STEPS {
-            typing.key();
-            let scene = typing.frame();
-            let (_, shots) = bench.step(typing, &scene, true);
-            for (n, shot) in shots.iter().enumerate().skip(1) {
-                let worst = shot
-                    .iter()
-                    .zip(&shots[0])
-                    .map(|(a, b)| a.abs_diff(*b))
-                    .max()
-                    .unwrap_or_default();
-                assert!(
-                    worst <= TOLERANCE,
-                    "{:?} step {}: {} differs from (a) by up to {worst}",
-                    typing.case,
-                    typing.step,
-                    WAYS[n].1
-                );
-            }
-            typing.scene = scene;
-        }
-    }
-
-    #[allow(clippy::cast_precision_loss)]
-    fn report(&self, name: &str, rows: &[Vec<Duration>]) {
-        let mut labels = Vec::new();
-        for (_, way) in WAYS {
-            labels.push(format!("{way} prepare"));
-            labels.push(format!("{way} draw"));
-        }
-        labels.push("(d) prepare".to_owned());
-        labels.push("product text prepare".to_owned());
-        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-        report_medians(name, &labels, rows);
-        let frames = self.frames.max(1) as f64;
-        let mean = |column: usize| {
-            rows.iter()
-                .map(|row| row[column].as_secs_f64())
-                .sum::<f64>()
-                * 1e6
-                / rows.len().max(1) as f64
-        };
-        let mut line = String::from("  means:");
-        for (n, label) in labels.iter().enumerate() {
-            let _ = write!(line, " {label} {:.0} µs,", mean(n));
-        }
-        eprintln!("{line}");
-        for (n, total) in self.changes.iter().enumerate() {
-            eprintln!(
-                "  layer {n} areas per frame: {:.1} equal, {:.1} moved, {:.1} changed",
-                total.equal as f64 / frames,
-                total.moved as f64 / frames,
-                total.changed as f64 / frames
-            );
-        }
-        for (n, (_, way)) in WAYS.iter().enumerate() {
-            eprintln!(
-                "  {way}: {:.1} renderers, {:.1} skipped, {:.0} of {:.0} glyphs prepared per frame, {} KiB kept",
-                self.renderers[n] as f64 / frames,
-                self.skipped[n] as f64 / frames,
-                self.fresh[n] as f64 / frames,
-                self.glyphs[n] as f64 / frames,
-                self.models[n].kept_bytes() / 1024
-            );
-        }
-        eprintln!(
-            "  (d): {:.0} B written per frame, {} KiB kept; {:.2} new lines per frame, {} visible",
-            self.written as f64 / frames,
-            self.kept.kept_bytes() / 1024,
-            self.shaped as f64 / frames,
-            self.lines.visible_len()
-        );
-    }
+fn text_only(scene: &Scene) -> Scene {
+    keep_parts(scene, |layer| Layer {
+        text: layer.text.clone(),
+        ..Layer::default()
+    })
 }
 
 fn text_prepare(bencher: Bencher, case: &str, size: (u32, u32)) {
     let mut typing = Typing::new(Case::parse(case), size);
-    TextBench::check(&mut typing);
-    let mut bench = TextBench::new(&typing, TRIM_EVERY);
-    let scene = typing.scene.clone();
-    bench.step(&typing, &scene, false);
-    bench.reset();
+    check_text(&mut typing);
     let mut rows = Vec::new();
     bencher.bench_local(|| {
         typing.key();
         let scene = typing.frame();
-        let (mut row, _) = bench.step(&typing, &scene, false);
-        let text = keep_parts(&scene, |layer| Layer {
-            text: layer.text.clone(),
-            ..Layer::default()
-        });
+        let text = text_only(&scene);
         let at = Instant::now();
         typing.prepare(&text);
-        row.push(at.elapsed());
-        typing.renderer.trim();
-        rows.push(row);
+        let prepared = at.elapsed();
+        let at = Instant::now();
+        typing.draw(&text, false);
+        rows.push(vec![prepared, at.elapsed()]);
         typing.scene = scene;
     });
-    bench.report(
+    report_medians(
         &format!(
             "text prepare {case} {} on {}",
             label(size),
             typing.gpu.adapter_info().name
         ),
+        &["prepare", "draw"],
         &rows,
+    );
+    eprintln!(
+        "  {} glyphs, {} shaped lines",
+        typing.renderer.glyphs(),
+        typing.text.visible_len()
     );
 }
 
-/// Change 165: each text candidate's `prepare` and draw of the 4K
-/// frame after each step of `case`, (d)'s `prepare`, and the product's
-/// text-only `prepare`; before timing, (b) and (c) are checked against
-/// (a)'s images.
+/// Changes 165 and 166: the text-only `prepare` and draw of the 4K
+/// frame after each step of `case`; before timing, frames of the kept
+/// renderer are checked against a fresh renderer's.
 #[divan::bench(args = TEXT_CASES, sample_count = 50)]
 fn text_prepare_4k(bencher: Bencher, case: &str) {
     text_prepare(bencher, case, UHD);

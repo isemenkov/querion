@@ -123,38 +123,30 @@ impl Renderer {
         prepared.map_err(Into::into)
     }
 
-    /// Draws the last prepared scene into `pass`.
+    /// Draws the last prepared scene into `pass`, its text only when
+    /// `prepare` placed it.
     ///
     /// # Errors
     ///
-    /// A glyph left the glyph texture or the size changed since
-    /// `prepare`; the quads are still drawn.
+    /// None since the text pass became Glyph's own; kept so callers
+    /// need not change.
     pub fn render(&self, pass: &mut RenderPass<'_>) -> Result<(), RenderError> {
-        let mut result = Ok(());
         for layer in 0..self.layers {
             self.quads.render(pass, layer, Part::Base);
             self.quads.render(pass, layer, Part::Under);
             self.images.render(pass, layer);
             self.shapes.render(pass, layer);
-            if self.text_ready
-                && let Err(error) = self.text.render(pass, layer)
-            {
-                result = result.and(Err(error.into()));
+            if self.text_ready {
+                self.text.render(pass, layer);
             }
             self.quads.render(pass, layer, Part::Over);
         }
-        result
+        Ok(())
     }
 
     /// Glyphs in the last prepared scene.
     #[must_use]
     pub fn glyphs(&self) -> usize {
         self.text.glyphs()
-    }
-
-    /// Frees glyph texture space not used since the last `prepare`; call
-    /// after a frame is drawn.
-    pub fn trim(&mut self) {
-        self.text.trim();
     }
 }

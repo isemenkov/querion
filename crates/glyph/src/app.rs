@@ -3788,7 +3788,6 @@ impl App {
         if let Err(error) = prepared.and(render_result) {
             warn!("{error}");
         }
-        running.renderer.trim();
         match drawn {
             Ok(Drawn::Presented) => self.presented([start, laid_out, prepared_at]),
             Ok(Drawn::Skipped) => {}

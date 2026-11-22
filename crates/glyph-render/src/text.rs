@@ -17,6 +17,7 @@ use unicode_script::Script;
 pub use map::Carets;
 
 use crate::scene::Rgba;
+use crate::text_draw::LineGlyphs;
 
 pub const MIN_CACHE_LINES: usize = 256;
 const CACHE_PER_VISIBLE: usize = 3;
@@ -159,6 +160,11 @@ struct Entry {
     colors: Vec<ColorSpan>,
     settings: SettingsKey,
     used: u64,
+    /// Unique per shaping, so a line reshaped under the same key is told
+    /// apart from the one it replaced.
+    generation: u64,
+    /// The line's glyph instances as the text pass last placed them.
+    glyphs: LineGlyphs,
 }
 
 /// Fonts, metrics and the per-line shape cache. The caller owns the text
@@ -173,6 +179,7 @@ pub struct TextSystem {
     entries: HashMap<u64, Entry>,
     order: BTreeMap<u64, u64>,
     tick: u64,
+    generations: u64,
     visible: Vec<(usize, u64)>,
     cell_width: f32,
     space_width: f32,
@@ -229,6 +236,7 @@ impl TextSystem {
             entries: HashMap::new(),
             order: BTreeMap::new(),
             tick: 0,
+            generations: 0,
             visible: Vec::new(),
             cell_width: 0.0,
             space_width: 0.0,
@@ -316,6 +324,7 @@ impl TextSystem {
                 _ => {
                     let mut buffer = Buffer::new_empty(self.metrics());
                     buffer.lines.push(self.shape(text, colors));
+                    self.generations += 1;
                     if let Some(old) = self.entries.insert(
                         key,
                         Entry {
@@ -324,6 +333,8 @@ impl TextSystem {
                             colors: colors.to_vec(),
                             settings: self.key,
                             used: tick,
+                            generation: self.generations,
+                            glyphs: LineGlyphs::default(),
                         },
                     ) {
                         self.order.remove(&old.used);
@@ -359,13 +370,12 @@ impl TextSystem {
         (0..self.visible.len()).filter_map(|n| self.visible_line(n))
     }
 
-    /// The font system with the buffers of the visible lines, borrowed
-    /// together.
-    pub(crate) fn fonts_and_visible(&mut self) -> (&mut FontSystem, VisibleBuffers<'_>) {
+    /// The font system with the visible lines, borrowed together.
+    pub(crate) fn fonts_and_visible(&mut self) -> (&mut FontSystem, VisibleLines<'_>) {
         (
             &mut self.fonts,
-            VisibleBuffers {
-                entries: &self.entries,
+            VisibleLines {
+                entries: &mut self.entries,
                 visible: &self.visible,
             },
         )
@@ -647,19 +657,31 @@ fn line_key(settings: SettingsKey, text: &str, colors: &[ColorSpan]) -> u64 {
     hasher.finish()
 }
 
-/// The buffers of the lines of the last `shape_visible`, looked up when
-/// asked for; a line shown twice is the same buffer at both places.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct VisibleBuffers<'a> {
-    entries: &'a HashMap<u64, Entry>,
+/// The lines of the last `shape_visible`, looked up when asked for; a
+/// line shown twice is the same cache entry at both places.
+#[derive(Debug)]
+pub(crate) struct VisibleLines<'a> {
+    entries: &'a mut HashMap<u64, Entry>,
     visible: &'a [(usize, u64)],
 }
 
-impl<'a> VisibleBuffers<'a> {
-    /// The buffer of the `n`th visible line, its one line shaped.
-    pub(crate) fn get(&self, n: usize) -> Option<&'a Buffer> {
+impl VisibleLines<'_> {
+    /// The `n`th visible line's buffer, its one line shaped, and what
+    /// tells its shaping apart from any other: its cache key and
+    /// generation.
+    pub(crate) fn line(&self, n: usize) -> Option<(&Buffer, (u64, u64))> {
         let (_, key) = self.visible.get(n)?;
-        self.entries.get(key).map(|entry| &entry.buffer)
+        self.entries
+            .get(key)
+            .map(|entry| (&entry.buffer, (*key, entry.generation)))
+    }
+
+    /// The `n`th visible line's buffer with its glyph instances.
+    pub(crate) fn glyphs_mut(&mut self, n: usize) -> Option<(&Buffer, &mut LineGlyphs)> {
+        let (_, key) = self.visible.get(n)?;
+        self.entries
+            .get_mut(key)
+            .map(|entry| (&entry.buffer, &mut entry.glyphs))
     }
 }
 
@@ -808,7 +830,9 @@ mod tests {
         text.shape_visible([(0, "}"), (1, "x"), (2, "}")]);
         assert!(text.visible_lines().all(|line| line.width() > 0.0));
         let (_, visible) = text.fonts_and_visible();
-        let buffers: Vec<&Buffer> = (0..).map_while(|n| visible.get(n)).collect();
+        let buffers: Vec<&Buffer> = (0..)
+            .map_while(|n| visible.line(n).map(|(buffer, _)| buffer))
+            .collect();
         let texts: Vec<Vec<&str>> = buffers
             .iter()
             .map(|buffer| buffer.lines.iter().map(BufferLine::text).collect())
@@ -833,7 +857,7 @@ mod tests {
         text.shape_visible([(0, "x")]);
         let (_, visible) = text.fonts_and_visible();
         assert_eq!(
-            visible.get(0).map(Buffer::metrics),
+            visible.line(0).map(|(buffer, _)| buffer.metrics()),
             Some(Metrics::new(14.0, 30.0))
         );
     }

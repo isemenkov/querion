@@ -1,4 +1,5 @@
 mod block_on;
+mod glyph_atlas;
 mod gpu;
 mod image;
 mod quad;
