@@ -1,5 +1,6 @@
 //! The explorer's directory listings: one directory's entries read on a
-//! worker, sorted and handed over in chunks.
+//! worker, sorted and handed over in chunks. Also the entries path
+//! completion lists.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -7,6 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use glyph_editor::explorer::sort_entries;
+use glyph_editor::path_complete::PATH_ENTRIES;
 use glyph_editor::{DirEntry, EntryKind, PickerId, PreviewFile};
 use ignore::WalkBuilder;
 use log::debug;
@@ -145,6 +147,42 @@ pub(crate) fn entries(dir: &Path, hidden: bool, global: bool) -> io::Result<Vec<
     Ok(entries)
 }
 
+/// The entries of `dir` path completion offers: every one, hidden and
+/// ignored ones too, a symlink the kind it points to, directories first
+/// in natural name order, at most `PATH_ENTRIES`. None when the directory
+/// cannot be read: a mistyped path is no error. Names that are not UTF-8
+/// are skipped.
+pub(crate) fn path_entries(dir: &Path) -> Vec<DirEntry> {
+    let Ok(read) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<DirEntry> = read
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let kind = entry.file_type().ok()?;
+            let kind = if kind.is_symlink() {
+                fs::metadata(entry.path()).ok().map(|meta| meta.file_type())
+            } else {
+                Some(kind)
+            };
+            let kind = match kind {
+                Some(kind) if kind.is_dir() => EntryKind::Dir,
+                Some(kind) if kind.is_file() => EntryKind::File,
+                _ => EntryKind::Other,
+            };
+            Some(DirEntry {
+                name,
+                kind,
+                link: None,
+            })
+        })
+        .collect();
+    sort_entries(&mut entries);
+    entries.truncate(PATH_ENTRIES);
+    entries
+}
+
 /// A directory's entries as its preview shows them, one per line,
 /// directories with `/` after the name, at most `PREVIEW_ENTRIES`.
 pub(crate) fn listing(dir: &Path, hidden: bool) -> PreviewFile {
@@ -178,7 +216,9 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::time::Instant;
 
-    use glyph_editor::{Editor, Invocation, Request};
+    use glyph_config::{Key, KeyCode, Modifiers};
+    use glyph_core::Rope;
+    use glyph_editor::{CompletionSettings, Editor, Invocation, KeyPress, Request};
 
     use super::*;
     use crate::test_dir::TestDir;
@@ -324,6 +364,125 @@ mod tests {
         assert_eq!(sizes, [CHUNK, CHUNK, 7]);
         assert_eq!(all.first().map(|entry| entry.name.as_str()), Some("f0"));
         assert_eq!(all.get(10).map(|entry| entry.name.as_str()), Some("f10"));
+    }
+
+    /// Reads the directories path completion asked for and hands their
+    /// entries back; how many.
+    fn answer_paths(editor: &mut Editor) -> usize {
+        let mut answered = 0;
+        for request in editor.take_requests() {
+            if let Request::ListPathDir { seq, dir } = request {
+                assert!(editor.path_dir_result(seq, path_entries(&dir), Instant::now()));
+                answered += 1;
+            }
+        }
+        answered
+    }
+
+    fn menu_labels(editor: &Editor) -> Vec<String> {
+        editor.popups().menu().map_or_else(Vec::new, |menu| {
+            (0..menu.len())
+                .filter_map(|n| menu.item(n).map(|item| item.label.clone()))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn path_completion_walks_down_from_the_document_directory() {
+        let dir = TestDir::new("path-completion");
+        let root = dir.path();
+        write(root, "README.md", "");
+        write(root, "docs/guide.md", "");
+        write(root, "docs/img/a.png", "");
+        write(root, ".hidden", "");
+        fs::create_dir(root.join("locked")).unwrap_or_else(|err| panic!("{err}"));
+        let mut editor = Editor::with_builtin_commands();
+        editor.set_completion_settings(CompletionSettings {
+            paths: true,
+            ..CompletionSettings::default()
+        });
+        let doc = editor.open_document(Rope::new(), Some(root.join("README.md")));
+        editor
+            .show_document(doc)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let now = Instant::now();
+        editor
+            .run("insert_mode", Invocation::new(now))
+            .unwrap_or_else(|err| panic!("{err}"));
+        editor
+            .insert_text("[guide](./", now)
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(answer_paths(&mut editor), 1);
+        assert_eq!(menu_labels(&editor), ["docs/", "locked/", "README.md"]);
+        let tab = KeyPress {
+            key: Key::new(KeyCode::Tab, Modifiers::NONE),
+            fallback: None,
+            text: None,
+        };
+        editor.key(&tab, now).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(answer_paths(&mut editor), 1);
+        assert_eq!(menu_labels(&editor), ["img/", "guide.md"]);
+        editor.key(&tab, now).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(answer_paths(&mut editor), 1);
+        assert_eq!(menu_labels(&editor), ["a.png"]);
+        editor.key(&tab, now).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(
+            editor.focused_document().text().to_string(),
+            "[guide](./docs/img/a.png"
+        );
+        let locked = root.join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000))
+            .unwrap_or_else(|err| panic!("{err}"));
+        let readable = fs::read_dir(&locked).is_ok();
+        editor
+            .insert_text(" ./locked/", now)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let answered = answer_paths(&mut editor);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(answered, 1);
+        if !readable {
+            assert!(editor.popups().menu().is_none());
+        }
+        assert_eq!(editor.message(), None);
+        editor
+            .insert_text(" ./gone/", now)
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(answer_paths(&mut editor), 1);
+        assert!(editor.popups().menu().is_none());
+        assert_eq!(editor.message(), None);
+    }
+
+    #[test]
+    fn path_entries_hold_every_entry_up_to_the_cap() {
+        let dir = tree();
+        let names: Vec<String> = path_entries(dir.path())
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ".git",
+                "Docs",
+                "linked",
+                "src",
+                "target",
+                ".gitignore",
+                ".hidden",
+                "b2.rs",
+                "b10.rs",
+                "c.rs",
+                "dangling",
+                "x.log"
+            ]
+        );
+        let many = TestDir::new("path-entries-cap");
+        for n in 0..PATH_ENTRIES + 3 {
+            fs::write(many.path().join(format!("f{n}")), "").unwrap_or_else(|err| panic!("{err}"));
+        }
+        assert_eq!(path_entries(many.path()).len(), PATH_ENTRIES);
+        assert_eq!(path_entries(&many.path().join("gone")), []);
     }
 
     #[test]

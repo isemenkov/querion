@@ -44,6 +44,7 @@ mod object_scan;
 mod pairs;
 pub mod panel;
 mod panels;
+pub mod path_complete;
 pub mod path_text;
 pub mod picker;
 mod pickers;

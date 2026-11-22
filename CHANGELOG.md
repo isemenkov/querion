@@ -4,6 +4,18 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.12] - 2026-11-22 (untagged)
+
+### Added
+
+- Path completion: in insert mode, after `./`, `../`, `~/` or `/dir/`
+  the completion menu lists that directory's entries, relative paths
+  taken from the document's directory. Picking a folder inserts
+  `name/` and lists the next level; dot files show once the name
+  starts with `.`. Handy in imports, Markdown links, shell scripts and
+  config files. `path-completion = false` in `config.toml` turns it
+  off.
+
 ## [0.11.11] - 2026-11-22 (untagged)
 
 ### Added

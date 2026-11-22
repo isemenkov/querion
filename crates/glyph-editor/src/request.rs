@@ -129,6 +129,13 @@ pub enum Request {
         version: u64,
         text: Rope,
     },
+    /// The entries of `dir`, which a path before the cursor names, at
+    /// most `PATH_ENTRIES`; the answer goes to `Editor::path_dir_result`
+    /// with `seq`, empty when the directory cannot be read.
+    ListPathDir {
+        seq: u64,
+        dir: PathBuf,
+    },
     /// A parse of `text`, the document's text at `version`, reusing
     /// `old`, the document's tree edited to that text; the answer goes
     /// to `Editor::parse_result`.

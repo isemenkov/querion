@@ -1,6 +1,6 @@
-//! Completion items from a language server and from the words of the
-//! open documents: ranking against the typed word, snippet text made
-//! plain, and the edits accepting one makes.
+//! Completion items from a directory's entries, a language server and
+//! the words of the open documents: ranking against the typed word,
+//! snippet text made plain, and the edits accepting one makes.
 
 use std::cmp::Reverse;
 
@@ -9,6 +9,7 @@ use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 use crate::motion::{Class, class_of};
+use crate::path_complete;
 use crate::popup::Doc;
 
 /// The text from `start` to `end` replaced by `text`, in chars of the
@@ -20,9 +21,11 @@ pub struct TextEdit {
     pub text: String,
 }
 
-/// Where a menu item comes from; the menu shows the server's first.
+/// Where a menu item comes from; the menu shows them in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum Source {
+    /// An entry of the directory a path before the cursor names.
+    Path,
     #[default]
     Server,
     Words,
@@ -139,8 +142,8 @@ pub const fn kind_tag(kind: u32) -> &'static str {
     }
 }
 
-/// Each item's place by source, then by sort text (word items keep
-/// their order), then by order; computed once per answer so ranking
+/// Each item's place by source, then by sort text (path and word items
+/// keep their order), then by order; computed once per answer so ranking
 /// compares numbers.
 #[must_use]
 pub fn sort_order(items: &[CompletionItem]) -> Vec<u32> {
@@ -151,7 +154,7 @@ pub fn sort_order(items: &[CompletionItem]) -> Vec<u32> {
             .cmp(&y.source)
             .then_with(|| match x.source {
                 Source::Server => x.sort().cmp(y.sort()),
-                Source::Words => std::cmp::Ordering::Equal,
+                Source::Path | Source::Words => std::cmp::Ordering::Equal,
             })
             .then(a.cmp(&b))
     });
@@ -162,9 +165,9 @@ pub fn sort_order(items: &[CompletionItem]) -> Vec<u32> {
     order
 }
 
-/// The items matching `query` as indices, best first: by source, then
-/// by score, then by `order` (from `sort_order`); with an empty query
-/// the preselected first.
+/// The items matching `query` as indices, best first: by source, folders
+/// before files among path items, then by score, then by `order` (from
+/// `sort_order`); with an empty query the preselected first.
 #[must_use]
 pub fn rank(items: &[CompletionItem], order: &[u32], query: &str) -> Vec<usize> {
     let mut matcher = Matcher::new(Config::DEFAULT);
@@ -176,7 +179,7 @@ pub fn rank(items: &[CompletionItem], order: &[u32], query: &str) -> Vec<usize> 
     );
     let mut buf = Vec::new();
     let empty = query.is_empty();
-    let mut scored: Vec<(Source, bool, Reverse<u32>, u32, usize)> = items
+    let mut scored: Vec<(Source, bool, bool, Reverse<u32>, u32, usize)> = items
         .iter()
         .enumerate()
         .filter_map(|(n, item)| {
@@ -188,6 +191,7 @@ pub fn rank(items: &[CompletionItem], order: &[u32], query: &str) -> Vec<usize> 
             let place = order.get(n).copied().unwrap_or(u32::MAX);
             Some((
                 item.source,
+                item.source == Source::Path && !path_complete::is_folder(item),
                 !(empty && item.preselect),
                 Reverse(score),
                 place,
@@ -196,7 +200,7 @@ pub fn rank(items: &[CompletionItem], order: &[u32], query: &str) -> Vec<usize> 
         })
         .collect();
     scored.sort_unstable();
-    scored.into_iter().map(|(_, _, _, _, n)| n).collect()
+    scored.into_iter().map(|(_, _, _, _, _, n)| n).collect()
 }
 
 /// The chars of `label` the query matches, sorted.
@@ -524,6 +528,30 @@ mod tests {
         assert_eq!(items[1].kind_tag(), "tx");
         assert_eq!(items[1].shown_detail(), Some("b.md"));
         assert_eq!(items[1].new_text(), "item");
+    }
+
+    #[test]
+    fn path_items_lead_with_folders_first_then_by_score() {
+        let path = |label: &str, kind| CompletionItem {
+            source: Source::Path,
+            kind: Some(kind),
+            ..item(label)
+        };
+        let items = vec![
+            item("main_server"),
+            path("main.rs", path_complete::FILE_KIND),
+            path("amain_dir/", path_complete::FOLDER_KIND),
+            path("main/", path_complete::FOLDER_KIND),
+            path("amain.rs", path_complete::FILE_KIND),
+        ];
+        assert_eq!(
+            labels(&items, ""),
+            ["amain_dir/", "main/", "main.rs", "amain.rs", "main_server"]
+        );
+        assert_eq!(
+            labels(&items, "main"),
+            ["main/", "amain_dir/", "main.rs", "amain.rs", "main_server"]
+        );
     }
 
     #[test]

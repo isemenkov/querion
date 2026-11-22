@@ -889,8 +889,9 @@ and wrapping are tested without a window.
   `tick`); `completion` (`C-x`) asks at once. Only the primary cursor
   asks. The answer's items are ranked against the text from the first
   item's edit start (else the word start) to the cursor with
-  `nucleo-matcher` (fuzzy atoms), by source (the server's, then
-  words), then score, then sort text (an order computed once per
+  `nucleo-matcher` (fuzzy atoms), by source (path entries, the
+  server's, then words), folders before files among path entries, then
+  score, then sort text (an order computed once per
   answer; words keep the order they were picked in), then server
   order, preselected items first while the filter is empty; no match
   closes the menu.
@@ -921,14 +922,41 @@ and wrapping are tested without a window.
   server's alone. Measured (`glyph-bench`, `popups`): 50 000 words for
   a two-char query 0.1–1.8 ms, the visible lines of a 160-row pane
   0.12 ms (0.33 ms with every row 400 chars full), a 100 000-line file
-  indexed in 25 ms on a worker. A list
+  indexed in 25 ms on a worker.
+- **Paths** (change [135](../plans/changes/135-path-completion.md),
+  module `path_complete`, `path-completion` in `config.toml`, on by
+  default). The token before the primary cursor runs back to
+  whitespace or one of `` "'`()[]{}<>,;=| ``; it is a path when it
+  starts with `/`, `./`, `../` or `~/` and holds no `//`, and a lone
+  `/` is none until a char follows it (`a / b`, `x /= y`). Its part up
+  to the last `/` names a directory: `~` is the home directory, a
+  relative path is taken from the document's directory (the project
+  root for a scratch). The rest is the query, from which the menu
+  filters, so `.`, `-` and other file-name chars filter as typed.
+  Typing `/` on a path, with `auto-completion` any char typed or
+  deleted on one (at once, no delay or length), and `completion`
+  (`C-x`) list the directory: `Request::ListPathDir` on a worker
+  ([concurrency.md](concurrency.md)), answered at
+  `Editor::path_dir_result`, dropped for a newer request or once the
+  cursor left a path in that directory. The listing (every entry, at
+  most 10 000, symlinks the kind they point to, a read error giving
+  none and no message) is kept while the cursor stays on a path in that
+  directory, so typing and `backspace` in the name refilter, and a
+  menu the filter emptied comes back, without reading again. Items are
+  `fo` (a label ending in `/`, filtered by the name) and `fi`, or their
+  codicons with `icons`; dot entries only on a query starting with
+  `.`. Accepting a folder inserts `name/` and lists it; a file inserts
+  its name, no escaping either way. On a path the menu holds no words;
+  a server asked there (`C-x`, its trigger characters) adds its items
+  after the path entries, whichever answers first. With
+  `path-completion = false` no directory is read. A list
   marked incomplete is asked again on each typed word char, its rows
   kept and filtered until the answer. Keys while the menu is open:
   `down` / `C-n`, `up` / `C-p` select (wrapping), `tab` accepts, `ret`
   accepts only after a row was chosen with a key (else it closes the
   menu and inserts the line break), `esc` closes it and leaves insert
   mode; other keys close or refilter it and do what they do. The
-  cursor leaving the word, leaving insert mode, an undo, a click or a
+  cursor leaving the word (or path), leaving insert mode, an undo, a click or a
   change from another view closes it. The selected item's detail and
   documentation are asked with `completionItem/resolve` 100 ms after
   the selection settles when it has none and the server resolves.

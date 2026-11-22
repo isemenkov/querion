@@ -87,6 +87,16 @@ The terminal blueprint's `tokio` is not used.
   (`words::Indexes`); meanwhile the newest asked for each document
   waits, in place of its older one, so a session restoring many
   documents starts one thread at a time.
+- **Path listing** (change
+  [135](../plans/changes/135-path-completion.md),
+  [editing-model.md](editing-model.md#popups)): `Request::ListPathDir`
+  starts a blocking job reading one directory (`list_dir::path_entries`,
+  plain `read_dir`, at most 10 000 entries in natural order, folders
+  first), since network mounts and large directories can block. It
+  answers at `Editor::path_dir_result` with the request's `seq`; a
+  failed read, a refused start or a panic answers with no entries. The
+  editor asks again only for another directory, so a newer request
+  makes an older answer stale rather than waiting behind it.
 - **Pickers** (change [037](../plans/changes/037-fuzzy-picker.md),
   [editing-model.md](editing-model.md#pickers)): `Request::ListFiles`
   starts a blocking job walking the root with `ignore`'s serial

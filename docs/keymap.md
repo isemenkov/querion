@@ -301,7 +301,7 @@ Keys without a binding, `C-` or `A-` type their text.
 | `end` | `goto_line_end` | Move each cursor to the end of its line |
 | `pagedown` | `page_down` | Scroll a page down, the cursors moving with the text |
 | `pageup` | `page_up` | Scroll a page up, the cursors moving with the text |
-| `C-space`, `C-x` | `completion` | Show completions at the cursor: the language server's, then words from open documents |
+| `C-space`, `C-x` | `completion` | Show completions at the cursor: a directory's entries after a path, the language server's, then words from open documents |
 | `C-k` | `signature_help` | Show the signature of the call around the cursor |
 | `C-s` | `write` | Save the document to its file |
 

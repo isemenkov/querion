@@ -80,6 +80,13 @@ impl Editor {
             .unwrap_or(false)
     }
 
+    /// The answer to `Request::ListPathDir`; true when taken.
+    pub fn path_dir_result(&mut self, seq: u64, entries: Vec<DirEntry>, now: Instant) -> bool {
+        self.popup_window(seq)
+            .and_then(|id| self.in_window(id, |e| e.path_dir_result_here(seq, entries, now)))
+            .unwrap_or(false)
+    }
+
     pub fn resolve_result(
         &mut self,
         document: DocumentId,

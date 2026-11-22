@@ -51,7 +51,7 @@ use crate::git_log::{GitLogJobs, LogDone};
 use crate::git_status::{StatusDone, StatusJobs};
 use crate::git_sync::{SyncDone, SyncJobs};
 use crate::grep::{GrepJob, Grepped};
-use crate::list_dir::{DirListed, ListDir};
+use crate::list_dir::{self, DirListed, ListDir};
 use crate::logo::{self, Logo};
 use crate::lsp::{Groups, Lsp, LspDone};
 use crate::mouse::{self, Held, Pointer, Shape};
@@ -340,6 +340,7 @@ fn completion_settings(config: &Config) -> CompletionSettings {
         trigger_len: usize::from(config.completion_trigger_len),
         delay: Duration::from_millis(u64::from(config.completion_delay)),
         words: config.word_completion,
+        paths: config.path_completion,
     }
 }
 
@@ -618,6 +619,11 @@ enum Outcome {
     Restored(Restored),
     Found(FindDone),
     Words(WordsDone),
+    /// A directory's entries for path completion, for `seq`.
+    PathListed {
+        seq: u64,
+        entries: Vec<glyph_editor::DirEntry>,
+    },
     Listed(Listed),
     Grepped(Grepped),
     DirListed(DirListed),
@@ -750,7 +756,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         Outcome::Words(_) => JobKind::Words,
         Outcome::Listed(_) => JobKind::ListFiles,
         Outcome::Grepped(_) => JobKind::Grep,
-        Outcome::DirListed(_) => JobKind::ListDir,
+        Outcome::DirListed(_) | Outcome::PathListed { .. } => JobKind::ListDir,
         Outcome::Ranked(_) => JobKind::Rank,
         Outcome::Previewed(_) => JobKind::Preview,
         Outcome::Parsed(_) => JobKind::Parse,
@@ -1212,6 +1218,7 @@ impl App {
             Outcome::Listed(listed) => self.listed(listed),
             Outcome::Grepped(done) => self.grepped(done),
             Outcome::DirListed(listed) => self.dir_listed(listed),
+            Outcome::PathListed { seq, entries } => self.path_listed(seq, entries),
             Outcome::Ranked(done) => self.ranked(done),
             Outcome::Previewed(done) => self.previewed(done),
             Outcome::Parsed(done) => self.parsed(done),
@@ -2007,6 +2014,34 @@ impl App {
         }
     }
 
+    /// Reads a directory path completion lists on a worker; one that
+    /// cannot start or fails answers with no entries.
+    fn start_path_dir(&mut self, seq: u64, dir: PathBuf) {
+        let started = self.workers.blocking(
+            move || Outcome::PathListed {
+                seq,
+                entries: list_dir::path_entries(&dir),
+            },
+            move |message| {
+                debug!("path completion: {message}");
+                Outcome::PathListed {
+                    seq,
+                    entries: Vec::new(),
+                }
+            },
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+            self.path_listed(seq, Vec::new());
+        }
+    }
+
+    fn path_listed(&mut self, seq: u64, entries: Vec<glyph_editor::DirEntry>) {
+        if self.editor.path_dir_result(seq, entries, Instant::now()) {
+            self.redraw_soon();
+        }
+    }
+
     /// Hands a ranking to the picker and starts the waiting one.
     fn ranked(&mut self, done: RankDone) {
         if let Some(ranked) = done.ranked
@@ -2632,6 +2667,7 @@ impl App {
                 | Request::Grep { .. }
                 | Request::CancelGrep { .. }
                 | Request::ListDir { .. }
+                | Request::ListPathDir { .. }
                 | Request::RankPicker { .. }
                 | Request::Preview { .. }
                 | Request::PreviewDir { .. }
@@ -2704,6 +2740,7 @@ impl App {
                 dir,
                 hidden,
             } => self.start_list_dir(ListDir::new(explorer, generation, dir, hidden)),
+            Request::ListPathDir { seq, dir } => self.start_path_dir(seq, dir),
             Request::PreviewDir {
                 picker,
                 generation,
@@ -4426,6 +4463,19 @@ mod tests {
         config.word_completion = true;
         apply_settings(&mut editor, &config);
         assert!(editor.popups().settings().words);
+    }
+
+    #[test]
+    fn path_completion_follows_the_config() {
+        let mut config = Config::defaults();
+        assert!(completion_settings(&config).paths);
+        let mut editor = Editor::with_builtin_commands();
+        config.path_completion = false;
+        apply_settings(&mut editor, &config);
+        assert!(!editor.popups().settings().paths);
+        config.path_completion = true;
+        apply_settings(&mut editor, &config);
+        assert!(editor.popups().settings().paths);
     }
 
     #[test]

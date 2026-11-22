@@ -33,6 +33,7 @@ mod objects;
 mod pages;
 mod pairs;
 mod panels;
+mod path_completion;
 mod picker;
 mod picker_actions;
 mod picker_preview;
