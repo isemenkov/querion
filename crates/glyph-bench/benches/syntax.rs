@@ -79,7 +79,7 @@ fn reparse_after_one_char(bencher: Bencher, input: &str) {
     let changes = one_char(&rope);
     let mut after = (*rope).clone();
     changes.apply(&mut after).expect("applies");
-    let edits = input_edits(&changes, &rope);
+    let edits = input_edits(&changes, &rope, Some(&*tree));
     bencher
         .with_inputs(|| {
             let mut syntax = Syntax::new(Grammar::Rust);
@@ -92,9 +92,9 @@ fn reparse_after_one_char(bencher: Bencher, input: &str) {
 
 #[divan::bench(args = INPUTS, sample_count = 20, sample_size = 1)]
 fn input_edits_one_char(bencher: Bencher, input: &str) {
-    let (rope, _) = parsed(input);
+    let (rope, tree) = parsed(input);
     let changes = one_char(&rope);
-    bencher.bench(|| input_edits(black_box(&changes), &rope));
+    bencher.bench(|| input_edits(black_box(&changes), &rope, Some(&*tree)));
 }
 
 #[divan::bench(args = INPUTS)]
@@ -227,7 +227,7 @@ fn php_reparse_after_one_char(bencher: Bencher, input: &str) {
     let changes = php_one_char(input, &rope);
     let mut after = rope.clone();
     changes.apply(&mut after).expect("applies");
-    let edits = input_edits(&changes, &rope);
+    let edits = input_edits(&changes, &rope, Some(&tree));
     bencher
         .with_inputs(|| {
             let mut syntax = Syntax::new(Grammar::Php);
@@ -242,7 +242,7 @@ fn php_reparse_after_one_char(bencher: Bencher, input: &str) {
 #[divan::bench(args = PHP_INPUTS, sample_count = 20, sample_size = 1)]
 fn php_edit_one_char(bencher: Bencher, input: &str) {
     let (rope, tree) = php_parsed(input);
-    let edits = input_edits(&php_one_char(input, &rope), &rope);
+    let edits = input_edits(&php_one_char(input, &rope), &rope, Some(&tree));
     bencher
         .with_inputs(|| {
             let mut syntax = Syntax::new(Grammar::Php);

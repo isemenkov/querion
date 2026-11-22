@@ -44,3 +44,25 @@ pub(crate) fn find(source: &str, needle: &str, nth: usize) -> usize {
         .nth(nth)
         .unwrap_or_else(|| panic!("no {needle:?} #{nth}"))
 }
+
+/// A syntax whose tree was edited, not parsed again, by deleting the
+/// three lone `\r`s of `"\r\r\rfn a() {\n    b();\n}\n"`, one holding a
+/// fresh parse of the text after, and that text.
+pub(crate) fn edited_after_lone_crs() -> (crate::Syntax, crate::Syntax, glyph_core::Rope) {
+    let before = glyph_core::Rope::from_str("\r\r\rfn a() {\n    b();\n}\n");
+    let changes =
+        glyph_core::ChangeSet::from_edits(before.len_chars(), [glyph_core::Edit::delete(0, 3)])
+            .unwrap_or_else(|err| panic!("{err}"));
+    let mut after = before.clone();
+    changes
+        .apply(&mut after)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let parsed =
+        |text| crate::parse(Grammar::Rust, text, None).unwrap_or_else(|| panic!("no tree"));
+    let mut edited = crate::Syntax::new(Grammar::Rust);
+    edited.set_tree(parsed(&before));
+    edited.edit(&crate::input_edits(&changes, &before, edited.tree()));
+    let mut fresh = crate::Syntax::new(Grammar::Rust);
+    fresh.set_tree(parsed(&after));
+    (edited, fresh, after)
+}

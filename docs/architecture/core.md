@@ -19,7 +19,7 @@ Editing Engine and Undo Architecture".
   built with `cr_lines` and without `unicode_lines`, so NEL, U+2028,
   U+2029, VT and FF stay inside a line. Tree-sitter rows count `\n`
   only, so a lone `\r` gives different row numbers there; `InputEdit`
-  rows follow the rope and only byte ranges are read from the tree
+  points are Tree-sitter's, taken from the tree
   ([syntax.md](syntax.md#parsing)).
 - An edit never joins a lone `\r` with a `\n` into one `\r\n`
   (change [026](../plans/changes/026-lone-cr-joined-by-edits.md)):

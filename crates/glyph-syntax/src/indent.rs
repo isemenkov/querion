@@ -265,6 +265,14 @@ mod tests {
     }
 
     #[test]
+    fn an_edited_tree_after_lone_crs_indents_as_a_fresh_parse() {
+        let (edited, fresh, text) = crate::fixtures::edited_after_lone_crs();
+        let byte = text.to_string().find("();").unwrap_or_default() + 3;
+        assert_eq!(indent_for_newline(&edited, &text, byte), at(0, false));
+        assert_eq!(indent_for_newline(&fresh, &text, byte), at(0, false));
+    }
+
+    #[test]
     fn rust_blocks_and_lists() {
         let rust = |marked| indent(Grammar::Rust, marked);
         assert_eq!(rust("fn f() {|\n    a();\n}\n"), at(0, false));

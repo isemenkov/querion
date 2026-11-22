@@ -466,7 +466,7 @@ mod tests {
             [glyph_core::Edit::insert(before.byte_to_char(at), inserted)],
         )
         .unwrap_or_else(|err| panic!("{err}"));
-        for edit in crate::input_edits(&changes, &before) {
+        for edit in crate::input_edits(&changes, &before, Some(&old)) {
             old.edit(&edit);
         }
         let Some(new) = parse(Grammar::Rust, &after, Some(&old)) else {

@@ -115,14 +115,22 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   version whose tree is behind the text; `Editor::parse_result` takes
   the tree only while the document is still at that version. At most
   one parse runs per document and the newest request waits.
-- `input_edits(changes, before)` turns a `ChangeSet` into `InputEdit`s:
-  one per run of deletes and inserts, last run first, each in positions
-  of the text before the change, so every edit's start lies in text the
-  earlier edits left alone. Byte offsets come from the rope; rows follow
-  the rope's line breaks (`\n`, `\r\n`, a lone `\r`) and columns count
-  bytes. Tree-sitter's own rows count `\n` only, so after a lone `\r`
-  the rows of edited nodes differ from a fresh parse's; Glyph reads only
-  byte ranges from the tree, so nothing drawn changes.
+- `input_edits(changes, before, tree)` turns a `ChangeSet` into
+  `InputEdit`s: one per run of deletes and inserts, last run first, each
+  in positions of the text before the change, so every edit's start
+  lies in text the earlier edits left alone. Byte offsets come from the
+  rope. Points are Tree-sitter's (rows count `\n` only, columns count
+  bytes), taken from `tree`, the tree of the text before: from the start
+  of the token holding the byte or the end of the one just before it,
+  on over the bytes between (change
+  [144](../plans/changes/144-lone-cr-tree-points.md)). Rope rows, which
+  also break at a lone `\r`, mixed with the nodes' own points: an edited
+  node could end at `(0, 0)` while spanning bytes, and Tree-sitter's
+  query cursor skips such a node, so highlights, text objects and
+  indentation on the edited tree lost it until the parse landed. Without
+  a tree (no parse yet) rows follow the rope; nothing reads them.
+  `Document::edited` passes the document's tree; layers take the same
+  edits, their included ranges being document points.
 - `Syntax { grammar, tree, edited }` lives in the `Document`.
   `Editor::apply`, `undo`, `redo`, `reload` and `restore` keep the text
   before the change (a rope clone) and apply its edits to the tree at
@@ -526,7 +534,7 @@ no `ERROR` nodes).
 |---|---|---|
 | First parse | 262 ms (4.1 MB/s) | 24.4 s (4.1 MB/s) |
 | Re-parse after one typed char, old tree edited | 1.37 ms | 73.6 ms |
-| `input_edits` for that edit | 0.57 µs | 1.2 µs |
+| `input_edits` for that edit, points from the tree (change 144; 0.57 µs and 1.2 µs with rope rows before) | 3.9 µs | 5.0 µs |
 | Highlight query, 200 visible lines (about 7 KB) | 1.12 ms | 1.36 ms |
 
 | One line of dense Rust | 1 KiB | 4 KiB | 16 KiB | 64 KiB |

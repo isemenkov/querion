@@ -1482,7 +1482,7 @@ mod tests {
                 .as_ref()
                 .and_then(|syntax| syntax.tree().map(Tree::id));
             if let Some(syntax) = &mut self.syntax {
-                syntax.edit(&glyph_syntax::input_edits(&changes, &before));
+                syntax.edit(&glyph_syntax::input_edits(&changes, &before, syntax.tree()));
             }
             changes
                 .apply(&mut self.text)

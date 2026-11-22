@@ -1392,7 +1392,7 @@ fn respan_input() -> Respan {
     let mut after = rope.clone();
     changes.apply(&mut after).expect("applies");
     let mut edited = syntax.clone();
-    edited.edit(&input_edits(&changes, &rope));
+    edited.edit(&input_edits(&changes, &rope, syntax.tree()));
     let top = line - HIGHLIGHT_LINES / 2;
     Respan {
         rope,
@@ -1436,7 +1436,7 @@ fn respan_b_changed_ranges(bencher: Bencher) {
         .set_language(&Grammar::Rust.language())
         .expect("the Rust grammar");
     let mut old = parser.parse(input.rope.to_string(), None).expect("a tree");
-    for edit in input_edits(&input.changes, &input.rope) {
+    for edit in input_edits(&input.changes, &input.rope, input.syntax.tree()) {
         old.edit(&edit);
     }
     let new = parser

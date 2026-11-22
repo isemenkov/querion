@@ -943,7 +943,7 @@ mod tests {
             )],
         )
         .unwrap_or_else(|err| panic!("{err}"));
-        syntax.edit(&crate::input_edits(&changes, &before));
+        syntax.edit(&crate::input_edits(&changes, &before, syntax.tree()));
         let mut after = before;
         changes
             .apply(&mut after)
@@ -1180,7 +1180,13 @@ mod tests {
     }
 
     /// A layer's depth, start, grammar, ranges and tree.
-    type Shape = (u8, usize, Grammar, Vec<(usize, usize)>, String);
+    type Shape = (
+        u8,
+        usize,
+        Grammar,
+        Vec<(usize, usize, Point, Point)>,
+        String,
+    );
 
     /// Every layer's shape, in a fixed order.
     fn shapes(tree: &Tree) -> Vec<Shape> {
@@ -1188,10 +1194,17 @@ mod tests {
             .all()
             .filter_map(|layer| {
                 let kept = layer.layer?;
-                let ranges: Vec<(usize, usize)> = kept
+                let ranges: Vec<(usize, usize, Point, Point)> = kept
                     .ranges
                     .iter()
-                    .map(|range| (range.start_byte, range.end_byte))
+                    .map(|range| {
+                        (
+                            range.start_byte,
+                            range.end_byte,
+                            range.start_point,
+                            range.end_point,
+                        )
+                    })
                     .collect();
                 Some((
                     kept.depth,
@@ -1206,7 +1219,7 @@ mod tests {
         out
     }
 
-    const PIECES: [&str; 16] = [
+    const PIECES: [&str; 17] = [
         "<p>a</p>\n",
         "<?php echo 1; ?>\n",
         "<?= $x ?>",
@@ -1223,6 +1236,7 @@ mod tests {
         "{",
         "\n",
         "x",
+        "\r",
     ];
 
     proptest::proptest! {
@@ -1248,7 +1262,7 @@ mod tests {
                 let with = PIECES.get(inserted).copied().unwrap_or_default();
                 let changes = ChangeSet::from_edits(len, [Edit::replace(from, to, with)])
                     .unwrap_or_else(|err| panic!("{err}"));
-                syntax.edit(&crate::input_edits(&changes, &text));
+                syntax.edit(&crate::input_edits(&changes, &text, syntax.tree()));
                 changes.apply(&mut text).unwrap_or_else(|err| panic!("{err}"));
                 let Some(old) = syntax.tree().cloned() else {
                     panic!("no tree");

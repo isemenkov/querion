@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 1cddf197f3608def1adca29575d6c6de646d36db7d8097a97c50490d2419e591 # shrinks to text = "x()/*aaaaaaa*/{aaaa\r\n/*", seeds = [(126, 0, Some("a/*"))]

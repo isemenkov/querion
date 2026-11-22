@@ -426,43 +426,59 @@ mod tests {
         prop::collection::vec(piece(), 0..40).prop_map(|pieces| pieces.concat())
     }
 
+    fn kept_lines_match(
+        text: &str,
+        edits: Vec<(usize, usize, Option<String>)>,
+    ) -> Result<(), TestCaseError> {
+        let before = Rope::from_str(text);
+        let (mut syntax, mut cache) = filled(&before);
+        let len = before.len_chars();
+        let mut points: Vec<(usize, usize, Option<String>)> = edits
+            .into_iter()
+            .map(|(at, del, text)| {
+                let from = at % (len + 1);
+                (from, (from + del).min(len), text)
+            })
+            .collect();
+        points.sort_by_key(|point| point.0);
+        let mut sorted = Vec::new();
+        let mut end = 0;
+        for (from, to, text) in points {
+            if from < end {
+                continue;
+            }
+            end = to;
+            sorted.push(Edit::replace(from, to, text.unwrap_or_default()));
+        }
+        let (changes, after) = edit(&before, sorted);
+        syntax.edit(&input_edits(&changes, &before, syntax.tree()));
+        cache.edited(&changes, &before, &after);
+        for line in cache.cached() {
+            prop_assert!(line < after.len_lines());
+            prop_assert_eq!(
+                cache.get(line).map(<[Span]>::to_vec),
+                Some(fresh(&syntax, &after, line)),
+                "line {} of {:?}",
+                line,
+                after.to_string()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn kept_lines_after_a_lone_cr_equal_a_fresh_query() {
+        kept_lines_match("\r*/\"fn fn */\n\" ", vec![(112, 2, None)])
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
     proptest! {
         #[test]
         fn kept_lines_equal_a_fresh_query_with_the_edited_tree(
             text in source(),
             edits in prop::collection::vec((0usize..400, 0usize..4, prop::option::of(source())), 1..4),
         ) {
-            let before = Rope::from_str(&text);
-            let (mut syntax, mut cache) = filled(&before);
-            let len = before.len_chars();
-            let mut points: Vec<(usize, usize, Option<String>)> = edits
-                .into_iter()
-                .map(|(at, del, text)| {
-                    let from = at % (len + 1);
-                    (from, (from + del).min(len), text)
-                })
-                .collect();
-            points.sort_by_key(|point| point.0);
-            let mut sorted = Vec::new();
-            let mut end = 0;
-            for (from, to, text) in points {
-                if from < end {
-                    continue;
-                }
-                end = to;
-                sorted.push(Edit::replace(from, to, text.unwrap_or_default()));
-            }
-            let (changes, after) = edit(&before, sorted);
-            syntax.edit(&input_edits(&changes, &before));
-            cache.edited(&changes, &before, &after);
-            for line in cache.cached() {
-                prop_assert!(line < after.len_lines());
-                prop_assert_eq!(
-                    cache.get(line).map(<[Span]>::to_vec),
-                    Some(fresh(&syntax, &after, line)),
-                    "line {} of {:?}", line, after.to_string()
-                );
-            }
+            kept_lines_match(&text, edits)?;
         }
     }
 }

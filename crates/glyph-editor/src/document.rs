@@ -335,7 +335,7 @@ impl Document {
             .as_ref()
             .and_then(|syntax| syntax.tree().map(Tree::id));
         if let Some(syntax) = &mut self.syntax {
-            syntax.edit(&input_edits(changes, &before));
+            syntax.edit(&input_edits(changes, &before, syntax.tree()));
             self.line_spans
                 .get_mut()
                 .edited(changes, &before, &self.rope);

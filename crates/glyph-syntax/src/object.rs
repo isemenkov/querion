@@ -473,6 +473,21 @@ mod tests {
     }
 
     #[test]
+    fn an_edited_tree_after_lone_crs_gives_a_fresh_parses_objects() {
+        let (edited, fresh, text) = crate::fixtures::edited_after_lone_crs();
+        let source = text.to_string();
+        let b = source.find("b()").unwrap_or_default();
+        for around in [false, true] {
+            let found = text_object(&edited, &text, TextObject::Function, around, b..b + 1);
+            assert!(found.is_some());
+            assert_eq!(
+                found,
+                text_object(&fresh, &text, TextObject::Function, around, b..b + 1)
+            );
+        }
+    }
+
+    #[test]
     fn expand_walks_up_named_nodes() {
         let source = "fn f() {\n    foo(bar);\n}\n";
         let text = Rope::from_str(source);
