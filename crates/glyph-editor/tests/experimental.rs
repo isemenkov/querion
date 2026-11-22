@@ -161,7 +161,7 @@ fn completion_leaves_out_off_commands() {
 }
 
 #[test]
-fn no_builtin_command_is_experimental() {
+fn every_experimental_builtin_command_has_its_experiment() {
     let editor = Editor::with_builtin_commands();
     let experimental: Vec<&str> = editor
         .registry()
@@ -174,7 +174,17 @@ fn no_builtin_command_is_experimental() {
         )
         .filter(|name| name.starts_with(glyph_config::EXPERIMENTAL_PREFIX))
         .collect();
-    assert_eq!(experimental, Vec::<&str>::new());
+    let known = Experiments::default();
+    let orphans: Vec<&str> = experimental
+        .iter()
+        .copied()
+        .filter(|name| known.of_command(name).is_none())
+        .collect();
+    assert_eq!(orphans, Vec::<&str>::new());
+    assert_eq!(
+        experimental,
+        ["exp_snippets_end", "exp_snippets_next", "exp_snippets_prev"]
+    );
 }
 
 #[test]

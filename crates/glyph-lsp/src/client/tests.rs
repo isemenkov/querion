@@ -17,6 +17,7 @@ fn init() -> Init {
         root_uri: "file:///w".to_owned(),
         root_name: "w".to_owned(),
         initialization_options: Some(json!({"check": {"command": "clippy"}})),
+        snippet_support: false,
     }
 }
 
@@ -82,7 +83,7 @@ fn initialize_offers_encodings_sync_and_diagnostics() {
                 "initializationOptions": {"check": {"command": "clippy"}},
                 "capabilities": {
                     "general": {"positionEncodings": ["utf-8", "utf-16"]},
-                    "textDocument": crate::protocol::text_document_json(),
+                    "textDocument": crate::protocol::text_document_json(false),
                     "workspace": crate::protocol::workspace_json()
                 },
                 "workspaceFolders": [{"uri": "file:///w", "name": "w"}]
@@ -90,6 +91,25 @@ fn initialize_offers_encodings_sync_and_diagnostics() {
         })]
     );
     assert_eq!(client.outgoing(), Vec::<u8>::new());
+}
+
+#[test]
+fn initialize_offers_snippets_when_asked() {
+    let capability = |snippet_support| {
+        let mut client = Client::new(Init {
+            snippet_support,
+            ..init()
+        });
+        sent(&mut client)[0]["params"]["capabilities"]["textDocument"]["completion"]
+            ["completionItem"]["snippetSupport"]
+            .clone()
+    };
+    assert_eq!(capability(true), json!(true));
+    assert_eq!(capability(false), json!(false));
+    assert_eq!(
+        crate::protocol::text_document_json(true)["completion"]["completionItem"]["snippetSupport"],
+        json!(true)
+    );
 }
 
 #[test]

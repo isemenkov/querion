@@ -44,7 +44,11 @@ owns no sockets and depends on no Glyph crate; `serde` and
   `textDocument.synchronization.didSave`,
   `textDocument.publishDiagnostics.versionSupport`, and since change
   050 `hover.contentFormat` (markdown, plaintext), `completion` with
-  `snippetSupport: false`, documentation formats, deprecated, preselect
+  `snippetSupport` from `Init::snippet_support` (true while the
+  `snippets` experiment is on, change
+  [134](../plans/changes/134-snippet-tabstops.md); the server key holds
+  it, so turning the experiment on or off restarts running servers on
+  reload as a settings change does), documentation formats, deprecated, preselect
   and tag support, `insertReplaceSupport`, `labelDetailsSupport`,
   `resolveSupport.properties: ["documentation", "detail"]` (so imports
   come with the list), `contextSupport` and `completionList.itemDefaults`

@@ -4,6 +4,25 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.14] - 2026-11-22 (untagged)
+
+### Added
+
+- **Experimental:** snippets from language servers, behind
+  `[experimental] snippets = true` in `config.toml`. Glyph then tells
+  servers it takes snippets: completing a function with rust-analyzer
+  inserts its arguments as placeholders, the first one selected.
+  Typing replaces a placeholder, `tab` and `S-tab` move between them
+  (from the last one to the snippet's end), mirrored placeholders
+  change together, a choice opens a menu of its options, and variables
+  such as `$TM_FILENAME` or `$CURRENT_YEAR` are filled in. Lines after
+  the first take the indentation of the line the snippet goes on.
+  Leaving the snippet, leaving insert mode or an undo ends it.
+  `exp_snippets_next`, `exp_snippets_prev` and `exp_snippets_end` do
+  the same from a key of your own. Tabstops are underlined in the new
+  `snippet-tabstop` color. Turning the experiment on or off restarts
+  running language servers on reload.
+
 ## [0.11.13] - 2026-11-22 (untagged)
 
 ### Added

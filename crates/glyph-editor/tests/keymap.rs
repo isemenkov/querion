@@ -44,7 +44,9 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .registry()
         .iter()
         .map(|c| c.name)
-        .filter(|&name| name != "insert_register")
+        .filter(|&name| {
+            name != "insert_register" && !name.starts_with(glyph_config::EXPERIMENTAL_PREFIX)
+        })
         .collect();
     assert_eq!(bound, commands);
     assert_eq!(keymap.len(), 400);

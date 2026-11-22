@@ -115,11 +115,14 @@ pub(crate) struct ServerKey {
     /// `initializationOptions` as JSON with object keys sorted.
     options: Option<String>,
     root: PathBuf,
+    /// Whether the server is told completion items may be snippets.
+    snippets: bool,
 }
 
 impl ServerKey {
-    fn new(config: &LanguageServer, root: PathBuf) -> Self {
+    fn new(config: &LanguageServer, root: PathBuf, snippets: bool) -> Self {
         Self {
+            snippets,
             command: config.command.clone(),
             args: config.args.clone(),
             options: config
@@ -474,6 +477,8 @@ pub(crate) struct Lsp {
     follows: BTreeMap<u64, Follow>,
     next_token: u64,
     renames: Option<RenameWait>,
+    /// Whether servers start told completion items may be snippets.
+    snippets: bool,
 }
 
 impl Lsp {
@@ -482,6 +487,16 @@ impl Lsp {
             groups,
             ..Self::default()
         }
+    }
+
+    pub(crate) const fn snippets(&self) -> bool {
+        self.snippets
+    }
+
+    /// Whether servers started from now on are told about snippets;
+    /// `reconfigure` restarts the running ones.
+    pub(crate) const fn set_snippets(&mut self, on: bool) {
+        self.snippets = on;
     }
 
     /// Carries out a language server request of the editor; the others
@@ -518,6 +533,7 @@ impl Lsp {
                                 args: Vec::new(),
                                 options: None,
                                 root: PathBuf::new(),
+                                snippets: false,
                             },
                             generation: 0,
                             ended: Ended::NotStarted(message),
@@ -1147,7 +1163,7 @@ impl Lsp {
         if !wanted || self.quitting {
             return;
         }
-        let key = ServerKey::new(&config, root);
+        let key = ServerKey::new(&config, root, self.snippets);
         self.documents.insert(
             document,
             Doc {
@@ -1296,7 +1312,7 @@ impl Lsp {
                 dropped.push(id);
                 continue;
             };
-            let key = ServerKey::new(&config, doc.key.root.clone());
+            let key = ServerKey::new(&config, doc.key.root.clone(), self.snippets);
             if key == doc.key {
                 continue;
             }
@@ -2921,6 +2937,7 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
                 |name| name.to_string_lossy().into_owned(),
             ),
             initialization_options: self.config.initialization_options.clone(),
+            snippet_support: self.key.snippets,
         });
         let mut exited = false;
         let mut closed = false;

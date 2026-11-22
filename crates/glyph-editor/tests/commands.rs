@@ -13,7 +13,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 189] = [
+const NAMES: [&str; 192] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -37,6 +37,9 @@ const NAMES: [&str; 189] = [
     "paste_clipboard_after",
     "paste_clipboard_before",
     "insert_register",
+    "exp_snippets_next",
+    "exp_snippets_prev",
+    "exp_snippets_end",
     "delete_char_backward",
     "delete_char_forward",
     "insert_newline",
@@ -968,6 +971,11 @@ fn start(text: &str, seeds: &[usize]) -> Result<Editor, TestCaseError> {
         .collect();
     let selection = Selection::new(ranges, 0)?;
     let mut editor = Editor::with_builtin_commands();
+    let mut experiments = glyph_config::Experiments::default();
+    for experiment in glyph_config::EXPERIMENTS {
+        experiments.set(experiment.name, true);
+    }
+    editor.set_experiments(experiments);
     let scratch = editor.focused_view().document();
     let doc = editor.open_document(rope, None);
     let view = editor.open_view(doc)?;

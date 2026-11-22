@@ -75,6 +75,8 @@ pub struct Theme {
     pub jump_label_background: Rgba,
     pub jump_label_preview: Rgba,
     pub jump_target: Rgba,
+    /// Under the tabstops of the snippet being filled in.
+    pub snippet_tabstop: Rgba,
     /// File type icons, by `FileColor` index.
     pub file_icons: [Rgba; FileColor::ALL.len()],
     /// Highlight names such as `function.method` to text styles.
@@ -245,6 +247,7 @@ impl Default for Theme {
             jump_label_background: Rgba::rgb(0xcf, 0x8e, 0x6d),
             jump_label_preview: Rgba::rgb(0x86, 0x8a, 0x91),
             jump_target: Rgba::new(0xcf, 0x8e, 0x6d, 0x33),
+            snippet_tabstop: Rgba::rgb(0x56, 0xa8, 0xf5),
             file_icons: [
                 Rgba::rgb(0x9d, 0xa0, 0xa8),
                 Rgba::rgb(0xde, 0xa5, 0x84),

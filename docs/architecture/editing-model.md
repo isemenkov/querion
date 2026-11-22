@@ -973,7 +973,50 @@ and wrapping are tested without a window.
   before it equals the primary's replaced text (Helix); the additional
   edits (imports) where they overlap none. Snippet text is made plain
   (tabstops dropped, placeholders and variables by their default, a
-  choice by its first option, the cursor at `$0`, else at the end).
+  choice by its first option, the cursor at `$0`, else at the end),
+  unless the `snippets` experiment is on (below).
+- **Snippets** (change [134](../plans/changes/134-snippet-tabstops.md),
+  experiment `snippets`, module `snippet`). `snippet::parse` turns the
+  LSP snippet grammar into text with tabstops: each index has one or
+  more char ranges (its mirrors, in order) and maybe choice options;
+  the final stop (`$0`, else the end) comes last. A tabstop's text is
+  that of its first placeholder or choice; its other places mirror it,
+  and a mirror whose text cannot equal it (one nested in its own
+  placeholder) is dropped. Variables are read at the accept
+  (`Variables`): `TM_FILENAME`, `TM_FILENAME_BASE`, `TM_DIRECTORY`,
+  `TM_FILEPATH`, `TM_LINE_INDEX`, `TM_LINE_NUMBER`, `TM_CURRENT_LINE`,
+  `TM_CURRENT_WORD`, `TM_SELECTED_TEXT` (empty), `CLIPBOARD` (register
+  `+`), the `CURRENT_*` date and time fields in the local zone
+  (`jiff`), `UUID` (version 4). A known variable that is empty gives
+  its default; an unknown one its default, else a placeholder with its
+  name (numbered after the snippet's highest index). Transforms
+  (`${1/re/fmt/}`) insert their text untransformed, a transformed
+  tabstop as a mirror. `snippet::plain` (the experiment off) flattens
+  as before tabstops; a property test holds it to the old code. Each
+  copy's lines after the first start with the leading whitespace of
+  the line it is accepted on, and a tab of the snippet becomes the
+  document's indent unit. Accepting puts a copy at every cursor
+  `accept_edits` picks (variables and indentation per copy), then a
+  `SnippetSession` (one per window, in `WindowState`) selects the
+  lowest tabstop in every copy: one range per mirror, a placeholder
+  selected from its end back to its start so the cursor is where
+  typing goes. While those ranges are still selected, the first edit
+  replaces them: typing, `insert_newline`, the paste commands and
+  `insert_register` delete them first; `delete_char_backward` /
+  `_forward` delete them alone. A motion collapses the selection and
+  keeps the text. Every transaction maps the ranges (the active stop
+  and each copy grow with text inserted at their edges, the others do
+  not). `tab` / `S-tab` (the popup layer, after an open menu takes
+  `tab`) go to the next / previous stop; `tab` on the last one puts the
+  cursors at the final stop and ends the session; `exp_snippets_next`,
+  `_prev` and `_end` do the same from the keymap or the palette. The
+  session ends when the primary cursor leaves every copy, insert mode
+  is left, the focus leaves its view, an undo or redo runs, a change
+  from another view touches a tabstop, or another snippet is accepted
+  (it takes the place). A stop with choices opens the menu with them
+  (source `Choice`, in their order); accepting one replaces the stop's
+  text in every copy and leaves the cursors after it. `snippet_marks`
+  gives the UI the tabstop ranges, the final stop left out.
 - **Signature help** (insert mode). A server trigger character asks;
   while shown, a retrigger character or any other edit asks again as a
   retrigger. The box shows the active signature's label with the active
@@ -1501,7 +1544,9 @@ returns `ExperimentOff`, shown as `<name> is an experimental feature
 that is off`, without running it; that covers a binding, the palette
 and `:exp_…` alike. The default keymap binds no `exp_` command.
 `:` commands named `exp_…` are gated the same way (`ExperimentOff`,
-left out of completion and the palette). Current: none.
+left out of completion and the palette). Current: `exp_snippets_next`,
+`exp_snippets_prev`, `exp_snippets_end` (experiment `snippets`,
+[popups](#popups)).
 
 ### Explorer, git and symbol commands
 

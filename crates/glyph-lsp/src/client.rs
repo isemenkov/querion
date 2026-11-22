@@ -329,6 +329,8 @@ pub struct Init {
     pub root_uri: String,
     pub root_name: String,
     pub initialization_options: Option<Value>,
+    /// Whether completion items may come as snippets.
+    pub snippet_support: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -418,7 +420,7 @@ impl Client {
                         .map(|encoding| encoding.name().to_owned())
                         .collect(),
                 },
-                text_document: text_document_capabilities(),
+                text_document: text_document_capabilities(init.snippet_support),
                 workspace: workspace_capabilities(),
             },
             workspace_folders: Some(vec![WorkspaceFolder {
@@ -1099,9 +1101,10 @@ impl Client {
     }
 }
 
-/// What the client offers for documents.
+/// What the client offers for documents; snippets in completion items
+/// with `snippets`.
 #[must_use]
-pub fn text_document_capabilities() -> TextDocumentClientCapabilities {
+pub fn text_document_capabilities(snippets: bool) -> TextDocumentClientCapabilities {
     let formats = || vec!["markdown".to_owned(), "plaintext".to_owned()];
     TextDocumentClientCapabilities {
         synchronization: SynchronizationCapabilities { did_save: true },
@@ -1113,7 +1116,7 @@ pub fn text_document_capabilities() -> TextDocumentClientCapabilities {
         },
         completion: CompletionCapabilities {
             completion_item: CompletionItemCapabilities {
-                snippet_support: false,
+                snippet_support: snippets,
                 documentation_format: formats(),
                 deprecated_support: true,
                 preselect_support: true,

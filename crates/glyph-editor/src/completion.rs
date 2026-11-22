@@ -29,6 +29,8 @@ pub enum Source {
     #[default]
     Server,
     Words,
+    /// An option of a snippet's choice tabstop.
+    Choice,
 }
 
 /// The `CompletionItemKind` of text, which word items show.
@@ -167,7 +169,7 @@ pub fn sort_order(items: &[CompletionItem]) -> Vec<u32> {
             .cmp(&y.source)
             .then_with(|| match x.source {
                 Source::Server => x.sort().cmp(y.sort()),
-                Source::Path | Source::Words => std::cmp::Ordering::Equal,
+                Source::Path | Source::Words | Source::Choice => std::cmp::Ordering::Equal,
             })
             .then(a.cmp(&b))
     });
@@ -297,125 +299,7 @@ pub fn is_word(text: RopeSlice<'_>, from: usize, to: usize) -> bool {
 /// the char offset of `$0` in it, if there is one.
 #[must_use]
 pub fn plain_snippet(snippet: &str) -> (String, Option<usize>) {
-    let chars: Vec<char> = snippet.chars().collect();
-    let mut out = String::new();
-    let mut cursor = None;
-    let mut at = 0;
-    parse_snippet(&chars, &mut at, &mut out, &mut cursor, false);
-    (out, cursor)
-}
-
-fn parse_snippet(
-    chars: &[char],
-    at: &mut usize,
-    out: &mut String,
-    cursor: &mut Option<usize>,
-    nested: bool,
-) {
-    while let Some(&c) = chars.get(*at) {
-        match c {
-            '\\' if chars
-                .get(*at + 1)
-                .is_some_and(|next| matches!(next, '$' | '}' | '\\' | ',' | '|')) =>
-            {
-                out.push(chars[*at + 1]);
-                *at += 2;
-            }
-            '}' if nested => return,
-            '$' => {
-                *at += 1;
-                dollar(chars, at, out, cursor);
-            }
-            _ => {
-                out.push(c);
-                *at += 1;
-            }
-        }
-    }
-}
-
-/// After a `$`.
-fn dollar(chars: &[char], at: &mut usize, out: &mut String, cursor: &mut Option<usize>) {
-    let digits = |at: &mut usize| {
-        let start = *at;
-        while chars.get(*at).is_some_and(char::is_ascii_digit) {
-            *at += 1;
-        }
-        chars[start..*at].iter().collect::<String>()
-    };
-    let name = |at: &mut usize| {
-        let start = *at;
-        while chars
-            .get(*at)
-            .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_')
-        {
-            *at += 1;
-        }
-        chars[start..*at].iter().collect::<String>()
-    };
-    match chars.get(*at) {
-        Some(c) if c.is_ascii_digit() => {
-            if digits(at) == "0" && cursor.is_none() {
-                *cursor = Some(out.chars().count());
-            }
-        }
-        Some('{') => {
-            *at += 1;
-            let tabstop = chars.get(*at).is_some_and(char::is_ascii_digit);
-            let id = if tabstop { digits(at) } else { name(at) };
-            if id.is_empty() {
-                out.push_str("${");
-                return;
-            }
-            if tabstop && id == "0" && cursor.is_none() {
-                *cursor = Some(out.chars().count());
-            }
-            match chars.get(*at) {
-                Some('}') => *at += 1,
-                Some(':') => {
-                    *at += 1;
-                    parse_snippet(chars, at, out, cursor, true);
-                    *at += 1;
-                }
-                Some('|') => {
-                    *at += 1;
-                    let mut first = String::new();
-                    let mut in_first = true;
-                    while let Some(&c) = chars.get(*at) {
-                        *at += 1;
-                        match c {
-                            '\\' => {
-                                if let Some(&next) = chars.get(*at) {
-                                    if in_first {
-                                        first.push(next);
-                                    }
-                                    *at += 1;
-                                }
-                            }
-                            ',' => in_first = false,
-                            '|' => break,
-                            c if in_first => first.push(c),
-                            _ => {}
-                        }
-                    }
-                    out.push_str(&first);
-                    if chars.get(*at) == Some(&'}') {
-                        *at += 1;
-                    }
-                }
-                _ => {
-                    while chars.get(*at).is_some_and(|c| *c != '}') {
-                        *at += 1;
-                    }
-                    *at += 1;
-                }
-            }
-        }
-        Some(c) if c.is_ascii_alphabetic() || *c == '_' => {
-            name(at);
-        }
-        _ => out.push('$'),
-    }
+    crate::snippet::plain(snippet)
 }
 
 /// The edits accepting `text` makes: `start..cursor` of the primary

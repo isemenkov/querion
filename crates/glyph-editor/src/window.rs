@@ -22,6 +22,7 @@ use crate::popup::Popups;
 use crate::prompt::Prompt;
 use crate::request::Request;
 use crate::search::Hits;
+use crate::snippet::SnippetSession;
 use crate::view::{View, ViewId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -79,6 +80,8 @@ pub(crate) struct WindowState {
     pub(crate) locations_built: u64,
     /// The labels of a label jump while they are shown.
     pub(crate) labels: Option<Labels>,
+    /// The tabstops of the snippet being filled in.
+    pub(crate) snippet: Option<SnippetSession>,
 }
 
 impl WindowState {
@@ -120,6 +123,7 @@ impl WindowState {
             problems_built: 0,
             locations_built: 0,
             labels: None,
+            snippet: None,
         }
     }
 }

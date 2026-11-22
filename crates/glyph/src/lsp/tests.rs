@@ -1642,7 +1642,7 @@ fn a_server_key_ignores_the_order_of_option_keys() {
             serde_json::from_str(options).unwrap_or_else(|e| panic!("{e}")),
         ),
     };
-    let key = |options: &str| ServerKey::new(&config(options), PathBuf::from("/p"));
+    let key = |options: &str| ServerKey::new(&config(options), PathBuf::from("/p"), false);
     assert_eq!(
         key(r#"{"b": 1, "a": {"y": [1, {"d": 2, "c": 3}], "x": 0}}"#),
         key(r#"{"a": {"x": 0, "y": [1, {"c": 3, "d": 2}]}, "b": 1}"#)
@@ -1650,6 +1650,63 @@ fn a_server_key_ignores_the_order_of_option_keys() {
     assert_ne!(key(r#"{"a": 1}"#), key(r#"{"a": 2}"#));
     assert_ne!(
         key("{}"),
-        ServerKey::new(&config("{}"), PathBuf::from("/q"))
+        ServerKey::new(&config("{}"), PathBuf::from("/q"), false)
     );
+    assert_ne!(
+        key("{}"),
+        ServerKey::new(&config("{}"), PathBuf::from("/p"), true)
+    );
+}
+
+#[test]
+fn snippet_items_start_a_session_and_the_experiment_restarts_the_server() {
+    let rest = r#"
+dir=$(dirname "$0")
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received"
+  id_of
+  case "$body" in
+    *'"textDocument/completion"'*) answer '{"isIncomplete":false,"items":[{"label":"foo","insertText":"foo(${1:a}, ${2:b})$0","insertTextFormat":2}]}' ;;
+    *'"method":"shutdown"'*) answer 'null' ;;
+    *'"method":"exit"'*) exit 0 ;;
+  esac
+done
+"#;
+    let mut fixture = Fixture::featured("lsp-snippets", rest);
+    let mut experiments = glyph_config::Experiments::default();
+    experiments.set(glyph_editor::snippet::EXPERIMENT, true);
+    fixture.editor.set_experiments(experiments.clone());
+    fixture.lsp.set_snippets(true);
+    let doc = fixture.open("a.rs", "\n");
+    fixture.until("the server", |f| f.served(doc));
+    fixture.until("the initialize", |f| {
+        f.file("received").contains(r#""snippetSupport":true"#)
+    });
+    fixture.editor.set_mode(glyph_editor::Mode::Insert);
+    fixture.at(0);
+    fixture.run("completion");
+    fixture.until("the menu", |f| f.editor.popups().menu().is_some());
+    let tab = glyph_editor::KeyPress::new(glyph_config::Key::new(
+        glyph_config::KeyCode::Tab,
+        glyph_config::Modifiers::NONE,
+    ));
+    fixture
+        .editor
+        .key(&tab, Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fixture.text(), "foo(a, b)\n");
+    assert!(fixture.editor.in_snippet());
+    fixture.requests();
+
+    let languages = fixture.editor.languages().clone();
+    fixture.lsp.set_snippets(false);
+    let restarted = fixture
+        .lsp
+        .reconfigure(&mut fixture.editor, &fixture.workers, &languages);
+    assert_eq!(restarted.len(), 1);
+    fixture.until("the second start", |f| {
+        f.file("received").contains(r#""snippetSupport":false"#)
+    });
+    assert_eq!(fixture.starts(), 2);
+    assert_eq!(fixture.lsp.servers.len(), 1);
 }

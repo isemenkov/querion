@@ -10,3 +10,4 @@ cc d907414dd8ab5ec70741cf47405ab7a3e50e1ad7bff8f58cf6f96d53fef7c2a2 # shrinks to
 cc 1f1dd524f3e74bdcce88c21528c7dd3e3fd8632233c30c289a6dced503d268b3 # shrinks to text = "e\u{301}👩\u{200d}💻a\naa🇺🇦aaaa🇺👩\u{200d}💻🇺👩\u{200d}💻🇺🇺\ra", seeds = [7974656579334644299, 1574018595936904017], steps = [Run("search_selection_detect_word_boundaries", 1), Object("select_textobject_inner", 'W'), Pattern("select_regex", "\n")]
 cc c789652c8fc840f24bd49ddbef38b65966e9849be2329f7e57eeafe0c3e9b85c # shrinks to text = "", seeds = [0], steps = [Run("new_window", 1)]
 cc 88bf169dfdb3a3eb82393fce7a258969d918ece1a8b26187829ade464b87b5e9 # shrinks to text = "", seeds = [0], steps = [Object("select_textobject_inner", 'w'), Run("repeat_last_motion", 1)]
+cc d9dcf999d53428b0be854a926b363ceda941d749818037ffd317b20d972a5cf0 # shrinks to text = "", seeds = [0], steps = [Run("exp_snippets_next", 1)]

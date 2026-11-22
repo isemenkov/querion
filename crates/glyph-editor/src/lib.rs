@@ -62,6 +62,7 @@ mod search;
 mod select;
 mod session;
 pub mod signature;
+pub mod snippet;
 mod surround;
 pub mod symbols;
 mod sync;

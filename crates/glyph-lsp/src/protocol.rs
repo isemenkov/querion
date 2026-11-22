@@ -1430,14 +1430,14 @@ pub const CODE_ACTION_KINDS: [&str; 9] = [
 /// What `text_document_capabilities` serialises to, in the
 /// specification's names.
 #[cfg(test)]
-pub(crate) fn text_document_json() -> Value {
+pub(crate) fn text_document_json(snippets: bool) -> Value {
     serde_json::json!({
         "synchronization": {"didSave": true},
         "publishDiagnostics": {"versionSupport": true},
         "hover": {"contentFormat": ["markdown", "plaintext"]},
         "completion": {
             "completionItem": {
-                "snippetSupport": false,
+                "snippetSupport": snippets,
                 "documentationFormat": ["markdown", "plaintext"],
                 "deprecatedSupport": true,
                 "preselectSupport": true,
@@ -1569,7 +1569,7 @@ mod tests {
                 general: GeneralClientCapabilities {
                     position_encodings: vec!["utf-8".to_owned()],
                 },
-                text_document: crate::client::text_document_capabilities(),
+                text_document: crate::client::text_document_capabilities(false),
                 workspace: crate::client::workspace_capabilities(),
             },
             workspace_folders: Some(vec![WorkspaceFolder {
@@ -1585,7 +1585,7 @@ mod tests {
                 "rootUri": "file:///p",
                 "capabilities": {
                     "general": {"positionEncodings": ["utf-8"]},
-                    "textDocument": text_document_json(),
+                    "textDocument": text_document_json(false),
                     "workspace": workspace_json()
                 },
                 "workspaceFolders": [{"uri": "file:///p", "name": "p"}]

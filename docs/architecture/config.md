@@ -124,7 +124,11 @@ promoted in change [054](../plans/changes/054-dashboard-core.md); the
 explorer (`explorer`), git (`git`, `git_diff`, `git_log`) and symbol
 pickers (`symbols`) in change
 [112](../plans/changes/112-git-explorer-symbols-core.md). Current
-experiments: none.
+experiments:
+
+| Experiment | What it turns on | What decides keeping it | Change |
+|---|---|---|---|
+| `snippets` | Snippets from language servers: placeholders to fill, tab and shift-tab to move between them. | Daily use with rust-analyzer and one more server: argument placeholders save more typing than `tab` taken by the session costs; no stuck sessions or lost text | [134](../plans/changes/134-snippet-tabstops.md) |
 
 - `EXPERIMENTS: &[Experiment]` in `glyph-config` lists the known
   experiments: `name` (lower-case letters, digits, `_`) and `about`,
@@ -250,6 +254,7 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `jump-label-background` | the cell under a label | `#cf8e6d` |
 | `jump-label-preview` | a label shown before the second character, with no cell under it | `#868a91` |
 | `jump-target` | the background of each pair a label jump marks | `#cf8e6d33` (20 %) |
+| `snippet-tabstop` | the line under each tabstop of the snippet being filled in (experiment `snippets`, change [134](../plans/changes/134-snippet-tabstops.md)) | `#56a8f5` (the `info` hue) |
 | `file-icon` | any other file's icon (`cod-file`) in the explorer and the file pickers ([ui.md](ui.md#icons), change [160](../plans/changes/160-file-type-icons.md)) | `#9da0a8` |
 | `file-icon-rust` | Rust: `.rs`, `Cargo.toml`, `Cargo.lock` | `#dea584` |
 | `file-icon-config` | config: `.toml`, `.ini`, `.conf`, `.cfg`, `.env`, `.editorconfig`, `.yaml`, `.yml` | `#8c9bb0` |

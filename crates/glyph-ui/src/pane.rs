@@ -4,9 +4,9 @@ use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::line_table::{LineSpan, LineTable};
 use glyph_core::{Range, RopeSlice};
 use glyph_editor::{
-    Conflict, Diagnostic, DiffMark, Document, DocumentId, Editor, Focus, FollowX, JumpMark,
-    LineInfo, LogView, Marker, Mode, ROW_UNITS, Role, RowMap, Stage, Top, View, ViewId, ViewRow,
-    ViewRows, VirtualRow, conflicts_in, cursor_position,
+    Conflict, DiffMark, Document, DocumentId, Editor, Focus, FollowX, JumpMark, LineInfo, LogView,
+    Marker, Mode, ROW_UNITS, Role, RowMap, Stage, Top, View, ViewId, ViewRow, ViewRows, VirtualRow,
+    conflicts_in, cursor_position,
 };
 use glyph_render::{Carets, ColorSpan, Face, Layer, Quad, Rect, Rgba, TextRun};
 
@@ -541,7 +541,14 @@ impl EditorPane {
         }
         for item in document.diagnostics() {
             if item.start <= to && item.end >= from {
-                rows.underline(item, frame, &mut layer.under);
+                let color = frame.theme.severity(item.severity);
+                rows.underline((item.start, item.end), color, frame, &mut layer.under);
+            }
+        }
+        for (start, end) in editor.snippet_marks(self.view) {
+            if start <= to && end >= from {
+                let color = frame.theme.snippet_tabstop;
+                rows.underline((start, end), color, frame, &mut layer.under);
             }
         }
         let marks = editor.jump_marks(self.view);
@@ -1144,27 +1151,27 @@ impl<'a> Rows<'a> {
         }
     }
 
-    /// A line under the diagnostic's text, row by row; under one cell
-    /// where it is empty or covers only a line break.
-    fn underline(&self, item: &Diagnostic, frame: &Frame<'_>, quads: &mut Vec<Quad>) {
-        let color = frame.theme.severity(item.severity);
-        let start_line = self.table.line_of(item.start);
+    /// A line under the chars `start..end`, row by row; under one cell
+    /// where the range is empty or covers only a line break.
+    fn underline(
+        &self,
+        (start, end): (usize, usize),
+        color: Rgba,
+        frame: &Frame<'_>,
+        quads: &mut Vec<Quad>,
+    ) {
+        let start_line = self.table.line_of(start);
         let first = start_line.max(self.lines.start);
-        let last_char = if item.end > item.start {
-            item.end - 1
-        } else {
-            item.end
-        };
+        let last_char = if end > start { end - 1 } else { end };
         let last = self.table.line_of(last_char).min(self.lines.end);
         for line in first..=last {
             for row in self.rows_of(line) {
-                let (a, b) = (item.start.max(row.start), item.end.min(row.content_end));
-                let holds_start =
-                    row.start <= item.start && (item.start < row.content_end || row.last);
+                let (a, b) = (start.max(row.start), end.min(row.content_end));
+                let holds_start = row.start <= start && (start < row.content_end || row.last);
                 let (x1, x2) = if a < b {
                     (row.x(a), row.x(b))
                 } else if line == start_line && holds_start {
-                    let at = item.start.clamp(row.start, row.content_end);
+                    let at = start.clamp(row.start, row.content_end);
                     (row.x(at), row.x(at) + frame.cell_width)
                 } else {
                     continue;

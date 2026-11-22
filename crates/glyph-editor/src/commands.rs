@@ -397,6 +397,7 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(jump::BUILTIN)
         .chain(crate::label::BUILTIN)
         .chain(popup::BUILTIN)
+        .chain(crate::snippet::BUILTIN)
         .chain(navigate::BUILTIN)
         .chain(workspace_edit::BUILTIN)
         .chain(format::BUILTIN)

@@ -22,7 +22,8 @@ by spaces are pressed one after another (`space g c`).
 3. **Shift is the stronger or reverse form** of the same letter: `c`
    commit / `C` amend, `p` pull / `P` push, `b` switch / `B` create.
 4. **Every built-in command has a key**, `insert_register` aside (it
-   runs from `C-r` in insert mode). Repository writes sit behind the
+   runs from `C-r` in insert mode) and experimental `exp_` commands,
+   which no default key binds. Repository writes sit behind the
    three-key `space g` prefix, so no single key writes; `git_abort`
    still asks first.
 5. **Lists move the same way.** Every list takes `up` / `down`,
@@ -475,6 +476,7 @@ marked *many* applies to all of them):
 | `down` / `C-n`, `up` / `C-p` | Completion menu: next / previous item |
 | `tab` | Completion menu: insert the item |
 | `ret` | Completion menu: insert the item once one was chosen, else a line break |
+| `tab` / `S-tab` | Snippet (experiment `snippets`, no menu open): next / previous tabstop; from the last, to the snippet's end |
 | `A-n` / `A-p` | Signature help: next / previous signature |
 | `esc` | Close the completion menu or signature help |
 

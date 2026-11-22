@@ -2321,6 +2321,7 @@ impl Editor {
             return waiting.hold(Held::Key(press.clone(), now));
         }
         let result = self.dispatch_key(press, now);
+        self.settle_snippet();
         self.settle_labels();
         self.settle_panels();
         self.settle_dashboard();
@@ -2624,6 +2625,9 @@ impl Editor {
         }
         if command.scope == Scope::Text {
             self.leave_panel();
+        }
+        if self.window.mode == Mode::Insert && self.snippet_before(command.name, invocation.now)? {
+            return self.after_command(Ok(()));
         }
         let result = (command.run)(&mut Context::new(self, Some(command.name), invocation));
         self.after_command(result)
@@ -2937,6 +2941,7 @@ impl Editor {
                 .map(|()| true);
         }
         let typed = self.type_text(text, now);
+        self.settle_snippet();
         self.settle_popups();
         self.offer_primary();
         typed
@@ -2978,6 +2983,7 @@ impl Editor {
             return Ok(false);
         }
         self.writable(self.focused_view().document)?;
+        self.take_placeholder(now)?;
         let view = self.window.focused;
         let doc = self.focused_document();
         let rope = doc.text().slice(..);
@@ -3539,6 +3545,7 @@ impl Editor {
         let Some(tx) = tx else {
             return false;
         };
+        self.snippet_undone(document);
         self.close_popups();
         let after = tx
             .selection()
@@ -3558,6 +3565,7 @@ impl Editor {
         changes: &ChangeSet,
         after: Selection,
     ) {
+        self.snippet_land(view, document, changes);
         self.popups_land(view, document, changes);
         let last = self
             .documents

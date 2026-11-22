@@ -488,6 +488,7 @@ fn space_question_lists_every_command_then_every_typed_one() {
         .registry()
         .iter()
         .map(|command| command.name.to_owned())
+        .filter(|name| !name.starts_with(glyph_config::EXPERIMENTAL_PREFIX))
         .collect();
     let typed: Vec<String> = typed_commands()
         .iter()

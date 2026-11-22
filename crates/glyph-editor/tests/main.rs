@@ -47,6 +47,7 @@ mod scroll;
 mod search;
 mod select;
 mod session;
+mod snippets;
 mod splits;
 mod surround;
 mod symbols;

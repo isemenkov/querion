@@ -381,6 +381,26 @@ impl Menu {
             })
     }
 
+    /// The item's additional edits mapped to the text now.
+    fn additional(&self, item: &CompletionItem) -> Vec<completion::TextEdit> {
+        item.additional
+            .iter()
+            .map(|edit| {
+                let start = self.since.map_pos(edit.start, Assoc::Before);
+                let end = if edit.end == edit.start {
+                    start
+                } else {
+                    self.since.map_pos(edit.end, Assoc::After)
+                };
+                completion::TextEdit {
+                    start,
+                    end,
+                    text: edit.text.clone(),
+                }
+            })
+            .collect()
+    }
+
     fn count(&self, source: Source) -> usize {
         self.items
             .iter()
@@ -607,7 +627,7 @@ impl Popups {
         self.resolving = None;
     }
 
-    fn close_completion(&mut self) {
+    pub(crate) fn close_completion(&mut self) {
         self.close_menu();
         self.path_ask = None;
         self.listing = None;
@@ -1120,6 +1140,33 @@ impl Editor {
             self.menu_style(document),
         );
         menu.words_query = words_query;
+        self.window.popups.menu = Some(menu);
+        self.refilter_menu();
+    }
+
+    /// The menu of a choice tabstop's options at `start`, in their order.
+    pub(crate) fn open_choice_menu(&mut self, start: usize, choices: &[String]) {
+        let items: Vec<CompletionItem> = choices
+            .iter()
+            .map(|choice| CompletionItem {
+                source: Source::Choice,
+                label: choice.clone(),
+                ..CompletionItem::default()
+            })
+            .collect();
+        let seq = self.next_popup_seq();
+        self.window.popups.close_completion();
+        let document = self.focused_view().document();
+        let len = self.focused_document().text().len_chars();
+        let menu = Menu::new(
+            self.window.focused,
+            document,
+            seq,
+            start,
+            ChangeSet::identity(len),
+            items,
+            self.menu_style(document),
+        );
         self.window.popups.menu = Some(menu);
         self.refilter_menu();
     }
@@ -1686,6 +1733,13 @@ impl Editor {
                 self.window.popups.close_completion();
             }
         }
+        let back = is_key(press, KeyCode::Tab, Modifiers::SHIFT);
+        if (back || is_key(press, KeyCode::Tab, Modifiers::NONE)) && self.snippets_on() {
+            match self.snippet_step(!back) {
+                Ok(false) => {}
+                stepped => return Some(stepped.map(|_| ())),
+            }
+        }
         if self.window.popups.signature.is_some() {
             let next = is_key(press, KeyCode::Char('n'), Modifiers::ALT);
             if next || is_key(press, KeyCode::Char('p'), Modifiers::ALT) {
@@ -1718,7 +1772,12 @@ impl Editor {
         let Some(item) = menu.item(menu.selected).cloned() else {
             return Ok(());
         };
+        if item.source == Source::Choice {
+            return self.accept_choice(&item.label, now);
+        }
         let view = self.window.focused;
+        let document = self.focused_view().document();
+        let snippets = item.snippet && self.snippets_on();
         let text = self.focused_document().text().clone();
         let slice = text.slice(..);
         let selection = self.focused_view().selection().clone();
@@ -1730,48 +1789,49 @@ impl Editor {
                 menu.since.map_pos(edit.start, Assoc::Before)
             })
             .min(primary);
-        let (new_text, offset) = if item.snippet {
+        let (new_text, offset) = if item.snippet && !snippets {
             completion::plain_snippet(item.new_text())
         } else {
             (item.new_text().to_owned(), None)
         };
         let offset = offset.unwrap_or_else(|| new_text.chars().count());
-        let additional: Vec<completion::TextEdit> = item
-            .additional
-            .iter()
-            .map(|edit| {
-                let start = menu.since.map_pos(edit.start, Assoc::Before);
-                let end = if edit.end == edit.start {
-                    start
-                } else {
-                    menu.since.map_pos(edit.end, Assoc::After)
-                };
-                completion::TextEdit {
-                    start,
-                    end,
-                    text: edit.text.clone(),
-                }
-            })
-            .collect();
+        let additional = menu.additional(&item);
         let cursors: Vec<usize> = selection
             .iter()
             .map(|&range| cursor::cursor_position(slice, range))
             .collect();
-        let (edits, mains) =
+        let (mut edits, mains) =
             completion::accept_edits(slice, start, primary, &cursors, &new_text, &additional);
-        let landing: Vec<(usize, usize)> = mains
+        let copies = if snippets {
+            self.snippet_copies(document, item.new_text(), &mut edits, &mains)
+        } else {
+            Vec::new()
+        };
+        let landing: Vec<(usize, usize, usize)> = mains
             .iter()
-            .filter_map(|&n| edits.get(n).map(|edit| (edit.from, edit.to)))
+            .enumerate()
+            .filter_map(|(k, &n)| {
+                let offset = copies
+                    .get(k)
+                    .map_or(offset, |(_, snippet)| snippet.final_pos());
+                edits.get(n).map(|edit| (edit.from, edit.to, offset))
+            })
             .collect();
         let changes = ChangeSet::from_edits(text.len_chars(), edits)
             .map_err(glyph_core::HistoryError::from)?;
         let after = selection.transform(|range| {
             let pos = cursor::cursor_position(slice, range);
-            match landing.iter().find(|&&(_, to)| to == pos) {
-                Some(&(from, _)) => Range::point(changes.map_pos(from, Assoc::Before) + offset),
+            match landing.iter().find(|&&(_, to, _)| to == pos) {
+                Some(&(from, _, offset)) => {
+                    Range::point(changes.map_pos(from, Assoc::Before) + offset)
+                }
                 None => Range::point(changes.map_pos(pos, Assoc::After)),
             }
         });
+        let copies: Vec<_> = copies
+            .into_iter()
+            .map(|(from, snippet)| (changes.map_pos(from, Assoc::Before), snippet))
+            .collect();
         let tx = Transaction::new(changes).with_selection(after);
         self.apply(view, &tx, now)?;
         let settled = commands::settle(
@@ -1782,6 +1842,9 @@ impl Editor {
         );
         if let Some(selection) = settled {
             self.set_selection(view, selection)?;
+        }
+        if snippets {
+            self.start_snippet(view, document, &copies)?;
         }
         if path_complete::is_folder(&item)
             && let Some(token) = self.path_token_here()

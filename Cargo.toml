@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.11.13"
+version = "0.11.14"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -27,6 +27,7 @@ grep-regex = "0.1.14"
 grep-searcher = "0.1.17"
 globset = { version = "0.4.21", default-features = false }
 ignore = "0.4.34"
+jiff = { version = "1.0.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 imara-diff = "0.2.0"
 insta = { version = "1.49.0", default-features = false }
 log = { version = "0.4.35", features = ["std"] }

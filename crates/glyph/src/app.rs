@@ -178,6 +178,8 @@ pub(crate) fn run(
         logo: Logo::default(),
         config: config_state,
     };
+    app.lsp
+        .set_snippets(app.editor.experiment(glyph_editor::snippet::EXPERIMENT));
     app.watch_config();
     app.requests();
     app.scan_recovery(false);
@@ -434,6 +436,7 @@ pub(crate) fn theme(
         jump_label_background: rgba(colors.jump_label_background),
         jump_label_preview: rgba(colors.jump_label_preview),
         jump_target: rgba(colors.jump_target),
+        snippet_tabstop: rgba(colors.snippet_tabstop),
         file_icons: [
             rgba(colors.file_icon),
             rgba(colors.file_icon_rust),
@@ -1563,10 +1566,14 @@ impl App {
             self.editor.set_keymap(keymap);
         }
         let mut restarted = Vec::new();
-        if changes.languages {
+        let snippets = self.editor.experiment(glyph_editor::snippet::EXPERIMENT);
+        if changes.languages || snippets != self.lsp.snippets() {
+            self.lsp.set_snippets(snippets);
             restarted = self
                 .lsp
                 .reconfigure(&mut self.editor, &self.workers, &languages);
+        }
+        if changes.languages {
             self.editor.set_languages(languages);
         }
         self.editor.set_theme_names(theme_names);
@@ -4362,6 +4369,7 @@ mod tests {
             jump_label_background: Color::rgba(62, 0, 0, 62),
             jump_label_preview: Color::rgba(63, 0, 0, 63),
             jump_target: Color::rgba(64, 0, 0, 64),
+            snippet_tabstop: Color::rgba(90, 0, 0, 90),
             file_icon: Color::rgba(67, 0, 0, 67),
             file_icon_rust: Color::rgba(68, 0, 0, 68),
             file_icon_config: Color::rgba(69, 0, 0, 69),
@@ -4444,6 +4452,7 @@ mod tests {
                 jump_label_background: Rgba::new(62, 0, 0, 62),
                 jump_label_preview: Rgba::new(63, 0, 0, 63),
                 jump_target: Rgba::new(64, 0, 0, 64),
+                snippet_tabstop: Rgba::new(90, 0, 0, 90),
                 file_icons: std::array::from_fn(|n| {
                     let n = u8::try_from(n).map_or(0, |n| n + 67);
                     Rgba::new(n, 0, 0, n)

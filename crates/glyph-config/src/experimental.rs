@@ -21,7 +21,10 @@ pub struct Experiment {
 }
 
 /// The experimental features `[experimental]` can turn on.
-pub const EXPERIMENTS: &[Experiment] = &[];
+pub const EXPERIMENTS: &[Experiment] = &[Experiment {
+    name: "snippets",
+    about: "Snippets from language servers: placeholders to fill, tab and shift-tab to move between them.",
+}];
 
 /// What every experimental command's name starts with.
 pub const EXPERIMENTAL_PREFIX: &str = "exp_";
