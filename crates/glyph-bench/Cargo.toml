@@ -21,6 +21,7 @@ glyph-git.workspace = true
 glyph-render.workspace = true
 glyph-syntax.workspace = true
 glyph-ui.workspace = true
+glyphon.workspace = true
 nucleo-matcher.workspace = true
 tree-sitter.workspace = true
 wgpu.workspace = true

@@ -496,7 +496,11 @@ fn random_edit(rng: &mut Rng, text: &Rope, line: usize) -> Edit {
 /// One edit at a random line, or one at each of two to four lines for
 /// several cursors.
 fn random_edits(rng: &mut Rng, text: &Rope) -> Vec<Edit> {
-    let count = if rng.below(4) == 0 { 2 + rng.below(3) } else { 1 };
+    let count = if rng.below(4) == 0 {
+        2 + rng.below(3)
+    } else {
+        1
+    };
     let mut lines: Vec<usize> = (0..count).map(|_| rng.below(text.len_lines())).collect();
     lines.sort_unstable();
     lines.dedup();
@@ -532,16 +536,20 @@ fn apply(editor: &mut Editor, edits: &[Edit]) {
 
 /// Gives the editor the tree of the last parse it asked for.
 fn parse_last(editor: &mut Editor) {
-    let asked = editor.take_requests().into_iter().rev().find_map(|request| match request {
-        Request::Parse {
-            document,
-            version,
-            grammar,
-            text,
-            old,
-        } => Some((document, version, grammar, text, old)),
-        _ => None,
-    });
+    let asked = editor
+        .take_requests()
+        .into_iter()
+        .rev()
+        .find_map(|request| match request {
+            Request::Parse {
+                document,
+                version,
+                grammar,
+                text,
+                old,
+            } => Some((document, version, grammar, text, old)),
+            _ => None,
+        });
     let Some((document, version, grammar, text, old)) = asked else {
         return;
     };
@@ -608,12 +616,17 @@ fn edge_walk(path: &str, seed: u64) {
         apply(&mut kept, &edits);
         apply(&mut fresh, &edits);
         let len = kept.focused_document().text().len_lines();
-        let line = kept
-            .focused_document()
-            .text()
-            .char_to_line(edits[0].from.min(kept.focused_document().text().len_chars()));
+        let line = kept.focused_document().text().char_to_line(
+            edits[0]
+                .from
+                .min(kept.focused_document().text().len_chars()),
+        );
         touch(&kept, line, rng.below(len));
-        assert_fresh(&kept, &mut fresh, &format!("{path} seed {seed} after edit {step} {edits:?}"));
+        assert_fresh(
+            &kept,
+            &mut fresh,
+            &format!("{path} seed {seed} after edit {step} {edits:?}"),
+        );
         pending += 1;
         if pending >= 3 || rng.below(2) == 0 {
             pending = 0;
@@ -655,9 +668,8 @@ fn a_reload_maps_the_edges_through_its_changes() {
             let doc = editor.focused_document();
             let (len, version) = (doc.text().len_chars(), doc.version());
             let half = other.len() / 2;
-            let changes =
-                ChangeSet::from_edits(len, [Edit::replace(len / 2, len, &other[half..])])
-                    .unwrap_or_else(|err| panic!("{err}"));
+            let changes = ChangeSet::from_edits(len, [Edit::replace(len / 2, len, &other[half..])])
+                .unwrap_or_else(|err| panic!("{err}"));
             let mut new = doc.text().clone();
             changes
                 .apply(&mut new)

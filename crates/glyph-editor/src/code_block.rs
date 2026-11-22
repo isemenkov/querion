@@ -478,7 +478,11 @@ impl Edges {
             .filter(|&start| start > line)
             .min()
             .map_or(grid + EDGE_CHUNK, |start| start.min(grid + EDGE_CHUNK));
-        let ranges = scan(source, &mut self.reader(source), start.saturating_sub(1)..end);
+        let ranges = scan(
+            source,
+            &mut self.reader(source),
+            start.saturating_sub(1)..end,
+        );
         if self.chunks.len() >= EDGE_CHUNKS_KEPT {
             self.chunks.remove(0);
         }
@@ -607,7 +611,13 @@ impl Edges {
     /// when the region may change blocks no chunk shows it touching, and
     /// every chunk must go. An edit that keeps its lines' indents and
     /// closings keeps every chunk.
-    fn map_by_indent(&mut self, before: &Rope, lines: Lines, new: &[Sig], tab_width: usize) -> bool {
+    fn map_by_indent(
+        &mut self,
+        before: &Rope,
+        lines: Lines,
+        new: &[Sig],
+        tab_width: usize,
+    ) -> bool {
         let old_text = before.slice(..);
         let old_sig = |line: usize| match self.sigs.as_ref().and_then(|sigs| sigs.get(line)) {
             Some(packed) if packed != UNKNOWN => Sig::unpacked(packed),
@@ -704,7 +714,9 @@ impl Edges {
             && tree.is_some()
             && self.tree == tree;
         match changed {
-            Some(changed) if current && !self.chunks.is_empty() => self.drop_changed(source, changed),
+            Some(changed) if current && !self.chunks.is_empty() => {
+                self.drop_changed(source, changed);
+            }
             _ => self.chunks.clear(),
         }
         self.tree = source.tree();
@@ -730,7 +742,10 @@ impl Edges {
                 _ => merged.push(lines),
             }
         }
-        let covered: usize = merged.iter().map(|lines| lines.end() - lines.start() + 1).sum();
+        let covered: usize = merged
+            .iter()
+            .map(|lines| lines.end() - lines.start() + 1)
+            .sum();
         if covered > COMPARED_LINES {
             self.chunks.clear();
             return;
@@ -738,7 +753,11 @@ impl Edges {
         let mut dirty = merged.clone();
         for lines in &merged {
             let window = *lines.start()..lines.end() + 1;
-            let mut new = scan(source, &mut Reader::plain(text.slice(..), source.tab_width), window);
+            let mut new = scan(
+                source,
+                &mut Reader::plain(text.slice(..), source.tab_width),
+                window,
+            );
             sort_ranges(&mut new);
             let mut old: Vec<RangeInclusive<usize>> = self
                 .chunks
@@ -1252,10 +1271,13 @@ mod tests {
 
     fn scan(source: &str, tab_width: usize) -> Vec<(usize, usize)> {
         let text = Rope::from_str(source);
-        indent_blocks(&mut Reader::plain(text.slice(..), tab_width), 0..text.len_lines())
-            .into_iter()
-            .map(|lines| (*lines.start(), *lines.end()))
-            .collect()
+        indent_blocks(
+            &mut Reader::plain(text.slice(..), tab_width),
+            0..text.len_lines(),
+        )
+        .into_iter()
+        .map(|lines| (*lines.start(), *lines.end()))
+        .collect()
     }
 
     fn sorted(mut blocks: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
@@ -1627,7 +1649,10 @@ mod tests {
             let edits = vec![
                 Edit::insert(fixture.line_end(30), "\n    call(4);"),
                 Edit::insert(fixture.line_end(130), "x"),
-                Edit::insert(fixture.text.line_to_char(250), "    call(5);\n    call(6);\n"),
+                Edit::insert(
+                    fixture.text.line_to_char(250),
+                    "    call(5);\n    call(6);\n",
+                ),
             ];
             fixture.edit(edits);
             fixture.assert_fresh("three cursors");
@@ -1648,7 +1673,10 @@ mod tests {
         fixture.version += 1;
         let at = fixture.text.line_to_char(3);
         fixture.edit(vec![Edit::insert(at, "x")]);
-        assert!(!fixture.edges.borrow().holds(), "an edit at another version");
+        assert!(
+            !fixture.edges.borrow().holds(),
+            "an edit at another version"
+        );
         fixture.assert_fresh("an edit at another version");
     }
 
@@ -1679,9 +1707,7 @@ mod tests {
         for path in ["/p/a.txt", "/p/a.rs"] {
             let mut editor = Editor::new();
             let doc = editor.open_document(Rope::from_str(&text), Some(path.into()));
-            let view = editor
-                .open_view(doc)
-                .unwrap_or_else(|err| panic!("{err}"));
+            let view = editor.open_view(doc).unwrap_or_else(|err| panic!("{err}"));
             for request in editor.take_requests() {
                 if let crate::Request::Parse {
                     document,
@@ -1773,4 +1799,3 @@ mod tests {
         assert!(sigs.leaves.len() <= 2);
     }
 }
-

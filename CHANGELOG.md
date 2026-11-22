@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.8] - 2026-11-22 (untagged)
+
+### Added
+
+- Benchmarks of drawing text after a typed char, a cursor move, a
+  cursor blink, scrolling, two panes and the command palette, with
+  four ways of preparing it: as today, skipping text that did not
+  change, splitting it finer, and keeping each line's glyphs between
+  frames.
+
 ## [0.11.7] - 2026-11-19 (untagged)
 
 ### Fixed
