@@ -1,0 +1,15 @@
+[
+ {"label": "moved(dx, dy)", "kind": 2},
+ {"label": "label", "kind": 5},
+ {"label": "x", "kind": 5},
+ {"label": "moved(self, dx, dy)", "kind": 2},
+ {"label": "format(s, ...)", "kind": 3},
+ {"label": "gsub(s, pattern, repl, n)", "kind": 3},
+ {"label": "len(s)", "kind": 3},
+ {"label": "sub(s, i, j)", "kind": 3},
+ {"label": "local", "kind": 14},
+ {"label": "LIMIT", "kind": 6},
+ {"label": "local_count", "kind": 6},
+ {"label": "load(chunk, chunkname, mode, env)", "kind": 3},
+ {"label": "loadstring(text, chunkname)", "kind": 3}
+]

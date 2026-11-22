@@ -2,6 +2,7 @@ mod common;
 
 mod code_blocks;
 mod commands;
+mod completion_style;
 mod dashboard;
 mod editor;
 mod experimental;

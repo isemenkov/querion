@@ -2,6 +2,7 @@ mod code_block;
 mod command;
 pub mod commands;
 pub mod completion;
+pub mod completion_style;
 mod cursor;
 pub mod dashboard;
 mod diagnostic;

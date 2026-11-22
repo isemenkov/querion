@@ -1,0 +1,22 @@
+[
+ {"label": "x", "kind": 6},
+ {"label": "label", "kind": 6},
+ {"label": "moved", "kind": 2},
+ {"label": "append", "kind": 2},
+ {"label": "pop", "kind": 2},
+ {"label": "index", "kind": 2},
+ {"label": "count", "kind": 2},
+ {"label": "sort", "kind": 2},
+ {"label": "path", "kind": 6},
+ {"label": "sep", "kind": 6},
+ {"label": "environ", "kind": 6},
+ {"label": "listdir", "kind": 3},
+ {"label": "getcwd", "kind": 3},
+ {"label": "dataclass", "kind": 3},
+ {"label": "LIMIT", "kind": 21},
+ {"label": "helper", "kind": 3},
+ {"label": "local_count", "kind": 6},
+ {"label": "list", "kind": 7},
+ {"label": "len", "kind": 3},
+ {"label": "lambda", "kind": 14}
+]

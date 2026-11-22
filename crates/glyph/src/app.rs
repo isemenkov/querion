@@ -341,6 +341,7 @@ fn completion_settings(config: &Config) -> CompletionSettings {
         delay: Duration::from_millis(u64::from(config.completion_delay)),
         words: config.word_completion,
         paths: config.path_completion,
+        syntax: config.syntax_completion,
     }
 }
 
@@ -4463,6 +4464,19 @@ mod tests {
         config.word_completion = true;
         apply_settings(&mut editor, &config);
         assert!(editor.popups().settings().words);
+    }
+
+    #[test]
+    fn syntax_completion_follows_the_config() {
+        let mut config = Config::defaults();
+        assert!(completion_settings(&config).syntax);
+        let mut editor = Editor::with_builtin_commands();
+        config.syntax_completion = false;
+        apply_settings(&mut editor, &config);
+        assert!(!editor.popups().settings().syntax);
+        config.syntax_completion = true;
+        apply_settings(&mut editor, &config);
+        assert!(editor.popups().settings().syntax);
     }
 
     #[test]

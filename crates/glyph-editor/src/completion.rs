@@ -42,8 +42,10 @@ pub struct CompletionItem {
     pub label: String,
     /// The `CompletionItemKind` number.
     pub kind: Option<u32>,
-    /// `labelDetails`, shown after the label.
+    /// `labelDetails.detail`, shown after the label.
     pub label_detail: Option<String>,
+    /// `labelDetails.description`, shown after `label_detail`.
+    pub label_description: Option<String>,
     /// The item's `detail`, such as its type.
     pub detail: Option<String>,
     pub documentation: Option<Doc>,
@@ -69,13 +71,24 @@ impl CompletionItem {
         }
     }
 
-    /// What is shown dimmed after the label.
+    /// What is shown dimmed after the label: the label details, else
+    /// the detail.
     #[must_use]
-    pub fn shown_detail(&self) -> Option<&str> {
-        self.label_detail
-            .as_deref()
-            .or(self.detail.as_deref())
-            .filter(|detail| !detail.is_empty())
+    pub fn shown_detail(&self) -> Option<String> {
+        let joined = [
+            self.label_detail.as_deref(),
+            self.label_description.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+        if !joined.is_empty() {
+            return Some(joined);
+        }
+        self.detail.clone().filter(|detail| !detail.is_empty())
     }
 
     fn filter(&self) -> &str {
@@ -526,7 +539,7 @@ mod tests {
         );
         assert_eq!(labels(&items, ""), ["item_mut", "zitem", "iterate", "item"]);
         assert_eq!(items[1].kind_tag(), "tx");
-        assert_eq!(items[1].shown_detail(), Some("b.md"));
+        assert_eq!(items[1].shown_detail().as_deref(), Some("b.md"));
         assert_eq!(items[1].new_text(), "item");
     }
 
@@ -600,12 +613,17 @@ mod tests {
             detail: Some("fn()".to_owned()),
             ..item("x")
         };
-        assert_eq!(detailed.shown_detail(), Some("fn()"));
+        assert_eq!(detailed.shown_detail().as_deref(), Some("fn()"));
         let labelled = CompletionItem {
             label_detail: Some("(…)".to_owned()),
             ..detailed
         };
-        assert_eq!(labelled.shown_detail(), Some("(…)"));
+        assert_eq!(labelled.shown_detail().as_deref(), Some("(…)"));
+        let described = CompletionItem {
+            label_description: Some(" fn(&self) ".to_owned()),
+            ..labelled
+        };
+        assert_eq!(described.shown_detail().as_deref(), Some("(…) fn(&self)"));
     }
 
     #[test]

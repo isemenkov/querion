@@ -4,6 +4,20 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.13] - 2026-11-22 (untagged)
+
+### Added
+
+- Completion items read like code, colored by the theme's syntax
+  colors: with rust-analyzer a method shows `push(&mut self, T)` and a
+  field `x: i32`, with the name in the function or property color and
+  the types in the type color; gopls, lua-language-server and
+  Intelephense items show their signatures the same way. Items of other
+  servers have their label colored by kind (function, field, type,
+  keyword…). Long signatures cut their parameters first and keep the
+  return type. `syntax-completion = false` in `config.toml` restores
+  the plain rows.
+
 ## [0.11.12] - 2026-11-22 (untagged)
 
 ### Added

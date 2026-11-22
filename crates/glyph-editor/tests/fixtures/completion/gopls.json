@@ -1,0 +1,17 @@
+[
+ {"label": "Label", "labelDetails": {"detail": " string"}, "detail": "string", "kind": 5},
+ {"label": "X", "labelDetails": {"detail": " int"}, "detail": "int", "kind": 5},
+ {"label": "Moved", "labelDetails": {"detail": "(dx int, dy int) Point"}, "detail": "func(dx int, dy int) Point", "kind": 2},
+ {"label": "Builder", "labelDetails": {"detail": " struct{...}"}, "detail": "struct{...}", "kind": 22},
+ {"label": "Contains", "labelDetails": {"detail": "(s string, substr string) bool"}, "detail": "func(s string, substr string) bool", "kind": 3},
+ {"label": "NewReader", "labelDetails": {"detail": "(s string) *strings.Reader"}, "detail": "func(s string) *strings.Reader", "kind": 3},
+ {"label": "Split", "labelDetails": {"detail": "(s string, sep string) []string"}, "detail": "func(s string, sep string) []string", "kind": 3},
+ {"label": "ToUpper", "labelDetails": {"detail": "(s string) string"}, "detail": "func(s string) string", "kind": 3},
+ {"label": "localCount", "labelDetails": {"detail": " int"}, "detail": "int", "kind": 6},
+ {"label": "Limit", "labelDetails": {"detail": " int"}, "detail": "int", "kind": 21},
+ {"label": "len", "detail": "func(v Type) int", "kind": 3},
+ {"label": "Grow", "labelDetails": {"detail": "(n int)"}, "detail": "func(n int)", "kind": 2},
+ {"label": "Len", "labelDetails": {"detail": "() int"}, "detail": "func() int", "kind": 2},
+ {"label": "String", "labelDetails": {"detail": "() string"}, "detail": "func() string", "kind": 2},
+ {"label": "WriteString", "labelDetails": {"detail": "(s string) (int, error)"}, "detail": "func(s string) (int, error)", "kind": 2}
+]

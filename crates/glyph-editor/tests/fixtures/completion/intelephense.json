@@ -1,0 +1,11 @@
+[
+ {"label": "label", "detail": "string", "kind": 10},
+ {"label": "moved", "labelDetails": {"detail": "($dx, $dy)"}, "detail": "Point", "kind": 2},
+ {"label": "x", "detail": "int", "kind": 10},
+ {"label": "ORIGIN", "detail": "0", "kind": 21},
+ {"label": "class", "detail": "class-string<Point>", "kind": 21},
+ {"label": "origin", "labelDetails": {"detail": "()"}, "detail": "Point", "kind": 2},
+ {"label": "helper", "labelDetails": {"detail": "($value, $count)"}, "detail": "array", "kind": 3},
+ {"label": "$localCount", "detail": "int", "kind": 6},
+ {"label": "strlen", "labelDetails": {"detail": "($string)"}, "detail": "int", "kind": 3}
+]

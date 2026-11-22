@@ -707,7 +707,7 @@ impl<'a> Builder<'a> {
         let code = code.strip_suffix('\n').unwrap_or(code);
         let grammar = info.and_then(|info| grammar_for(self.languages, info));
         let spans = match grammar {
-            Some(grammar) if code.len() <= HIGHLIGHT_LIMIT => highlight(grammar, code),
+            Some(grammar) if code.len() <= HIGHLIGHT_LIMIT => highlight(grammar, code).0,
             _ => Vec::new(),
         };
         let plain = if spans.is_empty() {
@@ -784,19 +784,26 @@ pub fn grammar_for(languages: &Languages, info: &str) -> Option<Grammar> {
         .and_then(|language| Grammar::from_name(&language.grammar))
 }
 
-/// Byte ranges of `code` with their highlight names.
-fn highlight(grammar: Grammar, code: &str) -> Vec<(ops::Range<usize>, &'static str)> {
+/// Byte ranges of `code` with their highlight names, and whether the
+/// parse found an error; the code blocks of markup and the completion
+/// menu's rows are highlighted with it.
+pub(crate) fn highlight(
+    grammar: Grammar,
+    code: &str,
+) -> (Vec<(ops::Range<usize>, &'static str)>, bool) {
     let rope = Rope::from_str(code);
     let Some(tree) = glyph_syntax::parse(grammar, &rope, None) else {
-        return Vec::new();
+        return (Vec::new(), true);
     };
+    let error = tree.has_error();
     let mut syntax = Syntax::new(grammar);
     syntax.set_tree(tree);
-    glyph_syntax::highlights(&syntax, &rope, 0..rope.len_bytes())
+    let spans = glyph_syntax::highlights(&syntax, &rope, 0..rope.len_bytes())
         .into_iter()
         .map(|span| (span.bytes, span.highlight.name()))
         .filter(|(_, name)| !name.is_empty())
-        .collect()
+        .collect();
+    (spans, error)
 }
 
 #[cfg(test)]

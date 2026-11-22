@@ -176,7 +176,12 @@ fn docs(text: &str) -> Option<Doc> {
 }
 
 /// Asks with `C-x` in insert mode and answers with `items`.
-fn menu_of(editor: &mut Editor, doc: DocumentId, items: Vec<CompletionItem>, now: Instant) -> u64 {
+pub(crate) fn menu_of(
+    editor: &mut Editor,
+    doc: DocumentId,
+    items: Vec<CompletionItem>,
+    now: Instant,
+) -> u64 {
     keys(editor, "C-x", now);
     let Some(&(_, seq, _)) = asked(editor).last() else {
         panic!("not asked");

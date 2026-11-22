@@ -1385,7 +1385,7 @@ impl Lsp {
                 server: name,
                 features,
             } => {
-                server.features = server_features(&features);
+                server.features = server_features(&features, &command);
                 server.commands.clone_from(&features.commands);
                 let ready = (core_encoding(encoding), sync);
                 if let State::Running { ready: slot, .. } = &mut server.state {
@@ -2069,8 +2069,9 @@ fn read_places(
     found
 }
 
-fn server_features(features: &Features) -> ServerFeatures {
+fn server_features(features: &Features, command: &str) -> ServerFeatures {
     ServerFeatures {
+        server: command.to_owned(),
         hover: features.hover,
         definition: features.definition,
         declaration: features.declaration,
@@ -2175,21 +2176,19 @@ fn completion_item(
     item: &protocol::CompletionItem,
     encoding: Encoding,
 ) -> CompletionItem {
-    let label_detail = item.label_details.as_ref().and_then(|details| {
-        let joined = [details.detail.as_deref(), details.description.as_deref()]
-            .into_iter()
-            .flatten()
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        (!joined.is_empty()).then_some(joined)
-    });
+    let part = |part: fn(&protocol::CompletionItemLabelDetails) -> Option<&String>| {
+        item.label_details
+            .as_ref()
+            .and_then(part)
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+    };
     CompletionItem {
         source: Source::Server,
         label: item.label.clone(),
         kind: item.kind.and_then(|kind| u32::try_from(kind).ok()),
-        label_detail,
+        label_detail: part(|details| details.detail.as_ref()),
+        label_description: part(|details| details.description.as_ref()),
         detail: item.detail.clone(),
         documentation: item.documentation.as_ref().map(documentation),
         deprecated: item.deprecated == Some(true)

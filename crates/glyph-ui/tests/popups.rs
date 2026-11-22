@@ -1,23 +1,31 @@
 #[allow(dead_code)]
 mod common;
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use common::Case;
 use glyph_core::Selection;
 use glyph_core::position::Encoding;
+use glyph_editor::completion::Source;
 use glyph_editor::completion::TextEdit;
 use glyph_editor::signature::{Parameter, ParameterLabel, Signature, SignatureHelp};
-use glyph_editor::{CompletionItem, Diagnostic, Doc, Mode, Request, ServerFeatures, Severity};
-use glyph_render::Rect;
-use glyph_ui::{Hit, Theme};
+use glyph_editor::{
+    CompletionItem, CompletionSettings, Diagnostic, Doc, Mode, Request, ServerFeatures, Severity,
+};
+use glyph_render::{Rect, Rgba};
+use glyph_ui::{Hit, SyntaxStyle, Theme};
 use insta::assert_snapshot;
 
 /// The popups' layer: after the tab bar, the panes and the minibuffer.
 const LAYER: usize = 3;
 
 fn served(text: &str, size: (f32, f32)) -> Case {
-    let mut case = Case::sized(text, Some("main.rs"), size).with_popups();
+    served_in(text, size, Theme::default())
+}
+
+fn served_in(text: &str, size: (f32, f32), theme: Theme) -> Case {
+    let mut case = Case::themed(text, Some("main.rs"), size, theme).with_popups();
     let doc = case.editor.focused_view().document();
     case.editor
         .sync(doc, Encoding::Utf16)
@@ -356,6 +364,78 @@ fn additional_edit_items_render_like_others() {
         }],
     );
     assert_eq!(borders(&mut case).len(), 2, "the menu and its detail");
+}
+
+fn method(label: &str, about: &str, detail: Option<&str>) -> CompletionItem {
+    CompletionItem {
+        source: Source::Server,
+        label_detail: detail.map(str::to_owned),
+        label_description: Some(about.to_owned()),
+        detail: Some(about.to_owned()),
+        ..item(label, 2, None)
+    }
+}
+
+#[test]
+fn completion_rows_as_code_keep_matches_and_cut_parameters_first() {
+    let theme = Theme {
+        syntax: BTreeMap::from([
+            (
+                "function".to_owned(),
+                SyntaxStyle::from(Rgba::rgb(0xff, 0, 0)),
+            ),
+            ("type".to_owned(), SyntaxStyle::from(Rgba::rgb(0, 0, 0xff))),
+            (
+                "keyword".to_owned(),
+                SyntaxStyle::from(Rgba::rgb(0, 0xff, 0)),
+            ),
+        ]),
+        ..Theme::default()
+    };
+    let mut case = served_in("fn a() {\n    i\n}\n", (900.0, 300.0), theme);
+    let doc = case.editor.focused_view().document();
+    case.editor
+        .set_server_features(
+            doc,
+            ServerFeatures {
+                server: "rust-analyzer".to_owned(),
+                completion: Some(vec![".".to_owned()]),
+                ..ServerFeatures::default()
+            },
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    case.editor.set_completion_settings(CompletionSettings {
+        syntax: true,
+        ..CompletionSettings::default()
+    });
+    let case = at(case, 14);
+    let mut case = menu(
+        case,
+        vec![
+            method("insert(…)", "fn(&mut self, usize, T)", None),
+            method(
+                "iter().map(…)",
+                "fn(self, F) -> Map<Self, F>",
+                Some("(as Iterator)"),
+            ),
+            CompletionItem {
+                deprecated: true,
+                ..method("is_empty()", "fn(&self) -> bool", None)
+            },
+            method(
+                "get_or_insert_with(…)",
+                "fn(&mut self, Key, Vec<Entry<'static, Value>>, HashMap<String, usize>) -> &mut Value",
+                None,
+            ),
+            item("if", 14, None),
+        ],
+    );
+    let layer = case.layer(LAYER);
+    assert!(
+        layer.contains("\"md get_or_insert_with(&mut self, Key, Vec<En…) -> &mut Value\""),
+        "{layer}"
+    );
+    assert_snapshot!(layer);
 }
 
 #[test]

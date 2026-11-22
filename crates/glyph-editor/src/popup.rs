@@ -22,6 +22,7 @@ use glyph_core::{Assoc, ChangeSet, Operation, Range, Transaction};
 use crate::command::{Command, Context, Scope};
 use crate::commands;
 use crate::completion::{self, CompletionItem, Source, is_word, word_start};
+use crate::completion_style::{Rules, Shown, Style};
 use crate::cursor;
 use crate::document::{Document, DocumentId};
 use crate::editor::Editor;
@@ -87,6 +88,9 @@ impl Doc {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct ServerFeatures {
+    /// The command the server was started with, which picks how its
+    /// completion items are shown.
+    pub server: String,
     pub hover: bool,
     /// Trigger strings, when the server completes.
     pub completion: Option<Vec<String>>,
@@ -124,6 +128,7 @@ pub enum SignatureTrigger {
 
 /// When completion asks by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct CompletionSettings {
     pub auto: bool,
     /// Word chars before the cursor needed to ask.
@@ -138,6 +143,9 @@ pub struct CompletionSettings {
     /// until the config turns it on, so an editor without one reads no
     /// directory.
     pub paths: bool,
+    /// Whether menu rows show items as code colored by the grammar, or
+    /// labels colored by kind; off until the config turns it on.
+    pub syntax: bool,
 }
 
 impl Default for CompletionSettings {
@@ -148,6 +156,7 @@ impl Default for CompletionSettings {
             delay: Duration::from_millis(250),
             words: false,
             paths: false,
+            syntax: false,
         }
     }
 }
@@ -240,6 +249,9 @@ pub struct Menu {
     since: ChangeSet,
     /// The path items, then the server's, then the word items.
     items: Vec<CompletionItem>,
+    /// What each item's row shows.
+    shown: Vec<Shown>,
+    style: Style,
     /// The query the word items were picked for; `None` without words.
     words_query: Option<String>,
     /// Each item's place by sort text.
@@ -266,6 +278,7 @@ impl Menu {
         start: usize,
         since: ChangeSet,
         items: Vec<CompletionItem>,
+        style: Style,
     ) -> Self {
         Self {
             view,
@@ -274,6 +287,8 @@ impl Menu {
             start,
             since,
             order: completion::sort_order(&items),
+            shown: items.iter().map(|item| Shown::new(item, style)).collect(),
+            style,
             items,
             words_query: None,
             incomplete: false,
@@ -333,7 +348,13 @@ impl Menu {
         self.ranked.get(n).and_then(|&i| self.items.get(i))
     }
 
-    /// Cells of the widest row: kind, label and detail, at most
+    /// What the `n`th matching item's row shows.
+    #[must_use]
+    pub fn shown(&self, n: usize) -> Option<&Shown> {
+        self.ranked.get(n).and_then(|&i| self.shown.get(i))
+    }
+
+    /// Cells of the widest row: kind, shown text and detail, at most
     /// `MENU_CELLS`.
     #[must_use]
     pub const fn width(&self) -> usize {
@@ -378,7 +399,11 @@ impl Menu {
 
     /// The path and server items followed by `words`.
     fn set_words(&mut self, query: String, words: Vec<CompletionItem>) {
-        self.items.retain(|item| item.source != Source::Words);
+        let kept = self.items.len() - self.word_items().len();
+        self.items.truncate(kept);
+        self.shown.truncate(kept);
+        self.shown
+            .extend(words.iter().map(|item| Shown::new(item, self.style)));
         self.items.extend(words);
         self.order = completion::sort_order(&self.items);
         self.words_query = Some(query);
@@ -387,8 +412,13 @@ impl Menu {
     /// `paths` in place of the path items, listed with hidden entries
     /// when `hidden`.
     fn set_paths(&mut self, paths: Vec<CompletionItem>, hidden: bool) {
-        self.items.retain(|item| item.source != Source::Path);
-        self.items.splice(0..0, paths);
+        let old = self.count(Source::Path);
+        let shown: Vec<Shown> = paths
+            .iter()
+            .map(|item| Shown::new(item, self.style))
+            .collect();
+        self.shown.splice(0..old, shown);
+        self.items.splice(0..old, paths);
         self.order = completion::sort_order(&self.items);
         if let Some(path) = &mut self.path {
             path.hidden = Some(hidden);
@@ -401,17 +431,29 @@ impl Menu {
         self.selected = 0;
         self.scroll = 0;
         self.chosen = false;
+        self.measure();
+    }
+
+    fn measure(&mut self) {
         self.width = self
             .ranked
             .iter()
-            .filter_map(|&n| self.items.get(n))
-            .map(|item| {
-                let detail = item.shown_detail().map_or(0, |d| d.chars().count() + 1);
-                3 + item.label.chars().count() + detail
-            })
+            .filter_map(|&n| self.shown.get(n))
+            .map(|shown| 3 + shown.cells())
             .max()
             .unwrap_or(0)
             .min(MENU_CELLS);
+    }
+
+    /// Highlights the code of the rows shown, `rows` from the scroll,
+    /// that are not yet.
+    fn highlight_rows(&mut self, grammar: Option<glyph_syntax::Grammar>, rows: usize) {
+        let end = self.scroll.saturating_add(rows).min(self.ranked.len());
+        for &n in &self.ranked[self.scroll.min(end)..end] {
+            if let Some(shown) = self.shown.get_mut(n) {
+                shown.highlight(grammar);
+            }
+        }
     }
 
     fn step(&mut self, forward: bool, rows: usize) {
@@ -687,6 +729,7 @@ impl Editor {
             let scroll = menu.scroll.saturating_add_signed(lines).min(max);
             let moved = scroll != menu.scroll;
             menu.scroll = scroll;
+            self.highlight_menu();
             return moved;
         }
         false
@@ -995,7 +1038,16 @@ impl Editor {
             let held = listed.is_some().then_some(hidden);
             let mut all = listed.unwrap_or_default();
             all.extend(items);
-            let mut menu = Menu::new(asking.view, document, seq, asking.start, asking.since, all);
+            let style = self.menu_style(document);
+            let mut menu = Menu::new(
+                asking.view,
+                document,
+                seq,
+                asking.start,
+                asking.since,
+                all,
+                style,
+            );
             menu.path = Some(PathMenu { dir, hidden: held });
             menu
         } else {
@@ -1006,6 +1058,7 @@ impl Editor {
                 return true;
             }
             items.extend(words);
+            let style = self.menu_style(document);
             let mut menu = Menu::new(
                 asking.view,
                 document,
@@ -1013,6 +1066,7 @@ impl Editor {
                 asking.start,
                 asking.since,
                 items,
+                style,
             );
             menu.words_query = words_query;
             menu
@@ -1033,6 +1087,7 @@ impl Editor {
             menu.selected = selected;
             menu.scroll = scroll.min(selected);
         }
+        self.highlight_menu();
         self.selected_changed(now);
         true
     }
@@ -1054,13 +1109,15 @@ impl Editor {
         }
         let seq = self.next_popup_seq();
         self.window.popups.close_completion();
+        let document = self.focused_view().document();
         let mut menu = Menu::new(
             self.window.focused,
-            self.focused_view().document(),
+            document,
             seq,
             start,
             ChangeSet::identity(len),
             items,
+            self.menu_style(document),
         );
         menu.words_query = words_query;
         self.window.popups.menu = Some(menu);
@@ -1205,6 +1262,7 @@ impl Editor {
                 token.start,
                 ChangeSet::identity(len),
                 paths,
+                self.menu_style(document),
             );
             menu.path = Some(PathMenu {
                 dir: token.dir,
@@ -1347,11 +1405,41 @@ impl Editor {
         menu.version = version;
         menu.refilter(query);
         if !menu.is_empty() {
+            self.highlight_menu();
             self.refresh_doc();
         } else if menu.path.is_some() {
             self.window.popups.drop_menu();
         } else {
             self.window.popups.close_completion();
+        }
+    }
+
+    /// How the document's menu shows its items: by its server's rules
+    /// when the settings color them.
+    fn menu_style(&self, document: DocumentId) -> Style {
+        Style {
+            on: self.window.popups.settings.syntax,
+            rules: self
+                .features(document)
+                .map_or(Rules::Kinds, |(features, _)| {
+                    Rules::for_server(&features.server)
+                }),
+        }
+    }
+
+    /// The menu's shown rows highlighted by its document's grammar.
+    fn highlight_menu(&mut self) {
+        let rows = self.window.popups.menu_rows();
+        let Some(document) = self.window.popups.menu.as_ref().map(|menu| menu.document) else {
+            return;
+        };
+        let grammar = self
+            .documents
+            .get(&document)
+            .and_then(Document::syntax)
+            .map(glyph_syntax::Syntax::grammar);
+        if let Some(menu) = &mut self.window.popups.menu {
+            menu.highlight_rows(grammar, rows);
         }
     }
 
@@ -1427,13 +1515,19 @@ impl Editor {
         }
         self.window.popups.resolving = None;
         if let Some(item) = menu.items.get_mut(index) {
+            let restyle = detail.is_some() && detail != item.detail;
             if detail.is_some() {
                 item.detail = detail;
             }
             if documentation.is_some() {
                 item.documentation = documentation;
             }
+            if restyle && let Some(shown) = menu.shown.get_mut(index) {
+                *shown = Shown::new(item, menu.style);
+                menu.measure();
+            }
         }
+        self.highlight_menu();
         self.refresh_doc();
         true
     }
@@ -1568,6 +1662,7 @@ impl Editor {
                 if let Some(menu) = &mut self.window.popups.menu {
                     menu.step(next, rows);
                 }
+                self.highlight_menu();
                 self.selected_changed(now);
                 return Some(Ok(()));
             }

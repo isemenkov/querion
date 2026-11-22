@@ -215,14 +215,19 @@ starting at the anchor's left edge, pushed left to stay in the window;
 at most 80 cells wide and 60 % of the window high (the room
 `popup_size` reports, which the editor wraps and scrolls to). An
 anchor out of view draws nothing. The menu sits under the cursor line
-at the word's start, as wide as `Menu::width` (kind, label and detail,
-at most 60 cells); a row is the kind dimmed (with icons its codicon in
-one cell and a space, change 075; with `icons = false` the two-letter
-tag and a space; a blank cell for no kind or one outside 1–25), the
-label with
-the matched chars in `picker-match` (dimmed when deprecated) and the
-detail dimmed at the right, cut with `…`; the selected row is on the
-selection color. The documentation box (wrapped at 60 cells) goes
+at the word's start, as wide as `Menu::width` (kind, shown text and
+detail, at most 60 cells); a row is the kind dimmed (with icons its
+codicon in one cell and a space, change 075; with `icons = false` the
+two-letter tag and a space; a blank cell for no kind or one outside
+1–25), the item's shown text (`Menu::shown`, change
+[141](../plans/changes/141-syntax-completion.md)) colored by its
+highlight names through the syntax table (`foreground` for a name it
+lacks), with the label's matched chars in `picker-match` over them
+(all dimmed when deprecated), and the detail left over dimmed at the
+right; a row too narrow cuts the parameters with `…` first, keeping
+the return type, then its end. With `syntax-completion = false` the
+shown text is the label and the detail as before 141. The selected row
+is on the selection color. The documentation box (wrapped at 60 cells) goes
 right of the menu, else left, else is not drawn. The signature box
 goes above the cursor line, below when the menu went above. Markup
 roles map to colors: headings `markup-heading`, code `markup-code`,

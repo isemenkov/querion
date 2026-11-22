@@ -1,0 +1,45 @@
+---
+source: crates/glyph-ui/tests/popups.rs
+expression: layer
+---
+background #1e1f22ff
+layer 0
+  under 99.40 44.00 514.00 110.00 #43454aff
+  under 100.40 45.00 512.00 108.00 #2b2d30ff
+  under 100.40 49.00 512.00 20.00 #214283ff
+  text 10..15 at 104.40 49.00 clip 104.40 49.00 504.00 100.00 #bcbec4ff
+    0 "kw if"
+      0..2 #6f737aff
+      3..4 #548af7ff
+      4..5 #00ff00ff
+    1 "md insert(&mut self, usize, T)"
+      0..2 #6f737aff
+      3..4 #548af7ff
+      4..9 #ff0000ff
+      11..14 #00ff00ff
+      21..26 #0000ffff
+      28..29 #0000ffff
+    2 "md is_empty(&self) -> bool"
+      0..2 #6f737aff
+      3..4 #548af7ff
+      4..26 #6f737aff
+    3 "md iter().map(self, F) -> Map<Self, F>         (as Iterator)"
+      0..2 #6f737aff
+      3..4 #548af7ff
+      10..13 #ff0000ff
+      20..21 #0000ffff
+      26..29 #0000ffff
+      30..34 #0000ffff
+      36..37 #0000ffff
+      47..60 #6f737aff
+    4 "md get_or_insert_with(&mut self, Key, Vec<En…) -> &mut Value"
+      0..2 #6f737aff
+      3..10 #ff0000ff
+      10..11 #548af7ff
+      11..21 #ff0000ff
+      23..26 #00ff00ff
+      33..36 #0000ffff
+      38..41 #0000ffff
+      42..44 #0000ffff
+      53..56 #00ff00ff
+      57..62 #0000ffff

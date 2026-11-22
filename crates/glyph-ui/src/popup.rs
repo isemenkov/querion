@@ -178,9 +178,66 @@ fn push_rows(rows: &[MarkupRow], theme: &Theme, lines: &mut Lines) -> Part {
     }
 }
 
+/// `text` in `room` cells: its `params` cut first, then its end, each
+/// cut marked with `…`; with the pieces of `text` kept, each with the
+/// byte it starts at in the result.
+fn fit(
+    text: &str,
+    params: Option<Range<usize>>,
+    room: usize,
+) -> (String, Vec<(Range<usize>, usize)>) {
+    let mut pieces = std::iter::once(0..text.len()).collect::<Vec<_>>();
+    let over = cells(text).saturating_sub(room);
+    if over > 0
+        && let Some(params) = params.filter(|params| !params.is_empty())
+    {
+        let inner = &text[params.clone()];
+        let keep = snap_to_grapheme_prev(
+            RopeSlice::from(inner),
+            cells(inner).saturating_sub(over + 1),
+        );
+        let kept = inner
+            .char_indices()
+            .nth(keep)
+            .map_or(inner.len(), |(at, _)| at);
+        pieces = vec![0..params.start + kept, params.end..text.len()];
+    }
+    let mut out = String::new();
+    let mut placed = Vec::new();
+    for (n, piece) in pieces.into_iter().enumerate() {
+        if n > 0 {
+            out.push('…');
+        }
+        placed.push((piece.clone(), out.len()));
+        out.push_str(&text[piece]);
+    }
+    if cells(&out) > room {
+        out = cut(&out, room);
+        let limit = out.strip_suffix('…').map_or(out.len(), str::len);
+        placed.retain(|(_, at)| *at < limit);
+        for (piece, at) in &mut placed {
+            piece.end = piece.end.min(piece.start + (limit - *at));
+        }
+    }
+    (out, placed)
+}
+
+/// The parts of `bytes` of the text that `fit` kept, in the result.
+fn placed_in(placed: &[(Range<usize>, usize)], bytes: &Range<usize>) -> Vec<Range<usize>> {
+    placed
+        .iter()
+        .filter_map(|(piece, at)| {
+            let start = bytes.start.max(piece.start);
+            let end = bytes.end.min(piece.end);
+            (start < end).then(|| start - piece.start + at..end - piece.start + at)
+        })
+        .collect()
+}
+
 /// A menu row: the kind, an icon in one cell with `icons` else a
-/// two-letter tag, the label with its matched chars, the detail at the
-/// right, in `width` cells.
+/// two-letter tag, the item's shown text colored by its syntax or kind
+/// with the label's matched chars, the detail left at the right, in
+/// `width` cells.
 fn menu_row(
     menu: &Menu,
     n: usize,
@@ -189,7 +246,7 @@ fn menu_row(
     theme: &Theme,
     icons: bool,
 ) -> (String, Vec<ColorSpan>) {
-    let Some(item) = menu.item(n) else {
+    let (Some(item), Some(shown)) = (menu.item(n), menu.shown(n)) else {
         return (String::new(), Vec::new());
     };
     let (kind, kind_cells) = match (item.kind, icons) {
@@ -208,29 +265,42 @@ fn menu_row(
         });
     }
     let room = width.saturating_sub(kind_cells + 1);
-    let label = cut(&item.label, room);
-    let label_start = row.len();
-    row.push_str(&label);
+    let (text, placed) = fit(&shown.text, shown.params.clone(), room);
+    let text_start = row.len();
+    row.push_str(&text);
+    let at = |bytes: &Range<usize>| {
+        placed_in(&placed, bytes)
+            .into_iter()
+            .map(|placed| text_start + placed.start..text_start + placed.end)
+    };
     if item.deprecated {
         spans.push(ColorSpan {
-            bytes: label_start..row.len(),
+            bytes: text_start..row.len(),
             color: dim,
             face: Face::Regular,
         });
-    }
-    let kept = cells(&label) - usize::from(label.ends_with('…') && label != item.label);
-    for (n, (at, c)) in label.char_indices().enumerate() {
-        if n < kept && u32::try_from(n).is_ok_and(|n| indices.binary_search(&n).is_ok()) {
-            let at = label_start + at;
-            spans.push(ColorSpan {
-                bytes: at..at + c.len_utf8(),
-                color: theme.picker_match,
-                face: Face::Regular,
-            });
+    } else {
+        for (bytes, name) in shown.colors() {
+            spans.extend(
+                at(&bytes).filter_map(|bytes| {
+                    role_span(theme, Role::Syntax(name), bytes, theme.foreground)
+                }),
+            );
         }
     }
-    let left = room.saturating_sub(cells(&label));
-    if let Some(detail) = item.shown_detail()
+    let label = &shown.text[shown.label.clone()];
+    for (n, (from, c)) in label.char_indices().enumerate() {
+        if u32::try_from(n).is_ok_and(|n| indices.binary_search(&n).is_ok()) {
+            let from = shown.label.start + from;
+            spans.extend(at(&(from..from + c.len_utf8())).map(|bytes| ColorSpan {
+                bytes,
+                color: theme.picker_match,
+                face: Face::Regular,
+            }));
+        }
+    }
+    let left = room.saturating_sub(cells(&text));
+    if let Some(detail) = &shown.detail
         && left > 1
     {
         let detail = cut(detail, left - 1);
@@ -482,6 +552,33 @@ mod tests {
         assert_eq!(
             place(right, (300.0, 30.0), area, false),
             Rect::new(0.0, 40.0, 300.0, 30.0)
+        );
+    }
+
+    #[test]
+    fn rows_cut_parameters_first_then_the_end() {
+        let text = "push(&mut self, value: T) -> R";
+        let params = Some(5..24);
+        let shown = |room| fit(text, params.clone(), room).0;
+        assert_eq!(shown(40), text);
+        assert_eq!(shown(29), "push(&mut self, value:…) -> R");
+        assert_eq!(shown(12), "push(…) -> R");
+        assert_eq!(shown(10), "push(…) -…");
+        assert_eq!(shown(0), "");
+        assert_eq!(fit(text, None, 10).0, "push(&mut…");
+        let (_, placed) = fit(text, params.clone(), 12);
+        assert_eq!(placed, [(0..5, 0), (24..30, 8)]);
+        assert_eq!(
+            placed_in(&placed, &(0..4)),
+            std::iter::once(0..4).collect::<Vec<_>>()
+        );
+        assert_eq!(placed_in(&placed, &(3..26)), [3..5, 8..10]);
+        assert_eq!(placed_in(&placed, &(6..20)), Vec::<Range<usize>>::new());
+        let (out, placed) = fit("é(ü, ö) -> x", Some(3..9), 9);
+        assert_eq!(out, "é(…) -> x");
+        assert_eq!(
+            placed_in(&placed, &(0..2)),
+            std::iter::once(0..2).collect::<Vec<_>>()
         );
     }
 

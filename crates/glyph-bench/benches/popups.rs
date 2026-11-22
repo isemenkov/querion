@@ -1,5 +1,6 @@
-//! The completion refilter on a large answer and the layout of a long
-//! hover, both on the UI thread per key; the word index of a large file
+//! The completion refilter on a large answer, the shown text of its
+//! items when it lands and the highlighting of the shown rows, and the
+//! layout of a long hover, all on the UI thread; the word index of a large file
 //! on a worker, and the word candidates and visible-line scan at menu
 //! open on the UI thread.
 
@@ -8,7 +9,8 @@ use std::fmt::Write;
 use divan::{Bencher, black_box};
 use glyph_config::Languages;
 use glyph_core::Rope;
-use glyph_editor::completion::{CompletionItem, rank, sort_order};
+use glyph_editor::completion::{CompletionItem, Source, rank, sort_order};
+use glyph_editor::completion_style::{Rules, Shown, Style};
 use glyph_editor::markup::Markup;
 use glyph_editor::words::{self, WORD_CAP, WORD_ITEMS, WordSource};
 
@@ -37,6 +39,62 @@ fn refilter_5000(bencher: Bencher, query: &str) {
     let items = items(5000);
     let order = sort_order(&items);
     bencher.bench(|| rank(black_box(&items), &order, black_box(query)));
+}
+
+/// Methods as rust-analyzer sends them.
+fn methods(count: usize) -> Vec<CompletionItem> {
+    let signatures = [
+        "fn(&mut self, T)",
+        "const fn(&self) -> usize",
+        "fn(self, F) -> Map<Self, F>",
+        "const fn(&self, I) -> Option<&<I as SliceIndex<[T]>>::Output>",
+    ];
+    (0..count)
+        .map(|n| {
+            let about = signatures[n % signatures.len()];
+            CompletionItem {
+                source: Source::Server,
+                label: format!("method_{n}(…)"),
+                kind: Some(2),
+                label_detail: (n % 3 == 0).then(|| "(as Iterator)".to_owned()),
+                label_description: Some(about.to_owned()),
+                detail: Some(about.to_owned()),
+                ..CompletionItem::default()
+            }
+        })
+        .collect()
+}
+
+const RUST_ANALYZER: Style = Style {
+    on: true,
+    rules: Rules::RustAnalyzer,
+};
+
+#[divan::bench]
+fn shown_text_5000(bencher: Bencher) {
+    let items = methods(5000);
+    bencher.bench(|| {
+        black_box(&items)
+            .iter()
+            .map(|item| Shown::new(item, RUST_ANALYZER))
+            .collect::<Vec<_>>()
+    });
+}
+
+#[divan::bench]
+fn highlight_20_rows(bencher: Bencher) {
+    let shown: Vec<Shown> = methods(20)
+        .iter()
+        .map(|item| Shown::new(item, RUST_ANALYZER))
+        .collect();
+    bencher
+        .with_inputs(|| shown.clone())
+        .bench_values(|mut rows| {
+            for row in &mut rows {
+                row.highlight(Some(glyph_syntax::Grammar::Rust));
+            }
+            rows
+        });
 }
 
 fn hover_markdown(lines: usize) -> String {

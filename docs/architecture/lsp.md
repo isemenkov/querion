@@ -226,17 +226,46 @@ owns no sockets and depends on no Glyph crate; `serde` and
   of the request's rope with `char_at`, off the UI thread, and go back
   as `LspDone::Answer` (an `InsertReplaceEdit` gives its insert range;
   a deprecated tag or flag, a snippet `insertTextFormat`,
-  `labelDetails` joined). The task keeps the last completion list
-  (for `completionItem/resolve`, which sends the item as the server
-  gave it, `data` byte for byte) and the last signature help (sent
+  `labelDetails.detail` and `.description` kept apart, trimmed). The
+  task keeps the last completion list (for `completionItem/resolve`,
+  which sends the item as the server gave it, `data` byte for byte) and the last signature help (sent
   back as `activeSignatureHelp` on a retrigger). A failed request is
   logged at `warn` and answered empty. On `Ready` the server's
   `Features` reach the editor with `Editor::set_server_features`
-  next to `sync`. The completion menu has sources (change
+  next to `sync`, with the server's command (`ServerFeatures::server`),
+  which picks the rules its completion items are shown by. The completion menu has sources (change
   [133](../plans/changes/133-buffer-words.md)): the server's items
   (`Source::Server`) come first, then words of the open documents
   (`Source::Words`), never sent to the server; an empty answer keeps
   the words ([editing-model.md](editing-model.md#popups)).
+- Shown text (change [141](../plans/changes/141-syntax-completion.md),
+  `completion_style`): when an answer lands each item gets a `Shown`
+  (string work only): its row text, where its label sits in it, the
+  parameters to cut first, the detail left for the right, its kind's
+  highlight name and, for a server with rules, a line of code made of
+  static wrapper text around part of the row text. Rules go by the
+  server command's file name: rust-analyzer (functions and methods as
+  `name(params) -> ret` from `fn(…)` in `labelDetails.description`
+  inside `fn … {}`, a `self.` or `iter().` prefix kept outside the
+  code; fields `name: T` in `struct S { … }`; locals `let`; constants
+  and statics `const`; enum members in `enum E { … }`; snippet
+  patterns `Some(…)` in a `match` arm), gopls (functions and methods
+  `name(params) ret` in `func … {}`, fields, `var`, `const`),
+  lua-language-server (the label `name(params)` in `function … end`)
+  and Intelephense (`name($a): ret` in `function … {}`). Pyright and
+  typescript-language-server send no detail before resolve and get
+  kind colors, as does every other server and an item no rule reads.
+  The kind map: method `function.method`, function `function`,
+  constructor `constructor`, field and property `property`, variable
+  `variable`, constant and enum member `constant`, class, struct,
+  interface, enum and type parameter `type`, module `namespace`,
+  keyword `keyword`, operator `operator`, others plain. The editor
+  highlights the code of the rows shown (on open, refilter, step,
+  scroll and resolve) with the document's grammar through the hover
+  fences' `markup::highlight`, once per item; a line over 256 bytes, a
+  parse with an error, or no grammar fall back to the kind color over
+  the label, as does a label the grammar left plain. Word and path
+  items stay plain.
 - Navigation and edits (change 051): `Request::Goto`, `PrepareRename`,
   `Rename`, `CodeActions`, `ChooseAction` and server `Format` become task
   commands. Go-to and references share one slot, rename and its
