@@ -229,16 +229,35 @@ the text length at that step (`edits_from`). Failing cases go to
 
 ## Mutation testing
 
-`make mutants` (`cargo mutants`, nextest profile `mutants`, memory
-capped at 90% of the host's). Missed mutants are listed in
-`mutants.out/missed.txt`. Each one is either killed by a test that
-checks the behaviour it breaks, removed by simplifying code that has
-no effect, or, when it cannot change behaviour, excluded by an
-`exclude_re` entry in `.cargo/mutants.toml` with the reason above it.
-An exclusion names the function, not the line, and adds the column
-only where the function has two such operators. Limits and constants
-are tested with literal values (`4096`, `67108864`), not the
-constant, which would move with the mutant.
+`make mutants` runs `docker/mutants.sh` in the `mutants` compose
+service: `cargo mutants -p` over `glyph-core`, `glyph-editor`,
+`glyph-config`, `glyph-lsp` and `glyph-syntax`, plus `ARGS`. The
+service caps memory at `MUTANTS_MEM_PERCENT` (90) % of the host's with
+no swap, and the script refuses to run without a cgroup memory limit
+unless given `--no-memory-limit`. Each worker builds in the `target/`
+of its own copy under `/tmp` (`CARGO_TARGET_DIR` unset; a shared one
+makes parallel workers test each other's builds) and tests under the
+nextest `mutants` profile (fail-fast, 5 s per test) with CPUs / jobs
+test threads.
+
+Jobs default to the smallest of CPUs / 4, the memory limit / 3200 MiB
+and (free `/tmp` − 2 GiB) / 1600 MiB, between 1 and 8; a `--jobs` or
+`-j` in `ARGS` wins. The per-worker numbers are one `glyph-editor`
+worker's peak memory and copy size, measured 2026-11-04, plus 25 %.
+The run does not start unless every job's copy fits with 2 GiB spare,
+and is stopped with SIGINT (keeping `mutants.out/`) when `/tmp` falls
+under 1 GiB free. Afterwards it prints how many processes the memory
+limit killed and explains exit codes 2 (missed), 3 (timeout) and 4
+(baseline failed).
+
+Missed mutants are listed in `mutants.out/missed.txt`. Each one is
+either killed by a test that checks the behaviour it breaks, removed by
+simplifying code that has no effect, or, when it cannot change
+behaviour, excluded by an `exclude_re` entry in `.cargo/mutants.toml`
+with the reason above it. An exclusion names the function, not the line,
+and adds the column only where the function has two such operators.
+Limits and constants are tested with literal values (`4096`,
+`67108864`), not the constant, which would move with the mutant.
 
 Last run: 2026-11-08
 

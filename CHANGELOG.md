@@ -1112,6 +1112,11 @@ All notable changes to this project are documented here. Format:
 - The big-file search test builds its 256 MiB text from shared rope
   nodes: it runs in milliseconds instead of seconds and no longer times
   out the mutation run's baseline.
+- `make mutants` mutates only the pure crates and runs parallel jobs,
+  each building its mutant in its own target dir under the nextest
+  `mutants` profile, with jobs picked from CPUs, memory and free disk,
+  memory capped at 90 % of the host's and the run stopped when disk
+  runs low.
 
 ## [0.3.7] - 2026-11-07 (untagged)
 
