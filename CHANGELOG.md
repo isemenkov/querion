@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.11] - 2026-11-22 (untagged)
+
+### Added
+
+- The completion menu also offers words from the open documents, after
+  the language server's items, so completion works in files without a
+  server too (Markdown, config files, logs, plain text): typing two
+  word chars and pausing, or `C-x`, shows them. A word from another
+  document shows its file name. `word-completion = false` in
+  `config.toml` turns it off.
+
 ## [0.11.10] - 2026-11-22 (untagged)
 
 ### Fixed

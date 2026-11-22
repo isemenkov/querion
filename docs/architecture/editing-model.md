@@ -889,9 +889,39 @@ and wrapping are tested without a window.
   `tick`); `completion` (`C-x`) asks at once. Only the primary cursor
   asks. The answer's items are ranked against the text from the first
   item's edit start (else the word start) to the cursor with
-  `nucleo-matcher` (fuzzy atoms), by score, then sort text (an order
-  computed once per answer), then server order, preselected items
-  first while the filter is empty; no match closes the menu. A list
+  `nucleo-matcher` (fuzzy atoms), by source (the server's, then
+  words), then score, then sort text (an order computed once per
+  answer; words keep the order they were picked in), then server
+  order, preselected items first while the filter is empty; no match
+  closes the menu.
+- **Words** (change [133](../plans/changes/133-buffer-words.md),
+  module `words`, `word-completion` in `config.toml`, on by default).
+  The menu holds items of two sources (`completion::Source`): the
+  server's, then words of the open documents. A word is a maximal run
+  of word chars (`class_of`, as `w` uses) of at least 3 chars not
+  starting with a digit. Each document keeps a `WordSet` (its distinct
+  words in one buffer with their counts, at most 50 000) built on a
+  worker when it opens and 1 s after its last edit
+  ([concurrency.md](concurrency.md)); documents over 8 MiB
+  and generated ones get none. When a menu opens the focused view's
+  visible lines are scanned on the UI thread, so a word typed a moment
+  ago is offered at once; the candidates are those lines, the focused
+  document, then the others, the last shown first, each word once, a
+  word from another document showing that document's name as its
+  detail. A word equal to a server item's label or inserted text is
+  left out, and so is the word under the cursor while it occurs once.
+  The best 200 by the matcher's greedy score become items (`tx`, no
+  documentation, no resolve); typing on filters those, a shorter word
+  picks them again. With a server words join the menu its answer opens
+  (an empty answer keeps them, an incomplete list asked again keeps
+  them); without one the same triggers open a menu of words at once,
+  with no request. Accepting a word replaces the word before the
+  cursor, at the other cursors as a server item does. With
+  `word-completion = false` nothing is indexed and the menu is the
+  server's alone. Measured (`glyph-bench`, `popups`): 50 000 words for
+  a two-char query 0.1–1.8 ms, the visible lines of a 160-row pane
+  0.12 ms (0.33 ms with every row 400 chars full), a 100 000-line file
+  indexed in 25 ms on a worker. A list
   marked incomplete is asked again on each typed word char, its rows
   kept and filtered until the answer. Keys while the menu is open:
   `down` / `C-n`, `up` / `C-p` select (wrapping), `tab` accepts, `ret`

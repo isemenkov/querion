@@ -232,7 +232,11 @@ owns no sockets and depends on no Glyph crate; `serde` and
   back as `activeSignatureHelp` on a retrigger). A failed request is
   logged at `warn` and answered empty. On `Ready` the server's
   `Features` reach the editor with `Editor::set_server_features`
-  next to `sync`.
+  next to `sync`. The completion menu has sources (change
+  [133](../plans/changes/133-buffer-words.md)): the server's items
+  (`Source::Server`) come first, then words of the open documents
+  (`Source::Words`), never sent to the server; an empty answer keeps
+  the words ([editing-model.md](editing-model.md#popups)).
 - Navigation and edits (change 051): `Request::Goto`, `PrepareRename`,
   `Rename`, `CodeActions`, `ChooseAction` and server `Format` become task
   commands. Go-to and references share one slot, rename and its

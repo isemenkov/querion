@@ -12,7 +12,7 @@ use glyph_editor::{
     KeyPress, Keymap, Mode, Request, ServerFeatures, Severity, SignatureTrigger,
 };
 
-fn features() -> ServerFeatures {
+pub(crate) fn features() -> ServerFeatures {
     ServerFeatures {
         hover: true,
         completion: Some(vec![".".to_owned()]),
@@ -24,7 +24,11 @@ fn features() -> ServerFeatures {
 
 /// An editor showing `text` with the cursor at `cursor`, synced in
 /// UTF-16 and served with `features`.
-fn served(text: &str, cursor: usize, features: Option<ServerFeatures>) -> (Editor, DocumentId) {
+pub(crate) fn served(
+    text: &str,
+    cursor: usize,
+    features: Option<ServerFeatures>,
+) -> (Editor, DocumentId) {
     let mut editor = Editor::with_builtin_commands();
     let keys = Keymap::resolve(
         &keymap::defaults(),
@@ -53,7 +57,7 @@ fn served(text: &str, cursor: usize, features: Option<ServerFeatures>) -> (Edito
     (editor, doc)
 }
 
-fn press(key: &str) -> KeyPress {
+pub(crate) fn press(key: &str) -> KeyPress {
     let key = Key::parse(key).unwrap_or_else(|err| panic!("{err}"));
     let text = match key.code {
         KeyCode::Char(c) if key.mods.is_empty() => Some(c.to_string()),
@@ -66,7 +70,7 @@ fn press(key: &str) -> KeyPress {
     }
 }
 
-fn keys(editor: &mut Editor, keys: &str, now: Instant) {
+pub(crate) fn keys(editor: &mut Editor, keys: &str, now: Instant) {
     for key in keys.split(' ') {
         editor
             .key(&press(key), now)
@@ -74,7 +78,7 @@ fn keys(editor: &mut Editor, keys: &str, now: Instant) {
     }
 }
 
-fn typed(editor: &mut Editor, text: &str, now: Instant) {
+pub(crate) fn typed(editor: &mut Editor, text: &str, now: Instant) {
     for c in text.chars() {
         let key = if c == ' ' {
             "space".to_owned()
@@ -85,7 +89,7 @@ fn typed(editor: &mut Editor, text: &str, now: Instant) {
     }
 }
 
-fn text(editor: &Editor) -> String {
+pub(crate) fn text(editor: &Editor) -> String {
     editor.focused_document().text().to_string()
 }
 
@@ -94,7 +98,7 @@ fn cursor(editor: &Editor) -> usize {
 }
 
 /// The popup requests made since the last call, as (kind, seq, position).
-fn asked(editor: &mut Editor) -> Vec<(String, u64, LineCol)> {
+pub(crate) fn asked(editor: &mut Editor) -> Vec<(String, u64, LineCol)> {
     editor
         .take_requests()
         .into_iter()
@@ -121,7 +125,7 @@ fn asked(editor: &mut Editor) -> Vec<(String, u64, LineCol)> {
         .collect()
 }
 
-fn item(label: &str) -> CompletionItem {
+pub(crate) fn item(label: &str) -> CompletionItem {
     CompletionItem {
         label: label.to_owned(),
         ..CompletionItem::default()
@@ -136,7 +140,7 @@ fn edit(start: usize, end: usize, text: &str) -> TextEdit {
     }
 }
 
-fn labels(editor: &Editor) -> Vec<String> {
+pub(crate) fn labels(editor: &Editor) -> Vec<String> {
     editor.popups().menu().map_or_else(Vec::new, |menu| {
         (0..menu.len())
             .filter_map(|n| menu.item(n).map(|item| item.label.clone()))

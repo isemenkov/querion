@@ -209,10 +209,30 @@ Modified:
 
 | Planned | Implemented | Why |
 |---|---|---|
+| `glyph-editor` default on | `CompletionSettings::default()` has `words: false`; the binary sets it from `word-completion`, whose default is `true` | An editor without a config (tests, embedding) asks for no index; the change-050 tests and every test checking exact request lists pass unchanged |
+| Index job in `app.rs` | The queue and job in a new `crates/glyph/src/words.rs` (`Indexes`, `WordsJob`); `app.rs` dispatches | At most one index runs, the newest per document waiting, so a session restoring many documents does not start a thread each; same shape as `find.rs` and `parse.rs` |
+| `route.rs` modified | Not touched; `Editor::words_result` answers directly | Documents are editor-wide, so the answer needs no window routing |
+| `glyph-ui/src/popup.rs` if needed | Not touched | Rows already show the kind tag or codicon and the detail |
+| Inside the word group: score, sort text, order | Score, then the order the words were picked in (score, then focused view's lines, focused document, others by last shown) | Alphabetical order would drop the focused-first rule among equal scores |
+| Words scored with `nucleo-matcher` | The 200 are picked by its greedy score after a char-mask and ASCII subsequence check (both exact: they only drop words that cannot match); the menu ranks them by its full score | The full score measured 3.7 ms for 50 000 words with a common two-char query; now 0.1–1.8 ms |
+| Word set | Distinct words in one buffer with their counts and char masks; `words_result` hands back the replaced set, freed off the UI thread | Separate allocations made a pass over 50 000 words cost 40 ns each in cache misses; counts decide the word-under-cursor rule |
+| Dedup against label or insert text | Against the label and the text the item inserts (`new_text`: its edit's text, else insert text, else label) | A server item with a text edit inserts that text, so a word equal to it is the same row |
+| Word under the cursor left out while the only occurrence | Left out while it occurs less than twice both in the visible lines and in the document's index, and in no other document | The index may be up to 1 s old; it then counts the typed word, or misses a fresh second one, for at most that second |
+| `glyph` integration test | A unit test in `crates/glyph/src/words.rs` drives the editor and the job together (open indexes, an edit then the 1 s tick reindexes), and `app.rs` tests `word-completion` reaching the editor | The binary has no harness running the app without a display |
+| — | `#[allow(clippy::too_many_lines)]` on `run`, `App::requests` and `App::job` | Each was at the 100-line limit; they are dispatch tables |
 
 ## Status
 
-Planned.
+Done in 0.11.11 (untagged). `make ci` passes.
+
+Measured (`glyph-bench`, `popups`, this machine): 50 000 words for a
+two-char query 0.12 ms (no match), 0.96 ms (`ix`), 1.79 ms (`re`,
+a third of the words matching); a 100 000-line file indexed in 25 ms
+on a worker; the visible lines of a 160-row pane 0.12 ms with source
+lines, 0.33 ms with every row 400 chars full (over the 0.2 ms aimed
+at, only for a pane packed edge to edge). Memory: about 32 bytes plus
+the word's text per distinct word, so 1.6–2 MB for a document at the
+50 000 cap.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

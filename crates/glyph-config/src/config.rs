@@ -693,6 +693,9 @@ pub struct Config {
     pub completion_trigger_len: u8,
     /// Milliseconds without a key before completion asks.
     pub completion_delay: u16,
+    /// Whether the completion menu also offers words from the open
+    /// documents.
+    pub word_completion: bool,
     /// Whether a start without a file brings back the project's last
     /// layout.
     pub restore_session: bool,
@@ -736,6 +739,7 @@ impl Config {
             auto_completion: true,
             completion_trigger_len: 2,
             completion_delay: 250,
+            word_completion: true,
             restore_session: true,
             dashboard_on_last_close: true,
             auto_format: false,
@@ -777,6 +781,7 @@ pub struct UserConfig {
     pub auto_completion: Option<bool>,
     pub completion_trigger_len: Option<TriggerLen>,
     pub completion_delay: Option<CompletionDelay>,
+    pub word_completion: Option<bool>,
     pub restore_session: Option<bool>,
     pub dashboard_on_last_close: Option<bool>,
     pub auto_format: Option<bool>,
@@ -1058,6 +1063,7 @@ impl UserConfig {
             completion_delay: self
                 .completion_delay
                 .map_or(below.completion_delay, CompletionDelay::get),
+            word_completion: self.word_completion.unwrap_or(below.word_completion),
             restore_session: self.restore_session.unwrap_or(below.restore_session),
             dashboard_on_last_close: self
                 .dashboard_on_last_close
@@ -1144,7 +1150,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `mouse`, `scroll-lines`, `jump-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `mouse`, `scroll-lines`, `jump-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `word-completion`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -1852,6 +1858,11 @@ mod tests {
     fn completion_keys_have_their_ranges() {
         let defaults = Config::defaults();
         assert!(defaults.auto_completion);
+        assert!(defaults.word_completion);
+        assert_eq!(
+            parse("word-completion = false\n").map(|user| user.apply(&defaults).word_completion),
+            Ok(false)
+        );
         assert_eq!(
             (defaults.completion_trigger_len, defaults.completion_delay),
             (2, 250)

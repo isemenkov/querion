@@ -812,8 +812,8 @@ Change [029](../plans/changes/029-profiling.md) (S35).
   Background jobs go into a second ring of 256: `Workers` delivers each
   result of `blocking` and `spawn` with the time from start to
   delivery, and the binary files it under its kind (fonts, open, save,
-  disk check, recovery, session write, search, file and directory
-  list, picker rank, preview, parse, file operations, git); a system
+  disk check, recovery, session write, search, word index, file and
+  directory list, picker rank, preview, parse, file operations, git); a system
   paste is timed from the request to its answer. Language server
   messages, file watches and the clipboard's own events are not jobs
   and are not timed. The rings allocate once.

@@ -13,6 +13,7 @@ use crate::indent::IndentUnit;
 use crate::line_spans::LineSpans;
 use crate::popup::ServerFeatures;
 use crate::sync::{self, Synced};
+use crate::words::WordState;
 
 /// Documents larger than this many bytes get no whole-file features
 /// (highlighting, LSP).
@@ -152,6 +153,8 @@ pub struct Document {
     /// last, kept through edits since, for the next view to show it.
     pub(crate) left: Option<(Selection, usize)>,
     pub(crate) git: GitState,
+    /// The words the completion menu offers from the document.
+    pub(crate) words: WordState,
     /// The name of a document Glyph made, such as `git log`; it is kept
     /// out of sessions, recovery and saves.
     pub(crate) generated: Option<String>,
@@ -185,6 +188,7 @@ impl Document {
             language: None,
             left: None,
             git: GitState::default(),
+            words: WordState::default(),
             generated: None,
             rope,
             path,

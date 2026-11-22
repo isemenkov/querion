@@ -1,5 +1,6 @@
-//! Completion items from a language server: ranking against the typed
-//! word, snippet text made plain, and the edits accepting one makes.
+//! Completion items from a language server and from the words of the
+//! open documents: ranking against the typed word, snippet text made
+//! plain, and the edits accepting one makes.
 
 use std::cmp::Reverse;
 
@@ -19,10 +20,22 @@ pub struct TextEdit {
     pub text: String,
 }
 
+/// Where a menu item comes from; the menu shows the server's first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Source {
+    #[default]
+    Server,
+    Words,
+}
+
+/// The `CompletionItemKind` of text, which word items show.
+pub const TEXT_KIND: u32 = 1;
+
 /// One item of a completion answer, its ranges in chars of the text the
 /// request was made on.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CompletionItem {
+    pub source: Source,
     pub label: String,
     /// The `CompletionItemKind` number.
     pub kind: Option<u32>,
@@ -70,6 +83,18 @@ impl CompletionItem {
         self.sort_text.as_deref().unwrap_or(&self.label)
     }
 
+    /// A word item: `word` with `detail`, the document it is from.
+    #[must_use]
+    pub fn word(word: String, detail: Option<String>) -> Self {
+        Self {
+            source: Source::Words,
+            label: word,
+            kind: Some(TEXT_KIND),
+            detail,
+            ..Self::default()
+        }
+    }
+
     /// The text accepting inserts, as the server gave it.
     #[must_use]
     pub fn new_text(&self) -> &str {
@@ -114,12 +139,22 @@ pub const fn kind_tag(kind: u32) -> &'static str {
     }
 }
 
-/// Each item's place by sort text, then server order; computed once per
-/// answer so ranking compares numbers.
+/// Each item's place by source, then by sort text (word items keep
+/// their order), then by order; computed once per answer so ranking
+/// compares numbers.
 #[must_use]
 pub fn sort_order(items: &[CompletionItem]) -> Vec<u32> {
     let mut by_sort: Vec<usize> = (0..items.len()).collect();
-    by_sort.sort_by(|&a, &b| items[a].sort().cmp(items[b].sort()).then(a.cmp(&b)));
+    by_sort.sort_by(|&a, &b| {
+        let (x, y) = (&items[a], &items[b]);
+        x.source
+            .cmp(&y.source)
+            .then_with(|| match x.source {
+                Source::Server => x.sort().cmp(y.sort()),
+                Source::Words => std::cmp::Ordering::Equal,
+            })
+            .then(a.cmp(&b))
+    });
     let mut order = vec![0; items.len()];
     for (place, n) in by_sort.into_iter().enumerate() {
         order[n] = u32::try_from(place).unwrap_or(u32::MAX);
@@ -127,9 +162,9 @@ pub fn sort_order(items: &[CompletionItem]) -> Vec<u32> {
     order
 }
 
-/// The items matching `query` as indices, best first: by score, then
-/// by `order` (from `sort_order`); with an empty query the preselected
-/// first.
+/// The items matching `query` as indices, best first: by source, then
+/// by score, then by `order` (from `sort_order`); with an empty query
+/// the preselected first.
 #[must_use]
 pub fn rank(items: &[CompletionItem], order: &[u32], query: &str) -> Vec<usize> {
     let mut matcher = Matcher::new(Config::DEFAULT);
@@ -141,7 +176,7 @@ pub fn rank(items: &[CompletionItem], order: &[u32], query: &str) -> Vec<usize> 
     );
     let mut buf = Vec::new();
     let empty = query.is_empty();
-    let mut scored: Vec<(bool, Reverse<u32>, u32, usize)> = items
+    let mut scored: Vec<(Source, bool, Reverse<u32>, u32, usize)> = items
         .iter()
         .enumerate()
         .filter_map(|(n, item)| {
@@ -151,11 +186,17 @@ pub fn rank(items: &[CompletionItem], order: &[u32], query: &str) -> Vec<usize> 
                 pattern.score(haystack(item.filter(), &mut buf), &mut matcher)?
             };
             let place = order.get(n).copied().unwrap_or(u32::MAX);
-            Some((!(empty && item.preselect), Reverse(score), place, n))
+            Some((
+                item.source,
+                !(empty && item.preselect),
+                Reverse(score),
+                place,
+                n,
+            ))
         })
         .collect();
     scored.sort_unstable();
-    scored.into_iter().map(|(_, _, _, n)| n).collect()
+    scored.into_iter().map(|(_, _, _, _, n)| n).collect()
 }
 
 /// The chars of `label` the query matches, sorted.
@@ -464,6 +505,25 @@ mod tests {
         let same = vec![item("b"), item("a"), item("b")];
         assert_eq!(rank(&same, &sort_order(&same), ""), [1, 0, 2]);
         assert_eq!(sort_order(&same), [1, 0, 2]);
+    }
+
+    #[test]
+    fn server_items_come_before_words_which_keep_their_order() {
+        let items = vec![
+            CompletionItem::word("iterate".to_owned(), None),
+            CompletionItem::word("item".to_owned(), Some("b.md".to_owned())),
+            item("zitem"),
+            item("item_mut"),
+        ];
+        assert_eq!(sort_order(&items), [2, 3, 1, 0]);
+        assert_eq!(
+            labels(&items, "it"),
+            ["item_mut", "zitem", "iterate", "item"]
+        );
+        assert_eq!(labels(&items, ""), ["item_mut", "zitem", "iterate", "item"]);
+        assert_eq!(items[1].kind_tag(), "tx");
+        assert_eq!(items[1].shown_detail(), Some("b.md"));
+        assert_eq!(items[1].new_text(), "item");
     }
 
     #[test]

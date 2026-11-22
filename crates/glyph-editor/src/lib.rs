@@ -67,6 +67,7 @@ mod tag;
 mod typed;
 mod view;
 mod window;
+pub mod words;
 pub mod workspace_edit;
 mod wrap;
 

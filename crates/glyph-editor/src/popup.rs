@@ -4,7 +4,11 @@
 //! latest of its kind is dropped, as are hover and signature answers
 //! for a changed text. A completion answer survives typing inside the
 //! word it was asked in: its ranges are mapped through the changes since.
+//! The menu also offers the words of the open documents after the
+//! server's items, and alone for a document without a server.
 
+use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use glyph_config::{Key, KeyCode, Languages, Modifiers};
@@ -14,9 +18,9 @@ use glyph_core::{Assoc, ChangeSet, Operation, Range, Transaction};
 
 use crate::command::{Command, Context, Scope};
 use crate::commands;
-use crate::completion::{self, CompletionItem, is_word, word_start};
+use crate::completion::{self, CompletionItem, Source, is_word, word_start};
 use crate::cursor;
-use crate::document::DocumentId;
+use crate::document::{Document, DocumentId};
 use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::input::KeyPress;
@@ -27,6 +31,7 @@ use crate::request::Request;
 use crate::signature::SignatureHelp;
 use crate::sync;
 use crate::view::ViewId;
+use crate::words::{self, WORD_ITEMS, WordSource};
 
 pub(crate) const BUILTIN: [Command; 3] = [
     Command {
@@ -37,7 +42,7 @@ pub(crate) const BUILTIN: [Command; 3] = [
     },
     Command {
         name: "completion",
-        doc: "Ask the language server for completions at the cursor. Insert mode only.",
+        doc: "Show completions at the cursor: the language server's, then words from open documents. Insert mode only.",
         run: completion,
         scope: Scope::Text,
     },
@@ -120,6 +125,10 @@ pub struct CompletionSettings {
     pub trigger_len: usize,
     /// Time without another key before asking.
     pub delay: Duration,
+    /// Whether the menu offers words from the open documents; off until
+    /// the config turns it on, so an editor without one asks for no
+    /// index.
+    pub words: bool,
 }
 
 impl Default for CompletionSettings {
@@ -128,6 +137,7 @@ impl Default for CompletionSettings {
             auto: true,
             trigger_len: 2,
             delay: Duration::from_millis(250),
+            words: false,
         }
     }
 }
@@ -188,7 +198,10 @@ pub struct Menu {
     seq: u64,
     start: usize,
     since: ChangeSet,
+    /// The server's items, then the word items.
     items: Vec<CompletionItem>,
+    /// The query the word items were picked for; `None` without words.
+    words_query: Option<String>,
     /// Each item's place by sort text.
     order: Vec<u32>,
     incomplete: bool,
@@ -270,6 +283,22 @@ impl Menu {
             .map_or(self.start, |edit| {
                 self.since.map_pos(edit.start, Assoc::Before)
             })
+    }
+
+    /// How many of the items are the server's.
+    fn server_len(&self) -> usize {
+        self.items
+            .iter()
+            .take_while(|item| item.source == Source::Server)
+            .count()
+    }
+
+    /// The server's items followed by `words`.
+    fn set_words(&mut self, query: String, words: Vec<CompletionItem>) {
+        self.items.truncate(self.server_len());
+        self.items.extend(words);
+        self.order = completion::sort_order(&self.items);
+        self.words_query = Some(query);
     }
 
     fn refilter(&mut self, query: String) {
@@ -503,7 +532,11 @@ impl Editor {
         self.window.popups.clamp_hover();
     }
 
+    /// Takes `settings`; turning words off drops every document's words.
     pub fn set_completion_settings(&mut self, settings: CompletionSettings) {
+        if !settings.words {
+            self.forget_words();
+        }
         for window in self.all_windows_mut() {
             window.popups.settings = settings;
         }
@@ -559,7 +592,7 @@ impl Editor {
 
     /// When `tick` has something to do: a delayed completion request,
     /// the selected item's documentation, a save giving up on its
-    /// formatting or the diff of an edited document.
+    /// formatting, or the diff or words of an edited document.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
         [
@@ -568,6 +601,7 @@ impl Editor {
             self.held_deadline(),
             self.log_deadline(),
             self.git_diff_deadline(),
+            self.words_deadline(),
             self.commit_deadline(),
             self.workspace_deadline(),
             self.grep_deadline(),
@@ -598,6 +632,7 @@ impl Editor {
         self.release_held_saves(now);
         self.log_tick(now);
         self.git_diff_tick(now);
+        self.words_tick(now);
         self.commit_tick(now);
         self.workspace_tick(now);
         self.grep_tick(now);
@@ -754,19 +789,23 @@ impl Editor {
     }
 
     /// Asks the focused document's server for completion at the primary
-    /// cursor; nothing outside insert mode or without completion.
+    /// cursor, or without one opens the menu of words at once; nothing
+    /// outside insert mode.
     pub(crate) fn ask_completion(&mut self, trigger: CompletionTrigger) {
         if self.window.mode != Mode::Insert {
             return;
         }
         let view = self.window.focused;
         let document = self.focused_view().document();
-        let Some((features, encoding)) = self.features(document) else {
-            return;
+        let encoding = match self.features(document) {
+            Some((features, encoding)) if features.completion.is_some() => encoding,
+            _ => {
+                if trigger != CompletionTrigger::Incomplete {
+                    self.open_word_menu();
+                }
+                return;
+            }
         };
-        if features.completion.is_none() {
-            return;
-        }
         let pos = self.primary_cursor();
         let text = self.focused_document().text().clone();
         let incomplete = trigger == CompletionTrigger::Incomplete;
@@ -818,10 +857,21 @@ impl Editor {
         else {
             return false;
         };
-        if items.is_empty() {
+        let old = self.window.popups.menu.as_ref();
+        let kept_words = old
+            .filter(|old| old.view == asking.view && old.document == document)
+            .and_then(|old| {
+                let query = old.words_query.clone()?;
+                let words = old.items[old.server_len()..].to_vec();
+                Some((query, words))
+            });
+        let mut items = items;
+        let (words_query, words) = self.words_for(asking.start, &items, kept_words);
+        if items.is_empty() && words.is_empty() {
             self.window.popups.close_completion();
             return true;
         }
+        items.extend(words);
         let mut menu = Menu {
             view: asking.view,
             document,
@@ -830,6 +880,7 @@ impl Editor {
             since: asking.since,
             order: completion::sort_order(&items),
             items,
+            words_query,
             incomplete,
             ranked: Vec::new(),
             query: String::new(),
@@ -860,8 +911,131 @@ impl Editor {
         true
     }
 
+    /// The menu of words alone at the primary cursor, ranked at once;
+    /// nothing with words off or none matching.
+    fn open_word_menu(&mut self) {
+        if !self.words_on() {
+            return;
+        }
+        let pos = self.primary_cursor();
+        let text = self.focused_document().text();
+        let start = word_start(text.slice(..), pos);
+        let len = text.len_chars();
+        let (words_query, items) = self.words_for(start, &[], None);
+        if items.is_empty() {
+            self.window.popups.close_completion();
+            return;
+        }
+        let seq = self.next_popup_seq();
+        self.window.popups.close_completion();
+        self.window.popups.menu = Some(Menu {
+            view: self.window.focused,
+            document: self.focused_view().document(),
+            seq,
+            start,
+            since: ChangeSet::identity(len),
+            order: completion::sort_order(&items),
+            items,
+            words_query,
+            incomplete: false,
+            ranked: Vec::new(),
+            query: String::new(),
+            selected: 0,
+            chosen: false,
+            scroll: 0,
+            width: 0,
+            doc: None,
+            version: u64::MAX,
+        });
+        self.refilter_menu();
+    }
+
+    /// The word items for the word from `start` to the primary cursor,
+    /// with the query they were picked for: `kept`, those picked for a
+    /// shorter query, filtered on when the word grew from it, else picked
+    /// again. `None` with words off.
+    fn words_for(
+        &self,
+        start: usize,
+        server: &[CompletionItem],
+        kept: Option<(String, Vec<CompletionItem>)>,
+    ) -> (Option<String>, Vec<CompletionItem>) {
+        if !self.words_on() {
+            return (None, Vec::new());
+        }
+        let pos = self.primary_cursor();
+        let text = self.focused_document().text().slice(..);
+        let query: String = text.slice(start.min(pos)..pos).chars().collect();
+        let taken = taken_texts(server);
+        let words = match kept {
+            Some((old, words)) if query.starts_with(&old) => words
+                .into_iter()
+                .filter(|item| !taken.contains(item.label.as_str()))
+                .collect(),
+            _ => self.word_items(&query, &taken),
+        };
+        (Some(query), words)
+    }
+
+    /// The best `WORD_ITEMS` words for `query`: from the focused view's
+    /// visible lines, then its document's, then every other open
+    /// document's, the last shown first; without `taken` and the word
+    /// under the cursor while it occurs once.
+    fn word_items(&self, query: &str, taken: &HashSet<&str>) -> Vec<CompletionItem> {
+        let view = self.focused_view();
+        let focused = view.document();
+        let here = self.focused_document();
+        let text = here.text().slice(..);
+        let pos = self.primary_cursor();
+        let cursor_line = text.char_to_line(pos);
+        let top = view.top().min(cursor_line);
+        let bottom = view
+            .top()
+            .saturating_add(view.height())
+            .max(cursor_line + 1);
+        let visible = words::scan_lines(text, top..bottom);
+        let start = word_start(text, pos);
+        let mut end = pos;
+        while end < text.len_chars() && class_of(text.char(end)) == Class::Word {
+            end += 1;
+        }
+        let under: String = text.slice(start..end).chars().collect();
+        let mut others: Vec<&Document> = self
+            .documents
+            .iter()
+            .filter(|&(&id, other)| id != focused && !other.words.set.is_empty())
+            .map(|(_, other)| other)
+            .collect();
+        others.sort_by_key(|other| Reverse(other.shown));
+        let names: Vec<String> = others.iter().map(|other| other.name()).collect();
+        let lone = visible.count(&under).max(here.words.set.count(&under)) < 2
+            && others
+                .iter()
+                .all(|other| other.words.set.count(&under) == 0);
+        let mut sources = vec![
+            WordSource {
+                words: &visible,
+                detail: None,
+            },
+            WordSource {
+                words: &here.words.set,
+                detail: None,
+            },
+        ];
+        sources.extend(others.iter().zip(&names).map(|(other, name)| WordSource {
+            words: &other.words.set,
+            detail: Some(name),
+        }));
+        let skip = |word: &str| taken.contains(word) || (lone && word == under);
+        words::candidates(&sources, query, &skip, WORD_ITEMS)
+            .into_iter()
+            .map(|found| CompletionItem::word(found.word, found.detail))
+            .collect()
+    }
+
     /// The menu filtered by the text from its query start to the cursor;
-    /// closed when that is no word or nothing matches.
+    /// closed when that is no word or nothing matches. Its words are
+    /// picked again when the word shrank below their query.
     fn refilter_menu(&mut self) {
         let Some(menu) = &self.window.popups.menu else {
             return;
@@ -875,6 +1049,20 @@ impl Editor {
         let start = menu.query_start();
         let from = start.min(pos);
         let query: String = text.slice(from..pos).chars().collect();
+        let word_start = menu.start.min(pos);
+        let word: String = text.slice(word_start..pos).chars().collect();
+        let shrank = menu
+            .words_query
+            .as_ref()
+            .is_some_and(|old| !word.starts_with(old.as_str()));
+        if shrank {
+            let server = &menu.items[..menu.server_len()];
+            let taken = taken_texts(server);
+            let words = self.word_items(&word, &taken);
+            if let Some(menu) = &mut self.window.popups.menu {
+                menu.set_words(word, words);
+            }
+        }
         let Some(menu) = &mut self.window.popups.menu else {
             return;
         };
@@ -891,6 +1079,9 @@ impl Editor {
         let languages = &self.languages;
         if let Some(menu) = &mut self.window.popups.menu {
             menu.doc = menu.item(menu.selected).and_then(|item| {
+                if item.source == Source::Words {
+                    return None;
+                }
                 let mut markup = Markup::default();
                 if let Some(detail) = item.detail.as_deref().filter(|d| !d.is_empty()) {
                     markup.push_paragraph(vec![(detail.to_owned(), Role::Code)]);
@@ -914,7 +1105,7 @@ impl Editor {
             .is_some_and(|(features, _)| features.resolve);
         let undocumented = menu
             .item(menu.selected)
-            .is_some_and(|item| item.documentation.is_none());
+            .is_some_and(|item| item.source == Source::Server && item.documentation.is_none());
         self.window.popups.resolve_due = (resolves && undocumented).then_some(now + RESOLVE_DELAY);
     }
 
@@ -1224,11 +1415,12 @@ impl Editor {
     /// help asked for as their triggers say.
     pub(crate) fn popups_typed(&mut self, text: &str, now: Instant) {
         let document = self.focused_view().document();
-        let Some((features, _)) = self.features(document) else {
-            return;
-        };
-        let completion = features.completion.clone();
-        let signature = features.signature.clone();
+        let features = self.features(document).map(|(features, _)| features);
+        let mut completion = features.and_then(|features| features.completion.clone());
+        let signature = features.and_then(|features| features.signature.clone());
+        if completion.is_none() && self.words_on() {
+            completion = Some(Vec::new());
+        }
         let Some(c) = text.chars().last() else {
             return;
         };
@@ -1426,6 +1618,15 @@ impl Editor {
         }
         self.refilter_menu();
     }
+}
+
+/// The texts the server's items insert or show, which no word item
+/// repeats.
+fn taken_texts(server: &[CompletionItem]) -> HashSet<&str> {
+    server
+        .iter()
+        .flat_map(|item| [item.label.as_str(), item.new_text()])
+        .collect()
 }
 
 #[allow(clippy::unnecessary_wraps)]

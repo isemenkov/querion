@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use glyph_config::{Language, LanguageServer, Languages};
 use glyph_core::position::{Encoding, LineCol, clamped_char};
 use glyph_core::{ChangeSet, Edit, Rope, RopeSlice, diff};
-use glyph_editor::completion::TextEdit as ItemEdit;
+use glyph_editor::completion::{Source, TextEdit as ItemEdit};
 use glyph_editor::signature::{Parameter, ParameterLabel, Signature, SignatureHelp};
 use glyph_editor::symbols::{SymbolNode, WorkspaceSymbolRow};
 use glyph_editor::{
@@ -2186,6 +2186,7 @@ fn completion_item(
         (!joined.is_empty()).then_some(joined)
     });
     CompletionItem {
+        source: Source::Server,
         label: item.label.clone(),
         kind: item.kind.and_then(|kind| u32::try_from(kind).ok()),
         label_detail,

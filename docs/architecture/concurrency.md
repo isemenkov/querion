@@ -75,6 +75,18 @@ The terminal blueprint's `tokio` is not used.
   At most one runs (`find::Latest<FindJob>`, generic since change 037);
   a newer request waits in place of any older waiting one, so typing in
   a large file never stacks scans.
+- **Word index** (change
+  [133](../plans/changes/133-buffer-words.md),
+  [editing-model.md](editing-model.md#popups)): `take_requests` asks
+  `Request::IndexWords` with a rope clone for a document never indexed,
+  and `tick` one 1 s after a document's last edit (its own deadline in
+  `Editor::deadline`, reset by each edit). The blocking job
+  (`words.rs`, `words::scan`) answers at `Editor::words_result`, which
+  drops an answer older than the words held and hands back the set it
+  replaced, freed off the UI thread. At most one index runs
+  (`words::Indexes`); meanwhile the newest asked for each document
+  waits, in place of its older one, so a session restoring many
+  documents starts one thread at a time.
 - **Pickers** (change [037](../plans/changes/037-fuzzy-picker.md),
   [editing-model.md](editing-model.md#pickers)): `Request::ListFiles`
   starts a blocking job walking the root with `ignore`'s serial

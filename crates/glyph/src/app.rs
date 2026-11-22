@@ -63,6 +63,7 @@ use crate::session::{self, Saver, SessionWrite};
 use crate::switch::{Claimed, Next, Switch};
 use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
 use crate::watch::{self, Changed, Watcher};
+use crate::words::{Indexes, WordsDone, WordsJob};
 use crate::workers::{self, WakeFn, Workers};
 use crate::{instance, keys, log_file, paths, project, walk};
 
@@ -72,6 +73,7 @@ const WORKER_THREADS: usize = 2;
 /// their process groups are killed.
 const SERVER_EXIT_WAIT: Duration = Duration::from_secs(1);
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn run(
     started: Instant,
     forced: Option<PresentMode>,
@@ -152,6 +154,7 @@ pub(crate) fn run(
         held_offer: None,
         opening,
         finder: Latest::default(),
+        indexes: Indexes::default(),
         ranker: Latest::default(),
         previewer: Latest::default(),
         preview_stop: (None, Arc::new(AtomicU64::new(0))),
@@ -336,6 +339,7 @@ fn completion_settings(config: &Config) -> CompletionSettings {
         auto: config.auto_completion,
         trigger_len: usize::from(config.completion_trigger_len),
         delay: Duration::from_millis(u64::from(config.completion_delay)),
+        words: config.word_completion,
     }
 }
 
@@ -613,6 +617,7 @@ enum Outcome {
     },
     Restored(Restored),
     Found(FindDone),
+    Words(WordsDone),
     Listed(Listed),
     Grepped(Grepped),
     DirListed(DirListed),
@@ -742,6 +747,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         Outcome::Restored(_) => JobKind::RecoveryRestore,
         Outcome::SessionWritten(_) => JobKind::SessionWrite,
         Outcome::Found(_) => JobKind::Find,
+        Outcome::Words(_) => JobKind::Words,
         Outcome::Listed(_) => JobKind::ListFiles,
         Outcome::Grepped(_) => JobKind::Grep,
         Outcome::DirListed(_) => JobKind::ListDir,
@@ -822,6 +828,7 @@ struct App {
     /// The file named on the command line is still being read.
     opening: bool,
     finder: Latest<FindJob>,
+    indexes: Indexes,
     ranker: Latest<RankJob>,
     previewer: Latest<PreviewJob>,
     /// The picker of the newest preview asked for, and its generation,
@@ -1201,6 +1208,7 @@ impl App {
                 self.redraw_soon();
             }
             Outcome::Found(done) => self.found(done),
+            Outcome::Words(done) => self.words_indexed(done),
             Outcome::Listed(listed) => self.listed(listed),
             Outcome::Grepped(done) => self.grepped(done),
             Outcome::DirListed(listed) => self.dir_listed(listed),
@@ -2534,6 +2542,7 @@ impl App {
     }
 
     /// Carries out the requests the editor queued.
+    #[allow(clippy::too_many_lines)]
     fn requests(&mut self) {
         self.sync_window();
         for request in self.editor.take_requests() {
@@ -2616,6 +2625,7 @@ impl App {
                         .will_rename(&mut self.editor, op, &files, Instant::now());
                 }
                 request @ (Request::FindAll { .. }
+                | Request::IndexWords { .. }
                 | Request::Parse { .. }
                 | Request::ParseHead { .. }
                 | Request::ListFiles { .. }
@@ -2639,6 +2649,7 @@ impl App {
 
     /// Starts the worker job a request asks for, or queues it behind the
     /// running one of its kind.
+    #[allow(clippy::too_many_lines)]
     fn job(&mut self, request: Request) {
         match request {
             Request::FindAll {
@@ -2657,6 +2668,20 @@ impl App {
                 };
                 if let Some(job) = self.finder.request(job) {
                     self.start_find(job);
+                }
+            }
+            Request::IndexWords {
+                document,
+                version,
+                text,
+            } => {
+                let job = WordsJob {
+                    document,
+                    version,
+                    text,
+                };
+                if let Some(job) = self.indexes.request(job) {
+                    self.start_words(job);
                 }
             }
             request @ (Request::Parse { .. } | Request::ParseHead { .. }) => {
@@ -3151,6 +3176,40 @@ impl App {
                     next = self.finder.finished();
                 }
             }
+        }
+    }
+
+    /// Indexes a document's words on a worker; one that cannot start
+    /// lets the next waiting one try.
+    fn start_words(&mut self, job: WordsJob) {
+        let mut next = Some(job);
+        while let Some(job) = next.take() {
+            let panicked = job.clone();
+            let started = self.workers.blocking(
+                move || Outcome::Words(job.run()),
+                move |message| Outcome::Words(panicked.done(Err(message))),
+            );
+            match started {
+                Ok(()) => return,
+                Err(message) => {
+                    warn!("{message}");
+                    next = self.indexes.finished();
+                }
+            }
+        }
+    }
+
+    /// Hands a document's words to the editor and starts the next index.
+    fn words_indexed(&mut self, done: WordsDone) {
+        match done.result {
+            Ok(set) => {
+                let freed = self.editor.words_result(done.document, done.version, set);
+                self.parses.free(freed);
+            }
+            Err(message) => debug!("word index: {message}"),
+        }
+        if let Some(next) = self.indexes.finished() {
+            self.start_words(next);
         }
     }
 
@@ -4354,6 +4413,19 @@ mod tests {
                 syntax: BTreeMap::new(),
             }
         );
+    }
+
+    #[test]
+    fn word_completion_follows_the_config() {
+        let mut config = Config::defaults();
+        assert!(completion_settings(&config).words);
+        let mut editor = Editor::with_builtin_commands();
+        config.word_completion = false;
+        apply_settings(&mut editor, &config);
+        assert!(!editor.popups().settings().words);
+        config.word_completion = true;
+        apply_settings(&mut editor, &config);
+        assert!(editor.popups().settings().words);
     }
 
     #[test]

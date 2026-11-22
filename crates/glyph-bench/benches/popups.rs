@@ -1,10 +1,16 @@
 //! The completion refilter on a large answer and the layout of a long
-//! hover, both on the UI thread per key.
+//! hover, both on the UI thread per key; the word index of a large file
+//! on a worker, and the word candidates and visible-line scan at menu
+//! open on the UI thread.
+
+use std::fmt::Write;
 
 use divan::{Bencher, black_box};
 use glyph_config::Languages;
+use glyph_core::Rope;
 use glyph_editor::completion::{CompletionItem, rank, sort_order};
 use glyph_editor::markup::Markup;
+use glyph_editor::words::{self, WORD_CAP, WORD_ITEMS, WordSource};
 
 fn main() {
     divan::main();
@@ -72,4 +78,54 @@ fn hover_layout_200_lines(bencher: Bencher) {
         let markup = Markup::markdown(black_box(&text), &languages);
         markup.rows(black_box(80)).len()
     });
+}
+
+/// Source-like lines: `lines` of them, the identifiers drawn from
+/// `distinct` names.
+fn source(lines: usize, distinct: usize) -> String {
+    let stems = ["value", "index", "buffer", "parse", "render", "handle"];
+    let mut text = String::new();
+    for n in 0..lines {
+        let a = n % distinct;
+        let b = (n * 7 + 3) % distinct;
+        let stem = stems[n % stems.len()];
+        writeln!(
+            text,
+            "    let {stem}_{a} = self.{stem}_{b}(&mut ctx, 42, \"text {a}\")?; // note {b}"
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    }
+    text
+}
+
+#[divan::bench]
+fn word_index_100000_lines(bencher: Bencher) {
+    let rope = Rope::from_str(&source(100_000, 20_000));
+    bencher.bench(|| words::scan(black_box(rope.slice(..))).len());
+}
+
+#[divan::bench(args = ["ix", "re", "zq"])]
+fn word_candidates_50000(bencher: Bencher, query: &str) {
+    let set = words::scan(Rope::from_str(&source(120_000, 60_000)).slice(..));
+    assert!(set.len() >= WORD_CAP);
+    let sources = [WordSource {
+        words: &set,
+        detail: None,
+    }];
+    bencher.bench(|| words::candidates(&sources, black_box(query), &|_| false, WORD_ITEMS).len());
+}
+
+/// A 4K pane of small text, 160 rows: of source lines as they come, and
+/// every row filled to 400 columns.
+#[divan::bench(args = [false, true])]
+fn word_scan_visible_4k_pane(bencher: Bencher, dense: bool) {
+    let text = if dense {
+        let line: String = source(40, 40).lines().collect::<Vec<_>>().concat();
+        let wide: String = line.chars().take(400).collect();
+        format!("{wide}\n").repeat(1000)
+    } else {
+        source(1000, 500)
+    };
+    let rope = Rope::from_str(&text);
+    bencher.bench(|| words::scan_lines(black_box(rope.slice(..)), 400..560).len());
 }

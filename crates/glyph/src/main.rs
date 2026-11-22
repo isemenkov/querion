@@ -38,6 +38,7 @@ mod test_dir;
 mod trash;
 mod walk;
 mod watch;
+mod words;
 mod workers;
 
 use std::env;

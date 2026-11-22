@@ -122,6 +122,13 @@ pub enum Request {
         pattern: String,
         text: Rope,
     },
+    /// The words of `text`, the document's text at `version`; the answer
+    /// goes to `Editor::words_result`.
+    IndexWords {
+        document: DocumentId,
+        version: u64,
+        text: Rope,
+    },
     /// A parse of `text`, the document's text at `version`, reusing
     /// `old`, the document's tree edited to that text; the answer goes
     /// to `Editor::parse_result`.
