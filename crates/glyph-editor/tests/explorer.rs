@@ -405,6 +405,7 @@ fn rows_mark_open_modified_documents_and_diagnostics_rolled_up() {
         source: None,
         code: None,
         docs: None,
+        server: 0,
     };
     editor
         .set_diagnostics(

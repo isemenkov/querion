@@ -46,6 +46,7 @@ fn diagnostic(start: usize, end: usize, severity: Severity, message: &str) -> Di
         source: None,
         code: None,
         docs: None,
+        server: 0,
     }
 }
 

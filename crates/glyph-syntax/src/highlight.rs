@@ -717,6 +717,62 @@ mod tests {
     }
 
     #[test]
+    fn vue_blocks_take_the_colors_of_their_languages() {
+        use crate::fixtures::{VUE_OPTIONS, VUE_SETUP};
+        let cases: [Tokens; 2] = [
+            (
+                Grammar::Vue,
+                VUE_OPTIONS,
+                &[
+                    ("template", 0, "tag"),
+                    ("cart-line", 0, "tag"),
+                    ("class", 0, "attribute"),
+                    ("\"cart\"", 0, "string"),
+                    ("<!-- Lines -->", 0, "comment"),
+                    ("v-for", 0, "attribute"),
+                    ("item", 0, "variable"),
+                    ("in", 0, "keyword"),
+                    ("@", 0, "punctuation.special"),
+                    ("remove", 0, "attribute"),
+                    ("drop", 0, "function.call"),
+                    ("{{", 0, "punctuation.special"),
+                    ("toFixed", 0, "function.method.call"),
+                    ("prevent", 0, "attribute"),
+                    ("#", 0, "punctuation.special"),
+                    ("import", 0, "keyword"),
+                    ("'Cart'", 0, "string"),
+                    ("total", 2, "function.method"),
+                    ("padding", 0, "property"),
+                ],
+            ),
+            (
+                Grammar::Vue,
+                VUE_SETUP,
+                &[
+                    ("interface", 0, "keyword"),
+                    ("string", 0, "type.builtin"),
+                    ("defineProps", 0, "function.call"),
+                    ("bump", 0, "function"),
+                    ("number", 1, "type.builtin"),
+                    ("label", 1, "property"),
+                    ("doubled", 1, "variable"),
+                    ("color", 0, "property"),
+                ],
+            ),
+        ];
+        let wrong: Vec<String> = cases
+            .iter()
+            .flat_map(|&(grammar, source, expected)| {
+                expected.iter().filter_map(move |&(needle, nth, name)| {
+                    let found = on(grammar, source, needle, nth);
+                    (found != name).then(|| format!("{grammar}: {needle} #{nth} is {found:?}"))
+                })
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
     fn style_sheets_capture_their_tokens() {
         use crate::fixtures::{CSS, SCSS};
         let cases: [Tokens; 2] = [

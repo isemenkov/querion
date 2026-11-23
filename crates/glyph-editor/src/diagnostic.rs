@@ -69,6 +69,9 @@ pub struct Diagnostic {
     pub code: Option<String>,
     /// The documentation link the server gave.
     pub docs: Option<String>,
+    /// Which of the document's language servers gave it, by its place
+    /// in the language's list.
+    pub server: usize,
 }
 
 impl Diagnostic {
@@ -295,6 +298,7 @@ mod tests {
             source: None,
             code: None,
             docs: None,
+            server: 0,
         }
     }
 

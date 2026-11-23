@@ -44,6 +44,13 @@ roots = ["package.json", "jsconfig.json"]
 command = "typescript-language-server"
 args = ["--stdio"]
 
+# Lets the TypeScript server read .vue files: one server for a project's
+# .vue, .ts and .js files. The path is npm's global prefix on Arch.
+[[language.language-server.initialization-options.plugins]]
+name = "@vue/typescript-plugin"
+location = "/usr/lib/node_modules/@vue/language-server"
+languages = ["vue"]
+
 [[language]]
 name = "javascriptreact"
 grammar = "javascript"
@@ -53,6 +60,13 @@ roots = ["package.json", "jsconfig.json"]
 [language.language-server]
 command = "typescript-language-server"
 args = ["--stdio"]
+
+# Lets the TypeScript server read .vue files: one server for a project's
+# .vue, .ts and .js files. The path is npm's global prefix on Arch.
+[[language.language-server.initialization-options.plugins]]
+name = "@vue/typescript-plugin"
+location = "/usr/lib/node_modules/@vue/language-server"
+languages = ["vue"]
 
 [[language]]
 name = "json"
@@ -129,6 +143,13 @@ roots = ["package.json", "tsconfig.json"]
 command = "typescript-language-server"
 args = ["--stdio"]
 
+# Lets the TypeScript server read .vue files: one server for a project's
+# .vue, .ts and .js files. The path is npm's global prefix on Arch.
+[[language.language-server.initialization-options.plugins]]
+name = "@vue/typescript-plugin"
+location = "/usr/lib/node_modules/@vue/language-server"
+languages = ["vue"]
+
 [[language]]
 name = "typescriptreact"
 grammar = "tsx"
@@ -138,3 +159,56 @@ roots = ["package.json", "tsconfig.json"]
 [language.language-server]
 command = "typescript-language-server"
 args = ["--stdio"]
+
+# Lets the TypeScript server read .vue files: one server for a project's
+# .vue, .ts and .js files. The path is npm's global prefix on Arch.
+[[language.language-server.initialization-options.plugins]]
+name = "@vue/typescript-plugin"
+location = "/usr/lib/node_modules/@vue/language-server"
+languages = ["vue"]
+
+[[language]]
+name = "vue"
+grammar = "vue"
+file-types = ["vue"]
+roots = ["package.json", "vue.config.js", "vite.config.js", "vite.config.ts"]
+
+# Vue 2.6 and older: Vetur's server, which takes its settings at start.
+[[language.language-server]]
+command = "vls"
+args = ["--stdio"]
+when-package = { vue = "<2.7" }
+
+[language.language-server.initialization-options.config]
+css = {}
+emmet = {}
+html = { suggest = {} }
+javascript = { format = {} }
+typescript = { format = {} }
+stylusSupremacy = {}
+
+[language.language-server.initialization-options.config.vetur]
+useWorkspaceDependencies = false
+ignoreProjectWarning = true
+validation = { template = true, templateProps = true, interpolation = true, style = true, script = true }
+completion = { autoImport = true, tagCasing = "initial", scaffoldSnippetSources = {} }
+format = { enable = true, options = { tabSize = 2, useTabs = false }, defaultFormatter = {}, defaultFormatterOptions = {}, scriptInitialIndent = false, styleInitialIndent = false }
+languageFeatures = { codeActions = true, updateImportOnFileMove = true, semanticTokens = true }
+experimental = { templateInterpolationService = true }
+
+# Vue 2.7 and 3: Volar for the template, handing TypeScript work to the
+# TypeScript server below, which reads .vue files through its plugin.
+[[language.language-server]]
+command = "vue-language-server"
+args = ["--stdio"]
+unless-package = { vue = "<2.7" }
+
+[[language.language-server]]
+command = "typescript-language-server"
+args = ["--stdio"]
+unless-package = { vue = "<2.7" }
+
+[[language.language-server.initialization-options.plugins]]
+name = "@vue/typescript-plugin"
+location = "/usr/lib/node_modules/@vue/language-server"
+languages = ["vue"]

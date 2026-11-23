@@ -155,6 +155,7 @@ fn far_moves_push_once() {
             source: None,
             code: None,
             docs: None,
+            server: 0,
         };
         e.set_diagnostics(doc, vec![item])
             .unwrap_or_else(|err| panic!("{err}"));

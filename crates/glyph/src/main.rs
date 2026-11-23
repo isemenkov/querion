@@ -26,6 +26,7 @@ mod log_file;
 mod logo;
 mod lsp;
 mod mouse;
+mod package;
 mod parse;
 mod paths;
 mod preview;

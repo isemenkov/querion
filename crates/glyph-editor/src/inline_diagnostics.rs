@@ -630,6 +630,7 @@ mod tests {
             source: None,
             code: None,
             docs: None,
+            server: 0,
         }
     }
 

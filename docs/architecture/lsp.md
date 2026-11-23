@@ -6,7 +6,9 @@ Tooling". Since change
 change [050](../plans/changes/050-lsp-popups.md): hover, completion
 and signature help; since change
 [051](../plans/changes/051-lsp-navigation.md): go to, references,
-rename, code actions, workspace edits and formatting.
+rename, code actions, workspace edits and formatting; since change
+[122](../plans/changes/122-vue.md): several servers per document and
+Volar's hybrid mode.
 
 ## `glyph-lsp`
 
@@ -380,6 +382,76 @@ owns no sockets and depends on no Glyph crate; `serde` and
   hook kills the live groups on a UI-thread panic (list read with
   `try_lock`). Glyph killed with `SIGKILL` runs no hook: servers see
   end of input on stdin ([risks](risks.md)).
+
+## Several servers per document
+
+Change [122](../plans/changes/122-vue.md). A language lists its
+servers in priority order (`[[language.language-server]]`,
+[config.md](config.md#languagestoml)); a document gets those whose
+package conditions hold, each the one process of its key, so Vue,
+TypeScript and JavaScript files of a root share one
+`typescript-language-server`.
+
+- `Doc` holds an `Attached` per server: its key, its language entry
+  (for the feature limits), its own LSP version, the editor version it
+  has, whether it is open. The editor is synced once, by the first
+  server to open the document, in that server's encoding; a server
+  opened later, or one with another encoding or full sync, gets the
+  next change as the whole text (it may already have some of the
+  changes still pending in the editor), then ranges if its encoding is
+  the synced one.
+- Features: `Editor::set_server_features` gets the open servers'
+  features merged, each cut to what its entry uses (any server's
+  feature counts; trigger characters are joined; completion items are
+  shown by the rules of the first server that completes). A request
+  goes to every open server whose entry uses the feature and that has
+  it, else to the first open server.
+- Answers (`Route`): completion and code actions wait for every server
+  asked and are merged in priority order (`Gather`); the server and
+  length of each part are kept, so `completionItem/resolve` and a
+  chosen action go to the server the item came from, with its index
+  there. Hover, signature help, go to and references, rename and its
+  prepare, document and workspace symbols and document colors take the
+  first answer, in priority order, that is not empty, waiting only for
+  the servers before it; with every answer empty the first server's
+  stands. Formatting goes to the first server with the feature. A
+  request a server cannot be asked (not ready, no such feature) is
+  answered empty at once by its task, so no gather waits for it; a
+  server that ends is counted as answering empty. A newer request of
+  a route drops the older gather. With one server nothing is gathered
+  and answers pass as before.
+- Diagnostics: each `Diagnostic` carries `server`, its server's place
+  among the document's; `Editor::set_server_diagnostics` replaces one
+  server's and keeps the others' (moved with the edits since they
+  came), so the Problems panel and the inline rows show all of them.
+  An entry whose `features` leave out `diagnostics` has its sets
+  dropped. A server that ends clears its own diagnostics only; the
+  document stays synced while another server has it open.
+- Restart and reload: `:lsp-restart` restarts every server of the
+  document (`restarting vue-language-server, typescript-language-server`).
+  `Lsp::reconfigure` compares each document's new list of servers
+  (keys and entries) with the old: a change closes it on all of them
+  and opens it on the new list; a language whose package conditions
+  name a package not read yet finds its servers again on a worker.
+  The rule is the same for every language: a second server added for
+  linting merges its diagnostics, while its hover only shows when the
+  first server has none.
+- Volar's hybrid mode (`@vue/language-server` 3, captured from 3.3.14):
+  Volar answers template features itself and asks a TypeScript server
+  for everything about script, with the notification `tsserver/request`
+  `[[id, command, args]]` (`_vue:projectInfo`, `_vue:getComponentNames`,
+  `_vue:quickinfo`, …). `glyph-lsp` decodes it as
+  `Event::TsserverRequest`; the binary sends it to another server of a
+  document Volar has that lists `typescript.tsserverRequest`
+  (`typescript-language-server` with `@vue/typescript-plugin`), whose
+  task runs `workspace/executeCommand typescript.tsserverRequest`
+  `[command, args, {isAsync: true, lowPriority: true}]` and answers
+  with the tsserver response's `body` (`Event::TsserverAnswer`, `None`
+  when it failed or was cancelled). The binary sends it back to Volar
+  as `tsserver/response` `[[id, body]]`. A request waits while such a
+  server is starting; with none, or when it ends with the request
+  unanswered, Volar gets `null` at once, since it waits for every
+  answer.
 
 ## File operations
 

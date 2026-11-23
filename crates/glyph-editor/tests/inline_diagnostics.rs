@@ -16,6 +16,7 @@ fn item(start: usize, severity: Severity, message: &str) -> Diagnostic {
         source: None,
         code: None,
         docs: None,
+        server: 0,
     }
 }
 

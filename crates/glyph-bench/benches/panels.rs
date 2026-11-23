@@ -65,6 +65,7 @@ fn diagnostics(count: usize, seed: usize) -> Vec<Diagnostic> {
                 source: Some("rustc".to_owned()),
                 code: Some("E0425".to_owned()),
                 docs: None,
+                server: 0,
             }
         })
         .collect()

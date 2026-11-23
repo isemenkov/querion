@@ -23,6 +23,7 @@ Pure: no threads, no I/O; the binary runs parses on workers.
 | `toml` | `tree-sitter-toml-ng` 0.7.0 | 14 | Glyph's own | Glyph's own |
 | `tsx` | `tree-sitter-typescript` 0.23.2 (`LANGUAGE_TSX`) | 14 | JavaScript's, its JSX query, TypeScript's, then Glyph's | as `typescript`, with the JSX parts |
 | `typescript` | `tree-sitter-typescript` 0.23.2 (`LANGUAGE_TYPESCRIPT`) | 14 | JavaScript's, TypeScript's, then Glyph's | Glyph's own |
+| `vue` | `tree-sitter-vue-next` 0.1.0 | 15 | Glyph's own | Glyph's own |
 
 - Runtime `tree-sitter` 0.27.2 loads ABI 13 to 15; a test loads every
   grammar and compiles its queries, so a refused ABI fails `make ci`,
@@ -94,6 +95,27 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   query and a Glyph part with the SCSS keywords, mixins, functions and
   placeholders; both CSS parts are written again for custom properties
   (`--gap` as `variable`), which the crate's lists before `property`.
+- Change [122](../plans/changes/122-vue.md) added `vue`, from
+  `tree-sitter-vue-next` (a 2026 fork of tree-sitter-grammars'
+  `tree-sitter-vue`, which publishes no crate). It parsed 1171 of 1173
+  `.vue` files of a Vue 2.6 project without an error (one malformed
+  attribute, one file's last line). Its node names are HTML's
+  (`element`, `start_tag`, `attribute`, `script_element`,
+  `style_element`) plus `template_element`, `interpolation` and
+  `directive_attribute` (`directive_name` for `v-if`, `directive_value`
+  for `class` in `:class`, `click` in `@click` and `footer` in
+  `#footer`, `directive_modifier` for `.prevent`). Glyph's highlight
+  query colors tags and attributes as HTML's does, directive names,
+  arguments and modifiers as `attribute`, `:`, `@`, `#`, `.`, `{{` and
+  `}}` as `punctuation.special`, and plain attribute values only as
+  `string`: a directive's value is injected code. Its own upstream
+  queries are nvim-treesitter's (inheriting `html_tags`, Lua
+  predicates) and are not used. Text objects add templates and
+  directive attributes (key and value); the outline lists the top
+  `<template>`, `<script>` and `<style>` with the injected code's
+  symbols inside; indentation indents `<template>` content but keeps
+  `<script>` and `<style>` content flush left, as single-file
+  components are written.
 - Grammars as `.so` files at run time, user query files and shebang or
   modeline detection are deferred (change 032's deferral table).
 
@@ -172,7 +194,19 @@ language inside another parses as a layer of its own.
   one or `module` plain (`text/x-template`); `<style>` as `css`,
   `lang="scss"` as `scss`; `style="…"` attributes as `scss`, since
   the CSS grammar has no declarations outside a block and SCSS's
-  accepts them.
+  accepts them. Since change [122](../plans/changes/122-vue.md) `vue`:
+  `<script>` as `javascript` whatever its `type`
+  (`text/ecmascript-6` in Vue 2 projects), `lang="ts"` / `typescript`
+  as `typescript`, `lang="tsx"` as `tsx`, `lang="jsx"` stays
+  `javascript` (which parses JSX); `<style>` as `css`, `lang="scss"` as
+  `scss`, any other `lang` (`less`, `stylus`, `sass`) plain;
+  interpolations `{{ … }}` and every directive's value (`v-if`,
+  `v-for`, `:prop`, `@event`, `v-slot`, `#slot`) as `typescript`, each
+  its own layer, which reads every JavaScript expression too (a query
+  cannot see the script's `lang` from inside the template, and
+  `v-for`'s `item in items` and `v-slot`'s `{ close }` parse as
+  expressions); `style="…"` as `scss`; `<template lang="pug">` content
+  stays plain.
 - A language name resolves through `LanguageNames`: the language
   table's names, then its file types, a later language first, then a
   grammar's own name (`Editor::language_names`, rebuilt with the
@@ -640,7 +674,9 @@ after the parse, nearly all of it the query cursor's walk of the tree
   strikethrough per highlight name: change 149's deferral table.
 - Code blocks of injected layers, layers moved lazily by an edit,
   tree-sitter-php's slow reparse of HTML-heavy files, JSDoc, regex,
-  SQL and template injections: change 121's deferral table.
+  SQL and template injections: change 121's deferral table. Less,
+  Stylus, indented Sass and Pug in `.vue` files: change 122's deferral
+  table.
 
 ## Settled questions
 

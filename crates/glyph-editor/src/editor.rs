@@ -699,7 +699,7 @@ impl Editor {
             .and_then(|language| Grammar::from_name(&language.grammar));
         let name = language.as_ref().map(|language| language.name.clone());
         let server = language
-            .filter(|language| language.language_server.is_some())
+            .filter(|language| !language.language_servers.is_empty())
             .filter(|_| doc.whole_file_features())
             .zip(doc.path().map(Path::to_path_buf));
         let wanted = server
@@ -1005,6 +1005,29 @@ impl Editor {
         self.diagnostics_serial = stamp;
         self.sync_diagnostic_blocks();
         Ok(())
+    }
+
+    /// Replaces the diagnostics one of the document's servers gave, as
+    /// `set_diagnostics` does, keeping the other servers' ones.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownDocument`.
+    pub fn set_server_diagnostics(
+        &mut self,
+        document: DocumentId,
+        server: usize,
+        items: Vec<Diagnostic>,
+    ) -> Result<(), EditorError> {
+        let doc = self.document_mut(document)?;
+        let mut kept: Vec<Diagnostic> = doc
+            .diagnostics
+            .iter()
+            .filter(|item| item.server != server)
+            .cloned()
+            .collect();
+        kept.extend(items.into_iter().map(|item| Diagnostic { server, ..item }));
+        self.set_diagnostics(document, kept)
     }
 
     /// The most severe diagnostic under the focused view's primary

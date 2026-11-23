@@ -246,7 +246,7 @@ fn impl_name(node: Node<'_>, text: &Rope) -> String {
 fn detail(node: Node<'_>, name: Node<'_>, text: &Rope) -> Option<String> {
     let raw = match node.kind() {
         "impl_item" | "macro_definition" | "table" | "table_array_element" => return None,
-        "element" | "script_element" | "style_element" => {
+        "element" | "template_element" | "script_element" | "style_element" => {
             let tag = node
                 .named_child(0)
                 .filter(|tag| tag.kind() == "start_tag")?;
@@ -666,6 +666,33 @@ when = 1979-05-27
                 "  12 area | (w, h)",
                 "  13 label | = \"size\"",
                 "2 script | script type=\"text/x-template\"",
+            ]
+        );
+        assert_eq!(
+            outline(Grammar::Vue, crate::fixtures::VUE_OPTIONS),
+            [
+                "2 template",
+                "2 script | script type=\"text/ecmascript-6\"",
+                "  6 total | ()",
+                "  6 drop | (index)",
+                "2 style | style lang=\"scss\" scoped",
+                "  5 .cart",
+                "    5 &.empty",
+            ]
+        );
+        assert_eq!(
+            outline(Grammar::Vue, crate::fixtures::VUE_SETUP),
+            [
+                "2 script | script setup lang=\"ts\"",
+                "  11 Props",
+                "    7 label | : string",
+                "  13 props | = defineProps<Props>()",
+                "  13 count | = ref<number>(0)",
+                "  13 doubled | = computed(() => count.value * 2)",
+                "  12 bump | (step: number): void",
+                "2 template",
+                "2 style",
+                "  5 button",
             ]
         );
         assert_eq!(

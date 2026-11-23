@@ -594,6 +594,7 @@ fn other_views_marks_and_diagnostics_follow_an_edit() {
                 source: None,
                 code: None,
                 docs: None,
+                server: 0,
             }],
         )
         .ok();

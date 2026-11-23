@@ -7,7 +7,8 @@ mod uri;
 pub use client::{
     Client, CodeActionFeature, CompletionFeature, CompletionTrigger, Event, Features, Goto, Init,
     Level, Markup, PositionEncoding, Prepared, RenameFeature, RequestId, SignatureFeature,
-    SignatureTrigger, Sync, TextChange, text_document_capabilities, workspace_capabilities,
+    SignatureTrigger, Sync, TSSERVER_REQUEST, TextChange, text_document_capabilities,
+    workspace_capabilities,
 };
 pub use file_ops::{FileFilter, FileKind, FileOperations, any_matches};
 pub use framer::{FrameError, Framer, MAX_BODY, frame};

@@ -1292,6 +1292,25 @@ mod tests {
             object(Grammar::Html, "<a href=\"^x\">y</a>\n", Value, false),
             Some("<a href=[\"x\"]>y</a>\n".to_owned())
         );
+        let component = "<template>\n  <a :href=\"lin^k\" @click=\"go\">x</a>\n</template>\n<script>\nexport default { methods: { go() { re^turn 1 } } }\n</script>\n";
+        assert_eq!(
+            object(
+                Grammar::Vue,
+                &component.replacen("re^turn", "return", 1),
+                Value,
+                false
+            ),
+            Some("<template>\n  <a :href=[\"link\"] @click=\"go\">x</a>\n</template>\n<script>\nexport default { methods: { go() { return 1 } } }\n</script>\n".to_owned())
+        );
+        assert_eq!(
+            object(
+                Grammar::Vue,
+                &component.replacen("lin^k", "link", 1),
+                Function,
+                false
+            ),
+            Some("<template>\n  <a :href=\"link\" @click=\"go\">x</a>\n</template>\n<script>\nexport default { methods: { go() { [return 1] } } }\n</script>\n".to_owned())
+        );
         let page = "<p>\n<?php function g() { re^turn 1; } ?>\n</p>\n";
         assert_eq!(
             object(Grammar::Php, page, Function, false),

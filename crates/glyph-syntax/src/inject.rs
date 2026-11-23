@@ -997,6 +997,33 @@ mod tests {
     }
 
     #[test]
+    fn vue_blocks_and_template_expressions_are_injected() {
+        use crate::fixtures::{VUE_OPTIONS, VUE_SETUP};
+        let tree = parsed(Grammar::Vue, &Rope::from_str(VUE_OPTIONS), None);
+        let mut expected = vec![Grammar::Typescript; 9];
+        expected.extend([Grammar::Javascript, Grammar::Scss]);
+        assert_eq!(tree.injected(), expected);
+        let tree = parsed(Grammar::Vue, &Rope::from_str(VUE_SETUP), None);
+        let mut expected = vec![Grammar::Typescript; 4];
+        expected.push(Grammar::Css);
+        assert_eq!(tree.injected(), expected);
+        let other = |lang: &str| {
+            let source = format!("<style lang=\"{lang}\">\na {{ b: c; }}\n</style>\n");
+            parsed(Grammar::Vue, &Rope::from_str(&source), None).injected()
+        };
+        assert_eq!(other("less"), []);
+        assert_eq!(other("stylus"), []);
+        assert_eq!(other("css"), [Grammar::Css]);
+        let script = |attributes: &str| {
+            let source = format!("<script {attributes}>\nlet a = 1\n</script>\n");
+            parsed(Grammar::Vue, &Rope::from_str(&source), None).injected()
+        };
+        assert_eq!(script("lang=\"tsx\""), [Grammar::Tsx]);
+        assert_eq!(script("lang=\"jsx\""), [Grammar::Javascript]);
+        assert_eq!(script("setup lang=\"ts\""), [Grammar::Typescript]);
+    }
+
+    #[test]
     fn php_html_pieces_are_one_html_layer_holding_its_script() {
         let text = Rope::from_str(PHP_PAGE);
         let tree = parsed(Grammar::Php, &text, None);

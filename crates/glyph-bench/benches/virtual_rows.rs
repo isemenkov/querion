@@ -226,6 +226,7 @@ fn diagnostics_rows(bencher: Bencher) {
                 source: Some("rustc".to_owned()),
                 code: Some("unused_variables".to_owned()),
                 docs: None,
+                server: 0,
             }
         })
         .collect();

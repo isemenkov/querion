@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::thread;
@@ -241,6 +242,7 @@ done
             source: Some("fake".to_owned()),
             code: None,
             docs: None,
+            server: 0,
         }]
     );
     fixture.until("didOpen", |f| f.file("received").contains("didOpen"));
@@ -905,7 +907,7 @@ impl Fixture {
         self.ready()
             && self.editor.document(doc).is_ok()
             && self.server().features.definition
-            && self.lsp.documents.get(&doc).is_some_and(|d| d.open)
+            && self.lsp.documents.get(&doc).is_some_and(Doc::open)
     }
 
     fn uri(&self, name: &str) -> String {
@@ -1233,7 +1235,7 @@ fn rust_analyzer_goes_to_a_definition_renames_and_formats() {
     fixture.until_within(Duration::from_secs(60), "the server", |f| {
         f.ready()
             && f.server().features.definition
-            && f.lsp.documents.get(&doc).is_some_and(|d| d.open)
+            && f.lsp.documents.get(&doc).is_some_and(Doc::open)
     });
     let call = text.find("helper").unwrap_or_default() + 1;
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -1255,7 +1257,7 @@ fn rust_analyzer_goes_to_a_definition_renames_and_formats() {
     );
     let lib_doc = fixture.editor.focused_view().document();
     fixture.until_within(Duration::from_secs(30), "lib.rs synced", |f| {
-        f.lsp.documents.get(&lib_doc).is_some_and(|d| d.open)
+        f.lsp.documents.get(&lib_doc).is_some_and(Doc::open)
     });
     fixture.run("rename_symbol");
     fixture.until_within(Duration::from_secs(30), "the prompt", |f| {
@@ -1361,7 +1363,7 @@ done
     fs::write(fixture.dir.path().join("a.rs"), "").unwrap_or_else(|e| panic!("{e}"));
     fixture.open("a.rs", "");
     fixture.until("the server", |f| {
-        f.ready() && f.lsp.documents.get(&lib).is_some_and(|d| d.open)
+        f.ready() && f.lsp.documents.get(&lib).is_some_and(Doc::open)
     });
     fixture
         .editor
@@ -1432,7 +1434,7 @@ while recv; do :; done
     let mut fixture = Fixture::file_operations("lsp-file-ops-late", rest);
     let doc = fixture.open("a.rs", "");
     fixture.until("the server", |f| {
-        f.ready() && f.lsp.documents.get(&doc).is_some_and(|d| d.open)
+        f.ready() && f.lsp.documents.get(&doc).is_some_and(Doc::open)
     });
     fixture
         .editor
@@ -1626,8 +1628,8 @@ done
     let one = fixture.file("received-one");
     assert_eq!(one.matches("didOpen").count(), 2, "{one}");
     assert_eq!(one.matches("didClose").count(), 1, "{one}");
-    assert!(fixture.lsp.documents.get(&js).is_some_and(|doc| doc.open));
-    assert!(fixture.lsp.documents.get(&ts).is_some_and(|doc| doc.open));
+    assert!(fixture.lsp.documents.get(&js).is_some_and(Doc::open));
+    assert!(fixture.lsp.documents.get(&ts).is_some_and(Doc::open));
 
     let joined = script_languages(&command, &args("two"), &args("two"));
     let restarted = fixture
@@ -1645,11 +1647,10 @@ done
 #[test]
 fn a_server_key_ignores_the_order_of_option_keys() {
     let config = |options: &str| LanguageServer {
-        command: "s".to_owned(),
-        args: vec!["--stdio".to_owned()],
         initialization_options: Some(
             serde_json::from_str(options).unwrap_or_else(|e| panic!("{e}")),
         ),
+        ..LanguageServer::new("s".to_owned(), vec!["--stdio".to_owned()])
     };
     let key = |options: &str| ServerKey::new(&config(options), PathBuf::from("/p"), false);
     assert_eq!(
@@ -1799,4 +1800,315 @@ done
         "{received}"
     );
     assert!(fixture.editor.document(doc).is_ok());
+}
+
+/// A script server in `dir` answering `initialize` with `capabilities`,
+/// then running `rest` with `id_of` and `answer`; its command.
+fn script_server(dir: &Path, name: &str, capabilities: &str, rest: &str) -> String {
+    let caps = r#"{"positionEncoding":"utf-16","textDocumentSync":2}"#;
+    let prelude = PRELUDE.replace(caps, capabilities);
+    let script = dir.join(name);
+    fs::write(&script, format!("{prelude}{ID}{rest}")).unwrap_or_else(|e| panic!("{e}"));
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    script.display().to_string()
+}
+
+impl Fixture {
+    /// An editor whose `rust` language runs one server per entry of
+    /// `servers`, a command and the rest of its table; each gets the
+    /// starts file and its name as arguments.
+    fn with_servers(dir: TestDir, servers: &[(&str, &str, &str)]) -> Self {
+        let starts = dir.path().join("starts").display().to_string();
+        let mut source = "[[language]]\nname = \"rust\"\ngrammar = \"rust\"\nfile-types = [\"rs\"]\nroots = [\"Cargo.toml\"]\n".to_owned();
+        for (command, name, more) in servers {
+            let _ = writeln!(
+                source,
+                "[[language.language-server]]\ncommand = {command:?}\nargs = [{starts:?}, {name:?}]\n{more}"
+            );
+        }
+        let user = Languages::parse(&source, Path::new("languages.toml"), &["rust"])
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        let mut editor = Editor::with_builtin_commands();
+        editor.set_languages(Languages::builtin().merged(&user));
+        editor.set_directories(dir.path().to_path_buf(), dir.path().to_path_buf());
+        let workers = Workers::new(2, Arc::new(|| {})).unwrap_or_else(|e| panic!("{e}"));
+        Self {
+            dir,
+            editor,
+            workers,
+            lsp: Lsp::new(Groups::default()),
+            others: Vec::new(),
+        }
+    }
+
+    fn all_ready(&self, count: usize) -> bool {
+        self.lsp.servers.len() == count
+            && self
+                .lsp
+                .servers
+                .values()
+                .all(|server| matches!(server.state, State::Running { ready: Some(_), .. }))
+    }
+
+    fn messages(&self, doc: DocumentId) -> Vec<String> {
+        self.editor.document(doc).map_or_default(|d| {
+            d.diagnostics()
+                .iter()
+                .map(|item| item.message.clone())
+                .collect()
+        })
+    }
+}
+
+/// Publishes one diagnostic saying `$1`-less text for the opened URI.
+const PUBLISH: &str = r#"
+publish() {
+  uri=$(printf '%s' "$body" | sed 's/.*"uri":"\([^"]*\)".*/\1/')
+  send '{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"'"$uri"'","diagnostics":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"message":"'"$1"'"}]}}'
+}
+"#;
+
+#[test]
+fn several_servers_merge_lists_take_the_first_answer_and_survive_a_crash() {
+    let dir = TestDir::new("lsp-several");
+    let first = script_server(
+        dir.path(),
+        "a.sh",
+        r#"{"textDocumentSync":2,"hoverProvider":true,"completionProvider":{"resolveProvider":true}}"#,
+        &format!(
+            "{PUBLISH}{}",
+            r#"
+dir=$(dirname "$0")
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received-$2"
+  id_of
+  case "$body" in
+    *didOpen*) [ "$(wc -l < "$1")" -le 2 ] && publish "a says" ;;
+    *'"textDocument/completion"'*) answer '{"isIncomplete":false,"items":[{"label":"zeta"}]}' ;;
+    *'"textDocument/hover"'*) exit 1 ;;
+  esac
+done
+"#
+        ),
+    );
+    let second = script_server(
+        dir.path(),
+        "b.sh",
+        r#"{"textDocumentSync":2,"hoverProvider":true,"completionProvider":{"resolveProvider":true}}"#,
+        &format!(
+            "{PUBLISH}{}",
+            r#"
+dir=$(dirname "$0")
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received-$2"
+  id_of
+  case "$body" in
+    *didOpen*) publish "b says" ;;
+    *'"textDocument/completion"'*) answer '{"isIncomplete":true,"items":[{"label":"beta","data":1}]}' ;;
+    *'"completionItem/resolve"'*) answer '{"label":"beta","documentation":"from b"}' ;;
+    *'"textDocument/hover"'*) answer '{"contents":"b hovers"}' ;;
+  esac
+done
+"#
+        ),
+    );
+    let mut fixture = Fixture::with_servers(dir, &[(&first, "a", ""), (&second, "b", "")]);
+    let doc = fixture.open("a.rs", "ab \n");
+    fixture.until("both diagnostics", |f| f.messages(doc).len() == 2);
+    let mut messages = fixture.messages(doc);
+    messages.sort();
+    assert_eq!(messages, ["a says", "b says"]);
+    let servers: Vec<usize> = fixture
+        .editor
+        .document(doc)
+        .map_or_default(|d| d.diagnostics().iter().map(|item| item.server).collect());
+    assert!(servers.contains(&0) && servers.contains(&1), "{servers:?}");
+    assert_eq!(fixture.starts(), 2);
+
+    fixture.editor.set_mode(glyph_editor::Mode::Insert);
+    fixture.at(3);
+    fixture.run("completion");
+    fixture.until("the menu", |f| f.menu_labels().len() == 2);
+    assert_eq!(fixture.menu_labels(), ["beta", "zeta"]);
+    fixture.editor.tick(Instant::now() + Duration::from_secs(1));
+    fixture.requests();
+    fixture.until("the documentation", |f| {
+        f.editor
+            .popups()
+            .menu()
+            .is_some_and(|menu| menu.doc().is_some())
+    });
+    assert!(
+        fixture
+            .file("received-b")
+            .contains("completionItem/resolve")
+    );
+    assert!(
+        !fixture
+            .file("received-a")
+            .contains("completionItem/resolve")
+    );
+    fixture.editor.set_mode(glyph_editor::Mode::Normal);
+
+    fixture.at(1);
+    fixture.run("hover");
+    fixture.until("the hover", |f| f.editor.popups().hover().is_some());
+    let shown = fixture
+        .editor
+        .popups()
+        .hover()
+        .map(|hover| hover.markup().rows(40)[0].text.clone());
+    assert_eq!(shown.as_deref(), Some("b hovers"));
+    fixture.until("a's diagnostics gone", |f| f.messages(doc) == ["b says"]);
+    fixture.until("a's crash", Fixture::waiting);
+    let due = fixture
+        .lsp
+        .deadline()
+        .unwrap_or_else(|| panic!("no deadline"));
+    fixture.lsp.tick(&mut fixture.editor, &fixture.workers, due);
+    fixture.until("a again", |f| {
+        f.all_ready(2) && f.file("received-a").matches("didOpen").count() == 2
+    });
+    assert_eq!(fixture.starts(), 3);
+    assert_eq!(fixture.messages(doc), ["b says"]);
+}
+
+#[test]
+fn an_entry_limited_to_some_features_is_not_asked_the_others() {
+    let dir = TestDir::new("lsp-limits");
+    let rest = &format!(
+        "{PUBLISH}{}",
+        r#"
+dir=$(dirname "$0")
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received-$2"
+  id_of
+  case "$body" in
+    *didOpen*) publish "$2 says" ;;
+    *'"textDocument/hover"'*) answer '{"contents":"'"$2"' hovers"}' ;;
+  esac
+done
+"#
+    );
+    let caps = r#"{"textDocumentSync":2,"hoverProvider":true}"#;
+    let first = script_server(dir.path(), "a.sh", caps, rest);
+    let second = script_server(dir.path(), "b.sh", caps, rest);
+    let mut fixture = Fixture::with_servers(
+        dir,
+        &[
+            (&first, "a", "except-features = [\"hover\"]"),
+            (&second, "b", "features = [\"hover\"]"),
+        ],
+    );
+    let doc = fixture.open("a.rs", "ab \n");
+    fixture.until("both open", |f| {
+        f.all_ready(2) && f.file("received-b").contains("didOpen")
+    });
+    fixture.until("a's diagnostics", |f| f.messages(doc) == ["a says"]);
+    fixture.at(1);
+    fixture.run("hover");
+    fixture.until("the hover", |f| f.editor.popups().hover().is_some());
+    let shown = fixture
+        .editor
+        .popups()
+        .hover()
+        .map(|hover| hover.markup().rows(40)[0].text.clone());
+    assert_eq!(shown.as_deref(), Some("b hovers"));
+    assert!(!fixture.file("received-a").contains("textDocument/hover"));
+    assert_eq!(fixture.messages(doc), ["a says"]);
+
+    fixture.editor.set_mode(glyph_editor::Mode::Insert);
+    fixture.typed("x");
+    fixture.until("both changes", |f| {
+        f.file("received-a").contains("didChange") && f.file("received-b").contains("didChange")
+    });
+    let change = |name: &str| {
+        fixture
+            .file(name)
+            .lines()
+            .find(|line| line.contains("didChange"))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let ranged = [change("received-a"), change("received-b")]
+        .iter()
+        .filter(|line| line.contains(r#""range""#))
+        .count();
+    assert_eq!(
+        ranged,
+        1,
+        "{} {}",
+        change("received-a"),
+        change("received-b")
+    );
+    assert!(
+        change("received-a").contains(r#""text":"axb \n""#)
+            || change("received-b").contains(r#""text":"axb \n""#)
+    );
+}
+
+/// Volar 3: on open it asks for the project of the file, and writes the
+/// answers it gets.
+const VOLAR: &str = r#"
+dir=$(dirname "$0")
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received-$2"
+  case "$body" in
+    *didOpen*) send '{"jsonrpc":"2.0","method":"tsserver/request","params":[[1,"_vue:projectInfo",{"file":"/w/App.vue","needFileNameList":false}]]}' ;;
+  esac
+done
+"#;
+
+#[test]
+fn volar_requests_go_to_the_typescript_server_and_answers_come_back() {
+    let dir = TestDir::new("lsp-hybrid");
+    let volar = script_server(dir.path(), "volar.sh", r#"{"textDocumentSync":2}"#, VOLAR);
+    let ts = script_server(
+        dir.path(),
+        "ts.sh",
+        r#"{"textDocumentSync":2,"executeCommandProvider":{"commands":["typescript.tsserverRequest"]}}"#,
+        r#"
+dir=$(dirname "$0")
+sleep 0.3
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received-$2"
+  id_of
+  case "$body" in
+    *'"workspace/executeCommand"'*) answer '{"seq":0,"type":"response","command":"_vue:projectInfo","request_seq":4,"success":true,"body":{"configFileName":"/w/tsconfig.json"}}' ;;
+  esac
+done
+"#,
+    );
+    let mut fixture = Fixture::with_servers(dir, &[(&volar, "volar", ""), (&ts, "ts", "")]);
+    fixture.open("App.rs", "<template/>\n");
+    fixture.until("the answer", |f| {
+        f.file("received-volar").contains("tsserver/response")
+    });
+    let ts = fixture.file("received-ts");
+    assert!(
+        ts.contains(r#""arguments":["_vue:projectInfo",{"file":"/w/App.vue","needFileNameList":false},{"isAsync":true,"lowPriority":true}]"#),
+        "{ts}"
+    );
+    let volar = fixture.file("received-volar");
+    assert!(
+        volar.contains(r#""params":[[1,{"configFileName":"/w/tsconfig.json"}]]"#),
+        "{volar}"
+    );
+}
+
+#[test]
+fn volar_without_a_typescript_server_gets_null_at_once() {
+    let dir = TestDir::new("lsp-hybrid-alone");
+    let volar = script_server(dir.path(), "volar.sh", r#"{"textDocumentSync":2}"#, VOLAR);
+    let mut fixture = Fixture::with_servers(dir, &[(&volar, "volar", "")]);
+    fixture.open("App.rs", "<template/>\n");
+    fixture.until("the answer", |f| {
+        f.file("received-volar").contains("tsserver/response")
+    });
+    assert!(
+        fixture
+            .file("received-volar")
+            .contains(r#""params":[[1,null]]"#)
+    );
 }

@@ -25,6 +25,7 @@ log.workspace = true
 png.workspace = true
 rustix.workspace = true
 serde.workspace = true
+semver.workspace = true
 serde_json.workspace = true
 smol.workspace = true
 trash.workspace = true

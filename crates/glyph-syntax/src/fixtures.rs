@@ -11,9 +11,11 @@ pub(crate) const PYTHON: &str = include_str!("../tests/fixtures/python/sample.py
 pub(crate) const SCSS: &str = include_str!("../tests/fixtures/scss/sample.scss");
 pub(crate) const TSX: &str = include_str!("../tests/fixtures/tsx/sample.tsx");
 pub(crate) const TYPESCRIPT: &str = include_str!("../tests/fixtures/typescript/sample.ts");
+pub(crate) const VUE_OPTIONS: &str = include_str!("../tests/fixtures/vue/options.vue");
+pub(crate) const VUE_SETUP: &str = include_str!("../tests/fixtures/vue/setup.vue");
 
 /// The fixture of each grammar that has one.
-pub(crate) const SAMPLES: [(Grammar, &str); 11] = [
+pub(crate) const SAMPLES: [(Grammar, &str); 13] = [
     (Grammar::Css, CSS),
     (Grammar::Go, GO),
     (Grammar::Html, HTML),
@@ -25,6 +27,8 @@ pub(crate) const SAMPLES: [(Grammar, &str); 11] = [
     (Grammar::Scss, SCSS),
     (Grammar::Tsx, TSX),
     (Grammar::Typescript, TYPESCRIPT),
+    (Grammar::Vue, VUE_OPTIONS),
+    (Grammar::Vue, VUE_SETUP),
 ];
 
 /// The byte of the `nth` occurrence of `needle` in `source` that is not

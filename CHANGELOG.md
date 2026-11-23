@@ -4,6 +4,30 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.23] - 2026-11-23 (untagged)
+
+### Added
+
+- Vue: `.vue` files are highlighted in every block, with the template's
+  `{{ … }}` and directive values (`v-if`, `v-for`, `:prop`, `@event`,
+  `#slot`) as TypeScript, `<script>` as JavaScript or (`lang="ts"`,
+  `"tsx"`) TypeScript, and `<style>` as CSS or (`lang="scss"`) SCSS;
+  text objects, outline and indentation follow the blocks. Projects with
+  Vue 2.7 or 3 get Volar (`vue-language-server`) together with
+  `typescript-language-server`, which reads `.vue` files through
+  `@vue/typescript-plugin` and is the same process as the project's
+  JavaScript and TypeScript files; Volar's TypeScript requests are
+  passed to it. Projects with an older Vue get Vetur's `vls`.
+- Several language servers per language: `[[language.language-server]]`
+  lists them in priority order (the single table still works).
+  Diagnostics, completion and code actions come from all of them;
+  hover, signature help, go to, references, rename and symbols from
+  the first that has an answer; formatting from the first that formats.
+  An entry takes `features` or `except-features` to limit what it is
+  used for, and `when-package` / `unless-package` to run only where an
+  npm package is, or is not, installed in a matching version (such as
+  `vue = "<2.7"`). `:lsp-restart` restarts all of a file's servers.
+
 ## [0.11.22] - 2026-11-23 (untagged)
 
 ### Added

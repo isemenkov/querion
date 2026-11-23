@@ -427,9 +427,10 @@ args = ["--stdio"]                         # default empty
 provideFormatter = false
 ```
 
-- Grammars: `go`, `javascript` (parses JSX too), `json`, `lua`, `php`
-  (HTML around `<?php` as plain text), `python`, `rust`, `toml`, `tsx`,
-  `typescript` ([syntax.md](syntax.md#grammars)).
+- Grammars: `css`, `go`, `html`, `javascript` (parses JSX too),
+  `json`, `lua`, `php` (HTML around `<?php` as plain text), `python`,
+  `rust`, `scss`, `toml`, `tsx`, `typescript`, `vue`
+  ([syntax.md](syntax.md#grammars)).
 - Built in (`crates/glyph-config/src/default_languages.toml`), names
   being the LSP `languageId`s Glyph sends; the servers are installed by
   the user, Glyph ships none:
@@ -450,9 +451,20 @@ provideFormatter = false
   | `toml` | `toml` | `toml`, `Cargo.lock` | | |
   | `typescript` | `typescript` | `ts`, `mts`, `cts` | `package.json`, `tsconfig.json` | as `javascript` |
   | `typescriptreact` | `tsx` | `tsx` | as `typescript` | as `javascript` |
+  | `vue` | `vue` | `vue` | `package.json`, `vue.config.js`, `vite.config.js`, `vite.config.ts` | Vue before 2.7: `vls --stdio`; else `vue-language-server --stdio` and `typescript-language-server --stdio` |
 
   The four JavaScript and TypeScript languages of one root share one
   `typescript-language-server` ([lsp.md](lsp.md#servers-in-the-binary)).
+  Since change [122](../plans/changes/122-vue.md) it is started with the
+  `@vue/typescript-plugin` plugin (`initialization-options.plugins`,
+  location `/usr/lib/node_modules/@vue/language-server`, npm's global
+  prefix on Arch), so `.vue` files share it too. A project whose
+  installed `vue` is older than 2.7 gets Vetur's `vls` (npm `vls`), with
+  the settings it needs at start; Volar 3 (`@vue/language-server`) gives
+  `any` and false errors for Vue 2.6 templates. Others get Volar, whose
+  TypeScript work the TypeScript server does
+  ([lsp.md](lsp.md#several-servers-per-document)): `npm i -g
+  @vue/language-server` (it brings the plugin) or `npm i -g vls`.
   Arch packages: `gopls`, `pyright`, `lua-language-server`,
   `typescript-language-server` with `typescript`,
   `vscode-html-languageserver`, `vscode-css-languageserver` (change
@@ -481,7 +493,9 @@ provideFormatter = false
   A user entry with a built-in `name` replaces it in place, whole: a
   `rust` entry without `[language.language-server]` turns the server
   off (so the example repeats the built-in keys); a new name comes
-  after the built-in ones.
+  after the built-in ones. A user `vue` entry with another plugin
+  location repeats the three servers and the JavaScript and TypeScript
+  entries, so all four keep sharing one process.
 - A file's language is the last entry naming its file name, else the
   last one with a matching extension (case-sensitive; a dot file such
   as `.rs` has no extension).
@@ -489,7 +503,8 @@ provideFormatter = false
   `roots` default to empty. Every unknown grammar, repeated `name` and
   empty server `command` is reported with its line (`py: no built-in
   grammar "cobol", use one of css, go, html, javascript, json, lua,
-  php, python, rust, scss, toml, tsx, typescript`), a syntax error or unknown key alone.
+  php, python, rust, scss, toml, tsx, typescript, vue`), a syntax error
+  or unknown key alone.
 - `glyph-config` takes the list of grammar names from the caller and
   knows no grammar; the binary passes `glyph_syntax::GRAMMARS`.
 - Since change [034](../plans/changes/034-lsp-foundation.md):
@@ -499,6 +514,50 @@ provideFormatter = false
   to JSON converter); a TOML date or time in it has no JSON form and is
   an error at the table's line (`a date or time cannot be sent to a
   language server`). How servers run: [lsp.md](lsp.md).
+- Since change [122](../plans/changes/122-vue.md) a language may list
+  several servers as `[[language.language-server]]`, in priority order;
+  the single table stays valid and is a list of one. Each entry takes
+  three more keys:
+
+  ```toml
+  [[language.language-server]]
+  command = "vls"
+  args = ["--stdio"]
+  when-package = { vue = "<2.7" }      # only where vue < 2.7 is installed
+
+  [[language.language-server]]
+  command = "vue-language-server"
+  args = ["--stdio"]
+  unless-package = { vue = "<2.7" }    # not where vue < 2.7 is installed
+
+  [[language.language-server]]
+  command = "typescript-language-server"
+  args = ["--stdio"]
+  except-features = ["diagnostics"]    # or features = ["hover", …]
+  ```
+
+  `features` / `except-features` name what the entry is used for, or
+  not, from `diagnostics`, `completion`, `hover`, `signature-help`,
+  `goto-definition`, `goto-declaration`, `goto-type-definition`,
+  `goto-implementation`, `references`, `rename`, `code-action`,
+  `format`, `document-symbols`, `workspace-symbols`, `document-colors`;
+  another word is an error with its line (`language.language-server.features:
+  "lint" is not a feature, use one of …`), and an entry takes one of
+  the two keys (`a: x takes features or except-features, not both`).
+  `when-package` / `unless-package` map npm package names to version
+  requirements (Cargo's syntax, read by `semver`; a bad one is `a:
+  "two" is not a version requirement of vue: …` at its line). The
+  version is the one installed for the file: the nearest
+  `node_modules/<name>/package.json` from the file's directory up to
+  the project root, else the lowest version the nearest `package.json`
+  naming it as a dependency allows (`^2.6.12` is 2.6.12); a pre-release
+  counts as its release. An entry with `when-package` runs only where
+  every named package is found and matches; one with `unless-package`
+  does not run where a named package is found and matches. The
+  versions are read on a worker when the document gets its servers;
+  Glyph runs no command of the project to learn them. An entry naming
+  the same command, args and options as an earlier one of the language
+  is left out.
 - Since change [040](../plans/changes/040-auto-pairs.md):
   `auto-pairs = false` turns pairing off for the language, a table of
   opening to closing character (`auto-pairs = { "(" = ")", "<" = ">" }`)

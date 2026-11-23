@@ -1925,3 +1925,81 @@ fn document_colors_come_as_eight_bit_channels() {
         }]
     );
 }
+
+/// Volar 3.3.14's first hybrid mode request, as captured.
+const VOLAR_REQUEST: &str = r#"{"jsonrpc":"2.0","method":"tsserver/request","params":[[1,"_vue:projectInfo",{"file":"/w/src/App.vue","needFileNameList":false}]]}"#;
+
+#[test]
+fn volar_requests_become_events_and_answers_go_back_wrapped() {
+    let mut volar = ready(&incremental());
+    let events = volar.receive(VOLAR_REQUEST.as_bytes());
+    assert_eq!(
+        events,
+        [Event::TsserverRequest {
+            id: RawJson("1".to_owned()),
+            command: "_vue:projectInfo".to_owned(),
+            args: RawJson(r#"{"file":"/w/src/App.vue","needFileNameList":false}"#.to_owned()),
+        }]
+    );
+    let bare = json!({"jsonrpc": "2.0", "method": "tsserver/request", "params": [2, "_vue:getComponentNames", ["/w/a.vue"]]});
+    assert_eq!(
+        receive(&mut volar, &bare),
+        [Event::TsserverRequest {
+            id: RawJson("2".to_owned()),
+            command: "_vue:getComponentNames".to_owned(),
+            args: RawJson(r#"["/w/a.vue"]"#.to_owned()),
+        }]
+    );
+    volar.tsserver_response(
+        &RawJson("1".to_owned()),
+        Some(&RawJson(
+            r#"{"configFileName":"/w/tsconfig.json"}"#.to_owned(),
+        )),
+    );
+    volar.tsserver_response(&RawJson("2".to_owned()), None);
+    assert_eq!(
+        sent(&mut volar),
+        [
+            json!({"jsonrpc": "2.0", "method": "tsserver/response", "params": [[1, {"configFileName": "/w/tsconfig.json"}]]}),
+            json!({"jsonrpc": "2.0", "method": "tsserver/response", "params": [[2, null]]}),
+        ]
+    );
+}
+
+#[test]
+fn typescript_runs_volar_requests_and_answers_with_the_body() {
+    let capabilities = json!({"textDocumentSync": 2, "executeCommandProvider": {"commands": ["typescript.tsserverRequest"]}});
+    let mut ts = ready(&capabilities);
+    let args = RawJson(r#"{"file":"/w/src/App.vue","needFileNameList":false}"#.to_owned());
+    let Some(id) = ts.tsserver_request("_vue:projectInfo", &args) else {
+        panic!("not sent");
+    };
+    let messages = sent(&mut ts);
+    assert_eq!(
+        messages[0]["params"],
+        json!({"command": "typescript.tsserverRequest", "arguments": ["_vue:projectInfo", {"file": "/w/src/App.vue", "needFileNameList": false}, {"isAsync": true, "lowPriority": true}]})
+    );
+    let answer = json!({"jsonrpc": "2.0", "id": messages[0]["id"], "result": {"seq": 0, "type": "response", "command": "_vue:projectInfo", "request_seq": 4, "success": true, "body": {"configFileName": "/w/jsconfig.json", "languageServiceDisabled": false}}});
+    assert_eq!(
+        receive(&mut ts, &answer),
+        [Event::TsserverAnswer {
+            id,
+            body: Some(RawJson(
+                r#"{"configFileName":"/w/jsconfig.json","languageServiceDisabled":false}"#
+                    .to_owned()
+            )),
+        }]
+    );
+    let failed = ts.tsserver_request("_vue:getComponentNames", &RawJson("[]".to_owned()));
+    let messages = sent(&mut ts);
+    let cancelled = json!({"jsonrpc": "2.0", "id": messages[0]["id"], "error": {"code": -32800, "message": "cancelled"}});
+    assert_eq!(
+        receive(&mut ts, &cancelled),
+        failed
+            .map(|id| Event::TsserverAnswer { id, body: None })
+            .into_iter()
+            .collect::<Vec<_>>()
+    );
+    let mut plain = ready(&incremental());
+    assert_eq!(plain.tsserver_request("_vue:projectInfo", &args), None);
+}

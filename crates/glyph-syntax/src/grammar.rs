@@ -19,9 +19,10 @@ pub enum Grammar {
     Toml,
     Tsx,
     Typescript,
+    Vue,
 }
 
-pub const GRAMMARS: [Grammar; 13] = [
+pub const GRAMMARS: [Grammar; 14] = [
     Grammar::Css,
     Grammar::Go,
     Grammar::Html,
@@ -35,6 +36,7 @@ pub const GRAMMARS: [Grammar; 13] = [
     Grammar::Toml,
     Grammar::Tsx,
     Grammar::Typescript,
+    Grammar::Vue,
 ];
 
 macro_rules! scm {
@@ -164,6 +166,11 @@ const TSX: Queries = Queries {
     ..TYPESCRIPT
 };
 
+const VUE: Queries = Queries {
+    injections: &[scm!("vue", "injections")],
+    ..queries!("vue")
+};
+
 /// What a query of a grammar is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum QueryKind {
@@ -196,6 +203,7 @@ impl Grammar {
             Self::Toml => "toml",
             Self::Tsx => "tsx",
             Self::Typescript => "typescript",
+            Self::Vue => "vue",
         }
     }
 
@@ -220,6 +228,7 @@ impl Grammar {
             Self::Toml => tree_sitter_toml_ng::LANGUAGE.into(),
             Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Self::Typescript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+            Self::Vue => tree_sitter_vue_next::LANGUAGE.into(),
         }
     }
 
@@ -237,7 +246,7 @@ impl Grammar {
             Self::Lua => &["--"],
             Self::Php => &["//", "#"],
             Self::Python | Self::Toml => &["#"],
-            Self::Css | Self::Html => &[],
+            Self::Css | Self::Html | Self::Vue => &[],
         }
     }
 
@@ -256,6 +265,7 @@ impl Grammar {
             Self::Toml => &TOML,
             Self::Tsx => &TSX,
             Self::Typescript => &TYPESCRIPT,
+            Self::Vue => &VUE,
         }
     }
 

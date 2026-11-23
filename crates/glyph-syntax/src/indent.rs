@@ -515,6 +515,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn vue_indents_its_template_and_keeps_blocks_flush() {
+        let vue = |marked| indent(Grammar::Vue, marked);
+        assert_eq!(vue("<template>|</template>\n"), at(0, true));
+        assert_eq!(
+            vue("<template>\n  <div>|</div>\n</template>\n"),
+            at(1, true)
+        );
+        assert_eq!(
+            vue("<script>\nexport default {|}\n</script>\n"),
+            at(1, true)
+        );
+        assert_eq!(
+            vue("<style lang=\"scss\">\n.a {|}\n</style>\n"),
+            at(1, true)
+        );
+        assert_eq!(vue("<script>|\nconst a = 1\n</script>\n"), None);
+    }
+
     fn line(grammar: Grammar, marked: &str) -> Option<LineIndent> {
         let byte = marked.find('|').unwrap_or_default();
         let source = marked.replacen('|', "", 1);

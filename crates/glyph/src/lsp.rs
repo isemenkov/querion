@@ -2,7 +2,10 @@
 //! every language with those settings, each driven by one async task on
 //! the workers that owns its `glyph_lsp::Client`. The UI
 //! thread sends ropes and change lists and gets typed events back; all
-//! JSON is encoded and decoded in the task.
+//! JSON is encoded and decoded in the task. A document may have several
+//! servers: diagnostics, completion and code actions are merged from all
+//! of them, other answers come from the first that has one, and Volar's
+//! TypeScript requests are forwarded to the document's TypeScript server.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
@@ -12,7 +15,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use glyph_config::{Color, Language, LanguageServer, Languages};
+use glyph_config::{Color, Language, LanguageServer, Languages, ServerFeature};
 use glyph_core::position::{Encoding, LineCol, clamped_char};
 use glyph_core::{ChangeSet, Edit, Rope, RopeSlice, diff};
 use glyph_editor::completion::{Source, TextEdit as ItemEdit};
@@ -34,6 +37,7 @@ use glyph_lsp::{
 };
 use log::{debug, info, log, warn};
 use rustix::process::{Pid, Signal, kill_process_group};
+use semver::Version;
 use smol::channel::{self, Receiver, Sender};
 use smol::future::{self, FutureExt};
 use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -284,6 +288,19 @@ enum Command {
     FileOps {
         done: Vec<FileOp>,
     },
+    /// A TypeScript server request of Volar's to run here, answered as
+    /// `Answer::Tsserver`.
+    Tsserver {
+        volar: ServerKey,
+        id: RawJson,
+        command: String,
+        args: RawJson,
+    },
+    /// The answer to Volar's request `id`.
+    TsserverResponse {
+        id: RawJson,
+        body: Option<RawJson>,
+    },
     Shutdown,
 }
 
@@ -362,6 +379,12 @@ pub(crate) enum Answer {
         op: u64,
         result: Result<Option<protocol::WorkspaceEdit>, String>,
     },
+    /// The TypeScript server's answer to Volar's request `id`.
+    Tsserver {
+        volar: ServerKey,
+        id: RawJson,
+        body: Option<RawJson>,
+    },
 }
 
 /// The servers asked about the renames of a file operation batch and the
@@ -407,6 +430,9 @@ pub(crate) enum LspDone {
         path: PathBuf,
         language: Language,
         root: PathBuf,
+        /// The installed versions of the packages its servers' conditions
+        /// name.
+        packages: BTreeMap<String, Option<Version>>,
     },
     Event {
         key: ServerKey,
@@ -468,15 +494,101 @@ struct Server {
 
 #[derive(Debug)]
 struct Doc {
-    key: ServerKey,
     uri: String,
     path: PathBuf,
     language: String,
+    root: PathBuf,
+    /// The installed versions of the packages its language's server
+    /// conditions name.
+    packages: BTreeMap<String, Option<Version>>,
+    /// Its servers in priority order.
+    servers: Vec<Attached>,
+    /// The encoding the editor gives its changes in, while synced.
+    encoding: Option<Encoding>,
+}
+
+/// One of a document's servers.
+#[derive(Debug)]
+struct Attached {
+    key: ServerKey,
+    /// The language's entry, with its feature limits.
+    config: LanguageServer,
     /// The version of the last `didOpen` or `didChange`.
     version: i32,
     /// The editor's version of the text the server has.
     editor_version: u64,
     open: bool,
+    /// Opened while the editor already kept changes for another server,
+    /// some of which it may have: the next change goes as the whole text.
+    whole_next: bool,
+}
+
+impl Doc {
+    fn attached(&self, key: &ServerKey) -> Option<(usize, &Attached)> {
+        self.servers
+            .iter()
+            .enumerate()
+            .find(|(_, attached)| &attached.key == key)
+    }
+
+    /// Whether a server has it open.
+    #[cfg(test)]
+    fn open(&self) -> bool {
+        self.servers.iter().any(|attached| attached.open)
+    }
+}
+
+/// Requests sent to several servers whose answers are combined: the
+/// first that has one, or all merged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Route {
+    Hover,
+    Signature,
+    Navigate,
+    PrepareRename,
+    Rename,
+    DocumentSymbols,
+    WorkspaceSymbols,
+    Colors(DocumentId),
+    Completion,
+    Actions,
+}
+
+impl Route {
+    const fn merged(self) -> bool {
+        matches!(self, Self::Completion | Self::Actions)
+    }
+}
+
+/// A request waiting for the answers of its servers, in priority order.
+#[derive(Debug)]
+struct Gather {
+    seq: u64,
+    document: DocumentId,
+    servers: Vec<ServerKey>,
+    answers: Vec<Option<(u64, Answer)>>,
+}
+
+/// The server each part of a merged list came from and its length, for
+/// passing an item back to it.
+type Parts = Vec<(ServerKey, usize)>;
+
+/// A Volar request waiting for, or sent to, a TypeScript server.
+#[derive(Debug)]
+struct Forward {
+    volar: ServerKey,
+    id: RawJson,
+    /// The command and arguments, until sent.
+    request: Option<(String, RawJson)>,
+    /// The TypeScript server it was sent to.
+    ts: Option<ServerKey>,
+}
+
+/// Where a Volar request can go.
+enum Pick {
+    Ready(ServerKey),
+    Later,
+    Nowhere,
 }
 
 /// Every server and the documents each one has.
@@ -491,6 +603,12 @@ pub(crate) struct Lsp {
     renames: Option<RenameWait>,
     /// Whether servers start told completion items may be snippets.
     snippets: bool,
+    gathers: BTreeMap<Route, Gather>,
+    /// The servers of the last completion list, for resolving its items.
+    completion_parts: Option<(u64, Parts)>,
+    /// The servers of the last code action list, for choosing one.
+    action_parts: Option<(u64, Parts)>,
+    forwards: Vec<Forward>,
 }
 
 impl Lsp {
@@ -522,57 +640,27 @@ impl Lsp {
                 document,
                 path,
                 language,
-            } => {
-                let job_path = path.clone();
-                let started = workers.blocking(
-                    move || {
-                        let root = find_root(&job_path, &language.roots);
-                        T::from(LspDone::Root {
-                            document,
-                            path: job_path,
-                            language: *language,
-                            root,
-                        })
-                    },
-                    move |message| {
-                        warn!(
-                            "cannot find the project root of {}: {message}",
-                            path.display()
-                        );
-                        T::from(LspDone::Ended {
-                            key: ServerKey {
-                                command: String::new(),
-                                args: Vec::new(),
-                                options: None,
-                                root: PathBuf::new(),
-                                snippets: false,
-                            },
-                            generation: 0,
-                            ended: Ended::NotStarted(message),
-                        })
-                    },
-                );
-                if let Err(message) = started {
-                    warn!("{message}");
-                }
-            }
+            } => find_servers(workers, document, path, *language),
             Request::DidChange {
                 document,
                 version,
                 changes,
                 text,
-            } => self.change(document, version, changes, text),
+            } => self.change(document, version, &changes, &text),
             Request::DidSave { document } => {
-                if let Some(doc) = self.documents.get(&document).filter(|doc| doc.open) {
-                    let uri = doc.uri.clone();
-                    self.send(&doc.key.clone(), Command::Save { uri });
+                if let Some(doc) = self.documents.get(&document) {
+                    for attached in doc.servers.iter().filter(|attached| attached.open) {
+                        let uri = doc.uri.clone();
+                        self.send(&attached.key, Command::Save { uri });
+                    }
                 }
             }
             Request::DidClose { document } => {
-                if let Some(doc) = self.documents.remove(&document)
-                    && doc.open
-                {
-                    self.send(&doc.key, Command::Close { uri: doc.uri });
+                if let Some(doc) = self.documents.remove(&document) {
+                    for attached in doc.servers.iter().filter(|attached| attached.open) {
+                        let uri = doc.uri.clone();
+                        self.send(&attached.key, Command::Close { uri });
+                    }
                 }
             }
             request @ (Request::Hover { .. }
@@ -580,11 +668,15 @@ impl Lsp {
             | Request::Resolve { .. }
             | Request::SignatureHelp { .. }) => self.popup_request(request),
             Request::RestartLanguageServer { document } => {
-                let Some(key) = self.documents.get(&document).map(|doc| doc.key.clone()) else {
+                let keys: Vec<ServerKey> = self
+                    .documents
+                    .get(&document)
+                    .map_or_default(|doc| doc.servers.iter().map(|a| a.key.clone()).collect());
+                if keys.is_empty() {
                     editor.set_message("the language server has not started yet");
                     return;
-                };
-                self.restart(editor, workers, &key);
+                }
+                self.restart(editor, workers, &keys);
             }
             request @ (Request::DocumentSymbols { .. } | Request::WorkspaceSymbols { .. }) => {
                 self.symbols_request(editor, request);
@@ -606,30 +698,46 @@ impl Lsp {
                 document,
                 seq,
                 text,
-            } => self.ask(document, |uri| Command::DocumentColors {
-                document,
-                uri,
-                seq,
-                text,
-            }),
+            } => {
+                self.route(
+                    Route::Colors(document),
+                    document,
+                    seq,
+                    ServerFeature::DocumentColors,
+                    |features| features.document_colors,
+                    |uri| Command::DocumentColors {
+                        document,
+                        uri,
+                        seq,
+                        text: text.clone(),
+                    },
+                );
+            }
             _ => {}
         }
     }
 
     /// A document or workspace symbols request, sent to the document's
-    /// server; answered as failed when it cannot be sent.
-    fn symbols_request(&self, editor: &mut Editor, request: Request) {
+    /// servers; answered as failed when it cannot be sent.
+    fn symbols_request(&mut self, editor: &mut Editor, request: Request) {
         const NOT_STARTED: &str = "the language server has not started yet";
         match request {
             Request::DocumentSymbols { document, seq } => {
                 let text = editor.document(document).map(|doc| doc.text().clone());
                 let sent = text.is_ok_and(|text| {
-                    self.ask_sent(document, |uri| Command::DocumentSymbols {
+                    self.route(
+                        Route::DocumentSymbols,
                         document,
-                        uri,
                         seq,
-                        text,
-                    })
+                        ServerFeature::DocumentSymbols,
+                        |features| features.document_symbols,
+                        |uri| Command::DocumentSymbols {
+                            document,
+                            uri,
+                            seq,
+                            text: text.clone(),
+                        },
+                    )
                 });
                 if !sent {
                     editor.document_symbols_result(seq, Err(NOT_STARTED.to_owned()));
@@ -640,11 +748,18 @@ impl Lsp {
                 seq,
                 query,
             } => {
-                let sent = self.ask_sent(document, |_| Command::WorkspaceSymbols {
+                let sent = self.route(
+                    Route::WorkspaceSymbols,
                     document,
                     seq,
-                    query,
-                });
+                    ServerFeature::WorkspaceSymbols,
+                    |features| features.workspace_symbols,
+                    |_| Command::WorkspaceSymbols {
+                        document,
+                        seq,
+                        query: query.clone(),
+                    },
+                );
                 if !sent {
                     editor.workspace_symbols_result(seq, Err(NOT_STARTED.to_owned()));
                 }
@@ -654,8 +769,8 @@ impl Lsp {
     }
 
     /// A navigation, rename or code action request, sent to the
-    /// document's server.
-    fn edit_request(&self, editor: &Editor, request: Request) {
+    /// document's servers.
+    fn edit_request(&mut self, editor: &Editor, request: Request) {
         match request {
             Request::Goto {
                 document,
@@ -663,13 +778,7 @@ impl Lsp {
                 kind,
                 position,
                 ..
-            } => self.ask(document, |uri| Command::Goto {
-                document,
-                uri,
-                seq,
-                kind,
-                position: lsp_position(position.line, position.col),
-            }),
+            } => self.goto(document, seq, kind, position),
             Request::PrepareRename {
                 document,
                 seq,
@@ -679,13 +788,20 @@ impl Lsp {
                 let Ok(text) = editor.document(document).map(|doc| doc.text().clone()) else {
                     return;
                 };
-                self.ask(document, |uri| Command::PrepareRename {
+                self.route(
+                    Route::PrepareRename,
                     document,
-                    uri,
                     seq,
-                    position: lsp_position(position.line, position.col),
-                    text,
-                });
+                    ServerFeature::Rename,
+                    |features| features.rename.is_some(),
+                    |uri| Command::PrepareRename {
+                        document,
+                        uri,
+                        seq,
+                        position: lsp_position(position.line, position.col),
+                        text: text.clone(),
+                    },
+                );
             }
             Request::Rename {
                 document,
@@ -693,36 +809,81 @@ impl Lsp {
                 position,
                 new_name,
                 ..
-            } => self.ask(document, |uri| Command::Rename {
-                document,
-                uri,
-                seq,
-                position: lsp_position(position.line, position.col),
-                new_name,
-            }),
+            } => {
+                self.route(
+                    Route::Rename,
+                    document,
+                    seq,
+                    ServerFeature::Rename,
+                    |features| features.rename.is_some(),
+                    |uri| Command::Rename {
+                        document,
+                        uri,
+                        seq,
+                        position: lsp_position(position.line, position.col),
+                        new_name: new_name.clone(),
+                    },
+                );
+            }
             Request::CodeActions {
                 document,
                 seq,
                 start,
                 end,
                 ..
-            } => self.ask(document, |uri| Command::CodeActions {
-                document,
-                uri,
-                seq,
-                range: lsp_range(start, end),
-            }),
+            } => {
+                self.route(
+                    Route::Actions,
+                    document,
+                    seq,
+                    ServerFeature::CodeAction,
+                    |features| features.code_action,
+                    |uri| Command::CodeActions {
+                        document,
+                        uri,
+                        seq,
+                        range: lsp_range(start, end),
+                    },
+                );
+            }
             Request::ChooseAction {
                 document,
                 seq,
                 index,
-            } => self.ask(document, |_| Command::ChooseAction {
-                document,
-                seq,
-                index,
-            }),
+            } => {
+                if let Some((key, index)) = part_of(self.action_parts.as_ref(), seq, index) {
+                    self.send(
+                        &key,
+                        Command::ChooseAction {
+                            document,
+                            seq,
+                            index,
+                        },
+                    );
+                }
+            }
             _ => {}
         }
+    }
+
+    /// A go-to or references request, sent to the document's servers.
+    fn goto(&mut self, document: DocumentId, seq: u64, kind: GotoKind, position: LineCol) {
+        let (feature, has): (ServerFeature, fn(&ServerFeatures) -> bool) = match kind {
+            GotoKind::Definition => (ServerFeature::GotoDefinition, |f| f.definition),
+            GotoKind::Declaration => (ServerFeature::GotoDeclaration, |f| f.declaration),
+            GotoKind::TypeDefinition => (ServerFeature::GotoTypeDefinition, |f| f.type_definition),
+            GotoKind::Implementation => (ServerFeature::GotoImplementation, |f| f.implementation),
+            GotoKind::References => (ServerFeature::References, |f| f.references),
+        };
+        self.route(Route::Navigate, document, seq, feature, has, |uri| {
+            Command::Goto {
+                document,
+                uri,
+                seq,
+                kind,
+                position: lsp_position(position.line, position.col),
+            }
+        });
     }
 
     /// Formats through the document's server, or runs its external
@@ -742,22 +903,36 @@ impl Lsp {
                 ranges,
                 tab_size,
                 insert_spaces,
-            } => self.ask(document, |uri| Command::Format {
-                document,
-                uri,
-                seq,
-                text,
-                ranges: ranges.map(|ranges| {
-                    ranges
-                        .into_iter()
-                        .map(|(start, end)| lsp_range(start, end))
-                        .collect()
-                }),
-                options: FormattingOptions {
-                    tab_size,
-                    insert_spaces,
-                },
-            }),
+            } => {
+                let whole = ranges.is_none();
+                self.ask_first(
+                    document,
+                    ServerFeature::Format,
+                    |features| {
+                        if whole {
+                            features.formatting
+                        } else {
+                            features.range_formatting
+                        }
+                    },
+                    |uri| Command::Format {
+                        document,
+                        uri,
+                        seq,
+                        text,
+                        ranges: ranges.map(|ranges| {
+                            ranges
+                                .into_iter()
+                                .map(|(start, end)| lsp_range(start, end))
+                                .collect()
+                        }),
+                        options: FormattingOptions {
+                            tab_size,
+                            insert_spaces,
+                        },
+                    },
+                );
+            }
             FormatSource::External { command, args, dir } => {
                 let groups = self.groups.clone();
                 let started = workers.blocking(
@@ -847,7 +1022,8 @@ impl Lsp {
                 path,
                 language,
                 root,
-            } => self.attach(editor, workers, document, &path, language, root),
+                packages,
+            } => self.attach(editor, workers, document, &path, &language, root, packages),
             LspDone::Event {
                 key,
                 generation,
@@ -863,7 +1039,7 @@ impl Lsp {
                 answer,
             } => {
                 if self.current(&key, generation) {
-                    self.answered(editor, workers, &key, generation, answer);
+                    self.take_answer(editor, workers, &key, generation, answer);
                 }
             }
             LspDone::Ended {
@@ -873,6 +1049,7 @@ impl Lsp {
             } => {
                 if self.current(&key, generation) {
                     self.ended(editor, &key, &ended);
+                    self.drop_server(editor, workers, &key);
                 }
             }
             LspDone::Located { seq, locations } => {
@@ -892,8 +1069,8 @@ impl Lsp {
     }
 
     /// A hover, completion, resolve or signature help request, sent to
-    /// the document's server.
-    fn popup_request(&self, request: Request) {
+    /// the document's servers.
+    fn popup_request(&mut self, request: Request) {
         match request {
             Request::Hover {
                 document,
@@ -901,13 +1078,22 @@ impl Lsp {
                 position,
                 text,
                 ..
-            } => self.ask(document, |uri| Command::Hover {
-                document,
-                uri,
-                seq,
-                position: lsp_position(position.line, position.col),
-                text,
-            }),
+            } => {
+                self.route(
+                    Route::Hover,
+                    document,
+                    seq,
+                    ServerFeature::Hover,
+                    |features| features.hover,
+                    |uri| Command::Hover {
+                        document,
+                        uri,
+                        seq,
+                        position: lsp_position(position.line, position.col),
+                        text: text.clone(),
+                    },
+                );
+            }
             Request::Completion {
                 document,
                 seq,
@@ -915,29 +1101,42 @@ impl Lsp {
                 text,
                 trigger,
                 ..
-            } => self.ask(document, |uri| Command::Completion {
-                document,
-                uri,
-                seq,
-                position: lsp_position(position.line, position.col),
-                text,
-                trigger: match trigger {
-                    CompletionTrigger::Invoked => glyph_lsp::CompletionTrigger::Invoked,
-                    CompletionTrigger::Character(c) => glyph_lsp::CompletionTrigger::Character(c),
-                    CompletionTrigger::Incomplete => glyph_lsp::CompletionTrigger::Incomplete,
-                },
-            }),
+            } => {
+                let trigger = completion_trigger(trigger);
+                self.route(
+                    Route::Completion,
+                    document,
+                    seq,
+                    ServerFeature::Completion,
+                    |features| features.completion.is_some(),
+                    |uri| Command::Completion {
+                        document,
+                        uri,
+                        seq,
+                        position: lsp_position(position.line, position.col),
+                        text: text.clone(),
+                        trigger: trigger.clone(),
+                    },
+                );
+            }
             Request::Resolve {
                 document,
                 seq,
                 list,
                 item,
-            } => self.ask(document, |_| Command::Resolve {
-                document,
-                seq,
-                list,
-                item,
-            }),
+            } => {
+                if let Some((key, item)) = part_of(self.completion_parts.as_ref(), list, item) {
+                    self.send(
+                        &key,
+                        Command::Resolve {
+                            document,
+                            seq,
+                            list,
+                            item,
+                        },
+                    );
+                }
+            }
             Request::SignatureHelp {
                 document,
                 seq,
@@ -946,36 +1145,112 @@ impl Lsp {
                 trigger,
                 retrigger,
                 ..
-            } => self.ask(document, |uri| Command::Signature {
-                document,
-                uri,
-                seq,
-                position: lsp_position(position.line, position.col),
-                text,
-                trigger: match trigger {
-                    SignatureTrigger::Invoked => glyph_lsp::SignatureTrigger::Invoked,
-                    SignatureTrigger::Character(c) => glyph_lsp::SignatureTrigger::Character(c),
-                    SignatureTrigger::ContentChange => glyph_lsp::SignatureTrigger::ContentChange,
-                },
-                retrigger,
-            }),
+            } => {
+                let trigger = signature_trigger(trigger);
+                self.route(
+                    Route::Signature,
+                    document,
+                    seq,
+                    ServerFeature::SignatureHelp,
+                    |features| features.signature.is_some(),
+                    |uri| Command::Signature {
+                        document,
+                        uri,
+                        seq,
+                        position: lsp_position(position.line, position.col),
+                        text: text.clone(),
+                        trigger: trigger.clone(),
+                        retrigger,
+                    },
+                );
+            }
             _ => {}
         }
     }
 
-    /// Sends the command `make` builds from the document's URI to its
-    /// server, once the document is open there.
-    fn ask(&self, document: DocumentId, make: impl FnOnce(String) -> Command) {
-        self.ask_sent(document, make);
+    /// The document's open servers that are used for `feature` and have
+    /// it, in priority order; the first open server when none does.
+    fn targets(
+        &self,
+        document: DocumentId,
+        feature: ServerFeature,
+        has: impl Fn(&ServerFeatures) -> bool,
+    ) -> Vec<ServerKey> {
+        let Some(doc) = self.documents.get(&document) else {
+            return Vec::new();
+        };
+        let open = || doc.servers.iter().filter(|attached| attached.open);
+        let found: Vec<ServerKey> = open()
+            .filter(|attached| {
+                attached.config.uses(feature)
+                    && self
+                        .servers
+                        .get(&attached.key)
+                        .is_some_and(|server| has(&server.features))
+            })
+            .map(|attached| attached.key.clone())
+            .collect();
+        if found.is_empty() {
+            open()
+                .map(|attached| attached.key.clone())
+                .take(1)
+                .collect()
+        } else {
+            found
+        }
     }
 
-    /// As `ask`; false when it could not be sent.
-    fn ask_sent(&self, document: DocumentId, make: impl FnOnce(String) -> Command) -> bool {
-        let Some(doc) = self.documents.get(&document).filter(|doc| doc.open) else {
+    /// Sends the command `make` builds from the document's URI to each
+    /// of its servers for `feature`, their answers combined as `route`
+    /// says; false when it went to none.
+    fn route(
+        &mut self,
+        route: Route,
+        document: DocumentId,
+        seq: u64,
+        feature: ServerFeature,
+        has: impl Fn(&ServerFeatures) -> bool,
+        make: impl Fn(String) -> Command,
+    ) -> bool {
+        let targets = self.targets(document, feature, has);
+        self.gathers.remove(&route);
+        let Some(uri) = self.documents.get(&document).map(|doc| doc.uri.clone()) else {
             return false;
         };
-        let key = doc.key.clone();
-        self.send(&key, make(doc.uri.clone()))
+        if targets.len() > 1 {
+            self.gathers.insert(
+                route,
+                Gather {
+                    seq,
+                    document,
+                    servers: targets.clone(),
+                    answers: targets.iter().map(|_| None).collect(),
+                },
+            );
+        }
+        let mut sent = false;
+        for key in &targets {
+            sent |= self.send(key, make(uri.clone()));
+        }
+        sent
+    }
+
+    /// Sends the command `make` builds from the document's URI to the
+    /// first of its servers for `feature`.
+    fn ask_first(
+        &self,
+        document: DocumentId,
+        feature: ServerFeature,
+        has: impl Fn(&ServerFeatures) -> bool,
+        make: impl FnOnce(String) -> Command,
+    ) -> bool {
+        let Some(key) = self.targets(document, feature, has).into_iter().next() else {
+            return false;
+        };
+        let Some(uri) = self.documents.get(&document).map(|doc| doc.uri.clone()) else {
+            return false;
+        };
+        self.send(&key, make(uri))
     }
 
     /// When the next waiting server is due to start again.
@@ -1143,6 +1418,10 @@ impl Lsp {
         self.documents.clear();
         self.follows.clear();
         self.renames = None;
+        self.gathers.clear();
+        self.completion_parts = None;
+        self.action_parts = None;
+        self.forwards.clear();
     }
 
     /// Whether a server's task still runs.
@@ -1162,43 +1441,80 @@ impl Lsp {
             .is_some_and(|server| server.generation == generation)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn attach<T>(
         &mut self,
         editor: &mut Editor,
         workers: &Workers<T>,
         document: DocumentId,
         path: &Path,
-        language: Language,
+        language: &Language,
         root: PathBuf,
+        packages: BTreeMap<String, Option<Version>>,
     ) where
         T: From<LspDone> + Send + 'static,
     {
         let wanted = editor
             .document(document)
             .is_ok_and(|doc| doc.has_language_server() && doc.path() == Some(path));
-        let (Some(config), Some(uri)) = (
-            language.language_server.clone(),
-            glyph_lsp::uri_from_path(path),
-        ) else {
+        let Some(uri) = glyph_lsp::uri_from_path(path) else {
             return;
         };
         if !wanted || self.quitting {
             return;
         }
-        let key = ServerKey::new(&config, root, self.snippets);
+        let servers = self.attached_servers(language, &root, &packages);
+        if servers.is_empty() {
+            return;
+        }
+        let configs: Vec<(ServerKey, LanguageServer)> = servers
+            .iter()
+            .map(|attached| (attached.key.clone(), attached.config.clone()))
+            .collect();
         self.documents.insert(
             document,
             Doc {
-                key: key.clone(),
                 uri,
                 path: path.to_path_buf(),
-                language: language.name,
+                language: language.name.clone(),
+                root,
+                packages,
+                servers,
+                encoding: None,
+            },
+        );
+        for (key, config) in configs {
+            self.serve(editor, workers, &key, config);
+        }
+    }
+
+    /// The language's servers that run where `packages` are installed, a
+    /// server named twice once.
+    fn attached_servers(
+        &self,
+        language: &Language,
+        root: &Path,
+        packages: &BTreeMap<String, Option<Version>>,
+    ) -> Vec<Attached> {
+        let mut servers: Vec<Attached> = Vec::new();
+        for config in &language.language_servers {
+            if !config.applies(|name| packages.get(name).cloned().flatten()) {
+                continue;
+            }
+            let key = ServerKey::new(config, root.to_path_buf(), self.snippets);
+            if servers.iter().any(|attached| attached.key == key) {
+                continue;
+            }
+            servers.push(Attached {
+                key,
+                config: config.clone(),
                 version: 0,
                 editor_version: 0,
                 open: false,
-            },
-        );
-        self.serve(editor, workers, &key, config);
+                whole_next: false,
+            });
+        }
+        servers
     }
 
     /// Starts the key's server if there is none, or opens the documents
@@ -1275,12 +1591,16 @@ impl Lsp {
         });
     }
 
-    fn restart<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, key: &ServerKey)
+    fn restart<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, keys: &[ServerKey])
     where
         T: From<LspDone> + Send + 'static,
     {
-        if let Some(command) = self.start_again(editor, workers, key) {
-            editor.set_message(format!("restarting {command}"));
+        let commands: Vec<String> = keys
+            .iter()
+            .filter_map(|key| self.start_again(editor, workers, key))
+            .collect();
+        if !commands.is_empty() {
+            editor.set_message(format!("restarting {}", commands.join(", ")));
         }
     }
 
@@ -1306,7 +1626,7 @@ impl Lsp {
         Some(command)
     }
 
-    /// After the languages changed: each document goes to the server of
+    /// After the languages changed: each document goes to the servers of
     /// its language's new settings, or none when the language has no
     /// server any more; a server left without documents stops. The
     /// commands of the servers started for moved documents, in key
@@ -1325,48 +1645,60 @@ impl Lsp {
         }
         let mut moved: BTreeMap<ServerKey, LanguageServer> = BTreeMap::new();
         let mut dropped = Vec::new();
-        for (&id, doc) in &mut self.documents {
-            let wanted = languages
+        let mut again = Vec::new();
+        let ids: Vec<DocumentId> = self.documents.keys().copied().collect();
+        for id in ids {
+            let Some(doc) = self.documents.get(&id) else {
+                continue;
+            };
+            let Some(language) = languages
                 .iter()
                 .find(|language| language.name == doc.language)
-                .and_then(|language| language.language_server.clone());
-            let Some(config) = wanted else {
+                .filter(|language| !language.language_servers.is_empty())
+            else {
                 dropped.push(id);
                 continue;
             };
-            let key = ServerKey::new(&config, doc.key.root.clone(), self.snippets);
-            if key == doc.key {
+            let unread = language
+                .language_servers
+                .iter()
+                .flat_map(|server| server.when_package.iter().chain(&server.unless_package))
+                .any(|package| !doc.packages.contains_key(&package.name));
+            if unread {
+                again.push((id, doc.path.clone(), language.clone()));
+                dropped.push(id);
                 continue;
             }
-            if doc.open
-                && let Some(State::Running { commands, .. }) =
-                    self.servers.get(&doc.key).map(|server| &server.state)
-            {
-                commands
-                    .try_send(Command::Close {
-                        uri: doc.uri.clone(),
-                    })
-                    .ok();
+            let servers = self.attached_servers(language, &doc.root, &doc.packages);
+            let same = servers.len() == doc.servers.len()
+                && servers
+                    .iter()
+                    .zip(&doc.servers)
+                    .all(|(new, old)| new.key == old.key && new.config == old.config);
+            if same {
+                continue;
             }
-            doc.open = false;
-            editor.unsync(id);
-            editor.set_diagnostics(id, Vec::new()).ok();
-            doc.key = key.clone();
-            moved.insert(key, config);
+            self.close_everywhere(editor, id);
+            for attached in &servers {
+                moved.insert(attached.key.clone(), attached.config.clone());
+            }
+            if let Some(doc) = self.documents.get_mut(&id) {
+                doc.servers = servers;
+            }
         }
         for id in dropped {
-            if let Some(doc) = self.documents.remove(&id) {
-                editor.unsync(id);
-                editor.set_diagnostics(id, Vec::new()).ok();
-                if doc.open {
-                    self.send(&doc.key, Command::Close { uri: doc.uri });
-                }
-            }
+            self.close_everywhere(editor, id);
+            self.documents.remove(&id);
         }
         let unused: Vec<ServerKey> = self
             .servers
             .keys()
-            .filter(|key| !self.documents.values().any(|doc| &doc.key == *key))
+            .filter(|key| {
+                !self
+                    .documents
+                    .values()
+                    .any(|doc| doc.attached(key).is_some())
+            })
             .cloned()
             .collect();
         for key in unused {
@@ -1379,7 +1711,34 @@ impl Lsp {
             }
             self.serve(editor, workers, &key, config);
         }
+        for (id, path, language) in again {
+            find_servers(workers, id, path, language);
+        }
         restarted
+    }
+
+    /// Closes the document on each server it is open on and drops what
+    /// they said about it.
+    fn close_everywhere(&mut self, editor: &mut Editor, document: DocumentId) {
+        let Some(doc) = self.documents.get_mut(&document) else {
+            return;
+        };
+        for attached in &mut doc.servers {
+            if attached.open
+                && let Some(State::Running { commands, .. }) =
+                    self.servers.get(&attached.key).map(|server| &server.state)
+            {
+                commands
+                    .try_send(Command::Close {
+                        uri: doc.uri.clone(),
+                    })
+                    .ok();
+            }
+            attached.open = false;
+        }
+        doc.encoding = None;
+        editor.unsync(document);
+        editor.set_diagnostics(document, Vec::new()).ok();
     }
 
     /// Shuts the server down for good and forgets its documents.
@@ -1396,19 +1755,53 @@ impl Lsp {
             key.root.display()
         );
         self.forget_documents(editor, key);
-        self.documents.retain(|_, doc| doc.key != *key);
     }
 
-    /// The server's documents are closed for it: diagnostics cleared,
-    /// changes no longer kept.
+    /// The server's documents are closed for it: its diagnostics
+    /// cleared, changes no longer kept once no server has them.
     fn forget_documents(&mut self, editor: &mut Editor, key: &ServerKey) {
-        for (&id, doc) in &mut self.documents {
-            if &doc.key == key {
-                doc.open = false;
+        let ids: Vec<DocumentId> = self.documents.keys().copied().collect();
+        for id in ids {
+            let Some(doc) = self.documents.get_mut(&id) else {
+                continue;
+            };
+            let Some(index) = doc.servers.iter().position(|attached| &attached.key == key) else {
+                continue;
+            };
+            doc.servers[index].open = false;
+            let still = doc.servers.iter().any(|attached| attached.open);
+            if !still {
+                doc.encoding = None;
                 editor.unsync(id);
-                editor.set_diagnostics(id, Vec::new()).ok();
+            }
+            editor.set_server_diagnostics(id, index, Vec::new()).ok();
+            if still {
+                let features = self.features_of(id);
+                editor.set_server_features(id, features).ok();
             }
         }
+    }
+
+    /// What the document's open servers answer together, each limited
+    /// to the features its entry uses; completion items are shown as the
+    /// first completing server's.
+    fn features_of(&self, document: DocumentId) -> ServerFeatures {
+        let mut merged = ServerFeatures::default();
+        let Some(doc) = self.documents.get(&document) else {
+            return merged;
+        };
+        let mut first = None;
+        for attached in doc.servers.iter().filter(|attached| attached.open) {
+            let Some(server) = self.servers.get(&attached.key) else {
+                continue;
+            };
+            first.get_or_insert_with(|| server.features.server.clone());
+            merge_features(&mut merged, limited(&server.features, &attached.config));
+        }
+        if merged.server.is_empty() {
+            merged.server = first.unwrap_or_default();
+        }
+        merged
     }
 
     fn event(&mut self, editor: &mut Editor, key: &ServerKey, event: Event) {
@@ -1437,7 +1830,17 @@ impl Lsp {
                 );
                 if !self.quitting {
                     self.open_waiting(editor, key, ready);
+                    self.dispatch_forwards();
                 }
+            }
+            Event::TsserverRequest { id, command, args } => {
+                self.forwards.push(Forward {
+                    volar: key.clone(),
+                    id,
+                    request: Some((command, args)),
+                    ts: None,
+                });
+                self.dispatch_forwards();
             }
             Event::Diagnostics {
                 uri,
@@ -1532,16 +1935,17 @@ impl Lsp {
         for (uri, version, edits) in entries {
             let path = glyph_lsp::path_from_uri(&uri)
                 .ok_or_else(|| format!("cannot edit {uri}: not a file"))?;
-            let open = self
-                .documents
-                .iter()
-                .find(|(_, doc)| &doc.key == key && doc.open && doc.path == path);
+            let open = self.documents.iter().find_map(|(&id, doc)| {
+                doc.attached(key)
+                    .filter(|(_, attached)| attached.open && doc.path == path)
+                    .map(|(_, attached)| (id, attached))
+            });
             let current = match (version, open) {
-                (Some(version), Some((&id, doc))) => {
-                    doc.version == version && editor.is_current(id, doc.editor_version)
+                (Some(version), Some((id, attached))) => {
+                    attached.version == version && editor.is_current(id, attached.editor_version)
                 }
                 (Some(_), None) => false,
-                (None, Some((&id, doc))) => editor.is_current(id, doc.editor_version),
+                (None, Some((id, attached))) => editor.is_current(id, attached.editor_version),
                 (None, None) => true,
             };
             if !current {
@@ -1651,7 +2055,154 @@ impl Lsp {
                 editor.format_result(document, seq, result, Instant::now());
             }
             Answer::WillRenamed { op, result } => self.renamed(editor, key, op, result),
+            Answer::Tsserver { volar, id, body } => {
+                let at = self.forwards.iter().position(|forward| {
+                    forward.volar == volar && forward.id == id && forward.ts.as_ref() == Some(key)
+                });
+                if let Some(at) = at {
+                    self.forwards.remove(at);
+                    self.send(&volar, Command::TsserverResponse { id, body });
+                }
+            }
             popup => answered(editor, popup),
+        }
+    }
+
+    /// An answer of one of the servers a request went to: kept until
+    /// the answers it is combined with are in, handed on otherwise.
+    fn take_answer<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        key: &ServerKey,
+        generation: u64,
+        answer: Answer,
+    ) where
+        T: From<LspDone> + Send + 'static,
+    {
+        if let Some((route, seq)) = route_of(&answer)
+            && let Some(gather) = self.gathers.get_mut(&route)
+            && gather.seq == seq
+            && let Some(at) = gather.servers.iter().position(|server| server == key)
+        {
+            gather.answers[at] = Some((generation, answer));
+            self.settle(editor, workers, route);
+            return;
+        }
+        let newest = |parts: &Option<(u64, Parts)>, seq: u64, route: Route| {
+            parts.as_ref().is_none_or(|(listed, _)| *listed <= seq)
+                && !self.gathers.contains_key(&route)
+        };
+        match &answer {
+            Answer::Completion { seq, items, .. }
+                if newest(&self.completion_parts, *seq, Route::Completion) =>
+            {
+                self.completion_parts = Some((*seq, vec![(key.clone(), items.len())]));
+            }
+            Answer::Actions {
+                seq,
+                result: Ok(rows),
+            } if newest(&self.action_parts, *seq, Route::Actions) => {
+                self.action_parts = Some((*seq, vec![(key.clone(), rows.len())]));
+            }
+            _ => {}
+        }
+        self.answered(editor, workers, key, generation, answer);
+    }
+
+    /// Hands on the gathered answer once it is decided: the first server
+    /// with an answer that is not empty, or else the first one's; a list
+    /// merged from all of them.
+    fn settle<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, route: Route)
+    where
+        T: From<LspDone> + Send + 'static,
+    {
+        let Some(gather) = self.gathers.get(&route) else {
+            return;
+        };
+        if route.merged() {
+            if gather.answers.iter().any(Option::is_none) {
+                return;
+            }
+            if let Some(gather) = self.gathers.remove(&route) {
+                self.merge(editor, route, gather);
+            }
+            return;
+        }
+        let mut chosen = 0;
+        for (at, answer) in gather.answers.iter().enumerate() {
+            match answer {
+                None => return,
+                Some((_, answer)) if !is_empty(answer) => {
+                    chosen = at;
+                    break;
+                }
+                Some(_) => {}
+            }
+        }
+        let Some(mut gather) = self.gathers.remove(&route) else {
+            return;
+        };
+        if let Some((generation, answer)) = gather.answers[chosen].take() {
+            let key = gather.servers.swap_remove(chosen);
+            self.answered(editor, workers, &key, generation, answer);
+        }
+    }
+
+    /// One completion or code action list from every server's, in their
+    /// order; failed lists left out unless all failed.
+    fn merge(&mut self, editor: &mut Editor, route: Route, gather: Gather) {
+        let Gather {
+            seq,
+            document,
+            servers,
+            answers,
+        } = gather;
+        let mut items = Vec::new();
+        let mut incomplete = false;
+        let mut rows = Vec::new();
+        let mut failed = None;
+        let mut parts = Vec::new();
+        for (key, answer) in servers.into_iter().zip(answers) {
+            let len = match answer.map(|(_, answer)| answer) {
+                Some(Answer::Completion {
+                    items: some,
+                    incomplete: more,
+                    ..
+                }) => {
+                    incomplete |= more;
+                    let len = some.len();
+                    items.extend(some);
+                    len
+                }
+                Some(Answer::Actions {
+                    result: Ok(some), ..
+                }) => {
+                    let len = some.len();
+                    rows.extend(some);
+                    len
+                }
+                Some(Answer::Actions {
+                    result: Err(message),
+                    ..
+                }) => {
+                    failed.get_or_insert(message);
+                    0
+                }
+                _ => 0,
+            };
+            parts.push((key, len));
+        }
+        if route == Route::Completion {
+            self.completion_parts = Some((seq, parts));
+            editor.completion_result(document, seq, incomplete, items, Instant::now());
+        } else {
+            self.action_parts = Some((seq, parts));
+            let result = match failed {
+                Some(message) if rows.is_empty() => Err(message),
+                _ => Ok(rows),
+            };
+            editor.code_actions_result(seq, result);
         }
     }
 
@@ -1808,70 +2359,98 @@ impl Lsp {
         key: &ServerKey,
         (encoding, sync): (Encoding, Sync),
     ) {
-        let features = self
-            .servers
-            .get(key)
-            .map_or_default(|server| server.features.clone());
         let mut opens = Vec::new();
+        let mut opened = Vec::new();
         for (&id, doc) in &mut self.documents {
-            if &doc.key != key || doc.open {
+            let Some(index) = doc
+                .servers
+                .iter()
+                .position(|attached| &attached.key == key && !attached.open)
+            else {
                 continue;
-            }
+            };
             let Ok(text) = editor.document(id).map(|d| d.text().clone()) else {
                 continue;
             };
+            let attached = &mut doc.servers[index];
             if sync != Sync::None {
-                editor.sync(id, encoding).ok();
-                editor.set_server_features(id, features.clone()).ok();
+                if doc.encoding.is_none() {
+                    editor.sync(id, encoding).ok();
+                    doc.encoding = Some(encoding);
+                } else {
+                    attached.whole_next = true;
+                }
             }
-            doc.open = true;
-            doc.version += 1;
-            doc.editor_version = editor
+            attached.open = true;
+            attached.version += 1;
+            attached.editor_version = editor
                 .document(id)
                 .map_or(0, glyph_editor::Document::version);
             opens.push(Command::Open {
                 uri: doc.uri.clone(),
                 language: doc.language.clone(),
-                version: doc.version,
+                version: attached.version,
                 text,
             });
+            opened.push(id);
+        }
+        for id in opened {
+            let features = self.features_of(id);
+            editor.set_server_features(id, features).ok();
         }
         for open in opens {
             self.send(key, open);
         }
     }
 
+    /// The editor's changes to each open server: as given to one keeping
+    /// them in the encoding they came in, as the whole text to the others.
     fn change(
         &mut self,
         document: DocumentId,
         editor_version: u64,
-        changes: Vec<TextChange>,
-        text: Rope,
+        changes: &[TextChange],
+        text: &Rope,
     ) {
-        let Some(doc) = self.documents.get_mut(&document).filter(|doc| doc.open) else {
+        let Some(doc) = self.documents.get_mut(&document) else {
             return;
         };
-        let Some(State::Running {
-            ready: Some((_, sync)),
-            ..
-        }) = self.servers.get(&doc.key).map(|server| &server.state)
-        else {
-            return;
-        };
-        doc.version += 1;
-        doc.editor_version = editor_version;
-        let (uri, version) = (doc.uri.clone(), doc.version);
-        let command = match sync {
-            Sync::None => return,
-            Sync::Full => Command::ChangeFull { uri, version, text },
-            Sync::Incremental => Command::Change {
-                uri,
-                version,
-                changes: changes.into_iter().map(lsp_change).collect(),
-            },
-        };
-        let key = doc.key.clone();
-        self.send(&key, command);
+        let mut sends = Vec::new();
+        for attached in doc.servers.iter_mut().filter(|attached| attached.open) {
+            let Some(State::Running {
+                ready: Some((encoding, sync)),
+                ..
+            }) = self.servers.get(&attached.key).map(|server| &server.state)
+            else {
+                continue;
+            };
+            if *sync == Sync::None {
+                continue;
+            }
+            attached.version += 1;
+            attached.editor_version = editor_version;
+            let (uri, version) = (doc.uri.clone(), attached.version);
+            let whole =
+                *sync == Sync::Full || attached.whole_next || doc.encoding != Some(*encoding);
+            attached.whole_next = false;
+            let command = if whole {
+                Command::ChangeFull {
+                    uri,
+                    version,
+                    text: text.clone(),
+                }
+            } else {
+                Command::Change {
+                    uri,
+                    version,
+                    changes: changes.iter().cloned().map(lsp_change).collect(),
+                }
+            };
+            sends.push((attached.key.clone(), command));
+        }
+        for (key, command) in sends {
+            self.send(&key, command);
+        }
     }
 
     fn diagnostics(
@@ -1886,14 +2465,16 @@ impl Lsp {
             debug!("diagnostics for {uri}, not a file");
             return;
         };
-        let Some((&id, doc)) = self
-            .documents
-            .iter()
-            .find(|(_, doc)| &doc.key == key && doc.open && doc.path == path)
-        else {
+        let Some((id, index, attached)) = self.documents.iter().find_map(|(&id, doc)| {
+            doc.attached(key)
+                .filter(|(_, attached)| attached.open && doc.path == path)
+                .map(|(index, attached)| (id, index, attached))
+        }) else {
             return;
         };
-        if version.is_some_and(|version| version < doc.version) {
+        if version.is_some_and(|version| version < attached.version)
+            || !attached.config.uses(ServerFeature::Diagnostics)
+        {
             return;
         }
         let Some(State::Running {
@@ -1910,7 +2491,135 @@ impl Lsp {
             .iter()
             .map(|item| diagnostic(text.slice(..), item, *encoding))
             .collect();
-        editor.set_diagnostics(id, converted).ok();
+        editor.set_server_diagnostics(id, index, converted).ok();
+    }
+
+    /// After a server ended: the requests waiting for it go on without
+    /// it, and Volar's requests sent to it are answered with nothing.
+    fn drop_server<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, key: &ServerKey)
+    where
+        T: From<LspDone> + Send + 'static,
+    {
+        let routes: Vec<Route> = self.gathers.keys().copied().collect();
+        for route in routes {
+            let Some(gather) = self.gathers.get_mut(&route) else {
+                continue;
+            };
+            let (seq, document) = (gather.seq, gather.document);
+            let mut changed = false;
+            for (server, answer) in gather.servers.iter().zip(&mut gather.answers) {
+                if server == key && answer.is_none() {
+                    *answer = Some((0, empty_routed(route, document, seq)));
+                    changed = true;
+                }
+            }
+            if changed {
+                self.settle(editor, workers, route);
+            }
+        }
+        let forwards = std::mem::take(&mut self.forwards);
+        for forward in forwards {
+            if forward.volar == *key {
+                continue;
+            }
+            if forward.ts.as_ref() == Some(key) {
+                self.send(
+                    &forward.volar,
+                    Command::TsserverResponse {
+                        id: forward.id,
+                        body: None,
+                    },
+                );
+                continue;
+            }
+            self.forwards.push(forward);
+        }
+        self.dispatch_forwards();
+    }
+
+    /// Sends Volar's waiting requests to a ready TypeScript server of the
+    /// same documents; with none and none starting, answers them with
+    /// nothing so Volar does not wait.
+    fn dispatch_forwards(&mut self) {
+        let forwards = std::mem::take(&mut self.forwards);
+        for mut forward in forwards {
+            if forward.ts.is_some() {
+                self.forwards.push(forward);
+                continue;
+            }
+            match self.tsserver_for(&forward.volar) {
+                Pick::Ready(ts) => {
+                    let Some((command, args)) = forward.request.take() else {
+                        continue;
+                    };
+                    let sent = self.send(
+                        &ts,
+                        Command::Tsserver {
+                            volar: forward.volar.clone(),
+                            id: forward.id.clone(),
+                            command,
+                            args,
+                        },
+                    );
+                    if sent {
+                        forward.ts = Some(ts);
+                        self.forwards.push(forward);
+                    } else {
+                        self.send(
+                            &forward.volar,
+                            Command::TsserverResponse {
+                                id: forward.id,
+                                body: None,
+                            },
+                        );
+                    }
+                }
+                Pick::Later => self.forwards.push(forward),
+                Pick::Nowhere => {
+                    self.send(
+                        &forward.volar,
+                        Command::TsserverResponse {
+                            id: forward.id,
+                            body: None,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// The TypeScript server a Volar request goes to: another server of
+    /// a document Volar has that runs `typescript.tsserverRequest`.
+    fn tsserver_for(&self, volar: &ServerKey) -> Pick {
+        let mut later = false;
+        let others = self
+            .documents
+            .values()
+            .filter(|doc| doc.attached(volar).is_some())
+            .flat_map(|doc| doc.servers.iter())
+            .filter(|attached| attached.key != *volar);
+        for attached in others {
+            match self
+                .servers
+                .get(&attached.key)
+                .map(|server| (server, &server.state))
+            {
+                Some((server, State::Running { ready: Some(_), .. })) => {
+                    if server
+                        .commands
+                        .iter()
+                        .any(|command| command == glyph_lsp::TSSERVER_REQUEST)
+                    {
+                        return Pick::Ready(attached.key.clone());
+                    }
+                }
+                Some((_, State::Running { ready: None, .. } | State::Waiting { .. })) => {
+                    later = true;
+                }
+                Some((_, State::Stopped)) | None => {}
+            }
+        }
+        if later { Pick::Later } else { Pick::Nowhere }
     }
 
     fn ended(&mut self, editor: &mut Editor, key: &ServerKey, ended: &Ended) {
@@ -1992,6 +2701,256 @@ pub(crate) fn find_root(path: &Path, markers: &[String]) -> PathBuf {
         }
     }
     top.unwrap_or(dir).to_path_buf()
+}
+
+/// Finds the document's project root and the installed versions of
+/// the packages its language's servers name on the workers; the
+/// servers start once they are known.
+fn find_servers<T>(workers: &Workers<T>, document: DocumentId, path: PathBuf, language: Language)
+where
+    T: From<LspDone> + Send + 'static,
+{
+    let job_path = path.clone();
+    let started = workers.blocking(
+        move || {
+            let root = find_root(&job_path, &language.roots);
+            let packages = package_versions(&language, &job_path, &root);
+            T::from(LspDone::Root {
+                document,
+                path: job_path,
+                language,
+                root,
+                packages,
+            })
+        },
+        move |message| {
+            warn!(
+                "cannot find the project root of {}: {message}",
+                path.display()
+            );
+            T::from(LspDone::Ended {
+                key: ServerKey {
+                    command: String::new(),
+                    args: Vec::new(),
+                    options: None,
+                    root: PathBuf::new(),
+                    snippets: false,
+                },
+                generation: 0,
+                ended: Ended::NotStarted(message),
+            })
+        },
+    );
+    if let Err(message) = started {
+        warn!("{message}");
+    }
+}
+
+fn completion_trigger(trigger: CompletionTrigger) -> glyph_lsp::CompletionTrigger {
+    match trigger {
+        CompletionTrigger::Invoked => glyph_lsp::CompletionTrigger::Invoked,
+        CompletionTrigger::Character(c) => glyph_lsp::CompletionTrigger::Character(c),
+        CompletionTrigger::Incomplete => glyph_lsp::CompletionTrigger::Incomplete,
+    }
+}
+
+fn signature_trigger(trigger: SignatureTrigger) -> glyph_lsp::SignatureTrigger {
+    match trigger {
+        SignatureTrigger::Invoked => glyph_lsp::SignatureTrigger::Invoked,
+        SignatureTrigger::Character(c) => glyph_lsp::SignatureTrigger::Character(c),
+        SignatureTrigger::ContentChange => glyph_lsp::SignatureTrigger::ContentChange,
+    }
+}
+
+/// The installed versions of the packages the language's servers name.
+fn package_versions(
+    language: &Language,
+    path: &Path,
+    root: &Path,
+) -> BTreeMap<String, Option<Version>> {
+    language
+        .language_servers
+        .iter()
+        .flat_map(|server| server.when_package.iter().chain(&server.unless_package))
+        .map(|package| package.name.clone())
+        .collect::<BTreeSet<String>>()
+        .into_iter()
+        .map(|name| {
+            let version = crate::package::installed_version(path, root, &name);
+            (name, version)
+        })
+        .collect()
+}
+
+/// The server of item `index` of the merged list `seq`, and its index
+/// in that server's own list.
+fn part_of(parts: Option<&(u64, Parts)>, seq: u64, index: usize) -> Option<(ServerKey, usize)> {
+    let (_, parts) = parts.filter(|(listed, _)| *listed == seq)?;
+    let mut start = 0;
+    for (key, len) in parts {
+        if index < start + len {
+            return Some((key.clone(), index - start));
+        }
+        start += len;
+    }
+    None
+}
+
+/// The route an answer is gathered under and its request's `seq`.
+const fn route_of(answer: &Answer) -> Option<(Route, u64)> {
+    Some(match answer {
+        Answer::Hover { seq, .. } => (Route::Hover, *seq),
+        Answer::Signature { seq, .. } => (Route::Signature, *seq),
+        Answer::Locations { seq, .. } => (Route::Navigate, *seq),
+        Answer::Prepared { seq, .. } => (Route::PrepareRename, *seq),
+        Answer::Renamed { seq, .. } => (Route::Rename, *seq),
+        Answer::DocumentSymbols { seq, .. } => (Route::DocumentSymbols, *seq),
+        Answer::WorkspaceSymbols { seq, .. } => (Route::WorkspaceSymbols, *seq),
+        Answer::DocumentColors { document, seq, .. } => (Route::Colors(*document), *seq),
+        Answer::Completion { seq, .. } => (Route::Completion, *seq),
+        Answer::Actions { seq, .. } => (Route::Actions, *seq),
+        _ => return None,
+    })
+}
+
+/// Whether an answer has nothing to show, so the next server's is
+/// taken.
+fn is_empty(answer: &Answer) -> bool {
+    match answer {
+        Answer::Hover { contents, .. } => contents
+            .as_ref()
+            .is_none_or(|contents| contents.text.trim().is_empty()),
+        Answer::Signature { help, .. } => {
+            help.as_ref().is_none_or(|help| help.signatures.is_empty())
+        }
+        Answer::Locations { result, .. } => !result.as_ref().is_ok_and(|found| !found.is_empty()),
+        Answer::Prepared { result, .. } => !result.as_ref().is_ok_and(Option::is_some),
+        Answer::Renamed { result, .. } => !result.as_ref().is_ok_and(Option::is_some),
+        Answer::DocumentSymbols { result, .. } => {
+            !result.as_ref().is_ok_and(|found| !found.is_empty())
+        }
+        Answer::WorkspaceSymbols { result, .. } => {
+            !result.as_ref().is_ok_and(|found| !found.is_empty())
+        }
+        Answer::DocumentColors { colors, .. } => colors.is_empty(),
+        _ => false,
+    }
+}
+
+/// The answer of a server that ended before answering.
+fn empty_routed(route: Route, document: DocumentId, seq: u64) -> Answer {
+    const ENDED: &str = "the language server ended";
+    match route {
+        Route::Hover => empty_answer(Kind::Hover, document, seq),
+        Route::Signature => empty_answer(Kind::Signature, document, seq),
+        Route::Completion => empty_answer(Kind::Completion, document, seq),
+        Route::Navigate => Answer::Locations {
+            seq,
+            result: Err(ENDED.to_owned()),
+        },
+        Route::PrepareRename => Answer::Prepared {
+            seq,
+            result: Err(ENDED.to_owned()),
+        },
+        Route::Rename => Answer::Renamed {
+            seq,
+            result: Err(ENDED.to_owned()),
+        },
+        Route::DocumentSymbols => Answer::DocumentSymbols {
+            seq,
+            result: Err(ENDED.to_owned()),
+        },
+        Route::WorkspaceSymbols => Answer::WorkspaceSymbols {
+            seq,
+            result: Err(ENDED.to_owned()),
+        },
+        Route::Colors(document) => Answer::DocumentColors {
+            document,
+            seq,
+            colors: Vec::new(),
+        },
+        Route::Actions => Answer::Actions {
+            seq,
+            result: Err(ENDED.to_owned()),
+        },
+    }
+}
+
+/// The features its entry uses, the others off.
+fn limited(features: &ServerFeatures, config: &LanguageServer) -> ServerFeatures {
+    let uses = |feature| config.uses(feature);
+    ServerFeatures {
+        server: features.server.clone(),
+        hover: features.hover && uses(ServerFeature::Hover),
+        completion: features
+            .completion
+            .clone()
+            .filter(|_| uses(ServerFeature::Completion)),
+        resolve: features.resolve && uses(ServerFeature::Completion),
+        signature: features
+            .signature
+            .clone()
+            .filter(|_| uses(ServerFeature::SignatureHelp)),
+        definition: features.definition && uses(ServerFeature::GotoDefinition),
+        declaration: features.declaration && uses(ServerFeature::GotoDeclaration),
+        type_definition: features.type_definition && uses(ServerFeature::GotoTypeDefinition),
+        implementation: features.implementation && uses(ServerFeature::GotoImplementation),
+        references: features.references && uses(ServerFeature::References),
+        rename: features.rename.filter(|_| uses(ServerFeature::Rename)),
+        code_action: features.code_action && uses(ServerFeature::CodeAction),
+        formatting: features.formatting && uses(ServerFeature::Format),
+        range_formatting: features.range_formatting && uses(ServerFeature::Format),
+        document_symbols: features.document_symbols && uses(ServerFeature::DocumentSymbols),
+        workspace_symbols: features.workspace_symbols && uses(ServerFeature::WorkspaceSymbols),
+        document_colors: features.document_colors && uses(ServerFeature::DocumentColors),
+    }
+}
+
+/// `into` answering what `more` answers too; completion items are shown
+/// as the first completing server's.
+fn merge_features(into: &mut ServerFeatures, more: ServerFeatures) {
+    fn union(into: &mut Vec<String>, more: Vec<String>) {
+        for item in more {
+            if !into.contains(&item) {
+                into.push(item);
+            }
+        }
+    }
+    if into.completion.is_none() && more.completion.is_some() {
+        into.server = more.server;
+    }
+    into.hover |= more.hover;
+    into.completion = match (into.completion.take(), more.completion) {
+        (Some(mut triggers), Some(others)) => {
+            union(&mut triggers, others);
+            Some(triggers)
+        }
+        (one, other) => one.or(other),
+    };
+    into.resolve |= more.resolve;
+    into.signature = match (into.signature.take(), more.signature) {
+        (Some((mut triggers, mut retriggers)), Some((others, more_retriggers))) => {
+            union(&mut triggers, others);
+            union(&mut retriggers, more_retriggers);
+            Some((triggers, retriggers))
+        }
+        (one, other) => one.or(other),
+    };
+    into.definition |= more.definition;
+    into.declaration |= more.declaration;
+    into.type_definition |= more.type_definition;
+    into.implementation |= more.implementation;
+    into.references |= more.references;
+    into.rename = match (into.rename, more.rename) {
+        (Some(one), Some(other)) => Some(one || other),
+        (one, other) => one.or(other),
+    };
+    into.code_action |= more.code_action;
+    into.formatting |= more.formatting;
+    into.range_formatting |= more.range_formatting;
+    into.document_symbols |= more.document_symbols;
+    into.workspace_symbols |= more.workspace_symbols;
+    into.document_colors |= more.document_colors;
 }
 
 const fn core_encoding(encoding: PositionEncoding) -> Encoding {
@@ -2389,6 +3348,8 @@ struct Asked {
     /// The color request waiting for each document; a newer one replaces
     /// it.
     colors: BTreeMap<DocumentId, RequestId>,
+    /// Volar's requests run here: the Volar server and its request id.
+    tsserver: BTreeMap<RequestId, (ServerKey, RawJson)>,
 }
 
 impl Asked {
@@ -2429,6 +3390,12 @@ impl Asked {
         encoding: Encoding,
         name: &str,
     ) -> Result<Option<Answer>, Event> {
+        if let Event::TsserverAnswer { id, body } = event {
+            return Ok(self
+                .tsserver
+                .remove(&id)
+                .map(|(volar, id)| Answer::Tsserver { volar, id, body }));
+        }
         match &event {
             Event::WillRename { id, .. } | Event::RequestFailed { id, .. }
                 if self.renames.contains_key(id) =>
@@ -2915,6 +3882,7 @@ fn diagnostic(text: RopeSlice<'_>, item: &glyph_lsp::Diagnostic, encoding: Encod
         source: item.source.clone(),
         code: item.code.as_ref().map(ToString::to_string),
         docs: item.href.clone(),
+        server: 0,
     }
 }
 
@@ -3157,6 +4125,9 @@ fn apply(client: &mut Client, command: Command, asked: &mut Asked) -> Option<Ans
             text,
         } => {
             let id = client.hover(&uri, position);
+            if id.is_none() {
+                return Some(empty_answer(Kind::Hover, document, seq));
+            }
             let waiting = Waiting::new(Kind::Hover, seq, document, Some(text));
             asked.sent(client, id, waiting);
         }
@@ -3169,6 +4140,9 @@ fn apply(client: &mut Client, command: Command, asked: &mut Asked) -> Option<Ans
             trigger,
         } => {
             let id = client.completion(&uri, position, trigger);
+            if id.is_none() {
+                return Some(empty_answer(Kind::Completion, document, seq));
+            }
             let waiting = Waiting::new(Kind::Completion, seq, document, Some(text));
             asked.sent(client, id, waiting);
         }
@@ -3198,6 +4172,9 @@ fn apply(client: &mut Client, command: Command, asked: &mut Asked) -> Option<Ans
         } => {
             let active = if retrigger { asked.help.clone() } else { None };
             let id = client.signature_help(&uri, position, trigger, active);
+            if id.is_none() {
+                return Some(empty_answer(Kind::Signature, document, seq));
+            }
             let waiting = Waiting::new(Kind::Signature, seq, document, Some(text));
             asked.sent(client, id, waiting);
         }
@@ -3285,31 +4262,42 @@ fn format_group(
     None
 }
 
-fn apply_edit_command(client: &mut Client, command: Command, asked: &mut Asked) -> Option<Answer> {
-    match command {
-        Command::Goto {
-            document,
-            uri,
+/// Asks for a go-to or references request's locations; none at once
+/// when the server cannot be asked.
+fn ask_goto(
+    client: &mut Client,
+    asked: &mut Asked,
+    document: DocumentId,
+    uri: &str,
+    seq: u64,
+    kind: GotoKind,
+    position: Position,
+) -> Option<Answer> {
+    let id = match kind {
+        GotoKind::Definition => client.goto(Goto::Definition, uri, position),
+        GotoKind::Declaration => client.goto(Goto::Declaration, uri, position),
+        GotoKind::TypeDefinition => client.goto(Goto::TypeDefinition, uri, position),
+        GotoKind::Implementation => client.goto(Goto::Implementation, uri, position),
+        GotoKind::References => client.references(uri, position),
+    };
+    if id.is_none() {
+        return Some(Answer::Locations {
             seq,
-            kind,
-            position,
-        } => {
-            let id = match kind {
-                GotoKind::Definition => client.goto(Goto::Definition, &uri, position),
-                GotoKind::Declaration => client.goto(Goto::Declaration, &uri, position),
-                GotoKind::TypeDefinition => client.goto(Goto::TypeDefinition, &uri, position),
-                GotoKind::Implementation => client.goto(Goto::Implementation, &uri, position),
-                GotoKind::References => client.references(&uri, position),
-            };
-            asked.sent(
-                client,
-                id,
-                Waiting::new(Kind::Navigate, seq, document, None),
-            );
-        }
-        command @ (Command::DocumentSymbols { .. } | Command::WorkspaceSymbols { .. }) => {
-            return apply_symbols_command(client, command, asked);
-        }
+            result: Ok(Vec::new()),
+        });
+    }
+    asked.sent(
+        client,
+        id,
+        Waiting::new(Kind::Navigate, seq, document, None),
+    );
+    None
+}
+
+/// Asks to prepare a rename or to rename; the answer at once when the
+/// server cannot be asked.
+fn ask_rename(client: &mut Client, command: Command, asked: &mut Asked) -> Option<Answer> {
+    match command {
         Command::PrepareRename {
             document,
             uri,
@@ -3318,6 +4306,13 @@ fn apply_edit_command(client: &mut Client, command: Command, asked: &mut Asked) 
             text,
         } => {
             let id = client.prepare_rename(&uri, position);
+            if id.is_none() {
+                let renames = client.is_ready() && client.features().rename.is_some();
+                return Some(Answer::Prepared {
+                    seq,
+                    result: Ok(renames.then_some(Prepared::Default)),
+                });
+            }
             let waiting = Waiting::new(Kind::PrepareRename, seq, document, Some(text));
             asked.sent(client, id, waiting);
         }
@@ -3329,7 +4324,59 @@ fn apply_edit_command(client: &mut Client, command: Command, asked: &mut Asked) 
             new_name,
         } => {
             let id = client.rename(&uri, position, &new_name);
+            if id.is_none() {
+                return Some(Answer::Renamed {
+                    seq,
+                    result: Ok(None),
+                });
+            }
             asked.sent(client, id, Waiting::new(Kind::Rename, seq, document, None));
+        }
+        _ => {}
+    }
+    None
+}
+
+/// Runs Volar's request on this TypeScript server, or answers Volar.
+fn forward(client: &mut Client, command: Command, asked: &mut Asked) -> Option<Answer> {
+    match command {
+        Command::Tsserver {
+            volar,
+            id,
+            command,
+            args,
+        } => match client.tsserver_request(&command, &args) {
+            Some(request) => {
+                asked.tsserver.insert(request, (volar, id));
+            }
+            None => {
+                return Some(Answer::Tsserver {
+                    volar,
+                    id,
+                    body: None,
+                });
+            }
+        },
+        Command::TsserverResponse { id, body } => client.tsserver_response(&id, body.as_ref()),
+        _ => {}
+    }
+    None
+}
+
+fn apply_edit_command(client: &mut Client, command: Command, asked: &mut Asked) -> Option<Answer> {
+    match command {
+        Command::Goto {
+            document,
+            uri,
+            seq,
+            kind,
+            position,
+        } => return ask_goto(client, asked, document, &uri, seq, kind, position),
+        command @ (Command::DocumentSymbols { .. } | Command::WorkspaceSymbols { .. }) => {
+            return apply_symbols_command(client, command, asked);
+        }
+        command @ (Command::PrepareRename { .. } | Command::Rename { .. }) => {
+            return ask_rename(client, command, asked);
         }
         Command::CodeActions {
             document,
@@ -3339,6 +4386,12 @@ fn apply_edit_command(client: &mut Client, command: Command, asked: &mut Asked) 
         } => {
             let diagnostics = asked.diagnostics_at(&uri, range);
             let id = client.code_action(&uri, range, diagnostics);
+            if id.is_none() {
+                return Some(Answer::Actions {
+                    seq,
+                    result: Ok(Vec::new()),
+                });
+            }
             asked.sent(client, id, Waiting::new(Kind::Actions, seq, document, None));
         }
         Command::ChooseAction {
@@ -3376,6 +4429,9 @@ fn apply_edit_command(client: &mut Client, command: Command, asked: &mut Asked) 
             return format_group(client, asked, document, seq, text, ids);
         }
         Command::AnswerApplyEdit { id, result } => client.answer_apply_edit(&id, result),
+        command @ (Command::Tsserver { .. } | Command::TsserverResponse { .. }) => {
+            return forward(client, command, asked);
+        }
         Command::WillRename { op, files } => return will_rename(client, asked, op, &files),
         Command::FileOps { done } => did_file_ops(client, &done),
         _ => {}

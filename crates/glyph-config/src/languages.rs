@@ -1,9 +1,12 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
 use std::fmt;
 
-use serde::de::{Error as _, MapAccess, Visitor};
+use semver::{Version, VersionReq};
+use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
+use serde::de::{Error as _, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use toml::Spanned;
@@ -39,7 +42,9 @@ pub struct Language {
     pub file_names: Vec<String>,
     /// File names that mark a project root, such as `Cargo.toml`.
     pub roots: Vec<String>,
-    pub language_server: Option<LanguageServer>,
+    /// In priority order: for a feature answered by one server, the
+    /// first that answers it.
+    pub language_servers: Vec<LanguageServer>,
     /// `None` for the default pairs, empty when pairing is off.
     pub auto_pairs: Option<Pairs>,
     /// Formats instead of the language server.
@@ -111,8 +116,8 @@ pub struct Formatter {
 /// The placeholder a formatter argument may hold.
 pub const PATH_PLACEHOLDER: &str = "%{path}";
 
-/// A `[language.language-server]`: the program Glyph starts for the
-/// language's documents.
+/// A `[language.language-server]`, or one of `[[language.language-server]]`:
+/// a program Glyph starts for the language's documents.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LanguageServer {
     /// A program name looked up in `PATH`, or a path.
@@ -120,6 +125,130 @@ pub struct LanguageServer {
     pub args: Vec<String>,
     /// Sent as `initializationOptions`.
     pub initialization_options: Option<Value>,
+    /// The features it is used for; `None` for every one.
+    pub features: Option<Vec<ServerFeature>>,
+    /// The features it is not used for.
+    pub except_features: Vec<ServerFeature>,
+    /// It runs only where each of these packages is installed in a
+    /// version matching its requirement.
+    pub when_package: Vec<PackageVersion>,
+    /// It does not run where one of these packages is installed in a
+    /// version matching its requirement.
+    pub unless_package: Vec<PackageVersion>,
+}
+
+impl LanguageServer {
+    /// A server for every feature, wherever its language is.
+    #[must_use]
+    pub const fn new(command: String, args: Vec<String>) -> Self {
+        Self {
+            command,
+            args,
+            initialization_options: None,
+            features: None,
+            except_features: Vec::new(),
+            when_package: Vec::new(),
+            unless_package: Vec::new(),
+        }
+    }
+
+    /// Whether the documents of its language ask it for `feature`.
+    #[must_use]
+    pub fn uses(&self, feature: ServerFeature) -> bool {
+        self.features
+            .as_ref()
+            .is_none_or(|features| features.contains(&feature))
+            && !self.except_features.contains(&feature)
+    }
+
+    /// Whether it runs for a document, given the installed version of a
+    /// package there, `None` when it is not installed.
+    #[must_use]
+    pub fn applies(&self, installed: impl Fn(&str) -> Option<Version>) -> bool {
+        let matches = |package: &PackageVersion| {
+            installed(&package.name).is_some_and(|version| package.matches(&version))
+        };
+        self.when_package.iter().all(matches) && !self.unless_package.iter().any(matches)
+    }
+
+    /// Whether it names a package condition, which needs the installed
+    /// versions to decide.
+    #[must_use]
+    pub fn has_package_conditions(&self) -> bool {
+        !self.when_package.is_empty() || !self.unless_package.is_empty()
+    }
+}
+
+/// A package and the versions a condition takes, such as `vue = "<2.7"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageVersion {
+    pub name: String,
+    pub requirement: VersionReq,
+}
+
+impl PackageVersion {
+    /// Whether `version` matches, a pre-release as its release.
+    #[must_use]
+    pub fn matches(&self, version: &Version) -> bool {
+        let mut release = version.clone();
+        release.pre = semver::Prerelease::EMPTY;
+        self.requirement.matches(&release)
+    }
+}
+
+/// A feature a language server entry may be limited to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[serde(try_from = "String")]
+pub enum ServerFeature {
+    Diagnostics,
+    Completion,
+    Hover,
+    SignatureHelp,
+    GotoDefinition,
+    GotoDeclaration,
+    GotoTypeDefinition,
+    GotoImplementation,
+    References,
+    Rename,
+    CodeAction,
+    Format,
+    DocumentSymbols,
+    WorkspaceSymbols,
+    DocumentColors,
+}
+
+/// Every feature by its name in `languages.toml`.
+pub const SERVER_FEATURES: [(&str, ServerFeature); 15] = [
+    ("diagnostics", ServerFeature::Diagnostics),
+    ("completion", ServerFeature::Completion),
+    ("hover", ServerFeature::Hover),
+    ("signature-help", ServerFeature::SignatureHelp),
+    ("goto-definition", ServerFeature::GotoDefinition),
+    ("goto-declaration", ServerFeature::GotoDeclaration),
+    ("goto-type-definition", ServerFeature::GotoTypeDefinition),
+    ("goto-implementation", ServerFeature::GotoImplementation),
+    ("references", ServerFeature::References),
+    ("rename", ServerFeature::Rename),
+    ("code-action", ServerFeature::CodeAction),
+    ("format", ServerFeature::Format),
+    ("document-symbols", ServerFeature::DocumentSymbols),
+    ("workspace-symbols", ServerFeature::WorkspaceSymbols),
+    ("document-colors", ServerFeature::DocumentColors),
+];
+
+impl TryFrom<String> for ServerFeature {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        SERVER_FEATURES
+            .iter()
+            .find(|(name, _)| *name == text)
+            .map(|(_, feature)| *feature)
+            .ok_or_else(|| {
+                let names: Vec<&str> = SERVER_FEATURES.iter().map(|(name, _)| *name).collect();
+                format!("{text:?} is not a feature, use one of {}", names.join(", "))
+            })
+    }
 }
 
 /// The languages in effect, in file order.
@@ -146,7 +275,7 @@ struct Entry {
     file_names: Vec<String>,
     #[serde(default)]
     roots: Vec<String>,
-    language_server: Option<ServerEntry>,
+    language_server: Option<ServerEntries>,
     auto_pairs: Option<Spanned<PairsEntry>>,
     formatter: Option<FormatterEntry>,
     auto_format: Option<bool>,
@@ -311,6 +440,109 @@ struct ServerEntry {
     #[serde(default)]
     args: Vec<String>,
     initialization_options: Option<Options>,
+    features: Option<Spanned<Vec<ServerFeature>>>,
+    #[serde(default)]
+    except_features: Vec<ServerFeature>,
+    #[serde(default)]
+    when_package: BTreeMap<String, Spanned<String>>,
+    #[serde(default)]
+    unless_package: BTreeMap<String, Spanned<String>>,
+}
+
+/// `[language.language-server]` or `[[language.language-server]]`.
+#[derive(Debug)]
+struct ServerEntries(Vec<ServerEntry>);
+
+impl<'de> Deserialize<'de> for ServerEntries {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(ServerEntriesVisitor)
+    }
+}
+
+struct ServerEntriesVisitor;
+
+impl<'de> Visitor<'de> for ServerEntriesVisitor {
+    type Value = ServerEntries;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a table or an array of tables such as { command = \"clangd\" }")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<ServerEntries, A::Error> {
+        ServerEntry::deserialize(MapAccessDeserializer::new(map))
+            .map(|one| ServerEntries(vec![one]))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<ServerEntries, A::Error> {
+        Vec::<ServerEntry>::deserialize(SeqAccessDeserializer::new(seq)).map(ServerEntries)
+    }
+}
+
+/// The server of entry `entry` of language `name`, or what is wrong with
+/// it.
+fn checked_server(
+    name: &str,
+    entry: ServerEntry,
+    locate: &impl Fn(usize) -> Location,
+) -> Result<LanguageServer, Vec<ConfigError>> {
+    let command_at = locate(entry.command.span().start);
+    let command = entry.command.into_inner();
+    if command.trim().is_empty() {
+        return Err(vec![ConfigError::at(
+            &command_at,
+            format!("{name}: the language server command is empty"),
+        )]);
+    }
+    let mut errors = Vec::new();
+    let features = entry.features.map(|features| {
+        let at = locate(features.span().start);
+        let features = features.into_inner();
+        if !entry.except_features.is_empty() {
+            errors.push(ConfigError::at(
+                &at,
+                format!("{name}: {command} takes features or except-features, not both"),
+            ));
+        }
+        features
+    });
+    let mut packages = |table: BTreeMap<String, Spanned<String>>| {
+        table
+            .into_iter()
+            .filter_map(|(package, requirement)| {
+                let at = locate(requirement.span().start);
+                let text = requirement.into_inner();
+                match VersionReq::parse(&text) {
+                    Ok(requirement) => Some(PackageVersion {
+                        name: package,
+                        requirement,
+                    }),
+                    Err(err) => {
+                        errors.push(ConfigError::at(
+                            &at,
+                            format!(
+                                "{name}: {text:?} is not a version requirement of {package}: {err}"
+                            ),
+                        ));
+                        None
+                    }
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let when_package = packages(entry.when_package);
+    let unless_package = packages(entry.unless_package);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    Ok(LanguageServer {
+        command,
+        args: entry.args,
+        initialization_options: entry.initialization_options.map(|o| o.0),
+        features,
+        except_features: entry.except_features,
+        when_package,
+        unless_package,
+    })
 }
 
 /// Any TOML table, as JSON; a date or time in it has no JSON form.
@@ -395,25 +627,20 @@ impl Languages {
                 ));
                 continue;
             }
-            let language_server = match entry.language_server {
-                Some(server) => {
-                    let command_at = locate(server.command.span().start);
-                    let command = server.command.into_inner();
-                    if command.trim().is_empty() {
-                        errors.push(ConfigError::at(
-                            &command_at,
-                            format!("{name}: the language server command is empty"),
-                        ));
-                        continue;
+            let mut language_servers = Vec::new();
+            let mut bad = false;
+            for server in entry.language_server.map_or_default(|servers| servers.0) {
+                match checked_server(&name, server, &locate) {
+                    Ok(server) => language_servers.push(server),
+                    Err(found) => {
+                        errors.extend(found);
+                        bad = true;
                     }
-                    Some(LanguageServer {
-                        command,
-                        args: server.args,
-                        initialization_options: server.initialization_options.map(|o| o.0),
-                    })
                 }
-                None => None,
-            };
+            }
+            if bad {
+                continue;
+            }
             let formatter = match entry
                 .formatter
                 .map(|formatter| checked_formatter(&name, formatter, &locate))
@@ -443,7 +670,7 @@ impl Languages {
                     file_types: entry.file_types,
                     file_names: entry.file_names,
                     roots: entry.roots,
-                    language_server,
+                    language_servers,
                     auto_pairs,
                     formatter,
                     auto_format: entry.auto_format,
@@ -513,7 +740,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/languages.toml";
-    const GRAMMARS: [&str; 13] = [
+    const GRAMMARS: [&str; 14] = [
         "css",
         "go",
         "html",
@@ -527,6 +754,7 @@ mod tests {
         "toml",
         "tsx",
         "typescript",
+        "vue",
     ];
 
     fn parse(source: &str) -> Result<Languages, Vec<String>> {
@@ -561,6 +789,7 @@ mod tests {
                 "toml",
                 "typescript",
                 "typescriptreact",
+                "vue",
             ]
         );
         let mut grammars: Vec<&str> = builtin.iter().map(|l| l.grammar.as_str()).collect();
@@ -605,6 +834,7 @@ mod tests {
             ("old.htm", "html"),
             ("site.css", "css"),
             ("site.scss", "scss"),
+            ("App.vue", "vue"),
         ] {
             assert_eq!(name_of(path), Some(name), "{path}");
         }
@@ -612,12 +842,57 @@ mod tests {
             builtin
                 .iter()
                 .find(|language| language.name == name)
-                .and_then(|language| language.language_server.clone())
+                .and_then(|language| language.language_servers.first().cloned())
         };
         assert_eq!(server("javascript"), server("typescriptreact"));
         assert_eq!(server("javascriptreact"), server("typescript"));
         assert_eq!(server("css"), server("scss"));
         assert!(server("html").is_some_and(|server| server.initialization_options.is_some()));
+    }
+
+    #[test]
+    fn builtin_vue_runs_vetur_before_2_7_and_volar_with_the_shared_typescript_server() {
+        let builtin = Languages::builtin();
+        let server = |name: &str| {
+            builtin
+                .iter()
+                .find(|language| language.name == name)
+                .and_then(|language| language.language_servers.first().cloned())
+        };
+        let vue = builtin.iter().find(|language| language.name == "vue");
+        let servers = vue.map_or_default(|vue| vue.language_servers.clone());
+        let commands: Vec<&str> = servers
+            .iter()
+            .map(|server| server.command.as_str())
+            .collect();
+        assert_eq!(
+            commands,
+            ["vls", "vue-language-server", "typescript-language-server"]
+        );
+        let process = |server: &LanguageServer| {
+            (
+                server.command.clone(),
+                server.args.clone(),
+                server.initialization_options.clone(),
+            )
+        };
+        assert_eq!(
+            servers.get(2).map(process),
+            server("typescript").as_ref().map(process)
+        );
+        let vue2 = |version: &str| {
+            let version = Version::parse(version).ok();
+            servers
+                .iter()
+                .filter(|server| server.applies(|_| version.clone()))
+                .map(|server| server.command.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(vue2("2.6.12"), ["vls"]);
+        assert_eq!(
+            vue2("3.5.13"),
+            ["vue-language-server", "typescript-language-server"]
+        );
     }
 
     #[test]
@@ -658,7 +933,7 @@ mod tests {
             ),
             Err(vec![
                 format!(
-                    "{FILE}:3: py: no built-in grammar \"cobol\", use one of css, go, html, javascript, json, lua, php, python, rust, scss, toml, tsx, typescript"
+                    "{FILE}:3: py: no built-in grammar \"cobol\", use one of css, go, html, javascript, json, lua, php, python, rust, scss, toml, tsx, typescript, vue"
                 ),
                 format!("{FILE}:10: language rust is already on line 6"),
             ])
@@ -691,7 +966,7 @@ mod tests {
         languages
             .iter()
             .find(|language| language.name == name)
-            .and_then(|language| language.language_server.as_ref())
+            .and_then(|language| language.language_servers.first())
     }
 
     #[test]
@@ -699,11 +974,7 @@ mod tests {
         let builtin = Languages::builtin();
         assert_eq!(
             server_of(&builtin, "rust"),
-            Some(&LanguageServer {
-                command: "rust-analyzer".to_owned(),
-                args: Vec::new(),
-                initialization_options: None,
-            })
+            Some(&LanguageServer::new("rust-analyzer".to_owned(), Vec::new()))
         );
         assert_eq!(server_of(&builtin, "json"), None);
         assert_eq!(server_of(&builtin, "toml"), None);
@@ -725,12 +996,14 @@ mod tests {
         assert_eq!(
             server_of(&languages, "rust"),
             Some(&LanguageServer {
-                command: "ra-multiplex".to_owned(),
-                args: vec!["client".to_owned(), "--x".to_owned()],
                 initialization_options: Some(serde_json::json!({
                     "check": {"command": "clippy"},
                     "cargo": {"features": ["a", 1, 2.5, true]}
                 })),
+                ..LanguageServer::new(
+                    "ra-multiplex".to_owned(),
+                    vec!["client".to_owned(), "--x".to_owned()],
+                )
             })
         );
         let roots: Vec<Vec<String>> = languages.iter().map(|l| l.roots.clone()).collect();
@@ -740,6 +1013,79 @@ mod tests {
                 "Cargo.toml".to_owned(),
                 "rust-project.json".to_owned()
             ]]
+        );
+    }
+
+    #[test]
+    fn several_servers_keep_their_order_and_limits() {
+        let languages = parse(
+            "[[language]]\nname = \"vue\"\ngrammar = \"rust\"\n\n[[language.language-server]]\ncommand = \"vls\"\nwhen-package = { vue = \"<2.7\" }\n\n[[language.language-server]]\ncommand = \"vue-language-server\"\nunless-package = { vue = \"<2.7\" }\nexcept-features = [\"diagnostics\"]\n\n[[language.language-server]]\ncommand = \"typescript-language-server\"\nfeatures = [\"hover\", \"goto-definition\"]\n",
+        );
+        let Ok(languages) = languages else {
+            panic!("{languages:?}");
+        };
+        let Some(vue) = languages.iter().next() else {
+            panic!("no language");
+        };
+        let commands: Vec<&str> = vue
+            .language_servers
+            .iter()
+            .map(|server| server.command.as_str())
+            .collect();
+        assert_eq!(
+            commands,
+            ["vls", "vue-language-server", "typescript-language-server"]
+        );
+        let [vls, volar, ts] = &vue.language_servers[..] else {
+            panic!("{vue:?}");
+        };
+        assert!(volar.uses(ServerFeature::Hover));
+        assert!(!volar.uses(ServerFeature::Diagnostics));
+        assert!(ts.uses(ServerFeature::GotoDefinition));
+        assert!(!ts.uses(ServerFeature::Completion));
+        let version = |text: &'static str| {
+            move |name: &str| (name == "vue").then(|| Version::parse(text).ok()).flatten()
+        };
+        assert!(vls.applies(version("2.6.12")));
+        assert!(!volar.applies(version("2.6.12")));
+        assert!(!vls.applies(version("2.7.0")));
+        assert!(volar.applies(version("3.5.0-beta.1")));
+        assert!(!vls.applies(|_| None));
+        assert!(volar.applies(|_| None));
+        assert!(ts.applies(|_| None));
+        assert!(vls.has_package_conditions() && !ts.has_package_conditions());
+    }
+
+    #[test]
+    fn bad_limits_and_package_versions_have_a_line() {
+        let entry = |body: &str| {
+            parse(&format!(
+                "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n[[language.language-server]]\ncommand = \"x\"\n{body}"
+            ))
+        };
+        assert_eq!(
+            entry("features = [\"hover\", \"lint\"]\n"),
+            Err(vec![format!(
+                "{FILE}:6: language.language-server.features: \"lint\" is not a feature, use one of diagnostics, completion, hover, signature-help, goto-definition, goto-declaration, goto-type-definition, goto-implementation, references, rename, code-action, format, document-symbols, workspace-symbols, document-colors"
+            )])
+        );
+        assert_eq!(
+            entry("features = [\"hover\"]\nexcept-features = [\"format\"]\n"),
+            Err(vec![format!(
+                "{FILE}:6: a: x takes features or except-features, not both"
+            )])
+        );
+        assert_eq!(
+            entry("when-package = { vue = \"two\" }\n"),
+            Err(vec![format!(
+                "{FILE}:6: a: \"two\" is not a version requirement of vue: unexpected character 't' while parsing major version number"
+            )])
+        );
+        assert_eq!(
+            parse(
+                "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n[[language.language-server]]\nargs = []\n"
+            ),
+            Err(vec![format!("{FILE}:4: missing field `command`")])
         );
     }
 
@@ -791,7 +1137,7 @@ mod tests {
                 "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n[language.language-server]\ncommand = \"x\"\nenv = {}\n"
             ),
             Err(vec![format!(
-                "{FILE}:6: language.language-server: unknown field `env`, expected one of `command`, `args`, `initialization-options`"
+                "{FILE}:6: language.language-server: unknown field `env`, expected one of `command`, `args`, `initialization-options`, `features`, `except-features`, `when-package`, `unless-package`"
             )])
         );
     }

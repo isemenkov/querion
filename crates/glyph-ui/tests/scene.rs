@@ -597,6 +597,7 @@ fn diagnostic(start: usize, end: usize, severity: Severity, message: &str) -> Di
         source: Some("rustc".to_owned()),
         code: None,
         docs: None,
+        server: 0,
     }
 }
 
@@ -1811,6 +1812,7 @@ fn problems(case: &mut Case) {
         source: Some("rustc".to_owned()),
         code: Some("E0425".to_owned()),
         docs: None,
+        server: 0,
     };
     case.editor.set_inline_diagnostics_shown(false);
     case.editor
@@ -2676,6 +2678,7 @@ fn syntax_colors_and_underlines_after_an_inlay_stay_on_their_chars() {
         source: None,
         code: None,
         docs: None,
+        server: 0,
     };
     let theme = Theme {
         syntax: BTreeMap::from([

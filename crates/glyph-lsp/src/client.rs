@@ -290,6 +290,20 @@ pub enum Event {
         id: RequestId,
         edit: Option<WorkspaceEdit>,
     },
+    /// Volar's `tsserver/request`: a TypeScript server request for the
+    /// client to run on the document's TypeScript language server, the
+    /// answer sent back with `tsserver_response` under `id`.
+    TsserverRequest {
+        id: RawJson,
+        command: String,
+        args: RawJson,
+    },
+    /// The answer to `tsserver_request`: the TypeScript server's `body`,
+    /// `None` when it failed or had none.
+    TsserverAnswer {
+        id: RequestId,
+        body: Option<RawJson>,
+    },
     /// `workspace/applyEdit`; answer it with `answer_apply_edit`.
     ApplyEdit {
         id: Id,
@@ -368,6 +382,7 @@ enum Pending {
     DocumentColors,
     WorkspaceSymbols,
     WillRename,
+    Tsserver,
 }
 
 impl Pending {
@@ -665,6 +680,33 @@ impl Client {
             arguments: command.arguments.clone(),
         };
         Some(self.request(Pending::Execute, "workspace/executeCommand", &params))
+    }
+
+    /// `workspace/executeCommand` `typescript.tsserverRequest`, as
+    /// `typescript-language-server` runs a TypeScript server request for
+    /// Volar; answered as `Event::TsserverAnswer`, failed or not. `None`
+    /// when the server does not list the command.
+    pub fn tsserver_request(&mut self, command: &str, args: &RawJson) -> Option<RequestId> {
+        if !self.is_ready() || !self.features.commands.iter().any(|c| c == TSSERVER_REQUEST) {
+            return None;
+        }
+        let params = ExecuteCommandParams {
+            command: TSSERVER_REQUEST.to_owned(),
+            arguments: Some(RawJson(format!(
+                r#"[{},{},{{"isAsync":true,"lowPriority":true}}]"#,
+                Value::String(command.to_owned()),
+                args.0
+            ))),
+        };
+        Some(self.request(Pending::Tsserver, "workspace/executeCommand", &params))
+    }
+
+    /// Volar's `tsserver/response` for its request `id`.
+    pub fn tsserver_response(&mut self, id: &RawJson, body: Option<&RawJson>) {
+        let null = RawJson("null".to_owned());
+        let params = [[id, body.unwrap_or(&null)]];
+        let body = protocol::notification("tsserver/response", Some(&params));
+        self.document(body);
     }
 
     pub fn formatting(&mut self, uri: &str, options: FormattingOptions) -> Option<RequestId> {
@@ -1021,6 +1063,10 @@ impl Client {
                 Ok(event) => Some(event),
                 Err(err) => Some(skipped(method, &err)),
             },
+            "tsserver/request" => match tsserver_request_of(params) {
+                Ok(event) => Some(event),
+                Err(err) => Some(skipped(method, &err)),
+            },
             "window/logMessage" | "window/showMessage" => match decode::<MessageParams>(params) {
                 Ok(params) => Some(log(level_of(params.kind), params.message)),
                 Err(err) => Some(skipped(method, &err)),
@@ -1125,6 +1171,32 @@ impl Client {
             features: self.features.clone(),
         }
     }
+}
+
+/// The command `typescript-language-server` runs TypeScript server
+/// requests with.
+pub const TSSERVER_REQUEST: &str = "typescript.tsserverRequest";
+
+/// A TypeScript server response; only its body goes back to Volar.
+#[derive(Debug, serde::Deserialize)]
+struct TsserverResult {
+    body: Option<RawJson>,
+}
+
+/// `tsserver/request` params: `[[id, command, args]]` as Volar 3 sends
+/// them, or the same without the outer array.
+fn tsserver_request_of(params: &serde_json::value::RawValue) -> Result<Event, serde_json::Error> {
+    let value: Value = decode(params)?;
+    let one = match value {
+        Value::Array(mut outer) if outer.len() == 1 && outer[0].is_array() => outer.remove(0),
+        bare => bare,
+    };
+    let (id, command, args): (Value, String, Option<Value>) = serde_json::from_value(one)?;
+    Ok(Event::TsserverRequest {
+        id: RawJson(id.to_string()),
+        command,
+        args: RawJson(args.unwrap_or(Value::Null).to_string()),
+    })
 }
 
 /// What the client offers for documents; snippets in completion items
@@ -1341,6 +1413,14 @@ fn answer(
     result: Option<&serde_json::value::RawValue>,
     error: Option<&ResponseError>,
 ) -> Option<Event> {
+    if kind == Pending::Tsserver {
+        let body = error
+            .is_none()
+            .then(|| result.and_then(|raw| decode::<TsserverResult>(raw).ok()))
+            .flatten()
+            .and_then(|result| result.body);
+        return Some(Event::TsserverAnswer { id, body });
+    }
     if let Some(error) = error {
         return (error.code != REQUEST_CANCELLED && error.code != CONTENT_MODIFIED).then(|| {
             Event::RequestFailed {
@@ -1459,6 +1539,7 @@ fn edit_answer(kind: Pending, id: RequestId, raw: &str) -> Option<Event> {
             Err(err) => failed(&err),
         },
         Pending::Execute => Event::Executed { id },
+        Pending::Tsserver => Event::TsserverAnswer { id, body: None },
         Pending::WillRename => match serde_json::from_str::<Option<WorkspaceEdit>>(raw) {
             Ok(edit) => Event::WillRename { id, edit },
             Err(err) => failed(&err),

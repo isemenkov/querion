@@ -132,6 +132,7 @@ fn hover_below_the_cursor_with_its_diagnostics() {
                 source: Some("rustc".to_owned()),
                 code: Some("E0425".to_owned()),
                 docs: None,
+                server: 0,
             }],
         )
         .unwrap_or_else(|err| panic!("{err}"));
