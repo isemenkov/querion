@@ -1,6 +1,7 @@
 mod common;
 
 mod code_blocks;
+mod colors;
 mod commands;
 mod completion_style;
 mod dashboard;

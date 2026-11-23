@@ -14,6 +14,7 @@ glyph-core.workspace = true
 glyph-syntax.workspace = true
 glyph-config.workspace = true
 glyph-git.workspace = true
+csscolorparser.workspace = true
 jiff.workspace = true
 nucleo-matcher.workspace = true
 pulldown-cmark.workspace = true

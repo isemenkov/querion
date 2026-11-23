@@ -12,7 +12,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use glyph_config::{Language, LanguageServer, Languages};
+use glyph_config::{Color, Language, LanguageServer, Languages};
 use glyph_core::position::{Encoding, LineCol, clamped_char};
 use glyph_core::{ChangeSet, Edit, Rope, RopeSlice, diff};
 use glyph_editor::completion::{Source, TextEdit as ItemEdit};
@@ -227,6 +227,12 @@ enum Command {
         seq: u64,
         query: String,
     },
+    DocumentColors {
+        document: DocumentId,
+        uri: String,
+        seq: u64,
+        text: Rope,
+    },
     PrepareRename {
         document: DocumentId,
         uri: String,
@@ -319,6 +325,12 @@ pub(crate) enum Answer {
     WorkspaceSymbols {
         seq: u64,
         result: Result<Vec<protocol::WorkspaceSymbol>, String>,
+    },
+    /// Each color's start in chars of the text asked on.
+    DocumentColors {
+        document: DocumentId,
+        seq: u64,
+        colors: Vec<(usize, Color)>,
     },
     Prepared {
         seq: u64,
@@ -590,6 +602,16 @@ impl Lsp {
                 ..
             } => self.format(workers, document, seq, text, source),
             Request::EditDone { token, result } => self.edit_done(editor, token, &result),
+            Request::DocumentColors {
+                document,
+                seq,
+                text,
+            } => self.ask(document, |uri| Command::DocumentColors {
+                document,
+                uri,
+                seq,
+                text,
+            }),
             _ => {}
         }
     }
@@ -1569,6 +1591,11 @@ impl Lsp {
             Answer::DocumentSymbols { seq, result } => {
                 editor.document_symbols_result(seq, result);
             }
+            Answer::DocumentColors {
+                document,
+                seq,
+                colors,
+            } => editor.document_colors_result(document, seq, colors),
             Answer::WorkspaceSymbols { seq, result } => match result {
                 Ok(symbols) => self.locate_symbols(editor, workers, key, seq, symbols),
                 Err(message) => {
@@ -2100,6 +2127,7 @@ fn server_features(features: &Features, command: &str) -> ServerFeatures {
         range_formatting: features.range_formatting,
         document_symbols: features.document_symbols,
         workspace_symbols: features.workspace_symbols,
+        document_colors: features.document_colors,
         completion: features
             .completion
             .as_ref()
@@ -2277,6 +2305,7 @@ enum Kind {
     Format,
     DocumentSymbols,
     WorkspaceSymbols,
+    DocumentColors,
 }
 
 impl Kind {
@@ -2293,7 +2322,7 @@ impl Kind {
             Self::Actions => Some(6),
             Self::DocumentSymbols => Some(7),
             Self::WorkspaceSymbols => Some(8),
-            Self::ResolveAction | Self::Execute | Self::Format => None,
+            Self::ResolveAction | Self::Execute | Self::Format | Self::DocumentColors => None,
         }
     }
 
@@ -2357,6 +2386,9 @@ struct Asked {
     formats: BTreeMap<u64, FormatGroup>,
     /// `willRenameFiles` requests and the batch each is for.
     renames: BTreeMap<RequestId, u64>,
+    /// The color request waiting for each document; a newer one replaces
+    /// it.
+    colors: BTreeMap<DocumentId, RequestId>,
 }
 
 impl Asked {
@@ -2425,6 +2457,7 @@ impl Asked {
             | Event::Formatting { id, .. }
             | Event::DocumentSymbols { id, .. }
             | Event::WorkspaceSymbols { id, .. }
+            | Event::DocumentColors { id, .. }
             | Event::RequestFailed { id, .. } => *id,
             _ => return Err(event),
         };
@@ -2436,9 +2469,40 @@ impl Asked {
         {
             self.latest[slot] = None;
         }
+        if waiting.kind == Kind::DocumentColors {
+            if self.colors.get(&waiting.document) == Some(&id) {
+                self.colors.remove(&waiting.document);
+            }
+            return Ok(colors_answer(waiting, event, encoding, name));
+        }
         if !waiting.kind.popup() {
             return Ok(self.edit_answer(waiting, event, encoding, name));
         }
+        Ok(Some(self.popup_answer(waiting, event, encoding, name)))
+    }
+
+    /// `textDocument/documentColor` for `waiting`'s document, cancelling
+    /// the request still waiting for it.
+    fn ask_colors(&mut self, client: &mut Client, waiting: Waiting, uri: &str) {
+        if let Some(old) = self.colors.remove(&waiting.document)
+            && self.waiting.remove(&old).is_some()
+        {
+            client.cancel(old);
+        }
+        if let Some(id) = client.document_colors(uri) {
+            self.colors.insert(waiting.document, id);
+            self.waiting.insert(id, waiting);
+        }
+    }
+
+    /// The answer to a hover, completion, resolve or signature request.
+    fn popup_answer(
+        &mut self,
+        waiting: Waiting,
+        event: Event,
+        encoding: Encoding,
+        name: &str,
+    ) -> Answer {
         let Waiting {
             kind,
             seq,
@@ -2446,7 +2510,7 @@ impl Asked {
             text,
             ..
         } = waiting;
-        Ok(Some(match (kind, event) {
+        match (kind, event) {
             (Kind::Hover, Event::Hover { contents, .. }) => Answer::Hover {
                 document,
                 seq,
@@ -2493,7 +2557,7 @@ impl Asked {
                 }
                 empty_answer(kind, document, seq)
             }
-        }))
+        }
     }
 }
 
@@ -2592,9 +2656,14 @@ impl Asked {
             (Kind::Execute, _) => Answer::Executed {
                 result: Err(failed.unwrap_or_default()),
             },
-            (Kind::Hover | Kind::Completion | Kind::Resolve | Kind::Signature, _) => {
-                empty_answer(kind, document, seq)
-            }
+            (
+                Kind::Hover
+                | Kind::Completion
+                | Kind::Resolve
+                | Kind::Signature
+                | Kind::DocumentColors,
+                _,
+            ) => empty_answer(kind, document, seq),
         })
     }
 }
@@ -2771,6 +2840,36 @@ fn symbol_node(
             .into_iter()
             .map(|child| symbol_node(text, child, encoding))
             .collect(),
+    }
+}
+
+/// A color answer, its colors' starts in chars of the text asked on;
+/// none for a failed request, which keeps the colors shown.
+fn colors_answer(waiting: Waiting, event: Event, encoding: Encoding, name: &str) -> Option<Answer> {
+    match event {
+        Event::DocumentColors { colors, .. } => {
+            let text = waiting.text.unwrap_or_default();
+            let text = text.slice(..);
+            Some(Answer::DocumentColors {
+                document: waiting.document,
+                seq: waiting.seq,
+                colors: colors
+                    .iter()
+                    .map(|info| {
+                        let [r, g, b, a] = info.color;
+                        (
+                            char_at(text, info.range.start, encoding),
+                            Color::rgba(r, g, b, a),
+                        )
+                    })
+                    .collect(),
+            })
+        }
+        Event::RequestFailed { message, .. } => {
+            warn!(target: "glyph::lsp", "{name}: {message}");
+            None
+        }
+        _ => None,
     }
 }
 
@@ -3102,6 +3201,16 @@ fn apply(client: &mut Client, command: Command, asked: &mut Asked) -> Option<Ans
             let waiting = Waiting::new(Kind::Signature, seq, document, Some(text));
             asked.sent(client, id, waiting);
         }
+        Command::DocumentColors {
+            document,
+            uri,
+            seq,
+            text,
+        } => asked.ask_colors(
+            client,
+            Waiting::new(Kind::DocumentColors, seq, document, Some(text)),
+            &uri,
+        ),
         command => return apply_edit_command(client, command, asked),
     }
     None

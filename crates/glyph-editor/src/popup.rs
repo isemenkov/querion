@@ -110,6 +110,7 @@ pub struct ServerFeatures {
     pub range_formatting: bool,
     pub document_symbols: bool,
     pub workspace_symbols: bool,
+    pub document_colors: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -765,7 +766,8 @@ impl Editor {
 
     /// When `tick` has something to do: a delayed completion request,
     /// the selected item's documentation, a save giving up on its
-    /// formatting, or the diff or words of an edited document.
+    /// formatting, or the diff, words or server colors of an edited
+    /// document.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
         [
@@ -778,6 +780,7 @@ impl Editor {
             self.commit_deadline(),
             self.workspace_deadline(),
             self.grep_deadline(),
+            self.colors_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -809,6 +812,7 @@ impl Editor {
         self.commit_tick(now);
         self.workspace_tick(now);
         self.grep_tick(now);
+        self.colors_tick(now);
     }
 
     /// `markup` in the hover popup at `anchor`, closed as hover is.

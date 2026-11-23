@@ -226,13 +226,14 @@ Not in `keymap.toml`; no binding may start with them.
 ### Toggles (`space t`)
 
 `space t w` and `space t b` flip a `config.toml` setting until the
-next reload; `space t d` lasts for the rest of the run.
+next reload; `space t d` and `space t c` last for the rest of the run.
 
 | Keys | Command | What it does |
 |---|---|---|
 | `space t w` | `toggle_soft_wrap` | Wrap lines wider than the view, or stop wrapping them |
 | `space t b` | `toggle_code_blocks` | Tint blocks of code by depth, or stop tinting them |
 | `space t d` | `toggle_inline_diagnostics` | Show diagnostics inside the text, or stop showing them there |
+| `space t c` | `toggle_color_preview` | Show swatches before the colors written in files, or stop showing them |
 
 ### Git (`space g`)
 
@@ -535,7 +536,6 @@ Each moves into the tables above when its change lands.
 | `A-k` / `A-j` | `move_text_up` / `move_text_down` | [131](plans/changes/131-move-text.md) | Move the selected lines up / down |
 | `A-h` / `A-l` | `move_text_left` / `move_text_right` | [131](plans/changes/131-move-text.md) | Move the selected text left / right, or shift its lines' indentation |
 | `tab` / `S-tab` | none (popup layer) | [134](plans/changes/134-snippet-tabstops.md) | While a snippet is active: next / previous tabstop (experiment) |
-| `space t c` | `toggle_color_preview` | [139](plans/changes/139-color-preview.md) | Show or hide swatches before colors |
 
 ## Not yet a command
 

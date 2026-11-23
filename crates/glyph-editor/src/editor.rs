@@ -235,6 +235,12 @@ pub struct Editor {
     pub(crate) inline_diagnostics: InlineDiagnostics,
     /// Whether diagnostics show inside the text this run.
     pub(crate) inline_shown: bool,
+    /// Whether `color-preview` is on.
+    pub(crate) color_preview: bool,
+    /// Whether swatches show this run.
+    pub(crate) colors_shown: bool,
+    /// The sequence number of the last `Request::DocumentColors`.
+    pub(crate) colors_serial: u64,
     /// The theme in use, and every theme `:theme` can switch to.
     theme_name: String,
     theme_names: Vec<String>,
@@ -331,6 +337,9 @@ impl Editor {
             experiments: Experiments::default(),
             inline_diagnostics: InlineDiagnostics::default(),
             inline_shown: true,
+            color_preview: true,
+            colors_shown: true,
+            colors_serial: 0,
             theme_name: String::new(),
             theme_names: Vec::new(),
             languages: Languages::builtin(),
@@ -3356,14 +3365,18 @@ impl Editor {
     /// find-all for the hits of the focused document when they are stale,
     /// a ranking for the open picker when its newest query or items are
     /// not ranked yet, a `GitDiff` for every document whose git base
-    /// changed, an `IndexWords` for every document never indexed, and a
+    /// changed, an `IndexWords` for every document never indexed, a
+    /// `DocumentColors` for every served document never asked, and a
     /// `DidChange` for every synced document edited since the last one.
+    /// Documents get the swatches of their shown colors.
     pub fn take_requests(&mut self) -> Vec<Request> {
         self.queue_parses();
         self.queue_git_diffs();
         self.queue_word_index();
         self.sync_change_blocks();
         self.sync_diagnostic_blocks();
+        self.queue_document_colors();
+        self.sync_colors();
         self.sync_conflicts();
         self.queue_find_all();
         self.queue_outline();

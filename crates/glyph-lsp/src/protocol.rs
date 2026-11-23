@@ -272,6 +272,7 @@ pub struct TextDocumentClientCapabilities {
     pub formatting: Empty,
     pub range_formatting: Empty,
     pub document_symbol: DocumentSymbolCapabilities,
+    pub color_provider: Empty,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -437,6 +438,8 @@ pub struct ServerCapabilities {
     pub document_symbol_provider: Option<Value>,
     #[serde(default)]
     pub workspace_symbol_provider: Option<Value>,
+    #[serde(default)]
+    pub color_provider: Option<Value>,
     #[serde(default)]
     pub execute_command_provider: Option<ExecuteCommandOptions>,
     #[serde(default)]
@@ -1082,6 +1085,64 @@ pub struct SymbolInformation {
     pub container_name: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentColorParams {
+    pub text_document: TextDocumentIdentifier,
+}
+
+/// A color of `textDocument/documentColor`, its channels made 8-bit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ColorInformation {
+    pub range: Range,
+    /// Red, green, blue and alpha.
+    pub color: [u8; 4],
+}
+
+#[derive(Debug, Deserialize)]
+struct RawColorInformation {
+    range: Range,
+    color: RawColor,
+}
+
+/// Channels from 0 to 1.
+#[derive(Debug, Deserialize)]
+struct RawColor {
+    red: f64,
+    green: f64,
+    blue: f64,
+    alpha: f64,
+}
+
+/// `value` from 0 to 1 as 0 to 255; out of range values are clamped.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn channel(value: f64) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// The answer to `textDocument/documentColor`; empty for null.
+///
+/// # Errors
+///
+/// An answer that is not a list of colors.
+pub fn decode_colors(raw: &str) -> Result<Vec<ColorInformation>, serde_json::Error> {
+    let items: Option<Vec<RawColorInformation>> = serde_json::from_str(raw)?;
+    Ok(items
+        .unwrap_or_default()
+        .into_iter()
+        .map(|item| ColorInformation {
+            range: item.range,
+            color: [
+                item.color.red,
+                item.color.green,
+                item.color.blue,
+                item.color.alpha,
+            ]
+            .map(channel),
+        })
+        .collect())
+}
+
 /// The answer to `textDocument/documentSymbol`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
@@ -1486,7 +1547,8 @@ pub(crate) fn text_document_json(snippets: bool) -> Value {
             "symbolKind": {"valueSet": (1..=26).collect::<Vec<i64>>()},
             "tagSupport": {"valueSet": [1]},
             "labelSupport": false
-        }
+        },
+        "colorProvider": {}
     })
 }
 

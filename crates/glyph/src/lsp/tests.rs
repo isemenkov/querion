@@ -1719,3 +1719,84 @@ done
     assert_eq!(fixture.starts(), 2);
     assert_eq!(fixture.lsp.servers.len(), 1);
 }
+
+#[test]
+fn colors_are_asked_after_open_and_edits_the_older_cancelled_and_utf16_mapped() {
+    let rest = r#"
+dir=$(dirname "$0")
+n=0
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received"
+  case "$body" in
+    *'"textDocument/documentColor"'*)
+      n=$((n + 1))
+      id_of
+      if [ "$n" -eq 2 ]; then
+        answer '[{"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":6}},"color":{"red":0,"green":0,"blue":1,"alpha":1}}]'
+      fi ;;
+  esac
+done
+"#;
+    let caps = r#"{"positionEncoding":"utf-16","textDocumentSync":2}"#;
+    let colored = r#"{"positionEncoding":"utf-16","textDocumentSync":2,"colorProvider":true}"#;
+    let dir = TestDir::new("lsp-colors");
+    let script = dir.path().join("server.sh");
+    let source = format!("{}{ID}{rest}", PRELUDE.replace(caps, colored));
+    fs::write(&script, source).unwrap_or_else(|e| panic!("{e}"));
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut fixture = Fixture::with_command(dir, &script.display().to_string());
+    let doc = fixture.open("a.rs", "\u{1f3a8} ab\n");
+    fixture.until("the first color request", |f| {
+        f.file("received").contains("textDocument/documentColor")
+    });
+    assert!(fixture.server().features.document_colors);
+    let received = fixture.file("received");
+    assert!(received.contains(r#""colorProvider":{}"#), "{received}");
+    fixture.editor.set_mode(glyph_editor::Mode::Insert);
+    fixture.at(0);
+    fixture.typed("y");
+    assert_eq!(fixture.text(), "y\u{1f3a8} ab\n");
+    fixture.editor.set_mode(glyph_editor::Mode::Normal);
+    assert_eq!(
+        fixture.file("received").matches("documentColor").count(),
+        1,
+        "the edit waits"
+    );
+    fixture
+        .editor
+        .tick(Instant::now() + Duration::from_millis(400));
+    fixture.requests();
+    let view = fixture.editor.focused();
+    fixture.until("the swatch", |f| !f.editor.inlays(view, 0..1).is_empty());
+    let inlays = fixture.editor.inlays(view, 0..1);
+    assert_eq!(
+        inlays
+            .iter()
+            .map(|inlay| (inlay.pos, inlay.content.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            3,
+            glyph_editor::InlayContent::Swatch {
+                color: Color::rgb(0, 0, 0xff)
+            }
+        )]
+    );
+    let received = fixture.file("received");
+    let first = received
+        .lines()
+        .find(|line| line.contains("textDocument/documentColor"))
+        .and_then(|line| {
+            line.split(r#""id":"#)
+                .nth(1)
+                .and_then(|rest| rest.split(',').next())
+        })
+        .unwrap_or_else(|| panic!("{received}"));
+    assert!(
+        received.contains(&format!(
+            r#""method":"$/cancelRequest","params":{{"id":{first}}}"#
+        )),
+        "{received}"
+    );
+    assert!(fixture.editor.document(doc).is_ok());
+}

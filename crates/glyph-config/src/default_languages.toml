@@ -2,6 +2,7 @@
 name = "css"
 grammar = "css"
 file-types = ["css"]
+color-formats = ["hex", "hex-short", "functions", "names"]
 
 [language.language-server]
 command = "vscode-css-language-server"
@@ -23,6 +24,7 @@ command = "gopls"
 name = "html"
 grammar = "html"
 file-types = ["html", "htm"]
+color-formats = ["hex", "hex-short", "functions"]
 
 [language.language-server]
 command = "vscode-html-language-server"
@@ -102,6 +104,7 @@ command = "rust-analyzer"
 name = "scss"
 grammar = "scss"
 file-types = ["scss"]
+color-formats = ["hex", "hex-short", "functions", "names"]
 
 [language.language-server]
 command = "vscode-css-language-server"

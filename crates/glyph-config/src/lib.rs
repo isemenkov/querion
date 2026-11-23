@@ -23,6 +23,7 @@ pub use experimental::{
 pub use key::{Key, KeyCode, KeyError, KeySequence, Modifiers};
 pub use keymap::{Binding, KeymapFile, ModeBindings};
 pub use languages::{
-    DEFAULT_PAIRS, Formatter, Language, LanguageServer, Languages, PATH_PLACEHOLDER, Pairs,
+    ColorFormat, DEFAULT_COLOR_FORMATS, DEFAULT_PAIRS, Formatter, Language, LanguageServer,
+    Languages, PATH_PLACEHOLDER, Pairs,
 };
 pub use theme::{DEFAULT_THEME, SyntaxStyle, Theme, ThemeFile};

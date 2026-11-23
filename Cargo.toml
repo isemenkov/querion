@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.11.17"
+version = "0.11.18"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -20,6 +20,7 @@ glyph-lsp = { path = "crates/glyph-lsp" }
 glyph-render = { path = "crates/glyph-render" }
 glyph-ui = { path = "crates/glyph-ui" }
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash", "fontconfig"] }
+csscolorparser = "0.9.2"
 divan = { version = "0.1.21", default-features = false }
 etagere = "0.3.0"
 grep-matcher = "0.1.9"

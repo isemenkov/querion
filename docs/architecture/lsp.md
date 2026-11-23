@@ -236,6 +236,19 @@ owns no sockets and depends on no Glyph crate; `serde` and
   inside the text at once, on rows under lines and after them (change
   [136](../plans/changes/136-inline-diagnostics.md),
   [editing-model.md](editing-model.md#editor-state)).
+- Document colors (change [139](../plans/changes/139-color-preview.md)):
+  `document_colors(uri)` (`textDocument/documentColor`), only with
+  `colorProvider` (`Features::document_colors`); the client declares
+  `textDocument.colorProvider: {}`. Each `ColorInformation`'s channels
+  (0 to 1, clamped) become 8-bit RGBA when decoded; null is no colors.
+  The editor asks (`Request::DocumentColors { document, seq, text }`)
+  once the server is ready and, after an edit, once no edit came for
+  300 ms, its changes sent first. The task keeps one color request per
+  document, a newer one cancelling the older with `$/cancelRequest`,
+  and answers each color's start as a char of the request's rope; a
+  failed request answers nothing, keeping the colors shown. The editor
+  maps an answer through the edits since its request, as completion
+  answers are, and drops one that is not the newest.
 - Popup requests (change 050): `Request::Hover`, `Completion`,
   `Resolve` and `SignatureHelp` become task commands carrying the
   request's rope (a cheap clone). The task keeps a map of request id
@@ -396,8 +409,9 @@ nothing.
 By priority: diagnostics (change 034), hover, completion and signature
 help (change 050), go to, references, formatting, code actions, rename
 (change 051), semantic tokens (on top of Tree-sitter highlights).
-Document and workspace symbols (change 079, the symbol pickers) are
-done. Change annotations, file operations inside workspace edits,
+Document and workspace symbols (change 079, the symbol pickers) and
+document colors (change 139, color swatches) are done;
+`textDocument/colorPresentation` is not. Change annotations, file operations inside workspace edits,
 `workspaceSymbol/resolve`, call and type hierarchy, inlay hints and
 code lens are not done.
 Pull diagnostics, progress, `relatedInformation`, diagnostic tags,

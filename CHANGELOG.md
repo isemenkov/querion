@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.18] - 2026-11-23 (untagged)
+
+### Added
+
+- Colors in a file show a swatch before them: hex, CSS color functions
+  and, per language, CSS color names, and colors from the language
+  server. `color-preview` in `config.toml` and `color-formats` in
+  `languages.toml` set them, `toggle_color_preview` (`space t c`)
+  flips them. CSS and SCSS files find every form, HTML all but names.
+
 ## [0.11.17] - 2026-11-23 (untagged)
 
 ### Added

@@ -49,7 +49,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         })
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 406);
+    assert_eq!(keymap.len(), 408);
 }
 
 #[test]
@@ -353,7 +353,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(242));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(243));
 }
 
 #[test]
@@ -442,6 +442,7 @@ fn redesigned_keys_run_their_commands() {
         ("space t w", "toggle_soft_wrap"),
         ("space t b", "toggle_code_blocks"),
         ("space t d", "toggle_inline_diagnostics"),
+        ("space t c", "toggle_color_preview"),
     ];
     for (k, command) in normal {
         assert_eq!(n(k), Lookup::Command(command), "{k}");

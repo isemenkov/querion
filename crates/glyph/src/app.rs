@@ -476,6 +476,7 @@ fn apply_settings(editor: &mut Editor, config: &Config) {
     editor.set_auto_pairs(config.auto_pairs);
     editor.set_soft_wrap(config.soft_wrap);
     editor.set_code_blocks(config.code_blocks);
+    editor.set_color_preview(config.color_preview);
     editor.set_jump_labels(config.jump_labels.clone());
     editor.set_dashboard_on_last_close(config.dashboard_on_last_close);
     editor.set_auto_format(config.auto_format);
@@ -4275,6 +4276,19 @@ mod tests {
             inline_diagnostics(&config).cursor_line,
             Some(Severity::Warning)
         );
+    }
+
+    #[test]
+    fn color_preview_comes_from_the_config_and_reload_keeps_the_toggle() {
+        let mut editor = Editor::with_builtin_commands();
+        let mut config = Config::defaults();
+        apply_settings(&mut editor, &config);
+        assert!(editor.color_preview());
+        config.color_preview = false;
+        editor.set_color_preview_shown(false);
+        apply_settings(&mut editor, &config);
+        assert!(!editor.color_preview());
+        assert!(!editor.color_preview_shown());
     }
 
     #[test]

@@ -48,6 +48,7 @@ error.
 | `mouse` | `true`, `false`; `false` makes pointer buttons and the wheel do nothing, for touchpads that click by accident ([editing-model.md](editing-model.md#mouse), change [049](../plans/changes/049-mouse.md)); the pointer shape still follows | `true` |
 | `soft-wrap` | `true`, `false`; `true` draws a line wider than its view on several rows instead of scrolling sideways, `j` / `k` moving by rows (change [125](../plans/changes/125-soft-wrap.md)); `toggle_soft_wrap` (`space t w`) flips it until the next reload | `false` |
 | `code-blocks` | `true`, `false`; `true` tints each multi-line block of a document view by its nesting depth and rules the left edge of the cursor's block in the focused view (change [132](../plans/changes/132-code-blocks.md)); `toggle_code_blocks` (`space t b`) flips it until the next reload | `true` |
+| `color-preview` | `true`, `false`; `true` shows a swatch before each color written in a file, found in the forms of its language's `color-formats` and given by its language server ([editing-model.md](editing-model.md#editor-state), change [139](../plans/changes/139-color-preview.md)); `false` shows none, server colors included; `toggle_color_preview` (`space t c`) flips it for the rest of the run, a reload leaving the toggle | `true` |
 | `scroll-lines` | integer 1 to 100; lines one wheel notch scrolls (touchpads scroll by their travel, one line per line height) (change 049); a sideways notch or Shift with a vertical one scrolls twice as many cells (change 124) | `3` |
 | `jump-labels` | string of at least two characters, each printable (no space or control character), a grapheme on its own and listed once; the characters a [label jump](editing-model.md#label-jump) labels with, in order of preference, so another keyboard layout can put its home row first (change [126](../plans/changes/126-label-jump.md)). A bad value names the character (`jump-labels: `a` is listed twice`) | `"sfnjklhodweimbuyvrgtaqpcxz"` |
 | `auto-completion` | `true`, `false`; `true` makes typing in insert mode ask the language server for completions by itself: at once after a trigger character of the server, after `completion-delay` without a key once `completion-trigger-len` word chars are before the cursor ([editing-model.md](editing-model.md#popups), change [050](../plans/changes/050-lsp-popups.md)); `C-x` asks either way | `true` |
@@ -415,6 +416,7 @@ roots = ["package.json"]    # file names marking a project root
 auto-pairs = { "(" = ")", "[" = "]", "{" = "}", '"' = '"' }   # or false
 formatter = { command = "prettier", args = ["--stdin-filepath", "%{path}"] }
 auto-format = true          # format on save; left out: config.toml's auto-format
+color-formats = ["hex", "functions"]   # forms that get a color swatch
 
 [language.language-server]  # the server of the [[language]] above
 command = "vscode-json-language-server"   # in PATH, or a path
@@ -526,6 +528,18 @@ provideFormatter = false
   of `config.toml` applies (`Language::auto_format` is `Option<bool>`,
   the editor resolves it). Both are read at start; the built-in
   languages set neither.
+- `color-formats` (change [139](../plans/changes/139-color-preview.md))
+  lists the color forms in the language's text that get a swatch:
+  `hex` (`#rrggbb`, `#rrggbbaa`), `hex-short` (`#rgb`, `#rgba`),
+  `functions` (`rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`,
+  `oklch()`, `color()` and their alpha forms) and `names` (the CSS
+  named colors and `transparent`). Another word names the list
+  (`language.color-formats: "rgb" is not a color format, use hex,
+  hex-short, functions or names`). Left out, and for files with no
+  language, it is `["hex", "functions"]`; `[]` finds none, while the
+  language server's colors still show. The built-in `css` and `scss`
+  take all four, `html` all but `names` (prose words such as `red`
+  would get swatches). Applied on reload.
 
 ## `keymap.toml`
 

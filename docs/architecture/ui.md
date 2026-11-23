@@ -477,6 +477,16 @@ line (`scroll_frame_4k_inlays`); a 10 000-char line with 1 000
 swatches set anew and shaped each frame 295 µs
 (`long_line_swatches_frame_4k`).
 
+Color swatches (change [139](../plans/changes/139-color-preview.md))
+are the first inlays a feature gives: a swatch before each color in
+the text and each color the language server reports
+([editing-model.md](editing-model.md#editor-state)). Finding them for
+a 200-row view of a 100 000-line CSS file with two colors on every
+line (`virtual_rows`, medians, 2026-11-23): 88 µs after a wheel notch
+(`color_swatches_notch`, only the lines it brings in are scanned), 111
+µs after a typed char (`color_swatches_edit`, only the lines it
+touches scanned again), the take of requests included.
+
 ### Gutter
 
 `Gutter::new(view, focused)` (change

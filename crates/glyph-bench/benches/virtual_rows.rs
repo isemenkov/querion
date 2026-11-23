@@ -2,19 +2,21 @@
 //! 4K frame, without blocks, with 10 000 blocks of virtual rows and with
 //! four inlays on every line; drawing a 10 000-char line with 1 000
 //! swatches; building the rows of 10 000 diagnostics with every line
-//! showing them.
+//! showing them; finding the colors of a 100 000-line CSS file's shown
+//! lines after a wheel notch and after an edit.
 
 #![allow(clippy::expect_used)]
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use divan::{Bencher, black_box};
 use glyph_config::Color;
 use glyph_core::Rope;
 use glyph_editor::{
     Affinity, Block, BlockSource, Diagnostic, Editor, FileText, Inlay, InlayContent, InlaySource,
-    InlineDiagnostics, Place, Role, Severity, VirtualRow,
+    InlineDiagnostics, Mode, Place, Role, Severity, VirtualRow,
 };
 use glyph_render::{TextSettings, TextSystem};
 use glyph_ui::{Compositor, FrameInput, Minibuffer, Panes, TabBar, Theme, Viewport};
@@ -232,5 +234,56 @@ fn diagnostics_rows(bencher: Bencher) {
             .set_diagnostics(document, items.clone())
             .expect("diagnostics");
         black_box(editor.blocks(view).expect("blocks").len())
+    });
+}
+
+/// A 100 000-line CSS file with two colors on every line, in a view of
+/// 200 rows.
+fn css_editor() -> Editor {
+    let text = (0..LINES).fold(String::new(), |mut text, n| {
+        let _ = writeln!(
+            text,
+            "  .c{n} {{ color: #{:06x}; background: rgb({} 0 0); }}",
+            n * 97 % 0xff_ffff,
+            n % 256
+        );
+        text
+    });
+    let mut editor = Editor::with_builtin_commands();
+    editor.set_directories(PathBuf::from("/p"), PathBuf::from("/p"));
+    editor.open_file(
+        PathBuf::from("/p/long.css"),
+        FileText::new(Rope::from_str(&text)),
+        Place::Focused,
+    );
+    let view = editor.focused();
+    editor.set_view_size(view, 200, 100).expect("view size");
+    editor.take_requests();
+    editor
+}
+
+/// One wheel notch down the CSS file and the swatches of the lines it
+/// brings on screen.
+#[divan::bench(sample_count = 200)]
+fn color_swatches_notch(bencher: Bencher) {
+    let mut editor = css_editor();
+    let view = editor.focused();
+    bencher.bench_local(|| {
+        if !editor.scroll_view(view, NOTCH).expect("scroll") {
+            editor.scroll_view_to(view, 0).expect("scroll");
+        }
+        black_box(editor.take_requests().len())
+    });
+}
+
+/// A char typed on the CSS file's first line: every other shown line and
+/// its margin is scanned for colors again.
+#[divan::bench(sample_count = 200)]
+fn color_swatches_edit(bencher: Bencher) {
+    let mut editor = css_editor();
+    editor.set_mode(Mode::Insert);
+    bencher.bench_local(|| {
+        editor.insert_text("x", Instant::now()).expect("insert");
+        black_box(editor.take_requests().len())
     });
 }

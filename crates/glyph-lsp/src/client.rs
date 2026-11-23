@@ -31,10 +31,10 @@ use crate::protocol::{
     WorkspaceClientCapabilities, WorkspaceEdit, WorkspaceEditCapabilities,
 };
 use crate::protocol::{
-    DocumentSymbol, DocumentSymbolCapabilities, DocumentSymbolParams, DocumentSymbolResponse,
-    FileOperationsCapabilities, FileRename, FileUri, FilesParams, RenameFilesParams,
-    SymbolInformation, SymbolKindSet, WorkspaceSymbol, WorkspaceSymbolCapabilities,
-    WorkspaceSymbolParams, WorkspaceSymbolResponse,
+    ColorInformation, DocumentColorParams, DocumentSymbol, DocumentSymbolCapabilities,
+    DocumentSymbolParams, DocumentSymbolResponse, FileOperationsCapabilities, FileRename, FileUri,
+    FilesParams, RenameFilesParams, SymbolInformation, SymbolKindSet, WorkspaceSymbol,
+    WorkspaceSymbolCapabilities, WorkspaceSymbolParams, WorkspaceSymbolResponse,
 };
 
 /// The code unit positions are counted in, as the server chose it.
@@ -99,6 +99,8 @@ pub struct Features {
     pub document_symbols: bool,
     /// Whether `workspace/symbol` is answered.
     pub workspace_symbols: bool,
+    /// Whether `textDocument/documentColor` is answered.
+    pub document_colors: bool,
     /// The file operations the server hears of.
     pub file_operations: FileOperations,
 }
@@ -273,6 +275,11 @@ pub enum Event {
         id: RequestId,
         symbols: Vec<DocumentSymbol>,
     },
+    /// The answer to `textDocument/documentColor`; empty for null.
+    DocumentColors {
+        id: RequestId,
+        colors: Vec<ColorInformation>,
+    },
     /// The answer to `workspace/symbol`; empty for null.
     WorkspaceSymbols {
         id: RequestId,
@@ -358,6 +365,7 @@ enum Pending {
     Execute,
     Formatting,
     DocumentSymbols,
+    DocumentColors,
     WorkspaceSymbols,
     WillRename,
 }
@@ -705,6 +713,24 @@ impl Client {
         Some(self.request(
             Pending::DocumentSymbols,
             "textDocument/documentSymbol",
+            &params,
+        ))
+    }
+
+    /// `textDocument/documentColor`; `None` before the handshake or when
+    /// the server lacks it.
+    pub fn document_colors(&mut self, uri: &str) -> Option<RequestId> {
+        if !self.is_ready() || !self.features.document_colors {
+            return None;
+        }
+        let params = DocumentColorParams {
+            text_document: TextDocumentIdentifier {
+                uri: uri.to_owned(),
+            },
+        };
+        Some(self.request(
+            Pending::DocumentColors,
+            "textDocument/documentColor",
             &params,
         ))
     }
@@ -1178,6 +1204,7 @@ pub fn text_document_capabilities(snippets: bool) -> TextDocumentClientCapabilit
             },
             label_support: false,
         },
+        color_provider: Empty {},
     }
 }
 
@@ -1288,6 +1315,7 @@ fn features_of(capabilities: &ServerCapabilities) -> Features {
         range_formatting: offered(capabilities.document_range_formatting_provider.as_ref()),
         document_symbols: offered(capabilities.document_symbol_provider.as_ref()),
         workspace_symbols: offered(capabilities.workspace_symbol_provider.as_ref()),
+        document_colors: offered(capabilities.color_provider.as_ref()),
         completion: capabilities
             .completion_provider
             .as_ref()
@@ -1455,6 +1483,10 @@ fn edit_answer(kind: Pending, id: RequestId, raw: &str) -> Option<Event> {
                 Err(err) => failed(&err),
             }
         }
+        Pending::DocumentColors => match protocol::decode_colors(raw) {
+            Ok(colors) => Event::DocumentColors { id, colors },
+            Err(err) => failed(&err),
+        },
         Pending::WorkspaceSymbols => {
             match serde_json::from_str::<Option<WorkspaceSymbolResponse>>(raw) {
                 Ok(response) => Event::WorkspaceSymbols {

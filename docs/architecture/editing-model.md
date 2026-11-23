@@ -330,8 +330,8 @@ commands. It builds on `glyph-core` for text and transactions,
   color }`, shaped as a no-break space and a thin space
   (`SWATCH_TEXT`). They belong to the document, so every view shows
   the same: `Editor::set_inlays(document, source, inlays)` replaces
-  one `InlaySource`'s (`Test` only so far; colors and inlay hints
-  will be sources), each kept sorted by `pos`. At one char they show
+  one `InlaySource`'s (`Test`, and `Colors` since change 139; inlay
+  hints will be a source), each kept sorted by `pos`. At one char they show
   `Before` ones first, then by source, then as given, which is the
   order typing there leaves them in. An edit maps each `pos` through
   the `ChangeSet` with its affinity and drops an inlay whose char was
@@ -347,6 +347,33 @@ commands. It builds on `glyph-core` for text and transactions,
   new blocks do. Inline diagnostics point past the inlays before
   their column; label jumps count them when the view is scrolled
   sideways.
+- **Color preview** (change [139](../plans/changes/139-color-preview.md),
+  module `colors`). `InlaySource::Colors` puts a `Swatch` with `After`
+  affinity before each color on a view's lines and 64 lines around
+  them, rebuilt in `take_requests` when the version, the lines, the
+  server colors, the language's formats or the frozen line changed.
+  The scanner (`scan_colors`, pure) finds candidates by the language's
+  `color-formats` ([config.md](config.md#languagestoml)): `#` with 6
+  or 8 hex digits (`hex`) or 3 or 4 (`hex-short`), no word char or
+  `&` before it and no word char after; a color function's name in
+  any case with no word char before it, up to its matching `)` on the
+  line, at most 128 bytes; a CSS color name or `transparent` as a
+  whole word, no `-` or word char on either side, never a word of hex
+  digits alone (`bad`, `cafe`). `csscolorparser` parses each one,
+  clamped to 8-bit sRGB; one it refuses gets no swatch. Lines over
+  `HIGHLIGHT_LINE_LIMIT` bytes are skipped. Each line's colors are
+  kept until the formats change; an edit drops the lines it touches
+  and renumbers the rest. The language server's colors
+  ([lsp.md](lsp.md#servers-in-the-binary)) are kept per document, moved through
+  edits until its next answer, and win over a scanned color at the
+  same char. In insert mode the focused view's primary cursor line
+  keeps the swatches it had, moved by edits, until insert mode ends
+  or the cursor leaves the line, so typing a color never makes
+  swatches blink in. `color-preview` (`set_color_preview`) and
+  `toggle_color_preview` (`space t c`, `color preview shown` /
+  `color preview hidden`, for the run, not in sessions) both have to
+  be on; off, no swatch shows and no server is asked. Documents Glyph
+  generates get none.
 - **Line ending.** `Document::line_ending()` is `Crlf` when the first
   line break on open or reload is `\r\n`, else `Lf` (also without a
   break). `insert_newline` and `open_below` insert it (change 021);

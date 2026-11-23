@@ -2678,3 +2678,43 @@ fn a_selection_from_the_row_above_covers_an_inlay_at_a_wrapped_row_start() {
     assert_eq!(selected.len(), 2, "{selected:?}");
     assert!((selected[1].x - area.x).abs() < 0.01, "{selected:?}");
 }
+
+#[test]
+fn colors_show_swatches_before_them() {
+    let text = "#1e66f5 oklch(.7 .15 30) red x-teal\n";
+    let mut case = Case::new(text, Some("a.css"));
+    let doc = case.editor.focused_view().document();
+    case.editor
+        .sync(doc, glyph_core::position::Encoding::Utf16)
+        .unwrap_or_else(|err| panic!("{err}"));
+    case.editor
+        .set_server_features(
+            doc,
+            glyph_editor::ServerFeatures {
+                document_colors: true,
+                ..glyph_editor::ServerFeatures::default()
+            },
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    let seq = case
+        .editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            glyph_editor::Request::DocumentColors { seq, .. } => Some(seq),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no color request"));
+    let served = text.find("x-teal").unwrap_or_default();
+    case.editor
+        .document_colors_result(doc, seq, vec![(served, Color::rgb(0x17, 0x92, 0x99))]);
+    case.editor.take_requests();
+    let swatches = case
+        .editor
+        .inlays(case.editor.focused(), 0..1)
+        .iter()
+        .map(|inlay| inlay.pos)
+        .collect::<Vec<_>>();
+    assert_eq!(swatches, [0, 8, 25, served]);
+    assert_snapshot!(case.snapshot(false));
+}

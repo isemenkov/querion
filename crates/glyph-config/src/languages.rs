@@ -46,6 +46,57 @@ pub struct Language {
     pub formatter: Option<Formatter>,
     /// Whether saving formats first; `None` takes the global setting.
     pub auto_format: Option<bool>,
+    /// The color forms found in its text; `None` for the default ones.
+    pub color_formats: Option<Vec<ColorFormat>>,
+}
+
+/// A form of color written in a file that gets a swatch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(try_from = "String")]
+pub enum ColorFormat {
+    /// `#rrggbb` and `#rrggbbaa`.
+    Hex,
+    /// `#rgb` and `#rgba`.
+    HexShort,
+    /// CSS color functions such as `rgb()` and `oklch()`.
+    Functions,
+    /// CSS named colors such as `rebeccapurple`.
+    Names,
+}
+
+/// The color formats of a language that names none, and of files with no
+/// language.
+pub const DEFAULT_COLOR_FORMATS: [ColorFormat; 2] = [ColorFormat::Hex, ColorFormat::Functions];
+
+const COLOR_FORMATS: [(&str, ColorFormat); 4] = [
+    ("hex", ColorFormat::Hex),
+    ("hex-short", ColorFormat::HexShort),
+    ("functions", ColorFormat::Functions),
+    ("names", ColorFormat::Names),
+];
+
+impl TryFrom<String> for ColorFormat {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        COLOR_FORMATS
+            .iter()
+            .find(|(name, _)| *name == text)
+            .map(|(_, format)| *format)
+            .ok_or_else(|| {
+                format!("{text:?} is not a color format, use hex, hex-short, functions or names")
+            })
+    }
+}
+
+impl Language {
+    /// The color formats in effect for the language.
+    #[must_use]
+    pub fn color_formats(&self) -> &[ColorFormat] {
+        self.color_formats
+            .as_deref()
+            .unwrap_or(&DEFAULT_COLOR_FORMATS)
+    }
 }
 
 /// A `formatter`: a program given the text on stdin that writes the
@@ -99,6 +150,7 @@ struct Entry {
     auto_pairs: Option<Spanned<PairsEntry>>,
     formatter: Option<FormatterEntry>,
     auto_format: Option<bool>,
+    color_formats: Option<Vec<ColorFormat>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -395,6 +447,7 @@ impl Languages {
                     auto_pairs,
                     formatter,
                     auto_format: entry.auto_format,
+                    color_formats: entry.color_formats,
                 },
                 at.line,
             ));
@@ -623,7 +676,7 @@ mod tests {
         assert_eq!(
             parse("[[language]]\nname = \"a\"\ngrammar = \"rust\"\nserver = \"x\"\n"),
             Err(vec![format!(
-                "{FILE}:4: language: unknown field `server`, expected one of `name`, `grammar`, `file-types`, `file-names`, `roots`, `language-server`, `auto-pairs`, `formatter`, `auto-format`"
+                "{FILE}:4: language: unknown field `server`, expected one of `name`, `grammar`, `file-types`, `file-names`, `roots`, `language-server`, `auto-pairs`, `formatter`, `auto-format`, `color-formats`"
             )])
         );
         assert_eq!(
@@ -944,6 +997,58 @@ mod tests {
         assert!(!has_datetime(
             &serde_json::json!({"a": [1, {"b": "1979-05-27"}]})
         ));
+    }
+
+    #[test]
+    fn color_formats_take_each_word_and_default_to_hex_and_functions() {
+        for (word, format) in COLOR_FORMATS {
+            let languages = parse(&format!(
+                "[[language]]\nname = \"a\"\ngrammar = \"rust\"\ncolor-formats = [\"{word}\"]\n"
+            ));
+            assert_eq!(
+                languages.map(|l| l.iter().next().map(|a| a.color_formats().to_vec())),
+                Ok(Some(vec![format])),
+                "{word}"
+            );
+        }
+        let languages = parse(
+            "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n\n[[language]]\nname = \"b\"\ngrammar = \"rust\"\ncolor-formats = []\n",
+        )
+        .unwrap_or_default();
+        let formats: Vec<&[ColorFormat]> = languages.iter().map(Language::color_formats).collect();
+        assert_eq!(formats, [&DEFAULT_COLOR_FORMATS[..], &[]]);
+        assert_eq!(
+            parse(
+                "[[language]]\nname = \"a\"\ngrammar = \"rust\"\ncolor-formats = [\"hex\", \"rgb\"]\n"
+            ),
+            Err(vec![format!(
+                "{FILE}:4: language.color-formats: \"rgb\" is not a color format, use hex, hex-short, functions or names"
+            )])
+        );
+    }
+
+    #[test]
+    fn css_languages_find_every_color_form_and_html_all_but_names() {
+        let builtin = Languages::builtin();
+        let formats =
+            |name: &str| language(&builtin, name).map(|language| language.color_formats().to_vec());
+        let all = vec![
+            ColorFormat::Hex,
+            ColorFormat::HexShort,
+            ColorFormat::Functions,
+            ColorFormat::Names,
+        ];
+        assert_eq!(formats("css"), Some(all.clone()));
+        assert_eq!(formats("scss"), Some(all));
+        assert_eq!(
+            formats("html"),
+            Some(vec![
+                ColorFormat::Hex,
+                ColorFormat::HexShort,
+                ColorFormat::Functions
+            ])
+        );
+        assert_eq!(formats("rust"), Some(DEFAULT_COLOR_FORMATS.to_vec()));
     }
 
     #[test]

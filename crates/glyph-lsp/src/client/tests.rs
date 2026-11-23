@@ -1856,3 +1856,72 @@ fn the_recorded_rust_analyzer_answer_decodes() {
             .is_some_and(|d| d.starts_with("fn("))
     }));
 }
+
+#[test]
+fn document_colors_need_the_provider() {
+    let mut colored = ready(&json!({"colorProvider": true}));
+    assert!(colored.features().document_colors);
+    assert!(
+        ready(&json!({"colorProvider": {"documentSelector": null}}))
+            .features()
+            .document_colors
+    );
+    assert!(
+        !ready(&json!({"colorProvider": false}))
+            .features()
+            .document_colors
+    );
+    let mut bare = ready(&incremental());
+    assert!(!bare.features().document_colors);
+    assert_eq!(bare.document_colors(URI), None);
+    let id = colored.document_colors(URI);
+    assert!(id.is_some());
+    let messages = sent(&mut colored);
+    assert_eq!(methods(&messages), ["textDocument/documentColor"]);
+    assert_eq!(messages[0]["params"], json!({"textDocument": {"uri": URI}}));
+}
+
+#[test]
+fn document_colors_come_as_eight_bit_channels() {
+    let mut client = ready(&json!({"colorProvider": true}));
+    let id = client.document_colors(URI).map_or(0, |id| id.0);
+    sent(&mut client);
+    let range = json!({"start": {"line": 0, "character": 2}, "end": {"line": 0, "character": 9}});
+    let events = answer(
+        &mut client,
+        id,
+        &json!([
+            {"range": range, "color": {"red": 1.0, "green": 0.5, "blue": 0.0, "alpha": 1.0}},
+            {"range": range, "color": {"red": 2.0, "green": -1.0, "blue": 0.2, "alpha": 0.0}}
+        ]),
+    );
+    let at = Range {
+        start: Position::new(0, 2),
+        end: Position::new(0, 9),
+    };
+    assert_eq!(
+        events,
+        [Event::DocumentColors {
+            id: RequestId(id),
+            colors: vec![
+                ColorInformation {
+                    range: at,
+                    color: [255, 128, 0, 255],
+                },
+                ColorInformation {
+                    range: at,
+                    color: [255, 0, 51, 0],
+                },
+            ],
+        }]
+    );
+    let id = client.document_colors(URI).map_or(0, |id| id.0);
+    sent(&mut client);
+    assert_eq!(
+        answer(&mut client, id, &Value::Null),
+        [Event::DocumentColors {
+            id: RequestId(id),
+            colors: Vec::new(),
+        }]
+    );
+}

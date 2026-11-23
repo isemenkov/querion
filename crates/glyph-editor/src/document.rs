@@ -6,6 +6,7 @@ use glyph_core::{ChangeSet, History, Revision, Rope, RopeSlice, Selection};
 use glyph_syntax::{Grammar, Syntax, Tree, input_edits};
 
 use crate::code_block::Edges;
+use crate::colors::ColorState;
 
 use crate::diagnostic::{self, Diagnostic};
 use crate::git::GitState;
@@ -160,6 +161,7 @@ pub struct Document {
     /// out of sessions, recovery and saves.
     pub(crate) generated: Option<String>,
     pub(crate) inlays: Inlays,
+    pub(crate) colors: ColorState,
 }
 
 impl Document {
@@ -193,6 +195,7 @@ impl Document {
             words: WordState::default(),
             generated: None,
             inlays: Inlays::default(),
+            colors: ColorState::default(),
             rope,
             path,
             version: 0,
@@ -332,6 +335,8 @@ impl Document {
     pub(crate) fn edited(&mut self, before: Option<Rope>, changes: &ChangeSet) {
         diagnostic::map_diagnostics(&mut self.diagnostics, changes);
         self.inlays.edited(changes);
+        self.colors
+            .edited(changes, before.as_ref(), &self.rope, self.version);
         let Some(before) = before else {
             return;
         };

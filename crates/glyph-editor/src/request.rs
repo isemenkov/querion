@@ -399,6 +399,14 @@ pub enum Request {
         document: DocumentId,
         seq: u64,
     },
+    /// `textDocument/documentColor` for `document`, its changes sent
+    /// first; the answer goes to `Editor::document_colors_result` with
+    /// `seq`, its colors' starts in chars of `text`.
+    DocumentColors {
+        document: DocumentId,
+        seq: u64,
+        text: Rope,
+    },
     /// The outline of `text` from `tree`, the document's tree as it is,
     /// edited to the text when not parsed again yet; the answer goes to
     /// `Editor::syntax_symbols_result` with `seq`.

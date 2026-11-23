@@ -763,6 +763,8 @@ pub struct Config {
     pub soft_wrap: bool,
     /// Whether document views tint each multi-line block by its depth.
     pub code_blocks: bool,
+    /// Whether colors written in a file show a swatch before them.
+    pub color_preview: bool,
     /// Whether pointer buttons and the wheel do anything.
     pub mouse: bool,
     /// Lines one wheel notch scrolls.
@@ -823,6 +825,7 @@ impl Config {
             auto_pairs: true,
             soft_wrap: false,
             code_blocks: true,
+            color_preview: true,
             mouse: true,
             scroll_lines: 3,
             jump_labels: JUMP_LABELS_DEFAULT.chars().collect(),
@@ -868,6 +871,7 @@ pub struct UserConfig {
     pub auto_pairs: Option<bool>,
     pub soft_wrap: Option<bool>,
     pub code_blocks: Option<bool>,
+    pub color_preview: Option<bool>,
     pub mouse: Option<bool>,
     pub scroll_lines: Option<ScrollLines>,
     pub jump_labels: Option<JumpLabels>,
@@ -1150,6 +1154,7 @@ impl UserConfig {
             auto_pairs: self.auto_pairs.unwrap_or(below.auto_pairs),
             soft_wrap: self.soft_wrap.unwrap_or(below.soft_wrap),
             code_blocks: self.code_blocks.unwrap_or(below.code_blocks),
+            color_preview: self.color_preview.unwrap_or(below.color_preview),
             mouse: self.mouse.unwrap_or(below.mouse),
             scroll_lines: self
                 .scroll_lines
@@ -1257,7 +1262,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `mouse`, `scroll-lines`, `jump-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `word-completion`, `path-completion`, `syntax-completion`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `diagnostics`, `experimental`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `color-preview`, `mouse`, `scroll-lines`, `jump-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `word-completion`, `path-completion`, `syntax-completion`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `diagnostics`, `experimental`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `snippet-tabstop`, `inlay-foreground`, `inlay-background`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -2231,6 +2236,24 @@ mod tests {
             parse("code-blocks = \"yes\"\n"),
             Err(format!(
                 "{FILE}:1: code-blocks: invalid type: string \"yes\", expected a boolean"
+            ))
+        );
+    }
+
+    #[test]
+    fn color_preview_is_on_until_turned_off() {
+        assert!(Config::defaults().color_preview);
+        for (text, on) in [("false", false), ("true", true)] {
+            let user = parse(&format!("color-preview = {text}\n"));
+            assert_eq!(
+                user.map(|user| user.apply(&Config::defaults()).color_preview),
+                Ok(on)
+            );
+        }
+        assert_eq!(
+            parse("color-preview = 1\n"),
+            Err(format!(
+                "{FILE}:1: color-preview: invalid type: integer `1`, expected a boolean"
             ))
         );
     }

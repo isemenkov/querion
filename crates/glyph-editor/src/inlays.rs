@@ -61,6 +61,8 @@ pub struct Inlay {
 pub enum InlaySource {
     /// Tests and benchmarks; no feature sets it.
     Test,
+    /// Swatches before the colors written in the text.
+    Colors,
 }
 
 /// A document's inlays per source, each sorted by position.
@@ -160,6 +162,13 @@ impl Inlays {
             inlays.sort_by_key(|inlay| inlay.pos);
         }
         self.sources.retain(|(_, inlays)| !inlays.is_empty());
+    }
+
+    /// `source`'s inlays, sorted by position.
+    pub(crate) fn of(&self, source: InlaySource) -> &[Inlay] {
+        self.sources
+            .binary_search_by_key(&source, |(at, _)| *at)
+            .map_or(&[], |at| &self.sources[at].1)
     }
 
     /// The inlays at the chars `from..to`, in the order they show.
