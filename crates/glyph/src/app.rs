@@ -9,11 +9,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use glyph_config::{Color, Colors, Config, LineNumbers, PanelDock, TabBar};
+use glyph_config::{Color, Colors, Config, LineNumbers, PanelDock, TabBar, Threshold};
 use glyph_editor::{
-    CompletionSettings, DockSide, Editor, EditorError, ExplorerMode, Focus, Keymap, Measure, Mode,
-    OperationOutcome, PanelSettings, PasteError, PickerId, Place, PreviewFile, ProjectOpen,
-    PromptKind, Request, SelectionTarget, Unit, Workspace, grapheme_column,
+    CompletionSettings, DockSide, Editor, EditorError, ExplorerMode, Focus, InlineDiagnostics,
+    Keymap, Measure, Mode, OperationOutcome, PanelSettings, PasteError, PickerId, Place,
+    PreviewFile, ProjectOpen, PromptKind, Request, SelectionTarget, Severity, Unit, Workspace,
+    grapheme_column,
 };
 use glyph_render::{
     Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
@@ -478,7 +479,27 @@ fn apply_settings(editor: &mut Editor, config: &Config) {
     editor.set_picker_preview(config.picker_preview);
     editor.set_panel_settings(panel_settings(config));
     editor.set_completion_settings(completion_settings(config));
+    editor.set_inline_diagnostics(inline_diagnostics(config));
     editor.set_experiments(config.experimental.clone());
+}
+
+/// The `[diagnostics]` settings of `config.toml`.
+pub(crate) const fn inline_diagnostics(config: &Config) -> InlineDiagnostics {
+    const fn lowest(threshold: Threshold) -> Option<Severity> {
+        match threshold {
+            Threshold::Error => Some(Severity::Error),
+            Threshold::Warning => Some(Severity::Warning),
+            Threshold::Info => Some(Severity::Info),
+            Threshold::Hint => Some(Severity::Hint),
+            Threshold::Off => None,
+        }
+    }
+    let diagnostics = &config.diagnostics;
+    InlineDiagnostics {
+        cursor_line: lowest(diagnostics.cursor_line),
+        other_lines: lowest(diagnostics.other_lines),
+        end_of_line: lowest(diagnostics.end_of_line),
+    }
 }
 
 pub(crate) const fn panel_settings(config: &Config) -> PanelSettings {
@@ -4193,6 +4214,40 @@ mod tests {
         config.code_blocks = false;
         apply_settings(&mut editor, &config);
         assert!(!editor.code_blocks_on());
+    }
+
+    #[test]
+    fn inline_diagnostics_come_from_the_config_and_reload_keeps_the_toggle() {
+        let mut editor = Editor::with_builtin_commands();
+        let mut config = Config::defaults();
+        apply_settings(&mut editor, &config);
+        assert_eq!(editor.inline_diagnostics(), InlineDiagnostics::default());
+        config.diagnostics = glyph_config::Diagnostics {
+            cursor_line: Threshold::Hint,
+            other_lines: Threshold::Error,
+            end_of_line: Threshold::Off,
+        };
+        editor.set_inline_diagnostics_shown(false);
+        apply_settings(&mut editor, &config);
+        assert_eq!(
+            editor.inline_diagnostics(),
+            InlineDiagnostics {
+                cursor_line: Some(Severity::Hint),
+                other_lines: Some(Severity::Error),
+                end_of_line: None,
+            }
+        );
+        assert!(!editor.inline_diagnostics_shown());
+        config.diagnostics.other_lines = Threshold::Info;
+        config.diagnostics.cursor_line = Threshold::Warning;
+        assert_eq!(
+            inline_diagnostics(&config).other_lines,
+            Some(Severity::Info)
+        );
+        assert_eq!(
+            inline_diagnostics(&config).cursor_line,
+            Some(Severity::Warning)
+        );
     }
 
     #[test]

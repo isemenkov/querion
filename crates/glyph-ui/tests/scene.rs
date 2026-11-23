@@ -598,12 +598,90 @@ fn diagnostic(start: usize, end: usize, severity: Severity, message: &str) -> Di
     }
 }
 
+/// `case` with `items`, not shown inside the text.
 fn with_diagnostics(mut case: Case, items: Vec<Diagnostic>) -> Case {
     let document = case.editor.focused_view().document();
+    case.editor.set_inline_diagnostics_shown(false);
     case.editor
         .set_diagnostics(document, items)
         .unwrap_or_else(|err| panic!("{err}"));
     case
+}
+
+/// `case` with `items` shown inside the text as the binary shows them
+/// after the input that put the cursor where it is.
+fn shown_inline(mut case: Case, items: Vec<Diagnostic>) -> Case {
+    let document = case.editor.focused_view().document();
+    case.editor
+        .set_diagnostics(document, items)
+        .unwrap_or_else(|err| panic!("{err}"));
+    case.editor.take_requests();
+    case
+}
+
+const INLINE_DIAGNOSTICS: &str = "let total = parse(input) + offset;\nlet x = 1;\nlet y = 2;\n";
+
+#[test]
+fn the_cursor_line_shows_rows_pointing_at_each_diagnostic() {
+    let items = vec![
+        diagnostic(18, 23, Severity::Warning, "unused variable: `input`"),
+        diagnostic(27, 33, Severity::Error, "cannot add `&str` to `u32`"),
+        diagnostic(39, 40, Severity::Error, "x is never read"),
+    ];
+    let case = Case::sized(INLINE_DIAGNOSTICS, Some("a.rs"), (700.0, 200.0));
+    let mut case = shown_inline(case, items);
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
+fn other_lines_show_their_most_severe_message_after_the_text() {
+    let long = "a message far too long to fit in what is left of this narrow pane";
+    let items = vec![
+        diagnostic(39, 40, Severity::Warning, "first line\nsecond line"),
+        diagnostic(41, 42, Severity::Error, "worse"),
+        diagnostic(43, 44, Severity::Hint, "hidden hint"),
+        diagnostic(51, 52, Severity::Warning, long),
+    ];
+    let mut case = shown_inline(Case::new(INLINE_DIAGNOSTICS, Some("a.rs")), items);
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
+fn no_text_after_a_line_with_less_than_eight_cells_left() {
+    let text = format!("{}\n{}\nshort\n", "x".repeat(30), "y".repeat(29));
+    let items = vec![
+        diagnostic(2, 3, Severity::Error, "no room"),
+        diagnostic(33, 34, Severity::Error, "just room"),
+        diagnostic(62, 63, Severity::Error, "rows"),
+    ];
+    let case = Case::new(&text, Some("a.rs")).select(Selection::single(65, 65));
+    let mut case = shown_inline(case, items);
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
+fn typing_hides_the_cursor_lines_text_and_keeps_its_rows() {
+    let items = vec![diagnostic(39, 40, Severity::Error, "on the cursor line")];
+    let case = Case::new(INLINE_DIAGNOSTICS, Some("a.rs")).select(Selection::single(36, 36));
+    let mut case = shown_inline(case, items);
+    case.editor
+        .set_inline_diagnostics(glyph_editor::InlineDiagnostics {
+            cursor_line: None,
+            ..glyph_editor::InlineDiagnostics::default()
+        });
+    let normal = case.snapshot(false);
+    assert!(normal.contains("on the cursor line"), "{normal}");
+    let mut case = case.keys("i");
+    case.editor.take_requests();
+    let typing = case.snapshot(false);
+    assert!(!typing.contains("on the cursor line"), "{typing}");
+}
+
+#[test]
+fn text_after_lines_with_icons() {
+    let items = vec![diagnostic(39, 40, Severity::Error, "with an icon")];
+    let mut case = shown_inline(Case::new(INLINE_DIAGNOSTICS, Some("a.rs")).icons(), items);
+    assert_snapshot!(case.snapshot(false));
 }
 
 #[test]
@@ -1730,6 +1808,7 @@ fn problems(case: &mut Case) {
         source: Some("rustc".to_owned()),
         code: Some("E0425".to_owned()),
     };
+    case.editor.set_inline_diagnostics_shown(false);
     case.editor
         .set_diagnostics(
             doc,

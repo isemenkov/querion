@@ -27,6 +27,7 @@ mod git_sync;
 mod git_tree;
 mod grep;
 mod indent;
+mod inline_diagnostics;
 mod input;
 mod jump;
 mod keymap;
@@ -118,6 +119,7 @@ pub use glyph_git::{
 pub use glyph_git::{Head as GitHead, Operation as GitOperation, RefEntry, Remote, SyncCommand};
 pub use grep::{GREP_CAP, GrepAnswer, GrepMatch};
 pub use indent::IndentUnit;
+pub use inline_diagnostics::{EndOfLine, InlineDiagnostics};
 pub use input::{INSERT_REGISTER, KeyPress, MAX_COUNT, Pending, REGISTER_PREFIX};
 pub use jump::{JUMP_LIMIT, JumpList, Spot, Where};
 pub use keymap::{Keymap, Lookup};

@@ -49,6 +49,8 @@ pub struct Block {
 pub enum BlockSource {
     /// Tests and benchmarks; no feature sets it.
     Test,
+    /// The diagnostics of the line above, first so they touch it.
+    Diagnostics,
     /// The lines at `HEAD` of the changed hunks, with the inline changes
     /// shown.
     GitDiff,

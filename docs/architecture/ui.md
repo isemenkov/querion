@@ -165,6 +165,20 @@ Their signs are the gutter's ([gutter](#gutter)); until change 046 a
 one-cell sign column inside `EditorPane` showed them, only for a
 document with a language server or diagnostics.
 
+Inline diagnostics (change [136](../plans/changes/136-inline-diagnostics.md)):
+the rows under a line are virtual rows of the editor
+([editing-model.md](editing-model.md#editor-state)), drawn as any. After
+a line's text, on its last drawn row, `EditorPane` draws
+`Editor::end_of_line_diagnostics`: the severity's icon (`●` with
+`icons = false`), a space, the message's first line and ` (+N)` for N
+more, two cells after the text in the severity color at 70 % alpha.
+Each is one more line in `Lines` after the labels, shaped and cached as
+the others, with one `…` line before them; the pane cuts a text wider
+than the room to the text area's right edge at a caret and draws the
+`…` there, and leaves it out with fewer than 8 cells of room. It
+shifts with `left`, as the text does, and unfocused panes draw it too;
+the git log has none.
+
 `StatusBar` (since change 015; one per view since change 039,
 `StatusBar::new(view)`, `texts(editor, view, icons)`): left the mode (`NOR` / `SEL` /
 `INS`, `SEL` since change 027), the

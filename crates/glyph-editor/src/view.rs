@@ -5,6 +5,7 @@ use glyph_core::Selection;
 
 use crate::document::DocumentId;
 use crate::git_diff::ChangesKey;
+use crate::inline_diagnostics::DiagnosticsKey;
 use crate::jump::JumpList;
 use crate::rows::{RowMap, Top};
 use crate::wrap::WrapCache;
@@ -44,6 +45,10 @@ pub struct View {
     pub(crate) changes_shown: bool,
     /// What the view's change blocks were last built from.
     pub(crate) changes_key: Option<ChangesKey>,
+    /// What the view's diagnostics rows were last built from.
+    pub(crate) diagnostics_key: Option<DiagnosticsKey>,
+    /// The lines with diagnostics rows under them, sorted.
+    pub(crate) diagnostic_lines: Vec<usize>,
     /// Logical pixels of text scrolled off the left edge.
     pub(crate) left: f32,
     /// Whether the next `Editor::follow_x` moves `left` to the primary
@@ -119,6 +124,8 @@ impl View {
             jumps: JumpList::default(),
             changes_shown: false,
             changes_key: None,
+            diagnostics_key: None,
+            diagnostic_lines: Vec::new(),
             left: 0.0,
             follow: true,
             measured: FollowX::default(),

@@ -223,12 +223,14 @@ Not in `keymap.toml`; no binding may start with them.
 
 ### Toggles (`space t`)
 
-Each flips a `config.toml` setting until the next reload.
+`space t w` and `space t b` flip a `config.toml` setting until the
+next reload; `space t d` lasts for the rest of the run.
 
 | Keys | Command | What it does |
 |---|---|---|
 | `space t w` | `toggle_soft_wrap` | Wrap lines wider than the view, or stop wrapping them |
 | `space t b` | `toggle_code_blocks` | Tint blocks of code by depth, or stop tinting them |
+| `space t d` | `toggle_inline_diagnostics` | Show diagnostics inside the text, or stop showing them there |
 
 ### Git (`space g`)
 
@@ -531,7 +533,6 @@ Each moves into the tables above when its change lands.
 | `A-k` / `A-j` | `move_text_up` / `move_text_down` | [131](plans/changes/131-move-text.md) | Move the selected lines up / down |
 | `A-h` / `A-l` | `move_text_left` / `move_text_right` | [131](plans/changes/131-move-text.md) | Move the selected text left / right, or shift its lines' indentation |
 | `tab` / `S-tab` | none (popup layer) | [134](plans/changes/134-snippet-tabstops.md) | While a snippet is active: next / previous tabstop (experiment) |
-| `space t d` | `toggle_inline_diagnostics` | [136](plans/changes/136-inline-diagnostics.md) | Show or hide diagnostics in the text |
 | `space K` | `open_diagnostic_docs` | [137](plans/changes/137-diagnostic-docs.md) | Open the documentation link of the diagnostic under the cursor |
 | `space D` | `copy_diagnostic` | [137](plans/changes/137-diagnostic-docs.md) | Copy the diagnostic under the cursor |
 | `space t c` | `toggle_color_preview` | [139](plans/changes/139-color-preview.md) | Show or hide swatches before colors |

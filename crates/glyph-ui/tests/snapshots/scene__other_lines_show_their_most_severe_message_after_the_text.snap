@@ -1,0 +1,43 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.snapshot(false)
+---
+view top 0
+background #1e1f22ff
+layer 0
+layer 1
+  base #1e1f22ff
+  base 70.80 4.00 329.20 20.00 #26282eff
+  under 0.00 0.00 70.80 152.00 #1e1f22ff
+  under 0.00 4.00 70.80 20.00 #26282eff
+  under 104.40 42.00 8.40 2.00 #f2c55cff
+  under 121.20 42.00 8.40 2.00 #f75464ff
+  under 138.00 42.00 8.40 2.00 #868a91ff
+  under 112.80 62.00 8.40 2.00 #f2c55cff
+  under 0.00 152.00 400.00 24.00 #2b2d30ff
+  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 152.00 #a1a3abff
+    0 "  1"
+  text 1..4 at 24.80 24.00 clip 0.00 0.00 70.80 152.00 #4b5059ff
+    1 "  2"
+    2 "  3"
+    3 "  4"
+  text 4..5 at 8.00 24.00 clip 0.00 0.00 70.80 152.00 #f75464ff
+    1 "●"
+  text 5..6 at 8.00 44.00 clip 0.00 0.00 70.80 152.00 #f2c55cff
+    2 "●"
+  text 6..10 at 70.80 4.00 clip 70.80 0.00 329.20 152.00 #bcbec4ff
+    0 "let total = parse(input) + offset;"
+    1 "let x = 1;"
+    2 "let y = 2;"
+    3 ""
+  text 11..12 at 171.60 24.00 clip 171.60 24.00 228.40 20.00 #f75464b2
+    1 "● worse (+1)"
+  text 10..11 at 390.00 44.00 clip 70.80 0.00 329.20 152.00 #f2c55cb2
+    0 "…"
+  text 12..13 at 171.60 44.00 clip 171.60 44.00 218.40 20.00 #f2c55cb2
+    2 "● a message far too long to fit in what is left of this narrow pane"
+  text 13..14 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #9da0a8ff
+    0 "NOR  a.rs"
+  text 14..15 at 165.20 154.00 clip 0.00 152.00 400.00 24.00 #9da0a8ff
+    1 "E1 W2  1:1  rust  UTF-8  LF"
+layer 2

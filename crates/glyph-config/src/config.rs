@@ -244,6 +244,80 @@ impl UserPanels {
     }
 }
 
+/// The lowest severity an inline diagnostics placement shows, or none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(try_from = "String")]
+pub enum Threshold {
+    Error,
+    Warning,
+    Info,
+    Hint,
+    Off,
+}
+
+const THRESHOLDS: [(&str, Threshold); 5] = [
+    ("error", Threshold::Error),
+    ("warning", Threshold::Warning),
+    ("info", Threshold::Info),
+    ("hint", Threshold::Hint),
+    ("off", Threshold::Off),
+];
+
+impl TryFrom<String> for Threshold {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        THRESHOLDS
+            .iter()
+            .find(|(name, _)| *name == text)
+            .map(|(_, value)| *value)
+            .ok_or_else(|| {
+                format!("{text:?} is not a severity, use error, warning, info, hint or off")
+            })
+    }
+}
+
+/// The `[diagnostics]` settings in effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Diagnostics {
+    /// Shown on rows under the primary cursor's line.
+    pub cursor_line: Threshold,
+    /// Shown on rows under every other line.
+    pub other_lines: Threshold,
+    /// Shown after a line's text.
+    pub end_of_line: Threshold,
+}
+
+impl Default for Diagnostics {
+    fn default() -> Self {
+        Self {
+            cursor_line: Threshold::Warning,
+            other_lines: Threshold::Off,
+            end_of_line: Threshold::Warning,
+        }
+    }
+}
+
+/// The `[diagnostics]` table; unset keys keep the value below.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct UserDiagnostics {
+    pub cursor_line: Option<Threshold>,
+    pub other_lines: Option<Threshold>,
+    pub end_of_line: Option<Threshold>,
+}
+
+impl UserDiagnostics {
+    #[must_use]
+    pub fn apply(&self, below: &Diagnostics) -> Diagnostics {
+        Diagnostics {
+            cursor_line: self.cursor_line.unwrap_or(below.cursor_line),
+            other_lines: self.other_lines.unwrap_or(below.other_lines),
+            end_of_line: self.end_of_line.unwrap_or(below.end_of_line),
+        }
+    }
+}
+
 pub const FONT_SIZE_MIN: f32 = 6.0;
 pub const FONT_SIZE_MAX: f32 = 72.0;
 
@@ -726,6 +800,7 @@ pub struct Config {
     pub theme: String,
     pub colors: Colors,
     pub panels: Panels,
+    pub diagnostics: Diagnostics,
     pub experimental: Experiments,
 }
 
@@ -762,6 +837,7 @@ impl Config {
             theme: DEFAULT_THEME.to_owned(),
             colors: Colors::default(),
             panels: Panels::default(),
+            diagnostics: Diagnostics::default(),
             experimental: Experiments::default(),
         }
     }
@@ -806,6 +882,7 @@ pub struct UserConfig {
     pub theme: Option<String>,
     pub colors: Option<UserColors>,
     pub panels: Option<UserPanels>,
+    pub diagnostics: Option<UserDiagnostics>,
     /// Unlike every other table, unknown names in it are warnings.
     pub experimental: Option<UserExperiments>,
 }
@@ -1098,6 +1175,9 @@ impl UserConfig {
             panels: self
                 .panels
                 .map_or(below.panels, |panels| panels.apply(&below.panels)),
+            diagnostics: self.diagnostics.map_or(below.diagnostics, |diagnostics| {
+                diagnostics.apply(&below.diagnostics)
+            }),
             experimental: self.experimental.as_ref().map_or_else(
                 || below.experimental.clone(),
                 |table| table.apply(&below.experimental),
@@ -1167,7 +1247,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `mouse`, `scroll-lines`, `jump-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `word-completion`, `path-completion`, `syntax-completion`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `experimental`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `mouse`, `scroll-lines`, `jump-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `word-completion`, `path-completion`, `syntax-completion`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `diagnostics`, `experimental`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `snippet-tabstop`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -1782,6 +1862,51 @@ mod tests {
             );
         }
         assert!(parse("[panels]\nsize = 3\n").is_err());
+    }
+
+    #[test]
+    fn diagnostics_thresholds_default_and_apply() {
+        assert_eq!(
+            Config::defaults().diagnostics,
+            Diagnostics {
+                cursor_line: Threshold::Warning,
+                other_lines: Threshold::Off,
+                end_of_line: Threshold::Warning,
+            }
+        );
+        for (word, threshold) in THRESHOLDS {
+            let user = parse(&format!(
+                "[diagnostics]\ncursor-line = \"{word}\"\nother-lines = \"{word}\"\nend-of-line = \"{word}\"\n"
+            ));
+            assert_eq!(
+                user.map(|user| user.apply(&Config::defaults()).diagnostics),
+                Ok(Diagnostics {
+                    cursor_line: threshold,
+                    other_lines: threshold,
+                    end_of_line: threshold,
+                }),
+                "{word}"
+            );
+        }
+        let user = parse("[diagnostics]\nother-lines = \"hint\"\n");
+        assert_eq!(
+            user.map(|user| user.apply(&Config::defaults()).diagnostics),
+            Ok(Diagnostics {
+                other_lines: Threshold::Hint,
+                ..Diagnostics::default()
+            })
+        );
+    }
+
+    #[test]
+    fn bad_diagnostics_keys_name_the_severities() {
+        assert_eq!(
+            parse("[diagnostics]\ncursor-line = \"warn\"\n"),
+            Err(format!(
+                "{FILE}:2: diagnostics.cursor-line: \"warn\" is not a severity, use error, warning, info, hint or off"
+            ))
+        );
+        assert!(parse("[diagnostics]\nvirtual-lines = \"error\"\n").is_err());
     }
 
     #[test]

@@ -25,6 +25,7 @@ use crate::document::{
 };
 use crate::error::EditorError;
 use crate::indent::IndentUnit;
+use crate::inline_diagnostics::InlineDiagnostics;
 use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::jump::{self, Marks, Spot, Where};
 use crate::keymap::Keymap;
@@ -219,6 +220,9 @@ pub struct Editor {
     /// with.
     pub(crate) last_motion: Option<(&'static str, Invocation)>,
     experiments: Experiments,
+    pub(crate) inline_diagnostics: InlineDiagnostics,
+    /// Whether diagnostics show inside the text this run.
+    pub(crate) inline_shown: bool,
     /// The theme in use, and every theme `:theme` can switch to.
     theme_name: String,
     theme_names: Vec<String>,
@@ -312,6 +316,8 @@ impl Editor {
             jump_labels: glyph_config::JUMP_LABELS_DEFAULT.chars().collect(),
             last_label_pair: None,
             experiments: Experiments::default(),
+            inline_diagnostics: InlineDiagnostics::default(),
+            inline_shown: true,
             theme_name: String::new(),
             theme_names: Vec::new(),
             languages: Languages::builtin(),
@@ -938,8 +944,8 @@ impl Editor {
         }
     }
 
-    /// Replaces the document's diagnostics; their ranges are cut to the
-    /// text.
+    /// Replaces the document's diagnostics, their ranges cut to the
+    /// text, and gives its views their inline rows again.
     ///
     /// # Errors
     ///
@@ -955,6 +961,7 @@ impl Editor {
         doc.diagnostics = items;
         doc.diagnostics_stamp = stamp;
         self.diagnostics_serial = stamp;
+        self.sync_diagnostic_blocks();
         Ok(())
     }
 
@@ -2568,13 +2575,17 @@ impl Editor {
             .views
             .get_mut(&view)
             .ok_or(EditorError::UnknownView(view))?;
-        if v.width != columns {
+        let resized = v.width != columns;
+        if resized {
             v.width = columns;
             v.follow = true;
         }
         if v.height != rows {
             v.height = rows;
             self.scroll_to_cursor(view);
+        }
+        if resized {
+            self.sync_view_diagnostics(view);
         }
         self.fit_git_log();
         Ok(())
@@ -2601,6 +2612,7 @@ impl Editor {
         }
         v.text_width = width;
         if self.wraps(view) {
+            self.sync_view_diagnostics(view);
             self.scroll_to_cursor(view);
         }
         Ok(())
@@ -3076,6 +3088,7 @@ impl Editor {
                 v.left = 0.0;
                 v.follow = true;
             }
+            self.sync_view_diagnostics(view);
             self.scroll_to_cursor(view);
         }
     }
@@ -3333,6 +3346,7 @@ impl Editor {
         self.queue_git_diffs();
         self.queue_word_index();
         self.sync_change_blocks();
+        self.sync_diagnostic_blocks();
         self.sync_conflicts();
         self.queue_find_all();
         self.queue_outline();

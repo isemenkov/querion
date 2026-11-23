@@ -223,6 +223,40 @@ commands. It builds on `glyph-core` for text and transactions,
   x in pixels from the row's start (`View::sticky_x`); line motions
   (`x`, `%`, `gh`, `gl`, `home`, `end`) stay line based. While a view
   wraps, `left` stays 0 and sideways scrolling does nothing.
+- **Inline diagnostics** (change
+  [136](../plans/changes/136-inline-diagnostics.md), module
+  `inline_diagnostics`). `Editor::set_inline_diagnostics(InlineDiagnostics
+  { cursor_line, other_lines, end_of_line })` takes each placement's
+  lowest severity (`None` for off) from `[diagnostics]` in
+  `config.toml` ([config.md](config.md#diagnostics)).
+  `toggle_inline_diagnostics` (`space t d`) flips both for the rest of
+  the run, a reload leaving it, and says `inline diagnostics shown` /
+  `inline diagnostics hidden`. Each view gets a
+  `BlockSource::Diagnostics` block above `L + 1` (after the last line
+  for the last) for each line `L` with diagnostics starting on it that
+  pass the threshold: `cursor_line` for its primary cursor's line,
+  `other_lines` for the rest. Rows follow lsp_lines: diagnostics laid
+  out rightmost first, `└─ ` at the diagnostic's column, `├─ ` over
+  another at the same column, a `│` down from each column still to
+  come; the message, then source and code in `Role::Dim`, wrapped at
+  words to the view's columns with at least 24 cells of text (a column
+  past `width - 27` moves left to it), at most 8 rows a diagnostic, the
+  8th ending in `…`. Columns count cells: tabs to the next stop of
+  `tab_width`, graphemes by `unicode-width`; a wrapped line counts from
+  the start of the row holding the diagnostic. Connectors and message
+  take `Role::Severity`. A view rebuilds its rows when the document's
+  diagnostics stamp or version, its primary cursor's line (only when
+  the two thresholds differ), its width, its wrap or the settings
+  change (`View::diagnostics_key`), from `take_requests`,
+  `set_diagnostics`, a resize and a rewrap. While the focused view is
+  in insert mode its rows are not rebuilt and keep their lines, so a
+  diagnostic arriving while typing never moves the text; leaving
+  insert mode rebuilds them. `Editor::end_of_line_diagnostics(view,
+  lines)` gives each line's text after it ([ui.md](ui.md#component-trait)):
+  `EndOfLine { line, severity, message, more }`, the most severe
+  diagnostic passing `end_of_line` (the first by start among equals),
+  its first message line and how many more pass; none on a line with
+  rows, nor on the focused view's cursor line in insert mode.
 - **Code blocks** (change [132](../plans/changes/132-code-blocks.md),
   module `code_block`). On by default; `code-blocks` in `config.toml`
   sets it (`Editor::set_code_blocks`), `toggle_code_blocks` (`space
@@ -260,6 +294,9 @@ commands. It builds on `glyph-core` for text and transactions,
   background (change 065). Providers set them per view and source,
   `Editor::set_blocks(view, BlockSource, blocks)` replacing that
   source's: `BlockSource::Test` for tests and benchmarks,
+  `BlockSource::Diagnostics` for the [inline diagnostics](#editor-state)
+  (change [136](../plans/changes/136-inline-diagnostics.md)), ordered
+  before `GitDiff` so its rows touch their line,
   `BlockSource::GitDiff` for the inline changes (change
   [065](../plans/changes/065-inline-changes.md),
   [git.md](git.md#inline-changes)). `Editor::blocks(view)` and `View::rows()` give them

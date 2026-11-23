@@ -67,6 +67,7 @@ error.
 | `theme` | name of a [theme](#themes) without `.toml` (change [032](../plans/changes/032-tree-sitter-highlighting.md)) | `dark` (change [148](../plans/changes/148-dark-theme.md)) |
 | `[colors]` | table of the color keys in [Colors](#colors); each is optional, over the theme's `[ui]` | the theme's |
 | `[panels]` | table of the [panel keys](#panels); each is optional (change [080](../plans/changes/080-panels.md)) | as listed there |
+| `[diagnostics]` | table of the [inline diagnostics keys](#diagnostics); each is optional (change [136](../plans/changes/136-inline-diagnostics.md)) | as listed there |
 | `[experimental]` | table of [experiment](#experimental-features) name to `true` / `false` (change [043](../plans/changes/043-experimental-features.md)) | every one off |
 
 The font keys are read since change 014; line height follows the size
@@ -111,6 +112,24 @@ Errors read as other keys' (`config.toml:2: panels.left-size: must be
 between 12 and 200, got 11`, `panels.problems: "top" is not a dock,
 use left, right or bottom`). A size from the session wins at start; a
 size changed in the config applies when the config is read.
+
+### Diagnostics
+
+Change [136](../plans/changes/136-inline-diagnostics.md); the
+diagnostics shown inside the text ([editing-model.md](editing-model.md#editor-state),
+[ui.md](ui.md#component-trait)). Each key is the lowest severity the placement
+shows: `error`, `warning`, `info`, `hint`, or `off` for none.
+
+| Key | Values | Default |
+|---|---|---|
+| `cursor-line` | rows under the primary cursor's line, pointing at each diagnostic's column | `warning` |
+| `other-lines` | the same rows under every other line | `off` |
+| `end-of-line` | the most severe message after a line's text, on lines without rows | `warning` |
+
+Another word names the list (`config.toml:2: diagnostics.cursor-line:
+"warn" is not a severity, use error, warning, info, hint or off`).
+`toggle_inline_diagnostics` (`space t d`) hides or shows both
+placements for the rest of the run; a reload does not reset it.
 
 ### Experimental features
 

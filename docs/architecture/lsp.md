@@ -220,7 +220,10 @@ owns no sockets and depends on no Glyph crate; `serde` and
   when a document closes, reopens, changes path or loses its server),
   which the Problems panel rebuilds from at most once per key or frame
   (change [080](../plans/changes/080-panels.md),
-  [editing-model.md](editing-model.md#panels)).
+  [editing-model.md](editing-model.md#panels)). Each set also shows
+  inside the text at once, on rows under lines and after them (change
+  [136](../plans/changes/136-inline-diagnostics.md),
+  [editing-model.md](editing-model.md#editor-state)).
 - Popup requests (change 050): `Request::Hover`, `Completion`,
   `Resolve` and `SignatureHelp` become task commands carrying the
   request's rope (a cheap clone). The task keeps a map of request id

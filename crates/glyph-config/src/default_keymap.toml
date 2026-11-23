@@ -189,6 +189,7 @@ M = "set_mark"
 "space -" = "toggle_bottom_dock"
 "space t w" = "toggle_soft_wrap"
 "space t b" = "toggle_code_blocks"
+"space t d" = "toggle_inline_diagnostics"
 "space d" = "problems_panel"
 "space l" = "locations_panel"
 

@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.15] - 2026-11-23 (untagged)
+
+### Added
+
+- Diagnostics show inline: the cursor line's on rows under it pointing
+  at their column, other lines' after their text; `[diagnostics]` in
+  `config.toml` sets each placement's lowest severity,
+  `toggle_inline_diagnostics` (`space t d`) flips them.
+
 ## [0.11.14] - 2026-11-22 (untagged)
 
 ### Added

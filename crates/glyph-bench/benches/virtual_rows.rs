@@ -1,5 +1,6 @@
 //! Scrolling a 100 000-line file a wheel notch at a time and drawing the
-//! 4K frame, without blocks and with 10 000 blocks of virtual rows.
+//! 4K frame, without blocks and with 10 000 blocks of virtual rows, and
+//! building the rows of 10 000 diagnostics with every line showing them.
 
 #![allow(clippy::expect_used)]
 
@@ -8,7 +9,10 @@ use std::path::PathBuf;
 
 use divan::{Bencher, black_box};
 use glyph_core::Rope;
-use glyph_editor::{Block, BlockSource, Editor, FileText, Place, Role, VirtualRow};
+use glyph_editor::{
+    Block, BlockSource, Diagnostic, Editor, FileText, InlineDiagnostics, Place, Role, Severity,
+    VirtualRow,
+};
 use glyph_render::{TextSettings, TextSystem};
 use glyph_ui::{Compositor, FrameInput, Minibuffer, Panes, TabBar, Theme, Viewport};
 
@@ -91,5 +95,39 @@ fn scroll_frame_4k(bencher: Bencher, blocks: bool) {
             editor.scroll_view_to(view, 0).expect("scroll");
         }
         black_box(compositor.frame(&editor, &mut text, input))
+    });
+}
+
+/// A new set of 10 000 diagnostics, one every tenth line, laid out on
+/// rows under their lines with `other-lines` on.
+#[divan::bench(sample_count = 50)]
+fn diagnostics_rows(bencher: Bencher) {
+    let mut editor = editor(false);
+    let view = editor.focused();
+    editor.set_view_size(view, 100, 200).expect("view size");
+    editor.set_inline_diagnostics(InlineDiagnostics {
+        other_lines: Some(Severity::Hint),
+        ..InlineDiagnostics::default()
+    });
+    let document = editor.focused_view().document();
+    let text = editor.focused_document().text().clone();
+    let items: Vec<Diagnostic> = (0..BLOCKS)
+        .map(|n| {
+            let start = text.line_to_char(n * (LINES / BLOCKS)) + 8;
+            Diagnostic {
+                start,
+                end: start + 5,
+                severity: Severity::Warning,
+                message: format!("unused variable: `value_{n}`"),
+                source: Some("rustc".to_owned()),
+                code: Some("unused_variables".to_owned()),
+            }
+        })
+        .collect();
+    bencher.bench_local(|| {
+        editor
+            .set_diagnostics(document, items.clone())
+            .expect("diagnostics");
+        black_box(editor.blocks(view).expect("blocks").len())
     });
 }

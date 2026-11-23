@@ -120,6 +120,7 @@ const CODE: &str = "fn main() {\n    body();\n}\n";
 fn hover_below_the_cursor_with_its_diagnostics() {
     let mut case = at(served(CODE, common::SIZE), 16);
     let doc = case.editor.focused_view().document();
+    case.editor.set_inline_diagnostics_shown(false);
     case.editor
         .set_diagnostics(
             doc,

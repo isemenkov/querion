@@ -4,14 +4,15 @@ use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::line_table::{LineSpan, LineTable};
 use glyph_core::{Range, RopeSlice};
 use glyph_editor::{
-    Conflict, DiffMark, Document, DocumentId, Editor, Focus, FollowX, JumpMark, LineInfo, LogView,
-    Marker, Mode, ROW_UNITS, Role, RowMap, Stage, Top, View, ViewId, ViewRow, ViewRows, VirtualRow,
-    conflicts_in, cursor_position,
+    Conflict, DiffMark, Document, DocumentId, Editor, EndOfLine, Focus, FollowX, JumpMark,
+    LineInfo, LogView, Marker, Mode, ROW_UNITS, Role, RowMap, Stage, Top, View, ViewId, ViewRow,
+    ViewRows, VirtualRow, conflicts_in, cursor_position,
 };
 use glyph_render::{Carets, ColorSpan, Face, Layer, Quad, Rect, Rgba, TextRun};
 
 use crate::component::{Component, Frame, Size, Viewport, clipped, is_empty, push_clipped};
 use crate::graph;
+use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 
 /// Above the first line; the gutter left of the text keeps it off the
@@ -19,6 +20,11 @@ use crate::lines::{Lines, Shaped};
 pub(crate) const TOP_PADDING: f32 = 4.0;
 const BAR_WIDTH: f32 = 2.0;
 const UNDERLINE: f32 = 2.0;
+/// Cells between a line's text and the diagnostic after it.
+const END_OF_LINE_GAP: f32 = 2.0;
+/// The fewest cells the diagnostic after a line is drawn in.
+const END_OF_LINE_ROOM: f32 = 8.0;
+const ELLIPSIS: &str = "…";
 
 /// A view's text, search hits, selections, diagnostics and cursors from
 /// the top line the view holds. Unfocused, it draws no current line and its cursors as steady
@@ -484,6 +490,13 @@ impl EditorPane {
         for &(_, label, _) in &labels {
             lines.push(0, label.encode_utf8(&mut [0; 4]));
         }
+        let after = end_of_lines(editor, self.view, screen);
+        if !after.is_empty() {
+            lines.push(0, ELLIPSIS);
+        }
+        for shown in &after {
+            lines.push(shown.line, &end_of_line_text(shown, frame.options.icons));
+        }
     }
 
     /// Draws `screen`, the view's rows in `area`.
@@ -553,6 +566,8 @@ impl EditorPane {
         }
         let marks = editor.jump_marks(self.view);
         rows.text(&marks, screen.rows.len(), frame, layer);
+        let base = screen.rows.len() + shown_labels(&marks, rows.visible()).len();
+        rows.end_of_lines(&end_of_lines(editor, self.view, screen), base, frame, layer);
         if self.focused && !frame.cursor_visible {
             return;
         }
@@ -688,6 +703,38 @@ fn hide(colors: impl Iterator<Item = ColorSpan>, hidden: &[ops::Range<usize>]) -
     }));
     out.sort_by_key(|span| span.bytes.start);
     out
+}
+
+/// What the drawn lines whose last row is drawn show after their text;
+/// none in the git log.
+fn end_of_lines<'e>(editor: &'e Editor, view: ViewId, screen: &Screen) -> Vec<EndOfLine<'e>> {
+    if crate::gutter::log_of(editor, view).is_some() {
+        return Vec::new();
+    }
+    let mut shown = editor
+        .end_of_line_diagnostics(view, screen.lines())
+        .unwrap_or_default();
+    shown.retain(|after| screen.rows_of(after.line).any(|(n, _)| screen.spans[n].2));
+    shown
+}
+
+/// The severity's icon, the message's first line and how many more
+/// diagnostics the line has: `● unused variable (+2)`.
+fn end_of_line_text(shown: &EndOfLine<'_>, icons: bool) -> String {
+    let icon = Icon::for_severity(shown.severity).show(icons);
+    let message = shown.message.trim();
+    if shown.more > 0 {
+        format!("{icon} {message} (+{})", shown.more)
+    } else {
+        format!("{icon} {message}")
+    }
+}
+
+/// `color` at 70 % of its alpha.
+#[allow(clippy::cast_possible_truncation)]
+const fn faded(color: Rgba) -> Rgba {
+    let Rgba([r, g, b, a]) = color;
+    Rgba([r, g, b, (a as u16 * 7 / 10) as u8])
 }
 
 fn push_row(
@@ -1248,6 +1295,67 @@ impl<'a> Rows<'a> {
                 lines: first + n..first + n + 1,
                 origin: (self.origin.0 + x1, row.y),
                 clip: self.clip,
+                color,
+            });
+        }
+    }
+
+    /// Each line's diagnostic after its last row's text, the frame's
+    /// line `base` the `…` and those after it the texts in order: two
+    /// cells after the text, cut with `…` at the pane's right edge, left
+    /// out with less than [`END_OF_LINE_ROOM`] cells there.
+    fn end_of_lines(
+        &self,
+        shown: &[EndOfLine<'_>],
+        base: usize,
+        frame: &Frame<'_>,
+        layer: &mut Layer,
+    ) {
+        let Some(ellipsis) = self.shaped.get(base).filter(|_| !shown.is_empty()) else {
+            return;
+        };
+        let first = self.shaped.lines().start;
+        let right = self.clip.x + self.clip.width;
+        for (k, after) in shown.iter().enumerate() {
+            let n = base + 1 + k;
+            let Some(line) = self.shaped.get(n) else {
+                continue;
+            };
+            let Some(row) = self.rows_of(after.line).into_iter().find(|row| row.last) else {
+                continue;
+            };
+            let x = self.origin.0 + row.x(row.content_end) + END_OF_LINE_GAP * frame.cell_width;
+            let room = right - x;
+            if room < END_OF_LINE_ROOM * frame.cell_width {
+                continue;
+            }
+            let color = faded(frame.theme.severity(after.severity));
+            let width = if line.width() <= room {
+                room
+            } else {
+                let carets = line.carets();
+                let fits = room - ellipsis.width();
+                let mut cut = carets.offset(fits);
+                while cut > 0 && carets.x(cut) > fits {
+                    cut -= 1;
+                }
+                let end = carets.x(cut);
+                layer.text.push(TextRun {
+                    lines: first + base..first + base + 1,
+                    origin: (x + end, row.y),
+                    clip: self.clip,
+                    color,
+                });
+                end
+            };
+            let Some(clip) = clipped(Rect::new(x, row.y, width, self.line_height), self.clip)
+            else {
+                continue;
+            };
+            layer.text.push(TextRun {
+                lines: first + n..first + n + 1,
+                origin: (x, row.y),
+                clip,
                 color,
             });
         }
