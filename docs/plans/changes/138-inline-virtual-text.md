@@ -220,10 +220,23 @@ Modified:
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Soft wrap left to 125 ("125 lands after this one or takes it into account") | 125 had landed (0.7.5), so this change wraps with inlays: `wrap::breaks` takes each line's inlays and puts each on the row of the char it sticks to (the one before for `Before`, after for `After`, the line break at the end), `WrapCache` keys on them, `Wrap` carries the document's store, `set_inlays` keeps a shown cursor line on screen; `inlay_on_row` gives the pane the same row rule. Adds `wrap.rs`, `rows.rs` | Maintainer's choice ("make the best"): without it a wrapped row with inlays runs past the pane's edge. Binding by affinity keeps a type hint with its name instead of starting the next row |
+| At one `pos`: by source, then insertion order | `Before` inlays first, then by source, then as given | It is the order typing at `pos` leaves them in, so nothing jumps when text is typed there, and the insert bar sits between the two groups |
+| Inline diagnostics untouched | Their pointer column counts the cells of the inlays before it on its row; `DiagnosticsKey` holds the inlays' generation (`inline_diagnostics.rs`) | Change 136 had landed: without it the `└─` points left of its char |
+| Label jumps untouched | The visible-column scan of a view scrolled sideways counts inlay widths (`label.rs`) | Labels near the edges would be offered for chars scrolled out by inlays |
+| `Editor::inlays(view, lines)` | Also `Editor::set_inlays(document, source, inlays)` and `inlays_generation(view)` | The setter a source calls, and the generation `Panes` keys its rows and its stale-frame rule on |
+| Bundled themes leave the keys at the default | The built-in `dark.toml` sets both to the default values | `builtin_dark_sets_every_ui_key` wants every key there; the defaults are dark's |
+| `Text { text, role }` in the role's color | `Role::Text` draws in `inlay-foreground`, other roles in their color; control chars in a text show as spaces | Gives `inlay-foreground` its use; a line break in an inlay would break the row |
+| Theme mapping in `glyph-config` and `glyph-ui` | Also `crates/glyph/src/app.rs` (theme from colors and its test) | The binary builds the UI theme from `Colors` |
+| Pane unit tests in `pane.rs` | The pane cases are scene snapshots and assertions in `tests/scene.rs`, editor cases in `glyph-editor/tests/inlays.rs`, hit cases in `tests/hit.rs` | They need a shaped frame; `glyph-ui` gains `proptest` as a dev-dependency for the map round trip |
 
 ## Status
 
-Planned.
+Done in 0.11.17 (untagged). `virtual_rows` bench (medians, dev
+container, after a run of master's build): `scroll_frame_4k` 454 µs
+without blocks (549 µs before) and 561 µs with blocks (559 µs before),
+within noise; `scroll_frame_4k_inlays` 881 µs; `long_line_swatches_frame_4k`
+295 µs.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

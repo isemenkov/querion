@@ -444,6 +444,39 @@ before, within noise; `code_blocks_key_4k` on 1.05–1.24 ms against
 0.85 ms before. A key changes the text, so the block edges are looked
 up again and the scroll and screen walks read a gap per row.
 
+Since change [138](../plans/changes/138-inline-virtual-text.md) a
+pane draws the document's inlays
+([editing-model.md](editing-model.md#editor-state)) inside its line
+rows. `Screen::new` takes the drawn lines' inlays from
+`Editor::inlays` and gives each line row an `InlayMap` (`glyph-ui`
+`inlay_map`) of those it shows: at a wrapped row's edge an inlay
+shows on the row of the char it sticks to, past the content end on
+the last row; none in the git log and on conflict marker lines. The
+row's shaped line is its text with each inlay's text put in before
+its char (`insert_inlays`: syntax colors move with their chars, a span
+an inlay falls inside goes on after it, a text inlay takes its role's
+color, a swatch's two spaces draw clear), so horizontal scroll and the
+widest row count them. The map turns a row's char offsets into shaped
+ones: `Row::x` is a char's left edge after the inlays before it,
+`x_end` the right edge of the char before, before the inlays there,
+and `x_caret` where typing goes (after `Before` inlays, before `After`
+ones). So a selection, search hit, underline or inline change across
+an inlay is one quad under it, one ending at an inlay stops before
+it, the block on the char after an inlay starts after it and never
+covers one, and the insert bar at an inlay's char goes by its
+affinity; diagnostics after a line go after its inlays. A text inlay
+draws on a `RoundBox` in `inlay-background` 2 px inside its row,
+radius 3; a swatch is a square of 70 % of its no-break space's width
+centred in it, its color made opaque on a 1 px `separator` border so
+`#0000` and colors close to the background show. Shaping across an
+inlay is split: `->` with an inlay between is no ligature. The 4K
+scroll frame (`virtual_rows`, medians, 2026-11-23, run after master's
+build): 454 µs without inlays against 549 µs before, 561 µs with
+blocks against 559 µs, within noise; 881 µs with four inlays on every
+line (`scroll_frame_4k_inlays`); a 10 000-char line with 1 000
+swatches set anew and shaped each frame 295 µs
+(`long_line_swatches_frame_4k`).
+
 ### Gutter
 
 `Gutter::new(view, focused)` (change
@@ -924,9 +957,12 @@ it costs no shaping and lands on the pixels shown.
   right of a row that is not its line's last, it hits the row's last
   grapheme, and the gutter beside any row of a line hits that line.
   A pane whose view changed document, version, `Top`, blocks
-  generation or wrapping since it was drawn answers `Hit::None`, so a press
-  between an edit and the next frame is dropped, not mapped through
-  old rows.
+  generation, inlays generation or wrapping since it was drawn answers
+  `Hit::None`, so a press between an edit and the next frame is
+  dropped, not mapped through old rows. Over an inlay (change
+  [138](../plans/changes/138-inline-virtual-text.md)) the row's
+  `InlayMap` maps the shaped offset back to the inlay's char, on
+  either half of it; a line without inlays maps as before.
 - `TabBar`: the tab or `…` under the x, else `Hit::None`.
 - `DockPane` (change 080), asked before the panes: `Hit::DockEdge {
   side }` over a 6 px band centred on the border line towards the

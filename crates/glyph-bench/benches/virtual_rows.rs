@@ -1,6 +1,8 @@
 //! Scrolling a 100 000-line file a wheel notch at a time and drawing the
-//! 4K frame, without blocks and with 10 000 blocks of virtual rows, and
-//! building the rows of 10 000 diagnostics with every line showing them.
+//! 4K frame, without blocks, with 10 000 blocks of virtual rows and with
+//! four inlays on every line; drawing a 10 000-char line with 1 000
+//! swatches; building the rows of 10 000 diagnostics with every line
+//! showing them.
 
 #![allow(clippy::expect_used)]
 
@@ -8,10 +10,11 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use divan::{Bencher, black_box};
+use glyph_config::Color;
 use glyph_core::Rope;
 use glyph_editor::{
-    Block, BlockSource, Diagnostic, Editor, FileText, InlineDiagnostics, Place, Role, Severity,
-    VirtualRow,
+    Affinity, Block, BlockSource, Diagnostic, Editor, FileText, Inlay, InlayContent, InlaySource,
+    InlineDiagnostics, Place, Role, Severity, VirtualRow,
 };
 use glyph_render::{TextSettings, TextSystem};
 use glyph_ui::{Compositor, FrameInput, Minibuffer, Panes, TabBar, Theme, Viewport};
@@ -57,12 +60,45 @@ fn editor(blocks: bool) -> Editor {
     editor
 }
 
-/// One wheel notch down and the frame after it, back to the top at the
-/// end of the file.
-#[divan::bench(args = [false, true], sample_count = 200)]
-fn scroll_frame_4k(bencher: Bencher, blocks: bool) {
-    let mut editor = editor(blocks);
-    let mut text = TextSystem::bundled_only(TextSettings {
+/// A type hint after the name, a swatch before the call, a hint before
+/// each argument, at each line of `text`.
+fn inlays(text: &Rope) -> Vec<Inlay> {
+    let hint = |pos: usize, text: &str| Inlay {
+        pos,
+        affinity: Affinity::Before,
+        content: InlayContent::Text {
+            text: text.to_owned(),
+            role: Role::Text,
+        },
+    };
+    let mut out = Vec::new();
+    for line in 0..text.len_lines() - 1 {
+        let start = text.line_to_char(line);
+        let content = text.line(line).to_string();
+        let Some(name) = content.find(" =") else {
+            continue;
+        };
+        let call = content.find("compute").unwrap_or(name);
+        let open = content.find('(').unwrap_or(call) + 1;
+        let comma = content.rfind(", ").unwrap_or(open) + 2;
+        out.push(hint(start + name, ": i64"));
+        out.push(Inlay {
+            pos: start + call,
+            affinity: Affinity::After,
+            content: InlayContent::Swatch {
+                color: Color::rgb(0x56, 0xa8, 0xf5),
+            },
+        });
+        out.push(hint(start + open, "input: "));
+        out.push(hint(start + comma, "n: "));
+    }
+    out
+}
+
+/// A compositor drawing the editor's views on a 4K window, the views
+/// sized to it.
+fn compositor(editor: &mut Editor) -> (Compositor, TextSystem, FrameInput) {
+    let text = TextSystem::bundled_only(TextSettings {
         family: FAMILY.to_owned(),
         font_size: 14.0,
         line_height: 20.0,
@@ -82,18 +118,84 @@ fn scroll_frame_4k(bencher: Bencher, blocks: bool) {
         rows,
         columns,
         width,
-    } in compositor.viewports(&editor, &text, input)
+    } in compositor.viewports(editor, &text, input)
     {
         editor
             .set_view_size(view, rows, columns)
             .expect("view size");
         editor.set_view_width(view, width).expect("view width");
     }
+    (compositor, text, input)
+}
+
+/// One wheel notch down and the frame after it, back to the top at the
+/// end of the file.
+#[divan::bench(args = [false, true], sample_count = 200)]
+fn scroll_frame_4k(bencher: Bencher, blocks: bool) {
+    let mut editor = editor(blocks);
+    let (mut compositor, mut text, input) = compositor(&mut editor);
     let view = editor.focused();
     bencher.bench_local(|| {
         if !editor.scroll_view(view, NOTCH).expect("scroll") {
             editor.scroll_view_to(view, 0).expect("scroll");
         }
+        black_box(compositor.frame(&editor, &mut text, input))
+    });
+}
+
+/// As `scroll_frame_4k` without blocks, with four inlays on every line.
+#[divan::bench(sample_count = 200)]
+fn scroll_frame_4k_inlays(bencher: Bencher) {
+    let mut editor = editor(false);
+    let document = editor.focused_view().document();
+    let shown = inlays(editor.focused_document().text());
+    editor
+        .set_inlays(document, InlaySource::Test, shown)
+        .expect("inlays");
+    let (mut compositor, mut text, input) = compositor(&mut editor);
+    let view = editor.focused();
+    bencher.bench_local(|| {
+        if !editor.scroll_view(view, NOTCH).expect("scroll") {
+            editor.scroll_view_to(view, 0).expect("scroll");
+        }
+        black_box(compositor.frame(&editor, &mut text, input))
+    });
+}
+
+/// The frame of a 10 000-char line with a swatch every ten chars, its
+/// text changed between frames so it is shaped again.
+#[divan::bench(sample_count = 100)]
+fn long_line_swatches_frame_4k(bencher: Bencher) {
+    let line = "#a1b2c3;  ".repeat(1000);
+    let mut editor = Editor::with_builtin_commands();
+    editor.set_directories(PathBuf::from("/p"), PathBuf::from("/p"));
+    editor.open_file(
+        PathBuf::from("/p/min.txt"),
+        FileText::new(Rope::from_str(&format!(
+            "{line}
+"
+        ))),
+        Place::Focused,
+    );
+    let document = editor.focused_view().document();
+    let swatches = |shift: usize| -> Vec<Inlay> {
+        (0..1000)
+            .map(|n| Inlay {
+                pos: n * 10 + shift,
+                affinity: Affinity::After,
+                content: InlayContent::Swatch {
+                    color: Color::rgb(0xa1, 0xb2, 0xc3),
+                },
+            })
+            .collect()
+    };
+    let (mut compositor, mut text, input) = compositor(&mut editor);
+    let mut shift = 0;
+    bencher.bench_local(|| {
+        shift = 1 - shift;
+        editor
+            .set_inlays(document, InlaySource::Test, swatches(shift))
+            .expect("inlays");
         black_box(compositor.frame(&editor, &mut text, input))
     });
 }

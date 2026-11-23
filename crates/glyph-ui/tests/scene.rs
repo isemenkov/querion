@@ -6,10 +6,11 @@ use std::fmt::Write;
 use common::{Case, TEXT_MARKS};
 use std::time::Instant;
 
+use glyph_config::Color;
 use glyph_core::{Range, Rope, Selection};
 use glyph_editor::{
-    Block, Diagnostic, Encoding, FileText, Hunk, HunkKind, Mode, RANK_CAP, ReadOnly, Request, Role,
-    RoleSpan, Severity, Stage, VirtualRow,
+    Affinity, Block, Diagnostic, Encoding, FileText, Hunk, HunkKind, Inlay, InlayContent, Mode,
+    RANK_CAP, ReadOnly, Request, Role, RoleSpan, Severity, Stage, VirtualRow,
 };
 use glyph_render::Rgba;
 use glyph_ui::{LineNumbers, Minibuffer, Options, StatusBar, SyntaxStyle, TabBarMode, Theme};
@@ -2548,4 +2549,132 @@ fn views_without_targets_draw_no_labels() {
     let scene = case.scene(true);
     assert_eq!(jump_quads(&scene, theme.jump_target), []);
     assert_eq!(jump_quads(&scene, theme.jump_label_background), []);
+}
+
+fn hint(pos: usize, affinity: Affinity, text: &str) -> Inlay {
+    Inlay {
+        pos,
+        affinity,
+        content: InlayContent::Text {
+            text: text.to_owned(),
+            role: Role::Text,
+        },
+    }
+}
+
+fn swatch(pos: usize, color: Color) -> Inlay {
+    Inlay {
+        pos,
+        affinity: Affinity::After,
+        content: InlayContent::Swatch { color },
+    }
+}
+
+fn inlaid() -> Case {
+    inlaid_in(Case::new(CODE, Some("main.rs")))
+}
+
+/// `case` showing `CODE` with a type hint after `main`, a red swatch
+/// before `body` and a clear one before `}`.
+fn inlaid_in(case: Case) -> Case {
+    case.inlays(vec![
+        hint(7, Affinity::Before, ": fn"),
+        swatch(16, Color::rgb(0xff, 0x00, 0x00)),
+        swatch(24, Color::rgba(0, 0, 0, 0)),
+    ])
+}
+
+#[test]
+fn inlays_draw_inside_their_lines_with_the_block_after_them() {
+    let mut case = inlaid().select(Selection::single(7, 8));
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn a_selection_across_inlays_is_one_quad_per_row() {
+    let mut case = inlaid().select(Selection::single(3, 22));
+    assert_eq!(case.boxes(1, Theme::default().selection).len(), 3);
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn insert_bars_at_inlays_go_by_affinity() {
+    let ranges = vec![Range::point(7), Range::point(16)];
+    let selection = Selection::new(ranges, 0).unwrap_or_else(|err| panic!("{err}"));
+    let mut case = inlaid().mode(Mode::Insert).select(selection);
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn syntax_colors_and_underlines_after_an_inlay_stay_on_their_chars() {
+    let item = Diagnostic {
+        start: 16,
+        end: 20,
+        severity: Severity::Warning,
+        message: "unknown".to_owned(),
+        source: None,
+        code: None,
+        docs: None,
+    };
+    let theme = Theme {
+        syntax: BTreeMap::from([
+            (
+                "keyword".to_owned(),
+                SyntaxStyle::from(Rgba::rgb(0xcb, 0xa6, 0xf7)),
+            ),
+            (
+                "function".to_owned(),
+                SyntaxStyle::from(Rgba::rgb(0x89, 0xb4, 0xfa)),
+            ),
+            (
+                "punctuation".to_owned(),
+                SyntaxStyle::from(Rgba::rgb(0x93, 0x99, 0xb2)),
+            ),
+        ]),
+        ..Theme::default()
+    };
+    let case = Case::themed(CODE, Some("main.rs"), common::SIZE, theme).parsed();
+    let mut case = with_diagnostics(inlaid_in(case), vec![item]).select(Selection::point(0));
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn a_wrapped_line_keeps_a_hint_with_the_char_before_it() {
+    let text = "let value = compute(first, second, third);\n";
+    let mut case = Case::sized(text, None, (300.0, 120.0))
+        .wrapped()
+        .inlays(vec![hint(9, Affinity::Before, ": usize")])
+        .select(Selection::point(0));
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn an_inlay_inside_an_arabic_line_keeps_the_cursor_on_its_text() {
+    let line = "مرحبا بالعالم";
+    for pos in 0..=line.chars().count() {
+        let mut case = Case::new(line, None)
+            .inlays(vec![hint(5, Affinity::Before, ": x")])
+            .select(Selection::point(pos));
+        case.scene(true);
+        assert!(case.caret().is_some(), "{pos}");
+    }
+}
+
+#[test]
+fn a_selection_from_the_row_above_covers_an_inlay_at_a_wrapped_row_start() {
+    let text = "let value = compute(first, second, third);\n";
+    let mut case = Case::sized(text, None, (300.0, 120.0))
+        .wrapped()
+        .inlays(vec![
+            hint(9, Affinity::Before, ": usize"),
+            swatch(12, Color::rgb(0, 0x80, 0)),
+        ])
+        .select(Selection::single(4, 20));
+    let view = case.editor.focused();
+    let rows = case.editor.view_rows(view).map(|rows| rows.span(0, 1));
+    assert_eq!(rows, Ok((12, 35)));
+    let selected = case.boxes(1, Theme::default().selection);
+    let area = case.text_area(view);
+    assert_eq!(selected.len(), 2, "{selected:?}");
+    assert!((selected[1].x - area.x).abs() < 0.01, "{selected:?}");
 }

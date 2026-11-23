@@ -7,6 +7,7 @@ mod graph;
 mod gutter;
 mod hit;
 mod icons;
+mod inlay_map;
 mod lines;
 mod minibuffer;
 mod pane;

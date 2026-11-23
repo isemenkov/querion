@@ -12,6 +12,7 @@ use glyph_render::{Layer, Rect, TextSystem};
 use crate::component::{Component, Frame, Size, Viewport, push_clipped};
 use crate::gutter::Gutter;
 use crate::hit::{Bar, HBar, Hit, clamp_into, contains};
+use crate::inlay_map::{InlayMap, NO_INLAYS};
 use crate::lines::{Lines, Shaped};
 use crate::pane::{EditorPane, Screen, TOP_PADDING};
 use crate::scrollbar::{self, TickCache};
@@ -61,6 +62,7 @@ struct Key {
     version: u64,
     top: Top,
     blocks: u64,
+    inlays: u64,
     wraps: bool,
     area: Rect,
     line_height: f32,
@@ -75,6 +77,7 @@ impl Key {
             version: editor.document(view.document()).ok()?.version(),
             top: view.anchor(),
             blocks: view.rows().generation(),
+            inlays: editor.inlays_generation(pane.view),
             wraps: editor.wraps(pane.view),
             area: pane.text,
             line_height,
@@ -93,10 +96,13 @@ struct Drawn {
     /// while the view wraps.
     top_row: usize,
     blocks: u64,
+    inlays: u64,
     wraps: bool,
     /// What each drawn row shows, and for text the char offsets of its
     /// start and end in the text and whether it is its line's last row.
     shown: Vec<(ViewRow, usize, usize, bool)>,
+    /// Each drawn row's inlays; none without inlays.
+    maps: Vec<InlayMap>,
     area: Rect,
     gutter: Rect,
     text: Rect,
@@ -171,6 +177,7 @@ impl Drawn {
             view.document() == self.document
                 && view.anchor() == self.top
                 && view.rows().generation() == self.blocks
+                && editor.inlays_generation(self.view) == self.inlays
                 && editor.wraps(self.view) == self.wraps
                 && editor
                     .document(self.document)
@@ -225,11 +232,16 @@ impl Drawn {
         let (_, start, end, last) = self.shown[n];
         let carets = shaped.visible_line(self.rows.start + n)?.carets();
         let left = editor.view(self.view).map_or(0.0, View::left);
-        let at = start + carets.offset(x - self.text.x + left).min(end - start);
+        let shaped = carets.offset(x - self.text.x + left);
+        let at = start + self.map(n).to_buffer(shaped).min(end - start);
         if !last && at >= end && end > start {
             return Some(prev_grapheme_boundary(text, end));
         }
         Some(at)
+    }
+
+    fn map(&self, n: usize) -> &InlayMap {
+        self.maps.get(n).unwrap_or(&NO_INLAYS)
     }
 
     fn hit(&self, editor: &Editor, shaped: &TextSystem, point: (f32, f32)) -> Hit {
@@ -426,8 +438,10 @@ impl Panes {
             top: view.anchor(),
             top_row,
             blocks: view.rows().generation(),
+            inlays: editor.inlays_generation(pane.view),
             wraps: screen.wraps,
             shown: drawn,
+            maps: screen.maps.clone(),
             area: pane.area,
             gutter: pane.gutter,
             text: pane.text,
@@ -717,7 +731,7 @@ impl Component for Panes {
         let carets = text.visible_line(drawn.rows.start + n)?.carets();
         let left = editor.view(view).ok()?.left();
         let cell = text.cell_width();
-        let x = drawn.text.x - left + carets.x(pos - start);
+        let x = drawn.text.x - left + carets.x(drawn.map(n).start(pos - start));
         let x = x
             .min(drawn.text.x + drawn.text.width - cell)
             .max(drawn.text.x);

@@ -7,8 +7,9 @@ use glyph_core::RopeSlice;
 use glyph_core::line_table::LineTable;
 
 use crate::code_block::BlockEdges;
+use crate::inlays::Inlays;
 use crate::markup::{Role, RoleSpan};
-use crate::wrap::{self, Measure, WrapCache};
+use crate::wrap::{self, LineInlay, Measure, WrapCache};
 
 /// The units of one row: heights in a view count quarter rows, so gaps
 /// stay whole numbers.
@@ -307,13 +308,15 @@ impl RowMap {
 }
 
 /// How a view wraps its lines: the measure with its generation, the
-/// text width in logical pixels and the view's cache.
+/// text width in logical pixels, the view's cache and the document's
+/// inlays, which take room on their rows.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Wrap<'a> {
     pub(crate) measure: &'a Measure,
     pub(crate) generation: u64,
     pub(crate) width: f32,
     pub(crate) cache: &'a WrapCache,
+    pub(crate) inlays: &'a Inlays,
 }
 
 /// A view's rows over its text: the blocks' rows and each line's rows,
@@ -507,8 +510,20 @@ impl<'a> ViewRows<'a> {
         if let Some(breaks) = self.kept.borrow().get(&line) {
             return Arc::clone(breaks);
         }
+        let content = self.content(line);
+        let inlays: Vec<LineInlay<'_>> = if wrap.inlays.is_empty() {
+            Vec::new()
+        } else {
+            let start = self.line_start(line);
+            wrap.inlays
+                .between(start, start + content.len_chars() + 1)
+                .into_iter()
+                .map(|inlay| (inlay.pos - start, inlay.affinity, inlay.content.text()))
+                .collect()
+        };
         let breaks = wrap.cache.breaks(
-            self.content(line),
+            content,
+            &inlays,
             wrap.width,
             (wrap.measure, wrap.generation),
         );
@@ -518,6 +533,13 @@ impl<'a> ViewRows<'a> {
         }
         kept.insert(line, Arc::clone(&breaks));
         breaks
+    }
+
+    fn line_start(&self, line: usize) -> usize {
+        match self.table.as_ref().and_then(|table| table.get(line)) {
+            Some(span) => span.start,
+            None => self.text.line_to_char(line),
+        }
     }
 
     fn content(&self, line: usize) -> RopeSlice<'a> {
@@ -934,6 +956,8 @@ mod tests {
         assert_eq!(map.line_until(99, lines), Some(4));
     }
 
+    static NO_INLAYS: Inlays = Inlays::NONE;
+
     fn wrap<'a>(measure: &'a Measure, cache: &'a WrapCache, cells: usize) -> Wrap<'a> {
         #[allow(clippy::cast_precision_loss)]
         let width = cells as f32 * 10.0 + 1.0;
@@ -942,6 +966,7 @@ mod tests {
             generation: 1,
             width,
             cache,
+            inlays: &NO_INLAYS,
         }
     }
 

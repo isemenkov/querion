@@ -612,6 +612,10 @@ pub struct Colors {
     pub jump_target: Color,
     /// Under the tabstops of the snippet being filled in.
     pub snippet_tabstop: Color,
+    /// Text shown inside lines that is not part of the file, and the box
+    /// under it.
+    pub inlay_foreground: Color,
+    pub inlay_background: Color,
     /// File type icons in the explorer and the file pickers: any other
     /// file, then one color per group of file types.
     pub file_icon: Color,
@@ -708,6 +712,8 @@ impl Default for Colors {
             jump_label_preview: Color::rgb(0x86, 0x8a, 0x91),
             jump_target: Color::rgba(0xcf, 0x8e, 0x6d, 0x33),
             snippet_tabstop: Color::rgb(0x56, 0xa8, 0xf5),
+            inlay_foreground: Color::rgb(0x7a, 0x7e, 0x85),
+            inlay_background: Color::rgba(0x21, 0x42, 0x83, 0x4d),
             file_icon: Color::rgb(0x9d, 0xa0, 0xa8),
             file_icon_rust: Color::rgb(0xde, 0xa5, 0x84),
             file_icon_config: Color::rgb(0x8c, 0x9b, 0xb0),
@@ -957,6 +963,8 @@ pub struct UserColors {
     pub jump_label_preview: Option<Color>,
     pub jump_target: Option<Color>,
     pub snippet_tabstop: Option<Color>,
+    pub inlay_foreground: Option<Color>,
+    pub inlay_background: Option<Color>,
     pub file_icon: Option<Color>,
     pub file_icon_rust: Option<Color>,
     pub file_icon_config: Option<Color>,
@@ -1069,6 +1077,8 @@ impl UserColors {
             jump_label_preview: self.jump_label_preview.unwrap_or(below.jump_label_preview),
             jump_target: self.jump_target.unwrap_or(below.jump_target),
             snippet_tabstop: self.snippet_tabstop.unwrap_or(below.snippet_tabstop),
+            inlay_foreground: self.inlay_foreground.unwrap_or(below.inlay_foreground),
+            inlay_background: self.inlay_background.unwrap_or(below.inlay_background),
             file_icon: self.file_icon.unwrap_or(below.file_icon),
             file_icon_rust: self.file_icon_rust.unwrap_or(below.file_icon_rust),
             file_icon_config: self.file_icon_config.unwrap_or(below.file_icon_config),
@@ -1248,7 +1258,7 @@ mod tests {
 
     const FILE: &str = "/c/glyph/config.toml";
     const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `mouse`, `scroll-lines`, `jump-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `word-completion`, `path-completion`, `syntax-completion`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `diagnostics`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `snippet-tabstop`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `snippet-tabstop`, `inlay-foreground`, `inlay-background`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {

@@ -1,18 +1,20 @@
 use std::ops;
+use std::sync::Arc;
 
 use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::line_table::{LineSpan, LineTable};
 use glyph_core::{Range, RopeSlice};
 use glyph_editor::{
-    Conflict, DiffMark, Document, DocumentId, Editor, EndOfLine, Focus, FollowX, JumpMark,
-    LineInfo, LogView, Marker, Mode, ROW_UNITS, Role, RowMap, Stage, Top, View, ViewId, ViewRow,
-    ViewRows, VirtualRow, conflicts_in, cursor_position,
+    Conflict, DiffMark, Document, DocumentId, Editor, EndOfLine, Focus, FollowX, Inlay,
+    InlayContent, JumpMark, LineInfo, LogView, Marker, Mode, ROW_UNITS, Role, RowMap, Stage, Top,
+    View, ViewId, ViewRow, ViewRows, VirtualRow, conflicts_in, cursor_position, inlay_on_row,
 };
-use glyph_render::{Carets, ColorSpan, Face, Layer, Quad, Rect, Rgba, TextRun};
+use glyph_render::{Carets, ColorSpan, Face, Layer, Quad, Rect, Rgba, Shape, TextRun};
 
 use crate::component::{Component, Frame, Size, Viewport, clipped, is_empty, push_clipped};
 use crate::graph;
 use crate::icons::Icon;
+use crate::inlay_map::{InlayMap, NO_INLAYS, insert_inlays};
 use crate::lines::{Lines, Shaped};
 
 /// Above the first line; the gutter left of the text keeps it off the
@@ -25,6 +27,12 @@ const END_OF_LINE_GAP: f32 = 2.0;
 /// The fewest cells the diagnostic after a line is drawn in.
 const END_OF_LINE_ROOM: f32 = 8.0;
 const ELLIPSIS: &str = "…";
+/// Between a text inlay's box and its row's top and bottom.
+const INLAY_INSET: f32 = 2.0;
+const INLAY_RADIUS: f32 = 3.0;
+/// A swatch's square side, of its cell's width.
+const SWATCH_FILL: f32 = 0.7;
+const SWATCH_BORDER: f32 = 1.0;
 
 /// A view's text, search hits, selections, diagnostics and cursors from
 /// the top line the view holds. Unfocused, it draws no current line and its cursors as steady
@@ -144,6 +152,10 @@ pub(crate) struct Screen {
     pub(crate) line_height: f32,
     /// Whether the last drawn row is the view's last.
     pub(crate) end: bool,
+    /// The inlays on the drawn lines in the order they show, and each
+    /// drawn row's map of those it shows; no maps without inlays.
+    pub(crate) inlays: Arc<[Inlay]>,
+    pub(crate) maps: Vec<InlayMap>,
 }
 
 impl Screen {
@@ -157,7 +169,63 @@ impl Screen {
         let top = layout.clamp(view.anchor());
         let most = rows_in(area, line_height, f32::ceil) + 1;
         let layout = layout.with_lines(top.line..top.line.saturating_add(most));
-        Some(Self::from_layout(&layout, top, area, line_height))
+        let mut screen = Self::from_layout(&layout, top, area, line_height);
+        screen.place_inlays(editor, id, layout.text());
+        Some(screen)
+    }
+
+    /// The inlays of the drawn lines placed on their rows; none in the
+    /// git log and on conflict marker lines.
+    fn place_inlays(&mut self, editor: &Editor, id: ViewId, text: RopeSlice<'_>) {
+        if crate::gutter::log_of(editor, id).is_some() {
+            return;
+        }
+        let inlays = editor.inlays(id, self.lines());
+        let Ok(view) = editor.view(id) else {
+            return;
+        };
+        if inlays.is_empty() {
+            return;
+        }
+        let markers = markers(editor, view.document(), self.lines());
+        let lines = text.len_lines();
+        self.maps = self
+            .rows
+            .iter()
+            .zip(&self.spans)
+            .map(|(row, &(s, e, last))| {
+                let ViewRow::Line { line, .. } = *row else {
+                    return InlayMap::default();
+                };
+                if line >= lines || markers.iter().any(|&(at, _)| at == line) {
+                    return InlayMap::default();
+                }
+                let start = text.line_to_char(line);
+                let next = if line + 1 < lines {
+                    text.line_to_char(line + 1)
+                } else {
+                    text.len_chars() + 1
+                };
+                let first = inlays.partition_point(|inlay| inlay.pos < start + s);
+                InlayMap::new(
+                    inlays[first..]
+                        .iter()
+                        .enumerate()
+                        .take_while(|(_, inlay)| {
+                            inlay.pos < next && (last || inlay.pos <= start + e)
+                        })
+                        .map(|(k, inlay)| (first + k, (inlay.pos - start).min(e), inlay))
+                        .filter(|&(_, at, inlay)| inlay_on_row(at, inlay.affinity, (s, e), last))
+                        .map(|(index, at, inlay)| (index, at - s, inlay)),
+                )
+            })
+            .collect();
+        self.inlays = inlays;
+    }
+
+    /// Drawn row `n`'s inlays.
+    pub(crate) fn map(&self, n: usize) -> &InlayMap {
+        self.maps.get(n).unwrap_or(&NO_INLAYS)
     }
 
     #[allow(clippy::cast_precision_loss)]
@@ -214,6 +282,8 @@ impl Screen {
             origin,
             line_height,
             end,
+            inlays: Arc::new([]),
+            maps: Vec::new(),
         }
     }
 
@@ -481,7 +551,17 @@ impl EditorPane {
             let hidden = covered(&labels, text, span, (span.start + start, row_end), |at| {
                 content.char_to_byte(at - span.start) - b0
             });
-            if hidden.is_empty() {
+            if !screen.map(n).is_empty() {
+                let colors = hide(colors, &hidden);
+                let row = Inlaid {
+                    n,
+                    line,
+                    content,
+                    start,
+                    bytes: b0..b1,
+                };
+                push_inlaid(lines, screen, &row, colors, frame);
+            } else if hidden.is_empty() {
                 push_row(lines, line, span, content, b0..b1, colors);
             } else {
                 push_row(lines, line, span, content, b0..b1, hide(colors, &hidden));
@@ -564,6 +644,7 @@ impl EditorPane {
                 rows.underline((start, end), color, frame, &mut layer.under);
             }
         }
+        rows.inlays(frame, &mut layer.shapes);
         let marks = editor.jump_marks(self.view);
         rows.text(&marks, screen.rows.len(), frame, layer);
         let base = screen.rows.len() + shown_labels(&marks, rows.visible()).len();
@@ -591,7 +672,7 @@ impl EditorPane {
                     && !insert
                     && let Some(rect) = clipped(rect, area)
                 {
-                    layer.shapes.push(glyph_render::Shape::RoundBox {
+                    layer.shapes.push(Shape::RoundBox {
                         rect,
                         radius: 0.0,
                         color,
@@ -727,6 +808,54 @@ fn end_of_line_text(shown: &EndOfLine<'_>, icons: bool) -> String {
         format!("{icon} {message} (+{})", shown.more)
     } else {
         format!("{icon} {message}")
+    }
+}
+
+/// A drawn row with inlays: its index among the drawn rows, its line,
+/// the line's content, the row's first char and its bytes of the line.
+struct Inlaid<'a> {
+    n: usize,
+    line: usize,
+    content: RopeSlice<'a>,
+    start: usize,
+    bytes: ops::Range<usize>,
+}
+
+/// The row's text with its inlays put in, `colors` in bytes of the row
+/// moved with their chars.
+fn push_inlaid(
+    lines: &mut Lines,
+    screen: &Screen,
+    row: &Inlaid<'_>,
+    colors: Vec<ColorSpan>,
+    frame: &Frame<'_>,
+) {
+    let shown = String::from(row.content.byte_slice(row.bytes.clone()));
+    let inserts = screen.map(row.n).inlays().map(|(at, index)| {
+        let inlay = &screen.inlays[index];
+        let byte = row.content.char_to_byte(row.start + at) - row.bytes.start;
+        (byte, inlay.content.text(), inlay_span(inlay, frame))
+    });
+    let (shown, colors) = insert_inlays(&shown, colors, inserts);
+    lines.push_str_colored(row.line, &shown, colors);
+}
+
+/// The color of an inlay's text: a text inlay's role, the theme's inlay
+/// color for `Role::Text`; a swatch's spaces draw nothing.
+fn inlay_span(inlay: &Inlay, frame: &Frame<'_>) -> ColorSpan {
+    let color = match &inlay.content {
+        InlayContent::Text {
+            role: Role::Text, ..
+        } => frame.theme.inlay_foreground,
+        InlayContent::Text { role, .. } => {
+            crate::popup::role_color(frame.theme, *role).unwrap_or(frame.theme.inlay_foreground)
+        }
+        InlayContent::Swatch { .. } => Rgba::new(0, 0, 0, 0),
+    };
+    ColorSpan {
+        bytes: 0..0,
+        color,
+        face: Face::Regular,
     }
 }
 
@@ -884,11 +1013,33 @@ struct Row<'a> {
     end: usize,
     last: bool,
     carets: &'a Carets,
+    inlays: &'a InlayMap,
 }
 
 impl Row<'_> {
+    /// The left edge of the char `pos`, after the inlays before it.
     fn x(&self, pos: usize) -> f32 {
-        self.carets.x(pos - self.start)
+        self.carets.x(self.inlays.start(pos - self.start))
+    }
+
+    /// The right edge of the char before `pos`, before the inlays at
+    /// `pos`.
+    fn x_end(&self, pos: usize) -> f32 {
+        self.carets.x(self.inlays.end(pos - self.start))
+    }
+
+    /// Where text typed at `pos` shows.
+    fn x_caret(&self, pos: usize) -> f32 {
+        self.carets.x(self.inlays.caret(pos - self.start))
+    }
+
+    /// The edges of the chars `a..b` of the range `from..to` on the row:
+    /// over the inlays at `a` and at `b` where the range goes on past
+    /// them.
+    fn span_x(&self, (from, to): (usize, usize), (a, b): (usize, usize)) -> (f32, f32) {
+        let x1 = if from < a { self.x_end(a) } else { self.x(a) };
+        let x2 = if to > b { self.x(b) } else { self.x_end(b) };
+        (x1, x2)
     }
 }
 
@@ -1029,10 +1180,12 @@ impl<'a> Rows<'a> {
                     let rect = Rect::new(self.clip.x, row.y, self.clip.width, self.line_height);
                     push_clipped(quads, rect, line_color, self.clip);
                     for run in runs.into_iter().flatten() {
-                        let a = (span.start + run.start).clamp(row.start, row.content_end);
-                        let b = (span.start + run.end).clamp(row.start, row.content_end);
+                        let run = (span.start + run.start, span.start + run.end);
+                        let a = run.0.clamp(row.start, row.content_end);
+                        let b = run.1.clamp(row.start, row.content_end);
                         if a < b {
-                            self.span(&row, row.x(a), row.x(b), word_color, quads);
+                            let (x1, x2) = row.span_x(run, (a, b));
+                            self.span(&row, x1, x2, word_color, quads);
                         }
                     }
                 }
@@ -1128,6 +1281,7 @@ impl<'a> Rows<'a> {
             end: if last { span.end } else { content_end },
             last,
             carets: shaped.carets(),
+            inlays: self.screen.map(n),
         })
     }
 
@@ -1188,7 +1342,8 @@ impl<'a> Rows<'a> {
             for row in self.rows_of(line) {
                 let (a, b) = (from.max(row.start), to.min(row.content_end));
                 if a < b {
-                    self.span(&row, row.x(a), row.x(b), color, quads);
+                    let (x1, x2) = row.span_x((from, to), (a, b));
+                    self.span(&row, x1, x2, color, quads);
                 }
                 if row.last && to > row.content_end && from < row.end && row.end > row.content_end {
                     let x = row.x(row.content_end);
@@ -1216,7 +1371,7 @@ impl<'a> Rows<'a> {
                 let (a, b) = (start.max(row.start), end.min(row.content_end));
                 let holds_start = row.start <= start && (start < row.content_end || row.last);
                 let (x1, x2) = if a < b {
-                    (row.x(a), row.x(b))
+                    row.span_x((start, end), (a, b))
                 } else if line == start_line && holds_start {
                     let at = start.clamp(row.start, row.content_end);
                     (row.x(at), row.x(at) + frame.cell_width)
@@ -1234,7 +1389,7 @@ impl<'a> Rows<'a> {
     fn block_x(&self, row: &Row, pos: usize, cell: f32) -> (f32, f32) {
         let x1 = row.x(pos);
         let x2 = if pos < row.content_end {
-            row.x(next_grapheme_boundary(self.text, pos).min(row.content_end))
+            row.x_end(next_grapheme_boundary(self.text, pos).min(row.content_end))
         } else {
             x1 + cell
         };
@@ -1361,6 +1516,77 @@ impl<'a> Rows<'a> {
         }
     }
 
+    /// A box under each text inlay on the drawn rows, and each swatch's
+    /// square: its color made opaque, with a border so a color close to
+    /// the background still shows.
+    fn inlays(&self, frame: &Frame<'_>, shapes: &mut Vec<Shape>) {
+        for n in 0..self.count {
+            let map = self.screen.map(n);
+            if map.is_empty() {
+                continue;
+            }
+            let Some(carets) = self.shaped.get(n).map(|line| line.carets()) else {
+                continue;
+            };
+            let y = self.y_of(n);
+            for placed in map.placed() {
+                let x = self.origin.0 + carets.x(placed.shaped.start);
+                match &self.screen.inlays[placed.index].content {
+                    InlayContent::Text { .. } => {
+                        let width = carets.x(placed.shaped.end) - carets.x(placed.shaped.start);
+                        let rect = Rect::new(
+                            x,
+                            y + INLAY_INSET,
+                            width,
+                            self.line_height - 2.0 * INLAY_INSET,
+                        );
+                        if let Some(rect) = clipped(rect, self.clip) {
+                            shapes.push(Shape::RoundBox {
+                                rect,
+                                radius: INLAY_RADIUS,
+                                color: frame.theme.inlay_background,
+                            });
+                        }
+                    }
+                    InlayContent::Swatch { color } => {
+                        let cell =
+                            carets.x(placed.shaped.start + 1) - carets.x(placed.shaped.start);
+                        let side = (cell * SWATCH_FILL).min(self.line_height).round();
+                        let rect = Rect::new(
+                            (x + (cell - side) / 2.0).round(),
+                            (y + (self.line_height - side) / 2.0).round(),
+                            side,
+                            side,
+                        );
+                        let Rgba([red, green, blue, _]) = Rgba(color.0);
+                        let inner = Rect::new(
+                            rect.x + SWATCH_BORDER,
+                            rect.y + SWATCH_BORDER,
+                            rect.width - 2.0 * SWATCH_BORDER,
+                            rect.height - 2.0 * SWATCH_BORDER,
+                        );
+                        let radius = side / 5.0;
+                        let boxes = [
+                            (rect, radius, frame.theme.separator),
+                            (inner, radius - SWATCH_BORDER, Rgba::rgb(red, green, blue)),
+                        ];
+                        for (rect, radius, color) in boxes {
+                            if let Some(rect) =
+                                clipped(rect, self.clip).filter(|rect| rect.width > 0.0)
+                            {
+                                shapes.push(Shape::RoundBox {
+                                    rect,
+                                    radius: radius.max(0.0),
+                                    color,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// The widest drawn row.
     fn widest(&self) -> f32 {
         (0..self.count)
@@ -1371,7 +1597,7 @@ impl<'a> Rows<'a> {
 
     fn bar(&self, pos: usize) -> Option<Rect> {
         let row = self.row_at(pos)?;
-        let x = row.x(pos);
+        let x = row.x_caret(pos);
         Some(self.rect(&row, x, x + BAR_WIDTH))
     }
 }

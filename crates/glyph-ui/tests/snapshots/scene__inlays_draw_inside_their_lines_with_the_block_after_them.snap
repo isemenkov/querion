@@ -1,0 +1,38 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.snapshot(true)
+---
+view top 0
+background #1e1f22ff
+layer 0
+layer 1
+  base #1e1f22ff
+  base 70.80 4.00 329.20 20.00 #26282eff
+  under 0.00 0.00 70.80 152.00 #1e1f22ff
+  under 0.00 4.00 70.80 20.00 #26282eff
+  under 163.20 4.00 8.40 20.00 #5a5d63ff
+  under 0.00 152.00 400.00 24.00 #2b2d30ff
+  shape box 129.60 6.00 33.60 16.00 r3.0 #2142834d
+  shape box 106.00 31.00 6.00 6.00 r1.2 #393b40ff
+  shape box 107.00 32.00 4.00 4.00 r0.2 #ff0000ff
+  shape box 72.00 51.00 6.00 6.00 r1.2 #393b40ff
+  shape box 73.00 52.00 4.00 4.00 r0.2 #000000ff
+  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 152.00 #a1a3abff
+    0 "  1"
+  text 1..4 at 24.80 24.00 clip 0.00 0.00 70.80 152.00 #4b5059ff
+    1 "  2"
+    2 "  3"
+    3 "  4"
+  text 4..8 at 70.80 4.00 clip 70.80 0.00 329.20 152.00 #bcbec4ff
+    0 "fn main: fn() {"
+      7..11 #7a7e85ff
+    1 "    \u{a0}\u{2009}body();"
+      4..9 #00000000
+    2 "\u{a0}\u{2009}}"
+      0..5 #00000000
+    3 ""
+  text 8..9 at 8.00 154.00 clip 0.00 152.00 400.00 24.00 #9da0a8ff
+    0 "NOR  main.rs"
+  text 9..10 at 224.00 154.00 clip 0.00 152.00 400.00 24.00 #9da0a8ff
+    1 "1:8  rust  UTF-8  LF"
+layer 2

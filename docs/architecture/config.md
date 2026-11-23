@@ -274,6 +274,8 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `jump-label-preview` | a label shown before the second character, with no cell under it | `#868a91` |
 | `jump-target` | the background of each pair a label jump marks | `#cf8e6d33` (20 %) |
 | `snippet-tabstop` | the line under each tabstop of the snippet being filled in (experiment `snippets`, change [134](../plans/changes/134-snippet-tabstops.md)) | `#56a8f5` (the `info` hue) |
+| `inlay-foreground` | text shown inside lines that is not part of the file, such as inlay hints (change [138](../plans/changes/138-inline-virtual-text.md)) | `#7a7e85` (the `comment` color) |
+| `inlay-background` | the box under that text | `#2142834d` (`selection` at 30 %) |
 | `file-icon` | any other file's icon (`cod-file`) in the explorer and the file pickers ([ui.md](ui.md#icons), change [160](../plans/changes/160-file-type-icons.md)) | `#9da0a8` |
 | `file-icon-rust` | Rust: `.rs`, `Cargo.toml`, `Cargo.lock` | `#dea584` |
 | `file-icon-config` | config: `.toml`, `.ini`, `.conf`, `.cfg`, `.env`, `.editorconfig`, `.yaml`, `.yml` | `#8c9bb0` |

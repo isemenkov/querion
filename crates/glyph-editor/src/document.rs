@@ -10,6 +10,7 @@ use crate::code_block::Edges;
 use crate::diagnostic::{self, Diagnostic};
 use crate::git::GitState;
 use crate::indent::IndentUnit;
+use crate::inlays::Inlays;
 use crate::line_spans::LineSpans;
 use crate::popup::ServerFeatures;
 use crate::sync::{self, Synced};
@@ -158,6 +159,7 @@ pub struct Document {
     /// The name of a document Glyph made, such as `git log`; it is kept
     /// out of sessions, recovery and saves.
     pub(crate) generated: Option<String>,
+    pub(crate) inlays: Inlays,
 }
 
 impl Document {
@@ -190,6 +192,7 @@ impl Document {
             git: GitState::default(),
             words: WordState::default(),
             generated: None,
+            inlays: Inlays::default(),
             rope,
             path,
             version: 0,
@@ -324,10 +327,11 @@ impl Document {
 
     /// After `changes` turned `before` into the text, before the version
     /// is raised: moves the tree, the highlights, the block edges, the
-    /// diagnostics and the git changes, and queues the changes for the
-    /// server.
+    /// diagnostics, the inlays and the git changes, and queues the
+    /// changes for the server.
     pub(crate) fn edited(&mut self, before: Option<Rope>, changes: &ChangeSet) {
         diagnostic::map_diagnostics(&mut self.diagnostics, changes);
+        self.inlays.edited(changes);
         let Some(before) = before else {
             return;
         };

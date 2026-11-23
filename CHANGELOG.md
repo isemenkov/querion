@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.17] - 2026-11-23 (untagged)
+
+### Added
+
+- Themes and `[colors]` take `inlay-foreground` and
+  `inlay-background`, for text shown inside lines that is not part of
+  the file.
+
 ## [0.11.16] - 2026-11-23 (untagged)
 
 ### Added

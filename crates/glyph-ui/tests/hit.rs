@@ -4,9 +4,13 @@ mod common;
 use std::time::Instant;
 
 use common::Case;
+use glyph_config::Color;
 use glyph_core::Selection;
 use glyph_core::grapheme::next_grapheme_boundary;
-use glyph_editor::{Axis, Block, BlockSource, Invocation, Mode, VirtualRow};
+use glyph_editor::{
+    Affinity, Axis, Block, BlockSource, Inlay, InlayContent, InlaySource, Invocation, Mode, Role,
+    VirtualRow,
+};
 use glyph_render::Rect;
 use glyph_ui::{Bar, HBar, Hit, Side};
 
@@ -676,4 +680,67 @@ fn a_drag_across_a_gap_selects_both_sides() {
     let to = case.text_at(view, (last.x + 1.0, middle(last)));
     assert_eq!(from, Some(text.line_to_char(3)));
     assert_eq!(to, Some(text.line_to_char(6)));
+}
+
+#[test]
+fn clicks_on_an_inlay_go_to_its_char() {
+    let hint = Inlay {
+        pos: 7,
+        affinity: Affinity::Before,
+        content: InlayContent::Text {
+            text: ": fn".to_owned(),
+            role: Role::Text,
+        },
+    };
+    let swatch = Inlay {
+        pos: 16,
+        affinity: Affinity::After,
+        content: InlayContent::Swatch {
+            color: Color::rgb(0xff, 0, 0),
+        },
+    };
+    let mut case = Case::new("fn main() {\n    body();\n}\n", None).inlays(vec![hint, swatch]);
+    case.scene(true);
+    let view = case.editor.focused();
+    let area = case.text_area(view);
+    let cell = 8.4;
+    let at = |cells: f32, row: f32| (area.x + cells * cell, area.y + 4.0 + 20.0 * row + 10.0);
+    let hits = |points: &[(f32, f32)]| -> Vec<Hit> {
+        points
+            .iter()
+            .map(|&point| case.hit(at(point.0, point.1)))
+            .collect()
+    };
+    let text = |pos| Hit::Text { view, pos };
+    assert_eq!(
+        hits(&[
+            (6.75, 0.0),
+            (7.5, 0.0),
+            (10.5, 0.0),
+            (11.25, 0.0),
+            (11.75, 0.0)
+        ]),
+        [text(7), text(7), text(7), text(7), text(8)]
+    );
+    assert_eq!(
+        hits(&[
+            (3.75, 1.0),
+            (4.25, 1.0),
+            (4.9, 1.0),
+            (5.5, 1.0),
+            (30.0, 1.0)
+        ]),
+        [text(16), text(16), text(16), text(16), text(23)]
+    );
+    let document = case.editor.focused_view().document();
+    assert_eq!(
+        case.editor
+            .set_inlays(document, InlaySource::Test, Vec::new()),
+        Ok(())
+    );
+    assert_eq!(
+        case.hit(at(7.5, 0.0)),
+        Hit::None,
+        "drawn before the inlays changed"
+    );
 }

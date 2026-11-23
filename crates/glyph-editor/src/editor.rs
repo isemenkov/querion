@@ -25,6 +25,7 @@ use crate::document::{
 };
 use crate::error::EditorError;
 use crate::indent::IndentUnit;
+use crate::inlays::{Inlay, InlaySource};
 use crate::inline_diagnostics::InlineDiagnostics;
 use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
 use crate::jump::{self, Marks, Spot, Where};
@@ -103,6 +104,17 @@ struct Highlighted {
     tree: Option<u64>,
     lines: ops::Range<usize>,
     spans: Arc<[Span]>,
+}
+
+/// The inlays a view was given last, for the frames that draw the same
+/// lines of the same text and inlays again.
+#[derive(Debug)]
+struct Inlaid {
+    document: DocumentId,
+    version: u64,
+    generation: u64,
+    lines: ops::Range<usize>,
+    inlays: Arc<[Inlay]>,
 }
 
 /// The find-all asked for last.
@@ -235,6 +247,7 @@ pub struct Editor {
     /// Whether saving formats first in a language that does not say.
     pub(crate) auto_format: bool,
     highlighted: RefCell<HashMap<ViewId, Highlighted>>,
+    inlaid: RefCell<HashMap<ViewId, Inlaid>>,
     next_document: u32,
     pub(crate) next_view: u32,
     pub(crate) panel_settings: PanelSettings,
@@ -327,6 +340,7 @@ impl Editor {
             asks: Asks::default(),
             auto_format: false,
             highlighted: RefCell::new(HashMap::new()),
+            inlaid: RefCell::new(HashMap::new()),
             next_document: 1,
             next_view: 1,
             panel_settings: PanelSettings::default(),
@@ -701,6 +715,7 @@ impl Editor {
     /// Drops what was drawn or offered for views and documents.
     pub(crate) fn forget_view_caches(&mut self) {
         self.highlighted.get_mut().clear();
+        self.inlaid.get_mut().clear();
         self.blocked.get_mut().clear();
         self.offered = None;
     }
@@ -3097,11 +3112,13 @@ impl Editor {
     pub(crate) fn wrap_of<'a>(&'a self, v: &'a View) -> Option<Wrap<'a>> {
         let (measure, generation) = self.measure.as_ref()?;
         let log = self.git_log_document() == Some(v.document);
+        let doc = self.documents.get(&v.document)?;
         (self.soft_wrap && !log && v.text_width > 0.0).then_some(Wrap {
             measure,
             generation: *generation,
             width: v.text_width,
             cache: &v.wraps,
+            inlays: &doc.inlays,
         })
     }
 
@@ -3493,6 +3510,19 @@ impl Editor {
         Ok(moved)
     }
 
+    /// Whether the row of `v`'s primary cursor is on screen.
+    fn cursor_line_shown(&self, v: &View) -> bool {
+        let Some(doc) = self.documents.get(&v.document) else {
+            return false;
+        };
+        let text = doc.rope.slice(..);
+        self.layout_of(v).is_some_and(|layout| {
+            let row = layout.row_of_pos(cursor::cursor_position(text, v.selection.primary()));
+            let top = layout.clamp(v.top);
+            v.height > 0 && top <= row && row <= layout.forward_units(top, v.height * ROW_UNITS)
+        })
+    }
+
     /// Replaces the blocks `source` gave the view. The first shown row
     /// stays where it was in its block, at the line itself when that
     /// block is gone; a cursor line on screen stays on screen.
@@ -3517,11 +3547,7 @@ impl Editor {
             return Ok(());
         };
         let text = doc.rope.slice(..);
-        let shown = self.layout_of(v).is_some_and(|layout| {
-            let row = layout.row_of_pos(cursor::cursor_position(text, v.selection.primary()));
-            let top = layout.clamp(v.top);
-            v.height > 0 && top <= row && row <= layout.forward_units(top, v.height * ROW_UNITS)
-        });
+        let shown = self.cursor_line_shown(v);
         let rows = Arc::new(v.rows.with(source, blocks, generation));
         let v = self
             .views
@@ -3553,6 +3579,109 @@ impl Editor {
     /// `UnknownView`.
     pub fn blocks(&self, view: ViewId) -> Result<&[Block], EditorError> {
         Ok(self.view(view)?.rows.blocks())
+    }
+
+    /// Replaces the inlays `source` gave the document. A view's cursor
+    /// line on screen stays on screen when the inlays wrap its lines
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownDocument`.
+    pub fn set_inlays(
+        &mut self,
+        document: DocumentId,
+        source: InlaySource,
+        inlays: Vec<Inlay>,
+    ) -> Result<(), EditorError> {
+        let views: Vec<ViewId> = self
+            .views
+            .iter()
+            .filter(|(_, v)| v.document == document)
+            .map(|(&id, _)| id)
+            .collect();
+        let shown: Vec<ViewId> = views
+            .iter()
+            .copied()
+            .filter(|&id| {
+                self.views
+                    .get(&id)
+                    .is_some_and(|v| self.wrap_of(v).is_some() && self.cursor_line_shown(v))
+            })
+            .collect();
+        let doc = self.document_mut(document)?;
+        let len = doc.rope.len_chars();
+        doc.inlays.set(source, inlays, len);
+        for &view in &views {
+            self.sync_view_diagnostics(view);
+        }
+        for view in shown {
+            let follow = self.views.get(&view).is_some_and(|v| v.follow);
+            self.scroll_to_cursor_keeping(view, false);
+            if let Some(v) = self.views.get_mut(&view) {
+                v.follow = follow;
+            }
+        }
+        Ok(())
+    }
+
+    /// The inlays on `lines` of the view's document in the order they
+    /// show, cached per view until the text, the inlays or the lines
+    /// change.
+    #[must_use]
+    pub fn inlays(&self, view: ViewId, lines: ops::Range<usize>) -> Arc<[Inlay]> {
+        let Some((document, doc)) = self.views.get(&view).and_then(|view| {
+            self.documents
+                .get(&view.document)
+                .map(|doc| (view.document, doc))
+        }) else {
+            return Arc::new([]);
+        };
+        if doc.inlays.is_empty() {
+            return Arc::new([]);
+        }
+        let mut inlaid = self.inlaid.borrow_mut();
+        if let Some(last) = inlaid.get(&view)
+            && last.document == document
+            && last.version == doc.version
+            && last.generation == doc.inlays.generation()
+            && last.lines == lines
+        {
+            return Arc::clone(&last.inlays);
+        }
+        let text = doc.rope.slice(..);
+        let count = text.len_lines();
+        let char_of = |line: usize| {
+            if line >= count {
+                text.len_chars() + 1
+            } else {
+                text.line_to_char(line)
+            }
+        };
+        let (from, to) = (char_of(lines.start), char_of(lines.end));
+        let inlays: Arc<[Inlay]> = doc.inlays.between(from, to).into_iter().cloned().collect();
+        inlaid.retain(|id, _| self.views.contains_key(id));
+        inlaid.insert(
+            view,
+            Inlaid {
+                document,
+                version: doc.version,
+                generation: doc.inlays.generation(),
+                lines,
+                inlays: Arc::clone(&inlays),
+            },
+        );
+        inlays
+    }
+
+    /// The generation of the inlays of the view's document, raised by
+    /// every `set_inlays`; 0 for an unknown view.
+    #[must_use]
+    pub fn inlays_generation(&self, view: ViewId) -> u64 {
+        self.views
+            .get(&view)
+            .and_then(|v| self.documents.get(&v.document))
+            .map_or(0, |doc| doc.inlays.generation())
     }
 
     fn land_step(&mut self, view: ViewId, document: DocumentId, tx: Option<Transaction>) -> bool {

@@ -21,6 +21,7 @@ mod git_status;
 mod git_sync;
 mod grep;
 mod indent;
+mod inlays;
 mod inline_diagnostics;
 mod jumps;
 mod keymap;

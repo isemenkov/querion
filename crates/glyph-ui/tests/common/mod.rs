@@ -8,8 +8,8 @@ use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
 use glyph_editor::DockSide;
 use glyph_editor::{
-    Base, Block, BlockSource, Changes, Editor, FileText, HIT_CAP, Hunk, KeyPress, Keymap, Measure,
-    Mode, ObjectId, Place, RecentProjects, Repo, Request, Side, ViewId,
+    Base, Block, BlockSource, Changes, Editor, FileText, HIT_CAP, Hunk, Inlay, InlaySource,
+    KeyPress, Keymap, Measure, Mode, ObjectId, Place, RecentProjects, Repo, Request, Side, ViewId,
 };
 use glyph_render::{
     CornerAt, ImageId, Quad, Rect, Rgba, Scene, Shape, ShapedLine, TextSettings, TextSystem,
@@ -336,6 +336,15 @@ impl Case {
         let view = self.editor.focused();
         assert_eq!(
             self.editor.set_blocks(view, BlockSource::Test, blocks),
+            Ok(())
+        );
+        self
+    }
+
+    pub(crate) fn inlays(mut self, inlays: Vec<Inlay>) -> Self {
+        let document = self.editor.focused_view().document();
+        assert_eq!(
+            self.editor.set_inlays(document, InlaySource::Test, inlays),
             Ok(())
         );
         self

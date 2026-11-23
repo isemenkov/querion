@@ -439,6 +439,8 @@ pub(crate) fn theme(
         jump_label_preview: rgba(colors.jump_label_preview),
         jump_target: rgba(colors.jump_target),
         snippet_tabstop: rgba(colors.snippet_tabstop),
+        inlay_foreground: rgba(colors.inlay_foreground),
+        inlay_background: rgba(colors.inlay_background),
         file_icons: [
             rgba(colors.file_icon),
             rgba(colors.file_icon_rust),
@@ -4450,6 +4452,8 @@ mod tests {
             jump_label_preview: Color::rgba(63, 0, 0, 63),
             jump_target: Color::rgba(64, 0, 0, 64),
             snippet_tabstop: Color::rgba(90, 0, 0, 90),
+            inlay_foreground: Color::rgba(91, 0, 0, 91),
+            inlay_background: Color::rgba(92, 0, 0, 92),
             file_icon: Color::rgba(67, 0, 0, 67),
             file_icon_rust: Color::rgba(68, 0, 0, 68),
             file_icon_config: Color::rgba(69, 0, 0, 69),
@@ -4533,6 +4537,8 @@ mod tests {
                 jump_label_preview: Rgba::new(63, 0, 0, 63),
                 jump_target: Rgba::new(64, 0, 0, 64),
                 snippet_tabstop: Rgba::new(90, 0, 0, 90),
+                inlay_foreground: Rgba::new(91, 0, 0, 91),
+                inlay_background: Rgba::new(92, 0, 0, 92),
                 file_icons: std::array::from_fn(|n| {
                     let n = u8::try_from(n).map_or(0, |n| n + 67);
                     Rgba::new(n, 0, 0, n)

@@ -15,13 +15,14 @@ use crate::cursor;
 use crate::document::DocumentId;
 use crate::editor::Editor;
 use crate::error::EditorError;
+use crate::inlays::Inlays;
 use crate::input::{KeyPress, char_argument, register_prefix};
 use crate::jump::{Spot, Where};
 use crate::keymap::Lookup;
 use crate::mode::Mode;
 use crate::rows::{Top, ViewRow, ViewRows};
 use crate::view::ViewId;
-use crate::wrap::Measure;
+use crate::wrap::{self, Measure};
 
 pub(crate) const GOTO_LABEL: &str = "goto_label";
 
@@ -186,12 +187,14 @@ fn same(c: char, typed: char) -> bool {
     c == typed || (!typed.is_uppercase() && c.to_lowercase().eq(typed.to_lowercase()))
 }
 
-/// The pixels of a line's start a view without wrapping shows.
+/// The pixels of a line's start a view without wrapping shows, its
+/// inlays taking room.
 #[derive(Debug, Clone, Copy)]
 struct Columns<'m> {
     left: f32,
     right: f32,
     measure: &'m Measure,
+    inlays: &'m Inlays,
 }
 
 /// The chars of a row read once, front to back, a few ahead.
@@ -267,6 +270,8 @@ fn scan(
             at: row_start,
             window: VecDeque::new(),
         };
+        let inlays = columns.map_or_default(|columns| columns.inlays.between(row_start, end));
+        let mut next_inlay = 0;
         let mut pos = row_start;
         let mut x = 0.0f32;
         while pos < end {
@@ -279,6 +284,10 @@ fn scan(
             let shown = match columns {
                 None => true,
                 Some(columns) => {
+                    while let Some(inlay) = inlays.get(next_inlay).filter(|i| i.pos <= pos) {
+                        x += wrap::inlay_width(inlay.content.text(), x, columns.measure);
+                        next_inlay += 1;
+                    }
                     if x >= columns.right {
                         break;
                     }
@@ -528,6 +537,7 @@ impl Editor {
                     left: v.left,
                     right: v.left + v.text_width,
                     measure,
+                    inlays: &doc.inlays,
                 });
             let from = out.len();
             scan(&layout, id, v.top, v.height, columns, first, &mut out);

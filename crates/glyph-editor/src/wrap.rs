@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use glyph_core::RopeSlice;
 use glyph_core::grapheme::next_grapheme_boundary;
 
+use crate::inlays::Affinity;
+
 /// Kerning and ligatures can make a shaped row a little wider than the
 /// sum of its graphemes' advances.
 const SLACK: f32 = 1.0;
@@ -80,15 +82,65 @@ fn is_blank(grapheme: &str) -> bool {
     grapheme == " " || grapheme == "\t"
 }
 
+/// The advance of an inlay's `text` starting `x` pixels into its row.
+pub(crate) fn inlay_width(text: &str, x: f32, measure: &Measure) -> f32 {
+    let mut w = 0.0;
+    for (_, _, grapheme) in graphemes(RopeSlice::from(text)) {
+        w += measure.width(&grapheme, x + w);
+    }
+    w
+}
+
+/// The advance of `inlays` one after another from `x`.
+fn inlays_width(inlays: &[LineInlay<'_>], x: f32, measure: &Measure) -> f32 {
+    inlays.iter().fold(0.0, |w, &(_, _, text)| {
+        w + inlay_width(text, x + w, measure)
+    })
+}
+
+/// An inlay of a line: its char offset in the line, its affinity and its
+/// text.
+pub(crate) type LineInlay<'a> = (usize, Affinity, &'a str);
+
+/// Whether an inlay of `affinity` at the char offset `at` of a line
+/// shows on the row `start..end` of it: at the row's start for `After`
+/// or on the line's first row, at its end for `Before` or on the line's
+/// `last` row.
+#[must_use]
+pub fn inlay_on_row(
+    at: usize,
+    affinity: Affinity,
+    (start, end): (usize, usize),
+    last: bool,
+) -> bool {
+    if at == start && at == end {
+        return true;
+    }
+    if at == start {
+        return affinity == Affinity::After || start == 0;
+    }
+    if at == end {
+        return affinity == Affinity::Before || last;
+    }
+    start < at && at < end
+}
+
 /// The char offsets in `line`, a line without its break, where its rows
 /// after the first start when it wraps at `width` pixels: after the last
 /// space or tab on a row before the grapheme that would cross the edge,
 /// else at that grapheme. The line break takes a cell after the last
 /// grapheme on the last row, which breaks as if a grapheme stood there
 /// but never leaves the break alone on a row. A row holds at least one
-/// grapheme.
+/// grapheme. Each of `inlays`, sorted as they show, goes onto the row
+/// of the grapheme it sticks to: the one before it for `Before`, the
+/// one after it for `After`, the line break at the line's end.
 #[must_use]
-pub(crate) fn breaks(line: RopeSlice<'_>, width: f32, measure: &Measure) -> Vec<usize> {
+pub(crate) fn breaks(
+    line: RopeSlice<'_>,
+    inlays: &[LineInlay<'_>],
+    width: f32,
+    measure: &Measure,
+) -> Vec<usize> {
     let mut out = Vec::new();
     if width.is_nan() {
         return out;
@@ -98,8 +150,25 @@ pub(crate) fn breaks(line: RopeSlice<'_>, width: f32, measure: &Measure) -> Vec<
     let mut x = 0.0;
     let mut blank: Option<(usize, f32)> = None;
     let mut last = 0;
+    let mut next = 0;
     for (at, len, text) in graphemes(line) {
-        let mut w = measure.width(&text, x);
+        let first = next;
+        while inlays.get(next).is_some_and(|&(pos, _, _)| pos <= at) {
+            next += 1;
+        }
+        let middle = next;
+        while inlays.get(next).is_some_and(|&(pos, affinity, _)| {
+            pos < at + len || (pos == at + len && affinity == Affinity::Before)
+        }) {
+            next += 1;
+        }
+        let (leading, trailing) = (&inlays[first..middle], &inlays[middle..next]);
+        let unit = |x: f32| {
+            let mut w = inlays_width(leading, x, measure);
+            w += measure.width(&text, x + w);
+            w + inlays_width(trailing, x + w, measure)
+        };
+        let mut w = unit(x);
         if x + w > width && at > row {
             let (start, before) = match blank {
                 Some((start, before)) if start > row => (start, before),
@@ -109,12 +178,12 @@ pub(crate) fn breaks(line: RopeSlice<'_>, width: f32, measure: &Measure) -> Vec<
             row = start;
             x -= before;
             blank = None;
-            w = measure.width(&text, x);
+            w = unit(x);
             if x + w > width && at > row {
                 out.push(at);
                 row = at;
                 x = 0.0;
-                w = measure.width(&text, x);
+                w = unit(x);
             }
         }
         x += w;
@@ -123,7 +192,8 @@ pub(crate) fn breaks(line: RopeSlice<'_>, width: f32, measure: &Measure) -> Vec<
             blank = Some((at + len, x));
         }
     }
-    if x + measure.cell > width {
+    let end = inlays_width(&inlays[next..], x, measure);
+    if x + end + measure.cell > width {
         let start = match blank {
             Some((start, _)) if start > row && start < line.len_chars() => Some(start),
             _ => (last > row).then_some(last),
@@ -195,11 +265,13 @@ impl fmt::Debug for WrapCache {
 }
 
 impl WrapCache {
-    /// The breaks of `line`, a line without its break, at `width` with
-    /// the measure of generation `measure`, computed once per line text.
+    /// The breaks of `line`, a line without its break, with `inlays` at
+    /// `width` with the measure of generation `measure`, computed once
+    /// per line text and inlays.
     pub(crate) fn breaks(
         &self,
         line: RopeSlice<'_>,
+        inlays: &[LineInlay<'_>],
         width: f32,
         (measure, generation): (&Measure, u64),
     ) -> Arc<[usize]> {
@@ -209,6 +281,12 @@ impl WrapCache {
         let mut hasher = DefaultHasher::new();
         for chunk in line.chunks() {
             hasher.write(chunk.as_bytes());
+        }
+        for &(at, affinity, text) in inlays {
+            hasher.write_usize(at);
+            hasher.write_u8(affinity as u8);
+            hasher.write(text.as_bytes());
+            hasher.write_u8(0xff);
         }
         let key = (hasher.finish(), line.len_bytes());
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -223,7 +301,7 @@ impl WrapCache {
         if inner.lines.len() >= CACHE_LINES {
             inner.lines.clear();
         }
-        let found: Arc<[usize]> = breaks(line, width, measure).into();
+        let found: Arc<[usize]> = breaks(line, inlays, width, measure).into();
         inner.lines.insert(key, Arc::clone(&found));
         found
     }
@@ -240,7 +318,7 @@ mod tests {
         let rope = Rope::from_str(text);
         #[allow(clippy::cast_precision_loss)]
         let width = cells as f32 * 10.0 + SLACK;
-        breaks(rope.slice(..), width, &Measure::cells(10.0, 4))
+        breaks(rope.slice(..), &[], width, &Measure::cells(10.0, 4))
     }
 
     #[test]
@@ -280,21 +358,70 @@ mod tests {
     fn wide_graphemes_take_their_advance() {
         let measure = Measure::new(|g| if g == "日" { 20.0 } else { 10.0 }, 40.0, 10.0);
         let rope = Rope::from_str("a日日日");
-        assert_eq!(breaks(rope.slice(..), 41.0, &measure), [2, 3]);
+        assert_eq!(breaks(rope.slice(..), &[], 41.0, &measure), [2, 3]);
         let narrow = Rope::from_str("日日");
-        assert_eq!(breaks(narrow.slice(..), 5.0, &measure), [1]);
+        assert_eq!(breaks(narrow.slice(..), &[], 5.0, &measure), [1]);
     }
 
     #[test]
     fn clusters_stay_on_one_row() {
         let rope = Rope::from_str("ae\u{301}e\u{301}e\u{301}");
-        let found = breaks(rope.slice(..), 21.0, &Measure::cells(10.0, 4));
+        let found = breaks(rope.slice(..), &[], 21.0, &Measure::cells(10.0, 4));
         assert_eq!(found, [3, 5]);
         let spaced = Rope::from_str("a\u{301} b");
         assert_eq!(
-            breaks(spaced.slice(..), 41.0, &Measure::cells(10.0, 4)),
+            breaks(spaced.slice(..), &[], 41.0, &Measure::cells(10.0, 4)),
             Vec::<usize>::new()
         );
+    }
+
+    fn with(text: &str, inlays: &[LineInlay<'_>], cells: usize) -> Vec<usize> {
+        let rope = Rope::from_str(text);
+        #[allow(clippy::cast_precision_loss)]
+        let width = cells as f32 * 10.0 + SLACK;
+        breaks(rope.slice(..), inlays, width, &Measure::cells(10.0, 4))
+    }
+
+    #[test]
+    fn inlays_take_room_on_the_row_of_the_grapheme_they_stick_to() {
+        use Affinity::{After, Before};
+        assert_eq!(with("abcdef", &[], 7), Vec::<usize>::new());
+        assert_eq!(with("abcdef", &[(2, After, "xx")], 7), [5]);
+        assert_eq!(with("abcde", &[(3, After, "x")], 3), [3, 4]);
+        assert_eq!(with("abcde", &[(3, Before, "x")], 4), [3]);
+        assert_eq!(with("abcde", &[(3, Before, "x")], 3), [2, 4]);
+        assert_eq!(with("abc", &[(3, After, "xx")], 4), [2]);
+        assert_eq!(with("abc", &[(3, Before, "x")], 5), Vec::<usize>::new());
+        assert_eq!(with("ab", &[(0, Before, "wide inlay")], 3), [1]);
+        assert_eq!(with("", &[(0, Before, "abc")], 3), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn inlays_at_a_row_edge_show_on_the_row_of_their_char() {
+        use Affinity::{After, Before};
+        assert!(inlay_on_row(3, After, (3, 6), false));
+        assert!(!inlay_on_row(3, Before, (3, 6), false));
+        assert!(inlay_on_row(0, Before, (0, 3), false));
+        assert!(inlay_on_row(3, Before, (0, 3), false));
+        assert!(!inlay_on_row(3, After, (0, 3), false));
+        assert!(inlay_on_row(6, After, (3, 6), true));
+        assert!(inlay_on_row(4, After, (3, 6), false));
+        assert!(!inlay_on_row(7, Before, (3, 6), true));
+        assert!(inlay_on_row(0, After, (0, 0), true));
+    }
+
+    #[test]
+    fn the_cache_keeps_wraps_per_inlays() {
+        let cache = WrapCache::default();
+        let measure = Measure::cells(10.0, 4);
+        let rope = Rope::from_str("aaa bbb");
+        let line = rope.slice(..);
+        assert_eq!(cache.breaks(line, &[], 81.0, (&measure, 1)).len(), 0);
+        assert_eq!(
+            &*cache.breaks(line, &[(1, Affinity::After, "x")], 81.0, (&measure, 1)),
+            [4]
+        );
+        assert_eq!(cache.breaks(line, &[], 81.0, (&measure, 1)).len(), 0);
     }
 
     #[test]
@@ -316,9 +443,9 @@ mod tests {
         let measure = Measure::cells(10.0, 4);
         let rope = Rope::from_str("aaa bbb");
         let line = rope.slice(..);
-        assert_eq!(&*cache.breaks(line, 41.0, (&measure, 1)), [4]);
-        assert_eq!(cache.breaks(line, 81.0, (&measure, 1)).len(), 0);
-        assert_eq!(&*cache.breaks(line, 41.0, (&measure, 2)), [4]);
+        assert_eq!(&*cache.breaks(line, &[], 41.0, (&measure, 1)), [4]);
+        assert_eq!(cache.breaks(line, &[], 81.0, (&measure, 1)).len(), 0);
+        assert_eq!(&*cache.breaks(line, &[], 41.0, (&measure, 2)), [4]);
     }
 
     proptest! {
@@ -332,7 +459,7 @@ mod tests {
             let line = rope.slice(..);
             #[allow(clippy::cast_precision_loss)]
             let width = cells as f32 * 10.0 + SLACK;
-            let found = breaks(line, width, &measure);
+            let found = breaks(line, &[], width, &measure);
             let len = line.len_chars();
             let mut starts = vec![0];
             starts.extend(&found);

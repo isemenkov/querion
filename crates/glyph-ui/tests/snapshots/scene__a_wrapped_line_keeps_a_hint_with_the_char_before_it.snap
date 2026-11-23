@@ -1,0 +1,34 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.snapshot(true)
+---
+view top 0
+background #1e1f22ff
+layer 0
+layer 1
+  base #1e1f22ff
+  base 70.80 4.00 229.20 20.00 #26282eff
+  base 70.80 24.00 229.20 20.00 #26282eff
+  base 70.80 44.00 229.20 20.00 #26282eff
+  under 0.00 0.00 70.80 72.00 #1e1f22ff
+  under 0.00 4.00 70.80 20.00 #26282eff
+  under 0.00 24.00 70.80 20.00 #26282eff
+  under 0.00 44.00 70.80 20.00 #26282eff
+  under 70.80 4.00 8.40 20.00 #5a5d63ff
+  under 0.00 72.00 300.00 24.00 #2b2d30ff
+  shape box 146.40 6.00 58.80 16.00 r3.0 #2142834d
+  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 72.00 #a1a3abff
+    0 "  1"
+  text 1..2 at 24.80 64.00 clip 0.00 0.00 70.80 72.00 #4b5059ff
+    1 "  2"
+  text 2..6 at 70.80 4.00 clip 70.80 0.00 229.20 72.00 #bcbec4ff
+    0 "let value: usize = "
+      9..16 #7a7e85ff
+    0 "compute(first, second, "
+    0 "third);"
+    1 ""
+  text 6..7 at 8.00 74.00 clip 0.00 72.00 300.00 24.00 #9da0a8ff
+    0 "NOR  [scratch]"
+  text 7..8 at 174.40 74.00 clip 0.00 72.00 300.00 24.00 #9da0a8ff
+    1 "1:1  UTF-8  LF"
+layer 2

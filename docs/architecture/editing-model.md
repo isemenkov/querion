@@ -320,6 +320,33 @@ commands. It builds on `glyph-core` for text and transactions,
   lines and never land on a virtual row; sessions keep the top line,
   with no block row. A split copies the blocks; showing another
   document drops them.
+- **Inlays** (change [138](../plans/changes/138-inline-virtual-text.md)).
+  Read-only text and color swatches shown inside a line, before a
+  char, not part of the text. `Inlay { pos, affinity, content }`:
+  `pos` a char offset, `affinity` `Before` (typing at `pos` goes after
+  it) or `After` (it moves along after the typed text), `content`
+  `InlayContent::Text { text, role }` (`Role::Text` is the theme's
+  `inlay-foreground`; control chars show as spaces) or `Swatch {
+  color }`, shaped as a no-break space and a thin space
+  (`SWATCH_TEXT`). They belong to the document, so every view shows
+  the same: `Editor::set_inlays(document, source, inlays)` replaces
+  one `InlaySource`'s (`Test` only so far; colors and inlay hints
+  will be sources), each kept sorted by `pos`. At one char they show
+  `Before` ones first, then by source, then as given, which is the
+  order typing there leaves them in. An edit maps each `pos` through
+  the `ChangeSet` with its affinity and drops an inlay whose char was
+  deleted (the char at `pos` for `After`, the one before for
+  `Before`); undo maps them back, a dropped one waits for its source.
+  `Editor::inlays(view, lines)` gives a view's lines' inlays in that
+  order, kept per view until the version, the inlays' generation
+  (`inlays_generation(view)`, raised by every `set_inlays`) or the
+  lines change, as `highlights`. With soft wrap an inlay takes room on
+  the row of the char it sticks to (`wrap::breaks`; `inlay_on_row`
+  says which row of a line shows one at a break), the wrap cache keys
+  on the line's inlays, and new inlays keep a cursor line on screen as
+  new blocks do. Inline diagnostics point past the inlays before
+  their column; label jumps count them when the view is scrolled
+  sideways.
 - **Line ending.** `Document::line_ending()` is `Crlf` when the first
   line break on open or reload is `\r\n`, else `Lf` (also without a
   break). `insert_newline` and `open_below` insert it (change 021);
@@ -1216,6 +1243,13 @@ is a line (as in LSP and Tree-sitter), reachable with `j`.
   pasted (an empty register, a system paste that failed, timed out or
   was cancelled), `:s` when nothing matched; the other actions settle
   or set the selection themselves.
+- **Inlays stay out of the cursor model** (change
+  [138](../plans/changes/138-inline-virtual-text.md)). Cursors,
+  motions and sticky columns count the buffer's graphemes; `j` / `k`
+  keep the grapheme column, not the pixel column, past
+  [inlays](#editor-state). A cursor never sits on an inlay and a
+  selection never holds one; only drawing and hit testing step over
+  them.
 
 ## Built-in commands
 
