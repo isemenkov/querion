@@ -93,6 +93,17 @@ pub(crate) struct Preview {
     top: Top,
 }
 
+/// How `Editor::apply_recorded` records an edit in the history.
+#[derive(Debug, Clone, Copy)]
+enum Record {
+    /// Merged with the edit before it as `History::apply` decides.
+    Grouped,
+    /// Composed into the current revision as `History::apply_joined` allows.
+    Joined,
+    /// A new revision.
+    Sealed,
+}
+
 /// The highlights a view was given last, for the frames that draw the
 /// same lines of the same text and tree again.
 #[derive(Debug)]
@@ -2307,6 +2318,10 @@ impl Editor {
     pub fn set_mode(&mut self, mode: Mode) {
         if mode != self.window.mode {
             self.seal_focused();
+            let view = self.window.focused;
+            if let Some(v) = self.views.get_mut(&view) {
+                v.move_run = None;
+            }
             self.window.mode = mode;
             self.window.pending.clear();
         }
@@ -2558,6 +2573,61 @@ impl Editor {
         tx: &Transaction,
         now: Instant,
     ) -> Result<(), EditorError> {
+        self.apply_recorded(view, tx, now, Record::Grouped)
+    }
+
+    /// As `apply` for a text move: the edit joins the undo step of the
+    /// move before it when the view still shows the document, revision,
+    /// selection and mode that move left, else it starts a new one.
+    ///
+    /// # Errors
+    ///
+    /// As `apply`.
+    pub(crate) fn apply_joined(
+        &mut self,
+        view: ViewId,
+        tx: &Transaction,
+        now: Instant,
+    ) -> Result<(), EditorError> {
+        let mode = self.window.mode;
+        let joins = {
+            let v = self.view(view)?;
+            let revision = self.document(v.document)?.history.current();
+            v.move_run
+                .as_ref()
+                .is_some_and(|(document, at, selection, was)| {
+                    *document == v.document
+                        && *at == revision
+                        && *selection == v.selection
+                        && *was == mode
+                })
+        };
+        let record = if joins {
+            Record::Joined
+        } else {
+            Record::Sealed
+        };
+        self.apply_recorded(view, tx, now, record)?;
+        let Some(v) = self.views.get(&view) else {
+            return Ok(());
+        };
+        let run = self
+            .documents
+            .get(&v.document)
+            .map(|doc| (v.document, doc.history.current(), v.selection.clone(), mode));
+        if let Some(v) = self.views.get_mut(&view) {
+            v.move_run = run;
+        }
+        Ok(())
+    }
+
+    fn apply_recorded(
+        &mut self,
+        view: ViewId,
+        tx: &Transaction,
+        now: Instant,
+        record: Record,
+    ) -> Result<(), EditorError> {
         let (document, before) = {
             let v = self.view(view)?;
             (v.document, v.selection.clone())
@@ -2584,7 +2654,18 @@ impl Editor {
             &kept
         };
         let text_before = doc.before_edit();
-        doc.history.apply(tx, &before, &mut doc.rope, now)?;
+        match record {
+            Record::Grouped => doc.history.apply(tx, &before, &mut doc.rope, now)?,
+            Record::Joined => {
+                let saved = doc.saved;
+                doc.history
+                    .apply_joined(tx, &before, &mut doc.rope, now, saved)?;
+            }
+            Record::Sealed => {
+                doc.history.seal();
+                doc.history.apply(tx, &before, &mut doc.rope, now)?;
+            }
+        }
         doc.edited(text_before, tx.changes());
         let after = tx.selection().cloned().unwrap_or(after);
         self.land(view, document, tx.changes(), after);

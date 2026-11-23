@@ -43,6 +43,7 @@ pub mod markup;
 mod mode;
 mod motion;
 mod mouse;
+mod move_text;
 pub mod navigate;
 mod object;
 mod object_scan;

@@ -1343,6 +1343,7 @@ key bindings are in the [keymap](#keymap) section.
 | `move_char_left`, `move_char_right` | Move by graphemes within the line content, stop at its ends | steps |
 | `move_line_down`, `move_line_up` | Keep the wanted grapheme column across short lines ([sticky column](#cursor-model)), clamp to the line's last cursor place, stop at the first / last line | lines |
 | `goto_line_start`, `goto_line_end` | First grapheme; last content grapheme (normal) or content end (insert) | |
+| `move_text_up`, `move_text_down`, `move_text_left`, `move_text_right` | Move the lines of each range up / down, reindented; move a range inside its line, or indent / dedent the lines of a cursor or selected lines ([moving text](#moving-text)) | lines, graphemes or indent units |
 | `goto_first_nonwhitespace` | First grapheme of the line that is no whitespace; on a blank line as `goto_line_end` | |
 | `page_down`, `page_up`, `page_cursor_half_down`, `page_cursor_half_up` | Scroll a page (height − 2 rows) / half a page, the cursors moving as many rows ([page moves](#editor-state)); also in insert mode | pages |
 | `goto_window_top`, `goto_window_center`, `goto_window_bottom` | Start of the top / middle / bottom text row on screen inside the scroll-off ([page moves](#editor-state)) | rows from the edge |
@@ -1688,6 +1689,58 @@ it; it is not a command and does not seal, so typing stays one undo
 step until a pause or a command. Outside insert mode, or for empty
 text, it changes nothing and returns false. Key dispatch sends unbound
 text here ([keymap](#keymap)); so does an input method's commit.
+
+### Moving text
+
+Change [131](../plans/changes/131-move-text.md), module
+`glyph_editor::move_text`, after mini.move and nvim-gomove.
+`move_text_up` / `_down` (`A-k` / `A-j`) and `move_text_left` /
+`_right` (`A-h` / `A-l`), in `[normal]`, so select mode has them too.
+
+- **Up and down** move every line a range touches (a range ending
+  right after a line break does not touch the next line) past the
+  `count` lines above or below. Ranges on shared or touching lines move
+  as one block; all blocks move by the same number of lines, clamped
+  to the room of the block nearest the edge, so they keep their
+  distances. At the edge nothing changes and nothing is shown. The
+  empty line after a final break is not a line here. Each block is one
+  deletion at its old place and one insertion at its new one; the
+  lines it passes are not rewritten, so their syntax nodes stay valid
+  until the next parse. Swapping with or past a last line without a
+  break moves the break, so the text still ends without one.
+- **Reindent.** The block's first non-blank line takes the indentation
+  `indent_for_line` ([syntax.md](syntax.md#text-objects-and-indentation))
+  gives at the end of the line the block lands after (column 0 at the
+  text start), asked in the text before the move: column 0 at top
+  level; the base line's indentation plus the levels inside an indent
+  node, one level less when that line starts with the node's closing
+  delimiter. Every line of the block shifts by the same number of
+  columns (tabs counted to the editor's tab width), never below column
+  0, rewritten in the document's indent unit; blank lines keep theirs.
+  Without a tree, inside a string or comment, and outside every indent
+  node of a language with `@indent.after` headers (Python), the block
+  keeps its indentation.
+- **Left and right.** When every range holds two or more graphemes
+  inside one line, each run of touching ranges swaps with up to
+  `count` graphemes before / after it, stopping at the line start, the
+  content end or the next run. When any range is a block cursor, a gap
+  or holds a line break, every range acts on its lines instead: right
+  adds `count` indent units to each non-blank line, left takes up to
+  `count` units of leading whitespace off it (a tab, or up to a unit's
+  width of spaces, per unit).
+- **Selections** cover the same text at its new place, columns shifted
+  by the reindent, the mode kept; a block cursor stays a block, also
+  when its whitespace was removed, and ranges stay on grapheme
+  boundaries. Other views on the document map their selections as for
+  any edit.
+- **One undo step.** The view keeps `move_run`, the document, revision,
+  selection and mode its last move left. A move joins that move's
+  revision (`History::apply_joined`, regardless of pause and seal)
+  while the view still shows all four and the revision is not the
+  root, has no children and is not the saved one; else it starts a new
+  revision. Any other edit, selection change, undo, save or mode change
+  between moves (a mode change also clears `move_run`) starts a new
+  step. Read-only documents refuse the move.
 
 ### Auto-pairs
 

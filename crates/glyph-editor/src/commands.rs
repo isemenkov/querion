@@ -390,6 +390,7 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .into_iter()
         .chain(select::BUILTIN)
         .chain(motion::BUILTIN)
+        .chain(crate::move_text::BUILTIN)
         .chain(search::BUILTIN)
         .chain(object::BUILTIN)
         .chain(surround::BUILTIN)

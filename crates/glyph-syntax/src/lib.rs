@@ -24,7 +24,7 @@ pub use block::code_blocks;
 pub use edit::input_edits;
 pub use grammar::{GRAMMARS, Grammar};
 pub use highlight::{HIGHLIGHT_LINE_LIMIT, Highlight, Span, highlights};
-pub use indent::{Indent, indent_for_newline};
+pub use indent::{Indent, LineIndent, indent_for_line, indent_for_newline};
 pub use inject::LanguageNames;
 pub use object::{TextObject, expand, shrink, text_object};
 pub use parse::{Syntax, Tree, changed_bytes, parse, parse_until, parse_until_with, parse_with};

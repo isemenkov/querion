@@ -19,6 +19,53 @@ pub struct Indent {
     pub closing_on_next: bool,
 }
 
+/// Where a line placed after the line holding `byte` belongs, from the
+/// grammar's `indents.scm`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum LineIndent {
+    /// Outside every indent node: column 0.
+    Top,
+    /// Inside an indent node or after a block header.
+    In {
+        /// The line whose indentation the line starts from.
+        base_line: usize,
+        /// Indent units added to it.
+        levels: u8,
+        /// The text of the node's closing delimiter; a line starting with
+        /// it takes one level less. `None` after a header.
+        closer: Option<String>,
+    },
+}
+
+/// As `indent_for_newline` for a whole line placed after the one holding
+/// `byte` (asked at that line's content end): `Top` outside every indent
+/// node of a grammar whose blocks all have delimiters. `None` inside an
+/// `@indent.ignore` node, without a tree, and outside every indent node
+/// of a grammar with `@indent.after` headers, whose blocks the indentation
+/// alone ends.
+#[must_use]
+pub fn indent_for_line(syntax: &Syntax, text: &Rope, byte: usize) -> Option<LineIndent> {
+    let tree = syntax.tree()?;
+    let byte = byte.min(text.len_bytes());
+    for layer in tree.at(&(byte..byte)) {
+        match indent_in(layer.grammar, layer.root, text, byte) {
+            Decided::Indent(indent, closer) => {
+                return Some(LineIndent::In {
+                    base_line: indent.base_line,
+                    levels: indent.levels,
+                    closer: closer
+                        .and_then(|range| text.get_byte_slice(range))
+                        .map(|slice| slice.to_string())
+                        .filter(|closer| !closer.is_empty()),
+                });
+            }
+            Decided::Ignored | Decided::Outside { headers: true } => return None,
+            Decided::Outside { headers: false } => {}
+        }
+    }
+    Some(LineIndent::Top)
+}
+
 /// The indentation of a line break inserted at `byte`: one level more
 /// than the line of the innermost `@indent` node whose opening delimiter
 /// ends at or before `byte` and whose closing one starts at or after it.
@@ -47,9 +94,9 @@ pub fn indent_for_newline(syntax: &Syntax, text: &Rope, byte: usize) -> Option<I
     let byte = byte.min(text.len_bytes());
     for layer in tree.at(&(byte..byte)) {
         match indent_in(layer.grammar, layer.root, text, byte) {
-            Decided::Indent(indent) => return Some(indent),
+            Decided::Indent(indent, _) => return Some(indent),
             Decided::Ignored => return None,
-            Decided::Outside => {}
+            Decided::Outside { .. } => {}
         }
     }
     None
@@ -57,30 +104,42 @@ pub fn indent_for_newline(syntax: &Syntax, text: &Rope, byte: usize) -> Option<I
 
 /// What one layer says about a line break.
 enum Decided {
-    Indent(Indent),
+    /// With the byte range of the node's closing delimiter.
+    Indent(Indent, Option<std::ops::Range<usize>>),
     Ignored,
-    Outside,
+    /// `headers` when the grammar has `@indent.after` nodes.
+    Outside {
+        headers: bool,
+    },
 }
 
 fn indent_in(grammar: Grammar, root: Node<'_>, text: &Rope, byte: usize) -> Decided {
     let Ok(query) = grammar.query(QueryKind::Indents) else {
-        return Decided::Outside;
+        return Decided::Outside { headers: false };
     };
     let indent = query.capture_index_for_name("indent");
     let tag = query.capture_index_for_name("indent.tag");
     let ignore = query.capture_index_for_name("indent.ignore");
     let mut cursor = QueryCursor::new();
     cursor.set_max_start_depth(Some(0));
-    let header = query
-        .capture_index_for_name("indent.after")
-        .and_then(|after| header_before(&mut cursor, query, after, root, text, byte));
-    let after = header.map_or(Decided::Outside, |(_, base_line)| {
-        Decided::Indent(Indent {
-            base_line,
-            levels: 1,
-            closing_on_next: false,
-        })
-    });
+    let after_index = query.capture_index_for_name("indent.after");
+    let header =
+        after_index.and_then(|after| header_before(&mut cursor, query, after, root, text, byte));
+    let after = header.map_or(
+        Decided::Outside {
+            headers: after_index.is_some(),
+        },
+        |(_, base_line)| {
+            Decided::Indent(
+                Indent {
+                    base_line,
+                    levels: 1,
+                    closing_on_next: false,
+                },
+                None,
+            )
+        },
+    );
     let mut at = root.descendant_for_byte_range(byte, byte);
     while let Some(node) = at {
         let captured = captures_on(&mut cursor, query, node, text);
@@ -91,7 +150,7 @@ fn indent_in(grammar: Grammar, root: Node<'_>, text: &Rope, byte: usize) -> Deci
         }
         let tagged = has(tag);
         if (tagged || has(indent))
-            && let Some(found) = delimited(text, node, byte, tagged)
+            && let Some((found, closer)) = delimited(text, node, byte, tagged)
         {
             let header_inside = header.is_some_and(|(statement, _)| {
                 statement.id() != node.id()
@@ -101,7 +160,7 @@ fn indent_in(grammar: Grammar, root: Node<'_>, text: &Rope, byte: usize) -> Deci
             return if header_inside {
                 after
             } else {
-                Decided::Indent(found)
+                Decided::Indent(found, closer)
             };
         }
         at = node.parent();
@@ -199,8 +258,14 @@ fn captures_in(
 }
 
 /// The indentation inside `node` between its first and last children,
-/// which are tokens, or with `tag` any nodes.
-fn delimited(text: &Rope, node: Node<'_>, byte: usize, tag: bool) -> Option<Indent> {
+/// which are tokens, or with `tag` any nodes, and the byte range of the
+/// last child unless the parser made it up.
+fn delimited(
+    text: &Rope,
+    node: Node<'_>,
+    byte: usize,
+    tag: bool,
+) -> Option<(Indent, Option<std::ops::Range<usize>>)> {
     let count = node.child_count();
     if count < 2 {
         return None;
@@ -220,11 +285,12 @@ fn delimited(text: &Rope, node: Node<'_>, byte: usize, tag: bool) -> Option<Inde
     let closing_follows = !close.is_missing() && blank(byte, close.start_byte());
     let line_start = text.line_to_byte(text.byte_to_line(byte));
     let first_on_line = blank(line_start, byte);
-    Some(Indent {
+    let indent = Indent {
         base_line: text.byte_to_line(open.start_byte()),
         levels: u8::from(!(closing_follows && first_on_line)),
         closing_on_next: closing_follows && !first_on_line,
-    })
+    };
+    Some((indent, (!close.is_missing()).then(|| close.byte_range())))
 }
 
 #[cfg(test)]
@@ -447,6 +513,56 @@ mod tests {
             ),
             at(2, true)
         );
+    }
+
+    fn line(grammar: Grammar, marked: &str) -> Option<LineIndent> {
+        let byte = marked.find('|').unwrap_or_default();
+        let source = marked.replacen('|', "", 1);
+        let text = Rope::from_str(&source);
+        let mut syntax = Syntax::new(grammar);
+        if let Some(tree) = parse(grammar, &text, None) {
+            syntax.set_tree(tree);
+        }
+        indent_for_line(&syntax, &text, byte)
+    }
+
+    fn inside(base_line: usize, closer: Option<&str>) -> Option<LineIndent> {
+        Some(LineIndent::In {
+            base_line,
+            levels: 1,
+            closer: closer.map(str::to_owned),
+        })
+    }
+
+    #[test]
+    fn lines_at_top_level_inside_blocks_strings_and_comments() {
+        let rust = |marked| line(Grammar::Rust, marked);
+        assert_eq!(rust("fn f() {}|\nfn g() {}\n"), Some(LineIndent::Top));
+        assert_eq!(rust("|"), Some(LineIndent::Top));
+        assert_eq!(rust("fn f() {|\n    a();\n}\n"), inside(0, Some("}")));
+        assert_eq!(
+            rust("fn f() {\n    if x {\n        a();|\n    }\n}\n"),
+            inside(1, Some("}"))
+        );
+        assert_eq!(
+            rust("fn f() {\n    g(\n        a,|\n    );\n}\n"),
+            inside(1, Some(")"))
+        );
+        assert_eq!(rust("const S: &str = \"a|\nb\";\n"), None);
+        assert_eq!(rust("/* a|\nb */\n"), None);
+        let no_tree = indent_for_line(&Syntax::new(Grammar::Rust), &Rope::from_str("{}"), 1);
+        assert_eq!(no_tree, None);
+        let json = |marked| line(Grammar::Json, marked);
+        assert_eq!(json("{\n  \"a\": 1,|\n  \"b\": 2\n}"), inside(0, Some("}")));
+    }
+
+    #[test]
+    fn lines_of_languages_with_headers() {
+        let python = |marked| line(Grammar::Python, marked);
+        assert_eq!(python("def f():|\n    pass\n"), inside(0, None));
+        assert_eq!(python("def f():\n    x = 1|\n"), None);
+        assert_eq!(python("x = 1|\n"), None);
+        assert_eq!(python("f(\n    a,|\n)\n"), inside(0, Some(")")));
     }
 
     #[test]

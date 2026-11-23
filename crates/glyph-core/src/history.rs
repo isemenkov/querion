@@ -170,6 +170,42 @@ impl History {
         rope: &mut Rope,
         now: Instant,
     ) -> Result<(), HistoryError> {
+        let merge = self.merges(selection_before, now);
+        self.record(tx, selection_before, rope, now, merge)
+    }
+
+    /// As `apply`, but the edit composes into the current revision
+    /// whatever the pause, the seal and the selection, unless that
+    /// revision is the root, has children or is `saved`; then it starts a
+    /// new one. Returns whether it composed. A composed revision stays
+    /// one even when its change set becomes the identity.
+    ///
+    /// # Errors
+    ///
+    /// As `apply`.
+    pub fn apply_joined(
+        &mut self,
+        tx: &Transaction,
+        selection_before: &Selection,
+        rope: &mut Rope,
+        now: Instant,
+        saved: Option<Revision>,
+    ) -> Result<bool, HistoryError> {
+        let joins = !self.at_root()
+            && self.nodes[self.current].last_child.is_none()
+            && saved != Some(self.current());
+        self.record(tx, selection_before, rope, now, joins)?;
+        Ok(joins && !tx.changes().is_identity())
+    }
+
+    fn record(
+        &mut self,
+        tx: &Transaction,
+        selection_before: &Selection,
+        rope: &mut Rope,
+        now: Instant,
+        merge: bool,
+    ) -> Result<(), HistoryError> {
         let len = self.nodes[self.current].changes.len_after();
         check_len(len, rope.len_chars())?;
         if let Some(pos) = selection_before.iter().map(Range::to).find(|&to| to > len) {
@@ -184,7 +220,7 @@ impl History {
             .selection()
             .cloned()
             .unwrap_or_else(|| selection_before.map(tx.changes()));
-        let merged = if self.merges(selection_before, now) {
+        let merged = if merge {
             let node = &self.nodes[self.current];
             Some((
                 node.changes.compose(tx.changes())?,
@@ -627,6 +663,69 @@ mod tests {
         let tx = doc.redo().unwrap();
         assert_eq!(doc.rope, "xac\ny");
         assert_eq!(tx.selection(), Some(&Selection::point(4)));
+    }
+
+    impl Doc {
+        fn join(&mut self, edit: Edit, saved: Option<Revision>) -> bool {
+            self.now += DEFAULT_PAUSE * 10;
+            let changes = ChangeSet::from_edits(self.rope.len_chars(), [edit]).unwrap();
+            let tx = Transaction::new(changes);
+            let before = self.selection.clone();
+            let joined = self
+                .history
+                .apply_joined(&tx, &before, &mut self.rope, self.now, saved)
+                .unwrap();
+            self.selection = before.map(tx.changes());
+            joined
+        }
+    }
+
+    #[test]
+    fn joined_edits_compose_whatever_the_pause_and_seal() {
+        let mut doc = Doc::new("ab\ncd\n");
+        doc.selection = Selection::single(0, 1);
+        assert!(!doc.join(Edit::insert(0, "x"), None));
+        doc.history.seal();
+        doc.selection = Selection::point(5);
+        assert!(doc.join(Edit::delete(4, 5), None));
+        doc.history.seal();
+        assert!(doc.join(Edit::insert(0, "y"), None));
+        assert_eq!((doc.rope.to_string(), doc.rev()), ("yxab\nd\n".into(), 1));
+        let tx = doc.undo().unwrap();
+        assert_eq!(doc.rope, "ab\ncd\n");
+        assert_eq!(tx.selection(), Some(&Selection::single(0, 1)));
+        assert_eq!(doc.history.revision_count(), 2);
+    }
+
+    #[test]
+    fn joined_edits_that_cancel_out_stay_a_revision() {
+        let mut doc = Doc::new("ab");
+        assert!(!doc.join(Edit::insert(0, "x"), None));
+        assert!(doc.join(Edit::delete(0, 1), None));
+        assert_eq!((doc.rope.to_string(), doc.rev()), ("ab".into(), 1));
+        assert!(doc.history.can_undo());
+    }
+
+    #[test]
+    fn no_join_into_the_root_a_parent_or_the_saved_revision() {
+        let mut doc = Doc::new("ab");
+        assert!(!doc.join(Edit::insert(0, "x"), None));
+        assert!(!doc.join(Edit::insert(0, "y"), Some(Revision::new(1))));
+        assert_eq!(doc.rev(), 2);
+        doc.undo();
+        assert!(!doc.join(Edit::insert(0, "z"), None));
+        assert_eq!((doc.rope.to_string(), doc.rev()), ("zxab".into(), 3));
+        doc.undo();
+        doc.undo();
+        assert!(doc.history.at_root());
+        let identity = Transaction::new(ChangeSet::identity(2));
+        let before = doc.selection.clone();
+        let joined = doc
+            .history
+            .apply_joined(&identity, &before, &mut doc.rope, doc.now, None)
+            .unwrap();
+        assert!(!joined);
+        assert_eq!(doc.history.revision_count(), 4);
     }
 
     #[test]

@@ -1,12 +1,13 @@
 use std::fmt;
 use std::sync::Arc;
 
-use glyph_core::Selection;
+use glyph_core::{Revision, Selection};
 
 use crate::document::DocumentId;
 use crate::git_diff::ChangesKey;
 use crate::inline_diagnostics::DiagnosticsKey;
 use crate::jump::JumpList;
+use crate::mode::Mode;
 use crate::rows::{RowMap, Top};
 use crate::wrap::WrapCache;
 
@@ -40,6 +41,9 @@ pub struct View {
     /// before it replaced, oldest first, kept while the selection stays
     /// that one and the text does not change.
     pub(crate) expansions: Option<(Selection, Vec<Selection>)>,
+    /// The document, revision, selection and mode the last text move
+    /// left; the next move joins its undo step while all are still those.
+    pub(crate) move_run: Option<(DocumentId, Revision, Selection, Mode)>,
     pub(crate) jumps: JumpList,
     /// Whether the view shows its document's changes inline.
     pub(crate) changes_shown: bool,
@@ -121,6 +125,7 @@ impl View {
             sticky: None,
             sticky_x: None,
             expansions: None,
+            move_run: None,
             jumps: JumpList::default(),
             changes_shown: false,
             changes_key: None,

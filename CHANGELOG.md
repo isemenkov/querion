@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.22] - 2026-11-23 (untagged)
+
+### Added
+
+- Move text: `A-j` / `A-k` (`move_text_down` / `move_text_up`) move
+  the lines of each selection down / up, reindented from the syntax
+  tree; `A-h` / `A-l` (`move_text_left` / `move_text_right`) move a
+  selection inside its line, or dedent / indent the lines of a cursor
+  or of selected lines. Selections move with the text, a count repeats
+  the move, and a run of moves undoes in one step.
+
 ## [0.11.21] - 2026-11-23 (untagged)
 
 ### Added

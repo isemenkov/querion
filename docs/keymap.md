@@ -163,6 +163,10 @@ Not in `keymap.toml`; no binding may start with them.
 | `P` | `paste_before` | Paste the register before each selection |
 | `R` | `replace_with_yanked` | Replace each selection with the register |
 | `=` | `format_selections` | Format each selected range through the language server |
+| `A-k` | `move_text_up` | Move the lines of each selection up, reindented; a run of moves undoes at once |
+| `A-j` | `move_text_down` | Move the lines of each selection down, reindented |
+| `A-h` | `move_text_left` | Move a selection left inside its line; for a cursor or selected lines, dedent them |
+| `A-l` | `move_text_right` | Move a selection right inside its line; for a cursor or selected lines, indent them |
 | `u` | `undo` | Undo the last change |
 | `U` | `redo` | Redo the last undone change |
 | `esc` | `normal_mode` | Return to normal mode |

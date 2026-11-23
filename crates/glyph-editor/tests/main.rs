@@ -33,6 +33,7 @@ mod leave_project;
 mod lsp;
 mod motions;
 mod mouse;
+mod move_text;
 mod navigation;
 mod objects;
 mod pages;

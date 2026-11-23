@@ -234,6 +234,14 @@ impl<'a> Context<'a> {
 
     /// # Errors
     ///
+    /// As `Editor::apply_joined`.
+    pub(crate) fn apply_joined(&mut self, tx: &Transaction) -> Result<(), EditorError> {
+        let view = self.editor.focused();
+        self.editor.apply_joined(view, tx, self.now)
+    }
+
+    /// # Errors
+    ///
     /// As `Editor::set_selection`.
     pub fn set_selection(&mut self, selection: Selection) -> Result<(), EditorError> {
         let view = self.editor.focused();
@@ -323,6 +331,10 @@ impl<'a> Context<'a> {
     pub(crate) fn set_expansions(&mut self, expansions: Option<(Selection, Vec<Selection>)>) {
         let view = self.editor.focused();
         self.editor.set_expansions(view, expansions);
+    }
+
+    pub(crate) const fn tab_width(&self) -> usize {
+        self.editor.tab_width
     }
 
     pub(crate) const fn editor_mut(&mut self) -> &mut Editor {

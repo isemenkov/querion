@@ -392,6 +392,16 @@ ranges in and out, the editor converts to chars
   yet) `then`, `else`, `do`, `repeat`, `{`, `(` and a parameter list.
   Python dedent after `return` or on a typed `else` is change 033's
   deferral.
+- `indent_for_line(syntax, text, byte) -> Option<LineIndent>` (change
+  [131](../plans/changes/131-move-text.md)) is the same walk for a
+  whole line placed after the one holding `byte`, asked at that line's
+  content end: `LineIndent::In { base_line, levels, closer }` inside an
+  indent node or after a header, `closer` the text of the node's
+  closing delimiter (`None` after a header); `LineIndent::Top` outside
+  every indent node of the innermost layer and the ones around it;
+  `None` inside an `@indent.ignore` node, without a tree, and outside
+  every indent node of a grammar with `@indent.after` captures (Python,
+  Lua), whose blocks indentation alone may end.
 - The queries are compiled once per grammar and kind, like the
   highlight query. An edited tree not yet re-parsed is used as it is:
   its byte ranges follow the edits, text typed since the parse has no
