@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use glyph_core::{ChangeSet, History, Revision, Rope, RopeSlice, Selection};
 use glyph_syntax::{Grammar, Syntax, Tree, input_edits};
 
+use crate::breadcrumbs::SymbolCache;
 use crate::code_block::Edges;
 use crate::colors::ColorState;
 
@@ -162,6 +163,8 @@ pub struct Document {
     pub(crate) generated: Option<String>,
     pub(crate) inlays: Inlays,
     pub(crate) colors: ColorState,
+    /// The symbols the breadcrumbs show, moved with every edit.
+    pub(crate) symbols: SymbolCache,
 }
 
 impl Document {
@@ -196,6 +199,7 @@ impl Document {
             generated: None,
             inlays: Inlays::default(),
             colors: ColorState::default(),
+            symbols: SymbolCache::default(),
             rope,
             path,
             version: 0,
@@ -330,10 +334,11 @@ impl Document {
 
     /// After `changes` turned `before` into the text, before the version
     /// is raised: moves the tree, the highlights, the block edges, the
-    /// diagnostics, the inlays and the git changes, and queues the
-    /// changes for the server.
+    /// diagnostics, the inlays, the symbols and the git changes, and
+    /// queues the changes for the server.
     pub(crate) fn edited(&mut self, before: Option<Rope>, changes: &ChangeSet) {
         diagnostic::map_diagnostics(&mut self.diagnostics, changes);
+        self.symbols.edited(changes);
         self.inlays.edited(changes);
         self.colors
             .edited(changes, before.as_ref(), &self.rope, self.version);

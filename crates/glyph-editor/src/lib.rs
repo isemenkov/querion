@@ -1,3 +1,4 @@
+mod breadcrumbs;
 mod code_block;
 mod colors;
 mod command;
@@ -77,6 +78,7 @@ pub mod words;
 pub mod workspace_edit;
 mod wrap;
 
+pub use breadcrumbs::{BreadcrumbPart, Breadcrumbs, Crumb, SYMBOLS_DEBOUNCE};
 pub use code_block::{BlockEdges, CodeBlock, CodeBlocks};
 pub use colors::scan_colors;
 pub use command::{Command, Context, Invocation, Registry, Scope};

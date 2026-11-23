@@ -105,6 +105,42 @@ impl TryFrom<String> for TabBar {
     }
 }
 
+/// What the header row over each pane's text shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize)]
+#[serde(try_from = "String")]
+pub enum Breadcrumbs {
+    /// The directories, the file and the symbols around the cursor.
+    #[default]
+    Full,
+    /// The file and the symbols.
+    File,
+    /// The symbols alone.
+    Symbols,
+    /// No header row.
+    Off,
+}
+
+const BREADCRUMBS: [(&str, Breadcrumbs); 4] = [
+    ("full", Breadcrumbs::Full),
+    ("file", Breadcrumbs::File),
+    ("symbols", Breadcrumbs::Symbols),
+    ("off", Breadcrumbs::Off),
+];
+
+impl TryFrom<String> for Breadcrumbs {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        BREADCRUMBS
+            .iter()
+            .find(|(name, _)| *name == text)
+            .map(|(_, value)| *value)
+            .ok_or_else(|| {
+                format!("{text:?} is not a breadcrumbs mode, use full, file, symbols or off")
+            })
+    }
+}
+
 /// The dock a panel is placed in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(try_from = "String")]
@@ -798,6 +834,7 @@ pub struct Config {
     pub auto_format: bool,
     pub line_numbers: LineNumbers,
     pub tab_bar: TabBar,
+    pub breadcrumbs: Breadcrumbs,
     /// Whether pickers show the selected row's preview beside the list.
     pub picker_preview: bool,
     /// Whether pickers show their keys in a row at the bottom.
@@ -840,6 +877,7 @@ impl Config {
             auto_format: false,
             line_numbers: LineNumbers::Absolute,
             tab_bar: TabBar::Multiple,
+            breadcrumbs: Breadcrumbs::Full,
             picker_preview: true,
             picker_hints: true,
             icons: true,
@@ -886,6 +924,7 @@ pub struct UserConfig {
     pub auto_format: Option<bool>,
     pub line_numbers: Option<LineNumbers>,
     pub tab_bar: Option<TabBar>,
+    pub breadcrumbs: Option<Breadcrumbs>,
     pub picker_preview: Option<bool>,
     pub picker_hints: Option<bool>,
     pub icons: Option<bool>,
@@ -1180,6 +1219,7 @@ impl UserConfig {
             auto_format: self.auto_format.unwrap_or(below.auto_format),
             line_numbers: self.line_numbers.unwrap_or(below.line_numbers),
             tab_bar: self.tab_bar.unwrap_or(below.tab_bar),
+            breadcrumbs: self.breadcrumbs.unwrap_or(below.breadcrumbs),
             picker_preview: self.picker_preview.unwrap_or(below.picker_preview),
             picker_hints: self.picker_hints.unwrap_or(below.picker_hints),
             icons: self.icons.unwrap_or(below.icons),
@@ -1262,7 +1302,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `color-preview`, `mouse`, `scroll-lines`, `jump-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `word-completion`, `path-completion`, `syntax-completion`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `diagnostics`, `experimental`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `color-preview`, `mouse`, `scroll-lines`, `jump-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `word-completion`, `path-completion`, `syntax-completion`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `breadcrumbs`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `diagnostics`, `experimental`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `snippet-tabstop`, `inlay-foreground`, `inlay-background`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -2184,6 +2224,24 @@ mod tests {
             parse("log-level = \"warn\"\ntab-bar = \"Always\"\n"),
             Err(format!(
                 "{FILE}:2: tab-bar: \"Always\" is not a tab bar mode, use multiple, always or never"
+            ))
+        );
+    }
+
+    #[test]
+    fn every_breadcrumbs_value() {
+        assert_eq!(Config::defaults().breadcrumbs, Breadcrumbs::Full);
+        for (text, value) in BREADCRUMBS {
+            let user = parse(&format!("breadcrumbs = \"{text}\"\n"));
+            assert_eq!(
+                user.map(|user| user.apply(&Config::defaults()).breadcrumbs),
+                Ok(value)
+            );
+        }
+        assert_eq!(
+            parse("breadcrumbs = \"on\"\n"),
+            Err(format!(
+                "{FILE}:1: breadcrumbs: \"on\" is not a breadcrumbs mode, use full, file, symbols or off"
             ))
         );
     }

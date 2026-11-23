@@ -1,4 +1,4 @@
-use glyph_editor::{DockSide, DocumentId, PanelId, ViewId};
+use glyph_editor::{BreadcrumbPart, DockSide, DocumentId, PanelId, ViewId};
 use glyph_render::Rect;
 
 /// What lies under a point of the last drawn frame, for the binary to
@@ -34,6 +34,12 @@ pub enum Hit {
     },
     Status {
         view: ViewId,
+    },
+    /// A part of the breadcrumbs over the view; a `…` stands for the
+    /// innermost part it hides.
+    Breadcrumb {
+        view: ViewId,
+        part: BreadcrumbPart,
     },
     Tab {
         document: DocumentId,

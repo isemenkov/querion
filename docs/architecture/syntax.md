@@ -401,7 +401,10 @@ ranges in and out, the editor converts to chars
 
 Since change [079](../plans/changes/079-symbol-picker.md), the outline
 the symbol picker falls back to without a language server
-([editing-model.md](editing-model.md#pickers)).
+([editing-model.md](editing-model.md#pickers)); since change
+[140](../plans/changes/140-breadcrumbs.md) also the symbols the
+[breadcrumbs](editing-model.md#breadcrumbs) of every shown document
+keep, asked 300 ms after the last edit.
 `symbols(grammar, tree, text) -> Vec<SyntaxSymbol { name, kind,
 detail, range, selection, children }>` runs the grammar's
 `symbols.scm` (written for Glyph, MIT) over the whole tree; byte

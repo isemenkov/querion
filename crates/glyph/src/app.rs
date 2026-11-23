@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use glyph_config::{Color, Colors, Config, LineNumbers, PanelDock, TabBar, Threshold};
+use glyph_config::{Breadcrumbs, Color, Colors, Config, LineNumbers, PanelDock, TabBar, Threshold};
 use glyph_editor::{
     CompletionSettings, DockSide, Editor, EditorError, ExplorerMode, Focus, InlineDiagnostics,
     Keymap, Measure, Mode, OperationOutcome, PanelSettings, PasteError, PickerId, Place,
@@ -20,9 +20,9 @@ use glyph_render::{
     Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
 };
 use glyph_ui::{
-    Bar, Compositor, DashboardBox, DockPane, FrameInput, HBar, Hit, LineNumbers as UiLineNumbers,
-    Minibuffer, Options, Panes, Picker as PickerBox, Popup, TabBar as TabBarBox, TabBarMode, Theme,
-    Viewport as PaneViewport,
+    Bar, BreadcrumbsMode, Compositor, DashboardBox, DockPane, FrameInput, HBar, Hit,
+    LineNumbers as UiLineNumbers, Minibuffer, Options, Panes, Picker as PickerBox, Popup,
+    TabBar as TabBarBox, TabBarMode, Theme, Viewport as PaneViewport,
 };
 use log::{LevelFilter, debug, info, warn};
 use wayland_client::Connection;
@@ -477,6 +477,7 @@ fn apply_settings(editor: &mut Editor, config: &Config) {
     editor.set_soft_wrap(config.soft_wrap);
     editor.set_code_blocks(config.code_blocks);
     editor.set_color_preview(config.color_preview);
+    editor.set_breadcrumbs(config.breadcrumbs != Breadcrumbs::Off);
     editor.set_jump_labels(config.jump_labels.clone());
     editor.set_dashboard_on_last_close(config.dashboard_on_last_close);
     editor.set_auto_format(config.auto_format);
@@ -537,6 +538,12 @@ pub(crate) const fn options(config: &Config) -> Options {
             TabBar::Multiple => TabBarMode::Multiple,
             TabBar::Always => TabBarMode::Always,
             TabBar::Never => TabBarMode::Never,
+        },
+        breadcrumbs: match config.breadcrumbs {
+            Breadcrumbs::Full => BreadcrumbsMode::Full,
+            Breadcrumbs::File => BreadcrumbsMode::File,
+            Breadcrumbs::Symbols => BreadcrumbsMode::Symbols,
+            Breadcrumbs::Off => BreadcrumbsMode::Off,
         },
         picker_hints: config.picker_hints,
         icons: config.icons,
@@ -3416,9 +3423,11 @@ impl App {
                 Hit::DockEdge { .. } => Shape::ColumnResize,
                 _ => Shape::Arrow,
             });
-            if let Hit::Dashboard { row: Some(row) } = hit
-                && self.editor.hover_dashboard(row)
-            {
+            let mut changed = self.compositor.hover(hit);
+            if let Hit::Dashboard { row: Some(row) } = hit {
+                changed |= self.editor.hover_dashboard(row);
+            }
+            if changed {
                 self.redraw_soon();
             }
             return;
@@ -3654,6 +3663,7 @@ impl App {
                 (result, Some(Held::HThumb { view, grab }))
             }
             Hit::Status { view } => (self.editor.click_status(view), None),
+            Hit::Breadcrumb { view, part } => (self.editor.click_breadcrumb(view, part, now), None),
             Hit::Tab { document } | Hit::TabEdge { document, .. } => {
                 (self.editor.click_tab(document), None)
             }
@@ -3714,7 +3724,8 @@ impl App {
         | Hit::Virtual { view, .. }
         | Hit::Scrollbar { view, .. }
         | Hit::HScrollbar { view, .. }
-        | Hit::Status { view }) = self.hit()
+        | Hit::Status { view }
+        | Hit::Breadcrumb { view, .. }) = self.hit()
         else {
             return;
         };
@@ -4037,6 +4048,9 @@ impl ApplicationHandler<Wake> for App {
                 if app.pointer.held.is_none() {
                     app.pointer.at = None;
                 }
+                if app.compositor.hover(Hit::None) {
+                    app.redraw_soon();
+                }
             }),
             WindowEvent::MouseInput { state, button, .. } => {
                 let input = state == ElementState::Pressed;
@@ -4279,6 +4293,21 @@ mod tests {
     }
 
     #[test]
+    fn breadcrumb_symbols_are_kept_unless_breadcrumbs_are_off() {
+        let mut editor = Editor::with_builtin_commands();
+        let mut config = Config::defaults();
+        assert!(!editor.breadcrumbs_on());
+        apply_settings(&mut editor, &config);
+        assert!(editor.breadcrumbs_on());
+        config.breadcrumbs = Breadcrumbs::Symbols;
+        apply_settings(&mut editor, &config);
+        assert!(editor.breadcrumbs_on());
+        config.breadcrumbs = Breadcrumbs::Off;
+        apply_settings(&mut editor, &config);
+        assert!(!editor.breadcrumbs_on());
+    }
+
+    #[test]
     fn color_preview_comes_from_the_config_and_reload_keeps_the_toggle() {
         let mut editor = Editor::with_builtin_commands();
         let mut config = Config::defaults();
@@ -4334,6 +4363,7 @@ mod tests {
             Options {
                 line_numbers: UiLineNumbers::Relative,
                 tab_bar: TabBarMode::Always,
+                breadcrumbs: BreadcrumbsMode::Full,
                 picker_hints: true,
                 icons: true,
             }
@@ -4341,6 +4371,7 @@ mod tests {
         let config = Config {
             line_numbers: LineNumbers::Off,
             tab_bar: TabBar::Never,
+            breadcrumbs: Breadcrumbs::Off,
             picker_hints: false,
             icons: false,
             ..Config::defaults()
@@ -4350,10 +4381,21 @@ mod tests {
             Options {
                 line_numbers: UiLineNumbers::Off,
                 tab_bar: TabBarMode::Never,
+                breadcrumbs: BreadcrumbsMode::Off,
                 picker_hints: false,
                 icons: false,
             }
         );
+        for (mode, shown) in [
+            (Breadcrumbs::File, BreadcrumbsMode::File),
+            (Breadcrumbs::Symbols, BreadcrumbsMode::Symbols),
+        ] {
+            let config = Config {
+                breadcrumbs: mode,
+                ..Config::defaults()
+            };
+            assert_eq!(options(&config).breadcrumbs, shown);
+        }
         assert_eq!(
             options(&Config {
                 tab_bar: TabBar::Multiple,

@@ -726,10 +726,12 @@ impl Editor {
         document: DocumentId,
         features: ServerFeatures,
     ) -> Result<(), EditorError> {
-        self.documents
+        let doc = self
+            .documents
             .get_mut(&document)
-            .ok_or(EditorError::UnknownDocument(document))?
-            .features = Some(features);
+            .ok_or(EditorError::UnknownDocument(document))?;
+        doc.features = Some(features);
+        doc.symbols.ask_again();
         Ok(())
     }
 
@@ -766,8 +768,8 @@ impl Editor {
 
     /// When `tick` has something to do: a delayed completion request,
     /// the selected item's documentation, a save giving up on its
-    /// formatting, or the diff, words or server colors of an edited
-    /// document.
+    /// formatting, or the diff, words, server colors or symbols of an
+    /// edited document.
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
         [
@@ -781,6 +783,7 @@ impl Editor {
             self.workspace_deadline(),
             self.grep_deadline(),
             self.colors_deadline(),
+            self.breadcrumbs_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -813,6 +816,7 @@ impl Editor {
         self.workspace_tick(now);
         self.grep_tick(now);
         self.colors_tick(now);
+        self.breadcrumbs_tick(now);
     }
 
     /// `markup` in the hover popup at `anchor`, closed as hover is.

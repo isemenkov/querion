@@ -303,10 +303,26 @@ fn the_tree_answers_without_a_server_that_lists_symbols() {
         },
     );
     keys(&mut editor, "space s");
+    assert!(symbol_request(&mut editor).is_none());
+    assert_eq!(names(&editor).len(), 7);
+    editor.close_picker();
+    edit_top(&mut editor, doc);
+    keys(&mut editor, "space s");
     assert!(matches!(
         symbol_request(&mut editor),
         Some(Request::SyntaxSymbols { .. })
     ));
+}
+
+/// Inserts a comment line at the top of `doc` in the focused view.
+fn edit_top(editor: &mut Editor, doc: DocumentId) {
+    let view = editor.focused();
+    let len = editor.document(doc).map_or(0, |doc| doc.text().len_chars());
+    let changes = ChangeSet::from_edits(len, [Edit::insert(0, "// top\n".to_owned())])
+        .unwrap_or_else(|err| panic!("{err}"));
+    editor
+        .apply(view, &Transaction::new(changes), Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
 }
 
 #[test]
@@ -468,8 +484,7 @@ fn folds_stay_with_the_document_and_resume_selects_by_name() {
     keys(&mut editor, "down A-h down down");
     assert_eq!(selected_name(&editor).as_deref(), Some("new"));
     keys(&mut editor, "esc space .");
-    let request = symbol_request(&mut editor);
-    answer_syntax(&mut editor, request);
+    assert!(symbol_request(&mut editor).is_none());
     assert_eq!(names(&editor), ["a", "S", "impl S", "new", "run", "main"]);
     assert_eq!(selected_name(&editor).as_deref(), Some("new"));
 }

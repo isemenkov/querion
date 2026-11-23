@@ -1,3 +1,4 @@
+mod breadcrumbs;
 mod code_block;
 mod component;
 mod compositor;
@@ -20,7 +21,9 @@ mod status_bar;
 mod tab_bar;
 mod theme;
 
-pub use component::{Component, Frame, LineNumbers, Options, Places, Size, TabBarMode, Viewport};
+pub use component::{
+    BreadcrumbsMode, Component, Frame, LineNumbers, Options, Places, Size, TabBarMode, Viewport,
+};
 pub use compositor::{Compositor, FrameInput};
 pub use dashboard::DashboardBox;
 pub use dock_pane::DockPane;

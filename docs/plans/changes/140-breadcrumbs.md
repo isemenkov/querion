@@ -297,14 +297,24 @@ parts, focus and insert-mode handling in the binary; the hovered part.
 
 | Planned | Implemented | Why |
 |---|---|---|
+| File type icons out of scope ("Glyph has no file icon set") | The file's `FileIcon` before its name in its `file-icon-*` color, nothing with `icons = false`, dimmed without focus; kept with the file part when fitting | Change 160 added the icon set after this plan was written; maintainer chose to include it |
+| The chain found by a binary search per view per frame | A linear scan over the cached symbols, the outline's `Outline::at` rule moved to `symbols::innermost` | Overlapping or out-of-order server ranges break a binary search; a scan of a few thousand symbols per pane is a few microseconds |
+| A click leaves insert mode "as a click in the text does" | `click_breadcrumb` runs `normal_mode`; a text click keeps the mode | The plan's reason was wrong (text clicks keep insert mode); the outline and explorer still need normal mode |
+| `Crumb { name, kind, path }` | `Crumb { name, kind }`; the click takes the name path from the chain at click time | The UI needs no path; one place builds it |
+| An explorer entry for a directory with a row kept | `open_explorer(dir, keep)` made `pub(crate)` | It is that entry already |
+| Hover state in `Panes`, set by the binary | `Component::hover(hit)` (default `false`) and `Compositor::hover`, `Panes` keeping the part; the binary passes every pointer move's hit, `Hit::None` when the pointer leaves the window | The binary reaches components only through the compositor |
+| Not planned | A wheel over the breadcrumbs scrolls the view, as over its status line | A row of the pane should not swallow the wheel |
+| Stale answers dropped; "a newer version asks again when it lands" | Dropped, and the text as it is asked at once on landing, not after another pause | One request is out at a time, so the pause already passed while it was out |
+| Decision "Place" says `breadcrumbs = false` returns the row | The key's value is `off` | Typo in the plan; the setting is the four-value string |
+| Editor tests in `glyph-editor/tests/breadcrumbs.rs`, UI tests unspecified | UI layout, mode, hit and hover tests and one snapshot in `glyph-ui/tests/scene.rs` (`mod breadcrumbs`) | `scene.rs` holds the `Case` helpers they use |
+| `Editor` asks for symbols with breadcrumbs on by default | `Editor::new` keeps them off until the binary calls `set_breadcrumbs` from `config.toml`; `Options::default()` has `full` | Tests that drive the editor without a window see no extra requests; the binary always sets it |
 
 ## Status
 
-Planned.
+Done in 0.11.19 (untagged). `make ci` passes (3032 tests).
 
 | Deferred | Why | Where it would go |
 |---|---|---|
-| File type icons | No file icon set in Glyph | A file icons change |
 | Sibling dropdown on click | Outline and explorer list siblings with more | A change when asked |
 | Keyboard focus of the breadcrumbs | `space s` and `space E` reach the same targets | A change when asked |
 | File name colored by diagnostics | Status line shows counts | A change when asked |

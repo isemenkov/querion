@@ -89,7 +89,9 @@ shaping pass. `caret` (default `None`) gives the focused view's
 primary cursor rectangle after `render`; `Compositor::caret()` keeps
 the last frame's for the input method's cursor area. Since change 049 `hit`, `text_at`, `text_area` and `scrollbar_top`
 (default `None`) answer [pointer questions](#hit-testing) about the
-last frame. Since change [050](../plans/changes/050-lsp-popups.md)
+last frame; since change 140 `hover(hit)` (default `false`) hands each
+component what the pointer is over, true when its next frame changes
+(`Compositor::hover`). Since change [050](../plans/changes/050-lsp-popups.md)
 `popup_size` gives the columns and rows a popup may take
 (`Compositor::popup_size`, passed to `Editor::set_popup_size`, as the
 picker rows are), and `place(editor, text, view, pos)` the rectangle
@@ -267,7 +269,12 @@ rows; one narrower than the gutter is all gutter. A 1 px quad in `separator` fil
 each vertical gap over the panes' full height, status lines included;
 stacked panes have no gap, the status line between them separates
 them. With one view the quads and text runs are those of the single
-pane and status bar before, in one layer. The picker overlay is
+pane and status bar before, in one layer. Since change
+[140](../plans/changes/140-breadcrumbs.md) the top row of each area
+(line height plus 4 px) holds the view's [breadcrumbs](#breadcrumbs)
+unless `breadcrumbs = "off"`, the gutter and text below it; an area
+without room for that row, one text row and the status line has no
+breadcrumbs, the status line keeping its place. The picker overlay is
 centered over the whole fill area, status lines included. Each pane
 shapes its own visible lines.
 
@@ -647,6 +654,43 @@ as on any resize. Since change 049 `render` keeps each tab's x span
 document }`, or `Hit::TabEdge { side, document }` with the first tab
 hidden past that edge.
 
+### Breadcrumbs
+
+Change [140](../plans/changes/140-breadcrumbs.md)
+(`glyph-ui/src/breadcrumbs.rs`, `Header`), the top row of every pane
+of `Panes`, on `background`, 8 px padding at the left, as barbecue.nvim,
+VS Code and Zed. `Editor::breadcrumbs(view)` gives what it shows
+(`Breadcrumbs { dirs, file, icon, modified, read_only, symbols }`,
+[editing-model.md](editing-model.md#breadcrumbs)): the directories down
+to the file (from the project root, else `~`, else `/`), each a part in
+`status-inactive-foreground`; the file's type icon in its
+`file-icon-*` color (none with `icons = false` or without a path) and
+its name in `foreground` with ` ` and the modified and read-only marks
+as the status bar (`[scratch]`, `commit`, a generated document's name);
+then the symbols holding the view's primary cursor, outermost first,
+each its kind icon (`Icon::Symbol`, the kind's `[syntax]` color through
+`symbols::kind_capture`, the two-letter tag with `icons = false`) and
+its name in `foreground`. Between every two parts `Icon::Crumb`
+(`cod-chevron_right` U+EAB6, `›`) in `status-inactive-foreground` with
+a cell each side. `breadcrumbs = "file"` leaves out the directories,
+`"symbols"` the file too; the row stays when it is empty, so the text
+does not move when the cursor leaves every symbol. A view without
+focus draws the whole row, icons included, in
+`status-inactive-foreground`.
+
+`lines` pushes the separator, `…`, each directory, the file's icon,
+name and marks, and each symbol's icon and name as lines of their own;
+`render` fits them from their shaped widths (`breadcrumbs::fit`, pure
+over `Widths`): outer directories go first, outermost first, behind one
+`…` part; then outer symbols, the innermost kept, behind one `…`; then
+the file name is cut at its left after `…` (the marks stay), down to
+`…` alone; then the innermost name is cut at its right before `…`.
+A cut falls where a grapheme starts (`cut_start` / `cut_end` over the
+line's `Carets`) and is drawn by clipping the shaped line, so it costs
+no shaping. `render` keeps each part's x span; the part under the
+pointer (`Component::hover`, kept in `Panes`) is drawn in `foreground`
+on a `current-line` quad.
+
 `Minibuffer` (since change 022): one row under the panes, line
 height plus 4 px, on the window background. While a prompt is open it
 shows the label (`:` or the quit question) and the input with a 2 px
@@ -873,6 +917,7 @@ icon from the bundled icon face ([render.md](render.md#fonts)),
 | Completion kind | VS Code's codicon per LSP `CompletionItemKind` (`Icon::for_kind`) | the two-letter tag of `completion::kind_tag` |
 | Symbol kind (change 079) | VS Code's codicon per LSP `SymbolKind` (`Icon::Symbol`; null takes `symbol_boolean` U+EA8F, `symbol_null` not being in `glyphnames.json` 3.5.1) | the two-letter tag of `symbols::kind_tag`, `??` unknown |
 | Outline and git status fold marker, folded row | `cod-chevron_down` U+EAB4, `cod-chevron_right` U+EAB6, `cod-ellipsis` U+EA7C | `▾`, `▸`, `…` |
+| Breadcrumbs separator (change 140, `Icon::Crumb`) | `cod-chevron_right` U+EAB6 | `›` |
 | Minibuffer, linked windows (change 115, `Icon::Windows`) | `cod-multiple_windows` U+EB23 before `N/M` | `[N/M]` |
 | Explorer and file picker rows (change 160, `Icon::File(FileIcon)`): directory, file of a known type, any other file | `cod-folder` U+EA83 in `explorer-dir`; the type's Seti-UI icon (`dev-rust` U+E7A8 for `Cargo.toml` and `Cargo.lock`) in its `file-icon-*` color; `cod-file` U+EA7B in `file-icon` | `▸`; nothing; nothing |
 | Explorer git state (change 113, `Icon::Git`): changed, renamed, added and untracked, deleted, conflicted | `cod-diff_modified` U+EADE, `cod-diff_renamed` U+EAE0, `cod-diff_added` U+EADC, `cod-diff_removed` U+EADF, `cod-warning` U+EA6C, in the state's color | `M`, `R`, `A` and `?`, `D`, `U` |
@@ -959,7 +1004,15 @@ it costs no shaping and lands on the pixels shown.
   the 4 px top padding counted to the first row, x plus the view's
   current `left`), the gutter
   (`Hit::Gutter { view, line }`), the status line (`Hit::Status`); a
-  separator or empty space is `Hit::None`. A virtual row (change 064)
+  separator or empty space is `Hit::None`. Before them the
+  breadcrumbs row (change 140): `Hit::Breadcrumb { view, part }` over
+  a part's span, `part` a `BreadcrumbPart::{Dir(n), File, Symbol(n)}`,
+  a `…` standing for the innermost part it hides; between parts
+  `Hit::None`. The binary calls `Editor::click_breadcrumb`, scrolls
+  the view on a wheel over the row as over its status line, and
+  passes every pointer move's hit to `Compositor::hover` (and
+  `Hit::None` when the pointer leaves the window), drawing again when
+  the hovered part changed. A virtual row (change 064)
   in the text or the gutter is `Hit::Virtual { view, line, index }`;
   a click there puts the cursor at the start of `line` (the text's
   end after the last line), and a drag over it counts as that point.
@@ -997,7 +1050,7 @@ over a 4K frame of two panes costs about 6 µs (`glyph-bench`
 
 | Component | Shows |
 |---|---|
-| `Panes` | Every view of the layout tree, each a `Gutter` and an `EditorPane` with the scrollbar over its right edge, above its `StatusBar`, separators between side-by-side ones (change 039, gutter and scrollbar since 046) |
+| `Panes` | Every view of the layout tree, each its breadcrumbs (since change 140) over a `Gutter` and an `EditorPane` with the scrollbar over its right edge, above its `StatusBar`, separators between side-by-side ones (change 039, gutter and scrollbar since 046) |
 | `EditorPane` | Text of a `View`, selections, cursors, inline diagnostics, search hits; drawn by `Panes` |
 | `Gutter` | Sign cell (diagnostics, marks) and line numbers left of a view's text (change 046), git diff marks (change 061); drawn by `Panes` |
 | Scrollbar | Thumb sized to the visible part, diagnostic, search hit and git diff ticks (change 046, 061; `scrollbar` module drawn by `Panes`); thumb drag and track click (change 049); horizontal bar for long lines (change 124) |

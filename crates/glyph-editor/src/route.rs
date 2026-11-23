@@ -114,15 +114,25 @@ impl Editor {
             .unwrap_or(false)
     }
 
+    /// The answer to `Request::DocumentSymbols` `seq`, for a document's
+    /// breadcrumbs or the outline that asked; true when taken.
     pub fn document_symbols_result(
         &mut self,
         seq: u64,
         result: Result<Vec<SymbolNode>, String>,
     ) -> bool {
+        if let Some(document) = self.breadcrumbs_asker(seq) {
+            return self.breadcrumbs_server_result(document, seq, result);
+        }
         self.in_ask_window(seq, |e| e.document_symbols_result_here(seq, result))
     }
 
+    /// The answer to `Request::SyntaxSymbols` `seq`, as
+    /// `document_symbols_result`.
     pub fn syntax_symbols_result(&mut self, seq: u64, symbols: Vec<SyntaxSymbol>) -> bool {
+        if let Some(document) = self.breadcrumbs_asker(seq) {
+            return self.breadcrumbs_syntax_result(document, seq, symbols);
+        }
         self.in_ask_window(seq, |e| e.syntax_symbols_result_here(seq, symbols))
     }
 

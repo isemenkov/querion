@@ -1304,7 +1304,7 @@ impl Editor {
 
     /// Opens the explorer on `dir` in place of any prompt or picker, `keep`
     /// selected once listed; nothing in insert mode.
-    fn open_explorer(&mut self, dir: PathBuf, keep: Option<PathBuf>) {
+    pub(crate) fn open_explorer(&mut self, dir: PathBuf, keep: Option<PathBuf>) {
         if self.window.mode == Mode::Insert {
             return;
         }

@@ -1185,12 +1185,65 @@ pixels, so every rule is tested without a window.
 - `click_status(view)` focuses; `click_tab(document)` shows it in the
   focused view as `g n` does (a jump pushed); `close_tab(document)`
   closes it as `:bc` does, `Unsaved` for a modified one.
+- `click_breadcrumb(view, part, now)` (change
+  [140](../plans/changes/140-breadcrumbs.md)): focuses the view, leaves
+  insert mode as `esc` does (the outline and explorer do not open in
+  it), then [opens](#breadcrumbs) what the part leads to.
 - Panels (change 080): `click_panel(side, row, count)`,
   `click_panel_tab(panel)`, `scroll_panel(side, lines)` and
   `resize_dock(side, cells)` ([panels](#panels)).
 - While a prompt, a picker or a system paste has the input, clicks,
   drags and tab clicks return `false` and change nothing (they would
   change what the prompt acts on); scrolling still works.
+
+## Breadcrumbs
+
+Change [140](../plans/changes/140-breadcrumbs.md), module
+`breadcrumbs`. `Editor::breadcrumbs(view) -> Breadcrumbs` is what the
+row over each pane shows ([ui.md](ui.md#breadcrumbs)): `dirs`, the
+directories of the document's path, each with the directory it is,
+from the project root (none for a file in it), else from `~` under the
+home directory, else from `/`; `file`, the name (`[scratch]` without a
+path, `commit` for the commit message, a generated document's name);
+`icon`, `FileIcon::for_name` of the path; `modified`, `read_only`; and
+`symbols`, the chain of `Crumb { name, kind }` whose ranges hold the
+view's primary cursor, outermost first: the innermost symbol holding
+it (`symbols::innermost`, the outline's rule: start inside, end
+outside, an empty range holding its start; symbols an edit deleted
+skipped), then its parents. Each view has its own chain from its own
+cursor.
+
+- **Symbol cache** (`SymbolCache` on the `Document`, so linked
+  windows share it): the flattened symbols as the outline's (`Symbol`
+  with the tree's parent links), their source and the version they
+  were asked on. Every edit maps their ranges through its `ChangeSet`
+  (start after, end before text inserted at it, as diagnostics), so
+  the chain follows the cursor on every key; a range whose text is
+  deleted is gone from the chain.
+- **Asking** (`queue_breadcrumb_symbols` in `take_requests`, only
+  with `set_breadcrumbs(true)`, which the binary sets unless
+  `breadcrumbs = "off"`, and only for documents some view shows): the
+  server's `Request::DocumentSymbols` when it lists them, else
+  `Request::SyntaxSymbols` from the tree (none until it is parsed;
+  [syntax.md](syntax.md#symbols)). Asked at once when never asked, or
+  after the server's features change (start, stop, restart) or a
+  reload from disk; after an edit when no edit came for 300 ms
+  (`SYMBOLS_DEBOUNCE`, the editor's `deadline` / `tick`). Symbols the
+  outline took for the text as it is count as asked. One request per
+  document is out at a time; an answer for an older text is dropped
+  and the text as it is asked for at once.
+- **Answers** route by `seq` (`document_symbols_result`,
+  `syntax_symbols_result`) to the document that asked before the
+  outline. An empty server answer for a document with a tree, or a
+  failed one, asks the tree, so a server still indexing (rust-analyzer
+  answers `[]` until loaded) does not blank the chain; the next refresh
+  asks the server again. An empty tree answer empties the chain.
+- **Clicks** (`click_breadcrumb(view, part, now)`, [mouse](#mouse)):
+  `BreadcrumbPart::Symbol(n)` opens the [outline](#pickers) with that
+  symbol's name path selected; `File` the explorer in the file's
+  directory with the file selected, as `space E`; `Dir(n)` the
+  explorer in that directory with the next directory or the file
+  selected. `false` while a prompt, a picker or a paste has the input.
 
 ## Cursor model
 
@@ -2160,6 +2213,13 @@ do nothing.
     cursor.
   - **Resume**: `space .` asks for the focused document's symbols
     again, with the query and the selection by name path.
+  - **From the breadcrumbs' symbols** (change
+    [140](../plans/changes/140-breadcrumbs.md)): when the document's
+    [symbol cache](#breadcrumbs) is of its version and from the source
+    the outline would ask, the outline (and its resume) fills from it
+    at once with no request; otherwise it asks as above. Every answer
+    the outline takes for the text as it is is kept in the cache too,
+    but an empty server answer for a document with a tree.
 - **Workspace symbols** (`workspace_symbol_picker`, `space S`, change 079). Needs a
   server with `workspaceSymbolProvider` for the focused document (`no
   language server for this file`, `the language server has no

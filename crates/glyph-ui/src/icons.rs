@@ -32,6 +32,8 @@ pub enum Icon {
     Windows,
     /// A file's type or a directory, before its name.
     File(FileIcon),
+    /// Between two parts of the breadcrumbs.
+    Crumb,
 }
 
 impl Icon {
@@ -60,7 +62,8 @@ impl Icon {
 
     /// The text mark: `●` for a diagnostic, `[+]`, `[RO]`, the kind's
     /// two-letter tag, nothing before a project or a window number, a git
-    /// state's letter, `▸` for a directory and nothing for a file.
+    /// state's letter, `▸` for a directory, nothing for a file and `›`
+    /// between breadcrumbs.
     #[must_use]
     pub const fn text(self) -> &'static str {
         match self {
@@ -76,6 +79,7 @@ impl Icon {
             Self::Folded => "…",
             Self::Git(mark) => mark.letter(),
             Self::File(icon) => icon.text(),
+            Self::Crumb => "›",
         }
     }
 
@@ -96,7 +100,7 @@ impl Icon {
             Self::Project | Self::Kind(19) => "\u{ea83}",
             Self::Symbol(kind) => symbol_glyph(kind),
             Self::Fold { open: true } => "\u{eab4}",
-            Self::Fold { open: false } => "\u{eab6}",
+            Self::Fold { open: false } | Self::Crumb => "\u{eab6}",
             Self::Folded => "\u{ea7c}",
             Self::Git(mark) => git_glyph(mark),
             Self::Windows => "\u{eb23}",
@@ -235,7 +239,7 @@ mod tests {
             Icon::Folded,
         ]);
         icons.extend(GIT_MARKS.map(Icon::Git));
-        icons.push(Icon::Windows);
+        icons.extend([Icon::Windows, Icon::Crumb]);
         icons.extend(FILE_ICONS.map(Icon::File));
         icons
     }

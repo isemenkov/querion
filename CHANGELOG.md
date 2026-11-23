@@ -4,6 +4,19 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.19] - 2026-11-23 (untagged)
+
+### Added
+
+- Breadcrumbs: a row over each pane shows the file's directories, its
+  type icon, name and modified mark, then the symbols around the
+  cursor with their kind icons. They follow the cursor as you type and
+  refresh once typing pauses. Clicking a symbol opens the outline on
+  it; clicking the file or a directory opens the explorer there. The
+  outline opens at once when the symbols are up to date.
+- `breadcrumbs` in `config.toml`: `full` (default), `file` (no
+  directories), `symbols` (symbols only) or `off` (no row).
+
 ## [0.11.18] - 2026-11-23 (untagged)
 
 ### Added

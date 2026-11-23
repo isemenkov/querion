@@ -241,6 +241,8 @@ pub struct Editor {
     pub(crate) colors_shown: bool,
     /// The sequence number of the last `Request::DocumentColors`.
     pub(crate) colors_serial: u64,
+    /// Whether shown documents keep their symbols for the breadcrumbs.
+    pub(crate) breadcrumbs: bool,
     /// The theme in use, and every theme `:theme` can switch to.
     theme_name: String,
     theme_names: Vec<String>,
@@ -340,6 +342,7 @@ impl Editor {
             color_preview: true,
             colors_shown: true,
             colors_serial: 0,
+            breadcrumbs: false,
             theme_name: String::new(),
             theme_names: Vec::new(),
             languages: Languages::builtin(),
@@ -965,6 +968,7 @@ impl Editor {
         if let Some(doc) = self.documents.get_mut(&document) {
             doc.synced = None;
             doc.features = None;
+            doc.symbols.ask_again();
         }
     }
 
@@ -1466,6 +1470,7 @@ impl Editor {
         doc.indent_unit = IndentUnit::detect(doc.rope.slice(..));
         if !changes.is_identity() {
             doc.version += 1;
+            doc.symbols.ask_again();
         }
         let last = doc.rope.len_lines() - 1;
         self.map_spots(document, changes);
@@ -3376,6 +3381,7 @@ impl Editor {
         self.sync_change_blocks();
         self.sync_diagnostic_blocks();
         self.queue_document_colors();
+        self.queue_breadcrumb_symbols();
         self.sync_colors();
         self.sync_conflicts();
         self.queue_find_all();

@@ -21,11 +21,12 @@ use glyph_ui::{
 
 pub(crate) const SIZE: (f32, f32) = (400.0, 200.0);
 
-/// The default options with text marks, which the scenes were drawn
-/// with before icons.
+/// The default options with text marks and no breadcrumbs, which the
+/// scenes were drawn with before icons and breadcrumbs.
 pub(crate) const TEXT_MARKS: Options = Options {
     line_numbers: glyph_ui::LineNumbers::Absolute,
     tab_bar: glyph_ui::TabBarMode::Multiple,
+    breadcrumbs: glyph_ui::BreadcrumbsMode::Off,
     picker_hints: true,
     icons: false,
 };
@@ -450,6 +451,42 @@ impl Case {
         }
         let _ = self.editor.take_requests();
         self
+    }
+
+    /// Draws the breadcrumbs in `mode`, every document's trees parsed
+    /// and the focused one's symbols taken from its tree.
+    pub(crate) fn breadcrumbs(mut self, mode: glyph_ui::BreadcrumbsMode) -> Self {
+        self = self.parsed();
+        self.editor
+            .set_breadcrumbs(mode != glyph_ui::BreadcrumbsMode::Off);
+        self.symbols();
+        let options = Options {
+            breadcrumbs: mode,
+            ..self.compositor.options()
+        };
+        self.options(options)
+    }
+
+    /// Answers the queued tree symbols requests.
+    pub(crate) fn symbols(&mut self) {
+        for request in self.editor.take_requests() {
+            if let Request::SyntaxSymbols {
+                seq,
+                grammar,
+                tree,
+                text,
+                ..
+            } = request
+            {
+                let symbols = glyph_syntax::symbols(grammar, &tree, &text);
+                assert!(self.editor.syntax_symbols_result(seq, symbols));
+            }
+        }
+    }
+
+    /// The pointer is over `hit`; true when that changes the frame.
+    pub(crate) fn hover(&self, hit: Hit) -> bool {
+        self.compositor.hover(hit)
     }
 
     /// The primary cursor's rectangle after a frame, as the dump prints it.

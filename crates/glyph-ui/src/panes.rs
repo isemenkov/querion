@@ -1,15 +1,17 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
 use glyph_core::grapheme::prev_grapheme_boundary;
 use glyph_core::line_table::LineTable;
 use glyph_editor::{
-    Area, DocumentId, Editor, Focus, FollowX, Gaps, RowMap, Top, View, ViewId, ViewRow,
+    Area, BreadcrumbPart, DocumentId, Editor, Focus, FollowX, Gaps, RowMap, Top, View, ViewId,
+    ViewRow,
 };
 use glyph_render::{Layer, Rect, TextSystem};
 
-use crate::component::{Component, Frame, Size, Viewport, push_clipped};
+use crate::breadcrumbs::{Header, Spans};
+use crate::component::{BreadcrumbsMode, Component, Frame, Size, Viewport, is_empty, push_clipped};
 use crate::gutter::Gutter;
 use crate::hit::{Bar, HBar, Hit, clamp_into, contains};
 use crate::inlay_map::{InlayMap, NO_INLAYS};
@@ -25,13 +27,14 @@ const GAPS: Gaps = Gaps {
     horizontal: 0,
 };
 
-/// The frame lines a pane's gutter, text and status line pushed.
-type PaneLines = (Range<usize>, Range<usize>, Range<usize>);
+/// The frame lines a pane's gutter, text, status line and breadcrumbs
+/// pushed.
+type PaneLines = (Range<usize>, Range<usize>, Range<usize>, Range<usize>);
 
-/// Every view of the editor's layout in its own pane: the gutter left of
-/// the view's text, a scrollbar over the text's right edge and one over
-/// its bottom for lines wider than it, the status line below, a
-/// separator line between side-by-side panes.
+/// Every view of the editor's layout in its own pane: the breadcrumbs
+/// on top, the gutter left of the view's text, a scrollbar over the
+/// text's right edge and one over its bottom for lines wider than it,
+/// the status line below, a separator line between side-by-side panes.
 #[derive(Debug, Default)]
 pub struct Panes {
     /// The frame lines each pane pushed last.
@@ -42,6 +45,10 @@ pub struct Panes {
     /// Each pane's rows as the last `lines` built them, for the rest of
     /// its frame.
     screens: RefCell<Vec<Kept>>,
+    /// Each pane's breadcrumbs as last drawn: the row and its parts.
+    crumbs: RefCell<Vec<(Rect, Spans, ViewId)>>,
+    /// The part of the breadcrumbs under the pointer.
+    hovered: Cell<Option<(ViewId, BreadcrumbPart)>>,
 }
 
 /// A pane's rows with what they were built from.
@@ -324,6 +331,8 @@ struct Pane {
     view: ViewId,
     focused: bool,
     area: Rect,
+    /// Empty without breadcrumbs.
+    header: Rect,
     gutter: Rect,
     text: Rect,
     status: Rect,
@@ -340,6 +349,10 @@ impl Pane {
 
     const fn status_bar(&self) -> StatusBar {
         StatusBar::new(self.view)
+    }
+
+    const fn header(&self) -> Header {
+        Header::new(self.view, self.focused)
     }
 }
 
@@ -456,12 +469,18 @@ impl Panes {
 
     /// The panes in layout order over `area` floored to whole pixels; a
     /// pane shorter than its status line is all status line, one
-    /// narrower than its gutter all gutter.
+    /// narrower than its gutter all gutter. The breadcrumbs take the top
+    /// of a pane with room for them, a text row and the status line.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn panes(editor: &Editor, area: Rect, frame: &Frame<'_>) -> Vec<Pane> {
         let whole = |value: f32| value.max(0.0).floor() as u32;
         let fill = Area::new(0, 0, whole(area.width), whole(area.height));
         let status = StatusBar::height(frame.line_height);
+        let header = if frame.options.breadcrumbs == BreadcrumbsMode::Off {
+            0.0
+        } else {
+            Header::height(frame.line_height)
+        };
         editor
             .layout()
             .areas(fill, GAPS)
@@ -469,14 +488,21 @@ impl Panes {
             .map(|(view, part)| {
                 let area = rect(area, part);
                 let status_height = status.min(area.height);
-                let text_height = area.height - status_height;
+                let header_height = if header + frame.line_height + status_height <= area.height {
+                    header
+                } else {
+                    0.0
+                };
+                let top = area.y + header_height;
+                let text_height = area.height - status_height - header_height;
                 let gutter = Gutter::width_for(editor, view, frame).min(area.width);
                 Pane {
                     view,
                     focused: editor.focused_on() == Focus::View(view),
                     area,
-                    gutter: Rect::new(area.x, area.y, gutter, text_height),
-                    text: Rect::new(area.x + gutter, area.y, area.width - gutter, text_height),
+                    header: Rect::new(area.x, area.y, area.width, header_height),
+                    gutter: Rect::new(area.x, top, gutter, text_height),
+                    text: Rect::new(area.x + gutter, top, area.width - gutter, text_height),
                     status: Rect::new(area.x, area.y + text_height, area.width, status_height),
                 }
             })
@@ -602,7 +628,16 @@ impl Component for Panes {
             }
             let status = lines.len();
             pane.status_bar().lines(editor, pane.status, frame, lines);
-            ranges.push((start..text, text..status, status..lines.len()));
+            let header = lines.len();
+            if !is_empty(pane.header) {
+                pane.header().lines(editor, frame, lines);
+            }
+            ranges.push((
+                start..text,
+                text..status,
+                status..header,
+                header..lines.len(),
+            ));
         }
     }
 
@@ -625,7 +660,7 @@ impl Component for Panes {
         let mut drawn = self.drawn.borrow_mut();
         drawn.clear();
         drawn.extend(panes.iter().zip(ranges.iter()).zip(&screens).filter_map(
-            |((pane, (_, text, _)), screen)| {
+            |((pane, (_, text, _, _)), screen)| {
                 let screen = screen.as_deref()?;
                 let shaped = shaped.part(text.clone());
                 let measured = pane
@@ -639,9 +674,26 @@ impl Component for Panes {
             .filter_map(|drawn| Some((drawn.view, drawn.h_thumb?.rect)))
             .collect();
         drop(drawn);
-        for ((pane, (gutter, text, status)), screen) in
+        let mut crumbs = self.crumbs.borrow_mut();
+        crumbs.clear();
+        let hovered = self.hovered.get();
+        for ((pane, (gutter, text, status, header)), screen) in
             panes.iter().zip(ranges.iter()).zip(&screens)
         {
+            if !is_empty(pane.header) {
+                let hovered = hovered
+                    .filter(|&(view, _)| view == pane.view)
+                    .map(|(_, part)| part);
+                let spans = pane.header().render(
+                    editor,
+                    pane.header,
+                    frame,
+                    &shaped.part(header.clone()),
+                    hovered,
+                    layer,
+                );
+                crumbs.push((pane.header, spans, pane.view));
+            }
             if let Some(screen) = screen {
                 pane.gutter().render_in(
                     editor,
@@ -689,9 +741,31 @@ impl Component for Panes {
         if !contains(area, point) {
             return None;
         }
+        if let Some((_, spans, view)) = self
+            .crumbs
+            .borrow()
+            .iter()
+            .find(|(row, _, _)| contains(*row, point))
+        {
+            let part = spans
+                .iter()
+                .find(|(left, right, _)| *left <= point.0 && point.0 < *right);
+            return Some(part.map_or(Hit::None, |&(_, _, part)| Hit::Breadcrumb {
+                view: *view,
+                part,
+            }));
+        }
         let drawn = self.drawn.borrow();
         let pane = drawn.iter().find(|drawn| contains(drawn.area, point));
         Some(pane.map_or(Hit::None, |pane| pane.hit(editor, text, point)))
+    }
+
+    fn hover(&self, hit: Hit) -> bool {
+        let hovered = match hit {
+            Hit::Breadcrumb { view, part } => Some((view, part)),
+            _ => None,
+        };
+        self.hovered.replace(hovered) != hovered
     }
 
     fn text_at(
@@ -760,7 +834,7 @@ impl Component for Panes {
         out: &mut Vec<(ViewId, FollowX)>,
     ) {
         let ranges = self.ranges.borrow();
-        for (pane, (_, text, _)) in Self::panes(editor, area, frame).iter().zip(ranges.iter()) {
+        for (pane, (_, text, _, _)) in Self::panes(editor, area, frame).iter().zip(ranges.iter()) {
             let Some(screen) = self.screen(editor, pane, frame) else {
                 continue;
             };
@@ -787,7 +861,7 @@ impl Component for Panes {
             .iter()
             .zip(ranges.iter())
             .find(|(pane, _)| pane.focused)
-            .and_then(|(pane, (_, text, _))| {
+            .and_then(|(pane, (_, text, _, _))| {
                 let screen = self.screen(editor, pane, frame)?;
                 pane.editor().caret_in(
                     editor,

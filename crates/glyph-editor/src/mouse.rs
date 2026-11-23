@@ -298,7 +298,7 @@ pub(crate) fn top_within(layout: &ViewRows<'_>, before: Top, top: Top, height: u
 impl Editor {
     /// Whether clicks and drags on views and tabs are refused: a prompt
     /// or picker has the input, or a system paste is awaited.
-    fn pointer_refused(&self) -> bool {
+    pub(crate) fn pointer_refused(&self) -> bool {
         self.prompt().is_some() || self.picker().is_some() || self.waiting_paste().is_some()
     }
 

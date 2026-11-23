@@ -330,7 +330,11 @@ owns no sockets and depends on no Glyph crate; `serde` and
   started yet` / `the language server has no document symbols`, so
   the outline falls back to the tree. `Request::SyntaxSymbols` is a
   worker job (`glyph_syntax::symbols`), answered with
-  `Editor::syntax_symbols_result`.
+  `Editor::syntax_symbols_result`. Since change
+  [140](../plans/changes/140-breadcrumbs.md) the documents' symbol
+  caches for the breadcrumbs ask through the same two requests;
+  `Editor` routes an answer by its `seq` to the document that asked,
+  else to the outline ([editing-model.md](editing-model.md#breadcrumbs)).
 - Workspace edits (rename, code actions, `applyEdit`): `documentChanges`
   over `changes`; a file operation refuses the edit (`file operations are
   not supported`). Each document's edits are checked on the UI thread:

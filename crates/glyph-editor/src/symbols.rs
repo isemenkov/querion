@@ -246,9 +246,18 @@ impl Outline {
         text: RopeSlice<'_>,
         version: u64,
     ) {
-        let mut symbols = Vec::new();
-        let mut tree = Vec::new();
-        flatten(nodes, None, 0, text, &mut symbols, &mut tree);
+        let (symbols, tree) = flattened(nodes, text);
+        self.set_flat(symbols, tree, source, version);
+    }
+
+    /// As `set_symbols`, the symbols flattened already.
+    pub(crate) fn set_flat(
+        &mut self,
+        symbols: Vec<Symbol>,
+        tree: Vec<Node>,
+        source: SymbolSource,
+        version: u64,
+    ) {
         self.symbols = symbols;
         self.tree.set_nodes(tree);
         self.source = Some(source);
@@ -297,13 +306,7 @@ impl Outline {
     /// starting before it; `None` before the first.
     pub(crate) fn at(&self, pos: usize) -> Option<usize> {
         let depth = |n: usize| self.tree.node(n).map_or(0, |node| node.depth);
-        let holding = (0..self.symbols.len())
-            .filter(|&n| {
-                let (start, end) = self.symbols[n].range;
-                start <= pos && pos < end.max(start + 1)
-            })
-            .max_by_key(|&n| depth(n));
-        holding.or_else(|| {
+        innermost(&self.symbols, depth, pos, |_| true).or_else(|| {
             (0..self.symbols.len())
                 .rev()
                 .find(|&n| self.symbols[n].range.0 <= pos)
@@ -464,6 +467,32 @@ impl Folds for Outline {
     }
 }
 
+/// The symbols of `nodes` in document order, each with its place in
+/// the tree; `text` is the text they are in.
+pub(crate) fn flattened(nodes: Vec<SymbolNode>, text: RopeSlice<'_>) -> (Vec<Symbol>, Vec<Node>) {
+    let mut symbols = Vec::new();
+    let mut tree = Vec::new();
+    flatten(nodes, None, 0, text, &mut symbols, &mut tree);
+    (symbols, tree)
+}
+
+/// The innermost of the symbols `keep` lets through whose range holds
+/// `pos`, the start inside and the end outside; an empty range holds its
+/// start. `depth` gives each symbol's depth in the tree.
+pub(crate) fn innermost(
+    symbols: &[Symbol],
+    depth: impl Fn(usize) -> usize,
+    pos: usize,
+    keep: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    (0..symbols.len())
+        .filter(|&n| {
+            let (start, end) = symbols[n].range;
+            start <= pos && pos < end.max(start + 1) && keep(n)
+        })
+        .max_by_key(|&n| depth(n))
+}
+
 fn flatten(
     nodes: Vec<SymbolNode>,
     parent: Option<usize>,
@@ -610,8 +639,10 @@ pub(crate) struct SymbolState {
 impl Editor {
     /// Opens the outline of the focused document and asks for its
     /// symbols: of its language server when it lists them, else of its
-    /// tree. `select` is the name path to select once they land, else the
-    /// innermost symbol holding the cursor.
+    /// tree. Symbols the document keeps for the breadcrumbs fill it at
+    /// once when they are of its text and from that source. `select` is
+    /// the name path to select once they land, else the innermost symbol
+    /// holding the cursor.
     pub(crate) fn open_outline(&mut self, select: Option<Vec<String>>, query: &str, cursor: usize) {
         if self.window.mode == Mode::Insert {
             return;
@@ -643,6 +674,18 @@ impl Editor {
             open.set_query(query, cursor);
         }
         self.pickers.symbols.select = select;
+        let source = if lsp {
+            SymbolSource::Lsp
+        } else {
+            SymbolSource::Syntax
+        };
+        let doc = self.focused_document();
+        let version = doc.version;
+        if let Some((symbols, tree)) = doc.symbols.fresh(source, version) {
+            self.pickers.symbols.outline = None;
+            self.fill_outline(picker, document, (symbols, tree), source, version);
+            return;
+        }
         self.ask_outline(picker, document, lsp);
     }
 
@@ -764,29 +807,55 @@ impl Editor {
         self.take_symbols(ask, nodes)
     }
 
+    /// An answer for the outline, kept for the breadcrumbs too unless
+    /// the server gave none and the tree may have some.
     fn take_symbols(&mut self, ask: OutlineAsk, nodes: Vec<SymbolNode>) -> bool {
         if self.open_outline_id(ask.picker).is_none() {
             return false;
         }
         let Some(doc) = self
             .documents
-            .get(&ask.document)
+            .get_mut(&ask.document)
             .filter(|doc| doc.version == ask.version)
         else {
             return false;
         };
-        let text = doc.rope.clone();
+        let flat = flattened(nodes, doc.rope.slice(..));
+        let unsure = flat.0.is_empty() && ask.source == SymbolSource::Lsp && doc.syntax.is_some();
+        if !unsure {
+            doc.symbols
+                .store(flat.0.clone(), flat.1.clone(), ask.source, ask.version);
+        }
+        self.fill_outline(ask.picker, ask.document, flat, ask.source, ask.version);
+        true
+    }
+
+    /// Shows `flat`, the symbols of `document` at `version`, in the
+    /// outline `picker`, selecting the name path asked for or the
+    /// symbol at the cursor.
+    fn fill_outline(
+        &mut self,
+        picker: PickerId,
+        document: DocumentId,
+        (symbols, tree): (Vec<Symbol>, Vec<Node>),
+        source: SymbolSource,
+        version: u64,
+    ) {
+        if self.open_outline_id(picker).is_none() {
+            return;
+        }
+        let Some(doc) = self.documents.get(&document) else {
+            return;
+        };
+        let text = doc.rope.slice(..);
         let select = self.pickers.symbols.select.take();
-        let cursor = (self.focused_view().document == ask.document).then(|| {
-            crate::cursor::cursor_position(
-                text.slice(..),
-                self.focused_view().selection().primary(),
-            )
+        let cursor = (self.focused_view().document == document).then(|| {
+            crate::cursor::cursor_position(text, self.focused_view().selection().primary())
         });
-        let empty = nodes.is_empty();
+        let empty = symbols.is_empty();
         if let Some(open) = &mut self.window.picker {
             open.change_outline(|outline| {
-                outline.set_symbols(nodes, ask.source, text.slice(..), ask.version);
+                outline.set_flat(symbols, tree, source, version);
                 let found = select
                     .and_then(|path| outline.find(&path))
                     .or_else(|| cursor.and_then(|pos| outline.at(pos)));
@@ -800,7 +869,6 @@ impl Editor {
         if empty {
             self.set_message("no symbols found");
         }
-        true
     }
 
     /// Asks for the open outline's symbols again when its document
@@ -1037,7 +1105,7 @@ impl Editor {
 }
 
 /// A Tree-sitter symbol in chars of `text`, the text its bytes are in.
-fn node_of(symbol: SyntaxSymbol, text: RopeSlice<'_>) -> SymbolNode {
+pub(crate) fn node_of(symbol: SyntaxSymbol, text: RopeSlice<'_>) -> SymbolNode {
     let len = text.len_bytes();
     let chars = |bytes: std::ops::Range<usize>| {
         (

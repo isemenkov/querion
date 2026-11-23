@@ -1208,6 +1208,7 @@ fn the_cursor_at_the_end_draws_after_cursors_above_the_screen() {
 const RELATIVE: Options = Options {
     line_numbers: LineNumbers::Relative,
     tab_bar: TabBarMode::Multiple,
+    breadcrumbs: glyph_ui::BreadcrumbsMode::Off,
     picker_hints: true,
     icons: false,
 };
@@ -2717,4 +2718,209 @@ fn colors_show_swatches_before_them() {
         .collect::<Vec<_>>();
     assert_eq!(swatches, [0, 8, 25, served]);
     assert_snapshot!(case.snapshot(false));
+}
+
+mod breadcrumbs {
+    use std::path::PathBuf;
+
+    use glyph_core::Selection;
+    use glyph_editor::{Axis, BreadcrumbPart, ViewId};
+    use glyph_render::Rect;
+    use glyph_ui::{BreadcrumbsMode, Hit, Theme};
+    use insta::assert_snapshot;
+
+    use super::common::Case;
+
+    const CODE: &str =
+        "mod outer {\n    struct Point {\n        x: f32,\n    }\n    fn length() {}\n}\n";
+    const PATH: &str = "/w/src/ui/shapes.rs";
+
+    /// `CODE` at `PATH` under the project root `/w`, the cursor on `x`,
+    /// drawn with breadcrumbs in `mode`.
+    fn case(mode: BreadcrumbsMode, size: (f32, f32)) -> Case {
+        let mut case = Case::sized(CODE, Some(PATH), size);
+        case.editor
+            .set_directories(PathBuf::from("/w"), PathBuf::from("/w"));
+        let x = CODE.find("x: f32").unwrap_or_else(|| panic!("no x"));
+        let view = case.editor.focused();
+        case.editor
+            .set_selection(view, Selection::point(x))
+            .unwrap_or_else(|err| panic!("{err}"));
+        case.breadcrumbs(mode)
+    }
+
+    /// What a click at each x along the header row of `view` hits, each
+    /// part once, left to right.
+    fn parts(case: &mut Case, view: ViewId) -> Vec<BreadcrumbPart> {
+        case.scene(true);
+        let area = case.text_area(view);
+        let y = area.y - 10.0;
+        let mut found = Vec::new();
+        let mut x = 0.0;
+        while x < 640.0 {
+            if let Hit::Breadcrumb { view: at, part } = case.hit((x, y))
+                && at == view
+                && found.last() != Some(&part)
+            {
+                found.push(part);
+            }
+            x += 1.0;
+        }
+        found
+    }
+
+    fn rows(case: &mut Case) -> usize {
+        let (viewports, _) = case.viewports();
+        viewports[0].rows
+    }
+
+    #[test]
+    fn the_header_shows_directories_file_and_symbols() {
+        let mut case = case(BreadcrumbsMode::Full, (480.0, 160.0));
+        assert_snapshot!(case.snapshot(true));
+    }
+
+    #[test]
+    fn every_mode_shows_its_parts() {
+        use BreadcrumbPart::{Dir, File, Symbol};
+        for (mode, expected) in [
+            (
+                BreadcrumbsMode::Full,
+                vec![Dir(0), Dir(1), File, Symbol(0), Symbol(1), Symbol(2)],
+            ),
+            (
+                BreadcrumbsMode::File,
+                vec![File, Symbol(0), Symbol(1), Symbol(2)],
+            ),
+            (
+                BreadcrumbsMode::Symbols,
+                vec![Symbol(0), Symbol(1), Symbol(2)],
+            ),
+            (BreadcrumbsMode::Off, vec![]),
+        ] {
+            let mut case = case(mode, (640.0, 200.0));
+            let view = case.editor.focused();
+            assert_eq!(parts(&mut case, view), expected, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn the_header_takes_one_row_whatever_the_cursor_is_in() {
+        let mut off = case(BreadcrumbsMode::Off, (640.0, 200.0));
+        let mut full = case(BreadcrumbsMode::Full, (640.0, 200.0));
+        assert_eq!(rows(&mut full) + 1, rows(&mut off));
+        let view = full.editor.focused();
+        full.editor
+            .set_selection(view, Selection::point(CODE.len()))
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(
+            full.editor.breadcrumbs(view).map(|b| b.symbols.len()),
+            Some(0)
+        );
+        assert_eq!(rows(&mut full) + 1, rows(&mut off));
+        full.scene(true);
+        let area = full.text_area(view);
+        full.editor
+            .set_selection(view, Selection::point(CODE.find("x:").unwrap_or_default()))
+            .unwrap_or_else(|err| panic!("{err}"));
+        full.scene(true);
+        assert_eq!(full.text_area(view), area);
+    }
+
+    #[test]
+    fn a_short_pane_drops_the_header_before_the_status_line() {
+        let mut short = case(BreadcrumbsMode::Full, (640.0, 60.0));
+        let mut off = case(BreadcrumbsMode::Off, (640.0, 60.0));
+        assert_eq!(rows(&mut short), rows(&mut off));
+        let view = short.editor.focused();
+        assert_eq!(parts(&mut short, view), []);
+    }
+
+    #[test]
+    fn a_narrow_pane_hides_outer_parts_behind_their_innermost() {
+        let mut case = case(BreadcrumbsMode::Full, (640.0, 200.0));
+        for _ in 0..2 {
+            case.editor
+                .split_view(Axis::Vertical)
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+        case.resize();
+        let view = case.editor.focused();
+        let shown = parts(&mut case, view);
+        assert!(shown.contains(&BreadcrumbPart::Symbol(2)), "{shown:?}");
+        assert!(!shown.contains(&BreadcrumbPart::Dir(0)), "{shown:?}");
+        assert_eq!(shown.first(), Some(&BreadcrumbPart::Dir(1)), "{shown:?}");
+    }
+
+    #[test]
+    fn every_view_shows_its_own_cursor_and_only_the_focused_is_bright() {
+        let mut case = case(BreadcrumbsMode::Symbols, (640.0, 200.0));
+        let first = case.editor.focused();
+        case.editor
+            .split_view(Axis::Vertical)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let second = case.editor.focused();
+        let length = CODE.find("length").unwrap_or_else(|| panic!("no fn"));
+        case.editor
+            .set_selection(second, Selection::point(length))
+            .unwrap_or_else(|err| panic!("{err}"));
+        case.resize();
+        assert_eq!(parts(&mut case, first).len(), 3);
+        assert_eq!(parts(&mut case, second).len(), 2);
+        let scene = case.scene(true);
+        let theme = Theme::default();
+        let header = |view: ViewId| {
+            let area = case.text_area(view);
+            Rect::new(area.x - 80.0, area.y - 24.0, area.width + 80.0, 24.0)
+        };
+        let colors = |rect: Rect| {
+            scene
+                .layers
+                .iter()
+                .flat_map(|layer| &layer.text)
+                .filter(|run| {
+                    run.clip.y >= rect.y
+                        && run.clip.y + run.clip.height <= rect.y + rect.height + 0.5
+                })
+                .filter(|run| run.clip.x >= rect.x.max(0.0) && run.clip.x < rect.x + rect.width)
+                .map(|run| run.color)
+                .collect::<Vec<_>>()
+        };
+        let unfocused = colors(header(first));
+        assert_ne!(unfocused.len(), 0);
+        assert!(
+            unfocused
+                .iter()
+                .all(|&color| color == theme.status_inactive_foreground)
+        );
+        assert!(colors(header(second)).contains(&theme.foreground));
+    }
+
+    #[test]
+    fn the_hovered_part_is_drawn_on_the_current_line_color() {
+        let mut case = case(BreadcrumbsMode::Full, (640.0, 200.0));
+        let view = case.editor.focused();
+        let theme = Theme::default();
+        let lit = |case: &mut Case| {
+            let scene = case.scene(true);
+            scene
+                .layers
+                .iter()
+                .flat_map(|layer| &layer.under)
+                .any(|quad| {
+                    quad.color == theme.current_line && quad.rect.y < case.text_area(view).y
+                })
+        };
+        assert!(!lit(&mut case));
+        let file = Hit::Breadcrumb {
+            view,
+            part: BreadcrumbPart::File,
+        };
+        assert!(case.hover(file));
+        assert!(!case.hover(file));
+        assert!(lit(&mut case));
+        assert!(case.hover(Hit::None));
+        assert!(!lit(&mut case));
+        assert!(!case.hover(Hit::None));
+    }
 }

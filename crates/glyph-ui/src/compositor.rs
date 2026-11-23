@@ -271,6 +271,15 @@ impl Compositor {
             .unwrap_or(Hit::None)
     }
 
+    /// The pointer is over `hit`, `Hit::None` once it left the window;
+    /// true when the next frame draws something else for it.
+    #[must_use]
+    pub fn hover(&self, hit: Hit) -> bool {
+        self.components
+            .iter()
+            .fold(false, |changed, component| component.hover(hit) | changed)
+    }
+
     /// The char offset in `view`'s text nearest `point` moved inside its
     /// text area, as the last frame drew it; `None` when that frame no
     /// longer matches the view's text or top line.

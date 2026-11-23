@@ -1,5 +1,6 @@
 mod common;
 
+mod breadcrumbs;
 mod code_blocks;
 mod colors;
 mod commands;
