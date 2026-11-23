@@ -36,6 +36,13 @@ impl SearchKind {
             Self::Remove => "remove: ",
         }
     }
+
+    /// Whether it selects one match, `/` and `?`, rather than working on
+    /// every match.
+    #[must_use]
+    pub const fn picks_one(self) -> bool {
+        matches!(self, Self::Forward | Self::Backward)
+    }
 }
 
 /// What the tag prompt of a surround command does with the tag typed.

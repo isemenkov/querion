@@ -228,6 +228,8 @@ pub struct Editor {
     pub(crate) jump_labels: Vec<char>,
     /// The pair the last label jump was given, for `g w ret`.
     pub(crate) last_label_pair: Option<(char, char)>,
+    /// Whether `/` and `?` label the visible matches while typed.
+    pub(crate) search_labels: bool,
     /// The motion `repeat_last_motion` runs again, with what it was run
     /// with.
     pub(crate) last_motion: Option<(&'static str, Invocation)>,
@@ -336,6 +338,7 @@ impl Editor {
             last_motion: None,
             jump_labels: glyph_config::JUMP_LABELS_DEFAULT.chars().collect(),
             last_label_pair: None,
+            search_labels: false,
             experiments: Experiments::default(),
             inline_diagnostics: InlineDiagnostics::default(),
             inline_shown: true,
@@ -1554,6 +1557,7 @@ impl Editor {
     /// Puts the selection and top line the pattern prompt found back, if
     /// the text and the mode did not change since.
     pub(crate) fn end_preview(&mut self) {
+        self.drop_search_labels();
         let Some(preview) = self.window.preview.take() else {
             return;
         };
@@ -1569,9 +1573,11 @@ impl Editor {
     }
 
     /// Shows in the focused view what the pattern typed so far would
-    /// select; an invalid pattern leaves it as it is. Only documents with
-    /// whole-file features.
+    /// select, and for `/` and `?` labels the other visible matches when
+    /// `search-labels` is on; an invalid pattern leaves the selection as
+    /// it is and shows no labels. Only documents with whole-file features.
     fn preview_search(&mut self, kind: SearchKind) {
+        self.drop_search_labels();
         let (Some(preview), Some(prompt)) = (&self.window.preview, &self.window.prompt) else {
             return;
         };
@@ -1584,12 +1590,16 @@ impl Editor {
             return;
         }
         let input = prompt.input().to_owned();
+        let mut labeled = None;
         let selection = if input.is_empty() {
             preview.selection.clone()
         } else {
             let Ok(query) = self.query(&input) else {
                 return;
             };
+            if kind.picks_one() {
+                labeled = Some(query.clone());
+            }
             let Some(preview) = &self.window.preview else {
                 return;
             };
@@ -1621,6 +1631,49 @@ impl Editor {
         if !back {
             self.scroll_to_cursor(id);
         }
+        if let Some(query) = labeled
+            && let Some(preview) = &self.window.preview
+        {
+            let from = preview.selection.primary();
+            let picked = (!back)
+                .then(|| self.views.get(&id).map(|view| view.selection.primary()))
+                .flatten();
+            self.label_search(id, &query, from, picked);
+        }
+    }
+
+    /// Accepts the pattern prompt's `line` as `ret` does, but selecting
+    /// `target`, a labeled match: the only range, or in select mode one
+    /// more, the primary.
+    fn accept_search_label(
+        &mut self,
+        line: &str,
+        target: Range,
+        now: Instant,
+    ) -> Result<(), EditorError> {
+        self.window.prompt = None;
+        prompt::remember(&mut self.search_history, line);
+        self.end_preview();
+        self.set_search_pattern(line);
+        let result = jump::jumping(&mut Context::new(self, None, Invocation::new(now)), |ctx| {
+            let selection =
+                search::select_match(ctx.text().slice(..), ctx.selection(), target, ctx.mode());
+            ctx.set_selection(selection)
+        });
+        self.after_command(result)
+    }
+
+    /// The match a key typed into a `/` or `?` prompt names as a label.
+    fn search_label_of(&self, press: &KeyPress) -> Option<Range> {
+        if has_command_modifier(press.key) {
+            return None;
+        }
+        let mut chars = printable(press.text.as_deref())?.chars();
+        let c = chars.next()?;
+        if chars.next().is_some() {
+            return None;
+        }
+        self.search_label_target(c)
     }
 
     /// Runs the pattern accepted with `ret` from the selection the prompt
@@ -2709,6 +2762,14 @@ impl Editor {
     fn line_edit(&mut self, press: &KeyPress, now: Instant) -> Result<(), EditorError> {
         if let Some(result) = self.prompt_key(press.key, now) {
             return result;
+        }
+        if let Some(target) = self.search_label_of(press) {
+            let line = self
+                .window
+                .prompt
+                .as_ref()
+                .map_or_default(|prompt| prompt.input().to_owned());
+            return self.accept_search_label(&line, target, now);
         }
         if !has_command_modifier(press.key)
             && let Some(text) = printable(press.text.as_deref())

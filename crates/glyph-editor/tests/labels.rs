@@ -514,3 +514,174 @@ fn node_labels_need_a_tree() {
     );
     assert_eq!(labels(&editor), []);
 }
+
+fn search_editor(mode: Mode, marked: &str) -> Editor {
+    let mut editor = editor(mode, marked);
+    editor.set_search_labels(true);
+    editor
+}
+
+fn search_labels(editor: &Editor) -> Vec<(usize, Option<char>)> {
+    labels(editor)
+        .into_iter()
+        .map(|(range, label, _)| (range.from(), label))
+        .collect()
+}
+
+fn typed(editor: &Editor) -> Option<String> {
+    editor.prompt().map(|prompt| prompt.input().to_owned())
+}
+
+const MATCHES: &str = "#[x|]# ab ac ab ad\nab";
+
+#[test]
+fn search_labels_are_off_by_default() {
+    let mut editor = editor(Mode::Normal, MATCHES);
+    assert!(!editor.search_labels());
+    keys(&mut editor, "/ a s f");
+    assert_eq!(typed(&editor).as_deref(), Some("asf"));
+    assert_eq!(labels(&editor), []);
+}
+
+#[test]
+fn search_labels_skip_the_chars_after_the_visible_matches() {
+    let mut editor = search_editor(Mode::Normal, MATCHES);
+    keys(&mut editor, "/ a");
+    assert_eq!(state(&editor), "x #[a|]#b ac ab ad\nab");
+    assert_eq!(
+        search_labels(&editor),
+        [
+            (5, Some('s')),
+            (8, Some('f')),
+            (11, Some('n')),
+            (14, Some('j'))
+        ]
+    );
+    keys(&mut editor, "b");
+    assert_eq!(typed(&editor).as_deref(), Some("ab"));
+    assert_eq!(search_labels(&editor), [(8, Some('s')), (14, Some('f'))]);
+}
+
+#[test]
+fn search_labels_skip_both_cases_only_while_the_pattern_ignores_case() {
+    let mut editor = search_editor(Mode::Normal, "#[x|]# Ab Ab Ab");
+    editor.set_jump_labels(vec!['b', 'B', 's']);
+    keys(&mut editor, "/ a");
+    assert_eq!(search_labels(&editor), [(5, Some('s')), (8, None)]);
+    keys(&mut editor, "backspace");
+    let press = glyph_editor::KeyPress {
+        key: glyph_config::Key::new(
+            glyph_config::KeyCode::Char('A'),
+            glyph_config::Modifiers::SHIFT,
+        ),
+        fallback: None,
+        text: Some("A".to_owned()),
+    };
+    assert_eq!(editor.key(&press, Instant::now()), Ok(()));
+    assert_eq!(typed(&editor).as_deref(), Some("A"));
+    assert_eq!(search_labels(&editor), [(5, Some('B')), (8, Some('s'))]);
+}
+
+#[test]
+fn more_matches_than_labels_label_the_nearest() {
+    let mut editor = search_editor(Mode::Normal, "#[x|]# a1 a2 a3 a4");
+    editor.set_jump_labels(vec!['s', 'f']);
+    keys(&mut editor, "/ a");
+    assert_eq!(
+        search_labels(&editor),
+        [(5, Some('s')), (8, Some('f')), (11, None)]
+    );
+}
+
+#[test]
+fn a_search_label_accepts_at_its_match() {
+    let mut editor = search_editor(Mode::Normal, MATCHES);
+    keys(&mut editor, "/ a f");
+    assert_eq!(editor.prompt(), None);
+    assert_eq!(state(&editor), "x ab ac #[a|]#b ad\nab");
+    assert_eq!(labels(&editor), []);
+    assert_eq!(register(&editor, '/').as_deref(), Some("a"));
+    assert_eq!(editor.search_history().collect::<Vec<_>>(), ["a"]);
+    keys(&mut editor, "n");
+    assert_eq!(state(&editor), "x ab ac ab #[a|]#d\nab");
+}
+
+#[test]
+fn a_search_label_pushes_a_jump() {
+    let mut editor = search_editor(Mode::Normal, "#[x|]#\nab\nab\nab");
+    keys(&mut editor, "/ a");
+    assert_eq!(search_labels(&editor), [(5, Some('s')), (8, Some('f'))]);
+    keys(&mut editor, "f");
+    assert_eq!(state(&editor), "x\nab\nab\n#[a|]#b");
+    keys(&mut editor, "C-o");
+    assert_eq!(state(&editor), "#[x|]#\nab\nab\nab");
+}
+
+#[test]
+fn a_search_label_in_select_mode_adds_the_match() {
+    let mut editor = search_editor(Mode::Select, MATCHES);
+    keys(&mut editor, "/ a f");
+    assert_eq!(state(&editor), "#(x|)# ab ac #[a|]#b ad\nab");
+}
+
+#[test]
+fn rsearch_labels_the_matches_before() {
+    let mut editor = search_editor(Mode::Normal, "ab ab ab #[x|]#");
+    keys(&mut editor, "? a");
+    assert_eq!(state(&editor), "ab ab #[a|]#b x");
+    assert_eq!(search_labels(&editor), [(3, Some('s')), (0, Some('f'))]);
+    keys(&mut editor, "f");
+    assert_eq!(state(&editor), "#[a|]#b ab ab x");
+    assert_eq!(register(&editor, '/').as_deref(), Some("a"));
+}
+
+#[test]
+fn no_search_labels_without_a_valid_pattern() {
+    let mut editor = search_editor(Mode::Normal, MATCHES);
+    keys(&mut editor, "/");
+    assert_eq!(labels(&editor), []);
+    keys(&mut editor, "a (");
+    assert_eq!(labels(&editor), []);
+    keys(&mut editor, "s");
+    assert_eq!(typed(&editor).as_deref(), Some("a(s"));
+}
+
+#[test]
+fn search_labels_go_with_the_prompt() {
+    let mut editor = search_editor(Mode::Normal, MATCHES);
+    keys(&mut editor, "/ a esc");
+    assert_eq!(state(&editor), MATCHES);
+    assert_eq!(labels(&editor), []);
+    keys(&mut editor, "/ a ret");
+    assert_eq!(state(&editor), "x #[a|]#b ac ab ad\nab");
+    assert_eq!(labels(&editor), []);
+}
+
+#[test]
+fn prompts_on_every_match_show_no_search_labels() {
+    for prompt in ["s", "S", "K", "A-K"] {
+        let mut editor = search_editor(Mode::Normal, "#[x ab ac ab|]#");
+        keys(&mut editor, &format!("{prompt} a"));
+        assert_eq!(labels(&editor), [], "{prompt}");
+        keys(&mut editor, "s");
+        assert_eq!(typed(&editor).as_deref(), Some("as"), "{prompt}");
+    }
+}
+
+#[test]
+fn turning_search_labels_off_drops_them() {
+    let mut editor = search_editor(Mode::Normal, MATCHES);
+    keys(&mut editor, "/ a");
+    assert_ne!(labels(&editor), []);
+    editor.set_search_labels(false);
+    assert_eq!(labels(&editor), []);
+    keys(&mut editor, "s");
+    assert_eq!(typed(&editor).as_deref(), Some("as"));
+}
+
+fn register(editor: &Editor, name: char) -> Option<String> {
+    editor
+        .registers()
+        .get(name)
+        .map(|values| values.iter().map(ToString::to_string).collect())
+}

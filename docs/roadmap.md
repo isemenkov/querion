@@ -158,7 +158,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [127](plans/changes/127-page-and-screen-motions.md) | Page and screen motions: `C-f` `C-b` `C-d` `C-u`, `g t` `g c` `g b`, `g s`, repeat the last motion with `A-.` | done | 0.7.8 (untagged) |
 | [128](plans/changes/128-more-text-objects.md) | More text objects: indentation, any quote, subword, number, URL, HTML/XML tag, key and value | done | 0.7.10 (untagged) |
 | [129](plans/changes/129-syntax-node-labels.md) | Syntax node labels: `m n` labels every enclosing node, one key selects it | done | 0.11.20 (untagged) |
-| [130](plans/changes/130-search-labels.md) | Labels on `/` and `?` matches while typing, `search-labels` in `config.toml` (default off) | planned | next patch (untagged) |
+| [130](plans/changes/130-search-labels.md) | Labels on `/` and `?` matches while typing, `search-labels` in `config.toml` (default off) | done | 0.11.21 (untagged) |
 | [131](plans/changes/131-move-text.md) | Move text: `A-j` `A-k` move lines (reindented), `A-h` `A-l` move a selection or indent, a run undone in one step | planned | next patch (untagged) |
 | [132](plans/changes/132-code-blocks.md) | Code blocks: multi-line blocks tinted by nesting depth from a `blocks.scm` query (indentation without one), a rule on the cursor's block, `code-blocks` in `config.toml`, `toggle_code_blocks` on `space i` | done | 0.7.6 (untagged) |
 | [133](plans/changes/133-buffer-words.md) | Buffer-word completion: words from open documents after the server's items, completion without a server, menu sources, `word-completion` in `config.toml` (default on) | done | 0.11.11 (untagged) |

@@ -362,21 +362,32 @@ pub(crate) fn outcome(
             break;
         };
         wrapped |= found.wrapped;
-        let range = commands::fit(text, found.range, mode);
-        current = match mode {
-            Mode::Select => {
-                let mut ranges = current.ranges().to_vec();
-                ranges.push(range);
-                let primary = ranges.len() - 1;
-                Selection::new(ranges, primary).unwrap_or_else(|_| current.clone())
-            }
-            Mode::Normal | Mode::Insert => Selection::single(range.anchor, range.head),
-        };
+        current = select_match(text, &current, found.range, mode);
     }
     Ok(Outcome::Selected {
         selection: current,
         wrapped,
     })
+}
+
+/// `selection` after a search picks the match `range`: the only range,
+/// or in select mode one more, the primary.
+pub(crate) fn select_match(
+    text: RopeSlice<'_>,
+    selection: &Selection,
+    range: Range,
+    mode: Mode,
+) -> Selection {
+    let range = commands::fit(text, range, mode);
+    match mode {
+        Mode::Select => {
+            let mut ranges = selection.ranges().to_vec();
+            ranges.push(range);
+            let primary = ranges.len() - 1;
+            Selection::new(ranges, primary).unwrap_or_else(|_| selection.clone())
+        }
+        Mode::Normal | Mode::Insert => Selection::single(range.anchor, range.head),
+    }
 }
 
 fn regex_selection(

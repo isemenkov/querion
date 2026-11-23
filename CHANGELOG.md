@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.21] - 2026-11-23 (untagged)
+
+### Added
+
+- Search labels: with `search-labels = true` in `config.toml` (off by
+  default), `/` and `?` label the visible matches while the pattern is
+  typed, and typing a label accepts the search at that match. Labels
+  skip the characters that follow a visible match, so those keep
+  extending the pattern.
+
 ## [0.11.20] - 2026-11-23 (untagged)
 
 ### Added

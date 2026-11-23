@@ -1,14 +1,17 @@
 //! Label jumps: two typed characters find their pairs in the visible
 //! rows, each pair gets a label, typing a label goes there. Node labels:
 //! each syntax node around the primary range gets a label, typing it
-//! selects that node. The targets, their order and the labels are shared
-//! by every command that labels places on screen.
+//! selects that node. Search labels: while `/` or `?` is typed, each
+//! visible match gets a label, typing it accepts the search there. The
+//! targets, their order and the labels are shared by every command that
+//! labels places on screen.
 
 use std::collections::{BTreeMap, VecDeque};
 
 use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_core::grapheme::next_grapheme_boundary;
 use glyph_core::position::line_content_len;
+use glyph_core::search::{self as core_search, Query};
 use glyph_core::{Range, RopeSlice, Selection};
 
 use crate::command::{Command, Context, Scope};
@@ -21,6 +24,7 @@ use crate::input::{KeyPress, char_argument, register_prefix};
 use crate::jump::{Spot, Where};
 use crate::keymap::Lookup;
 use crate::mode::Mode;
+use crate::prompt::PromptKind;
 use crate::rows::{Top, ViewRow, ViewRows};
 use crate::view::{View, ViewId};
 use crate::wrap::{self, Measure};
@@ -145,6 +149,26 @@ pub fn assign(
     labels: &[char],
     safe: &[char],
 ) -> Assigned {
+    by_distance(&mut targets, origin);
+    let auto = targets.len().saturating_sub(1) <= safe.len();
+    let labels = if auto { safe } else { labels };
+    Assigned {
+        targets,
+        auto,
+        labels: labels.to_vec(),
+    }
+}
+
+/// `targets` ordered by distance from `origin`, each labeled from
+/// `labels` in that order while they last, with no auto-jump.
+fn nearest(mut targets: Vec<LabelTarget>, origin: LabelOrigin, labels: &[char]) -> Assigned {
+    by_distance(&mut targets, origin);
+    Assigned::in_order(targets, labels)
+}
+
+/// Those in `origin`'s view first, by screen rows, then by columns, then
+/// the other views'.
+fn by_distance(targets: &mut [LabelTarget], origin: LabelOrigin) {
     targets.sort_unstable_by_key(|target| {
         let other = target.view != origin.view;
         (
@@ -156,13 +180,6 @@ pub fn assign(
             target.column,
         )
     });
-    let auto = targets.len().saturating_sub(1) <= safe.len();
-    let labels = if auto { safe } else { labels };
-    Assigned {
-        targets,
-        auto,
-        labels: labels.to_vec(),
-    }
 }
 
 /// What follows a target's first grapheme: a one-char grapheme or the
@@ -420,6 +437,9 @@ enum Phase {
         group: usize,
         nodes: Nodes,
     },
+    /// The visible matches of the pattern a search prompt has, the
+    /// nearest labeled; typed into the prompt, a label accepts there.
+    Search(Assigned),
 }
 
 /// The syntax nodes labeled in a view, as the ranges its selection's
@@ -569,8 +589,145 @@ impl Editor {
                     })
                     .collect()
             }
-            Phase::Nodes { .. } => Vec::new(),
+            Phase::Search(assigned) if self.search_prompt_open() => assigned
+                .targets()
+                .iter()
+                .enumerate()
+                .filter(|(_, target)| target.view == view)
+                .map(|(index, target)| JumpMark {
+                    target: Some(target.range),
+                    at: target.range.to(),
+                    label: assigned.label(index, 0),
+                    preview: false,
+                })
+                .collect(),
+            Phase::Nodes { .. } | Phase::Search(_) => Vec::new(),
         }
+    }
+
+    fn search_prompt_open(&self) -> bool {
+        self.window.prompt.as_ref().is_some_and(
+            |prompt| matches!(prompt.kind(), PromptKind::Search(kind) if kind.picks_one()),
+        )
+    }
+
+    /// Whether `/` and `?` label the visible matches while typed.
+    pub fn set_search_labels(&mut self, on: bool) {
+        self.search_labels = on;
+        if !on {
+            self.drop_search_labels();
+        }
+    }
+
+    #[must_use]
+    pub const fn search_labels(&self) -> bool {
+        self.search_labels
+    }
+
+    pub(crate) fn drop_search_labels(&mut self) {
+        if self
+            .window
+            .labels
+            .as_ref()
+            .is_some_and(|labels| matches!(labels.phase, Phase::Search(_)))
+        {
+            self.window.labels = None;
+        }
+    }
+
+    /// Labels the matches of `query` showing in `view`, nearest to the
+    /// cursor of `from` first. `picked`, the match the prompt previews,
+    /// gets none. A label is never a char right after a visible match, in
+    /// either case when `query` ignores case, so typing it would rather
+    /// go on with the pattern.
+    pub(crate) fn label_search(
+        &mut self,
+        view: ViewId,
+        query: &Query,
+        from: Range,
+        picked: Option<Range>,
+    ) {
+        self.drop_search_labels();
+        if !self.search_labels {
+            return;
+        }
+        let Some(v) = self.views.get(&view) else {
+            return;
+        };
+        let (Some(layout), Some(doc)) = (self.layout_of(v), self.documents.get(&v.document)) else {
+            return;
+        };
+        let measure = self.measure.as_ref().map(|(measure, _)| measure);
+        let columns = columns_of(measure, &layout, v, &doc.inlays);
+        let text = layout.text();
+        let top = layout.clamp(v.top);
+        let rows = layout.fitting(top, v.height);
+        let mut span: Option<(usize, usize)> = None;
+        for row in layout.rows_from(top, rows) {
+            let ViewRow::Line { line, part } = row else {
+                continue;
+            };
+            let start = text.line_to_char(line) + layout.span(line, part).0;
+            let end = text.line_to_char((line + 1).min(text.len_lines()));
+            span = Some(span.map_or((start, end), |(first, _)| (first, end)));
+        }
+        let Some((start, end)) = span else {
+            return;
+        };
+        let mut after = Vec::new();
+        let mut targets = Vec::new();
+        for range in core_search::matches_in(text, query, Range::new(start, end)) {
+            let Some((row, column)) = shown_at(&layout, top, rows, columns, range.from()) else {
+                continue;
+            };
+            if range.to() < text.len_chars() {
+                after.push(text.char(range.to()));
+            }
+            if picked.is_none_or(|picked| picked.from() != range.from()) {
+                targets.push(LabelTarget {
+                    view,
+                    range,
+                    row,
+                    column,
+                });
+            }
+        }
+        if targets.is_empty() {
+            return;
+        }
+        let ignores_case = query.ignores_case();
+        let labels: Vec<char> = self
+            .jump_labels
+            .iter()
+            .copied()
+            .filter(|&label| {
+                !after.iter().any(|&c| {
+                    c == label || (ignores_case && c.to_lowercase().eq(label.to_lowercase()))
+                })
+            })
+            .collect();
+        if labels.is_empty() {
+            return;
+        }
+        let origin = origin_of(&layout, view, v.top, v.height, from);
+        let assigned = nearest(targets, origin, &labels);
+        let seen = vec![(v.document, doc.version())];
+        self.window.labels = Some(Labels {
+            seen,
+            phase: Phase::Search(assigned),
+        });
+    }
+
+    /// The match the search label `label` names, while it is shown.
+    pub(crate) fn search_label_target(&self, label: char) -> Option<Range> {
+        let labels = self.window.labels.as_ref()?;
+        let Phase::Search(assigned) = &labels.phase else {
+            return None;
+        };
+        if !self.labels_current() || !self.search_prompt_open() {
+            return None;
+        }
+        assigned.find(0, label).map(|target| target.range)
     }
 
     fn labels_current(&self) -> bool {
@@ -880,7 +1037,7 @@ impl Editor {
             return Ok(());
         };
         let (assigned, group) = match &mut labels.phase {
-            Phase::Preview(_) => return Ok(()),
+            Phase::Preview(_) | Phase::Search(_) => return Ok(()),
             Phase::Live {
                 assigned, group, ..
             }
@@ -913,7 +1070,7 @@ impl Editor {
             Phase::Live {
                 assigned, before, ..
             } => (assigned, before),
-            Phase::Preview(_) => return Ok(()),
+            Phase::Preview(_) | Phase::Search(_) => return Ok(()),
         };
         let found = found.and_then(|index| assigned.targets().get(index).copied());
         match (found, before) {

@@ -807,6 +807,8 @@ pub struct Config {
     pub scroll_lines: u8,
     /// The characters label jumps use, in order of preference.
     pub jump_labels: Vec<char>,
+    /// Whether `/` and `?` label the visible matches while typed.
+    pub search_labels: bool,
     /// Whether typing in insert mode asks the language server for
     /// completions by itself.
     pub auto_completion: bool,
@@ -866,6 +868,7 @@ impl Config {
             mouse: true,
             scroll_lines: 3,
             jump_labels: JUMP_LABELS_DEFAULT.chars().collect(),
+            search_labels: false,
             auto_completion: true,
             completion_trigger_len: 2,
             completion_delay: 250,
@@ -913,6 +916,7 @@ pub struct UserConfig {
     pub mouse: Option<bool>,
     pub scroll_lines: Option<ScrollLines>,
     pub jump_labels: Option<JumpLabels>,
+    pub search_labels: Option<bool>,
     pub auto_completion: Option<bool>,
     pub completion_trigger_len: Option<TriggerLen>,
     pub completion_delay: Option<CompletionDelay>,
@@ -1202,6 +1206,7 @@ impl UserConfig {
                 .jump_labels
                 .as_ref()
                 .map_or_else(|| below.jump_labels.clone(), |labels| labels.get().to_vec()),
+            search_labels: self.search_labels.unwrap_or(below.search_labels),
             auto_completion: self.auto_completion.unwrap_or(below.auto_completion),
             completion_trigger_len: self
                 .completion_trigger_len
@@ -1302,7 +1307,7 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/config.toml";
-    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `color-preview`, `mouse`, `scroll-lines`, `jump-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `word-completion`, `path-completion`, `syntax-completion`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `breadcrumbs`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `diagnostics`, `experimental`";
+    const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `color-preview`, `mouse`, `scroll-lines`, `jump-labels`, `search-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `word-completion`, `path-completion`, `syntax-completion`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `breadcrumbs`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `diagnostics`, `experimental`";
     const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `snippet-tabstop`, `inlay-foreground`, `inlay-background`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
@@ -2294,6 +2299,24 @@ mod tests {
             parse("code-blocks = \"yes\"\n"),
             Err(format!(
                 "{FILE}:1: code-blocks: invalid type: string \"yes\", expected a boolean"
+            ))
+        );
+    }
+
+    #[test]
+    fn search_labels_are_off_until_turned_on() {
+        assert!(!Config::defaults().search_labels);
+        for (text, on) in [("false", false), ("true", true)] {
+            let user = parse(&format!("search-labels = {text}\n"));
+            assert_eq!(
+                user.map(|user| user.apply(&Config::defaults()).search_labels),
+                Ok(on)
+            );
+        }
+        assert_eq!(
+            parse("search-labels = \"yes\"\n"),
+            Err(format!(
+                "{FILE}:1: search-labels: invalid type: string \"yes\", expected a boolean"
             ))
         );
     }

@@ -38,6 +38,7 @@ impl Error for SearchError {}
 pub struct Query {
     pattern: String,
     regex: Regex,
+    ignores_case: bool,
 }
 
 impl Query {
@@ -45,11 +46,12 @@ impl Query {
     ///
     /// `SearchError` with the parser's message for an invalid pattern.
     pub fn new(pattern: &str) -> Result<Self, SearchError> {
+        let ignores_case = !has_uppercase(pattern);
         let config = syntax::Config::new()
             .multi_line(true)
             .crlf(true)
             .unicode(true)
-            .case_insensitive(!has_uppercase(pattern));
+            .case_insensitive(ignores_case);
         let regex = Regex::builder()
             .syntax(config)
             .build(pattern)
@@ -66,12 +68,20 @@ impl Query {
         Ok(Self {
             pattern: pattern.to_owned(),
             regex,
+            ignores_case,
         })
     }
 
     #[must_use]
     pub fn pattern(&self) -> &str {
         &self.pattern
+    }
+
+    /// Whether letters match either case: the pattern has no uppercase
+    /// letter.
+    #[must_use]
+    pub const fn ignores_case(&self) -> bool {
+        self.ignores_case
     }
 }
 
@@ -447,6 +457,9 @@ mod tests {
         assert!(has_uppercase("[A-z]"));
         assert!(has_uppercase("[0-Z]"));
         assert!(!has_uppercase("[0-z]"));
+        assert!(query("foo").ignores_case());
+        assert!(query(r"\W").ignores_case());
+        assert!(!query("Foo").ignores_case());
     }
 
     #[test]

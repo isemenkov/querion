@@ -479,6 +479,7 @@ fn apply_settings(editor: &mut Editor, config: &Config) {
     editor.set_color_preview(config.color_preview);
     editor.set_breadcrumbs(config.breadcrumbs != Breadcrumbs::Off);
     editor.set_jump_labels(config.jump_labels.clone());
+    editor.set_search_labels(config.search_labels);
     editor.set_dashboard_on_last_close(config.dashboard_on_last_close);
     editor.set_auto_format(config.auto_format);
     editor.set_picker_preview(config.picker_preview);
@@ -4245,6 +4246,17 @@ mod tests {
         config.jump_labels = vec!['a', 'o', 'e'];
         apply_settings(&mut editor, &config);
         assert_eq!(editor.jump_labels(), ['a', 'o', 'e']);
+    }
+
+    #[test]
+    fn search_labels_follow_the_config_on_start_and_reload() {
+        let mut editor = Editor::with_builtin_commands();
+        let mut config = Config::defaults();
+        apply_settings(&mut editor, &config);
+        assert!(!editor.search_labels());
+        config.search_labels = true;
+        apply_settings(&mut editor, &config);
+        assert!(editor.search_labels());
     }
 
     #[test]

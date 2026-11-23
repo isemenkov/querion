@@ -2771,6 +2771,27 @@ cached for the next use.
   `count` times. In normal mode the match becomes the only range; in
   select mode it is added as the new primary range (Helix
   `extend_search_next`).
+- **Search labels.** Change
+  [130](../plans/changes/130-search-labels.md), after flash.nvim's
+  search mode; `search-labels` in `config.toml`, off by default
+  ([config.md](config.md)). While `/` or `?` has a valid, non-empty
+  pattern, each match of it starting in the focused view's visible rows
+  gets a label one cell after it, with the [label jump](#label-jump)
+  colors and characters, nearest to the cursor the prompt found first
+  (rows, then columns). The match the preview shows gets none, as `ret`
+  picks it; with more matches than labels the farther ones get none
+  (no groups: `space` and `backspace` are pattern keys). A label is
+  never a character right after a visible match, in both cases while
+  the pattern ignores case, so typing such a character goes on with the
+  pattern. Typing a label accepts the search as `ret` does but at that
+  match: the only range, or in select mode one more, the primary; the
+  pattern goes to `/` and the history, the place before joins the jump
+  list, and `n` / `N` go on from the match. For a regex the character
+  after a match does not always decide what the user types next (`fo.`,
+  alternation), so a label can take a character meant for the pattern:
+  `C-o` goes back, `backspace` does not undo an accepted search. `s`,
+  `S`, `K` and `A-K` work on every match and get no labels; nor do
+  documents without whole-file features.
 - **`*` / `A-*`.** The texts of the ranges, regex-escaped, each once,
   joined with `|` into `/`, message `register / set to <pattern>`; `*`
   adds `\b` on a side where the text starts / ends a word (word class

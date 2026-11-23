@@ -2530,6 +2530,32 @@ fn labels_sit_on_the_cell_after_their_pair() {
 }
 
 #[test]
+fn search_labels_sit_on_the_cell_after_their_match() {
+    let theme = Theme::default();
+    let mut case = Case::new("x ab ab ab\n", None);
+    case.editor.set_search_labels(true);
+    let mut case = case.keys("/ a");
+    let scene = case.scene(true);
+    let targets = jump_quads(&scene, theme.jump_target);
+    let cells = jump_quads(&scene, theme.jump_label_background);
+    let runs = jump_runs(&scene, theme.jump_label);
+    assert_eq!(targets.len(), 2);
+    assert_eq!(cells.len(), 2);
+    assert_eq!(runs.len(), 2);
+    for ((target, cell), run) in targets.iter().zip(&cells).zip(&runs) {
+        assert!(
+            (target.x + target.width - cell.x).abs() < 0.01,
+            "{target:?} {cell:?}"
+        );
+        assert!((cell.y - target.y).abs() < 0.01);
+        assert!((run.0 - cell.x).abs() < 0.01 && (run.1 - cell.y).abs() < 0.01);
+    }
+    let mut case = case.keys("esc");
+    let scene = case.scene(true);
+    assert_eq!(jump_quads(&scene, theme.jump_label_background), []);
+}
+
+#[test]
 fn node_labels_sit_on_node_starts_and_after_shared_starts() {
     let theme = Theme::default();
     let mut case = Case::new("fn f() { g(a); }\n", Some("main.rs"))
