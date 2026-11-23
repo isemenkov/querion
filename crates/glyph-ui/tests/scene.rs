@@ -2530,6 +2530,40 @@ fn labels_sit_on_the_cell_after_their_pair() {
 }
 
 #[test]
+fn node_labels_sit_on_node_starts_and_after_shared_starts() {
+    let theme = Theme::default();
+    let mut case = Case::new("fn f() { g(a); }\n", Some("main.rs"))
+        .parsed()
+        .select(Selection::single(11, 12))
+        .keys("m n");
+    let scene = case.scene(true);
+    let targets = jump_quads(&scene, theme.jump_target);
+    assert_eq!(targets.len(), 1);
+    let target = targets[0];
+    let cell = target.width / 3.0;
+    let cells = jump_quads(&scene, theme.jump_label_background);
+    assert_eq!(jump_runs(&scene, theme.jump_label).len(), 6);
+    let expected = [
+        (false, 0.0),
+        (false, 7.0),
+        (false, 9.0),
+        (false, 10.0),
+        (false, 14.0),
+        (true, 0.0),
+    ];
+    assert_eq!(cells.len(), expected.len());
+    for (below, column) in expected {
+        let x = target.x + (column - 10.0) * cell;
+        assert!(
+            cells
+                .iter()
+                .any(|quad| (quad.x - x).abs() < 0.01 && (quad.y > target.y + 0.01) == below),
+            "{below} {column} {cells:?}"
+        );
+    }
+}
+
+#[test]
 fn preview_labels_are_dimmed_without_a_cell() {
     let theme = Theme::default();
     let mut case = Case::new("x ab ab ab ab ab ac\n", None).keys("g w a");

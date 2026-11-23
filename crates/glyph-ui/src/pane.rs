@@ -718,12 +718,12 @@ impl EditorPane {
     }
 }
 
-/// The labels of `marks` at the chars `from..=to`, each with the char
-/// after its pair it is drawn over and whether it is a preview.
+/// The labels of `marks` at the chars `from..=to`, each with the char it
+/// is drawn over and whether it is a preview.
 fn shown_labels(marks: &[JumpMark], (from, to): (usize, usize)) -> Vec<(usize, char, bool)> {
     marks
         .iter()
-        .filter_map(|mark| Some((mark.range.to(), mark.label?, mark.preview)))
+        .filter_map(|mark| Some((mark.at, mark.label?, mark.preview)))
         .filter(|&(at, _, _)| from <= at && at <= to)
         .collect()
 }
@@ -1404,8 +1404,8 @@ impl<'a> Rows<'a> {
         Some(self.rect(&row, x1, x2))
     }
 
-    /// The drawn rows' text, the pairs of a label jump, and each label on
-    /// the cell after its pair, its text the frame's line `base` and on:
+    /// The drawn rows' text, the targets of the labels, and each label on
+    /// the cell of its mark, its text the frame's line `base` and on:
     /// a live one over its own background, a preview one dimmed.
     fn text(&self, marks: &[JumpMark], base: usize, frame: &Frame<'_>, layer: &mut Layer) {
         let first = self.shaped.lines().start;
@@ -1422,8 +1422,8 @@ impl<'a> Rows<'a> {
             });
             from = n;
         }
-        for mark in marks {
-            self.spans(mark.range, frame.theme.jump_target, frame, &mut layer.under);
+        for range in marks.iter().filter_map(|mark| mark.target) {
+            self.spans(range, frame.theme.jump_target, frame, &mut layer.under);
         }
         let labels = shown_labels(marks, self.visible());
         for (k, &(at, _, preview)) in labels.iter().enumerate() {

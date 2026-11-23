@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.20] - 2026-11-23 (untagged)
+
+### Added
+
+- Node labels: `m n` labels every syntax node around the selection at
+  once, smallest first, and typing a label selects that node. `A-i`
+  then shrinks back one node at a time, as after pressing `A-o` that
+  often. In select mode the other selections stay.
+
 ## [0.11.19] - 2026-11-23 (untagged)
 
 ### Added

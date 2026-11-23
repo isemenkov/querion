@@ -118,6 +118,7 @@ Not in `keymap.toml`; no binding may start with them.
 | `m m` | `match_brackets` | Go to the bracket matching the one under the cursor |
 | `m i` | `select_textobject_inner` | Select inside the text object of the character typed next |
 | `m a` | `select_textobject_around` | Select the text object of the character typed next, with its delimiters or spacing |
+| `m n` | `select_node_label` | Label every syntax node around the primary selection; a label selects its node |
 | `m s` | `surround_add` | Wrap each selection in the pair of the character typed next |
 | `m d` | `surround_delete` | Delete the pair of the character typed next around each selection |
 | `m r` | `surround_replace` | Replace the pair of the character typed first with the pair of the one typed second |
@@ -374,6 +375,17 @@ While `g w` shows labels ([label jump](architecture/editing-model.md#label-jump)
 | `esc`, `C-c` | Drop the labels |
 | any other key | Drop the labels; after a jump to the nearest place it runs as a command there |
 
+### Node labels
+
+While `m n` shows labels ([node labels](architecture/editing-model.md#node-labels)).
+
+| Keys | What it does |
+|---|---|
+| a label | Select its node |
+| `space` / `backspace` | Next / previous group of labels, when they do not all fit |
+| `esc`, `C-c` | Drop the labels |
+| any other key | Drop the labels |
+
 ### Text objects and surround
 
 The character after `m i` or `m a` names the object, the one after
@@ -532,7 +544,6 @@ Each moves into the tables above when its change lands.
 
 | Keys | Command | Change | What it does |
 |---|---|---|---|
-| `m n` | `select_node_label` | [129](plans/changes/129-syntax-node-labels.md) | Label every syntax node around the cursor; a label selects it |
 | `A-k` / `A-j` | `move_text_up` / `move_text_down` | [131](plans/changes/131-move-text.md) | Move the selected lines up / down |
 | `A-h` / `A-l` | `move_text_left` / `move_text_right` | [131](plans/changes/131-move-text.md) | Move the selected text left / right, or shift its lines' indentation |
 | `tab` / `S-tab` | none (popup layer) | [134](plans/changes/134-snippet-tabstops.md) | While a snippet is active: next / previous tabstop (experiment) |

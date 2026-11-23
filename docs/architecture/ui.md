@@ -141,7 +141,11 @@ marks of a [label jump](editing-model.md#label-jump) from
 `Editor::jump_marks(view)`: each pair as `jump-target` quads under the
 text (over the selections), and each label on the cell after its pair
 (over the third grapheme, or the empty cell after the line end), so the
-typed pair stays readable. The grapheme it covers keeps its place in
+typed pair stays readable. A mark gives the chars it puts on the
+target background (none for most [node labels](editing-model.md#node-labels))
+and the char its label covers: the one after a pair, a node's first or
+the one after a node (change [129](../plans/changes/129-syntax-node-labels.md)).
+The grapheme it covers keeps its place in
 the shaped row but is drawn clear (a transparent color span, the row's
 syntax spans cut around it), so its width stays and nothing moves; a
 wide grapheme or a tab is covered at its full width. A live label is a

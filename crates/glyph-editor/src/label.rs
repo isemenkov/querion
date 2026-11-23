@@ -1,7 +1,8 @@
 //! Label jumps: two typed characters find their pairs in the visible
-//! rows, each pair gets a label, typing a label goes there. The targets,
-//! their order and the labels are shared by every command that labels
-//! places on screen.
+//! rows, each pair gets a label, typing a label goes there. Node labels:
+//! each syntax node around the primary range gets a label, typing it
+//! selects that node. The targets, their order and the labels are shared
+//! by every command that labels places on screen.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -21,7 +22,7 @@ use crate::jump::{Spot, Where};
 use crate::keymap::Lookup;
 use crate::mode::Mode;
 use crate::rows::{Top, ViewRow, ViewRows};
-use crate::view::ViewId;
+use crate::view::{View, ViewId};
 use crate::wrap::{self, Measure};
 
 pub(crate) const GOTO_LABEL: &str = "goto_label";
@@ -110,12 +111,26 @@ impl Assigned {
     /// The target `label` names while `group` is shown.
     #[must_use]
     pub fn find(&self, group: usize, label: char) -> Option<&LabelTarget> {
+        self.targets.get(self.find_index(group, label)?)
+    }
+
+    fn find_index(&self, group: usize, label: char) -> Option<usize> {
         let at = self.labels.iter().position(|&c| c == label)?;
         let index = group
             .checked_mul(self.labels.len())?
             .checked_add(at)?
             .checked_add(self.first_labeled())?;
-        self.targets.get(index)
+        (index < self.targets.len()).then_some(index)
+    }
+
+    /// `targets` labeled in their order from `labels`, in groups, with no
+    /// auto-jump.
+    fn in_order(targets: Vec<LabelTarget>, labels: &[char]) -> Self {
+        Self {
+            targets,
+            auto: false,
+            labels: labels.to_vec(),
+        }
     }
 }
 
@@ -195,6 +210,32 @@ struct Columns<'m> {
     right: f32,
     measure: &'m Measure,
     inlays: &'m Inlays,
+}
+
+impl Columns<'_> {
+    /// Whether the char `pos` of the line starting at `start` is drawn
+    /// between the edges, the inlays before it taking room.
+    fn shows(&self, text: RopeSlice<'_>, start: usize, pos: usize) -> bool {
+        let inlays = self.inlays.between(start, pos + 1);
+        let mut next = 0;
+        let mut x = 0.0f32;
+        let mut at = start;
+        loop {
+            while let Some(inlay) = inlays.get(next).filter(|i| i.pos <= at) {
+                x += wrap::inlay_width(inlay.content.text(), x, self.measure);
+                next += 1;
+            }
+            if x >= self.right {
+                return false;
+            }
+            if at >= pos {
+                return x >= self.left;
+            }
+            let end = next_grapheme_boundary(text, at).max(at + 1);
+            x += self.measure.width(&String::from(text.slice(at..end)), x);
+            at = end;
+        }
+    }
 }
 
 /// The chars of a row read once, front to back, a few ahead.
@@ -348,11 +389,13 @@ fn apart(targets: impl IntoIterator<Item = LabelTarget>) -> Vec<LabelTarget> {
         .collect()
 }
 
-/// A place the UI marks while labels are shown: a pair, and its label,
-/// drawn on the cell after it.
+/// A place the UI marks while labels are shown: the chars it puts on
+/// the target background, if any, and its label drawn over the char `at`
+/// (the one after a pair, a node's first or the one after a node).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JumpMark {
-    pub range: Range,
+    pub target: Option<Range>,
+    pub at: usize,
     pub label: Option<char>,
     /// Whether it shows the label the pair gets once the second character
     /// is typed.
@@ -371,6 +414,27 @@ enum Phase {
         /// Where the cursor was before the auto-jump, if there was one.
         before: Option<Before>,
     },
+    /// A label of a syntax node.
+    Nodes {
+        assigned: Assigned,
+        group: usize,
+        nodes: Nodes,
+    },
+}
+
+/// The syntax nodes labeled in a view, as the ranges its selection's
+/// primary range takes on expanding.
+#[derive(Debug, Clone)]
+struct Nodes {
+    view: ViewId,
+    /// The char each target's label is drawn over.
+    spots: Vec<usize>,
+    /// The step of `steps` each target selects.
+    reach: Vec<usize>,
+    /// The selection before, then after each expand.
+    steps: Vec<Selection>,
+    /// What shrinking returned to before the first step.
+    history: Vec<Selection>,
 }
 
 #[derive(Debug, Clone)]
@@ -395,7 +459,7 @@ impl Labels {
     }
 
     pub(crate) const fn is_live(&self) -> bool {
-        matches!(self.phase, Phase::Live { .. })
+        matches!(self.phase, Phase::Live { .. } | Phase::Nodes { .. })
     }
 }
 
@@ -476,11 +540,36 @@ impl Editor {
                 .enumerate()
                 .filter(|(_, target)| target.view == view)
                 .map(|(index, target)| JumpMark {
-                    range: target.range,
+                    target: Some(target.range),
+                    at: target.range.to(),
                     label: assigned.label(index, *group),
                     preview: false,
                 })
                 .collect(),
+            Phase::Nodes {
+                assigned,
+                group,
+                nodes,
+            } if nodes.view == view => {
+                let mut first = true;
+                assigned
+                    .targets()
+                    .iter()
+                    .zip(&nodes.spots)
+                    .enumerate()
+                    .filter_map(|(index, (target, &at))| {
+                        let label = assigned.label(index, *group)?;
+                        let target = std::mem::take(&mut first).then_some(target.range);
+                        Some(JumpMark {
+                            target,
+                            at,
+                            label: Some(label),
+                            preview: false,
+                        })
+                    })
+                    .collect()
+            }
+            Phase::Nodes { .. } => Vec::new(),
         }
     }
 
@@ -531,14 +620,7 @@ impl Editor {
             else {
                 continue;
             };
-            let columns = measure
-                .filter(|_| !layout.wraps() && v.text_width > 0.0)
-                .map(|measure| Columns {
-                    left: v.left,
-                    right: v.left + v.text_width,
-                    measure,
-                    inlays: &doc.inlays,
-                });
+            let columns = columns_of(measure, &layout, v, &doc.inlays);
             let from = out.len();
             scan(&layout, id, v.top, v.height, columns, first, &mut out);
             if !seen.iter().any(|&(document, _)| document == v.document) {
@@ -581,7 +663,8 @@ impl Editor {
                         (
                             target.view,
                             JumpMark {
-                                range: target.range,
+                                target: Some(target.range),
+                                at: target.range.to(),
                                 label: assigned.label(index, 0),
                                 preview: true,
                             },
@@ -689,6 +772,89 @@ impl Editor {
         Ok(())
     }
 
+    /// Labels the nodes the primary range of the focused view's selection
+    /// takes in `steps`, its selection before and after each expand, that
+    /// show on screen, smallest first. A label is drawn over a node's
+    /// first char, or the char after it when that one does not show or
+    /// a smaller node's label is there; a node with neither free shows no
+    /// label. `history` is what shrinking returns to before `steps`.
+    pub(crate) fn node_labels(&mut self, steps: Vec<Selection>, history: Vec<Selection>) {
+        self.window.labels = None;
+        let view = self.window.focused;
+        let Some(v) = self.views.get(&view) else {
+            return;
+        };
+        let (Some(layout), Some(doc)) = (self.layout_of(v), self.documents.get(&v.document)) else {
+            return;
+        };
+        let measure = self.measure.as_ref().map(|(measure, _)| measure);
+        let columns = columns_of(measure, &layout, v, &doc.inlays);
+        let top = layout.clamp(v.top);
+        let rows = layout.fitting(top, v.height);
+        let mut targets = Vec::new();
+        let mut spots = Vec::new();
+        let mut reach = Vec::new();
+        for (step, selection) in steps.iter().enumerate().skip(1) {
+            let range = selection.primary();
+            let placed = [range.from(), range.to()].into_iter().find_map(|pos| {
+                if spots.contains(&pos) {
+                    return None;
+                }
+                shown_at(&layout, top, rows, columns, pos).map(|(row, column)| (pos, row, column))
+            });
+            let Some((at, row, column)) = placed else {
+                continue;
+            };
+            targets.push(LabelTarget {
+                view,
+                range,
+                row,
+                column,
+            });
+            spots.push(at);
+            reach.push(step);
+        }
+        if targets.is_empty() {
+            return;
+        }
+        let seen = vec![(v.document, doc.version())];
+        self.window.labels = Some(Labels {
+            seen,
+            phase: Phase::Nodes {
+                assigned: Assigned::in_order(targets, &self.jump_labels),
+                group: 0,
+                nodes: Nodes {
+                    view,
+                    spots,
+                    reach,
+                    steps,
+                    history,
+                },
+            },
+        });
+    }
+
+    /// Selects the `index`th labeled node, leaving the steps before it to
+    /// shrink back through; nothing once the view's selection changed.
+    fn select_node(&mut self, nodes: Nodes, index: usize) -> Result<(), EditorError> {
+        let Some(&step) = nodes.reach.get(index) else {
+            return Ok(());
+        };
+        if self.view(nodes.view)?.selection != nodes.steps[0] {
+            return Ok(());
+        }
+        let mut steps = nodes.steps;
+        steps.truncate(step + 1);
+        let Some(selection) = steps.pop() else {
+            return Ok(());
+        };
+        let mut before = nodes.history;
+        before.extend(steps);
+        self.set_selection(nodes.view, selection.clone())?;
+        self.set_expansions(nodes.view, Some((selection, before)));
+        Ok(())
+    }
+
     fn undo_auto_jump(&mut self, before: Before) -> Result<(), EditorError> {
         if let Some((view, selection)) = before.landed {
             self.set_selection(view, selection)?;
@@ -710,17 +876,17 @@ impl Editor {
             self.window.labels = None;
             return self.dispatch_key(press, now);
         }
-        let Some(Labels {
-            phase:
-                Phase::Live {
-                    assigned,
-                    group,
-                    before,
-                },
-            ..
-        }) = self.window.labels.as_mut()
-        else {
+        let Some(labels) = self.window.labels.as_mut() else {
             return Ok(());
+        };
+        let (assigned, group) = match &mut labels.phase {
+            Phase::Preview(_) => return Ok(()),
+            Phase::Live {
+                assigned, group, ..
+            }
+            | Phase::Nodes {
+                assigned, group, ..
+            } => (assigned, group),
         };
         let key = press.key;
         if key == plain(KeyCode::Esc) || key == Key::new(KeyCode::Char('c'), Modifiers::CTRL) {
@@ -736,9 +902,20 @@ impl Editor {
             *group = (*group + groups - 1) % groups;
             return Ok(());
         }
-        let found = char_argument(press).and_then(|c| assigned.find(*group, c).copied());
-        let before = before.take();
-        self.window.labels = None;
+        let found = char_argument(press).and_then(|c| assigned.find_index(*group, c));
+        let Some(labels) = self.window.labels.take() else {
+            return Ok(());
+        };
+        let (assigned, before) = match labels.phase {
+            Phase::Nodes { nodes, .. } => {
+                return found.map_or(Ok(()), |index| self.select_node(nodes, index));
+            }
+            Phase::Live {
+                assigned, before, ..
+            } => (assigned, before),
+            Phase::Preview(_) => return Ok(()),
+        };
+        let found = found.and_then(|index| assigned.targets().get(index).copied());
         match (found, before) {
             (Some(target), before) => {
                 if let Some(before) = before {
@@ -750,6 +927,48 @@ impl Editor {
             (None, None) => Ok(()),
         }
     }
+}
+
+/// The columns a view without wrapping shows, when it has a measure.
+fn columns_of<'a>(
+    measure: Option<&'a Measure>,
+    layout: &ViewRows<'_>,
+    v: &View,
+    inlays: &'a Inlays,
+) -> Option<Columns<'a>> {
+    measure
+        .filter(|_| !layout.wraps() && v.text_width > 0.0)
+        .map(|measure| Columns {
+            left: v.left,
+            right: v.left + v.text_width,
+            measure,
+            inlays,
+        })
+}
+
+/// The screen row and column of the char `pos` in a view showing `rows`
+/// rows from `top`; `None` when it does not show.
+fn shown_at(
+    layout: &ViewRows<'_>,
+    top: Top,
+    rows: usize,
+    columns: Option<Columns<'_>>,
+    pos: usize,
+) -> Option<(usize, usize)> {
+    let text = layout.text();
+    let pos = pos.min(text.len_chars());
+    let at = layout.row_of_pos(pos);
+    if at < top {
+        return None;
+    }
+    let row = layout.distance(top, at, rows).filter(|&row| row < rows)?;
+    let line = text.char_to_line(pos);
+    let start = text.line_to_char(line);
+    if columns.is_some_and(|columns| !columns.shows(text, start, pos)) {
+        return None;
+    }
+    let (s, _) = layout.span(line, layout.part_of(line, pos - start));
+    Some((row, pos - start - s))
 }
 
 /// The primary cursor's screen row and column in a view showing `height`
@@ -901,6 +1120,22 @@ mod tests {
         assert!(Second::End.matches('\n'));
         assert!(!Second::Char('\n').matches('\n'));
         assert!(!Second::End.matches('a'));
+    }
+
+    #[test]
+    fn columns_show_the_chars_between_the_edges() {
+        let measure = Measure::cells(1.0, 4);
+        let rope = glyph_core::Rope::from_str("abcdef\nxy");
+        let text = rope.slice(..);
+        let columns = Columns {
+            left: 2.0,
+            right: 4.0,
+            measure: &measure,
+            inlays: &Inlays::NONE,
+        };
+        let shown: Vec<usize> = (0..=6).filter(|&pos| columns.shows(text, 0, pos)).collect();
+        assert_eq!(shown, [2, 3]);
+        assert!(!columns.shows(text, 7, 8));
     }
 
     proptest! {

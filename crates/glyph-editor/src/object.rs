@@ -19,7 +19,7 @@ use crate::motion::{self, Class, PAIRS};
 use crate::object_scan;
 use crate::tag;
 
-pub(crate) const BUILTIN: [Command; 4] = [
+pub(crate) const BUILTIN: [Command; 5] = [
     Command {
         name: "expand_selection",
         doc: "Grow each selection to the syntax node around it.",
@@ -30,6 +30,12 @@ pub(crate) const BUILTIN: [Command; 4] = [
         name: "shrink_selection",
         doc: "Shrink each selection back to where expanding started, or to its first syntax node.",
         run: shrink_selection,
+        scope: Scope::Text,
+    },
+    Command {
+        name: "select_node_label",
+        doc: "Label every syntax node around the primary selection; a label selects its node.",
+        run: select_node_label,
         scope: Scope::Text,
     },
     Command {
@@ -134,6 +140,45 @@ fn shrink_selection(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.set_selection(current.clone())?;
     let kept = (!before.is_empty()).then_some((current, before));
     ctx.set_expansions(kept);
+    Ok(())
+}
+
+/// Labels the nodes the primary range takes on expanding one step at a
+/// time; the other ranges stay.
+fn select_node_label(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    if ctx.mode() == Mode::Insert {
+        return Ok(());
+    }
+    let mode = ctx.mode();
+    let history: Vec<Selection> = ctx
+        .view()
+        .expansions()
+        .map_or_default(<[Selection]>::to_vec);
+    let mut steps = vec![ctx.selection().clone()];
+    {
+        let syntax = tree_syntax(ctx)?;
+        let text = ctx.text().slice(..);
+        loop {
+            let current = &steps[steps.len() - 1];
+            let primary = current.primary_index();
+            let mut index = 0;
+            let next = current.transform(|range| {
+                let grown = if index == primary {
+                    glyph_syntax::expand(syntax, bytes(text, range))
+                        .map_or(range, |grown| selected(text, grown, mode))
+                } else {
+                    range
+                };
+                index += 1;
+                grown
+            });
+            if next == *current {
+                break;
+            }
+            steps.push(next);
+        }
+    }
+    ctx.editor_mut().node_labels(steps, history);
     Ok(())
 }
 

@@ -1395,6 +1395,7 @@ key bindings are in the [keymap](#keymap) section.
 | `search`, `rsearch`, `search_next`, `search_prev`, `search_selection_detect_word_boundaries`, `search_selection`, `select_regex`, `split_selection`, `keep_selections`, `remove_selections` | [Search](#search) | `n` `N`: matches |
 | `expand_selection` | Each range becomes the smallest named syntax node strictly containing it (an equal node gives way to its parent); the selections it replaced are kept in the view while the selection stays the one it left and the text does not change (change [033](../plans/changes/033-syntax-text-objects.md)). Without a grammar: `no syntax tree for this file`; before the first parse: `the syntax tree is not ready yet`; an edited tree waiting for its re-parse is used as it is | steps |
 | `shrink_selection` | Back to the selection the last expand replaced; without one, each range becomes the first named child inside it of the smallest node covering it. Same errors | steps |
+| `select_node_label` | Label each syntax node around the primary range; a label selects it with the expand history filled ([node labels](#node-labels)). Errors as `expand_selection` | |
 | `select_textobject_inner`, `select_textobject_around` | Wait for a character, then select the [text object](#text-objects) around each range; ranges without one stay, and when no range has one: `no <object> here`; another character: `unknown text object: <c>` | |
 | `open_diagnostic_docs` | Open the documentation link of the most severe diagnostic under the primary cursor that has one, else of the first on the cursor's line that has one, with `xdg-open` (`Request::OpenUrl`); only `http` and `https` links. Messages `opening <url>`, `no diagnostic here`, `this diagnostic has no docs link`, `not a web link: <url>`; the binary adds `xdg-open not found` and `xdg-open failed: <reason>` (change [137](../plans/changes/137-diagnostic-docs.md)) | |
 | `copy_diagnostic` | Copy the most severe diagnostic under the primary cursor to `+`: its whole message, then ` (<source> <code>)` when it has them; message `copied diagnostic`, or `no diagnostic here` (change [137](../plans/changes/137-diagnostic-docs.md)) | |
@@ -1480,6 +1481,39 @@ most one label.
   view has no targets. Changes [129](../plans/changes/129-syntax-node-labels.md)
   and [130](../plans/changes/130-search-labels.md) reuse `LabelTarget`
   and `assign`.
+
+### Node labels
+
+Change [129](../plans/changes/129-syntax-node-labels.md), after
+flash.nvim's Tree-sitter mode. `select_node_label` (`m n` in normal and
+select mode) labels every syntax node around the primary range at once,
+so one label selects the one wanted instead of several `A-o`.
+
+- **Nodes.** The primary range is expanded as `expand_selection` does,
+  one step at a time up to the root (across injected layers), the other
+  ranges left as they are. A step equal to the one before ends the
+  chain, so no two nodes have the same range. Without a tree the
+  errors are the expand ones; with nothing to expand nothing happens.
+- **Labels.** Smallest node first, from the start of `jump-labels`, in
+  groups of its length; no auto-jump. A label is drawn over the node's
+  first char, or over the char after its end when the first is off
+  screen or a smaller node's label is already there (nodes starting at
+  the same place). A place shows when it is on a visible text row and,
+  without wrapping, not scrolled off sideways (as for label jumps). A
+  node with neither place free and on screen gets no label, so nodes
+  with both ends off screen are left out.
+- **Drawing.** The label jump colors; only the node of the first label
+  shown gets the target background, since the nodes nest.
+- **Keys while labels are shown.** A label selects its node:
+  the primary range becomes it, the other ranges stay. The expand
+  history is filled as if `A-o` had been pressed up to it, so `A-i`
+  steps back through each smaller node. `space` / `backspace` show the
+  next / previous group; `esc`, `C-c` or any other key drop the labels,
+  as does an edit of the document.
+- **State.** `Phase::Nodes` on the window's `Labels`: the `Assigned`
+  targets in order, the char each label is drawn over and the
+  selections of every step, so the history holds the unlabeled steps
+  too.
 
 ### Text objects
 
