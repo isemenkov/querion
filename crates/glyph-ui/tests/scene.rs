@@ -595,6 +595,7 @@ fn diagnostic(start: usize, end: usize, severity: Severity, message: &str) -> Di
         message: message.to_owned(),
         source: Some("rustc".to_owned()),
         code: None,
+        docs: None,
     }
 }
 
@@ -1807,6 +1808,7 @@ fn problems(case: &mut Case) {
         message: message.to_owned(),
         source: Some("rustc".to_owned()),
         code: Some("E0425".to_owned()),
+        docs: None,
     };
     case.editor.set_inline_diagnostics_shown(false);
     case.editor

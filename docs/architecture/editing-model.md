@@ -778,13 +778,17 @@ is in [lsp.md](lsp.md).
   changes, text }` per document with changes. `unsync` drops them.
 - **Diagnostics.** `Editor::set_diagnostics(document, Vec<Diagnostic>)`
   replaces the list (char ranges, `Severity` error, warning, info,
-  hint, message, source, code), cut to the text and sorted by start.
+  hint, message, source, code, `docs` link since change
+  [137](../plans/changes/137-diagnostic-docs.md)), cut to the text and
+  sorted by start.
   Every later transaction maps them (`map_positions`; text inserted at
   a range's ends stays outside it, deleted text shrinks it) until the
   server sends new ones. `Document::diagnostics()` for the pane and
   gutter, `Editor::diagnostic_at_cursor()` (the most severe one
   covering the primary cursor) for the minibuffer.
-- **Commands.** `goto_next_diagnostic` / `goto_prev_diagnostic` and
+- **Commands.** `goto_next_diagnostic` / `goto_prev_diagnostic`,
+  `open_diagnostic_docs` / `copy_diagnostic` (change
+  [137](../plans/changes/137-diagnostic-docs.md), table below) and
   `:lsp-restart` (below); `hover`, `completion` and `signature_help`
   ([popups](#popups)); the go-to, rename, code action and format
   commands ([navigation and workspace edits](#navigation-and-workspace-edits),
@@ -914,8 +918,11 @@ and wrapping are tested without a window.
   `Editor::set_popup_size(columns, rows)` gives the room.
 - **Hover** (`hover`, `space k`, normal and select mode). The popup
   shows the diagnostics covering the primary cursor at once, most
-  severe first, each its severity, full message and `(source code)`;
-  the server's documentation comes after a rule when it arrives.
+  severe first, each its severity, full message and `(source code)`,
+  and under it the server's documentation link in `Role::Link` when
+  the diagnostic has one (change
+  [137](../plans/changes/137-diagnostic-docs.md)); the server's
+  documentation comes after a rule when it arrives.
   Without diagnostics it opens with the answer; with neither the
   message `no hover information`. `C-d` / `C-u` scroll half a box; any
   other key closes it and then does what it does; an edit closes it.
@@ -1275,6 +1282,8 @@ key bindings are in the [keymap](#keymap) section.
 | `expand_selection` | Each range becomes the smallest named syntax node strictly containing it (an equal node gives way to its parent); the selections it replaced are kept in the view while the selection stays the one it left and the text does not change (change [033](../plans/changes/033-syntax-text-objects.md)). Without a grammar: `no syntax tree for this file`; before the first parse: `the syntax tree is not ready yet`; an edited tree waiting for its re-parse is used as it is | steps |
 | `shrink_selection` | Back to the selection the last expand replaced; without one, each range becomes the first named child inside it of the smallest node covering it. Same errors | steps |
 | `select_textobject_inner`, `select_textobject_around` | Wait for a character, then select the [text object](#text-objects) around each range; ranges without one stay, and when no range has one: `no <object> here`; another character: `unknown text object: <c>` | |
+| `open_diagnostic_docs` | Open the documentation link of the most severe diagnostic under the primary cursor that has one, else of the first on the cursor's line that has one, with `xdg-open` (`Request::OpenUrl`); only `http` and `https` links. Messages `opening <url>`, `no diagnostic here`, `this diagnostic has no docs link`, `not a web link: <url>`; the binary adds `xdg-open not found` and `xdg-open failed: <reason>` (change [137](../plans/changes/137-diagnostic-docs.md)) | |
+| `copy_diagnostic` | Copy the most severe diagnostic under the primary cursor to `+`: its whole message, then ` (<source> <code>)` when it has them; message `copied diagnostic`, or `no diagnostic here` (change [137](../plans/changes/137-diagnostic-docs.md)) | |
 | `hover`, `completion`, `signature_help` | The hover popup at the primary cursor; ask for completion now; ask for signature help now (the last two in insert mode only; [popups](#popups), change [050](../plans/changes/050-lsp-popups.md)) | |
 | `goto_definition`, `goto_declaration`, `goto_type_definition`, `goto_implementation`, `goto_references` | Go to the symbol's definition and kin, or pick from its references ([navigation](#navigation-and-workspace-edits), change [051](../plans/changes/051-lsp-navigation.md)) | |
 | `rename_symbol`, `code_action` | Rename the symbol in every file; pick a code action (change 051) | |

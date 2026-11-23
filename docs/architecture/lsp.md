@@ -42,7 +42,9 @@ owns no sockets and depends on no Glyph crate; `serde` and
   info, root URI and one workspace folder, `initializationOptions`,
   capabilities `general.positionEncodings: ["utf-8", "utf-16"]`,
   `textDocument.synchronization.didSave`,
-  `textDocument.publishDiagnostics.versionSupport`, and since change
+  `textDocument.publishDiagnostics.versionSupport` (and since change
+  [137](../plans/changes/137-diagnostic-docs.md)
+  `codeDescriptionSupport`), and since change
   050 `hover.contentFormat` (markdown, plaintext), `completion` with
   `snippetSupport` from `Init::snippet_support` (true while the
   `snippets` experiment is on, change
@@ -215,7 +217,17 @@ owns no sockets and depends on no Glyph crate; `serde` and
   encoding → chars of the current rope, a line past the end clamped to
   the end, a column past the line's end to the line end, one inside a
   char to its start. A set with a `version` older than the last
-  `didChange` is dropped. A missing severity reads as error. Each
+  `didChange` is dropped. A missing severity reads as error.
+  `codeDescription.href` becomes the diagnostic's `docs` link; a
+  missing or malformed `codeDescription` leaves it `None` and keeps
+  the diagnostic (change
+  [137](../plans/changes/137-diagnostic-docs.md)). The binary's
+  `link::open` starts `xdg-open <url>` for `Request::OpenUrl` on a
+  blocking job, without input or output, in its own process group,
+  never waited on by the editor (a thread reaps it, since some setups
+  keep it running until the browser exits); a missing program reports
+  `xdg-open not found`, another spawn error `xdg-open failed: <reason>`.
+  Each
   `Editor::set_diagnostics` raises a diagnostics counter (also raised
   when a document closes, reopens, changes path or loses its server),
   which the Problems panel rebuilds from at most once per key or frame

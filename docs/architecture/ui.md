@@ -245,7 +245,9 @@ is on the selection color. The documentation box (wrapped at 60 cells) goes
 right of the menu, else left, else is not drawn. The signature box
 goes above the cursor line, below when the menu went above. Markup
 roles map to colors: headings `markup-heading`, code `markup-code`,
-links `markup-link`, emphasis `mark`, dimmed text
+links `markup-link` (also a diagnostic's documentation link under
+its message in the hover popup, change
+[137](../plans/changes/137-diagnostic-docs.md)), emphasis `mark`, dimmed text
 `status-inactive-foreground`, severities their colors, the active
 parameter `signature-active`, fence highlights the syntax table
 (`foreground` for a name it lacks). Cells are chars, as in the picker.

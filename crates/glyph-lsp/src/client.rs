@@ -1110,6 +1110,7 @@ pub fn text_document_capabilities(snippets: bool) -> TextDocumentClientCapabilit
         synchronization: SynchronizationCapabilities { did_save: true },
         publish_diagnostics: PublishDiagnosticsCapabilities {
             version_support: true,
+            code_description_support: true,
         },
         hover: HoverCapabilities {
             content_format: formats(),

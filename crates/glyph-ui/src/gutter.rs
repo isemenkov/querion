@@ -580,6 +580,7 @@ mod tests {
             message: String::new(),
             source: None,
             code: None,
+            docs: None,
         }
     }
 

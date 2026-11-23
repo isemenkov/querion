@@ -131,6 +131,7 @@ fn hover_below_the_cursor_with_its_diagnostics() {
                 message: "cannot find `body`".to_owned(),
                 source: Some("rustc".to_owned()),
                 code: Some("E0425".to_owned()),
+                docs: None,
             }],
         )
         .unwrap_or_else(|err| panic!("{err}"));

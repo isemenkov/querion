@@ -64,6 +64,7 @@ fn diagnostics(count: usize, seed: usize) -> Vec<Diagnostic> {
                 message: format!("cannot find value `input_{n}` in this scope"),
                 source: Some("rustc".to_owned()),
                 code: Some("E0425".to_owned()),
+                docs: None,
             }
         })
         .collect()

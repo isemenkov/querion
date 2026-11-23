@@ -99,6 +99,10 @@ pub enum Request {
         path: PathBuf,
         lines: Vec<RangeInclusive<usize>>,
     },
+    /// Open the `http` or `https` link `url` in the browser.
+    OpenUrl {
+        url: String,
+    },
     /// Look for documents crashed sessions left and offer them.
     ScanRecovery,
     /// Read the config files again and apply what changed.

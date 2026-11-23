@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.16] - 2026-11-23 (untagged)
+
+### Added
+
+- `open_diagnostic_docs` (`space K`) opens the documentation link a
+  language server gives with a diagnostic; `copy_diagnostic`
+  (`space D`) copies the diagnostic under the cursor; the hover popup
+  shows the link.
+
 ## [0.11.15] - 2026-11-23 (untagged)
 
 ### Added

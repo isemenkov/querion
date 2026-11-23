@@ -206,8 +206,10 @@ Not in `keymap.toml`; no binding may start with them.
 | `space e` | `file_explorer` | Browse the project in the file explorer, where it was left last |
 | `space E` | `file_explorer_in_current_buffer_directory` | Browse the focused document's directory in the file explorer |
 | `space d` | `problems_panel` | Show the problems of the open files |
+| `space D` | `copy_diagnostic` | Copy the diagnostic under the cursor |
 | `space l` | `locations_panel` | Show the kept locations |
 | `space k` | `hover` | Show the diagnostics and the language server's documentation under the cursor |
+| `space K` | `open_diagnostic_docs` | Open the documentation link of the diagnostic under the cursor |
 | `space r` | `rename_symbol` | Rename the symbol under the cursor in every file |
 | `space a` | `code_action` | Pick from the language server's code actions at the selection |
 | `space =` | `format` | Format the whole document with its formatter or language server |
@@ -533,8 +535,6 @@ Each moves into the tables above when its change lands.
 | `A-k` / `A-j` | `move_text_up` / `move_text_down` | [131](plans/changes/131-move-text.md) | Move the selected lines up / down |
 | `A-h` / `A-l` | `move_text_left` / `move_text_right` | [131](plans/changes/131-move-text.md) | Move the selected text left / right, or shift its lines' indentation |
 | `tab` / `S-tab` | none (popup layer) | [134](plans/changes/134-snippet-tabstops.md) | While a snippet is active: next / previous tabstop (experiment) |
-| `space K` | `open_diagnostic_docs` | [137](plans/changes/137-diagnostic-docs.md) | Open the documentation link of the diagnostic under the cursor |
-| `space D` | `copy_diagnostic` | [137](plans/changes/137-diagnostic-docs.md) | Copy the diagnostic under the cursor |
 | `space t c` | `toggle_color_preview` | [139](plans/changes/139-color-preview.md) | Show or hide swatches before colors |
 
 ## Not yet a command

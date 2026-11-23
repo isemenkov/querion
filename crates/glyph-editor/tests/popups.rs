@@ -164,6 +164,7 @@ fn diagnostic(start: usize, end: usize, severity: Severity, message: &str) -> Di
         message: message.to_owned(),
         source: Some("rustc".to_owned()),
         code: None,
+        docs: None,
     }
 }
 
@@ -234,6 +235,42 @@ fn hover_shows_the_diagnostics_at_once_most_severe_first() {
             "Docs x."
         ]
     );
+}
+
+#[test]
+fn hover_shows_each_diagnostic_s_link_under_its_message() {
+    let now = Instant::now();
+    let (mut editor, doc) = served("let x = 1;\n", 4, None);
+    editor
+        .set_diagnostics(
+            doc,
+            vec![
+                Diagnostic {
+                    code: Some("E0308".to_owned()),
+                    docs: Some("https://x.dev/E0308".to_owned()),
+                    ..diagnostic(4, 5, Severity::Error, "bad")
+                },
+                diagnostic(0, 9, Severity::Warning, "unused"),
+            ],
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    keys(&mut editor, "space k", now);
+    let Some(hover) = editor.popups().hover() else {
+        panic!("no popup");
+    };
+    assert_eq!(
+        rows(hover.markup(), 40),
+        [
+            "error: bad (rustc E0308)",
+            "https://x.dev/E0308",
+            "",
+            "warning: unused (rustc)"
+        ]
+    );
+    let link = &hover.markup().rows(40)[1];
+    assert_eq!(link.spans.len(), 1);
+    assert_eq!(link.spans[0].bytes, 0.."https://x.dev/E0308".len());
+    assert_eq!(link.spans[0].role, glyph_editor::Role::Link);
 }
 
 #[test]

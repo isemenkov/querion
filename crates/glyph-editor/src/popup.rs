@@ -24,6 +24,7 @@ use crate::commands;
 use crate::completion::{self, CompletionItem, Source, is_word, word_start};
 use crate::completion_style::{Rules, Shown, Style};
 use crate::cursor;
+use crate::diagnostic;
 use crate::document::{Document, DocumentId};
 use crate::editor::Editor;
 use crate::error::EditorError;
@@ -851,14 +852,8 @@ impl Editor {
         let document = self.focused_view().document();
         let pos = self.primary_cursor();
         let doc = self.focused_document();
-        let mut covering: Vec<_> = doc
-            .diagnostics()
-            .iter()
-            .filter(|item| item.covers(pos))
-            .collect();
-        covering.sort_by_key(|item| item.severity);
         let mut markup = Markup::default();
-        for item in &covering {
+        for item in diagnostic::under(doc.diagnostics(), pos) {
             let mut pieces = vec![
                 (
                     item.severity.name().to_owned(),
@@ -867,12 +862,12 @@ impl Editor {
                 (": ".to_owned(), Role::Text),
                 (item.message.clone(), Role::Text),
             ];
-            let origin: Vec<&str> = [item.source.as_deref(), item.code.as_deref()]
-                .into_iter()
-                .flatten()
-                .collect();
-            if !origin.is_empty() {
-                pieces.push((format!(" ({})", origin.join(" ")), Role::Dim));
+            if let Some(origin) = item.origin() {
+                pieces.push((format!(" ({origin})"), Role::Dim));
+            }
+            if let Some(link) = &item.docs {
+                pieces.push(("\n".to_owned(), Role::Text));
+                pieces.push((link.clone(), Role::Link));
             }
             markup.push_paragraph(pieces);
         }

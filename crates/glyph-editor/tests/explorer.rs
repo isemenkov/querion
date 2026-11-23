@@ -404,6 +404,7 @@ fn rows_mark_open_modified_documents_and_diagnostics_rolled_up() {
         message: String::new(),
         source: None,
         code: None,
+        docs: None,
     };
     editor
         .set_diagnostics(

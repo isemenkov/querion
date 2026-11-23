@@ -92,6 +92,7 @@ fn diagnostic(start: usize, end: usize, severity: Severity, message: &str) -> Di
         message: message.to_owned(),
         source: Some("rustc".to_owned()),
         code: None,
+        docs: None,
     }
 }
 

@@ -2815,6 +2815,7 @@ fn diagnostic(text: RopeSlice<'_>, item: &glyph_lsp::Diagnostic, encoding: Encod
         message: item.message.clone(),
         source: item.source.clone(),
         code: item.code.as_ref().map(ToString::to_string),
+        docs: item.href.clone(),
     }
 }
 

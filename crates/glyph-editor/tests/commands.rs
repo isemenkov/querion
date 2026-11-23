@@ -13,7 +13,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 193] = [
+const NAMES: [&str; 195] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -71,6 +71,8 @@ const NAMES: [&str; 193] = [
     "goto_next_diagnostic",
     "goto_next_paragraph",
     "goto_prev_diagnostic",
+    "open_diagnostic_docs",
+    "copy_diagnostic",
     "goto_prev_paragraph",
     "hover",
     "goto_definition",

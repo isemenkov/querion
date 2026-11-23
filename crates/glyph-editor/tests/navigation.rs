@@ -593,6 +593,7 @@ fn other_views_marks_and_diagnostics_follow_an_edit() {
                 message: "m".to_owned(),
                 source: None,
                 code: None,
+                docs: None,
             }],
         )
         .ok();

@@ -20,6 +20,7 @@ mod git_sync;
 mod grep;
 mod instance;
 mod keys;
+mod link;
 mod list_dir;
 mod log_file;
 mod logo;

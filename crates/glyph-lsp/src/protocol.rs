@@ -351,6 +351,7 @@ pub struct SynchronizationCapabilities {
 #[serde(rename_all = "camelCase")]
 pub struct PublishDiagnosticsCapabilities {
     pub version_support: bool,
+    pub code_description_support: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -616,9 +617,17 @@ pub struct Diagnostic {
     pub severity: Option<Severity>,
     #[serde(default)]
     pub code: Option<Code>,
+    /// `codeDescription.href`; `None` when missing or malformed.
+    #[serde(default, rename = "codeDescription", deserialize_with = "href")]
+    pub href: Option<String>,
     #[serde(default)]
     pub source: Option<String>,
     pub message: String,
+}
+
+fn href<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(value.get("href").and_then(Value::as_str).map(str::to_owned))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
@@ -1433,7 +1442,7 @@ pub const CODE_ACTION_KINDS: [&str; 9] = [
 pub(crate) fn text_document_json(snippets: bool) -> Value {
     serde_json::json!({
         "synchronization": {"didSave": true},
-        "publishDiagnostics": {"versionSupport": true},
+        "publishDiagnostics": {"versionSupport": true, "codeDescriptionSupport": true},
         "hover": {"contentFormat": ["markdown", "plaintext"]},
         "completion": {
             "completionItem": {
@@ -1749,6 +1758,7 @@ mod tests {
                 },
                 severity: Some(Severity::Error),
                 code: Some(Code::String("E0308".to_owned())),
+                href: Some("https://doc.rust-lang.org/error-index.html#E0308".to_owned()),
                 source: Some("rustc".to_owned()),
                 message: "mismatched types\nexpected `u32`, found `&str`".to_owned(),
             }
@@ -1761,6 +1771,14 @@ mod tests {
         let only = &bare.diagnostics[0];
         assert_eq!(only.severity, Some(Severity::Other(9)));
         assert_eq!(only.code, Some(Code::Number(42)));
+        assert_eq!(only.href, None);
+        assert_eq!(params.diagnostics[1].href, None);
+        for malformed in [r#"{"href":7}"#, r#""https://x""#, "null", "{}"] {
+            let item: Diagnostic = decode(&format!(
+                r#"{{"range":{{"start":{{"line":0,"character":0}},"end":{{"line":0,"character":0}}}},"message":"m","codeDescription":{malformed}}}"#
+            ));
+            assert_eq!(item.href, None, "{malformed}");
+        }
         assert_eq!(
             only.code.as_ref().map(ToString::to_string),
             Some("42".to_owned())

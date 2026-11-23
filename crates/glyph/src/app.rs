@@ -3,7 +3,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::io;
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
@@ -52,6 +52,7 @@ use crate::git_log::{GitLogJobs, LogDone};
 use crate::git_status::{StatusDone, StatusJobs};
 use crate::git_sync::{SyncDone, SyncJobs};
 use crate::grep::{GrepJob, Grepped};
+use crate::link;
 use crate::list_dir::{self, DirListed, ListDir};
 use crate::logo::{self, Logo};
 use crate::lsp::{Groups, Lsp, LspDone};
@@ -702,6 +703,8 @@ enum Outcome {
         path: Result<String, String>,
         lines: Vec<RangeInclusive<usize>>,
     },
+    /// Whether the browser opener started; `Err` is the message to show.
+    LinkOpened(Result<(), String>),
 }
 
 impl From<LogDone> for Outcome {
@@ -801,6 +804,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         | Outcome::Watched(_)
         | Outcome::ConfigWatched(_)
         | Outcome::Located { .. }
+        | Outcome::LinkOpened(_)
         | Outcome::Joined(_)
         | Outcome::Claimed { .. } => {
             return None;
@@ -1281,6 +1285,7 @@ impl App {
             Outcome::ThemeRead { seq, name, result } => self.theme_read(seq, &name, result),
             Outcome::ConfigWatched(changed) => self.config_watched(changed),
             Outcome::Located { path, lines } => self.located(path, &lines),
+            Outcome::LinkOpened(result) => self.link_opened(result),
             Outcome::Joined(joined) => self.joined(joined),
             Outcome::Claimed { root, claim } => self.claimed(&root, claim),
         }
@@ -1764,6 +1769,25 @@ impl App {
             warn!("{message}");
             self.editor
                 .set_message(format!("cannot copy the location: {message}"));
+        }
+    }
+
+    /// Starts the browser opener on a worker, since a spawn can block.
+    fn open_link(&mut self, url: String) {
+        let started = self.workers.blocking(
+            move || Outcome::LinkOpened(link::open(Path::new(link::OPENER), &url)),
+            |message| Outcome::LinkOpened(Err(format!("{} failed: {message}", link::OPENER))),
+        );
+        if let Err(message) = started {
+            self.link_opened(Err(format!("{} failed: {message}", link::OPENER)));
+        }
+    }
+
+    fn link_opened(&mut self, result: Result<(), String>) {
+        if let Err(message) = result {
+            warn!("{message}");
+            self.editor.set_message(message);
+            self.redraw_soon();
         }
     }
 
@@ -2641,6 +2665,7 @@ impl App {
                     Err(error) => self.pasted(seq, target, Err(error)),
                 },
                 Request::CopyLocation { path, lines } => self.copy_location(path, lines),
+                Request::OpenUrl { url } => self.open_link(url),
                 Request::ScanRecovery => self.scan_recovery(true),
                 Request::ReloadConfig => self.reload_config(true),
                 Request::SetTheme { name } => self.switch_theme(name),

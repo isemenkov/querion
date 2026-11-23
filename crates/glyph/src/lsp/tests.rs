@@ -240,6 +240,7 @@ done
             message: "wide".to_owned(),
             source: Some("fake".to_owned()),
             code: None,
+            docs: None,
         }]
     );
     fixture.until("didOpen", |f| f.file("received").contains("didOpen"));
@@ -434,6 +435,7 @@ fn lsp_positions_become_chars_clamped_to_the_text() {
         },
         severity: None,
         code: Some(glyph_lsp::Code::Number(7)),
+        href: Some("https://x/7".to_owned()),
         source: None,
         message: "m".to_owned(),
     };
@@ -443,9 +445,16 @@ fn lsp_positions_become_chars_clamped_to_the_text() {
             converted.start,
             converted.end,
             converted.severity,
-            converted.code
+            converted.code,
+            converted.docs
         ),
-        (5, 7, Severity::Error, Some("7".to_owned()))
+        (
+            5,
+            7,
+            Severity::Error,
+            Some("7".to_owned()),
+            Some("https://x/7".to_owned())
+        )
     );
     for (severity, expected) in [
         (glyph_lsp::Severity::Information, Severity::Info),

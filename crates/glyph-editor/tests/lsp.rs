@@ -45,6 +45,7 @@ fn diagnostic(start: usize, end: usize, severity: Severity, message: &str) -> Di
         message: message.to_owned(),
         source: None,
         code: None,
+        docs: None,
     }
 }
 
@@ -380,6 +381,97 @@ fn goto_diagnostic_selects_and_wraps() {
     keys(&mut editor, "] d");
     keys(&mut editor, "2 [ d");
     assert_eq!(state(&editor), "a#[bc|]#\ndef\nghi\n");
+}
+
+fn open_requests(editor: &mut Editor) -> Vec<String> {
+    editor
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::OpenUrl { url } => Some(url),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn open_diagnostic_docs_opens_web_links_only() {
+    let mut editor = file_editor(N, "a#[b|]#cd\nef\n", "/w/a.rs");
+    let doc = focused(&editor);
+    open_requests(&mut editor);
+    keys(&mut editor, "space K");
+    assert_eq!(editor.message(), Some("no diagnostic here"));
+    assert_eq!(open_requests(&mut editor), Vec::<String>::new());
+    let with = |start, end, severity, docs: Option<&str>| Diagnostic {
+        docs: docs.map(str::to_owned),
+        ..diagnostic(start, end, severity, "m")
+    };
+    editor
+        .set_diagnostics(
+            doc,
+            vec![
+                with(0, 1, Severity::Hint, Some("https://line")),
+                with(1, 2, Severity::Error, Some("https://x.dev/E1")),
+                with(1, 3, Severity::Warning, Some("file:///etc/passwd")),
+                with(5, 6, Severity::Error, None),
+            ],
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    keys(&mut editor, "space K");
+    assert_eq!(editor.message(), Some("opening https://x.dev/E1"));
+    assert_eq!(open_requests(&mut editor), ["https://x.dev/E1"]);
+    keys(&mut editor, "l");
+    keys(&mut editor, "space K");
+    assert_eq!(editor.message(), Some("not a web link: file:///etc/passwd"));
+    assert_eq!(open_requests(&mut editor), Vec::<String>::new());
+    keys(&mut editor, "l");
+    keys(&mut editor, "space K");
+    assert_eq!(editor.message(), Some("opening https://line"));
+    assert_eq!(open_requests(&mut editor), ["https://line"]);
+    keys(&mut editor, "j");
+    keys(&mut editor, "space K");
+    assert_eq!(editor.message(), Some("this diagnostic has no docs link"));
+    assert_eq!(open_requests(&mut editor), Vec::<String>::new());
+}
+
+#[test]
+fn copy_diagnostic_copies_the_most_severe_under_the_cursor() {
+    let mut editor = file_editor(N, "a#[b|]#cd\n", "/w/a.rs");
+    let doc = focused(&editor);
+    keys(&mut editor, "space D");
+    assert_eq!(editor.message(), Some("no diagnostic here"));
+    assert_eq!(editor.registers().get('+'), None);
+    editor
+        .set_diagnostics(
+            doc,
+            vec![
+                diagnostic(0, 3, Severity::Warning, "unused"),
+                Diagnostic {
+                    source: Some("rustc".to_owned()),
+                    code: Some("E0308".to_owned()),
+                    ..diagnostic(1, 2, Severity::Error, "mismatched types\nexpected u32")
+                },
+            ],
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    let copied = |editor: &Editor| -> Vec<String> {
+        editor
+            .registers()
+            .get('+')
+            .unwrap_or_default()
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    keys(&mut editor, "space D");
+    assert_eq!(editor.message(), Some("copied diagnostic"));
+    assert_eq!(
+        copied(&editor),
+        ["mismatched types\nexpected u32 (rustc E0308)"]
+    );
+    keys(&mut editor, "l");
+    keys(&mut editor, "space D");
+    assert_eq!(copied(&editor), ["unused"]);
 }
 
 #[test]

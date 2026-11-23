@@ -15,6 +15,7 @@ fn item(start: usize, severity: Severity, message: &str) -> Diagnostic {
         message: message.to_owned(),
         source: None,
         code: None,
+        docs: None,
     }
 }
 
