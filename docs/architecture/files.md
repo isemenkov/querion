@@ -135,6 +135,42 @@ alone, as before.
   and the first save creates it; any other error is the message
   `cannot open <path>: <reason>` and the scratch stays. A read-only file says `<name> is read-only:
   <reason>`.
+- Hex view (change [072](../plans/changes/072-hex-view.md),
+  experiment `hex`): `read` takes a `ReadAs`. `Text` is the above;
+  `BinaryAsHex`, used to open files while the experiment is on, turns
+  a file a NUL in the head marks binary into its hex dump; `Hex`
+  (`exp_hex_toggle`, and reloads of a dump) dumps any file. The dump
+  (`glyph_editor::hex::dump`) has the layout of `hexdump -C`: 16 bytes
+  a row, offset as 8 lower-case hex digits, two groups of 8 bytes, the
+  ASCII column `|…|` with `0x20`–`0x7e` as themselves and `.` for every
+  other byte; every row is 78 chars and ends in `\n` (a short last row
+  is padded with spaces after its `|`), and an empty file gives an
+  empty text. The rope is built with `RopeBuilder` 1024 rows at a
+  time from the bytes, read once (head included, a BOM stays a byte);
+  no lossy text is built. The document is read-only `Hex` (`hex
+  view`), so edits, saves, recovery and formatting refuse it; it gets
+  no language (no highlighting, no language server) and no git
+  changes, also for `foo.rs` shown as hex. Message: `<name> is
+  read-only: hex view, <N> bytes`. Invalid UTF-8 without a NUL stays
+  lossy text. `HEX_LIMIT` is 32 MiB of file (the dump is ~4.9 times
+  that, well under the whole-file limit); a binary file over it opens
+  as lossy text as before with `Loaded::too_large` and the message
+  `<name> is too large for the hex view (over 32 MiB)`. A 32 MiB
+  random file opens as its dump in 0.42–0.67 s with a peak RSS of
+  about 219 MiB (bench profile, dev container).
+- `exp_hex_toggle` on the focused document with a path and no changes
+  queues `Request::Reread { document, version, path, hex }`; the
+  binary reads the file on a worker (as `Hex` with `hex`, else `Text`;
+  over `HEX_LIMIT` it only stats it) and `Disk::reread` hands it to
+  `Editor::replace_file`, which swaps the document as a close and open
+  in place: a fresh history and caches, unmodified, language, server
+  and git asked for again, spots closed against the old text and
+  reopened clamped; each view keeps its top line, clamped, with a
+  cursor at its start. Refusals: `no file name` without a path, `save
+  or undo the changes first` when modified, the size message over the
+  limit (the document unchanged), `cannot read <name>: <reason>`. Back
+  to text says `<name> as text` (or why it is read-only). A result
+  for a document edited since is dropped.
 - Stale save temps (change 024): `read` also lists the
   `.<name>.glyph-<pid>-<n>` files beside the file (the target of a
   symlink) whose `/proc/<pid>` is gone, not counting Glyph's own pid.
@@ -246,6 +282,10 @@ save started on since:
 - Deleted: message `<name> was deleted on disk`; the document reads
   modified and its next save creates the file.
 - Edited since the check: nothing; the next focus checks again.
+
+A dump is read again as a dump (`ReadAs::again` of its read-only
+state), so it never flips to text on reload; only a file grown over
+`HEX_LIMIT` reloads as text, with the size message.
 
 The same focus gain also reads the
 `HEAD` and index text of every document in a repository again, after

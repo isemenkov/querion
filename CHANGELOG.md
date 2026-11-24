@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.33] - 2026-11-24 (untagged)
+
+### Added
+
+- **Experimental:** with `[experimental] hex = true`, binary files up
+  to 32 MiB open as a read-only hex dump, and `exp_hex_toggle`
+  switches a file between text and hex.
+
 ## [0.11.32] - 2026-11-24 (untagged)
 
 ### Added

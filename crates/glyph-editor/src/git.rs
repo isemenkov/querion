@@ -4,7 +4,7 @@ use std::time::Instant;
 use glyph_core::Rope;
 pub use glyph_git::{ObjectId, Repo};
 
-use crate::document::{Document, DocumentId};
+use crate::document::{Document, DocumentId, ReadOnly};
 use crate::editor::Editor;
 use crate::git_diff::{Changes, HeadSyntax, OldRows};
 use crate::request::Request;
@@ -138,13 +138,16 @@ impl Document {
 
 impl Editor {
     /// Asks for the repository of the document's path, forgetting what the old path had. Documents
-    /// without a path or whole-file features have none.
+    /// without a path or whole-file features have none, nor have hex dumps.
     pub(crate) fn ask_git(&mut self, id: DocumentId) {
         let Some(doc) = self.documents.get_mut(&id) else {
             return;
         };
         doc.git.clear();
-        let path = doc.path.clone().filter(|_| doc.whole_file_features());
+        let path = doc
+            .path
+            .clone()
+            .filter(|_| doc.whole_file_features() && doc.read_only != Some(ReadOnly::Hex));
         let asked = std::mem::replace(&mut doc.git.asked, path.is_some());
         match path {
             Some(path) => self.requests.push(Request::GitRepo { document: id, path }),

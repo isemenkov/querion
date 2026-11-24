@@ -964,7 +964,7 @@ fn base(
         let base = FileText::new(doc.text.clone());
         return (base, None, Some((doc.id, doc.version)), true);
     }
-    match file::read(path) {
+    match file::read(path, crate::file::ReadAs::Text) {
         Ok(loaded) => match loaded.file.read_only {
             None => (loaded.file, Some(loaded.stamp), None, true),
             Some(why) => {

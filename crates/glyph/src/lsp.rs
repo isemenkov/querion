@@ -3164,15 +3164,15 @@ fn read_places(
 ) -> Vec<Option<NavLocation>> {
     let mut read: BTreeMap<PathBuf, Option<Option<Rope>>> = BTreeMap::new();
     for (at, path, range) in closed {
-        let text = read
-            .entry(path.clone())
-            .or_insert_with(|| match crate::file::read(&path) {
+        let text = read.entry(path.clone()).or_insert_with(|| {
+            match crate::file::read(&path, crate::file::ReadAs::Text) {
                 Ok(loaded) => {
                     Some(Some(loaded.file.text).filter(|text| text.len_bytes() <= WHOLE_FILE_LIMIT))
                 }
                 Err(err) if err.kind() == io::ErrorKind::NotFound => None,
                 Err(_) => Some(None),
-            });
+            }
+        });
         let Some(text) = text.as_ref() else {
             continue;
         };

@@ -100,7 +100,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [069](plans/changes/069-git-sync.md) | Push, pull, fetch with credential prompts (S48, experiment) | implemented | 0.5.10 (untagged) |
 | [070](plans/changes/070-git-branches.md) | Switch and create branches, branch in the status line (S49, experiment) | implemented | 0.5.11 (untagged) |
 | [071](plans/changes/071-git-conflicts.md) | Conflict resolution inline, continue and abort (S50, experiment) | implemented | 0.5.13 (untagged) |
-| [072](plans/changes/072-hex-view.md) | Hex view for binary files, `exp_hex_toggle` (experiment) | done | 0.11.31 (untagged) |
+| [072](plans/changes/072-hex-view.md) | Hex view for binary files, `exp_hex_toggle` (experiment) | done | 0.11.33 (untagged) |
 | [073](plans/changes/073-file-explorer.md) | File explorer: one column, filter, deep search, preview, marks (experiment) | landed | 0.4.5 (untagged) |
 | [074](plans/changes/074-file-operations.md) | File operations: create, rename, move, copy, trash, `:` commands, LSP file events (experiment) | landed | 0.4.7 (untagged) |
 | [075](plans/changes/075-nerd-font-icons.md) | Nerd Font icons: bundled codicon subset, gutter, tabs, status bar, completion kinds, `icons` key | landed | 0.4.4 (untagged) |

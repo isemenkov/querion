@@ -1793,7 +1793,12 @@ and `:exp_…` alike. The default keymap binds no `exp_` command.
 `:` commands named `exp_…` are gated the same way (`ExperimentOff`,
 left out of completion and the palette). Current: `exp_snippets_next`,
 `exp_snippets_prev`, `exp_snippets_end` (experiment `snippets`,
-[popups](#popups)).
+[popups](#popups)); `exp_hex_toggle` (experiment `hex`, change
+[072](../plans/changes/072-hex-view.md)), which reads the focused
+document's file again as its read-only hex dump, or from the dump
+back as text ([files.md](files.md#reading-files)). Motions, search,
+selections, yank and the pickers work on a dump as on any read-only
+text.
 
 ### Explorer, git and symbol commands
 

@@ -46,6 +46,14 @@ pub enum Request {
         path: PathBuf,
         place: Place,
     },
+    /// The file of the document at `version`, read again as its hex dump
+    /// with `hex`, else as text; the text goes to `Editor::replace_file`.
+    Reread {
+        document: DocumentId,
+        version: u64,
+        path: PathBuf,
+        hex: bool,
+    },
     /// `version` and `revision` are the document's version and history
     /// revision `text` was taken at; the history is sealed then, so later
     /// edits start a new revision. `force` writes over a file changed on

@@ -183,7 +183,12 @@ fn every_experimental_builtin_command_has_its_experiment() {
     assert_eq!(orphans, Vec::<&str>::new());
     assert_eq!(
         experimental,
-        ["exp_snippets_end", "exp_snippets_next", "exp_snippets_prev"]
+        [
+            "exp_hex_toggle",
+            "exp_snippets_end",
+            "exp_snippets_next",
+            "exp_snippets_prev"
+        ]
     );
 }
 

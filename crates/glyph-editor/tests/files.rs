@@ -92,7 +92,7 @@ fn open_file_keeps_a_modified_scratch() {
 
 #[test]
 fn read_only_refuses_edits_and_keeps_text_and_version() {
-    for why in [ReadOnly::InvalidUtf8, ReadOnly::Binary] {
+    for why in [ReadOnly::InvalidUtf8, ReadOnly::Binary, ReadOnly::Hex] {
         let (mut editor, _) = opened("#[a|]#b\n", read_only("ab\n", why), N);
         let refused = Err(EditorError::ReadOnly(why));
         let refused_bool: Result<bool, _> = Err(EditorError::ReadOnly(why));

@@ -150,6 +150,7 @@ experiments:
 
 | Experiment | What it turns on | What decides keeping it | Change |
 |---|---|---|---|
+| `hex` | Binary files up to 32 MiB open as a read-only hex dump; exp_hex_toggle switches a file between text and hex. | The maintainer uses it on real binaries over a few weeks without missing a byte cursor | [072](../plans/changes/072-hex-view.md) |
 | `snippets` | Snippets from language servers: placeholders to fill, tab and shift-tab to move between them. | Daily use with rust-analyzer and one more server: argument placeholders save more typing than `tab` taken by the session costs; no stuck sessions or lost text | [134](../plans/changes/134-snippet-tabstops.md) |
 
 - `EXPERIMENTS: &[Experiment]` in `glyph-config` lists the known

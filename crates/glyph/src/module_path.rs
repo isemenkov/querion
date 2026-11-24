@@ -138,7 +138,9 @@ fn top(file: &Path) -> Option<Landing> {
 }
 
 fn read(file: &Path) -> Option<Rope> {
-    crate::file::read(file).ok().map(|loaded| loaded.file.text)
+    crate::file::read(file, crate::file::ReadAs::Text)
+        .ok()
+        .map(|loaded| loaded.file.text)
 }
 
 fn grammar_of(file: &Path) -> Option<Grammar> {

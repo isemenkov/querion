@@ -5,10 +5,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use glyph_core::{ChangeSet, Revision, Rope};
-use glyph_editor::{DocumentId, Editor, Encoding, FileText, Place, Request};
+use glyph_editor::hex::HEX_LIMIT;
+use glyph_editor::{DocumentId, Editor, Encoding, FileText, Place, ReadOnly, Request};
 use log::{info, warn};
 
-use crate::file::{self, Loaded, SaveError, Stamp};
+use crate::file::{self, Loaded, ReadAs, SaveError, Stamp};
 use crate::paths;
 
 /// One save to run: a document's text at one version, and the stamp the
@@ -79,6 +80,7 @@ pub(crate) struct Check {
     path: PathBuf,
     stamp: Option<Stamp>,
     text: Rope,
+    read_as: ReadAs,
 }
 
 #[derive(Debug)]
@@ -121,10 +123,15 @@ impl Disk {
         result: io::Result<Loaded>,
     ) -> bool {
         match result {
-            Ok(Loaded { file, stamp, stale }) => {
+            Ok(Loaded {
+                file,
+                stamp,
+                stale,
+                too_large,
+            }) => {
                 info!("opened {}", path.display());
-                if let Some(why) = file.read_only {
-                    editor.set_message(format!("{} is read-only: {}", name(&path), why.reason()));
+                if let Some(message) = read_message(&path, &file, stamp, too_large) {
+                    editor.set_message(message);
                 }
                 for temp in &stale {
                     warn!(
@@ -321,6 +328,7 @@ impl Disk {
                     path: doc.path()?.to_path_buf(),
                     stamp: self.stamps.get(&id).copied().flatten(),
                     text: doc.text().clone(),
+                    read_as: ReadAs::again(doc.read_only()),
                 })
             })
             .collect()
@@ -362,7 +370,9 @@ impl Disk {
                     match editor.reload(document, version, &changes, &loaded.file) {
                         Ok(true) => {
                             self.stamps.insert(document, Some(loaded.stamp));
-                            if !changes.is_identity() {
+                            if loaded.too_large {
+                                editor.set_message(too_large(&path));
+                            } else if !changes.is_identity() {
                                 info!("reloaded {}", path.display());
                                 editor.set_message(format!("{} reloaded", name(&path)));
                             }
@@ -372,6 +382,49 @@ impl Disk {
                     }
                 }
                 Found::Failed(err) => warn!("cannot check {}: {err}", path.display()),
+            }
+        }
+    }
+
+    /// Shows the document's file read again by `exp_hex_toggle`, unless
+    /// it changed since it was asked for; a file too large for the dump,
+    /// `None` or found so while read, leaves the document as it is.
+    pub(crate) fn reread(
+        &mut self,
+        editor: &mut Editor,
+        document: DocumentId,
+        version: u64,
+        path: &Path,
+        result: io::Result<Option<Loaded>>,
+    ) {
+        match result {
+            Ok(None) => editor.set_message(too_large(path)),
+            Ok(Some(loaded)) if loaded.too_large => editor.set_message(too_large(path)),
+            Ok(Some(Loaded {
+                file, stamp, stale, ..
+            })) => {
+                let message = read_message(path, &file, stamp, false);
+                match editor.replace_file(document, version, file) {
+                    Ok(true) => {
+                        info!("read {} again", path.display());
+                        self.stamps.insert(document, Some(stamp));
+                        editor.set_message(
+                            message.unwrap_or_else(|| format!("{} as text", name(path))),
+                        );
+                        if let Some(temp) = stale.first() {
+                            editor.set_message(format!(
+                                "{} has a copy left by an interrupted save: {temp}",
+                                name(path)
+                            ));
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(err) => warn!("cannot show {} again: {err}", path.display()),
+                }
+            }
+            Err(err) => {
+                warn!("cannot read {}: {err}", path.display());
+                editor.set_message(format!("cannot read {}: {err}", name(path)));
             }
         }
     }
@@ -411,7 +464,7 @@ fn compare(check: &Check) -> Found {
     };
     match fs::metadata(&check.path) {
         Ok(meta) if Some(Stamp::of(&meta)) == check.stamp => Found::Same,
-        Ok(_) => match file::read(&check.path) {
+        Ok(_) => match file::read(&check.path, check.read_as) {
             Ok(loaded) => Found::Changed {
                 changes: file::diff(&check.text, &loaded.file.text),
                 loaded,
@@ -422,6 +475,33 @@ fn compare(check: &Check) -> Found {
         Err(err) if err.kind() == io::ErrorKind::NotFound => missing(check.stamp),
         Err(err) => Found::Failed(err),
     }
+}
+
+/// What opening `file` says: that it is too large for the dump, or why
+/// it is read-only, with its size for a dump.
+fn read_message(path: &Path, file: &FileText, stamp: Stamp, too_large: bool) -> Option<String> {
+    if too_large {
+        return Some(self::too_large(path));
+    }
+    let why = file.read_only?;
+    let size = if why == ReadOnly::Hex {
+        format!(", {} bytes", stamp.len())
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "{} is read-only: {}{size}",
+        name(path),
+        why.reason()
+    ))
+}
+
+fn too_large(path: &Path) -> String {
+    format!(
+        "{} is too large for the hex view (over {} MiB)",
+        name(path),
+        HEX_LIMIT / (1024 * 1024)
+    )
 }
 
 fn name(path: &Path) -> String {
@@ -453,7 +533,12 @@ mod tests {
             fs::write(&path, contents).unwrap_or_else(|err| panic!("{err}"));
             let mut editor = Editor::with_builtin_commands();
             let mut disk = Disk::default();
-            disk.opened(&mut editor, path.clone(), Place::Focused, file::read(&path));
+            disk.opened(
+                &mut editor,
+                path.clone(),
+                Place::Focused,
+                file::read(&path, ReadAs::Text),
+            );
             Self { dir, editor, disk }
         }
 
@@ -658,7 +743,12 @@ mod tests {
         let path = dir.path().join("new.txt");
         let mut editor = Editor::with_builtin_commands();
         let mut disk = Disk::default();
-        disk.opened(&mut editor, path.clone(), Place::Focused, file::read(&path));
+        disk.opened(
+            &mut editor,
+            path.clone(),
+            Place::Focused,
+            file::read(&path, ReadAs::Text),
+        );
         assert_eq!(editor.message(), Some("new file"));
         assert_eq!(editor.focused_document().path(), Some(path.as_path()));
         let mut checks = disk.checks(&editor);
@@ -683,7 +773,7 @@ mod tests {
             &mut editor,
             dir.path().to_path_buf(),
             Place::Focused,
-            file::read(dir.path()),
+            file::read(dir.path(), ReadAs::Text),
         );
         let message = format!("cannot open {}: not a regular file", dir.path().display());
         assert_eq!(editor.message(), Some(message.as_str()));
@@ -733,7 +823,7 @@ mod tests {
             &mut editor,
             gone.clone(),
             Place::Restored,
-            file::read(&gone),
+            file::read(&gone, ReadAs::Text),
         );
         assert_eq!(editor.layout().leaves().len(), 1);
         assert_eq!(editor.message(), None);
@@ -741,7 +831,7 @@ mod tests {
             &mut editor,
             there.clone(),
             Place::Restored,
-            file::read(&there),
+            file::read(&there, ReadAs::Text),
         );
         assert_eq!(editor.document_at(&gone), None);
         assert_eq!(editor.focused_document().path(), Some(there.as_path()));
@@ -764,7 +854,12 @@ mod tests {
         fs::write(dir.path().join(&temp), "copy").unwrap_or_else(|err| panic!("{err}"));
         let mut editor = Editor::with_builtin_commands();
         let mut disk = Disk::default();
-        disk.opened(&mut editor, path.clone(), Place::Focused, file::read(&path));
+        disk.opened(
+            &mut editor,
+            path.clone(),
+            Place::Focused,
+            file::read(&path, ReadAs::Text),
+        );
         let message = format!("a.txt has a copy left by an interrupted save: {temp}");
         assert_eq!(editor.message(), Some(message.as_str()));
         assert!(dir.path().join(&temp).exists());
@@ -790,8 +885,153 @@ mod tests {
         fs::write(&path, b"a\0b").unwrap_or_else(|err| panic!("{err}"));
         let mut editor = Editor::with_builtin_commands();
         let mut disk = Disk::default();
-        disk.opened(&mut editor, path.clone(), Place::Focused, file::read(&path));
+        disk.opened(
+            &mut editor,
+            path.clone(),
+            Place::Focused,
+            file::read(&path, ReadAs::Text),
+        );
         assert_eq!(editor.message(), Some("bin is read-only: binary"));
+    }
+
+    fn hex_editor() -> Editor {
+        let mut editor = Editor::with_builtin_commands();
+        editor.set_experiments(hex_editor_experiments());
+        editor
+    }
+
+    #[test]
+    fn a_binary_file_opens_as_its_dump_and_stays_one_on_reload() {
+        let dir = TestDir::new("disk");
+        let path = dir.path().join("bin");
+        fs::write(&path, b"a\0b").unwrap_or_else(|err| panic!("{err}"));
+        let mut editor = hex_editor();
+        let mut disk = Disk::default();
+        let read = file::read(&path, ReadAs::BinaryAsHex);
+        assert!(disk.opened(&mut editor, path.clone(), Place::Focused, read));
+        assert_eq!(
+            editor.message(),
+            Some("bin is read-only: hex view, 3 bytes")
+        );
+        let doc = editor.focused_document();
+        assert_eq!(doc.read_only(), Some(ReadOnly::Hex));
+        assert_eq!(doc.text(), &glyph_editor::hex::dump(b"a\0b"));
+        fs::write(&path, b"a\0bc").unwrap_or_else(|err| panic!("{err}"));
+        let results = check(disk.checks(&editor));
+        disk.checked(&mut editor, results);
+        let doc = editor.focused_document();
+        assert_eq!(doc.text(), &glyph_editor::hex::dump(b"a\0bc"));
+        assert_eq!(doc.read_only(), Some(ReadOnly::Hex));
+        assert!(!doc.is_modified());
+        assert_eq!(editor.message(), Some("bin reloaded"));
+    }
+
+    #[test]
+    fn a_binary_file_too_large_for_the_dump_says_so() {
+        let dir = TestDir::new("disk");
+        let path = dir.path().join("big");
+        fs::write(&path, b"a\0b").unwrap_or_else(|err| panic!("{err}"));
+        let stamp = Stamp::of(&fs::metadata(&path).unwrap_or_else(|err| panic!("{err}")));
+        let loaded = Loaded {
+            file: FileText {
+                read_only: Some(ReadOnly::Binary),
+                ..FileText::new(Rope::from_str("a\0b"))
+            },
+            stamp,
+            stale: Vec::new(),
+            too_large: true,
+        };
+        let mut editor = hex_editor();
+        let mut disk = Disk::default();
+        assert!(disk.opened(&mut editor, path, Place::Focused, Ok(loaded)));
+        assert_eq!(
+            editor.message(),
+            Some("big is too large for the hex view (over 32 MiB)")
+        );
+        assert_eq!(
+            editor.focused_document().read_only(),
+            Some(ReadOnly::Binary)
+        );
+    }
+
+    /// Runs `exp_hex_toggle` and reads the file as it asks.
+    fn toggle(s: &mut Setup) {
+        let ran = s
+            .editor
+            .run("exp_hex_toggle", Invocation::new(Instant::now()));
+        assert_eq!(ran, Ok(()));
+        let mut requests = s.requests();
+        assert_eq!(requests.len(), 1);
+        let Some(Request::Reread {
+            document,
+            version,
+            path,
+            hex,
+        }) = requests.pop()
+        else {
+            panic!("no reread");
+        };
+        let read_as = if hex { ReadAs::Hex } else { ReadAs::Text };
+        let result = file::read(&path, read_as).map(Some);
+        s.disk
+            .reread(&mut s.editor, document, version, &path, result);
+    }
+
+    #[test]
+    fn the_toggle_reads_the_file_as_dump_and_back() {
+        let mut s = Setup::new("abc\n");
+        s.editor.set_experiments(hex_editor_experiments());
+        toggle(&mut s);
+        assert_eq!(
+            s.editor.focused_document().text(),
+            &glyph_editor::hex::dump(b"abc\n")
+        );
+        assert_eq!(s.editor.focused_document().read_only(), Some(ReadOnly::Hex));
+        assert_eq!(
+            s.editor.message(),
+            Some("a.txt is read-only: hex view, 4 bytes")
+        );
+        fs::write(s.path(), "abcd\n").unwrap_or_else(|err| panic!("{err}"));
+        toggle(&mut s);
+        assert_eq!(s.text(), "abcd\n");
+        assert_eq!(s.editor.focused_document().read_only(), None);
+        assert_eq!(s.editor.message(), Some("a.txt as text"));
+        s.focus();
+        assert_eq!(s.text(), "abcd\n");
+        s.type_text("x");
+        let job = s.write().unwrap_or_else(|| panic!("save held"));
+        assert!(s.finish(&job).is_none());
+        assert_eq!(s.on_disk(), "xabcd\n");
+    }
+
+    #[test]
+    fn a_reread_too_large_or_late_changes_nothing() {
+        let mut s = Setup::new("abc\n");
+        let document = s.editor.focused_view().document();
+        let version = s.editor.focused_document().version();
+        let path = s.path();
+        s.disk
+            .reread(&mut s.editor, document, version, &path, Ok(None));
+        assert_eq!(
+            s.editor.message(),
+            Some("a.txt is too large for the hex view (over 32 MiB)")
+        );
+        s.type_text("x");
+        let result = file::read(&path, ReadAs::Hex).map(Some);
+        s.disk
+            .reread(&mut s.editor, document, version, &path, result);
+        assert_eq!(s.text(), "xabc\n");
+        assert!(s.editor.focused_document().read_only().is_none());
+        let failed = Err(io::Error::other("gone"));
+        s.disk
+            .reread(&mut s.editor, document, version, &path, failed);
+        assert_eq!(s.editor.message(), Some("cannot read a.txt: gone"));
+    }
+
+    fn hex_editor_experiments() -> glyph_config::Experiments {
+        let mut experiments = glyph_config::Experiments::default();
+        assert!(experiments.set(glyph_editor::hex::EXPERIMENT, true));
+        experiments
     }
 
     #[test]

@@ -93,14 +93,16 @@ impl Fixture {
             }
             for request in requests {
                 match request {
-                    Request::Open { path, place } => match crate::file::read(&path) {
-                        Ok(loaded) => {
-                            self.editor.open_file(path, loaded.file, place);
+                    Request::Open { path, place } => {
+                        match crate::file::read(&path, crate::file::ReadAs::Text) {
+                            Ok(loaded) => {
+                                self.editor.open_file(path, loaded.file, place);
+                            }
+                            Err(err) => {
+                                self.editor.hidden_open_failed(&path, &err.to_string());
+                            }
                         }
-                        Err(err) => {
-                            self.editor.hidden_open_failed(&path, &err.to_string());
-                        }
-                    },
+                    }
                     request @ (Request::Save { .. } | Request::Quit { .. }) => {
                         self.others.push(request);
                     }

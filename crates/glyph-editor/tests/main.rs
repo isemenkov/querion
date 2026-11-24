@@ -22,6 +22,7 @@ mod git_stage;
 mod git_status;
 mod git_sync;
 mod grep;
+mod hex;
 mod indent;
 mod inlays;
 mod inline_diagnostics;

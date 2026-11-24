@@ -85,6 +85,8 @@ pub enum ReadOnly {
     Binary,
     /// Glyph made the text, such as the git log; it has no file.
     Generated,
+    /// The text is the file's hex dump.
+    Hex,
 }
 
 impl ReadOnly {
@@ -94,6 +96,7 @@ impl ReadOnly {
             Self::InvalidUtf8 => "invalid UTF-8",
             Self::Binary => "binary",
             Self::Generated => "generated",
+            Self::Hex => "hex view",
         }
     }
 }
@@ -465,6 +468,7 @@ mod tests {
         assert_eq!(Encoding::Utf8Bom.name(), "UTF-8 BOM");
         assert_eq!(ReadOnly::InvalidUtf8.reason(), "invalid UTF-8");
         assert_eq!(ReadOnly::Binary.reason(), "binary");
+        assert_eq!(ReadOnly::Hex.reason(), "hex view");
     }
 
     #[test]

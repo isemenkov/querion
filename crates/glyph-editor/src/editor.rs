@@ -21,7 +21,7 @@ use crate::commands::{self, Placement};
 use crate::cursor;
 use crate::diagnostic::{self, Diagnostic};
 use crate::document::{
-    Document, DocumentId, Encoding, FileText, WHOLE_FILE_LIMIT, detect_line_ending,
+    Document, DocumentId, Encoding, FileText, ReadOnly, WHOLE_FILE_LIMIT, detect_line_ending,
 };
 use crate::error::EditorError;
 use crate::indent::IndentUnit;
@@ -695,6 +695,7 @@ impl Editor {
                 doc.path()
                     .and_then(|path| self.languages.language_for(path))
             })
+            .filter(|_| doc.read_only != Some(ReadOnly::Hex))
             .cloned();
         let grammar = language
             .as_ref()
@@ -758,7 +759,16 @@ impl Editor {
         let Some(doc) = self.documents.remove(&id) else {
             return;
         };
-        let (path, text) = (doc.path(), doc.rope.slice(..));
+        self.close_spots(id, doc.path(), doc.rope.slice(..));
+        for window in self.all_windows_mut() {
+            window.preview_document.take_if(|preview| *preview == id);
+        }
+        self.diagnostics_serial += 1;
+    }
+
+    /// Turns the spots on the document into spots on `path` at their
+    /// line and column in `text`; without a path they go.
+    fn close_spots(&mut self, id: DocumentId, path: Option<&Path>, text: RopeSlice<'_>) {
         for view in self.views.values_mut() {
             view.jumps.retain_map(|spot| spot.close(id, path, text));
         }
@@ -777,10 +787,86 @@ impl Editor {
             self.locations.current = None;
             self.locations.touched();
         }
-        for window in self.all_windows_mut() {
-            window.preview_document.take_if(|preview| *preview == id);
+    }
+
+    /// Asks to read the focused document's file again as its hex dump,
+    /// or as text when it shows the dump. Refused with a message for a
+    /// document without a file or with unsaved changes.
+    pub(crate) fn hex_toggle(&mut self) {
+        let document = self.focused_view().document;
+        let doc = self.focused_document();
+        let Some(path) = doc.path().map(Path::to_path_buf) else {
+            self.set_message("no file name");
+            return;
+        };
+        if doc.is_modified() {
+            self.set_message("save or undo the changes first");
+            return;
         }
-        self.diagnostics_serial += 1;
+        let request = Request::Reread {
+            document,
+            version: doc.version,
+            path,
+            hex: doc.read_only != Some(ReadOnly::Hex),
+        };
+        self.requests.push(request);
+    }
+
+    /// Replaces the document with `file` read again from its path, as if
+    /// it were closed and opened: a new history, unmodified, its language
+    /// and git state asked for again. Each view keeps its top line,
+    /// clamped, and gets a cursor at its start. False and no change when
+    /// the document is no longer at `version` or is modified.
+    ///
+    /// # Errors
+    ///
+    /// `UnknownDocument`.
+    pub fn replace_file(
+        &mut self,
+        document: DocumentId,
+        version: u64,
+        file: FileText,
+    ) -> Result<bool, EditorError> {
+        let doc = self.document(document)?;
+        if doc.version != version || doc.is_modified() {
+            return Ok(false);
+        }
+        self.detach(document);
+        self.forget_git(document);
+        self.forget_folds(document);
+        let doc = self.document_mut(document)?;
+        let mut fresh = Document::from_file(file, doc.path.clone());
+        fresh.version = doc.version + 1;
+        fresh.shown = doc.shown;
+        let old = std::mem::replace(doc, fresh);
+        self.close_spots(document, old.path(), old.rope.slice(..));
+        drop(old);
+        self.pick_language(document);
+        self.reopen_spots(document);
+        self.ask_git(document);
+        let text = self.document(document)?.rope.clone();
+        let last = text.len_lines() - 1;
+        for view in self.views.values_mut() {
+            if view.document == document {
+                let line = view.top.line.min(last);
+                view.top = Top::line(line);
+                view.selection = Selection::point(text.line_to_char(line));
+                view.sticky = None;
+                view.sticky_x = None;
+                view.expansions = None;
+            }
+        }
+        let ids: Vec<ViewId> = self
+            .views
+            .iter()
+            .filter(|(_, view)| view.document == document)
+            .map(|(&id, _)| id)
+            .collect();
+        for id in ids {
+            self.settle_view(id);
+        }
+        self.clear_hits();
+        Ok(true)
     }
 
     /// Points the spots on the document's path at it again.
@@ -1504,6 +1590,8 @@ impl Editor {
         debug_assert_eq!(doc.rope.len_chars(), file.text.len_chars());
         doc.saved = Some(doc.history.current());
         doc.encoding = file.encoding;
+        let hex_changed =
+            (doc.read_only == Some(ReadOnly::Hex)) != (file.read_only == Some(ReadOnly::Hex));
         doc.read_only = file.read_only;
         doc.line_ending = detect_line_ending(doc.rope.slice(..));
         doc.indent_unit = IndentUnit::detect(doc.rope.slice(..));
@@ -1513,6 +1601,10 @@ impl Editor {
         }
         let last = doc.rope.len_lines() - 1;
         self.map_spots(document, changes);
+        if hex_changed {
+            self.pick_language(document);
+            self.ask_git(document);
+        }
         let ids: Vec<ViewId> = self
             .views
             .iter()

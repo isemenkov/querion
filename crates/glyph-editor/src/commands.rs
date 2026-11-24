@@ -46,7 +46,7 @@ pub(crate) enum Placement {
     Replace,
 }
 
-const BUILTIN: [Command; 56] = [
+const BUILTIN: [Command; 57] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -383,6 +383,12 @@ const BUILTIN: [Command; 56] = [
         run: toggle_code_blocks,
         scope: Scope::Global,
     },
+    Command {
+        name: "exp_hex_toggle",
+        doc: "Read the file again as its hex dump, or from the dump back as text.",
+        run: hex_toggle,
+        scope: Scope::Text,
+    },
 ];
 
 pub fn builtin() -> impl Iterator<Item = Command> {
@@ -589,6 +595,12 @@ fn toggle_soft_wrap(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let on = !editor.soft_wrap();
     editor.set_soft_wrap(on);
     editor.set_message(if on { "soft wrap on" } else { "soft wrap off" });
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn hex_toggle(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().hex_toggle();
     Ok(())
 }
 

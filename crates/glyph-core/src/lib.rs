@@ -12,5 +12,5 @@ pub mod transaction;
 pub use change::{Assoc, ChangeError, ChangeSet, Edit, Operation};
 pub use history::{DEFAULT_PAUSE, History, HistoryError, Revision};
 pub use selection::{Direction, Range, Selection, SelectionError};
-pub use text::{Rope, RopeSlice};
+pub use text::{Rope, RopeBuilder, RopeSlice};
 pub use transaction::Transaction;

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsStr;
+use std::fs;
 use std::io;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -11,10 +12,10 @@ use std::time::{Duration, Instant};
 
 use glyph_config::{Breadcrumbs, Color, Colors, Config, LineNumbers, PanelDock, TabBar, Threshold};
 use glyph_editor::{
-    CompletionSettings, DockSide, Editor, EditorError, ExplorerMode, Focus, InlineDiagnostics,
-    Keymap, Measure, Mode, OperationOutcome, PanelSettings, PasteError, PickerId, Place,
-    PreviewFile, ProjectOpen, PromptKind, Request, SelectionTarget, Severity, Unit, Workspace,
-    grapheme_column,
+    CompletionSettings, DockSide, DocumentId, Editor, EditorError, ExplorerMode, Focus,
+    InlineDiagnostics, Keymap, Measure, Mode, OperationOutcome, PanelSettings, PasteError,
+    PickerId, Place, PreviewFile, ProjectOpen, PromptKind, Request, SelectionTarget, Severity,
+    Unit, Workspace, grapheme_column, hex,
 };
 use glyph_render::{
     Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
@@ -41,7 +42,7 @@ use crate::clipboard::{Clipboard, ClipboardEvent, PASTE_TIMEOUT};
 use crate::config_files::{self, Changes, Loaded as ConfigLoaded, Read, Settings};
 use crate::config_watch::{self, ConfigKey, Reloads};
 use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
-use crate::file::{self as file_io, Loaded, SaveError};
+use crate::file::{self as file_io, Loaded, ReadAs, SaveError};
 use crate::file_op::{self, FileOpDone, FileOpJob};
 use crate::find::{FindDone, FindJob, Latest};
 use crate::git::{Git, GitDone, Runner};
@@ -628,6 +629,17 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
 #[derive(Debug, Clone, Copy)]
 struct Wake;
 
+/// A document's file read again by `exp_hex_toggle`.
+#[derive(Debug)]
+struct RereadDone {
+    window: glyph_editor::WindowId,
+    document: DocumentId,
+    version: u64,
+    path: PathBuf,
+    /// `None` for a file over the dump's limit.
+    result: io::Result<Option<Loaded>>,
+}
+
 /// A finished worker job.
 #[derive(Debug)]
 enum Outcome {
@@ -644,6 +656,7 @@ enum Outcome {
         result: io::Result<Loaded>,
         project: Option<PathBuf>,
     },
+    Reread(RereadDone),
     Saved(SaveDone),
     Checked(Vec<Checked>),
     Clipboard(ClipboardEvent),
@@ -784,7 +797,7 @@ impl From<ClipboardEvent> for Outcome {
 fn job_kind(outcome: &Outcome) -> Option<JobKind> {
     Some(match outcome {
         Outcome::Fonts(_) => JobKind::Fonts,
-        Outcome::Opened { .. } => JobKind::Open,
+        Outcome::Opened { .. } | Outcome::Reread(_) => JobKind::Open,
         Outcome::Saved(_) => JobKind::Save,
         Outcome::Checked(_) => JobKind::Check,
         Outcome::RecoveryWritten(_) => JobKind::RecoveryWrite,
@@ -1199,6 +1212,7 @@ impl App {
         self.sync_window();
     }
 
+    #[allow(clippy::too_many_lines)]
     fn finished(&mut self, event_loop: &ActiveEventLoop, outcome: Outcome) {
         match outcome {
             Outcome::Fonts(Ok(text)) => {
@@ -1229,6 +1243,7 @@ impl App {
                     debug!("dropped {}, opened for a project left", path.display());
                 }
             }
+            Outcome::Reread(done) => self.reread_done(done),
             Outcome::Saved(done) => self.saved(done),
             Outcome::Checked(results) => {
                 self.disk.checked(&mut self.editor, results);
@@ -1324,6 +1339,63 @@ impl App {
         self.opening = false;
         self.release_offer();
         self.redraw_soon();
+    }
+
+    fn reread_done(&mut self, done: RereadDone) {
+        let RereadDone {
+            window,
+            document,
+            version,
+            path,
+            result,
+        } = done;
+        let window = Some(window)
+            .filter(|&id| self.editor.window_number(id).is_some())
+            .unwrap_or(self.focused);
+        self.in_window(window, false, |app| {
+            app.disk
+                .reread(&mut app.editor, document, version, &path, result);
+            app.requests();
+        });
+        self.redraw_soon();
+    }
+
+    /// Reads a document's file again on a worker, as its hex dump with
+    /// `hex`; a file over the dump's limit is not read.
+    fn reread(&mut self, document: DocumentId, version: u64, path: PathBuf, hex: bool) {
+        let window = self.editor.active_window();
+        let failed = path.clone();
+        let started = self.workers.blocking(
+            move || {
+                let over = hex && fs::metadata(&path).is_ok_and(|meta| meta.len() > hex::HEX_LIMIT);
+                let read_as = if hex { ReadAs::Hex } else { ReadAs::Text };
+                let result = if over {
+                    Ok(None)
+                } else {
+                    file_io::read(&path, read_as).map(Some)
+                };
+                Outcome::Reread(RereadDone {
+                    window,
+                    document,
+                    version,
+                    path,
+                    result,
+                })
+            },
+            move |message| {
+                Outcome::Reread(RereadDone {
+                    window,
+                    document,
+                    version,
+                    path: failed,
+                    result: Err(io::Error::other(message)),
+                })
+            },
+        );
+        if let Err(message) = started {
+            warn!("{message}");
+            self.editor.set_message(message);
+        }
     }
 
     fn logo_decoded(&mut self, window: glyph_editor::WindowId, result: Result<Image, String>) {
@@ -2650,6 +2722,12 @@ impl App {
         for request in self.editor.take_requests() {
             match request {
                 Request::Open { path, place } => self.open_file(&path, place),
+                Request::Reread {
+                    document,
+                    version,
+                    path,
+                    hex,
+                } => self.reread(document, version, path, hex),
                 request @ Request::Save { .. } => {
                     let home = env::var_os("HOME");
                     if let Some(job) = self.disk.save(&mut self.editor, request, home.as_deref()) {
@@ -2906,9 +2984,10 @@ impl App {
         let home = env::var_os("HOME").map(PathBuf::from);
         let window = self.editor.active_window();
         let epoch = self.switch.epoch();
+        let read_as = ReadAs::opening(self.editor.experiment(hex::EXPERIMENT));
         let started = self.workers.blocking(
             move || {
-                let result = file_io::read(&path);
+                let result = file_io::read(&path, read_as);
                 let project = (place != Place::Hidden)
                     .then(|| project::recorded_root(&path, &session_root, home.as_deref()))
                     .flatten();
