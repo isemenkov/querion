@@ -7,8 +7,8 @@ use glyph_config::keymap;
 use glyph_config::{Key, KeyCode, KeySequence};
 use glyph_core::Rope;
 use glyph_editor::{
-    Editor, EditorError, Invocation, KeyPress, Keymap, MAX_HELD, Mode, PasteError, Place, Request,
-    SelectionTarget,
+    Editor, EditorError, Invocation, KeyPress, Keymap, MAX_HELD, Mode, PasteError, Place,
+    PromptKind, Request, SelectionTarget,
 };
 
 const N: Mode = Mode::Normal;
@@ -800,4 +800,157 @@ fn a_location_result_copies_one_reference_per_span() {
         selections(&mut editor),
         [(CLIPBOARD, "src/a.rs:1\nsrc/a.rs:2-4".to_owned())]
     );
+}
+
+fn prompt_line(editor: &Editor) -> Option<(String, usize)> {
+    editor
+        .prompt()
+        .map(|prompt| (prompt.input().to_owned(), prompt.cursor()))
+}
+
+fn line(text: &str, cursor: usize) -> (String, usize) {
+    (text.to_owned(), cursor)
+}
+
+#[test]
+fn ctrl_v_pastes_the_clipboard_into_the_prompt_as_one_line() {
+    let mut editor = system(N, "#[a|]#b");
+    keys(&mut editor, ": C-v");
+    assert_eq!(editor.waiting_paste(), Some(0));
+    let requests = editor.take_requests();
+    assert!(
+        matches!(
+            requests.as_slice(),
+            [Request::Paste {
+                target: CLIPBOARD,
+                seq: 0
+            }]
+        ),
+        "{requests:?}"
+    );
+    paste(&mut editor, 0, "open a.txt\n");
+    assert_eq!(prompt_line(&editor), Some(line("open a.txt", 10)));
+    assert_eq!(register(&editor, '+').as_deref(), Some("open a.txt\n"));
+    assert_eq!(state(&editor), "#[a|]#b");
+}
+
+#[test]
+fn keys_typed_while_the_prompt_waits_come_after_the_paste() {
+    let mut editor = system(N, "#[a|]#b");
+    keys(&mut editor, ": x C-v y");
+    let seq = paste_seq(&mut editor);
+    assert_eq!(editor.insert_text("z", Instant::now()), Ok(true));
+    paste(&mut editor, seq, "a\r\nb");
+    assert_eq!(prompt_line(&editor), Some(line("xa byz", 6)));
+}
+
+#[test]
+fn esc_while_the_prompt_waits_gives_up_the_paste_only() {
+    let mut editor = system(N, "#[a|]#b");
+    keys(&mut editor, ": a C-v esc");
+    assert_eq!(editor.waiting_paste(), None);
+    assert_eq!(prompt_line(&editor), Some(line("a", 1)));
+    paste(&mut editor, 0, "late");
+    assert_eq!(prompt_line(&editor), Some(line("a", 1)));
+    keys(&mut editor, "esc");
+    assert_eq!(editor.prompt(), None);
+}
+
+#[test]
+fn a_held_or_unreachable_clipboard_goes_into_the_prompt_at_once() {
+    let mut owned = system(N, "#[ab|]#");
+    keys(&mut owned, "space y");
+    owned.set_selection_owned(CLIPBOARD, true);
+    owned.take_requests();
+    keys(&mut owned, ": C-v");
+    assert_eq!(owned.take_requests(), []);
+    assert_eq!(prompt_line(&owned), Some(line("ab", 2)));
+    let mut unreachable = editor(N, "#[ab|]#");
+    keys(&mut unreachable, "space y : C-V");
+    assert_eq!(unreachable.take_requests(), []);
+    assert_eq!(prompt_line(&unreachable), Some(line("ab", 2)));
+    assert_eq!(unreachable.message(), None);
+}
+
+#[test]
+fn shifted_and_other_layout_paste_keys_paste_too() {
+    let mut editor = system(N, "#[a|]#b");
+    keys(&mut editor, ": C-V");
+    assert_eq!(editor.waiting_paste(), Some(0));
+    paste(&mut editor, 0, "q");
+    let cyrillic = KeyPress {
+        key: Key::new(KeyCode::Char('м'), glyph_config::Modifiers::CTRL),
+        fallback: Some(Key::new(KeyCode::Char('v'), glyph_config::Modifiers::CTRL)),
+        text: Some("м".to_owned()),
+    };
+    editor
+        .key(&cyrillic, Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(editor.waiting_paste(), Some(1));
+    paste(&mut editor, 1, "w");
+    assert_eq!(prompt_line(&editor), Some(line("qw", 2)));
+}
+
+#[test]
+fn ctrl_r_inserts_a_register_into_the_prompt() {
+    let mut editor = editor(N, "#[a|]#b#(c|)#d");
+    keys(&mut editor, "y : C-r");
+    assert!(
+        editor
+            .prompt()
+            .is_some_and(glyph_editor::Prompt::naming_register)
+    );
+    keys(&mut editor, "\"");
+    assert_eq!(prompt_line(&editor), Some(line("a c", 3)));
+    assert!(
+        editor
+            .prompt()
+            .is_some_and(|prompt| !prompt.naming_register())
+    );
+    assert_eq!(
+        try_keys(&mut editor, "C-r q"),
+        Err(EditorError::EmptyRegister('q'))
+    );
+    assert_eq!(
+        try_keys(&mut editor, "C-r Q"),
+        Err(EditorError::UnknownRegister('Q'))
+    );
+    assert_eq!(prompt_line(&editor), Some(line("a c", 3)));
+    keys(&mut editor, "C-r esc");
+    assert_eq!(prompt_line(&editor), Some(line("a c", 3)));
+    keys(&mut editor, "C-r C-c x");
+    assert_eq!(prompt_line(&editor), Some(line("a cx", 4)));
+    keys(&mut editor, "esc");
+    assert_eq!(editor.prompt(), None);
+}
+
+#[test]
+fn ctrl_r_slash_inserts_the_last_pattern() {
+    let mut editor = editor(N, "#[a|]#bcb");
+    keys(&mut editor, "/ c b ret : C-r /");
+    assert_eq!(prompt_line(&editor), Some(line("cb", 2)));
+}
+
+#[test]
+fn a_paste_into_a_search_prompt_previews_it() {
+    let mut editor = system(N, "#[a|]#bcb");
+    keys(&mut editor, "/ C-v");
+    let seq = paste_seq(&mut editor);
+    paste(&mut editor, seq, "cb\n");
+    assert_eq!(prompt_line(&editor), Some(line("cb", 2)));
+    assert_eq!(state(&editor), "ab#[cb|]#");
+}
+
+#[test]
+fn yes_no_questions_ignore_the_paste_keys() {
+    let mut editor = system(N, "#[a|]#b");
+    keys(&mut editor, "i");
+    assert_eq!(editor.insert_text("x", Instant::now()), Ok(true));
+    keys(&mut editor, "esc : q a ret");
+    let quit = editor.prompt().map(|prompt| prompt.kind().clone());
+    assert!(matches!(quit, Some(PromptKind::Quit { .. })), "{quit:?}");
+    editor.take_requests();
+    keys(&mut editor, "C-v");
+    assert_eq!(editor.waiting_paste(), None);
+    assert_eq!(editor.take_requests(), []);
 }

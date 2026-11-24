@@ -4,6 +4,17 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.37] - 2026-11-24 (untagged)
+
+### Added
+
+- Paste into the `:` line, search and every other text prompt, git's
+  password questions included: `C-v` or `C-V` (Ctrl+Shift+V) pastes
+  the system clipboard at the cursor, `C-r` then a register name
+  inserts that register, as in insert mode. Pasted text becomes one
+  line: a trailing line break is cut, other line breaks and tabs
+  become spaces.
+
 ## [0.11.36] - 2026-11-24 (untagged)
 
 ### Changed

@@ -536,6 +536,8 @@ marked *many* applies to all of them):
 | `C-u` / `C-w` | Delete to the start / the word before the cursor |
 | `up` / `down` | Older / newer line of the history (`:` and search only) |
 | `tab` / `S-tab` | Complete the command name, or the theme after `theme`, forward / back (`:` only) |
+| `C-v`, `C-V` | Paste the system clipboard at the cursor, as one line |
+| `C-r` then a register | Insert that register at the cursor, as one line; `esc` / `C-c` after `C-r` drop the `C-r` only |
 
 ### Questions
 
@@ -545,7 +547,7 @@ marked *many* applies to all of them):
 | Restore unsaved documents from a crash | `y` restore, `n` discard, `esc` / `C-c` later (the files stay) |
 | A file operation (overwrite, move to trash) | `y` yes, any other key no |
 | Abort the merge, rebase, … | `y` abort, any other key keeps it |
-| Git asks (password, passphrase) | Type the answer, `ret` sends it, `esc` refuses, `C-c` refuses and stops the job |
+| Git asks (password, passphrase) | Type or paste (`C-v`, `C-r`) the answer, `ret` sends it, `esc` refuses, `C-c` refuses and stops the job |
 
 ### Mouse
 

@@ -1950,7 +1950,12 @@ the last search pattern ([search](#search)); `is_register`. A command reads `Inv
   register's value, then runs the held input (a paste in it waits
   again); `paste_timeout(seq)` (`clipboard did not answer`) and `esc`
   run the held input without pasting. A result for another `seq` is
-  dropped. Errors: `clipboard has no text`, `clipboard text is not
+  dropped. A paste asked by a [prompt](#prompt) waits the same way
+  (`Waiting::into` is `PasteInto::Prompt(id)` rather than
+  `PasteInto::Selection { placement, count }`, change
+  [179](../plans/changes/179-prompt-paste.md)); its text goes into
+  that prompt while it is still open (`Prompt::id`, unique per
+  prompt) and is dropped otherwise, `+` / `*` keeping it either way. Errors: `clipboard has no text`, `clipboard text is not
   UTF-8`, `clipboard text too large`, `cannot read the clipboard:
   <why>`; empty text pastes nothing. The first system register use
   without a clipboard shows `system clipboard not available`.
@@ -1992,8 +1997,27 @@ not used; the keys are fixed:
 | `C-u` / `C-w` | Delete to the start / the word before the cursor |
 | `up` / `down` | Older / newer history line starting with what was typed before; past the newest the typed text returns |
 | `tab` / `S-tab` | Complete the command name: first the longest common prefix of the typed and registry names starting with the input, then the next / previous match in name order; nothing for no match or with a space or `!` in the input. After the name and a space of a command whose `TypedCommand::completes` is set, the argument is completed the same way, the text before it kept: `theme` from `Editor::theme_names()` (change [117](../plans/changes/117-config-reload.md)) |
+| `C-v`, `C-V` | Paste `+` at the cursor, as one line (change [179](../plans/changes/179-prompt-paste.md)) |
+| `C-r` then a name | Insert that [register](#registers) at the cursor, as one line; `Prompt::naming_register()` while it waits, shown as `C-r` in the status bar. A key naming no register is `no register named <c>`; one without a character (`esc`, `C-c`) drops the `C-r` only |
 | `ret` | Close, add the line to the history, run it |
 | `esc` / `C-c` | Close without running |
+
+**Paste** (change [179](../plans/changes/179-prompt-paste.md)). Every
+prompt that takes text (`PromptKind::takes_text`: all but `Quit`,
+`Recover`, `FileQuestion`, `GitAbort`) takes `C-v` / `C-V` and `C-r`,
+`Answer` and `Secret` too. `Prompt::insert_pasted` makes the text one
+line: one trailing line break is cut, every other break (`\r\n`, `\n`,
+lone `\r`) and tab becomes a space, other control characters are
+dropped. Several values (a yank of many ranges) are joined with
+spaces; an empty register is `register <c> is empty`. A system
+register Glyph does not hold is read through the
+[clipboard wait](#registers), keys typed meanwhile going in after the
+text; `esc` gives up the paste and leaves the prompt open. A pattern
+prompt previews the new pattern; history browsing and completion
+restart, as after typing. A `Secret` line is reserved
+(`SECRET_ROOM`) and, when text outgrows it, moves into a buffer twice
+the size needed, the old one wiped; the cleaned copy of the paste is
+wiped too. No size limit beyond the clipboard read's 256 MiB cap.
 
 Control keys are also tried through the key's `fallback`, so `C-w`
 works on a non-Latin layout. History: the last 100 accepted lines of

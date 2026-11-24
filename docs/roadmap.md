@@ -207,3 +207,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [176](plans/changes/176-dashboard-current-project.md) | Dashboard shows the open project's root and its git branch under the version, kept current while open | done | 0.11.32 (untagged) |
 | [177](plans/changes/177-recent-remote-projects.md) | Recent remote projects in the project picker and on the dashboard, opened as a new Glyph on their target; `tab` completes ssh hosts from `~/.ssh/config` in `exp_ssh_connect` (experiment) | done | 0.11.35 (untagged) |
 | [178](plans/changes/178-git-status-position.md) | `git_status` opens on the row it was closed on, at the same place in the list, per repository root while Glyph runs | done | 0.11.36 (untagged) |
+| [179](plans/changes/179-prompt-paste.md) | Paste into the minibuffer: `C-v` / `C-V` the system clipboard, `C-r` then a register name, as one line, in every text prompt | done | 0.11.37 (untagged) |

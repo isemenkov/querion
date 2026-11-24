@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::line::LineInput;
+use crate::line::{self, LineInput};
 
 /// Accepted lines kept for `up` / `down`, apart for `:` lines and
 /// patterns.
@@ -96,7 +97,26 @@ impl PromptKind {
     pub const fn answers_git(&self) -> bool {
         matches!(self, Self::Answer | Self::Secret)
     }
+
+    /// Whether it reads a line of text rather than a yes / no key.
+    #[must_use]
+    pub const fn takes_text(&self) -> bool {
+        match self {
+            Self::Command
+            | Self::Search(_)
+            | Self::SurroundTag(_)
+            | Self::Rename
+            | Self::Branch
+            | Self::SshTarget
+            | Self::Answer
+            | Self::Secret => true,
+            Self::Quit { .. } | Self::Recover | Self::FileQuestion | Self::GitAbort => false,
+        }
+    }
 }
+
+/// The `id` of the next prompt made.
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Bytes a secret prompt has room for before its text moves.
 const SECRET_ROOM: usize = 256;
@@ -105,11 +125,15 @@ const SECRET_ROOM: usize = 256;
 /// it and the cursor in it as a char index on a grapheme boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
+    /// Unique among the prompts made while Glyph runs.
+    id: u64,
     kind: PromptKind,
     label: String,
     line: LineInput,
     browse: Option<Browse>,
     completion: Option<Completion>,
+    /// `C-r` was pressed: the next key names the register to insert.
+    naming_register: bool,
 }
 
 /// Where `up` / `down` are in the history: the index of the line shown
@@ -136,11 +160,13 @@ impl Prompt {
             line.reserve(SECRET_ROOM);
         }
         Self {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             kind,
             label: label.into(),
             line,
             browse: None,
             completion: None,
+            naming_register: false,
         }
     }
 
@@ -149,6 +175,10 @@ impl Prompt {
         let mut prompt = Self::new(kind, label);
         prompt.set_input(input);
         prompt
+    }
+
+    pub(crate) const fn id(&self) -> u64 {
+        self.id
     }
 
     #[must_use]
@@ -173,6 +203,16 @@ impl Prompt {
         self.line.cursor()
     }
 
+    /// Whether `C-r` waits for a register name.
+    #[must_use]
+    pub const fn naming_register(&self) -> bool {
+        self.naming_register
+    }
+
+    pub(crate) const fn set_naming_register(&mut self, naming: bool) {
+        self.naming_register = naming;
+    }
+
     fn edited(&mut self) {
         self.browse = None;
         self.completion = None;
@@ -181,6 +221,31 @@ impl Prompt {
     pub(crate) fn insert(&mut self, text: &str) {
         self.line.insert(text);
         self.edited();
+    }
+
+    /// `text` made one line, then inserted: one trailing line break is
+    /// cut, other line breaks and tabs become a space each, other
+    /// control characters are dropped.
+    pub(crate) fn insert_pasted(&mut self, text: &str) {
+        let text = text
+            .strip_suffix("\r\n")
+            .or_else(|| text.strip_suffix(['\n', '\r']))
+            .unwrap_or(text);
+        let mut one_line = String::with_capacity(text.len());
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '\r' => {
+                    chars.next_if_eq(&'\n');
+                    one_line.push(' ');
+                }
+                '\n' | '\t' => one_line.push(' '),
+                c if c.is_control() => {}
+                c => one_line.push(c),
+            }
+        }
+        self.insert(&one_line);
+        line::wipe(one_line);
     }
 
     pub(crate) fn backspace(&mut self) {
@@ -407,6 +472,50 @@ mod tests {
         assert_eq!(p.input(), "");
         p.delete_word_back();
         assert_eq!(p.input(), "");
+    }
+
+    #[test]
+    fn a_paste_becomes_one_line_at_the_cursor() {
+        let mut p = prompt("[]");
+        p.left();
+        p.insert_pasted("a\r\nb\rc\td\u{7}\ne\n");
+        assert_eq!(p.input(), "[a b c d e]");
+        assert_eq!(p.cursor(), 10);
+        let mut p = prompt("");
+        p.insert_pasted("x\r\n");
+        assert_eq!(p.input(), "x");
+        p.insert_pasted("\r");
+        assert_eq!(p.input(), "x");
+        p.insert_pasted("\n\n");
+        assert_eq!(p.input(), "x ");
+    }
+
+    #[test]
+    fn a_paste_restarts_browsing_and_completion() {
+        let history = VecDeque::from(["write".to_owned(), "quit".to_owned()]);
+        let mut p = prompt("");
+        p.browse(&history, true);
+        assert_eq!(p.input(), "quit");
+        p.insert_pasted("!");
+        p.browse(&history, true);
+        assert_eq!(p.input(), "quit!");
+        let mut p = prompt("");
+        p.complete(["ab", "ac"].into_iter(), false);
+        p.complete(["ab", "ac"].into_iter(), false);
+        assert_eq!(p.input(), "ab");
+        p.insert_pasted("c");
+        p.complete(["abc", "abcd"].into_iter(), false);
+        assert_eq!(p.input(), "abc");
+        p.complete(["abc", "abcd"].into_iter(), false);
+        assert_eq!(p.input(), "abcd");
+    }
+
+    #[test]
+    fn only_questions_take_no_text() {
+        assert!(PromptKind::Secret.takes_text());
+        assert!(PromptKind::Search(SearchKind::Forward).takes_text());
+        assert!(!PromptKind::Quit { save: true }.takes_text());
+        assert!(!PromptKind::GitAbort.takes_text());
     }
 
     #[test]

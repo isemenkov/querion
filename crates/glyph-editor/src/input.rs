@@ -178,22 +178,16 @@ impl Pending {
     /// The register named by the key after a register prefix.
     fn name(&mut self, press: &KeyPress) -> Action<'static> {
         let prefix = self.naming.take();
-        let named = [Some(press.key), press.fallback]
-            .into_iter()
-            .flatten()
-            .filter(|key| !has_command_modifier(*key))
-            .filter_map(|key| match key.code {
-                KeyCode::Char(c) => Some(c),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let Some(&first) = named.first() else {
-            self.clear();
-            return Action::Drop;
-        };
-        let Some(name) = named.into_iter().find(|&c| is_register(c)) else {
-            self.clear();
-            return Action::UnknownRegister(first);
+        let name = match register_named(press) {
+            Named::Register(name) => name,
+            Named::Unknown(first) => {
+                self.clear();
+                return Action::UnknownRegister(first);
+            }
+            Named::Nothing => {
+                self.clear();
+                return Action::Drop;
+            }
         };
         if prefix == Some(INSERT_REGISTER) {
             self.clear();
@@ -361,6 +355,36 @@ fn shown_char(c: char) -> String {
         '\t' => Key::new(KeyCode::Tab, Modifiers::NONE).to_string(),
         c => Key::new(KeyCode::Char(c), Modifiers::NONE).to_string(),
     }
+}
+
+/// What the key after a register prefix names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Named {
+    Register(char),
+    /// Not a register: the character the key gives.
+    Unknown(char),
+    /// The key gives no character.
+    Nothing,
+}
+
+/// The register `press` names: its key's character or, when that is no
+/// register, its fallback's; keys with `C-` or `A-` name none.
+pub(crate) fn register_named(press: &KeyPress) -> Named {
+    let mut named = [Some(press.key), press.fallback]
+        .into_iter()
+        .flatten()
+        .filter(|key| !has_command_modifier(*key))
+        .filter_map(|key| match key.code {
+            KeyCode::Char(c) => Some(c),
+            _ => None,
+        })
+        .peekable();
+    let Some(&first) = named.peek() else {
+        return Named::Nothing;
+    };
+    named
+        .find(|&c| is_register(c))
+        .map_or(Named::Unknown(first), Named::Register)
 }
 
 /// The key that names a register in `mode`.

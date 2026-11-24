@@ -12,7 +12,7 @@ use crate::command::{Command, Context, Scope};
 use crate::cursor;
 use crate::diagnostic;
 use crate::document::{LineEnding, WHOLE_FILE_LIMIT};
-use crate::editor::Editor;
+use crate::editor::{Editor, PasteInto};
 use crate::error::EditorError;
 use crate::format;
 use crate::indent;
@@ -1054,7 +1054,7 @@ fn paste_from(ctx: &mut Context<'_>, name: char, placement: Placement) -> Result
     if let Some(target) = SelectionTarget::of_register(name) {
         let registers = editor.registers();
         if registers.available() && !registers.owns(target) {
-            editor.start_paste(target, placement, count);
+            editor.start_paste(target, PasteInto::Selection { placement, count });
             return Ok(());
         }
         editor.tell_unavailable();

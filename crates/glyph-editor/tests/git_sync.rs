@@ -4,7 +4,7 @@ use std::time::Instant;
 use glyph_config::{Key, KeyCode, Modifiers};
 use glyph_editor::{
     Answer, Editor, EditorError, Invocation, KeyPress, PickerKind, PromptKind, Remote, Request,
-    StatusAt, SyncCommand, SyncOutcome,
+    SelectionTarget, StatusAt, SyncCommand, SyncOutcome,
 };
 
 use crate::picker::{ROOT, editor, open, rows};
@@ -363,5 +363,60 @@ fn cancel_stops_every_running_sync() {
     assert_eq!(
         answers(&mut editor),
         [Request::GitSyncCancel { jobs: vec![a, b] }]
+    );
+}
+
+#[test]
+fn a_pasted_secret_is_the_answer() {
+    let mut editor = editor();
+    editor.set_clipboard_available(true);
+    let job = started(&mut editor, "git_push");
+    editor.git_sync_ask(job, 7, "Password: ".to_owned());
+    editor.take_requests();
+    key(&mut editor, "C-v");
+    let token = "t".repeat(1000);
+    editor
+        .paste_result(
+            0,
+            SelectionTarget::Clipboard,
+            Ok(format!("{token}\n")),
+            Instant::now(),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    key(&mut editor, "ret");
+    assert_eq!(
+        answers(&mut editor),
+        [Request::GitSyncAnswer {
+            ask: 7,
+            answer: Some(Answer::new(token)),
+        }]
+    );
+}
+
+#[test]
+fn a_paste_for_a_question_its_job_closed_is_dropped() {
+    let mut editor = editor();
+    editor.set_clipboard_available(true);
+    let job = started(&mut editor, "git_fetch");
+    editor.git_sync_ask(job, 1, "Username: ".to_owned());
+    key(&mut editor, "C-v");
+    type_text(&mut editor, "l");
+    editor.git_sync_done(job, SyncOutcome::Cancelled);
+    assert_eq!(editor.prompt(), None);
+    let second = started(&mut editor, "git_fetch");
+    editor.git_sync_ask(second, 2, "Username: ".to_owned());
+    assert_eq!(
+        editor.paste_result(
+            0,
+            SelectionTarget::Clipboard,
+            Ok("me".to_owned()),
+            Instant::now()
+        ),
+        Ok(())
+    );
+    assert_eq!(editor.waiting_paste(), None);
+    assert_eq!(
+        editor.prompt().map(|prompt| prompt.input().to_owned()),
+        Some("l".to_owned())
     );
 }

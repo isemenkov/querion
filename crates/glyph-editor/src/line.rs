@@ -9,6 +9,9 @@ use glyph_core::grapheme::{
 pub(crate) struct LineInput {
     input: String,
     cursor: usize,
+    /// The text is secret: growing moves it into a new buffer and wipes
+    /// the old one.
+    wiping: bool,
 }
 
 impl LineInput {
@@ -36,6 +39,12 @@ impl LineInput {
     }
 
     pub(crate) fn insert(&mut self, text: &str) {
+        let needed = self.input.len() + text.len();
+        if self.wiping && needed > self.input.capacity() {
+            let mut grown = String::with_capacity(needed.saturating_mul(2));
+            grown.push_str(&self.input);
+            wipe(std::mem::replace(&mut self.input, grown));
+        }
         let at = self.byte(self.cursor);
         self.input.insert_str(at, text);
         let end = self.cursor + text.chars().count();
@@ -92,17 +101,17 @@ impl LineInput {
         self.remove(from, self.cursor);
     }
 
-    /// Room for `bytes` without moving the text.
+    /// Room for `bytes` without moving the text; from then on the text
+    /// is secret, and a buffer it outgrows is wiped.
     pub(crate) fn reserve(&mut self, bytes: usize) {
         self.input.reserve(bytes);
+        self.wiping = true;
     }
 
     /// Overwrites the text with zeros and empties it. Best effort: an
-    /// earlier move of the text may have left a copy.
+    /// earlier move of the text outside `insert` may have left a copy.
     pub(crate) fn wipe(&mut self) {
-        let mut bytes = std::mem::take(&mut self.input).into_bytes();
-        bytes.fill(0);
-        std::hint::black_box(&bytes);
+        wipe(std::mem::take(&mut self.input));
         self.cursor = 0;
     }
 
@@ -111,6 +120,13 @@ impl LineInput {
         self.input = input;
         self.cursor = self.len_chars();
     }
+}
+
+/// Overwrites `text` with zeros before freeing it.
+pub(crate) fn wipe(text: String) {
+    let mut bytes = text.into_bytes();
+    bytes.fill(0);
+    std::hint::black_box(&bytes);
 }
 
 #[cfg(test)]
@@ -146,6 +162,23 @@ mod tests {
         assert_eq!(l.text(), "");
         l.delete_word_back();
         assert_eq!(l.text(), "");
+    }
+
+    #[test]
+    fn a_secret_line_outgrowing_its_room_doubles_it() {
+        let mut l = LineInput::default();
+        l.reserve(4);
+        l.insert("ab");
+        let room = l.input.capacity();
+        l.home();
+        l.insert(&"x".repeat(room));
+        let needed = room + 2;
+        assert_eq!(l.text(), format!("{}ab", "x".repeat(room)));
+        assert_eq!(l.cursor(), room);
+        assert!(l.input.capacity() >= needed * 2);
+        let grown = l.input.capacity();
+        l.insert("y");
+        assert_eq!(l.input.capacity(), grown);
     }
 
     #[test]

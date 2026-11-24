@@ -1,7 +1,8 @@
 use glyph_core::Range;
 use glyph_editor::remote::RemoteStatus;
 use glyph_editor::{
-    Diagnostic, Editor, Focus, Hits, Mode, Severity, ViewId, cursor_position, grapheme_column,
+    Diagnostic, Editor, Focus, Hits, INSERT_REGISTER, Mode, Prompt, Severity, ViewId,
+    cursor_position, grapheme_column,
 };
 use glyph_render::{Layer, Rect, TextRun};
 
@@ -17,7 +18,7 @@ const PADDING: (f32, f32) = (8.0, 2.0);
 /// (`(1a2b3c4)` detached, `(no commits)` unborn) and the operation
 /// stopped there (`MERGING`, `REBASING 2/5`, `CHERRY-PICKING`,
 /// `REVERTING`) in `conflict` on the left; error and warning counts (`E2 W1`), pending
-/// keys, the search hit count (`3/12` on a hit, `12` off one, `100000+`
+/// keys (with a prompt's `C-r` waiting for a register name), the search hit count (`3/12` on a hit, `12` off one, `100000+`
 /// when capped, `…` while stale), the primary range and the range count
 /// (`2/5`) when there is more than one range, cursor position, the
 /// language's name, encoding and line ending on the right, after the host
@@ -90,6 +91,9 @@ impl StatusBar {
         }
         if !pending.is_empty() {
             parts.push(pending.to_string());
+        }
+        if editor.prompt().is_some_and(Prompt::naming_register) {
+            parts.push(INSERT_REGISTER.to_string());
         }
         if let Some(hits) = editor.search_hits() {
             parts.push(hit_count(hits, selection.primary()));

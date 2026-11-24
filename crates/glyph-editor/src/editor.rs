@@ -27,7 +27,9 @@ use crate::error::EditorError;
 use crate::indent::IndentUnit;
 use crate::inlays::{Inlay, InlaySource};
 use crate::inline_diagnostics::InlineDiagnostics;
-use crate::input::{Action, KeyPress, Pending, has_command_modifier, printable};
+use crate::input::{
+    Action, KeyPress, Named, Pending, has_command_modifier, printable, register_named,
+};
 use crate::jump::{self, Marks, Spot, Where};
 use crate::keymap::Keymap;
 use crate::label::Labels;
@@ -40,7 +42,7 @@ use crate::panels::PanelSettings;
 use crate::pickers::PickerState;
 use crate::projects::RunProjects;
 use crate::prompt::{self, Prompt, PromptKind, SearchKind, TagAction};
-use crate::register::{ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
+use crate::register::{CLIPBOARD, ClipText, PRIMARY, Registers, SEARCH_REGISTER, SelectionTarget};
 use crate::request::{PasteError, Place, Request};
 use crate::rows::{Block, BlockSource, ROW_UNITS, Top, ViewRows, Wrap};
 use crate::search::{self, Hits};
@@ -72,9 +74,20 @@ pub const MAX_HELD: usize = 1024;
 #[derive(Debug)]
 pub(crate) struct Waiting {
     pub(crate) seq: u64,
-    placement: Placement,
-    count: Option<NonZeroUsize>,
+    into: PasteInto,
     held: VecDeque<Held>,
+}
+
+/// Where a system paste goes once its text comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PasteInto {
+    /// At the focused selection, as the paste command that asked.
+    Selection {
+        placement: Placement,
+        count: Option<NonZeroUsize>,
+    },
+    /// Into the prompt with this id, if it is still open.
+    Prompt(u64),
 }
 
 #[derive(Debug)]
@@ -2530,8 +2543,9 @@ impl Editor {
     /// and the keymap is not used: printable text goes in; `backspace`,
     /// `del`, `left`, `right`, `home` / `C-a`, `end` / `C-e`, `C-u` (clear
     /// to start) and `C-w` (word back) edit; `up` / `down` go through the
-    /// history, `tab` / `S-tab` complete the command name, `ret` runs the
-    /// line, `esc` / `C-c` and `backspace` on an empty line cancel. The
+    /// history, `tab` / `S-tab` complete the command name, `C-v` / `C-V`
+    /// paste the clipboard and `C-r` then a name a register, `ret` runs
+    /// the line, `esc` / `C-c` and `backspace` on an empty line cancel. The
     /// quit question takes `y`, `n` and `esc` / `C-c`.
     ///
     /// Otherwise, in normal mode with no keys pending, digits make up
@@ -2570,6 +2584,11 @@ impl Editor {
         press: &KeyPress,
         now: Instant,
     ) -> Result<(), EditorError> {
+        if kind.takes_text()
+            && let Some(result) = self.prompt_paste_key(press)
+        {
+            return result;
+        }
         match kind {
             PromptKind::Command
             | PromptKind::Search(_)
@@ -2996,6 +3015,85 @@ impl Editor {
         match press.fallback {
             Some(fallback) => self.prompt_key(fallback, now).unwrap_or(Ok(())),
             None => Ok(()),
+        }
+    }
+
+    /// The paste keys of a text prompt: `C-v` / `C-V` paste the system
+    /// clipboard, `C-r` then a name inserts that register; `None` for
+    /// other keys. After `C-r` the next key is always taken: one naming
+    /// no register drops the `C-r`, an error for a character.
+    fn prompt_paste_key(&mut self, press: &KeyPress) -> Option<Result<(), EditorError>> {
+        let prompt = self.window.prompt.as_mut()?;
+        if prompt.naming_register() {
+            prompt.set_naming_register(false);
+            return Some(match register_named(press) {
+                Named::Register(name) => self.paste_into_prompt(name),
+                Named::Unknown(c) => Err(EditorError::UnknownRegister(c)),
+                Named::Nothing => Ok(()),
+            });
+        }
+        for key in std::iter::once(press.key).chain(press.fallback) {
+            if key.mods != Modifiers::CTRL {
+                continue;
+            }
+            match key.code {
+                KeyCode::Char('v' | 'V') => return Some(self.paste_into_prompt(CLIPBOARD)),
+                KeyCode::Char('r') => {
+                    prompt.set_naming_register(true);
+                    return Some(Ok(()));
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Register `name`'s values, joined with spaces, into the open
+    /// prompt. A system register Glyph does not hold is asked for and
+    /// waited for.
+    fn paste_into_prompt(&mut self, name: char) -> Result<(), EditorError> {
+        let Some(id) = self.window.prompt.as_ref().map(Prompt::id) else {
+            return Ok(());
+        };
+        if let Some(target) = SelectionTarget::of_register(name) {
+            if self.registers.available() && !self.registers.owns(target) {
+                self.start_paste(target, PasteInto::Prompt(id));
+                return Ok(());
+            }
+            self.tell_unavailable();
+        }
+        let values = self
+            .registers
+            .get(name)
+            .ok_or(EditorError::EmptyRegister(name))?;
+        let mut joined = String::new();
+        for (idx, value) in values.iter().enumerate() {
+            if idx > 0 {
+                joined.push(' ');
+            }
+            joined.extend(value.chunks());
+        }
+        self.insert_into_prompt(id, &joined);
+        crate::line::wipe(joined);
+        Ok(())
+    }
+
+    /// `text` as one line at the cursor of prompt `id`, if it is open; a
+    /// pattern prompt previews the new pattern.
+    fn insert_into_prompt(&mut self, id: u64, text: &str) {
+        let Some(prompt) = self
+            .window
+            .prompt
+            .as_mut()
+            .filter(|prompt| prompt.id() == id)
+        else {
+            return;
+        };
+        let typed =
+            matches!(prompt.kind(), PromptKind::Search(_)).then(|| prompt.input().to_owned());
+        prompt.insert_pasted(text);
+        if typed.is_some() {
+            self.after_line_edit(typed.as_deref());
         }
     }
 
@@ -3516,27 +3614,22 @@ impl Editor {
     }
 
     /// Asks for `target`'s text; input is held until it comes.
-    pub(crate) fn start_paste(
-        &mut self,
-        target: SelectionTarget,
-        placement: Placement,
-        count: Option<NonZeroUsize>,
-    ) {
+    pub(crate) fn start_paste(&mut self, target: SelectionTarget, into: PasteInto) {
         let seq = self.next_paste;
         self.next_paste += 1;
         self.window.pending.clear();
         self.window.waiting = Some(Waiting {
             seq,
-            placement,
-            count,
+            into,
             held: VecDeque::new(),
         });
         self.request(Request::Paste { target, seq });
     }
 
     /// The text of the system paste `seq`, pasted at the selection as the
-    /// command that asked would have; then the held input runs in order.
-    /// A result for another `seq` is dropped.
+    /// command that asked would have, or into the prompt that asked while
+    /// it is open; then the held input runs in order. A result for
+    /// another `seq` is dropped.
     ///
     /// # Errors
     ///
@@ -3557,19 +3650,27 @@ impl Editor {
                     self.registers
                         .set(target.register(), vec![Rope::from_str(&text)]);
                 }
-                let invocation = Invocation {
-                    count: waiting.count,
-                    register: None,
-                    char: None,
-                    second_char: None,
-                    now,
-                };
-                let result = commands::paste_text(
-                    &mut Context::new(self, None, invocation),
-                    &text,
-                    waiting.placement,
-                );
-                self.after_command(result)
+                match waiting.into {
+                    PasteInto::Selection { placement, count } => {
+                        let invocation = Invocation {
+                            count,
+                            register: None,
+                            char: None,
+                            second_char: None,
+                            now,
+                        };
+                        let result = commands::paste_text(
+                            &mut Context::new(self, None, invocation),
+                            &text,
+                            placement,
+                        );
+                        self.after_command(result)
+                    }
+                    PasteInto::Prompt(id) => {
+                        self.insert_into_prompt(id, &text);
+                        Ok(())
+                    }
+                }
             }
             Err(err) => Err(EditorError::Paste(err)),
         };
