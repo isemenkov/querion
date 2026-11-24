@@ -1141,13 +1141,15 @@ impl<'a> Rows<'a> {
             &mut layer.base.quads,
         );
         if focused && let Some(cursor) = &found.cursor {
+            let gap = crate::gutter::Gutter::gap_for(editor, view, frame);
+            let clip = Rect::new(
+                self.clip.x - gap,
+                self.clip.y,
+                self.clip.width + gap,
+                self.clip.height,
+            );
             for rect in crate::code_block::rule(&found.blocks, cursor, &place) {
-                push_clipped(
-                    &mut layer.under,
-                    rect,
-                    frame.theme.code_block_scope,
-                    self.clip,
-                );
+                push_clipped(&mut layer.under, rect, frame.theme.code_block_scope, clip);
             }
         }
     }

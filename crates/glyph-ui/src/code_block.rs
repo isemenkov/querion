@@ -556,15 +556,17 @@ pub(crate) fn tints(
     }
 }
 
-/// A dashed rule [`RULE_WIDTH`] wide one pixel inside the left edge of
-/// `cursor`, one of `blocks`: on each of its drawn rows one dash three
+/// A dashed rule [`RULE_WIDTH`] wide ending one pixel left of the left
+/// edge of `cursor`, one of `blocks`, so it never covers text: in the
+/// box around it, or left of the text area where the box's edge is the
+/// text area's. On each of its drawn rows one dash three
 /// quarters of a line high, an eighth of a line down, so the dashes
 /// stay put as the view scrolls.
 pub(crate) fn rule(blocks: &[CodeBlock], cursor: &CodeBlock, place: &Place<'_>) -> Vec<Rect> {
     let Some(at) = blocks.iter().position(|block| block.lines == cursor.lines) else {
         return Vec::new();
     };
-    let left = place.edges(blocks)[at].left + 1.0;
+    let left = place.edges(blocks)[at].left - 1.0 - RULE_WIDTH;
     let last = drawn_ends(blocks)[at];
     place
         .rows
@@ -1122,9 +1124,14 @@ mod tests {
         let rule = rule(&blocks, &blocks[1], &rows.place());
         let expect: Vec<Rect> = rows.ys[1..=4]
             .iter()
-            .map(|&y| Rect::new(133.0, y + 2.5, 2.0, 15.0))
+            .map(|&y| Rect::new(129.0, y + 2.5, 2.0, 15.0))
             .collect();
         assert_eq!(rule, expect);
+        let top: Vec<Rect> = rows.ys[..6]
+            .iter()
+            .map(|&y| Rect::new(97.0, y + 2.5, 2.0, 15.0))
+            .collect();
+        assert_eq!(super::rule(&blocks, &blocks[0], &rows.place()), top);
         let gone = block(9..=12, 1, 0);
         assert_eq!(super::rule(&blocks, &gone, &rows.place()), []);
     }

@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.24] - 2026-11-24 (untagged)
+
+### Fixed
+
+- The dashed rule beside the cursor's code block is drawn left of the
+  block's box instead of inside it, so it no longer covers the first
+  character of a top-level block's rows; there it shows in the gap
+  between the gutter's diff column and the text.
+
 ## [0.11.23] - 2026-11-23 (untagged)
 
 ### Added

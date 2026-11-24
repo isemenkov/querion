@@ -2469,6 +2469,30 @@ fn only_the_focused_view_rules_its_cursor_block() {
 }
 
 #[test]
+fn a_top_level_blocks_rule_lies_in_the_gutter_left_of_the_text() {
+    let theme = Theme::default();
+    let mut case = Case::new(NESTED, Some("main.rs"))
+        .code_blocks()
+        .parsed()
+        .select(Selection::single(3, 4));
+    let scene = case.scene(true);
+    let area = case.text_area(case.editor.focused());
+    let rules: Vec<_> = scene.layers[1]
+        .under
+        .iter()
+        .filter(|quad| quad.color == theme.code_block_scope)
+        .map(|quad| quad.rect)
+        .collect();
+    assert_ne!(rules, []);
+    assert!(
+        rules
+            .iter()
+            .all(|r| r.x > 0.0 && r.x + r.width <= area.x - 1.0 + 0.01),
+        "{rules:?} {area:?}"
+    );
+}
+
+#[test]
 fn nothing_is_tinted_with_code_blocks_off_or_on_the_dashboard() {
     let theme = Theme::default();
     let tinted = |case: &mut Case| {

@@ -435,7 +435,13 @@ and panels draw none.
   radius reaches. The code blocks asked for start at the
   line above the first row, so blocks ending there take their units.
 - In the focused view a dashed rule 2 px wide in `code-block-scope`
-  runs one pixel inside the left edge of the cursor's block: one dash
+  ends one pixel left of the cursor block's left edge, so it never
+  covers text (change [169](../plans/changes/169-code-block-rule-outside.md);
+  was one pixel inside): a nested block's rule lies on its parent's
+  tint, and a block whose edge is the text area's (indent 0, or cut off
+  scrolled sideways) has it in the gutter's last cell, the gap between
+  the diff column and the text, which the rule's clip takes in (none in
+  the git log, whose gutter is the graph). One dash
   per drawn row, three quarters of a line high and an eighth of a line
   down (change [153](../plans/changes/153-sibling-block-gaps.md); was
   half a line, a quarter down), so the dashes stay put while

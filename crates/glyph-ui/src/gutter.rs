@@ -77,7 +77,24 @@ impl Gutter {
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn width(lines: usize, numbers: LineNumbers, cell_width: f32) -> f32 {
-        Self::diff_x(Self::number_cells(lines, numbers), cell_width) + DIFF_WIDTH + cell_width
+        Self::diff_x(Self::number_cells(lines, numbers), cell_width)
+            + DIFF_WIDTH
+            + Self::gap(cell_width)
+    }
+
+    /// The gap between the diff column and the text, the gutter's last
+    /// cell.
+    const fn gap(cell_width: f32) -> f32 {
+        cell_width
+    }
+
+    /// The view's gutter gap, at most the gutter's width; none in the
+    /// git log, whose gutter is the graph.
+    pub(crate) fn gap_for(editor: &Editor, view: ViewId, frame: &Frame<'_>) -> f32 {
+        if log_of(editor, view).is_some() {
+            return 0.0;
+        }
+        Self::gap(frame.cell_width).min(Self::width_for(editor, view, frame))
     }
 
     /// The x of the number column from the gutter's left edge.
