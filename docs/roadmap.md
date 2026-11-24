@@ -204,3 +204,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [173](plans/changes/173-ci-after-170.md) | `make ci` green after 170: scoped cast allows in the dashed underline code, two test asserts formatted (fix) | done | 0.11.27 (untagged) |
 | [174](plans/changes/174-vue-component-definition.md) | Go to definition on a Vue component tag, name or import path reaches its file when the server cannot (Vetur, Vue 3 load window); places in missing files dropped for every server (fix) | done | 0.11.29 (untagged) |
 | [175](plans/changes/175-lazy-layer-moves.md) | Lazy layer moves: an edit moves only the injected layers around it, the rest when first read, so typing in files with thousands of injections stays fast (refactor) | done | 0.11.31 (untagged) |
+| [176](plans/changes/176-dashboard-current-project.md) | Dashboard shows the open project's root and its git branch under the version, kept current while open | done | 0.11.32 (untagged) |

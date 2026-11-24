@@ -364,6 +364,25 @@ fn dashboard_space_between_rows_hits_no_row() {
 }
 
 #[test]
+fn dashboard_rows_under_the_project_line_take_the_pointer_one_line_lower() {
+    let mut case = Case::dashboard((400.0, 300.0), &["/srv/a", "/srv/b"]).project(
+        "/w/glyph",
+        Some(glyph_editor::GitHead::Branch("main".to_owned())),
+    );
+    case.scene(true);
+    for (n, row) in [
+        (1, None),
+        (2, None),
+        (3, Some(0)),
+        (8, Some(5)),
+        (11, Some(6)),
+    ] {
+        let y = dashboard_line(&mut case, n);
+        assert_eq!(case.hit((200.0, y)), Hit::Dashboard { row }, "line {n}");
+    }
+}
+
+#[test]
 fn a_picker_over_the_dashboard_takes_the_pointer() {
     let case = dashboard_case().keys("f");
     let mut case = case;

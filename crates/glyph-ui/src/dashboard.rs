@@ -1,6 +1,6 @@
 use glyph_core::RopeSlice;
 use glyph_core::grapheme::snap_to_grapheme_next;
-use glyph_editor::{Dashboard, DashboardRow, Editor};
+use glyph_editor::{CurrentProject, Dashboard, DashboardRow, Editor};
 use glyph_render::{ColorSpan, Face, ImageDraw, Layer, Rect, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Over, Size, is_empty, push_clipped};
@@ -21,12 +21,14 @@ const MARGIN: usize = 1;
 /// The dashboard over the panes, centred in their area on the window's
 /// background: the logo when the area has `LOGO_MIN_LINES` lines (at
 /// most `LOGO_LINES` and `LOGO_SHARE` of them; its space kept while the
-/// image is not there yet), the version, the menu, then the recent
+/// image is not there yet), the version, the open project with its
+/// branch in `git-branch` when there is one, the menu, then the recent
 /// projects under a heading, each after the folder icon with icons on.
 /// A row is its key in `picker-match`, its label and its keys in the
 /// status text color; the selected row lies on
 /// the selection color. Lines that do not fit are cut from the bottom, a
-/// label too long for the window from the left after a `…`.
+/// label too long for the window from the left after a `…`; the project
+/// line drops its branch first.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DashboardBox;
 
@@ -36,6 +38,8 @@ struct Plan {
     /// The logo's box, a whole number of lines high.
     logo: Option<Rect>,
     version_y: f32,
+    /// The project line's y, when there is a project.
+    project_y: Option<f32>,
     /// The rows' text column and the y of the first row line.
     x: f32,
     rows_y: f32,
@@ -46,6 +50,8 @@ struct Plan {
     label_cells: usize,
     keys_cells: usize,
     width: f32,
+    /// The cells a line has, the selection's margins left out.
+    room: usize,
 }
 
 /// A line of the rows' block.
@@ -78,7 +84,7 @@ impl DashboardBox {
         clippy::cast_sign_loss,
         clippy::cast_precision_loss
     )]
-    fn plan(dashboard: &Dashboard, area: Rect, frame: &Frame<'_>) -> Option<Plan> {
+    fn plan(dashboard: &Dashboard, project: bool, area: Rect, frame: &Frame<'_>) -> Option<Plan> {
         let line_height = frame.line_height;
         if is_empty(area) || line_height <= 0.0 {
             return None;
@@ -91,7 +97,8 @@ impl DashboardBox {
         };
         let block = block(dashboard);
         let head = if logo_lines > 0 { logo_lines + 1 } else { 0 };
-        let total = head + 2 + block.len();
+        let above = head + 2 + usize::from(project);
+        let total = above + block.len();
         let top = area.y + (fit.saturating_sub(total) / 2) as f32 * line_height;
         let logo = (logo_lines > 0).then(|| {
             let height = logo_lines as f32 * line_height;
@@ -109,8 +116,9 @@ impl DashboardBox {
             Rect::new(x, y, width, height)
         });
         let version_y = top + head as f32 * line_height;
-        let rows_y = version_y + 2.0 * line_height;
-        let lines = block.len().min(fit.saturating_sub(head + 2));
+        let project_y = project.then_some(version_y + line_height);
+        let rows_y = top + above as f32 * line_height;
+        let lines = block.len().min(fit.saturating_sub(above));
         let keys_cells = dashboard
             .rows()
             .iter()
@@ -144,12 +152,14 @@ impl DashboardBox {
         Some(Plan {
             logo,
             version_y,
+            project_y,
             x,
             rows_y,
             lines,
             label_cells,
             keys_cells,
             width,
+            room,
         })
     }
 
@@ -218,26 +228,32 @@ impl Component for DashboardBox {
         let Some(dashboard) = editor.dashboard() else {
             return;
         };
-        let Some(plan) = Self::plan(dashboard, area, frame) else {
+        let project = editor.current_project();
+        let Some(plan) = Self::plan(dashboard, project.is_some(), area, frame) else {
             return;
         };
         lines.push(0, VERSION);
+        if let Some(project) = &project {
+            let (text, spans) = project_text(project, plan.room, frame);
+            lines.push_colored(1, RopeSlice::from(text.as_str()), spans);
+        }
+        let skip = first_row(&plan);
         for (n, line) in block(dashboard).into_iter().take(plan.lines).enumerate() {
             match line {
                 Line::Row(row) => {
                     let project = row >= dashboard.menu().len();
                     let (text, spans) =
                         Self::row_text(&dashboard.rows()[row], project, &plan, frame);
-                    lines.push_colored(n + 1, RopeSlice::from(text.as_str()), spans);
+                    lines.push_colored(n + skip, RopeSlice::from(text.as_str()), spans);
                 }
-                Line::Blank => lines.push(n + 1, ""),
+                Line::Blank => lines.push(n + skip, ""),
                 Line::Heading => {
                     let spans = [ColorSpan {
                         bytes: 0..HEADING.len(),
                         color: frame.theme.status_foreground,
                         face: Face::Regular,
                     }];
-                    lines.push_colored(n + 1, RopeSlice::from(HEADING), spans);
+                    lines.push_colored(n + skip, RopeSlice::from(HEADING), spans);
                 }
             }
         }
@@ -254,7 +270,8 @@ impl Component for DashboardBox {
         let Some(dashboard) = editor.dashboard() else {
             return;
         };
-        let Some(plan) = Self::plan(dashboard, area, frame) else {
+        let project = editor.current_project().is_some();
+        let Some(plan) = Self::plan(dashboard, project, area, frame) else {
             return;
         };
         push_clipped(&mut layer.under, area, frame.theme.background, area);
@@ -272,6 +289,15 @@ impl Component for DashboardBox {
             clip: area,
             color: frame.theme.foreground,
         });
+        if let (Some(y), Some(line)) = (plan.project_y, shaped.get(1)) {
+            let x = area.x + ((area.width - line.width()) / 2.0).max(0.0).floor();
+            layer.text.push(TextRun {
+                lines: first + 1..first + 2,
+                origin: (x, y),
+                clip: area,
+                color: frame.theme.foreground,
+            });
+        }
         if let Some(line) = block(dashboard)
             .iter()
             .take(plan.lines)
@@ -284,9 +310,10 @@ impl Component for DashboardBox {
                 area,
             );
         }
-        if shaped.len() > 1 {
+        let skip = first_row(&plan);
+        if shaped.len() > skip {
             layer.text.push(TextRun {
-                lines: first + 1..first + shaped.len(),
+                lines: first + skip..first + shaped.len(),
                 origin: (plan.x, plan.rows_y),
                 clip: area,
                 color: frame.theme.foreground,
@@ -306,7 +333,8 @@ impl Component for DashboardBox {
         if !contains(area, point) {
             return None;
         }
-        let row = Self::plan(dashboard, area, frame).and_then(|plan| {
+        let project = editor.current_project().is_some();
+        let row = Self::plan(dashboard, project, area, frame).and_then(|plan| {
             block(dashboard)
                 .into_iter()
                 .take(plan.lines)
@@ -318,6 +346,59 @@ impl Component for DashboardBox {
         });
         Some(Hit::Dashboard { row })
     }
+}
+
+/// The shaped line the rows start at: after the version and the project
+/// line when there is one.
+fn first_row(plan: &Plan) -> usize {
+    if plan.project_y.is_some() { 2 } else { 1 }
+}
+
+/// The project line in at most `cells` chars: the folder icon, the root
+/// and, when it fits, the branch after its icon. Too long without the
+/// branch, the root is cut from the left after a `…`.
+fn project_text(
+    project: &CurrentProject,
+    cells: usize,
+    frame: &Frame<'_>,
+) -> (String, Vec<ColorSpan>) {
+    let icons = frame.options.icons;
+    let prefix = prefix_cells(frame);
+    let path = project.label.chars().count();
+    let branch = project
+        .head
+        .as_ref()
+        .map(|head| {
+            let mut text = String::new();
+            if icons {
+                text.push_str(Icon::Branch.show(true));
+                text.push(' ');
+            }
+            text.push_str(&head.label());
+            text
+        })
+        .filter(|branch| prefix + path + GAP.len() + branch.chars().count() <= cells);
+    let mut text = String::new();
+    if icons {
+        text.push_str(Icon::Project.show(true));
+        text.push(' ');
+    }
+    text.push_str(&cut_left(
+        &project.label,
+        cells.saturating_sub(prefix).max(1),
+    ));
+    let mut spans = Vec::new();
+    if let Some(branch) = branch {
+        text.push_str(GAP);
+        let start = text.len();
+        text.push_str(&branch);
+        spans.push(ColorSpan {
+            bytes: start..text.len(),
+            color: frame.theme.git_branch,
+            face: Face::Regular,
+        });
+    }
+    (text, spans)
 }
 
 /// The cells before a project's path: the folder icon and a space with

@@ -7,9 +7,9 @@ use glyph_config::keymap::{self, KeymapFile};
 use glyph_config::{KeySequence, Languages};
 use glyph_core::Rope;
 use glyph_editor::{
-    Axis, DashboardAction, Editor, EditorError, FileText, Invocation, Keymap, Mode, Place,
-    ProjectOpen, PromptKind, RecentProjects, Request, Run, SESSION_VERSION, SavedLayout,
-    SavedSelection, SavedView, Workspace,
+    Axis, CurrentProject, DashboardAction, Editor, EditorError, FileText, GitHead, Invocation,
+    Keymap, Mode, Place, ProjectOpen, PromptKind, RecentProjects, Repo, Request, Run,
+    SESSION_VERSION, SavedLayout, SavedSelection, SavedView, Workspace,
 };
 
 const ROOT: &str = "/w";
@@ -668,4 +668,123 @@ fn closing_the_last_buffer_in_the_picker_closes_it_for_the_dashboard() {
     assert!(editor.picker().is_none());
     assert!(editor.dashboard().is_some());
     assert_eq!(editor.documents().count(), 1);
+}
+
+/// The project `HEAD` reads queued, as their numbers and roots.
+fn project_reads(editor: &mut Editor) -> Vec<(u64, PathBuf)> {
+    editor
+        .take_requests()
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::ProjectHead { seq, root } => Some((seq, root)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn repo(root: &str) -> Repo {
+    Repo {
+        root: PathBuf::from(root),
+        git_dir: PathBuf::from(root).join(".git"),
+        common_dir: PathBuf::from(root).join(".git"),
+    }
+}
+
+fn on(branch: &str) -> GitHead {
+    GitHead::Branch(branch.to_owned())
+}
+
+#[test]
+fn no_project_for_an_empty_root_slash_or_home() {
+    for root in ["", "/", "/home/u"] {
+        let mut editor = editor();
+        editor.set_directories(PathBuf::from(ROOT), PathBuf::from(root));
+        editor.show_dashboard();
+        assert_eq!(editor.current_project(), None, "{root:?}");
+        assert_eq!(project_reads(&mut editor), [], "{root:?}");
+    }
+}
+
+#[test]
+fn the_project_is_labelled_as_the_project_rows() {
+    let mut editor = editor();
+    editor.set_directories(PathBuf::from(ROOT), PathBuf::from("/home/u/code/x"));
+    assert_eq!(
+        editor.current_project(),
+        Some(CurrentProject {
+            label: "~/code/x".to_owned(),
+            head: None,
+        })
+    );
+    assert_eq!(project_reads(&mut editor), []);
+}
+
+#[test]
+fn showing_reads_the_head_once_and_takes_the_newest_answer() {
+    let mut editor = editor();
+    editor.show_dashboard();
+    editor.show_dashboard();
+    let reads = project_reads(&mut editor);
+    assert_eq!(reads.len(), 1, "{reads:?}");
+    let (old, root) = reads[0].clone();
+    assert_eq!(root, PathBuf::from(ROOT));
+    editor.refresh_project_head();
+    let [(seq, _)] = project_reads(&mut editor)[..] else {
+        panic!("no second read");
+    };
+    let at = repo(ROOT);
+    assert!(!editor.set_project_head(old, Path::new(ROOT), Some((at.clone(), Some(on("old"))))));
+    assert!(!editor.set_project_head(
+        seq,
+        Path::new("/other"),
+        Some((repo("/other"), Some(on("x"))))
+    ));
+    assert_eq!(editor.project_repo(), None);
+    assert!(editor.set_project_head(seq, Path::new(ROOT), Some((at.clone(), Some(on("main"))))));
+    assert_eq!(
+        editor.current_project().and_then(|project| project.head),
+        Some(on("main"))
+    );
+    assert_eq!(editor.project_repo(), Some(&at));
+    keys(&mut editor, "j");
+    assert_eq!(selected(&editor), Some(1));
+    keys(&mut editor, "esc");
+    assert_eq!(editor.project_repo(), None);
+    editor.refresh_project_head();
+    assert_eq!(project_reads(&mut editor), []);
+}
+
+#[test]
+fn no_repository_shows_no_branch() {
+    let mut editor = shown();
+    let [(seq, _)] = project_reads(&mut editor)[..] else {
+        panic!("no read");
+    };
+    assert!(editor.set_project_head(seq, Path::new(ROOT), None));
+    assert_eq!(
+        editor.current_project().and_then(|project| project.head),
+        None
+    );
+    assert_eq!(editor.project_repo(), None);
+}
+
+#[test]
+fn a_new_root_under_the_dashboard_reads_again() {
+    let mut editor = shown();
+    let [(seq, _)] = project_reads(&mut editor)[..] else {
+        panic!("no read");
+    };
+    assert!(editor.set_project_head(seq, Path::new(ROOT), Some((repo(ROOT), Some(on("main"))))));
+    editor.set_directories(PathBuf::from(ROOT), PathBuf::from("/srv/b"));
+    let reads = project_reads(&mut editor);
+    assert_eq!(reads.len(), 1, "{reads:?}");
+    assert_eq!(reads[0].1, PathBuf::from("/srv/b"));
+    assert_eq!(
+        editor.current_project(),
+        Some(CurrentProject {
+            label: "/srv/b".to_owned(),
+            head: None,
+        })
+    );
+    assert_eq!(editor.project_repo(), None);
 }

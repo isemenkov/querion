@@ -16,6 +16,8 @@ pub enum Icon {
     Secret,
     /// Before each recent project on the dashboard.
     Project,
+    /// Before the open project's branch on the dashboard.
+    Branch,
     /// An LSP `CompletionItemKind`.
     Kind(u32),
     /// An LSP `SymbolKind`.
@@ -61,8 +63,8 @@ impl Icon {
     }
 
     /// The text mark: `●` for a diagnostic, `[+]`, `[RO]`, the kind's
-    /// two-letter tag, nothing before a project or a window number, a git
-    /// state's letter, `▸` for a directory, nothing for a file and `›`
+    /// two-letter tag, nothing before a project, a branch or a window
+    /// number, a git state's letter, `▸` for a directory, nothing for a file and `›`
     /// between breadcrumbs.
     #[must_use]
     pub const fn text(self) -> &'static str {
@@ -71,7 +73,7 @@ impl Icon {
             Self::Modified => "[+]",
             Self::ReadOnly => "[RO]",
             Self::Secret => "[hidden]",
-            Self::Project | Self::Windows => "",
+            Self::Project | Self::Branch | Self::Windows => "",
             Self::Kind(kind) => kind_tag(kind),
             Self::Symbol(kind) => symbol_tag(kind),
             Self::Fold { open: true } => "▾",
@@ -104,6 +106,7 @@ impl Icon {
             Self::Folded => "\u{ea7c}",
             Self::Git(mark) => git_glyph(mark),
             Self::Windows => "\u{eb23}",
+            Self::Branch => "\u{ec6f}",
             Self::File(icon) => file_glyph(icon),
             Self::Kind(kind) => match kind {
                 1 => "\u{ea93}",
@@ -230,6 +233,7 @@ mod tests {
             Icon::ReadOnly,
             Icon::Secret,
             Icon::Project,
+            Icon::Branch,
         ];
         icons.extend((1..=25).map(Icon::for_kind));
         icons.extend((1..=26).map(Icon::Symbol));
@@ -350,6 +354,8 @@ mod tests {
         assert_eq!(Icon::Modified.show(false), "[+]");
         assert_eq!(Icon::ReadOnly.show(false), "[RO]");
         assert_eq!(Icon::Project.show(false), "");
+        assert_eq!(Icon::Branch.show(false), "");
+        assert_eq!(Icon::Branch.glyph(), '\u{ec6f}');
         assert_eq!(Icon::Windows.show(false), "");
         assert_eq!(Icon::Windows.glyph(), '\u{eb23}');
         for kind in 0..=26 {

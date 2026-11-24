@@ -901,6 +901,17 @@ minibuffer below stay), and centres in it, top to bottom:
   (decoding, or a decode that failed), so nothing moves when it
   lands. The image keeps its aspect and shrinks to the area's width;
 - `Glyph <version>` (`CARGO_PKG_VERSION`), centred on its own;
+- with a project open (`Editor::current_project()`, change
+  [176](../plans/changes/176-dashboard-current-project.md)), the
+  project line, centred on its own: `cod-folder` and a space with
+  icons on, the root as the project rows show it in the text color,
+  then, once its `HEAD` is read and the root is in a repository, two
+  spaces, `cod-git_branch` and a space with icons on and the status
+  line's `HEAD` label (`main`, `(1a2b3c4)`, `(no commits)`) in
+  `git-branch`. It is not a row: no key, selection or pointer hit.
+  Too wide, the branch part goes first, then the root is cut from the
+  left after a `…`. The path shows at once and the branch when its
+  read lands, so nothing moves;
 - a blank line, then the menu rows, then, with projects, a blank line,
   `Recent projects` in the status text color and the project rows,
   each label after `cod-folder` and a space with icons on (change
@@ -930,7 +941,8 @@ icon from the bundled icon face ([render.md](render.md#fonts)),
 | Gutter: error, warning, info, hint | `cod-error` U+EA87, `cod-warning` U+EA6C, `cod-info` U+EA74, `cod-lightbulb` U+EA61, in the severity color | `●` |
 | Tab bar, status bar: modified | `cod-circle_filled` U+EA71 | `[+]` |
 | Status bar: read-only | `cod-lock` U+EA75 | `[RO]` |
-| Dashboard, before each recent project | `cod-folder` U+EA83 | nothing |
+| Dashboard, before each recent project and the open project | `cod-folder` U+EA83 | nothing |
+| Dashboard, before the open project's branch (change 176, `Icon::Branch`) | `cod-git_branch` U+EC6F | nothing |
 | Completion kind | VS Code's codicon per LSP `CompletionItemKind` (`Icon::for_kind`) | the two-letter tag of `completion::kind_tag` |
 | Symbol kind (change 079) | VS Code's codicon per LSP `SymbolKind` (`Icon::Symbol`; null takes `symbol_boolean` U+EA8F, `symbol_null` not being in `glyphnames.json` 3.5.1) | the two-letter tag of `symbols::kind_tag`, `??` unknown |
 | Outline and git status fold marker, folded row | `cod-chevron_down` U+EAB4, `cod-chevron_right` U+EAB6, `cod-ellipsis` U+EA7C | `▾`, `▸`, `…` |

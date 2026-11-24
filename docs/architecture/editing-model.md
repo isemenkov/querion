@@ -1869,6 +1869,19 @@ their code hiding it; this avoids that.
   the hidden cursor without closing it.
 - Mouse: `hover_dashboard(row)` selects the row under the pointer,
   `click_dashboard(row, now)` selects and runs it.
+- Open project (change
+  [176](../plans/changes/176-dashboard-current-project.md)):
+  `current_project()` is `Some(CurrentProject { label, head })` unless
+  the project root is empty, `/` or `$HOME` (the rule for recording a
+  project); `label` as the project rows show it, `head` the last
+  `HEAD` read for this root. `show_dashboard`, a new root under a shown
+  dashboard (`set_directories`) and `refresh_project_head` while any
+  window shows one queue `Request::ProjectHead { seq, root }`, one at a
+  time (a queued one is replaced). `set_project_head(seq, root, read)`
+  takes only the newest `seq` for the current root; `project_repo()`
+  is its repository while a window shows the dashboard, for the
+  binary's watcher. The state is shared by linked windows, as the
+  root is.
 
 ## Registers
 

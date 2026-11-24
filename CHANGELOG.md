@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.32] - 2026-11-24 (untagged)
+
+### Added
+
+- The dashboard names the open project under the version, with its
+  git branch when it is in a repository; the branch follows switches
+  made in Glyph or outside it while the dashboard is open.
+
 ## [0.11.31] - 2026-11-24 (untagged)
 
 ### Changed

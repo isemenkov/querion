@@ -1640,6 +1640,63 @@ fn dashboard_projects_after_the_folder_icon() {
     assert_snapshot!(versionless(&mut case));
 }
 
+fn branch(name: &str) -> glyph_editor::GitHead {
+    glyph_editor::GitHead::Branch(name.to_owned())
+}
+
+/// The text of the dashboard's project line, the one after the version.
+fn project_line(case: &mut Case) -> String {
+    let dump = versionless(case);
+    let mut lines = dump
+        .lines()
+        .skip_while(|line| !line.contains("\"Glyph <version>\""));
+    lines.next();
+    lines.nth(1).unwrap_or_default().trim().to_owned()
+}
+
+#[test]
+fn dashboard_names_the_project_and_its_branch() {
+    let mut case =
+        Case::dashboard((400.0, 340.0), &PROJECTS).project("/w/glyph", Some(branch("main")));
+    assert_snapshot!(versionless(&mut case));
+}
+
+#[test]
+fn dashboard_project_after_the_folder_and_branch_icons() {
+    let mut case = Case::dashboard((400.0, 340.0), &PROJECTS)
+        .icons()
+        .project("/home/u/code/x", Some(branch("main")));
+    assert_snapshot!(versionless(&mut case));
+}
+
+#[test]
+fn dashboard_project_line_sits_under_the_version() {
+    let mut case =
+        Case::dashboard((400.0, 300.0), &PROJECTS).project("/w/glyph", Some(branch("main")));
+    let scene = case.scene(true);
+    let text = &scene.layers[2].text;
+    let version = text[0].origin.1;
+    assert_eq!(text[1].origin.1, version + 20.0);
+    assert_eq!(text[2].origin.1, version + 60.0);
+    assert_eq!(text[1].lines.len(), 1);
+}
+
+#[test]
+fn dashboard_project_outside_a_repository_has_no_branch() {
+    let mut case = Case::dashboard((400.0, 300.0), &PROJECTS).project("/w/plain", None);
+    assert_eq!(project_line(&mut case), "1 \"/w/plain\"");
+}
+
+#[test]
+fn dashboard_in_a_narrow_window_drops_the_branch_then_cuts_the_path() {
+    let mut fits = Case::dashboard((200.0, 300.0), &PROJECTS)
+        .project("/srv/projects/a", Some(branch("feature/x")));
+    assert_eq!(project_line(&mut fits), "1 \"/srv/projects/a\"");
+    let mut cut = Case::dashboard((200.0, 300.0), &PROJECTS)
+        .project("/srv/projects/a/very/long/path", Some(branch("main")));
+    assert_eq!(project_line(&mut cut), "1 \"…cts/a/very/long/path\"");
+}
+
 /// The explorer opened on `dir` as the project root, its listing
 /// answered with `names` (a `/` after a directory's).
 fn explorer(case: Case, dir: &str, names: &[&str]) -> Case {

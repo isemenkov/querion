@@ -618,6 +618,19 @@ a time limit, `git switch` with `WRITE_ENV` (it takes `index.lock`).
   `Head::Detached`. `Editor::set_git_head` keeps the newest refresh's
   per document; `Editor::git_head_label` gives the status line's text
   ([ui.md](ui.md#component-trait), `StatusBar`).
+- **Project head** (change
+  [176](../plans/changes/176-dashboard-current-project.md)): the
+  dashboard's branch does not depend on open documents.
+  `Request::ProjectHead { seq, root }` runs `discover_in(root)` and,
+  in a repository, the two head calls at its root
+  (`read_project_head`), answering `(Repo, Option<Head>)` or `None` to
+  `Editor::set_project_head`. Asked when a dashboard shows, when the
+  root changes under one, on every `Git::refresh_all` (focus gained,
+  after a switch, commit, sync, operation or index write, watcher
+  overflow) and on a change in the project's git dir, only while a
+  window shows a dashboard. A missing `git` goes through the one
+  `git not found` message; any other failure logs at `debug` and shows
+  no branch.
 
 ### Conflicts
 
@@ -760,7 +773,10 @@ with an open document, for the open git log's repository (a change
 there refreshes the log) and since change
 [113](../plans/changes/113-explorer-git-status.md) for the repository
 whose state the open explorer shows (a change there reads its status
-again), it watches the git dir (`HEAD`, `index`,
+again), and since change
+[176](../plans/changes/176-dashboard-current-project.md) for the
+project's repository while a dashboard shows its branch (a change
+there reads its `HEAD` again), it watches the git dir (`HEAD`, `index`,
 `MERGE_HEAD` and the other operation files), the common dir when it
 differs (`packed-refs`) and every directory under `refs/`, a watch
 added for each directory made later. Changes to `*.lock`, `objects`
@@ -768,8 +784,8 @@ and `logs` are ignored: git writes `<name>.lock` and renames it, so the
 rename is the change. Changes of one repository within 200 ms come out
 together and start one refresh; `IN_Q_OVERFLOW` refreshes every
 repository. Two worktrees sharing a common dir share its watches.
-Watches go when the repository has no open document, git log or
-explorer left. A watch that
+Watches go when the repository has no open document, git log,
+explorer or dashboard left. A watch that
 fails (`ENOSPC` past `fs.inotify.max_user_watches`, a file system
 without inotify) logs at `warn` once and that repository falls back to
 the other triggers.

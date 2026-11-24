@@ -221,6 +221,13 @@ pub enum Request {
         at: StatusAt,
         glob: Option<String>,
     },
+    /// `HEAD` of the repository holding the project root `root`, for the
+    /// dashboard; the answer goes to `Editor::set_project_head` with
+    /// `seq`.
+    ProjectHead {
+        seq: u64,
+        root: PathBuf,
+    },
     /// `git status` of the repository holding `dir` for the explorer
     /// `explorer`; the answer goes to `Editor::explorer_git_status` with
     /// `explorer` and `generation`.

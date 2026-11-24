@@ -342,6 +342,12 @@ pub(crate) enum GitDone {
     },
     Diffed(DiffDone),
     Written(Written),
+    /// The repository holding the project root and its `HEAD`.
+    ProjectHead {
+        seq: u64,
+        root: PathBuf,
+        result: Result<Option<(Repo, Option<Head>)>, GitError>,
+    },
 }
 
 /// A finished index write and the document's base read after it.
@@ -566,6 +572,23 @@ fn unmerged_of(
             conflicted.contains(&rel).then_some((document, rel))
         })
         .collect())
+}
+
+/// The repository holding the directory `root` and where its `HEAD` is;
+/// `None` outside one.
+///
+/// # Errors
+///
+/// As `discover_in` and `read_head`.
+pub(crate) fn read_project_head(
+    runner: &Runner,
+    root: &Path,
+) -> Result<Option<(Repo, Option<Head>)>, GitError> {
+    let Some(repo) = discover_in(runner, root)? else {
+        return Ok(None);
+    };
+    let head = read_head(runner, &repo.root)?;
+    Ok(Some((repo, head)))
 }
 
 /// Where `HEAD` of the repository at `root` is; `None` when neither a
@@ -798,14 +821,19 @@ struct RepoState {
 enum Watched {
     Log,
     Explorer,
+    /// The project's repository, while a dashboard shows its branch.
+    Project,
 }
 
-/// Which of the git log's and the explorer's repositories a watched
-/// change was in.
+const WATCHED: [Watched; 3] = [Watched::Log, Watched::Explorer, Watched::Project];
+
+/// Which of the git log's, the explorer's and the dashboard's
+/// repositories a watched change was in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Touched {
     pub(crate) log: bool,
     pub(crate) explorer: bool,
+    pub(crate) project: bool,
 }
 
 /// The git side of the open documents.
@@ -824,6 +852,9 @@ pub(crate) struct Git {
     log_dir: Option<PathBuf>,
     /// The git dir of the explorer's repository, watched for its marks.
     explorer_dir: Option<PathBuf>,
+    /// The git dir of the project's repository, watched for the
+    /// dashboard's branch.
+    project_dir: Option<PathBuf>,
     diffs: Diffs,
     /// Index writes by document, one running at a time.
     writes: BTreeMap<DocumentId, Latest<WriteJob>>,
@@ -842,6 +873,7 @@ impl Git {
             watcher_tried: false,
             log_dir: None,
             explorer_dir: None,
+            project_dir: None,
             diffs: Diffs::default(),
             writes: BTreeMap::new(),
         }
@@ -864,6 +896,23 @@ impl Git {
         self.watch_for(workers, Watched::Explorer, repo);
     }
 
+    /// Watches the project's repository while a dashboard shows it, `None`
+    /// once none does.
+    pub(crate) fn watch_project<T>(&mut self, workers: &Workers<T>, repo: Option<&Repo>)
+    where
+        T: From<GitDone> + From<Changed<PathBuf>> + Send + 'static,
+    {
+        self.watch_for(workers, Watched::Project, repo);
+    }
+
+    fn slot(&self, watched: Watched) -> Option<&PathBuf> {
+        match watched {
+            Watched::Log => self.log_dir.as_ref(),
+            Watched::Explorer => self.explorer_dir.as_ref(),
+            Watched::Project => self.project_dir.as_ref(),
+        }
+    }
+
     fn watch_for<T>(&mut self, workers: &Workers<T>, watched: Watched, repo: Option<&Repo>)
     where
         T: From<GitDone> + From<Changed<PathBuf>> + Send + 'static,
@@ -871,6 +920,7 @@ impl Git {
         let slot = match watched {
             Watched::Log => &mut self.log_dir,
             Watched::Explorer => &mut self.explorer_dir,
+            Watched::Project => &mut self.project_dir,
         };
         if slot.as_ref() == repo.map(|repo| &repo.git_dir) {
             return;
@@ -885,32 +935,30 @@ impl Git {
         }
         if let Some(repo) = repo
             && !self.repos.contains_key(&repo.git_dir)
-            && self.other_slot(watched) != Some(&repo.git_dir)
+            && !WATCHED
+                .into_iter()
+                .filter(|&other| other != watched)
+                .any(|other| self.slot(other) == Some(&repo.git_dir))
         {
             self.watch(workers, repo);
         }
     }
 
-    fn other_slot(&self, watched: Watched) -> Option<&PathBuf> {
-        match watched {
-            Watched::Log => self.explorer_dir.as_ref(),
-            Watched::Explorer => self.log_dir.as_ref(),
-        }
-    }
-
-    /// Whether the git dir is still watched for a document, the git log
-    /// or the explorer.
+    /// Whether the git dir is still watched for a document, the git log,
+    /// the explorer or the dashboard.
     fn kept(&self, git_dir: &Path) -> bool {
         self.repos.contains_key(git_dir)
-            || self.log_dir.as_deref() == Some(git_dir)
-            || self.explorer_dir.as_deref() == Some(git_dir)
+            || WATCHED
+                .into_iter()
+                .any(|watched| self.slot(watched).map(PathBuf::as_path) == Some(git_dir))
     }
 
     fn live(&self) -> bool {
         !self.missing
     }
 
-    /// `GitRepo`, `GitForget`, `GitDiff` and `GitWriteIndex`.
+    /// `GitRepo`, `GitForget`, `GitDiff`, `GitWriteIndex` and
+    /// `ProjectHead`.
     pub(crate) fn request<T>(&mut self, workers: &Workers<T>, request: Request)
     where
         T: From<GitDone> + Send + 'static,
@@ -952,6 +1000,29 @@ impl Git {
                 }
             }
             Request::GitForget { document } => self.forget(document),
+            Request::ProjectHead { seq, root } => {
+                if !self.live() {
+                    return;
+                }
+                let runner = self.runner.clone();
+                let panicked = root.clone();
+                let started = workers.blocking(
+                    move || {
+                        let result = read_project_head(&runner, &root);
+                        T::from(GitDone::ProjectHead { seq, root, result })
+                    },
+                    move |message| {
+                        T::from(GitDone::ProjectHead {
+                            seq,
+                            root: panicked,
+                            result: Err(GitError::Failed(message)),
+                        })
+                    },
+                );
+                if let Err(message) = started {
+                    warn!("{message}");
+                }
+            }
             Request::GitDiff {
                 document,
                 version,
@@ -1188,6 +1259,27 @@ impl Git {
             } => self.refreshed(editor, workers, &git_dir, refresh, result),
             GitDone::Diffed(done) => self.diffed(editor, workers, done),
             GitDone::Written(done) => self.written(editor, workers, done),
+            GitDone::ProjectHead { seq, root, result } => {
+                let read = match result {
+                    Ok(read) => read,
+                    Err(GitError::Missing) => {
+                        self.failed(editor, &GitError::Missing);
+                        None
+                    }
+                    Err(err) => {
+                        debug!(
+                            "no branch for the project at {}: {}",
+                            root.display(),
+                            message(&err)
+                        );
+                        None
+                    }
+                };
+                if editor.set_project_head(seq, &root, read) {
+                    let repo = editor.project_repo().cloned();
+                    self.watch_project(workers, repo.as_ref());
+                }
+            }
         }
     }
 
@@ -1443,7 +1535,8 @@ impl Git {
         }
     }
 
-    /// On focus gained, and when the watcher lost events.
+    /// On focus gained, after git commands and when the watcher lost
+    /// events; a shown dashboard reads the project's `HEAD` too.
     pub(crate) fn refresh_all<T>(&mut self, editor: &mut Editor, workers: &Workers<T>)
     where
         T: From<GitDone> + Send + 'static,
@@ -1452,10 +1545,13 @@ impl Git {
         for git_dir in dirs {
             self.refresh_repo(editor, workers, &git_dir);
         }
+        if self.live() {
+            editor.refresh_project_head();
+        }
     }
 
-    /// A change in a watched git dir: whether it is the git log's and
-    /// whether it is the explorer's.
+    /// A change in a watched git dir: whether it is the git log's, the
+    /// explorer's and the dashboard's.
     pub(crate) fn watched<T>(
         &mut self,
         editor: &mut Editor,
@@ -1472,6 +1568,7 @@ impl Git {
                 Touched {
                     log: self.log_dir.as_ref() == Some(&git_dir),
                     explorer: self.explorer_dir.as_ref() == Some(&git_dir),
+                    project: self.project_dir.as_ref() == Some(&git_dir),
                 }
             }
             Changed::Overflow => {
@@ -1479,6 +1576,7 @@ impl Git {
                 Touched {
                     log: self.log_dir.is_some(),
                     explorer: self.explorer_dir.is_some(),
+                    project: self.project_dir.is_some(),
                 }
             }
             Changed::Stopped => {
@@ -1911,7 +2009,12 @@ pub(crate) mod tests {
 
         fn requests(&mut self) {
             for request in self.editor.take_requests() {
-                if matches!(request, Request::GitRepo { .. } | Request::GitForget { .. }) {
+                if matches!(
+                    request,
+                    Request::GitRepo { .. }
+                        | Request::GitForget { .. }
+                        | Request::ProjectHead { .. }
+                ) {
                     self.git.request(&self.workers, request);
                 }
             }
@@ -2008,6 +2111,121 @@ pub(crate) mod tests {
         assert!(
             harness
                 .until(|editor| { editor.git_head_label(doc).as_deref() == Some("(no commits)") })
+        );
+    }
+
+    fn project_head(editor: &Editor) -> Option<String> {
+        editor.current_project()?.head.map(|head| head.label())
+    }
+
+    /// The dashboard shown over `root` as the project.
+    fn dashboard_at(harness: &mut Harness, root: &Path) {
+        harness
+            .editor
+            .set_directories(root.to_path_buf(), root.to_path_buf());
+        harness.editor.show_dashboard();
+    }
+
+    #[test]
+    fn the_projects_branch_is_read_for_the_dashboard() {
+        let (_dir, root) = repo_dir("git-project-head");
+        let mut harness = Harness::new();
+        dashboard_at(&mut harness, &root);
+        assert!(harness.until(|editor| project_head(editor).as_deref() == Some("main")));
+        assert_eq!(
+            harness.editor.project_repo().map(|repo| repo.root.clone()),
+            Some(root.clone())
+        );
+        git(&root, &["switch", "-q", "-c", "feature/x"]);
+        harness
+            .git
+            .refresh_all(&mut harness.editor, &harness.workers);
+        assert!(harness.until(|editor| project_head(editor).as_deref() == Some("feature/x")));
+        let short = git(&root, &["rev-parse", "--short=7", "HEAD"]);
+        git(&root, &["switch", "-q", "--detach"]);
+        harness
+            .git
+            .refresh_all(&mut harness.editor, &harness.workers);
+        let detached = format!("({})", short.trim_end());
+        assert!(harness.until(|editor| project_head(editor) == Some(detached.clone())));
+        git(&root, &["switch", "-q", "--orphan", "fresh"]);
+        harness
+            .git
+            .refresh_all(&mut harness.editor, &harness.workers);
+        assert!(harness.until(|editor| project_head(editor).as_deref() == Some("(no commits)")));
+    }
+
+    #[test]
+    fn a_project_outside_any_repository_has_no_branch() {
+        let dir = TestDir::new("git-project-plain");
+        let root = fs::canonicalize(dir.path()).unwrap_or_else(|err| panic!("{err}"));
+        let mut harness = Harness::new();
+        dashboard_at(&mut harness, &root);
+        let jobs = harness.jobs;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while harness.jobs == jobs && Instant::now() < deadline {
+            harness.drain(Duration::from_millis(20));
+        }
+        assert!(harness.jobs > jobs);
+        assert!(harness.editor.current_project().is_some());
+        assert_eq!(project_head(&harness.editor), None);
+        assert_eq!(harness.editor.project_repo(), None);
+        assert_eq!(harness.git.project_dir, None);
+    }
+
+    #[test]
+    fn the_projects_repository_is_watched_while_a_dashboard_shows_it() {
+        let (_dir, root) = repo_dir("git-project-watch");
+        let mut harness = Harness::new();
+        dashboard_at(&mut harness, &root);
+        assert!(harness.until(|editor| project_head(editor).as_deref() == Some("main")));
+        let git_dir = harness
+            .editor
+            .project_repo()
+            .map(|repo| repo.git_dir.clone());
+        assert!(git_dir.is_some());
+        assert_eq!(harness.git.project_dir, git_dir);
+        git(&root, &["switch", "-q", "-c", "other"]);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut read = false;
+        while !read && Instant::now() < deadline {
+            git(&root, &["commit", "--allow-empty", "-qm", "again"]);
+            thread::sleep(watch::DEBOUNCE * 3);
+            for out in harness.workers.take() {
+                match out {
+                    Out::Git(done) => {
+                        harness
+                            .git
+                            .finished(&mut harness.editor, &harness.workers, done);
+                    }
+                    Out::Watched(changed) => {
+                        let touched =
+                            harness
+                                .git
+                                .watched(&mut harness.editor, &harness.workers, changed);
+                        if touched.project {
+                            harness.editor.refresh_project_head();
+                            read = true;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(read);
+        assert!(harness.until(|editor| project_head(editor).as_deref() == Some("other")));
+        harness.editor.close_dashboard();
+        let repo = harness.editor.project_repo().cloned();
+        harness.git.watch_project(&harness.workers, repo.as_ref());
+        assert_eq!(harness.git.project_dir, None);
+        let kept = git_dir.is_some_and(|git_dir| harness.git.kept(&git_dir));
+        assert!(!kept);
+        harness.editor.refresh_project_head();
+        assert!(
+            !harness
+                .editor
+                .take_requests()
+                .iter()
+                .any(|request| matches!(request, Request::ProjectHead { .. }))
         );
     }
 

@@ -85,7 +85,7 @@ pub use colors::scan_colors;
 pub use command::{Command, Context, Invocation, Registry, Scope};
 pub use completion::CompletionItem;
 pub use cursor::{cursor_position, grapheme_column};
-pub use dashboard::{DASHBOARD_PROJECTS, Dashboard, DashboardAction, DashboardRow};
+pub use dashboard::{CurrentProject, DASHBOARD_PROJECTS, Dashboard, DashboardAction, DashboardRow};
 pub use diagnostic::{Diagnostic, Severity};
 pub use dock::{Dock, DockSide, Docks};
 pub use document::{

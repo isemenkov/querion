@@ -287,6 +287,7 @@ pub struct Editor {
     pub(crate) git_sync: crate::git_sync::SyncState,
     pub(crate) git_branch: crate::git_branch::BranchState,
     pub(crate) git_conflict: crate::git_conflict::ConflictState,
+    pub(crate) project_head: crate::dashboard::ProjectHead,
 }
 
 impl Default for Editor {
@@ -378,6 +379,7 @@ impl Editor {
             git_sync: crate::git_sync::SyncState::default(),
             git_branch: crate::git_branch::BranchState::default(),
             git_conflict: crate::git_conflict::ConflictState::default(),
+            project_head: crate::dashboard::ProjectHead::default(),
             log_loads: 0,
         }
         .with_panels_placed()
@@ -1904,10 +1906,15 @@ impl Editor {
     }
 
     /// The directories pickers work from: buffer labels are relative to
-    /// `working`, the file picker lists `root`. Both empty until set.
+    /// `working`, the file picker lists `root`. Both empty until set. A
+    /// new root under a shown dashboard has its `HEAD` read.
     pub fn set_directories(&mut self, working: PathBuf, root: PathBuf) {
         self.working_dir = working;
+        let moved = self.project_root != root;
         self.project_root = root;
+        if moved {
+            self.refresh_project_head();
+        }
     }
 
     /// The working directory buffer labels are relative to; empty until

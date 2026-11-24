@@ -8,8 +8,9 @@ use glyph_core::search::{self, Query};
 use glyph_core::{Rope, Selection};
 use glyph_editor::DockSide;
 use glyph_editor::{
-    Base, Block, BlockSource, Changes, Editor, FileText, HIT_CAP, Hunk, Inlay, InlaySource,
-    KeyPress, Keymap, Measure, Mode, ObjectId, Place, RecentProjects, Repo, Request, Side, ViewId,
+    Base, Block, BlockSource, Changes, Editor, FileText, GitHead, HIT_CAP, Hunk, Inlay,
+    InlaySource, KeyPress, Keymap, Measure, Mode, ObjectId, Place, RecentProjects, Repo, Request,
+    Side, ViewId,
 };
 use glyph_render::{
     CornerAt, ImageId, Quad, Rect, Rgba, Scene, Shape, ShapedLine, TextSettings, TextSystem,
@@ -102,6 +103,7 @@ impl Case {
 
     /// An empty scratch under the dashboard listing `projects`, newest
     /// first, drawn as the binary draws it, with the picker over it.
+    /// The dashboard with no project open, so without the project line.
     pub(crate) fn dashboard(size: (f32, f32), projects: &[&str]) -> Self {
         let mut editor = Editor::with_builtin_commands();
         editor.set_languages(without_servers());
@@ -112,7 +114,7 @@ impl Case {
         )
         .unwrap_or_else(|err| panic!("{err:?}"));
         editor.set_keymap(keymap);
-        editor.set_directories(PathBuf::from("/w"), PathBuf::from("/w"));
+        editor.set_directories(PathBuf::from("/w"), PathBuf::new());
         editor.set_home(Some(PathBuf::from("/home/u")));
         let mut recent = RecentProjects::default();
         for (n, root) in projects.iter().rev().enumerate() {
@@ -214,6 +216,32 @@ impl Case {
 
     /// Draws lines `line_height` high, as `line-height` in
     /// `config.toml` makes the binary do, and resizes the views to it.
+    /// `root` open as the project, its `HEAD` read as `head`; `None`
+    /// for a root outside any repository.
+    pub(crate) fn project(mut self, root: &str, head: Option<GitHead>) -> Self {
+        self.editor
+            .set_directories(PathBuf::from("/w"), PathBuf::from(root));
+        let seq = self
+            .editor
+            .take_requests()
+            .into_iter()
+            .find_map(|request| match request {
+                Request::ProjectHead { seq, .. } => Some(seq),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no project read for {root}"));
+        let read = head.map(|head| {
+            let repo = Repo {
+                root: PathBuf::from(root),
+                git_dir: Path::new(root).join(".git"),
+                common_dir: Path::new(root).join(".git"),
+            };
+            (repo, Some(head))
+        });
+        assert!(self.editor.set_project_head(seq, Path::new(root), read));
+        self
+    }
+
     pub(crate) fn line_height(mut self, line_height: f32) -> Self {
         let settings = TextSettings {
             line_height,
