@@ -142,7 +142,7 @@ pub enum RefsMode {
 }
 
 const FILES: [Column; 2] = [Column::icon(), Column::fill(Cut::Left).named("path")];
-const PROJECTS: [Column; 1] = [Column::fill(Cut::Left).named("path")];
+const PROJECTS: [Column; 2] = [Column::inline_icon(), Column::fill(Cut::Left).named("path")];
 const BUFFERS: [Column; 5] = [
     Column::icon(),
     Column::path().named("path"),

@@ -118,7 +118,10 @@ impl Case {
         editor.set_home(Some(PathBuf::from("/home/u")));
         let mut recent = RecentProjects::default();
         for (n, root) in projects.iter().rev().enumerate() {
-            recent.touch(PathBuf::from(root), n as u64);
+            recent.touch(
+                glyph_editor::ProjectAt::local(PathBuf::from(root)),
+                n as u64,
+            );
         }
         editor.seed_projects(&recent, std::collections::BTreeSet::new());
         editor.show_dashboard();

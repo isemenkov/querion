@@ -14,8 +14,8 @@ use glyph_config::{Breadcrumbs, Color, Colors, Config, LineNumbers, PanelDock, T
 use glyph_editor::{
     CompletionSettings, DockSide, DocumentId, Editor, EditorError, ExplorerMode, Focus,
     InlineDiagnostics, Keymap, Measure, Mode, OperationOutcome, PanelSettings, PasteError,
-    PickerId, Place, PreviewFile, ProjectOpen, PromptKind, Request, SelectionTarget, Severity,
-    Unit, Workspace, grapheme_column, hex,
+    PickerId, Place, PreviewFile, ProjectAt, ProjectOpen, PromptKind, Request, SelectionTarget,
+    Severity, Unit, Workspace, grapheme_column, hex,
 };
 use glyph_render::{
     Drawn, Gpu, Image, Rect, Renderer, Rgba, TextSettings, TextSystem, Viewport, WindowSurface,
@@ -121,7 +121,7 @@ pub(crate) fn run(
     let settings = &config_state.settings;
     let config = &settings.config;
     apply_settings(&mut editor, config);
-    editor.set_remote(remote.as_ref().map(|target| target.host.clone()));
+    editor.set_remote(remote.as_ref());
     load_fonts(&workers, config)?;
     let opening = file.is_some();
     let theme = theme(&config.colors, &settings.syntax);
@@ -750,6 +750,11 @@ enum Outcome {
     /// Whether the browser opener started; `Err` is the message to show.
     LinkOpened(Result<(), String>),
     Remote(RemoteEvent),
+    /// The ssh config's hosts, read for the prompt of read `seq`.
+    SshHosts {
+        seq: u64,
+        hosts: Vec<String>,
+    },
 }
 
 impl From<LogDone> for Outcome {
@@ -852,6 +857,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         | Outcome::LinkOpened(_)
         | Outcome::Joined(_)
         | Outcome::Remote(_)
+        | Outcome::SshHosts { .. }
         | Outcome::Claimed { .. } => {
             return None;
         }
@@ -1340,6 +1346,7 @@ impl App {
             Outcome::Joined(joined) => self.joined(joined),
             Outcome::Claimed { root, claim } => self.claimed(&root, claim),
             Outcome::Remote(event) => self.remote_event(event),
+            Outcome::SshHosts { seq, hosts } => self.editor.set_ssh_hosts(seq, hosts),
         }
     }
 
@@ -1358,7 +1365,11 @@ impl App {
             if app.disk.opened(&mut app.editor, path, place, result)
                 && let Some(root) = project
             {
-                app.editor.touch_project(root, project::now());
+                let at = ProjectAt {
+                    target: app.editor.current_project_at().target,
+                    root,
+                };
+                app.editor.touch_project(at, project::now());
             }
             app.requests();
         });
@@ -2777,15 +2788,16 @@ impl App {
                 }
                 Request::NewWindow { window } => self.ask_window_token(window),
                 Request::CloseWindow { window } => self.close_window(window),
-                Request::OpenProject { root, how } => {
-                    let how = if self.backend.is_remote() {
+                Request::OpenProject { project, how } => {
+                    let how = if self.backend.is_remote() && !project.is_remote() {
                         ProjectOpen::NewWindow
                     } else {
                         how
                     };
-                    self.open_project(root, how);
+                    self.open_project(project, how);
                 }
                 Request::SshConnect { target } => self.ssh_connect(target),
+                Request::SshHosts { seq } => self.read_ssh_hosts(seq),
                 Request::SshReconnect => self.ssh_reconnect(),
                 Request::RemoteAnswer { ask, answer } => self.remote_answer(ask, answer),
                 Request::ProfileReport => self.profile_report(),
@@ -3040,7 +3052,11 @@ impl App {
         let failed = path.clone();
         let restored = path.clone();
         let session_root = self.editor.project_root().to_path_buf();
-        let home = env::var_os("HOME").map(PathBuf::from);
+        let home = if self.backend.is_remote() {
+            self.remote.home.clone()
+        } else {
+            env::var_os("HOME").map(PathBuf::from)
+        };
         let window = self.editor.active_window();
         let epoch = self.switch.epoch();
         let read_as = ReadAs::opening(self.editor.experiment(hex::EXPERIMENT));
@@ -3048,8 +3064,14 @@ impl App {
         let started = self.workers.blocking(
             move || {
                 let result = backend.read(&path, read_as);
-                let project = (place != Place::Hidden && !backend.is_remote())
-                    .then(|| project::recorded_root(&path, &session_root, home.as_deref()))
+                let project = (place != Place::Hidden)
+                    .then(|| {
+                        if backend.is_remote() {
+                            project::under_root(&path, &session_root, home.as_deref())
+                        } else {
+                            project::recorded_root(&path, &session_root, home.as_deref())
+                        }
+                    })
                     .flatten();
                 Outcome::Opened {
                     window,
@@ -3082,32 +3104,34 @@ impl App {
         }
     }
 
-    /// Goes to the project at `root`: this Glyph switches to it, or it
-    /// opens in a new window. Its own project only closes the dashboard
-    /// on a switch, and opens a linked window otherwise.
-    fn open_project(&mut self, root: PathBuf, how: ProjectOpen) {
-        if !root.is_dir() {
-            info!("{} no longer exists", root.display());
-            self.editor.project_gone(&root);
+    /// Goes to the project `at`: this Glyph switches to it, or it opens
+    /// in a new window. Its own project only closes the dashboard on a
+    /// switch, and opens a linked window otherwise. A project on another
+    /// ssh target, or any in a remote Glyph, starts a new Glyph there.
+    fn open_project(&mut self, at: ProjectAt, how: ProjectOpen) {
+        if at.is_remote() {
+            match project::remote_opening(&at, &self.editor.current_project_at()) {
+                project::RemoteOpening::Own => self.stay_in_own_project(how),
+                project::RemoteOpening::Launch(target) => self.ssh_connect(target),
+                project::RemoteOpening::Bad(err) => {
+                    let label = self.editor.project_label(&at);
+                    self.editor.set_message(format!("{label}: {err}"));
+                }
+            }
             return;
         }
-        let own = project::is_own(&root, self.editor.project_root());
+        let root = at.root;
+        if !root.is_dir() {
+            info!("{} no longer exists", root.display());
+            self.editor.project_gone(&ProjectAt::local(root));
+            return;
+        }
+        let own = !self.backend.is_remote() && project::is_own(&root, self.editor.project_root());
         match how {
-            ProjectOpen::Switch if own => {
-                self.switch.stay();
-                self.launch
-                    .take_if(|launch| launch.how == ProjectOpen::Switch);
-                self.editor.close_dashboard();
-                self.redraw_soon();
-            }
+            _ if own => self.stay_in_own_project(how),
             ProjectOpen::Switch => {
                 info!("switching to {} once saves are done", root.display());
                 self.switch.pick(root);
-            }
-            ProjectOpen::NewWindow if own => {
-                self.editor.new_window();
-                self.requests();
-                self.redraw_soon();
             }
             ProjectOpen::NewWindow => {
                 if self.launch.is_none() {
@@ -3115,6 +3139,24 @@ impl App {
                 }
             }
         }
+    }
+
+    /// This Glyph's own project picked: a switch only closes the
+    /// dashboard, a new window is a linked one.
+    fn stay_in_own_project(&mut self, how: ProjectOpen) {
+        match how {
+            ProjectOpen::Switch => {
+                self.switch.stay();
+                self.launch
+                    .take_if(|launch| launch.how == ProjectOpen::Switch);
+                self.editor.close_dashboard();
+            }
+            ProjectOpen::NewWindow => {
+                self.editor.new_window();
+                self.requests();
+            }
+        }
+        self.redraw_soon();
     }
 
     /// Asks the shown window for a token the project's window takes the
@@ -3320,7 +3362,7 @@ impl App {
         }
         self.editor.set_directories(root.to_path_buf(), project);
         self.editor
-            .touch_project(root.to_path_buf(), project::now());
+            .touch_project(ProjectAt::local(root.to_path_buf()), project::now());
         let (workspace, problem) = match files.as_ref().map(session::load_workspace) {
             Some(Ok(workspace)) => (workspace, None),
             Some(Err(problem)) => (None, Some(problem)),

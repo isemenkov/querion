@@ -22,6 +22,7 @@ use crate::layout::Axis;
 use crate::navigate::GotoKind;
 use crate::picker::{GrepOptions, Items, Narrow, PickerId, PickerKind};
 use crate::popup::{CompletionTrigger, SignatureTrigger};
+use crate::projects::ProjectAt;
 use crate::register::{ClipText, SelectionTarget};
 use crate::sync::TextChange;
 use crate::view::ViewId;
@@ -84,9 +85,14 @@ pub enum Request {
     OpenLog,
     /// Report the session's frame and job timings, then start over.
     ProfileReport,
-    /// Go to the recent project at `root`, `how` it was picked.
+    /// Read the `Host` names of the ssh client config; the answer goes
+    /// to `Editor::set_ssh_hosts` with `seq`.
+    SshHosts {
+        seq: u64,
+    },
+    /// Go to the recent project `project`, `how` it was picked.
     OpenProject {
-        root: PathBuf,
+        project: ProjectAt,
         how: ProjectOpen,
     },
     /// Offer `text` to other apps as `target`.

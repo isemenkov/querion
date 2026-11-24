@@ -1858,8 +1858,10 @@ their code hiding it; this avoids that.
   when unbound, so a rebinding shows), a `:` command's its shortest
   name (`:qa`). Up
   to `DASHBOARD_PROJECTS` (9) recent projects follow, keyed `1`–`9`,
-  as the project picker lists them (newest first, the current root
-  and roots gone at start left out, `~` for `$HOME`).
+  as the project picker lists them (newest first, the current project
+  and roots gone at start left out, `~` for `$HOME`; remote ones by
+  their `ssh://` target with the experiment `ssh` on, change
+  [177](../plans/changes/177-recent-remote-projects.md)).
 - Keys: `dispatch_key` asks the dashboard after an open picker, prompt
   and popup, before the keymap, and only with no keys pending (so `f`
   after `space` is still `space f`). `j` / `down` / `tab` / `C-n` and
@@ -2227,14 +2229,20 @@ do nothing.
 - **Projects** (`project_picker`, `space o`, change
   [052](../plans/changes/052-recent-projects.md)). The recent projects
   ([files.md](files.md#sessions)) newest first, without the current
-  project root and without those whose directory was gone when the
-  list was read; label the root, `~` for `$HOME` given by
-  `Editor::set_home`. `ret` closes the picker and queues
-  `Request::OpenProject { root, how: ProjectOpen::Switch }`, `C-o`
+  project (`Editor::current_project_at`: root, and authority in a
+  remote Glyph) and without local ones whose directory was gone when
+  the list was read; label the root, `~` for `$HOME` given by
+  `Editor::set_home`. Projects on ssh hosts (change
+  [177](../plans/changes/177-recent-remote-projects.md)) show only with
+  the experiment `ssh` on, labelled with their `ssh://` target after
+  the remote icon, and open as a new Glyph on that target for `ret`
+  and `C-o` alike ([remote.md](remote.md#recent-remote-projects)).
+  `ret` closes the picker and queues
+  `Request::OpenProject { project, how: ProjectOpen::Switch }`, `C-o`
   (hint `new window`, `ActionId::NewWindow`) the same with
   `ProjectOpen::NewWindow` (change
   [157](../plans/changes/157-switch-project-in-place.md)); `C-v` /
-  `C-s` do nothing. The
+  `C-s` do nothing. For a local project the
   binary checks the root is still a directory, else
   `Editor::project_gone` says `<root> no longer exists` and drops it
   from the list. A root whose project root is this Glyph's own (change

@@ -4,6 +4,7 @@
 
 pub(crate) mod client;
 pub(crate) mod files;
+pub(crate) mod ssh_config;
 #[cfg(test)]
 mod tests;
 pub(crate) mod walk;

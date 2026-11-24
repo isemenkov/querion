@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::common::{keys, taken};
@@ -9,7 +9,7 @@ use glyph_config::{Key, KeyCode, Languages, Modifiers};
 use glyph_core::Rope;
 use glyph_editor::{
     Axis, CommandEntry, DocumentId, Editor, FileText, Item, KeyPress, Keymap, Mode, Picker,
-    PickerId, PickerKind, Place, ProjectOpen, PromptKind, RANK_CAP, Ranked, ReadOnly,
+    PickerId, PickerKind, Place, ProjectAt, ProjectOpen, PromptKind, RANK_CAP, Ranked, ReadOnly,
     RecentProjects, Request, Run, Target, picker, typed_commands,
 };
 
@@ -896,11 +896,14 @@ fn seeded(hidden: &[&str]) -> Editor {
         .into_iter()
         .enumerate()
     {
-        projects.touch(PathBuf::from(root), n as u64);
+        projects.touch(ProjectAt::local(PathBuf::from(root)), n as u64);
     }
     editor.seed_projects(
         &projects,
-        hidden.iter().map(PathBuf::from).collect::<BTreeSet<_>>(),
+        hidden
+            .iter()
+            .map(|root| ProjectAt::local(PathBuf::from(root)))
+            .collect::<BTreeSet<_>>(),
     );
     editor.set_home(Some(PathBuf::from("/home/u")));
     editor
@@ -920,7 +923,7 @@ fn space_o_lists_the_recent_projects_newest_first() {
     assert_eq!(
         taken(&mut editor),
         [Request::OpenProject {
-            root: PathBuf::from("/home/u"),
+            project: ProjectAt::local(PathBuf::from("/home/u")),
             how: ProjectOpen::Switch,
         }]
     );
@@ -934,7 +937,7 @@ fn c_o_in_the_project_picker_opens_a_new_window() {
     assert_eq!(
         taken(&mut editor),
         [Request::OpenProject {
-            root: PathBuf::from("/home/u"),
+            project: ProjectAt::local(PathBuf::from("/home/u")),
             how: ProjectOpen::NewWindow,
         }]
     );
@@ -943,7 +946,7 @@ fn c_o_in_the_project_picker_opens_a_new_window() {
 #[test]
 fn a_project_opened_again_comes_back_first_and_shown() {
     let mut editor = seeded(&["/gone"]);
-    editor.touch_project(PathBuf::from("/gone"), 1);
+    editor.touch_project(ProjectAt::local(PathBuf::from("/gone")), 1);
     keys(&mut editor, "space o");
     assert_eq!(rows(&editor), ["/gone", "~/code/x", "~", "/old"]);
 }
@@ -959,14 +962,14 @@ fn a_project_does_not_open_in_a_split() {
 #[test]
 fn a_gone_project_is_told_and_leaves_the_list() {
     let mut editor = seeded(&[]);
-    editor.project_gone(Path::new("/home/u/code/x"));
+    editor.project_gone(&ProjectAt::local(PathBuf::from("/home/u/code/x")));
     assert_eq!(editor.message(), Some("~/code/x no longer exists"));
     keys(&mut editor, "esc space o");
     assert_eq!(rows(&editor), ["/gone", "~", "/old"]);
     let state = editor.projects_state();
     assert_eq!(
         state.forgotten.keys().collect::<Vec<_>>(),
-        [Path::new("/home/u/code/x")]
+        [&ProjectAt::local(PathBuf::from("/home/u/code/x"))]
     );
 }
 

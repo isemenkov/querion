@@ -16,6 +16,9 @@ pub enum Icon {
     Secret,
     /// Before each recent project on the dashboard.
     Project,
+    /// Before a recent project on an ssh host, on the dashboard and in
+    /// the project picker.
+    Remote,
     /// Before the open project's branch on the dashboard.
     Branch,
     /// An LSP `CompletionItemKind`.
@@ -63,9 +66,9 @@ impl Icon {
     }
 
     /// The text mark: `●` for a diagnostic, `[+]`, `[RO]`, the kind's
-    /// two-letter tag, nothing before a project, a branch or a window
-    /// number, a git state's letter, `▸` for a directory, nothing for a file and `›`
-    /// between breadcrumbs.
+    /// two-letter tag, nothing before a project, a remote project, a
+    /// branch or a window number, a git state's letter, `▸` for a
+    /// directory, nothing for a file and `›` between breadcrumbs.
     #[must_use]
     pub const fn text(self) -> &'static str {
         match self {
@@ -73,7 +76,7 @@ impl Icon {
             Self::Modified => "[+]",
             Self::ReadOnly => "[RO]",
             Self::Secret => "[hidden]",
-            Self::Project | Self::Branch | Self::Windows => "",
+            Self::Project | Self::Remote | Self::Branch | Self::Windows => "",
             Self::Kind(kind) => kind_tag(kind),
             Self::Symbol(kind) => symbol_tag(kind),
             Self::Fold { open: true } => "▾",
@@ -106,6 +109,7 @@ impl Icon {
             Self::Folded => "\u{ea7c}",
             Self::Git(mark) => git_glyph(mark),
             Self::Windows => "\u{eb23}",
+            Self::Remote => "\u{eb3a}",
             Self::Branch => "\u{ec6f}",
             Self::File(icon) => file_glyph(icon),
             Self::Kind(kind) => match kind {
@@ -233,6 +237,7 @@ mod tests {
             Icon::ReadOnly,
             Icon::Secret,
             Icon::Project,
+            Icon::Remote,
             Icon::Branch,
         ];
         icons.extend((1..=25).map(Icon::for_kind));
@@ -355,6 +360,8 @@ mod tests {
         assert_eq!(Icon::ReadOnly.show(false), "[RO]");
         assert_eq!(Icon::Project.show(false), "");
         assert_eq!(Icon::Branch.show(false), "");
+        assert_eq!(Icon::Remote.show(false), "");
+        assert_eq!(Icon::Remote.glyph(), '\u{eb3a}');
         assert_eq!(Icon::Branch.glyph(), '\u{ec6f}');
         assert_eq!(Icon::Windows.show(false), "");
         assert_eq!(Icon::Windows.glyph(), '\u{eb23}');

@@ -428,6 +428,38 @@ fn the_target_is_placed_at_its_project_root() {
 }
 
 #[test]
+fn a_remote_glyph_records_its_project_root_but_not_the_home() {
+    let dir = TestDir::new("remote-record");
+    let root = dir.path().join("repo");
+    ok(fs::create_dir_all(root.join(".git")));
+    write(&root.join("sub/a.rs"), b"x");
+    write(&dir.path().join("notes.txt"), b"x");
+    let server = Server::new(dir.path(), &[]);
+    let home = ok(server.client.session()).home.clone();
+    let place = |path: &str| {
+        let target = Target::parse(format!("ssh://box{path}").as_bytes())
+            .unwrap_or_else(|err| panic!("{err}"));
+        let remote = Remote {
+            target,
+            client: Arc::clone(&server.client),
+        };
+        ok(Backend::place(&remote))
+    };
+    let in_repo = place("/~/repo/sub/a.rs");
+    let file = in_repo.file.clone().unwrap_or_else(|| panic!("no file"));
+    assert_eq!(
+        crate::project::under_root(&file, &in_repo.root, Some(&home)),
+        Some(in_repo.root.clone())
+    );
+    let at_home = place("/~");
+    assert_eq!(at_home.root, home);
+    assert_eq!(
+        crate::project::under_root(&home.join("notes.txt"), &at_home.root, Some(&home)),
+        None
+    );
+}
+
+#[test]
 fn listings_mark_symlinked_directories() {
     let dir = TestDir::new("remote-list");
     write(&dir.path().join("d/f"), b"x");
@@ -605,7 +637,9 @@ fn a_wrong_or_refused_answer_fails_with_sshs_last_line() {
 #[test]
 fn a_remote_glyph_refuses_requests_that_would_touch_local_files() {
     let mut editor = Editor::with_builtin_commands();
-    editor.set_remote(Some("box".to_owned()));
+    editor.set_remote(Some(
+        &Target::parse(b"ssh://box").unwrap_or_else(|err| panic!("{err}")),
+    ));
     for (command, message) in [
         ("global_search", "project search is not available over ssh"),
         ("format", "formatting is not available over ssh"),

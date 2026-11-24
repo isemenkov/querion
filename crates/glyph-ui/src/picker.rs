@@ -1016,7 +1016,7 @@ fn row_at(list: Rect, line_height: f32, y: f32) -> Option<usize> {
 
 fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
     match style {
-        CellStyle::Normal | CellStyle::Struck => None,
+        CellStyle::Normal | CellStyle::Struck | CellStyle::Remote => None,
         CellStyle::Dim
         | CellStyle::Fold { .. }
         | CellStyle::Folded
@@ -1041,8 +1041,8 @@ fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
 }
 
 /// A cell's text as drawn: a kind's tag, a fold marker, a folded mark,
-/// a git state's letter or a file's mark as its icon when `icons`, the
-/// rest of the text kept.
+/// a git state's letter, a file's mark or a remote project's empty mark
+/// as its icon when `icons`, the rest of the text kept.
 fn cell_text(cell: &Cell, icons: bool) -> Cow<'_, str> {
     let swap = |icon: Icon, skip: usize| {
         let rest: String = cell.text.chars().skip(skip).collect();
@@ -1053,6 +1053,7 @@ fn cell_text(cell: &Cell, icons: bool) -> Cow<'_, str> {
         CellStyle::Fold { open } if icons => swap(Icon::Fold { open }, 1),
         CellStyle::Git(mark) if icons => swap(Icon::Git(mark), 1),
         CellStyle::File(icon) if icons => Cow::Borrowed(Icon::File(icon).show(true)),
+        CellStyle::Remote if icons => Cow::Borrowed(Icon::Remote.show(true)),
         CellStyle::Folded if icons => {
             Cow::Owned(cell.text.replace('…', &Icon::Folded.glyph().to_string()))
         }
@@ -1120,7 +1121,10 @@ fn row_text(
         let cell = item.cells.get(n).unwrap_or(&empty);
         if column.inline {
             styled(cell, n, indices, frame, &mut lead);
-            if column.icon && frame.options.icons && matches!(cell.style, CellStyle::File(_)) {
+            if column.icon
+                && frame.options.icons
+                && matches!(cell.style, CellStyle::File(_) | CellStyle::Remote)
+            {
                 lead.push((' ', None, false));
             }
             continue;
@@ -1487,6 +1491,28 @@ mod tests {
         assert_eq!(plain[1].text, "   main.rs");
         theme.file_icons[FileColor::Rust.index()] = Rgba::rgb(1, 2, 3);
         assert_eq!(draw(&theme, true)[1].spans[0].color, Rgba::rgb(1, 2, 3));
+    }
+
+    #[test]
+    fn a_remote_project_row_starts_with_the_remote_icon() {
+        let theme = Theme::default();
+        let columns = PickerKind::Projects.columns();
+        let item = |icon: CellStyle, label: &str| {
+            Item::new(
+                [Cell::styled("", icon), Cell::matched(label)],
+                Target::Path(std::path::PathBuf::from("/")),
+            )
+        };
+        let remote = item(CellStyle::Remote, "ssh://box/srv");
+        let local = item(CellStyle::Normal, "/old");
+        let draw = |item: &Item, icons: bool| {
+            let frame = frame(&theme, icons);
+            let widths = layout(columns, &[0, 15], 40, icons);
+            row_text(item, &[], &widths, columns, false, false, &frame).text
+        };
+        assert_eq!(draw(&remote, true), "\u{eb3a} ssh://box/srv");
+        assert_eq!(draw(&remote, false), "ssh://box/srv");
+        assert_eq!(draw(&local, true), "/old");
     }
 
     #[test]

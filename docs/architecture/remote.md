@@ -25,7 +25,10 @@ Starting:
 - `exp_ssh_connect`: a prompt with `ssh://` already typed and its own
   history (picker history list `ssh`). It starts a new Glyph on the
   target the way the project picker starts one (activation token, the
-  `--` argument).
+  `--` argument). `tab` completes the host (see
+  [Host completion](#host-completion)).
+- A recent remote project, picked in the project picker or on the
+  dashboard (see [Recent remote projects](#recent-remote-projects)).
 
 The window opens at once. The connection and the place of the target
 come after it (see [Start-up](#start-up)).
@@ -142,11 +145,72 @@ system with a remote path:
 The editor refuses first where it can (`Editor::refused_remotely`):
 `git_*` commands say `git is not available over ssh`, and
 `global_search`, `grep` and `format*` give the messages above, so no
-empty picker opens. `OpenProject` always starts a new local Glyph in a
-remote one, since the backend cannot change in place. File visits are
-not counted (`note_visit`), so the shared history never mixes a remote
-path with the same local one. Remote roots are not recorded as recent
-projects.
+empty picker opens. `OpenProject` of a local project always starts a
+new local Glyph in a remote one, since the backend cannot change in
+place. File visits are not counted (`note_visit`), so the shared
+history never mixes a remote path with the same local one. `SshHosts`
+reads the local ssh config, as in a local Glyph.
+
+## Recent remote projects
+
+Since change [177](../plans/changes/177-recent-remote-projects.md).
+A remote Glyph records its project in the shared recent projects
+([files.md](files.md#sessions)) as a local one does, keyed by
+`ProjectAt { target: Some(authority), root }`: a local `/srv/app` and
+`/srv/app` on two hosts are three entries. It records when a document
+with a path opens under the place's root (`Backend::place` already
+found `.git` on the host), the root being neither empty, `/` nor the
+remote home (`project::under_root`). A Glyph on a host's home with no
+project records nothing.
+
+- **Shown**: in the project picker (`space o`) and the dashboard's
+  recent projects, mixed with local ones by time, labelled with the
+  target `glyph` takes (`Target::with_path(Absolute(root))`, so
+  `ssh://me@box:2222/srv/a%20b`) after `Icon::Remote`
+  ([ui.md](ui.md#icons)). A remote Glyph leaves out its own entry
+  (`Editor::current_project_at`), not the local one of the same path.
+- **Opening** (`project::remote_opening`): a Glyph's own entry, same
+  authority and root, behaves as a local Glyph's own project (`ret`
+  closes the dashboard, `C-o` opens a linked window). Any other remote
+  entry goes through `ssh_connect` with its target, for `ret` and
+  `C-o` alike, and the Glyph it was picked in stays. A Glyph already
+  running on that target and root takes the start over and the new
+  one quits (see [Start-up](#start-up)).
+- **Never checked**: remote entries are not hidden at start or dropped
+  when picked because a path is missing locally or a host is down.
+  `A-d` in the picker forgets one, as a local one.
+- **Experiment off**: remote entries are not shown, not recorded and
+  not offered as hosts, and stay in the file through merges.
+
+## Host completion
+
+`tab` / `S-tab` in the `exp_ssh_connect` prompt complete the host part
+of `ssh://[user@]host` with the prompt's completion
+(`Prompt::complete_after`: the common prefix first, then each match in
+turn), starting after `ssh://` or after the `@` (`remote::host_start`).
+Once a `/`, `:` or `]` follows the host, `tab` does nothing: the path
+needs a connection and the port is not completed.
+
+The candidates (`Editor::ssh_host_candidates`) are the config's hosts,
+the hosts of the recent remote projects shown and those of the
+prompt's history, IPv6 addresses left out. Opening the prompt pushes
+`Request::SshHosts { seq }`; a blocking job (`app/ssh.rs`
+`read_ssh_hosts`) reads `~/.ssh/config`, then `/etc/ssh/ssh_config`
+(`crates/glyph/src/remote/ssh_config.rs`), and answers
+`Editor::set_ssh_hosts`, which keeps only the newest answer while its
+prompt is open. Before the answer `tab` completes from recent and
+typed hosts.
+
+`glyph_remote::ssh_config::parse` reads one file as `ssh_config(5)`:
+keywords case-insensitive, arguments after whitespace or one `=`,
+double quotes, `#` comments. `Host` patterns without `*`, `?` or a
+leading `!` are hosts, inside `Match` blocks too. `Include` arguments
+have `~` expanded, relative ones are taken from `~/.ssh` or `/etc/ssh`
+by the file chain they came from, and each path component is a glob
+(`globset`, sorted, a leading `.` only matched by a `.`, as glob(3)),
+up to 16 levels deep (`READCONF_MAX_DEPTH`). A missing file gives
+nothing; an unreadable file or a bad pattern is logged at `debug` and
+skipped, with no message.
 
 ## Status, sessions, recovery
 
@@ -160,7 +224,8 @@ projects.
   authority, a NUL and the root, so a remote root never shares a
   workspace or instance socket with a local one of the same path
   ([files.md](files.md#sessions)). History and recent projects stay
-  shared and local.
+  shared and local; recent projects key remote entries by authority
+  (see [Recent remote projects](#recent-remote-projects)).
 - Crash recovery: entries of a remote Glyph are written as
   `glyph-recovery 2` with a `target ssh://…` line after `path`
   ([files.md](files.md#crash-recovery)). Local ones stay version 1, so

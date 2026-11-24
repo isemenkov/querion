@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::common::{keys, taken};
 use crate::picker::{answer, editor, listed, open, rows, selected, type_text};
 use glyph_editor::{
-    Editor, History, PickerKind, Place, RecentProjects, Request, SESSION_VERSION, Visit,
+    Editor, History, PickerKind, Place, ProjectAt, RecentProjects, Request, SESSION_VERSION, Visit,
 };
 
 fn opens(editor: &mut Editor) -> Vec<(PathBuf, Place)> {
@@ -179,8 +179,8 @@ fn a_d_removes_jumps_and_deletes_marks() {
 fn a_forgotten_project_is_gone_from_the_next_list() {
     let mut editor = editor();
     let mut projects = RecentProjects::default();
-    projects.touch(PathBuf::from("/p1"), 1);
-    projects.touch(PathBuf::from("/p2"), 2);
+    projects.touch(ProjectAt::local(PathBuf::from("/p1")), 1);
+    projects.touch(ProjectAt::local(PathBuf::from("/p2")), 2);
     editor.seed_projects(&projects, BTreeSet::new());
     keys(&mut editor, "space o");
     assert_eq!(rows(&editor), ["/p2", "/p1"]);
@@ -192,7 +192,7 @@ fn a_forgotten_project_is_gone_from_the_next_list() {
         editor
             .projects_state()
             .forgotten
-            .contains_key(Path::new("/p2"))
+            .contains_key(&ProjectAt::local(PathBuf::from("/p2")))
     );
 }
 

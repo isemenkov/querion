@@ -8,7 +8,7 @@ use glyph_config::{KeySequence, Languages};
 use glyph_core::Rope;
 use glyph_editor::{
     Axis, CurrentProject, DashboardAction, Editor, EditorError, FileText, GitHead, Invocation,
-    Keymap, Mode, Place, ProjectOpen, PromptKind, RecentProjects, Repo, Request, Run,
+    Keymap, Mode, Place, ProjectAt, ProjectOpen, PromptKind, RecentProjects, Repo, Request, Run,
     SESSION_VERSION, SavedLayout, SavedSelection, SavedView, Workspace,
 };
 
@@ -28,9 +28,12 @@ fn editor_with(user: &str) -> Editor {
         .into_iter()
         .enumerate()
     {
-        projects.touch(PathBuf::from(root), n as u64);
+        projects.touch(ProjectAt::local(PathBuf::from(root)), n as u64);
     }
-    editor.seed_projects(&projects, BTreeSet::from([PathBuf::from("/gone")]));
+    editor.seed_projects(
+        &projects,
+        BTreeSet::from([ProjectAt::local(PathBuf::from("/gone"))]),
+    );
     editor.set_home(Some(PathBuf::from("/home/u")));
     editor
 }
@@ -91,7 +94,7 @@ fn rows_are_the_menu_with_its_keys_then_the_projects() {
     assert_eq!(dashboard.menu().len(), 6);
     assert_eq!(
         dashboard.projects()[0].action,
-        DashboardAction::Project(PathBuf::from("/home/u/code/x"))
+        DashboardAction::Project(ProjectAt::local(PathBuf::from("/home/u/code/x")))
     );
     assert_eq!(
         dashboard.menu()[0].action,
@@ -141,7 +144,7 @@ fn projects_stop_at_nine() {
     let mut editor = editor();
     let mut projects = RecentProjects::default();
     for n in 0..12u64 {
-        projects.touch(PathBuf::from(format!("/p{n}")), n);
+        projects.touch(ProjectAt::local(PathBuf::from(format!("/p{n}"))), n);
     }
     editor.seed_projects(&projects, BTreeSet::new());
     editor.show_dashboard();
@@ -369,7 +372,7 @@ fn a_project_row_opens_the_project() {
     assert_eq!(
         taken(&mut editor),
         [Request::OpenProject {
-            root: PathBuf::from("/old"),
+            project: ProjectAt::local(PathBuf::from("/old")),
             how: ProjectOpen::Switch,
         }]
     );
@@ -378,7 +381,7 @@ fn a_project_row_opens_the_project() {
     assert_eq!(
         taken(&mut editor),
         [Request::OpenProject {
-            root: PathBuf::from("/home/u/code/x"),
+            project: ProjectAt::local(PathBuf::from("/home/u/code/x")),
             how: ProjectOpen::Switch,
         }]
     );
@@ -394,7 +397,7 @@ fn c_o_opens_the_selected_project_in_a_new_window() {
     assert_eq!(
         taken(&mut editor),
         [Request::OpenProject {
-            root: PathBuf::from("/home/u/code/x"),
+            project: ProjectAt::local(PathBuf::from("/home/u/code/x")),
             how: ProjectOpen::NewWindow,
         }]
     );
@@ -447,7 +450,7 @@ fn hover_selects_and_a_click_runs() {
     assert_eq!(
         taken(&mut editor),
         [Request::OpenProject {
-            root: PathBuf::from("/old"),
+            project: ProjectAt::local(PathBuf::from("/old")),
             how: ProjectOpen::Switch,
         }]
     );
@@ -459,7 +462,7 @@ fn hover_selects_and_a_click_runs() {
     assert_eq!(
         taken(&mut editor),
         [Request::OpenProject {
-            root: PathBuf::from("/old"),
+            project: ProjectAt::local(PathBuf::from("/old")),
             how: ProjectOpen::NewWindow,
         }]
     );

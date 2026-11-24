@@ -15,6 +15,7 @@ use crate::error::EditorError;
 use crate::layout::Layout;
 use crate::mode::Mode;
 use crate::picker::Run;
+use crate::projects::ProjectAt;
 use crate::request::{ProjectOpen, Request};
 use crate::typed;
 use crate::view::ViewId;
@@ -48,7 +49,7 @@ pub(crate) struct ProjectHead {
 pub enum DashboardAction {
     Run(Run),
     /// Goes to the project, as the project picker does.
-    Project(PathBuf),
+    Project(ProjectAt),
     /// Closes the dashboard on an empty scratch document.
     NewFile,
 }
@@ -263,18 +264,15 @@ impl Editor {
             })
             .collect();
         let projects = self
-            .projects
-            .projects
-            .listed(&self.project_root, |root| {
-                !self.hidden_projects.contains(root)
-            })
+            .shown_projects()
+            .into_iter()
             .take(DASHBOARD_PROJECTS)
             .zip('1'..='9')
-            .map(|(root, key)| DashboardRow {
+            .map(|(at, key)| DashboardRow {
                 key,
-                label: self.root_label(root),
+                label: self.project_label(&at),
                 keys: String::new(),
-                action: DashboardAction::Project(root.to_path_buf()),
+                action: DashboardAction::Project(at),
             })
             .collect();
         self.window.dashboard = Some(Shown {
@@ -449,8 +447,8 @@ impl Editor {
         };
         match row.action {
             DashboardAction::Run(run) => self.run_entry(run, Invocation::new(now)),
-            DashboardAction::Project(root) => {
-                self.requests.push(Request::OpenProject { root, how });
+            DashboardAction::Project(project) => {
+                self.requests.push(Request::OpenProject { project, how });
                 Ok(())
             }
             DashboardAction::NewFile => {
@@ -524,7 +522,12 @@ mod tests {
             ],
             ['1', '2', '3']
                 .into_iter()
-                .map(|n| row(n, DashboardAction::Project(PathBuf::from(format!("/p{n}")))))
+                .map(|n| {
+                    row(
+                        n,
+                        DashboardAction::Project(ProjectAt::local(PathBuf::from(format!("/p{n}")))),
+                    )
+                })
                 .collect(),
         )
     }
@@ -536,7 +539,7 @@ mod tests {
         assert_eq!(dashboard.menu().len(), 2);
         assert_eq!(
             dashboard.projects()[2].action,
-            DashboardAction::Project(PathBuf::from("/p3"))
+            DashboardAction::Project(ProjectAt::local(PathBuf::from("/p3")))
         );
         assert_eq!(dashboard.selected(), 0);
     }

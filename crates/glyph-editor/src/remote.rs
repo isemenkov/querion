@@ -4,6 +4,8 @@
 
 use std::collections::VecDeque;
 
+use glyph_remote::Target;
+
 use crate::editor::Editor;
 use crate::prompt::{self, Prompt, PromptKind};
 use crate::request::Request;
@@ -22,18 +24,29 @@ pub enum RemoteStatus {
     Down,
 }
 
+/// The `Host` names of the ssh config, for the prompt that asked last.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SshHosts {
+    /// The number of the last read asked for.
+    seq: u64,
+    hosts: Vec<String>,
+}
+
 /// The host a remote Glyph works on and its connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Remote {
     pub host: String,
+    /// `ssh://[user@]host[:port]`, what its recent projects are keyed by.
+    pub authority: String,
     pub status: RemoteStatus,
 }
 
 impl Editor {
-    /// Makes this a Glyph of `host`'s files, connecting.
-    pub fn set_remote(&mut self, host: Option<String>) {
-        self.remote = host.map(|host| Remote {
-            host,
+    /// Makes this a Glyph of `target`'s files, connecting.
+    pub fn set_remote(&mut self, target: Option<&Target>) {
+        self.remote = target.map(|target| Remote {
+            host: target.host.clone(),
+            authority: target.authority(),
             status: RemoteStatus::Connecting,
         });
     }
@@ -63,11 +76,66 @@ impl Editor {
         }
     }
 
-    /// `exp_ssh_connect`: asks for the target, `ssh://` typed already.
+    /// `exp_ssh_connect`: asks for the target, `ssh://` typed already,
+    /// and reads the config's hosts for `tab`.
     pub(crate) fn ssh_connect_prompt(&mut self) {
         let mut prompt = Prompt::new(PromptKind::SshTarget, "connect to: ");
         prompt.insert(SCHEME);
         self.open_prompt(prompt);
+        self.ssh_hosts.seq += 1;
+        self.ssh_hosts.hosts.clear();
+        self.requests.push(Request::SshHosts {
+            seq: self.ssh_hosts.seq,
+        });
+    }
+
+    /// The config's hosts read for the read `seq`: kept while the target
+    /// prompt that asked is open, dropped when a newer one asked or it
+    /// closed.
+    pub fn set_ssh_hosts(&mut self, seq: u64, hosts: Vec<String>) {
+        if seq == self.ssh_hosts.seq && self.ssh_prompt_history().is_some() {
+            self.ssh_hosts.hosts = hosts;
+        }
+    }
+
+    /// `tab` (`S-tab` when `back`) in the target prompt: the host
+    /// completed, nothing past it.
+    pub(crate) fn complete_ssh_host(&mut self, back: bool) {
+        let hosts = self.ssh_host_candidates();
+        if let Some(prompt) = &mut self.window.prompt
+            && let Some(at) = host_start(prompt.input())
+        {
+            prompt.complete_after(at, hosts.iter().map(String::as_str), back);
+        }
+    }
+
+    /// What `tab` completes the host with: the config's hosts, those of
+    /// the recent remote projects shown and those typed before; no IPv6
+    /// address, which would need brackets.
+    pub(crate) fn ssh_host_candidates(&self) -> Vec<String> {
+        let typed = self
+            .pickers
+            .history
+            .get(HISTORY)
+            .into_iter()
+            .flatten()
+            .map(String::as_str);
+        let recent: Vec<String> = self
+            .shown_projects()
+            .into_iter()
+            .filter_map(|at| at.target)
+            .collect();
+        let mut hosts = self.ssh_hosts.hosts.clone();
+        hosts.extend(
+            recent
+                .iter()
+                .map(String::as_str)
+                .chain(typed)
+                .filter_map(|text| Target::parse(text.as_bytes()).ok())
+                .map(|target| target.host),
+        );
+        hosts.retain(|host| !host.contains(':'));
+        hosts
     }
 
     /// The targets typed before, oldest first, while the target prompt
@@ -121,4 +189,15 @@ impl Editor {
             }
         }
     }
+}
+
+/// Where the host starts in the target prompt's `input`: after `ssh://`
+/// or the user's `@`; `None` once a `/`, `:` or `]` is typed after the
+/// host, as only the host is completed.
+fn host_start(input: &str) -> Option<usize> {
+    let rest = input.strip_prefix(SCHEME)?;
+    if rest.contains(['/', ':', ']']) {
+        return None;
+    }
+    Some(SCHEME.len() + rest.rfind('@').map_or(0, |at| at + 1))
 }

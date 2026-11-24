@@ -1,6 +1,6 @@
 use glyph_core::RopeSlice;
 use glyph_core::grapheme::snap_to_grapheme_next;
-use glyph_editor::{CurrentProject, Dashboard, DashboardRow, Editor};
+use glyph_editor::{CurrentProject, Dashboard, DashboardAction, DashboardRow, Editor};
 use glyph_render::{ColorSpan, Face, ImageDraw, Layer, Rect, TextRun, TextSystem};
 
 use crate::component::{Component, Frame, Over, Size, is_empty, push_clipped};
@@ -23,11 +23,12 @@ const MARGIN: usize = 1;
 /// most `LOGO_LINES` and `LOGO_SHARE` of them; its space kept while the
 /// image is not there yet), the version, the open project with its
 /// branch in `git-branch` when there is one, the menu, then the recent
-/// projects under a heading, each after the folder icon with icons on.
-/// A row is its key in `picker-match`, its label and its keys in the
-/// status text color; the selected row lies on
-/// the selection color. Lines that do not fit are cut from the bottom, a
-/// label too long for the window from the left after a `…`; the project
+/// projects under a heading, each after the folder icon, or the remote
+/// icon for one on an ssh host, with icons on. A row is its key in
+/// `picker-match`, its label and its keys in the status text color; the
+/// selected row lies on the selection color. Lines that do not fit are
+/// cut from the bottom, a label too long for the window from the left
+/// after a `…`, a remote one after its `ssh://` authority; the project
 /// line drops its branch first.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DashboardBox;
@@ -194,11 +195,18 @@ impl DashboardBox {
         } else {
             0
         };
+        let remote = matches!(&row.action, DashboardAction::Project(at) if at.is_remote());
         if prefix_cells > 0 {
-            text.push_str(Icon::Project.show(true));
+            let icon = if remote { Icon::Remote } else { Icon::Project };
+            text.push_str(icon.show(true));
             text.push(' ');
         }
-        let label = cut_left(&row.label, plan.label_cells - prefix_cells);
+        let cells = plan.label_cells - prefix_cells;
+        let label = if remote {
+            cut_target(&row.label, cells)
+        } else {
+            cut_left(&row.label, cells)
+        };
         let len = prefix_cells + label.chars().count();
         text.push_str(&label);
         if !row.keys.is_empty() {
@@ -421,9 +429,102 @@ fn cut_left(text: &str, cells: usize) -> String {
     format!("…{rest}")
 }
 
+/// An `ssh://` target in at most `cells` chars: its authority and the
+/// `/` after it kept and the path cut from the left after a `…`, or the
+/// whole cut so when the authority leaves no room.
+fn cut_target(text: &str, cells: usize) -> String {
+    let len = text.chars().count();
+    if len <= cells {
+        return text.to_owned();
+    }
+    let scheme = "ssh://";
+    let head = text
+        .strip_prefix(scheme)
+        .and_then(|rest| rest.find('/'))
+        .map(|slash| scheme.len() + slash + 1);
+    match head {
+        Some(head) if text[..head].chars().count() < cells => {
+            let kept = text[..head].chars().count();
+            format!("{}{}", &text[..head], cut_left(&text[head..], cells - kept))
+        }
+        _ => cut_left(text, cells),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use glyph_editor::ProjectAt;
+
     use super::*;
+    use crate::theme::Theme;
+
+    fn frame(theme: &Theme, icons: bool) -> Frame<'_> {
+        Frame {
+            size: (800.0, 600.0),
+            line_height: 20.0,
+            cell_width: 10.0,
+            cursor_visible: true,
+            theme,
+            options: crate::component::Options {
+                icons,
+                ..crate::component::Options::default()
+            },
+            places: crate::component::Places::default(),
+            logo: None,
+        }
+    }
+
+    fn row(label: &str, at: ProjectAt) -> DashboardRow {
+        DashboardRow {
+            key: '1',
+            label: label.to_owned(),
+            keys: String::new(),
+            action: DashboardAction::Project(at),
+        }
+    }
+
+    fn drawn(row: &DashboardRow, label_cells: usize, icons: bool) -> String {
+        let theme = Theme::default();
+        let frame = frame(&theme, icons);
+        let plan = Plan {
+            logo: None,
+            version_y: 0.0,
+            project_y: None,
+            x: 0.0,
+            rows_y: 0.0,
+            lines: 1,
+            label_cells,
+            keys_cells: 0,
+            width: 0.0,
+            room: 80,
+        };
+        DashboardBox::row_text(row, true, &plan, &frame).0
+    }
+
+    #[test]
+    fn a_remote_row_has_the_remote_icon_and_keeps_its_host_when_narrow() {
+        let remote = row(
+            "ssh://box/srv/x/app",
+            ProjectAt::remote("ssh://box".to_owned(), PathBuf::from("/srv/x/app")),
+        );
+        assert_eq!(drawn(&remote, 21, true), "1  \u{eb3a} ssh://box/srv/x/app");
+        assert_eq!(drawn(&remote, 17, true), "1  \u{eb3a} ssh://box/…/app");
+        assert_eq!(drawn(&remote, 19, false), "1  ssh://box/srv/x/app");
+        let local = row("/srv/x/app", ProjectAt::local(PathBuf::from("/srv/x/app")));
+        assert_eq!(drawn(&local, 12, true), "1  \u{ea83} /srv/x/app");
+        assert_eq!(drawn(&local, 8, true), "1  \u{ea83} …x/app");
+    }
+
+    #[test]
+    fn a_remote_label_keeps_its_authority() {
+        assert_eq!(cut_target("ssh://box/srv/x/app", 19), "ssh://box/srv/x/app");
+        assert_eq!(cut_target("ssh://box/srv/x/app", 15), "ssh://box/…/app");
+        assert_eq!(cut_target("ssh://box/srv/x/app", 11), "ssh://box/…");
+        assert_eq!(cut_target("ssh://box/srv/x/app", 10), "…srv/x/app");
+        assert_eq!(cut_target("ssh://box", 5), "…/box");
+    }
 
     #[test]
     fn labels_are_cut_at_the_left() {

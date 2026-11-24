@@ -849,7 +849,10 @@ true` the column is one cell wide (`picker::layout(…, icons)`) and
 `cell_text` draws the file type's icon ([icons](#icons)) in its
 `file-icon-*` color; with `icons = false` the cell's text is empty, so
 the column takes no room and no gap and the rows read as before. The
-Projects picker keeps its single path column.
+Projects picker has an inline icon column before its path (change
+[177](../plans/changes/177-recent-remote-projects.md)): empty for a
+local project, `CellStyle::Remote` for one on an ssh host, drawn as
+`Icon::Remote` and a space with icons on and as nothing with them off.
 
 The same component draws the explorer (change
 [073](../plans/changes/073-file-explorer.md),
@@ -915,12 +918,17 @@ minibuffer below stay), and centres in it, top to bottom:
 - a blank line, then the menu rows, then, with projects, a blank line,
   `Recent projects` in the status text color and the project rows,
   each label after `cod-folder` and a space with icons on (change
-  075; dropped when the window leaves the label two cells or less).
+  075; dropped when the window leaves the label two cells or less), or
+  after `cod-remote` for a project on an ssh host (change
+  [177](../plans/changes/177-recent-remote-projects.md)).
 
 A row is its key in `picker-match`, two spaces, its label padded to
 the longest label, two spaces and its keys in the status text color.
 The rows' column is centred as a block; a label wider than the window
-allows is cut from the left after a `…` (paths keep their end). The
+allows is cut from the left after a `…` (paths keep their end); a
+remote label keeps its `ssh://` authority and the `/` after it and
+cuts its path from the left after them (`ssh://box/…/app`,
+`cut_target`), unless the authority leaves no room. The
 selected row lies on the selection color, one cell past the column on
 each side. Lines that do not fit are cut from the bottom; the content
 starts at the top of the area then. The logo's colours are fixed: the
@@ -943,6 +951,7 @@ icon from the bundled icon face ([render.md](render.md#fonts)),
 | Status bar: read-only | `cod-lock` U+EA75 | `[RO]` |
 | Dashboard, before each recent project and the open project | `cod-folder` U+EA83 | nothing |
 | Dashboard, before the open project's branch (change 176, `Icon::Branch`) | `cod-git_branch` U+EC6F | nothing |
+| Dashboard and project picker, before a recent project on an ssh host (change 177, `Icon::Remote`) | `cod-remote` U+EB3A | nothing (the label starts with `ssh://`) |
 | Completion kind | VS Code's codicon per LSP `CompletionItemKind` (`Icon::for_kind`) | the two-letter tag of `completion::kind_tag` |
 | Symbol kind (change 079) | VS Code's codicon per LSP `SymbolKind` (`Icon::Symbol`; null takes `symbol_boolean` U+EA8F, `symbol_null` not being in `glyphnames.json` 3.5.1) | the two-letter tag of `symbols::kind_tag`, `??` unknown |
 | Outline and git status fold marker, folded row | `cod-chevron_down` U+EAB4, `cod-chevron_right` U+EAB6, `cod-ellipsis` U+EA7C | `▾`, `▸`, `…` |

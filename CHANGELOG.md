@@ -4,6 +4,22 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.35] - 2026-11-24 (untagged)
+
+### Added
+
+- **Experimental:** with `[experimental] ssh = true`, projects worked
+  in over ssh join the recent projects in `space o` and on the
+  dashboard, labelled with their `ssh://` target after a remote icon.
+  Picking one starts a new Glyph on that target; a host being down
+  never hides it, and `A-d` forgets it. A recent projects file holding
+  one is refused by older Glyph builds, which replace it on their next
+  write.
+- **Experimental:** `tab` in the `exp_ssh_connect` prompt completes
+  the host from the `Host` lines of `~/.ssh/config` and
+  `/etc/ssh/ssh_config` (following `Include`), the recent remote
+  projects and the targets typed before.
+
 ## [0.11.34] - 2026-11-24 (untagged)
 
 ### Added

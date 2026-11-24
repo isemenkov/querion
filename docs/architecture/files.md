@@ -539,17 +539,27 @@ restore and history merge, pure); the recent projects since change
   typed, so a yanked password does too, as with Vim's `viminfo`.
 - **Recent projects**, one for every project: `<state dir>/projects.json`,
   `{"version": 1, "projects": [{"root": …, "last-used": …}]}`, newest
-  first, each root once, at most 50, `last-used` in Unix seconds. A
+  first, each project once, at most 50, `last-used` in Unix seconds.
+  Since change [177](../plans/changes/177-recent-remote-projects.md) an
+  entry is keyed by `ProjectAt { target, root }`: a project on an ssh
+  host also has `"target": "ssh://[user@]host[:port]"` (its authority),
+  local ones are written as before. Still version 1, with no reader
+  for an older shape: a build before 177 refuses a file holding a
+  remote entry and replaces it on its next write. A
   project is recorded when a document with a path opens (start-up
   file, `:open`, pickers, restored session; not a document that was
   already open, not recovery): the binary finds, on the read worker,
   the file's nearest ancestor holding `.git` (a dir or a worktree's
   file), else takes the session's project root when the file lies
   under it and the root is neither `/` nor `$HOME`
-  (`project::recorded_root`); a file outside both records nothing.
-  `Editor::touch_project(root, now)` puts the root first; when another
-  root's time is not older than `now`, one second past that, so the
-  order survives a merge however the clock moved.
+  (`project::recorded_root`); a file outside both records nothing. A
+  remote Glyph records its place's root under the same rule, with the
+  remote home for `$HOME` (`project::under_root`,
+  [remote.md](remote.md#recent-remote-projects)), and only with the
+  experiment `ssh` on. `Editor::touch_project(at, now)` puts the
+  project first; when another one's time is not older than `now`, one
+  second past that, so the order survives a merge however the clock
+  moved.
 - Paths are stored exactly as recovery headers write them (bytes
   outside printable ASCII and `%` as `%XX`, `glyph_editor::path_text`,
   shared with recovery), so non-UTF-8 paths survive and the JSON stays
@@ -604,18 +614,20 @@ newer `last` kept, then aged as the editor does (past a sum of 10 000
 each count times 0.9, those under 1 dropped) and cut to the 2 000 best
 scored at the newest time. So a count is added once, the writes share
 with the sequence number the visits already written, and each write
-adds only the counts since (`frecency::unwritten`). The projects file is merged too: union by root, the newer
-`last-used` kept, newest first (ties by root), cut to 50; the same
-whichever side is which. A root this run dropped (chosen and found
-gone) stays off unless the file's entry for it is newer than the time
-it had when dropped (`RunProjects::forget`).
+adds only the counts since (`frecency::unwritten`). The projects file is merged too: union by target and root, the newer
+`last-used` kept, newest first (ties by target, then root), cut to 50;
+the same whichever side is which. A project this run dropped (chosen
+and found gone, or forgotten with `A-d`) stays off unless the file's
+entry for it is newer than the time it had when dropped
+(`RunProjects::forget`).
 
 **Restoring.** `main` reads the files after the config, before the
 window. The history always seeds the editor (`seed_history`), so `up`
 in a prompt and `"ap` work from the first key. The recent projects
-seed it too (`seed_projects`), each root checked with `is_dir` then;
-the gone ones stay in the list and the file but out of the picker
-until a document of theirs opens again. The workspace is read
+seed it too (`seed_projects`), each local root checked with `is_dir`
+then (`gone_projects`; remote ones never are); the gone ones stay in
+the list and the file but out of the picker until a document of theirs
+opens again. The workspace is read
 only when Glyph starts without a file and `restore-session` is on
 ([config.md](config.md)); with a file it is neither restored nor
 written, so `glyph notes.txt` never replaces the project's layout.

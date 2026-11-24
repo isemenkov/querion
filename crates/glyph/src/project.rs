@@ -1,5 +1,6 @@
 //! Recent projects on the binary's side: which project an opened file
-//! belongs to, and starting a Glyph in another one.
+//! belongs to, and starting a Glyph in another one, local or on an ssh
+//! host.
 
 use std::env;
 use std::io;
@@ -9,6 +10,8 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use glyph_editor::ProjectAt;
+use glyph_remote::{Target, TargetPath};
 use log::warn;
 use winit::platform::startup_notify;
 use winit::window::ActivationToken;
@@ -39,6 +42,13 @@ pub(crate) fn recorded_root(
     if let Some(repo) = repository_of(file) {
         return Some(repo.to_path_buf());
     }
+    under_root(file, session_root, home)
+}
+
+/// The session's root when `file` lies under it and it is neither empty,
+/// `/` nor `home`: what a remote Glyph records, its root already found on
+/// the host.
+pub(crate) fn under_root(file: &Path, session_root: &Path, home: Option<&Path>) -> Option<PathBuf> {
     let usable = !session_root.as_os_str().is_empty()
         && session_root != Path::new("/")
         && home.is_none_or(|home| session_root != home);
@@ -68,6 +78,35 @@ pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
+}
+
+/// What picking a recent project on an ssh host does.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RemoteOpening {
+    /// It is this Glyph's own project.
+    Own,
+    /// A Glyph is started on this target, as `exp_ssh_connect` does.
+    Launch(String),
+    /// The saved target is no target: why.
+    Bad(String),
+}
+
+/// How the remote project `at` opens from the Glyph of `current`: its
+/// own when target and root are the same, else on a new Glyph. Nothing
+/// is looked up on the local disk.
+pub(crate) fn remote_opening(at: &ProjectAt, current: &ProjectAt) -> RemoteOpening {
+    if at == current {
+        return RemoteOpening::Own;
+    }
+    let authority = at.target.as_deref().unwrap_or_default();
+    match Target::parse(authority.as_bytes()) {
+        Ok(target) => RemoteOpening::Launch(
+            target
+                .with_path(TargetPath::Absolute(at.root.clone()))
+                .to_string(),
+        ),
+        Err(err) => RemoteOpening::Bad(err.to_string()),
+    }
 }
 
 /// Whether a Glyph started in `root` would be this one, the owner of
@@ -273,5 +312,43 @@ mod tests {
         let dir = TestDir::new("project");
         let missing = dir.path().join("gone");
         assert!(start(command(&missing, dir.path(), None)).is_err());
+    }
+
+    fn remote(target: &str, root: &str) -> ProjectAt {
+        ProjectAt::remote(target.to_owned(), PathBuf::from(root))
+    }
+
+    #[test]
+    fn a_remote_project_starts_a_glyph_on_its_target_without_a_disk_check() {
+        let here = ProjectAt::local(PathBuf::from("/srv/app"));
+        let gone = remote("ssh://me@box:2222", "/no/such dir");
+        assert_eq!(
+            remote_opening(&gone, &here),
+            RemoteOpening::Launch("ssh://me@box:2222/no/such%20dir".to_owned())
+        );
+        let other_host = remote("ssh://db", "/srv/app");
+        assert_eq!(
+            remote_opening(&other_host, &remote("ssh://box", "/srv/app")),
+            RemoteOpening::Launch("ssh://db/srv/app".to_owned())
+        );
+        assert_eq!(
+            remote_opening(&remote("ssh://box", "/~"), &here),
+            RemoteOpening::Launch("ssh://box/%7E".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_remote_glyph_s_own_project_is_its_own() {
+        let own = remote("ssh://box", "/srv/app");
+        assert_eq!(remote_opening(&own, &own.clone()), RemoteOpening::Own);
+    }
+
+    #[test]
+    fn a_saved_target_that_is_none_is_said() {
+        let bad = remote("box", "/srv/app");
+        assert_eq!(
+            remote_opening(&bad, &ProjectAt::local(PathBuf::from("/"))),
+            RemoteOpening::Bad("a target starts with ssh://".to_owned())
+        );
     }
 }

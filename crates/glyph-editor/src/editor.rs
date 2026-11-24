@@ -201,8 +201,8 @@ pub struct Editor {
     /// Shown as `~` in project labels.
     pub(crate) home: Option<PathBuf>,
     pub(crate) projects: RunProjects,
-    /// Roots whose directory was gone when the list was read.
-    pub(crate) hidden_projects: BTreeSet<PathBuf>,
+    /// Local projects whose directory was gone when the list was read.
+    pub(crate) hidden_projects: BTreeSet<crate::projects::ProjectAt>,
     /// Given to the document shown next, so the buffer picker lists the
     /// most recently shown first.
     next_shown: u64,
@@ -210,6 +210,8 @@ pub struct Editor {
     pub(crate) search_history: VecDeque<String>,
     /// The host and connection of a remote Glyph.
     pub(crate) remote: Option<crate::remote::Remote>,
+    /// The config's ssh hosts, read for the open `exp_ssh_connect` prompt.
+    pub(crate) ssh_hosts: crate::remote::SshHosts,
     /// Palette labels of the commands run from it, newest first.
     pub(crate) recent_commands: VecDeque<String>,
     /// The pattern compiled last.
@@ -333,6 +335,7 @@ impl Editor {
             history: VecDeque::new(),
             search_history: VecDeque::new(),
             remote: None,
+            ssh_hosts: crate::remote::SshHosts::default(),
             recent_commands: VecDeque::new(),
             query: None,
             generation: 0,
@@ -3085,6 +3088,9 @@ impl Editor {
             KeyCode::Up | KeyCode::Down | KeyCode::Tab if tag.is_some() || rename || branch => {}
             KeyCode::Up if plain => prompt.browse(history, true),
             KeyCode::Down if plain => prompt.browse(history, false),
+            KeyCode::Tab if ssh && (plain || key.mods == Modifiers::SHIFT) => {
+                self.complete_ssh_host(!plain);
+            }
             KeyCode::Tab if search.is_some() || ssh => {}
             KeyCode::Tab if plain || key.mods == Modifiers::SHIFT => {
                 complete_prompt(prompt, registry, experiments, theme_names, !plain);

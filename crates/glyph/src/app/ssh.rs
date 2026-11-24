@@ -13,11 +13,11 @@ use std::time::Instant;
 use glyph_editor::remote::RemoteStatus;
 use glyph_editor::{Answer, FileOpFailure, FileOpsOutcome, Place, ProjectOpen, Request};
 use glyph_remote::Target;
-use log::{info, warn};
+use log::{debug, info, warn};
 
 use super::{App, Outcome};
 use crate::instance;
-use crate::remote::{self, Asker, Backend, Client, Remote, Spawn, State};
+use crate::remote::{self, Asker, Backend, Client, Remote, Spawn, State, ssh_config};
 use crate::workers::Spawner;
 
 /// What a remote Glyph's connection tells the event loop.
@@ -46,7 +46,7 @@ pub(super) struct RemoteApp {
     /// The target's place once known: requests that need the working
     /// directory or the project root wait for it.
     place: Option<remote::Place>,
-    home: Option<PathBuf>,
+    pub(super) home: Option<PathBuf>,
     /// The `ssh://` target `exp_ssh_connect` starts a Glyph on once the
     /// activation token arrives.
     pub(super) launch: Option<String>,
@@ -89,6 +89,7 @@ fn route(request: &Request) -> Route {
         | Request::NewWindow { .. }
         | Request::CloseWindow { .. }
         | Request::OpenProject { .. }
+        | Request::SshHosts { .. }
         | Request::ProfileReport
         | Request::SetSelection { .. }
         | Request::Paste { .. }
@@ -528,6 +529,27 @@ impl App {
         self.remote.launch = Some(target);
         let dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
         self.ask_launch_token(dir, ProjectOpen::NewWindow);
+    }
+
+    /// Reads the ssh config's hosts on a worker for the target prompt.
+    pub(super) fn read_ssh_hosts(&self, seq: u64) {
+        let home = env::var_os("HOME").map(PathBuf::from);
+        let started = self.workers.blocking(
+            move || Outcome::SshHosts {
+                seq,
+                hosts: ssh_config::hosts(home.as_deref(), Path::new(ssh_config::SYSTEM)),
+            },
+            move |message| {
+                debug!("cannot read the ssh hosts: {message}");
+                Outcome::SshHosts {
+                    seq,
+                    hosts: Vec::new(),
+                }
+            },
+        );
+        if let Err(message) = started {
+            debug!("{message}");
+        }
     }
 
     /// Starts a Glyph on `target` in `dir`.

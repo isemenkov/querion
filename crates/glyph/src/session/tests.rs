@@ -486,7 +486,7 @@ fn a_file_argument_writes_the_history_only() {
 fn recent(entries: &[(&str, u64)]) -> RecentProjects {
     let mut projects = RecentProjects::default();
     for &(root, time) in entries.iter().rev() {
-        projects.touch(PathBuf::from(root), time);
+        projects.touch(glyph_editor::ProjectAt::local(PathBuf::from(root)), time);
     }
     projects
 }
@@ -505,7 +505,7 @@ fn the_projects_are_written_private_even_with_a_file_argument() {
     let files = Files::new(&paths, Some(Path::new("/p")), true, true);
     assert_eq!(files.projects, paths.state.join("projects.json"));
     let mut editor = editor_on("/p/a.txt");
-    editor.touch_project(PathBuf::from("/p"), 7);
+    editor.touch_project(glyph_editor::ProjectAt::local(PathBuf::from("/p")), 7);
     Saver::new(Some(files.clone()))
         .quit(&editor)
         .unwrap_or_else(|| panic!("no job"))

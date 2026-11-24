@@ -1,9 +1,10 @@
-//! Remote projects without I/O: `ssh://` targets, and the SFTP v3
-//! packets, framing and status codes the binary speaks to the server
-//! over the ssh child's pipes.
+//! Remote projects without I/O: `ssh://` targets, the SFTP v3 packets,
+//! framing and status codes the binary speaks to the server over the
+//! ssh child's pipes, and the host names of an OpenSSH client config.
 
 mod framer;
 mod sftp;
+pub mod ssh_config;
 mod target;
 
 pub use framer::{FrameError, Framer, MAX_PACKET};

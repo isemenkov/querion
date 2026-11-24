@@ -460,15 +460,17 @@ impl Editor {
     }
 
     fn project_items(&self) -> Items {
-        self.projects
-            .projects
-            .listed(&self.project_root, |root| {
-                !self.hidden_projects.contains(root)
-            })
-            .map(|root| {
+        self.shown_projects()
+            .into_iter()
+            .map(|at| {
+                let icon = if at.is_remote() {
+                    Cell::styled("", CellStyle::Remote)
+                } else {
+                    Cell::styled("", CellStyle::Normal)
+                };
                 Item::new(
-                    [Cell::matched(self.root_label(root))],
-                    Target::Project(root.to_path_buf()),
+                    [icon, Cell::matched(self.project_label(&at))],
+                    Target::Project(at),
                 )
             })
             .collect()
@@ -825,11 +827,11 @@ impl Editor {
                 .or_default();
             prompt::remember(history, &query);
         }
-        if let (ActionId::NewWindow, [Target::Project(root)]) = (id, targets.as_slice()) {
-            let root = root.clone();
+        if let (ActionId::NewWindow, [Target::Project(project)]) = (id, targets.as_slice()) {
+            let project = project.clone();
             self.close_picker();
             self.requests.push(Request::OpenProject {
-                root,
+                project,
                 how: ProjectOpen::NewWindow,
             });
             return Ok(());
@@ -1029,10 +1031,10 @@ impl Editor {
                 };
                 return self.run_entry(entry.run, invocation);
             }
-            Target::Project(root) => {
+            Target::Project(project) => {
                 self.close_picker();
                 self.requests.push(Request::OpenProject {
-                    root,
+                    project,
                     how: ProjectOpen::Switch,
                 });
                 return Ok(());
@@ -1144,8 +1146,8 @@ impl Editor {
             }
             ActionId::ForgetProject => {
                 for target in targets {
-                    if let Target::Project(root) = target {
-                        self.projects.forget(root);
+                    if let Target::Project(project) = target {
+                        self.projects.forget(project);
                     }
                 }
             }

@@ -7,6 +7,7 @@ use crate::explorer_git::GitMark;
 use crate::file_icon::FileIcon;
 use crate::git_tree::ChangeGroup;
 use crate::jump::Spot;
+use crate::projects::ProjectAt;
 
 /// The gap drawn between two shown columns, and between the matched
 /// cells of a haystack.
@@ -53,6 +54,9 @@ pub enum CellStyle {
     /// A file or directory's type icon with icons on, in its color; with
     /// icons off the text, `▸` for a directory and nothing for a file.
     File(FileIcon),
+    /// The remote icon before a project on an ssh host with icons on;
+    /// with icons off the text, nothing.
+    Remote,
 }
 
 /// One cell of a row; the query matches the `matched` cells. `hits` are
@@ -135,9 +139,10 @@ pub enum Align {
 /// with no gap: their texts are cut and padded as one, so a row's lead
 /// (a tree's guides) can differ in width from row to row. A query word
 /// `%<name>:<text>` matches the cell of the column with that `name`.
-/// An `icon` column holds `CellStyle::File` cells: one cell wide with
-/// icons on, as wide as its texts with icons off; an inline one is drawn
-/// with a space after its icon and counts as `INLINE_ICON` cells.
+/// An `icon` column holds `CellStyle::File` or `CellStyle::Remote`
+/// cells: one cell wide with icons on, as wide as its texts with icons
+/// off; an inline one is drawn with a space after its icon and counts as
+/// `INLINE_ICON` cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Column {
     pub max: Option<usize>,
@@ -298,7 +303,7 @@ pub enum Target {
         spot: Spot,
     },
     /// A recent project's root, to start a Glyph in.
-    Project(PathBuf),
+    Project(ProjectAt),
     /// Code action `index` of the list asked for with `seq`; a disabled
     /// one says why instead.
     Action {

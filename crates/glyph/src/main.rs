@@ -45,6 +45,7 @@ mod watch;
 mod words;
 mod workers;
 
+use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsString;
 use std::path::{self, Path, PathBuf};
@@ -53,7 +54,7 @@ use std::thread;
 use std::time::Instant;
 
 use glyph_config::EXPERIMENTS;
-use glyph_editor::Editor;
+use glyph_editor::{Editor, ProjectAt, RecentProjects};
 use log::{LevelFilter, Log, debug, error, info, warn};
 
 use crate::log_file::{FileLogger, PanicLog, StderrLogger};
@@ -255,8 +256,8 @@ fn set_directories(editor: &mut Editor, dir: std::io::Result<PathBuf>) -> Option
     }
 }
 
-/// Seeds the editor with the saved history and recent projects, those
-/// whose directory is gone hidden, and returns the workspace to restore;
+/// Seeds the editor with the saved history and recent projects, local
+/// ones whose directory is gone hidden, and returns the workspace to restore;
 /// what could not be read joins the start-up message.
 fn load_session(
     files: Option<&session::Files>,
@@ -267,12 +268,7 @@ fn load_session(
         editor.seed_history(history);
     }
     if let Some(projects) = loaded.projects {
-        let hidden = projects
-            .projects
-            .iter()
-            .filter(|project| !project.root.is_dir())
-            .map(|project| project.root.clone())
-            .collect();
+        let hidden = gone_projects(&projects);
         editor.seed_projects(&projects, hidden);
     }
     if !loaded.problems.is_empty() {
@@ -284,6 +280,17 @@ fn load_session(
         editor.set_message(message);
     }
     loaded.workspace
+}
+
+/// The local projects whose root is no directory; remote ones are never
+/// looked up, a host being down meaning no gone project.
+fn gone_projects(projects: &RecentProjects) -> BTreeSet<ProjectAt> {
+    projects
+        .projects
+        .iter()
+        .filter(|project| !project.at.is_remote() && !project.at.root.is_dir())
+        .map(|project| project.at.clone())
+        .collect()
 }
 
 /// After a fatal error: writes what the snapshot has not written yet and
@@ -445,5 +452,18 @@ mod tests {
             parse(&["--", "a", "b"]),
             Err("only one file can be opened".to_owned())
         );
+    }
+
+    #[test]
+    fn only_local_projects_whose_root_is_gone_are_hidden() {
+        let dir = crate::test_dir::TestDir::new("gone-projects");
+        let mut projects = RecentProjects::default();
+        let here = ProjectAt::local(dir.path().to_path_buf());
+        let gone = ProjectAt::local(dir.path().join("gone"));
+        let remote = ProjectAt::remote("ssh://box".to_owned(), dir.path().join("gone"));
+        for (n, at) in [&here, &gone, &remote].into_iter().enumerate() {
+            projects.touch(at.clone(), n as u64);
+        }
+        assert_eq!(gone_projects(&projects), BTreeSet::from([gone]));
     }
 }

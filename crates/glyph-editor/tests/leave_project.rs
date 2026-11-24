@@ -5,8 +5,8 @@ use crate::common::keys;
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_core::Rope;
 use glyph_editor::{
-    Axis, Editor, FileText, History, Keymap, Place, RecentProjects, Request, SESSION_VERSION,
-    SavedLayout, SavedSelection, SavedView, SavedWindow, Workspace,
+    Axis, Editor, FileText, History, Keymap, Place, ProjectAt, RecentProjects, Request,
+    SESSION_VERSION, SavedLayout, SavedSelection, SavedView, SavedWindow, Workspace,
 };
 
 fn editor() -> Editor {
@@ -95,7 +95,7 @@ fn leaving_keeps_history_registers_theme_and_projects() {
     });
     editor.set_theme_name("Light");
     let mut projects = RecentProjects::default();
-    projects.touch(PathBuf::from("/q"), 1);
+    projects.touch(ProjectAt::local(PathBuf::from("/q")), 1);
     editor.seed_projects(&projects, std::collections::BTreeSet::new());
     open(&mut editor, "/p/a.txt");
     keys(&mut editor, "x \" a y");
