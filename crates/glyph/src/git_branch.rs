@@ -8,6 +8,7 @@ use glyph_editor::{BranchOutcome, Editor, RefKind, Request, StatusAt, SwitchRef}
 use glyph_git::SwitchTo;
 use log::warn;
 
+use crate::activity::Loader;
 use crate::git::{GitError, RunError, Runner, message};
 use crate::git_commit::read_or_none;
 use crate::git_status::repo_at;
@@ -28,13 +29,23 @@ pub(crate) enum BranchDone {
 pub(crate) struct BranchJobs {
     runner: Runner,
     busy: BusyRoots,
+    loader: Loader,
 }
 
 impl BranchJobs {
     /// Jobs running `git` through `runner`, refused while `busy` holds
     /// their repository.
-    pub(crate) const fn new(runner: Runner, busy: BusyRoots) -> Self {
-        Self { runner, busy }
+    pub(crate) fn new(runner: Runner, busy: BusyRoots) -> Self {
+        Self {
+            runner,
+            busy,
+            loader: Loader::default(),
+        }
+    }
+
+    /// Shows what runs in `loader`.
+    pub(crate) fn set_loader(&mut self, loader: Loader) {
+        self.loader = loader;
     }
 
     /// `GitSwitchRefs`, `GitSwitch` and `GitBranchCreate`; others are
@@ -45,8 +56,10 @@ impl BranchJobs {
     {
         let runner = self.runner.clone();
         let busy = self.busy.clone();
+        let shown = self.loader.of(&request);
         let started = match request {
-            Request::GitSwitchRefs { seq, at, modified } => workers.blocking(
+            Request::GitSwitchRefs { seq, at, modified } => workers.blocking_held(
+                shown,
                 move || {
                     let outcome = refs(&runner, &busy, &at, &modified);
                     T::from(BranchDone::Refs { seq, outcome })
@@ -58,7 +71,8 @@ impl BranchJobs {
                     })
                 },
             ),
-            Request::GitSwitch { root, to, modified } => workers.blocking(
+            Request::GitSwitch { root, to, modified } => workers.blocking_held(
+                shown,
                 move || {
                     T::from(BranchDone::Finished(switch(
                         &runner, &busy, &root, &to, &modified,
@@ -66,7 +80,8 @@ impl BranchJobs {
                 },
                 |why| T::from(BranchDone::Finished(BranchOutcome::Failed(why))),
             ),
-            Request::GitBranchCreate { at, name } => workers.blocking(
+            Request::GitBranchCreate { at, name } => workers.blocking_held(
+                shown,
                 move || T::from(BranchDone::Finished(create(&runner, &busy, &at, &name))),
                 |why| T::from(BranchDone::Finished(BranchOutcome::Failed(why))),
             ),

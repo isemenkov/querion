@@ -634,7 +634,10 @@ written, so `glyph notes.txt` never replaces the project's layout.
 `Editor::restore_session` opens every saved window and rebuilds each layout with every view on one
 empty scratch, the saved view focused, jump entries and marks as
 closed spots, then queues one `Request::Open { place: Place::Restored }`
-per path. A path that fails to open (missing, unreadable, a directory)
+per path. Until its file is there a view's status line names it and,
+after 300 ms, its pane says `opening <name>…`; the loader counts them
+as `opening 3/12 files` (change
+[192](../plans/changes/192-activity-loader.md), [ui.md](ui.md#loader)). A path that fails to open (missing, unreadable, a directory)
 closes its views instead of opening `new file`; the last view shows an
 empty scratch under the dashboard (shown after the last answer). After the last answer: `<n> files from the last session
 could not be opened` (`1 file …`), each logged with its error. The

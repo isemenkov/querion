@@ -360,6 +360,27 @@ The terminal blueprint's `tokio` is not used.
   of the run (the server dropped: stop flag, a wake-up connection, the
   thread joined) refuses it. Cancel marks the job in a shared map and
   kills its process group.
+- **Loader** (change [192](../plans/changes/192-activity-loader.md),
+  [ui.md](ui.md#loader)): work the user waits for is an *activity*.
+  `crates/glyph/src/activity.rs` starts one with `Loader::start` from
+  any thread and gets a `Guard`; its drop ends the activity, so a
+  return, a panic, a thread that does not start, a cancelled request
+  and a dead server end it alike. Start, label and end go to the UI
+  thread as results (`Outcome::Activity`), which alone changes
+  `glyph_editor::Activities` (pure, `Instant`s given in).
+  `Spawner::blocking_held` drops the guard after the job's result is
+  delivered, so the next job of a chain starts before the loader is
+  empty. A guard belongs in the running job or where its answer is
+  waited for (`lsp::Waiting`), never in a queue. Several parts that
+  show as one (`Group`): the files of a restored session, the servers
+  asked one question, the servers starting for one document.
+  `activity::shown` says for every `Request` where its work shows, with
+  no wildcard arm as `route`. Followed instead of guarded by a job, as
+  they span several: a paste, a file operation batch and a jump in the
+  git log, each held by `App::follow` while the editor waits for it.
+  The loader moves by a deadline in `about_to_wait` (`App::animate`,
+  every 100 ms while a spinner shows, none otherwise), so an idle Glyph
+  has no wakeups.
 - **Events inside the UI thread** (`DocumentChanged`, `Saved`, …) are
   plain dispatch to subscribers, no channel needed.
 

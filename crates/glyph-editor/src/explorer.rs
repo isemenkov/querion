@@ -335,6 +335,15 @@ pub struct Explorer {
     git: Option<GitMarks>,
     /// The generation of the newest `Request::ExplorerGitStatus`.
     git_read: u64,
+    opened: Opened,
+}
+
+/// What the explorer was opened on, for opening it again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opened {
+    Dir,
+    /// The working directory, for a document without a path.
+    Working,
 }
 
 impl Explorer {
@@ -367,6 +376,7 @@ impl Explorer {
             question: None,
             git: None,
             git_read: 0,
+            opened: Opened::Dir,
         }
     }
 
@@ -1338,7 +1348,44 @@ impl Editor {
     /// document; the working directory for a document without a path.
     pub(crate) fn explorer_here(&mut self) {
         let (dir, keep) = self.document_dir();
+        let opened = if keep.is_none() {
+            Opened::Working
+        } else {
+            Opened::Dir
+        };
         self.open_explorer(dir, keep);
+        if let Some(explorer) = &mut self.window.explorer {
+            explorer.opened = opened;
+        }
+    }
+
+    /// Lists what the explorer waited for until the directories of a
+    /// remote Glyph were known: one opened on a directory not known then
+    /// opens on it now.
+    pub(crate) fn list_placed_explorer(&mut self) {
+        let Some(explorer) = &mut self.window.explorer else {
+            return;
+        };
+        if explorer.dir.as_os_str().is_empty() {
+            if explorer.opened == Opened::Working {
+                self.explorer_here();
+            } else {
+                self.explorer_root();
+            }
+        } else if explorer.listing != Listing::Done {
+            let request = explorer.list();
+            self.requests.push(request);
+        }
+    }
+
+    /// Ends the explorer's wait for a directory that will not be known.
+    pub(crate) fn fail_placed_explorer(&mut self, message: &str) {
+        if let Some(explorer) = &self.window.explorer
+            && explorer.listing != Listing::Done
+        {
+            let (id, listed) = (explorer.id, explorer.listed);
+            self.explorer_list_failed_here(id, listed, message);
+        }
     }
 
     /// `file_explorer`: where it was left last under the project
@@ -1599,8 +1646,12 @@ impl Editor {
         if open.id != explorer || open.listed != generation || open.deep() {
             return false;
         }
-        let dir = open.dir.display().to_string();
-        open.failed(format!("cannot read {dir}: {message}"));
+        if open.dir.as_os_str().is_empty() {
+            open.failed(message.to_owned());
+        } else {
+            let dir = open.dir.display().to_string();
+            open.failed(format!("cannot read {dir}: {message}"));
+        }
         true
     }
 

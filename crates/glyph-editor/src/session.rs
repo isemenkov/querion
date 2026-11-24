@@ -758,6 +758,20 @@ impl Editor {
         self.restoring = restoring;
     }
 
+    /// The views waiting for the file of a restored session.
+    pub(crate) fn restoring_views(&self) -> impl Iterator<Item = ViewId> {
+        self.restoring
+            .waiting
+            .values()
+            .flatten()
+            .map(|waiting| waiting.view)
+    }
+
+    /// The path of the file the view of a restored session waits for.
+    pub(crate) fn waiting_path(&self, view: ViewId) -> Option<&Path> {
+        self.restoring.waiting_for(view).map(|(path, _)| path)
+    }
+
     /// Whether restored files are still being opened.
     #[must_use]
     pub fn is_restoring(&self) -> bool {

@@ -8,7 +8,6 @@ use std::ops;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
 
 use glyph_core::{Range, Rope, RopeSlice, Selection};
 use glyph_git::{Commit, Details, Graph, ObjectId, Order, RefEntry, RefKind, Repo, Row, RowSet};
@@ -39,9 +38,6 @@ const HASH_CHARS: usize = 7;
 const GAP: &str = "  ";
 /// Chars refs and subject need before lines are padded and cut.
 const MIN_SUBJECT: usize = 24;
-/// How long a jump to a ref loads before it says so.
-pub const JUMP_MESSAGE_DELAY: Duration = Duration::from_millis(200);
-const JUMP_MESSAGE: &str = "loading history…";
 const NOT_OPEN: &str = "the git log is not open";
 const NOT_IN_LOG: &str = "not in the git log";
 
@@ -193,8 +189,6 @@ struct Line {
 struct Jump {
     target: ObjectId,
     name: String,
-    since: Instant,
-    told: bool,
 }
 
 /// A load asked for whose first batch has not come.
@@ -897,7 +891,7 @@ impl Editor {
 
     /// A ref picker row chosen: jump to the ref's commit, or reload over
     /// it.
-    pub(crate) fn accept_ref(&mut self, target: &Target, filter: bool, now: Instant) {
+    pub(crate) fn accept_ref(&mut self, target: &Target, filter: bool) {
         let Some(log) = &self.window.git_log else {
             self.set_message(NOT_OPEN);
             return;
@@ -921,8 +915,6 @@ impl Editor {
             log.jump = Some(Jump {
                 target: target.clone(),
                 name: name.clone(),
-                since: now,
-                told: false,
             });
         }
         self.settle_log_jump();
@@ -938,16 +930,12 @@ impl Editor {
             return;
         };
         if let Some(line) = self.log_row_of(&jump.target.clone()) {
-            let told = jump.told;
             if let Some(log) = &mut self.window.git_log {
                 log.jump = None;
             }
             if self.focused_view().document == document {
                 self.push_jump(self.window.focused);
                 self.put_log_cursor(self.window.focused, document, line);
-            }
-            if told {
-                self.clear_message();
             }
         } else if log.done {
             let name = jump.name.clone();
@@ -958,24 +946,12 @@ impl Editor {
         }
     }
 
-    /// When the waiting jump says it is loading.
-    pub(crate) fn log_deadline(&self) -> Option<Instant> {
-        let jump = self.window.git_log.as_ref()?.jump.as_ref()?;
-        (!jump.told).then(|| jump.since + JUMP_MESSAGE_DELAY)
-    }
-
-    pub(crate) fn log_tick(&mut self, now: Instant) {
-        if let Some(jump) = self
-            .window
-            .git_log
-            .as_mut()
-            .and_then(|log| log.jump.as_mut())
-            && !jump.told
-            && jump.since + JUMP_MESSAGE_DELAY <= now
-        {
-            jump.told = true;
-            self.set_message(JUMP_MESSAGE);
-        }
+    /// Whether a jump in a window's log waits for a commit not loaded yet.
+    #[must_use]
+    pub fn git_log_jumping(&self) -> bool {
+        self.all_windows()
+            .filter_map(|window| window.git_log.as_ref())
+            .any(|log| log.jump.is_some())
     }
 
     /// `Esc` stops a jump that waits for its commit.

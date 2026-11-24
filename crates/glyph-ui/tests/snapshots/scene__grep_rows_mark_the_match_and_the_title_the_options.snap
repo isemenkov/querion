@@ -44,13 +44,13 @@ layer 3
   under 91.00 150.40 7.00 7.00 #2b2d30ff corner bl square 91.00 150.40 7.00 7.00 outside #00000000
   under 802.00 150.40 7.00 7.00 #2b2d30ff corner br square 802.00 150.40 7.00 7.00 outside #00000000
   under 91.00 61.60 718.00 20.00 #214283ff
-  text 10..11 at 98.00 21.60 clip 90.00 17.60 594.80 140.80 #bcbec4ff
+  text 10..11 at 98.00 21.60 clip 90.00 17.60 603.20 140.80 #bcbec4ff
     0 "Grep .* Aa ab  > rank"
       5..7 #9da0a8ff
       8..10 #9da0a8ff
       11..13 #548af7ff
-  text 11..12 at 692.80 21.60 clip 90.00 17.60 720.00 140.80 #9da0a8ff
-    1 "0 in 0 files…"
+  text 11..12 at 701.20 21.60 clip 90.00 17.60 720.00 140.80 #9da0a8ff
+    1 "0 in 0 files"
   text 12..15 at 98.00 41.60 clip 90.00 41.60 720.00 80.00 #bcbec4ff
     0 "  README.md    10:1  Ranks the rows."
       15..19 #9da0a8ff

@@ -12,6 +12,16 @@ use crate::lines::{Lines, Shaped};
 
 const PADDING: (f32, f32) = (8.0, 2.0);
 
+/// How the host of a remote Glyph is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostState {
+    /// Connected or connecting.
+    Up,
+    /// It does not answer.
+    Silent,
+    Down,
+}
+
 /// One view's status line, the row at the bottom of its pane. For the
 /// focused view: mode, file, the modified and read-only icons (`[+]` and
 /// `[RO]` with icons off) and the repository's branch
@@ -22,10 +32,12 @@ const PADDING: (f32, f32) = (8.0, 2.0);
 /// when capped, `…` while stale), the primary range and the range count
 /// (`2/5`) when there is more than one range, cursor position, the
 /// language's name, encoding and line ending on the right, after the host
-/// of a remote Glyph (`connecting to <host>…`, or `<host> disconnected`
-/// in `diagnostic-error`), dimmed. The commit
-/// message document shows as `commit`. For another view only the file with its
-/// marks and the cursor position, dimmed.
+/// of a remote Glyph (`connecting to <host>…`, `<host> disconnected` in
+/// `diagnostic-error`, or `<host> is not answering  12s` in
+/// `diagnostic-warning`), dimmed. The commit
+/// message document shows as `commit`, and a view waiting for the file
+/// of a restored session as that file. For another view only the file
+/// with its marks and the cursor position, dimmed.
 #[derive(Debug, Clone, Copy)]
 pub struct StatusBar {
     view: ViewId,
@@ -57,7 +69,7 @@ impl StatusBar {
         let file = if editor.is_commit_message(view.document()) {
             "commit".to_owned()
         } else {
-            document.name()
+            editor.waiting_name(id).unwrap_or_else(|| document.name())
         };
         let text = document.text().slice(..);
         let selection = view.selection();
@@ -127,18 +139,21 @@ impl StatusBar {
         editor.git_operation_label(editor.view(id).ok()?.document())
     }
 
-    /// The host segment of a remote Glyph's focused view, and whether the
-    /// connection is down.
+    /// The host segment of a remote Glyph's focused view, and how the
+    /// host is.
     #[must_use]
-    pub fn remote(editor: &Editor, id: ViewId) -> Option<(String, bool)> {
+    pub fn remote(editor: &Editor, id: ViewId) -> Option<(String, HostState)> {
         if editor.focused_on() != Focus::View(id) {
             return None;
         }
         let remote = editor.remote()?;
+        if let Some((silent, seconds)) = editor.activities().silent() {
+            return Some((format!("{silent}  {seconds}s"), HostState::Silent));
+        }
         Some(match remote.status {
-            RemoteStatus::Connected => (remote.host.clone(), false),
-            RemoteStatus::Connecting => (format!("connecting to {}…", remote.host), false),
-            RemoteStatus::Down => (format!("{} disconnected", remote.host), true),
+            RemoteStatus::Connected => (remote.host.clone(), HostState::Up),
+            RemoteStatus::Connecting => (format!("connecting to {}…", remote.host), HostState::Up),
+            RemoteStatus::Down => (format!("{} disconnected", remote.host), HostState::Down),
         })
     }
 }
@@ -242,7 +257,9 @@ impl Component for StatusBar {
             });
         }
         let at = 2 + usize::from(operation);
-        if let (Some(host), Some((_, down))) = (shaped.get(at), Self::remote(editor, self.view)) {
+        if let (Some(host), Some((_, host_state))) =
+            (shaped.get(at), Self::remote(editor, self.view))
+        {
             let at = first + at;
             layer.text.push(TextRun {
                 lines: at..at + 1,
@@ -251,10 +268,10 @@ impl Component for StatusBar {
                     y,
                 ),
                 clip: area,
-                color: if down {
-                    frame.theme.error
-                } else {
-                    frame.theme.status_inactive_foreground
+                color: match host_state {
+                    HostState::Up => frame.theme.status_inactive_foreground,
+                    HostState::Silent => frame.theme.warning,
+                    HostState::Down => frame.theme.error,
                 },
             });
         }

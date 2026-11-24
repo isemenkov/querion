@@ -457,8 +457,8 @@ job; only the newest answer, `Editor::git_commit_message`, is taken).
   `GIT_TERMINAL_PROMPT=0` set (`COMMIT_ENV`), so hooks run in the
   user's locale; signing, hooks and identity come from the user's
   config. Stderr past 64 KiB is read and dropped (for every call), so
-  a hook writing much is not stopped by a full pipe. After 200 ms the
-  message says `committing…`.
+  a hook writing much is not stopped by a full pipe. The loader
+  ([ui.md](ui.md#loader)) says `committing`.
 - **Outcome**: committed, the document closes (kept if edited since the
   save) and the message says `committed <hash7> <subject>` (`log -1
   --format=%h%x00%s`); a failure keeps the document, says `commit
@@ -480,7 +480,8 @@ picker) and in the binary (jobs), `askpass.rs` in the binary.
 `git_push`, `git_pull`, `git_fetch` (`Scope::Global`, `space g P` /
 `space g p` / `space g f` since change 114; `git_cancel` `space g x`) ask for `Request::GitSync { job, command, at, remote,
 modified }` in the focused document's repository, else the working
-directory's; the message says `<cmd>…`. `git_cancel` stops every
+directory's; the loader ([ui.md](ui.md#loader)) says `git <cmd>`.
+`git_cancel` stops every
 running sync (`nothing to cancel` without one).
 
 - **One per repository**: a second sync of a repository while one runs
@@ -519,8 +520,9 @@ running sync (`nothing to cancel` without one).
   English; hooks run in that locale too), Git LFS as configured.
   Stderr is read as it comes; segments end in `\r` (progress) or `\n`
   (lines, at most 1 000 of 1 KiB kept). The newest `<Phase>: NN% (`
-  segment, `remote: ` cut, shows as `<cmd>: <phase> NN%` at most every
-  100 ms. A failure says `<cmd> failed: <line>`: the first `fatal:`,
+  segment, `remote: ` cut, shows in the loader as `git <cmd>: <phase>
+  NN%` at most every 100 ms, whatever keys are typed (change
+  [192](../plans/changes/192-activity-loader.md)). A failure says `<cmd> failed: <line>`: the first `fatal:`,
   `error:` or `!` line with that prefix cut, else the first line that
   is no progress, `hint:` or `remote:`; all lines are logged at `warn`.
 - **Cancel**: `git_cancel`, or `C-c` in a question, marks the job
@@ -596,8 +598,8 @@ a time limit, `git switch` with `WRITE_ENV` (it takes `index.lock`).
   is `ret switch` alone. Nothing else to switch to: `no other branch or
   tag`. `space .` reads the refs again into the resumed picker. The log's
   own modes are `RefsMode::Jump` and `RefsMode::Filter`.
-- **Switch** (`Request::GitSwitch { root, to, modified }`, the message
-  says `switching to <name>…`): a local branch `git switch --no-guess
+- **Switch** (`Request::GitSwitch { root, to, modified }`, the loader
+  says `switching to <name>`): a local branch `git switch --no-guess
   <name>`; a remote branch is split into remote and branch at the
   longest configured remote name it starts with (`config
   --get-regexp`), else its first `/`, then `git switch --no-guess

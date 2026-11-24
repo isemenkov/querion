@@ -2317,7 +2317,7 @@ do nothing.
   other user, so both fold, search and skip context rows alike; the
   picker keeps a tree's marks by target, those folded away or not
   matched kept and counted. Until the symbols land the
-  count has `…` (`walking`). The selection starts on the innermost
+  list is loading (`walking`, [ui.md](ui.md#loader)). The selection starts on the innermost
   symbol whose range holds the cursor, else the last one starting
   before it, else the first row, its ancestors unfolded.
   - **Rows**: guides `│ ` `├╴` `└╴` from the root (by the rows shown),
@@ -2394,7 +2394,8 @@ do nothing.
   raises the picker's search number, so answers of older searches are
   dropped. The rows shown stay until the new search's first answer
   replaces them (`replace_on_next_chunk`), selection and marks put back
-  by target; the count has `…` while a search is due or running. The
+  by target; the list is loading (a spinner after the count) while a
+  search is due or running. The
   query typed back to the one asked last searches nothing.
 - **Grep** (`global_search`, `space /`, palette, `:grep [text]` with the
   text as query, change 082, `glyph_editor::grep`). `PickerKind::Grep
@@ -2828,7 +2829,7 @@ search, selections, mouse, scrolling and splits work unchanged.
   `refs`; a resume lists the refs again. Jump: the cursor goes to the
   ref's commit (`Target::Ref`, an annotated tag peeled), a jump pushed;
   while it is not loaded, batches are asked for until it comes,
-  `loading history…` shows after 200 ms (`deadline`/`tick`), `Esc`
+  the loader says `loading history` ([ui.md](ui.md#loader)), `Esc`
   stops it (`stopped loading`), and a log ending without it says
   `<ref> is not in the log`. Filter: loads again over that ref, or over
   every ref.

@@ -12,10 +12,11 @@ use std::time::Instant;
 
 use glyph_editor::remote::RemoteStatus;
 use glyph_editor::{Answer, FileOpFailure, FileOpsOutcome, Place, ProjectOpen, Request};
-use glyph_remote::Target;
+use glyph_remote::{Target, TargetPath};
 use log::{debug, info, warn};
 
 use super::{App, Outcome};
+use crate::activity::{Guard, Loader};
 use crate::instance;
 use crate::remote::{self, Asker, Backend, Client, Remote, Spawn, State, ssh_config};
 use crate::workers::Spawner;
@@ -29,12 +30,17 @@ pub(super) enum RemoteEvent {
         prompt: String,
         reply: mpsc::Sender<Option<Answer>>,
     },
-    /// Where the target points, once connected.
-    Placed(io::Result<remote::Place>),
+    /// Where the target points, once connected, and what shows until the
+    /// project is entered.
+    Placed {
+        result: io::Result<remote::Place>,
+        shown: Option<Guard>,
+    },
     /// The project's socket claimed for the place.
     Claimed {
         place: remote::Place,
         claim: instance::Claim,
+        shown: Option<Guard>,
     },
 }
 
@@ -46,6 +52,8 @@ pub(super) struct RemoteApp {
     /// The target's place once known: requests that need the working
     /// directory or the project root wait for it.
     place: Option<remote::Place>,
+    /// Whether the place is being found or its socket claimed.
+    placing: bool,
     pub(super) home: Option<PathBuf>,
     /// The `ssh://` target `exp_ssh_connect` starts a Glyph on once the
     /// activation token arrives.
@@ -162,6 +170,7 @@ pub(super) fn client(
     target: &Target,
     groups: crate::lsp::Groups,
     spawner: &Spawner<Outcome>,
+    loader: Loader,
 ) -> Arc<Client> {
     let events = {
         let spawner = spawner.clone();
@@ -197,7 +206,17 @@ pub(super) fn client(
         asker,
         groups,
         events,
+        loader,
     )
+}
+
+/// The target's path as `opening <path> on <host>` says it.
+fn shown_path(path: &TargetPath) -> String {
+    match path {
+        TargetPath::Absolute(path) => path.display().to_string(),
+        TargetPath::Home(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        TargetPath::Home(rest) => format!("~/{}", rest.display()),
+    }
 }
 
 impl App {
@@ -220,14 +239,37 @@ impl App {
     }
 
     fn place_remote(&mut self, remote: Remote) {
+        self.remote.placing = true;
+        let loader = self.loader.clone();
+        let path = shown_path(&remote.target.path);
         let started = self.workers.blocking(
-            move || Outcome::Remote(RemoteEvent::Placed(Backend::place(&remote))),
-            |message| Outcome::Remote(RemoteEvent::Placed(Err(io::Error::other(message)))),
+            move || {
+                let connected = remote.client.session().is_ok();
+                let shown =
+                    connected.then(|| loader.start(format!("opening {path} on {}", remote.host())));
+                let result = Backend::place(&remote);
+                Outcome::Remote(RemoteEvent::Placed { result, shown })
+            },
+            |message| {
+                Outcome::Remote(RemoteEvent::Placed {
+                    result: Err(io::Error::other(message)),
+                    shown: None,
+                })
+            },
         );
         if let Err(message) = started {
             warn!("{message}");
-            self.editor.set_message(message);
+            self.place_failed(message);
         }
+    }
+
+    /// The place will not be known: what waits for it ends, and the
+    /// dashboard keeps the reason.
+    fn place_failed(&mut self, message: String) {
+        self.remote.placing = false;
+        self.editor.remote_place_failed(&message);
+        self.editor.set_remote_error(message.clone());
+        self.editor.set_message(message);
     }
 
     pub(super) fn remote_event(&mut self, event: RemoteEvent) {
@@ -239,8 +281,13 @@ impl App {
                 self.remote.asks.insert(ask, reply);
                 self.editor.ssh_ask(ask, prompt);
             }
-            RemoteEvent::Placed(Ok(place)) => self.claim_remote(place),
-            RemoteEvent::Placed(Err(err)) => {
+            RemoteEvent::Placed {
+                result: Ok(place),
+                shown,
+            } => self.claim_remote(place, shown),
+            RemoteEvent::Placed {
+                result: Err(err), ..
+            } => {
                 let host = self
                     .backend
                     .remote()
@@ -252,9 +299,17 @@ impl App {
                     _ => format!("cannot open {host}: {err}"),
                 };
                 warn!("{message}");
-                self.editor.set_message(message);
+                self.place_failed(message);
             }
-            RemoteEvent::Claimed { place, claim } => self.enter_remote(place, claim),
+            RemoteEvent::Claimed {
+                place,
+                claim,
+                shown,
+            } => {
+                self.enter_remote(place, claim);
+                self.requests();
+                drop(shown);
+            }
         }
         self.requests();
         self.redraw_soon();
@@ -273,7 +328,10 @@ impl App {
             }
         }
         match state {
-            State::Lost(message) | State::Failed(message) => self.editor.set_message(message),
+            State::Lost(message) | State::Failed(message) => {
+                self.editor.set_remote_error(message.clone());
+                self.editor.set_message(message);
+            }
             State::Connected if self.remote.place.is_some() => {
                 let host = self
                     .backend
@@ -289,7 +347,7 @@ impl App {
 
     /// Claims the socket of the place's project on the target: a Glyph
     /// running there takes the file and this one quits.
-    fn claim_remote(&mut self, place: remote::Place) {
+    fn claim_remote(&mut self, place: remote::Place, shown: Option<Guard>) {
         let Some(remote) = self.backend.remote() else {
             return;
         };
@@ -307,23 +365,30 @@ impl App {
                     &files,
                     token.as_deref(),
                 );
-                Outcome::Remote(RemoteEvent::Claimed { place, claim })
+                Outcome::Remote(RemoteEvent::Claimed {
+                    place,
+                    claim,
+                    shown,
+                })
             },
             move |_| {
                 Outcome::Remote(RemoteEvent::Claimed {
                     place: fallback,
                     claim: instance::Claim::Alone,
+                    shown: None,
                 })
             },
         );
         if let Err(message) = started {
             warn!("{message}");
+            self.place_failed(message);
         }
     }
 
     /// Takes the place: working directory and root set, the session of
     /// the root on the target restored, or the named file opened.
     fn enter_remote(&mut self, place: remote::Place, claim: instance::Claim) {
+        self.remote.placing = false;
         let listening = match claim {
             instance::Claim::Joined => {
                 info!("{} runs in another Glyph, quitting", place.root.display());
@@ -361,6 +426,7 @@ impl App {
         }
         let file = place.file.clone();
         self.remote.place = Some(place);
+        self.editor.set_remote_placed();
         if let Some(file) = file {
             self.open_file(&file, Place::Focused);
         } else {
@@ -419,14 +485,8 @@ impl App {
             Route::Here => Some(request),
             Route::Placed if self.remote.place.is_some() => Some(request),
             Route::Placed => {
-                let host = self
-                    .backend
-                    .remote()
-                    .map_or_default(|r| r.host().to_owned());
-                self.editor.set_message(format!("connecting to {host}…"));
-                if let Request::ListFiles { picker, .. } = request {
-                    self.editor
-                        .picker_error(picker, &format!("connecting to {host}…"));
+                if !self.remote.placing {
+                    self.not_placed(&request);
                 }
                 None
             }
@@ -442,6 +502,32 @@ impl App {
                 }
                 None
             }
+        }
+    }
+
+    /// Answers a listing that will not get its place; while the place is
+    /// being found, listings wait and are asked again with it.
+    fn not_placed(&mut self, request: &Request) {
+        let Some(remote) = self.editor.remote() else {
+            return;
+        };
+        let message = remote
+            .error
+            .clone()
+            .unwrap_or_else(|| format!("not connected to {}", remote.host));
+        match request {
+            Request::ListFiles { picker, .. } => {
+                self.editor.picker_error(*picker, &message);
+            }
+            Request::ListDir {
+                explorer,
+                generation,
+                ..
+            } => {
+                self.editor
+                    .explorer_list_failed(*explorer, *generation, &message);
+            }
+            _ => {}
         }
     }
 
@@ -526,9 +612,10 @@ impl App {
         if self.launch.is_some() {
             return;
         }
+        let shown = self.loader.start(format!("starting Glyph on {target}"));
         self.remote.launch = Some(target);
         let dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-        self.ask_launch_token(dir, ProjectOpen::NewWindow);
+        self.ask_launch_token(dir, ProjectOpen::NewWindow, shown);
     }
 
     /// Reads the ssh config's hosts on a worker for the target prompt.

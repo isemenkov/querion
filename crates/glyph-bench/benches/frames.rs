@@ -18,7 +18,7 @@ use std::time::Instant;
 
 use divan::{Bencher, black_box};
 use glyph_core::{ChangeSet, Edit, Range, Rope, Selection, Transaction};
-use glyph_editor::{Axis, Editor, Invocation, Measure, Mode, Request};
+use glyph_editor::{ActivityId, Axis, Editor, Invocation, LOADER_SECONDS, Measure, Mode, Request};
 use glyph_render::{TextSettings, TextSystem};
 use glyph_syntax::Tree;
 use glyph_ui::{Compositor, FrameInput, Minibuffer, Panes, TabBar, Theme, Viewport};
@@ -111,6 +111,7 @@ fn compositor() -> Compositor {
 const INPUT: FrameInput = FrameInput {
     size: (3840.0, 2160.0),
     cursor_visible: true,
+    spinner: 0,
 };
 
 fn bench_frames(bencher: Bencher, mut editor: Editor) {
@@ -140,6 +141,20 @@ fn split_4k(bencher: Bencher, views: usize) {
     if views == 2 {
         let second = editor.split_view(Axis::Vertical).expect("a split");
         editor.scroll_view_to(second, SECOND_TOP).expect("scrolled");
+    }
+    bench_frames(bencher, editor);
+}
+
+/// One view without and with the loader in the minibuffer.
+#[divan::bench(args = [false, true])]
+fn loader_4k(bencher: Bencher, shown: bool) {
+    let mut editor = editor();
+    if shown {
+        let start = Instant::now();
+        editor
+            .activities_mut()
+            .start(ActivityId(1), "opening main.rs on box".to_owned(), start);
+        editor.tick_activities(start + LOADER_SECONDS);
     }
     bench_frames(bencher, editor);
 }

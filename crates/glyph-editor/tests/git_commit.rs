@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use glyph_config::Languages;
 use glyph_core::Rope;
@@ -138,9 +138,9 @@ fn saving_the_message_commits_and_other_saves_do_not() {
     let message = opened(&mut editor, "git_commit_amend");
     assert!(editor.is_commit_message(message));
     assert!(!editor.is_commit_message(other));
-    editor.commit_saved(other, Instant::now());
+    editor.commit_saved(other);
     assert_eq!(commits(&mut editor), []);
-    editor.commit_saved(message, Instant::now());
+    editor.commit_saved(message);
     assert_eq!(
         commits(&mut editor),
         [(repo(), PathBuf::from(FILE), ";".to_owned(), true)]
@@ -148,25 +148,10 @@ fn saving_the_message_commits_and_other_saves_do_not() {
 }
 
 #[test]
-fn a_running_commit_says_so_after_a_moment() {
-    let mut editor = editor();
-    let message = opened(&mut editor, "git_commit");
-    let now = Instant::now();
-    editor.commit_saved(message, now);
-    let due = editor.deadline().unwrap_or_else(|| panic!("no deadline"));
-    assert!(due <= now + Duration::from_millis(200));
-    editor.tick(now);
-    assert_ne!(editor.message(), Some("committing…"));
-    editor.tick(now + Duration::from_millis(200));
-    assert_eq!(editor.message(), Some("committing…"));
-    assert_eq!(editor.deadline(), None);
-}
-
-#[test]
 fn a_commit_closes_the_message_and_says_what_it_made() {
     let mut editor = editor();
     let message = opened(&mut editor, "git_commit");
-    editor.commit_saved(message, Instant::now());
+    editor.commit_saved(message);
     editor.git_committed(CommitOutcome::Committed {
         hash: "abc1234".to_owned(),
         subject: "Fix it".to_owned(),
@@ -181,7 +166,7 @@ fn a_commit_closing_the_last_document_shows_the_dashboard() {
     let mut editor = editor();
     let message = opened(&mut editor, "git_commit");
     assert_eq!(editor.documents().count(), 1);
-    editor.commit_saved(message, Instant::now());
+    editor.commit_saved(message);
     editor.git_committed(CommitOutcome::Committed {
         hash: "abc1234".to_owned(),
         subject: "Fix it".to_owned(),
@@ -207,7 +192,7 @@ fn a_failed_commit_keeps_the_message_open() {
             "resolve conflicts first: src/a.rs",
         ),
     ] {
-        editor.commit_saved(message, Instant::now());
+        editor.commit_saved(message);
         editor.git_committed(outcome);
         assert_eq!(editor.message(), Some(said));
         assert!(editor.is_commit_message(message));
@@ -229,7 +214,7 @@ fn an_open_message_is_named_to_the_job_and_kept() {
     };
     assert!(editor.git_commit_message(seq, Ok(answer)));
     editor.take_requests();
-    editor.commit_saved(message, Instant::now());
+    editor.commit_saved(message);
     assert_eq!(
         commits(&mut editor),
         [(repo(), PathBuf::from(FILE), ";".to_owned(), true)]

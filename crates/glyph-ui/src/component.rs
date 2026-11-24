@@ -89,6 +89,8 @@ pub struct Frame<'a> {
     pub places: Places,
     /// The dashboard's logo, once the renderer holds it.
     pub logo: Option<ImageId>,
+    /// The step of the spinners, below `SPINNER_STEPS`.
+    pub spinner: usize,
 }
 
 /// A view's text area in whole lines and cells, for

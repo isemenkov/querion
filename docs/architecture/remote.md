@@ -65,6 +65,13 @@ the program and its arguments; the tests use it to run a plain
   request gets the error until `exp_ssh_reconnect` (`allow_retry`).
   Retrying once, not in a loop, keeps a password login from asking
   over and over.
+- **Not answering** (change [192](../plans/changes/192-activity-loader.md)):
+  `Session` keeps since when requests are out and when bytes last came
+  (atomics). Requests out and nothing received for 5 s (`SILENCE`) makes
+  `Client::silent_since` answer, read on the loader's tick only: no
+  timer, no probe. The loader and the status bar's host segment say
+  `<host> is not answering  12s` in `diagnostic-warning` until the next
+  packet; ssh's own keep-alive still decides about the loss.
 - One-line errors: `<program> not found`, `cannot connect to <host>:
   <ssh's last line>`, `<host> has no sftp subsystem`, and, when ssh
   tried to read a terminal, `… ssh cannot ask here; it needs OpenSSH
@@ -115,9 +122,16 @@ the local workspace. `app::ssh` then:
    root on the target (`Files::on_target`), and the workspace restored
    or the file opened.
 
-Until the place is known, `ListFiles`, `ListDir`, `PreviewDir` and
-`ListPathDir` answer `connecting to <host>…`, and a relative `:open`
-says the same. `~` is the remote home, and a relative path is relative
+The loader says `connecting to <host>` (a guard in `Client::connect`,
+so also for a reconnect), then `opening <path> on <host>` until the
+project is entered; the dashboard's project line shows the connection
+or why it failed until then ([ui.md](ui.md#loader), change 192).
+
+Until the place is known, the explorer and the file picker wait:
+`Editor::set_remote_placed` lists them with the real directories, and
+a failed connect (`remote_place_failed`) ends both with its reason, as
+does opening one when nothing connects any more. A relative `:open`
+says `connecting to <host>…`. `~` is the remote home, and a relative path is relative
 to the remote working directory.
 
 ## Routing
@@ -216,7 +230,8 @@ skipped, with no message.
 
 - Status bar: the host on the right of the focused view, dimmed
   (`status-inactive-foreground`); `connecting to <host>…` while
-  connecting, `<host> disconnected` in `diagnostic-error` while down
+  connecting, `<host> disconnected` in `diagnostic-error` while down,
+  `<host> is not answering  12s` in `diagnostic-warning`
   ([ui.md](ui.md#components)). The window title is `Glyph — <host>`.
   After a reconnect the message is `connected to <host>` and a focus
   check runs.

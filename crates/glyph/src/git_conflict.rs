@@ -7,6 +7,7 @@ use glyph_editor::{Editor, OperationOutcome, OperationStep, Repo, Request, Statu
 use glyph_git::Operation;
 use log::warn;
 
+use crate::activity::{Guard, Handle, Loader};
 use crate::git::{
     GitError, MAX_ANSWER, RunError, Runner, message, read_conflicted, read_operation,
 };
@@ -18,13 +19,23 @@ use crate::workers::Workers;
 pub(crate) struct OperationJobs {
     runner: Runner,
     busy: BusyRoots,
+    loader: Loader,
 }
 
 impl OperationJobs {
     /// Jobs running `git` through `runner`, refused while `busy` holds
     /// their repository.
-    pub(crate) const fn new(runner: Runner, busy: BusyRoots) -> Self {
-        Self { runner, busy }
+    pub(crate) fn new(runner: Runner, busy: BusyRoots) -> Self {
+        Self {
+            runner,
+            busy,
+            loader: Loader::default(),
+        }
+    }
+
+    /// Shows what runs in `loader`.
+    pub(crate) fn set_loader(&mut self, loader: Loader) {
+        self.loader = loader;
     }
 
     /// `GitOperation`; others are ignored.
@@ -32,13 +43,16 @@ impl OperationJobs {
     where
         T: From<OperationOutcome> + Send + 'static,
     {
+        let shown = self.loader.of(&request);
         let Request::GitOperation { step, at, modified } = request else {
             return;
         };
         let runner = self.runner.clone();
         let busy = self.busy.clone();
-        let started = workers.blocking(
-            move || T::from(run(&runner, &busy, step, &at, &modified)),
+        let says = shown.as_ref().map(Guard::handle);
+        let started = workers.blocking_held(
+            shown,
+            move || T::from(run(&runner, &busy, step, &at, &modified, says.as_ref())),
             |why| T::from(OperationOutcome::Failed(why)),
         );
         if let Err(why) = started {
@@ -69,6 +83,7 @@ fn run(
     step: OperationStep,
     at: &StatusAt,
     modified: &[PathBuf],
+    says: Option<&Handle>,
 ) -> OperationOutcome {
     let repo = match repo_at(runner, at) {
         Ok(Some(repo)) => repo,
@@ -86,6 +101,13 @@ fn run(
     let Some(operation) = read_operation(&repo) else {
         return OperationOutcome::Nothing;
     };
+    if let Some(says) = says {
+        let doing = match step {
+            OperationStep::Continue => "continuing",
+            OperationStep::CheckAbort | OperationStep::Abort => "aborting",
+        };
+        says.progress(format!("{doing} the {}", operation.name()));
+    }
     if step == OperationStep::Continue {
         return continue_operation(runner, &repo, operation, modified);
     }
@@ -184,6 +206,7 @@ mod tests {
     use glyph_editor::CommitMessage;
 
     use super::*;
+    use crate::activity::tests::Recorder;
     use crate::git::tests::{git, repo_dir, runner, write};
     use crate::test_dir::TestDir;
 
@@ -236,7 +259,14 @@ mod tests {
     }
 
     fn step(root: &Path, step: OperationStep, modified: &[PathBuf]) -> OperationOutcome {
-        run(&runner(), &BusyRoots::default(), step, &at(root), modified)
+        run(
+            &runner(),
+            &BusyRoots::default(),
+            step,
+            &at(root),
+            modified,
+            None,
+        )
     }
 
     fn found(root: &Path) -> Repo {
@@ -389,7 +419,14 @@ mod tests {
         busy.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(root.clone(), glyph_editor::SyncCommand::Fetch);
-        let outcome = run(&runner(), &busy, OperationStep::Continue, &at(&root), &[]);
+        let outcome = run(
+            &runner(),
+            &busy,
+            OperationStep::Continue,
+            &at(&root),
+            &[],
+            None,
+        );
         assert_eq!(
             outcome,
             OperationOutcome::Busy(glyph_editor::SyncCommand::Fetch)
@@ -401,9 +438,38 @@ mod tests {
                 &BusyRoots::default(),
                 OperationStep::Continue,
                 &at(outside.path()),
-                &[]
+                &[],
+                None
             ),
             OperationOutcome::NotRepo
         );
+    }
+
+    #[test]
+    fn the_loader_names_the_operation_once_known() {
+        let (_dir, root) = merging("conflict-shown");
+        let (loader, recorder) = Recorder::new();
+        let mut jobs = OperationJobs::new(runner(), BusyRoots::default());
+        jobs.set_loader(loader);
+        let workers: Workers<OperationOutcome> =
+            Workers::new(1, std::sync::Arc::new(|| {})).unwrap_or_else(|err| panic!("{err}"));
+        jobs.request(
+            &workers,
+            Request::GitOperation {
+                step: OperationStep::Abort,
+                at: at(&root),
+                modified: Vec::new(),
+            },
+        );
+        assert_eq!(recorder.said()[0], "aborting");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut outcome = None;
+        while outcome.is_none() || !recorder.running().is_empty() {
+            assert!(std::time::Instant::now() < deadline, "{outcome:?}");
+            outcome = workers.take().pop().or(outcome);
+            std::thread::yield_now();
+        }
+        assert_eq!(outcome, Some(OperationOutcome::Aborted(Operation::Merge)));
+        assert_eq!(recorder.said(), ["aborting", "aborting the merge"]);
     }
 }

@@ -82,6 +82,17 @@ impl FileOp {
         }
     }
 
+    const fn doing(&self) -> &'static str {
+        match self {
+            Self::Create { .. } => "creating",
+            Self::Rename { .. } => "renaming",
+            Self::Copy { .. } => "copying",
+            Self::Move { .. } => "moving",
+            Self::Trash { .. } => "trashing",
+            Self::Remove { .. } => "deleting",
+        }
+    }
+
     const fn verb(&self) -> Verb {
         match self {
             Self::Create { .. } => Verb::Create,
@@ -153,6 +164,21 @@ impl FileOpFailure {
             no_trash: false,
         }
     }
+}
+
+/// What a batch with `done` operations done is doing: the next one and
+/// its place among them, or its name when it is the only one.
+#[must_use]
+pub fn progress(ops: &[FileOp], done: usize) -> String {
+    let at = done.min(ops.len().saturating_sub(1));
+    let Some(op) = ops.get(at) else {
+        return String::new();
+    };
+    if let [only] = ops {
+        let path = only.source().unwrap_or_else(|| only.target());
+        return format!("{} {}", only.doing(), name_of(path));
+    }
+    format!("{} {}/{}", op.doing(), at + 1, ops.len())
 }
 
 /// Why `name`, as typed for a new or renamed entry, cannot be one: a
@@ -338,6 +364,13 @@ impl Editor {
     #[must_use]
     pub fn file_ops_running(&self) -> bool {
         self.file_ops.running.is_some()
+    }
+
+    /// The batch running and what it does, until it says how far it is.
+    #[must_use]
+    pub fn file_ops_label(&self) -> Option<(u64, String)> {
+        let batch = self.file_ops.running.as_ref()?;
+        Some((batch.id, progress(&batch.ops, 0)))
     }
 
     /// The question waiting for `y` in the explorer's hint row.

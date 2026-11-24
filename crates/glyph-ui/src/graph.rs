@@ -31,7 +31,8 @@ pub(crate) fn width(lanes: usize) -> f32 {
     2.0 * PADDING + LANE_WIDTH * lanes as f32
 }
 
-fn faded(color: Rgba, by: f32) -> Rgba {
+/// `color` with `by` of its alpha.
+pub(crate) fn faded(color: Rgba, by: f32) -> Rgba {
     let [r, g, b, a] = color.0;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let a = (f32::from(a) * by).round().clamp(0.0, 255.0) as u8;

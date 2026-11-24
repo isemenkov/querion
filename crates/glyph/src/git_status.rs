@@ -11,6 +11,7 @@ use glyph_editor::{Editor, PickerId, Repo, Request, StageFile, StageOutcome, Sta
 use glyph_git::{ADD_ARGS, REMOVE_CACHED_ARGS, RESTORE_ARGS, Status};
 use log::{debug, warn};
 
+use crate::activity::Loader;
 use crate::git::{GitError, MAX_ANSWER, RunError, Runner, discover, discover_in, message};
 use crate::workers::Workers;
 
@@ -58,17 +59,24 @@ pub(crate) struct StatusJobs {
     /// Whether an explorer read runs, and the newest one waiting for it.
     exploring: bool,
     explore_next: Option<ExplorerRead>,
+    loader: Loader,
 }
 
 impl StatusJobs {
-    pub(crate) const fn new(runner: Runner) -> Self {
+    pub(crate) fn new(runner: Runner) -> Self {
         Self {
             runner,
             writing: false,
             queue: VecDeque::new(),
             exploring: false,
             explore_next: None,
+            loader: Loader::default(),
         }
+    }
+
+    /// Shows what runs in `loader`.
+    pub(crate) fn set_loader(&mut self, loader: Loader) {
+        self.loader = loader;
     }
 
     pub(crate) const fn runner(&self) -> &Runner {
@@ -180,7 +188,9 @@ impl StatusJobs {
             let runner = self.runner.clone();
             let (unstage, failed) = (job.unstage, failed_all(&job.files));
             let (resolve, panicked) = (job.resolve.clone(), job.resolve.clone());
-            let started = workers.blocking(
+            let label = if unstage { "unstaging" } else { "staging" };
+            let started = workers.blocking_held(
+                self.loader.start(label),
                 move || {
                     T::from(StatusDone::Staged {
                         unstage,

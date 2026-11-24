@@ -4,14 +4,16 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Instant;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use glyph_core::Rope;
 use glyph_editor::{Answer, Editor, Encoding, Place, ReadOnly, Request};
 use glyph_remote::Target;
 
-use super::client::{Asker, Client, Spawn, State};
+use super::client::{Asker, Client, SILENCE, Spawn, State};
 use super::{Backend, Remote};
+use crate::activity::tests::Recorder;
 use crate::disk::{self, Disk};
 use crate::file::{ReadAs, SaveError, Stamp};
 use crate::lsp::Groups;
@@ -67,6 +69,8 @@ fn temps(dir: &Path) -> Vec<String> {
 struct Server {
     client: Arc<Client>,
     states: Arc<Mutex<Vec<State>>>,
+    groups: Groups,
+    recorder: Recorder,
 }
 
 impl Server {
@@ -85,18 +89,26 @@ impl Server {
     fn spawn(spawn: Spawn, asker: Option<Asker>) -> Self {
         let states = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&states);
+        let groups = Groups::default();
+        let (loader, recorder) = Recorder::new();
         let client = Client::new(
             "box".to_owned(),
             spawn,
             asker,
-            Groups::default(),
+            groups.clone(),
             Arc::new(move |state| {
                 if let Ok(mut states) = seen.lock() {
                     states.push(state);
                 }
             }),
+            loader,
         );
-        Self { client, states }
+        Self {
+            client,
+            states,
+            groups,
+            recorder,
+        }
     }
 
     fn backend(&self) -> Backend {
@@ -510,6 +522,67 @@ fn a_lost_connection_fails_requests_and_the_next_one_reconnects() {
         "{states:?}"
     );
     assert_eq!(states.last(), Some(&State::Connected));
+}
+
+#[test]
+fn a_host_that_does_not_answer_is_told_until_a_packet_comes() {
+    let dir = TestDir::new("remote-silent");
+    write(&dir.path().join("a"), b"text");
+    let server = Server::new(dir.path(), &[]);
+    let backend = server.backend();
+    let path = dir.path().join("a");
+    let later = || Instant::now() + SILENCE;
+    assert_eq!(server.client.silent_since(later()), None, "not connected");
+    assert_eq!(text_of(&backend, &path), "text");
+    assert_eq!(server.client.silent_since(later()), None, "nothing is out");
+
+    let signal = |signal| {
+        let pid = server.groups.pids()[0];
+        let pid = rustix::process::Pid::from_raw(pid).unwrap_or_else(|| panic!("no pid"));
+        rustix::process::kill_process_group(pid, signal).unwrap_or_else(|err| panic!("{err}"));
+    };
+    signal(rustix::process::Signal::STOP);
+    let read = {
+        let backend = backend.clone();
+        let path = path.clone();
+        thread::spawn(move || text_of(&backend, &path))
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let since = loop {
+        if let Some(since) = server.client.silent_since(later()) {
+            break since;
+        }
+        assert!(Instant::now() < deadline, "never silent");
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert!(since <= Instant::now());
+    assert_eq!(
+        server.client.silent_since(since + SILENCE.mul_f32(0.9)),
+        None,
+        "not yet"
+    );
+    signal(rustix::process::Signal::CONT);
+    assert_eq!(read.join().ok().as_deref(), Some("text"));
+    assert_eq!(server.client.silent_since(later()), None);
+}
+
+#[test]
+fn connecting_shows_until_connected_or_failed() {
+    let dir = TestDir::new("remote-shown");
+    let server = Server::new(dir.path(), &[]);
+    assert!(server.client.session().is_ok());
+    assert_eq!(server.recorder.said(), ["connecting to box"]);
+    assert_eq!(server.recorder.running(), Vec::<String>::new());
+    let failing = Server::spawn(
+        Spawn {
+            program: "/bin/false".into(),
+            args: Vec::new(),
+        },
+        None,
+    );
+    assert!(failing.client.session().is_err());
+    assert_eq!(failing.recorder.said(), ["connecting to box"]);
+    assert_eq!(failing.recorder.running(), Vec::<String>::new());
 }
 
 #[test]

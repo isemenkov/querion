@@ -2,7 +2,6 @@
 //! repository's staged changes, and the commit its save runs.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use crate::command::{Command, Context, Scope};
 use crate::document::DocumentId;
@@ -14,9 +13,6 @@ use crate::request::{Place, Request};
 
 /// The language the message document takes when one is configured.
 pub const COMMIT_LANGUAGE: &str = "git-commit";
-
-/// How long a commit runs before the message says so.
-const COMMITTING_DELAY: Duration = Duration::from_millis(200);
 
 pub(crate) const BUILTIN: [Command; 2] = [
     Command {
@@ -80,8 +76,6 @@ pub(crate) struct CommitState {
     /// The newest message asked for, amending or not.
     asked: Option<(u64, bool)>,
     message: Option<Message>,
-    /// Since when a commit runs, and whether the message said so.
-    running: Option<(Instant, bool)>,
 }
 
 impl CommitState {
@@ -200,7 +194,7 @@ impl Editor {
     }
 
     /// A save of `document` finished; the commit message commits.
-    pub fn commit_saved(&mut self, document: DocumentId, now: Instant) {
+    pub fn commit_saved(&mut self, document: DocumentId) {
         if !self.is_commit_message(document) {
             return;
         }
@@ -213,33 +207,11 @@ impl Editor {
             comment: message.comment.clone(),
             amend: message.amend,
         });
-        if self.git_commit.running.is_none() {
-            self.git_commit.running = Some((now, false));
-        }
-    }
-
-    /// When the running commit says it runs.
-    pub(crate) fn commit_deadline(&self) -> Option<Instant> {
-        match self.git_commit.running {
-            Some((since, false)) => Some(since + COMMITTING_DELAY),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn commit_tick(&mut self, now: Instant) {
-        if let Some((since, told)) = &mut self.git_commit.running
-            && !*told
-            && *since + COMMITTING_DELAY <= now
-        {
-            *told = true;
-            self.set_message("committing…");
-        }
     }
 
     /// The outcome of `Request::GitCommit`: committed, the message
     /// document closes, unless edited since; otherwise it stays.
     pub fn git_committed(&mut self, outcome: CommitOutcome) {
-        self.git_commit.running = None;
         match outcome {
             CommitOutcome::Committed { hash, subject } => {
                 let document = self

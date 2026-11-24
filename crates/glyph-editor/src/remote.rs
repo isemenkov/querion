@@ -39,6 +39,11 @@ pub struct Remote {
     /// `ssh://[user@]host[:port]`, what its recent projects are keyed by.
     pub authority: String,
     pub status: RemoteStatus,
+    /// Why there is no connection, or why the target could not be opened,
+    /// kept until connected.
+    pub error: Option<String>,
+    /// Whether the target's working directory and project are known.
+    pub placed: bool,
 }
 
 impl Editor {
@@ -48,6 +53,8 @@ impl Editor {
             host: target.host.clone(),
             authority: target.authority(),
             status: RemoteStatus::Connecting,
+            error: None,
+            placed: false,
         });
     }
 
@@ -59,7 +66,58 @@ impl Editor {
     pub fn set_remote_status(&mut self, status: RemoteStatus) {
         if let Some(remote) = &mut self.remote {
             remote.status = status;
+            if status == RemoteStatus::Connected {
+                remote.error = None;
+            }
         }
+    }
+
+    /// Why the connection failed or broke, or the target did not open.
+    pub fn set_remote_error(&mut self, error: String) {
+        if let Some(remote) = &mut self.remote {
+            remote.error = Some(error);
+        }
+    }
+
+    /// The target's directories are set: its project can be shown, and
+    /// what waited for them is listed.
+    pub fn set_remote_placed(&mut self) {
+        if let Some(remote) = &mut self.remote {
+            remote.placed = true;
+        }
+        self.in_every_window(|editor| {
+            editor.list_placed_picker();
+            editor.list_placed_explorer();
+        });
+    }
+
+    /// The target's directories will not be known: what waits for them
+    /// ends with `message`.
+    pub fn remote_place_failed(&mut self, message: &str) {
+        self.in_every_window(|editor| {
+            editor.fail_placed_picker(message);
+            editor.fail_placed_explorer(message);
+        });
+    }
+
+    /// What stands for a remote Glyph's project until it is known, and
+    /// whether it is why it cannot be: connecting, or the failure and
+    /// the command that tries again.
+    #[must_use]
+    pub fn connection_line(&self) -> Option<(String, bool)> {
+        let remote = self.remote.as_ref().filter(|remote| !remote.placed)?;
+        Some(match (remote.status, &remote.error) {
+            (RemoteStatus::Connected, Some(error)) => (error.clone(), true),
+            (RemoteStatus::Connected, None) | (RemoteStatus::Connecting, _) => {
+                (format!("connecting to {}…", remote.host), false)
+            }
+            (RemoteStatus::Down, error) => {
+                let error = error
+                    .clone()
+                    .unwrap_or_else(|| format!("{} disconnected", remote.host));
+                (format!("{error}; :exp_ssh_reconnect tries again"), true)
+            }
+        })
     }
 
     /// Why a remote Glyph does not run the command `name`.

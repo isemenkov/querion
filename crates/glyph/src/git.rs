@@ -22,6 +22,7 @@ use glyph_git::{CHECK_ARGS, Check, DISCOVER_ARGS, Failure, Head, Operation, Rev}
 use log::{debug, warn};
 use rustix::process::{Pid, Signal, kill_process_group};
 
+use crate::activity::Loader;
 use crate::find::Latest;
 use crate::git_commit::read_or_none;
 use crate::git_diff::{DiffDone, DiffJob, Diffs};
@@ -858,6 +859,7 @@ pub(crate) struct Git {
     diffs: Diffs,
     /// Index writes by document, one running at a time.
     writes: BTreeMap<DocumentId, Latest<WriteJob>>,
+    loader: Loader,
 }
 
 impl Git {
@@ -876,7 +878,13 @@ impl Git {
             project_dir: None,
             diffs: Diffs::default(),
             writes: BTreeMap::new(),
+            loader: Loader::default(),
         }
+    }
+
+    /// Shows index writes in `loader`.
+    pub(crate) fn set_loader(&mut self, loader: Loader) {
+        self.loader = loader;
     }
 
     /// Watches the git log's repository, `None` once the log closed.
@@ -1142,7 +1150,9 @@ impl Git {
                 files,
             };
             let panicked = done.clone();
-            let started = workers.blocking(
+            let label = if unstage { "unstaging" } else { "staging" };
+            let started = workers.blocking_held(
+                self.loader.start(label),
                 move || {
                     let result = write_index(&runner, &repo, &job.path, &job.base, &job.write);
                     let files = if result.is_ok() {

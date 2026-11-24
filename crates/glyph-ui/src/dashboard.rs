@@ -1,5 +1,5 @@
 use glyph_core::RopeSlice;
-use glyph_core::grapheme::snap_to_grapheme_next;
+use glyph_core::grapheme::{snap_to_grapheme_next, snap_to_grapheme_prev};
 use glyph_editor::{CurrentProject, Dashboard, DashboardAction, DashboardRow, Editor};
 use glyph_render::{ColorSpan, Face, ImageDraw, Layer, Rect, TextRun, TextSystem};
 
@@ -22,7 +22,9 @@ const MARGIN: usize = 1;
 /// background: the logo when the area has `LOGO_MIN_LINES` lines (at
 /// most `LOGO_LINES` and `LOGO_SHARE` of them; its space kept while the
 /// image is not there yet), the version, the open project with its
-/// branch in `git-branch` when there is one, the menu, then the recent
+/// branch in `git-branch` when there is one (a remote Glyph's connection
+/// until its project is known, why there is none in `diagnostic-error`),
+/// the menu, then the recent
 /// projects under a heading, each after the folder icon, or the remote
 /// icon for one on an ssh host, with icons on. A row is its key in
 /// `picker-match`, its label and its keys in the status text color; the
@@ -236,12 +238,23 @@ impl Component for DashboardBox {
         let Some(dashboard) = editor.dashboard() else {
             return;
         };
-        let project = editor.current_project();
-        let Some(plan) = Self::plan(dashboard, project.is_some(), area, frame) else {
+        let Some(plan) = Self::plan(dashboard, has_project(editor), area, frame) else {
             return;
         };
         lines.push(0, VERSION);
-        if let Some(project) = &project {
+        if let Some((text, failed)) = editor.connection_line() {
+            let text = cut_right(&text, plan.room);
+            let spans = [ColorSpan {
+                bytes: 0..text.len(),
+                color: if failed {
+                    frame.theme.error
+                } else {
+                    frame.theme.status_foreground
+                },
+                face: Face::Regular,
+            }];
+            lines.push_colored(1, RopeSlice::from(text.as_str()), spans);
+        } else if let Some(project) = &editor.current_project() {
             let (text, spans) = project_text(project, plan.room, frame);
             lines.push_colored(1, RopeSlice::from(text.as_str()), spans);
         }
@@ -278,7 +291,7 @@ impl Component for DashboardBox {
         let Some(dashboard) = editor.dashboard() else {
             return;
         };
-        let project = editor.current_project().is_some();
+        let project = has_project(editor);
         let Some(plan) = Self::plan(dashboard, project, area, frame) else {
             return;
         };
@@ -341,7 +354,7 @@ impl Component for DashboardBox {
         if !contains(area, point) {
             return None;
         }
-        let project = editor.current_project().is_some();
+        let project = has_project(editor);
         let row = Self::plan(dashboard, project, area, frame).and_then(|plan| {
             block(dashboard)
                 .into_iter()
@@ -354,6 +367,12 @@ impl Component for DashboardBox {
         });
         Some(Hit::Dashboard { row })
     }
+}
+
+/// Whether the project line is there: a project, or a remote Glyph's
+/// connection until its project is known.
+fn has_project(editor: &Editor) -> bool {
+    editor.connection_line().is_some() || editor.current_project().is_some()
 }
 
 /// The shaped line the rows start at: after the version and the project
@@ -429,6 +448,18 @@ fn cut_left(text: &str, cells: usize) -> String {
     format!("…{rest}")
 }
 
+/// `text` in at most `cells` chars, cut at the right before a `…`.
+fn cut_right(text: &str, cells: usize) -> String {
+    let len = text.chars().count();
+    if len <= cells {
+        return text.to_owned();
+    }
+    let kept = snap_to_grapheme_prev(RopeSlice::from(text), cells.saturating_sub(1));
+    let mut shown: String = text.chars().take(kept).collect();
+    shown.push('…');
+    shown
+}
+
 /// An `ssh://` target in at most `cells` chars: its authority and the
 /// `/` after it kept and the path cut from the left after a `…`, or the
 /// whole cut so when the authority leaves no room.
@@ -473,6 +504,7 @@ mod tests {
             },
             places: crate::component::Places::default(),
             logo: None,
+            spinner: 0,
         }
     }
 

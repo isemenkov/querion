@@ -1,0 +1,19 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.layer(MINIBUFFER)
+---
+background #1e1f22ff
+layer 0
+  text 10..11 at 8.00 178.00 clip 0.00 176.00 204.00 24.00 #bcbec4ff
+    0 "a.txt saved"
+  text 11..12 at 232.40 178.00 clip 0.00 176.00 400.00 24.00 #9da0a8ff
+    2 "opening main.rs  4s"
+      15..19 #6f737aff
+  over 216.60 182.00 2.80 2.80 #9da0a8ff
+  over 219.85 183.35 2.80 2.80 #9da0a826
+  over 221.20 186.60 2.80 2.80 #9da0a845
+  over 219.85 189.85 2.80 2.80 #9da0a864
+  over 216.60 191.20 2.80 2.80 #9da0a883
+  over 213.35 189.85 2.80 2.80 #9da0a8a2
+  over 212.00 186.60 2.80 2.80 #9da0a8c1
+  over 213.35 183.35 2.80 2.80 #9da0a8e0

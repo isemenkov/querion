@@ -725,6 +725,38 @@ opening order and the count; `[N/M]` with `icons = false`) in
 `status-inactive-foreground`; the line, caret and scroll are cut before
 it (`Minibuffer::indicator`). With one window nothing is shown.
 
+### Loader
+
+Change [192](../plans/changes/192-activity-loader.md). At the right end
+of the minibuffer, left of the linked windows' indicator, in every
+window and over everything, since nothing covers that row and no key
+clears it: a spinner, the label of the oldest running activity, its
+seconds from 3 s on and `+N` for the others (`◌ opening main.rs  4s
++1`), the label in `status-foreground`, the rest in
+`status-inactive-foreground`. It shows once an activity ran 300 ms
+(`LOADER_DELAY`) and then for at least 500 ms (`LOADER_HOLD`); work
+that starts as the shown one ends follows without a gap. Before every
+activity come, without a delay or a hold, a question of ssh that cannot
+open (`<host> asks a question, close this to answer`) and a host that
+does not answer, in `diagnostic-warning`
+([remote.md](remote.md#connection)). It takes at most half the row, its
+label cut with `…`; with a prompt open it is the spinner and the
+seconds, in a row too narrow for that nothing. The message, prompt and
+caret are cut before it. What runs is in
+[concurrency.md](concurrency.md).
+
+The spinner (`spinner.rs`) is a ring of 8 dots drawn as quads, the head
+bright and the tail fading, the same with `icons = false`.
+`FrameInput::spinner` is its step, from the binary's clock. While one
+shows, the focused window draws a frame every 100 ms, the others when
+the text changed; a frame costs what one without it costs
+([render.md](render.md#profiling), `loader_4k`).
+
+Views that stay empty say so after 300 ms (`Editor::tick_activities`):
+a picker or explorer without rows `loading…`, a preview without text
+`loading…`, a pane waiting for a restored file `opening <name>…`
+dimmed. Its status line names the file at once.
+
 ### Picker
 
 `Picker` (change [037](../plans/changes/037-fuzzy-picker.md)): last in
@@ -738,9 +770,9 @@ the picker show past the arcs. Row highlights (selection, the
 preview's current line and hits) are clipped to the inset box, so
 they never cover the border. The top row has `> ` and the
 query with a 2 px bar caret, and on the right `<matched>/<total>` in
-the status text color, `…` after it while files are still listed or
-the rows shown are not yet ranked for the query; the query is clipped
-before the count. Then as many whole rows as fit under it
+the status text color, a spinner after it once files are listed or the
+rows shown not ranked for the query for 300 ms (change 192); the query
+is clipped before the count. Then as many whole rows as fit under it
 (`floor((height − 8 px − line height) / line height)`), from the
 picker's scroll offset; the selected row on the `selection` color,
 the chars the query matched in `picker-match` (color spans of the
@@ -780,8 +812,8 @@ in `line-number`), a space and the line cut to the pane's cells, in
 syntax colors (`PreviewBody::highlights`, long lines left plain as in
 panes); the row's line on `current-line`, its range on `search-hit`
 (from the shaped line's carets); a plain text's lines cut with `…`; a
-message in the status text color; nothing under the title while a
-closed file is read.
+message in the status text color; while a closed file is read nothing
+under the title, from 300 ms on `loading…`.
 `caret` returns the bar while a picker is open and `EditorPane::caret`
 returns `None` then, so the input method follows the query. The
 picker's state (query, items, ranking, selection, scroll) lives in
@@ -911,7 +943,11 @@ minibuffer below stay), and centres in it, top to bottom:
   then, once its `HEAD` is read and the root is in a repository, two
   spaces, `cod-git_branch` and a space with icons on and the status
   line's `HEAD` label (`main`, `(1a2b3c4)`, `(no commits)`) in
-  `git-branch`. It is not a row: no key, selection or pointer hit.
+  `git-branch`. In a remote Glyph, until its project is known,
+  `Editor::connection_line` stands there instead (change 192):
+  `connecting to <host>…`, or in `diagnostic-error` why there is no
+  connection and `; :exp_ssh_reconnect tries again`, cut at the right.
+  It is not a row: no key, selection or pointer hit.
   Too wide, the branch part goes first, then the root is cut from the
   left after a `…`. The path shows at once and the branch when its
   read lands, so nothing moves;

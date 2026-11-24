@@ -20,6 +20,7 @@ use crate::hit::{Hit, contains};
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 use crate::rounded::{Corners, RoundedBox, inset};
+use crate::spinner;
 
 const PADDING: (f32, f32) = (8.0, 4.0);
 const BAR_WIDTH: f32 = 2.0;
@@ -37,6 +38,7 @@ const SEPARATOR: f32 = 1.0;
 /// The fewest cells the preview's line numbers take.
 const NUMBER_CELLS: usize = 3;
 const FILTER: &str = "/ ";
+const LOADING: &str = "loading…";
 const PATH_SEPARATOR: &str = " › ";
 /// A strike line's thickness and its height in the row, from the top.
 const STRIKE: f32 = 1.0;
@@ -94,10 +96,12 @@ impl<'a> Shown<'a> {
     }
 
     /// Rows drawn in place of the list: the explorer's keys, an empty
-    /// directory or why it cannot be read.
-    fn notes(self) -> Option<Vec<(String, Option<String>)>> {
+    /// directory or why it cannot be read, and that no rows came yet
+    /// with `loading`.
+    fn notes(self, loading: bool) -> Option<Vec<(String, Option<String>)>> {
+        let loading = (loading && self.len() == 0).then(|| vec![(LOADING.to_owned(), None)]);
         let Self::Explorer(explorer) = self else {
-            return None;
+            return loading;
         };
         if explorer.help() {
             return Some(
@@ -116,12 +120,13 @@ impl<'a> Shown<'a> {
         explorer
             .is_empty_dir()
             .then(|| vec![("empty".to_owned(), None)])
+            .or(loading)
     }
 
     /// The rows the list shows from its scroll on, at most `rows`.
-    fn shown_rows(self, rows: usize) -> usize {
+    fn shown_rows(self, rows: usize, loading: bool) -> usize {
         let rows = rows.saturating_sub(self.offset());
-        match self.notes() {
+        match self.notes(loading) {
             Some(notes) => notes.len().min(rows),
             None => self.len().saturating_sub(self.scroll()).min(rows),
         }
@@ -145,8 +150,8 @@ struct Geometry {
 
 /// The open picker in a box centered over the panes: the query after
 /// `> ` with a bar caret and `<matched>/<total>` on the right (`<n>
-/// marked · ` before it while rows are marked), `…` after it while the
-/// list may still change, then the rows, the selected one on the
+/// marked · ` before it while rows are marked), a spinner after it while
+/// the list keeps changing for a moment, then the rows, the selected one on the
 /// selection color. Rows are cells in the kind's columns, a gap between
 /// them, cut with `…` on the column's side; matched chars in
 /// `picker-match`, other cells in their style's color. In a kind with
@@ -329,7 +334,6 @@ impl Picker {
     fn count(editor: &Editor, shown: Shown<'_>) -> String {
         match shown {
             Shown::Picker(picker) => {
-                let stale = if picker.is_stale() { "…" } else { "" };
                 let marked = match picker.marked_count() {
                     0 => String::new(),
                     n => format!("{n} marked · "),
@@ -350,10 +354,9 @@ impl Picker {
                     || format!("{}/{}", picker.matched(), picker.total()),
                     str::to_owned,
                 );
-                format!("{unknown}{column}{marked}{count}{stale}{source}")
+                format!("{unknown}{column}{marked}{count}{source}")
             }
             Shown::Explorer(explorer) => {
-                let stale = if explorer.is_stale() { "…" } else { "" };
                 let deep = if explorer.deep() { "deep · " } else { "" };
                 let taken = match editor.explorer_taken() {
                     Some((n, true)) => format!("{n} to copy · "),
@@ -365,7 +368,7 @@ impl Picker {
                     n => format!("{n} marked · "),
                 };
                 format!(
-                    "{taken}{marked}{deep}{}/{}{stale}",
+                    "{taken}{marked}{deep}{}/{}",
                     explorer.matched(),
                     explorer.items().len()
                 )
@@ -514,7 +517,9 @@ impl Component for Picker {
             .then(|| row_at(geometry.list, frame.line_height, point.1))
             .flatten()
             .and_then(|row| row.checked_sub(shown.offset()))
-            .filter(|&row| shown.notes().is_none() && shown.scroll() + row < shown.len());
+            .filter(|&row| {
+                shown.notes(editor.list_loading()).is_none() && shown.scroll() + row < shown.len()
+            });
         Some(match shown {
             Shown::Picker(_) => Hit::Picker { row },
             Shown::Explorer(_) => Hit::Explorer { row },
@@ -538,6 +543,7 @@ impl Component for Picker {
             return;
         }
         let count = Self::count(editor, shown);
+        let loading = editor.list_loading();
         match shown {
             Shown::Picker(picker) => {
                 let (text, spans, _) = input_row(picker, frame);
@@ -546,7 +552,7 @@ impl Component for Picker {
             Shown::Explorer(_) => {
                 let label = editor.explorer_label().unwrap_or_default();
                 let room = Picker::cells(geometry.frame_box.width, frame)
-                    .saturating_sub(count.chars().count() + 2);
+                    .saturating_sub(count.chars().count() + if loading { 4 } else { 2 });
                 let (bar, spans) = Self::path_bar(&label, room, frame);
                 lines.push_colored(0, RopeSlice::from(bar.as_str()), spans);
             }
@@ -559,8 +565,9 @@ impl Component for Picker {
         }
         list_lines(
             shown,
-            shown.shown_rows(geometry.rows),
+            shown.shown_rows(geometry.rows, loading),
             geometry.room,
+            loading,
             frame,
             lines,
         );
@@ -579,6 +586,9 @@ impl Component for Picker {
         if let (Some(rect), Some(pane)) = (geometry.preview, editor.picker_preview()) {
             let cells = Picker::cells(rect.width + 2.0 * PADDING.0, frame);
             Self::preview_lines(&pane, geometry.rows, cells, frame, lines, &mut index);
+            if matches!(pane.body, PreviewBody::Loading) && editor.preview_loading() {
+                lines.push(index, LOADING);
+            }
         }
     }
 
@@ -607,7 +617,21 @@ impl Component for Picker {
         let first = shaped.lines().start;
         let y = frame_box.y + PADDING.1;
         let count_width = shaped.get(1).map_or(0.0, |line| line.width());
-        let count_x = frame_box.x + frame_box.width - PADDING.0 - count_width;
+        let loading = editor.list_loading();
+        let mut count_x = frame_box.x + frame_box.width - PADDING.0 - count_width;
+        if loading {
+            let size = spinner::width(frame.line_height);
+            let x = frame_box.x + frame_box.width - PADDING.0 - size;
+            count_x -= size + frame.cell_width;
+            spinner::draw(
+                (x, y),
+                frame.line_height,
+                frame.spinner,
+                frame.theme.status_foreground,
+                frame_box,
+                &mut layer.over,
+            );
+        }
         let input_clip = Rect::new(
             frame_box.x,
             frame_box.y,
@@ -638,7 +662,7 @@ impl Component for Picker {
         let list_y = geometry.list.y + offset as f32 * frame.line_height;
         let list_clip = clipped(geometry.list, frame_box).unwrap_or(geometry.list);
         let shown = picker
-            .shown_rows(geometry.rows)
+            .shown_rows(geometry.rows, loading)
             .min(shaped.len() - 2 - offset);
         if let Some(selected) = picker.selected()
             && let Some(n) = selected.checked_sub(picker.scroll())
@@ -769,10 +793,8 @@ impl Component for Picker {
             }
             if !body.is_empty() {
                 let color = match pane.body {
-                    PreviewBody::Message(_) => frame.theme.status_foreground,
-                    PreviewBody::Text { .. } | PreviewBody::Plain(_) | PreviewBody::Loading => {
-                        frame.theme.foreground
-                    }
+                    PreviewBody::Message(_) | PreviewBody::Loading => frame.theme.status_foreground,
+                    PreviewBody::Text { .. } | PreviewBody::Plain(_) => frame.theme.foreground,
                 };
                 layer.text.push(TextRun {
                     lines: body,
@@ -843,8 +865,15 @@ fn input_row(picker: &Open, frame: &Frame<'_>) -> (String, Vec<ColorSpan>, usize
 }
 
 /// The list's lines: the notes, or else the rows from the scroll on.
-fn list_lines(shown: Shown<'_>, rows: usize, room: usize, frame: &Frame<'_>, lines: &mut Lines) {
-    if let Some(notes) = shown.notes() {
+fn list_lines(
+    shown: Shown<'_>,
+    rows: usize,
+    room: usize,
+    loading: bool,
+    frame: &Frame<'_>,
+    lines: &mut Lines,
+) {
+    if let Some(notes) = shown.notes(loading) {
         for (n, (first, second)) in notes.into_iter().take(rows).enumerate() {
             let (text, color) = match &second {
                 Some(second) => (format!("{first:<34}{second}"), frame.theme.picker_match),
@@ -1257,6 +1286,7 @@ mod tests {
             },
             places: crate::component::Places::default(),
             logo: None,
+            spinner: 0,
         }
     }
 

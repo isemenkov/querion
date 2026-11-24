@@ -237,6 +237,29 @@ impl Editor {
         }
     }
 
+    /// Lists the file picker that waited until the directories of a
+    /// remote Glyph were known.
+    pub(crate) fn list_placed_picker(&mut self) {
+        let root = self.project_root.clone();
+        if let Some(picker) = &mut self.window.picker
+            && picker.set_files_root(&root)
+        {
+            let picker = picker.id();
+            self.requests.push(Request::ListFiles { picker, root });
+        }
+    }
+
+    /// Ends the file picker's wait for a root that will not be known.
+    pub(crate) fn fail_placed_picker(&mut self, message: &str) {
+        if let Some(picker) = &self.window.picker
+            && matches!(picker.kind(), PickerKind::Files { .. })
+            && picker.walking()
+        {
+            let id = picker.id();
+            self.picker_error_here(id, message);
+        }
+    }
+
     /// A picker of the open documents, the most recently shown first.
     pub(crate) fn buffer_picker(&mut self) {
         let items = self.buffer_items();
@@ -1065,7 +1088,7 @@ impl Editor {
                         mode: RefsMode::Switch { root },
                     } => self.switch_to(root.clone(), &target),
                     PickerKind::Refs { mode } => {
-                        self.accept_ref(&target, *mode == RefsMode::Filter, now);
+                        self.accept_ref(&target, *mode == RefsMode::Filter);
                     }
                     _ => {}
                 }

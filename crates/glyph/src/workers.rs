@@ -102,6 +102,20 @@ impl<T: Send + 'static> Workers<T> {
         self.spawner().blocking(job, on_panic)
     }
 
+    /// As `Spawner::blocking_held`.
+    ///
+    /// # Errors
+    ///
+    /// When the thread cannot be started; the job does not run then.
+    pub(crate) fn blocking_held<H, F, P>(&self, held: H, job: F, on_panic: P) -> Result<(), String>
+    where
+        H: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+        P: FnOnce(String) -> T + Send + 'static,
+    {
+        self.spawner().blocking_held(held, job, on_panic)
+    }
+
     /// A handle other threads use to start blocking jobs and deliver
     /// results.
     pub(crate) fn spawner(&self) -> Spawner<T> {
@@ -184,6 +198,21 @@ impl<T: Send + 'static> Spawner<T> {
         F: FnOnce() -> T + Send + 'static,
         P: FnOnce(String) -> T + Send + 'static,
     {
+        self.blocking_held((), job, on_panic)
+    }
+
+    /// As `blocking`, dropping `held` once the result is delivered, or
+    /// when the job does not start.
+    ///
+    /// # Errors
+    ///
+    /// When the thread cannot be started; the job does not run then.
+    pub(crate) fn blocking_held<H, F, P>(&self, held: H, job: F, on_panic: P) -> Result<(), String>
+    where
+        H: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+        P: FnOnce(String) -> T + Send + 'static,
+    {
         let outbox = Arc::clone(&self.outbox);
         let started = Instant::now();
         thread::Builder::new()
@@ -192,6 +221,7 @@ impl<T: Send + 'static> Spawner<T> {
                 let value = panic::catch_unwind(AssertUnwindSafe(job))
                     .unwrap_or_else(|payload| on_panic(panicked(payload.as_ref())));
                 outbox.deliver(value, Some(started.elapsed()));
+                drop(held);
             })
             .map(drop)
             .map_err(|e| format!("cannot start a background job: {e}"))

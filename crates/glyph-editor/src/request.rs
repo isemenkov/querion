@@ -320,9 +320,9 @@ pub enum Request {
     /// `git fetch`, `pull` or `push` in the repository
     /// `at` names, a push with `remote` pushing there and setting the
     /// upstream; a pull is refused when `modified`, the paths of the
-    /// modified documents, has one in the repository. Progress, questions
-    /// and the outcome go to `Editor::git_sync_progress`,
-    /// `git_sync_ask` and `git_sync_done` with `job`.
+    /// modified documents, has one in the repository. Questions and
+    /// the outcome go to `Editor::git_sync_ask` and `git_sync_done` with
+    /// `job`, progress to the loader.
     GitSync {
         job: u64,
         command: SyncCommand,

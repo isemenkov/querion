@@ -1,6 +1,5 @@
-//! Push, pull and fetch: the jobs asked for, their progress in the
-//! message, the questions git and ssh ask in the minibuffer and the
-//! remotes picker of a first push.
+//! Push, pull and fetch: the jobs asked for, the questions git and ssh
+//! ask in the minibuffer and the remotes picker of a first push.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
@@ -166,7 +165,6 @@ impl Editor {
             remote,
             modified,
         });
-        self.set_message(format!("{}…", command.name()));
     }
 
     /// Whether a push, pull or fetch runs.
@@ -183,14 +181,6 @@ impl Editor {
         }
         let jobs = self.git_sync.running.keys().copied().collect();
         self.requests.push(Request::GitSyncCancel { jobs });
-    }
-
-    /// Job `job`'s newest progress, `receiving objects 45%`.
-    pub fn git_sync_progress(&mut self, job: u64, progress: &str) {
-        if let Some(command) = self.git_sync.running.get(&job) {
-            let message = format!("{}: {progress}", command.name());
-            self.set_message(message);
-        }
     }
 
     /// Git or ssh of job `job` asks `prompt`; the answer goes back as
@@ -318,6 +308,17 @@ impl Editor {
             self.requests
                 .push(Request::GitSyncCancel { jobs: vec![job] });
         }
+    }
+
+    /// Whether a question of the connection's ssh waits for what is open
+    /// to close.
+    pub(crate) fn ssh_question_held(&self) -> bool {
+        self.git_sync.asking.is_none()
+            && self
+                .git_sync
+                .questions
+                .iter()
+                .any(|question| question.job.is_none())
     }
 
     /// The connection attempt ended: the ssh questions are dropped, the

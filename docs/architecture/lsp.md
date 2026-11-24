@@ -395,6 +395,17 @@ owns no sockets and depends on no Glyph crate; `serde` and
   `try_lock`). Glyph killed with `SIGKILL` runs no hook: servers see
   end of input on stdin ([risks](risks.md)).
 
+- **Shown** (change [192](../plans/changes/192-activity-loader.md),
+  [ui.md](ui.md#loader)): a starting server is `starting <server>` until
+  it is ready, fails or ends, those started together for one document
+  one entry. A hover, go-to, references, rename, code actions and
+  format show as `<server>: definition` (format as `formatting <name>`):
+  the command carries a `Part` into the task (`Sent`), kept in
+  `Waiting`, so the answer, a newer ask, a cancel and the server's end
+  drop it. Several servers asked are one activity named by the first in
+  priority order still out; a newer ask of the kind and the decided
+  answer end it, whatever its servers still do.
+
 ## Several servers per document
 
 Change [122](../plans/changes/122-vue.md). A language lists its

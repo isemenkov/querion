@@ -18,6 +18,7 @@ use glyph_git::{
 };
 use log::{debug, warn};
 
+use crate::activity::{Guard, Loader};
 use crate::git::{GitError, RunError, Runner, discover, discover_in, kill, message};
 use crate::workers::{Spawner, Workers};
 
@@ -77,6 +78,7 @@ pub(crate) struct GitLogJobs {
     runner: Runner,
     running: Option<Running>,
     batch: usize,
+    loader: Loader,
 }
 
 impl GitLogJobs {
@@ -85,7 +87,13 @@ impl GitLogJobs {
             runner,
             running: None,
             batch: LOG_BATCH,
+            loader: Loader::default(),
         }
+    }
+
+    /// Shows what runs in `loader`.
+    pub(crate) fn set_loader(&mut self, loader: Loader) {
+        self.loader = loader;
     }
 
     #[cfg(test)]
@@ -105,6 +113,12 @@ impl GitLogJobs {
     where
         T: From<LogDone> + Send + 'static,
     {
+        let shown = matches!(
+            request,
+            Request::GitLogRefs { .. } | Request::GitLogShow { .. }
+        )
+        .then(|| self.loader.of(&request))
+        .flatten();
         match request {
             Request::GitLogLoad {
                 load,
@@ -129,7 +143,8 @@ impl GitLogJobs {
                 purpose,
             } => {
                 let runner = self.runner.clone();
-                let started = workers.blocking(
+                let started = workers.blocking_held(
+                    shown,
                     move || {
                         T::from(LogDone::Refs {
                             load,
@@ -152,7 +167,8 @@ impl GitLogJobs {
             Request::GitLogShow { load, repo, id } => {
                 let runner = self.runner.clone();
                 let panicked = id.clone();
-                let started = workers.blocking(
+                let started = workers.blocking_held(
+                    shown,
                     move || {
                         let result = read_details(&runner, &repo, &id);
                         T::from(LogDone::Details { load, id, result })
@@ -202,8 +218,9 @@ impl GitLogJobs {
         };
         let runner = self.runner.clone();
         let spawner = workers.spawner();
+        let shown = self.loader.start("loading the log");
         let started = workers.blocking(
-            move || T::from(job.run(&runner, &spawner)),
+            move || T::from(job.run(&runner, &spawner, Some(shown))),
             move |message| {
                 T::from(LogDone::Failed {
                     load,
@@ -359,7 +376,8 @@ impl LoadJob {
         Ok(ids)
     }
 
-    fn run<T>(self, runner: &Runner, spawner: &Spawner<T>) -> LogDone
+    /// Reads and sends the log; `shown` ends with the first batch.
+    fn run<T>(self, runner: &Runner, spawner: &Spawner<T>, mut shown: Option<Guard>) -> LogDone
     where
         T: From<LogDone> + Send + 'static,
     {
@@ -419,6 +437,7 @@ impl LoadJob {
                         done: false,
                     },
                 }));
+                drop(shown.take());
                 if self.asked.recv().is_err() || self.stopped() {
                     return LogDone::Ended;
                 }
@@ -483,6 +502,7 @@ mod tests {
     use glyph_editor::{Invocation, LOG_NAME, PickerKind};
 
     use super::*;
+    use crate::activity::tests::Recorder;
     use crate::lsp::Groups;
     use crate::test_dir::TestDir;
     use crate::workers::WakeFn;
@@ -680,5 +700,24 @@ mod tests {
         harness.run("git_log");
         assert!(harness.until(|editor| editor.message() == Some(NOT_REPO)));
         assert_eq!(harness.editor.git_log_document(), None);
+    }
+
+    #[test]
+    fn a_load_shows_until_its_first_batch_not_while_held() {
+        let (_dir, root) = repo_dir("git-log-shown", 5);
+        let (loader, recorder) = Recorder::new();
+        let mut harness = Harness::new(&root, 2);
+        harness.jobs.set_loader(loader);
+        harness.run("git_log");
+        for request in harness.editor.take_requests() {
+            harness.jobs.request(&harness.workers, request);
+        }
+        assert_eq!(recorder.said(), ["loading the log"]);
+        let ended = recorder.clone();
+        assert!(harness.until(move |_| ended.running().is_empty()));
+        assert!(
+            harness.jobs.running.is_some(),
+            "the load waits to be asked for more"
+        );
     }
 }

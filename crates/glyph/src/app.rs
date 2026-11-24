@@ -37,6 +37,7 @@ use winit::platform::startup_notify::{WindowAttributesExtStartupNotify, WindowEx
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{ActivationToken, CursorIcon, Window, WindowId};
 
+use crate::activity::{self, ActivityEvent, Group, Guard, Handle, Loader};
 use crate::blink::Blink;
 use crate::clipboard::{Clipboard, ClipboardEvent, PASTE_TIMEOUT};
 use crate::config_files::{self, Changes, Loaded as ConfigLoaded, Read, Settings};
@@ -77,6 +78,8 @@ use self::ssh::{RemoteApp, RemoteEvent};
 
 const TAB_WIDTH: u16 = 4;
 const WORKER_THREADS: usize = 2;
+/// How long one step of a spinner shows.
+const SPIN_STEP: Duration = Duration::from_millis(100);
 /// How long quitting waits for the language servers to exit before
 /// their process groups are killed.
 const SERVER_EXIT_WAIT: Duration = Duration::from_secs(1);
@@ -130,13 +133,20 @@ pub(crate) fn run(
     compositor.set_options(ui_options);
     let first = editor.active_window();
     let (git_sync, git_branch, git_conflict) = sync_jobs(&groups);
+    let loader = {
+        let spawner = workers.spawner();
+        Loader::new(Arc::new(move |event| {
+            spawner.deliver(Outcome::Activity(event));
+        }))
+    };
     let backend = match remote {
         Some(target) => Backend::Remote(Remote {
-            client: ssh::client(&target, groups.clone(), &workers.spawner()),
+            client: ssh::client(&target, groups.clone(), &workers.spawner(), loader.clone()),
             target,
         }),
         None => Backend::Local,
     };
+    let host = backend.remote().map(|remote| remote.host().to_owned());
     let mut app = App {
         started,
         forced,
@@ -196,7 +206,13 @@ pub(crate) fn run(
         config: config_state,
         backend,
         remote: RemoteApp::default(),
+        restoring: loader.group(activity::restored(host)),
+        loader,
+        followed: Followed::default(),
+        saves: Saves::default(),
+        spin: None,
     };
+    app.share_loader();
     app.start_remote();
     app.lsp
         .set_snippets(app.editor.experiment(glyph_editor::snippet::EXPERIMENT));
@@ -747,6 +763,8 @@ enum Outcome {
         path: Result<String, String>,
         lines: Vec<RangeInclusive<usize>>,
     },
+    /// Work that shows started, went on or ended.
+    Activity(ActivityEvent),
     /// Whether the browser opener started; `Err` is the message to show.
     LinkOpened(Result<(), String>),
     Remote(RemoteEvent),
@@ -857,6 +875,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         | Outcome::LinkOpened(_)
         | Outcome::Joined(_)
         | Outcome::Remote(_)
+        | Outcome::Activity(_)
         | Outcome::SshHosts { .. }
         | Outcome::Claimed { .. } => {
             return None;
@@ -952,6 +971,58 @@ struct App {
     /// Where the files are: local, or the host of a remote Glyph.
     backend: Backend,
     remote: RemoteApp,
+    loader: Loader,
+    /// The files of a restored session, shown as one activity.
+    restoring: Group,
+    followed: Followed,
+    saves: Saves,
+    /// When the shown spinners move on.
+    spin: Option<Instant>,
+}
+
+/// What shows while the editor waits for it, whatever jobs it takes: a
+/// paste, a batch of file operations and a jump in the git log.
+#[derive(Debug, Default)]
+struct Followed {
+    paste: Option<Guard>,
+    file_ops: Option<(u64, Guard)>,
+    log_jump: Option<Guard>,
+}
+
+impl Followed {
+    fn follow(slot: &mut Option<Guard>, on: bool, loader: &Loader, label: &str) {
+        if !on {
+            *slot = None;
+        } else if slot.is_none() {
+            *slot = Some(loader.start(label));
+        }
+    }
+}
+
+/// What waits for the saves running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum SaveWait {
+    #[default]
+    Nothing,
+    Quit,
+    Switch,
+}
+
+impl SaveWait {
+    fn label(self, name: &str) -> String {
+        match self {
+            Self::Nothing => format!("saving {name}"),
+            Self::Quit => format!("quitting once {name} is saved"),
+            Self::Switch => format!("switching once {name} is saved"),
+        }
+    }
+}
+
+/// The saves running by document, with the file's name and what says so.
+#[derive(Debug, Default)]
+struct Saves {
+    wait: SaveWait,
+    running: BTreeMap<DocumentId, (String, Handle)>,
 }
 
 /// The settings in use and what reloads them.
@@ -996,6 +1067,7 @@ struct Launch {
     how: ProjectOpen,
     serial: AsyncRequestSerial,
     deadline: Instant,
+    shown: Guard,
 }
 
 /// What the window was last told about the input method.
@@ -1346,6 +1418,7 @@ impl App {
             Outcome::Joined(joined) => self.joined(joined),
             Outcome::Claimed { root, claim } => self.claimed(&root, claim),
             Outcome::Remote(event) => self.remote_event(event),
+            Outcome::Activity(event) => event.apply(&mut self.editor),
             Outcome::SshHosts { seq, hosts } => self.editor.set_ssh_hosts(seq, hosts),
         }
     }
@@ -1403,7 +1476,9 @@ impl App {
         let window = self.editor.active_window();
         let failed = path.clone();
         let backend = self.backend.clone();
-        let started = self.workers.blocking(
+        let shown = self.loader.start(activity::opening(&path, self.host()));
+        let started = self.workers.blocking_held(
+            shown,
             move || {
                 let over = hex
                     && !backend.is_remote()
@@ -1848,6 +1923,7 @@ impl App {
 
     /// A save finished; git hooks may have moved the index or `HEAD`.
     fn saved(&mut self, done: SaveDone) {
+        self.saves.running.remove(&done.document);
         let committed = done.result.is_ok().then_some(done.document);
         if committed.is_some() {
             self.git
@@ -1857,7 +1933,7 @@ impl App {
             self.start_save(next);
         }
         if let Some(document) = committed {
-            self.editor.commit_saved(document, Instant::now());
+            self.editor.commit_saved(document);
             self.editor.conflict_saved(document);
             self.requests();
         }
@@ -1968,8 +2044,20 @@ impl App {
         info!("file operations: {:?}", job.ops);
         let failed = job.clone();
         let refused = job.clone();
+        self.follow();
+        let says = self
+            .followed
+            .file_ops
+            .as_ref()
+            .map(|(_, shown)| shown.handle());
         let started = self.workers.blocking(
-            move || Outcome::FileOps(job.run()),
+            move || {
+                Outcome::FileOps(job.run(|ops, done| {
+                    if let Some(says) = &says {
+                        says.progress(glyph_editor::file_ops::progress(ops, done));
+                    }
+                }))
+            },
             move |message| Outcome::FileOps(failed.failed(message)),
         );
         if let Err(message) = started {
@@ -2565,7 +2653,8 @@ impl App {
             })
             .collect();
         let backend = self.backend.clone();
-        let started = self.workers.blocking(
+        let started = self.workers.blocking_held(
+            self.loader.start("restoring documents"),
             move || Outcome::Restored(recovery::restore_in(&backend, found, &open)),
             |message| {
                 Outcome::Restored(Restored {
@@ -3061,7 +3150,14 @@ impl App {
         let epoch = self.switch.epoch();
         let read_as = ReadAs::opening(self.editor.experiment(hex::EXPERIMENT));
         let backend = self.backend.clone();
-        let started = self.workers.blocking(
+        let label = activity::opening(&path, self.host());
+        let shown = if place == Place::Restored {
+            (None, Some(self.restoring.part(label)))
+        } else {
+            (Some(self.loader.start(label)), None)
+        };
+        let started = self.workers.blocking_held(
+            shown,
             move || {
                 let result = backend.read(&path, read_as);
                 let project = (place != Place::Hidden)
@@ -3135,7 +3231,9 @@ impl App {
             }
             ProjectOpen::NewWindow => {
                 if self.launch.is_none() {
-                    self.ask_launch_token(root, how);
+                    let label = self.editor.root_label(&root);
+                    let shown = self.loader.start(format!("starting Glyph in {label}"));
+                    self.ask_launch_token(root, how, shown);
                 }
             }
         }
@@ -3161,7 +3259,7 @@ impl App {
 
     /// Asks the shown window for a token the project's window takes the
     /// focus with, or goes on at once without a window or token support.
-    fn ask_launch_token(&mut self, root: PathBuf, how: ProjectOpen) {
+    fn ask_launch_token(&mut self, root: PathBuf, how: ProjectOpen, shown: Guard) {
         let asked = self.running.as_ref().map(|running| {
             running
                 .window
@@ -3175,20 +3273,27 @@ impl App {
                     how,
                     serial,
                     deadline: Instant::now() + project::TOKEN_WAIT,
+                    shown,
                 });
             }
-            Some(Err(_)) | None => self.launched(&root, how, None),
+            Some(Err(_)) | None => self.launched(&root, how, None, shown),
         }
     }
 
-    fn launched(&mut self, root: &std::path::Path, how: ProjectOpen, token: Option<String>) {
+    fn launched(
+        &mut self,
+        root: &std::path::Path,
+        how: ProjectOpen,
+        token: Option<String>,
+        shown: Guard,
+    ) {
         if let Some(target) = self.remote.launch.take() {
             self.launch_ssh(root, &target, token.as_deref());
             return;
         }
         match how {
             ProjectOpen::NewWindow => self.launch(root, token.as_deref()),
-            ProjectOpen::Switch => self.claim(root.to_path_buf(), token),
+            ProjectOpen::Switch => self.claim(root.to_path_buf(), token, shown),
         }
     }
 
@@ -3203,7 +3308,8 @@ impl App {
             return;
         }
         if let Some(launch) = self.launch.take_if(|launch| launch.serial == serial) {
-            self.launched(&launch.root, launch.how, Some(token.into_raw()));
+            let token = Some(token.into_raw());
+            self.launched(&launch.root, launch.how, token, launch.shown);
         }
     }
 
@@ -3218,7 +3324,7 @@ impl App {
         }
         if let Some(launch) = self.launch.take_if(|launch| launch.deadline <= now) {
             debug!("no activation token in time");
-            self.launched(&launch.root, launch.how, None);
+            self.launched(&launch.root, launch.how, None, launch.shown);
         }
     }
 
@@ -3256,7 +3362,11 @@ impl App {
             .settle(self.disk.quit_step(&self.editor, false), busy)
         {
             Next::Wait => {}
-            Next::Claim(root) => self.ask_launch_token(root, ProjectOpen::Switch),
+            Next::Claim(root) => {
+                let label = self.editor.root_label(&root);
+                let shown = self.loader.start(format!("switching to {label}"));
+                self.ask_launch_token(root, ProjectOpen::Switch, shown);
+            }
             Next::Cancel(message) => {
                 info!("{message}");
                 self.editor.set_message(message);
@@ -3267,13 +3377,14 @@ impl App {
 
     /// Asks the socket of `root`'s project on a worker whether a Glyph
     /// runs there, handing it `token` if so.
-    fn claim(&mut self, root: PathBuf, token: Option<String>) {
+    fn claim(&mut self, root: PathBuf, token: Option<String>, shown: Guard) {
         let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
         let project = walk::project_root(&root);
         let wanted = root.clone();
         let failed = root.clone();
         self.switch.claiming(root.clone());
-        let started = self.workers.blocking(
+        let started = self.workers.blocking_held(
+            shown,
             move || {
                 let claim = instance::claim(runtime.as_deref(), &project, &[], token.as_deref());
                 Outcome::Claimed {
@@ -3391,6 +3502,103 @@ impl App {
     fn settle(&mut self, event_loop: &ActiveEventLoop) {
         self.settle_switch();
         self.settle_quit(event_loop);
+        self.say_saves();
+    }
+
+    /// What waits for the saves running says so in their place.
+    fn say_saves(&mut self) {
+        let wait = if self.quitting.is_some() {
+            SaveWait::Quit
+        } else if self.switch.waits() {
+            SaveWait::Switch
+        } else {
+            SaveWait::Nothing
+        };
+        if std::mem::replace(&mut self.saves.wait, wait) != wait {
+            for (name, says) in self.saves.running.values() {
+                says.progress(wait.label(name));
+            }
+        }
+    }
+
+    /// The host of a remote Glyph.
+    fn host(&self) -> Option<&str> {
+        self.backend.remote().map(Remote::host)
+    }
+
+    /// Gives the job runners what shows their work.
+    fn share_loader(&mut self) {
+        let loader = &self.loader;
+        self.lsp.set_loader(loader.clone());
+        self.git.set_loader(loader.clone());
+        self.git_log.set_loader(loader.clone());
+        self.git_status.set_loader(loader.clone());
+        self.git_commit.set_loader(loader.clone());
+        self.git_sync.set_loader(loader.clone());
+        self.git_branch.set_loader(loader.clone());
+        self.git_conflict.set_loader(loader.clone());
+    }
+
+    /// Starts and ends what shows while the editor waits for it.
+    fn follow(&mut self) {
+        let Followed {
+            paste,
+            file_ops,
+            log_jump,
+        } = &mut self.followed;
+        Followed::follow(
+            paste,
+            self.paste_deadline.is_some(),
+            &self.loader,
+            "pasting",
+        );
+        Followed::follow(
+            log_jump,
+            self.editor.git_log_jumping(),
+            &self.loader,
+            "loading history",
+        );
+        let batch = self.editor.file_ops_label();
+        file_ops.take_if(|(op, _)| batch.as_ref().is_none_or(|(now, _)| now != op));
+        if file_ops.is_none() {
+            *file_ops = batch.map(|(op, label)| (op, self.loader.start(label)));
+        }
+    }
+
+    /// Brings the loader and what loads up to `now` and asks for a frame
+    /// of the focused window every `SPIN_STEP` while a spinner shows;
+    /// every window gets one when what is said changed.
+    fn animate(&mut self, now: Instant) {
+        let silent = self.backend.remote().and_then(|remote| {
+            let since = remote.client.silent_since(now)?;
+            Some((format!("{} is not answering", remote.host()), since))
+        });
+        self.editor.activities_mut().set_silent(silent);
+        let changed = self.editor.tick_activities(now);
+        if changed {
+            self.redraw_soon();
+        }
+        if !self.editor.is_animated() {
+            self.spin = None;
+        } else if self.spin.is_none_or(|due| due <= now) {
+            self.spin = Some(now + SPIN_STEP);
+            let focused = if self.shown == self.focused {
+                self.running.as_ref()
+            } else {
+                self.parked
+                    .get(&self.focused)
+                    .and_then(|parts| parts.running.as_ref())
+            };
+            if let Some(running) = focused {
+                running.window.request_redraw();
+            }
+        }
+    }
+
+    /// The step of the spinners at `now`.
+    fn spinner(&self, now: Instant) -> usize {
+        let steps = now.saturating_duration_since(self.started).as_millis() / SPIN_STEP.as_millis();
+        usize::try_from(steps % glyph_ui::SPINNER_STEPS as u128).unwrap_or_default()
     }
 
     /// Exits for a pending quit once no save or commit runs, unless it is not forced
@@ -3532,12 +3740,19 @@ impl App {
         let unstarted = job.clone();
         let panicked = job.clone();
         let backend = self.backend.clone();
-        let started = self.workers.blocking(
+        let name = activity::name(&job.path);
+        let shown = self.loader.start(self.saves.wait.label(&name));
+        self.saves
+            .running
+            .insert(job.document, (name, shown.handle()));
+        let started = self.workers.blocking_held(
+            shown,
             move || Outcome::Saved(job.run_in(&backend)),
             move |message| Outcome::Saved(panicked.done(failure(message))),
         );
         if let Err(message) = started {
             let done = unstarted.done(failure(message));
+            self.saves.running.remove(&done.document);
             if let Some(next) = self.disk.saved(&mut self.editor, done) {
                 self.start_save(next);
             }
@@ -3551,7 +3766,8 @@ impl App {
             return;
         }
         let backend = self.backend.clone();
-        let started = self.workers.blocking(
+        let started = self.workers.blocking_held(
+            self.loader.start("checking open files"),
             move || Outcome::Checked(disk::check_in(&backend, checks)),
             |_| Outcome::Checked(Vec::new()),
         );
@@ -4063,6 +4279,7 @@ impl App {
         let start = Instant::now();
         self.sync_logo();
         let cursor_visible = self.shown != self.focused || self.blink.visible();
+        let spinner = self.spinner(start);
         let (Some(running), Some(text), Some(gpu)) = (&mut self.running, &mut self.text, &self.gpu)
         else {
             return;
@@ -4074,6 +4291,7 @@ impl App {
         let input = FrameInput {
             size: logical,
             cursor_visible,
+            spinner,
         };
         for (side, rows, columns) in self.compositor.dock_sizes(&self.editor, text, input) {
             self.editor.set_dock_size(side, rows, columns);
@@ -4317,6 +4535,8 @@ impl ApplicationHandler<Wake> for App {
             self.requests();
             self.redraw_soon();
         }
+        self.follow();
+        self.animate(now);
         let paste = self.paste_deadline.map(|(_, at)| at);
         let deadline = [
             self.blink.next_deadline(),
@@ -4325,6 +4545,8 @@ impl ApplicationHandler<Wake> for App {
             self.saver.deadline(),
             self.lsp.deadline(),
             self.editor.deadline(),
+            self.spin,
+            self.editor.activity_deadline(now),
             self.pointer.autoscroll,
             self.launch.as_ref().map(|launch| launch.deadline),
             self.window_tokens

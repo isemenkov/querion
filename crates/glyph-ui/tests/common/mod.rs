@@ -202,6 +202,7 @@ impl Case {
         let input = FrameInput {
             size: self.size,
             cursor_visible: true,
+            spinner: 0,
         };
         for (side, rows, columns) in self.compositor.dock_sizes(&self.editor, &self.text, input) {
             self.editor.set_dock_size(side, rows, columns);
@@ -284,6 +285,7 @@ impl Case {
         let input = FrameInput {
             size: self.size,
             cursor_visible: true,
+            spinner: 0,
         };
         (
             self.compositor.viewports(&self.editor, &self.text, input),
@@ -531,6 +533,7 @@ impl Case {
         let input = FrameInput {
             size: self.size,
             cursor_visible,
+            spinner: 0,
         };
         if let Some((rows, preview)) = self.compositor.picker_rows(&self.editor, &self.text, input)
         {

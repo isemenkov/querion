@@ -660,6 +660,7 @@ impl Typing {
         let input = FrameInput {
             size: (self.size.0 as f32, self.size.1 as f32),
             cursor_visible: self.cursor_visible,
+            spinner: 0,
         };
         for PaneViewport {
             view,
@@ -1000,6 +1001,7 @@ fn hit_4k(bencher: Bencher) {
     let input = FrameInput {
         size: (UHD.0 as f32, UHD.1 as f32),
         cursor_visible: true,
+        spinner: 0,
     };
     for PaneViewport {
         view,
@@ -1127,6 +1129,7 @@ impl Session {
         let input = FrameInput {
             size: (UHD.0 as f32, UHD.1 as f32),
             cursor_visible: true,
+            spinner: 0,
         };
         for PaneViewport {
             view,

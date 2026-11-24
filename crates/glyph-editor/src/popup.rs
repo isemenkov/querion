@@ -776,10 +776,8 @@ impl Editor {
             self.window.popups.due.map(|(at, _, _)| at),
             self.window.popups.resolve_due,
             self.held_deadline(),
-            self.log_deadline(),
             self.git_diff_deadline(),
             self.words_deadline(),
-            self.commit_deadline(),
             self.workspace_deadline(),
             self.grep_deadline(),
             self.colors_deadline(),
@@ -809,10 +807,8 @@ impl Editor {
             self.ask_resolve();
         }
         self.release_held_saves(now);
-        self.log_tick(now);
         self.git_diff_tick(now);
         self.words_tick(now);
-        self.commit_tick(now);
         self.workspace_tick(now);
         self.grep_tick(now);
         self.colors_tick(now);

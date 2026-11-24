@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use glyph_config::keymap;
 use glyph_config::{Key, KeyCode, KeySequence};
@@ -300,11 +300,10 @@ fn a_jump_to_a_ref_loads_batches_until_its_commit_comes() {
     };
     assert!(editor.git_log_refs(load, RefsFor::Picker { filter: false }, Ok(state)));
     assert_eq!(editor.picker().map(glyph_editor::Picker::len), Some(1));
-    let start = Instant::now();
     editor
         .key(
             &KeyPress::new(Key::parse("ret").unwrap_or_else(|err| panic!("{err}"))),
-            start,
+            Instant::now(),
         )
         .unwrap_or_else(|err| panic!("{err}"));
     assert!(editor.picker().is_none());
@@ -314,10 +313,8 @@ fn a_jump_to_a_ref_loads_batches_until_its_commit_comes() {
             .contains(&Request::GitLogMore { load }),
         "the batch asked before is still on its way"
     );
-    let due = editor.deadline().unwrap_or_else(|| panic!("no deadline"));
-    assert_eq!(due, start + Duration::from_millis(200));
-    editor.tick(due);
-    assert_eq!(editor.message(), Some("loading history…"));
+    assert!(editor.git_log_jumping());
+    assert_eq!(editor.deadline(), None);
     feed.send(&mut editor, load, &commits[3..6], false);
     assert!(
         editor
@@ -326,6 +323,7 @@ fn a_jump_to_a_ref_loads_batches_until_its_commit_comes() {
     );
     feed.send(&mut editor, load, &commits[6..], true);
     assert_eq!(cursor_line(&editor), 7);
+    assert!(!editor.git_log_jumping());
     assert_eq!(editor.message(), None);
 }
 

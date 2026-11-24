@@ -10,7 +10,7 @@ pub(crate) mod tree;
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use glyph_config::{Key, KeyCode, Modifiers};
@@ -795,6 +795,18 @@ impl Picker {
     #[must_use]
     pub fn widths(&self) -> &[usize] {
         &self.widths
+    }
+
+    /// Takes `root` as the root of a file picker opened before it was
+    /// known; false for any other picker.
+    pub(crate) fn set_files_root(&mut self, root: &Path) -> bool {
+        match &mut self.kind {
+            PickerKind::Files { root: unknown } if unknown.as_os_str().is_empty() => {
+                *unknown = root.to_path_buf();
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Whether more files are still being listed.

@@ -4,6 +4,39 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.38] - 2026-11-24 (untagged)
+
+### Added
+
+- A loader at the right end of the minibuffer, in every window and
+  over the dashboard and pickers: a spinner, what runs, its seconds
+  from 3 s on and `+N` for the others, once background work you wait
+  for takes 300 ms. It covers opening, saving, checking and restoring
+  files, pasting, formatting, file operations (`copying 3/12`), git
+  commands with the progress of push, pull and fetch, project starts
+  and switches, language servers starting and what they are asked, and
+  a quit or switch waiting for a save.
+- Over ssh: the loader and the dashboard show the connection; a failed
+  connect keeps its reason on the dashboard; a host that does not
+  answer for 5 s is named in the loader and the status bar; a question
+  of ssh hidden by an open picker or explorer says so.
+- Empty pickers, explorers and previews say `loading…`, and panes of a
+  restored session `opening <name>…`, with the file's name in their
+  status line.
+
+### Changed
+
+- The messages `push…`, `pull…`, `fetch…`, their progress,
+  `committing…`, `switching to <name>…` and `loading history…` are in
+  the loader, where no key clears them.
+- The `…` after a picker's count is a spinner.
+
+### Fixed
+
+- Over ssh, the file explorer and the file picker opened before the
+  connection was there stayed empty or stopped with an error; they
+  list once the project is known.
+
 ## [0.11.37] - 2026-11-24 (untagged)
 
 ### Added

@@ -17,6 +17,7 @@ use glyph_git::{SyncCommand, SyncOutput, Upstream};
 use log::warn;
 use rustix::process::Uid;
 
+use crate::activity::{Handle, Loader};
 use crate::askpass::{self, Server};
 use crate::git::{GitError, MAX_ANSWER, Runner, kill, message};
 use crate::git_commit::read_or_none;
@@ -31,6 +32,7 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 pub(crate) enum SyncDone {
     Progress {
         job: u64,
+        command: SyncCommand,
         text: String,
     },
     Ask {
@@ -77,6 +79,9 @@ pub(crate) struct SyncJobs {
     shared: Shared,
     /// The questions waiting for an answer, by id, with their job.
     replies: BTreeMap<u64, (u64, Sender<Option<Answer>>)>,
+    /// What says how far each job is.
+    says: BTreeMap<u64, Handle>,
+    loader: Loader,
 }
 
 impl SyncJobs {
@@ -93,7 +98,14 @@ impl SyncJobs {
                 busy: BusyRoots::default(),
             },
             replies: BTreeMap::new(),
+            says: BTreeMap::new(),
+            loader: Loader::default(),
         }
+    }
+
+    /// Shows what runs in `loader`.
+    pub(crate) fn set_loader(&mut self, loader: Loader) {
+        self.loader = loader;
     }
 
     /// The repositories a sync runs in.
@@ -107,6 +119,7 @@ impl SyncJobs {
     where
         T: From<SyncDone> + Send + 'static,
     {
+        let shown = self.loader.of(&request);
         match request {
             Request::GitSync {
                 job,
@@ -125,7 +138,11 @@ impl SyncJobs {
                     remote,
                     modified,
                 };
-                let started = workers.blocking(
+                if let Some(shown) = &shown {
+                    self.says.insert(job, shown.handle());
+                }
+                let started = workers.blocking_held(
+                    shown,
                     move || {
                         let deliver: Deliver = Arc::new(move |done| spawner.deliver(T::from(done)));
                         let outcome = sync.run(&shared, &deliver);
@@ -142,6 +159,7 @@ impl SyncJobs {
                 if let Err(why) = started {
                     warn!("{why}");
                     lock(&self.shared.live).remove(&job);
+                    self.says.remove(&job);
                 }
             }
             Request::GitSyncAnswer { ask, answer } => {
@@ -158,8 +176,10 @@ impl SyncJobs {
     /// have moved refs, `HEAD` and the files.
     pub(crate) fn finished(&mut self, editor: &mut Editor, done: SyncDone) -> bool {
         match done {
-            SyncDone::Progress { job, text } => {
-                editor.git_sync_progress(job, &text);
+            SyncDone::Progress { job, command, text } => {
+                if let Some(says) = self.says.get(&job) {
+                    says.progress(format!("git {}: {text}", command.name()));
+                }
                 false
             }
             SyncDone::Ask {
@@ -174,6 +194,7 @@ impl SyncJobs {
             }
             SyncDone::Finished { job, outcome } => {
                 self.replies.retain(|_, (of, _)| *of != job);
+                self.says.remove(&job);
                 editor.git_sync_done(job, outcome);
                 true
             }
@@ -436,7 +457,11 @@ impl Sync {
                         let due = shown.is_none_or(|at| at.elapsed() >= PROGRESS_EVERY);
                         if due && let Some(text) = newest.take() {
                             shown = Some(Instant::now());
-                            deliver(SyncDone::Progress { job, text });
+                            deliver(SyncDone::Progress {
+                                job,
+                                command: self.command,
+                                text,
+                            });
                         }
                     }
                 }
@@ -551,6 +576,7 @@ mod tests {
     use std::thread;
 
     use super::*;
+    use crate::activity::tests::Recorder;
     use crate::git::tests::{git, runner, write};
     use crate::test_dir::TestDir;
 
@@ -937,5 +963,80 @@ mod tests {
         );
         let deliver: Deliver = Arc::new(|_| {});
         assert_eq!(fetch.run(&shared, &deliver), SyncOutcome::Cancelled);
+    }
+
+    /// A fetch of `root` started as the app starts it, and what its
+    /// loader says.
+    fn started(root: &Path) -> (SyncJobs, Workers<SyncDone>, Editor, Recorder) {
+        let (loader, recorder) = Recorder::new();
+        let mut jobs = SyncJobs::new(runner().untimed(), None, None);
+        jobs.set_loader(loader);
+        let workers = Workers::new(1, Arc::new(|| {})).unwrap_or_else(|err| panic!("{err}"));
+        let mut editor = Editor::with_builtin_commands();
+        editor.set_directories(root.to_path_buf(), root.to_path_buf());
+        editor
+            .run("git_fetch", glyph_editor::Invocation::new(Instant::now()))
+            .unwrap_or_else(|err| panic!("{err}"));
+        for request in editor.take_requests() {
+            jobs.request(&workers, request);
+        }
+        (jobs, workers, editor, recorder)
+    }
+
+    fn until_ended(
+        jobs: &mut SyncJobs,
+        workers: &Workers<SyncDone>,
+        editor: &mut Editor,
+        recorder: &Recorder,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !recorder.running().is_empty() || editor.git_syncing() {
+            assert!(Instant::now() < deadline, "{:?}", recorder.running());
+            for done in workers.take() {
+                jobs.finished(editor, done);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn the_loader_shows_a_sync_and_its_progress_until_it_ends() {
+        let r = remotes("sync-shown");
+        let (mut jobs, workers, mut editor, recorder) = started(&r.mine);
+        assert_eq!(recorder.running(), ["git fetch"]);
+        let progress = |job| SyncDone::Progress {
+            job,
+            command: SyncCommand::Fetch,
+            text: "receiving objects 45%".to_owned(),
+        };
+        jobs.finished(&mut editor, progress(1));
+        jobs.finished(&mut editor, progress(2));
+        assert_eq!(
+            recorder.said(),
+            ["git fetch", "git fetch: receiving objects 45%"]
+        );
+        assert_eq!(editor.message(), None, "keys have nothing to clear");
+        until_ended(&mut jobs, &workers, &mut editor, &recorder);
+        assert_eq!(editor.message(), Some("fetched"));
+        let said = recorder.said().len();
+        jobs.finished(&mut editor, progress(1));
+        assert_eq!(recorder.said().len(), said, "late progress says nothing");
+    }
+
+    #[test]
+    fn a_cancelled_sync_shows_no_more() {
+        let r = remotes("sync-shown-cancel");
+        let (url, _server) = http(true);
+        git(&r.mine, &["remote", "set-url", "origin", &url]);
+        let (mut jobs, workers, mut editor, recorder) = started(&r.mine);
+        assert_eq!(recorder.running(), ["git fetch"]);
+        editor
+            .run("git_cancel", glyph_editor::Invocation::new(Instant::now()))
+            .unwrap_or_else(|err| panic!("{err}"));
+        for request in editor.take_requests() {
+            jobs.request(&workers, request);
+        }
+        until_ended(&mut jobs, &workers, &mut editor, &recorder);
+        assert_eq!(editor.message(), Some("fetch cancelled"));
     }
 }

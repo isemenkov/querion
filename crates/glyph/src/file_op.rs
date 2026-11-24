@@ -35,9 +35,14 @@ pub(crate) struct FileOpDone {
 }
 
 impl FileOpJob {
-    pub(crate) fn run(self) -> FileOpDone {
+    /// Carries the batch out; `says` is given the operations done before
+    /// each.
+    pub(crate) fn run(self, says: impl Fn(&[FileOp], usize)) -> FileOpDone {
         let mut outcome = FileOpsOutcome::default();
-        for op in &self.ops {
+        for (done, op) in self.ops.iter().enumerate() {
+            if done > 0 {
+                says(&self.ops, done);
+            }
             match carry(op, &mut outcome.skipped) {
                 Ok(()) => outcome.done.push(op.clone()),
                 Err(failure) => {
@@ -334,7 +339,7 @@ mod tests {
             ops,
             docs: Vec::new(),
         }
-        .run()
+        .run(|_, _| ())
         .outcome
     }
 
@@ -620,7 +625,7 @@ mod tests {
             }],
             docs,
         }
-        .run();
+        .run(|_, _| ());
         assert_eq!(done.op, 3);
         let moved: Vec<(DocumentId, PathBuf)> = done
             .stamps

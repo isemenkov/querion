@@ -16,6 +16,7 @@ use glyph_core::{
 };
 use glyph_syntax::{Grammar, HIGHLIGHT_LINE_LIMIT, LanguageNames, Span, Syntax, Tree};
 
+use crate::activity::{Activities, Loading};
 use crate::command::{Command, Context, Invocation, Registry, Scope};
 use crate::commands::{self, Placement};
 use crate::cursor;
@@ -281,6 +282,8 @@ pub struct Editor {
     language_names: LanguageNames,
     pub(crate) marks: Marks,
     pub(crate) restoring: Restoring,
+    pub(crate) activities: Activities,
+    pub(crate) loading: Loading,
     pub(crate) asks: Asks,
     /// Whether saving formats first in a language that does not say.
     pub(crate) auto_format: bool,
@@ -383,6 +386,8 @@ impl Editor {
             language_names: language_names(&Languages::builtin()),
             marks: Marks::default(),
             restoring: Restoring::default(),
+            activities: Activities::default(),
+            loading: Loading::default(),
             asks: Asks::default(),
             auto_format: false,
             highlighted: RefCell::new(HashMap::new()),

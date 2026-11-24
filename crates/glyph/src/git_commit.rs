@@ -8,6 +8,7 @@ use glyph_editor::{CommitMessage, CommitOutcome, Editor, Repo, Request, StatusAt
 use glyph_git::{CommentChar, Staged, Template};
 use log::warn;
 
+use crate::activity::Loader;
 use crate::git::{GitError, MAX_ANSWER, RunError, Runner, message};
 use crate::git_status::repo_at;
 use crate::workers::Workers;
@@ -38,15 +39,22 @@ pub(crate) struct CommitJobs {
     /// A commit asked for while one runs; dropped when that one commits,
     /// since its message was committed.
     waiting: Option<CommitJob>,
+    loader: Loader,
 }
 
 impl CommitJobs {
-    pub(crate) const fn new(runner: Runner) -> Self {
+    pub(crate) fn new(runner: Runner) -> Self {
         Self {
             runner,
             running: false,
             waiting: None,
+            loader: Loader::default(),
         }
+    }
+
+    /// Shows what runs in `loader`.
+    pub(crate) fn set_loader(&mut self, loader: Loader) {
+        self.loader = loader;
     }
 
     /// Whether a commit runs.
@@ -59,6 +67,9 @@ impl CommitJobs {
     where
         T: From<CommitDone> + Send + 'static,
     {
+        let shown = matches!(request, Request::GitCommitMessage { .. })
+            .then(|| self.loader.of(&request))
+            .flatten();
         match request {
             Request::GitCommitMessage {
                 seq,
@@ -67,7 +78,8 @@ impl CommitJobs {
                 open,
             } => {
                 let runner = self.runner.clone();
-                let started = workers.blocking(
+                let started = workers.blocking_held(
+                    shown,
                     move || {
                         let result =
                             write_message(&runner, &at, amend, &open).map_err(|err| message(&err));
@@ -113,7 +125,8 @@ impl CommitJobs {
             return;
         };
         let runner = self.runner.clone();
-        let started = workers.blocking(
+        let started = workers.blocking_held(
+            self.loader.start("committing"),
             move || T::from(CommitDone::Committed(commit(&runner, &job))),
             |why| T::from(CommitDone::Committed(CommitOutcome::Failed(why))),
         );

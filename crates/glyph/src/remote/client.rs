@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use glyph_editor::Answer;
 use glyph_remote::{
@@ -22,6 +23,7 @@ use glyph_remote::{
 use log::{debug, info, warn};
 use rustix::process::{Pid, Signal, Uid, kill_process_group};
 
+use crate::activity::Loader;
 use crate::askpass::{self, Server};
 use crate::lsp::Groups;
 
@@ -29,6 +31,9 @@ use crate::lsp::Groups;
 pub(crate) const IN_FLIGHT: usize = 64;
 /// Read and write sizes without `limits@openssh.com`.
 const DEFAULT_CHUNK: u32 = 32 * 1024;
+/// How long requests may be out with nothing received before the host
+/// counts as not answering.
+pub(crate) const SILENCE: Duration = Duration::from_secs(5);
 /// What a read or write packet leaves for its header.
 const HEADER_ROOM: usize = 1024;
 
@@ -98,6 +103,12 @@ struct Pending {
 }
 
 struct Shared {
+    /// What the times below count from.
+    epoch: Instant,
+    /// When something was last received, in milliseconds.
+    received: AtomicU64,
+    /// Since when requests are out, in milliseconds; `NONE_OUT` without.
+    out: AtomicU64,
     pending: Mutex<Pending>,
     free: Condvar,
     host: String,
@@ -105,7 +116,30 @@ struct Shared {
     on_lost: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
+/// No request is out.
+const NONE_OUT: u64 = u64::MAX;
+
 impl Shared {
+    fn millis(&self) -> u64 {
+        u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(NONE_OUT - 1)
+    }
+
+    fn heard(&self) {
+        self.received.store(self.millis(), Ordering::Release);
+    }
+
+    /// Since when requests are out and nothing came, once that is
+    /// `SILENCE` long at `now`.
+    fn silent_since(&self, now: Instant) -> Option<Instant> {
+        let out = self.out.load(Ordering::Acquire);
+        if out == NONE_OUT {
+            return None;
+        }
+        let received = self.received.load(Ordering::Acquire);
+        let since = self.epoch + Duration::from_millis(out.max(received));
+        (now.saturating_duration_since(since) >= SILENCE).then_some(since)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Pending> {
         self.pending
             .lock()
@@ -123,6 +157,7 @@ impl Shared {
         for (_, sender) in pending.waiting.drain() {
             sender.send(Err(lost(&message))).ok();
         }
+        self.out.store(NONE_OUT, Ordering::Release);
         pending.lost = Some(message);
         drop(pending);
         self.free.notify_all();
@@ -236,7 +271,7 @@ impl Session {
         let hello = stdin
             .write_all(&encode_init())
             .and_then(|()| stdin.flush())
-            .and_then(|()| read_packet(&mut stdout, &mut framer));
+            .and_then(|()| read_packet(&mut stdout, &mut framer, || ()));
         drop(server);
         let version = hello.ok().flatten().map(|payload| decode_version(&payload));
         let extensions = match version {
@@ -254,6 +289,9 @@ impl Session {
             }
         };
         let shared = Arc::new(Shared {
+            epoch: Instant::now(),
+            received: AtomicU64::new(0),
+            out: AtomicU64::new(NONE_OUT),
             pending: Mutex::new(Pending {
                 waiting: HashMap::new(),
                 lost: None,
@@ -324,6 +362,11 @@ impl Session {
             if let Some(message) = &pending.lost {
                 return Err(lost(message));
             }
+            if pending.waiting.is_empty() {
+                self.shared
+                    .out
+                    .store(self.shared.millis(), Ordering::Release);
+            }
             pending.waiting.insert(id, sender);
         }
         let packet = encode_request(id, request);
@@ -346,6 +389,10 @@ impl Session {
 
     pub(crate) fn call(&self, request: &Request) -> io::Result<Reply> {
         self.send(request)?.wait()
+    }
+
+    fn silent_since(&self, now: Instant) -> Option<Instant> {
+        self.shared.silent_since(now)
     }
 
     pub(crate) fn is_lost(&self) -> bool {
@@ -459,7 +506,12 @@ fn ask_through(asker: &Asker, command: &mut Command) -> Option<Server> {
     }
 }
 
-fn read_packet(stdout: &mut ChildStdout, framer: &mut Framer) -> io::Result<Option<Vec<u8>>> {
+/// The next packet, `heard` run on everything received.
+fn read_packet(
+    stdout: &mut ChildStdout,
+    framer: &mut Framer,
+    heard: impl Fn(),
+) -> io::Result<Option<Vec<u8>>> {
     let mut buf = vec![0; 64 * 1024];
     loop {
         if let Some(packet) = framer.next_packet().map_err(io::Error::other)? {
@@ -467,7 +519,10 @@ fn read_packet(stdout: &mut ChildStdout, framer: &mut Framer) -> io::Result<Opti
         }
         match stdout.read(&mut buf)? {
             0 => return Ok(None),
-            n => framer.feed(&buf[..n]),
+            n => {
+                heard();
+                framer.feed(&buf[..n]);
+            }
         }
     }
 }
@@ -481,10 +536,17 @@ fn start_reader(
         .name("glyph-sftp".to_owned())
         .spawn(move || {
             loop {
-                match read_packet(&mut stdout, &mut framer) {
+                match read_packet(&mut stdout, &mut framer, || shared.heard()) {
                     Ok(Some(payload)) => match decode_reply(&payload) {
                         Ok((id, reply)) => {
-                            let sender = shared.lock().waiting.remove(&id);
+                            let sender = {
+                                let mut pending = shared.lock();
+                                let sender = pending.waiting.remove(&id);
+                                if pending.waiting.is_empty() {
+                                    shared.out.store(NONE_OUT, Ordering::Release);
+                                }
+                                sender
+                            };
                             shared.free.notify_one();
                             match sender {
                                 Some(sender) => {
@@ -530,6 +592,7 @@ pub(crate) struct Client {
     asker: Option<Asker>,
     groups: Groups,
     events: Events,
+    loader: Loader,
     conn: Mutex<Conn>,
     changed: Condvar,
 }
@@ -549,6 +612,7 @@ impl Client {
         asker: Option<Asker>,
         groups: Groups,
         events: Events,
+        loader: Loader,
     ) -> Arc<Self> {
         Arc::new(Self {
             host,
@@ -556,6 +620,7 @@ impl Client {
             asker,
             groups,
             events,
+            loader,
             conn: Mutex::new(Conn::Idle {
                 retry: true,
                 error: None,
@@ -617,6 +682,7 @@ impl Client {
 
     fn connect(self: &Arc<Self>) -> io::Result<Arc<Session>> {
         info!("connecting to {}", self.host);
+        let _shown = self.loader.start(format!("connecting to {}", self.host));
         (self.events)(State::Connecting);
         let weak = Arc::downgrade(self);
         let on_lost = Box::new(move || {
@@ -663,6 +729,15 @@ impl Client {
         drop(conn);
         self.changed.notify_all();
         result
+    }
+
+    /// Since when the host does not answer: requests are out and nothing
+    /// came for `SILENCE` at `now`.
+    pub(crate) fn silent_since(&self, now: Instant) -> Option<Instant> {
+        match &*self.lock() {
+            Conn::Up(session) => session.silent_since(now),
+            Conn::Idle { .. } | Conn::Connecting => None,
+        }
     }
 
     /// Lets the next request connect again; false while connected or

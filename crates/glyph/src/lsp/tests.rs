@@ -7,6 +7,7 @@ use glyph_config::Languages;
 use glyph_editor::{FileText, Place};
 
 use super::*;
+use crate::activity::tests::Recorder;
 use crate::test_dir::TestDir;
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -2464,4 +2465,130 @@ fn a_vue_definition_the_server_answers_elsewhere_is_kept() {
         fixture.editor.focused_view().selection().primary().from(),
         13
     );
+}
+
+/// A server whose definitions wait for the file `go`, and one that
+/// crashes on them while the file `crash` is there.
+const HELD: &str = r#"
+dir=$(dirname "$0")
+while recv; do
+  id_of
+  case "$body" in
+    *'"textDocument/definition"'*)
+      [ -e "$dir/crash" ] && exit 1
+      [ -e "$dir/go" ] && answer '[]' ;;
+  esac
+done
+"#;
+
+/// A fixture over `HELD` with `a.rs` open, and what its loader says once
+/// the server started.
+fn held(name: &str) -> (Fixture, Recorder) {
+    let (loader, recorder) = Recorder::new();
+    let mut fixture = Fixture::navigating(name, HELD);
+    fixture.lsp.set_loader(loader);
+    let doc = fixture.open("a.rs", "fn a() {}\n");
+    fixture.until("the server", |f| f.navigable(doc));
+    assert_eq!(recorder.said(), ["starting server.sh"]);
+    assert_eq!(recorder.running(), Vec::<String>::new());
+    (fixture, recorder)
+}
+
+const DEFINITION: &str = "server.sh: definition";
+
+#[test]
+fn a_definition_shows_until_its_answer_and_a_newer_one_replaces_it() {
+    let (mut fixture, recorder) = held("lsp-shown");
+    fixture.at(3);
+    fixture.run("goto_definition");
+    assert_eq!(recorder.running(), [DEFINITION]);
+    fixture.run("goto_definition");
+    assert_eq!(recorder.running(), [DEFINITION], "the older one ended");
+    assert_eq!(recorder.started(), 3);
+    fs::write(fixture.dir.path().join("go"), "").unwrap_or_else(|e| panic!("{e}"));
+    fixture.run("goto_definition");
+    let ended = recorder.clone();
+    fixture.until("the answer", move |_| ended.running().is_empty());
+}
+
+#[test]
+fn a_crash_ends_what_a_server_was_asked() {
+    let (mut fixture, recorder) = held("lsp-shown-crash");
+    fs::write(fixture.dir.path().join("crash"), "").unwrap_or_else(|e| panic!("{e}"));
+    fixture.at(3);
+    fixture.run("goto_definition");
+    fixture.until("the crash", Fixture::waiting);
+    let ended = recorder.clone();
+    fixture.until("the end", move |_| ended.running().is_empty());
+}
+
+#[test]
+fn a_restart_ends_what_the_old_server_was_asked() {
+    let (mut fixture, recorder) = held("lsp-shown-restart");
+    fixture.at(3);
+    fixture.run("goto_definition");
+    assert_eq!(recorder.running(), [DEFINITION]);
+    fixture
+        .editor
+        .run_typed("lsp-restart", Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    fixture.requests();
+    let ended = recorder.clone();
+    fixture.until("the end", move |_| ended.running().is_empty());
+    assert_eq!(
+        recorder.said().last().map(String::as_str),
+        Some("starting server.sh")
+    );
+}
+
+#[test]
+fn two_servers_asked_show_as_one_naming_the_one_still_out() {
+    let (loader, recorder) = Recorder::new();
+    let dir = TestDir::new("lsp-shown-two");
+    let caps = r#"{"textDocumentSync":2,"definitionProvider":true}"#;
+    let answering = |answer: &str| {
+        format!(
+            r#"
+dir=$(dirname "$0")
+while recv; do
+  id_of
+  case "$body" in
+    *'"textDocument/definition"'*) {answer} ;;
+  esac
+done
+"#
+        )
+    };
+    let first = script_server(dir.path(), "a.sh", caps, &answering("answer '[]'"));
+    let wait = "while [ ! -e \"$dir/go\" ]; do sleep 0.02; done; answer '[]'";
+    let second = script_server(dir.path(), "b.sh", caps, &answering(wait));
+    let mut fixture = Fixture::with_servers(dir, &[(&first, "a", ""), (&second, "b", "")]);
+    fixture.lsp.set_loader(loader);
+    let doc = fixture.open("a.rs", "fn a() {}\n");
+    fixture.until("both servers", |f| {
+        f.all_ready(2)
+            && f.lsp
+                .documents
+                .get(&doc)
+                .is_some_and(|doc| doc.servers.iter().all(|attached| attached.open))
+    });
+    assert!(
+        recorder.said().contains(&"starting a.sh, b.sh".to_owned()),
+        "{:?}",
+        recorder.said()
+    );
+    assert_eq!(recorder.started(), 1, "one entry for both");
+    assert_eq!(recorder.running(), Vec::<String>::new());
+
+    fixture.at(3);
+    fixture.run("goto_definition");
+    assert_eq!(recorder.running(), ["a.sh: definition"]);
+    let named = recorder.clone();
+    fixture.until("the second named", move |_| {
+        named.running() == ["b.sh: definition"]
+    });
+    fs::write(fixture.dir.path().join("go"), "").unwrap_or_else(|e| panic!("{e}"));
+    let ended = recorder.clone();
+    fixture.until("the end", move |_| ended.running().is_empty());
+    assert_eq!(recorder.started(), 2, "one question, one loader");
 }

@@ -4,16 +4,18 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use common::{Case, TEXT_MARKS};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use glyph_config::Color;
 use glyph_core::{Range, Rope, Selection};
 use glyph_editor::{
-    Affinity, Block, Diagnostic, Encoding, FileText, Hunk, HunkKind, Inlay, InlayContent, Mode,
-    RANK_CAP, ReadOnly, Request, Role, RoleSpan, Severity, Stage, VirtualRow,
+    ActivityId, Affinity, Block, Diagnostic, Encoding, FileText, Hunk, HunkKind, Inlay,
+    InlayContent, Mode, RANK_CAP, ReadOnly, Request, Role, RoleSpan, Severity, Stage, VirtualRow,
 };
 use glyph_render::Rgba;
-use glyph_ui::{LineNumbers, Minibuffer, Options, StatusBar, SyntaxStyle, TabBarMode, Theme};
+use glyph_ui::{
+    HostState, LineNumbers, Minibuffer, Options, StatusBar, SyntaxStyle, TabBarMode, Theme,
+};
 use insta::assert_snapshot;
 
 const CODE: &str = "fn main() {\n    body();\n}\n";
@@ -3113,4 +3115,290 @@ mod breadcrumbs {
         assert!(!lit(&mut case));
         assert!(!case.hover(Hit::None));
     }
+}
+
+/// `case` with an activity running for `seconds`.
+fn busy(mut case: Case, label: &str, seconds: u64) -> Case {
+    let start = Instant::now();
+    case.editor
+        .activities_mut()
+        .start(ActivityId(1), label.to_owned(), start);
+    case.editor
+        .tick_activities(start + Duration::from_secs(seconds));
+    case
+}
+
+const MINIBUFFER: usize = 2;
+
+/// The quads of the spinner in the minibuffer's layer, in `color`
+/// whatever their alpha.
+fn dots(case: &mut Case, layer: usize, color: Rgba) -> Vec<glyph_render::Rect> {
+    let scene = case.scene(false);
+    let rgb = |color: Rgba| [color.0[0], color.0[1], color.0[2]];
+    scene.layers[layer]
+        .over
+        .iter()
+        .filter(|quad| rgb(quad.color) == rgb(color))
+        .map(|quad| quad.rect)
+        .collect()
+}
+
+#[test]
+fn nothing_is_drawn_without_an_activity() {
+    let mut case = Case::new(CODE, None);
+    assert_eq!(Minibuffer::loader_text(&case.editor, 40), None);
+    assert_eq!(case.scene(false).layers[MINIBUFFER].over, []);
+}
+
+#[test]
+fn the_loader_is_at_the_right_end_beside_the_message() {
+    let mut case = busy(Case::new(CODE, None), "opening main.rs", 4);
+    case.editor.set_message("a.txt saved");
+    assert_snapshot!(case.layer(MINIBUFFER));
+    let drawn = case.layer(MINIBUFFER);
+    let mut icons = busy(Case::new(CODE, None), "opening main.rs", 4).icons();
+    icons.editor.set_message("a.txt saved");
+    assert_eq!(icons.layer(MINIBUFFER), drawn, "icons change nothing");
+}
+
+#[test]
+fn the_loader_shows_without_a_message() {
+    let mut case = busy(Case::new(CODE, None), "opening main.rs", 1);
+    let layer = case.layer(MINIBUFFER);
+    assert!(layer.contains("\"opening main.rs\""), "{layer}");
+    let color = Theme::default().status_foreground;
+    assert_eq!(dots(&mut case, MINIBUFFER, color).len(), 8);
+}
+
+#[test]
+fn the_loader_is_left_of_the_window_number() {
+    let mut case = busy(Case::new(CODE, None), "saving a", 1);
+    case.editor.new_window();
+    let scene = case.scene(false);
+    let text = &scene.layers[MINIBUFFER].text;
+    let (number, loader) = (text[0].origin.0, text[1].origin.0);
+    assert!(loader < number, "{loader} {number}");
+    let color = Theme::default().status_foreground;
+    let dots = dots(&mut case, MINIBUFFER, color);
+    assert!(dots.iter().all(|dot| dot.x + dot.width < loader));
+}
+
+#[test]
+fn a_prompt_leaves_the_loader_its_spinner_and_seconds() {
+    let young = busy(Case::new(CODE, None), "opening main.rs", 1).keys(":");
+    let text = |case: &Case| Minibuffer::loader_text(&case.editor, 40);
+    assert_eq!(text(&young), Some((String::new(), 0)));
+    let mut old = busy(Case::new(CODE, None), "opening main.rs", 4).keys(":");
+    assert_eq!(text(&old), Some(("4s".to_owned(), 0)));
+    let long = format!("o {}", "d/".repeat(60));
+    assert_eq!(old.editor.insert_text(&long, Instant::now()), Ok(true));
+    let color = Theme::default().status_foreground;
+    let spinner = dots(&mut old, MINIBUFFER, color)
+        .iter()
+        .map(|dot| dot.x)
+        .fold(f32::MAX, f32::min);
+    let scene = old.scene(true);
+    let clip = scene.layers[MINIBUFFER].text[0].clip;
+    assert!(clip.x + clip.width <= spinner, "the prompt ends before it");
+}
+
+#[test]
+fn a_secret_prompt_shows_the_loader_as_any_other() {
+    let mut case = busy(Case::new(CODE, None), "git push", 4);
+    assert!(
+        case.editor
+            .run("git_push", glyph_editor::Invocation::new(Instant::now()))
+            .is_ok()
+    );
+    let job = case
+        .editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::GitSync { job, .. } => Some(job),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no sync"));
+    case.editor.git_sync_ask(job, 1, "Password: ".to_owned());
+    assert_eq!(
+        Minibuffer::loader_text(&case.editor, 40),
+        Some(("4s".to_owned(), 0))
+    );
+    let layer = case.layer(MINIBUFFER);
+    assert!(layer.contains("\"4s\""), "{layer}");
+}
+
+#[test]
+fn a_label_too_long_for_half_the_row_is_cut() {
+    let case = busy(Case::new(CODE, None), "opening a_rather_long_name.rs", 4);
+    assert_eq!(
+        Minibuffer::loader_text(&case.editor, 20),
+        Some(("opening a_rathe…  4s".to_owned(), 18))
+    );
+    assert_eq!(
+        Minibuffer::loader_text(&case.editor, 4),
+        Some((String::new(), 0)),
+        "no room for a label"
+    );
+    let mut narrow = busy(Case::sized(CODE, None, (60.0, 200.0)), "opening main.rs", 4);
+    let color = Theme::default().status_foreground;
+    assert_eq!(
+        dots(&mut narrow, MINIBUFFER, color).len(),
+        8,
+        "spinner alone"
+    );
+    let mut tiny = busy(Case::sized(CODE, None, (30.0, 200.0)), "opening main.rs", 4);
+    assert_eq!(dots(&mut tiny, MINIBUFFER, color), []);
+}
+
+#[test]
+fn a_silent_host_is_named_in_the_warning_color() {
+    let theme = Theme::default();
+    let mut case = Case::new(CODE, None);
+    let target = glyph_remote::Target::parse(b"ssh://box").unwrap_or_else(|err| panic!("{err}"));
+    case.editor.set_remote(Some(&target));
+    case.editor
+        .set_remote_status(glyph_editor::remote::RemoteStatus::Connected);
+    let view = case.editor.focused();
+    assert_eq!(
+        StatusBar::remote(&case.editor, view),
+        Some(("box".to_owned(), HostState::Up))
+    );
+    let since = Instant::now();
+    case.editor
+        .activities_mut()
+        .set_silent(Some(("box is not answering".to_owned(), since)));
+    case.editor.tick_activities(since + Duration::from_secs(12));
+    assert_eq!(
+        StatusBar::remote(&case.editor, view),
+        Some(("box is not answering  12s".to_owned(), HostState::Silent))
+    );
+    assert_eq!(dots(&mut case, MINIBUFFER, theme.warning).len(), 8);
+    let layer = case.layer(MINIBUFFER);
+    assert!(layer.contains("\"box is not ans…  12s\""), "{layer}");
+}
+
+#[test]
+fn dashboard_shows_the_connection_until_the_project_is_known() {
+    use glyph_editor::remote::RemoteStatus;
+    let target = glyph_remote::Target::parse(b"ssh://box").unwrap_or_else(|err| panic!("{err}"));
+    let mut case = Case::dashboard((640.0, 300.0), &PROJECTS);
+    case.editor.set_remote(Some(&target));
+    assert_eq!(project_line(&mut case), "1 \"connecting to box…\"");
+    case.editor
+        .set_remote_error("cannot connect to box: no route".to_owned());
+    case.editor.set_remote_status(RemoteStatus::Down);
+    let failed = "1 \"cannot connect to box: no route; :exp_ssh_reconnect tries again\"";
+    assert_eq!(project_line(&mut case), failed);
+    let layer = case.layer(2);
+    let color = Theme::default().error.0;
+    let color = format!(
+        "#{:02x}{:02x}{:02x}{:02x}",
+        color[0], color[1], color[2], color[3]
+    );
+    assert!(layer.contains(&color), "{layer}");
+    case.editor.set_remote_status(RemoteStatus::Connected);
+    case.editor
+        .set_directories("/srv/app".into(), "/srv/app".into());
+    case.editor.set_remote_placed();
+    assert_eq!(project_line(&mut case), "1 \"/srv/app\"");
+}
+
+#[test]
+fn a_narrow_dashboard_cuts_the_failure_at_the_right() {
+    let target = glyph_remote::Target::parse(b"ssh://box").unwrap_or_else(|err| panic!("{err}"));
+    let mut case = Case::dashboard((200.0, 300.0), &PROJECTS);
+    case.editor.set_remote(Some(&target));
+    case.editor
+        .set_remote_error("cannot connect to box: no route".to_owned());
+    case.editor
+        .set_remote_status(glyph_editor::remote::RemoteStatus::Down);
+    let line = project_line(&mut case);
+    assert!(
+        line.starts_with("1 \"cannot connect") && line.ends_with("…\""),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_picker_and_an_explorer_without_rows_say_they_load() {
+    let start = Instant::now();
+    for command in ["file_picker", "file_explorer"] {
+        let mut case = Case::new(CODE, None).with_picker();
+        case.editor.set_directories("/w".into(), "/w".into());
+        assert!(
+            case.editor
+                .run(command, glyph_editor::Invocation::new(start))
+                .is_ok()
+        );
+        case.editor.tick_activities(start);
+        assert!(!case.layer(3).contains("loading…"), "{command}: not yet");
+        case.editor
+            .tick_activities(start + Duration::from_millis(300));
+        let layer = case.layer(3);
+        assert!(layer.contains("\"loading…\""), "{command}: {layer}");
+        let color = Theme::default().status_foreground;
+        assert_eq!(dots(&mut case, 3, color).len(), 8, "{command}");
+    }
+}
+
+#[test]
+fn a_preview_says_it_loads_until_its_text_comes() {
+    let start = Instant::now();
+    let mut case = file_picker(
+        Case::sized(CODE, None, (1000.0, 300.0)),
+        &["a.rs"],
+        true,
+        "",
+    );
+    case.editor.set_picker_preview(true);
+    case.scene(false);
+    case.editor.tick_activities(start);
+    assert!(!case.layer(3).contains("loading…"));
+    case.editor
+        .tick_activities(start + Duration::from_millis(300));
+    let layer = case.layer(3);
+    assert!(layer.contains("\"loading…\""), "{layer}");
+}
+
+#[test]
+fn a_restored_view_names_the_file_it_waits_for() {
+    use glyph_editor::{
+        SavedDocks, SavedLayout, SavedSelection, SavedView, SavedWindow, Workspace,
+    };
+    let start = Instant::now();
+    let mut case = Case::new("", None);
+    let view = SavedView {
+        path: "/w/src/main.rs".into(),
+        selection: SavedSelection::from(&Selection::single(0, 1)),
+        top: 0,
+        jumps: Vec::new(),
+        jump_position: 0,
+    };
+    case.editor.restore_session(Workspace {
+        version: glyph_editor::SESSION_VERSION,
+        root: "/w".into(),
+        windows: vec![SavedWindow {
+            layout: SavedLayout::View(view),
+            focused: 0,
+            docks: SavedDocks::default(),
+            focus_panel: None,
+        }],
+        active: 0,
+        marks: BTreeMap::new(),
+    });
+    case.resize();
+    let status = |case: &Case| StatusBar::texts(&case.editor, case.editor.focused(), false).0;
+    assert_eq!(status(&case), "NOR  main.rs");
+    case.editor.tick_activities(start);
+    assert!(!case.layer(1).contains("opening main.rs"));
+    case.editor
+        .tick_activities(start + Duration::from_millis(300));
+    let layer = case.layer(1);
+    assert!(layer.contains("\"opening main.rs…\""), "{layer}");
+    case.editor
+        .restore_failed(std::path::Path::new("/w/src/main.rs"));
+    case.editor
+        .tick_activities(start + Duration::from_millis(301));
+    assert!(!case.layer(1).contains("opening main.rs"));
 }

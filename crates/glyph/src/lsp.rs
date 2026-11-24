@@ -42,6 +42,7 @@ use smol::channel::{self, Receiver, Sender};
 use smol::future::{self, FutureExt};
 use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
+use crate::activity::{self, Group, Loader, Part, Shown};
 use crate::workers::{Spawner, Workers};
 use component::VueAsk;
 
@@ -136,6 +137,13 @@ impl ServerKey {
                 .map(|options| sorted_keys(options).to_string()),
             root,
         }
+    }
+}
+
+impl ServerKey {
+    /// The command's file name, as the loader names the server.
+    fn name(&self) -> String {
+        activity::name(Path::new(&self.command))
     }
 }
 
@@ -305,6 +313,22 @@ enum Command {
     Shutdown,
 }
 
+/// A command and what shows while its answer is out.
+#[derive(Debug)]
+struct Sent {
+    command: Command,
+    shown: Option<Part>,
+}
+
+impl From<Command> for Sent {
+    fn from(command: Command) -> Self {
+        Self {
+            command,
+            shown: None,
+        }
+    }
+}
+
 /// A server's answer to a popup request, its ranges in chars of the text
 /// the request was made on.
 #[derive(Debug)]
@@ -472,7 +496,7 @@ pub(crate) enum LspDone {
 #[derive(Debug)]
 enum State {
     Running {
-        commands: Sender<Command>,
+        commands: Sender<Sent>,
         ready: Option<(Encoding, Sync)>,
     },
     Waiting {
@@ -626,6 +650,11 @@ pub(crate) struct Lsp {
     /// The last go-to or references request: its seq, document, kind
     /// and position.
     goto_ask: Option<(u64, DocumentId, GotoKind, LineCol)>,
+    loader: Loader,
+    /// What shows the newest request of each kind that shows.
+    asking: BTreeMap<Route, Group>,
+    /// What the request being carried out asks, for what shows it.
+    what: Option<&'static str>,
 }
 
 impl Lsp {
@@ -634,6 +663,11 @@ impl Lsp {
             groups,
             ..Self::default()
         }
+    }
+
+    /// Shows servers starting and what they are asked in `loader`.
+    pub(crate) fn set_loader(&mut self, loader: Loader) {
+        self.loader = loader;
     }
 
     pub(crate) const fn snippets(&self) -> bool {
@@ -652,6 +686,10 @@ impl Lsp {
     where
         T: From<LspDone> + Send + 'static,
     {
+        self.what = match activity::shown(&request, None) {
+            Shown::Asked(what) => Some(what),
+            _ => None,
+        };
         match request {
             Request::LanguageServer {
                 document,
@@ -709,7 +747,13 @@ impl Lsp {
                 text,
                 source,
                 ..
-            } => self.format(workers, document, seq, text, source),
+            } => {
+                let name = editor
+                    .document(document)
+                    .map_or_else(|_| String::new(), glyph_editor::Document::name);
+                let label = format!("formatting {name}");
+                self.format(workers, document, seq, text, source, label);
+            }
             Request::EditDone { token, result } => self.edit_done(editor, token, &result),
             Request::DocumentColors {
                 document,
@@ -869,13 +913,18 @@ impl Lsp {
                 index,
             } => {
                 if let Some((key, index)) = part_of(self.action_parts.as_ref(), seq, index) {
-                    self.send(
+                    let shown = self
+                        .what
+                        .take()
+                        .map(|what| self.shown(format!("{}: {what}", key.name())));
+                    self.send_shown(
                         &key,
                         Command::ChooseAction {
                             document,
                             seq,
                             index,
                         },
+                        shown,
                     );
                 }
             }
@@ -913,6 +962,7 @@ impl Lsp {
         seq: u64,
         text: Rope,
         source: FormatSource,
+        label: String,
     ) where
         T: From<LspDone> + Send + 'static,
     {
@@ -924,6 +974,7 @@ impl Lsp {
             } => {
                 let whole = ranges.is_none();
                 self.ask_first(
+                    label,
                     document,
                     ServerFeature::Format,
                     |features| {
@@ -953,7 +1004,8 @@ impl Lsp {
             }
             FormatSource::External { command, args, dir } => {
                 let groups = self.groups.clone();
-                let started = workers.blocking(
+                let started = workers.blocking_held(
+                    self.loader.start(label),
                     move || {
                         let result = crate::format::external(
                             &command,
@@ -1023,7 +1075,8 @@ impl Lsp {
             .get(key)
             .is_some_and(|server| server.commands.contains(&command.command));
         if listed {
-            self.send(key, Command::Execute { document, command });
+            let shown = self.shown(format!("{}: code action", key.name()));
+            self.send_shown(key, Command::Execute { document, command }, Some(shown));
         } else {
             editor.set_message(format!("{} is not supported", command.command));
         }
@@ -1258,17 +1311,46 @@ impl Lsp {
                 },
             );
         }
+        let group = self
+            .what
+            .take()
+            .map(|what| (what, self.loader.group(activity::first)));
+        self.answered_route(route);
+        let parts: Vec<Option<Part>> = targets
+            .iter()
+            .map(|key| {
+                let (what, group) = group.as_ref()?;
+                Some(group.part(format!("{}: {what}", key.name())))
+            })
+            .collect();
+        if let Some((_, group)) = group {
+            self.asking.insert(route, group);
+        }
         let mut sent = false;
-        for key in &targets {
-            sent |= self.send(key, make(uri.clone()));
+        for (key, part) in targets.iter().zip(parts) {
+            sent |= self.send_shown(key, make(uri.clone()), part);
         }
         sent
     }
 
+    /// The newest request of `route` is answered or replaced: it shows no
+    /// more, whatever its servers still do.
+    fn answered_route(&mut self, route: Route) {
+        if let Some(group) = self.asking.remove(&route) {
+            group.end();
+        }
+    }
+
+    /// An activity of one part.
+    fn shown(&self, label: String) -> Part {
+        self.loader.group(activity::first).part(label)
+    }
+
     /// Sends the command `make` builds from the document's URI to the
-    /// first of its servers for `feature`.
+    /// first of its servers for `feature`, `label` shown until it answers.
     fn ask_first(
         &self,
+        label: String,
         document: DocumentId,
         feature: ServerFeature,
         has: impl Fn(&ServerFeatures) -> bool,
@@ -1280,7 +1362,7 @@ impl Lsp {
         let Some(uri) = self.documents.get(&document).map(|doc| doc.uri.clone()) else {
             return false;
         };
-        self.send(&key, make(uri))
+        self.send_shown(&key, make(uri), Some(self.shown(label)))
     }
 
     /// When the next waiting server is due to start again.
@@ -1407,8 +1489,9 @@ impl Lsp {
             .filter(|(_, server)| matches!(server.state, State::Waiting { until } if until <= now))
             .map(|(key, _)| key.clone())
             .collect();
+        let starting = self.loader.group(activity::starting);
         for key in due {
-            self.start(editor, workers, &key);
+            self.start(editor, workers, &key, &starting);
         }
         if let Some(wait) = self.renames.take_if(|wait| wait.deadline <= now) {
             for key in &wait.left {
@@ -1429,7 +1512,7 @@ impl Lsp {
         for server in self.servers.values_mut() {
             match &server.state {
                 State::Running { commands, .. } => {
-                    commands.try_send(Command::Shutdown).ok();
+                    commands.try_send(Command::Shutdown.into()).ok();
                 }
                 State::Waiting { .. } => server.state = State::Stopped,
                 State::Stopped => {}
@@ -1452,6 +1535,9 @@ impl Lsp {
         self.completion_parts = None;
         self.action_parts = None;
         self.forwards.clear();
+        for group in std::mem::take(&mut self.asking).into_values() {
+            group.end();
+        }
     }
 
     /// Whether a server's task still runs.
@@ -1517,8 +1603,9 @@ impl Lsp {
                 encoding: None,
             },
         );
+        let starting = self.loader.group(activity::starting);
         for (key, config) in configs {
-            self.serve(editor, workers, &key, config);
+            self.serve(editor, workers, &key, config, &starting);
         }
     }
 
@@ -1566,6 +1653,7 @@ impl Lsp {
         workers: &Workers<T>,
         key: &ServerKey,
         config: LanguageServer,
+        starting: &Group,
     ) where
         T: From<LspDone> + Send + 'static,
     {
@@ -1583,7 +1671,7 @@ impl Lsp {
                         told_missing: false,
                     },
                 );
-                self.start(editor, workers, key);
+                self.start(editor, workers, key, starting);
             }
             Some(State::Running {
                 ready: Some(ready), ..
@@ -1595,8 +1683,13 @@ impl Lsp {
         }
     }
 
-    fn start<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, key: &ServerKey)
-    where
+    fn start<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        key: &ServerKey,
+        starting: &Group,
+    ) where
         T: From<LspDone> + Send + 'static,
     {
         self.forget_documents(editor, key);
@@ -1616,6 +1709,7 @@ impl Lsp {
             commands: received,
             events: workers.spawner(),
             groups: self.groups.clone(),
+            starting: Some(starting.part(key.name())),
         };
         let (key, generation) = (key.clone(), server.generation);
         info!(
@@ -1636,9 +1730,10 @@ impl Lsp {
     where
         T: From<LspDone> + Send + 'static,
     {
+        let starting = self.loader.group(activity::starting);
         let commands: Vec<String> = keys
             .iter()
-            .filter_map(|key| self.start_again(editor, workers, key))
+            .filter_map(|key| self.start_again(editor, workers, key, &starting))
             .collect();
         if !commands.is_empty() {
             editor.set_message(format!("restarting {}", commands.join(", ")));
@@ -1652,18 +1747,19 @@ impl Lsp {
         editor: &mut Editor,
         workers: &Workers<T>,
         key: &ServerKey,
+        starting: &Group,
     ) -> Option<String>
     where
         T: From<LspDone> + Send + 'static,
     {
         let server = self.servers.get_mut(key)?;
         if let State::Running { commands, .. } = &server.state {
-            commands.try_send(Command::Shutdown).ok();
+            commands.try_send(Command::Shutdown.into()).ok();
         }
         server.crashes.clear();
         server.told_missing = false;
         let command = server.config.command.clone();
-        self.start(editor, workers, key);
+        self.start(editor, workers, key, starting);
         Some(command)
     }
 
@@ -1752,11 +1848,12 @@ impl Lsp {
             self.stop(editor, &key);
         }
         let mut restarted = Vec::new();
+        let starting = self.loader.group(activity::starting);
         for (key, config) in moved {
             if !self.servers.contains_key(&key) {
                 restarted.push(config.command.clone());
             }
-            self.serve(editor, workers, &key, config);
+            self.serve(editor, workers, &key, config, &starting);
         }
         for (id, path, language) in again {
             find_servers(workers, id, path, language);
@@ -1775,11 +1872,10 @@ impl Lsp {
                 && let Some(State::Running { commands, .. }) =
                     self.servers.get(&attached.key).map(|server| &server.state)
             {
-                commands
-                    .try_send(Command::Close {
-                        uri: doc.uri.clone(),
-                    })
-                    .ok();
+                let close = Command::Close {
+                    uri: doc.uri.clone(),
+                };
+                commands.try_send(close.into()).ok();
             }
             attached.open = false;
         }
@@ -1794,7 +1890,7 @@ impl Lsp {
             return;
         };
         if let State::Running { commands, .. } = &server.state {
-            commands.try_send(Command::Shutdown).ok();
+            commands.try_send(Command::Shutdown.into()).ok();
         }
         info!(
             "stopping {} for {}, no document uses it any more",
@@ -1902,7 +1998,7 @@ impl Lsp {
                 warn!("{command} failed to start: {reason}");
                 editor.set_message(format!("{command} failed to start: {reason}"));
                 if let State::Running { commands, .. } = &server.state {
-                    commands.try_send(Command::Shutdown).ok();
+                    commands.try_send(Command::Shutdown.into()).ok();
                 }
                 server.state = State::Stopped;
                 self.forget_documents(editor, key);
@@ -2167,6 +2263,7 @@ impl Lsp {
                 return;
             }
             if let Some(gather) = self.gathers.remove(&route) {
+                self.answered_route(route);
                 self.merge(editor, route, gather);
             }
             return;
@@ -2185,6 +2282,7 @@ impl Lsp {
         let Some(mut gather) = self.gathers.remove(&route) else {
             return;
         };
+        self.answered_route(route);
         if let Some((generation, answer)) = gather.answers[chosen].take() {
             let key = gather.servers.swap_remove(chosen);
             self.answered(editor, workers, &key, generation, answer);
@@ -2765,12 +2863,17 @@ impl Lsp {
     }
 
     fn send(&self, key: &ServerKey, command: Command) -> bool {
+        self.send_shown(key, command, None)
+    }
+
+    /// As `send`, `shown` ending with the answer.
+    fn send_shown(&self, key: &ServerKey, command: Command, shown: Option<Part>) -> bool {
         if let Some(Server {
             state: State::Running { commands, .. },
             ..
         }) = self.servers.get(key)
         {
-            return commands.try_send(command).is_ok();
+            return commands.try_send(Sent { command, shown }).is_ok();
         }
         false
     }
@@ -3420,6 +3523,8 @@ struct Waiting {
     text: Option<Rope>,
     /// A code action's command, for one being resolved.
     command: Option<protocol::Command>,
+    /// What shows until it is answered or replaced.
+    shown: Option<Arc<Part>>,
 }
 
 impl Waiting {
@@ -3430,6 +3535,7 @@ impl Waiting {
             document,
             text,
             command: None,
+            shown: None,
         }
     }
 }
@@ -3465,12 +3571,15 @@ struct Asked {
     colors: BTreeMap<DocumentId, RequestId>,
     /// Volar's requests run here: the Volar server and its request id.
     tsserver: BTreeMap<RequestId, (ServerKey, RawJson)>,
+    /// What shows for the command being carried out.
+    shown: Option<Arc<Part>>,
 }
 
 impl Asked {
     /// Remembers a new request of its kind, cancelling the one it
     /// replaces if still unanswered.
-    fn sent(&mut self, client: &mut Client, id: Option<RequestId>, waiting: Waiting) {
+    fn sent(&mut self, client: &mut Client, id: Option<RequestId>, mut waiting: Waiting) {
+        waiting.shown.clone_from(&self.shown);
         if let Some(slot) = waiting.kind.slot()
             && let Some(old) = self.latest[slot].take()
             && self.waiting.remove(&old).is_some()
@@ -3482,6 +3591,13 @@ impl Asked {
                 self.latest[slot] = Some(id);
             }
             self.waiting.insert(id, waiting);
+        }
+    }
+
+    /// Nothing asked so far shows any more: the server shuts down.
+    fn show_nothing(&mut self) {
+        for waiting in self.waiting.values_mut() {
+            waiting.shown = None;
         }
     }
 
@@ -3659,6 +3775,7 @@ impl Asked {
             document,
             text,
             command,
+            shown: _,
         } = waiting;
         if let Event::RequestFailed { message, .. } = &event {
             warn!(target: "glyph::lsp", "{name}: {message}");
@@ -4006,19 +4123,22 @@ struct Task<T> {
     key: ServerKey,
     generation: u64,
     config: LanguageServer,
-    commands: Receiver<Command>,
+    commands: Receiver<Sent>,
     events: Spawner<T>,
     groups: Groups,
+    /// Shown until the server is ready.
+    starting: Option<Part>,
 }
 
 enum Step {
     Body(Option<Vec<u8>>),
-    Command(Option<Command>),
+    Command(Option<Sent>),
 }
 
 impl<T: From<LspDone> + Send + 'static> Task<T> {
-    async fn run(self) -> T {
-        let ended = self.serve().await;
+    async fn run(mut self) -> T {
+        let starting = self.starting.take();
+        let ended = self.serve(starting).await;
         T::from(LspDone::Ended {
             key: self.key,
             generation: self.generation,
@@ -4042,7 +4162,7 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
         }));
     }
 
-    async fn serve(&self) -> Ended {
+    async fn serve(&self, starting: Option<Part>) -> Ended {
         let mut command = std::process::Command::new(&self.config.command);
         command
             .args(&self.config.args)
@@ -4080,7 +4200,7 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
             future::zip(reader, errors).await;
             future::pending::<Result<bool, String>>().await
         };
-        let talk = self.talk(stdin, received);
+        let talk = self.talk(stdin, received, starting);
         let result = talk.or(io).await;
         let exit = async { Some(child.status().await) };
         let status = exit
@@ -4109,6 +4229,7 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
         &self,
         mut stdin: smol::process::ChildStdin,
         bodies: Receiver<Vec<u8>>,
+        mut starting: Option<Part>,
     ) -> Result<bool, String> {
         let mut client = Client::new(Init {
             process_id: Some(std::process::id()),
@@ -4153,17 +4274,29 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
                     closed = true;
                     client.shutdown()
                 }
-                Step::Command(Some(Command::Shutdown)) => client.shutdown(),
-                Step::Command(Some(command)) => {
+                Step::Command(Some(Sent {
+                    command: Command::Shutdown,
+                    ..
+                })) => {
+                    drop(starting.take());
+                    asked.show_nothing();
+                    client.shutdown()
+                }
+                Step::Command(Some(Sent { command, shown })) => {
+                    asked.shown = shown.map(Arc::new);
                     if let Some(answer) = apply(&mut client, command, &mut asked) {
                         self.deliver_answer(answer);
                     }
+                    asked.shown = None;
                     Vec::new()
                 }
             };
             let encoding = core_encoding(client.encoding());
             for mut event in events {
                 exited |= event == Event::Exited;
+                if matches!(event, Event::Ready { .. } | Event::Failed(_)) {
+                    drop(starting.take());
+                }
                 if let Event::Diagnostics {
                     uri, items, raw, ..
                 } = &mut event

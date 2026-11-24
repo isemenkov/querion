@@ -136,7 +136,7 @@ fn switch_asks_with_the_modified_files_and_lists_the_other_refs() {
             modified: vec![PathBuf::from("/w/a.txt")],
         }]
     );
-    assert_eq!(editor.message(), Some("switching to dev…"));
+    assert_eq!(editor.message(), None, "the loader says it runs");
 }
 
 #[test]

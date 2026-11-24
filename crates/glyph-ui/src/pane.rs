@@ -479,6 +479,25 @@ impl Component for EditorPane {
 }
 
 impl EditorPane {
+    /// Pushes what a view waiting for the file of a restored session
+    /// says in place of its text, when it waits long enough.
+    fn waiting_line(self, editor: &Editor, frame: &Frame<'_>, lines: &mut Lines) -> bool {
+        if !editor.view_loading(self.view) {
+            return false;
+        }
+        let Some(name) = editor.waiting_name(self.view) else {
+            return false;
+        };
+        let says = format!("opening {name}…");
+        let span = ColorSpan {
+            bytes: 0..says.len(),
+            color: frame.theme.status_inactive_foreground,
+            face: Face::Regular,
+        };
+        lines.push_str_colored(0, &says, [span]);
+        true
+    }
+
     /// Pushes the text lines of `screen`, the view's rows.
     pub(crate) fn lines_in(
         self,
@@ -493,12 +512,12 @@ impl EditorPane {
         let Ok(view) = editor.view(self.view) else {
             return;
         };
+        if text.len_chars() == 0 && self.waiting_line(editor, frame, lines) {
+            return;
+        }
         let table = LineTable::new(text, screen.lines());
         if let Some(log) = crate::gutter::log_of(editor, self.view) {
-            for line in screen.lines() {
-                let Some(span) = table.get(line) else {
-                    continue;
-                };
+            for (line, span) in screen.lines().filter_map(|n| Some((n, table.get(n)?))) {
                 let content = table.content(span);
                 let colors = log_colors(content, log.info(line), frame);
                 lines.push_colored(line, content, colors);

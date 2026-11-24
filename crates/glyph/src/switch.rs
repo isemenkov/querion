@@ -51,6 +51,11 @@ impl Switch {
         self.epoch += 1;
     }
 
+    /// Whether a project picked waits to be switched to.
+    pub(crate) const fn waits(&self) -> bool {
+        self.wanted.is_some()
+    }
+
     /// A later pick replaces a waiting one.
     pub(crate) fn pick(&mut self, root: PathBuf) {
         self.wanted = Some(root);

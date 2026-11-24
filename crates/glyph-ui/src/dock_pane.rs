@@ -553,6 +553,7 @@ mod tests {
             options: crate::component::Options::default(),
             places: crate::component::Places::default(),
             logo: None,
+            spinner: 0,
         }
     }
 

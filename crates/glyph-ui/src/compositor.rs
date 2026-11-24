@@ -14,6 +14,8 @@ pub struct FrameInput {
     /// The window in logical pixels.
     pub size: (f32, f32),
     pub cursor_visible: bool,
+    /// The step of the spinners, below `SPINNER_STEPS`.
+    pub spinner: usize,
 }
 
 /// A stack of components; each frame every one gets its own layer, later
@@ -382,6 +384,7 @@ fn frame_for<'a>(
         options,
         places: Places::default(),
         logo,
+        spinner: input.spinner,
     }
 }
 

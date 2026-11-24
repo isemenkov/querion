@@ -84,7 +84,7 @@ fn each_command_asks_in_the_working_directory_and_pull_names_modified_files() {
     let mut editor = editor();
     let doc = open(&mut editor, "/w/a.txt", "a\n");
     run(&mut editor, "git_fetch").unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(editor.message(), Some("fetch…"));
+    assert_eq!(editor.message(), None, "the loader says it runs");
     let fetch = syncs(&mut editor);
     assert_eq!(fetch[0].1, SyncCommand::Fetch);
     assert_eq!(
@@ -113,16 +113,6 @@ fn each_command_asks_in_the_working_directory_and_pull_names_modified_files() {
     assert_eq!(push[0].1, SyncCommand::Push);
     assert_eq!(push[0].4, Vec::<PathBuf>::new());
     assert!(editor.git_syncing());
-}
-
-#[test]
-fn progress_shows_with_the_command_name() {
-    let mut editor = editor();
-    let job = started(&mut editor, "git_fetch");
-    editor.git_sync_progress(job, "receiving objects 45%");
-    assert_eq!(editor.message(), Some("fetch: receiving objects 45%"));
-    editor.git_sync_progress(job + 1, "other 1%");
-    assert_eq!(editor.message(), Some("fetch: receiving objects 45%"));
 }
 
 #[test]

@@ -146,7 +146,6 @@ impl Editor {
         let modified = self.modified_paths();
         self.requests
             .push(Request::GitSwitch { root, to, modified });
-        self.set_message(format!("switching to {name}…"));
     }
 
     /// `git_branch_create`: asks for the new branch's name.

@@ -1,5 +1,6 @@
 mod common;
 
+mod activity;
 mod breadcrumbs;
 mod code_blocks;
 mod colors;
