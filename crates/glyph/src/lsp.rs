@@ -517,7 +517,7 @@ pub(crate) type ServerRoots = BTreeMap<Vec<String>, PathBuf>;
 struct Roots {
     root: PathBuf,
     packages: BTreeMap<String, Option<Version>>,
-    server_roots: ServerRoots,
+    servers: ServerRoots,
 }
 
 /// One of a document's servers.
@@ -1046,7 +1046,7 @@ impl Lsp {
                 Roots {
                     root,
                     packages,
-                    server_roots,
+                    servers: server_roots,
                 },
             ),
             LspDone::Event {
@@ -1480,7 +1480,7 @@ impl Lsp {
         let Roots {
             root,
             packages,
-            server_roots,
+            servers: server_roots,
         } = roots;
         let wanted = editor
             .document(document)

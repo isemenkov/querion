@@ -128,7 +128,10 @@ fn snippet_tabstops_stay_solid() {
         ..item("foo", 3, None)
     };
     let mut case = menu(case, vec![snippet]).keys("tab");
-    assert_eq!(case.editor.snippet_marks(case.editor.focused()), [(4, 6), (8, 9)]);
+    assert_eq!(
+        case.editor.snippet_marks(case.editor.focused()),
+        [(4, 6), (8, 9)]
+    );
     let scene = case.scene(false);
     let marks: Vec<Rect> = scene.layers[1]
         .under

@@ -201,3 +201,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [170](plans/changes/170-dashed-diagnostic-underline.md) | Diagnostic underlines dashed per cell like the code block rule, severity color kept; snippet tabstops stay solid | done | 0.11.25 (untagged) |
 | [171](plans/changes/171-vetur-template-features.md) | Vetur's template service on for Vue 2 (hover, go to definition in `<template>`), interpolation errors off since Vuex helpers are all false errors (fix) | planned | next patch |
 | [172](plans/changes/172-server-roots.md) | `roots` per language server, same rule as the language's; built-in `vls` starts in a nested Vue app (`vue.config.js`, `jsconfig.json`, …) so its `@/` paths resolve | done | 0.11.26 (untagged) |
+| [173](plans/changes/173-ci-after-170.md) | `make ci` green after 170: scoped cast allows in the dashed underline code, two test asserts formatted (fix) | done | 0.11.27 (untagged) |

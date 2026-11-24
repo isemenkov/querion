@@ -720,6 +720,7 @@ fn underlines_follow_a_range_over_lines_and_a_lone_break() {
 }
 
 #[test]
+#[allow(clippy::cast_precision_loss)]
 fn diagnostic_underlines_are_dashed_per_cell() {
     let items = vec![
         diagnostic(16, 20, Severity::Error, "four cells"),
@@ -750,7 +751,10 @@ fn diagnostic_underlines_are_dashed_per_cell() {
     }
     let hints = under(theme.hint);
     assert_eq!(hints.len(), 1, "{hints:?}");
-    assert!(near(hints[0].x, text_x + 2.0 * cell + cell / 8.0), "{hints:?}");
+    assert!(
+        near(hints[0].x, text_x + 2.0 * cell + cell / 8.0),
+        "{hints:?}"
+    );
     assert!(near(hints[0].width, cell * 0.75), "{hints:?}");
 }
 

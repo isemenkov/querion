@@ -732,6 +732,7 @@ impl EditorPane {
 /// is drawn over and whether it is a preview.
 /// The pieces of an underline over `lo..hi`: the whole span solid, or
 /// dashes on the grid of `cell`-wide columns from x zero.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 fn strokes(stroke: Stroke, lo: f32, hi: f32, cell: f32) -> Vec<(f32, f32)> {
     if stroke == Stroke::Solid || cell <= 0.0 {
         return vec![(lo, hi)];
@@ -1646,6 +1647,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(clippy::cast_precision_loss)]
     fn dashes_sit_on_the_cell_grid_and_are_cut_to_the_range() {
         assert_eq!(strokes(Stroke::Solid, 3.0, 17.0, 8.0), [(3.0, 17.0)]);
         assert_eq!(
