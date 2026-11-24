@@ -193,7 +193,7 @@ stylusSupremacy = {}
 [language.language-server.initialization-options.config.vetur]
 useWorkspaceDependencies = false
 ignoreProjectWarning = true
-validation = { template = true, templateProps = true, interpolation = true, style = true, script = true }
+validation = { template = true, templateProps = true, interpolation = false, style = true, script = true }
 completion = { autoImport = true, tagCasing = "initial", scaffoldSnippetSources = {} }
 format = { enable = true, options = { tabSize = 2, useTabs = false }, defaultFormatter = {}, defaultFormatterOptions = {}, scriptInitialIndent = false, styleInitialIndent = false }
 languageFeatures = { codeActions = true, updateImportOnFileMove = true, semanticTokens = true }

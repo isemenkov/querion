@@ -918,6 +918,35 @@ mod tests {
             vue2("3.5.13"),
             ["vue-language-server", "typescript-language-server"]
         );
+        let vetur = servers
+            .first()
+            .and_then(|vls| vls.initialization_options.as_ref())
+            .and_then(|options| options.pointer("/config/vetur"));
+        let setting = |path: &str| vetur.and_then(|vetur| vetur.pointer(path)).cloned();
+        assert_eq!(
+            setting("/experimental/templateInterpolationService"),
+            Some(Value::Bool(true))
+        );
+        let validation: Vec<(&str, Option<Value>)> = [
+            "template",
+            "templateProps",
+            "interpolation",
+            "style",
+            "script",
+        ]
+        .into_iter()
+        .map(|name| (name, setting(&format!("/validation/{name}"))))
+        .collect();
+        assert_eq!(
+            validation,
+            [
+                ("template", Some(Value::Bool(true))),
+                ("templateProps", Some(Value::Bool(true))),
+                ("interpolation", Some(Value::Bool(false))),
+                ("style", Some(Value::Bool(true))),
+                ("script", Some(Value::Bool(true))),
+            ]
+        );
     }
 
     #[test]

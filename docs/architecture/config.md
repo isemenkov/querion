@@ -461,7 +461,11 @@ provideFormatter = false
   prefix on Arch), so `.vue` files share it too. A project whose
   installed `vue` is older than 2.7 gets Vetur's `vls` (npm `vls`), with
   the settings it needs at start, in the root of its own `roots` (a
-  nested Vue app keeps its `@/` paths); Volar 3 (`@vue/language-server`) gives
+  nested Vue app keeps its `@/` paths); its template service is on
+  (hover, go to definition in `<template>`) and its template expression
+  check off, since Vetur cannot type Vuex's helpers and reports each
+  computed or method of a component using them as missing (change
+  [171](../plans/changes/171-vetur-template-features.md)); Volar 3 (`@vue/language-server`) gives
   `any` and false errors for Vue 2.6 templates. Others get Volar, whose
   TypeScript work the TypeScript server does
   ([lsp.md](lsp.md#several-servers-per-document)): `npm i -g

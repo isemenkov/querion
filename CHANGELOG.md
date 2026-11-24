@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.28] - 2026-11-24 (untagged)
+
+### Fixed
+
+- Vue 2 files served by Vetur no longer show `Property 'x' does not
+  exist` errors in the template for computed properties and methods of
+  a component using Vuex's `mapGetters`, `mapState` or `mapActions`:
+  Vetur's template expression check is off. Template hover, go to
+  definition and the other checks stay.
+
 ## [0.11.27] - 2026-11-24 (untagged)
 
 ### Fixed
