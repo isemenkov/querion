@@ -720,6 +720,41 @@ fn underlines_follow_a_range_over_lines_and_a_lone_break() {
 }
 
 #[test]
+fn diagnostic_underlines_are_dashed_per_cell() {
+    let items = vec![
+        diagnostic(16, 20, Severity::Error, "four cells"),
+        diagnostic(2, 2, Severity::Hint, "empty"),
+    ];
+    let mut case = with_diagnostics(Case::served(CODE, "/w/main.rs"), items);
+    let scene = case.scene(false);
+    let theme = Theme::default();
+    let under = |color: Rgba| -> Vec<glyph_render::Rect> {
+        scene.layers[1]
+            .under
+            .iter()
+            .filter(|quad| quad.color == color)
+            .map(|quad| quad.rect)
+            .collect()
+    };
+    let cell = 8.4;
+    let text_x = 70.8;
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+    let errors = under(theme.error);
+    assert_eq!(errors.len(), 4, "{errors:?}");
+    for (k, rect) in errors.iter().enumerate() {
+        let left = text_x + (4 + k) as f32 * cell;
+        assert!(near(rect.x, left + cell / 8.0), "{k}: {rect:?}");
+        assert!(near(rect.width, cell * 0.75), "{k}: {rect:?}");
+        assert!(near(rect.height, 2.0), "{k}: {rect:?}");
+        assert!(near(rect.y, errors[0].y), "{k}: {rect:?}");
+    }
+    let hints = under(theme.hint);
+    assert_eq!(hints.len(), 1, "{hints:?}");
+    assert!(near(hints[0].x, text_x + 2.0 * cell + cell / 8.0), "{hints:?}");
+    assert!(near(hints[0].width, cell * 0.75), "{hints:?}");
+}
+
+#[test]
 fn diagnostics_without_a_server_still_show() {
     let items = vec![diagnostic(0, 2, Severity::Warning, "w")];
     let mut case = with_diagnostics(Case::new(CODE, Some("notes.txt")), items);

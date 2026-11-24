@@ -117,6 +117,33 @@ fn item(label: &str, kind: u32, detail: Option<&str>) -> CompletionItem {
 const CODE: &str = "fn main() {\n    body();\n}\n";
 
 #[test]
+fn snippet_tabstops_stay_solid() {
+    let mut case = at(served(CODE, common::SIZE), 0);
+    let mut experiments = glyph_config::Experiments::none(glyph_config::EXPERIMENTS);
+    assert!(experiments.set("snippets", true));
+    case.editor.set_experiments(experiments);
+    let snippet = CompletionItem {
+        insert_text: Some("foo(${1:ab}, ${2:c})$0".to_owned()),
+        snippet: true,
+        ..item("foo", 3, None)
+    };
+    let mut case = menu(case, vec![snippet]).keys("tab");
+    assert_eq!(case.editor.snippet_marks(case.editor.focused()), [(4, 6), (8, 9)]);
+    let scene = case.scene(false);
+    let marks: Vec<Rect> = scene.layers[1]
+        .under
+        .iter()
+        .filter(|quad| quad.color == Theme::default().snippet_tabstop)
+        .map(|quad| quad.rect)
+        .collect();
+    let cell = 8.4;
+    let widths: Vec<f32> = marks.iter().map(|rect| rect.width / cell).collect();
+    assert_eq!(marks.len(), 2, "{marks:?}");
+    assert!((widths[0] - 2.0).abs() < 1e-3, "{marks:?}");
+    assert!((widths[1] - 1.0).abs() < 1e-3, "{marks:?}");
+}
+
+#[test]
 fn hover_below_the_cursor_with_its_diagnostics() {
     let mut case = at(served(CODE, common::SIZE), 16);
     let doc = case.editor.focused_view().document();

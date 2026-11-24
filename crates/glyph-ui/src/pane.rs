@@ -22,6 +22,15 @@ use crate::lines::{Lines, Shaped};
 pub(crate) const TOP_PADDING: f32 = 4.0;
 const BAR_WIDTH: f32 = 2.0;
 const UNDERLINE: f32 = 2.0;
+
+/// How an underline is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stroke {
+    Solid,
+    /// One dash per cell of the text grid, three quarters of the cell
+    /// wide and centred in it, cut to the range.
+    Dashed,
+}
 /// Cells between a line's text and the diagnostic after it.
 const END_OF_LINE_GAP: f32 = 2.0;
 /// The fewest cells the diagnostic after a line is drawn in.
@@ -635,13 +644,14 @@ impl EditorPane {
         for item in document.diagnostics() {
             if item.start <= to && item.end >= from {
                 let color = frame.theme.severity(item.severity);
-                rows.underline((item.start, item.end), color, frame, &mut layer.under);
+                let range = (item.start, item.end);
+                rows.underline(range, Stroke::Dashed, color, frame, &mut layer.under);
             }
         }
         for (start, end) in editor.snippet_marks(self.view) {
             if start <= to && end >= from {
                 let color = frame.theme.snippet_tabstop;
-                rows.underline((start, end), color, frame, &mut layer.under);
+                rows.underline((start, end), Stroke::Solid, color, frame, &mut layer.under);
             }
         }
         rows.inlays(frame, &mut layer.shapes);
@@ -720,6 +730,23 @@ impl EditorPane {
 
 /// The labels of `marks` at the chars `from..=to`, each with the char it
 /// is drawn over and whether it is a preview.
+/// The pieces of an underline over `lo..hi`: the whole span solid, or
+/// dashes on the grid of `cell`-wide columns from x zero.
+fn strokes(stroke: Stroke, lo: f32, hi: f32, cell: f32) -> Vec<(f32, f32)> {
+    if stroke == Stroke::Solid || cell <= 0.0 {
+        return vec![(lo, hi)];
+    }
+    let (first, end) = ((lo / cell).floor() as i64, (hi / cell).ceil() as i64);
+    (first..end)
+        .filter_map(|k| {
+            let left = k as f32 * cell;
+            let a = (left + cell / 8.0).max(lo);
+            let b = (left + cell * 7.0 / 8.0).min(hi);
+            (b > a).then_some((a, b))
+        })
+        .collect()
+}
+
 fn shown_labels(marks: &[JumpMark], (from, to): (usize, usize)) -> Vec<(usize, char, bool)> {
     marks
         .iter()
@@ -1360,6 +1387,7 @@ impl<'a> Rows<'a> {
     fn underline(
         &self,
         (start, end): (usize, usize),
+        stroke: Stroke,
         color: Rgba,
         frame: &Frame<'_>,
         quads: &mut Vec<Quad>,
@@ -1381,8 +1409,11 @@ impl<'a> Rows<'a> {
                     continue;
                 };
                 let y = row.y + self.line_height - UNDERLINE;
-                let rect = Rect::new(self.origin.0 + x1.min(x2), y, (x2 - x1).abs(), UNDERLINE);
-                push_clipped(quads, rect, color, self.clip);
+                let (lo, hi) = (x1.min(x2), x1.max(x2));
+                for (a, b) in strokes(stroke, lo, hi, frame.cell_width) {
+                    let rect = Rect::new(self.origin.0 + a, y, b - a, UNDERLINE);
+                    push_clipped(quads, rect, color, self.clip);
+                }
             }
         }
     }
@@ -1613,6 +1644,29 @@ mod tests {
     use glyph_editor::{Block, BlockSource, Measure, Request};
 
     use super::*;
+
+    #[test]
+    fn dashes_sit_on_the_cell_grid_and_are_cut_to_the_range() {
+        assert_eq!(strokes(Stroke::Solid, 3.0, 17.0, 8.0), [(3.0, 17.0)]);
+        assert_eq!(
+            strokes(Stroke::Dashed, 8.0, 24.0, 8.0),
+            [(9.0, 15.0), (17.0, 23.0)]
+        );
+        assert_eq!(
+            strokes(Stroke::Dashed, 12.0, 18.0, 8.0),
+            [(12.0, 15.0), (17.0, 18.0)]
+        );
+        assert_eq!(strokes(Stroke::Dashed, 15.0, 17.0, 8.0), []);
+        assert_eq!(strokes(Stroke::Dashed, 0.0, 4.0, 0.0), [(0.0, 4.0)]);
+        let cell = 8.4;
+        let dashes = strokes(Stroke::Dashed, 0.0, 100.0 * cell, cell);
+        assert_eq!(dashes.len(), 100);
+        for (k, &(a, b)) in dashes.iter().enumerate() {
+            let left = k as f32 * cell;
+            assert!((a - left - cell / 8.0).abs() < 1e-3, "{k}: {a}");
+            assert!((b - a - cell * 0.75).abs() < 1e-3, "{k}: {b}");
+        }
+    }
 
     /// Rust nested four deep, every tenth line too long for one row,
     /// some lines ending in CR LF, over many rope chunks.

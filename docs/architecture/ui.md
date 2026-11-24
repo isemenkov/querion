@@ -164,9 +164,16 @@ area: the pane right of its gutter (the scrollbar lies over the text
 and takes no column).
 
 Diagnostics (change [034](../plans/changes/034-lsp-foundation.md)):
-each diagnostic in the visible lines draws a 2 px quad at the bottom
-of the line box under its text in the severity color, line by line;
-an empty one, or one covering only a line break, underlines one cell.
+each diagnostic in the visible lines draws a dashed 2 px line at the
+bottom of the line box under its text in the severity color, line by
+line; an empty one, or one covering only a line break, underlines one
+cell. Since change
+[170](../plans/changes/170-dashed-diagnostic-underline.md) the line is
+one dash per cell column of the text grid (from the row's x zero, not
+the range start), three quarters of a cell wide with an eighth free on
+each side like the code block rule, cut to the range where an inlay
+puts its edge off the grid. Snippet tabstops share the routine
+(`Rows::underline`, `Stroke::Solid`) and stay solid.
 Their signs are the gutter's ([gutter](#gutter)); until change 046 a
 one-cell sign column inside `EditorPane` showed them, only for a
 document with a language server or diagnostics.

@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.25] - 2026-11-24 (untagged)
+
+### Changed
+
+- Diagnostic underlines are dashed, one dash per character cell like
+  the rule beside the cursor's code block, in the severity color.
+  Snippet tabstops keep their solid line.
+
 ## [0.11.24] - 2026-11-24 (untagged)
 
 ### Fixed
