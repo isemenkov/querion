@@ -521,6 +521,28 @@ definitions that parsed.
   `(&self) -> u8`, `: Mode`, `: u8 = 1`. A pair's is its value's text
   for scalars. Impls, macros and TOML tables have none.
 
+## Imports and component tags
+
+Since change [174](../plans/changes/174-vue-component-definition.md),
+for go to definition on a Vue component
+([lsp.md](lsp.md#features)): `script(tree, text) -> Script { imports,
+components }` reads the top-level `import` statements (binding,
+imported name, `default` or `* as`, specifier, byte ranges) and the
+`components: { … }` entries of `export default { … }` or of its call
+(`defineComponent({ … })`, `Vue.extend({ … })`) of a JavaScript or
+TypeScript tree, or of the layers injected into a Vue tree's
+`<script>` blocks (not its template expressions); `exports` gives a
+module's re-exports (`export { a as b } from`, `export * from`,
+`export * as n from`) and the names it declares itself (`export
+const`, `function`, `class`, …, `export { local }`, `export default`)
+with their bytes; `component_tag_at` the name of a start, self-closing
+or end tag in a Vue template, not an HTML or SVG element or one of
+Vue's own. They walk the program's top-level statements rather than
+run a query: the statements are only there, and JavaScript's grammar
+gives `export { default as N }` no `name` field where TypeScript's
+does. Tests on `tests/fixtures/vue/components.vue` and
+`tests/fixtures/javascript/barrel.js`.
+
 ## Code blocks
 
 Since change [132](../plans/changes/132-code-blocks.md), the boxes a

@@ -13,6 +13,8 @@ pub(crate) const TSX: &str = include_str!("../tests/fixtures/tsx/sample.tsx");
 pub(crate) const TYPESCRIPT: &str = include_str!("../tests/fixtures/typescript/sample.ts");
 pub(crate) const VUE_OPTIONS: &str = include_str!("../tests/fixtures/vue/options.vue");
 pub(crate) const VUE_SETUP: &str = include_str!("../tests/fixtures/vue/setup.vue");
+pub(crate) const VUE_COMPONENTS: &str = include_str!("../tests/fixtures/vue/components.vue");
+pub(crate) const BARREL: &str = include_str!("../tests/fixtures/javascript/barrel.js");
 
 /// The fixture of each grammar that has one.
 pub(crate) const SAMPLES: [(Grammar, &str); 13] = [

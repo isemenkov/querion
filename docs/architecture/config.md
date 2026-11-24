@@ -465,7 +465,12 @@ provideFormatter = false
   (hover, go to definition in `<template>`) and its template expression
   check off, since Vetur cannot type Vuex's helpers and reports each
   computed or method of a component using them as missing (change
-  [171](../plans/changes/171-vetur-template-features.md)); Volar 3 (`@vue/language-server`) gives
+  [171](../plans/changes/171-vetur-template-features.md)); go to
+  definition on a component tag, its `components:` name, its import or
+  its path, which Vetur answers with its virtual file or the import
+  line, reaches the component's file through Glyph's own lookup
+  (change [174](../plans/changes/174-vue-component-definition.md),
+  [lsp.md](lsp.md#features)); Volar 3 (`@vue/language-server`) gives
   `any` and false errors for Vue 2.6 templates. Others get Volar, whose
   TypeScript work the TypeScript server does
   ([lsp.md](lsp.md#several-servers-per-document)): `npm i -g

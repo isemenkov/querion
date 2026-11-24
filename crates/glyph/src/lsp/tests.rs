@@ -2281,3 +2281,185 @@ fn a_server_with_markers_starts_in_the_nested_app_and_moves_on_reload() {
         ]
     );
 }
+
+#[test]
+fn places_in_missing_files_are_dropped() {
+    let rest = r#"
+dir=$(dirname "$0")
+while recv; do
+  id_of
+  a=$(cat "$dir/uri_a")
+  case "$body" in
+    *'"textDocument/definition"'*) answer '[{"uri":"file:///nonexistent/x.ts","range":{"start":{"line":3,"character":0},"end":{"line":3,"character":1}}}]' ;;
+    *'"textDocument/references"'*) answer '[{"uri":"file:///nonexistent/x.ts","range":{"start":{"line":3,"character":0},"end":{"line":3,"character":1}}},{"uri":"'"$a"'","range":{"start":{"line":1,"character":0},"end":{"line":1,"character":1}}}]' ;;
+  esac
+done
+"#;
+    let mut fixture = Fixture::navigating("lsp-goto-missing", rest);
+    fixture.tell("uri_a", "a.rs");
+    let doc = fixture.open("a.rs", "fn b() {}\nb();\n");
+    fixture.until("the server", |f| f.navigable(doc));
+    fixture.at(10);
+    fixture.run("goto_definition");
+    fixture.until("the message", |f| f.editor.message().is_some());
+    assert_eq!(fixture.editor.message(), Some("no definition found"));
+    fixture.run("goto_references");
+    fixture.until("the picker", |f| f.editor.picker().is_some());
+    assert_eq!(fixture.picker_labels(), ["a.rs:2:1  b();"]);
+}
+
+const BALANCE: &str = "<template>
+  <div>
+    <UserBalance />
+    <Divider />
+  </div>
+</template>
+
+<script>
+import UserBalance from '../user-balance';
+import { Divider } from '@/shared/ui/divider';
+
+export default {
+  components: { UserBalance, Divider },
+};
+</script>
+";
+
+/// A Vue project laid out like the probed Vue 2 one, its `vue` language
+/// served by a stand-in that answers every definition with the reply in
+/// the file `reply`, `"result":…` or `"error":…`, the document's URI
+/// written for `$doc`.
+fn vue_fixture(name: &str, reply: &str) -> Fixture {
+    let dir = TestDir::new(name);
+    let root = dir.path();
+    let rest = r#"
+dir=$(dirname "$0")
+while recv; do
+  id_of
+  case "$body" in
+    *'"textDocument/definition"'*)
+      doc=$(cat "$dir/uri_doc")
+      reply=$(sed "s|\$doc|$doc|g" "$dir/reply")
+      send '{"jsonrpc":"2.0","id":'"$id"','"$reply"'}' ;;
+  esac
+done
+"#;
+    let script = script_server(root, "vls.sh", NAVIGATING, rest);
+    let write = |name: &str, text: &str| {
+        let path = root.join(name);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        }
+        fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
+    };
+    write("package.json", "{}\n");
+    write(
+        "jsconfig.json",
+        "{\n  // aliases\n  \"compilerOptions\": { \"paths\": { \"@/*\": [\"src/*\"] } }\n}\n",
+    );
+    write("src/features/ui/user-balance/index.vue", "<template />\n");
+    write(
+        "src/shared/ui/divider/index.js",
+        "export { default as Divider } from './divider';\n",
+    );
+    write("src/shared/ui/divider/divider/index.vue", "<template />\n");
+    write("src/other.js", "export const other = 1;\n");
+    write("reply", reply);
+    let starts = root.join("starts").display().to_string();
+    let source = format!(
+        "[[language]]\nname = \"vue\"\ngrammar = \"vue\"\nfile-types = [\"vue\"]\nroots = [\"package.json\"]\n[language.language-server]\ncommand = {script:?}\nargs = [{starts:?}]\n"
+    );
+    let user = Languages::parse(&source, Path::new("languages.toml"), &["vue"])
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let mut fixture = Fixture::with_command(dir, &script);
+    fixture
+        .editor
+        .set_languages(Languages::builtin().merged(&user));
+    fixture.tell("uri_doc", "src/features/ui/balance/index.vue");
+    fixture
+}
+
+/// The file go to definition lands in, asked at the `nth` `needle` of
+/// `BALANCE` with the server replying `reply`.
+fn vue_definition(name: &str, reply: &str, needle: &str, nth: usize) -> PathBuf {
+    let mut fixture = vue_fixture(name, reply);
+    let doc = fixture.open("src/features/ui/balance/index.vue", BALANCE);
+    fixture.until("the server", |f| f.navigable(doc));
+    let at = BALANCE
+        .match_indices(needle)
+        .nth(nth)
+        .map_or_else(|| panic!("no {needle:?}"), |(at, _)| at + 1);
+    fixture.at(at);
+    fixture.run("goto_definition");
+    fixture.until("the jump", |f| {
+        f.editor.focused_view().document() != doc || f.editor.message().is_some()
+    });
+    assert_eq!(fixture.editor.message(), None);
+    let landed = fixture.editor.focused_view().document();
+    let path = fixture
+        .editor
+        .document(landed)
+        .ok()
+        .and_then(|d| d.path().map(Path::to_path_buf))
+        .unwrap_or_default();
+    path.strip_prefix(fixture.dir.path())
+        .map(Path::to_path_buf)
+        .unwrap_or(path)
+}
+
+#[test]
+fn a_vue_tag_answered_with_a_virtual_file_reaches_its_component() {
+    let reply = r#""result":[{"uri":"file:///vue-temp/vue-editor-bridge.ts","range":{"start":{"line":10,"character":0},"end":{"line":10,"character":5}}}]"#;
+    assert_eq!(
+        vue_definition("lsp-vue-tag", reply, "UserBalance", 0),
+        Path::new("src/features/ui/user-balance/index.vue")
+    );
+}
+
+#[test]
+fn a_vue_name_answered_with_its_import_reaches_the_component_through_a_barrel() {
+    let reply = r#""result":[{"uri":"$doc","range":{"start":{"line":9,"character":9},"end":{"line":9,"character":16}}}]"#;
+    assert_eq!(
+        vue_definition("lsp-vue-binding", reply, "Divider", 2),
+        Path::new("src/shared/ui/divider/divider/index.vue")
+    );
+}
+
+#[test]
+fn a_vue_import_path_the_server_fails_on_reaches_its_folder() {
+    let reply = r#""error":{"code":-32603,"message":"Cannot read properties of undefined"}"#;
+    assert_eq!(
+        vue_definition("lsp-vue-path", reply, "../user-balance", 0),
+        Path::new("src/features/ui/user-balance/index.vue")
+    );
+}
+
+#[test]
+fn a_vue_definition_the_server_answers_elsewhere_is_kept() {
+    let reply = r#""result":[{"uri":"$other","range":{"start":{"line":0,"character":13},"end":{"line":0,"character":18}}}]"#;
+    let mut fixture = vue_fixture("lsp-vue-kept", "");
+    let other = fixture.uri("src/other.js");
+    fs::write(
+        fixture.dir.path().join("reply"),
+        reply.replace("$other", &other),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let doc = fixture.open("src/features/ui/balance/index.vue", BALANCE);
+    fixture.until("the server", |f| f.navigable(doc));
+    fixture.at(BALANCE.find("UserBalance").unwrap_or_default() + 1);
+    fixture.run("goto_definition");
+    fixture.until("the jump", |f| f.editor.focused_view().document() != doc);
+    let landed = fixture.editor.focused_view().document();
+    assert_eq!(
+        fixture
+            .editor
+            .document(landed)
+            .ok()
+            .and_then(|d| d.path().map(Path::to_path_buf)),
+        Some(fixture.dir.path().join("src/other.js"))
+    );
+    assert_eq!(
+        fixture.editor.focused_view().selection().primary().from(),
+        13
+    );
+}

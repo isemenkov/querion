@@ -505,6 +505,29 @@ Pull diagnostics, progress, `relatedInformation`, diagnostic tags,
 completion `commitCharacters`, item `command`s and `insertTextMode`
 are not read yet.
 
+Since change [174](../plans/changes/174-vue-component-definition.md),
+a go-to, references or workspace symbol place in a file that is
+neither open nor on disk is dropped, for every server (Vetur's
+`/vue-temp/vue-editor-bridge.ts`); a file that exists but cannot be
+read keeps its place by line. In a document whose grammar is `vue`,
+a definition the server answers with nothing, an error or only the
+document's own import bindings is looked up by Glyph on the workers
+(`lsp/component.rs`): the cursor's component tag in `<template>`
+(through the `components:` keys, else an import binding, names alike
+in PascalCase, camelCase and kebab-case), import binding or import
+path (followed as a default import), or the import those bindings
+belong to. `module_path.rs` resolves the specifier (relative, or the
+`compilerOptions.paths` of the nearest `tsconfig.json` /
+`jsconfig.json` up to the root, comments and trailing commas allowed,
+against `baseUrl`; then `.vue`, `.js`, `.ts`, `.jsx`, `.tsx`, `.mjs`
+and `index` with each) and follows the name through re-exports (at
+most 8 files, each once) to its declaration, a `.vue` file's top or
+the top of the last file. A found file replaces the answer; nothing
+found leaves it. Package specifiers, `extends`, global components and
+`.js` / `.ts` documents are not handled. The Go-to request's
+document, kind and position are kept (`goto_ask`) for this; other
+answers are unchanged.
+
 ## Tests
 
 `glyph-lsp` against scripted JSON in-process (framing at every split,
@@ -531,4 +554,9 @@ shutdown; a second one hovers a function (markdown with a highlighted
 ` ```rust ` fence) and completes `len` on a `String`; a third (change 051)
 goes to a definition in another file of the crate, renames it in both
 files and formats one through rustfmt (in every `make ci` since change
-[036](../plans/changes/036-run-the-rust-analyzer-test.md)).
+[036](../plans/changes/036-run-the-rust-analyzer-test.md)). Since
+change 174 scripts answer places in missing files (dropped, with `no
+definition found`), and a Vetur stand-in answers a component tag with
+its virtual file, a `components:` name with its import binding, an
+import path with an error (each landing on the component's file, one
+through a barrel) and a real place elsewhere (kept).

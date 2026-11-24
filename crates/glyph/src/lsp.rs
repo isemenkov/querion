@@ -43,6 +43,7 @@ use smol::future::{self, FutureExt};
 use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use crate::workers::{Spawner, Workers};
+use component::VueAsk;
 
 /// Restart delays after the first, second, … crash.
 const BACKOFF: [Duration; 5] = [
@@ -453,7 +454,7 @@ pub(crate) enum LspDone {
     /// The locations of a go-to answer, files read where needed.
     Located {
         seq: u64,
-        locations: Vec<NavLocation>,
+        result: Result<Vec<NavLocation>, String>,
     },
     /// The workspace symbols of an answer, files read where needed.
     SymbolsLocated {
@@ -622,6 +623,9 @@ pub(crate) struct Lsp {
     /// The servers of the last code action list, for choosing one.
     action_parts: Option<(u64, Parts)>,
     forwards: Vec<Forward>,
+    /// The last go-to or references request: its seq, document, kind
+    /// and position.
+    goto_ask: Option<(u64, DocumentId, GotoKind, LineCol)>,
 }
 
 impl Lsp {
@@ -888,6 +892,7 @@ impl Lsp {
             GotoKind::Implementation => (ServerFeature::GotoImplementation, |f| f.implementation),
             GotoKind::References => (ServerFeature::References, |f| f.references),
         };
+        self.goto_ask = Some((seq, document, kind, position));
         self.route(Route::Navigate, document, seq, feature, has, |uri| {
             Command::Goto {
                 document,
@@ -1077,8 +1082,8 @@ impl Lsp {
                     self.drop_server(editor, workers, &key);
                 }
             }
-            LspDone::Located { seq, locations } => {
-                editor.goto_result(seq, Ok(locations));
+            LspDone::Located { seq, result } => {
+                editor.goto_result(seq, result);
             }
             LspDone::SymbolsLocated { seq, rows } => {
                 editor.workspace_symbols_result(seq, Ok(rows));
@@ -2028,12 +2033,7 @@ impl Lsp {
         T: From<LspDone> + Send + 'static,
     {
         match answer {
-            Answer::Locations { seq, result } => match result {
-                Ok(locations) => self.locate(editor, workers, key, seq, locations),
-                Err(message) => {
-                    editor.goto_result(seq, Err(message));
-                }
-            },
+            Answer::Locations { seq, result } => self.locate(editor, workers, key, seq, result),
             Answer::DocumentSymbols { seq, result } => {
                 editor.document_symbols_result(seq, result);
             }
@@ -2249,14 +2249,17 @@ impl Lsp {
     }
 
     /// Go-to locations in chars: open documents converted against their
-    /// text now, closed files read on the workers, each once.
+    /// text now, closed files read on the workers, each once, places in
+    /// files that do not exist dropped. A definition asked in a Vue
+    /// document that the server could not answer is looked up by
+    /// `component::definition` on the workers.
     fn locate<T>(
         &self,
         editor: &mut Editor,
         workers: &Workers<T>,
         key: &ServerKey,
         seq: u64,
-        locations: Vec<protocol::Location>,
+        result: Result<Vec<protocol::Location>, String>,
     ) where
         T: From<LspDone> + Send + 'static,
     {
@@ -2268,6 +2271,11 @@ impl Lsp {
             return;
         };
         let encoding = *encoding;
+        let vue = self.vue_ask(editor, seq, encoding);
+        let (locations, failed) = match result {
+            Ok(locations) => (locations, None),
+            Err(message) => (Vec::new(), Some(message)),
+        };
         let mut found: Vec<Option<NavLocation>> = Vec::new();
         let mut closed: Vec<(usize, PathBuf, glyph_lsp::Range)> = Vec::new();
         for location in locations {
@@ -2289,28 +2297,67 @@ impl Lsp {
                 found.push(None);
             }
         }
-        if closed.is_empty() {
-            editor.goto_result(seq, Ok(found.into_iter().flatten().collect()));
+        let answer = move |found, closed| {
+            let places = read_locations(found, closed, encoding);
+            failed.map_or(Ok(places), Err)
+        };
+        if closed.is_empty() && vue.is_none() {
+            editor.goto_result(seq, answer(found, closed));
             return;
         }
         let started = workers.blocking(
             move || {
-                T::from(LspDone::Located {
-                    seq,
-                    locations: read_locations(found, closed, encoding),
-                })
+                let result = answer(found, closed);
+                let result = match vue.and_then(|ask| component::definition(&ask, &result)) {
+                    Some(location) => Ok(vec![location]),
+                    None => result,
+                };
+                T::from(LspDone::Located { seq, result })
             },
             move |message| {
                 warn!("cannot read the locations: {message}");
                 T::from(LspDone::Located {
                     seq,
-                    locations: Vec::new(),
+                    result: Ok(Vec::new()),
                 })
             },
         );
         if let Err(message) = started {
             editor.goto_result(seq, Err(message));
         }
+    }
+
+    /// What a definition asked in a Vue document needs to be looked up
+    /// when its server cannot answer it.
+    fn vue_ask(&self, editor: &Editor, seq: u64, encoding: Encoding) -> Option<VueAsk> {
+        let (asked, document, kind, position) = self.goto_ask?;
+        if asked != seq || kind != GotoKind::Definition {
+            return None;
+        }
+        let doc = self.documents.get(&document)?;
+        let language = editor.document(document).ok()?.language()?;
+        let grammar = editor
+            .languages()
+            .iter()
+            .find(|entry| entry.name == language)?
+            .grammar
+            .as_str();
+        if glyph_syntax::Grammar::from_name(grammar) != Some(glyph_syntax::Grammar::Vue) {
+            return None;
+        }
+        let text = editor.document(document).ok()?.text().clone();
+        let cursor = clamped_char(
+            text.slice(..),
+            position.line,
+            position.col,
+            doc.encoding.unwrap_or(encoding),
+        );
+        Some(VueAsk {
+            path: doc.path.clone(),
+            text,
+            cursor,
+            root: doc.root.clone(),
+        })
     }
 
     /// Workspace symbols at their places in chars: open documents
@@ -3095,8 +3142,9 @@ fn nav_location(
 }
 
 /// `found` with the `closed` places filled from their files, each read
-/// once; a file that cannot be read, or is too large for whole-file
-/// features, gives its places by line alone.
+/// once; a file that does not exist drops its places, one that cannot
+/// be read or is too large for whole-file features gives them by line
+/// alone.
 fn read_locations(
     found: Vec<Option<NavLocation>>,
     closed: Vec<(usize, PathBuf, glyph_lsp::Range)>,
@@ -3114,17 +3162,20 @@ fn read_places(
     closed: Vec<(usize, PathBuf, glyph_lsp::Range)>,
     encoding: Encoding,
 ) -> Vec<Option<NavLocation>> {
-    let mut read: BTreeMap<PathBuf, Option<Rope>> = BTreeMap::new();
+    let mut read: BTreeMap<PathBuf, Option<Option<Rope>>> = BTreeMap::new();
     for (at, path, range) in closed {
         let text = read
             .entry(path.clone())
-            .or_insert_with(|| {
-                crate::file::read(&path)
-                    .ok()
-                    .map(|loaded| loaded.file.text)
-                    .filter(|text| text.len_bytes() <= WHOLE_FILE_LIMIT)
-            })
-            .as_ref();
+            .or_insert_with(|| match crate::file::read(&path) {
+                Ok(loaded) => {
+                    Some(Some(loaded.file.text).filter(|text| text.len_bytes() <= WHOLE_FILE_LIMIT))
+                }
+                Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+                Err(_) => Some(None),
+            });
+        let Some(text) = text.as_ref() else {
+            continue;
+        };
         if let Some(slot) = found.get_mut(at) {
             *slot = Some(match text {
                 Some(text) => nav_location(path, None, text, range, encoding),
@@ -4577,5 +4628,6 @@ fn file_rename(from: &Path, to: &Path) -> Option<protocol::FileRename> {
     })
 }
 
+mod component;
 #[cfg(test)]
 mod tests;

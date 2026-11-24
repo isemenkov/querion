@@ -25,6 +25,7 @@ mod list_dir;
 mod log_file;
 mod logo;
 mod lsp;
+mod module_path;
 mod mouse;
 mod package;
 mod parse;

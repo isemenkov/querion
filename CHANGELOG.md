@@ -4,6 +4,20 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.29] - 2026-11-24 (untagged)
+
+### Fixed
+
+- Go to definition on a Vue component tag such as `<UserAccountBalance`,
+  its name in `components:`, its import or its import path reaches the
+  component's file when the server cannot: Vetur in Vue 2, and the
+  TypeScript server while a Vue 3 project loads. Paths relative to the
+  file and `@/`-style aliases of `jsconfig.json` or `tsconfig.json` are
+  followed, through folders with an `index` file and barrel files.
+- Go to definition, references and workspace symbols no longer jump to
+  or list places in files that do not exist; with nothing left the
+  editor says `no definition found` (or the kind's message).
+
 ## [0.11.28] - 2026-11-24 (untagged)
 
 ### Fixed
