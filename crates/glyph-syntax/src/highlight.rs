@@ -56,7 +56,7 @@ pub fn highlights(syntax: &Syntax, text: &Rope, bytes: Range<usize>) -> Vec<Span
     let mut painted: Vec<Option<Highlight>> = vec![None; bytes.len()];
     let mut captures: Vec<(Range<usize>, usize, u32)> = Vec::new();
     let mut cursor = QueryCursor::new();
-    for layer in tree.all() {
+    for layer in tree.over(&bytes) {
         let Ok(query) = layer.grammar.highlight_query() else {
             continue;
         };

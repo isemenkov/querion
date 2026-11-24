@@ -18,6 +18,7 @@ mod highlight;
 mod imports;
 mod indent;
 mod inject;
+mod layers;
 mod object;
 mod parse;
 mod symbol;

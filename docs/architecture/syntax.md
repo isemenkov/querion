@@ -260,10 +260,30 @@ language inside another parses as a layer of its own.
   `markdown_inline` layer reparses without its old tree
   (`Grammar::reparses_from_old`): from one, the inline scanner may
   pair emphasis delimiters otherwise than a fresh parse (`*b***b*`),
-  which the proptest below found; a layer is one paragraph. `Tree::edit` moves
-  every layer that does not lie wholly before the edit, and records
-  the bytes each edit wrote; a copy of the tree shares the layers it
-  did not edit (`Arc` per layer).
+  which the proptest below found; a layer is one paragraph. `Tree::edit` records
+  the bytes each edit wrote and moves the layers lazily (change
+  [175](../plans/changes/175-lazy-layer-moves.md), `layers.rs`): at
+  once only those the edit reaches (one starting before the edit's end
+  whose ranges or tree reach its start), which may change shape; the
+  rest it logs, those wholly before the edit staying and those wholly
+  after only shifting. A layer is brought up the first time a reader
+  asks for it, by replaying the log's edits on a copy in order, each
+  where `Layer::moves` says so, exactly as an eager edit would have,
+  from the latest copy of it at hand (the parse's, the one an edit
+  moved, or one a reader brought up before the last edit); the copy
+  lives in a per-slot `OnceLock` of the tree's current edit, shared by
+  its copies. Readers find their layers by bytes without bringing the
+  others up: an index of the parse's layers by first byte with a max
+  tree of their last bytes answers in the parse's bytes, the bounds
+  mapped back through the log (the least old byte the edits take to
+  the bound or past it, exact for layers no edit reached), and the
+  few moved layers carry their bounds; highlights, `at`, `inside`,
+  text objects, expand and shrink, indentation and imports go through
+  it. `all` brings every layer up, for the worker's readers (symbols,
+  `changed_bytes`, the next parse's reuse of old layers). A proptest
+  checks random batches of edits with lookups between them against
+  layers moved eagerly: every layer's ranges, span, tree and points,
+  and the layers `at`, `inside` and the highlights find.
 - With an old tree, the injections query runs only over the bytes
   that may differ: the host's changed ranges against its old tree and
   the edited bytes with one byte either side, grown by the ranges of
@@ -705,8 +725,9 @@ ranges and 2 965 CSS and JavaScript layers.
 |---|---|---|
 | First parse | 544 ms (1.8 MB/s) | 1.28 s (0.78 MB/s) |
 | Re-parse after one typed char (in PHP code / in a script) | 22.5 ms | 142 ms |
-| `Syntax::edit` of that char, tree shared with a parse job | 2.9 µs | 1.96 ms |
+| `Syntax::edit` of that char, tree shared with a parse job | 2.9 µs | 1.96 ms; 0.25–0.31 ms lazily (change 175) |
 | Highlight query, 200 visible lines | 0.98 ms | 1.74 ms |
+| The char, then the highlights of the 200 lines around it (change 175; 1.0 ms and 3.7 ms with eager moves in the same run) | 0.90 ms | 1.73 ms |
 
 - Nearly all of the 142 ms is tree-sitter-php's own reparse of the
   document tree: a bare parser took 153 ms for it in a separate run,
@@ -716,10 +737,14 @@ ranges and 2 965 CSS and JavaScript layers.
   `changed_bytes`), the HTML layer's reparse (3 ms) and the query of
   the changed bytes; querying the whole tree and reparsing every layer
   had cost 470 ms. `changed_bytes` then takes 4 ms.
-- `Syntax::edit` moves every layer after the edit, about 1 µs each
+- `Syntax::edit` moved every layer after the edit, about 1 µs each
   (Tree-sitter's edit and a copy of a layer a parse job still holds):
-  2 ms per key only with thousands of injections after the cursor,
-  microseconds for a page with a few.
+  2 ms per key with thousands of injections after the cursor. Since
+  change 175 it moves the layers the edit reaches alone; what is left
+  is the combined HTML layer, which every edit reaches: Tree-sitter's
+  copy and edit of its tree (0.14 ms, it copies and moves its
+  included ranges too), the copy of Glyph's ranges and the move of
+  those from the edit on (0.11 ms).
 
 Markdown (change [123](../plans/changes/123-markdown.md),
 `--bench syntax -- markdown`): `CHANGELOG.md` with a piece of fenced
@@ -731,17 +756,21 @@ into a list item in the middle.
 |---|---|
 | First parse | 2.19 s (0.49 MB/s) |
 | Re-parse after one typed char | 35 ms |
-| `Syntax::edit` of that char, tree shared with a parse job | 20 ms |
+| `Syntax::edit` of that char, tree shared with a parse job | 20 ms; 4.8–6 µs lazily (change 175, 8.4 ms eager in the same run) |
 | Highlight query, 200 visible lines | 1.8 ms |
+| The char, then the highlights of the 200 lines around it (change 175) | 1.48 ms (11.3 ms eager) |
 
 - The block grammar alone parses 1 MB in about 0.65 s and the inline
   one about as fast, so the first parse is mostly the two grammars;
   finding the injections took 0.4 s of it until a content node's
   pattern was looked up by node id instead of a scan (0.15 s).
-- `Syntax::edit` moves the thousands of layers after the edit, about
+- `Syntax::edit` moved the thousands of layers after the edit, about
   2 µs each: 20 ms per key at 1 MB, 0.75 ms in `CHANGELOG.md` itself
-  (82 KB). Moving layers lazily is change 121's deferral, now with a
-  case that needs it.
+  (82 KB). Since change
+  [175](../plans/changes/175-lazy-layer-moves.md) it moves the list
+  item's layer alone, and the key's frame brings up the layers it
+  shows: the edit and the highlights take what the highlights alone
+  took (1.48 ms against 1.48 ms in that run).
 
 Picker preview (change
 [087](../plans/changes/087-preview-parse-cap-research.md),
@@ -772,7 +801,7 @@ after the parse, nearly all of it the query cursor's walk of the tree
   table.
 - User grammars: change 032's deferral table. Underline and
   strikethrough per highlight name: change 149's deferral table.
-- Code blocks of injected layers, layers moved lazily by an edit,
+- Code blocks of injected layers,
   tree-sitter-php's slow reparse of HTML-heavy files, JSDoc, regex,
   SQL and template injections: change 121's deferral table. Less,
   Stylus, indented Sass and Pug in `.vue` files: change 122's deferral

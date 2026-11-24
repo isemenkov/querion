@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.31] - 2026-11-24 (untagged)
+
+### Changed
+
+- Typing in files with many injected parts (long Markdown files, PHP
+  and HTML templates with many scripts and styles) is faster: an edit
+  moves only the embedded code around it at once, the rest when it
+  is next shown or read.
+
 ## [0.11.30] - 2026-11-24 (untagged)
 
 ### Added

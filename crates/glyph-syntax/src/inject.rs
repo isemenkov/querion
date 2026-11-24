@@ -102,12 +102,20 @@ impl Layer {
         self.tree.edit(edit);
         shift(&mut self.span, edit);
         let count = self.ranges.len();
-        for range in &mut self.ranges {
-            edit_range(range, edit);
+        let from = self
+            .ranges
+            .partition_point(|range| range.end_byte < edit.start_byte);
+        let mut kept = from;
+        for at in from..count {
+            let mut range = self.ranges[at];
+            edit_range(&mut range, edit);
+            if range.start_byte < range.end_byte && range.end_byte < GONE {
+                self.ranges[kept] = range;
+                kept += 1;
+            }
         }
-        self.ranges
-            .retain(|range| range.start_byte < range.end_byte && range.end_byte < GONE);
-        self.emptied |= self.ranges.len() < count;
+        self.ranges.truncate(kept);
+        self.emptied |= kept < count;
     }
 
     /// The bytes from its first range's start to its last one's end.
@@ -1441,6 +1449,228 @@ mod tests {
                     );
                 }
                 syntax.set_tree(new);
+            }
+        }
+    }
+
+    /// Everything about a layer a reader or the next parse sees.
+    type Seen = (
+        u64,
+        Grammar,
+        Vec<Range>,
+        ops::Range<usize>,
+        bool,
+        String,
+        tree_sitter::Range,
+    );
+
+    fn seen(layer: &Layer) -> Seen {
+        let root = layer.tree.root_node();
+        (
+            layer.key,
+            layer.grammar,
+            layer.ranges.clone(),
+            layer.span.clone(),
+            layer.emptied,
+            root.to_sexp(),
+            root.range(),
+        )
+    }
+
+    /// The layers as moving each with every edit at once gives them.
+    fn eager(layers: &mut [Layer], edits: &[tree_sitter::InputEdit]) {
+        for edit in edits {
+            for layer in layers.iter_mut() {
+                if layer.moves(edit) {
+                    layer.edit(edit);
+                }
+            }
+        }
+    }
+
+    fn lazy_keys<'a>(layers: impl Iterator<Item = crate::parse::LayerRef<'a>>) -> Vec<u64> {
+        layers
+            .filter_map(|layer| layer.layer)
+            .map(|layer| layer.key)
+            .collect()
+    }
+
+    /// The keys `at`, `inside` and the layers over `bytes` with a range
+    /// there give, from the tree and from the eagerly moved layers.
+    fn lookups(
+        tree: &Tree,
+        layers: &[Layer],
+        bytes: &ops::Range<usize>,
+    ) -> [(Vec<u64>, Vec<u64>); 3] {
+        let keys = |keep: &dyn Fn(&Layer) -> bool| -> Vec<u64> {
+            layers
+                .iter()
+                .filter(|layer| keep(layer))
+                .map(|layer| layer.key)
+                .collect()
+        };
+        let mut at = keys(&|layer| layer.holds(bytes));
+        at.reverse();
+        let inside = keys(&|layer| {
+            let extent = layer.extent();
+            bytes.start <= extent.start && extent.end <= bytes.end
+        });
+        let clips = |layer: &Layer| layer.clips(bytes).iter().any(|clip| !clip.is_empty());
+        [
+            (lazy_keys(tree.at(bytes).into_iter()), at),
+            (lazy_keys(tree.inside(bytes)), inside),
+            (
+                lazy_keys(
+                    tree.over(bytes)
+                        .filter(|layer| layer.layer.is_none_or(clips)),
+                ),
+                keys(&clips),
+            ),
+        ]
+    }
+
+    #[test]
+    fn an_edit_before_many_layers_moves_none_and_a_read_brings_up_its_own() {
+        let source = "para *x*\n\n".repeat(1000);
+        let text = Rope::from_str(&source);
+        let mut syntax = crate::parse::Syntax::new(Grammar::Markdown);
+        syntax.set_tree(parsed(Grammar::Markdown, &text, None));
+        let changes = ChangeSet::from_edits(text.len_chars(), [Edit::insert(2, "y")])
+            .unwrap_or_else(|err| panic!("{err}"));
+        syntax.edit(&crate::input_edits(&changes, &text, syntax.tree()));
+        let Some(old) = syntax.tree() else {
+            panic!("no tree");
+        };
+        assert_eq!(old.injected().len(), 1000);
+        assert_eq!(old.touched(), 1);
+        let end = source.len() + 1;
+        let last = end - "para *x*\n\n".len()..end;
+        let found = lazy_keys(old.over(&last));
+        assert_eq!(found.len(), 1);
+        assert!(old.touched() <= 3, "{}", old.touched());
+        assert_eq!(old.at(&(last.start + 1..last.start + 2)).len(), 2);
+        assert!(old.touched() <= 3, "{}", old.touched());
+    }
+
+    #[test]
+    fn an_insert_at_a_moved_layers_first_byte_keeps_it_found() {
+        let source = "a *b*\n\nc *d*\n";
+        let second = find(source, "c *d*", 0);
+        let mut text = Rope::from_str(source);
+        let mut syntax = crate::parse::Syntax::new(Grammar::Markdown);
+        syntax.set_tree(parsed(Grammar::Markdown, &text, None));
+        for (at, with) in [(second + 1, "x"), (second, "zz")] {
+            let changes = ChangeSet::from_edits(text.len_chars(), [Edit::insert(at, with)])
+                .unwrap_or_else(|err| panic!("{err}"));
+            let fresh = parsed(Grammar::Markdown, &text, None);
+            syntax.edit(&crate::input_edits(&changes, &text, Some(&fresh)));
+            changes
+                .apply(&mut text)
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+        let Some(tree) = syntax.tree() else {
+            panic!("no tree");
+        };
+        let layers: Vec<Layer> = tree
+            .settled()
+            .iter()
+            .map(|layer| Layer::clone(layer))
+            .collect();
+        for start in 0..=text.len_bytes() {
+            for bytes in [start..start, start..start + 1] {
+                for (lazy, eager) in lookups(tree, &layers, &bytes) {
+                    assert_eq!(lazy, eager, "{bytes:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn copies_of_an_edited_tree_share_the_layers_brought_up() {
+        let at = find(PHP_PAGE, "<h1>", 0);
+        let (_, old, _) = edited(Grammar::Php, PHP_PAGE, at..at, "<hr>\n");
+        let copy = old.clone();
+        let mine: Vec<*const Layer> = copy
+            .all()
+            .filter_map(|layer| layer.layer)
+            .map(std::ptr::from_ref)
+            .collect();
+        let theirs: Vec<*const Layer> = old
+            .all()
+            .filter_map(|layer| layer.layer)
+            .map(std::ptr::from_ref)
+            .collect();
+        assert_eq!(mine, theirs);
+        assert_eq!(old.touched(), copy.touched());
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(256))]
+
+        #[test]
+        fn lazily_moved_layers_equal_eagerly_moved_ones(
+            pieces in proptest::collection::vec(0..PIECES.len(), 1..14),
+            batches in proptest::collection::vec(
+                (
+                    proptest::collection::vec(
+                        (proptest::prelude::any::<proptest::sample::Index>(), 0usize..6, 0..=PIECES.len()),
+                        1..3,
+                    ),
+                    proptest::prelude::any::<proptest::sample::Index>(),
+                    0usize..8,
+                    proptest::prelude::any::<bool>(),
+                ),
+                1..6,
+            ),
+            grammar in proptest::sample::select(vec![Grammar::Php, Grammar::Html, Grammar::Markdown]),
+        ) {
+            let table = if grammar == Grammar::Markdown { &MARKDOWN_PIECES } else { &PIECES };
+            let source: String = pieces.iter().map(|&n| table[n]).collect();
+            let mut text = Rope::from_str(&source);
+            let mut syntax = crate::parse::Syntax::new(grammar);
+            let tree = parsed(grammar, &text, None);
+            let mut layers: Vec<Layer> = tree.settled().iter().map(|layer| Layer::clone(layer)).collect();
+            syntax.set_tree(tree);
+            for (edits, at, len, read) in batches {
+                let mut changes = Vec::new();
+                for (at, deleted, inserted) in edits {
+                    let count = text.len_chars();
+                    let from = at.index(count + 1);
+                    let to = (from + deleted).min(count);
+                    let with = table.get(inserted).copied().unwrap_or_default();
+                    changes.push(Edit::replace(from, to, with));
+                    changes.sort_by_key(|edit| edit.from);
+                    if changes.windows(2).any(|pair| pair[0].to > pair[1].from) {
+                        changes.pop();
+                    }
+                }
+                let changes = ChangeSet::from_edits(text.len_chars(), changes)
+                    .unwrap_or_else(|err| panic!("{err}"));
+                let input = crate::input_edits(&changes, &text, Some(&parsed(grammar, &text, None)));
+                syntax.edit(&input);
+                eager(&mut layers, &input);
+                changes.apply(&mut text).unwrap_or_else(|err| panic!("{err}"));
+                let Some(tree) = syntax.tree() else {
+                    panic!("no tree");
+                };
+                if read {
+                    let start = at.index(text.len_bytes() + 1);
+                    let bytes = start..(start + len).min(text.len_bytes());
+                    for (lazy, eager) in lookups(tree, &layers, &bytes) {
+                        proptest::prop_assert_eq!(lazy, eager, "{:?}", bytes);
+                    }
+                }
+            }
+            let Some(old) = syntax.tree().cloned() else {
+                panic!("no tree");
+            };
+            let lazy: Vec<Seen> = old.all().filter_map(|layer| layer.layer).map(seen).collect();
+            let eager: Vec<Seen> = layers.iter().map(seen).collect();
+            proptest::prop_assert_eq!(lazy, eager);
+            let new = parsed(grammar, &text, Some(&old));
+            let fresh = parsed(grammar, &text, None);
+            if fresh.all().all(|layer| !layer.root.has_error()) {
+                proptest::prop_assert_eq!(shapes(&new), shapes(&fresh), "{:?}", text.to_string());
             }
         }
     }

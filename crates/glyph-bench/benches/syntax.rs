@@ -252,6 +252,41 @@ fn php_edit_one_char(bencher: Bencher, input: &str) {
         .bench_refs(|syntax| syntax.edit(black_box(&edits)));
 }
 
+/// A typed char, then the highlights of the 200 lines around it, as the
+/// key's frame draws them.
+#[divan::bench(args = PHP_INPUTS, sample_count = 20, sample_size = 1)]
+fn php_edit_then_highlight(bencher: Bencher, input: &str) {
+    let (rope, tree) = php_parsed(input);
+    let changes = php_one_char(input, &rope);
+    edit_then_highlight(bencher, Grammar::Php, &rope, &tree, &changes);
+}
+
+fn edit_then_highlight(
+    bencher: Bencher,
+    grammar: Grammar,
+    rope: &Rope,
+    tree: &Tree,
+    changes: &ChangeSet,
+) {
+    let edits = input_edits(changes, rope, Some(tree));
+    let mut after = rope.clone();
+    changes.apply(&mut after).expect("applies");
+    let line = after.byte_to_line(edits[0].start_byte);
+    let top = line.saturating_sub(VISIBLE_LINES / 2);
+    let bottom = (top + VISIBLE_LINES).min(after.len_lines());
+    let bytes = after.line_to_byte(top)..after.line_to_byte(bottom);
+    bencher
+        .with_inputs(|| {
+            let mut syntax = Syntax::new(grammar);
+            syntax.set_tree(tree.clone());
+            syntax
+        })
+        .bench_refs(|syntax| {
+            syntax.edit(black_box(&edits));
+            highlights(syntax, &after, black_box(bytes.clone()))
+        });
+}
+
 #[divan::bench(args = PHP_INPUTS)]
 fn php_highlight_visible_lines(bencher: Bencher, input: &str) {
     let (rope, tree) = php_parsed(input);
@@ -353,6 +388,14 @@ fn markdown_edit_one_char(bencher: Bencher) {
             syntax
         })
         .bench_refs(|syntax| syntax.edit(black_box(&edits)));
+}
+
+/// A typed char, then the highlights of the 200 lines around it.
+#[divan::bench(sample_count = 20, sample_size = 1)]
+fn markdown_edit_then_highlight(bencher: Bencher) {
+    let (rope, tree) = markdown_parsed();
+    let changes = markdown_one_char(&rope);
+    edit_then_highlight(bencher, Grammar::Markdown, &rope, &tree, &changes);
 }
 
 #[divan::bench]

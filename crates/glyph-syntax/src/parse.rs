@@ -8,6 +8,7 @@ use tree_sitter::{InputEdit, Node, Parser};
 
 use crate::grammar::Grammar;
 use crate::inject::{LanguageNames, Layer, Old, Parse};
+use crate::layers::Layers;
 
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
@@ -18,7 +19,7 @@ static SERIAL: AtomicU64 = AtomicU64::new(0);
 pub struct Tree {
     pub(crate) root: tree_sitter::Tree,
     grammar: Grammar,
-    layers: Arc<Vec<Arc<Layer>>>,
+    layers: Layers,
     /// The id of the tree this one was parsed from and the byte ranges
     /// of the document's own tree that changed against it.
     changed: Option<(u64, Vec<Range<usize>>)>,
@@ -65,7 +66,7 @@ impl Tree {
         Self {
             root,
             grammar,
-            layers: Arc::new(layers),
+            layers: Layers::new(layers),
             changed,
             names,
             edits: Vec::new(),
@@ -73,20 +74,16 @@ impl Tree {
         }
     }
 
-    fn edit(&mut self, edit: &InputEdit) {
-        self.root.edit(edit);
-        for range in &mut self.edits {
-            crate::inject::shift(range, edit);
-        }
-        self.edits
-            .push(edit.start_byte.saturating_sub(1)..edit.new_end_byte + 1);
-        if self.layers.iter().any(|layer| layer.moves(edit)) {
-            for layer in Arc::make_mut(&mut self.layers) {
-                if layer.moves(edit) {
-                    Arc::make_mut(layer).edit(edit);
-                }
+    fn edit(&mut self, edits: &[InputEdit]) {
+        for edit in edits {
+            self.root.edit(edit);
+            for range in &mut self.edits {
+                crate::inject::shift(range, edit);
             }
+            self.edits
+                .push(edit.start_byte.saturating_sub(1)..edit.new_end_byte + 1);
         }
+        self.layers.edit(edits);
         self.serial = SERIAL.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -113,29 +110,52 @@ impl Tree {
     /// first.
     #[must_use]
     pub fn injected(&self) -> Vec<Grammar> {
-        self.layers.iter().map(|layer| layer.grammar).collect()
+        (0..self.layers.len())
+            .map(|slot| self.layers.parsed(slot).grammar)
+            .collect()
     }
 
-    /// The tree itself, then its layers, shallow ones first.
-    pub(crate) fn all(&self) -> impl Iterator<Item = LayerRef<'_>> {
-        std::iter::once(LayerRef {
+    fn own(&self) -> LayerRef<'_> {
+        LayerRef {
             grammar: self.grammar,
             root: self.root.root_node(),
             layer: None,
-        })
-        .chain(self.layers.iter().map(|layer| LayerRef {
+        }
+    }
+
+    fn layer(&self, slot: usize) -> LayerRef<'_> {
+        let layer = self.layers.get(slot);
+        LayerRef {
             grammar: layer.grammar,
             root: layer.tree.root_node(),
             layer: Some(&**layer),
-        }))
+        }
+    }
+
+    /// The tree itself, then its layers, shallow ones first; brings every
+    /// layer up to the edits, so for workers.
+    pub(crate) fn all(&self) -> impl Iterator<Item = LayerRef<'_>> {
+        std::iter::once(self.own()).chain((0..self.layers.len()).map(|slot| self.layer(slot)))
+    }
+
+    /// The tree itself, then the layers with a range sharing a byte with
+    /// `bytes` and maybe a few next to them, shallow ones first.
+    pub(crate) fn over(&self, bytes: &Range<usize>) -> impl Iterator<Item = LayerRef<'_>> {
+        let slots = self.layers.over(bytes.end, bytes.start);
+        std::iter::once(self.own()).chain(slots.into_iter().map(|slot| self.layer(slot)))
     }
 
     /// The trees one of whose ranges holds all of `bytes`, the innermost
     /// first and the document's own last.
     pub(crate) fn at(&self, bytes: &Range<usize>) -> Vec<LayerRef<'_>> {
-        let mut found: Vec<LayerRef<'_>> = self
-            .all()
-            .filter(|layer| layer.layer.is_none_or(|layer| layer.holds(bytes)))
+        let mut found: Vec<LayerRef<'_>> = std::iter::once(self.own())
+            .chain(
+                self.layers
+                    .over(bytes.start.saturating_add(1), bytes.end)
+                    .into_iter()
+                    .map(|slot| self.layer(slot))
+                    .filter(|layer| layer.layer.is_some_and(|layer| layer.holds(bytes))),
+            )
             .collect();
         found.reverse();
         found
@@ -143,12 +163,28 @@ impl Tree {
 
     /// The layers lying inside `bytes`, shallow ones first.
     pub(crate) fn inside(&self, bytes: &Range<usize>) -> impl Iterator<Item = LayerRef<'_>> {
-        self.all().filter(move |layer| {
-            layer.layer.is_some_and(|layer| {
-                let extent = layer.extent();
-                bytes.start <= extent.start && extent.end <= bytes.end
+        let slots = self.layers.over(bytes.end.saturating_add(1), bytes.start);
+        slots
+            .into_iter()
+            .map(|slot| self.layer(slot))
+            .filter(move |layer| {
+                layer.layer.is_some_and(|layer| {
+                    let extent = layer.extent();
+                    bytes.start <= extent.start && extent.end <= bytes.end
+                })
             })
-        })
+    }
+
+    /// How many layers were brought up or moved since the parse.
+    #[cfg(test)]
+    pub(crate) fn touched(&self) -> usize {
+        self.layers.touched()
+    }
+
+    /// Every layer brought up, shallow ones first.
+    #[cfg(test)]
+    pub(crate) fn settled(&self) -> Vec<Arc<Layer>> {
+        self.layers.settled()
     }
 }
 
@@ -172,11 +208,14 @@ pub fn changed_bytes(old: &Tree, new: &Tree) -> Vec<Range<usize>> {
         Some((from, changed)) if *from == old.serial => changed.clone(),
         _ => old.root.changed_ranges(&new.root).map(span).collect(),
     };
-    let mut gone: HashMap<u64, &Arc<Layer>> =
-        old.layers.iter().map(|layer| (layer.key, layer)).collect();
-    for layer in new.layers.iter() {
+    let mut gone: HashMap<u64, &Layer> = old
+        .all()
+        .filter_map(|layer| layer.layer)
+        .map(|layer| (layer.key, layer))
+        .collect();
+    for layer in new.all().filter_map(|layer| layer.layer) {
         match gone.remove(&layer.key) {
-            Some(kept) if Arc::ptr_eq(kept, layer) => {}
+            Some(kept) if std::ptr::eq(kept, layer) => {}
             Some(kept) => changed.extend(kept.tree.changed_ranges(&layer.tree).map(span)),
             None => changed.extend(layer.ranges.iter().copied().map(span)),
         }
@@ -264,12 +303,13 @@ fn run(
                 .collect(),
         )
     });
+    let settled = old.map_or_default(|old| old.layers.settled());
     let layers = {
         let old = old
             .zip(changed.as_ref())
             .filter(|(old, _)| old.grammar == grammar && old.names == *names)
             .map(|(old, (_, changed))| Old {
-                layers: &old.layers,
+                layers: &settled,
                 edits: &old.edits,
                 changed,
             });
@@ -324,9 +364,7 @@ impl Syntax {
             return;
         }
         if let Some(tree) = &mut self.tree {
-            for edit in edits {
-                tree.edit(edit);
-            }
+            tree.edit(edits);
         }
         self.edited = true;
     }
@@ -466,9 +504,7 @@ mod tests {
             [glyph_core::Edit::insert(before.byte_to_char(at), inserted)],
         )
         .unwrap_or_else(|err| panic!("{err}"));
-        for edit in crate::input_edits(&changes, &before, Some(&old)) {
-            old.edit(&edit);
-        }
+        old.edit(&crate::input_edits(&changes, &before, Some(&old)));
         let Some(new) = parse(Grammar::Rust, &after, Some(&old)) else {
             panic!("no tree");
         };

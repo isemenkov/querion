@@ -100,11 +100,11 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [069](plans/changes/069-git-sync.md) | Push, pull, fetch with credential prompts (S48, experiment) | implemented | 0.5.10 (untagged) |
 | [070](plans/changes/070-git-branches.md) | Switch and create branches, branch in the status line (S49, experiment) | implemented | 0.5.11 (untagged) |
 | [071](plans/changes/071-git-conflicts.md) | Conflict resolution inline, continue and abort (S50, experiment) | implemented | 0.5.13 (untagged) |
-| [072](plans/changes/072-hex-view.md) | Hex view for binary files, `exp_hex_toggle` (experiment) | planned | next patch (untagged) |
+| [072](plans/changes/072-hex-view.md) | Hex view for binary files, `exp_hex_toggle` (experiment) | done | 0.11.31 (untagged) |
 | [073](plans/changes/073-file-explorer.md) | File explorer: one column, filter, deep search, preview, marks (experiment) | landed | 0.4.5 (untagged) |
 | [074](plans/changes/074-file-operations.md) | File operations: create, rename, move, copy, trash, `:` commands, LSP file events (experiment) | landed | 0.4.7 (untagged) |
 | [075](plans/changes/075-nerd-font-icons.md) | Nerd Font icons: bundled codicon subset, gutter, tabs, status bar, completion kinds, `icons` key | landed | 0.4.4 (untagged) |
-| [076](plans/changes/076-ssh-remote.md) | Remote projects over SSH: OpenSSH + SFTP, open, save, picker, askpass prompts (experiment) | planned | next patch (untagged) |
+| [076](plans/changes/076-ssh-remote.md) | Remote projects over SSH: OpenSSH + SFTP, open, save, picker, askpass prompts (experiment) | done | 0.11.31 (untagged) |
 | [077](plans/changes/077-dependency-choice.md) | Dependencies chosen as options: bans and duplicates are costs, not vetoes (process) | implemented | — (docs-only) |
 | [078](plans/changes/078-phase-6-databases.md) | Phase 6: Databases: helper process, credentials, SQL console, result grid, schema tree, SSH tunnel (docs) | planned | — (docs-only) |
 | [079](plans/changes/079-symbol-picker.md) | Symbol outline picker: tree with icons, details, live follow, folds, kind filter, workspace search; LSP with Tree-sitter fallback (experiment) | implemented | 0.5.28 (untagged) |
@@ -203,3 +203,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [172](plans/changes/172-server-roots.md) | `roots` per language server, same rule as the language's; built-in `vls` starts in a nested Vue app (`vue.config.js`, `jsconfig.json`, …) so its `@/` paths resolve | done | 0.11.26 (untagged) |
 | [173](plans/changes/173-ci-after-170.md) | `make ci` green after 170: scoped cast allows in the dashed underline code, two test asserts formatted (fix) | done | 0.11.27 (untagged) |
 | [174](plans/changes/174-vue-component-definition.md) | Go to definition on a Vue component tag, name or import path reaches its file when the server cannot (Vetur, Vue 3 load window); places in missing files dropped for every server (fix) | done | 0.11.29 (untagged) |
+| [175](plans/changes/175-lazy-layer-moves.md) | Lazy layer moves: an edit moves only the injected layers around it, the rest when first read, so typing in files with thousands of injections stays fast (refactor) | done | 0.11.31 (untagged) |
