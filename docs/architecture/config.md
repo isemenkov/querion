@@ -151,6 +151,7 @@ experiments:
 | Experiment | What it turns on | What decides keeping it | Change |
 |---|---|---|---|
 | `hex` | Binary files up to 32 MiB open as a read-only hex dump; exp_hex_toggle switches a file between text and hex. | The maintainer uses it on real binaries over a few weeks without missing a byte cursor | [072](../plans/changes/072-hex-view.md) |
+| `ssh` | Remote projects over ssh: glyph ssh://host/path or exp_ssh_connect opens a Glyph whose files live on that host. | Open, save, reconnect and the picker hold up in daily use against real servers (one over `ProxyJump`) with no lost save | [076](../plans/changes/076-ssh-remote.md) |
 | `snippets` | Snippets from language servers: placeholders to fill, tab and shift-tab to move between them. | Daily use with rust-analyzer and one more server: argument placeholders save more typing than `tab` taken by the session costs; no stuck sessions or lost text | [134](../plans/changes/134-snippet-tabstops.md) |
 
 - `EXPERIMENTS: &[Experiment]` in `glyph-config` lists the known

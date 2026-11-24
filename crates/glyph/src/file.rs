@@ -17,32 +17,54 @@ pub(crate) const HEAD: usize = 8 * 1024;
 const WRITE_BUFFER: usize = 64 * 1024;
 const TEMP_TRIES: u32 = 100;
 
-/// What identifies one state of a file on disk. `ctime` cannot be set from
-/// user space, so it catches rewrites that restore size and mtime; `ino`
-/// catches a file renamed over the old one.
+/// What identifies one state of a file. Locally `ctime` cannot be set
+/// from user space, so it catches rewrites that restore size and mtime;
+/// `ino` catches a file renamed over the old one. Over SFTP v3 only the
+/// size, whole-second mtime, owner and mode are known. A local stamp never
+/// equals a remote one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Stamp {
-    dev: u64,
-    ino: u64,
-    len: u64,
-    mtime: i128,
-    ctime: i128,
+pub(crate) enum Stamp {
+    Local {
+        dev: u64,
+        ino: u64,
+        len: u64,
+        mtime: i128,
+        ctime: i128,
+    },
+    Remote {
+        len: u64,
+        mtime: u32,
+        uid_gid: Option<(u32, u32)>,
+        mode: u32,
+    },
 }
 
 impl Stamp {
     /// The file's size in bytes.
     pub(crate) const fn len(&self) -> u64 {
-        self.len
+        match self {
+            Self::Local { len, .. } | Self::Remote { len, .. } => *len,
+        }
     }
 
     pub(crate) fn of(meta: &Metadata) -> Self {
         let nanos = |secs: i64, nsecs: i64| i128::from(secs) * 1_000_000_000 + i128::from(nsecs);
-        Self {
+        Self::Local {
             dev: meta.dev(),
             ino: meta.ino(),
             len: meta.size(),
             mtime: nanos(meta.mtime(), meta.mtime_nsec()),
             ctime: nanos(meta.ctime(), meta.ctime_nsec()),
+        }
+    }
+
+    /// The stamp of a file's SFTP attributes.
+    pub(crate) fn of_attrs(attrs: &glyph_remote::Attrs) -> Self {
+        Self::Remote {
+            len: attrs.size.unwrap_or(0),
+            mtime: attrs.times.map_or(0, |(_, mtime)| mtime),
+            uid_gid: attrs.uid_gid,
+            mode: attrs.permissions.unwrap_or(0),
         }
     }
 }
@@ -103,10 +125,26 @@ pub(crate) fn read(path: &Path, read_as: ReadAs) -> io::Result<Loaded> {
 
 fn read_limited(path: &Path, read_as: ReadAs, limit: u64) -> io::Result<Loaded> {
     regular(&fs::metadata(path)?)?;
-    let mut file = File::open(path)?;
+    let file = File::open(path)?;
     let meta = file.metadata()?;
     regular(&meta)?;
-    let stamp = Stamp::of(&meta);
+    let (file, too_large) = decode(file, meta.len(), read_as, limit)?;
+    Ok(Loaded {
+        file,
+        stamp: Stamp::of(&meta),
+        stale: stale_temps(path),
+        too_large,
+    })
+}
+
+/// The text of a file of `len` bytes read from `file`, as `read` shows
+/// it, and whether it was too large for the dump.
+pub(crate) fn decode<R: Read + Seek>(
+    mut file: R,
+    len: u64,
+    read_as: ReadAs,
+    limit: u64,
+) -> io::Result<(FileText, bool)> {
     let mut head = Vec::with_capacity(HEAD);
     (&mut file).take(HEAD as u64).read_to_end(&mut head)?;
     let binary = head.contains(&0);
@@ -115,22 +153,20 @@ fn read_limited(path: &Path, read_as: ReadAs, limit: u64) -> io::Result<Loaded> 
         ReadAs::BinaryAsHex => binary,
         ReadAs::Hex => true,
     };
-    let mut too_large = hex && meta.len() > limit;
+    let mut too_large = hex && len > limit;
     if hex && !too_large {
         let mut bytes = head;
         let rest = (limit + 1).saturating_sub(bytes.len() as u64);
         (&mut file).take(rest).read_to_end(&mut bytes)?;
         if bytes.len() as u64 <= limit {
-            return Ok(Loaded {
-                file: FileText {
+            return Ok((
+                FileText {
                     text: hex::dump(&bytes),
                     encoding: Encoding::Utf8,
                     read_only: Some(ReadOnly::Hex),
                 },
-                stamp,
-                stale: stale_temps(path),
-                too_large: false,
-            });
+                false,
+            ));
         }
         too_large = true;
         bytes.truncate(HEAD);
@@ -159,12 +195,7 @@ fn read_limited(path: &Path, read_as: ReadAs, limit: u64) -> io::Result<Loaded> 
         },
         read_only,
     };
-    Ok(Loaded {
-        file,
-        stamp,
-        stale: stale_temps(path),
-        too_large,
-    })
+    Ok((file, too_large))
 }
 
 /// The temp files `.<name>.glyph-<pid>-<n>` beside the file at `path`
@@ -210,7 +241,7 @@ fn temp_pid(name: &[u8], temp: &[u8]) -> Option<u32> {
 }
 
 /// The whole file again with U+FFFD for invalid sequences.
-fn lossy(file: &mut File) -> io::Result<Rope> {
+fn lossy(file: &mut (impl Read + Seek)) -> io::Result<Rope> {
     file.seek(SeekFrom::Start(0))?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
@@ -218,7 +249,7 @@ fn lossy(file: &mut File) -> io::Result<Rope> {
     Ok(Rope::from_str(&String::from_utf8_lossy(&bytes[start..])))
 }
 
-fn regular(meta: &Metadata) -> io::Result<()> {
+pub(crate) fn regular(meta: &Metadata) -> io::Result<()> {
     if meta.is_file() {
         Ok(())
     } else {
@@ -523,7 +554,7 @@ fn create_temp(target: &Path, mode: u32) -> io::Result<(PathBuf, File)> {
     ))
 }
 
-fn write_text(file: &File, text: &Rope, encoding: Encoding) -> io::Result<()> {
+pub(crate) fn write_text(file: &File, text: &Rope, encoding: Encoding) -> io::Result<()> {
     let mut out = BufWriter::with_capacity(WRITE_BUFFER, file);
     if encoding == Encoding::Utf8Bom {
         out.write_all(BOM)?;

@@ -208,6 +208,8 @@ pub struct Editor {
     next_shown: u64,
     pub(crate) history: VecDeque<String>,
     pub(crate) search_history: VecDeque<String>,
+    /// The host and connection of a remote Glyph.
+    pub(crate) remote: Option<crate::remote::Remote>,
     /// Palette labels of the commands run from it, newest first.
     pub(crate) recent_commands: VecDeque<String>,
     /// The pattern compiled last.
@@ -330,6 +332,7 @@ impl Editor {
             next_shown: 1,
             history: VecDeque::new(),
             search_history: VecDeque::new(),
+            remote: None,
             recent_commands: VecDeque::new(),
             query: None,
             generation: 0,
@@ -2569,7 +2572,8 @@ impl Editor {
             | PromptKind::Search(_)
             | PromptKind::SurroundTag(_)
             | PromptKind::Rename
-            | PromptKind::Branch => self.line_key(press, now),
+            | PromptKind::Branch
+            | PromptKind::SshTarget => self.line_key(press, now),
             PromptKind::Quit { save } => self.quit_key(press, *save),
             PromptKind::Recover => {
                 self.recover_key(press);
@@ -2920,6 +2924,10 @@ impl Editor {
             let experiment = self.experiments.of_command(command.name).unwrap_or(rest);
             return Err(EditorError::ExperimentOff(experiment.to_owned()));
         }
+        if let Some(why) = self.refused_remotely(command.name) {
+            self.set_message(why);
+            return Ok(());
+        }
         if command.scope == Scope::Text {
             self.leave_panel();
         }
@@ -2990,6 +2998,7 @@ impl Editor {
 
     /// `None` when `key` is not a prompt key.
     fn prompt_key(&mut self, key: Key, now: Instant) -> Option<Result<(), EditorError>> {
+        let ssh_history = self.ssh_prompt_history();
         let Self {
             window:
                 WindowState {
@@ -3016,6 +3025,7 @@ impl Editor {
             | PromptKind::SurroundTag(_)
             | PromptKind::Rename
             | PromptKind::Branch
+            | PromptKind::SshTarget
             | PromptKind::Answer
             | PromptKind::Secret => None,
         };
@@ -3025,10 +3035,11 @@ impl Editor {
         };
         let rename = *prompt.kind() == PromptKind::Rename;
         let branch = *prompt.kind() == PromptKind::Branch;
-        let history = if search.is_some() {
-            search_history
-        } else {
-            history
+        let ssh = ssh_history.is_some();
+        let history: &VecDeque<String> = match &ssh_history {
+            Some(targets) => targets,
+            None if search.is_some() => search_history,
+            None => history,
         };
         let ctrl = key.mods == Modifiers::CTRL;
         let plain = key.mods.is_empty();
@@ -3042,6 +3053,10 @@ impl Editor {
                 }
                 if branch {
                     self.accept_branch_name(&line);
+                    return Some(Ok(()));
+                }
+                if ssh {
+                    self.accept_ssh_target(&line);
                     return Some(Ok(()));
                 }
                 if let Some(action) = tag {
@@ -3070,7 +3085,7 @@ impl Editor {
             KeyCode::Up | KeyCode::Down | KeyCode::Tab if tag.is_some() || rename || branch => {}
             KeyCode::Up if plain => prompt.browse(history, true),
             KeyCode::Down if plain => prompt.browse(history, false),
-            KeyCode::Tab if search.is_some() => {}
+            KeyCode::Tab if search.is_some() || ssh => {}
             KeyCode::Tab if plain || key.mods == Modifiers::SHIFT => {
                 complete_prompt(prompt, registry, experiments, theme_names, !plain);
             }
@@ -3273,6 +3288,7 @@ impl Editor {
                     | PromptKind::SurroundTag(_)
                     | PromptKind::Rename
                     | PromptKind::Branch
+                    | PromptKind::SshTarget
                     | PromptKind::Answer
                     | PromptKind::Secret
             );

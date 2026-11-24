@@ -704,8 +704,12 @@ impl Editor {
     }
 
     /// Counts a visit of the focused document's file when it is not the
-    /// one counted last.
+    /// one counted last. A remote Glyph counts none: the history is
+    /// shared with local ones, where the same path is another file.
     pub(crate) fn note_visit(&mut self) {
+        if self.remote.is_some() {
+            return;
+        }
         let Some(path) = self.focused_document().path() else {
             return;
         };

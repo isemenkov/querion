@@ -48,6 +48,7 @@ mod popups;
 mod prompt;
 mod recovery;
 mod registers;
+mod remote;
 mod rows;
 mod scroll;
 mod search;

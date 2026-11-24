@@ -187,7 +187,9 @@ fn every_experimental_builtin_command_has_its_experiment() {
             "exp_hex_toggle",
             "exp_snippets_end",
             "exp_snippets_next",
-            "exp_snippets_prev"
+            "exp_snippets_prev",
+            "exp_ssh_connect",
+            "exp_ssh_reconnect"
         ]
     );
 }

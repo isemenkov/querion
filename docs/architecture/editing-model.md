@@ -1798,7 +1798,18 @@ left out of completion and the palette). Current: `exp_snippets_next`,
 document's file again as its read-only hex dump, or from the dump
 back as text ([files.md](files.md#reading-files)). Motions, search,
 selections, yank and the pickers work on a dump as on any read-only
-text.
+text. `exp_ssh_connect` and `exp_ssh_reconnect` (experiment `ssh`,
+change [076](../plans/changes/076-ssh-remote.md),
+[remote.md](remote.md)): the first asks for an `ssh://` target
+(`PromptKind::SshTarget`, `ssh://` typed, `up`/`down` through its own
+history, no completion) and starts a Glyph on it; the second lets a
+remote Glyph whose connection was lost or failed connect again
+(`not connected over ssh` in a local Glyph, `connected to <host>`
+while connected). In a remote Glyph, `git_*` commands say `git is not
+available over ssh`, `global_search` and `:grep` `project search is
+not available over ssh`, and `format*` `formatting is not available
+over ssh`, before running; ssh's password, passphrase and host-key
+questions use git sync's question prompts.
 
 ### Explorer, git and symbol commands
 

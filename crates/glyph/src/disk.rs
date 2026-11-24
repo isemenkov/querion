@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +10,7 @@ use log::{info, warn};
 
 use crate::file::{self, Loaded, ReadAs, SaveError, Stamp};
 use crate::paths;
+use crate::remote::Backend;
 
 /// One save to run: a document's text at one version, and the stamp the
 /// file on disk must still have unless `force`. With `rename` the path is
@@ -29,12 +29,19 @@ pub(crate) struct SaveJob {
 }
 
 impl SaveJob {
+    #[cfg(test)]
     pub(crate) fn run(&self) -> SaveDone {
-        let result = if self.force {
-            file::save_over(&self.path, &self.text, self.encoding)
-        } else {
-            file::save(&self.path, &self.text, self.encoding, self.expected)
-        };
+        self.run_in(&Backend::Local)
+    }
+
+    pub(crate) fn run_in(&self, backend: &Backend) -> SaveDone {
+        let result = backend.save(
+            &self.path,
+            &self.text,
+            self.encoding,
+            self.expected,
+            self.force,
+        );
         self.done(result)
     }
 
@@ -439,11 +446,20 @@ impl Disk {
 }
 
 /// Runs on a worker: stats each file and reads the changed ones.
+#[cfg(test)]
 pub(crate) fn check(checks: Vec<Check>) -> Vec<Checked> {
+    check_in(&Backend::Local, checks)
+}
+
+/// As `check`, in `backend`; remote stats are pipelined.
+pub(crate) fn check_in(backend: &Backend, checks: Vec<Check>) -> Vec<Checked> {
+    let paths: Vec<PathBuf> = checks.iter().map(|check| check.path.clone()).collect();
+    let stamps = backend.stamps(&paths);
     checks
         .into_iter()
-        .map(|check| {
-            let found = compare(&check);
+        .zip(stamps)
+        .map(|(check, stamp)| {
+            let found = compare(backend, &check, stamp);
             Checked {
                 document: check.document,
                 version: check.version,
@@ -454,7 +470,7 @@ pub(crate) fn check(checks: Vec<Check>) -> Vec<Checked> {
         .collect()
 }
 
-fn compare(check: &Check) -> Found {
+fn compare(backend: &Backend, check: &Check, stamp: io::Result<Option<Stamp>>) -> Found {
     let missing = |stamp: Option<Stamp>| {
         if stamp.is_some() {
             Found::Deleted
@@ -462,9 +478,10 @@ fn compare(check: &Check) -> Found {
             Found::Same
         }
     };
-    match fs::metadata(&check.path) {
-        Ok(meta) if Some(Stamp::of(&meta)) == check.stamp => Found::Same,
-        Ok(_) => match file::read(&check.path, check.read_as) {
+    match stamp {
+        Ok(None) => missing(check.stamp),
+        Ok(Some(stamp)) if Some(stamp) == check.stamp => Found::Same,
+        Ok(Some(_)) => match backend.read(&check.path, check.read_as) {
             Ok(loaded) => Found::Changed {
                 changes: file::diff(&check.text, &loaded.file.text),
                 loaded,
@@ -472,7 +489,6 @@ fn compare(check: &Check) -> Found {
             Err(err) if err.kind() == io::ErrorKind::NotFound => missing(check.stamp),
             Err(err) => Found::Failed(err),
         },
-        Err(err) if err.kind() == io::ErrorKind::NotFound => missing(check.stamp),
         Err(err) => Found::Failed(err),
     }
 }
@@ -513,6 +529,7 @@ fn name(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::time::Instant;
 
     use glyph_editor::{Invocation, Mode};

@@ -46,7 +46,7 @@ pub(crate) enum Placement {
     Replace,
 }
 
-const BUILTIN: [Command; 57] = [
+const BUILTIN: [Command; 59] = [
     Command {
         name: "move_char_left",
         doc: "Move each cursor one grapheme left within its line.",
@@ -384,6 +384,18 @@ const BUILTIN: [Command; 57] = [
         scope: Scope::Global,
     },
     Command {
+        name: "exp_ssh_connect",
+        doc: "Start a Glyph whose files are on an ssh host: ssh://[user@]host[:port]/path.",
+        run: ssh_connect,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "exp_ssh_reconnect",
+        doc: "Connect this Glyph to its ssh host again after the connection was lost.",
+        run: ssh_reconnect,
+        scope: Scope::Global,
+    },
+    Command {
         name: "exp_hex_toggle",
         doc: "Read the file again as its hex dump, or from the dump back as text.",
         run: hex_toggle,
@@ -595,6 +607,18 @@ fn toggle_soft_wrap(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     let on = !editor.soft_wrap();
     editor.set_soft_wrap(on);
     editor.set_message(if on { "soft wrap on" } else { "soft wrap off" });
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn ssh_connect(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().ssh_connect_prompt();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn ssh_reconnect(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().ssh_reconnect();
     Ok(())
 }
 

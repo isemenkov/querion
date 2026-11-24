@@ -34,6 +34,7 @@ mod preview;
 mod profile;
 mod project;
 mod recovery;
+mod remote;
 mod session;
 mod switch;
 #[cfg(test)]
@@ -60,7 +61,7 @@ use crate::paths::{Paths, PathsError};
 use crate::recovery::Shared;
 use winit::window::ActivationToken;
 
-const USAGE: &str = "usage: glyph [--] [FILE]";
+const USAGE: &str = "usage: glyph [--] [FILE | ssh://[USER@]HOST[:PORT][/PATH]]";
 
 fn main() {
     if let Some(socket) = env::var_os(askpass::SOCKET_ENV) {
@@ -68,8 +69,10 @@ fn main() {
     }
     let started = Instant::now();
     let activation = project::take_activation_token();
-    let file = match parse_args(env::args_os().skip(1)) {
-        Ok(file) => file,
+    let (file, target) = match parse_args(env::args_os().skip(1)) {
+        Ok(Some(Arg::File(file))) => (Some(file), None),
+        Ok(Some(Arg::Target(target))) => (None, Some(target)),
+        Ok(None) => (None, None),
         Err(message) => {
             eprintln!("glyph: {message}\n{USAGE}");
             process::exit(2);
@@ -85,14 +88,16 @@ fn main() {
     let paths = Paths::resolve(|name| env::var_os(name));
     let (env_level, log_path, panic_log) = init_logging(&paths);
     let dir = env::current_dir();
+    let authority = target.as_ref().map(remote::authority);
     let instance = dir
         .as_ref()
         .ok()
+        .filter(|_| target.is_none())
         .and_then(|dir| join_or_own(dir, file.as_deref(), activation.as_ref()));
     let shared = paths
         .as_ref()
         .ok()
-        .map(|paths| Shared::new(paths.recovery_dir()));
+        .map(|paths| Shared::on(paths.recovery_dir(), authority.clone()));
     let groups = lsp::Groups::default();
     recovery::install_hook(
         shared.clone(),
@@ -102,17 +107,24 @@ fn main() {
     );
     let mut editor = Editor::with_builtin_commands();
     let loaded = load_config(&paths, &mut editor, env_level);
+    if target.is_some() {
+        need_ssh_experiment(&loaded);
+    }
     debug!("keymap has {} bindings", loaded.keymap.len());
     editor.set_languages(loaded.languages);
     editor.set_theme_names(loaded.theme_names);
     editor.set_theme_name(loaded.settings.config.theme.clone());
     editor.set_home(env::var_os("HOME").map(PathBuf::from));
-    let root = set_directories(&mut editor, dir);
+    let root = if target.is_some() {
+        None
+    } else {
+        set_directories(&mut editor, dir)
+    };
     let restore = loaded.settings.config.restore_session;
-    let session_files = paths
-        .as_ref()
-        .ok()
-        .map(|paths| session::Files::new(paths, root.as_deref(), restore, file.is_some()));
+    let session_files = paths.as_ref().ok().map(|paths| {
+        let files = session::Files::new(paths, root.as_deref(), restore, file.is_some());
+        files.on_target(authority)
+    });
     let workspace = load_session(session_files.as_ref(), &mut editor);
     let config = app::ConfigFiles {
         dir: paths.as_ref().ok().map(|paths| paths.config.clone()),
@@ -134,6 +146,7 @@ fn main() {
             workspace,
             activation,
             instance,
+            remote: target,
         },
     );
     if let Err(message) = run {
@@ -142,6 +155,20 @@ fn main() {
         keep_for_recovery(shared.as_deref());
         log::logger().flush();
         process::exit(1);
+    }
+}
+
+/// Exits when remote projects are off: an `ssh://` target needs them.
+fn need_ssh_experiment(loaded: &config_files::Loaded) {
+    if !loaded
+        .settings
+        .config
+        .experimental
+        .is_on(remote::EXPERIMENT)
+    {
+        eprintln!("glyph: ssh targets need [experimental] ssh = true in config.toml");
+        log::logger().flush();
+        process::exit(2);
     }
 }
 
@@ -278,10 +305,17 @@ fn keep_for_recovery(recovery: Option<&Shared>) {
     }
 }
 
-/// The one optional file path; `--` ends options, so a file may start
-/// with `-`.
-fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Option<PathBuf>, String> {
-    let mut file = None;
+/// What the command line names.
+#[derive(Debug, PartialEq, Eq)]
+enum Arg {
+    File(PathBuf),
+    Target(glyph_remote::Target),
+}
+
+/// The one optional file path or `ssh://` target; `--` ends options, so
+/// a file may start with `-`.
+fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Option<Arg>, String> {
+    let mut found = None;
     let mut options = true;
     for arg in args {
         if options && arg == "--" {
@@ -291,12 +325,19 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Option<PathBuf
         if options && arg.as_encoded_bytes().starts_with(b"-") {
             return Err(format!("unknown option {}", arg.to_string_lossy()));
         }
-        if file.is_some() {
+        if found.is_some() {
             return Err("only one file can be opened".to_owned());
         }
-        file = Some(PathBuf::from(arg));
+        let bytes = arg.as_encoded_bytes();
+        found = Some(if glyph_remote::is_target(bytes) {
+            let target = glyph_remote::Target::parse(bytes)
+                .map_err(|err| format!("{}: {err}", arg.to_string_lossy()))?;
+            Arg::Target(target)
+        } else {
+            Arg::File(PathBuf::from(arg))
+        });
     }
-    Ok(file)
+    Ok(found)
 }
 
 /// Starts logging at the `GLYPH_LOG` level or `info`; returns the
@@ -356,7 +397,12 @@ mod tests {
     use super::*;
 
     fn parse(args: &[&str]) -> Result<Option<PathBuf>, String> {
-        parse_args(args.iter().map(OsString::from))
+        parse_args(args.iter().map(OsString::from)).map(|arg| {
+            arg.map(|arg| match arg {
+                Arg::File(file) => file,
+                Arg::Target(target) => panic!("{target} is not a file"),
+            })
+        })
     }
 
     #[test]
@@ -371,6 +417,20 @@ mod tests {
         assert_eq!(parse(&["--", "-x"]), Ok(Some(PathBuf::from("-x"))));
         assert_eq!(parse(&["--", "--"]), Ok(Some(PathBuf::from("--"))));
         assert_eq!(parse(&["a", "--"]), Ok(Some(PathBuf::from("a"))));
+    }
+
+    #[test]
+    fn ssh_urls_are_targets_and_other_paths_files() {
+        let parsed = parse_args(["ssh://me@box:2222/srv"].map(OsString::from));
+        let Ok(Some(Arg::Target(target))) = parsed else {
+            panic!("{parsed:?}");
+        };
+        assert_eq!(target.authority(), "ssh://me@box:2222");
+        assert_eq!(parse(&["./ssh://x"]), Ok(Some(PathBuf::from("./ssh://x"))));
+        assert_eq!(
+            parse_args(["ssh://"].map(OsString::from)),
+            Err("ssh://: the target names no host".to_owned())
+        );
     }
 
     #[test]

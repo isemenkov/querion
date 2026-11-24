@@ -30,6 +30,10 @@ pub const EXPERIMENTS: &[Experiment] = &[
         name: "snippets",
         about: "Snippets from language servers: placeholders to fill, tab and shift-tab to move between them.",
     },
+    Experiment {
+        name: "ssh",
+        about: "Remote projects over ssh: glyph ssh://host/path or exp_ssh_connect opens a Glyph whose files live on that host.",
+    },
 ];
 
 /// What every experimental command's name starts with.

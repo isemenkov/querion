@@ -324,6 +324,18 @@ pub enum Request {
         remote: Option<String>,
         modified: Vec<PathBuf>,
     },
+    /// Start a Glyph on the `ssh://` target `target`.
+    SshConnect {
+        target: String,
+    },
+    /// Connect a remote Glyph again.
+    SshReconnect,
+    /// The answer to question `ask` of the connection's ssh; `None`
+    /// refuses it.
+    RemoteAnswer {
+        ask: u64,
+        answer: Option<Answer>,
+    },
     /// The answer to question `ask` of a sync; `None` refuses it.
     GitSyncAnswer {
         ask: u64,

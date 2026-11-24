@@ -1,4 +1,5 @@
 use glyph_core::Range;
+use glyph_editor::remote::RemoteStatus;
 use glyph_editor::{
     Diagnostic, Editor, Focus, Hits, Mode, Severity, ViewId, cursor_position, grapheme_column,
 };
@@ -19,7 +20,9 @@ const PADDING: (f32, f32) = (8.0, 2.0);
 /// keys, the search hit count (`3/12` on a hit, `12` off one, `100000+`
 /// when capped, `…` while stale), the primary range and the range count
 /// (`2/5`) when there is more than one range, cursor position, the
-/// language's name, encoding and line ending on the right. The commit
+/// language's name, encoding and line ending on the right, after the host
+/// of a remote Glyph (`connecting to <host>…`, or `<host> disconnected`
+/// in `diagnostic-error`), dimmed. The commit
 /// message document shows as `commit`. For another view only the file with its
 /// marks and the cursor position, dimmed.
 #[derive(Debug, Clone, Copy)]
@@ -119,6 +122,21 @@ impl StatusBar {
         }
         editor.git_operation_label(editor.view(id).ok()?.document())
     }
+
+    /// The host segment of a remote Glyph's focused view, and whether the
+    /// connection is down.
+    #[must_use]
+    pub fn remote(editor: &Editor, id: ViewId) -> Option<(String, bool)> {
+        if editor.focused_on() != Focus::View(id) {
+            return None;
+        }
+        let remote = editor.remote()?;
+        Some(match remote.status {
+            RemoteStatus::Connected => (remote.host.clone(), false),
+            RemoteStatus::Connecting => (format!("connecting to {}…", remote.host), false),
+            RemoteStatus::Down => (format!("{} disconnected", remote.host), true),
+        })
+    }
 }
 
 /// `E2 W1`, a count left out at zero; `None` without either.
@@ -170,6 +188,9 @@ impl Component for StatusBar {
         if let Some(operation) = Self::operation(editor, self.view) {
             lines.push(2, &operation);
         }
+        if let Some((remote, _)) = Self::remote(editor, self.view) {
+            lines.push(3, &remote);
+        }
     }
 
     fn render(
@@ -206,13 +227,31 @@ impl Component for StatusBar {
             clip: area,
             color,
         });
-        if let (Some(left), Some(_)) = (shaped.get(0), shaped.get(2)) {
-            let gap = 2.0 * frame.cell_width;
+        let gap = 2.0 * frame.cell_width;
+        let operation = Self::operation(editor, self.view).is_some();
+        if let (Some(left), true, Some(_)) = (shaped.get(0), operation, shaped.get(2)) {
             layer.text.push(TextRun {
                 lines: first + 2..first + 3,
                 origin: (area.x + PADDING.0 + left.width() + gap, y),
                 clip: area,
                 color: frame.theme.conflict,
+            });
+        }
+        let at = 2 + usize::from(operation);
+        if let (Some(host), Some((_, down))) = (shaped.get(at), Self::remote(editor, self.view)) {
+            let at = first + at;
+            layer.text.push(TextRun {
+                lines: at..at + 1,
+                origin: (
+                    area.x + area.width - PADDING.0 - right.width() - gap - host.width(),
+                    y,
+                ),
+                clip: area,
+                color: if down {
+                    frame.theme.error
+                } else {
+                    frame.theme.status_inactive_foreground
+                },
             });
         }
     }

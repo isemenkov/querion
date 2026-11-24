@@ -22,9 +22,17 @@ use crate::paths::{Paths, create_private_dir};
 use crate::recovery;
 
 /// The FNV-1a 64-bit hash of the root's bytes in 16 hex digits.
+#[cfg(test)]
 pub(crate) fn key(root: &Path) -> String {
+    key_in(None, root)
+}
+
+/// As `key`, for a root on the host of `target`, an `ssh://` authority:
+/// it never equals a local root's key.
+pub(crate) fn key_in(target: Option<&str>, root: &Path) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &byte in root.as_os_str().as_bytes() {
+    let prefix = target.map(|target| [target.as_bytes(), b"\0"].concat());
+    for &byte in prefix.iter().flatten().chain(root.as_os_str().as_bytes()) {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
@@ -44,6 +52,8 @@ pub(crate) struct Files {
     keepable: Option<(PathBuf, PathBuf)>,
     /// Where the workspaces are.
     sessions: PathBuf,
+    /// The `ssh://` authority of a remote Glyph's workspaces.
+    target: Option<String>,
 }
 
 impl Files {
@@ -53,25 +63,33 @@ impl Files {
         let sessions = paths.sessions_dir();
         let keepable = root
             .filter(|_| !file_given)
-            .map(|root| workspace_of(&sessions, root));
+            .map(|root| workspace_of(&sessions, None, root));
         Self {
             history: paths.history_file(),
             projects: paths.projects_file(),
             workspace: keepable.clone().filter(|_| restore),
             keepable,
             sessions,
+            target: None,
         }
+    }
+
+    /// The same files, workspaces kept per root on `target`'s host, or
+    /// locally for `None`.
+    pub(crate) fn on_target(self, target: Option<String>) -> Self {
+        Self { target, ..self }
     }
 
     /// The same files for a run in `root` started without a file.
     pub(crate) fn with_root(&self, root: &Path, restore: bool) -> Self {
-        let keepable = Some(workspace_of(&self.sessions, root));
+        let keepable = Some(workspace_of(&self.sessions, self.target.as_deref(), root));
         Self {
             history: self.history.clone(),
             projects: self.projects.clone(),
             workspace: keepable.clone().filter(|_| restore),
             keepable,
             sessions: self.sessions.clone(),
+            target: self.target.clone(),
         }
     }
 
@@ -82,8 +100,8 @@ impl Files {
 }
 
 /// The workspace file of `root` in `sessions`, and the root it names.
-fn workspace_of(sessions: &Path, root: &Path) -> (PathBuf, PathBuf) {
-    let file = sessions.join(format!("{}.json", key(root)));
+fn workspace_of(sessions: &Path, target: Option<&str>, root: &Path) -> (PathBuf, PathBuf) {
+    let file = sessions.join(format!("{}.json", key_in(target, root)));
     (file, root.to_path_buf())
 }
 

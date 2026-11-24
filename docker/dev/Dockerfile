@@ -19,6 +19,9 @@ RUN apt-get update \
       fonts-jetbrains-mono \
       fonts-noto-color-emoji \
       fonts-noto-core \
+      openssh-client \
+      openssh-sftp-server \
+      python3 \
  && rm -rf /var/lib/apt/lists/*
 
 RUN rustup component add clippy rustfmt rust-analyzer rust-src

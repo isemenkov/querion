@@ -62,6 +62,7 @@ use crate::parse::{ParseDone, ParseJob, Parses};
 use crate::preview::{PreviewAnswer, PreviewDone, PreviewJob, PreviewWork};
 use crate::profile::{FrameSample, JobKind, Profile};
 use crate::recovery::{self, OpenDoc, Recovered, Recovery, Restored, Shared, WriteDone};
+use crate::remote::{Backend, Remote};
 use crate::session::{self, Saver, SessionWrite};
 use crate::switch::{Claimed, Next, Switch};
 use crate::walk::{FILE_CAP, Listed, RankDone, RankJob, Walk};
@@ -69,6 +70,10 @@ use crate::watch::{self, Changed, Watcher};
 use crate::words::{Indexes, WordsDone, WordsJob};
 use crate::workers::{self, WakeFn, Workers};
 use crate::{instance, keys, log_file, paths, project, walk};
+
+mod ssh;
+
+use self::ssh::{RemoteApp, RemoteEvent};
 
 const TAB_WIDTH: u16 = 4;
 const WORKER_THREADS: usize = 2;
@@ -94,6 +99,7 @@ pub(crate) fn run(
         workspace,
         activation,
         instance,
+        remote,
     } = state;
     let event_loop = EventLoop::<Wake>::with_user_event()
         .build()
@@ -115,6 +121,7 @@ pub(crate) fn run(
     let settings = &config_state.settings;
     let config = &settings.config;
     apply_settings(&mut editor, config);
+    editor.set_remote(remote.as_ref().map(|target| target.host.clone()));
     load_fonts(&workers, config)?;
     let opening = file.is_some();
     let theme = theme(&config.colors, &settings.syntax);
@@ -123,6 +130,13 @@ pub(crate) fn run(
     compositor.set_options(ui_options);
     let first = editor.active_window();
     let (git_sync, git_branch, git_conflict) = sync_jobs(&groups);
+    let backend = match remote {
+        Some(target) => Backend::Remote(Remote {
+            client: ssh::client(&target, groups.clone(), &workers.spawner()),
+            target,
+        }),
+        None => Backend::Local,
+    };
     let mut app = App {
         started,
         forced,
@@ -180,7 +194,10 @@ pub(crate) fn run(
         switch: Switch::default(),
         logo: Logo::default(),
         config: config_state,
+        backend,
+        remote: RemoteApp::default(),
     };
+    app.start_remote();
     app.lsp
         .set_snippets(app.editor.experiment(glyph_editor::snippet::EXPERIMENT));
     app.watch_config();
@@ -251,6 +268,8 @@ pub(crate) struct StateFiles {
     pub(crate) activation: Option<ActivationToken>,
     /// The socket other starts in the project hand their files to.
     pub(crate) instance: Option<crate::instance::Listening>,
+    /// The `ssh://` target of a remote Glyph.
+    pub(crate) remote: Option<glyph_remote::Target>,
 }
 
 /// A quit removes the session's recovery files, unless a save was cut
@@ -616,6 +635,7 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::SurroundTag(_)
         | PromptKind::Rename
         | PromptKind::Branch
+        | PromptKind::SshTarget
         | PromptKind::Answer => true,
         PromptKind::Quit { .. }
         | PromptKind::Recover
@@ -729,6 +749,7 @@ enum Outcome {
     },
     /// Whether the browser opener started; `Err` is the message to show.
     LinkOpened(Result<(), String>),
+    Remote(RemoteEvent),
 }
 
 impl From<LogDone> for Outcome {
@@ -830,6 +851,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         | Outcome::Located { .. }
         | Outcome::LinkOpened(_)
         | Outcome::Joined(_)
+        | Outcome::Remote(_)
         | Outcome::Claimed { .. } => {
             return None;
         }
@@ -921,6 +943,9 @@ struct App {
     switch: Switch,
     logo: Logo,
     config: ConfigState,
+    /// Where the files are: local, or the host of a remote Glyph.
+    backend: Backend,
+    remote: RemoteApp,
 }
 
 /// The settings in use and what reloads them.
@@ -1007,7 +1032,7 @@ impl App {
         token: Option<ActivationToken>,
     ) -> Result<Running, String> {
         let mut attributes = Window::default_attributes()
-            .with_title("Glyph")
+            .with_title(self.title())
             .with_name("glyph", "glyph");
         if let Some(token) = token {
             attributes = attributes.with_activation_token(token);
@@ -1314,6 +1339,7 @@ impl App {
             Outcome::LinkOpened(result) => self.link_opened(result),
             Outcome::Joined(joined) => self.joined(joined),
             Outcome::Claimed { root, claim } => self.claimed(&root, claim),
+            Outcome::Remote(event) => self.remote_event(event),
         }
     }
 
@@ -1365,14 +1391,17 @@ impl App {
     fn reread(&mut self, document: DocumentId, version: u64, path: PathBuf, hex: bool) {
         let window = self.editor.active_window();
         let failed = path.clone();
+        let backend = self.backend.clone();
         let started = self.workers.blocking(
             move || {
-                let over = hex && fs::metadata(&path).is_ok_and(|meta| meta.len() > hex::HEX_LIMIT);
+                let over = hex
+                    && !backend.is_remote()
+                    && fs::metadata(&path).is_ok_and(|meta| meta.len() > hex::HEX_LIMIT);
                 let read_as = if hex { ReadAs::Hex } else { ReadAs::Text };
                 let result = if over {
                     Ok(None)
                 } else {
-                    file_io::read(&path, read_as).map(Some)
+                    backend.read(&path, read_as).map(Some)
                 };
                 Outcome::Reread(RereadDone {
                     window,
@@ -2156,10 +2185,11 @@ impl App {
     /// Reads a directory path completion lists on a worker; one that
     /// cannot start or fails answers with no entries.
     fn start_path_dir(&mut self, seq: u64, dir: PathBuf) {
+        let backend = self.backend.clone();
         let started = self.workers.blocking(
             move || Outcome::PathListed {
                 seq,
-                entries: list_dir::path_entries(&dir),
+                entries: list_dir::path_entries(&backend, &dir),
             },
             move |message| {
                 debug!("path completion: {message}");
@@ -2334,9 +2364,12 @@ impl App {
         let walk = Walk::new(picker, root);
         let failed = walk.clone();
         let spawner = self.workers.spawner();
+        let backend = self.backend.clone();
         let started = self.workers.blocking(
             move || {
-                let last = walk.run(&stop, |batch| spawner.deliver(Outcome::Listed(batch)));
+                let last = backend.walk(&walk, &stop, |batch| {
+                    spawner.deliver(Outcome::Listed(batch));
+                });
                 Outcome::Listed(last)
             },
             move |message| Outcome::Listed(failed.failed(message)),
@@ -2462,10 +2495,11 @@ impl App {
         };
         let root = shared.root().to_path_buf();
         let own = shared.name().to_owned();
+        let target = shared.target().map(str::to_owned);
         let started = self.workers.blocking(
             move || Outcome::Scanned {
                 manual,
-                found: recovery::scan(&root, &own),
+                found: recovery::scan_on(&root, &own, target.as_deref()),
             },
             move |_| Outcome::Scanned {
                 manual,
@@ -2519,8 +2553,9 @@ impl App {
                 Some((path, open))
             })
             .collect();
+        let backend = self.backend.clone();
         let started = self.workers.blocking(
-            move || Outcome::Restored(recovery::restore(found, &open)),
+            move || Outcome::Restored(recovery::restore_in(&backend, found, &open)),
             |message| {
                 Outcome::Restored(Restored {
                     failures: vec![format!("cannot restore: {message}")],
@@ -2720,6 +2755,9 @@ impl App {
     fn requests(&mut self) {
         self.sync_window();
         for request in self.editor.take_requests() {
+            let Some(request) = self.route_remote(request) else {
+                continue;
+            };
             match request {
                 Request::Open { path, place } => self.open_file(&path, place),
                 Request::Reread {
@@ -2739,7 +2777,17 @@ impl App {
                 }
                 Request::NewWindow { window } => self.ask_window_token(window),
                 Request::CloseWindow { window } => self.close_window(window),
-                Request::OpenProject { root, how } => self.open_project(root, how),
+                Request::OpenProject { root, how } => {
+                    let how = if self.backend.is_remote() {
+                        ProjectOpen::NewWindow
+                    } else {
+                        how
+                    };
+                    self.open_project(root, how);
+                }
+                Request::SshConnect { target } => self.ssh_connect(target),
+                Request::SshReconnect => self.ssh_reconnect(),
+                Request::RemoteAnswer { ask, answer } => self.remote_answer(ask, answer),
                 Request::ProfileReport => self.profile_report(),
                 Request::OpenLog => match self.log.clone() {
                     Some(path) => self.open_file(&path, Place::Focused),
@@ -2888,19 +2936,25 @@ impl App {
                 generation,
                 dir,
                 hidden,
-            } => self.start_list_dir(ListDir::new(explorer, generation, dir, hidden)),
+            } => {
+                let job = ListDir::new(explorer, generation, dir, hidden).within(
+                    self.backend.clone(),
+                    self.editor.project_root().to_path_buf(),
+                );
+                self.start_list_dir(job);
+            }
             Request::ListPathDir { seq, dir } => self.start_path_dir(seq, dir),
             Request::PreviewDir {
                 picker,
                 generation,
                 path,
                 hidden,
-            } => self.request_preview(PreviewJob::new(
-                picker,
-                generation,
-                path,
-                PreviewWork::List { hidden },
-            )),
+            } => self.request_preview(
+                PreviewJob::new(picker, generation, path, PreviewWork::List { hidden }).within(
+                    self.backend.clone(),
+                    self.editor.project_root().to_path_buf(),
+                ),
+            ),
             Request::RankPicker {
                 picker,
                 generation,
@@ -2926,12 +2980,12 @@ impl App {
                 generation,
                 path,
                 grammar,
-            } => self.request_preview(PreviewJob::new(
-                picker,
-                generation,
-                path,
-                PreviewWork::Read(grammar),
-            )),
+            } => self.request_preview(
+                PreviewJob::new(picker, generation, path, PreviewWork::Read(grammar)).within(
+                    self.backend.clone(),
+                    self.editor.project_root().to_path_buf(),
+                ),
+            ),
             request @ Request::PreviewDiff { .. } => {
                 if let Some(job) = self.diff_preview(request) {
                     self.request_preview(job);
@@ -2956,7 +3010,12 @@ impl App {
     /// Shows the document open at the resolved path at `place`, or reads
     /// the file on a worker.
     fn open_file(&mut self, typed: &std::path::Path, place: Place) {
-        let path = match paths::typed(typed, env::var_os("HOME").as_deref()) {
+        let resolved = if self.backend.is_remote() {
+            self.remote_typed(typed)
+        } else {
+            paths::typed(typed, env::var_os("HOME").as_deref())
+        };
+        let path = match resolved {
             Ok(path) => path,
             Err(err) => {
                 warn!("cannot open {}: {err}", typed.display());
@@ -2985,10 +3044,11 @@ impl App {
         let window = self.editor.active_window();
         let epoch = self.switch.epoch();
         let read_as = ReadAs::opening(self.editor.experiment(hex::EXPERIMENT));
+        let backend = self.backend.clone();
         let started = self.workers.blocking(
             move || {
-                let result = file_io::read(&path, read_as);
-                let project = (place != Place::Hidden)
+                let result = backend.read(&path, read_as);
+                let project = (place != Place::Hidden && !backend.is_remote())
                     .then(|| project::recorded_root(&path, &session_root, home.as_deref()))
                     .flatten();
                 Outcome::Opened {
@@ -3080,6 +3140,10 @@ impl App {
     }
 
     fn launched(&mut self, root: &std::path::Path, how: ProjectOpen, token: Option<String>) {
+        if let Some(target) = self.remote.launch.take() {
+            self.launch_ssh(root, &target, token.as_deref());
+            return;
+        }
         match how {
             ProjectOpen::NewWindow => self.launch(root, token.as_deref()),
             ProjectOpen::Switch => self.claim(root.to_path_buf(), token),
@@ -3425,8 +3489,9 @@ impl App {
     fn start_save(&mut self, job: SaveJob) {
         let unstarted = job.clone();
         let panicked = job.clone();
+        let backend = self.backend.clone();
         let started = self.workers.blocking(
-            move || Outcome::Saved(job.run()),
+            move || Outcome::Saved(job.run_in(&backend)),
             move |message| Outcome::Saved(panicked.done(failure(message))),
         );
         if let Err(message) = started {
@@ -3443,8 +3508,9 @@ impl App {
         if checks.is_empty() {
             return;
         }
+        let backend = self.backend.clone();
         let started = self.workers.blocking(
-            move || Outcome::Checked(disk::check(checks)),
+            move || Outcome::Checked(disk::check_in(&backend, checks)),
             |_| Outcome::Checked(Vec::new()),
         );
         if let Err(message) = started {

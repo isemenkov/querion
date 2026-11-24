@@ -1,0 +1,20 @@
+[package]
+name = "glyph-remote"
+description = "SSH targets and the SFTP v3 protocol, without I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[[test]]
+name = "remote"
+path = "tests/main.rs"

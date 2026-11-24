@@ -66,6 +66,15 @@ The terminal blueprint's `tokio` is not used.
   the checked version with no save started since, and the reload
   change is computed on the worker so a 1 GB comparison stays off the
   UI thread.
+- **Remote files** (change [076](../plans/changes/076-ssh-remote.md),
+  [remote.md](remote.md)): in a remote Glyph the same file jobs run
+  over the process's `Backend`, still blocking jobs: every SFTP call
+  blocks the job's thread while the `glyph-sftp` reader thread hands
+  each reply to its sender by id, up to 64 requests in flight. ssh's
+  stderr has its own `glyph-ssh-stderr` thread. The connection's
+  states and askpass questions reach the UI thread as worker results
+  (`Outcome::Remote`), and answers go back on a channel per question.
+  A walk lists up to 16 directories at once on scoped threads.
 - **Search hits** (change
   [031](../plans/changes/031-search-and-replace.md)): a
   `Request::FindAll` is a blocking job over the rope clone it carries

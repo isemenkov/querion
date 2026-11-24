@@ -4,6 +4,22 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.34] - 2026-11-24 (untagged)
+
+### Added
+
+- **Experimental:** with `[experimental] ssh = true`, `glyph
+  ssh://[user@]host[:port]/path` opens a Glyph whose files live on that
+  host, through the system's OpenSSH client and its `~/.ssh/config`.
+  Opening, saving, the check for changes on focus, the file picker and
+  the explorer work over SFTP; nothing is installed on the server.
+  Passwords, passphrases and host-key questions are asked in the
+  minibuffer and never stored. Git, language servers, formatting,
+  project search and file operations are not available over ssh yet.
+- **Experimental:** `exp_ssh_connect` starts a Glyph on an `ssh://`
+  target typed in a prompt, and `exp_ssh_reconnect` connects a remote
+  Glyph again after its connection was lost.
+
 ## [0.11.33] - 2026-11-24 (untagged)
 
 ### Added

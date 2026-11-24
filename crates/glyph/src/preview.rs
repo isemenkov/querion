@@ -12,6 +12,7 @@ use glyph_editor::{
 
 use crate::file::{BOM, HEAD};
 use crate::git::Runner;
+use crate::remote::Backend;
 
 /// One preview the editor asked for.
 #[derive(Debug, Clone)]
@@ -22,6 +23,8 @@ pub(crate) struct PreviewJob {
     pub(crate) work: PreviewWork,
     /// What the languages injected into a parsed text are called.
     pub(crate) names: LanguageNames,
+    pub(crate) backend: Backend,
+    pub(crate) root: PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -66,9 +69,21 @@ impl PreviewJob {
         Self {
             picker,
             generation,
+            root: path.clone(),
             path,
             work,
             names: LanguageNames::default(),
+            backend: Backend::Local,
+        }
+    }
+
+    /// The same job reading from `backend`; a listing's ignore files are
+    /// read from `root` down.
+    pub(crate) fn within(self, backend: Backend, root: PathBuf) -> Self {
+        Self {
+            backend,
+            root,
+            ..self
         }
     }
 
@@ -81,7 +96,7 @@ impl PreviewJob {
     ) -> PreviewDone {
         let (grammar, text) = match &self.work {
             PreviewWork::Read(grammar) => {
-                let file = read(&self.path);
+                let file = read_in(&self.backend, &self.path);
                 let text = match (&file, *grammar) {
                     (PreviewFile::Text { text, .. }, Some(grammar))
                         if wants_colors(text, Some(grammar)) =>
@@ -95,7 +110,8 @@ impl PreviewJob {
             }
             PreviewWork::Colors(grammar, text) => (*grammar, text.clone()),
             PreviewWork::List { hidden } => {
-                let listing = crate::list_dir::listing(&self.path, *hidden);
+                let listing =
+                    crate::list_dir::listing(&self.backend, &self.root, &self.path, *hidden);
                 return self.answer(PreviewAnswer::File(listing), true);
             }
             PreviewWork::Diff {
@@ -180,6 +196,32 @@ pub(crate) fn diff(
 /// its head), one over `PREVIEW_BYTES` or one that cannot be read.
 pub(crate) fn read(path: &Path) -> PreviewFile {
     match bytes(path) {
+        Ok(Some(bytes)) => decode(&bytes),
+        Ok(None) => PreviewFile::Message("file too large to preview".to_owned()),
+        Err(err) => PreviewFile::Message(format!("cannot read the file: {err}")),
+    }
+}
+
+/// As `read`, from `backend`.
+pub(crate) fn read_in(backend: &Backend, path: &Path) -> PreviewFile {
+    let Some(remote) = backend.remote() else {
+        return read(path);
+    };
+    let bytes = remote.client.session().and_then(|session| {
+        let attrs = crate::remote::files::stat(&session, path)?;
+        if !attrs.is_regular() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not a regular file",
+            ));
+        }
+        if attrs.size.unwrap_or(0) > PREVIEW_BYTES as u64 {
+            return Ok(None);
+        }
+        let (bytes, _) = crate::remote::files::read_bytes(&session, path)?;
+        Ok((bytes.len() <= PREVIEW_BYTES).then_some(bytes))
+    });
+    match bytes {
         Ok(Some(bytes)) => decode(&bytes),
         Ok(None) => PreviewFile::Message("file too large to preview".to_owned()),
         Err(err) => PreviewFile::Message(format!("cannot read the file: {err}")),

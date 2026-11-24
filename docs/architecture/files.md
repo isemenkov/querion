@@ -65,12 +65,17 @@ on start, after logging is up, and on each
 
 ## Command line
 
-`glyph [--] [FILE]` (`parse_args` in `crates/glyph/src/main.rs`): one
+`glyph [--] [FILE | ssh://[USER@]HOST[:PORT][/PATH]]` (`parse_args` in
+`crates/glyph/src/main.rs`). An argument starting with `ssh://` is a
+remote target ([remote.md](remote.md), change
+[076](../plans/changes/076-ssh-remote.md), experiment `ssh`; off, it
+exits with code 2), and anything else is a local path, so `./ssh://x`
+is a file. A local file is one
 optional path, made absolute with `std::path::absolute` (not
 canonicalized, so the status bar shows the name typed and a symlink
 stays a symlink). `--` ends options so a file may start with `-`; any
 other `-…` argument or a second path prints the error and
-`usage: glyph [--] [FILE]` to stderr and exits with code 2. Without a
+the usage line to stderr and exits with code 2. Without a
 path the project's saved workspace is restored ([sessions](#sessions)),
 or, without one, the scratch stays empty and the
 [dashboard](editing-model.md#dashboard) shows over it (changes
@@ -407,7 +412,12 @@ written-ms 1762250103123
 
 The path is percent-encoded: bytes outside printable ASCII, `%`
 itself, and a lone `-` (which means no path), so non-UTF-8 paths are
-exact. A header that does not parse is refused.
+exact. A header that does not parse is refused. Since change
+[076](../plans/changes/076-ssh-remote.md) a remote Glyph writes
+`glyph-recovery 2`, with a `target ssh://[user@]host[:port]` line after
+`path`; a scan offers each Glyph only the entries of its own target
+(none of version 2 to a local one), and another `glyph-recovery N` is
+refused and left ([remote.md](remote.md#status-sessions-recovery)).
 
 **Snapshot.** `Shared` (one `Arc`, made in `main`) holds the session
 and an `Arc<Mutex<Vec<Entry>>>`: per modified, writable document its
@@ -499,7 +509,10 @@ restore and history merge, pure); the recent projects since change
   `<key>` the FNV-1a 64-bit hash (basis `0xcbf29ce484222325`, prime
   `0x100000001b3`; `std`'s `DefaultHasher` is not stable across
   releases) of the project root's bytes, the root `walk::project_root`
-  gives the file picker, in 16 hex digits. The file names the root
+  gives the file picker, in 16 hex digits. A remote root hashes its
+  `ssh://` authority and a NUL first (`key_in`, change
+  [076](../plans/changes/076-ssh-remote.md)), so it never shares a key
+  with a local root of the same path. The file names the root
   again; another root reads as no workspace. Since change
   [115](../plans/changes/115-linked-windows.md) it holds `windows`, a
   list in opening order of `{"layout", "focused", "docks",

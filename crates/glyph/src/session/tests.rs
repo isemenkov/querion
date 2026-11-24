@@ -109,6 +109,17 @@ fn the_key_is_fnv_1a_64() {
 }
 
 #[test]
+fn a_remote_root_keys_apart_from_the_same_local_path() {
+    let root = Path::new("/srv/app");
+    assert_eq!(key_in(None, root), key(root));
+    assert_ne!(key_in(Some("ssh://box"), root), key(root));
+    assert_ne!(
+        key_in(Some("ssh://box"), root),
+        key_in(Some("ssh://other"), root)
+    );
+}
+
+#[test]
 fn the_workspace_is_kept_only_when_restoring_without_a_file() {
     let dir = TestDir::new("session");
     let paths = paths(&dir);

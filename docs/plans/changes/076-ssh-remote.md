@@ -18,9 +18,9 @@ bar), [config.md](../../architecture/config.md#experimental-features)
 dependencies), and changes [021](021-open-and-save.md),
 [024](024-crash-recovery.md), [037](037-fuzzy-picker.md),
 [043](043-experimental-features.md), [045](045-sessions.md) and
-[052](052-recent-projects.md) (starting a Glyph in another project). The
-askpass design is the one planned in [069](069-git-sync.md), built here
-first (see Open risks).
+[052](052-recent-projects.md) (starting a Glyph in another project). It
+reuses the askpass helper, its socket server and `PromptKind::Secret`
+that change [069](069-git-sync.md) landed.
 
 ## Scope recap
 
@@ -74,19 +74,14 @@ In scope:
   - Errors are shown in one line: `cannot connect to <host>: <the last
     line ssh printed>`, `ssh not found`, `<host> has no sftp
     subsystem`.
-- **Askpass** (the design of change 069, built here): the Glyph binary
-  run with `GLYPH_ASKPASS=<socket>` and a prompt argument acts as the
-  helper: it sends the prompt, prints the answer and exits 0, or exits
-  1 on cancel. It starts no window and reads no config. The socket is
-  `$XDG_RUNTIME_DIR/glyph/askpass-<pid>-<n>` (directory `0700`, socket
-  `0600`), one per connection attempt, removed when the attempt ends.
-  Only peers with the same uid are answered (`SO_PEERCRED`).
-  - Each question opens a minibuffer prompt. Prompts naming a
-    password, passphrase, PIN, code or token are the new
-    `PromptKind::Secret`: one `•` per char, never in history or
-    registers, and the text overwritten when the prompt closes. Others
-    (the host-key `yes/no/[fingerprint]` question) are plain. `esc`
-    cancels.
+- **Askpass**: the helper mode and socket server of change 069
+  (`askpass.rs`), unchanged in protocol: one server per connection
+  attempt, removed when the attempt ends, same-uid peers only. Its
+  questions go to the same minibuffer prompts git sync uses: secret
+  ones as `PromptKind::Secret`, the host-key `yes/no/[fingerprint]`
+  question plain, `esc` cancels. If the server and the prompt glue
+  are tied to git sync's job, they are moved behind a shared type both
+  callers use, without changing git sync's behaviour.
   - The answer goes back to ssh and is not kept. Reconnecting asks
     again unless the agent or a key without a passphrase covers it.
 - **Remote files**, with the same behaviour as local where SFTP allows
@@ -130,6 +125,37 @@ In scope:
   over SFTP and matched with `ignore::gitignore::GitignoreBuilder`.
   `FILE_CAP`, batches of 4096 or 50 ms, the stop flag and the
   `listed the first 200000 files` message stay as they are.
+- **Request routing**: one remote Glyph never lets a remote path reach
+  the local file system. `App::requests` and `App::job` classify every
+  `Request` variant with an exhaustive match (no wildcard arm), so a
+  new variant needs a decision:
+  - *Over SFTP*: `Open`, `Reread` (hex included: the shared decode
+    takes `ReadAs`, same 32 MiB cap), `Save`, `ListFiles`, `Preview`,
+    the focus check, the project root, and the explorer's read side
+    (change 073): `ListDir`, `PreviewDir` and `ListPathDir` (path
+    completion of `:open` and `:write`) list remote directories with
+    the same sorting and chunks as local.
+  - *In memory, unchanged*: `FindAll`, `IndexWords`, `Parse`,
+    `ParseHead`, `SyntaxSymbols`, `RankPicker`, clipboard, windows,
+    themes, config reload (the config stays local), `CopyLocation`,
+    `OpenUrl`, `ProfileReport`.
+  - *Refused with one line*: `Grep` (`project search is not available
+    over ssh`), `FileOp`, `ResolveFileOps`, `WillRenameFiles` (`file
+    operations are not available over ssh`), `Format`, `OpenLog` (`the
+    log is at <local path>`, since a remote Glyph opens only remote
+    files).
+  - *Idle*: git requests (`GitRepo` answers no repository, so the
+    gutter, status, branch and dashboard branch stay empty; git
+    commands say `git is not available over ssh`), `PreviewDiff`,
+    `ProjectHead`, language server requests (none start).
+- **One Glyph per project** (`instance.rs`): its socket key is the
+  session key below, so a second `glyph ssh://<same target>` hands its
+  file to the running remote Glyph, and a local and a remote Glyph of
+  the same path never join.
+- **Project picker in a remote Glyph**: a local project always opens
+  in a new local Glyph (the switch of this Glyph acts as `NewWindow`),
+  since the backend is fixed for the process. Its own project behaves
+  as today.
 - **Status bar and title**: a remote Glyph shows `<host>` as the first
   segment on the right (`status-inactive-foreground`), `connecting to
   <host>…` while it connects, and `<host> disconnected` in
@@ -165,9 +191,9 @@ In scope:
 - **Docs**: new `docs/architecture/remote.md` and a row in the
   architecture README; `files.md` (command line, remote read and save,
   recovery v2, session key); `concurrency.md` (connection task, remote
-  jobs, askpass server); `editing-model.md` (commands, secret prompt);
+  jobs, askpass server); `editing-model.md` (commands, refusals in a remote Glyph);
   `ui.md` (status segment, title); `config.md` (experiment table);
-  `workspace.md` (new crate, `rustix` `net` feature); `testing.md`
+  `workspace.md` (new crate); `testing.md`
   (pure crates list, `sftp-server` in the container); `CHANGELOG.md`.
 
 Out of scope:
@@ -181,9 +207,9 @@ Out of scope:
 - Storing passwords or passphrases (keyring, Secret Service). Not part
   of this plan, at the maintainer's request.
 - A Glyph agent installed on the server.
-- The file explorer and file operations of changes 073 and 074. They
-  are planned against local `fs` and must move to the file backend
-  when they land.
+- File operations of change 074 (create, rename, move, copy, trash)
+  over SFTP, project grep over SFTP, and switching this Glyph between
+  a local and a remote target in place.
 - Streaming decode of huge remote files. The whole file is held in
   memory once before decoding.
 
@@ -216,14 +242,18 @@ Out of scope:
 | Document paths | Plain `PathBuf`s holding remote paths. The binary routes file I/O to the process's backend | One target per process makes the path meaning process-wide. No change to `glyph-editor`'s `Document` |
 | Multiplexing | None yet: one ssh process for SFTP | Open, save and the picker need only SFTP. `ControlMaster` comes with remote exec, where it pays (deferred) |
 | Reconnect | Automatic, once, on the next file request, plus `exp_ssh_reconnect` | A dropped Wi-Fi should not need a command. Retrying once, not in a loop, avoids a prompt storm for password logins |
-| Prompts | Askpass over a per-attempt socket, `PromptKind::Secret` | Without a terminal, ssh can only ask through askpass. This is the design of 069, so git sync reuses it rather than doubling it |
+| Prompts | The askpass server and `PromptKind::Secret` of change 069 | Without a terminal, ssh can only ask through askpass. 069 landed them first; one implementation serves both |
+| Routing | Exhaustive classification of `Request` in a remote Glyph: over SFTP, in memory, refused, idle | Paths are plain `PathBuf`s, and a remote path can exist locally too (same home layout). A wildcard arm would let a feature landed later read the local file silently |
+| Explorer | Browsing over SFTP (listings, directory preview, path completion); file operations refused | Listing reuses the remote readdir of the walk and keeps `:open` completion correct, which it must be anyway. Writes need their own no-replace, copy and trash semantics over SFTP: a later change |
+| Git, grep, log | Idle or refused with one line | Git needs remote exec. Grep over SFTP would read the whole tree per search. The log is a local file a remote Glyph cannot open |
+| Instance and switch | Socket key includes the target; a remote Glyph opens local projects in a new Glyph | Follows from one target per process. In-place switching between backends doubles the paths to test for little gain now |
 | Secrets | Never stored | Maintainer: out of scope. The agent covers repeated logins |
 | Stamp precision | SFTP v3 attrs (whole-second mtime, no inode or nlink) | v3 has nothing finer, and OpenSSH serves only v3. A same-second, same-size change by someone else is missed, which goes under Open risks. Hashing the remote file before every save would cost a full read |
 | Hard links | Not detected (no `nlink` in v3), so rename replaces the link | No way to detect them over SFTP without remote exec. Documented in `remote.md`; revisit with exec |
 | Walk | SFTP readdir with gitignore matching in Glyph | It needs no tools on the server (no `git`, `rg` or `find`) and follows the same rules as the local walk |
 | Recovery format | Version 2 only for remote entries | Local files stay readable by older builds. A remote entry restored as a local path would open the wrong file, so it needs the target |
 | Experiment | `ssh`, chosen by the maintainer. It is kept once open, save, reconnect and the picker hold up in daily use against real servers (one over `ProxyJump`) with no lost save | A new I/O path for every file operation should be tried before it becomes a promise |
-| Dependencies | No new crate. The `rustix` `net` feature for `SO_PEERCRED` | `std`'s `peer_cred` is unstable. `smol::net::unix` covers the socket |
+| Dependencies | No new crate or feature | `rustix` `net` and the askpass socket already came with 069 |
 | Version | Next patch, untagged | New feature behind an experiment, before 1.0 |
 
 ## Files created / modified
@@ -235,21 +265,23 @@ Created:
   `framer.rs`, `ignore_rules.rs` if matching needs glue, tests)
 - `crates/glyph/src/remote.rs` and `remote/`: connection task, client
   handle, read, save, check, walk, project root
-- `crates/glyph/src/askpass.rs`: helper mode and socket server
 - `docs/architecture/remote.md`
 
 Modified:
 
-- `Cargo.toml` (member, `glyph-remote` dependency, `rustix` `net`)
-- `crates/glyph/src/main.rs` (argument, helper mode, experiment check)
-- `crates/glyph/src/app.rs` (backend routing, status, title,
-  disabled features)
+- `Cargo.toml` (member, `glyph-remote` dependency)
+- `crates/glyph/src/main.rs` (argument, experiment check)
+- `crates/glyph/src/app.rs` (request routing, status, title, open
+  project in a remote Glyph)
+- `crates/glyph/src/askpass.rs`, `git_sync.rs` (server shared with the
+  connection, if it is tied to git sync now)
+- `crates/glyph/src/list_dir.rs`, `preview.rs`, `instance.rs`
 - `crates/glyph/src/file.rs` (decode split out, `Stamp::Remote`)
 - `crates/glyph/src/disk.rs`, `walk.rs`, `recovery.rs`, `session.rs`,
   `project.rs`, `format.rs`, `lsp.rs` (remote guard)
-- `crates/glyph-editor/src/prompt.rs` (`PromptKind::Secret`),
-  `commands.rs` (`exp_ssh_*`), status bar text
-- `crates/glyph-ui/` (secret prompt drawing, status segment)
+- `crates/glyph-editor/src/commands.rs` (`exp_ssh_*`), status bar
+  text
+- `crates/glyph-ui/` (status segment)
 - `crates/glyph-config/src/` (`EXPERIMENTS` gains `ssh`)
 - `docker/dev/Dockerfile` (`openssh-client`, `openssh-sftp-server`)
 - `docker/mutants.sh` (`glyph-remote` in the pure crates)
@@ -261,11 +293,10 @@ Target parsing and printing, SFTP v3 packet encode and decode, the
 incremental framer, attrs, mapping status codes to `io::ErrorKind`,
 and the extension list. No I/O. Also: experiment `ssh` registered.
 
-## Phase B — Askpass and the secret prompt
+## Phase B — Askpass for ssh
 
-Helper mode in `main`, the socket server as an async task,
-`PromptKind::Secret` (input, drawing, wipe on close, kept out of
-history), and classifying a prompt as secret or plain.
+The 069 askpass server and prompts reached from the connection
+attempt; shared with git sync if they are tied to it now.
 
 ## Phase C — Connection
 
@@ -279,9 +310,12 @@ The decode split, read, save, focus check, `Stamp::Remote`, project
 root and working directory, guards for LSP, formatter and recent
 projects.
 
-## Phase E — File picker
+## Phase E — File picker, explorer listings and routing
 
-The remote walk with ignore rules, batches, cap and stop flag.
+The remote walk with ignore rules, batches, cap and stop flag. Remote
+`ListDir`, `PreviewDir`, `ListPathDir`. The exhaustive request
+classification with its refusals, the instance key and the project
+picker in a remote Glyph.
 
 ## Phase F — Recovery, sessions, docs and release
 
@@ -308,14 +342,18 @@ and the version.
   - connection loss mid-request fails waiting requests and reconnects
     on the next one.
 - Askpass: a scripted fake `ssh` that runs `$SSH_ASKPASS` round-trips a
-  plain answer and a secret one, and a cancel. A connection from
-  another uid is refused (the check is unit-tested on the credential
-  value).
+  plain answer and a secret one, and a cancel; git sync's askpass
+  tests still pass.
+- Routing: in a remote Glyph each refused request gives its message
+  and touches no local file (a local file at the same path stays
+  unread and unchanged); explorer listings and path completion list
+  the remote directory; git requests report no repository.
+- Instance: local and remote roots of the same path get different
+  keys; a second start on the same target joins.
 - Recovery: a v2 entry is offered only to its target, v1 only to a
   local Glyph, and an unknown version is refused. Session key differs
   between local and remote roots with the same path.
-- Editor: the secret prompt never reaches history or registers and is
-  wiped on close. `exp_ssh_*` stay hidden with the experiment off.
+- Editor: `exp_ssh_*` stay hidden with the experiment off.
 - Manual on Locus: a real host by alias, one over `ProxyJump`, first
   connect with the host-key question, a passphrase key, a password
   login, Wi-Fi off and on again, then save.
@@ -333,10 +371,6 @@ and the version.
 
 ## Open risks to watch during implementation
 
-- **069 overlap**: 069 plans to create `askpass.rs` and
-  `PromptKind::Secret` itself. If this change lands first, 069 has to
-  say it reuses them. That edit to a planned (not landed) plan needs
-  the maintainer's approval.
 - **Same-second edits**: v3 mtime is whole seconds, so a remote change
   within the same second and of the same size as the last read is not
   seen. Worth measuring whether it shows in practice. A content hash
@@ -358,11 +392,25 @@ and the version.
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Requests made while connecting wait for the connection | File requests (`Open`, `Save`, `Reread`, the focus check) wait in the client; `ListFiles`, `ListDir`, `PreviewDir`, `ListPathDir` and a relative `:open` answer `connecting to <host>…` until the target is placed | They need the remote working directory and project root, which are known only once connected; holding them would leave an empty picker with no message |
+| The workspace file names the target | Only its key does (`key_in` hashes the authority, a NUL and the root) | The key alone keeps remote and local workspaces apart; naming the target inside would add a field the reader never needs before 1.0 |
+| The `exp_ssh_connect` prompt: a prompt with its own history | A new `PromptKind::SshTarget` with history list `ssh`, `up`/`down` browsing and no completion | The command line's completion of commands means nothing for a target |
+| Refusals in the request routing | Also refused in the editor before a command runs (`git_*`, `global_search`, `grep`, `format*`), as well as in `route` | No empty picker or prompt opens for something the Glyph refuses afterwards |
+| `sftp-server` in the dev image | `openssh-client`, `openssh-sftp-server` and `python3` | The askpass test needs a helper that speaks the socket protocol; Glyph's own helper mode is in `main`, which a unit test binary does not run |
+| Remote walk with the local walk's rules | Ignore files read from the root down, not from the root's parents | The root is the nearest ancestor with `.git`, where git's own rules start too |
+| Askpass server shared with git sync if tied to it | Used as it is: `askpass::Server` already takes any question callback | Nothing to move |
 
 ## Status
 
-Planned. Amended 2026-11-13 for change 081: remote paths count no
-visits, previews read over SFTP.
+Implemented 2026-11-24 in 0.11.34 (untagged). The manual run on Locus
+(a host by alias, one over `ProxyJump`, first connect with the host-key
+question, a passphrase key, a password login, Wi-Fi off and on, then
+save) is not done yet; it is what decides keeping the experiment.
+Planned before; amended 2026-11-13 for change 081: remote paths count no
+visits, previews read over SFTP. Amended 2026-11-24 for the changes
+landed since: askpass and the secret prompt reused from 069; request
+routing for git, grep, explorer (072–074, 082), hex view, log,
+instance socket and project switch.
 
 | Deferred | Why | Where it would go |
 |---|---|---|
@@ -374,5 +422,8 @@ visits, previews read over SFTP.
 | Stale save temp listing remotely | `/proc/<pid>` check means nothing across hosts | With remote exec |
 | Hard-link detection | No `nlink` in SFTP v3 | With remote exec |
 | Streaming decode of remote files | Whole-file buffer is simpler and correct | If memory use shows up |
+| File operations over SFTP | No-replace, copy and trash semantics need their own design | Next remote change |
+| Project grep over SFTP | Reads the whole tree per search; better as `rg` with remote exec | After remote exec |
+| Switching a Glyph between local and remote in place | Backend fixed per process | If asked for |
 | Several targets per Glyph | Maintainer chose one target per Glyph | — |
 | Secret storage | Maintainer: not part of this plan | — |

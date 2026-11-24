@@ -19,6 +19,7 @@ toolchain the workspace is built and checked with. Cargo's
 | `glyph-config` | TOML settings, keymaps, themes | yes |
 | `glyph-syntax` | Tree-sitter parsing, highlights, structural text objects | yes |
 | `glyph-lsp` | Sans-io JSON-RPC / LSP client state machine | yes |
+| `glyph-remote` | `ssh://` targets and SFTP v3 packets, framing, attrs and status codes, without I/O ([remote.md](remote.md)) | yes |
 | `glyph-git` | `git` command lines and the parsing of their output ([git.md](git.md)); runs nothing | yes |
 | `glyph-render` | `wgpu` surface, scene and renderer (quad, image, shape and text pipelines), `cosmic-text` shaping and line cache, glyph atlas, bundled font | no |
 | `glyph-ui` | Compositor and components (pane, status bar, picker, popup) | no |
@@ -32,7 +33,7 @@ and mutation-tested.
 Dependencies point downward:
 
 ```
-glyph         → glyph-ui, glyph-editor, glyph-core, glyph-lsp, glyph-git, glyph-config, glyph-syntax, glyph-render
+glyph         → glyph-ui, glyph-editor, glyph-core, glyph-lsp, glyph-git, glyph-remote, glyph-config, glyph-syntax, glyph-render
 glyph-ui      → glyph-render, glyph-editor, glyph-core, glyph-config
 glyph-editor  → glyph-core, glyph-syntax, glyph-config, glyph-git
 glyph-syntax  → glyph-core
@@ -40,6 +41,7 @@ glyph-core    → (none)
 glyph-config  → (none)
 glyph-lsp     → (none)
 glyph-git     → (none)
+glyph-remote  → (none)
 glyph-bench   → glyph-core, glyph-editor, glyph-config, glyph-render, glyph-ui, glyph-syntax, glyph-git (dev)
 glyph-render  → (none)
 ```

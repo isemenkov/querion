@@ -12,8 +12,8 @@ use log::debug;
 
 /// Files listed at most for one picker.
 pub(crate) const FILE_CAP: usize = 200_000;
-const BATCH: usize = 4096;
-const BATCH_TIME: Duration = Duration::from_millis(50);
+pub(crate) const BATCH: usize = 4096;
+pub(crate) const BATCH_TIME: Duration = Duration::from_millis(50);
 
 /// The nearest ancestor of `dir`, itself included, holding `.git`; else
 /// `dir`.

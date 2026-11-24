@@ -111,10 +111,11 @@ impl Drop for Answer {
     }
 }
 
-/// A question asked by a job's git or ssh.
+/// A question asked by a job's git or ssh, or with no job by the ssh
+/// of a remote Glyph's connection.
 #[derive(Debug, Clone)]
 struct Question {
-    job: u64,
+    job: Option<u64>,
     ask: u64,
     prompt: String,
 }
@@ -201,9 +202,22 @@ impl Editor {
                 .push(Request::GitSyncAnswer { ask, answer: None });
             return;
         }
-        self.git_sync
-            .questions
-            .push_back(Question { job, ask, prompt });
+        self.git_sync.questions.push_back(Question {
+            job: Some(job),
+            ask,
+            prompt,
+        });
+        self.open_offer();
+    }
+
+    /// The ssh of the connection asks `prompt`; the answer goes back as
+    /// `Request::RemoteAnswer` with `ask`, opened as `git_sync_ask`'s.
+    pub fn ssh_ask(&mut self, ask: u64, prompt: String) {
+        self.git_sync.questions.push_back(Question {
+            job: None,
+            ask,
+            prompt,
+        });
         self.open_offer();
     }
 
@@ -289,14 +303,44 @@ impl Editor {
         let Some(question) = self.git_sync.asking.take() else {
             return;
         };
+        let Some(job) = question.job else {
+            self.requests.push(Request::RemoteAnswer {
+                ask: question.ask,
+                answer: answer.filter(|_| !stop),
+            });
+            return;
+        };
         self.requests.push(Request::GitSyncAnswer {
             ask: question.ask,
             answer,
         });
         if stop {
-            self.requests.push(Request::GitSyncCancel {
-                jobs: vec![question.job],
-            });
+            self.requests
+                .push(Request::GitSyncCancel { jobs: vec![job] });
+        }
+    }
+
+    /// The connection attempt ended: the ssh questions are dropped, the
+    /// open one's prompt closed.
+    pub fn ssh_questions_end(&mut self) {
+        self.git_sync
+            .questions
+            .retain(|question| question.job.is_some());
+        if self
+            .git_sync
+            .asking
+            .as_ref()
+            .is_some_and(|question| question.job.is_none())
+        {
+            self.git_sync.asking = None;
+            if self
+                .window
+                .prompt
+                .as_ref()
+                .is_some_and(|prompt| prompt.kind().answers_git())
+            {
+                self.window.prompt = None;
+            }
         }
     }
 
@@ -307,12 +351,12 @@ impl Editor {
         };
         self.git_sync
             .questions
-            .retain(|question| question.job != job);
+            .retain(|question| question.job != Some(job));
         if self
             .git_sync
             .asking
             .as_ref()
-            .is_some_and(|question| question.job == job)
+            .is_some_and(|question| question.job == Some(job))
         {
             self.git_sync.asking = None;
             if self

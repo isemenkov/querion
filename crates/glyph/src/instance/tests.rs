@@ -63,6 +63,37 @@ fn the_first_start_owns_a_private_socket() {
 }
 
 #[test]
+fn a_remote_root_is_another_project_than_the_same_local_path() {
+    let dir = TestDir::new("instance-remote");
+    let _local = own(&dir);
+    let remote = claim_on(
+        Some(dir.path()),
+        Some("ssh://box"),
+        Path::new(ROOT),
+        &[],
+        None,
+    );
+    let Claim::Own(remote) = remote else {
+        panic!("{remote:?}");
+    };
+    let got = joins(&remote);
+    let files = [PathBuf::from("/p/a.rs")];
+    let joined = claim_on(
+        Some(dir.path()),
+        Some("ssh://box"),
+        Path::new(ROOT),
+        &files,
+        None,
+    );
+    assert!(matches!(joined, Claim::Joined), "{joined:?}");
+    assert_eq!(
+        got.recv_timeout(Duration::from_secs(5))
+            .map(|joined| joined.files),
+        Ok(files.to_vec())
+    );
+}
+
+#[test]
 fn a_second_start_hands_its_files_and_token_to_the_owner() {
     let dir = TestDir::new("instance-join");
     let listening = own(&dir);
