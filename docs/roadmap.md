@@ -106,7 +106,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [075](plans/changes/075-nerd-font-icons.md) | Nerd Font icons: bundled codicon subset, gutter, tabs, status bar, completion kinds, `icons` key | landed | 0.4.4 (untagged) |
 | [076](plans/changes/076-ssh-remote.md) | Remote projects over SSH: OpenSSH + SFTP, open, save, picker, askpass prompts (experiment) | done | 0.11.34 (untagged) |
 | [077](plans/changes/077-dependency-choice.md) | Dependencies chosen as options: bans and duplicates are costs, not vetoes (process) | implemented | — (docs-only) |
-| [078](plans/changes/078-phase-6-databases.md) | Phase 6: Databases: helper process, credentials, SQL console, result grid, schema tree, SSH tunnel (docs) | planned | — (docs-only) |
+| [078](plans/changes/078-phase-6-databases.md) | Phase 6: Databases: helper process, credentials, SQL console, result grid, schema tree, SSH tunnel, Docker (docs) | planned | — (docs-only) |
 | [079](plans/changes/079-symbol-picker.md) | Symbol outline picker: tree with icons, details, live follow, folds, kind filter, workspace search; LSP with Tree-sitter fallback (experiment) | implemented | 0.5.28 (untagged) |
 | [080](plans/changes/080-panels.md) | Panels: left, right and bottom docks, Problems, Locations (`C-q`, `] q`), `[panel]` keys, `[panels]` config | landed | 0.4.8 (untagged) |
 | [081](plans/changes/081-picker-foundation.md) | Picker foundation: cell rows, split preview, actions and hint row, marks (`tab`, breaking), resume, query history, recent files first, mouse | landed | 0.4.0 (untagged) |
@@ -208,3 +208,20 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [177](plans/changes/177-recent-remote-projects.md) | Recent remote projects in the project picker and on the dashboard, opened as a new Glyph on their target; `tab` completes ssh hosts from `~/.ssh/config` in `exp_ssh_connect` (experiment) | done | 0.11.35 (untagged) |
 | [178](plans/changes/178-git-status-position.md) | `git_status` opens on the row it was closed on, at the same place in the list, per repository root while Glyph runs | done | 0.11.36 (untagged) |
 | [179](plans/changes/179-prompt-paste.md) | Paste into the minibuffer: `C-v` / `C-V` the system clipboard, `C-r` then a register name, as one line, in every text prompt | done | 0.11.37 (untagged) |
+| [180](plans/changes/180-database-helper.md) | Database helper `glyph-db`, its protocol and process handling, SQLite read-only (S51) | planned | next patch (untagged) |
+| [181](plans/changes/181-database-credentials.md) | Database credentials: `~/.pgpass`, `~/.my.cnf`, optional keyring, minibuffer prompt (S52) | planned | next patch (untagged) |
+| [182](plans/changes/182-database-postgres.md) | Connections in `databases.toml`, TLS, read-only, PostgreSQL, SQL lexer `glyph-sql` (S53a) | planned | next patch (untagged) |
+| [183](plans/changes/183-database-mysql.md) | MySQL and MariaDB (S53b) | planned | next patch (untagged) |
+| [184](plans/changes/184-result-grid.md) | Result grid: aligned cells, header row, pages as it scrolls, copy as TSV / CSV (S54) | planned | next patch (untagged) |
+| [185](plans/changes/185-sql-language.md) | SQL language: `tree-sitter-sequel`, queries, `.sql` files (S55a) | planned | next patch (untagged) |
+| [186](plans/changes/186-sql-console.md) | SQL console: run the statement under the cursor, results in grids, manual commit, questions before dangerous statements (S55b) | planned | next minor (untagged) |
+| [187](plans/changes/187-schema-tree.md) | Schema tree panel, lazily read, rows and definitions, schema cache (S56) | planned | next patch (untagged) |
+| [188](plans/changes/188-database-ssh-tunnel.md) | SSH tunnels for database connections (S57) | planned | next patch (untagged) |
+| [189](plans/changes/189-schema-completion.md) | Schema-aware completion in SQL consoles (S58) | planned | next patch (untagged) |
+| [190](plans/changes/190-grid-editing.md) | Editing cells: pending changes, review, one transaction on submit (S59) | planned | next patch (untagged) |
+| [191](plans/changes/191-database-export.md) | Export to CSV, TSV, JSON and SQL, streamed (S60) | planned | next patch (untagged) |
+| [192](plans/changes/192-activity-loader.md) | Loader at the minibuffer's right end for background work (ssh connect, files, git, language servers), loading text in views that stay empty, a host that does not answer named | planned | next patch (untagged) |
+| [193](plans/changes/193-lsp-progress.md) | Language servers' `$/progress` (indexing, project load) in the loader, joined with the request that waits for it | planned | next patch (untagged) |
+| [194](plans/changes/194-lsp-messages.md) | Language server errors shown: failed and dropped requests, crashes and server states in the minibuffer, a status bar mark, the `lsp_messages` list | planned | next patch (untagged) |
+| [195](plans/changes/195-database-docker.md) | Databases in Docker containers: by container or compose service, published port, container address or `docker exec` relay, picker of running ones, also over ssh (S61) | planned | next patch (untagged) |
+| [196](plans/changes/196-project-connections.md) | Database connections bound to projects; add, edit, test and remove them in a form, filled from a URL or `.env`, passwords kept in the keyring on a yes (S53c) | planned | next patch (untagged) |
