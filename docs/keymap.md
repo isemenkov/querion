@@ -379,6 +379,16 @@ While `g w` shows labels ([label jump](architecture/editing-model.md#label-jump)
 | `esc`, `C-c` | Drop the labels |
 | any other key | Drop the labels; after a jump to the nearest place it runs as a command there |
 
+### Search labels
+
+With `search-labels = true` in `config.toml` (default off), while a `/`
+or `?` line is open.
+
+| Keys | What it does |
+|---|---|
+| a label after a visible match | Accept the search at that match; in select mode add it as the primary selection |
+| any other key | Edit the search line; label characters never continue a visible match |
+
 ### Node labels
 
 While `m n` shows labels ([node labels](architecture/editing-model.md#node-labels)).
@@ -436,6 +446,19 @@ Every key goes to an open picker.
 | `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview by a line, by a page |
 | `esc`, `C-c` | Close |
 
+A file picker query (`space f`) starting with one of these characters
+switches the picker; `backspace` at its start goes back to files, and
+`\` before the character searches for it as a file name.
+
+| First character | Picker |
+|---|---|
+| `>` | Commands |
+| `/` | Search the text of the project's files |
+| `:` | Go to a line of the focused file |
+| `@` | Symbols of the focused file (outline) |
+| `#` | Symbols of the workspace |
+| `?` | List these prefixes |
+
 The actions of each kind (`ret` first; with marked rows, an action
 marked *many* applies to all of them):
 
@@ -445,12 +468,12 @@ marked *many* applies to all of them):
 | Tabs (`space b`) | `ret` show, `C-v` / `C-s` split, `A-d` close, `A-w` save (many) |
 | Commands (`space ?`) | `ret` run |
 | Jumps (`space j`), marks (`space '`) | `ret` go to, `C-v` / `C-s` split, `C-q` keep in Locations, `A-d` remove / delete |
-| Projects (`space o`) | `ret` open, `A-d` forget |
+| Projects (`space o`) | `ret` switch this Glyph to it, `C-o` open in a new window, `A-d` forget |
 | Locations, references | `ret` go to, `C-v` / `C-s` split, `C-q` keep in Locations |
 | Code actions (`space a`) | `ret` apply |
 | Symbols (`space s`, `space S`) | `ret` go to, `C-v` / `C-s` split; outline: `A-h` / `A-l` fold / unfold the symbol, `A-H` / `A-L` fold / unfold all |
 | Project search (`space /`) | `ret` go to, `C-v` / `C-s` split, `C-q` keep in Locations; `A-r` regex, `A-c` case, `A-w` whole word, `A-f` freeze / search again |
-| Git status (`space g g`) | `ret` open, `C-v` / `C-s` split, `A-s` stage, `A-u` unstage (many) |
+| Git status (`space g g`) | `ret` open, `C-v` / `C-s` split, `A-s` stage, `A-u` unstage (many; a folder row takes its files); `A-h` / `A-l` fold / unfold the folder, `A-H` / `A-L` fold / unfold all |
 | Branches (`space g b`, log `p`, `P`) | `ret` switch / go to / show |
 | Remotes (`space g P` without upstream) | `ret` push |
 | Line, prefixes | `ret` go to / type |
@@ -486,7 +509,8 @@ marked *many* applies to all of them):
 |---|---|
 | `j` `down` `tab` `C-n`, `k` `up` `S-tab` `C-p` | Next / previous row, wrapping |
 | `ret` | Run the selected row |
-| `f` `e` `o` `p` `n` `q`, `1`–`9` | Run that row: find file, explorer, recent projects, palette, new file, quit, a recent project |
+| `f` `e` `o` `p` `n` `q`, `1`–`9` | Run that row: find file, explorer, recent projects, palette, new file, quit, a recent project (switching this Glyph to it) |
+| `C-o` | Open the selected recent project in a new window |
 | `esc` | Close |
 
 ### Popups
@@ -497,7 +521,7 @@ marked *many* applies to all of them):
 | `down` / `C-n`, `up` / `C-p` | Completion menu: next / previous item |
 | `tab` | Completion menu: insert the item |
 | `ret` | Completion menu: insert the item once one was chosen, else a line break |
-| `tab` / `S-tab` | Snippet (experiment `snippets`, no menu open): next / previous tabstop; from the last, to the snippet's end |
+| `tab` / `S-tab` | Snippet (experiment `snippets`, no menu open): next / previous tabstop; from the last, to the snippet's end. Its commands `exp_snippets_next`, `exp_snippets_prev`, `exp_snippets_end` take no default key |
 | `A-n` / `A-p` | Signature help: next / previous signature |
 | `esc` | Close the completion menu or signature help |
 
@@ -511,7 +535,7 @@ marked *many* applies to all of them):
 | `left` `right`, `home` / `C-a`, `end` / `C-e` | Move the cursor |
 | `C-u` / `C-w` | Delete to the start / the word before the cursor |
 | `up` / `down` | Older / newer line of the history (`:` and search only) |
-| `tab` / `S-tab` | Complete the command name (`:` only) |
+| `tab` / `S-tab` | Complete the command name, or the theme after `theme`, forward / back (`:` only) |
 
 ### Questions
 
@@ -522,6 +546,62 @@ marked *many* applies to all of them):
 | A file operation (overwrite, move to trash) | `y` yes, any other key no |
 | Abort the merge, rebase, … | `y` abort, any other key keeps it |
 | Git asks (password, passphrase) | Type the answer, `ret` sends it, `esc` refuses, `C-c` refuses and stops the job |
+
+### Mouse
+
+| Where | What it does |
+|---|---|
+| Text | Click: place the cursor; double click: select the word; triple click: select the line; drag: select, scrolling past the edge |
+| Text, with `S-` / `A-` | Click: extend the primary selection to it / add a selection there |
+| Gutter | Click or drag: select whole lines |
+| Wheel | Scroll the view, popup, picker or panel under the pointer; `S-` wheel or a sideways swipe scrolls sideways |
+| Scrollbars | Click the track: jump there; drag the thumb: scroll |
+| Tab bar | Click: show the document; middle click: close it; `…`: show the first hidden tab |
+| Breadcrumbs | Click a symbol: the outline with it selected; a directory or the file: the explorer there |
+| Status line | Click: focus the view |
+| Dock | Click a tab: show that panel; click a row: select it, again: open it; drag the edge: resize |
+| Pickers, explorer | Click: select the row; double click: as `ret` |
+| Dashboard | Click: run the row; `C-` click a project: open it in a new window |
+
+## Typed commands (`:`)
+
+Typed after `:`; `!` after a name forces where noted. Any command in
+the tables above also runs by its name (`:move_text_up`), without an
+argument.
+
+| Command | Short | What it does |
+|---|---|---|
+| `open` *file* | `o` | Open a file in the focused view |
+| `write` [*path*] | `w` | Save the document, to a new path if given; `!` saves over a file changed on disk |
+| `write-all` | `wa` | Save every modified document with a file; `!` as above |
+| `write-quit` | `wq` | Save, then close as `quit` does; `!` saves over a changed file and quits whatever is unsaved |
+| `quit` | `q` | Close the view; on a window's last view the window, else quit, asking about unsaved documents; `!` does not ask |
+| `quit-all` | `qa` | Quit, asking about unsaved documents; `!` does not ask |
+| `buffer-next` | `bn` | Show the next tab's document |
+| `buffer-previous` | `bp` | Show the previous tab's document |
+| `buffer-close` | `bc` | Close the document; `!` closes it unsaved |
+| `vsplit` [*file*] | `vs` | Split the view, the new one to the right |
+| `hsplit` [*file*] | `hs` | Split the view, the new one below |
+| `new-window` | | Open another window on this project |
+| `goto` *number* | `g` | Go to that line; past the end, the last line |
+| `replace` `/pattern/replacement/` | `s` | Replace each regex match inside each selection; any delimiter, `$1` and `${name}` for groups |
+| `grep` *text* | | Search the text of the files under the project root |
+| `format` | `fmt` | Format the document with its formatter or language server |
+| `copy-location` | | Copy each selection as `path:line` or `path:start-end` |
+| `picker-resume` | | Open the last closed picker again |
+| `problems` / `locations` | | Show the problems / the kept locations |
+| `explorer-new` *path* | | Create an empty file and open it, or a directory for a path ending in `/` |
+| `explorer-move` *path* | | Move or rename the file |
+| `explorer-copy` *path* | | Copy the file as saved on disk |
+| `explorer-delete` | | Move the file to the trash, after asking |
+| `git-add` *glob* | | Stage the changed files the glob matches from the repository root |
+| `git-unstage` *glob* | | Unstage the staged files the glob matches |
+| `lsp-restart` | | Start the file's language server again |
+| `config-reload` | | Read `config.toml`, the theme, `keymap.toml` and `languages.toml` again |
+| `theme` [*name*] | | Use a theme until the next reload; without a name show the one in use |
+| `recover` | | Look for unsaved documents a crash left and offer to restore them |
+| `log` | | Open the log file |
+| `profile` | | Show how long frames and background jobs took since the last report |
 
 ## Changing keys
 
@@ -546,11 +626,7 @@ same table. Keys outside the tables above are fixed.
 Keys that planned changes bind, so later changes do not take them.
 Each moves into the tables above when its change lands.
 
-| Keys | Command | Change | What it does |
-|---|---|---|---|
-| `A-k` / `A-j` | `move_text_up` / `move_text_down` | [131](plans/changes/131-move-text.md) | Move the selected lines up / down |
-| `A-h` / `A-l` | `move_text_left` / `move_text_right` | [131](plans/changes/131-move-text.md) | Move the selected text left / right, or shift its lines' indentation |
-| `tab` / `S-tab` | none (popup layer) | [134](plans/changes/134-snippet-tabstops.md) | While a snippet is active: next / previous tabstop (experiment) |
+None now: changes 131 and 134 landed theirs above.
 
 ## Not yet a command
 
