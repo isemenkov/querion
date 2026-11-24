@@ -416,6 +416,37 @@ fn roots_are_the_highest_marker_below_the_repository() {
 }
 
 #[test]
+fn marker_roots_find_a_nested_app_and_none_without_a_marker() {
+    let dir = TestDir::new("lsp-marker-root");
+    let root = dir.path();
+    let markers = ["jsconfig.json".to_owned()];
+    for sub in ["repo/.git", "repo/app/src", "repo/lib"] {
+        fs::create_dir_all(root.join(sub)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    for file in [
+        "jsconfig.json",
+        "repo/package.json",
+        "repo/app/jsconfig.json",
+    ] {
+        fs::write(root.join(file), "").unwrap_or_else(|e| panic!("{e}"));
+    }
+    let app = root.join("repo/app/src/a.js");
+    assert_eq!(
+        find_marker_root(&app, &markers),
+        Some(root.join("repo/app"))
+    );
+    assert_eq!(
+        find_root(&app, &["package.json".to_owned()]),
+        root.join("repo")
+    );
+    assert_eq!(
+        find_marker_root(&root.join("repo/lib/b.js"), &markers),
+        None
+    );
+    assert_eq!(find_marker_root(&app, &[]), None);
+}
+
+#[test]
 fn lsp_positions_become_chars_clamped_to_the_text() {
     let rope = Rope::from_str("a😀b\r\nxyz");
     let text = rope.slice(..);
@@ -2110,5 +2141,143 @@ fn volar_without_a_typescript_server_gets_null_at_once() {
         fixture
             .file("received-volar")
             .contains(r#""params":[[1,null]]"#)
+    );
+}
+
+const ROOTED: &str = r#"
+dir=$(dirname "$0")
+echo "$2 $PWD" >> "$dir/cwd"
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received-$2"
+  id_of
+  case "$body" in
+    *'"method":"shutdown"'*) answer null ;;
+    *'"method":"exit"'*) exit 0 ;;
+  esac
+done
+"#;
+
+fn rooted_languages(first: &str, second: &str, second_roots: &str) -> Languages {
+    let starts_of = |command: &str| {
+        Path::new(command)
+            .with_file_name("starts")
+            .display()
+            .to_string()
+    };
+    let source = format!(
+        "[[language]]\nname = \"rust\"\ngrammar = \"rust\"\nfile-types = [\"rs\"]\nroots = [\"Cargo.toml\"]\n[[language.language-server]]\ncommand = {first:?}\nargs = [{:?}, \"a\"]\nroots = [\"jsconfig.json\"]\n[[language.language-server]]\ncommand = {second:?}\nargs = [{:?}, \"b\"]\n{second_roots}\n",
+        starts_of(first),
+        starts_of(second)
+    );
+    let user = Languages::parse(&source, Path::new("languages.toml"), &["rust"])
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    Languages::builtin().merged(&user)
+}
+
+impl Fixture {
+    /// Each server's name argument and root, sorted.
+    fn server_roots(&self) -> Vec<(String, PathBuf)> {
+        let mut roots: Vec<(String, PathBuf)> = self
+            .lsp
+            .servers
+            .keys()
+            .map(|key| (key.args[1].clone(), key.root.clone()))
+            .collect();
+        roots.sort();
+        roots
+    }
+}
+
+#[test]
+fn a_server_with_markers_starts_in_the_nested_app_and_moves_on_reload() {
+    let dir = TestDir::new("lsp-server-roots");
+    for sub in ["repo/.git", "repo/app/src"] {
+        fs::create_dir_all(dir.path().join(sub)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    for file in [
+        "jsconfig.json",
+        "repo/Cargo.toml",
+        "repo/app/jsconfig.json",
+        "repo/app/b.marker",
+    ] {
+        fs::write(dir.path().join(file), "").unwrap_or_else(|e| panic!("{e}"));
+    }
+    let caps = r#"{"textDocumentSync":2}"#;
+    let first = script_server(dir.path(), "a.sh", caps, ROOTED);
+    let second = script_server(dir.path(), "b.sh", caps, ROOTED);
+    let repo = dir.path().join("repo");
+    let app = repo.join("app");
+    let mut fixture = Fixture::with_servers(
+        dir,
+        &[
+            (&first, "a", "roots = [\"jsconfig.json\"]"),
+            (&second, "b", ""),
+        ],
+    );
+    let a = fixture.open("repo/app/src/a.rs", "fn a() {}\n");
+    let b = fixture.open("repo/app/src/b.rs", "fn b() {}\n");
+    let c = fixture.open("repo/c.rs", "fn c() {}\n");
+    fixture.until("every open", |f| {
+        f.all_ready(3)
+            && f.file("received-a").matches("didOpen").count() == 3
+            && f.file("received-b").matches("didOpen").count() == 3
+    });
+    let named = |name: &str, root: &Path| (name.to_owned(), root.to_path_buf());
+    assert_eq!(
+        fixture.server_roots(),
+        [named("a", &repo), named("a", &app), named("b", &repo)]
+    );
+    let mut cwd: Vec<String> = fixture.file("cwd").lines().map(str::to_owned).collect();
+    cwd.sort();
+    assert_eq!(
+        cwd,
+        [
+            format!("a {}", repo.display()),
+            format!("a {}", app.display()),
+            format!("b {}", repo.display())
+        ]
+    );
+    assert_eq!(fixture.starts(), 3);
+
+    let known = rooted_languages(&first, &second, "roots = [\"jsconfig.json\"]");
+    let restarted = fixture
+        .lsp
+        .reconfigure(&mut fixture.editor, &fixture.workers, &known);
+    fixture.editor.set_languages(known);
+    assert_eq!(restarted, std::slice::from_ref(&second));
+    fixture.until("b in the app", |f| {
+        f.all_ready(4) && f.file("received-b").matches("didOpen").count() == 6
+    });
+    assert_eq!(
+        fixture.server_roots(),
+        [
+            named("a", &repo),
+            named("a", &app),
+            named("b", &repo),
+            named("b", &app)
+        ]
+    );
+    assert_eq!(fixture.starts(), 4);
+
+    let unknown = rooted_languages(&first, &second, "roots = [\"b.marker\"]");
+    let restarted = fixture
+        .lsp
+        .reconfigure(&mut fixture.editor, &fixture.workers, &unknown);
+    fixture.editor.set_languages(unknown);
+    assert_eq!(restarted, Vec::<String>::new());
+    fixture.until("the documents found again", |f| {
+        f.all_ready(4)
+            && [a, b, c]
+                .iter()
+                .all(|doc| f.lsp.documents.get(doc).is_some_and(Doc::open))
+    });
+    assert_eq!(
+        fixture.server_roots(),
+        [
+            named("a", &repo),
+            named("a", &app),
+            named("b", &repo),
+            named("b", &app)
+        ]
     );
 }

@@ -4,6 +4,21 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.26] - 2026-11-24 (untagged)
+
+### Added
+
+- A `[[language.language-server]]` entry takes `roots`, file names
+  marking its own project root in place of the language's, found the
+  same way; without a match the server keeps the language's root.
+
+### Fixed
+
+- Vetur (`vls`, Vue before 2.7) starts in a Vue app nested in a larger
+  project, where its `vue.config.js`, `jsconfig.json` or
+  `tsconfig.json` is, so imports through the app's path aliases such
+  as `@/` resolve.
+
 ## [0.11.25] - 2026-11-24 (untagged)
 
 ### Changed

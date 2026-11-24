@@ -433,6 +433,7 @@ pub(crate) enum LspDone {
         /// The installed versions of the packages its servers' conditions
         /// name.
         packages: BTreeMap<String, Option<Version>>,
+        server_roots: ServerRoots,
     },
     Event {
         key: ServerKey,
@@ -501,10 +502,22 @@ struct Doc {
     /// The installed versions of the packages its language's server
     /// conditions name.
     packages: BTreeMap<String, Option<Version>>,
+    server_roots: ServerRoots,
     /// Its servers in priority order.
     servers: Vec<Attached>,
     /// The encoding the editor gives its changes in, while synced.
     encoding: Option<Encoding>,
+}
+
+/// The project root found for each marker list a server entry names.
+pub(crate) type ServerRoots = BTreeMap<Vec<String>, PathBuf>;
+
+/// A document's project root, its package versions and its servers'
+/// roots, as found on a worker.
+struct Roots {
+    root: PathBuf,
+    packages: BTreeMap<String, Option<Version>>,
+    server_roots: ServerRoots,
 }
 
 /// One of a document's servers.
@@ -1023,7 +1036,19 @@ impl Lsp {
                 language,
                 root,
                 packages,
-            } => self.attach(editor, workers, document, &path, &language, root, packages),
+                server_roots,
+            } => self.attach(
+                editor,
+                workers,
+                document,
+                &path,
+                &language,
+                Roots {
+                    root,
+                    packages,
+                    server_roots,
+                },
+            ),
             LspDone::Event {
                 key,
                 generation,
@@ -1441,7 +1466,6 @@ impl Lsp {
             .is_some_and(|server| server.generation == generation)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn attach<T>(
         &mut self,
         editor: &mut Editor,
@@ -1449,11 +1473,15 @@ impl Lsp {
         document: DocumentId,
         path: &Path,
         language: &Language,
-        root: PathBuf,
-        packages: BTreeMap<String, Option<Version>>,
+        roots: Roots,
     ) where
         T: From<LspDone> + Send + 'static,
     {
+        let Roots {
+            root,
+            packages,
+            server_roots,
+        } = roots;
         let wanted = editor
             .document(document)
             .is_ok_and(|doc| doc.has_language_server() && doc.path() == Some(path));
@@ -1463,7 +1491,7 @@ impl Lsp {
         if !wanted || self.quitting {
             return;
         }
-        let servers = self.attached_servers(language, &root, &packages);
+        let servers = self.attached_servers(language, &root, &server_roots, &packages);
         if servers.is_empty() {
             return;
         }
@@ -1479,6 +1507,7 @@ impl Lsp {
                 language: language.name.clone(),
                 root,
                 packages,
+                server_roots,
                 servers,
                 encoding: None,
             },
@@ -1488,12 +1517,14 @@ impl Lsp {
         }
     }
 
-    /// The language's servers that run where `packages` are installed, a
-    /// server named twice once.
+    /// The language's servers that run where `packages` are installed,
+    /// each in the root of its own markers or else `root`, a server named
+    /// twice once.
     fn attached_servers(
         &self,
         language: &Language,
         root: &Path,
+        server_roots: &ServerRoots,
         packages: &BTreeMap<String, Option<Version>>,
     ) -> Vec<Attached> {
         let mut servers: Vec<Attached> = Vec::new();
@@ -1501,6 +1532,11 @@ impl Lsp {
             if !config.applies(|name| packages.get(name).cloned().flatten()) {
                 continue;
             }
+            let root = config
+                .roots
+                .as_ref()
+                .and_then(|markers| server_roots.get(markers))
+                .map_or(root, PathBuf::as_path);
             let key = ServerKey::new(config, root.to_path_buf(), self.snippets);
             if servers.iter().any(|attached| attached.key == key) {
                 continue;
@@ -1663,13 +1699,19 @@ impl Lsp {
                 .language_servers
                 .iter()
                 .flat_map(|server| server.when_package.iter().chain(&server.unless_package))
-                .any(|package| !doc.packages.contains_key(&package.name));
+                .any(|package| !doc.packages.contains_key(&package.name))
+                || language
+                    .language_servers
+                    .iter()
+                    .filter_map(|server| server.roots.as_ref())
+                    .any(|markers| !doc.server_roots.contains_key(markers));
             if unread {
                 again.push((id, doc.path.clone(), language.clone()));
                 dropped.push(id);
                 continue;
             }
-            let servers = self.attached_servers(language, &doc.root, &doc.packages);
+            let servers =
+                self.attached_servers(language, &doc.root, &doc.server_roots, &doc.packages);
             let same = servers.len() == doc.servers.len()
                 && servers
                     .iter()
@@ -2690,6 +2732,12 @@ impl Lsp {
 /// The highest directory from the file's up to the nearest one holding
 /// `.git` that holds one of `markers`; the file's directory without one.
 pub(crate) fn find_root(path: &Path, markers: &[String]) -> PathBuf {
+    find_marker_root(path, markers).unwrap_or_else(|| path.parent().unwrap_or(path).to_path_buf())
+}
+
+/// The highest directory from the file's up to the nearest one holding
+/// `.git` that holds one of `markers`, if one does.
+pub(crate) fn find_marker_root(path: &Path, markers: &[String]) -> Option<PathBuf> {
     let dir = path.parent().unwrap_or(path);
     let mut top = None;
     for ancestor in dir.ancestors() {
@@ -2700,7 +2748,21 @@ pub(crate) fn find_root(path: &Path, markers: &[String]) -> PathBuf {
             break;
         }
     }
-    top.unwrap_or(dir).to_path_buf()
+    top.map(Path::to_path_buf)
+}
+
+/// The root of each marker list the language's servers name, the
+/// language's `root` for a list no directory matches.
+fn server_roots(language: &Language, path: &Path, root: &Path) -> ServerRoots {
+    language
+        .language_servers
+        .iter()
+        .filter_map(|server| server.roots.clone())
+        .map(|markers| {
+            let found = find_marker_root(path, &markers).unwrap_or_else(|| root.to_path_buf());
+            (markers, found)
+        })
+        .collect()
 }
 
 /// Finds the document's project root and the installed versions of
@@ -2715,12 +2777,14 @@ where
         move || {
             let root = find_root(&job_path, &language.roots);
             let packages = package_versions(&language, &job_path, &root);
+            let server_roots = server_roots(&language, &job_path, &root);
             T::from(LspDone::Root {
                 document,
                 path: job_path,
                 language,
                 root,
                 packages,
+                server_roots,
             })
         },
         move |message| {

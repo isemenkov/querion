@@ -135,6 +135,9 @@ pub struct LanguageServer {
     /// It does not run where one of these packages is installed in a
     /// version matching its requirement.
     pub unless_package: Vec<PackageVersion>,
+    /// File names that mark its project root in place of its language's;
+    /// `None` for the language's root.
+    pub roots: Option<Vec<String>>,
 }
 
 impl LanguageServer {
@@ -149,6 +152,7 @@ impl LanguageServer {
             except_features: Vec::new(),
             when_package: Vec::new(),
             unless_package: Vec::new(),
+            roots: None,
         }
     }
 
@@ -447,6 +451,7 @@ struct ServerEntry {
     when_package: BTreeMap<String, Spanned<String>>,
     #[serde(default)]
     unless_package: BTreeMap<String, Spanned<String>>,
+    roots: Option<Vec<String>>,
 }
 
 /// `[language.language-server]` or `[[language.language-server]]`.
@@ -542,6 +547,7 @@ fn checked_server(
         except_features: entry.except_features,
         when_package,
         unless_package,
+        roots: entry.roots,
     })
 }
 
@@ -889,6 +895,25 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(vue2("2.6.12"), ["vls"]);
+        let roots: Vec<Option<Vec<String>>> =
+            servers.iter().map(|server| server.roots.clone()).collect();
+        assert_eq!(
+            roots,
+            [
+                Some(
+                    [
+                        "vetur.config.js",
+                        "vue.config.js",
+                        "jsconfig.json",
+                        "tsconfig.json"
+                    ]
+                    .map(str::to_owned)
+                    .to_vec()
+                ),
+                None,
+                None
+            ]
+        );
         assert_eq!(
             vue2("3.5.13"),
             ["vue-language-server", "typescript-language-server"]
@@ -1057,6 +1082,37 @@ mod tests {
     }
 
     #[test]
+    fn a_server_takes_its_own_root_markers() {
+        let languages = parse(
+            "[[language]]\nname = \"vue\"\ngrammar = \"rust\"\nroots = [\"package.json\"]\n\n[[language.language-server]]\ncommand = \"vls\"\nroots = [\"jsconfig.json\", \"vue.config.js\"]\n\n[[language.language-server]]\ncommand = \"other\"\nroots = []\n\n[[language.language-server]]\ncommand = \"plain\"\n",
+        );
+        let Ok(languages) = languages else {
+            panic!("{languages:?}");
+        };
+        let roots: Vec<Option<Vec<String>>> = languages
+            .iter()
+            .flat_map(|language| &language.language_servers)
+            .map(|server| server.roots.clone())
+            .collect();
+        assert_eq!(
+            roots,
+            [
+                Some(vec!["jsconfig.json".to_owned(), "vue.config.js".to_owned()]),
+                Some(Vec::new()),
+                None
+            ]
+        );
+        assert_eq!(
+            parse(
+                "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n[[language.language-server]]\ncommand = \"x\"\nroots = \"jsconfig.json\"\n"
+            ),
+            Err(vec![format!(
+                "{FILE}:6: language.language-server.roots: invalid type: string \"jsconfig.json\", expected a sequence"
+            )])
+        );
+    }
+
+    #[test]
     fn bad_limits_and_package_versions_have_a_line() {
         let entry = |body: &str| {
             parse(&format!(
@@ -1137,7 +1193,7 @@ mod tests {
                 "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n[language.language-server]\ncommand = \"x\"\nenv = {}\n"
             ),
             Err(vec![format!(
-                "{FILE}:6: language.language-server: unknown field `env`, expected one of `command`, `args`, `initialization-options`, `features`, `except-features`, `when-package`, `unless-package`"
+                "{FILE}:6: language.language-server: unknown field `env`, expected one of `command`, `args`, `initialization-options`, `features`, `except-features`, `when-package`, `unless-package`, `roots`"
             )])
         );
     }

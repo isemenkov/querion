@@ -173,6 +173,17 @@ owns no sockets and depends on no Glyph crate; `serde` and
   one `rust-analyzer` serves a whole Cargo workspace. The search stats
   files, so it is a blocking job. Languages with equal settings but
   different `roots` can find different roots and then run apart.
+  Since change [172](../plans/changes/172-server-roots.md) a server
+  entry with its own `roots` gets its root by the same rule from its
+  markers, the language's root when none is found; the same job finds
+  the language root and one root per distinct marker list
+  (`ServerRoots` on the document), and package versions are still read
+  up to the language's root. So one document's servers may run in
+  different roots: the built-in `vls` starts in a nested Vue app
+  (`vue.config.js`, `jsconfig.json`, …) under a top `package.json`,
+  while Volar and the TypeScript server keep the top. A reload that
+  names a marker list a document has no root for sends it back to the
+  worker, like unread package versions.
 - On a languages reload (`Lsp::reconfigure`) each document goes to the
   server of its language's new settings: a document whose settings
   changed is closed on its old server and opened on the new key's,

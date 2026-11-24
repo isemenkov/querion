@@ -460,7 +460,8 @@ provideFormatter = false
   location `/usr/lib/node_modules/@vue/language-server`, npm's global
   prefix on Arch), so `.vue` files share it too. A project whose
   installed `vue` is older than 2.7 gets Vetur's `vls` (npm `vls`), with
-  the settings it needs at start; Volar 3 (`@vue/language-server`) gives
+  the settings it needs at start, in the root of its own `roots` (a
+  nested Vue app keeps its `@/` paths); Volar 3 (`@vue/language-server`) gives
   `any` and false errors for Vue 2.6 templates. Others get Volar, whose
   TypeScript work the TypeScript server does
   ([lsp.md](lsp.md#several-servers-per-document)): `npm i -g
@@ -558,6 +559,15 @@ provideFormatter = false
   Glyph runs no command of the project to learn them. An entry naming
   the same command, args and options as an earlier one of the language
   is left out.
+- Since change [172](../plans/changes/172-server-roots.md) an entry
+  takes `roots`, file names marking its own project root in place of
+  the language's, found by the same rule (highest directory up to the
+  nearest `.git` holding one); no marker found, or `roots = []`, gives
+  the language's root. Not a list of strings is an error at its line
+  (`language.language-server.roots: invalid type: …, expected a
+  sequence`). The built-in `vls` has `roots = ["vetur.config.js",
+  "vue.config.js", "jsconfig.json", "tsconfig.json"]`, since Vetur
+  reads `jsconfig.json` / `tsconfig.json` only at its root.
 - Since change [040](../plans/changes/040-auto-pairs.md):
   `auto-pairs = false` turns pairing off for the language, a table of
   opening to closing character (`auto-pairs = { "(" = ")", "<" = ">" }`)

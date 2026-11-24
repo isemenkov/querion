@@ -178,6 +178,9 @@ roots = ["package.json", "vue.config.js", "vite.config.js", "vite.config.ts"]
 command = "vls"
 args = ["--stdio"]
 when-package = { vue = "<2.7" }
+# Vetur reads jsconfig.json or tsconfig.json at its root only, so it
+# starts in the Vue app, below a top package.json.
+roots = ["vetur.config.js", "vue.config.js", "jsconfig.json", "tsconfig.json"]
 
 [language.language-server.initialization-options.config]
 css = {}
