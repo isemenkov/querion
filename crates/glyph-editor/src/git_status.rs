@@ -83,15 +83,27 @@ pub(crate) struct StatusState {
     show_changes: BTreeSet<PathBuf>,
     /// The picker's folds of each repository root, while Glyph runs.
     folds: BTreeMap<PathBuf, BTreeSet<(ChangeGroup, PathBuf)>>,
+    /// Where the picker of each repository root was closed, while Glyph
+    /// runs.
+    positions: BTreeMap<PathBuf, Position>,
+}
+
+/// The selected row of a closed status picker and how many rows below
+/// the top of the list it was.
+#[derive(Debug, Clone)]
+struct Position {
+    target: Target,
+    offset: usize,
 }
 
 impl StatusState {
-    /// Emptied for another project but the folds; the sequence goes on,
-    /// so a late answer for this one matches nothing.
+    /// Emptied for another project but the folds and positions; the
+    /// sequence goes on, so a late answer for this one matches nothing.
     pub(crate) fn leave(&mut self) {
         *self = Self {
             seq: self.seq,
             folds: std::mem::take(&mut self.folds),
+            positions: std::mem::take(&mut self.positions),
             ..Self::default()
         };
     }
@@ -190,13 +202,27 @@ impl Editor {
         self.open_picker_with(|id| Picker::with_changes(id, kind, changes))
     }
 
-    /// What closing a picker does for the status picker: its folds are
-    /// kept for its root.
+    /// What closing a picker does for the status picker: its folds and
+    /// its selected row with its place in the list are kept for its root.
     pub(crate) fn close_status(&mut self, picker: &Picker) {
-        if let Some(changes) = picker.changes() {
-            self.git_status
-                .folds
-                .insert(changes.root().to_path_buf(), changes.folds().clone());
+        let Some(changes) = picker.changes() else {
+            return;
+        };
+        let root = changes.root().to_path_buf();
+        self.git_status
+            .folds
+            .insert(root.clone(), changes.folds().clone());
+        match (picker.selected(), picker.target()) {
+            (Some(selected), Some(target)) => {
+                let position = Position {
+                    target: target.clone(),
+                    offset: selected.saturating_sub(picker.scroll()),
+                };
+                self.git_status.positions.insert(root, position);
+            }
+            _ => {
+                self.git_status.positions.remove(&root);
+            }
         }
     }
 
@@ -247,14 +273,20 @@ impl Editor {
                 let root = repo.root.clone();
                 self.set_status_rows(repo, status);
                 let files = self.status_files();
-                if self.open_status_picker(&root).is_some()
-                    && let Some(picker) = &mut self.window.picker
-                {
-                    picker.change_changes(|changes| {
-                        changes.set_files(&files);
-                        changes.first_file()
-                    });
-                    picker.stop_walking();
+                if self.open_status_picker(&root).is_some() {
+                    let kept = self.git_status.positions.get(&root).cloned();
+                    if let Some(picker) = &mut self.window.picker {
+                        picker.change_changes(|changes| {
+                            changes.set_files(&files);
+                            kept.as_ref()
+                                .and_then(|kept| changes.node_near(&kept.target))
+                                .or_else(|| changes.first_file())
+                        });
+                        if let (Some(kept), Some(selected)) = (kept, picker.selected()) {
+                            picker.set_scroll(selected.saturating_sub(kept.offset));
+                        }
+                        picker.stop_walking();
+                    }
                 }
             }
             StatusFor::Picker(_) => {

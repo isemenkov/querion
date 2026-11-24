@@ -669,3 +669,187 @@ fn glob_commands_read_the_matching_files_then_write_them() {
         })
     );
 }
+
+fn changed(paths: &[&str]) -> Status {
+    Status {
+        head: true,
+        entries: paths
+            .iter()
+            .map(|path| entry(EntryKind::Changed, ".M", path))
+            .collect(),
+    }
+}
+
+const LONG: [&str; 9] = [
+    "src/x.rs", "src/y.rs", "src/z.rs", "a0.rs", "a1.rs", "a2.rs", "a3.rs", "a4.rs", "a5.rs",
+];
+
+/// Runs `git_status` and answers it with `status` of the repository at
+/// `root`, in a picker four rows high.
+fn shown(editor: &mut Editor, root: &str, status: Status) {
+    editor.set_picker_room(4, None);
+    editor
+        .run("git_status", Invocation::new(Instant::now()))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let (seq, _, _) = one_read(editor);
+    let repo = Repo {
+        root: PathBuf::from(root),
+        git_dir: Path::new(root).join(".git"),
+        common_dir: Path::new(root).join(".git"),
+    };
+    assert!(editor.git_status_result(seq, Ok(Some((repo, status)))));
+}
+
+/// The selected row, the first row shown and the selected target.
+fn place(editor: &Editor) -> (Option<usize>, usize, Option<Target>) {
+    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
+    (picker.selected(), picker.scroll(), selected_target(editor))
+}
+
+fn at(row: usize, scroll: usize, path: &str) -> (Option<usize>, usize, Option<Target>) {
+    (
+        Some(row),
+        scroll,
+        Some(change(ChangeGroup::Changes, path, false)),
+    )
+}
+
+#[test]
+fn the_next_opening_keeps_the_row_and_its_place_however_the_picker_closed() {
+    let mut editor = editor();
+    shown(&mut editor, ROOT, changed(&LONG));
+    assert_eq!(place(&editor), at(2, 0, "src/x.rs"));
+    keys(&mut editor, "down down down down down down down up up");
+    assert_eq!(place(&editor), at(7, 6, "a2.rs"));
+    keys(&mut editor, "ret");
+    assert_eq!(
+        opens(&mut editor),
+        [(PathBuf::from("/w/a2.rs"), Place::Focused)]
+    );
+    assert!(editor.picker().is_none());
+    shown(&mut editor, ROOT, changed(&LONG));
+    assert_eq!(place(&editor), at(7, 6, "a2.rs"));
+    keys(&mut editor, "esc");
+    shown(&mut editor, ROOT, changed(&LONG));
+    assert_eq!(place(&editor), at(7, 6, "a2.rs"));
+    editor
+        .run("file_picker", Invocation::new(Instant::now()))
+        .unwrap_or_else(|err| panic!("{err}"));
+    keys(&mut editor, "esc");
+    shown(&mut editor, ROOT, changed(&LONG));
+    assert_eq!(place(&editor), at(7, 6, "a2.rs"));
+    keys(&mut editor, "esc space .");
+    one_read(&mut editor);
+    assert_eq!(place(&editor), at(7, 6, "a2.rs"));
+}
+
+#[test]
+fn the_kept_row_stays_on_its_screen_line_as_far_as_the_list_allows() {
+    let mut editor = editor();
+    shown(&mut editor, ROOT, changed(&LONG));
+    keys(&mut editor, "down down down down down down down up up esc");
+    let mut more = LONG.to_vec();
+    more.extend(["src/v.rs", "src/w.rs"]);
+    shown(&mut editor, ROOT, changed(&more));
+    assert_eq!(place(&editor), at(9, 8, "a2.rs"));
+    keys(&mut editor, "esc");
+    shown(&mut editor, ROOT, changed(&LONG));
+    assert_eq!(place(&editor), at(7, 6, "a2.rs"));
+    keys(&mut editor, "up up");
+    assert_eq!(place(&editor), at(5, 5, "a0.rs"));
+    keys(&mut editor, "esc");
+    shown(&mut editor, ROOT, changed(&LONG[..4]));
+    assert_eq!(place(&editor), at(5, 2, "a0.rs"));
+}
+
+#[test]
+fn a_kept_row_gone_selects_its_folder_else_its_header_else_the_first_file() {
+    let mut editor = editor();
+    shown(&mut editor, ROOT, changed(&LONG));
+    keys(&mut editor, "down esc");
+    shown(
+        &mut editor,
+        ROOT,
+        changed(&["src/x.rs", "src/z.rs", "a0.rs"]),
+    );
+    assert_eq!(
+        place(&editor),
+        (Some(1), 0, Some(change(ChangeGroup::Changes, "src", true)))
+    );
+    keys(&mut editor, "esc");
+    shown(&mut editor, ROOT, changed(&["a0.rs", "a1.rs"]));
+    assert_eq!(
+        place(&editor),
+        (Some(0), 0, Some(change(ChangeGroup::Changes, "", true)))
+    );
+    keys(&mut editor, "esc");
+    let untracked = Status {
+        head: true,
+        entries: vec![entry(EntryKind::Untracked, "??", "notes.md")],
+    };
+    shown(&mut editor, ROOT, untracked);
+    assert_eq!(
+        place(&editor),
+        (
+            Some(1),
+            0,
+            Some(change(ChangeGroup::Untracked, "notes.md", false))
+        )
+    );
+}
+
+#[test]
+fn a_query_is_not_kept_and_a_row_folded_away_selects_its_folder() {
+    let mut editor = editor();
+    shown(&mut editor, ROOT, changed(&LONG));
+    keys(&mut editor, "up A-h");
+    type_text(&mut editor, "y.rs");
+    assert_eq!(
+        selected_target(&editor),
+        Some(change(ChangeGroup::Changes, "src/y.rs", false))
+    );
+    keys(&mut editor, "esc");
+    shown(&mut editor, ROOT, changed(&LONG));
+    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
+    assert_eq!(picker.query(), "");
+    assert_eq!(
+        place(&editor),
+        (Some(1), 0, Some(change(ChangeGroup::Changes, "src", true)))
+    );
+    type_text(&mut editor, "a3");
+    keys(&mut editor, "esc");
+    shown(&mut editor, ROOT, changed(&LONG));
+    assert_eq!(
+        editor.picker().map(|picker| picker.query().to_owned()),
+        Some(String::new())
+    );
+    assert_eq!(
+        selected_target(&editor),
+        Some(change(ChangeGroup::Changes, "a3.rs", false))
+    );
+}
+
+#[test]
+fn each_repository_root_keeps_its_own_row() {
+    let mut editor = editor();
+    shown(&mut editor, ROOT, changed(&LONG));
+    keys(&mut editor, "down down down down down esc");
+    shown(&mut editor, "/v", changed(&LONG));
+    let first = Target::Change {
+        group: ChangeGroup::Changes,
+        path: PathBuf::from("/v/src/x.rs"),
+        dir: false,
+    };
+    assert_eq!(place(&editor), (Some(2), 0, Some(first)));
+    keys(&mut editor, "down esc");
+    shown(&mut editor, ROOT, changed(&LONG));
+    assert_eq!(place(&editor), at(7, 4, "a2.rs"));
+    keys(&mut editor, "esc");
+    shown(&mut editor, "/v", changed(&LONG));
+    let kept = Target::Change {
+        group: ChangeGroup::Changes,
+        path: PathBuf::from("/v/src/y.rs"),
+        dir: false,
+    };
+    assert_eq!(place(&editor), (Some(3), 0, Some(kept)));
+}

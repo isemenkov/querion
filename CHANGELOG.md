@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.36] - 2026-11-24 (untagged)
+
+### Changed
+
+- `git_status` (`space g g`) opens on the row it was last closed on,
+  at the same place in the list, for each repository root while Glyph
+  runs. A file no longer listed selects its nearest folder or group;
+  the query and marks start empty as before.
+
 ## [0.11.35] - 2026-11-24 (untagged)
 
 ### Added

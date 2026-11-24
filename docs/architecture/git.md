@@ -317,8 +317,17 @@ changes` and opens nothing. Only the newest read's answer
   letters in `diff-deleted`, `?` dim. Targets are `Target::Change {
   group, path, dir }` (absolute path; a header's is the root with
   `dir`), so the two rows of one file are told apart and marks and the
-  selection keep across reads. The first file row is selected on
-  opening.
+  selection keep across reads.
+- **Opening position**: closing the picker, by any way, keeps for its
+  repository root the selected row's target and its offset from the
+  top of the list (`StatusState::positions`, written in
+  `close_status`, kept through a project switch, not in the session).
+  The next `git_status` of that root selects the row through
+  `ChangeTree::node_near` (the nearest folder above a gone file, else
+  its group's header), a folded row through its shown folder, and
+  scrolls it to the same offset as far as the list allows. A root with
+  nothing kept, or with no such row, opens on the first file row. The
+  query and marks are not kept; `space .` still restores them.
 - **Folds**: `A-h` / `A-l` / `A-H` / `A-L` as in the outline, and
   `ret` on a folder or header row toggles its fold (with no rows
   marked). Folds are kept per repository root by group and folder path
