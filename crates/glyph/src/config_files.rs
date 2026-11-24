@@ -405,7 +405,11 @@ pub(crate) fn load_languages(
     problems: &mut Vec<String>,
 ) -> Languages {
     let path = dir.join(LANGUAGES_FILE);
-    let names = GRAMMARS.map(Grammar::name);
+    let names: Vec<&str> = GRAMMARS
+        .into_iter()
+        .filter(|grammar| !grammar.injected_only())
+        .map(Grammar::name)
+        .collect();
     let user = match read(&path) {
         Ok(None) => Ok(Languages::default()),
         Ok(Some(source)) => Languages::parse(&source, &path, &names).map_err(lines),
@@ -841,7 +845,7 @@ mod tests {
             problems,
             [
                 format!(
-                    "{}:3: py: no built-in grammar \"cobol\", use one of css, go, html, javascript, json, lua, php, python, rust, scss, toml, tsx, typescript, vue",
+                    "{}:3: py: no built-in grammar \"cobol\", use one of css, go, html, javascript, json, lua, markdown, php, python, rust, scss, toml, tsx, typescript, vue",
                     path.display()
                 ),
                 format!(
@@ -849,6 +853,19 @@ mod tests {
                     path.display()
                 ),
             ]
+        );
+
+        write(
+            &dir,
+            LANGUAGES_FILE,
+            "[[language]]\nname = \"notes\"\ngrammar = \"markdown_inline\"\n",
+        );
+        let mut problems = Vec::new();
+        let kept = load_languages(dir.path(), &loaded.languages, &mut problems);
+        assert_eq!(kept, loaded.languages);
+        assert!(
+            problems[0].contains("notes: no built-in grammar \"markdown_inline\""),
+            "{problems:?}"
         );
     }
 

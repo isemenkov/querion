@@ -105,6 +105,15 @@ function = "#56a8f5"
 "function.method.call" = "#bcbec4"
 keyword = "#cf8e6d"
 label = "#32b8af"
+"markup.heading" = { color = "#cf8e6d", bold = true }
+"markup.italic" = { italic = true }
+"markup.link" = "#56a8f5"
+"markup.link.url" = "#7a7e85"
+"markup.list" = "#2aacb8"
+"markup.quote" = { color = "#8c8f94", italic = true }
+"markup.raw" = "#6aab73"
+"markup.strikethrough" = "#7a7e85"
+"markup.strong" = { bold = true }
 number = "#2aacb8"
 property = "#c77dbb"
 string = "#6aab73"

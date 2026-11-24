@@ -195,8 +195,9 @@ owns no sockets and depends on no Glyph crate; `serde` and
 - Built-in servers ([config.md](config.md#languagestoml)): `gopls`,
   `pyright-langserver --stdio`, `lua-language-server`,
   `typescript-language-server --stdio` (needs `typescript` installed;
-  without it the server fails with its own message) and `intelephense
-  --stdio`, besides `rust-analyzer`. None runs in the dev container or
+  without it the server fails with its own message), `intelephense
+  --stdio` and since change [123](../plans/changes/123-markdown.md)
+  `marksman server`, besides `rust-analyzer`. None runs in the dev container or
   `make ci`; the script servers of the process tests cover the client.
   Intelephense reads its licence key from `licence.txt` in its global
   storage directory (`~/intelephense/licence.txt` by default) or from

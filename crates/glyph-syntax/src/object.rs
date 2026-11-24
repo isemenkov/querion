@@ -1319,6 +1319,49 @@ mod tests {
     }
 
     #[test]
+    fn markdown_sections_and_comments() {
+        use TextObject::{Comment, Function};
+        let doc = "# A\n\ntext\n\n## B\n\nin ^b\n\n# C\n";
+        assert_eq!(
+            object(Grammar::Markdown, doc, Function, true),
+            Some("# A\n\ntext\n\n[## B\n\nin b\n\n]# C\n".to_owned())
+        );
+        assert_eq!(object(Grammar::Markdown, doc, Function, false), None);
+        assert_eq!(
+            object(
+                Grammar::Markdown,
+                "# A\n\nte^xt\n\n```rust\nfn f() {}\n```\n",
+                Function,
+                true
+            ),
+            Some("[# A\n\ntext\n\n```rust\nfn f() {}\n```\n]".to_owned())
+        );
+        assert_eq!(
+            object(
+                Grammar::Markdown,
+                "# A\n\n```rust\nfn f() { ^1 }\n```\n",
+                Function,
+                false
+            ),
+            Some("# A\n\n```rust\nfn f() { [1] }\n```\n".to_owned())
+        );
+        assert_eq!(
+            object(
+                Grammar::Markdown,
+                "a\n\n<!-- n^ote -->\n\nb\n",
+                Comment,
+                true
+            ),
+            Some("a\n\n[<!-- note -->]\n\nb\n".to_owned())
+        );
+        assert_eq!(
+            object(Grammar::Markdown, "a <!-- n^ote --> b\n", Comment, true),
+            Some("a [<!-- note -->] b\n".to_owned())
+        );
+        assert_eq!(object(Grammar::Markdown, "a ^b\n", Comment, true), None);
+    }
+
+    #[test]
     fn expand_leaves_an_injected_root_for_its_host() {
         let source = "<p><script>a;</script></p>\n";
         let text = Rope::from_str(source);

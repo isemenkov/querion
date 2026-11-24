@@ -151,7 +151,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [120](plans/changes/120-go-python-lua-php-js-ts.md) | Go, Python, Lua, PHP, JavaScript/JSX, TypeScript/TSX: grammars, queries, built-in languages and servers; one server process per settings and root | done | 0.7.11 (untagged) |
 | [121](plans/changes/121-injections.md) | Injections: code of one language inside another (HTML in PHP, script and style in HTML), layered parsing; HTML, CSS, SCSS languages and servers | done | 0.8.1 (untagged) |
 | [122](plans/changes/122-vue.md) | Vue 2 and 3: Vue grammar with block injections, several language servers per language, Volar hybrid mode with tsserver, Vetur for Vue before 2.7 | done | 0.11.23 (untagged) |
-| [123](plans/changes/123-markdown.md) | Markdown: block and inline grammar, fenced code in its language, heading outline, marksman | planned | next patch (untagged) |
+| [123](plans/changes/123-markdown.md) | Markdown: block and inline grammar, fenced code in its language, heading outline, marksman | done | 0.11.30 (untagged) |
 | [124](plans/changes/124-horizontal-scroll.md) | Horizontal scroll: the view follows the cursor sideways, Shift+wheel and touchpad scroll it, a horizontal scrollbar shows over long lines | done | 0.7.4 (untagged) |
 | [125](plans/changes/125-soft-wrap.md) | Soft wrap: `soft-wrap` in `config.toml` (default off), `toggle_soft_wrap` on `space w`, `j`/`k` by screen rows | done | 0.7.5 (untagged) |
 | [126](plans/changes/126-label-jump.md) | Label jump: `g w` and two characters, labels in every visible view, safe labels and auto-jump, `jump-labels` in `config.toml` | done | 0.7.9 (untagged) |

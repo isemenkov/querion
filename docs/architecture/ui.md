@@ -1111,7 +1111,9 @@ label text, cell, preview and pairs (`jump_label`,
 [160](../plans/changes/160-file-type-icons.md)), and
 `syntax`, highlight
 names to `SyntaxStyle { color, bold, italic }` (change
-[149](../plans/changes/149-theme-font-styles.md)).
+[149](../plans/changes/149-theme-font-styles.md); Markdown's
+`markup.*` names since change [123](../plans/changes/123-markdown.md),
+[config.md](config.md#themes)).
 `Theme::syntax_style(name)` takes the entry of the longest dotted
 prefix the table has (`function.method`, else `function`), whole;
 `None` draws plain. `Theme::syntax_span(name, bytes, text)` makes the

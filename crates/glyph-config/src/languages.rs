@@ -746,13 +746,14 @@ mod tests {
     use super::*;
 
     const FILE: &str = "/c/glyph/languages.toml";
-    const GRAMMARS: [&str; 14] = [
+    const GRAMMARS: [&str; 15] = [
         "css",
         "go",
         "html",
         "javascript",
         "json",
         "lua",
+        "markdown",
         "php",
         "python",
         "rust",
@@ -788,6 +789,7 @@ mod tests {
                 "javascriptreact",
                 "json",
                 "lua",
+                "markdown",
                 "php",
                 "python",
                 "rust",
@@ -810,7 +812,9 @@ mod tests {
         assert_eq!(grammar_of(&builtin, "Cargo.toml"), Some("toml"));
         assert_eq!(grammar_of(&builtin, "/a/Cargo.lock"), Some("toml"));
         assert_eq!(grammar_of(&builtin, "x.json"), Some("json"));
-        assert_eq!(grammar_of(&builtin, "x.md"), None);
+        assert_eq!(grammar_of(&builtin, "x.md"), Some("markdown"));
+        assert_eq!(grammar_of(&builtin, "x.markdown"), Some("markdown"));
+        assert_eq!(grammar_of(&builtin, "x.mdx"), None);
         assert_eq!(grammar_of(&builtin, "x.RS"), None);
         assert_eq!(grammar_of(&builtin, ".rs"), None);
         assert_eq!(grammar_of(&builtin, "rs"), None);
@@ -987,7 +991,7 @@ mod tests {
             ),
             Err(vec![
                 format!(
-                    "{FILE}:3: py: no built-in grammar \"cobol\", use one of css, go, html, javascript, json, lua, php, python, rust, scss, toml, tsx, typescript, vue"
+                    "{FILE}:3: py: no built-in grammar \"cobol\", use one of css, go, html, javascript, json, lua, markdown, php, python, rust, scss, toml, tsx, typescript, vue"
                 ),
                 format!("{FILE}:10: language rust is already on line 6"),
             ])

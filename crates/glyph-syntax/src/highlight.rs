@@ -773,6 +773,89 @@ mod tests {
     }
 
     #[test]
+    fn markdown_takes_markup_colors_and_fences_their_languages() {
+        use crate::fixtures::{MARKDOWN, find};
+        use crate::inject::LanguageNames;
+        let names = LanguageNames::new([
+            ("ts".to_owned(), Grammar::Typescript),
+            ("py".to_owned(), Grammar::Python),
+        ]);
+        let text = Rope::from_str(MARKDOWN);
+        let mut syntax = Syntax::new(Grammar::Markdown);
+        let Some(tree) = crate::parse::parse_with(Grammar::Markdown, &text, None, &names) else {
+            panic!("no tree");
+        };
+        assert!(!tree.has_error());
+        syntax.set_tree(tree);
+        let spans = highlights(&syntax, &text, 0..MARKDOWN.len());
+        let on = |needle: &str, nth: usize| {
+            let at = find(MARKDOWN, needle, nth);
+            spans
+                .iter()
+                .find(|span| span.bytes.start <= at && at + needle.len() <= span.bytes.end)
+                .map_or("", |span| span.highlight.name())
+        };
+        let expected: &[(&str, usize, &str)] = &[
+            ("# Glyph ", 0, "markup.heading.1"),
+            ("editor", 0, "markup.italic"),
+            ("## Install", 0, "markup.heading.2"),
+            ("Code", 0, "markup.heading.3"),
+            ("Setext heading", 0, "markup.heading.2"),
+            ("--------------", 0, "markup.heading.2"),
+            ("fast", 0, "markup.strong"),
+            ("code spans", 0, "markup.raw"),
+            ("old", 0, "markup.strikethrough"),
+            ("link", 0, "markup.link.text"),
+            ("https://example.com", 0, "markup.link.url"),
+            ("\"Home\"", 0, "string"),
+            ("the guide", 0, "markup.link.text"),
+            ("guide", 1, "markup.link.label"),
+            ("https://example.org", 0, "markup.link.url"),
+            ("\\*", 0, "escape"),
+            ("&amp;", 0, "escape"),
+            ("1.", 0, "markup.list"),
+            ("-", 0, "markup.list"),
+            ("[ ]", 0, "markup.list.unchecked"),
+            ("[x]", 0, "markup.list.checked"),
+            ("text", 1, "markup.italic"),
+            ("spans two lines", 0, "markup.quote"),
+            ("```", 0, "punctuation.delimiter"),
+            ("rust", 0, "label"),
+            ("fn", 0, "keyword"),
+            ("main", 0, "function"),
+            ("\"hi\"", 0, "string"),
+            ("const", 0, "keyword"),
+            ("number", 0, "type.builtin"),
+            ("def", 0, "keyword"),
+            ("greet", 0, "function"),
+            ("let", 0, "keyword"),
+            ("true", 0, "constant.builtin"),
+            ("1", 1, "number"),
+            ("plain fence", 0, "markup.raw.block"),
+            ("indented code", 0, "markup.raw.block"),
+            ("Key", 0, "markup.heading"),
+            ("one", 0, "markup.italic"),
+            ("kbd", 0, "tag"),
+            ("<!-- A comment -->", 0, "comment"),
+            ("div", 0, "tag"),
+            ("logo", 0, "markup.link.text"),
+            ("logo.png", 0, "markup.link.url"),
+            ("***", 0, "punctuation.special"),
+            ("https://example.com/guide", 0, "markup.link.url"),
+            ("title", 0, "property"),
+        ];
+        let wrong: Vec<String> = expected
+            .iter()
+            .filter_map(|&(needle, nth, name)| {
+                let found = on(needle, nth);
+                (found != name).then(|| format!("{needle} #{nth} is {found:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert_eq!(on("plain", 0), "markup.raw.block");
+    }
+
+    #[test]
     fn style_sheets_capture_their_tokens() {
         use crate::fixtures::{CSS, SCSS};
         let cases: [Tokens; 2] = [

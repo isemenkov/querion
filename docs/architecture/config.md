@@ -354,7 +354,13 @@ constant = { color = "#c77dbb", italic = true }
   as the scheme's constants and doc comments. Since change
   [150](../plans/changes/150-call-highlights.md) it draws
   `function.call` and `function.method.call` in the text color, as the
-  scheme draws calls, and declarations in `function`'s blue.
+  scheme draws calls, and declarations in `function`'s blue. Since
+  change [123](../plans/changes/123-markdown.md) Markdown's `markup.*`
+  names: `markup.heading` bold orange (every level), `markup.strong`
+  bold and `markup.italic` italic in the text color, `markup.quote`
+  italic grey, `markup.raw` green, `markup.link` blue with
+  `markup.link.url` grey, `markup.list` cyan, `markup.strikethrough`
+  grey (no strikethrough style: change 149's deferral).
 - Unknown keys outside `[syntax]`, unknown keys in a style table,
   non-boolean styles and bad colors are errors with file and line, as
   in `config.toml`.
@@ -428,9 +434,10 @@ provideFormatter = false
 ```
 
 - Grammars: `css`, `go`, `html`, `javascript` (parses JSX too),
-  `json`, `lua`, `php` (HTML around `<?php` as plain text), `python`,
-  `rust`, `scss`, `toml`, `tsx`, `typescript`, `vue`
-  ([syntax.md](syntax.md#grammars)).
+  `json`, `lua`, `markdown`, `php` (HTML around `<?php` as plain
+  text), `python`, `rust`, `scss`, `toml`, `tsx`, `typescript`, `vue`
+  ([syntax.md](syntax.md#grammars)). `markdown_inline`, which only
+  Markdown injects, is refused as a language's grammar.
 - Built in (`crates/glyph-config/src/default_languages.toml`), names
   being the LSP `languageId`s Glyph sends; the servers are installed by
   the user, Glyph ships none:
@@ -444,6 +451,7 @@ provideFormatter = false
   | `javascriptreact` | `javascript` | `jsx` | as `javascript` | as `javascript` |
   | `json` | `json` | `json` | | |
   | `lua` | `lua` | `lua` | `.luarc.json`, `.luarc.jsonc`, `.stylua.toml`, `stylua.toml` | `lua-language-server` |
+  | `markdown` | `markdown` | `md`, `markdown` | `.marksman.toml` | `marksman server` |
   | `php` | `php` | `php`, `phtml` | `composer.json` | `intelephense --stdio` |
   | `python` | `python` | `py`, `pyi` | `pyproject.toml`, `setup.py`, `setup.cfg`, `pyrightconfig.json`, `requirements.txt` | `pyright-langserver --stdio` |
   | `rust` | `rust` | `rs` | `Cargo.toml` | `rust-analyzer` |
@@ -475,6 +483,11 @@ provideFormatter = false
   TypeScript work the TypeScript server does
   ([lsp.md](lsp.md#several-servers-per-document)): `npm i -g
   @vue/language-server` (it brings the plugin) or `npm i -g vls`.
+  Markdown (change [123](../plans/changes/123-markdown.md)) pairs
+  brackets, `"` and `` ` `` but not `'`, an apostrophe in prose; its
+  server is marksman (links, references, heading completion and rename,
+  broken-link diagnostics), Arch `extra` `marksman`; without it the
+  highlights, outline and objects still work from the grammar.
   Arch packages: `gopls`, `pyright`, `lua-language-server`,
   `typescript-language-server` with `typescript`,
   `vscode-html-languageserver`, `vscode-css-languageserver` (change
@@ -513,10 +526,12 @@ provideFormatter = false
   `roots` default to empty. Every unknown grammar, repeated `name` and
   empty server `command` is reported with its line (`py: no built-in
   grammar "cobol", use one of css, go, html, javascript, json, lua,
-  php, python, rust, scss, toml, tsx, typescript, vue`), a syntax error
+  markdown, php, python, rust, scss, toml, tsx, typescript, vue`), a
+  syntax error
   or unknown key alone.
 - `glyph-config` takes the list of grammar names from the caller and
-  knows no grammar; the binary passes `glyph_syntax::GRAMMARS`.
+  knows no grammar; the binary passes the names of
+  `glyph_syntax::GRAMMARS` but the injected-only ones.
 - Since change [034](../plans/changes/034-lsp-foundation.md):
   `roots` and `[language.language-server]` (`command` required, `args`,
   `initialization-options`). The options table is read straight into a

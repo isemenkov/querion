@@ -84,6 +84,17 @@ auto-pairs = { "(" = ")", "[" = "]", "{" = "}", '"' = '"', "'" = "'" }
 command = "lua-language-server"
 
 [[language]]
+name = "markdown"
+grammar = "markdown"
+file-types = ["md", "markdown"]
+roots = [".marksman.toml"]
+auto-pairs = { "(" = ")", "[" = "]", "{" = "}", '"' = '"', "`" = "`" }
+
+[language.language-server]
+command = "marksman"
+args = ["server"]
+
+[[language]]
 name = "php"
 grammar = "php"
 file-types = ["php", "phtml"]

@@ -5007,7 +5007,12 @@ mod tests {
             .collect();
         grammars.sort_unstable();
         grammars.dedup();
-        assert_eq!(grammars, glyph_syntax::GRAMMARS.map(Some));
+        let files: Vec<Option<Grammar>> = glyph_syntax::GRAMMARS
+            .into_iter()
+            .filter(|grammar| !grammar.injected_only())
+            .map(Some)
+            .collect();
+        assert_eq!(grammars, files);
     }
 
     #[test]

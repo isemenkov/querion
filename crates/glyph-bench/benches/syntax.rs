@@ -263,3 +263,106 @@ fn php_highlight_visible_lines(bencher: Bencher, input: &str) {
         .counter(BytesCount::new(bytes.len()))
         .bench(|| highlights(&syntax, &rope, black_box(bytes.clone())));
 }
+
+/// `CHANGELOG.md` (headings, lists, code spans, links) with a piece of
+/// fenced code in two languages and a table after each copy.
+const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
+
+const MARKDOWN_FENCES: &str = r#"
+## Example
+
+```rust
+fn main() {
+    let total: u32 = (1..10).sum();
+    println!("{total}");
+}
+```
+
+```typescript
+const answer: number = 42;
+export function twice(x: number): number {
+  return x * 2;
+}
+```
+
+| Key | Value |
+|-----|-------|
+| a   | *one* |
+
+"#;
+
+fn markdown_rope() -> Rope {
+    let mut rope = Rope::new();
+    while rope.len_bytes() < 1_000_000 {
+        rope.insert(rope.len_chars(), CHANGELOG);
+        rope.insert(rope.len_chars(), MARKDOWN_FENCES);
+    }
+    rope
+}
+
+fn markdown_parsed() -> (Rope, Tree) {
+    let rope = markdown_rope();
+    let tree = parse(Grammar::Markdown, &rope, None).expect("a tree");
+    (rope, tree)
+}
+
+/// One `x` typed into the first word of the middle line of a list item.
+fn markdown_one_char(rope: &Rope) -> ChangeSet {
+    let middle = rope.len_lines() / 2;
+    let line = (middle..rope.len_lines())
+        .find(|&line| rope.line(line).to_string().starts_with("- "))
+        .expect("a list item");
+    let at = rope.line_to_char(line) + 3;
+    ChangeSet::from_edits(rope.len_chars(), [Edit::insert(at, "x")]).expect("an edit")
+}
+
+#[divan::bench(sample_count = 5, sample_size = 1)]
+fn markdown_first_parse(bencher: Bencher) {
+    let rope = markdown_rope();
+    bencher
+        .counter(BytesCount::new(rope.len_bytes()))
+        .bench(|| parse(Grammar::Markdown, black_box(&rope), None));
+}
+
+#[divan::bench(sample_count = 20, sample_size = 1)]
+fn markdown_reparse_after_one_char(bencher: Bencher) {
+    let (rope, tree) = markdown_parsed();
+    let changes = markdown_one_char(&rope);
+    let mut after = rope.clone();
+    changes.apply(&mut after).expect("applies");
+    let edits = input_edits(&changes, &rope, Some(&tree));
+    bencher
+        .with_inputs(|| {
+            let mut syntax = Syntax::new(Grammar::Markdown);
+            syntax.set_tree(tree.clone());
+            syntax.edit(&edits);
+            syntax
+        })
+        .bench_values(|syntax| parse(Grammar::Markdown, black_box(&after), syntax.tree()));
+}
+
+/// Moving the trees with a typed char, on the UI thread.
+#[divan::bench(sample_count = 20, sample_size = 1)]
+fn markdown_edit_one_char(bencher: Bencher) {
+    let (rope, tree) = markdown_parsed();
+    let edits = input_edits(&markdown_one_char(&rope), &rope, Some(&tree));
+    bencher
+        .with_inputs(|| {
+            let mut syntax = Syntax::new(Grammar::Markdown);
+            syntax.set_tree(tree.clone());
+            syntax
+        })
+        .bench_refs(|syntax| syntax.edit(black_box(&edits)));
+}
+
+#[divan::bench]
+fn markdown_highlight_visible_lines(bencher: Bencher) {
+    let (rope, tree) = markdown_parsed();
+    let mut syntax = Syntax::new(Grammar::Markdown);
+    syntax.set_tree(tree);
+    let top = rope.len_lines() / 2;
+    let bytes = rope.line_to_byte(top)..rope.line_to_byte(top + VISIBLE_LINES);
+    bencher
+        .counter(BytesCount::new(bytes.len()))
+        .bench(|| highlights(&syntax, &rope, black_box(bytes.clone())));
+}

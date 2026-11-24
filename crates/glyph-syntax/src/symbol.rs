@@ -106,11 +106,17 @@ pub fn symbol_kind(capture: &str) -> Option<u32> {
 /// inside the smallest one holding it, in text order. Two patterns
 /// giving one definition: the later one in the query wins, a deeper
 /// layer over its host. Empty without a query; a tree with errors still
-/// gives the definitions that parsed.
+/// gives the definitions that parsed. A Markdown outline is its headings
+/// alone: the code in its fences is examples.
 #[must_use]
 pub fn symbols(grammar: Grammar, tree: &Tree, text: &Rope) -> Vec<SyntaxSymbol> {
     let mut found: Vec<((u8, usize), SyntaxSymbol)> = Vec::new();
-    for layer in tree.all() {
+    let layers = if grammar == Grammar::Markdown {
+        1
+    } else {
+        usize::MAX
+    };
+    for layer in tree.all().take(layers) {
         let grammar = if layer.layer.is_none() {
             grammar
         } else {
@@ -242,10 +248,17 @@ fn impl_name(node: Node<'_>, text: &Rope) -> String {
 /// The definition's text after its name up to its body, or the value's
 /// text of a pair whose value is a scalar, or a markup element's start
 /// tag inside its brackets unless that is the name alone; none for an
-/// impl, a macro's rules or a TOML table.
+/// impl, a macro's rules, a TOML table or a Markdown heading.
 fn detail(node: Node<'_>, name: Node<'_>, text: &Rope) -> Option<String> {
     let raw = match node.kind() {
-        "impl_item" | "macro_definition" | "table" | "table_array_element" => return None,
+        "impl_item"
+        | "macro_definition"
+        | "table"
+        | "table_array_element"
+        | "section"
+        | "setext_heading" => {
+            return None;
+        }
         "element" | "template_element" | "script_element" | "style_element" => {
             let tag = node
                 .named_child(0)
@@ -522,7 +535,10 @@ when = 1979-05-27
         for grammar in GRAMMARS {
             let query = grammar.query(QueryKind::Symbols);
             let names = query.map_or(&[][..], tree_sitter::Query::capture_names);
-            assert!(names.contains(&"name"), "{grammar}");
+            assert!(
+                names.contains(&"name") || grammar == Grammar::MarkdownInline,
+                "{grammar}"
+            );
             for name in names {
                 assert!(
                     *name == "name" || symbol_kind(name).is_some() || name.starts_with('_'),
@@ -693,6 +709,15 @@ when = 1979-05-27
                 "2 template",
                 "2 style",
                 "  5 button",
+            ]
+        );
+        assert_eq!(
+            outline(Grammar::Markdown, crate::fixtures::MARKDOWN),
+            [
+                "15 Glyph *editor*",
+                "  15 Install",
+                "    15 Code",
+                "      15 Setext heading",
             ]
         );
         assert_eq!(

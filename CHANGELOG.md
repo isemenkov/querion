@@ -4,6 +4,29 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.30] - 2026-11-24 (untagged)
+
+### Added
+
+- Markdown: `.md` and `.markdown` files show headings by level, bold,
+  italic, strikethrough, code spans, links and their URLs, images,
+  quotes, list markers, task boxes and tables in color, bold headings
+  and strong text, italic emphasis and quotes. Fenced code is colored
+  in its own language (```` ```rust ````, ```` ```ts ````,
+  ```` ```rust,ignore ````, ```` ```{.python} ````), HTML blocks and
+  tags as HTML, `+++` front matter as TOML. The outline lists the
+  headings nested by level, the function text object selects a
+  heading's section, the comment one an HTML comment, and the code
+  block boxes cover fences, quotes and tables, all without a server.
+  `marksman` is the language server when installed (links,
+  references, heading completion and rename, broken-link
+  diagnostics).
+
+### Changed
+
+- Finding the injected code of a file with thousands of injections is
+  faster: 0.4 s became 0.15 s for 1 MB of Markdown.
+
 ## [0.11.29] - 2026-11-24 (untagged)
 
 ### Fixed

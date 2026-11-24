@@ -16,6 +16,8 @@ Pure: no threads, no I/O; the binary runs parses on workers.
 | `javascript` | `tree-sitter-javascript` 0.25.0 | 15 | the crate's, its JSX query, then Glyph's | Glyph's own |
 | `json` | `tree-sitter-json` 0.24.8 | 14 | Glyph's own | Glyph's own |
 | `lua` | `tree-sitter-lua` 0.5.0 | 15 | Glyph's own | Glyph's own |
+| `markdown` | `tree-sitter-md` 0.5.4 (`LANGUAGE`) | 15 | Glyph's own | Glyph's own; no indents |
+| `markdown_inline` | `tree-sitter-md` 0.5.4 (`INLINE_LANGUAGE`) | 15 | Glyph's own | injections only |
 | `php` | `tree-sitter-php` 0.25.1 (`LANGUAGE_PHP`) | 15 | the crate's, then Glyph's | Glyph's own |
 | `python` | `tree-sitter-python` 0.25.0 | 15 | Glyph's own | Glyph's own |
 | `rust` | `tree-sitter-rust` 0.24.2 | 15 | the crate's | Glyph's own |
@@ -28,8 +30,10 @@ Pure: no threads, no I/O; the binary runs parses on workers.
 - Runtime `tree-sitter` 0.27.2 loads ABI 13 to 15; a test loads every
   grammar and compiles its queries, so a refused ABI fails `make ci`,
   not a run. All grammar crates share one `tree-sitter-language`.
-- `Grammar` names them; `GRAMMARS` lists them for `languages.toml`
-  checks ([config.md](config.md#languagestoml)). Each query is compiled
+- `Grammar` names them; `GRAMMARS` lists them, and those not
+  `injected_only` are the ones `languages.toml` may name
+  ([config.md](config.md#languagestoml)); `markdown_inline` is only
+  ever injected. Each query is compiled
   once, on first use, from its parts joined in order (`Queries` in
   `grammar.rs`): a part is a crate's query or a file under
   `crates/glyph-syntax/queries/<dir>/`. In a highlight query a later
@@ -116,6 +120,27 @@ Pure: no threads, no I/O; the binary runs parses on workers.
   symbols inside; indentation indents `<template>` content but keeps
   `<script>` and `<style>` content flush left, as single-file
   components are written.
+- Change [123](../plans/changes/123-markdown.md) added `markdown` and
+  `markdown_inline` from `tree-sitter-md` (tree-sitter-grammars): the
+  block grammar leaves the text of paragraphs, headings and table
+  cells as `inline` nodes for the inline grammar, injected per node.
+  Their upstream queries are nvim-treesitter's (`@text.*` names no
+  theme knows) and are not used. Glyph's highlight queries: headings
+  as `markup.heading.1` to `.6` by level (ATX and setext, marker
+  included), table header cells `markup.heading`, block quotes
+  `markup.quote`, list markers `markup.list`, task boxes
+  `markup.list.unchecked` / `.checked`, indented code and fences
+  without an info string `markup.raw.block` (a fence with one takes its
+  language, or stays plain when it names none Glyph has), the info
+  string `label`, link labels `markup.link.label`, destinations and
+  autolinks `markup.link.url`, link and image text `markup.link.text`,
+  titles `string`, emphasis `markup.italic`, strong `markup.strong`,
+  strikethrough `markup.strikethrough`, code spans `markup.raw`,
+  escapes and entities `escape`, front matter `comment` (TOML's `+++`
+  front matter parsed as TOML over it; YAML's `---` has no grammar).
+  Capture names may hold digits after the first part. Indentation has
+  no query: a line break keeps the line's indentation, as without a
+  tree.
 - Grammars as `.so` files at run time, user query files and shebang or
   modeline detection are deferred (change 032's deferral table).
 
@@ -181,7 +206,12 @@ language inside another parses as a layer of its own.
   `#set! injection.combined` (every match of the pattern is one
   layer: all HTML pieces of a PHP file are one HTML document) and
   `#set! injection.include-children`. Without it a content node's
-  children are cut out of its ranges; the ranges are cut to the host
+  children are cut out of its ranges; with
+  `#set! injection.include-unnamed-children` (Helix's name, change
+  [123](../plans/changes/123-markdown.md)) only its named ones are,
+  since the block grammar's anonymous tokens are the paragraph's text
+  and the named ones the `>` and indentation of the lines after the
+  first. The ranges are cut to the host
   layer's, as `tree-sitter-highlight` 0.27.1 does (`intersect_ranges`).
   For one content node the later pattern wins, and a language that
   does not resolve (an empty name) leaves the node plain, so a
@@ -206,7 +236,16 @@ language inside another parses as a layer of its own.
   cannot see the script's `lang` from inside the template, and
   `v-for`'s `item in items` and `v-slot`'s `{ close }` parse as
   expressions); `style="…"` as `scss`; `<template lang="pug">` content
-  stays plain.
+  stays plain. Since change [123](../plans/changes/123-markdown.md)
+  `markdown`: each `inline` node and table cell as its own
+  `markdown_inline` layer, so emphasis and code spans end with their
+  block (one combined layer let an unclosed `*` in a heading pair with
+  one paragraphs below, and cost 6.6 s for 1 MB, a typed char 5.8 s);
+  a fenced block by the first word of its info string (`rust`,
+  `rust,ignore`, `ts` and `py` as file types, `{.python}`: a leading
+  `.` of a name is dropped); HTML blocks as `html`; `+++` front matter
+  as `toml`. In `markdown_inline` a paragraph's HTML tags are one
+  combined `html` layer, so `<kbd>` meets its `</kbd>`.
 - A language name resolves through `LanguageNames`: the language
   table's names, then its file types, a later language first, then a
   grammar's own name (`Editor::language_names`, rebuilt with the
@@ -217,7 +256,11 @@ language inside another parses as a layer of its own.
   → HTML → JavaScript is two; a grammar injecting itself stops
   there). Each layer is a `tree_sitter::Tree` parsed with
   `Parser::set_included_ranges`, with its grammar, ranges, depth, a
-  key it keeps across reparses and its host's key. `Tree::edit` moves
+  key it keeps across reparses and its host's key. A
+  `markdown_inline` layer reparses without its old tree
+  (`Grammar::reparses_from_old`): from one, the inline scanner may
+  pair emphasis delimiters otherwise than a fresh parse (`*b***b*`),
+  which the proptest below found; a layer is one paragraph. `Tree::edit` moves
   every layer that does not lie wholly before the edit, and records
   the bytes each edit wrote; a copy of the tree shares the layers it
   did not edit (`Arc` per layer).
@@ -233,7 +276,7 @@ language inside another parses as a layer of its own.
   match (an attribute name now spanning a PHP tag) drops it; one
   whose ranges an edit deleted whole, or that left its host's ranges,
   is never kept as it was. A proptest checks random edits of PHP and
-  HTML pages give the layers, ranges and trees a fresh parse gives,
+  HTML pages and of Markdown give the layers, ranges and trees a fresh parse gives,
   where the fresh trees have no errors (in a broken tree Tree-sitter's
   error recovery may differ between an incremental and a fresh parse,
   as for one tree).
@@ -384,6 +427,10 @@ ranges in and out, the editor converts to chars
     selectors and function arguments as arguments, declarations as
     key (the property) and value (the first value); SCSS mixins and
     functions as functions, their parameters as arguments.
+  - Markdown (change [123](../plans/changes/123-markdown.md)): an ATX
+    heading's section (heading and body) as a function, around only;
+    HTML comments as comments, from the HTML layer of the block or
+    tag; `markdown_inline` has no objects.
 - `indent_for_newline(syntax, text, byte) -> Option<Indent { base_line,
   levels, closing_on_next }>` walks up from the node at `byte` through
   `indents.scm`: `@indent` nodes (blocks, declaration and field lists,
@@ -511,6 +558,12 @@ definitions that parsed.
     `scss` rule sets (`class`, named by the selectors), keyframes
     (`module`), SCSS mixins and functions (`function`). Captures
     starting with `_` serve predicates.
+  - `markdown` (change [123](../plans/changes/123-markdown.md)): ATX
+    headings by their text, each over its section, so `##` nests
+    under `#`; setext headings, which open no section in the grammar,
+    over themselves; kind `string`, as marksman gives them. The
+    outline is the headings alone: code in fences is examples, so a
+    Markdown tree's layers add none.
 - The detail is the definition's first line from the end of its name
   to the start of its body (`block`, `field_declaration_list`,
   `enum_variant_list`, `declaration_list`, `statement_block`,
@@ -519,7 +572,8 @@ definitions that parsed.
   `keyframe_block_list`) or
   its end, whitespace folded, a trailing `;`, `,` or `:` dropped, at most `DETAIL_CHARS` (120):
   `(&self) -> u8`, `: Mode`, `: u8 = 1`. A pair's is its value's text
-  for scalars. Impls, macros and TOML tables have none.
+  for scalars. Impls, macros, TOML tables and Markdown headings have
+  none.
 
 ## Imports and component tags
 
@@ -572,6 +626,8 @@ types, enum bodies, type parameter and argument lists and tuple
 types, JSX elements and expressions. Since change
 [121](../plans/changes/121-injections.md): HTML elements, scripts and
 styles; CSS blocks, keyframe lists and arguments, SCSS parameters too.
+Since change [123](../plans/changes/123-markdown.md): Markdown fenced
+code, block quotes, tables and HTML blocks.
 Code blocks come from the document's own tree only, not its layers
 (the plan's deferral table).
 
@@ -664,6 +720,28 @@ ranges and 2 965 CSS and JavaScript layers.
   (Tree-sitter's edit and a copy of a layer a parse job still holds):
   2 ms per key only with thousands of injections after the cursor,
   microseconds for a page with a few.
+
+Markdown (change [123](../plans/changes/123-markdown.md),
+`--bench syntax -- markdown`): `CHANGELOG.md` with a piece of fenced
+Rust and TypeScript and a table after each copy, to 1 MB: about 9 300
+inline layers, a few dozen fence and table cell layers. The char goes
+into a list item in the middle.
+
+| Bench | `markdown` |
+|---|---|
+| First parse | 2.19 s (0.49 MB/s) |
+| Re-parse after one typed char | 35 ms |
+| `Syntax::edit` of that char, tree shared with a parse job | 20 ms |
+| Highlight query, 200 visible lines | 1.8 ms |
+
+- The block grammar alone parses 1 MB in about 0.65 s and the inline
+  one about as fast, so the first parse is mostly the two grammars;
+  finding the injections took 0.4 s of it until a content node's
+  pattern was looked up by node id instead of a scan (0.15 s).
+- `Syntax::edit` moves the thousands of layers after the edit, about
+  2 µs each: 20 ms per key at 1 MB, 0.75 ms in `CHANGELOG.md` itself
+  (82 KB). Moving layers lazily is change 121's deferral, now with a
+  case that needs it.
 
 Picker preview (change
 [087](../plans/changes/087-preview-parse-cap-research.md),

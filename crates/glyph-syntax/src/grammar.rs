@@ -12,6 +12,8 @@ pub enum Grammar {
     Javascript,
     Json,
     Lua,
+    Markdown,
+    MarkdownInline,
     Php,
     Python,
     Rust,
@@ -22,13 +24,15 @@ pub enum Grammar {
     Vue,
 }
 
-pub const GRAMMARS: [Grammar; 14] = [
+pub const GRAMMARS: [Grammar; 16] = [
     Grammar::Css,
     Grammar::Go,
     Grammar::Html,
     Grammar::Javascript,
     Grammar::Json,
     Grammar::Lua,
+    Grammar::Markdown,
+    Grammar::MarkdownInline,
     Grammar::Php,
     Grammar::Python,
     Grammar::Rust,
@@ -59,7 +63,8 @@ macro_rules! queries {
 }
 
 /// A grammar's queries, each the concatenation of its parts; in a
-/// highlight query later parts win over earlier ones.
+/// highlight query later parts win over earlier ones. No parts: the
+/// grammar has none of that kind.
 struct Queries {
     highlights: &'static [&'static str],
     textobjects: &'static [&'static str],
@@ -100,6 +105,22 @@ const JAVASCRIPT: Queries = Queries {
 };
 const JSON: Queries = queries!("json");
 const LUA: Queries = queries!("lua");
+const MARKDOWN: Queries = Queries {
+    highlights: &[scm!("markdown", "highlights")],
+    textobjects: &[scm!("markdown", "textobjects")],
+    indents: &[],
+    symbols: &[scm!("markdown", "symbols")],
+    blocks: &[scm!("markdown", "blocks")],
+    injections: &[scm!("markdown", "injections")],
+};
+const MARKDOWN_INLINE: Queries = Queries {
+    highlights: &[scm!("markdown_inline", "highlights")],
+    textobjects: &[],
+    indents: &[],
+    symbols: &[],
+    blocks: &[],
+    injections: &[scm!("markdown_inline", "injections")],
+};
 const PHP: Queries = Queries {
     highlights: &[tree_sitter_php::HIGHLIGHTS_QUERY, scm!("php", "highlights")],
     injections: &[scm!("php", "injections")],
@@ -196,6 +217,8 @@ impl Grammar {
             Self::Javascript => "javascript",
             Self::Json => "json",
             Self::Lua => "lua",
+            Self::Markdown => "markdown",
+            Self::MarkdownInline => "markdown_inline",
             Self::Php => "php",
             Self::Python => "python",
             Self::Rust => "rust",
@@ -212,6 +235,19 @@ impl Grammar {
         GRAMMARS.into_iter().find(|grammar| grammar.name() == name)
     }
 
+    /// Whether only injections use it: no file is parsed with it.
+    #[must_use]
+    pub const fn injected_only(self) -> bool {
+        matches!(self, Self::MarkdownInline)
+    }
+
+    /// Whether a layer of it reparses from its old tree. The inline
+    /// Markdown scanner may pair emphasis delimiters otherwise from an
+    /// old tree than a fresh parse does; its layers are one paragraph.
+    pub(crate) const fn reparses_from_old(self) -> bool {
+        !matches!(self, Self::MarkdownInline)
+    }
+
     #[must_use]
     pub fn language(self) -> Language {
         match self {
@@ -221,6 +257,8 @@ impl Grammar {
             Self::Javascript => tree_sitter_javascript::LANGUAGE.into(),
             Self::Json => tree_sitter_json::LANGUAGE.into(),
             Self::Lua => tree_sitter_lua::LANGUAGE.into(),
+            Self::Markdown => tree_sitter_md::LANGUAGE.into(),
+            Self::MarkdownInline => tree_sitter_md::INLINE_LANGUAGE.into(),
             Self::Php => tree_sitter_php::LANGUAGE_PHP.into(),
             Self::Python => tree_sitter_python::LANGUAGE.into(),
             Self::Rust => tree_sitter_rust::LANGUAGE.into(),
@@ -246,7 +284,7 @@ impl Grammar {
             Self::Lua => &["--"],
             Self::Php => &["//", "#"],
             Self::Python | Self::Toml => &["#"],
-            Self::Css | Self::Html | Self::Vue => &[],
+            Self::Css | Self::Html | Self::Markdown | Self::MarkdownInline | Self::Vue => &[],
         }
     }
 
@@ -258,6 +296,8 @@ impl Grammar {
             Self::Javascript => &JAVASCRIPT,
             Self::Json => &JSON,
             Self::Lua => &LUA,
+            Self::Markdown => &MARKDOWN,
+            Self::MarkdownInline => &MARKDOWN_INLINE,
             Self::Php => &PHP,
             Self::Python => &PYTHON,
             Self::Rust => &RUST,
@@ -406,15 +446,48 @@ mod tests {
         for grammar in GRAMMARS {
             for name in grammar.highlight_names() {
                 assert!(
-                    name.split('.').all(
-                        |part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase())
-                    ),
+                    name.split('.').all(|part| !part.is_empty()
+                        && part
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+                        && name.starts_with(|c: char| c.is_ascii_lowercase()),
                     "{grammar}: {name}"
                 );
             }
         }
         assert!(Grammar::Rust.highlight_names().contains(&"function.method"));
         assert!(Grammar::Toml.highlight_names().contains(&"property"));
+        assert!(
+            Grammar::Markdown
+                .highlight_names()
+                .contains(&"markup.heading.1")
+        );
+    }
+
+    #[test]
+    fn only_the_markdown_grammars_lack_query_kinds() {
+        for grammar in GRAMMARS {
+            let missing: Vec<QueryKind> = [
+                QueryKind::TextObjects,
+                QueryKind::Indents,
+                QueryKind::Symbols,
+                QueryKind::Blocks,
+            ]
+            .into_iter()
+            .filter(|&kind| grammar.parts(kind).is_empty())
+            .collect();
+            let expected: &[QueryKind] = match grammar {
+                Grammar::Markdown => &[QueryKind::Indents],
+                Grammar::MarkdownInline => &[
+                    QueryKind::TextObjects,
+                    QueryKind::Indents,
+                    QueryKind::Symbols,
+                    QueryKind::Blocks,
+                ],
+                _ => &[],
+            };
+            assert_eq!(missing, expected, "{grammar}");
+        }
     }
 
     #[test]
@@ -437,13 +510,17 @@ mod tests {
             for name in names(QueryKind::TextObjects) {
                 assert!(objects.contains(name), "{grammar}: {name}");
             }
+            let has = |kind| !grammar.parts(kind).is_empty();
             assert!(
-                names(QueryKind::TextObjects).contains(&"comment.around"),
+                !has(QueryKind::TextObjects)
+                    || names(QueryKind::TextObjects).contains(&"comment.around"),
                 "{grammar}"
             );
             let indents = names(QueryKind::Indents);
             assert!(
-                indents.contains(&"indent") || indents.contains(&"indent.tag"),
+                !has(QueryKind::Indents)
+                    || indents.contains(&"indent")
+                    || indents.contains(&"indent.tag"),
                 "{grammar}"
             );
             for name in indents {
@@ -452,7 +529,9 @@ mod tests {
                     "{grammar}: {name}"
                 );
             }
-            assert_eq!(names(QueryKind::Blocks), ["block"], "{grammar}");
+            if has(QueryKind::Blocks) {
+                assert_eq!(names(QueryKind::Blocks), ["block"], "{grammar}");
+            }
             let mut all: Vec<&str> = Vec::new();
             for source in grammar.parts(QueryKind::Blocks) {
                 let kinds: Vec<&str> = block_kind_names(source).collect();

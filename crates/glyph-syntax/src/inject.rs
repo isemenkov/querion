@@ -1,3 +1,4 @@
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ops;
 use std::sync::Arc;
@@ -52,10 +53,11 @@ impl LanguageNames {
     }
 
     /// The grammar of an injection's language name; `None` for an empty
-    /// or unknown one.
+    /// or unknown one. A leading `.` is dropped: a Markdown fence may
+    /// name its language as a class (```` ```{.python} ````).
     #[must_use]
     pub fn grammar(&self, name: &str) -> Option<Grammar> {
-        let name = name.trim().to_lowercase();
+        let name = name.trim().trim_start_matches('.').to_lowercase();
         if name.is_empty() {
             return None;
         }
@@ -327,7 +329,8 @@ impl Parse<'_, '_> {
                 if self.should_stop() {
                     return None;
                 }
-                let base = previous.map(|layer| touched_before_new_ranges(layer, &content));
+                let reused = previous.filter(|_| injected.reparses_from_old());
+                let base = reused.map(|layer| touched_before_new_ranges(layer, &content));
                 let Some(parsed) = self.tree(injected, &content, base.as_ref()) else {
                     if self.stopped {
                         return None;
@@ -336,7 +339,7 @@ impl Parse<'_, '_> {
                 };
                 let key =
                     previous.map_or_else(|| KEY.fetch_add(1, Ordering::Relaxed), |layer| layer.key);
-                let dirty = previous.map_or_else(
+                let dirty = reused.map_or_else(
                     || vec![EVERYTHING],
                     |layer| {
                         let changed = layer.tree.changed_ranges(&parsed);
@@ -659,7 +662,7 @@ struct Found<'tree> {
     pattern: usize,
     grammar: Option<Grammar>,
     nodes: Vec<Node<'tree>>,
-    include_children: bool,
+    children: Children,
     /// The bytes of every node the match captured.
     span: ops::Range<usize>,
 }
@@ -707,11 +710,27 @@ impl<'tree> Found<'tree> {
             pattern: found.pattern_index,
             grammar: names.grammar(&name),
             nodes,
-            include_children: setting("injection.include-children").is_some(),
+            children: if setting("injection.include-children").is_some() {
+                Children::All
+            } else if setting("injection.include-unnamed-children").is_some() {
+                Children::Unnamed
+            } else {
+                Children::None
+            },
             span,
         };
         Some((one, setting("injection.combined").is_some()))
     }
+}
+
+/// Which children of a content node its injection keeps.
+#[derive(Clone, Copy)]
+enum Children {
+    All,
+    /// The anonymous ones: tokens of the host's grammar inside the text,
+    /// such as the words of a Markdown paragraph.
+    Unnamed,
+    None,
 }
 
 /// What an injections query found over some bytes of a tree.
@@ -779,6 +798,7 @@ fn injections(
     };
     let mut combined: BTreeMap<usize, Found<'_>> = BTreeMap::new();
     let mut single: Vec<Found<'_>> = Vec::new();
+    let mut index: HashMap<usize, usize> = HashMap::new();
     let mut cursor = QueryCursor::new();
     for range in bytes {
         let range = range.start.max(extent.start)..range.end.min(extent.end);
@@ -801,22 +821,26 @@ fn injections(
                         .and_modify(|kept| kept.nodes.extend(&one.nodes))
                         .or_insert(one);
                 }
-            } else if let Some(kept) = single
-                .iter_mut()
-                .find(|kept| kept.nodes[0].id() == one.nodes[0].id())
-            {
-                if one.pattern >= kept.pattern {
-                    *kept = one;
-                }
             } else {
-                single.push(one);
+                match index.entry(one.nodes[0].id()) {
+                    Entry::Occupied(at) => {
+                        let kept = &mut single[*at.get()];
+                        if one.pattern >= kept.pattern {
+                            *kept = one;
+                        }
+                    }
+                    Entry::Vacant(free) => {
+                        free.insert(single.len());
+                        single.push(one);
+                    }
+                }
             }
         }
     }
     let mut cut = |mut found: Found<'_>| {
         found.nodes.sort_by_key(Node::start_byte);
         found.nodes.dedup_by_key(|node| node.id());
-        let ranges = intersect(host, &found.nodes, found.include_children);
+        let ranges = intersect(host, &found.nodes, found.children);
         (!ranges.is_empty()).then_some((found.pattern, found.grammar, ranges, found.span))
     };
     out.single = single
@@ -835,10 +859,9 @@ fn injections(
     out
 }
 
-/// The ranges of `nodes`, without their children's unless
-/// `include_children`, inside `host`; as `tree-sitter-highlight` cuts
-/// them.
-fn intersect(host: &[Range], nodes: &[Node<'_>], include_children: bool) -> Vec<Range> {
+/// The ranges of `nodes` without the children `keep` leaves out,
+/// inside `host`; as `tree-sitter-highlight` cuts them.
+fn intersect(host: &[Range], nodes: &[Node<'_>], keep: Children) -> Vec<Range> {
     let mut result = Vec::new();
     let mut hosts = host.iter();
     let Some(mut parent) = hosts.next() else {
@@ -858,13 +881,15 @@ fn intersect(host: &[Range], nodes: &[Node<'_>], include_children: bool) -> Vec<
             end_byte: usize::MAX,
             end_point: Point::new(usize::MAX, usize::MAX),
         };
-        let children: Vec<Range> = if include_children {
-            Vec::new()
-        } else {
-            node.children(&mut cursor)
-                .map(|child| child.range())
-                .collect()
-        };
+        let children: Vec<Range> = node
+            .children(&mut cursor)
+            .filter(|child| match keep {
+                Children::All => false,
+                Children::Unnamed => child.is_named(),
+                Children::None => true,
+            })
+            .map(|child| child.range())
+            .collect();
         for excluded in children.into_iter().chain([following]) {
             let mut range = Range {
                 start_byte: preceding.end_byte,
@@ -1024,6 +1049,73 @@ mod tests {
     }
 
     #[test]
+    fn markdown_blocks_each_get_their_inline_layer_and_fences_their_language() {
+        let names = LanguageNames::new([("py".to_owned(), Grammar::Python)]);
+        let injected = |source: &str| {
+            crate::parse::parse_with(Grammar::Markdown, &Rope::from_str(source), None, &names)
+                .map_or_else(Vec::new, |tree| tree.injected())
+        };
+        let inline = Grammar::MarkdownInline;
+        assert_eq!(injected("# A\n\nb *c*\n"), [inline, inline]);
+        assert_eq!(injected("| a | b |\n|---|---|\n"), [inline, inline]);
+        for (fence, grammar) in [
+            ("rust", Some(Grammar::Rust)),
+            ("Rust", Some(Grammar::Rust)),
+            ("rust,ignore", Some(Grammar::Rust)),
+            ("{.python}", Some(Grammar::Python)),
+            ("py", Some(Grammar::Python)),
+            ("python title=\"a.py\"", Some(Grammar::Python)),
+            ("", None),
+            ("brainfuck", None),
+        ] {
+            let source = format!("```{fence}\nx = 1\n```\n");
+            assert_eq!(injected(&source), Vec::from_iter(grammar), "{fence}");
+        }
+        assert_eq!(injected("<div>\n</div>\n"), [Grammar::Html]);
+        assert_eq!(injected("a <b>c</b>\n"), [inline, Grammar::Html]);
+        assert_eq!(injected("+++\na = 1\n+++\n"), [Grammar::Toml]);
+    }
+
+    #[test]
+    fn markdown_emphasis_and_code_spans_end_with_their_block() {
+        let text = Rope::from_str("# T *x\n\na *b `c\n\nd* e` f\n");
+        let tree = parsed(Grammar::Markdown, &text, None);
+        let inline: Vec<String> = tree
+            .all()
+            .filter(|layer| layer.grammar == Grammar::MarkdownInline)
+            .map(|layer| layer.root.to_sexp())
+            .collect();
+        assert_eq!(inline, ["(inline)", "(inline)", "(inline)"]);
+    }
+
+    #[test]
+    fn a_char_typed_in_a_paragraph_reparses_its_layer_alone() {
+        let source = "# A\n\nb *c*\n\nd `e`\n";
+        let at = source.find("c*").unwrap_or_default();
+        let (after, old, new) = edited(Grammar::Markdown, source, at..at, "x");
+        assert_eq!(
+            shapes(&new),
+            shapes(&parsed(Grammar::Markdown, &after, None))
+        );
+        let sorted = |tree: &Tree| {
+            let mut keys = keys(tree);
+            keys.sort_unstable();
+            keys
+        };
+        assert_eq!(sorted(&new), sorted(&old));
+        let kept = new
+            .all()
+            .filter_map(|layer| layer.layer)
+            .filter(|layer| {
+                old.all()
+                    .filter_map(|old| old.layer)
+                    .any(|old| std::ptr::eq(old, *layer))
+            })
+            .count();
+        assert_eq!(kept, 2);
+    }
+
+    #[test]
     fn php_html_pieces_are_one_html_layer_holding_its_script() {
         let text = Rope::from_str(PHP_PAGE);
         let tree = parsed(Grammar::Php, &text, None);
@@ -1174,6 +1266,14 @@ mod tests {
     }
 
     #[test]
+    fn a_leading_dot_in_a_language_name_is_dropped() {
+        let names = LanguageNames::default();
+        assert_eq!(names.grammar(".python"), Some(Grammar::Python));
+        assert_eq!(names.grammar(" .Rust "), Some(Grammar::Rust));
+        assert_eq!(names.grammar("."), None);
+    }
+
+    #[test]
     fn a_user_name_for_a_language_picks_its_grammar() {
         let names = LanguageNames::new([("css".to_owned(), Grammar::Scss)]);
         let text = Rope::from_str("<style>.a { b: c; }</style>");
@@ -1182,7 +1282,7 @@ mod tests {
     }
 
     #[test]
-    fn ranges_cut_children_out_unless_included() {
+    fn ranges_cut_out_the_children_not_included() {
         let text = Rope::from_str("<p class=\"x\">y</p>");
         let tree = parsed(Grammar::Html, &text, None);
         let root = tree.all().next().map(|layer| layer.root);
@@ -1195,15 +1295,20 @@ mod tests {
                 .map(|range| (range.start_byte, range.end_byte))
                 .collect()
         };
-        assert_eq!(spans(&[FULL], true), [(0, 13)]);
-        assert_eq!(spans(&[FULL], false), [(2, 3)]);
+        assert_eq!(spans(&[FULL], Children::All), [(0, 13)]);
+        assert_eq!(spans(&[FULL], Children::None), [(2, 3)]);
+        assert_eq!(
+            spans(&[FULL], Children::Unnamed),
+            [(0, 1), (2, 3), (12, 13)]
+        );
         let host = Range {
             start_byte: 5,
             end_byte: 20,
             ..FULL
         };
-        assert_eq!(spans(&[host], true), [(5, 13)]);
-        assert_eq!(spans(&[host], false), []);
+        assert_eq!(spans(&[host], Children::All), [(5, 13)]);
+        assert_eq!(spans(&[host], Children::None), []);
+        assert_eq!(spans(&[host], Children::Unnamed), [(12, 13)]);
     }
 
     /// A layer's depth, start, grammar, ranges and tree.
@@ -1266,6 +1371,26 @@ mod tests {
         "\r",
     ];
 
+    const MARKDOWN_PIECES: [&str; 17] = [
+        "# A *b*\n",
+        "para *x\n",
+        "y* z\n",
+        "\n",
+        "```rust\nfn f() {}\n```\n",
+        "```\n",
+        "- item `c`\n",
+        "> quote *q\n",
+        "| a | b |\n|---|---|\n| c | d |\n",
+        "<div>\nhi\n</div>\n",
+        "Text <b>x</b>\n",
+        "*",
+        "`",
+        "  ",
+        "x",
+        "[l](u)\n",
+        "Title\n===\n",
+    ];
+
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(256))]
 
@@ -1276,9 +1401,10 @@ mod tests {
                 (proptest::prelude::any::<proptest::sample::Index>(), 0usize..6, 0..=PIECES.len()),
                 1..4,
             ),
-            grammar in proptest::sample::select(vec![Grammar::Php, Grammar::Html]),
+            grammar in proptest::sample::select(vec![Grammar::Php, Grammar::Html, Grammar::Markdown]),
         ) {
-            let source: String = pieces.iter().map(|&n| PIECES[n]).collect();
+            let table = if grammar == Grammar::Markdown { &MARKDOWN_PIECES } else { &PIECES };
+            let source: String = pieces.iter().map(|&n| table[n]).collect();
             let mut text = Rope::from_str(&source);
             let mut syntax = crate::parse::Syntax::new(grammar);
             syntax.set_tree(parsed(grammar, &text, None));
@@ -1286,7 +1412,7 @@ mod tests {
                 let len = text.len_chars();
                 let from = at.index(len + 1);
                 let to = (from + deleted).min(len);
-                let with = PIECES.get(inserted).copied().unwrap_or_default();
+                let with = table.get(inserted).copied().unwrap_or_default();
                 let changes = ChangeSet::from_edits(len, [Edit::replace(from, to, with)])
                     .unwrap_or_else(|err| panic!("{err}"));
                 syntax.edit(&crate::input_edits(&changes, &text, syntax.tree()));
