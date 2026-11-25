@@ -82,7 +82,9 @@ pub mod words;
 pub mod workspace_edit;
 mod wrap;
 
-pub use activity::{Activities, ActivityId, LOADER_DELAY, LOADER_HOLD, LOADER_SECONDS, Loader};
+pub use activity::{
+    Activities, ActivityId, LOADER_DELAY, LOADER_HOLD, LOADER_SECONDS, Loader, Origin, ServerId,
+};
 pub use breadcrumbs::{BreadcrumbPart, Breadcrumbs, Crumb, SYMBOLS_DEBOUNCE};
 pub use code_block::{BlockEdges, CodeBlock, CodeBlocks};
 pub use colors::scan_colors;

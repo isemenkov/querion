@@ -23,8 +23,8 @@ use glyph_editor::signature::{Parameter, ParameterLabel, Signature, SignatureHel
 use glyph_editor::symbols::{SymbolNode, WorkspaceSymbolRow};
 use glyph_editor::{
     ActionRow, CompletionItem, CompletionTrigger, Diagnostic, Doc as PopupDoc, DocumentId, Editor,
-    FileEdit, FileOp, FormatSource, GotoKind, Location as NavLocation, LspEdit, Prepared, Request,
-    ServerFeatures, Severity, SignatureTrigger, TextChange, WHOLE_FILE_LIMIT,
+    FileEdit, FileOp, FormatSource, GotoKind, Location as NavLocation, LspEdit, Origin, Prepared,
+    Request, ServerFeatures, ServerId, Severity, SignatureTrigger, TextChange, WHOLE_FILE_LIMIT,
     WorkspaceEdit as EditorEdit,
 };
 use glyph_lsp::protocol::{
@@ -45,6 +45,7 @@ use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use crate::activity::{self, Group, Loader, Part, Shown};
 use crate::workers::{Spawner, Workers};
 use component::VueAsk;
+use progress::Progress;
 
 /// Restart delays after the first, second, … crash.
 const BACKOFF: [Duration; 5] = [
@@ -507,6 +508,7 @@ enum State {
 
 #[derive(Debug)]
 struct Server {
+    id: ServerId,
     config: LanguageServer,
     /// What the running server answers, from its handshake.
     features: ServerFeatures,
@@ -638,6 +640,7 @@ pub(crate) struct Lsp {
     quitting: bool,
     follows: BTreeMap<u64, Follow>,
     next_token: u64,
+    next_server: u64,
     renames: Option<RenameWait>,
     /// Whether servers start told completion items may be snippets.
     snippets: bool,
@@ -916,7 +919,7 @@ impl Lsp {
                     let shown = self
                         .what
                         .take()
-                        .map(|what| self.shown(format!("{}: {what}", key.name())));
+                        .map(|what| self.shown(format!("{}: {what}", key.name()), what, document));
                     self.send_shown(
                         &key,
                         Command::ChooseAction {
@@ -974,7 +977,7 @@ impl Lsp {
             } => {
                 let whole = ranges.is_none();
                 self.ask_first(
-                    label,
+                    &label,
                     document,
                     ServerFeature::Format,
                     |features| {
@@ -1075,7 +1078,11 @@ impl Lsp {
             .get(key)
             .is_some_and(|server| server.commands.contains(&command.command));
         if listed {
-            let shown = self.shown(format!("{}: code action", key.name()));
+            let shown = self.shown(
+                format!("{}: code action", key.name()),
+                "code action",
+                document,
+            );
             self.send_shown(key, Command::Execute { document, command }, Some(shown));
         } else {
             editor.set_message(format!("{} is not supported", command.command));
@@ -1311,10 +1318,10 @@ impl Lsp {
                 },
             );
         }
-        let group = self
-            .what
-            .take()
-            .map(|what| (what, self.loader.group(activity::first)));
+        let group = self.what.take().map(|what| {
+            let origin = self.origin(document, what);
+            (what, self.loader.group_from(activity::first, origin))
+        });
         self.answered_route(route);
         let parts: Vec<Option<Part>> = targets
             .iter()
@@ -1341,16 +1348,32 @@ impl Lsp {
         }
     }
 
-    /// An activity of one part.
-    fn shown(&self, label: String) -> Part {
-        self.loader.group(activity::first).part(label)
+    /// A request about the document, shown with the progress of its
+    /// servers after `what`.
+    fn origin(&self, document: DocumentId, what: &str) -> Origin {
+        let servers = self.documents.get(&document).map_or_default(|doc| {
+            doc.servers
+                .iter()
+                .filter_map(|attached| Some(self.servers.get(&attached.key)?.id))
+                .collect()
+        });
+        Origin::Request {
+            what: what.to_owned(),
+            servers,
+        }
+    }
+
+    /// An activity of one part, for a request about the document.
+    fn shown(&self, label: String, what: &str, document: DocumentId) -> Part {
+        let origin = self.origin(document, what);
+        self.loader.group_from(activity::first, origin).part(label)
     }
 
     /// Sends the command `make` builds from the document's URI to the
     /// first of its servers for `feature`, `label` shown until it answers.
     fn ask_first(
         &self,
-        label: String,
+        label: &str,
         document: DocumentId,
         feature: ServerFeature,
         has: impl Fn(&ServerFeatures) -> bool,
@@ -1362,7 +1385,8 @@ impl Lsp {
         let Some(uri) = self.documents.get(&document).map(|doc| doc.uri.clone()) else {
             return false;
         };
-        self.send_shown(&key, make(uri), Some(self.shown(label)))
+        let shown = self.shown(label.to_owned(), label, document);
+        self.send_shown(&key, make(uri), Some(shown))
     }
 
     /// When the next waiting server is due to start again.
@@ -1659,9 +1683,11 @@ impl Lsp {
     {
         match self.servers.get(key).map(|server| &server.state) {
             None => {
+                self.next_server += 1;
                 self.servers.insert(
                     key.clone(),
                     Server {
+                        id: ServerId(self.next_server),
                         config,
                         features: ServerFeatures::default(),
                         commands: Vec::new(),
@@ -1709,6 +1735,8 @@ impl Lsp {
             commands: received,
             events: workers.spawner(),
             groups: self.groups.clone(),
+            loader: self.loader.clone(),
+            server: server.id,
             starting: Some(starting.part(key.name())),
         };
         let (key, generation) = (key.clone(), server.generation);
@@ -4126,6 +4154,8 @@ struct Task<T> {
     commands: Receiver<Sent>,
     events: Spawner<T>,
     groups: Groups,
+    loader: Loader,
+    server: ServerId,
     /// Shown until the server is ready.
     starting: Option<Part>,
 }
@@ -4133,6 +4163,7 @@ struct Task<T> {
 enum Step {
     Body(Option<Vec<u8>>),
     Command(Option<Sent>),
+    Progress,
 }
 
 impl<T: From<LspDone> + Send + 'static> Task<T> {
@@ -4223,15 +4254,8 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
         }
     }
 
-    /// The client's side until `exit` is sent (`true`) or the server's
-    /// output ends (`false`).
-    async fn talk(
-        &self,
-        mut stdin: smol::process::ChildStdin,
-        bodies: Receiver<Vec<u8>>,
-        mut starting: Option<Part>,
-    ) -> Result<bool, String> {
-        let mut client = Client::new(Init {
+    fn init(&self) -> Init {
+        Init {
             process_id: Some(std::process::id()),
             client_name: "glyph".to_owned(),
             client_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
@@ -4242,10 +4266,22 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
             ),
             initialization_options: self.config.initialization_options.clone(),
             snippet_support: self.key.snippets,
-        });
+        }
+    }
+
+    /// The client's side until `exit` is sent (`true`) or the server's
+    /// output ends (`false`).
+    async fn talk(
+        &self,
+        mut stdin: smol::process::ChildStdin,
+        bodies: Receiver<Vec<u8>>,
+        mut starting: Option<Part>,
+    ) -> Result<bool, String> {
+        let mut client = Client::new(self.init());
         let mut exited = false;
         let mut closed = false;
         let mut asked = Asked::default();
+        let mut progress = Progress::new(self.loader.clone(), self.server, self.key.name());
         loop {
             let out = client.outgoing();
             if !out.is_empty() {
@@ -4267,11 +4303,20 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
                 }
                 Step::Command(self.commands.recv().await.ok())
             };
-            let events = match body.or(command).await {
+            let due = progress.due();
+            let update = async {
+                match due {
+                    Some(at) => smol::Timer::at(at).await,
+                    None => future::pending().await,
+                };
+                Step::Progress
+            };
+            let events = match body.or(command).or(update).await {
                 Step::Body(None) => return Ok(false),
                 Step::Body(Some(body)) => client.receive(&body),
                 Step::Command(None) => {
                     closed = true;
+                    progress.end_all();
                     client.shutdown()
                 }
                 Step::Command(Some(Sent {
@@ -4280,7 +4325,12 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
                 })) => {
                     drop(starting.take());
                     asked.show_nothing();
+                    progress.end_all();
                     client.shutdown()
+                }
+                Step::Progress => {
+                    progress.update(Instant::now());
+                    Vec::new()
                 }
                 Step::Command(Some(Sent { command, shown })) => {
                     asked.shown = shown.map(Arc::new);
@@ -4296,6 +4346,14 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
                 exited |= event == Event::Exited;
                 if matches!(event, Event::Ready { .. } | Event::Failed(_)) {
                     drop(starting.take());
+                }
+                if let Event::Progress {
+                    token,
+                    progress: said,
+                } = event
+                {
+                    progress.take(token, said, Instant::now());
+                    continue;
                 }
                 if let Event::Diagnostics {
                     uri, items, raw, ..
@@ -4762,5 +4820,6 @@ fn file_rename(from: &Path, to: &Path) -> Option<protocol::FileRename> {
 }
 
 mod component;
+mod progress;
 #[cfg(test)]
 mod tests;

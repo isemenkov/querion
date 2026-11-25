@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.39] - 2026-11-25 (untagged)
+
+### Added
+
+- The loader shows the work language servers report, such as indexing,
+  loading a project or `cargo check`, with its message and percentage:
+  `rust-analyzer: Indexing  3/41 (core)  7%`. A go to definition, hover
+  or other request made meanwhile says what it waits for:
+  `definition: Initializing JS/TS language features…  12s`.
+
 ## [0.11.38] - 2026-11-24 (untagged)
 
 ### Added

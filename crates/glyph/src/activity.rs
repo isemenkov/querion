@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use glyph_editor::{ActivityId, DocumentId, Editor, OperationStep, Request};
+use glyph_editor::{ActivityId, DocumentId, Editor, OperationStep, Origin, Request};
 
 /// What happened to an activity, for the editor on the UI thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,12 +16,15 @@ pub(crate) enum ActivityEvent {
     Started {
         id: ActivityId,
         label: String,
+        origin: Origin,
         at: Instant,
     },
     Progress {
         id: ActivityId,
         label: String,
     },
+    /// The new labels of several activities.
+    Progresses(Vec<(ActivityId, String)>),
     Ended(ActivityId),
 }
 
@@ -29,8 +32,18 @@ impl ActivityEvent {
     pub(crate) fn apply(self, editor: &mut Editor) {
         let activities = editor.activities_mut();
         match self {
-            Self::Started { id, label, at } => activities.start(id, label, at),
+            Self::Started {
+                id,
+                label,
+                origin,
+                at,
+            } => activities.start_from(id, label, origin, at),
             Self::Progress { id, label } => activities.progress(id, label),
+            Self::Progresses(labels) => {
+                for (id, label) in labels {
+                    activities.progress(id, label);
+                }
+            }
             Self::Ended(id) => activities.end(id),
         }
     }
@@ -66,16 +79,31 @@ impl Loader {
     }
 
     pub(crate) fn start(&self, label: impl Into<String>) -> Guard {
+        self.start_from(label, Origin::Glyph)
+    }
+
+    pub(crate) fn start_from(&self, label: impl Into<String>, origin: Origin) -> Guard {
         let id = ActivityId(self.next.fetch_add(1, Ordering::Relaxed));
         self.send(ActivityEvent::Started {
             id,
             label: label.into(),
+            origin,
             at: Instant::now(),
         });
         Guard {
             id,
             loader: self.clone(),
         }
+    }
+
+    /// New labels of several activities, in one event.
+    pub(crate) fn progresses<'a>(&self, labels: impl IntoIterator<Item = (&'a Guard, String)>) {
+        self.send(ActivityEvent::Progresses(
+            labels
+                .into_iter()
+                .map(|(guard, label)| (guard.id, label))
+                .collect(),
+        ));
     }
 
     /// The activity of a request whose label the table gives; none for
@@ -93,9 +121,18 @@ impl Loader {
         &self,
         join: impl Fn(&[&str], usize) -> String + Send + Sync + 'static,
     ) -> Group {
+        self.group_from(join, Origin::Glyph)
+    }
+
+    pub(crate) fn group_from(
+        &self,
+        join: impl Fn(&[&str], usize) -> String + Send + Sync + 'static,
+        origin: Origin,
+    ) -> Group {
         Group {
             shared: Arc::new(Shared {
                 loader: self.clone(),
+                origin,
                 join: Box::new(join),
                 state: Mutex::default(),
             }),
@@ -159,6 +196,7 @@ pub(crate) struct Group {
 
 struct Shared {
     loader: Loader,
+    origin: Origin,
     join: Join,
     state: Mutex<Parts>,
 }
@@ -195,9 +233,11 @@ impl Group {
         if !state.over
             && let Some(label) = state.label(&shared.join)
         {
-            match &state.guard {
-                Some(guard) => guard.progress(label),
-                None => state.guard = Some(shared.loader.start(label)),
+            if let Some(guard) = &state.guard {
+                guard.progress(label);
+            } else {
+                let origin = shared.origin.clone();
+                state.guard = Some(shared.loader.start_from(label, origin));
             }
         }
         drop(state);
@@ -441,15 +481,28 @@ pub(crate) mod tests {
                 .clone()
         }
 
+        /// The events to bring an editor's loader up to.
+        pub(crate) fn apply(&self, editor: &mut Editor) {
+            for event in self.events() {
+                event.apply(editor);
+            }
+        }
+
         /// The labels of the activities running, oldest first.
         pub(crate) fn running(&self) -> Vec<String> {
+            fn progress(running: &mut [(ActivityId, String)], id: ActivityId, label: String) {
+                if let Some((_, old)) = running.iter_mut().find(|(other, _)| *other == id) {
+                    *old = label;
+                }
+            }
             let mut running: Vec<(ActivityId, String)> = Vec::new();
             for event in self.events() {
                 match event {
                     ActivityEvent::Started { id, label, .. } => running.push((id, label)),
-                    ActivityEvent::Progress { id, label } => {
-                        if let Some((_, old)) = running.iter_mut().find(|(other, _)| *other == id) {
-                            *old = label;
+                    ActivityEvent::Progress { id, label } => progress(&mut running, id, label),
+                    ActivityEvent::Progresses(labels) => {
+                        for (id, label) in labels {
+                            progress(&mut running, id, label);
                         }
                     }
                     ActivityEvent::Ended(id) => running.retain(|(other, _)| *other != id),
@@ -462,12 +515,28 @@ pub(crate) mod tests {
         pub(crate) fn said(&self) -> Vec<String> {
             self.events()
                 .into_iter()
-                .filter_map(|event| match event {
+                .flat_map(|event| match event {
                     ActivityEvent::Started { label, .. }
-                    | ActivityEvent::Progress { label, .. } => Some(label),
-                    ActivityEvent::Ended(_) => None,
+                    | ActivityEvent::Progress { label, .. } => vec![label],
+                    ActivityEvent::Progresses(labels) => {
+                        labels.into_iter().map(|(_, label)| label).collect()
+                    }
+                    ActivityEvent::Ended(_) => Vec::new(),
                 })
                 .collect()
+        }
+
+        /// How many events told new labels.
+        pub(crate) fn updates(&self) -> usize {
+            self.events()
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        ActivityEvent::Progress { .. } | ActivityEvent::Progresses(_)
+                    )
+                })
+                .count()
         }
 
         pub(crate) fn started(&self) -> usize {

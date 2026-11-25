@@ -1,0 +1,56 @@
+{"jsonrpc":"2.0","id":0,"method":"window/workDoneProgress/create","params":{"token":"rustAnalyzer/Fetching"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Fetching","value":{"title":"Fetching","cancellable":false,"kind":"begin"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Fetching","value":{"cancellable":false,"message":"discovering sysroot","kind":"report"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Fetching","value":{"cancellable":false,"message":"querying project metadata","kind":"report"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Fetching","value":{"kind":"end"}}}
+{"jsonrpc":"2.0","id":1,"method":"window/workDoneProgress/create","params":{"token":"rustAnalyzer/Building CrateGraph"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Building CrateGraph","value":{"title":"Building CrateGraph","cancellable":false,"kind":"begin"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Building CrateGraph","value":{"kind":"end"}}}
+{"jsonrpc":"2.0","id":2,"method":"window/workDoneProgress/create","params":{"token":"rustAnalyzer/Roots Scanned"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Roots Scanned","value":{"title":"Roots Scanned","cancellable":false,"message":"0/16","percentage":0,"kind":"begin"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Roots Scanned","value":{"cancellable":false,"message":"0/16: ","percentage":0,"kind":"report"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Roots Scanned","value":{"cancellable":false,"message":"14/16: /usr/local/rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/alloc","percentage":87,"kind":"report"}}}
+{"jsonrpc":"2.0","id":3,"method":"window/workDoneProgress/create","params":{"token":"rustAnalyzer/Fetching"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Fetching","value":{"title":"Fetching","cancellable":false,"kind":"begin"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Fetching","value":{"cancellable":false,"message":"discovering sysroot","kind":"report"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Fetching","value":{"cancellable":false,"message":"querying project metadata","kind":"report"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Roots Scanned","value":{"message":"16/16","kind":"end"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Fetching","value":{"kind":"end"}}}
+{"jsonrpc":"2.0","id":4,"method":"window/workDoneProgress/create","params":{"token":"rustAnalyzer/Building compile-time-deps"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Building compile-time-deps","value":{"title":"Building compile-time-deps","cancellable":false,"kind":"begin"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Building compile-time-deps","value":{"kind":"end"}}}
+{"jsonrpc":"2.0","id":5,"method":"window/workDoneProgress/create","params":{"token":"rustAnalyzer/Building CrateGraph"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Building CrateGraph","value":{"title":"Building CrateGraph","cancellable":false,"kind":"begin"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Building CrateGraph","value":{"kind":"end"}}}
+{"jsonrpc":"2.0","id":6,"method":"window/workDoneProgress/create","params":{"token":"rustAnalyzer/Roots Scanned"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Roots Scanned","value":{"title":"Roots Scanned","cancellable":false,"message":"0/16","percentage":0,"kind":"begin"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Roots Scanned","value":{"cancellable":false,"message":"0/16: /usr/local/rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/vendor/libc-0.2.189","percentage":0,"kind":"report"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Roots Scanned","value":{"cancellable":false,"message":"14/16: /usr/local/rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/alloctests","percentage":87,"kind":"report"}}}
+{"jsonrpc":"2.0","id":7,"method":"window/workDoneProgress/create","params":{"token":"rustAnalyzer/Loading proc-macros"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Loading proc-macros","value":{"title":"Loading proc-macros","cancellable":false,"kind":"begin"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Loading proc-macros","value":{"kind":"end"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Roots Scanned","value":{"message":"16/16","kind":"end"}}}
+{"jsonrpc":"2.0","id":8,"method":"window/workDoneProgress/create","params":{"token":"rustAnalyzer/Fetching"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Fetching","value":{"title":"Fetching","cancellable":false,"kind":"begin"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Fetching","value":{"cancellable":false,"message":"discovering sysroot","kind":"report"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Fetching","value":{"cancellable":false,"message":"querying project metadata","kind":"report"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Fetching","value":{"kind":"end"}}}
+{"jsonrpc":"2.0","id":9,"method":"window/workDoneProgress/create","params":{"token":"rustAnalyzer/Building CrateGraph"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Building CrateGraph","value":{"title":"Building CrateGraph","cancellable":false,"kind":"begin"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Building CrateGraph","value":{"kind":"end"}}}
+{"jsonrpc":"2.0","id":10,"method":"window/workDoneProgress/create","params":{"token":"rustAnalyzer/Loading proc-macros"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Loading proc-macros","value":{"title":"Loading proc-macros","cancellable":false,"kind":"begin"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/Loading proc-macros","value":{"kind":"end"}}}
+{"jsonrpc":"2.0","id":11,"method":"window/workDoneProgress/create","params":{"token":"rustAnalyzer/cachePriming"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/cachePriming","value":{"title":"Indexing","cancellable":true,"percentage":0,"kind":"begin"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/cachePriming","value":{"kind":"end"}}}
+{"jsonrpc":"2.0","id":12,"method":"window/workDoneProgress/create","params":{"token":"rustAnalyzer/cachePriming"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/cachePriming","value":{"title":"Indexing","cancellable":true,"percentage":0,"kind":"begin"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/cachePriming","value":{"cancellable":true,"message":"0/21 (foldhash + 2 more)","percentage":0,"kind":"report"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/cachePriming","value":{"cancellable":true,"message":"1/21 (rand_core + 1 more)","percentage":4,"kind":"report"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rustAnalyzer/cachePriming","value":{"kind":"end"}}}
+{"jsonrpc":"2.0","id":13,"method":"window/workDoneProgress/create","params":{"token":"rust-analyzer/flycheck/0"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rust-analyzer/flycheck/0","value":{"title":"cargo check","cancellable":true,"kind":"begin"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rust-analyzer/flycheck/0","value":{"cancellable":true,"message":"probe (bin)","kind":"report"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rust-analyzer/flycheck/0","value":{"cancellable":true,"message":"probe (bin)","kind":"report"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"rust-analyzer/flycheck/0","value":{"kind":"end"}}}

@@ -538,7 +538,9 @@ fn rust_analyzer_reports_and_clears_a_type_error() {
     .unwrap_or_else(|e| panic!("{e}"));
     let text = "fn main() {\n    let _x: u32 = \"a\";\n}\n";
     fs::write(dir.path().join("src/main.rs"), text).unwrap_or_else(|e| panic!("{e}"));
+    let (loader, recorder) = Recorder::new();
     let mut fixture = Fixture::with_args(dir, "rust-analyzer", "");
+    fixture.lsp.set_loader(loader);
     let doc = fixture.open("src/main.rs", text);
     let has_error = |f: &Fixture| {
         f.editor.document(doc).is_ok_and(|d| {
@@ -585,6 +587,10 @@ fn rust_analyzer_reports_and_clears_a_type_error() {
         "the error to clear after a save",
         |f| !has_error(f),
     );
+    let begun = recorder.clone();
+    fixture.until_within(Duration::from_secs(60), "the indexing", move |_| {
+        begun.said().iter().any(|said| said.starts_with("Indexing"))
+    });
     let started = Instant::now();
     fixture.lsp.shutdown();
     fixture.until("the exit", |f| !f.lsp.running());
@@ -593,6 +599,7 @@ fn rust_analyzer_reports_and_clears_a_type_error() {
         "{:?}",
         started.elapsed()
     );
+    assert_eq!(recorder.running(), Vec::<String>::new());
 }
 
 const FEATURED: &str = r#"{"positionEncoding":"utf-16","textDocumentSync":2,"hoverProvider":true,"completionProvider":{"triggerCharacters":["."],"resolveProvider":true},"signatureHelpProvider":{"triggerCharacters":["("]}}"#;
@@ -2592,3 +2599,128 @@ done
     fixture.until("the end", move |_| ended.running().is_empty());
     assert_eq!(recorder.started(), 2, "one question, one loader");
 }
+
+/// A server that begins `Loading` once it is told of a document, ends it
+/// as the document is saved, or crashes then while the file `crash` is
+/// there, and answers no definition.
+const LOADING: &str = r#"
+dir=$(dirname "$0")
+say() { send '{"jsonrpc":"2.0","method":"$/progress","params":{"token":"t","value":'"$1"'}}'; }
+while recv; do
+  case "$body" in
+    *'"textDocument/didOpen"'*)
+      say '{"kind":"begin","title":"dropped"}'
+      send '{"jsonrpc":"2.0","id":90,"method":"window/workDoneProgress/create","params":{"token":"t"}}'
+      say '{"kind":"begin","title":"Loading"}'
+      say '{"kind":"report","percentage":45}' ;;
+    *'"textDocument/didSave"'*)
+      [ -e "$dir/crash" ] && exit 1
+      say '{"kind":"end"}' ;;
+  esac
+done
+"#;
+
+/// A fixture over `LOADING` showing its work.
+fn loading(name: &str) -> (Fixture, Recorder, DocumentId) {
+    let (loader, recorder) = Recorder::new();
+    let mut fixture = Fixture::navigating(name, LOADING);
+    fixture.lsp.set_loader(loader);
+    let doc = fixture.open("a.rs", "fn a() {}\n");
+    let shown = recorder.clone();
+    fixture.until("the work", move |_| shown.running() == ["Loading  45%"]);
+    (fixture, recorder, doc)
+}
+
+fn saved(fixture: &mut Fixture, document: DocumentId) {
+    let request = Request::DidSave { document };
+    fixture
+        .lsp
+        .request(&mut fixture.editor, &fixture.workers, request);
+}
+
+fn until_nothing(fixture: &mut Fixture, recorder: &Recorder) {
+    let ended = recorder.clone();
+    fixture.until("the end", move |_| ended.running().is_empty());
+}
+
+#[test]
+fn work_of_a_server_shows_until_its_end() {
+    let (mut fixture, recorder, doc) = loading("lsp-progress");
+    assert!(!recorder.said().contains(&"dropped".to_owned()));
+    saved(&mut fixture, doc);
+    until_nothing(&mut fixture, &recorder);
+    assert!(fixture.ready(), "the server still runs");
+}
+
+#[test]
+fn a_crash_ends_the_work_of_a_server() {
+    let (mut fixture, recorder, doc) = loading("lsp-progress-crash");
+    fs::write(fixture.dir.path().join("crash"), "").unwrap_or_else(|e| panic!("{e}"));
+    saved(&mut fixture, doc);
+    until_nothing(&mut fixture, &recorder);
+    fixture.until("the crash", Fixture::waiting);
+}
+
+#[test]
+fn a_restart_ends_the_work_of_the_old_server() {
+    let (mut fixture, recorder, _) = loading("lsp-progress-restart");
+    fixture
+        .editor
+        .run_typed("lsp-restart", Instant::now())
+        .unwrap_or_else(|e| panic!("{e}"));
+    fixture.requests();
+    let again = recorder.clone();
+    fixture.until("the new server's work", move |_| {
+        let begun = again
+            .said()
+            .iter()
+            .filter(|said| *said == "Loading")
+            .count();
+        begun == 2 && again.running() == ["Loading  45%"]
+    });
+}
+
+#[test]
+fn stopping_every_server_ends_their_work() {
+    let (mut fixture, recorder, _) = loading("lsp-progress-stop");
+    fixture.lsp.stop_all(&mut fixture.editor);
+    until_nothing(&mut fixture, &recorder);
+}
+
+#[test]
+fn a_request_is_shown_with_the_work_of_its_documents_other_server() {
+    let (loader, recorder) = Recorder::new();
+    let dir = TestDir::new("lsp-progress-other");
+    let silent = "while recv; do :; done\n";
+    let caps = r#"{"textDocumentSync":2,"definitionProvider":true}"#;
+    let asked = script_server(dir.path(), "a.sh", caps, silent);
+    let loads = script_server(dir.path(), "b.sh", r#"{"textDocumentSync":2}"#, LOADING);
+    let mut fixture = Fixture::with_servers(dir, &[(&asked, "a", ""), (&loads, "b", "")]);
+    fixture.lsp.set_loader(loader);
+    let doc = fixture.open("a.rs", "fn a() {}\n");
+    fixture.until("the first server", |f| f.navigable(doc));
+    let shown = recorder.clone();
+    fixture.until("the work", move |_| shown.running() == ["Loading  45%"]);
+    fixture.at(3);
+    fixture.run("goto_definition");
+    assert_eq!(recorder.running(), ["Loading  45%", DEFINITION_A]);
+
+    let label = |recorder: &Recorder| {
+        let mut editor = Editor::new();
+        recorder.apply(&mut editor);
+        editor.tick_activities(Instant::now() + glyph_editor::LOADER_DELAY);
+        editor
+            .loader()
+            .map(|loader| (loader.label.clone(), loader.others))
+    };
+    assert_eq!(
+        label(&recorder),
+        Some(("definition: Loading  45%".to_owned(), 0))
+    );
+    saved(&mut fixture, doc);
+    let ended = recorder.clone();
+    fixture.until("the work's end", move |_| ended.running() == [DEFINITION_A]);
+    assert_eq!(label(&recorder), Some((DEFINITION_A.to_owned(), 0)));
+}
+
+const DEFINITION_A: &str = "a.sh: definition";

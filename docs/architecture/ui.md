@@ -745,6 +745,14 @@ seconds, in a row too narrow for that nothing. The message, prompt and
 caret are cut before it. What runs is in
 [concurrency.md](concurrency.md).
 
+Since change [193](../plans/changes/193-lsp-progress.md) the work
+language servers tell of comes after Glyph's own, whichever is older:
+`rust-analyzer: Indexing  3/41 (core)  7%`. A request shows with the
+oldest work of its document's servers as one entry, counted once and
+with the request's seconds: `definition: Initializing JS/TS language
+features…  12s`; before that work runs 300 ms and once it ends the
+request is alone, once the request ends the work is.
+
 The spinner (`spinner.rs`) is a ring of 8 dots drawn as quads, the head
 bright and the tail fading, the same with `icons = false`.
 `FrameInput::spinner` is its step, from the binary's clock. While one

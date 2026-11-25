@@ -373,7 +373,11 @@ The terminal blueprint's `tokio` is not used.
   empty. A guard belongs in the running job or where its answer is
   waited for (`lsp::Waiting`), never in a queue. Several parts that
   show as one (`Group`): the files of a restored session, the servers
-  asked one question, the servers starting for one document.
+  asked one question, the servers starting for one document. `Origin`
+  says whose work it is (Glyph's, a request's or, since change
+  [193](../plans/changes/193-lsp-progress.md), a server's), for the
+  order and for joining a request with progress; new labels of one
+  server's works go in one event (`ActivityEvent::Progresses`).
   `activity::shown` says for every `Request` where its work shows, with
   no wildcard arm as `route`. Followed instead of guarded by a job, as
   they span several: a paste, a file operation batch and a jump in the

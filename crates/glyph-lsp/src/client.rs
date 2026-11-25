@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -12,13 +12,14 @@ use crate::protocol::{
     DidCloseTextDocumentParams, DidSaveTextDocumentParams, EditRange, GeneralClientCapabilities,
     HoverCapabilities, HoverContents, HoverResult, Id, InitializeParams, InitializeResult,
     InsertReplaceEdit, METHOD_NOT_FOUND, MarkedString, Message, MessageParams, MessageType,
-    ParameterInformationCapabilities, Position, PublishDiagnosticsCapabilities, REQUEST_CANCELLED,
-    ResolveSupport, ResponseError, SaveOption, ServerCapabilities, SignatureHelp,
-    SignatureHelpCapabilities, SignatureHelpContext, SignatureHelpParams,
+    ParameterInformationCapabilities, Position, ProgressParams, PublishDiagnosticsCapabilities,
+    REQUEST_CANCELLED, ResolveSupport, ResponseError, SaveOption, ServerCapabilities,
+    SignatureHelp, SignatureHelpCapabilities, SignatureHelpContext, SignatureHelpParams,
     SignatureInformationCapabilities, SyncKind, SynchronizationCapabilities,
     TextDocumentClientCapabilities, TextDocumentContentChangeEvent, TextDocumentIdentifier,
     TextDocumentPositionParams, TextDocumentSync, TextEdit, ValueSet,
-    VersionedTextDocumentIdentifier, WorkspaceFolder,
+    VersionedTextDocumentIdentifier, WindowClientCapabilities, WorkDoneProgress,
+    WorkDoneProgressCreateParams, WorkspaceFolder,
 };
 
 use crate::protocol::{
@@ -322,6 +323,12 @@ pub enum Event {
         items: Vec<Diagnostic>,
         raw: Vec<RawJson>,
     },
+    /// Work of a token the server created. A token is known until its
+    /// `End`, which comes at most once.
+    Progress {
+        token: Id,
+        progress: WorkDoneProgress,
+    },
     Log {
         level: Level,
         text: String,
@@ -408,6 +415,8 @@ pub struct Client {
     features: Features,
     /// `workspace/applyEdit` requests not answered yet.
     applying: Vec<Id>,
+    /// The progress tokens the server created and did not end.
+    tokens: BTreeSet<Id>,
 }
 
 const ENCODINGS: [PositionEncoding; 2] = [PositionEncoding::Utf8, PositionEncoding::Utf16];
@@ -427,6 +436,7 @@ impl Client {
             save: true,
             features: Features::default(),
             applying: Vec::new(),
+            tokens: BTreeSet::new(),
         };
         let params = InitializeParams {
             process_id: init.process_id,
@@ -445,6 +455,9 @@ impl Client {
                 },
                 text_document: text_document_capabilities(init.snippet_support),
                 workspace: workspace_capabilities(),
+                window: WindowClientCapabilities {
+                    work_done_progress: true,
+                },
             },
             workspace_folders: Some(vec![WorkspaceFolder {
                 uri: init.root_uri,
@@ -978,7 +991,8 @@ impl Client {
                 .answer_request(&id, &method, message.params.as_deref())
                 .into_iter()
                 .collect(),
-            (None, Some(method)) => Self::notification(&method, message.params.as_deref())
+            (None, Some(method)) => self
+                .notification(&method, message.params.as_deref())
                 .into_iter()
                 .collect(),
             (id, None) => self.response(id.as_ref(), message.result.as_deref(), message.error),
@@ -1039,8 +1053,19 @@ impl Client {
                 }
             };
         }
+        let mut event = None;
         let result = match method {
-            "window/workDoneProgress/create" | "client/registerCapability" => Ok(Value::Null),
+            "window/workDoneProgress/create" => {
+                match params.map(decode::<WorkDoneProgressCreateParams>) {
+                    Some(Ok(params)) => {
+                        self.tokens.insert(params.token);
+                    }
+                    Some(Err(err)) => event = Some(dropped(method, &err)),
+                    None => {}
+                }
+                Ok(Value::Null)
+            }
+            "client/registerCapability" => Ok(Value::Null),
             "workspace/configuration" => {
                 let items = params
                     .and_then(|raw| decode::<ConfigurationParams>(raw).ok())
@@ -1053,10 +1078,14 @@ impl Client {
             }),
         };
         self.out.extend(frame(&protocol::response(id, &result)));
-        None
+        event
     }
 
-    fn notification(method: &str, params: Option<&serde_json::value::RawValue>) -> Option<Event> {
+    fn notification(
+        &mut self,
+        method: &str,
+        params: Option<&serde_json::value::RawValue>,
+    ) -> Option<Event> {
         let params = params?;
         match method {
             "textDocument/publishDiagnostics" => match diagnostics_of(params) {
@@ -1067,12 +1096,34 @@ impl Client {
                 Ok(event) => Some(event),
                 Err(err) => Some(skipped(method, &err)),
             },
+            "$/progress" => self.progress(method, params),
             "window/logMessage" | "window/showMessage" => match decode::<MessageParams>(params) {
                 Ok(params) => Some(log(level_of(params.kind), params.message)),
                 Err(err) => Some(skipped(method, &err)),
             },
             _ => None,
         }
+    }
+
+    fn progress(&mut self, method: &str, params: &serde_json::value::RawValue) -> Option<Event> {
+        if !matches!(self.state, State::Initializing | State::Ready) {
+            return None;
+        }
+        let ProgressParams { token, value } = match decode(params) {
+            Ok(params) => params,
+            Err(err) => return Some(dropped(method, &err)),
+        };
+        if !self.tokens.contains(&token) {
+            return Some(dropped(method, &format!("unknown token {token}")));
+        }
+        let progress = match decode(&value) {
+            Ok(progress) => progress,
+            Err(err) => return Some(dropped(method, &err)),
+        };
+        if progress == WorkDoneProgress::End {
+            self.tokens.remove(&token);
+        }
+        Some(Event::Progress { token, progress })
     }
 
     fn response(
@@ -1767,6 +1818,11 @@ fn decode<'a, T: Deserialize<'a>>(
 
 fn log(level: Level, text: String) -> Event {
     Event::Log { level, text }
+}
+
+/// As `skipped`, for what is not worth a warning.
+fn dropped(method: &str, why: &dyn std::fmt::Display) -> Event {
+    log(Level::Debug, format!("skipped {method}: {why}"))
 }
 
 fn skipped(method: &str, err: &serde_json::Error) -> Event {

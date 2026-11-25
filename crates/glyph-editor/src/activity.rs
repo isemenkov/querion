@@ -21,13 +21,34 @@ pub const LOADER_SECONDS: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ActivityId(pub u64);
 
+/// One language server, numbered by the binary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ServerId(pub u64);
+
+/// Whose work an activity is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Origin {
+    /// Work Glyph does itself.
+    #[default]
+    Glyph,
+    /// A request, which the progress of one of `servers` is shown with,
+    /// after `what`.
+    Request {
+        what: String,
+        servers: Vec<ServerId>,
+    },
+    /// Progress a server tells of.
+    Server { id: ServerId, name: String },
+}
+
 /// What the loader shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loader {
     pub label: String,
     /// How long it runs, from `LOADER_SECONDS` on.
     pub seconds: Option<u64>,
-    /// The other activities running for `LOADER_DELAY`.
+    /// The other activities running for `LOADER_DELAY`; progress shown
+    /// with a request is counted with it.
     pub others: usize,
     /// Whether it tells of a host that does not answer.
     pub warning: bool,
@@ -37,7 +58,34 @@ pub struct Loader {
 struct Running {
     id: ActivityId,
     label: String,
+    origin: Origin,
     started: Instant,
+}
+
+/// What counts as one in the loader: an activity, or a request with the
+/// progress it waits for.
+#[derive(Debug, Clone, Copy)]
+struct Entry<'a> {
+    running: &'a Running,
+    progress: Option<&'a Running>,
+}
+
+impl Entry<'_> {
+    fn label(&self) -> String {
+        match (&self.running.origin, self.progress) {
+            (Origin::Request { what, .. }, Some(progress)) => named(what, &progress.label),
+            (Origin::Server { name, .. }, _) => named(name, &self.running.label),
+            _ => self.running.label.clone(),
+        }
+    }
+}
+
+fn named(name: &str, label: &str) -> String {
+    if label.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name}: {label}")
+    }
 }
 
 /// The loader as last shown.
@@ -66,12 +114,18 @@ pub struct Activities {
 
 impl Activities {
     pub fn start(&mut self, id: ActivityId, label: String, at: Instant) {
+        self.start_from(id, label, Origin::Glyph, at);
+    }
+
+    /// As `start`, the label of a server's progress without its name.
+    pub fn start_from(&mut self, id: ActivityId, label: String, origin: Origin, at: Instant) {
         let place = self.running.partition_point(|other| other.started <= at);
         self.running.insert(
             place,
             Running {
                 id,
                 label,
+                origin,
                 started: at,
             },
         );
@@ -117,21 +171,52 @@ impl Activities {
         self.shown.as_ref().map(|shown| &shown.loader)
     }
 
-    fn due(&self, now: Instant) -> usize {
-        self.running
+    /// What runs for `LOADER_DELAY` at `now`: Glyph's own work and
+    /// requests, the oldest first, each request with the oldest progress
+    /// of its servers, then the other progress.
+    fn entries(&self, now: Instant) -> Vec<Entry<'_>> {
+        let (progress, own): (Vec<&Running>, Vec<&Running>) = self
+            .running
             .iter()
             .filter(|running| running.started + LOADER_DELAY <= now)
-            .count()
+            .partition(|running| matches!(running.origin, Origin::Server { .. }));
+        let mut entries: Vec<Entry<'_>> = own
+            .into_iter()
+            .map(|running| {
+                let progress = progress
+                    .iter()
+                    .copied()
+                    .find(|progress| waits_for(&running.origin, &progress.origin));
+                Entry { running, progress }
+            })
+            .collect();
+        let alone: Vec<Entry<'_>> = progress
+            .into_iter()
+            .filter(|progress| {
+                let shown = |entry: &Entry<'_>| {
+                    entry
+                        .progress
+                        .is_some_and(|joined| joined.id == progress.id)
+                };
+                !entries.iter().any(shown)
+            })
+            .map(|running| Entry {
+                running,
+                progress: None,
+            })
+            .collect();
+        entries.extend(alone);
+        entries
     }
 
     /// What there is to show at `now`, and whether it is an activity.
     fn front(&self, now: Instant) -> Option<(Loader, bool)> {
-        let due = self.due(now);
+        let entries = self.entries(now);
         if let Some(question) = &self.question {
             let loader = Loader {
                 label: question.clone(),
                 seconds: None,
-                others: due,
+                others: entries.len(),
                 warning: false,
             };
             return Some((loader, false));
@@ -140,16 +225,16 @@ impl Activities {
             let loader = Loader {
                 label: label.clone(),
                 seconds: seconds(*since, now),
-                others: due,
+                others: entries.len(),
                 warning: true,
             };
             return Some((loader, false));
         }
-        let oldest = self.running.first().filter(|_| due > 0)?;
+        let first = entries.first()?;
         let loader = Loader {
-            label: oldest.label.clone(),
-            seconds: seconds(oldest.started, now),
-            others: due - 1,
+            label: first.label(),
+            seconds: seconds(first.running.started, now),
+            others: entries.len() - 1,
             warning: false,
         };
         Some((loader, true))
@@ -210,6 +295,14 @@ impl Activities {
             .as_ref()
             .and_then(|shown| Some(self.stays(shown, shown.over?)));
         due.chain(gone).min()
+    }
+}
+
+/// Whether a request of `origin` is shown with progress of `progress`.
+fn waits_for(origin: &Origin, progress: &Origin) -> bool {
+    match (origin, progress) {
+        (Origin::Request { servers, .. }, Origin::Server { id, .. }) => servers.contains(id),
+        _ => false,
     }
 }
 

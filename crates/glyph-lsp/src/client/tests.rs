@@ -84,7 +84,8 @@ fn initialize_offers_encodings_sync_and_diagnostics() {
                 "capabilities": {
                     "general": {"positionEncodings": ["utf-8", "utf-16"]},
                     "textDocument": crate::protocol::text_document_json(false),
-                    "workspace": crate::protocol::workspace_json()
+                    "workspace": crate::protocol::workspace_json(),
+                    "window": {"workDoneProgress": true}
                 },
                 "workspaceFolders": [{"uri": "file:///w", "name": "w"}]
             }
@@ -265,6 +266,282 @@ fn every_server_request_is_answered() {
     );
 }
 
+fn create(client: &mut Client, token: &Value) {
+    let request = json!({"jsonrpc": "2.0", "id": 5, "method": "window/workDoneProgress/create", "params": {"token": token}});
+    assert_eq!(receive(client, &request), []);
+    assert_eq!(
+        sent(client),
+        [json!({"jsonrpc": "2.0", "id": 5, "result": null})]
+    );
+}
+
+fn report(client: &mut Client, token: &Value, value: &Value) -> Vec<Event> {
+    receive(
+        client,
+        &json!({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": token, "value": value}}),
+    )
+}
+
+fn progress(token: Id, progress: WorkDoneProgress) -> [Event; 1] {
+    [Event::Progress { token, progress }]
+}
+
+fn is_debug(events: &[Event]) -> bool {
+    matches!(
+        events,
+        [Event::Log {
+            level: Level::Debug,
+            ..
+        }]
+    )
+}
+
+#[test]
+fn progress_of_created_tokens_becomes_events() {
+    let mut client = ready(&incremental());
+    let token = json!("rustAnalyzer/Indexing");
+    let id = || Id::String("rustAnalyzer/Indexing".to_owned());
+    create(&mut client, &token);
+    assert_eq!(
+        report(
+            &mut client,
+            &token,
+            &json!({"kind": "begin", "title": "Indexing", "cancellable": false, "percentage": 0})
+        ),
+        progress(
+            id(),
+            WorkDoneProgress::Begin {
+                title: "Indexing".to_owned(),
+                message: None,
+                percentage: Some(0),
+            }
+        )
+    );
+    assert_eq!(
+        report(
+            &mut client,
+            &token,
+            &json!({"kind": "report", "cancellable": false, "message": "3/41 (core)", "percentage": 7})
+        ),
+        progress(
+            id(),
+            WorkDoneProgress::Report {
+                message: Some("3/41 (core)".to_owned()),
+                percentage: Some(7),
+            }
+        )
+    );
+    assert_eq!(
+        report(&mut client, &token, &json!({"kind": "report"})),
+        progress(
+            id(),
+            WorkDoneProgress::Report {
+                message: None,
+                percentage: None,
+            }
+        )
+    );
+    assert_eq!(
+        report(
+            &mut client,
+            &token,
+            &json!({"kind": "end", "message": "done"})
+        ),
+        progress(id(), WorkDoneProgress::End)
+    );
+    assert!(
+        is_debug(&report(&mut client, &token, &json!({"kind": "end"}))),
+        "a token is over with its end"
+    );
+}
+
+#[test]
+fn number_tokens_and_odd_percentages_are_taken() {
+    let mut client = ready(&incremental());
+    let token = json!(8_674_665_223_082_153_551_i64);
+    create(&mut client, &token);
+    let begin = report(
+        &mut client,
+        &token,
+        &json!({"kind": "begin", "title": "Setting up workspace", "message": "Loading packages..."}),
+    );
+    assert_eq!(
+        begin,
+        progress(
+            Id::Number(8_674_665_223_082_153_551),
+            WorkDoneProgress::Begin {
+                title: "Setting up workspace".to_owned(),
+                message: Some("Loading packages...".to_owned()),
+                percentage: None,
+            }
+        )
+    );
+    for (given, taken) in [
+        (json!(100), Some(100)),
+        (json!(250), Some(100)),
+        (json!(-3), Some(0)),
+        (json!(45.9), Some(45)),
+        (json!(null), None),
+    ] {
+        let value = json!({"kind": "report", "percentage": given});
+        assert_eq!(
+            report(&mut client, &token, &value),
+            progress(
+                Id::Number(8_674_665_223_082_153_551),
+                WorkDoneProgress::Report {
+                    message: None,
+                    percentage: taken,
+                }
+            )
+        );
+    }
+}
+
+#[test]
+fn unknown_tokens_and_malformed_progress_are_logged_at_debug() {
+    let mut client = ready(&incremental());
+    let begin = json!({"kind": "begin", "title": "t"});
+    assert!(is_debug(&report(&mut client, &json!("t"), &begin)));
+    create(&mut client, &json!("t"));
+    assert!(is_debug(&report(&mut client, &json!("other"), &begin)));
+    assert!(is_debug(&report(&mut client, &json!(1), &begin)));
+    for value in [
+        json!({"kind": "begin"}),
+        json!({"kind": "pause"}),
+        json!({"kind": "report", "percentage": "half"}),
+        json!([1]),
+        json!(null),
+    ] {
+        assert!(
+            is_debug(&report(&mut client, &json!("t"), &value)),
+            "{value}"
+        );
+    }
+    for params in [
+        json!({}),
+        json!({"token": "t"}),
+        json!({"token": [], "value": {}}),
+    ] {
+        let message = json!({"jsonrpc": "2.0", "method": "$/progress", "params": params});
+        assert!(is_debug(&receive(&mut client, &message)), "{message}");
+    }
+    let request = json!({"jsonrpc": "2.0", "id": 9, "method": "window/workDoneProgress/create", "params": {"token": {}}});
+    assert!(is_debug(&receive(&mut client, &request)));
+    assert_eq!(
+        sent(&mut client),
+        [json!({"jsonrpc": "2.0", "id": 9, "result": null})]
+    );
+    assert_eq!(report(&mut client, &json!("t"), &begin).len(), 1);
+}
+
+#[test]
+fn progress_is_over_once_shutdown_is_asked() {
+    let mut client = ready(&incremental());
+    create(&mut client, &json!("t"));
+    let begin = json!({"kind": "begin", "title": "t"});
+    client.shutdown();
+    assert_eq!(report(&mut client, &json!("t"), &begin), []);
+}
+
+/// The events of a recorded server's progress messages.
+fn replayed(recorded: &str) -> Vec<Event> {
+    let mut client = ready(&incremental());
+    recorded
+        .lines()
+        .flat_map(|body| client.receive(body.as_bytes()))
+        .collect()
+}
+
+/// `typescript-language-server` 6.0.0 loading a project.
+#[test]
+fn recorded_typescript_progress_has_neither_message_nor_percentage() {
+    let events = replayed(include_str!(
+        "../../tests/fixtures/typescript-progress.jsonl"
+    ));
+    let token = Id::String("f1f5a9d0-7829-4168-8369-0f48b3084b88".to_owned());
+    assert_eq!(
+        events,
+        [
+            Event::Progress {
+                token: token.clone(),
+                progress: WorkDoneProgress::Begin {
+                    title: "Initializing JS/TS language features…".to_owned(),
+                    message: None,
+                    percentage: None,
+                },
+            },
+            Event::Progress {
+                token,
+                progress: WorkDoneProgress::End,
+            },
+        ]
+    );
+}
+
+/// `gopls` 0.24.0 loading a module.
+#[test]
+fn recorded_gopls_progress_has_a_message() {
+    let events = replayed(include_str!("../../tests/fixtures/gopls-progress.jsonl"));
+    let token = Id::String("1791418285202913267".to_owned());
+    assert_eq!(
+        events,
+        [
+            Event::Progress {
+                token: token.clone(),
+                progress: WorkDoneProgress::Begin {
+                    title: "Setting up workspace".to_owned(),
+                    message: Some("Loading packages...".to_owned()),
+                    percentage: None,
+                },
+            },
+            Event::Progress {
+                token,
+                progress: WorkDoneProgress::End,
+            },
+        ]
+    );
+}
+
+/// rust-analyzer 1.100.0 opening a new crate, at most two reports kept
+/// of each piece of work.
+#[test]
+fn recorded_rust_analyzer_progress_begins_and_ends_every_work() {
+    let events = replayed(include_str!(
+        "../../tests/fixtures/rust-analyzer-progress.jsonl"
+    ));
+    let mut running: Vec<Id> = Vec::new();
+    let mut titles: Vec<String> = Vec::new();
+    for event in events {
+        let Event::Progress { token, progress } = event else {
+            panic!("{event:?}");
+        };
+        match progress {
+            WorkDoneProgress::Begin { title, .. } => {
+                assert!(!running.contains(&token), "{token}");
+                running.push(token);
+                if !titles.contains(&title) {
+                    titles.push(title);
+                }
+            }
+            WorkDoneProgress::Report { .. } => assert!(running.contains(&token), "{token}"),
+            WorkDoneProgress::End => running.retain(|other| *other != token),
+        }
+    }
+    assert_eq!(running, []);
+    assert_eq!(
+        titles,
+        [
+            "Fetching",
+            "Building CrateGraph",
+            "Roots Scanned",
+            "Building compile-time-deps",
+            "Loading proc-macros",
+            "Indexing",
+            "cargo check",
+        ]
+    );
+}
+
 #[test]
 fn notifications_become_events() {
     let mut client = ready(&incremental());
@@ -337,7 +614,7 @@ fn notifications_become_events() {
     assert_eq!(
         receive(
             &mut client,
-            &json!({"jsonrpc": "2.0", "method": "$/progress", "params": {}})
+            &json!({"jsonrpc": "2.0", "method": "$/telemetry", "params": {}})
         ),
         []
     );

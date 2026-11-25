@@ -128,9 +128,19 @@ owns no sockets and depends on no Glyph crate; `serde` and
   `failureReason` on refusal); one that does not decode is refused at
   once, and `shutdown` refuses every one still waiting.
 - Server requests are answered so no server waits:
-  `window/workDoneProgress/create` and `client/registerCapability` with
-  `null`, `workspace/configuration` with one `null` per item, anything
+  `window/workDoneProgress/create` (its token is kept) and
+  `client/registerCapability` with `null`, `workspace/configuration` with one `null` per item, anything
   else with `MethodNotFound`.
+- Progress (change [193](../plans/changes/193-lsp-progress.md)):
+  `initialize` offers `window.workDoneProgress`, without which servers
+  send none. `$/progress` of a created token becomes `Event::Progress {
+  token, progress }` with `WorkDoneProgress::{Begin, Report, End}`
+  (percentages clamped to 0 to 100); a token is forgotten with its
+  `end`. A token the server did not create, a value that does not
+  decode and anything after `shutdown` give none, logged at `debug`.
+  Recorded messages of rust-analyzer, `gopls` and
+  `typescript-language-server` are test fixtures
+  (`tests/fixtures/*-progress.jsonl`).
 - Events: `Ready { encoding, sync, server, features }`, `Diagnostics {
   uri, version, items }`, `Log { level, text }` (`window/logMessage` and
   `window/showMessage`), `Failed(reason)` (initialize refused),
@@ -405,6 +415,19 @@ owns no sockets and depends on no Glyph crate; `serde` and
   drop it. Several servers asked are one activity named by the first in
   priority order still out; a newer ask of the kind and the decided
   answer end it, whatever its servers still do.
+- **Progress** (change [193](../plans/changes/193-lsp-progress.md),
+  `lsp/progress.rs`): the server's task holds a guard per token, so
+  `end`, a crash and a stopped or restarted server end its work; a
+  second `begin` replaces it. The label is title, message and
+  percentage on one line without control characters, title and message
+  cut to 200 chars; a report without a message keeps the earlier one,
+  without a percentage it has none. Reports reach the UI thread at most
+  every 100 ms per server, in one event for all its tokens, the newest
+  text of each; `begin` and `end` at once. A server that never sends
+  `end` shows its work until it stops. A request carries the
+  `ServerId`s of all servers of its document (`Origin::Request`), so
+  the loader joins it with what any of them works on: Volar sends no
+  progress, the TypeScript server it waits for does.
 
 ## Several servers per document
 
@@ -513,7 +536,8 @@ document colors (change 139, color swatches) are done;
 `textDocument/colorPresentation` is not. Change annotations, file operations inside workspace edits,
 `workspaceSymbol/resolve`, call and type hierarchy, inlay hints and
 code lens are not done.
-Pull diagnostics, progress, `relatedInformation`, diagnostic tags,
+Pull diagnostics, `window/workDoneProgress/cancel`, progress of
+Glyph's own requests, `relatedInformation`, diagnostic tags,
 completion `commitCharacters`, item `command`s and `insertTextMode`
 are not read yet.
 

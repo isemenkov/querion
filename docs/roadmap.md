@@ -221,7 +221,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [190](plans/changes/190-grid-editing.md) | Editing cells: pending changes, review, one transaction on submit (S59) | planned | next patch (untagged) |
 | [191](plans/changes/191-database-export.md) | Export to CSV, TSV, JSON and SQL, streamed (S60) | planned | next patch (untagged) |
 | [192](plans/changes/192-activity-loader.md) | Loader at the minibuffer's right end for background work (ssh connect, files, git, language servers), loading text in views that stay empty, a host that does not answer named | done | 0.11.38 (untagged) |
-| [193](plans/changes/193-lsp-progress.md) | Language servers' `$/progress` (indexing, project load) in the loader, joined with the request that waits for it | planned | next patch (untagged) |
+| [193](plans/changes/193-lsp-progress.md) | Language servers' `$/progress` (indexing, project load) in the loader, joined with the request that waits for it | done | 0.11.39 (untagged) |
 | [194](plans/changes/194-lsp-messages.md) | Language server errors shown: failed and dropped requests, crashes and server states in the minibuffer, a status bar mark, the `lsp_messages` list | planned | next patch (untagged) |
 | [195](plans/changes/195-database-docker.md) | Databases in Docker containers: by container or compose service, published port, container address or `docker exec` relay, picker of running ones, also over ssh (S61) | planned | next patch (untagged) |
 | [196](plans/changes/196-project-connections.md) | Database connections bound to projects; add, edit, test and remove them in a form, filled from a URL or `.env`, passwords kept in the keyring on a yes (S53c) | planned | next patch (untagged) |

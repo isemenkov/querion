@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use glyph_editor::{
     Activities, ActivityId, Editor, Invocation, LOADER_DELAY, LOADER_HOLD, LOADER_SECONDS, Loader,
-    Request,
+    Origin, Request, ServerId,
 };
 use glyph_remote::Target;
 
@@ -368,4 +368,115 @@ fn a_failed_connect_ends_what_waits_for_the_place_with_its_reason() {
         editor.message(),
         Some("cannot list files: cannot connect to box: no route")
     );
+}
+
+const LOADS: &str = "Initializing JS/TS language features…";
+
+fn server(id: u64, name: &str) -> Origin {
+    Origin::Server {
+        id: ServerId(id),
+        name: name.to_owned(),
+    }
+}
+
+fn definition(servers: &[u64]) -> Origin {
+    Origin::Request {
+        what: "definition".to_owned(),
+        servers: servers.iter().copied().map(ServerId).collect(),
+    }
+}
+
+fn shown(activities: &Activities) -> Option<(&str, usize)> {
+    activities
+        .loader()
+        .map(|loader| (loader.label.as_str(), loader.others))
+}
+
+#[test]
+fn own_work_comes_before_older_progress_and_both_are_counted() {
+    let start = Instant::now();
+    let mut activities = Activities::default();
+    activities.start_from(A, "Indexing  45%".to_owned(), server(1, "ra"), start);
+    activities.tick(start + LOADER_DELAY);
+    assert_eq!(shown(&activities), Some(("ra: Indexing  45%", 0)));
+    activities.progress(A, "Indexing  46%".to_owned());
+    activities.tick(start + ms(310));
+    assert_eq!(shown(&activities), Some(("ra: Indexing  46%", 0)));
+    activities.start_from(C, String::new(), server(2, "gopls"), start + ms(320));
+    activities.start(B, "saving a".to_owned(), start + ms(400));
+    activities.tick(start + ms(700));
+    assert_eq!(shown(&activities), Some(("saving a", 2)));
+    activities.set_question(Some("?".to_owned()));
+    activities.tick(start + ms(700));
+    assert_eq!(shown(&activities), Some(("?", 3)));
+    activities.set_question(None);
+    activities.end(B);
+    activities.end(A);
+    activities.tick(start + ms(2_000));
+    assert_eq!(shown(&activities), Some(("gopls", 0)));
+}
+
+#[test]
+fn a_request_is_one_entry_with_the_progress_of_its_servers() {
+    let start = Instant::now();
+    let mut activities = Activities::default();
+    activities.start_from(A, LOADS.to_owned(), server(2, "ts"), start);
+    let asked = start + ms(5_000);
+    activities.start_from(B, "vue: definition".to_owned(), definition(&[1, 2]), asked);
+    activities.tick(asked + ms(299));
+    assert_eq!(shown(&activities), Some((&*format!("ts: {LOADS}"), 0)));
+    activities.tick(asked + LOADER_DELAY);
+    let joined = format!("definition: {LOADS}");
+    assert_eq!(shown(&activities), Some((&*joined, 0)));
+    assert_eq!(activities.loader().and_then(|l| l.seconds), None);
+    activities.tick(asked + ms(12_000));
+    assert_eq!(activities.loader().and_then(|l| l.seconds), Some(12));
+
+    let mut ended = activities.clone();
+    ended.end(A);
+    ended.tick(asked + ms(12_000));
+    assert_eq!(shown(&ended), Some(("vue: definition", 0)));
+
+    activities.end(B);
+    activities.tick(asked + ms(12_000));
+    assert_eq!(shown(&activities), Some((&*format!("ts: {LOADS}"), 0)));
+}
+
+#[test]
+fn joined_progress_is_counted_once_and_other_progress_on_its_own() {
+    let start = Instant::now();
+    let mut activities = Activities::default();
+    activities.start(A, "saving a".to_owned(), start);
+    activities.start_from(B, "x: definition".to_owned(), definition(&[1]), start);
+    activities.start_from(C, LOADS.to_owned(), server(1, "x"), start);
+    let at = start + ms(1_000);
+    activities.tick(at);
+    assert_eq!(shown(&activities), Some(("saving a", 1)));
+    let hover = ActivityId(4);
+    activities.start_from(hover, "x: hover".to_owned(), definition(&[1]), start);
+    activities.tick(at);
+    assert_eq!(shown(&activities), Some(("saving a", 2)), "two requests");
+    activities.end(hover);
+    activities.start_from(
+        ActivityId(5),
+        "Checking".to_owned(),
+        server(1, "x"),
+        start + ms(1),
+    );
+    activities.tick(at);
+    assert_eq!(shown(&activities), Some(("saving a", 2)), "its second work");
+    activities.end(A);
+    activities.tick(at);
+    let joined = format!("definition: {LOADS}");
+    assert_eq!(shown(&activities), Some((&*joined, 1)), "the oldest work");
+}
+
+#[test]
+fn progress_of_another_documents_server_is_not_joined() {
+    let start = Instant::now();
+    let mut activities = Activities::default();
+    activities.start_from(A, "Indexing".to_owned(), server(3, "ra"), start);
+    activities.start_from(B, "vue: definition".to_owned(), definition(&[1, 2]), start);
+    activities.tick(start + LOADER_DELAY);
+    assert_eq!(shown(&activities), Some(("vue: definition", 1)));
 }

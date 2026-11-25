@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","id":0,"method":"window/workDoneProgress/create","params":{"token":"f1f5a9d0-7829-4168-8369-0f48b3084b88"}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"f1f5a9d0-7829-4168-8369-0f48b3084b88","value":{"kind":"begin","title":"Initializing JS/TS language features…"}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"f1f5a9d0-7829-4168-8369-0f48b3084b88","value":{"kind":"end"}}}

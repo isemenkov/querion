@@ -14,8 +14,8 @@ pub const REQUEST_CANCELLED: i64 = -32800;
 /// The server dropped a request because the document changed under it.
 pub const CONTENT_MODIFIED: i64 = -32801;
 
-/// A request id: a number or a string.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// A request id or a progress token: a number or a string.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Id {
     Number(i64),
@@ -177,6 +177,13 @@ pub struct ClientCapabilities {
     pub general: GeneralClientCapabilities,
     pub text_document: TextDocumentClientCapabilities,
     pub workspace: WorkspaceClientCapabilities,
+    pub window: WindowClientCapabilities,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowClientCapabilities {
+    pub work_done_progress: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -679,6 +686,46 @@ pub struct RawPublishDiagnostics {
     #[serde(default)]
     pub version: Option<i32>,
     pub diagnostics: Vec<Box<RawValue>>,
+}
+
+/// `window/workDoneProgress/create`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WorkDoneProgressCreateParams {
+    pub token: Id,
+}
+
+/// `$/progress`; what `value` is, its token says.
+#[derive(Debug, Deserialize)]
+pub struct ProgressParams {
+    pub token: Id,
+    pub value: Box<RawValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum WorkDoneProgress {
+    Begin {
+        title: String,
+        #[serde(default)]
+        message: Option<String>,
+        #[serde(default, deserialize_with = "percentage")]
+        percentage: Option<u8>,
+    },
+    /// Without a message the earlier one stays.
+    Report {
+        #[serde(default)]
+        message: Option<String>,
+        #[serde(default, deserialize_with = "percentage")]
+        percentage: Option<u8>,
+    },
+    End,
+}
+
+/// A percentage clamped to 0 to 100, fractions cut.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn percentage<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u8>, D::Error> {
+    let given = Option::<f64>::deserialize(deserializer)?;
+    Ok(given.map(|given| given.clamp(0.0, 100.0) as u8))
 }
 
 /// `window/logMessage` and `window/showMessage`.
@@ -1642,6 +1689,9 @@ mod tests {
                 },
                 text_document: crate::client::text_document_capabilities(false),
                 workspace: crate::client::workspace_capabilities(),
+                window: WindowClientCapabilities {
+                    work_done_progress: true,
+                },
             },
             workspace_folders: Some(vec![WorkspaceFolder {
                 uri: "file:///p".to_owned(),
@@ -1657,7 +1707,8 @@ mod tests {
                 "capabilities": {
                     "general": {"positionEncodings": ["utf-8"]},
                     "textDocument": text_document_json(false),
-                    "workspace": workspace_json()
+                    "workspace": workspace_json(),
+                    "window": {"workDoneProgress": true}
                 },
                 "workspaceFolders": [{"uri": "file:///p", "name": "p"}]
             }))

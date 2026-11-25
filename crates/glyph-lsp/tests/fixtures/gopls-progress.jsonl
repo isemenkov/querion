@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","method":"window/workDoneProgress/create","params":{"token":"1791418285202913267"},"id":1}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"1791418285202913267","value":{"kind":"begin","title":"Setting up workspace","message":"Loading packages..."}}}
+{"jsonrpc":"2.0","method":"$/progress","params":{"token":"1791418285202913267","value":{"kind":"end","message":"Finished loading packages."}}}
