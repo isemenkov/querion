@@ -12,9 +12,10 @@ by spaces are pressed one after another (`space g c`).
 ## Design rules
 
 1. **One job per prefix.** `space` opens pickers and runs
-   project-wide actions, `space g` is git, `space t` toggles what
-   views show, `g` goes to, `]` / `[` go to the next / previous
-   thing, `m` selects by structure, `C-w` works on views and docks.
+   project-wide actions, `space g` is git, `space q` is databases
+   (query), `space t` toggles what views show, `g` goes to, `]` / `[`
+   go to the next / previous thing, `m` selects by structure, `C-w`
+   works on views and docks.
 2. **A bracket letter names a kind** and matches its picker where one
    exists: `d` diagnostics (`space d`), `g` changes (`space g g`), `l`
    locations (`space l`), `b` tabs (`space b`), `x` conflicts, `p`
@@ -244,6 +245,17 @@ next reload; `space t d` and `space t c` last for the rest of the run;
 | `space t d` | `toggle_inline_diagnostics` | Show diagnostics inside the text, or stop showing them there |
 | `space t c` | `toggle_color_preview` | Show swatches before the colors written in files, or stop showing them |
 | `space t h` | `hex_toggle` | Read the file again as its hex dump, or from the dump back as text |
+
+### Databases (`space q`)
+
+| Keys | Command | What it does |
+|---|---|---|
+| `space q f` | `database_open` | Open a SQLite file, read-only |
+| `space q i` | `database_statement` | Run one SQL statement on the database opened last |
+| `space q n` | `database_more` | Read the next page of the result, or count pages |
+| `space q x` | `database_cancel` | Cancel the running statement |
+| `space q d` | `database_disconnect` | Close the database of the focused result, else the one opened last |
+| `space q X` | `database_restart` | Stop the database helper, closing every connection; the next open starts it again |
 
 ### Git (`space g`)
 

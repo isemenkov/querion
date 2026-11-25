@@ -35,14 +35,15 @@ build() {
   cd "$_name"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
-  cargo build --frozen --release -p glyph
+  cargo build --frozen --release -p glyph -p glyph-db
 }
 
 check() {
   cd "$_name"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
-  cargo test --frozen -p glyph-core -p glyph-config -p glyph-syntax -p glyph-git
+  cargo test --frozen -p glyph-core -p glyph-config -p glyph-syntax -p glyph-git \
+    -p glyph-db-protocol -p glyph-db
 }
 
 package() {

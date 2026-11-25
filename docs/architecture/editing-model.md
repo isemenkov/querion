@@ -1867,6 +1867,13 @@ not available over ssh`, and `format*` `formatting is not available
 over ssh`, before running; ssh's password, passphrase and host-key
 questions use git sync's question prompts.
 
+### Database commands
+
+`database_open`, `database_statement`, `database_more`,
+`database_cancel`, `database_disconnect` and `database_restart` (change
+[180](../plans/changes/180-database-helper.md), keys under `space q`):
+[database.md](database.md#commands).
+
 ### Explorer, git and symbol commands
 
 Experiments until change
@@ -2038,7 +2045,9 @@ fetch ([git.md](git.md#push-pull-and-fetch), change
 [069](../plans/changes/069-git-sync.md)), `GitAbort` for whether to
 abort a merge, rebase, cherry-pick or revert
 ([git.md](git.md#conflicts), change
-[071](../plans/changes/071-git-conflicts.md))), a label, the
+[071](../plans/changes/071-git-conflicts.md)), `DatabaseFile` and
+`Statement(SessionId)` for the [database commands](#database-commands),
+a label, the
 input and its cursor (a char index on a grapheme boundary, boundaries
 from `glyph_core::grapheme` over a `RopeSlice` of the input). It is an
 overlay, not a `Mode`: the mode under it stays and the status bar

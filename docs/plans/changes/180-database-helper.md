@@ -194,10 +194,36 @@ Modified: `Cargo.toml`, `Cargo.lock`,
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Path completion as `:open` | `tab` / `S-tab` in the `database_open` prompt; `:open` unchanged | `:open` completes nothing. Asked 2026-11-25: take the best option |
+| `SQLITE_OPEN_READ_ONLY` refuses writes | Also `SQLITE_LIMIT_ATTACHED` 0, feature `limits` of `rusqlite` | Measured: `VACUUM INTO` creates a file from a read-only connection. Asked 2026-11-25: take the best option |
+| Not said: a statement while a result is still read | It closes that result | `sqlite3_interrupt` stops every open statement of a connection; 182 ends PostgreSQL's cursors the same way. Asked 2026-11-25: take the best option |
+| Extension loading not compiled in | `rusqlite`'s API is not; the SQL function is off at run time, with a test | `libsqlite3-sys` builds SQLite with `SQLITE_ENABLE_LOAD_EXTENSION`. Asked 2026-11-25: take the best option |
+| Ten messages from the helper's list | `RunClosed { run, reason }` besides | A result closed by idling or a later statement is neither done, cancelled nor failed |
+| A test-only message that panics | A stand-in driver in a unit test of the sessions | The shipped program has no way to panic on request |
+| `Debug` without SQL and cells | Errors print code and position only, too | Engines quote the statement in their messages |
+| Classes from the column | A column without a declared type takes its first row's | `count(*)` would not align as a number |
+| A result replaces the view | Shown where it was asked for; a tab when typing or on another document since | A slow statement would take the view from under the typing |
+| `database_more` | Takes a count of pages | 182 names it |
+| `git_log.rs` untouched | Uses `Document::append_generated`, shared with results | The same append |
+| `config.md` modified | Not | Nothing in it changes: the keys are in `keymap.md` |
+| `make run` as it was | `make run` and `make profile` build `glyph-db` too | It is looked for beside the running `glyph` |
 
 ## Status
 
-Planned 2026-11-24.
+Planned 2026-11-24, done 2026-11-25, version 0.11.42. `make ci` passes:
+3487 tests, 3 skipped. The run before it failed on three palette
+snapshots (the count of commands, 235 to 241, updated) and on
+`rust_analyzer_reports_and_clears_a_type_error`, which timed out after
+60 s waiting for the error to clear, in the run right after a clean
+build; it passed alone three times (6 s) and in the next run. Its cause
+was not found and nothing was changed for it.
+
+Open: `make pkg`, which builds the committed `HEAD` and needs the commit
+first; `make release` was not run. Not tried in a window. Not covered by
+a test: the close after 5 minutes.
+
+Measured: a running recursive CTE is cancelled in under a second; the
+debug `glyph-db` is 8 MB.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

@@ -49,7 +49,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         })
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 426);
+    assert_eq!(keymap.len(), 438);
 }
 
 #[test]
@@ -80,6 +80,28 @@ fn hex_and_ssh_have_default_keys() {
         ("space t h", "hex_toggle"),
         ("space O", "ssh_connect"),
         ("space R", "ssh_reconnect"),
+    ] {
+        for mode in [Mode::Normal, Mode::Select] {
+            assert_eq!(
+                keymap.lookup(mode, &keys(k)),
+                Lookup::Command(command),
+                "{k}"
+            );
+        }
+        assert_eq!(keymap.lookup(Mode::Insert, &keys(k)), Lookup::None, "{k}");
+    }
+}
+
+#[test]
+fn databases_have_default_keys() {
+    let keymap = builtin();
+    for (k, command) in [
+        ("space q f", "database_open"),
+        ("space q i", "database_statement"),
+        ("space q n", "database_more"),
+        ("space q x", "database_cancel"),
+        ("space q X", "database_restart"),
+        ("space q d", "database_disconnect"),
     ] {
         for mode in [Mode::Normal, Mode::Select] {
             assert_eq!(
@@ -372,7 +394,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(252));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(258));
 }
 
 #[test]

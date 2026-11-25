@@ -1,0 +1,325 @@
+use std::ffi::OsString;
+use std::fmt::Debug;
+use std::os::unix::ffi::OsStringExt;
+use std::path::PathBuf;
+
+use glyph_db_protocol::{
+    BYTES_LIMIT, Cell, Class, Column, ERROR_LIMIT, Error, FromHelper, MAX_FRAME, NAME_LIMIT, Of,
+    Origin, PAGE_WEIGHT, ROW_WEIGHT, RunId, SessionId, Sql, TEXT_LIMIT, TYPE_LIMIT, Target,
+    ToHelper, decode, encode, fit_row, row_weight,
+};
+use proptest::prelude::*;
+
+fn round_trip<T>(message: &T)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + Debug,
+{
+    let frame = encode(message).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(decode::<T>(&frame[4..]).as_ref(), Ok(message));
+}
+
+fn column() -> Column {
+    Column::new(
+        "id",
+        "INTEGER",
+        Class::Number,
+        Some(Origin {
+            schema: "main".to_owned(),
+            table: "t".to_owned(),
+            column: "id".to_owned(),
+        }),
+    )
+}
+
+#[test]
+fn every_message_round_trips() {
+    let (session, run) = (SessionId(1), RunId(u64::MAX));
+    let odd = PathBuf::from(OsString::from_vec(vec![b'/', 0xff, b'a']));
+    for message in [
+        ToHelper::Hello {
+            version: "1.2.3".to_owned(),
+        },
+        ToHelper::Open {
+            session,
+            target: Target::Sqlite {
+                path: "/tmp/ä.db".into(),
+            },
+        },
+        ToHelper::Open {
+            session,
+            target: Target::Sqlite { path: odd },
+        },
+        ToHelper::Execute {
+            session,
+            run,
+            sql: Sql("select '😀\n\"'".to_owned()),
+        },
+        ToHelper::More { run },
+        ToHelper::Cancel { run },
+        ToHelper::CloseRun { run },
+        ToHelper::CloseSession { session },
+    ] {
+        round_trip(&message);
+    }
+    for message in [
+        FromHelper::Hello {
+            version: "1.2.3".to_owned(),
+        },
+        FromHelper::Opened {
+            session,
+            server: "SQLite 3".to_owned(),
+        },
+        FromHelper::Columns {
+            run,
+            columns: vec![column(), Column::new("", "", Class::Other, None)],
+        },
+        FromHelper::Rows {
+            run,
+            rows: vec![
+                vec![Cell::Null, Cell::text(b""), Cell::bytes(&[0, 255])],
+                Vec::new(),
+            ],
+            more: true,
+        },
+        FromHelper::Done {
+            run,
+            affected: Some(3),
+            elapsed_us: 12,
+        },
+        FromHelper::Cancelled { run },
+        FromHelper::RunClosed {
+            run,
+            reason: "closed".to_owned(),
+        },
+        FromHelper::Notice {
+            session,
+            text: "note".to_owned(),
+        },
+        FromHelper::Failed {
+            of: Of::Session(session),
+            error: Error::new("no"),
+        },
+        FromHelper::Failed {
+            of: Of::Run(run),
+            error: Error {
+                message: "no".to_owned(),
+                code: Some("1".to_owned()),
+                position: Some(4),
+                detail: Some("d".to_owned()),
+                hint: Some("h".to_owned()),
+            },
+        },
+        FromHelper::SessionClosed {
+            session,
+            reason: "gone".to_owned(),
+        },
+    ] {
+        round_trip(&message);
+    }
+}
+
+#[test]
+fn debug_shows_no_statement_and_no_value() {
+    let execute = ToHelper::Execute {
+        session: SessionId(1),
+        run: RunId(2),
+        sql: Sql("select hunter2".to_owned()),
+    };
+    assert_eq!(
+        format!("{execute:?}"),
+        "Execute { session: SessionId(1), run: RunId(2), sql: Sql(14 bytes) }"
+    );
+    let rows = FromHelper::Rows {
+        run: RunId(2),
+        rows: vec![vec![
+            Cell::Null,
+            Cell::text(b"hunter2"),
+            Cell::bytes(&[7; BYTES_LIMIT + 1]),
+        ]],
+        more: false,
+    };
+    assert_eq!(
+        format!("{rows:?}"),
+        "Rows { run: RunId(2), rows: [[Null, Text(7 bytes), Bytes(4096 of 4097 bytes)]], more: false }"
+    );
+    let failed = FromHelper::Failed {
+        of: Of::Run(RunId(2)),
+        error: Error::new("no such column: hunter2").at("select hunter2", 7),
+    };
+    assert_eq!(
+        format!("{failed:?}"),
+        "Failed { of: Run(RunId(2)), error: Error { code: None, position: Some(7), .. } }"
+    );
+}
+
+#[test]
+fn text_is_cut_on_a_char_boundary_with_its_whole_length() {
+    let whole = "a".repeat(TEXT_LIMIT);
+    assert_eq!(
+        Cell::text(whole.as_bytes()),
+        Cell::Text {
+            text: whole.clone(),
+            full: None,
+        }
+    );
+    for (tail, kept) in [
+        ("b", TEXT_LIMIT),
+        ("ä", TEXT_LIMIT - 1),
+        ("😀", TEXT_LIMIT - 3),
+    ] {
+        let head = "a".repeat(kept);
+        let long = format!("{head}{tail}z");
+        assert_eq!(
+            Cell::text(long.as_bytes()),
+            Cell::Text {
+                text: if tail == "b" { whole.clone() } else { head },
+                full: Some(long.len() as u64),
+            },
+            "{tail}"
+        );
+    }
+}
+
+#[test]
+fn text_that_is_not_utf8_stays_under_the_limit() {
+    assert_eq!(
+        Cell::text(b"a\xffb"),
+        Cell::Text {
+            text: "a\u{fffd}b".to_owned(),
+            full: None,
+        }
+    );
+    for byte in [0xff_u8, 0x80] {
+        let Cell::Text { text, full } = Cell::text(&vec![byte; TEXT_LIMIT]) else {
+            panic!("not text");
+        };
+        assert!(text.len() <= TEXT_LIMIT, "{}", text.len());
+        assert!(text.chars().all(|c| c == '\u{fffd}'));
+        assert_eq!(full, Some(TEXT_LIMIT as u64));
+    }
+}
+
+#[test]
+fn bytes_are_cut_with_their_whole_length() {
+    assert_eq!(
+        Cell::bytes(&[1; BYTES_LIMIT]),
+        Cell::Bytes {
+            head: vec![1; BYTES_LIMIT],
+            full: None,
+        }
+    );
+    assert_eq!(
+        Cell::bytes(&[1; BYTES_LIMIT + 1]),
+        Cell::Bytes {
+            head: vec![1; BYTES_LIMIT],
+            full: Some(BYTES_LIMIT as u64 + 1),
+        }
+    );
+}
+
+#[test]
+fn a_wide_row_loses_the_ends_of_its_longest_cells() {
+    let mut row = vec![Cell::text(&vec![1; TEXT_LIMIT]); 100];
+    row.push(Cell::text(b"short"));
+    row.push(Cell::Null);
+    row.push(Cell::bytes(&[2; BYTES_LIMIT]));
+    let before = row.clone();
+    fit_row(&mut row);
+    assert!(row_weight(&row) <= ROW_WEIGHT);
+    assert!(row_weight(&row) + row.len() > ROW_WEIGHT, "cut too far");
+    assert_eq!(row[100..], before[100..]);
+    for cell in &row[..100] {
+        let Cell::Text { text, full } = cell else {
+            panic!("not text");
+        };
+        assert!(text.len() > BYTES_LIMIT && text.len() < TEXT_LIMIT);
+        assert_eq!(*full, Some(TEXT_LIMIT as u64));
+    }
+    let fitted = row.clone();
+    fit_row(&mut row);
+    assert_eq!(row, fitted);
+}
+
+#[test]
+fn a_cell_cut_twice_keeps_its_first_length() {
+    let mut row = vec![Cell::text(&vec![b'a'; TEXT_LIMIT * 2]); 100];
+    fit_row(&mut row);
+    for cell in row {
+        let Cell::Text { full, .. } = cell else {
+            panic!("not text");
+        };
+        assert_eq!(full, Some(TEXT_LIMIT as u64 * 2));
+    }
+}
+
+#[test]
+fn bytes_are_cut_in_a_row_of_many() {
+    let mut row = vec![Cell::bytes(&[255; BYTES_LIMIT]); 2000];
+    fit_row(&mut row);
+    assert!(row_weight(&row) <= ROW_WEIGHT);
+    for cell in row {
+        let Cell::Bytes { head, full } = cell else {
+            panic!("not bytes");
+        };
+        assert!(head.len() < BYTES_LIMIT);
+        assert_eq!(full, Some(BYTES_LIMIT as u64));
+    }
+}
+
+#[test]
+fn the_heaviest_page_fits_a_frame() {
+    let mut row = vec![Cell::text(&vec![1; TEXT_LIMIT]); 2000];
+    fit_row(&mut row);
+    let filler = vec![Cell::text(&vec![1; TEXT_LIMIT]); PAGE_WEIGHT / TEXT_LIMIT];
+    let page = FromHelper::Rows {
+        run: RunId(u64::MAX),
+        rows: vec![filler, row],
+        more: true,
+    };
+    let frame = encode(&page).unwrap_or_else(|err| panic!("{err}"));
+    assert!(frame.len() <= MAX_FRAME);
+}
+
+#[test]
+fn over_long_names_are_cut_and_their_origin_dropped() {
+    let long = "n".repeat(NAME_LIMIT + 1);
+    let origin = |table: &str| {
+        Some(Origin {
+            schema: "main".to_owned(),
+            table: table.to_owned(),
+            column: "c".to_owned(),
+        })
+    };
+    let column = Column::new(&long, &long, Class::Text, origin(&long));
+    assert_eq!(column.name.len(), NAME_LIMIT);
+    assert_eq!(column.type_name.len(), TYPE_LIMIT);
+    assert_eq!(column.origin, None);
+    let exact = &long[..NAME_LIMIT];
+    let column = Column::new(exact, "", Class::Text, origin(exact));
+    assert_eq!(column.name, exact);
+    assert_eq!(column.origin, origin(exact));
+}
+
+#[test]
+fn errors_point_at_chars_and_stay_short() {
+    let error = Error::new("near").with_code("1").at("sélect x", 4);
+    assert_eq!(error.position, Some(3));
+    assert_eq!(error.code.as_deref(), Some("1"));
+    assert_eq!(Error::new("x").at("ab", 99).position, Some(2));
+    let long = Error::new("e".repeat(ERROR_LIMIT + 1));
+    assert_eq!(long.message.len(), ERROR_LIMIT);
+}
+
+proptest! {
+    #[test]
+    fn a_text_cell_is_a_prefix_within_the_limit(text in "[aä😀]{0,20}", times in 0_usize..3000) {
+        let value = text.repeat(times);
+        let Cell::Text { text: kept, full } = Cell::text(value.as_bytes()) else {
+            panic!("not text");
+        };
+        prop_assert!(value.starts_with(&kept));
+        prop_assert!(kept.len() <= TEXT_LIMIT);
+        prop_assert!(kept.len() + 4 > TEXT_LIMIT.min(value.len()));
+        prop_assert_eq!(full, (kept.len() < value.len()).then_some(value.len() as u64));
+    }
+}

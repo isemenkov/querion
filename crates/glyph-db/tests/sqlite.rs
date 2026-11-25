@@ -1,0 +1,452 @@
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use glyph_db_protocol::{
+    BYTES_LIMIT, Cell, Class, FromHelper, Of, Origin, PAGE_ROWS, SessionId, TEXT_LIMIT, ToHelper,
+    row_weight,
+};
+use rusqlite::Connection;
+
+use crate::common::{Helper, SESSION, TestDir, text};
+
+const NUMBERS: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n)";
+
+fn numbers(count: usize) -> String {
+    format!("{NUMBERS} SELECT i FROM n LIMIT {count}")
+}
+
+fn empty() -> (TestDir, Helper) {
+    let dir = TestDir::new();
+    let path = dir.database("a.db", "CREATE TABLE t(x)");
+    let helper = Helper::on(&path);
+    (dir, helper)
+}
+
+fn not_opened(path: &Path) -> String {
+    let mut helper = Helper::new();
+    helper.open(SESSION, path);
+    helper.failed(Of::Session(SESSION)).message
+}
+
+#[test]
+fn what_is_no_database_does_not_open() {
+    let dir = TestDir::new();
+    let missing = dir.path().join("missing.db");
+    assert_eq!(
+        not_opened(&missing),
+        "No such file or directory (os error 2)"
+    );
+    assert!(!missing.exists());
+    assert_eq!(not_opened(dir.path()), "not a file");
+    let other = dir.path().join("a.txt");
+    fs::write(
+        &other,
+        "a text file, longer than the header of a database".repeat(9),
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(not_opened(&other), "file is not a database");
+}
+
+#[test]
+fn an_odd_name_is_a_file() {
+    let dir = TestDir::new();
+    let path = dir.database("plain.db", "CREATE TABLE t(x); INSERT INTO t VALUES ('y')");
+    let odd = dir.path().join("file:a?mode=memory");
+    fs::rename(path, &odd).unwrap_or_else(|err| panic!("{err}"));
+    let mut helper = Helper::on(&odd);
+    assert_eq!(helper.select("SELECT x FROM t").1, [[text("y")]]);
+}
+
+#[test]
+fn columns_carry_types_classes_and_origins() {
+    let dir = TestDir::new();
+    let path = dir.database(
+        "a.db",
+        "CREATE TABLE t(id INTEGER PRIMARY KEY, name VARCHAR(9), price REAL, at DATETIME, \
+         body JSON, on_ BOOLEAN, raw BLOB, any)",
+    );
+    let mut helper = Helper::on(&path);
+    let (columns, rows) = helper.select("SELECT *, id + 1 AS next FROM t AS other");
+    assert_eq!(rows, Vec::<Vec<Cell>>::new());
+    let got: Vec<(&str, &str, Class)> = columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.type_name.as_str(), c.class))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("id", "INTEGER", Class::Number),
+            ("name", "VARCHAR(9)", Class::Text),
+            ("price", "REAL", Class::Number),
+            ("at", "DATETIME", Class::Time),
+            ("body", "JSON", Class::Json),
+            ("on_", "BOOLEAN", Class::Bool),
+            ("raw", "BLOB", Class::Binary),
+            ("any", "", Class::Other),
+            ("next", "", Class::Other),
+        ]
+    );
+    assert_eq!(
+        columns[1].origin,
+        Some(Origin {
+            schema: "main".to_owned(),
+            table: "t".to_owned(),
+            column: "name".to_owned(),
+        })
+    );
+    assert_eq!(columns[8].origin, None);
+}
+
+#[test]
+fn a_column_without_a_type_takes_its_first_value_s_class() {
+    let (_dir, mut helper) = empty();
+    let (columns, _) = helper.select("SELECT 1, 1.5, 'a', x'00', NULL");
+    let classes: Vec<Class> = columns.iter().map(|c| c.class).collect();
+    assert_eq!(
+        classes,
+        [
+            Class::Number,
+            Class::Number,
+            Class::Text,
+            Class::Binary,
+            Class::Other
+        ]
+    );
+}
+
+#[test]
+fn values_read_as_sqlite_writes_them() {
+    let (_dir, mut helper) = empty();
+    let (_, rows) = helper.select(
+        "SELECT NULL, '', 'a' || char(10) || 'b', 1, -9223372036854775808, 1.0, 1e20, 0.1, \
+         9e999, x'00ff', CAST(x'61ff62' AS TEXT), 'NULL'",
+    );
+    assert_eq!(
+        rows,
+        [[
+            Cell::Null,
+            text(""),
+            text("a\nb"),
+            text("1"),
+            text("-9223372036854775808"),
+            text("1.0"),
+            text("1.0e+20"),
+            text("0.1"),
+            text("Inf"),
+            Cell::bytes(&[0, 255]),
+            text("a\u{fffd}b"),
+            text("NULL"),
+        ]]
+    );
+}
+
+#[test]
+fn long_values_are_cut_with_their_length() {
+    let (_dir, mut helper) = empty();
+    let (_, rows) = helper.select(&format!(
+        "SELECT printf('%.{}c', 'x'), zeroblob({})",
+        TEXT_LIMIT + 1,
+        BYTES_LIMIT + 1
+    ));
+    assert_eq!(
+        rows,
+        [[
+            Cell::Text {
+                text: "x".repeat(TEXT_LIMIT),
+                full: Some(TEXT_LIMIT as u64 + 1),
+            },
+            Cell::Bytes {
+                head: vec![0; BYTES_LIMIT],
+                full: Some(BYTES_LIMIT as u64 + 1),
+            },
+        ]]
+    );
+}
+
+#[test]
+fn a_page_is_200_rows_and_the_next_waits_to_be_asked_for() {
+    let (_dir, mut helper) = empty();
+    for (count, first, more) in [
+        (0, 0, false),
+        (1, 1, false),
+        (PAGE_ROWS, PAGE_ROWS, false),
+        (PAGE_ROWS + 1, PAGE_ROWS, true),
+    ] {
+        let run = helper.execute(&numbers(count));
+        helper.columns(run);
+        let (rows, waits) = helper.rows(run);
+        assert_eq!((rows.len(), waits), (first, more), "{count}");
+        if more {
+            helper.quiet();
+            helper.send(&ToHelper::More { run });
+            let (rows, waits) = helper.rows(run);
+            assert_eq!(rows, [[text("201")]]);
+            assert!(!waits);
+        }
+        helper.done(run);
+    }
+    helper.quiet();
+}
+
+#[test]
+fn a_page_of_heavy_rows_is_short() {
+    let (_dir, mut helper) = empty();
+    let run = helper.execute(&format!(
+        "{NUMBERS} SELECT printf('%.65536c', 'x') FROM n LIMIT 40"
+    ));
+    helper.columns(run);
+    let (rows, more) = helper.rows(run);
+    assert!(more);
+    assert_eq!(rows.len(), 16);
+    helper.send(&ToHelper::CloseRun { run });
+}
+
+#[test]
+fn a_wide_row_fits() {
+    let (_dir, mut helper) = empty();
+    let cells = vec!["printf('%.65536c', char(1))"; 500].join(", ");
+    let (_, rows) = helper.select(&format!("SELECT {cells}"));
+    assert_eq!(rows[0].len(), 500);
+    assert!(row_weight(&rows[0]) <= glyph_db_protocol::ROW_WEIGHT);
+}
+
+#[test]
+fn a_statement_without_rows_says_what_it_changed() {
+    let (_dir, mut helper) = empty();
+    let run = helper.execute("CREATE TEMP TABLE here(x)");
+    helper.done(run);
+    let run = helper.execute("INSERT INTO here VALUES (1), (2)");
+    assert_eq!(helper.done(run), Some(2));
+    let run = helper.execute("BEGIN");
+    assert_eq!(helper.done(run), None);
+}
+
+#[test]
+fn errors_say_where_in_the_statement() {
+    let (_dir, mut helper) = empty();
+    for (sql, message, position) in [
+        ("SELECT 'ä' FRM t", "near \"t\": syntax error", Some(15)),
+        ("SELECT nope FROM t", "no such column: nope", Some(7)),
+        ("SELECT 1; SELECT nope", "no such column: nope", Some(17)),
+        ("SELECT 1; SELECT 2", "more than one statement", None),
+        ("-- nothing", "no statement", None),
+        ("", "no statement", None),
+        (
+            "SELECT ?1",
+            "the statement has parameters without values",
+            None,
+        ),
+        ("SELECT 1\0, 2", "the statement has a NUL character", None),
+    ] {
+        let run = helper.execute(sql);
+        let error = helper.failed(Of::Run(run));
+        assert_eq!(
+            (error.message.as_str(), error.position),
+            (message, position),
+            "{sql}"
+        );
+    }
+    assert_eq!(helper.select("SELECT 1 ; -- done").1, [[text("1")]]);
+}
+
+#[test]
+fn an_error_after_some_rows_ends_the_run() {
+    let (_dir, mut helper) = empty();
+    let run = helper.execute(&format!(
+        "{NUMBERS} SELECT json(CASE WHEN i < 300 THEN '1' ELSE '{{' END) FROM n LIMIT 400"
+    ));
+    helper.columns(run);
+    assert!(helper.rows(run).1);
+    helper.send(&ToHelper::More { run });
+    assert_eq!(helper.failed(Of::Run(run)).message, "malformed JSON");
+    assert_eq!(helper.select("SELECT 1").1, [[text("1")]]);
+}
+
+#[test]
+fn nothing_is_written() {
+    let dir = TestDir::new();
+    let path = dir.database("a.db", "CREATE TABLE t(x); INSERT INTO t VALUES (1)");
+    let before = fs::read(&path).unwrap_or_else(|err| panic!("{err}"));
+    let out = dir.path().join("out.db");
+    let out_name = out.display();
+    let mut helper = Helper::on(&path);
+    for sql in [
+        "INSERT INTO t VALUES (2)",
+        "UPDATE t SET x = 2",
+        "DELETE FROM t",
+        "DROP TABLE t",
+        "CREATE TABLE u(x)",
+        "PRAGMA user_version = 3",
+        "VACUUM",
+    ] {
+        let run = helper.execute(sql);
+        let error = helper.failed(Of::Run(run));
+        assert!(!error.message.is_empty(), "{sql}");
+    }
+    for sql in [
+        format!("VACUUM INTO '{out_name}'"),
+        format!("ATTACH '{out_name}' AS other"),
+        format!("ATTACH 'file:{out_name}?mode=rwc' AS other"),
+    ] {
+        let run = helper.execute(&sql);
+        assert_eq!(
+            helper.failed(Of::Run(run)).message,
+            "ATTACH and VACUUM INTO are not available on a read-only connection",
+            "{sql}"
+        );
+    }
+    assert!(!out.exists());
+    assert_eq!(fs::read(&path).ok(), Some(before));
+}
+
+#[test]
+fn no_code_is_loaded() {
+    let (_dir, mut helper) = empty();
+    let run = helper.execute("SELECT load_extension('/tmp/x')");
+    assert_eq!(helper.failed(Of::Run(run)).message, "not authorized");
+}
+
+#[test]
+fn a_running_statement_is_cancelled_in_under_a_second() {
+    let (_dir, mut helper) = empty();
+    let run = helper.execute(&format!("{NUMBERS} SELECT count(*) FROM n"));
+    helper.quiet();
+    let started = Instant::now();
+    helper.send(&ToHelper::Cancel { run });
+    assert_eq!(helper.next(), FromHelper::Cancelled { run });
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(helper.select("SELECT 1").1, [[text("1")]]);
+}
+
+#[test]
+fn a_waiting_result_is_cancelled_and_closed() {
+    let (_dir, mut helper) = empty();
+    let run = helper.execute(&numbers(1000));
+    helper.columns(run);
+    helper.rows(run);
+    helper.send(&ToHelper::Cancel { run });
+    assert_eq!(helper.next(), FromHelper::Cancelled { run });
+    let run = helper.execute(&numbers(1000));
+    helper.columns(run);
+    helper.rows(run);
+    helper.send(&ToHelper::CloseRun { run });
+    assert_eq!(
+        helper.next(),
+        FromHelper::RunClosed {
+            run,
+            reason: "the result was closed".to_owned()
+        }
+    );
+    assert_eq!(helper.select("SELECT 1").1, [[text("1")]]);
+}
+
+#[test]
+fn a_queued_statement_is_cancelled_before_it_runs() {
+    let (_dir, mut helper) = empty();
+    let busy = helper.execute(&format!("{NUMBERS} SELECT count(*) FROM n"));
+    let queued = helper.execute("SELECT 1");
+    helper.send(&ToHelper::Cancel { run: queued });
+    helper.quiet();
+    helper.send(&ToHelper::Cancel { run: busy });
+    assert_eq!(helper.next(), FromHelper::Cancelled { run: busy });
+    assert_eq!(helper.next(), FromHelper::Cancelled { run: queued });
+    helper.quiet();
+}
+
+#[test]
+fn a_later_statement_closes_a_waiting_result() {
+    let (_dir, mut helper) = empty();
+    let run = helper.execute(&numbers(1000));
+    helper.columns(run);
+    helper.rows(run);
+    let next = helper.execute("SELECT 1");
+    assert_eq!(
+        helper.next(),
+        FromHelper::RunClosed {
+            run,
+            reason: "the result was closed by a later statement".to_owned()
+        }
+    );
+    helper.columns(next);
+    assert_eq!(helper.rows(next), (vec![vec![text("1")]], false));
+    helper.done(next);
+    helper.send(&ToHelper::More { run });
+    helper.quiet();
+}
+
+#[test]
+fn a_waiting_result_sees_its_snapshot() {
+    let dir = TestDir::new();
+    let path = dir.database(
+        "a.db",
+        &format!(
+            "PRAGMA journal_mode = wal; CREATE TABLE t(x); \
+             INSERT INTO t {}",
+            numbers(300)
+        ),
+    );
+    let mut helper = Helper::on(&path);
+    let run = helper.execute("SELECT x FROM t");
+    helper.columns(run);
+    assert_eq!(helper.rows(run).0.len(), PAGE_ROWS);
+    Connection::open(&path)
+        .and_then(|writer| writer.execute_batch("DELETE FROM t"))
+        .unwrap_or_else(|err| panic!("{err}"));
+    helper.send(&ToHelper::More { run });
+    assert_eq!(helper.rows(run).0.len(), 100);
+    helper.done(run);
+    assert_eq!(helper.select("SELECT count(*) FROM t").1, [[text("0")]]);
+}
+
+#[test]
+fn an_ended_result_holds_no_snapshot() {
+    let dir = TestDir::new();
+    let path = dir.database(
+        "a.db",
+        &format!(
+            "PRAGMA journal_mode = wal; CREATE TABLE t(x); INSERT INTO t {}",
+            numbers(300)
+        ),
+    );
+    let mut helper = Helper::on(&path);
+    let writer = Connection::open(&path).unwrap_or_else(|err| panic!("{err}"));
+    writer
+        .busy_timeout(Duration::ZERO)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let checkpoint = || {
+        writer
+            .execute_batch("INSERT INTO t VALUES (1)")
+            .and_then(|()| {
+                writer.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+            })
+            .unwrap_or_else(|err| panic!("{err}"))
+    };
+    for cancel in [true, false] {
+        let run = helper.execute("SELECT x FROM t");
+        helper.columns(run);
+        helper.rows(run);
+        assert_eq!(checkpoint(), 1, "held while it waits");
+        helper.send(&if cancel {
+            ToHelper::Cancel { run }
+        } else {
+            ToHelper::CloseRun { run }
+        });
+        helper.next();
+        assert_eq!(checkpoint(), 0, "cancelled: {cancel}");
+    }
+}
+
+#[test]
+fn a_closed_session_lets_another_open() {
+    let (dir, mut helper) = empty();
+    helper.send(&ToHelper::CloseSession { session: SESSION });
+    let other = SessionId(2);
+    helper.open(other, &dir.path().join("a.db"));
+    assert!(matches!(
+        helper.next(),
+        FromHelper::Opened { session, .. } if session == other
+    ));
+}

@@ -7,6 +7,7 @@ mod colors;
 mod commands;
 mod completion_style;
 mod dashboard;
+mod database;
 mod editor;
 mod experimental;
 mod explorer;

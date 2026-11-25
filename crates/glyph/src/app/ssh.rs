@@ -98,6 +98,12 @@ fn route(request: &Request) -> Route {
         | Request::CloseWindow { .. }
         | Request::OpenProject { .. }
         | Request::SshHosts { .. }
+        | Request::DatabaseRun { .. }
+        | Request::DatabaseMore { .. }
+        | Request::DatabaseCancel { .. }
+        | Request::DatabaseCloseRun { .. }
+        | Request::DatabaseClose { .. }
+        | Request::DatabaseRestart
         | Request::ProfileReport
         | Request::SetSelection { .. }
         | Request::Paste { .. }
@@ -137,6 +143,7 @@ fn route(request: &Request) -> Route {
             Route::Refused("file operations are not available over ssh")
         }
         Request::Format { .. } => Route::Refused("formatting is not available over ssh"),
+        Request::DatabaseOpen { .. } => Route::Refused("sqlite files are not available over ssh"),
         Request::LanguageServer { .. }
         | Request::GitRepo { .. }
         | Request::GitForget { .. }
@@ -681,6 +688,14 @@ mod tests {
     fn git_and_servers_are_idle_and_writes_refused() {
         let path = PathBuf::from("/x");
         assert_eq!(route(&Request::OpenLog), Route::Refused("log"));
+        assert_eq!(
+            route(&Request::DatabaseOpen {
+                session: glyph_db_protocol::SessionId(1),
+                path: path.clone(),
+            }),
+            Route::Refused("sqlite files are not available over ssh")
+        );
+        assert_eq!(route(&Request::DatabaseRestart), Route::Here);
         assert_eq!(route(&Request::GitLogStop { load: 1 }), Route::Idle);
         assert_eq!(
             route(&Request::ProjectHead {

@@ -1,0 +1,837 @@
+//! Databases: the connections the helper process holds, the statements
+//! run in them and their results, shown as generated documents of
+//! tab-separated text.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use glyph_core::Rope;
+use glyph_db_protocol::{Cell, Column, Error, FromHelper, Of, RunId, SessionId, Sql};
+
+use crate::command::{Command, Context, Scope};
+use crate::document::{DocumentId, ReadOnly};
+use crate::editor::Editor;
+use crate::error::EditorError;
+use crate::explorer::{DirEntry, EntryKind};
+use crate::mode::Mode;
+use crate::prompt::{self, Prompt, PromptKind};
+use crate::request::Request;
+use crate::view::ViewId;
+use crate::window::WindowId;
+
+/// The picker history list the files opened go to.
+const FILE_HISTORY: &str = "database";
+const NOT_OPEN: &str = "no database is open; database_open opens one";
+/// Bytes of a binary value its cell shows.
+const SHOWN_BYTES: usize = 16;
+
+pub(crate) const BUILTIN: [Command; 6] = [
+    Command {
+        name: "database_open",
+        doc: "Open a SQLite file, read-only.",
+        run: database_open,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "database_statement",
+        doc: "Run one SQL statement on the database opened last.",
+        run: database_statement,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "database_more",
+        doc: "Read the next page of the result, or count pages.",
+        run: database_more,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "database_cancel",
+        doc: "Cancel the running statement.",
+        run: database_cancel,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "database_disconnect",
+        doc: "Close the database of the focused result, else the one opened last.",
+        run: database_disconnect,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "database_restart",
+        doc: "Stop the database helper, closing every connection; the next open starts it again.",
+        run: database_restart,
+        scope: Scope::Global,
+    },
+];
+
+/// A connection to a database.
+#[derive(Debug, Clone)]
+struct Session {
+    id: SessionId,
+    name: String,
+    window: WindowId,
+}
+
+/// Where a run's result is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum State {
+    /// A page is waited for.
+    Reading,
+    /// More rows can be asked for.
+    Waiting,
+    Done,
+    /// Ended before its last row, for this reason.
+    Closed(String),
+}
+
+impl State {
+    const fn is_open(&self) -> bool {
+        matches!(self, Self::Reading | Self::Waiting)
+    }
+}
+
+/// A statement and its result.
+#[derive(Debug, Clone)]
+struct Run {
+    session: SessionId,
+    name: String,
+    window: WindowId,
+    /// The view and document focused when it was asked for.
+    from: (ViewId, DocumentId),
+    columns: Option<Vec<Column>>,
+    document: Option<DocumentId>,
+    rows: usize,
+    state: State,
+    /// Pages to read without being asked again.
+    pages: usize,
+}
+
+/// The directory `tab` listed for the file prompt.
+#[derive(Debug, Clone)]
+struct Listing {
+    seq: u64,
+    prompt: u64,
+    dir: PathBuf,
+    /// The input `tab` was pressed on.
+    input: String,
+    back: bool,
+    entries: Option<Vec<DirEntry>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DatabaseState {
+    /// In the order they were opened.
+    sessions: Vec<Session>,
+    runs: BTreeMap<RunId, Run>,
+    next_session: u64,
+    next_run: u64,
+    /// Statements run, oldest first; kept in memory only, as they may
+    /// hold values.
+    statements: VecDeque<String>,
+    listing: Option<Listing>,
+}
+
+impl DatabaseState {
+    fn session(&self, id: SessionId) -> Option<&Session> {
+        self.sessions.iter().find(|session| session.id == id)
+    }
+
+    fn run_of(&self, document: DocumentId) -> Option<RunId> {
+        self.runs
+            .iter()
+            .find(|(_, run)| run.document == Some(document))
+            .map(|(&id, _)| id)
+    }
+
+    /// Ends the runs `of` picks: those with a result shown keep `reason`,
+    /// the others go.
+    fn close_runs(&mut self, of: impl Fn(&Run) -> bool, reason: &str) {
+        for run in self.runs.values_mut().filter(|run| of(run)) {
+            if run.state.is_open() {
+                run.state = State::Closed(reason.to_owned());
+            }
+        }
+        self.runs
+            .retain(|_, run| run.state.is_open() || run.document.is_some());
+    }
+
+    /// Removes the session and ends its runs.
+    fn end_session(&mut self, id: SessionId, reason: &str) -> Option<Session> {
+        self.close_runs(|run| run.session == id, reason);
+        let at = self.sessions.iter().position(|session| session.id == id)?;
+        Some(self.sessions.remove(at))
+    }
+
+    /// Removes every session and ends every run.
+    fn end_all(&mut self, reason: &str) -> Vec<Session> {
+        self.close_runs(|_| true, reason);
+        std::mem::take(&mut self.sessions)
+    }
+}
+
+fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+fn error_text(error: &Error) -> String {
+    let mut text = one_line(&error.message);
+    if let Some(position) = error.position {
+        write!(text, " at char {}", position + 1).ok();
+    }
+    for more in [&error.detail, &error.hint].into_iter().flatten() {
+        write!(text, "; {}", one_line(more)).ok();
+    }
+    text
+}
+
+/// `12 µs`, `3 ms`, `1.5 s`.
+fn elapsed(us: u64) -> String {
+    match us {
+        0..1_000 => format!("{us} µs"),
+        1_000..1_000_000 => format!("{} ms", us / 1_000),
+        _ => format!("{}.{} s", us / 1_000_000, us % 1_000_000 / 100_000),
+    }
+}
+
+fn counted(count: u64, what: &str) -> String {
+    let s = if count == 1 { "" } else { "s" };
+    format!("{count} {what}{s}")
+}
+
+fn push_shown(line: &mut String, text: &str) {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        line.push(match c {
+            '\r' => {
+                chars.next_if_eq(&'\n');
+                '⏎'
+            }
+            '\n' => '⏎',
+            '\t' => '→',
+            c if c.is_control() => '·',
+            c => c,
+        });
+    }
+}
+
+fn push_cell(line: &mut String, cell: &Cell) {
+    match cell {
+        Cell::Null => line.push_str("NULL"),
+        Cell::Text { text, full } => {
+            push_shown(line, text);
+            if full.is_some() {
+                line.push('…');
+            }
+        }
+        Cell::Bytes { head, full } => {
+            line.push_str("0x");
+            for byte in head.iter().take(SHOWN_BYTES) {
+                write!(line, "{byte:02x}").ok();
+            }
+            let len = full.unwrap_or(head.len() as u64);
+            if len > SHOWN_BYTES as u64 {
+                write!(line, "… ({len} bytes)").ok();
+            }
+        }
+    }
+}
+
+fn header(columns: &[Column]) -> String {
+    let mut line = String::new();
+    for (n, column) in columns.iter().enumerate() {
+        if n > 0 {
+            line.push('\t');
+        }
+        push_shown(&mut line, &column.name);
+    }
+    line
+}
+
+/// Each row as a line break and its cells.
+fn lines(rows: &[Vec<Cell>]) -> String {
+    let mut text = String::new();
+    for row in rows {
+        text.push('\n');
+        for (n, cell) in row.iter().enumerate() {
+            if n > 0 {
+                text.push('\t');
+            }
+            push_cell(&mut text, cell);
+        }
+    }
+    text
+}
+
+impl Editor {
+    /// `database_open`: asks for the file.
+    fn database_open_prompt(&mut self) {
+        self.open_prompt(Prompt::new(PromptKind::DatabaseFile, "open database: "));
+    }
+
+    /// The file prompt's line: opened by the helper.
+    pub(crate) fn accept_database_file(&mut self, line: &str) {
+        self.database.listing = None;
+        let typed = line.trim();
+        if typed.is_empty() {
+            return;
+        }
+        prompt::remember(
+            self.pickers
+                .history
+                .entry(FILE_HISTORY.to_owned())
+                .or_default(),
+            typed,
+        );
+        let path = PathBuf::from(typed);
+        let name = path.file_name().map_or_else(
+            || typed.to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        self.database.next_session += 1;
+        let session = SessionId(self.database.next_session);
+        self.database.sessions.push(Session {
+            id: session,
+            name,
+            window: self.window.id,
+        });
+        self.requests.push(Request::DatabaseOpen { session, path });
+    }
+
+    /// `database_statement`: asks for the statement.
+    fn database_statement_prompt(&mut self) {
+        let Some(session) = self.database.sessions.last() else {
+            self.set_message(NOT_OPEN);
+            return;
+        };
+        let label = format!("{}: ", session.name);
+        let kind = PromptKind::Statement(session.id);
+        self.open_prompt(Prompt::new(kind, label));
+    }
+
+    /// The statement prompt's line: run in `session`.
+    pub(crate) fn accept_statement(&mut self, session: SessionId, line: &str) {
+        let sql = line.trim();
+        if sql.is_empty() {
+            return;
+        }
+        prompt::remember(&mut self.database.statements, sql);
+        let Some(Session { name, .. }) = self.database.session(session) else {
+            self.set_message("the connection is closed");
+            return;
+        };
+        let name = name.clone();
+        self.database.next_run += 1;
+        let id = RunId(self.database.next_run);
+        self.database.runs.insert(
+            id,
+            Run {
+                session,
+                name,
+                window: self.window.id,
+                from: (self.window.focused, self.focused_view().document),
+                columns: None,
+                document: None,
+                rows: 0,
+                state: State::Reading,
+                pages: 0,
+            },
+        );
+        self.requests.push(Request::DatabaseRun {
+            session,
+            run: id,
+            sql: Sql(sql.to_owned()),
+        });
+    }
+
+    /// The lines typed before in the open database prompt, oldest first.
+    pub(crate) fn database_prompt_history(&self) -> Option<VecDeque<String>> {
+        match self.window.prompt.as_ref()?.kind() {
+            PromptKind::DatabaseFile => Some(
+                self.pickers
+                    .history
+                    .get(FILE_HISTORY)
+                    .cloned()
+                    .unwrap_or_default(),
+            ),
+            PromptKind::Statement(_) => Some(self.database.statements.clone()),
+            _ => None,
+        }
+    }
+
+    /// The run of the focused result.
+    fn focused_run(&self) -> Option<RunId> {
+        self.database.run_of(self.focused_view().document)
+    }
+
+    /// `database_more`: the focused result's next `count` pages, else the
+    /// newest result's.
+    fn read_more(&mut self, count: usize) {
+        let newest = || {
+            let shown = |run: &&Run| run.document.is_some();
+            let mut runs = self.database.runs.iter().rev();
+            runs.find(|(_, run)| shown(run)).map(|(&id, _)| id)
+        };
+        let Some(id) = self.focused_run().or_else(newest) else {
+            self.set_message("no result is open");
+            return;
+        };
+        let Some(run) = self.database.runs.get_mut(&id) else {
+            return;
+        };
+        let message = match &run.state {
+            State::Waiting => {
+                run.state = State::Reading;
+                run.pages = count.saturating_sub(1);
+                self.requests.push(Request::DatabaseMore { run: id });
+                return;
+            }
+            State::Reading => "reading rows".to_owned(),
+            State::Done => "no more rows".to_owned(),
+            State::Closed(reason) => reason.clone(),
+        };
+        self.set_message(message);
+    }
+
+    /// `database_cancel`: the focused result's run, else the newest one
+    /// that is busy.
+    fn cancel_statement(&mut self) {
+        let runs = &self.database.runs;
+        let focused = self
+            .focused_run()
+            .filter(|id| runs.get(id).is_some_and(|run| run.state.is_open()));
+        let busy = || {
+            let mut runs = runs.iter().rev();
+            runs.find(|(_, run)| run.state == State::Reading)
+                .map(|(&id, _)| id)
+        };
+        match focused.or_else(busy) {
+            Some(run) => self.requests.push(Request::DatabaseCancel { run }),
+            None => self.set_message("no statement is running"),
+        }
+    }
+
+    /// `database_disconnect`.
+    fn disconnect(&mut self) {
+        let of_result = self
+            .focused_run()
+            .and_then(|id| self.database.runs.get(&id))
+            .map(|run| run.session)
+            .filter(|&id| self.database.session(id).is_some());
+        let last = || self.database.sessions.last().map(|session| session.id);
+        let Some(id) = of_result.or_else(last) else {
+            self.set_message(NOT_OPEN);
+            return;
+        };
+        let Some(name) = self.database.session(id).map(|s| s.name.clone()) else {
+            return;
+        };
+        let message = format!("disconnected from {name}");
+        self.database.end_session(id, &message);
+        self.requests.push(Request::DatabaseClose { session: id });
+        self.set_message(message);
+    }
+
+    /// `database_restart`.
+    fn restart_database(&mut self) {
+        self.database.end_all("the database helper was stopped");
+        self.requests.push(Request::DatabaseRestart);
+        self.set_message("connections closed; database_open starts the helper again");
+    }
+
+    /// Every connection closes as the project is left.
+    pub(crate) fn leave_databases(&mut self) {
+        for session in self.database.end_all("the project was left") {
+            self.requests.push(Request::DatabaseClose {
+                session: session.id,
+            });
+        }
+        self.database.runs.clear();
+        self.database.listing = None;
+    }
+
+    /// The helper ended: every connection and run ends with `message`.
+    pub fn database_ended(&mut self, message: &str) {
+        self.database.end_all(message);
+        self.set_message(message);
+    }
+
+    /// `document` closed: its run needs no more pages.
+    pub(crate) fn database_result_closed(&mut self, document: DocumentId) {
+        if let Some(id) = self.database.run_of(document)
+            && let Some(run) = self.database.runs.remove(&id)
+            && run.state.is_open()
+        {
+            self.requests.push(Request::DatabaseCloseRun { run: id });
+        }
+    }
+
+    /// A message of the helper. What it says of a connection or run that
+    /// is gone is dropped.
+    pub fn database_message(&mut self, message: FromHelper) {
+        match message {
+            FromHelper::Hello { .. } => {}
+            FromHelper::Opened { session, server } => {
+                if let Some(open) = self.database.session(session) {
+                    let text = format!("opened {}, {}", open.name, one_line(&server));
+                    self.say_in(open.window, text);
+                }
+            }
+            FromHelper::Notice { session, text } => {
+                if let Some(open) = self.database.session(session) {
+                    let text = format!("{}: {}", open.name, one_line(&text));
+                    self.say_in(open.window, text);
+                }
+            }
+            FromHelper::Failed {
+                of: Of::Session(session),
+                error,
+            } => {
+                let text = error_text(&error);
+                if let Some(open) = self.database.end_session(session, &text) {
+                    self.say_in(open.window, format!("cannot open {}: {text}", open.name));
+                }
+            }
+            FromHelper::SessionClosed { session, reason } => {
+                let reason = one_line(&reason);
+                if let Some(open) = self.database.end_session(session, &reason) {
+                    self.say_in(open.window, format!("{}: {reason}", open.name));
+                }
+            }
+            FromHelper::Columns { run, columns } => {
+                if let Some(run) = self.database.runs.get_mut(&run) {
+                    run.columns = Some(columns);
+                }
+            }
+            FromHelper::Rows { run, rows, more } => self.take_rows(run, &rows, more),
+            FromHelper::Done {
+                run,
+                affected,
+                elapsed_us,
+            } => self.run_done(run, affected, elapsed_us),
+            FromHelper::Cancelled { run } => self.run_ended(run, "the statement was cancelled"),
+            FromHelper::Failed {
+                of: Of::Run(run),
+                error,
+            } => self.run_ended(run, &error_text(&error)),
+            FromHelper::RunClosed { run, reason } => {
+                if let Some(run) = self.database.runs.get_mut(&run) {
+                    run.state = State::Closed(one_line(&reason));
+                }
+            }
+        }
+    }
+
+    /// A message in the window, or the active one once that is closed.
+    fn say_in(&mut self, window: WindowId, text: String) {
+        if self
+            .in_window(window, |editor| editor.set_message(text.clone()))
+            .is_none()
+        {
+            self.set_message(text);
+        }
+    }
+
+    fn run_ended(&mut self, id: RunId, reason: &str) {
+        let Some(run) = self.database.runs.get_mut(&id) else {
+            return;
+        };
+        let window = run.window;
+        if run.document.is_some() {
+            run.state = State::Closed(reason.to_owned());
+        } else {
+            self.database.runs.remove(&id);
+        }
+        self.say_in(window, reason.to_owned());
+    }
+
+    fn run_done(&mut self, id: RunId, affected: Option<u64>, elapsed_us: u64) {
+        let Some(run) = self.database.runs.get_mut(&id) else {
+            return;
+        };
+        let window = run.window;
+        let what = if run.document.is_some() {
+            run.state = State::Done;
+            counted(run.rows as u64, "row")
+        } else {
+            self.database.runs.remove(&id);
+            match affected {
+                Some(count) => format!("{} changed", counted(count, "row")),
+                None => "done".to_owned(),
+            }
+        };
+        self.say_in(window, format!("{what} in {}", elapsed(elapsed_us)));
+    }
+
+    /// A page of a result: the first one opens its document.
+    fn take_rows(&mut self, id: RunId, rows: &[Vec<Cell>], more: bool) {
+        let Some(run) = self.database.runs.get_mut(&id) else {
+            return;
+        };
+        run.rows += rows.len();
+        if more && run.pages > 0 {
+            run.pages -= 1;
+            self.requests.push(Request::DatabaseMore { run: id });
+        } else if more {
+            run.state = State::Waiting;
+        }
+        let waiting = run.state == State::Waiting;
+        let (window, count) = (run.window, run.rows);
+        let text = lines(rows);
+        if let Some(document) = run.document {
+            if let Some(doc) = self.documents.get_mut(&document) {
+                doc.append_generated(&text);
+            }
+        } else {
+            let text = format!(
+                "{}{text}",
+                header(run.columns.as_deref().unwrap_or_default())
+            );
+            let name = format!("result: {}", run.name);
+            let from = run.from;
+            let document = self.open_document(Rope::from(text.as_str()), None);
+            if let Some(doc) = self.documents.get_mut(&document) {
+                doc.read_only = Some(ReadOnly::Generated);
+                doc.generated = Some(name);
+            }
+            if let Some(run) = self.database.runs.get_mut(&id) {
+                run.document = Some(document);
+            }
+            self.in_window(window, |editor| editor.show_result(document, from));
+        }
+        if waiting {
+            let text = format!("{}; database_more reads on", counted(count as u64, "row"));
+            self.say_in(window, text);
+        }
+    }
+
+    /// Shows a result where it was asked for; typing or another document
+    /// shown since keeps its place, the result being a tab.
+    fn show_result(&mut self, document: DocumentId, from: (ViewId, DocumentId)) {
+        let here = (self.window.focused, self.focused_view().document);
+        let shows_result = self.database.run_of(here.1).is_some();
+        if self.window.mode != Mode::Insert
+            && here.0 == from.0
+            && (here.1 == from.1 || shows_result)
+        {
+            self.show_document(document).ok();
+        }
+    }
+
+    /// `tab` (`S-tab` when `back`) in the file prompt: the entry of the
+    /// directory typed so far completed, once it is listed.
+    pub(crate) fn complete_database_file(&mut self, back: bool) {
+        let Some(prompt) = &mut self.window.prompt else {
+            return;
+        };
+        prompt.finish_single_completion();
+        let (id, input) = (prompt.id(), prompt.input().to_owned());
+        let at = input.rfind('/').map_or(0, |slash| slash + 1);
+        let Some(dir) = typed_dir(&input[..at], &self.working_dir, self.home.as_deref()) else {
+            return;
+        };
+        let listed = self
+            .database
+            .listing
+            .as_ref()
+            .is_some_and(|l| l.prompt == id && l.dir == dir && l.entries.is_some());
+        if listed {
+            self.complete_listed(at, back);
+            return;
+        }
+        let seq = self.next_popup_seq();
+        self.database.listing = Some(Listing {
+            seq,
+            prompt: id,
+            dir: dir.clone(),
+            input,
+            back,
+            entries: None,
+        });
+        self.requests.push(Request::ListPathDir { seq, dir });
+    }
+
+    /// The answer to the file prompt's `Request::ListPathDir`; true when
+    /// it was asked for.
+    pub(crate) fn database_dir_listed(&mut self, seq: u64, entries: &[DirEntry]) -> bool {
+        let Some(listing) = self
+            .database
+            .listing
+            .as_mut()
+            .filter(|listing| listing.seq == seq)
+        else {
+            return false;
+        };
+        listing.entries = Some(entries.to_vec());
+        let (id, input, back) = (listing.prompt, listing.input.clone(), listing.back);
+        let window = self
+            .all_windows()
+            .find(|window| {
+                window
+                    .prompt
+                    .as_ref()
+                    .is_some_and(|prompt| prompt.id() == id && prompt.input() == input)
+            })
+            .map(|window| window.id);
+        if let Some(window) = window {
+            let at = input.rfind('/').map_or(0, |slash| slash + 1);
+            self.in_window(window, |editor| editor.complete_listed(at, back));
+        }
+        true
+    }
+
+    fn complete_listed(&mut self, at: usize, back: bool) {
+        let (Some(prompt), Some(entries)) = (
+            &mut self.window.prompt,
+            self.database
+                .listing
+                .as_ref()
+                .and_then(|listing| listing.entries.as_ref()),
+        ) else {
+            return;
+        };
+        let hidden = prompt.input()[at..].starts_with('.');
+        let names: Vec<String> = entries
+            .iter()
+            .filter(|entry| hidden || !entry.name.starts_with('.'))
+            .map(|entry| match entry.kind {
+                EntryKind::Dir => format!("{}/", entry.name),
+                _ => entry.name.clone(),
+            })
+            .collect();
+        prompt.complete_path(at, names.iter().map(String::as_str), back);
+    }
+}
+
+/// The directory typed as `dir`, up to its last `/`; `None` for `~/`
+/// without a home.
+fn typed_dir(dir: &str, working_dir: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    Some(match dir.strip_prefix("~/") {
+        Some(rest) => home?.join(rest),
+        None => working_dir.join(dir),
+    })
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_open(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().database_open_prompt();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_statement(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().database_statement_prompt();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_more(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    let count = ctx.count();
+    ctx.editor_mut().read_more(count);
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_cancel(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().cancel_statement();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_disconnect(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().disconnect();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_restart(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().restart_database();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cell(cell: &Cell) -> String {
+        let mut line = String::new();
+        push_cell(&mut line, cell);
+        line
+    }
+
+    #[test]
+    fn cells_stay_on_their_line() {
+        assert_eq!(cell(&Cell::Null), "NULL");
+        assert_eq!(cell(&Cell::text(b"")), "");
+        assert_eq!(cell(&Cell::text(b"a\nb\r\nc\rd\te\x01f")), "a⏎b⏎c⏎d→e·f");
+        assert_eq!(
+            cell(&Cell::Text {
+                text: "ab".to_owned(),
+                full: Some(9),
+            }),
+            "ab…"
+        );
+        assert_eq!(cell(&Cell::bytes(&[])), "0x");
+        assert_eq!(cell(&Cell::bytes(&[0, 255])), "0x00ff");
+        assert_eq!(
+            cell(&Cell::bytes(&[1; 16])),
+            "0x01010101010101010101010101010101"
+        );
+        assert_eq!(
+            cell(&Cell::bytes(&[1; 17])),
+            "0x01010101010101010101010101010101… (17 bytes)"
+        );
+        assert_eq!(
+            cell(&Cell::Bytes {
+                head: vec![2; 16],
+                full: Some(5000),
+            }),
+            "0x02020202020202020202020202020202… (5000 bytes)"
+        );
+    }
+
+    #[test]
+    fn times_read_in_their_unit() {
+        for (us, text) in [
+            (0, "0 µs"),
+            (999, "999 µs"),
+            (1_000, "1 ms"),
+            (999_999, "999 ms"),
+            (1_000_000, "1.0 s"),
+            (61_250_000, "61.2 s"),
+        ] {
+            assert_eq!(elapsed(us), text);
+        }
+    }
+
+    #[test]
+    fn errors_are_one_line_with_their_place() {
+        let error = Error {
+            detail: Some("a\nb".to_owned()),
+            hint: Some("try".to_owned()),
+            ..Error::new("near\n\"x\"").at("select x", 7)
+        };
+        assert_eq!(error_text(&error), "near \"x\" at char 8; a b; try");
+    }
+
+    #[test]
+    fn typed_directories_start_at_home_the_root_or_here() {
+        let (here, home) = (Path::new("/w"), Path::new("/home/u"));
+        for (typed, dir) in [
+            ("", "/w"),
+            ("a/", "/w/a"),
+            ("/a/", "/a"),
+            ("~/a/", "/home/u/a"),
+            ("~/", "/home/u"),
+        ] {
+            assert_eq!(
+                typed_dir(typed, here, Some(home)).as_deref(),
+                Some(Path::new(dir)),
+                "{typed}"
+            );
+        }
+        assert_eq!(typed_dir("~/", here, None), None);
+    }
+}

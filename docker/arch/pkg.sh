@@ -37,4 +37,9 @@ if [ "$status" -ne 2 ] || ! grep -qx 'usage: glyph \[--\] \[FILE\]' /tmp/start.e
   exit 1
 fi
 echo "== installed glyph starts: exit 2 with the usage line"
+if ! /usr/bin/glyph-db < /dev/null; then
+  echo "the installed glyph-db did not start" >&2
+  exit 1
+fi
+echo "== installed glyph-db starts and ends with its stdin"
 echo "== package: target/pkg/$(basename "$pkg")"

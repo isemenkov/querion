@@ -42,6 +42,7 @@ use crate::blink::Blink;
 use crate::clipboard::{Clipboard, ClipboardEvent, PASTE_TIMEOUT};
 use crate::config_files::{self, Changes, Loaded as ConfigLoaded, Read, Settings};
 use crate::config_watch::{self, ConfigKey, Reloads};
+use crate::database::{Database, DatabaseDone};
 use crate::disk::{self, Checked, Disk, QuitStep, SaveDone, SaveJob};
 use crate::file::{self as file_io, Loaded, ReadAs, SaveError};
 use crate::file_op::{self, FileOpDone, FileOpJob};
@@ -194,6 +195,7 @@ pub(crate) fn run(
         git_branch,
         git_conflict,
         git_sync,
+        database: Database::new(groups.clone()),
         lsp: Lsp::new(groups),
         saver: Saver::new(session),
         quit_write: None,
@@ -652,6 +654,8 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::Rename
         | PromptKind::Branch
         | PromptKind::SshTarget
+        | PromptKind::DatabaseFile
+        | PromptKind::Statement(_)
         | PromptKind::Answer => true,
         PromptKind::Quit { .. }
         | PromptKind::Recover
@@ -722,6 +726,7 @@ enum Outcome {
         symbols: Vec<glyph_syntax::SyntaxSymbol>,
     },
     Lsp(LspDone),
+    Database(DatabaseDone),
     SessionWritten(Result<(), String>),
     Logo(glyph_editor::WindowId, Result<Image, String>),
     /// Another start in the project handed over its files.
@@ -823,6 +828,12 @@ impl From<Changed<PathBuf>> for Outcome {
     }
 }
 
+impl From<DatabaseDone> for Outcome {
+    fn from(done: DatabaseDone) -> Self {
+        Self::Database(done)
+    }
+}
+
 impl From<LspDone> for Outcome {
     fn from(done: LspDone) -> Self {
         Self::Lsp(done)
@@ -869,6 +880,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         Outcome::ConfigRead { .. } | Outcome::ThemeRead { .. } => JobKind::Config,
         Outcome::Clipboard(_)
         | Outcome::Lsp(_)
+        | Outcome::Database(_)
         | Outcome::Watched(_)
         | Outcome::ConfigWatched(_)
         | Outcome::Located { .. }
@@ -944,6 +956,7 @@ struct App {
     listings: Listings,
     parses: Parses,
     lsp: Lsp,
+    database: Database,
     git: Git,
     git_log: GitLogJobs,
     git_status: StatusJobs,
@@ -1387,6 +1400,12 @@ impl App {
             }
             Outcome::Lsp(done) => {
                 self.lsp.finished(&mut self.editor, &self.workers, done);
+                self.redraw_soon();
+            }
+            Outcome::Database(done) => {
+                self.database
+                    .finished(&mut self.editor, done, Instant::now());
+                self.requests();
                 self.redraw_soon();
             }
             Outcome::SessionWritten(result) => {
@@ -2568,15 +2587,24 @@ impl App {
         }
     }
 
-    /// Asks every language server to exit, waits for them at most
-    /// `SERVER_EXIT_WAIT`, then kills their process groups.
+    /// Asks every language server and the database helper to exit, waits
+    /// for them at most `SERVER_EXIT_WAIT`, then kills their process
+    /// groups.
     fn stop_servers(&mut self) {
         self.lsp.shutdown();
+        self.database.shutdown();
         let deadline = Instant::now() + SERVER_EXIT_WAIT;
-        while self.lsp.running() && Instant::now() < deadline {
+        while (self.lsp.running() || self.database.running()) && Instant::now() < deadline {
             for outcome in self.workers.take() {
-                if let Outcome::Lsp(done) = outcome {
-                    self.lsp.finished(&mut self.editor, &self.workers, done);
+                match outcome {
+                    Outcome::Lsp(done) => {
+                        self.lsp.finished(&mut self.editor, &self.workers, done);
+                    }
+                    Outcome::Database(done) => {
+                        self.database
+                            .finished(&mut self.editor, done, Instant::now());
+                    }
+                    _ => {}
                 }
             }
             thread::sleep(Duration::from_millis(5));
@@ -2950,6 +2978,21 @@ impl App {
                         self.git.watch_log(&self.workers, None);
                     }
                     self.git_log.request(&self.workers, request);
+                }
+                request @ (Request::DatabaseOpen { .. }
+                | Request::DatabaseRun { .. }
+                | Request::DatabaseMore { .. }
+                | Request::DatabaseCancel { .. }
+                | Request::DatabaseCloseRun { .. }
+                | Request::DatabaseClose { .. }
+                | Request::DatabaseRestart) => {
+                    let home = env::var_os("HOME");
+                    self.database.request(
+                        &mut self.editor,
+                        &self.workers,
+                        request,
+                        home.as_deref(),
+                    );
                 }
                 Request::WillRenameFiles { op, files } => {
                     self.lsp
@@ -3529,6 +3572,7 @@ impl App {
     fn share_loader(&mut self) {
         let loader = &self.loader;
         self.lsp.set_loader(loader.clone());
+        self.database.set_loader(loader.clone());
         self.git.set_loader(loader.clone());
         self.git_log.set_loader(loader.clone());
         self.git_status.set_loader(loader.clone());

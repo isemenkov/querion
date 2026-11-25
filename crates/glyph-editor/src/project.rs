@@ -19,6 +19,7 @@ impl Editor {
     /// does every id counter, so a late answer for what was closed
     /// matches nothing.
     pub fn leave_project(&mut self) {
+        self.leave_databases();
         let documents: Vec<DocumentId> = self.documents.keys().copied().collect();
         for id in documents {
             self.remove_document(id);

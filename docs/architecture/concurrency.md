@@ -360,6 +360,14 @@ The terminal blueprint's `tokio` is not used.
   of the run (the server dropped: stop flag, a wake-up connection, the
   thread joined) refuses it. Cancel marks the job in a shared map and
   kills its process group.
+- **Database helper** (change
+  [180](../plans/changes/180-database-helper.md),
+  [database.md](database.md)): `glyph-db`, a process of its own, driven
+  by one async task as a language server is: commands in, framed stdout
+  out, stderr logged, its group in `Groups`. Requests name a session or
+  run, results the start they came from (a generation). Nothing of it
+  exists before the first open. Inside the helper there is no executor:
+  a reader, a writer and a thread per session.
 - **Loader** (change [192](../plans/changes/192-activity-loader.md),
   [ui.md](ui.md#loader)): work the user waits for is an *activity*.
   `crates/glyph/src/activity.rs` starts one with `Loader::start` from

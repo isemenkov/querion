@@ -8,6 +8,7 @@ pub mod completion;
 pub mod completion_style;
 mod cursor;
 pub mod dashboard;
+mod database;
 mod diagnostic;
 pub mod dock;
 mod document;

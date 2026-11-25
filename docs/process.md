@@ -94,9 +94,9 @@ flaky tests first.
 ## Mutation testing
 
 `make mutants` runs `cargo mutants` over the pure crates (`glyph-core`,
-`glyph-editor`, `glyph-config`, `glyph-lsp`, `glyph-syntax`) with memory
-capped at 90% of the host's (`MUTANTS_MEM_PERCENT`). How to read its
-output: [testing](architecture/testing.md#mutation-testing).
+`glyph-editor`, `glyph-config`, `glyph-db-protocol`, `glyph-lsp`,
+`glyph-syntax`) with memory capped at 90% of the host's
+(`MUTANTS_MEM_PERCENT`). How to read its output: [testing](architecture/testing.md#mutation-testing).
 
 Mutation runs take hours, so they run only when the maintainer asks
 for one, never on the agent's own initiative: no reminder that a run is

@@ -1,0 +1,474 @@
+//! The sessions: a thread each, which owns its connection and takes its
+//! messages from a mailbox. Cancels reach the driver from the reader
+//! thread, past a session busy in it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use glyph_db_protocol::{Error, FromHelper, Of, RunId, SessionId, Sql, Target, ToHelper, encode};
+
+const CLOSED: &str = "the connection is closed";
+
+/// Sends frames to the writer thread.
+#[derive(Debug, Clone)]
+pub(crate) struct Out(Sender<Vec<u8>>);
+
+impl Out {
+    pub(crate) const fn new(frames: Sender<Vec<u8>>) -> Self {
+        Self(frames)
+    }
+
+    /// A message too large for a frame becomes the failure of its run.
+    pub(crate) fn send(&self, message: &FromHelper) {
+        let frame = encode(message).or_else(|err| {
+            let of = match message {
+                FromHelper::Columns { run, .. } | FromHelper::Rows { run, .. } => Of::Run(*run),
+                _ => return Err(err),
+            };
+            encode(&FromHelper::Failed {
+                of,
+                error: Error::new(err.to_string()),
+            })
+        });
+        match frame {
+            // Closed only as the process ends.
+            Ok(frame) => drop(self.0.send(frame)),
+            Err(err) => eprintln!("{err}"),
+        }
+    }
+}
+
+/// What a session's thread is told.
+#[derive(Debug)]
+pub(crate) enum Mail {
+    Execute { run: RunId, sql: Sql },
+    More(RunId),
+    Cancel(RunId),
+    CloseRun(RunId),
+    Close,
+}
+
+type Interrupt = Box<dyn Fn() + Send>;
+
+#[derive(Default)]
+struct Busy {
+    /// The run the driver works on now.
+    run: Option<RunId>,
+    interrupt: Option<Interrupt>,
+    /// Runs to end before they start or go on.
+    cancelled: BTreeSet<RunId>,
+    closing: bool,
+}
+
+/// What a session's driver is busy with, and how to stop it.
+#[derive(Clone, Default)]
+pub(crate) struct Canceller(Arc<Mutex<Busy>>);
+
+impl Canceller {
+    fn lock(&self) -> MutexGuard<'_, Busy> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Sets how the driver is stopped.
+    pub(crate) fn interrupt_with(&self, interrupt: impl Fn() + Send + 'static) {
+        self.lock().interrupt = Some(Box::new(interrupt));
+    }
+
+    fn cancel(&self, run: RunId) {
+        let mut busy = self.lock();
+        busy.cancelled.insert(run);
+        if busy.run == Some(run)
+            && let Some(interrupt) = &busy.interrupt
+        {
+            interrupt();
+        }
+    }
+
+    fn close(&self) {
+        let mut busy = self.lock();
+        busy.closing = true;
+        if busy.run.is_some()
+            && let Some(interrupt) = &busy.interrupt
+        {
+            interrupt();
+        }
+    }
+
+    /// Runs the driver for `run`, `None` when it was cancelled before.
+    pub(crate) fn busy<R>(&self, run: RunId, work: impl FnOnce() -> R) -> Option<R> {
+        {
+            let mut busy = self.lock();
+            if busy.closing || busy.cancelled.contains(&run) {
+                return None;
+            }
+            busy.run = Some(run);
+        }
+        let result = work();
+        self.lock().run = None;
+        Some(result)
+    }
+
+    /// The run ended: nothing cancels it any more.
+    fn forget(&self, run: RunId) {
+        self.lock().cancelled.remove(&run);
+    }
+}
+
+/// A session thread's side: its mail, its answers and its canceller.
+pub(crate) struct Mailbox {
+    session: SessionId,
+    mail: Receiver<Mail>,
+    out: Out,
+    canceller: Canceller,
+}
+
+impl Mailbox {
+    pub(crate) const fn canceller(&self) -> &Canceller {
+        &self.canceller
+    }
+
+    pub(crate) fn opened(&self, server: String) {
+        self.out.send(&FromHelper::Opened {
+            session: self.session,
+            server,
+        });
+    }
+
+    /// The session did not open; its thread ends.
+    pub(crate) fn not_opened(&self, error: Error) {
+        self.out.send(&FromHelper::Failed {
+            of: Of::Session(self.session),
+            error,
+        });
+    }
+
+    pub(crate) fn send(&self, message: &FromHelper) {
+        self.out.send(message);
+    }
+
+    /// The message that ends `run`.
+    pub(crate) fn end(&self, run: RunId, message: &FromHelper) {
+        self.canceller.forget(run);
+        self.out.send(message);
+    }
+
+    /// The next message, `None` when the session closes.
+    pub(crate) fn next(&self) -> Option<Mail> {
+        self.mail
+            .recv()
+            .ok()
+            .filter(|mail| !matches!(mail, Mail::Close))
+    }
+
+    /// As `next`, or `Err` once `until` has passed.
+    pub(crate) fn next_until(&self, until: Instant) -> Result<Option<Mail>, Idle> {
+        let wait = until.saturating_duration_since(Instant::now());
+        match self.mail.recv_timeout(wait) {
+            Ok(Mail::Close) | Err(RecvTimeoutError::Disconnected) => Ok(None),
+            Ok(mail) => Ok(Some(mail)),
+            Err(RecvTimeoutError::Timeout) => Err(Idle),
+        }
+    }
+}
+
+/// No message came in time.
+#[derive(Debug)]
+pub(crate) struct Idle;
+
+struct Handle {
+    mail: Sender<Mail>,
+    canceller: Canceller,
+}
+
+/// Every session, kept by the reader thread.
+pub(crate) struct Sessions<S> {
+    out: Out,
+    serve: S,
+    open: BTreeMap<SessionId, Handle>,
+    runs: BTreeMap<RunId, SessionId>,
+}
+
+impl<S: Fn(&Target, &Mailbox) + Clone + Send + 'static> Sessions<S> {
+    /// `serve` opens a target and answers its mailbox until it closes, on
+    /// a thread of its own.
+    pub(crate) const fn new(out: Out, serve: S) -> Self {
+        Self {
+            out,
+            serve,
+            open: BTreeMap::new(),
+            runs: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn take(&mut self, message: ToHelper) {
+        match message {
+            ToHelper::Hello { .. } => {}
+            ToHelper::Open { session, target } => self.open(session, target),
+            ToHelper::Execute { session, run, sql } => {
+                let sent = self
+                    .open
+                    .get(&session)
+                    .is_some_and(|handle| handle.mail.send(Mail::Execute { run, sql }).is_ok());
+                if sent {
+                    self.runs.insert(run, session);
+                } else {
+                    self.out.send(&FromHelper::Failed {
+                        of: Of::Run(run),
+                        error: Error::new(CLOSED),
+                    });
+                }
+            }
+            ToHelper::More { run } => self.tell(run, Mail::More(run)),
+            ToHelper::Cancel { run } => {
+                self.cancel(run);
+                self.tell(run, Mail::Cancel(run));
+            }
+            ToHelper::CloseRun { run } => {
+                self.cancel(run);
+                self.tell(run, Mail::CloseRun(run));
+                self.runs.remove(&run);
+            }
+            ToHelper::CloseSession { session } => {
+                self.runs.retain(|_, of| *of != session);
+                if let Some(handle) = self.open.remove(&session) {
+                    handle.canceller.close();
+                    handle.mail.send(Mail::Close).ok();
+                }
+            }
+        }
+    }
+
+    fn handle(&self, run: RunId) -> Option<&Handle> {
+        self.open.get(self.runs.get(&run)?)
+    }
+
+    fn cancel(&self, run: RunId) {
+        if let Some(handle) = self.handle(run) {
+            handle.canceller.cancel(run);
+        }
+    }
+
+    fn tell(&self, run: RunId, mail: Mail) {
+        if let Some(handle) = self.handle(run) {
+            handle.mail.send(mail).ok();
+        }
+    }
+
+    fn open(&mut self, session: SessionId, target: Target) {
+        let (sender, mail) = channel();
+        let canceller = Canceller::default();
+        let mailbox = Mailbox {
+            session,
+            mail,
+            out: self.out.clone(),
+            canceller: canceller.clone(),
+        };
+        let serve = self.serve.clone();
+        let started = thread::Builder::new()
+            .name("session".to_owned())
+            .spawn(move || {
+                let served = panic::catch_unwind(AssertUnwindSafe(|| serve(&target, &mailbox)));
+                if served.is_err() {
+                    mailbox.send(&FromHelper::SessionClosed {
+                        session,
+                        reason: "the database driver failed".to_owned(),
+                    });
+                }
+            });
+        match started {
+            Ok(_) => {
+                self.open.insert(
+                    session,
+                    Handle {
+                        mail: sender,
+                        canceller,
+                    },
+                );
+            }
+            Err(err) => self.out.send(&FromHelper::Failed {
+                of: Of::Session(session),
+                error: Error::new(format!("cannot start a thread: {err}")),
+            }),
+        }
+    }
+}
+
+/// When a result waiting for `More` since now is closed.
+pub(crate) fn idle_deadline() -> Instant {
+    Instant::now() + IDLE
+}
+
+/// How long a result waits for `More`.
+pub(crate) const IDLE: Duration = Duration::from_secs(300);
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use glyph_db_protocol::decode;
+
+    use super::*;
+
+    const LIMIT: Duration = Duration::from_secs(10);
+
+    fn target(name: &str) -> Target {
+        Target::Sqlite { path: name.into() }
+    }
+
+    /// Opens, then panics at the first statement of the target `panics`
+    /// and answers those of any other.
+    fn serve(target: &Target, mailbox: &Mailbox) {
+        let Target::Sqlite { path } = target;
+        mailbox.opened(path.display().to_string());
+        while let Some(mail) = mailbox.next() {
+            let Mail::Execute { run, .. } = mail else {
+                continue;
+            };
+            assert!(!path.ends_with("panics"), "hunter2");
+            mailbox.end(
+                run,
+                &FromHelper::Done {
+                    run,
+                    affected: None,
+                    elapsed_us: 0,
+                },
+            );
+        }
+    }
+
+    fn got(frames: &Receiver<Vec<u8>>) -> FromHelper {
+        let frame = frames
+            .recv_timeout(LIMIT)
+            .unwrap_or_else(|err| panic!("{err}"));
+        decode(&frame[4..]).unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    fn execute(session: u64, run: u64) -> ToHelper {
+        ToHelper::Execute {
+            session: SessionId(session),
+            run: RunId(run),
+            sql: Sql("select 1".to_owned()),
+        }
+    }
+
+    #[test]
+    fn a_panicking_session_leaves_the_others() {
+        let (sender, frames) = channel();
+        let mut sessions = Sessions::new(Out::new(sender), serve);
+        for (id, name) in [(1, "panics"), (2, "works")] {
+            sessions.take(ToHelper::Open {
+                session: SessionId(id),
+                target: target(name),
+            });
+            assert_eq!(
+                got(&frames),
+                FromHelper::Opened {
+                    session: SessionId(id),
+                    server: name.to_owned(),
+                }
+            );
+        }
+        sessions.take(execute(1, 1));
+        assert_eq!(
+            got(&frames),
+            FromHelper::SessionClosed {
+                session: SessionId(1),
+                reason: "the database driver failed".to_owned(),
+            }
+        );
+        sessions.take(execute(2, 2));
+        assert_eq!(
+            got(&frames),
+            FromHelper::Done {
+                run: RunId(2),
+                affected: None,
+                elapsed_us: 0,
+            }
+        );
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            sessions.take(execute(1, 3));
+            match frames.recv_timeout(Duration::from_millis(50)) {
+                Ok(frame) => {
+                    assert_eq!(
+                        decode(&frame[4..]),
+                        Ok(FromHelper::Failed {
+                            of: Of::Run(RunId(3)),
+                            error: Error::new(CLOSED),
+                        })
+                    );
+                    break;
+                }
+                Err(_) => assert!(Instant::now() < deadline, "the mailbox stayed open"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_statement_of_an_unknown_session_fails() {
+        let (sender, frames) = channel();
+        let mut sessions = Sessions::new(Out::new(sender), serve);
+        sessions.take(execute(1, 1));
+        assert_eq!(
+            got(&frames),
+            FromHelper::Failed {
+                of: Of::Run(RunId(1)),
+                error: Error::new(CLOSED),
+            }
+        );
+    }
+
+    #[test]
+    fn only_the_busy_run_is_interrupted() {
+        let canceller = Canceller::default();
+        let interrupts = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&interrupts);
+        canceller.interrupt_with(move || {
+            counted.fetch_add(1, Ordering::AcqRel);
+        });
+        let count = || interrupts.load(Ordering::Acquire);
+        canceller.cancel(RunId(1));
+        assert_eq!(count(), 0, "idle");
+        assert_eq!(canceller.busy(RunId(1), || ()), None, "cancelled before");
+        let during = canceller.busy(RunId(2), || {
+            canceller.cancel(RunId(3));
+            assert_eq!(count(), 0, "another run");
+            canceller.cancel(RunId(2));
+            count()
+        });
+        assert_eq!(during, Some(1));
+        canceller.forget(RunId(1));
+        assert_eq!(canceller.busy(RunId(1), || ()), Some(()));
+        let closing = canceller.busy(RunId(4), || {
+            canceller.close();
+            count()
+        });
+        assert_eq!(closing, Some(2));
+        assert_eq!(canceller.busy(RunId(5), || ()), None, "closing");
+        canceller.close();
+        assert_eq!(count(), 2, "idle close");
+    }
+
+    #[test]
+    fn a_message_too_large_fails_its_run() {
+        let (sender, frames) = channel();
+        let out = Out::new(sender);
+        out.send(&FromHelper::Rows {
+            run: RunId(9),
+            rows: vec![vec![glyph_db_protocol::Cell::Text {
+                text: "\u{1}".repeat(glyph_db_protocol::MAX_FRAME / 6),
+                full: None,
+            }]],
+            more: false,
+        });
+        let FromHelper::Failed { of, error } = got(&frames) else {
+            panic!("not failed");
+        };
+        assert_eq!(of, Of::Run(RunId(9)));
+        assert!(error.message.contains("is over"), "{}", error.message);
+    }
+}

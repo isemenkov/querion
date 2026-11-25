@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use glyph_config::Language;
 use glyph_core::position::LineCol;
 use glyph_core::{Revision, Rope};
+use glyph_db_protocol::{RunId, SessionId, Sql};
 use glyph_git::{ObjectId, Order, Repo, SyncCommand};
 use glyph_syntax::{Grammar, Tree};
 
@@ -381,6 +382,35 @@ pub enum Request {
         repo: Repo,
         id: ObjectId,
     },
+    /// Open the SQLite file at `path`, as typed, in the database helper;
+    /// what it says goes to `Editor::database_message`, as for the next
+    /// ones.
+    DatabaseOpen {
+        session: SessionId,
+        path: PathBuf,
+    },
+    /// Run a statement.
+    DatabaseRun {
+        session: SessionId,
+        run: RunId,
+        sql: Sql,
+    },
+    /// Read the run's next page.
+    DatabaseMore {
+        run: RunId,
+    },
+    DatabaseCancel {
+        run: RunId,
+    },
+    /// The run's result is not shown any more.
+    DatabaseCloseRun {
+        run: RunId,
+    },
+    DatabaseClose {
+        session: SessionId,
+    },
+    /// Stop the database helper; the next open starts it.
+    DatabaseRestart,
     /// Start the document's server again, crashed or not.
     RestartLanguageServer {
         document: DocumentId,

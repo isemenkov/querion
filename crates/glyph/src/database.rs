@@ -1,0 +1,534 @@
+//! The database helper: the program `glyph-db` beside this one, started
+//! on the first database opened and driven by one async task on the
+//! workers. What it says goes to the editor; when it is lost, every
+//! connection ends and the next open starts it again.
+
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::io;
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use glyph_db_protocol::{
+    Error, Framer, FromHelper, Of, RunId, SessionId, Target, ToHelper, decode, encode,
+};
+use glyph_editor::{Editor, Request};
+use log::{debug, warn};
+use smol::channel::{self, Receiver, Sender};
+use smol::future::{self, FutureExt};
+use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+use crate::activity::{Guard, Loader};
+use crate::git::kill;
+use crate::lsp::Groups;
+use crate::paths;
+use crate::workers::{Spawner, Workers};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const PROGRAM: &str = "glyph-db";
+/// How long the helper may take to say its version.
+const HELLO_WAIT: Duration = Duration::from_secs(10);
+/// How long the helper's end is waited for, once its stdin is closed,
+/// before its group is killed.
+pub(crate) const EXIT_WAIT: Duration = Duration::from_millis(500);
+/// How long the rest of a lost helper's stderr is waited for.
+const STDERR_WAIT: Duration = Duration::from_millis(200);
+const STDERR_LINE: usize = 1024;
+const READ_CHUNK: usize = 64 * 1024;
+/// Losses within this window count for the limit.
+const LOSS_WINDOW: Duration = Duration::from_secs(60);
+/// Losses that stop the helper from being started.
+const LOSSES: usize = 3;
+
+const LOST: &str = "the database helper stopped; connections closed";
+const STOPPED: &str =
+    "the database helper stopped 3 times in a minute; database_restart lets it start again";
+const MISSING: &str = "glyph-db is not installed beside glyph";
+
+/// How the helper's task ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ended {
+    /// Its stdin was closed.
+    Clean,
+    Missing,
+    NotStarted(String),
+    /// The helper is of this other version.
+    Version(String),
+    Lost {
+        reason: String,
+        /// The last line of its stderr.
+        stderr: Option<String>,
+    },
+}
+
+/// What the helper's task tells the UI thread.
+#[derive(Debug)]
+pub(crate) enum DatabaseDone {
+    Message {
+        generation: u64,
+        message: FromHelper,
+    },
+    Ended {
+        generation: u64,
+        ended: Ended,
+    },
+}
+
+/// The helper and what shows of its work.
+#[derive(Debug)]
+pub(crate) struct Database {
+    groups: Groups,
+    loader: Loader,
+    /// The helper's path, for tests; else the one beside this program.
+    program: Option<PathBuf>,
+    /// Raised by each start.
+    generation: u64,
+    /// The running helper's, of `generation`.
+    commands: Option<Sender<ToHelper>>,
+    /// Tasks not ended yet, replaced ones too.
+    tasks: usize,
+    losses: Vec<Instant>,
+    opening: BTreeMap<SessionId, Guard>,
+    reading: BTreeMap<RunId, (SessionId, Guard)>,
+    runs: BTreeMap<RunId, SessionId>,
+}
+
+impl Database {
+    pub(crate) fn new(groups: Groups) -> Self {
+        Self {
+            groups,
+            loader: Loader::default(),
+            program: None,
+            generation: 0,
+            commands: None,
+            tasks: 0,
+            losses: Vec::new(),
+            opening: BTreeMap::new(),
+            reading: BTreeMap::new(),
+            runs: BTreeMap::new(),
+        }
+    }
+
+    /// Shows what runs in `loader`.
+    pub(crate) fn set_loader(&mut self, loader: Loader) {
+        self.loader = loader;
+    }
+
+    /// Carries out the `Database…` requests; others are ignored.
+    pub(crate) fn request<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        request: Request,
+        home: Option<&OsStr>,
+    ) where
+        T: From<DatabaseDone> + Send + 'static,
+    {
+        let shown = self.loader.of(&request);
+        match request {
+            Request::DatabaseOpen { session, path } => {
+                let path = match paths::typed(&path, home) {
+                    Ok(path) => path,
+                    Err(err) => {
+                        editor.database_message(FromHelper::Failed {
+                            of: Of::Session(session),
+                            error: Error::new(err.to_string()),
+                        });
+                        return;
+                    }
+                };
+                if self.commands.is_none() && !self.start(editor, workers) {
+                    return;
+                }
+                self.opening.extend(shown.map(|guard| (session, guard)));
+                self.send(ToHelper::Open {
+                    session,
+                    target: Target::Sqlite { path },
+                });
+            }
+            Request::DatabaseRun { session, run, sql } => {
+                self.runs.insert(run, session);
+                self.show_run(run, shown);
+                self.send(ToHelper::Execute { session, run, sql });
+            }
+            Request::DatabaseMore { run } => {
+                self.show_run(run, shown);
+                self.send(ToHelper::More { run });
+            }
+            Request::DatabaseCancel { run } => self.send(ToHelper::Cancel { run }),
+            Request::DatabaseCloseRun { run } => {
+                self.forget_run(run);
+                self.send(ToHelper::CloseRun { run });
+            }
+            Request::DatabaseClose { session } => {
+                self.forget_session(session);
+                self.send(ToHelper::CloseSession { session });
+            }
+            Request::DatabaseRestart => {
+                self.forget_all();
+                self.commands = None;
+                self.losses.clear();
+            }
+            _ => {}
+        }
+    }
+
+    fn show_run(&mut self, run: RunId, shown: Option<Guard>) {
+        if let (Some(guard), Some(&session)) = (shown, self.runs.get(&run)) {
+            self.reading.insert(run, (session, guard));
+        }
+    }
+
+    fn forget_run(&mut self, run: RunId) {
+        self.runs.remove(&run);
+        self.reading.remove(&run);
+    }
+
+    fn forget_session(&mut self, session: SessionId) {
+        self.opening.remove(&session);
+        self.runs.retain(|_, of| *of != session);
+        self.reading.retain(|_, (of, _)| *of != session);
+    }
+
+    fn forget_all(&mut self) {
+        self.opening.clear();
+        self.runs.clear();
+        self.reading.clear();
+    }
+
+    /// Sends to the running helper; without one nothing it could answer
+    /// is left.
+    fn send(&self, message: ToHelper) {
+        if let Some(commands) = &self.commands {
+            commands.try_send(message).ok();
+        }
+    }
+
+    /// Starts the helper; false, and a message, when it was lost too
+    /// often.
+    fn start<T>(&mut self, editor: &mut Editor, workers: &Workers<T>) -> bool
+    where
+        T: From<DatabaseDone> + Send + 'static,
+    {
+        if self.losses.len() >= LOSSES {
+            editor.database_ended(STOPPED);
+            return false;
+        }
+        let program = self.program.clone().or_else(|| {
+            let own = std::env::current_exe().ok()?;
+            Some(own.parent()?.join(PROGRAM))
+        });
+        let Some(program) = program else {
+            editor.database_ended(MISSING);
+            return false;
+        };
+        self.generation += 1;
+        let generation = self.generation;
+        let (commands, received) = channel::unbounded();
+        self.commands = Some(commands);
+        self.tasks += 1;
+        let task = Task {
+            program,
+            generation,
+            commands: received,
+            events: workers.spawner(),
+            groups: self.groups.clone(),
+        };
+        workers.spawn(task.run(), move |message| {
+            T::from(DatabaseDone::Ended {
+                generation,
+                ended: Ended::NotStarted(message),
+            })
+        });
+        true
+    }
+
+    /// Takes what the helper's task delivered.
+    pub(crate) fn finished(&mut self, editor: &mut Editor, done: DatabaseDone, now: Instant) {
+        match done {
+            DatabaseDone::Message {
+                generation,
+                message,
+            } => {
+                if self.is_current(generation) {
+                    self.shown_by(&message);
+                    editor.database_message(message);
+                }
+            }
+            DatabaseDone::Ended { generation, ended } => {
+                self.tasks = self.tasks.saturating_sub(1);
+                if self.is_current(generation) {
+                    self.commands = None;
+                    self.forget_all();
+                    self.ended(editor, ended, now);
+                }
+            }
+        }
+    }
+
+    const fn is_current(&self, generation: u64) -> bool {
+        self.commands.is_some() && generation == self.generation
+    }
+
+    /// Ends what showed until `message`.
+    fn shown_by(&mut self, message: &FromHelper) {
+        match message {
+            FromHelper::Opened { session, .. } => drop(self.opening.remove(session)),
+            FromHelper::Failed {
+                of: Of::Session(session),
+                ..
+            }
+            | FromHelper::SessionClosed { session, .. } => self.forget_session(*session),
+            FromHelper::Rows { run, .. } => drop(self.reading.remove(run)),
+            FromHelper::Done { run, .. }
+            | FromHelper::Cancelled { run }
+            | FromHelper::RunClosed { run, .. }
+            | FromHelper::Failed {
+                of: Of::Run(run), ..
+            } => self.forget_run(*run),
+            FromHelper::Hello { .. } | FromHelper::Columns { .. } | FromHelper::Notice { .. } => {}
+        }
+    }
+
+    fn ended(&mut self, editor: &mut Editor, ended: Ended, now: Instant) {
+        match ended {
+            Ended::Clean => {}
+            Ended::Missing => editor.database_ended(MISSING),
+            Ended::NotStarted(why) => {
+                warn!("cannot start {PROGRAM}: {why}");
+                editor.database_ended(&format!("cannot start {PROGRAM}: {why}"));
+            }
+            Ended::Version(theirs) => {
+                let message =
+                    format!("{PROGRAM} is version {theirs}, glyph is {VERSION}; reinstall glyph");
+                warn!("{message}");
+                editor.database_ended(&message);
+            }
+            Ended::Lost { reason, stderr } => {
+                match stderr {
+                    Some(line) => warn!("{PROGRAM} stopped: {reason}: {line}"),
+                    None => warn!("{PROGRAM} stopped: {reason}"),
+                }
+                self.losses
+                    .retain(|&at| now.saturating_duration_since(at) <= LOSS_WINDOW);
+                self.losses.push(now);
+                editor.database_ended(LOST);
+            }
+        }
+    }
+
+    /// Closes the helper's stdin, which ends it.
+    pub(crate) fn shutdown(&mut self) {
+        self.forget_all();
+        self.commands = None;
+    }
+
+    /// Whether a helper's task has not ended.
+    pub(crate) const fn running(&self) -> bool {
+        self.tasks > 0
+    }
+}
+
+/// One helper process and the pipes to it.
+struct Task<T> {
+    program: PathBuf,
+    generation: u64,
+    commands: Receiver<ToHelper>,
+    events: Spawner<T>,
+    groups: Groups,
+}
+
+enum Step {
+    Frame(Option<Result<Vec<u8>, String>>),
+    Command(Option<ToHelper>),
+}
+
+/// How the talk with the helper ended.
+enum Talked {
+    /// The commands ended.
+    Closed,
+    /// Its output ended.
+    Over,
+    Version(String),
+}
+
+impl<T: From<DatabaseDone> + Send + 'static> Task<T> {
+    async fn run(self) -> T {
+        let ended = self.serve().await;
+        T::from(DatabaseDone::Ended {
+            generation: self.generation,
+            ended,
+        })
+    }
+
+    async fn serve(&self) -> Ended {
+        let mut command = std::process::Command::new(&self.program);
+        command.process_group(0);
+        let mut command = smol::process::Command::from(command);
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ended::Missing,
+            Err(err) => return Ended::NotStarted(err.to_string()),
+        };
+        let pid = i32::try_from(child.id()).unwrap_or(i32::MAX);
+        self.groups.add(pid);
+        let (Some(stdin), Some(stdout), Some(stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            kill(pid);
+            self.groups.remove(pid);
+            return Ended::NotStarted("no pipes to it".to_owned());
+        };
+        let last = Mutex::new(None);
+        let mut errors = BufReader::new(stderr).split(b'\n');
+        let (frames, received) = channel::unbounded();
+        let talked = {
+            let io = async {
+                future::zip(read_frames(stdout, frames), read_errors(&mut errors, &last)).await;
+                future::pending().await
+            };
+            self.talk(stdin, received).or(io).await
+        };
+        let exit = async { Some(child.status().await) };
+        let status = exit.or(after(EXIT_WAIT)).await;
+        kill(pid);
+        self.groups.remove(pid);
+        let status = match status {
+            Some(Ok(status)) => status.to_string(),
+            Some(Err(err)) => err.to_string(),
+            None => "did not exit".to_owned(),
+        };
+        let reason = match talked {
+            Ok(Talked::Closed) => return Ended::Clean,
+            Ok(Talked::Version(theirs)) => return Ended::Version(theirs),
+            Ok(Talked::Over) => status,
+            Err(err) => format!("{err}; {status}"),
+        };
+        read_errors(&mut errors, &last)
+            .or(async {
+                smol::Timer::after(STDERR_WAIT).await;
+            })
+            .await;
+        Ended::Lost {
+            reason,
+            stderr: last.into_inner().unwrap_or_else(PoisonError::into_inner),
+        }
+    }
+
+    /// Glyph's side until the commands or the helper's output end; the
+    /// helper's stdin is closed with it.
+    async fn talk(
+        &self,
+        mut stdin: smol::process::ChildStdin,
+        frames: Receiver<Result<Vec<u8>, String>>,
+    ) -> Result<Talked, String> {
+        let hello = ToHelper::Hello {
+            version: VERSION.to_owned(),
+        };
+        write(&mut stdin, &encode(&hello).map_err(|err| err.to_string())?).await?;
+        let answer = async { Some(frames.recv().await) };
+        let first = match answer.or(after(HELLO_WAIT)).await {
+            Some(Ok(frame)) => decode(&frame?).map_err(|err| err.to_string())?,
+            Some(Err(_)) => return Ok(Talked::Over),
+            None => return Err("did not say its version".to_owned()),
+        };
+        match first {
+            FromHelper::Hello { version } if version == VERSION => {}
+            FromHelper::Hello { version } => return Ok(Talked::Version(version)),
+            _ => return Err("did not say its version".to_owned()),
+        }
+        loop {
+            let frame = async { Step::Frame(frames.recv().await.ok()) };
+            let command = async { Step::Command(self.commands.recv().await.ok()) };
+            match frame.or(command).await {
+                Step::Frame(None) => return Ok(Talked::Over),
+                Step::Frame(Some(frame)) => {
+                    let message = decode(&frame?).map_err(|err| err.to_string())?;
+                    self.deliver(message);
+                }
+                Step::Command(None) => return Ok(Talked::Closed),
+                Step::Command(Some(command)) => match encode(&command) {
+                    Ok(frame) => write(&mut stdin, &frame).await?,
+                    Err(_) => {
+                        if let ToHelper::Execute { run, .. } = command {
+                            self.deliver(FromHelper::Failed {
+                                of: Of::Run(run),
+                                error: Error::new("the statement is too large"),
+                            });
+                        }
+                    }
+                },
+            }
+        }
+    }
+
+    fn deliver(&self, message: FromHelper) {
+        self.events.deliver(T::from(DatabaseDone::Message {
+            generation: self.generation,
+            message,
+        }));
+    }
+}
+
+async fn after<R>(wait: Duration) -> Option<R> {
+    smol::Timer::after(wait).await;
+    None
+}
+
+async fn write(stdin: &mut smol::process::ChildStdin, frame: &[u8]) -> Result<(), String> {
+    let written = async {
+        stdin.write_all(frame).await?;
+        stdin.flush().await
+    };
+    written
+        .await
+        .map_err(|err| format!("cannot write to it: {err}"))
+}
+
+async fn read_frames(
+    mut stdout: smol::process::ChildStdout,
+    frames: Sender<Result<Vec<u8>, String>>,
+) {
+    let mut cutter = Framer::new();
+    let mut buffer = vec![0; READ_CHUNK];
+    while let Ok(n @ 1..) = stdout.read(&mut buffer).await {
+        cutter.feed(&buffer[..n]);
+        loop {
+            match cutter.next_frame() {
+                Ok(Some(frame)) => {
+                    if frames.send(Ok(frame)).await.is_err() {
+                        return;
+                    }
+                }
+                Ok(None) => break,
+                Err(err) => {
+                    frames.send(Err(err.to_string())).await.ok();
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// The helper's stderr lines into the log, the last one kept.
+async fn read_errors(
+    errors: &mut smol::io::Split<BufReader<smol::process::ChildStderr>>,
+    last: &Mutex<Option<String>>,
+) {
+    while let Some(Ok(line)) = smol::stream::StreamExt::next(errors).await {
+        let line = &line[..line.len().min(STDERR_LINE)];
+        let line = String::from_utf8_lossy(line).trim_end().to_owned();
+        debug!(target: "glyph::database", "{PROGRAM}: {line}");
+        *last.lock().unwrap_or_else(PoisonError::into_inner) = Some(line);
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,265 @@
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{self, Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use glyph_db_protocol::{
+    Cell, Column, Error, Framer, FromHelper, Of, RunId, SessionId, Sql, Target, ToHelper, decode,
+    encode,
+};
+use rusqlite::Connection;
+
+pub(crate) const LIMIT: Duration = Duration::from_secs(20);
+/// How long nothing is waited for.
+pub(crate) const QUIET: Duration = Duration::from_millis(200);
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const SESSION: SessionId = SessionId(1);
+
+pub(crate) struct TestDir(PathBuf);
+
+impl TestDir {
+    pub(crate) fn new() -> Self {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "glyph-db-test-{}-{}",
+            process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("{err}"));
+        Self(dir)
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// A database file made by `sql`.
+    pub(crate) fn database(&self, name: &str, sql: &str) -> PathBuf {
+        let path = self.0.join(name);
+        Connection::open(&path)
+            .and_then(|connection| connection.execute_batch(sql))
+            .unwrap_or_else(|err| panic!("{err}"));
+        path
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+pub(crate) struct Helper {
+    pub(crate) child: Child,
+    pub(crate) stdin: Option<ChildStdin>,
+    messages: Receiver<FromHelper>,
+    runs: u64,
+}
+
+impl Helper {
+    /// A helper that has had nothing said to it.
+    pub(crate) fn silent() -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_glyph-db"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|err| panic!("{err}"));
+        let stdin = child.stdin.take();
+        let mut stdout = child.stdout.take().unwrap_or_else(|| panic!("no stdout"));
+        let (sender, messages) = channel();
+        thread::spawn(move || {
+            let mut framer = Framer::new();
+            let mut buffer = vec![0; 64 * 1024];
+            while let Ok(n @ 1..) = stdout.read(&mut buffer) {
+                framer.feed(&buffer[..n]);
+                while let Some(payload) = framer.next_frame().unwrap_or_else(|err| panic!("{err}"))
+                {
+                    let message = decode(&payload).unwrap_or_else(|err| panic!("{err}"));
+                    if sender.send(message).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        Self {
+            child,
+            stdin,
+            messages,
+            runs: 0,
+        }
+    }
+
+    pub(crate) fn new() -> Self {
+        let mut helper = Self::silent();
+        helper.send(&ToHelper::Hello {
+            version: VERSION.to_owned(),
+        });
+        assert_eq!(
+            helper.next(),
+            FromHelper::Hello {
+                version: VERSION.to_owned()
+            }
+        );
+        helper
+    }
+
+    /// A helper with `path` open as `SESSION`.
+    pub(crate) fn on(path: &Path) -> Self {
+        let mut helper = Self::new();
+        helper.open(SESSION, path);
+        match helper.next() {
+            FromHelper::Opened { session, server } => {
+                assert_eq!(session, SESSION);
+                assert!(server.starts_with("SQLite 3."), "{server}");
+            }
+            other => panic!("{other:?}"),
+        }
+        helper
+    }
+
+    pub(crate) fn write(&mut self, bytes: &[u8]) {
+        self.stdin
+            .as_mut()
+            .unwrap_or_else(|| panic!("stdin is closed"))
+            .write_all(bytes)
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    pub(crate) fn send(&mut self, message: &ToHelper) {
+        let frame = encode(message).unwrap_or_else(|err| panic!("{err}"));
+        self.write(&frame);
+    }
+
+    pub(crate) fn open(&mut self, session: SessionId, path: &Path) {
+        self.send(&ToHelper::Open {
+            session,
+            target: Target::Sqlite {
+                path: path.to_path_buf(),
+            },
+        });
+    }
+
+    pub(crate) fn execute_in(&mut self, session: SessionId, sql: &str) -> RunId {
+        self.runs += 1;
+        let run = RunId(self.runs);
+        self.send(&ToHelper::Execute {
+            session,
+            run,
+            sql: Sql(sql.to_owned()),
+        });
+        run
+    }
+
+    pub(crate) fn execute(&mut self, sql: &str) -> RunId {
+        self.execute_in(SESSION, sql)
+    }
+
+    pub(crate) fn next(&mut self) -> FromHelper {
+        self.messages
+            .recv_timeout(LIMIT)
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    pub(crate) fn quiet(&mut self) {
+        match self.messages.recv_timeout(QUIET) {
+            Err(RecvTimeoutError::Timeout) => {}
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub(crate) fn columns(&mut self, run: RunId) -> Vec<Column> {
+        match self.next() {
+            FromHelper::Columns { run: of, columns } => {
+                assert_eq!(of, run);
+                columns
+            }
+            FromHelper::Failed { error, .. } => panic!("{}", error.message),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub(crate) fn rows(&mut self, run: RunId) -> (Vec<Vec<Cell>>, bool) {
+        match self.next() {
+            FromHelper::Rows {
+                run: of,
+                rows,
+                more,
+            } => {
+                assert_eq!(of, run);
+                (rows, more)
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub(crate) fn done(&mut self, run: RunId) -> Option<u64> {
+        match self.next() {
+            FromHelper::Done {
+                run: of, affected, ..
+            } => {
+                assert_eq!(of, run);
+                affected
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub(crate) fn failed(&mut self, of: Of) -> Error {
+        match self.next() {
+            FromHelper::Failed { of: what, error } => {
+                assert_eq!(what, of);
+                error
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The columns and the rows of a statement with one page.
+    pub(crate) fn select(&mut self, sql: &str) -> (Vec<Column>, Vec<Vec<Cell>>) {
+        let run = self.execute(sql);
+        let columns = self.columns(run);
+        let (rows, more) = self.rows(run);
+        assert!(!more);
+        assert_eq!(self.done(run), None);
+        (columns, rows)
+    }
+
+    /// Whether the process ends in time, and its exit code.
+    pub(crate) fn exit(&mut self) -> Option<i32> {
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap_or_else(|err| panic!("{err}")) {
+                return status.code();
+            }
+            assert!(Instant::now() < deadline, "the helper still runs");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    pub(crate) fn stderr(&mut self) -> String {
+        let mut text = String::new();
+        if let Some(mut stderr) = self.child.stderr.take() {
+            stderr.read_to_string(&mut text).ok();
+        }
+        text
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        self.child.kill().ok();
+        self.child.wait().ok();
+    }
+}
+
+pub(crate) fn text(value: &str) -> Cell {
+    Cell::Text {
+        text: value.to_owned(),
+        full: None,
+    }
+}

@@ -309,6 +309,7 @@ pub struct Editor {
     pub(crate) git_status: crate::git_status::StatusState,
     pub(crate) git_commit: crate::git_commit::CommitState,
     pub(crate) git_sync: crate::git_sync::SyncState,
+    pub(crate) database: crate::database::DatabaseState,
     pub(crate) git_branch: crate::git_branch::BranchState,
     pub(crate) git_conflict: crate::git_conflict::ConflictState,
     pub(crate) project_head: crate::dashboard::ProjectHead,
@@ -407,6 +408,7 @@ impl Editor {
             git_status: crate::git_status::StatusState::default(),
             git_commit: crate::git_commit::CommitState::default(),
             git_sync: crate::git_sync::SyncState::default(),
+            database: crate::database::DatabaseState::default(),
             git_branch: crate::git_branch::BranchState::default(),
             git_conflict: crate::git_conflict::ConflictState::default(),
             project_head: crate::dashboard::ProjectHead::default(),
@@ -786,6 +788,7 @@ impl Editor {
         self.detach(id);
         self.forget_git(id);
         self.git_log_closed(id);
+        self.database_result_closed(id);
         self.forget_folds(id);
         let Some(doc) = self.documents.remove(&id) else {
             return;
@@ -2608,7 +2611,9 @@ impl Editor {
             | PromptKind::SurroundTag(_)
             | PromptKind::Rename
             | PromptKind::Branch
-            | PromptKind::SshTarget => self.line_key(press, now),
+            | PromptKind::SshTarget
+            | PromptKind::DatabaseFile
+            | PromptKind::Statement(_) => self.line_key(press, now),
             PromptKind::Quit { save } => self.quit_key(press, *save),
             PromptKind::Recover => {
                 self.recover_key(press);
@@ -3112,7 +3117,9 @@ impl Editor {
 
     /// `None` when `key` is not a prompt key.
     fn prompt_key(&mut self, key: Key, now: Instant) -> Option<Result<(), EditorError>> {
-        let ssh_history = self.ssh_prompt_history();
+        let own_history = self
+            .ssh_prompt_history()
+            .or_else(|| self.database_prompt_history());
         let Self {
             window:
                 WindowState {
@@ -3129,59 +3136,27 @@ impl Editor {
         else {
             return None;
         };
-        let search = match *prompt.kind() {
-            PromptKind::Search(kind) => Some(kind),
-            PromptKind::Command
-            | PromptKind::Quit { .. }
-            | PromptKind::Recover
-            | PromptKind::FileQuestion
-            | PromptKind::GitAbort
-            | PromptKind::SurroundTag(_)
-            | PromptKind::Rename
-            | PromptKind::Branch
-            | PromptKind::SshTarget
-            | PromptKind::Answer
-            | PromptKind::Secret => None,
-        };
-        let tag = match *prompt.kind() {
-            PromptKind::SurroundTag(action) => Some(action),
-            _ => None,
-        };
-        let rename = *prompt.kind() == PromptKind::Rename;
-        let branch = *prompt.kind() == PromptKind::Branch;
-        let ssh = ssh_history.is_some();
-        let history: &VecDeque<String> = match &ssh_history {
-            Some(targets) => targets,
-            None if search.is_some() => search_history,
+        let kind = prompt.kind().clone();
+        let search = matches!(kind, PromptKind::Search(_));
+        let ssh = kind == PromptKind::SshTarget;
+        let database_file = kind == PromptKind::DatabaseFile;
+        let statement = matches!(kind, PromptKind::Statement(_));
+        let history: &VecDeque<String> = match &own_history {
+            Some(own) => own,
+            None if search => search_history,
             None => history,
         };
+        let unlisted = matches!(
+            kind,
+            PromptKind::SurroundTag(_) | PromptKind::Rename | PromptKind::Branch
+        );
         let ctrl = key.mods == Modifiers::CTRL;
         let plain = key.mods.is_empty();
         match key.code {
             KeyCode::Enter if plain => {
                 let line = prompt.input().to_owned();
                 self.window.prompt = None;
-                if rename {
-                    self.accept_rename(&line);
-                    return Some(Ok(()));
-                }
-                if branch {
-                    self.accept_branch_name(&line);
-                    return Some(Ok(()));
-                }
-                if ssh {
-                    self.accept_ssh_target(&line);
-                    return Some(Ok(()));
-                }
-                if let Some(action) = tag {
-                    return Some(self.accept_tag(action, &line, now));
-                }
-                if let Some(kind) = search {
-                    prompt::remember(&mut self.search_history, &line);
-                    return Some(self.accept_search(kind, &line, now));
-                }
-                prompt::remember(&mut self.history, &line);
-                return Some(self.run_typed(&line, now));
+                return Some(self.accept_line(&kind, &line, now));
             }
             KeyCode::Esc if plain => self.window.prompt = None,
             KeyCode::Char('c') if ctrl => self.window.prompt = None,
@@ -3196,13 +3171,16 @@ impl Editor {
             KeyCode::Char('e') if ctrl => prompt.end(),
             KeyCode::Char('u') if ctrl => prompt.clear_to_start(),
             KeyCode::Char('w') if ctrl => prompt.delete_word_back(),
-            KeyCode::Up | KeyCode::Down | KeyCode::Tab if tag.is_some() || rename || branch => {}
+            KeyCode::Up | KeyCode::Down | KeyCode::Tab if unlisted => {}
             KeyCode::Up if plain => prompt.browse(history, true),
             KeyCode::Down if plain => prompt.browse(history, false),
             KeyCode::Tab if ssh && (plain || key.mods == Modifiers::SHIFT) => {
                 self.complete_ssh_host(!plain);
             }
-            KeyCode::Tab if search.is_some() || ssh => {}
+            KeyCode::Tab if database_file && (plain || key.mods == Modifiers::SHIFT) => {
+                self.complete_database_file(!plain);
+            }
+            KeyCode::Tab if search || ssh || database_file || statement => {}
             KeyCode::Tab if plain || key.mods == Modifiers::SHIFT => {
                 complete_prompt(prompt, registry, experiments, theme_names, !plain);
             }
@@ -3212,6 +3190,38 @@ impl Editor {
             self.end_preview();
         }
         Some(Ok(()))
+    }
+
+    /// `ret` on `line` in a prompt of `kind`, closed already.
+    fn accept_line(
+        &mut self,
+        kind: &PromptKind,
+        line: &str,
+        now: Instant,
+    ) -> Result<(), EditorError> {
+        match kind {
+            PromptKind::Rename => self.accept_rename(line),
+            PromptKind::Branch => self.accept_branch_name(line),
+            PromptKind::SshTarget => self.accept_ssh_target(line),
+            PromptKind::DatabaseFile => self.accept_database_file(line),
+            PromptKind::Statement(session) => self.accept_statement(*session, line),
+            PromptKind::SurroundTag(action) => return self.accept_tag(*action, line, now),
+            PromptKind::Search(kind) => {
+                prompt::remember(&mut self.search_history, line);
+                return self.accept_search(*kind, line, now);
+            }
+            PromptKind::Command
+            | PromptKind::Quit { .. }
+            | PromptKind::Recover
+            | PromptKind::FileQuestion
+            | PromptKind::GitAbort
+            | PromptKind::Answer
+            | PromptKind::Secret => {
+                prompt::remember(&mut self.history, line);
+                return self.run_typed(line, now);
+            }
+        }
+        Ok(())
     }
 
     /// The tag prompt's line: the surround edit made with it, as a
@@ -3406,6 +3416,8 @@ impl Editor {
                     | PromptKind::Rename
                     | PromptKind::Branch
                     | PromptKind::SshTarget
+                    | PromptKind::DatabaseFile
+                    | PromptKind::Statement(_)
                     | PromptKind::Answer
                     | PromptKind::Secret
             );

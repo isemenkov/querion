@@ -5,6 +5,7 @@ mod blink;
 mod clipboard;
 mod config_files;
 mod config_watch;
+mod database;
 mod disk;
 mod file;
 mod file_op;

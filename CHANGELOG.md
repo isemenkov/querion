@@ -4,6 +4,21 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.42] - 2026-11-25 (untagged)
+
+### Added
+
+- SQLite files, read-only: `space q f` (`database_open`) opens one,
+  `tab` completing the path, `space q i` (`database_statement`) runs a
+  statement, its rows shown as tab-separated text; `space q n`
+  (`database_more`) reads the next page, `space q x`
+  (`database_cancel`) cancels, `space q d` (`database_disconnect`)
+  closes the file.
+- The drivers run in a helper program, `glyph-db`, installed beside
+  `glyph` and started on the first use. Its loss closes the connections
+  with one message and touches no document; `space q X`
+  (`database_restart`) stops it.
+
 ## [0.11.41] - 2026-11-25 (untagged)
 
 ### Added

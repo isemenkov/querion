@@ -1,6 +1,8 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use glyph_db_protocol::SessionId;
+
 use crate::line::{self, LineInput};
 
 /// Accepted lines kept for `up` / `down`, apart for `:` lines and
@@ -82,6 +84,11 @@ pub enum PromptKind {
     Branch,
     /// The `ssh://` target `ssh_connect` starts a Glyph on.
     SshTarget,
+    /// The database file `database_open` opens.
+    DatabaseFile,
+    /// The statement `database_statement` runs in this connection; kept
+    /// in memory only.
+    Statement(SessionId),
     /// An answer git or ssh asks for during a push, pull or fetch: a
     /// username or a host-key `yes/no`.
     Answer,
@@ -108,6 +115,8 @@ impl PromptKind {
             | Self::Rename
             | Self::Branch
             | Self::SshTarget
+            | Self::DatabaseFile
+            | Self::Statement(_)
             | Self::Answer
             | Self::Secret => true,
             Self::Quit { .. } | Self::Recover | Self::FileQuestion | Self::GitAbort => false,
@@ -318,6 +327,27 @@ impl Prompt {
         names: impl Iterator<Item = &'a str>,
         back: bool,
     ) {
+        let typed = self.line.text().get(at..).unwrap_or_default();
+        if self.completion.is_none() && typed.contains([' ', '!']) {
+            self.browse = None;
+            return;
+        }
+        self.complete_path(at, names, back);
+    }
+
+    /// The only match was completed in whole: `tab` starts anew after it.
+    pub(crate) fn finish_single_completion(&mut self) {
+        self.completion
+            .take_if(|completion| completion.matches.len() == 1);
+    }
+
+    /// As `complete_after`, for input that may have spaces and `!`.
+    pub(crate) fn complete_path<'a>(
+        &mut self,
+        at: usize,
+        names: impl Iterator<Item = &'a str>,
+        back: bool,
+    ) {
         self.browse = None;
         if let Some(completion) = &mut self.completion {
             let len = completion.matches.len();
@@ -335,9 +365,6 @@ impl Prompt {
         let Some((head, typed)) = self.line.text().split_at_checked(at) else {
             return;
         };
-        if typed.contains([' ', '!']) {
-            return;
-        }
         let (head, typed) = (head.to_owned(), typed.to_owned());
         let mut matches: Vec<String> = names
             .filter(|name| name.starts_with(&typed))

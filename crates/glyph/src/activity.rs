@@ -361,6 +361,9 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         Request::SshReconnect => {
             Shown::Label(format!("connecting to {}", host.unwrap_or_default()))
         }
+        Request::DatabaseOpen { path, .. } => Shown::Label(opening(path, None)),
+        Request::DatabaseRun { .. } => label("running the statement"),
+        Request::DatabaseMore { .. } => label("reading rows"),
         Request::OpenProject { .. } => Shown::Project,
         Request::Format { document, .. } => Shown::Formatting(*document),
         Request::Paste { .. }
@@ -406,6 +409,10 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         | Request::OpenLog
         | Request::ProfileReport
         | Request::SshHosts { .. }
+        | Request::DatabaseCancel { .. }
+        | Request::DatabaseCloseRun { .. }
+        | Request::DatabaseClose { .. }
+        | Request::DatabaseRestart
         | Request::SetSelection { .. }
         | Request::CopyLocation { .. }
         | Request::OpenUrl { .. }

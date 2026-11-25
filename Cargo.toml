@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.11.41"
+version = "0.11.42"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -14,6 +14,7 @@ publish = false
 glyph-core = { path = "crates/glyph-core" }
 glyph-editor = { path = "crates/glyph-editor" }
 glyph-config = { path = "crates/glyph-config" }
+glyph-db-protocol = { path = "crates/glyph-db-protocol" }
 glyph-syntax = { path = "crates/glyph-syntax" }
 glyph-git = { path = "crates/glyph-git" }
 glyph-lsp = { path = "crates/glyph-lsp" }
@@ -40,6 +41,7 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 regex-cursor = { version = "0.1.5", default-features = false, features = ["perf-inline", "ropey"] }
 regex-syntax = "0.8.11"
 ropey = { version = "1.6.1", default-features = false, features = ["simd", "cr_lines"] }
+rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "column_decltype", "column_metadata", "limits"] }
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process", "fs", "net"] }
 serde = { version = "1.0.229", features = ["derive"] }
 semver = "1.0.28"

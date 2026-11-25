@@ -258,6 +258,15 @@ impl Document {
         self.generated.is_some()
     }
 
+    /// Adds `text` to the end of a generated document.
+    pub(crate) fn append_generated(&mut self, text: &str) {
+        self.rope.insert(self.rope.len_chars(), text);
+        self.line_spans.get_mut().clear();
+        self.history = History::new(self.rope.len_chars());
+        self.saved = Some(self.history.current());
+        self.version += 1;
+    }
+
     /// Set on open from the size then; editing does not change it.
     #[must_use]
     pub const fn whole_file_features(&self) -> bool {

@@ -582,17 +582,12 @@ impl Editor {
         } else if !joined.is_empty()
             && let Some(doc) = self.documents.get_mut(&document)
         {
-            let end = doc.rope.len_chars();
-            let joined = if end == 0 {
+            let joined = if doc.rope.len_chars() == 0 {
                 joined
             } else {
                 format!("\n{joined}")
             };
-            doc.rope.insert(end, &joined);
-            doc.line_spans.get_mut().clear();
-            doc.history = glyph_core::History::new(doc.rope.len_chars());
-            doc.saved = Some(doc.history.current());
-            doc.version += 1;
+            doc.append_generated(&joined);
         }
         if let Some(loading) = first {
             self.keep_log_cursors(document, &loading.keep);

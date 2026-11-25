@@ -213,7 +213,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [177](plans/changes/177-recent-remote-projects.md) | Recent remote projects in the project picker and on the dashboard, opened as a new Glyph on their target; `tab` completes ssh hosts from `~/.ssh/config` in `exp_ssh_connect` (experiment) | done | 0.11.35 (untagged) |
 | [178](plans/changes/178-git-status-position.md) | `git_status` opens on the row it was closed on, at the same place in the list, per repository root while Glyph runs | done | 0.11.36 (untagged) |
 | [179](plans/changes/179-prompt-paste.md) | Paste into the minibuffer: `C-v` / `C-V` the system clipboard, `C-r` then a register name, as one line, in every text prompt | done | 0.11.37 (untagged) |
-| [180](plans/changes/180-database-helper.md) | Database helper `glyph-db`, its protocol and process handling, SQLite read-only (S51) | planned | next patch (untagged) |
+| [180](plans/changes/180-database-helper.md) | Database helper `glyph-db`, its protocol and process handling, SQLite read-only (S51) | done | 0.11.42 (untagged) |
 | [181](plans/changes/181-database-credentials.md) | Database credentials: `~/.pgpass`, `~/.my.cnf`, optional keyring, minibuffer prompt (S52) | planned | next patch (untagged) |
 | [182](plans/changes/182-database-postgres.md) | Connections in `databases.toml`, TLS, read-only, PostgreSQL, SQL lexer `glyph-sql` (S53a) | planned | next patch (untagged) |
 | [183](plans/changes/183-database-mysql.md) | MySQL and MariaDB (S53b) | planned | next patch (untagged) |

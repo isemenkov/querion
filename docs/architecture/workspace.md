@@ -20,10 +20,12 @@ toolchain the workspace is built and checked with. Cargo's
 | `glyph-syntax` | Tree-sitter parsing, highlights, structural text objects | yes |
 | `glyph-lsp` | Sans-io JSON-RPC / LSP client state machine | yes |
 | `glyph-remote` | `ssh://` targets, SFTP v3 packets, framing, attrs and status codes, and the hosts of an `ssh_config`, without I/O ([remote.md](remote.md)) | yes |
+| `glyph-db-protocol` | Messages between Glyph and its database helper, their framing and limits ([database.md](database.md)) | yes |
 | `glyph-git` | `git` command lines and the parsing of their output ([git.md](git.md)); runs nothing | yes |
 | `glyph-render` | `wgpu` surface, scene and renderer (quad, image, shape and text pipelines), `cosmic-text` shaping and line cache, glyph atlas, bundled font | no |
 | `glyph-ui` | Compositor and components (pane, status bar, picker, popup) | no |
 | `glyph` | Binary: `winit` event loop, worker pool, wiring | no |
+| `glyph-db` | Binary: the database helper, with the drivers ([database.md](database.md)) | no |
 | `glyph-bench` | Benchmarks of `glyph-core`, rendering, typing, `glyph-syntax` and the commit graph layout on large inputs (`make bench`); bench targets only, no library | no |
 
 Pure crates do no I/O, spawn no threads and never depend on
@@ -33,15 +35,17 @@ and mutation-tested.
 Dependencies point downward:
 
 ```
-glyph         → glyph-ui, glyph-editor, glyph-core, glyph-lsp, glyph-git, glyph-remote, glyph-config, glyph-syntax, glyph-render
+glyph         → glyph-ui, glyph-editor, glyph-core, glyph-lsp, glyph-git, glyph-remote, glyph-db-protocol, glyph-config, glyph-syntax, glyph-render
+glyph-db      → glyph-db-protocol
 glyph-ui      → glyph-render, glyph-editor, glyph-core, glyph-config
-glyph-editor  → glyph-core, glyph-syntax, glyph-config, glyph-git, glyph-remote
+glyph-editor  → glyph-core, glyph-syntax, glyph-config, glyph-git, glyph-remote, glyph-db-protocol
 glyph-syntax  → glyph-core
 glyph-core    → (none)
 glyph-config  → (none)
 glyph-lsp     → (none)
 glyph-git     → (none)
 glyph-remote  → (none)
+glyph-db-protocol → (none)
 glyph-bench   → glyph-core, glyph-editor, glyph-config, glyph-render, glyph-ui, glyph-syntax, glyph-git (dev)
 glyph-render  → (none)
 ```
@@ -86,6 +90,7 @@ registry and reports unknown ones with that file and line.
 | `unicode-script` | 0.5.9 | `glyph-render` | The `Script` type in `cosmic-text`'s `Fallback` trait, which `cosmic-text` does not re-export; `IconFallback` needs it to pass the platform's script lists through ([render.md](render.md#fonts)). Already in the tree through `cosmic-text` at the same version, so it adds no package (change [075](../plans/changes/075-nerd-font-icons.md)) |
 | `divan` | 0.1.21 (dev), no default features | `glyph-bench` | Benchmarks with an argument per input, throughput counters and allocation counts (`AllocProfiler`); `criterion` is heavier and counts no allocations. No default features drops `clap`'s help and wrap code |
 | `proptest` | 1.12.0 (dev) | `glyph-core`, `glyph-editor`, `glyph-config`, `glyph-syntax`, `glyph-git`, `glyph-ui` (change [138](../plans/changes/138-inline-virtual-text.md): the inlay map round trip) | Property tests against a `String` model with shrinking; std has no generator |
+| `rusqlite` | 0.43.0, no default features, `bundled` + `column_decltype` + `column_metadata` + `limits` | `glyph-db` | SQLite (change [180](../plans/changes/180-database-helper.md)): bundled, so one SQLite version everywhere and no system library; cost: its C build, in the helper only. `column_*` for types and origins, `limits` to refuse `VACUUM INTO` ([database.md](database.md#sqlite)) |
 | `smol` | 2.0.2 | `glyph` | Executor and channel for the worker pool ([concurrency.md](concurrency.md)); std has no executor or async channel. Language server processes run through `smol::process` (`async-process`) since change 034. One crate for both: `smol::channel` instead of a separate `crossbeam-channel`. Pulls `async-executor`, `async-channel`, `async-io` (+ `polling`), `async-task`, `blocking`, `futures-lite`, `event-listener`, `async-fs`, `async-net`, `async-process`, `async-signal`, `piper`, `parking`; no new duplicate versions. `blocking`'s pool is not used for blocking jobs (idle wakeups, see concurrency.md) |
 | `serde` | 1.0.229, feature `derive` | `glyph-config`, `glyph-lsp`, `glyph-editor`, `glyph` | Maps `config.toml` onto structs with `deny_unknown_fields` ([config.md](config.md)); std has no derive. `glyph-editor` derives it on the saved session types only, never on `Editor` internals ([files.md](files.md#sessions), change [045](../plans/changes/045-sessions.md)) |
 | `winit` | 0.30.13, no default features, `wayland` + `wayland-dlopen` + `rwh_06` | `glyph` | Window and input on Wayland ([render.md](render.md#stack)); std cannot open windows. 0.31 is still beta. `wayland-dlopen` loads `libwayland-client` at run time as `winit` does by default; `rwh_06` is the handle version `wgpu` 30 takes. No `x11`, no client-side decorations (Locus draws borders). Pulls `smithay-client-toolkit`, `wayland-client`, `calloop`, `xkbcommon-dl`, `rustix` 0.38 next to `rustix` 1 (a `cargo deny` duplicate warning) |
@@ -155,14 +160,15 @@ left.
 
 Change [119](../plans/changes/119-install.md). One layout, written by
 the internal `make install-files` under `$(DESTDIR)$(PREFIX)`:
-`bin/glyph`, `share/applications/glyph.desktop`, the icon in the
+`bin/glyph`, `bin/glyph-db`, `share/applications/glyph.desktop`, the icon in the
 `hicolor` theme (`scalable/apps/glyph.svg`, `<N>x<N>/apps/glyph.png`
 for 16 to 512), `share/doc/glyph/README.md` and the licenses
 (`LICENSE`, the bundled font's `OFL.txt`) in `LICENSEDIR`
 (`share/licenses/glyph`, the package passes its own name).
 
-- `make release` builds `cargo build --release --locked -p glyph` in
-  the dev container and copies it to `target/install/glyph`. The dev
+- `make release` builds `cargo build --release --locked -p glyph -p
+  glyph-db` in the dev container and copies both to `target/install/`.
+  `DB_BIN` is the `glyph-db` beside `BIN`. The dev
   image's glibc (Debian trixie, 2.41) is older than Arch's, so the
   binary runs on the host.
 - `make install` = `release` + the layout under `LOCAL`
@@ -171,8 +177,8 @@ for 16 to 512), `share/doc/glyph/README.md` and the licenses
   a cache). `sudo make install-system` copies only, to `PREFIX`
   (`/usr/local`), and fails naming `make release` when the binary is
   missing: docker under sudo would build as root.
-- The binary is written as `bin/.glyph.new` and renamed over
-  `bin/glyph`: copying onto a running executable fails with `ETXTBSY`,
+- A binary is written as `bin/.glyph.new` (`.glyph-db.new`) and
+  renamed over the old one: copying onto a running executable fails with `ETXTBSY`,
   and running windows keep the old inode.
 - `make uninstall` and `make uninstall-system` remove the layout's
   files and Glyph's own `doc` and `licenses` directories; shared
@@ -203,7 +209,7 @@ for 16 to 512), `share/doc/glyph/README.md` and the licenses
   builds the committed `HEAD` through `git+file:///workspace`, runs
   namcap, installs the package, validates the installed desktop entry
   and checks that `glyph --bogus` exits 2 with the usage line (no
-  display in the container). Output in `target/pkg/`.
+  display in the container) and that `glyph-db` ends with its stdin. Output in `target/pkg/`.
 
 ## Dependency check
 

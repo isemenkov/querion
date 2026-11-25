@@ -1,0 +1,408 @@
+use std::ffi::OsString;
+use std::fmt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// Rows a page holds at most.
+pub const PAGE_ROWS: usize = 200;
+/// The weight a page is sent at, however few rows it holds.
+pub const PAGE_WEIGHT: usize = 1024 * 1024;
+/// The weight a row is kept under by cutting its longest cells.
+pub const ROW_WEIGHT: usize = 4 * 1024 * 1024;
+/// Bytes of text a cell holds at most.
+pub const TEXT_LIMIT: usize = 64 * 1024;
+/// Bytes of a binary value a cell holds at most.
+pub const BYTES_LIMIT: usize = 4 * 1024;
+/// Bytes a column's, table's or schema's name has at most.
+pub const NAME_LIMIT: usize = 1024;
+/// Bytes a type's name has at most.
+pub const TYPE_LIMIT: usize = 256;
+/// Bytes each text of an error has at most.
+pub const ERROR_LIMIT: usize = 64 * 1024;
+
+/// What a cell weighs besides its value: about its JSON around it.
+const CELL_WEIGHT: usize = 40;
+
+/// A connection to a database, numbered by Glyph and never reused.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct SessionId(pub u64);
+
+/// A statement run in a session, numbered by Glyph and never reused.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct RunId(pub u64);
+
+/// The text of a statement; its `Debug` says its length only, so no log
+/// shows it.
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Sql(pub String);
+
+impl fmt::Debug for Sql {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Sql({} bytes)", self.0.len())
+    }
+}
+
+/// What a session connects to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Target {
+    Sqlite {
+        #[serde(with = "path_bytes")]
+        path: PathBuf,
+    },
+}
+
+/// Paths as bytes, since JSON has no form for one that is not UTF-8.
+mod path_bytes {
+    use super::{OsStrExt, OsString, OsStringExt, Path, PathBuf};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Form {
+        Text(String),
+        Bytes(Vec<u8>),
+    }
+
+    pub(super) fn serialize<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+        let form = match path.to_str() {
+            Some(text) => Form::Text(text.to_owned()),
+            None => Form::Bytes(path.as_os_str().as_bytes().to_vec()),
+        };
+        form.serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<PathBuf, D::Error> {
+        Ok(match Form::deserialize(deserializer)? {
+            Form::Text(text) => PathBuf::from(text),
+            Form::Bytes(bytes) => PathBuf::from(OsString::from_vec(bytes)),
+        })
+    }
+}
+
+/// What Glyph tells the helper.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToHelper {
+    /// The first message. Never changes, so any two versions can tell
+    /// each other apart.
+    Hello {
+        version: String,
+    },
+    Open {
+        session: SessionId,
+        target: Target,
+    },
+    /// Run one statement; a result still being read in the session is
+    /// closed.
+    Execute {
+        session: SessionId,
+        run: RunId,
+        sql: Sql,
+    },
+    /// The next page of the run's rows.
+    More {
+        run: RunId,
+    },
+    Cancel {
+        run: RunId,
+    },
+    /// No more pages of the run are wanted.
+    CloseRun {
+        run: RunId,
+    },
+    CloseSession {
+        session: SessionId,
+    },
+}
+
+/// What the helper tells Glyph. A run ends with one of `Done`,
+/// `Cancelled`, `Failed` and `RunClosed`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FromHelper {
+    /// The answer to `Hello`, with the helper's own version.
+    Hello {
+        version: String,
+    },
+    /// `server` names the engine and its version.
+    Opened {
+        session: SessionId,
+        server: String,
+    },
+    /// The columns of the rows that follow; not sent for a statement
+    /// without rows.
+    Columns {
+        run: RunId,
+        columns: Vec<Column>,
+    },
+    /// One page; `more` while the run waits for `More`.
+    Rows {
+        run: RunId,
+        rows: Vec<Vec<Cell>>,
+        more: bool,
+    },
+    Done {
+        run: RunId,
+        /// Rows changed, for a statement that changes rows.
+        affected: Option<u64>,
+        /// Time spent running the statement, waits for `More` apart.
+        elapsed_us: u64,
+    },
+    Cancelled {
+        run: RunId,
+    },
+    /// The run's result was closed before its last row was read.
+    RunClosed {
+        run: RunId,
+        reason: String,
+    },
+    Notice {
+        session: SessionId,
+        text: String,
+    },
+    Failed {
+        of: Of,
+        error: Error,
+    },
+    /// The session ended on its own, with its runs.
+    SessionClosed {
+        session: SessionId,
+        reason: String,
+    },
+}
+
+/// What failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Of {
+    Session(SessionId),
+    Run(RunId),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Column {
+    pub name: String,
+    /// The type as the engine names it, empty when it has none.
+    pub type_name: String,
+    pub class: Class,
+    /// The column of a table it reads, when it is just that.
+    pub origin: Option<Origin>,
+}
+
+impl Column {
+    /// Over-long names cut, an origin with one dropped.
+    #[must_use]
+    pub fn new(name: &str, type_name: &str, class: Class, origin: Option<Origin>) -> Self {
+        Self {
+            name: cut(name, NAME_LIMIT).to_owned(),
+            type_name: cut(type_name, TYPE_LIMIT).to_owned(),
+            class,
+            origin: origin.filter(|origin| {
+                [&origin.schema, &origin.table, &origin.column]
+                    .into_iter()
+                    .all(|name| name.len() <= NAME_LIMIT)
+            }),
+        }
+    }
+}
+
+/// What kind of values a column holds, for showing them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Class {
+    Number,
+    Text,
+    Bool,
+    Time,
+    Binary,
+    Json,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    pub schema: String,
+    pub table: String,
+    pub column: String,
+}
+
+/// One value; its `Debug` says its length only, so no log shows it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Cell {
+    Null,
+    /// The engine's own rendering; `full` is the whole length in bytes
+    /// when the text was cut.
+    Text {
+        text: String,
+        full: Option<u64>,
+    },
+    /// `full` is the whole length when the bytes were cut.
+    Bytes {
+        head: Vec<u8>,
+        full: Option<u64>,
+    },
+}
+
+impl fmt::Debug for Cell {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (kind, len, full) = match self {
+            Self::Null => return f.write_str("Null"),
+            Self::Text { text, full } => ("Text", text.len(), full),
+            Self::Bytes { head, full } => ("Bytes", head.len(), full),
+        };
+        match full {
+            None => write!(f, "{kind}({len} bytes)"),
+            Some(full) => write!(f, "{kind}({len} of {full} bytes)"),
+        }
+    }
+}
+
+/// `text` up to `limit` bytes, cut on a char boundary.
+fn cut(text: &str, limit: usize) -> &str {
+    &text[..text.floor_char_boundary(limit)]
+}
+
+impl Cell {
+    /// A text value, cut at [`TEXT_LIMIT`]; bytes that are not UTF-8 read
+    /// as U+FFFD.
+    #[must_use]
+    pub fn text(value: &[u8]) -> Self {
+        let mut end = value.len().min(TEXT_LIMIT);
+        if end < value.len() {
+            let inside = |&at: &usize| value[at] & 0b1100_0000 == 0b1000_0000;
+            end -= (0..3).take_while(|n| inside(&(end - n))).count();
+        }
+        let text = String::from_utf8_lossy(&value[..end]);
+        let kept = cut(&text, TEXT_LIMIT);
+        let whole = end == value.len() && kept.len() == text.len();
+        Self::Text {
+            text: kept.to_owned(),
+            full: (!whole).then_some(value.len() as u64),
+        }
+    }
+
+    /// A binary value, cut at [`BYTES_LIMIT`].
+    #[must_use]
+    pub fn bytes(value: &[u8]) -> Self {
+        let head = &value[..value.len().min(BYTES_LIMIT)];
+        Self::Bytes {
+            head: head.to_vec(),
+            full: (head.len() < value.len()).then_some(value.len() as u64),
+        }
+    }
+
+    const fn len(&self) -> usize {
+        match self {
+            Self::Null => 0,
+            Self::Text { text, .. } => text.len(),
+            Self::Bytes { head, .. } => head.len(),
+        }
+    }
+
+    /// Cuts the value to `limit` bytes, keeping its whole length.
+    fn shorten(&mut self, limit: usize) {
+        if self.len() <= limit {
+            return;
+        }
+        match self {
+            Self::Null => {}
+            Self::Text { text, full } => {
+                *full = Some(full.unwrap_or(text.len() as u64));
+                text.truncate(text.floor_char_boundary(limit));
+            }
+            Self::Bytes { head, full } => {
+                *full = Some(full.unwrap_or(head.len() as u64));
+                head.truncate(limit);
+            }
+        }
+    }
+}
+
+/// What the row counts towards [`PAGE_WEIGHT`] and [`ROW_WEIGHT`].
+#[must_use]
+pub fn row_weight(row: &[Cell]) -> usize {
+    row.iter().map(|cell| cell.len() + CELL_WEIGHT).sum()
+}
+
+/// Cuts the row's longest cells to one length, the greatest that brings
+/// the row to [`ROW_WEIGHT`]. With it no page is over a frame, though
+/// JSON escapes a control char as six.
+pub fn fit_row(row: &mut [Cell]) {
+    if row_weight(row) <= ROW_WEIGHT {
+        return;
+    }
+    let fits = |limit: usize| {
+        let weight: usize = row
+            .iter()
+            .map(|cell| cell.len().min(limit) + CELL_WEIGHT)
+            .sum();
+        weight <= ROW_WEIGHT
+    };
+    let (mut low, mut high) = (0, TEXT_LIMIT);
+    while low < high {
+        let middle = low + (high - low).div_ceil(2);
+        if fits(middle) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    for cell in row {
+        cell.shorten(low);
+    }
+}
+
+/// Why something failed, in the engine's words. Its `Debug` leaves them
+/// out, as they may quote the statement or its values.
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Error {
+    pub message: String,
+    pub code: Option<String>,
+    /// Where in the statement as sent, in chars.
+    pub position: Option<usize>,
+    pub detail: Option<String>,
+    pub hint: Option<String>,
+}
+
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Error")
+            .field("code", &self.code)
+            .field("position", &self.position)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Error {
+    #[must_use]
+    pub fn new(message: impl AsRef<str>) -> Self {
+        Self {
+            message: cut(message.as_ref(), ERROR_LIMIT).to_owned(),
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn with_code(self, code: impl Into<String>) -> Self {
+        Self {
+            code: Some(code.into()),
+            ..self
+        }
+    }
+
+    /// At byte `offset` of `sql`.
+    #[must_use]
+    pub fn at(self, sql: &str, offset: usize) -> Self {
+        Self {
+            position: Some(cut(sql, offset).chars().count()),
+            ..self
+        }
+    }
+}
