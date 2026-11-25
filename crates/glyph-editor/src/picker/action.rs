@@ -162,6 +162,8 @@ const LINE: [Action; 1] = [action(RET, "go to", ActionId::Accept, Marks::One)];
 
 const PREFIXES: [Action; 1] = [action(RET, "type", ActionId::Accept, Marks::One)];
 
+const SERVER_MESSAGES: [Action; 1] = [action(RET, "copy", ActionId::Accept, Marks::One)];
+
 const GIT_STATUS: [Action; 5] = [
     action(RET, "open", ActionId::Accept, Marks::Many),
     SPLITS_MANY[0],
@@ -198,6 +200,7 @@ impl PickerKind {
             Self::Grep { .. } => &GREP,
             Self::Line { .. } => &LINE,
             Self::Prefixes => &PREFIXES,
+            Self::ServerMessages => &SERVER_MESSAGES,
         }
     }
 
@@ -287,7 +290,7 @@ mod tests {
     use crate::document::DocumentId;
     use crate::picker::GrepOptions;
 
-    fn kinds() -> [PickerKind; 18] {
+    fn kinds() -> [PickerKind; 19] {
         [
             PickerKind::Files {
                 root: PathBuf::from("/r"),
@@ -338,6 +341,7 @@ mod tests {
                 document: DocumentId(1),
             },
             PickerKind::Prefixes,
+            PickerKind::ServerMessages,
         ]
     }
 
@@ -414,7 +418,7 @@ mod tests {
             sending,
             [
                 false, false, false, true, true, false, true, false, false, false, false, false,
-                false, false, true, true, false, false
+                false, false, true, true, false, false, false
             ]
         );
     }
@@ -426,7 +430,7 @@ mod tests {
             marking,
             [
                 true, true, false, true, true, false, true, false, false, false, false, true,
-                false, false, true, true, false, false
+                false, false, true, true, false, false, false
             ]
         );
         let previews: Vec<bool> = kinds().iter().map(PickerKind::previews).collect();
@@ -434,7 +438,7 @@ mod tests {
             previews,
             [
                 true, true, true, true, true, false, true, false, false, false, false, true, true,
-                true, true, true, true, false
+                true, true, true, true, false, true
             ]
         );
     }
@@ -463,6 +467,7 @@ mod tests {
                 "ret go to  C-v/C-s split  tab mark  C-q list  A-f search  A-p preview",
                 "ret go to  A-p preview",
                 "ret type",
+                "ret copy  A-p preview",
             ]
         );
     }

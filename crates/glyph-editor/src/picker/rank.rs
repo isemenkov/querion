@@ -157,7 +157,8 @@ fn ranked_on(
         | PickerKind::WorkspaceSymbols { .. }
         | PickerKind::Grep { .. }
         | PickerKind::Line { .. }
-        | PickerKind::Prefixes => Config::DEFAULT,
+        | PickerKind::Prefixes
+        | PickerKind::ServerMessages => Config::DEFAULT,
     };
     let Some(patterns) = Patterns::of(query, kind) else {
         return Ranked {

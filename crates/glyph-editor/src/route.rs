@@ -17,6 +17,7 @@ use crate::picker::{PickerId, PreviewFile, Ranked};
 use crate::popup::Doc;
 use crate::register::SelectionTarget;
 use crate::request::PasteError;
+use crate::server_messages::ServerFailure;
 use crate::signature::SignatureHelp;
 use crate::symbols::{SymbolNode, WorkspaceSymbolRow};
 use crate::window::{WindowId, WindowState};
@@ -80,6 +81,44 @@ impl Editor {
             .unwrap_or(false)
     }
 
+    /// The server failed `Request::Hover`; true when it was the latest.
+    pub fn hover_failed(&mut self, document: DocumentId, seq: u64, failure: ServerFailure) -> bool {
+        self.popup_window(seq)
+            .and_then(|id| self.in_window(id, |e| e.hover_failed_here(document, seq, failure)))
+            .unwrap_or(false)
+    }
+
+    /// The server failed `Request::Completion`: the menu goes on without
+    /// its items. True when it was the latest.
+    pub fn completion_failed(
+        &mut self,
+        document: DocumentId,
+        seq: u64,
+        failure: ServerFailure,
+        now: Instant,
+    ) -> bool {
+        self.popup_window(seq)
+            .and_then(|id| {
+                self.in_window(id, |e| {
+                    e.completion_failed_here(document, seq, failure, now)
+                })
+            })
+            .unwrap_or(false)
+    }
+
+    /// The server failed `Request::SignatureHelp`; true when it was the
+    /// latest.
+    pub fn signature_failed(
+        &mut self,
+        document: DocumentId,
+        seq: u64,
+        failure: ServerFailure,
+    ) -> bool {
+        self.popup_window(seq)
+            .and_then(|id| self.in_window(id, |e| e.signature_failed_here(document, seq, failure)))
+            .unwrap_or(false)
+    }
+
     /// The answer to `Request::ListPathDir`; true when taken.
     pub fn path_dir_result(&mut self, seq: u64, entries: Vec<DirEntry>, now: Instant) -> bool {
         self.popup_window(seq)
@@ -119,7 +158,7 @@ impl Editor {
     pub fn document_symbols_result(
         &mut self,
         seq: u64,
-        result: Result<Vec<SymbolNode>, String>,
+        result: Result<Vec<SymbolNode>, ServerFailure>,
     ) -> bool {
         if let Some(document) = self.breadcrumbs_asker(seq) {
             return self.breadcrumbs_server_result(document, seq, result);
@@ -139,19 +178,24 @@ impl Editor {
     pub fn workspace_symbols_result(
         &mut self,
         seq: u64,
-        result: Result<Vec<WorkspaceSymbolRow>, String>,
+        result: Result<Vec<WorkspaceSymbolRow>, ServerFailure>,
     ) -> bool {
         self.in_ask_window(seq, |e| e.workspace_symbols_result_here(seq, result))
     }
 
-    pub fn goto_result(&mut self, seq: u64, result: Result<Vec<Location>, String>) -> bool {
-        self.in_ask_window(seq, |e| e.goto_result_here(seq, result))
+    pub fn goto_result(
+        &mut self,
+        seq: u64,
+        result: Result<Vec<Location>, ServerFailure>,
+        now: Instant,
+    ) -> bool {
+        self.in_ask_window(seq, |e| e.goto_result_here(seq, result, now))
     }
 
     pub fn prepare_rename_result(
         &mut self,
         seq: u64,
-        result: Result<Option<Prepared>, String>,
+        result: Result<Option<Prepared>, ServerFailure>,
     ) -> bool {
         self.in_ask_window(seq, |e| e.prepare_rename_result_here(seq, result))
     }
@@ -159,7 +203,7 @@ impl Editor {
     pub fn rename_result(
         &mut self,
         seq: u64,
-        result: Result<Option<WorkspaceEdit>, String>,
+        result: Result<Option<WorkspaceEdit>, ServerFailure>,
     ) -> bool {
         self.in_ask_window(seq, |e| e.rename_result_here(seq, result))
     }
@@ -167,7 +211,7 @@ impl Editor {
     pub fn code_actions_result(
         &mut self,
         seq: u64,
-        result: Result<Vec<ActionRow>, String>,
+        result: Result<Vec<ActionRow>, ServerFailure>,
     ) -> bool {
         self.in_ask_window(seq, |e| e.code_actions_result_here(seq, result))
     }
@@ -176,7 +220,7 @@ impl Editor {
         &mut self,
         document: DocumentId,
         seq: u64,
-        result: Result<ChangeSet, String>,
+        result: Result<ChangeSet, ServerFailure>,
         now: Instant,
     ) -> bool {
         self.in_ask_window(seq, |e| e.format_result_here(document, seq, result, now))

@@ -19,6 +19,7 @@ use crate::file_icon::FileIcon;
 use crate::mode::Mode;
 use crate::picker::tree::Node;
 use crate::request::Request;
+use crate::server_messages::ServerFailure;
 use crate::symbols::{Symbol, SymbolNode, SymbolSource, flattened, innermost, node_of};
 use crate::view::ViewId;
 
@@ -436,7 +437,7 @@ impl Editor {
         &mut self,
         document: DocumentId,
         seq: u64,
-        result: Result<Vec<SymbolNode>, String>,
+        result: Result<Vec<SymbolNode>, ServerFailure>,
     ) -> bool {
         let Some(ask) = self.take_cache_ask(document, seq, SymbolSource::Lsp) else {
             return false;

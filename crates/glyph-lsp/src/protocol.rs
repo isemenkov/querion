@@ -13,6 +13,8 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 pub const REQUEST_CANCELLED: i64 = -32800;
 /// The server dropped a request because the document changed under it.
 pub const CONTENT_MODIFIED: i64 = -32801;
+/// The server gave a request up itself.
+pub const SERVER_CANCELLED: i64 = -32802;
 
 /// A request id or a progress token: a number or a string.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

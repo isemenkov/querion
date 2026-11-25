@@ -4,6 +4,39 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.40] - 2026-11-25 (untagged)
+
+### Added
+
+- Language server errors are shown. A go to, hover, rename, code
+  action, format or completion you asked for says why it got no answer
+  (`typescript-language-server: definition failed: …`, `vls ended
+  before answering`); what a server shows, its crash and its failed
+  start are said in the minibuffer.
+- `space L` (`lsp_messages`, `:lsp-messages`) lists the language
+  servers with their state and everything they said: errors, warnings,
+  crashes with the last lines of their stderr. `ret` copies a message.
+- A mark in the status bar (`LSP!` with `icons = false`) while a
+  language server of the file is missing, failed, crashed or stopped,
+  or has an error not seen in the list yet.
+- Commands that need a language server say what it is doing in place of
+  `no language server for this file`: starting, not found, failed,
+  crashed or stopped.
+- A definition that comes 1 s or more after it was asked, the cursor
+  moved, says so.
+
+### Fixed
+
+- A request a server drops because the text changed, or gives up, no
+  longer waits for ever, nor does one out as its server ends or is
+  restarted.
+- With several servers one's empty answer no longer hides another's
+  error, nor `no definition found` that Volar's TypeScript server
+  failed or ended.
+- A `window/showMessageRequest` is answered instead of refused.
+- A server writing bytes that are not UTF-8 to its stderr no longer
+  stops Glyph from reading it.
+
 ## [0.11.39] - 2026-11-25 (untagged)
 
 ### Added

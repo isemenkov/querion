@@ -335,6 +335,12 @@ pub enum Target {
     },
     /// A file picker prefix, to type.
     Prefix(super::Prefix),
+    /// A language server's state or message: what its preview shows, and
+    /// copies.
+    ServerMessage {
+        title: String,
+        text: String,
+    },
 }
 
 /// A command palette row beside its name.

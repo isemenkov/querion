@@ -54,6 +54,7 @@ mod rows;
 mod scroll;
 mod search;
 mod select;
+mod server_messages;
 mod session;
 mod snippets;
 mod splits;

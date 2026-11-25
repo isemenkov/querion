@@ -129,8 +129,10 @@ owns no sockets and depends on no Glyph crate; `serde` and
   once, and `shutdown` refuses every one still waiting.
 - Server requests are answered so no server waits:
   `window/workDoneProgress/create` (its token is kept) and
-  `client/registerCapability` with `null`, `workspace/configuration` with one `null` per item, anything
-  else with `MethodNotFound`.
+  `client/registerCapability` with `null`, `workspace/configuration` with one `null` per item,
+  `window/showMessageRequest` with `null`, nothing chosen (change
+  [194](../plans/changes/194-lsp-messages.md), its text an
+  `Event::Message`), anything else with `MethodNotFound`.
 - Progress (change [193](../plans/changes/193-lsp-progress.md)):
   `initialize` offers `window.workDoneProgress`, without which servers
   send none. `$/progress` of a created token becomes `Event::Progress {
@@ -142,8 +144,10 @@ owns no sockets and depends on no Glyph crate; `serde` and
   `typescript-language-server` are test fixtures
   (`tests/fixtures/*-progress.jsonl`).
 - Events: `Ready { encoding, sync, server, features }`, `Diagnostics {
-  uri, version, items }`, `Log { level, text }` (`window/logMessage` and
-  `window/showMessage`), `Failed(reason)` (initialize refused),
+  uri, version, items }`, `Log { level, text }` (`window/logMessage` and what
+  the client says itself, such as a message that does not decode),
+  since change [194](../plans/changes/194-lsp-messages.md) `Message
+  { level, text }` (`window/showMessage`, `showMessageRequest`), `Failed(reason)` (initialize refused),
   `Exited` (`exit` sent). `Features { hover, completion: { triggers,
   resolve }, signature: { triggers, retriggers } }` comes from the
   server's capabilities (`hoverProvider` as `true` or options). Answers
@@ -159,8 +163,13 @@ owns no sockets and depends on no Glyph crate; `serde` and
   null);
   `Diagnostics` also carries each item's raw JSON;
   `Resolved { id, item }`, `SignatureHelp { id, help }` (`None` for no
-  signatures) and `RequestFailed { id, message }`; `RequestCancelled`
-  (-32800) and `ContentModified` (-32801) give none.
+  signatures) and `RequestFailed { id, failure, message }`. Since change
+  [194](../plans/changes/194-lsp-messages.md) every answer gives an event:
+  `failure` is `ContentModified` (-32801), `Cancelled` (-32800 and
+  -32802, given up by the server) or `Failed`; only a request the
+  client cancelled itself gives none. `TsserverAnswer { id, result }`
+  is the TypeScript server's body, `None` for null, no content and a
+  request given up, or its error (`success: false` too).
 - `uri_from_path` / `path_from_uri`: `file` URIs (RFC 8089) with every
   byte outside the unreserved set and `/` percent-encoded (RFC 3986);
   an empty or `localhost` authority, other schemes and relative paths
@@ -222,7 +231,8 @@ owns no sockets and depends on no Glyph crate; `serde` and
 - Each server is one async task on the workers owning its `Client`: it
   reads stdout through a `Framer` (concurrently, so the server never
   blocks on output), writes the client's bytes to stdin, logs stderr
-  lines at `debug`, and takes commands from a channel (`Open`,
+  lines at `debug` (bytes that are not UTF-8 replaced, the last 20
+  kept for a crash), and takes commands from a channel (`Open`,
   `Change`, `ChangeFull`, `Save`, `Close`, `Shutdown`). All JSON
   encoding and decoding happens there; `didOpen` of a large file is
   serialised from the rope on the worker. Events go to the UI thread
@@ -270,7 +280,7 @@ owns no sockets and depends on no Glyph crate; `serde` and
   300 ms, its changes sent first. The task keeps one color request per
   document, a newer one cancelling the older with `$/cancelRequest`,
   and answers each color's start as a char of the request's rope; a
-  failed request answers nothing, keeping the colors shown. The editor
+  failed request keeps the colors shown. The editor
   maps an answer through the edits since its request, as completion
   answers are, and drops one that is not the newest.
 - Popup requests (change 050): `Request::Hover`, `Completion`,
@@ -286,7 +296,9 @@ owns no sockets and depends on no Glyph crate; `serde` and
   task keeps the last completion list (for `completionItem/resolve`,
   which sends the item as the server gave it, `data` byte for byte) and the last signature help (sent
   back as `activeSignatureHelp` on a retrigger). A failed request is
-  logged at `warn` and answered empty. On `Ready` the server's
+  logged at `warn` and answered with its failure (change
+  [194](../plans/changes/194-lsp-messages.md), [below](#failures-messages-and-states)).
+  On `Ready` the server's
   `Features` reach the editor with `Editor::set_server_features`
   next to `sync`, with the server's command (`ServerFeatures::server`),
   which picks the rules its completion items are shown by. The completion menu has sources (change
@@ -350,9 +362,9 @@ owns no sockets and depends on no Glyph crate; `serde` and
   its file alone at the file's start) and go to
   `Editor::workspace_symbols_result` as `WorkspaceSymbolRow`s. A
   request that cannot reach a running server, or a server without the
-  feature, is answered at once with `the language server has not
-  started yet` / `the language server has no document symbols`, so
-  the outline falls back to the tree. `Request::SyntaxSymbols` is a
+  feature, is answered at once with the server's state, else `the
+  language server has not started yet` / `the language server has no
+  document symbols`, so the outline falls back to the tree. `Request::SyntaxSymbols` is a
   worker job (`glyph_syntax::symbols`), answered with
   `Editor::syntax_symbols_result`. Since change
   [140](../plans/changes/140-breadcrumbs.md) the documents' symbol
@@ -381,10 +393,10 @@ owns no sockets and depends on no Glyph crate; `serde` and
   output is diffed against the text on the worker.
 - Crash or exit: the server's documents lose their diagnostics and are
   unsynced; restart after 1, 2, 4, 8, 16 s; a sixth crash within 3
-  minutes stops it with `<command> stopped after 5 crashes` until
+  minutes stops it with `<name> stopped after 5 crashes` until
   `:lsp-restart`, which also restarts a running server. A missing
   command logs once and shows `<command> not found`; a refused
-  `initialize` shows `<command> failed to start: <reason>`. Neither
+  `initialize` shows `<name> failed to start: <reason>`. Neither
   restarts.
 - Config reload (change [117](../plans/changes/117-config-reload.md)):
   after `languages.toml` changes, `Lsp::reconfigure` moves each
@@ -429,6 +441,55 @@ owns no sockets and depends on no Glyph crate; `serde` and
   the loader joins it with what any of them works on: Volar sends no
   progress, the TypeScript server it waits for does.
 
+## Failures, messages and states
+
+Change [194](../plans/changes/194-lsp-messages.md). What fails is shown
+where the user looks, and kept.
+
+- **Every ask is answered.** The answers of `lsp.rs` carry
+  `Result<_, Fault>` (`lsp/fault.rs`): what was asked and `Why`
+  (`Failed` with the server's error, `Modified`, `Cancelled`, `Ended`,
+  `Own` for Glyph's reason). As a server ends, is restarted or stopped,
+  its task answers everything still waiting and every command still in
+  its channel with `Ended` before it waits for the process
+  (`LspDone::Answer { ended: true }`, taken also after another process
+  took its place: the sequence number names the ask); the channel is
+  closed first, so a later command is refused and answered at once. A
+  request without a server to go to is answered with the state of the
+  document's first server that does not run. Closing a document or
+  leaving a project says nothing: the editor dropped the asks.
+- **Texts.** `<name>: <what> failed: <first line>`, `<name> dropped the
+  request, the text changed`, `<name> cancelled the request`, `<name>
+  ended before answering`; `<name>` is the command's file name. A
+  result of another server wins over a failure, which is then only
+  kept; Vue's own component lookup still runs first.
+- **Kept.** Each failure of the server, what it shows
+  (`window/showMessage`) and logs (`window/logMessage` from info up,
+  messages that do not decode), its crashes and failed starts go to
+  `Editor::note_server_message`
+  ([editing-model.md](editing-model.md#server-messages)); failures
+  with a changed text or given up as info. A crash and a refused start
+  (`LspDone::Refused`) carry the last 20 stderr lines, 1 KiB each, read
+  until the end or 200 ms after the group was killed.
+- **Said.** `showMessage` from info up, crashes (`vls crashed (exit
+  status: 1), starting again in 2 s`), missing and failed servers go
+  to the minibuffer with `Editor::say_of_server`; `logMessage` does
+  not. `showMessage` errors and failures shown to the user mark the
+  status bar until the list is opened.
+- **States.** On each change `Lsp::tell` gives the editor the
+  `ServerStatus` of every server of each document and of all servers.
+  A server that starts after a crash stays marked until it is ready.
+- **Volar's bridge.** Volar always gets its answer; a TypeScript server
+  that fails its request, or a missing one, is said once per Volar
+  start (`typescript-language-server cannot answer
+  vue-language-server: …`, `vue-language-server has no TypeScript
+  server, script features are off`) and kept each time. A go to or
+  another gathered request Volar has not answered yet remembers it
+  (`Gather::unhelped`, also when the TypeScript server ended): with
+  nothing found and nothing failed it is said in place of `no
+  definition found`, since the TypeScript server answers `[]` at once
+  while its project loads and Volar answers `[]` without its help.
+
 ## Several servers per document
 
 Change [122](../plans/changes/122-vue.md). A language lists its
@@ -459,11 +520,13 @@ TypeScript and JavaScript files of a root share one
   there. Hover, signature help, go to and references, rename and its
   prepare, document and workspace symbols and document colors take the
   first answer, in priority order, that is not empty, waiting only for
-  the servers before it; with every answer empty the first server's
-  stands. Formatting goes to the first server with the feature. A
+  the servers before it; with nothing found the first failure stands
+  (change [194](../plans/changes/194-lsp-messages.md)), which says why, else the
+  first server's empty answer; a merged list without rows is the first
+  failure. Formatting goes to the first server with the feature. A
   request a server cannot be asked (not ready, no such feature) is
   answered empty at once by its task, so no gather waits for it; a
-  server that ends is counted as answering empty. A newer request of
+  server that ends answers that it ended. A newer request of
   a route drops the older gather. With one server nothing is gathered
   and answers pass as before.
 - Diagnostics: each `Diagnostic` carries `server`, its server's place

@@ -23,6 +23,7 @@ use crate::navigate::Location;
 use crate::picker::tree::{FOLDED, Folds, NAME_CELL, Node, Tree, haystack};
 use crate::picker::{Cell, CellChar, CellStyle, Item, Items, Picker, PickerId, PickerKind, Target};
 use crate::request::Request;
+use crate::server_messages::ServerFailure;
 
 /// The chars of a detail kept at most.
 pub const DETAIL_CHARS: usize = glyph_syntax::DETAIL_CHARS;
@@ -576,6 +577,8 @@ impl Query {
 /// The pause in typing before the workspace picker asks again.
 pub const WORKSPACE_PAUSE: Duration = Duration::from_millis(60);
 
+const NO_SYMBOLS: &str = "no symbols for this file";
+
 pub(crate) const BUILTIN: [Command; 2] = [
     Command {
         name: "symbol_picker",
@@ -654,7 +657,10 @@ impl Editor {
             .as_ref()
             .is_some_and(|features| features.document_symbols);
         if !lsp && doc.syntax.is_none() {
-            self.set_message("no symbols for this file");
+            let message = self
+                .no_server(document)
+                .unwrap_or_else(|| NO_SYMBOLS.to_owned());
+            self.set_message(message);
             return;
         }
         let folds = self
@@ -716,7 +722,7 @@ impl Editor {
                 }
             }
             (SymbolSource::Syntax, None) => {
-                self.outline_failed(picker, "no symbols for this file");
+                self.outline_failed(picker, NO_SYMBOLS.into());
                 return;
             }
         };
@@ -742,22 +748,22 @@ impl Editor {
             .and_then(Picker::outline)
     }
 
-    fn outline_failed(&mut self, picker: PickerId, message: &str) {
+    fn outline_failed(&mut self, picker: PickerId, failure: ServerFailure) {
         if let Some(open) = &mut self.window.picker
             && open.id() == picker
         {
             open.stop_walking();
-            self.set_message(message);
+            self.show_failure(failure);
         }
     }
 
     /// The answer to `Request::DocumentSymbols`: shown when it is for the
     /// open outline and the text it was asked on; a failed request asks
-    /// the tree instead. True when taken.
+    /// the tree instead, and says why without one. True when taken.
     pub(crate) fn document_symbols_result_here(
         &mut self,
         seq: u64,
-        result: Result<Vec<SymbolNode>, String>,
+        result: Result<Vec<SymbolNode>, ServerFailure>,
     ) -> bool {
         let Some(ask) = self
             .pickers
@@ -767,11 +773,20 @@ impl Editor {
         else {
             return false;
         };
-        if let Ok(nodes) = result {
-            return self.take_symbols(ask, nodes);
-        }
+        let failure = match result {
+            Ok(nodes) => return self.take_symbols(ask, nodes),
+            Err(failure) => failure,
+        };
         if self.open_outline_id(ask.picker).is_none() {
             return false;
+        }
+        if self
+            .documents
+            .get(&ask.document)
+            .is_some_and(|doc| doc.syntax.is_none())
+        {
+            self.outline_failed(ask.picker, failure);
+            return true;
         }
         self.ask_outline(ask.picker, ask.document, false);
         true
@@ -1029,7 +1044,7 @@ impl Editor {
     pub(crate) fn workspace_symbols_result_here(
         &mut self,
         seq: u64,
-        result: Result<Vec<WorkspaceSymbolRow>, String>,
+        result: Result<Vec<WorkspaceSymbolRow>, ServerFailure>,
     ) -> bool {
         let Some(ask) = self.pickers.symbols.workspace.as_mut() else {
             return false;
@@ -1045,8 +1060,8 @@ impl Editor {
         let waiting = ask.asked > seq || ask.due.is_some();
         let rows = match result {
             Ok(rows) => rows,
-            Err(message) => {
-                self.set_message(message);
+            Err(failure) => {
+                self.show_failure(failure);
                 if let Some(open) = &mut self.window.picker
                     && !waiting
                 {

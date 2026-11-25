@@ -101,7 +101,7 @@ fn references_5000_converted_and_listed(bencher: Bencher) {
                     )
                 })
                 .collect();
-            editor.goto_result(seq, Ok(locations));
+            editor.goto_result(seq, Ok(locations), Instant::now());
             editor
         });
 }

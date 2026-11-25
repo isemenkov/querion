@@ -10,6 +10,8 @@ use super::*;
 use crate::activity::tests::Recorder;
 use crate::test_dir::TestDir;
 
+mod messages;
+
 const LIMIT: Duration = Duration::from_secs(10);
 
 /// A `sh` script that answers `initialize`, then runs `rest`. `$1` is a
@@ -308,10 +310,9 @@ fn a_crash_restarts_after_the_backoff_and_gives_up_at_the_limit() {
     fixture.until("the last crash", Fixture::stopped);
     assert_eq!(fixture.starts(), BACKOFF.len() + 1);
     assert_eq!(fixture.lsp.deadline(), None);
-    let command = fixture.server().config.command.clone();
     assert_eq!(
-        fixture.editor.message().map(str::to_owned),
-        Some(format!("{command} stopped after 5 crashes"))
+        fixture.editor.message(),
+        Some("server.sh stopped after 5 crashes")
     );
     fixture
         .editor

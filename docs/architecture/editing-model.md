@@ -85,7 +85,10 @@ commands. It builds on `glyph-core` for text and transactions,
 - **Message.** `Editor::set_message` / `message()`: one line of text in
   the minibuffer, cleared by the next key and by opening a prompt. The
   binary sets it for file outcomes, quit outcomes, the first startup
-  config problem and errors returned by `key` and `insert_text`.
+  config problem and errors returned by `key` and `insert_text`. Since
+  change [194](../plans/changes/194-lsp-messages.md) `say_of_server` sets one
+  of a language server: it replaces another server's, not one a
+  command set since the last key.
 - **Views.** `View`: its document, its selection, `top` (first
   visible line; since change 064 a `Top`, see virtual rows) and
   `height` (visible rows, 0 until the UI sets it),
@@ -848,6 +851,44 @@ is in [lsp.md](lsp.md).
   commands ([navigation and workspace edits](#navigation-and-workspace-edits),
   [formatting](#formatting)).
 
+## Server messages
+
+Change [194](../plans/changes/194-lsp-messages.md), `server_messages`; what
+the binary puts here is in
+[lsp.md](lsp.md#failures-messages-and-states).
+
+- **Store.** `ServerMessages`, kept while Glyph runs: per server
+  command name and root the newest 200 messages (`MESSAGES_KEPT`) with
+  level, text, count and time; one equal to the server's newest is
+  counted with it. Texts are cleaned (`cleaned`: escape sequences and
+  control characters but line breaks gone, a tab as a space) and cut
+  after 16 KiB; rows and the minibuffer show the first line that is
+  not blank.
+- **Failures.** `ServerFailure { text, message }` is why a command got
+  no answer; showing it (`show_failure`) marks its message.
+  `hover_failed`, `completion_failed` and `signature_failed` take those
+  of popups; completion and signature help say them only when the user
+  asked with the command. A failed completion keeps the words and
+  paths; failed document symbols fall back to the tree and are said
+  without one.
+- **States.** `set_server_states(document, Vec<ServerStatus>)`, in
+  priority order, and `set_servers` for all. Without a running server
+  go to, rename, code actions, hover, signature help, symbols and
+  formatting say the first one's state, a starting one before the
+  others: `<name> is starting`, `<command> not found`, `<name> failed to
+  start: <reason>`, `<name> crashed, starting again in 4 s`, `<name>
+  stopped after 5 crashes, :lsp-restart starts it`.
+- **Mark.** `server_trouble(document)`: a server of it is missing,
+  failed, crashed (until it runs again) or stopped, or has a marked
+  message. The status bar shows it ([ui.md](ui.md#component-trait)).
+- **List.** `lsp_messages` (`space L`, `:lsp-messages`), a picker
+  (`PickerKind::ServerMessages`, `Target::ServerMessage { title, text
+  }`): the servers with state and root, then the messages, newest
+  first: local time, severity, server, first line, `×N`. The preview
+  shows the whole text, `ret` copies it to `+` (`copied message`).
+  Opening it clears the marks of messages; without rows it says `no
+  language server messages`.
+
 ## Navigation and workspace edits
 
 Change [051](../plans/changes/051-lsp-navigation.md); the binary's
@@ -857,8 +898,9 @@ side is in [lsp.md](lsp.md).
   `type_definition`, `implementation`, `references`, `rename:
   Option<bool>` (whether it prepares), `code_action`, `formatting`,
   `range_formatting`. A command on a document without a synced server
-  says `no language server for this file`; one whose server lacks the
-  feature `the language server has no <feature>`.
+  says what its servers do ([server messages](#server-messages)), or
+  `no language server for this file` without one; one whose server
+  lacks the feature `the language server has no <feature>`.
 - **Asks.** Each request flushes the document's changes and carries a
   sequence number; the editor keeps the ask (document, version,
   focused view, primary range). An answer is dropped unless it is the
@@ -868,7 +910,11 @@ side is in [lsp.md](lsp.md).
   `goto_type_definition` `g y`, `goto_implementation` `g i`,
   `goto_references` `g r`; normal and select mode).
   `Request::Goto { kind: GotoKind }` at the primary cursor; the answer
-  is `Editor::goto_result(seq, Result<Vec<Location>, String>)`.
+  is `Editor::goto_result(seq, Result<Vec<Location>, ServerFailure>,
+  now)`; one that comes 1 s or more after it was asked, the cursor
+  moved, says `the definition came after the cursor moved` and does not
+  jump (change [194](../plans/changes/194-lsp-messages.md)), one that failed or
+  found nothing says so.
   `Location { path, document, range, line, column, text }` comes from
   `Location::in_text` / `from_units`, or `line_only` for a file that
   could not be read. One place (not references): a jump is pushed and
@@ -880,7 +926,7 @@ side is in [lsp.md](lsp.md).
   references found`; a server error is shown as its message.
 - **Rename** (`rename_symbol`, `space r`). With `prepare`,
   `Request::PrepareRename` first: `prepare_rename_result(seq,
-  Result<Option<Prepared>, String>)`; `None` is `cannot rename here`.
+  Result<Option<Prepared>, ServerFailure>)`; `None` is `cannot rename here`.
   The prompt `rename to: ` (`PromptKind::Rename`) opens with the
   placeholder, else the prepared range's text, else the word under the
   cursor, the cursor at its end; `ret` sends `Request::Rename` unless
@@ -928,7 +974,7 @@ Change [051](../plans/changes/051-lsp-navigation.md).
   FormatSource }`, `Server { ranges, tab_size, insert_spaces }` from
   the indent unit, or `External { command, args, dir }` with `%{path}`
   replaced (`the formatter needs a file path` without one).
-- **Result.** `format_result(document, seq, Result<ChangeSet, String>,
+- **Result.** `format_result(document, seq, Result<ChangeSet, ServerFailure>,
   now)`: applied as one sealed undo step while the document is at the
   request's version, else `not formatted: the document changed`; an
   identity change makes no step; an error is shown.
@@ -1399,6 +1445,7 @@ key bindings are in the [keymap](#keymap) section.
 | `select_node_label` | Label each syntax node around the primary range; a label selects it with the expand history filled ([node labels](#node-labels)). Errors as `expand_selection` | |
 | `select_textobject_inner`, `select_textobject_around` | Wait for a character, then select the [text object](#text-objects) around each range; ranges without one stay, and when no range has one: `no <object> here`; another character: `unknown text object: <c>` | |
 | `open_diagnostic_docs` | Open the documentation link of the most severe diagnostic under the primary cursor that has one, else of the first on the cursor's line that has one, with `xdg-open` (`Request::OpenUrl`); only `http` and `https` links. Messages `opening <url>`, `no diagnostic here`, `this diagnostic has no docs link`, `not a web link: <url>`; the binary adds `xdg-open not found` and `xdg-open failed: <reason>` (change [137](../plans/changes/137-diagnostic-docs.md)) | |
+| `lsp_messages` | [The list of server messages](#server-messages) |
 | `copy_diagnostic` | Copy the most severe diagnostic under the primary cursor to `+`: its whole message, then ` (<source> <code>)` when it has them; message `copied diagnostic`, or `no diagnostic here` (change [137](../plans/changes/137-diagnostic-docs.md)) | |
 | `hover`, `completion`, `signature_help` | The hover popup at the primary cursor; ask for completion now; ask for signature help now (the last two in insert mode only; [popups](#popups), change [050](../plans/changes/050-lsp-popups.md)) | |
 | `goto_definition`, `goto_declaration`, `goto_type_definition`, `goto_implementation`, `goto_references` | Go to the symbol's definition and kin, or pick from its references ([navigation](#navigation-and-workspace-edits), change [051](../plans/changes/051-lsp-navigation.md)) | |
@@ -2063,6 +2110,7 @@ unless the mode is insert.
 | `recover` | `Request::ScanRecovery` (change [024](../plans/changes/024-crash-recovery.md)) |
 | `replace` / `s` `<d><regex><d><replacement>[<d>]` | [Replace](#search) in every range |
 | `lsp-restart` | `Request::RestartLanguageServer` for the focused document: the server starts again, its crash count reset, also after it stopped; without a server for the file `no language server for this file` (change [034](../plans/changes/034-lsp-foundation.md)) |
+| `lsp-messages` | `lsp_messages`: the list of [server messages](#server-messages) (change [194](../plans/changes/194-lsp-messages.md)) |
 | `config-reload` | `Request::ReloadConfig`: the binary reads the config files again and applies what changed ([config.md](config.md#reload), change [117](../plans/changes/117-config-reload.md)) |
 | `theme` `[name]` | With a name `Request::SetTheme`: the binary uses that theme until the next config reload; without one the message `theme <name>` for `Editor::theme_name()` (change 117) |
 | `buffer-next` / `bn`, `buffer-previous` / `bp` | `buffer_next` / `buffer_previous` (change 046) |
@@ -2125,7 +2173,8 @@ do nothing.
   `Target::Symbol { symbol, spot }`), `Grep { root, options, frozen }`,
   `Line { document }` and `Prefixes` (change
   [082](../plans/changes/082-picker-grep-and-prefixes.md), below, with
-  `Target::Prefix`).
+  `Target::Prefix`) and `ServerMessages` ([server
+  messages](#server-messages)).
   `Item { cells, target, bonus }` (change
   [081](../plans/changes/081-picker-foundation.md)) with `Target::Path`
   (absolute), `Target::Document`, `Target::Command(CommandEntry { run,
@@ -2369,9 +2418,9 @@ do nothing.
     the outline takes for the text as it is is kept in the cache too,
     but an empty server answer for a document with a tree.
 - **Workspace symbols** (`workspace_symbol_picker`, `space S`, change 079). Needs a
-  server with `workspaceSymbolProvider` for the focused document (`no
-  language server for this file`, `the language server has no
-  workspace symbols`). Opens with `Request::WorkspaceSymbols { document,
+  server with `workspaceSymbolProvider` for the focused document (else
+  its servers' state, `no language server for this file` or `the
+  language server has no workspace symbols`). Opens with `Request::WorkspaceSymbols { document,
   seq, query }` for the empty query; a query typed since the one asked
   is asked once typing pauses 60 ms (`WORKSPACE_PAUSE`, the editor's
   `deadline` / `tick`), the server's older request cancelled by its

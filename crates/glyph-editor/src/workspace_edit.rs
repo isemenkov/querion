@@ -20,6 +20,7 @@ use crate::navigate::Ask;
 use crate::picker::{Cell, CellStyle, Item, PickerKind, Target};
 use crate::prompt::{Prompt, PromptKind};
 use crate::request::{Place, Request};
+use crate::server_messages::ServerFailure;
 use crate::sync;
 use crate::view::ViewId;
 
@@ -193,7 +194,7 @@ impl Editor {
     pub(crate) fn prepare_rename_result_here(
         &mut self,
         seq: u64,
-        result: Result<Option<Prepared>, String>,
+        result: Result<Option<Prepared>, ServerFailure>,
     ) -> bool {
         let Some(rename) = self
             .asks
@@ -206,8 +207,8 @@ impl Editor {
             return false;
         }
         let old = match result {
-            Err(message) => {
-                self.set_message(message);
+            Err(failure) => {
+                self.show_failure(failure);
                 return true;
             }
             Ok(None) => {
@@ -262,7 +263,7 @@ impl Editor {
     pub(crate) fn rename_result_here(
         &mut self,
         seq: u64,
-        result: Result<Option<WorkspaceEdit>, String>,
+        result: Result<Option<WorkspaceEdit>, ServerFailure>,
     ) -> bool {
         let Some(rename) = self
             .asks
@@ -272,7 +273,7 @@ impl Editor {
             return false;
         };
         match result {
-            Err(message) => self.set_message(message),
+            Err(failure) => self.show_failure(failure),
             Ok(None) => self.set_message("nothing to rename"),
             Ok(Some(edit)) => {
                 self.begin_edit(edit, Some((rename.ask.document, rename.ask.version)));
@@ -317,7 +318,7 @@ impl Editor {
     pub(crate) fn code_actions_result_here(
         &mut self,
         seq: u64,
-        result: Result<Vec<ActionRow>, String>,
+        result: Result<Vec<ActionRow>, ServerFailure>,
     ) -> bool {
         let Some(ask) = self
             .asks
@@ -339,9 +340,9 @@ impl Editor {
                 return true;
             }
             Ok(rows) => rows,
-            Err(message) => {
+            Err(failure) => {
                 self.asks.actions = None;
-                self.set_message(message);
+                self.show_failure(failure);
                 return true;
             }
         };
@@ -399,7 +400,7 @@ impl Editor {
     /// The edit of the code action chosen from the list `seq`; refused
     /// when the document changed since the actions were asked for. True
     /// when taken.
-    pub fn action_edit(&mut self, seq: u64, result: Result<WorkspaceEdit, String>) -> bool {
+    pub fn action_edit(&mut self, seq: u64, result: Result<WorkspaceEdit, ServerFailure>) -> bool {
         let Some(list) = self
             .asks
             .actions
@@ -411,7 +412,7 @@ impl Editor {
         let origin = (list.ask.document, list.ask.version);
         match result {
             Ok(edit) => self.begin_edit(edit, Some(origin)),
-            Err(message) => self.set_message(message),
+            Err(failure) => self.show_failure(failure),
         }
         true
     }

@@ -209,7 +209,11 @@ then two cells and the merge, rebase, cherry-pick or revert stopped
 there in `conflict`: `MERGING`, `REBASING 2/5`, `CHERRY-PICKING`,
 `REVERTING` (change [071](../plans/changes/071-git-conflicts.md),
 `StatusBar::operation`, a third shaped line);
-right the
+right the mark of the document's language servers (change
+[194](../plans/changes/194-lsp-messages.md), `StatusBar::server_mark`, a
+shaped line of its own in `diagnostic-error`, left of the rest) while
+one is missing, failed to start, crashed or stopped, or has an error
+the list of messages did not show yet; keys keep it. Then the
 error and warning counts when there are any (`E2 W1`, a zero left
 out, change 034), then the pending count and keys
 when there are any (`2`, `g`, `3 g`, since change 016; a command
@@ -993,6 +997,7 @@ icon from the bundled icon face ([render.md](render.md#fonts)),
 | Gutter: error, warning, info, hint | `cod-error` U+EA87, `cod-warning` U+EA6C, `cod-info` U+EA74, `cod-lightbulb` U+EA61, in the severity color | `●` |
 | Tab bar, status bar: modified | `cod-circle_filled` U+EA71 | `[+]` |
 | Status bar: read-only | `cod-lock` U+EA75 | `[RO]` |
+| Status bar: a language server in trouble (change 194) | `cod-error` U+EA87 | `LSP!` |
 | Dashboard, before each recent project and the open project | `cod-folder` U+EA83 | nothing |
 | Dashboard, before the open project's branch (change 176, `Icon::Branch`) | `cod-git_branch` U+EC6F | nothing |
 | Dashboard and project picker, before a recent project on an ssh host (change 177, `Icon::Remote`) | `cod-remote` U+EB3A | nothing (the label starts with `ssh://`) |

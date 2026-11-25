@@ -561,7 +561,7 @@ impl App {
             }
             Request::Format { document, seq, .. } => {
                 self.editor
-                    .format_result(document, seq, Err(message.to_owned()), Instant::now());
+                    .format_result(document, seq, Err(message.into()), Instant::now());
             }
             _ => self.editor.set_message(message),
         }

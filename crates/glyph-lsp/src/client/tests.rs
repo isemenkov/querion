@@ -592,9 +592,19 @@ fn notifications_become_events() {
             &mut client,
             &json!({"jsonrpc": "2.0", "method": "window/showMessage", "params": {"type": 1, "message": "no"}})
         ),
-        [Event::Log {
+        [Event::Message {
             level: Level::Error,
             text: "no".to_owned()
+        }]
+    );
+    assert_eq!(
+        receive(
+            &mut client,
+            &json!({"jsonrpc": "2.0", "method": "window/showMessage", "params": {"type": 9, "message": "odd"}})
+        ),
+        [Event::Message {
+            level: Level::Debug,
+            text: "odd".to_owned()
         }]
     );
     for kind in [2, 4] {
@@ -626,6 +636,57 @@ fn notifications_become_events() {
         []
     );
     assert_eq!(sent(&mut client), Vec::<Value>::new());
+}
+
+#[test]
+fn message_requests_are_shown_and_answered_with_nothing_chosen() {
+    let mut client = ready(&incremental());
+    for (id, params, shown) in [
+        (
+            7,
+            json!({"type": 1, "message": "restart?", "actions": [{"title": "Yes"}, {"title": "No"}]}),
+            Some((Level::Error, "restart?")),
+        ),
+        (
+            8,
+            json!({"type": 2, "message": "old"}),
+            Some((Level::Warn, "old")),
+        ),
+    ] {
+        let events = receive(
+            &mut client,
+            &json!({"jsonrpc": "2.0", "id": id, "method": "window/showMessageRequest", "params": params}),
+        );
+        assert_eq!(
+            events,
+            shown
+                .map(|(level, text)| Event::Message {
+                    level,
+                    text: text.to_owned()
+                })
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            sent(&mut client),
+            [json!({"jsonrpc": "2.0", "id": id, "result": null})]
+        );
+    }
+    let bad = receive(
+        &mut client,
+        &json!({"jsonrpc": "2.0", "id": 9, "method": "window/showMessageRequest", "params": {"type": "x"}}),
+    );
+    assert!(matches!(
+        &bad[..],
+        [Event::Log {
+            level: Level::Warn,
+            ..
+        }]
+    ));
+    assert_eq!(
+        sent(&mut client),
+        [json!({"jsonrpc": "2.0", "id": 9, "result": null})]
+    );
 }
 
 #[test]
@@ -1057,23 +1118,44 @@ fn cancel_frames_cancel_request_and_drops_the_answer() {
 }
 
 #[test]
-fn cancellation_errors_give_no_event_and_others_fail_the_request() {
+fn every_error_fails_its_request_and_a_cancelled_one_is_silent() {
     let mut client = featured();
     let at = Position::new(0, 0);
-    let ids: Vec<RequestId> = (0..3)
-        .filter_map(|_| client.hover("file:///w/a.rs", at))
-        .collect();
-    sent(&mut client);
     let error = |id: RequestId, code: i64| json!({"jsonrpc": "2.0", "id": id.0, "error": {"code": code, "message": "no"}});
-    assert_eq!(receive(&mut client, &error(ids[0], -32800)), []);
-    assert_eq!(receive(&mut client, &error(ids[1], -32801)), []);
-    assert_eq!(
-        receive(&mut client, &error(ids[2], -32603)),
-        [Event::RequestFailed {
-            id: ids[2],
-            message: "no".to_owned()
-        }]
-    );
+    for (code, failure) in [
+        (-32800, Failure::Cancelled),
+        (-32801, Failure::ContentModified),
+        (-32802, Failure::Cancelled),
+        (-32803, Failure::Failed),
+        (-32603, Failure::Failed),
+        (7, Failure::Failed),
+    ] {
+        let Some(id) = client.hover("file:///w/a.rs", at) else {
+            panic!("not asked");
+        };
+        assert_eq!(
+            receive(&mut client, &error(id, code)),
+            [Event::RequestFailed {
+                id,
+                failure,
+                message: "no".to_owned()
+            }],
+            "{code}"
+        );
+    }
+    let Some(id) = client.hover("file:///w/a.rs", at) else {
+        panic!("not asked");
+    };
+    client.cancel(id);
+    for code in [-32800, -32603] {
+        assert!(matches!(
+            &receive(&mut client, &error(id, code))[..],
+            [Event::Log {
+                level: Level::Debug,
+                ..
+            }]
+        ));
+    }
 }
 
 #[test]
@@ -2261,22 +2343,46 @@ fn typescript_runs_volar_requests_and_answers_with_the_body() {
         receive(&mut ts, &answer),
         [Event::TsserverAnswer {
             id,
-            body: Some(RawJson(
+            result: Ok(Some(RawJson(
                 r#"{"configFileName":"/w/jsconfig.json","languageServiceDisabled":false}"#
                     .to_owned()
-            )),
+            ))),
         }]
     );
-    let failed = ts.tsserver_request("_vue:getComponentNames", &RawJson("[]".to_owned()));
-    let messages = sent(&mut ts);
-    let cancelled = json!({"jsonrpc": "2.0", "id": messages[0]["id"], "error": {"code": -32800, "message": "cancelled"}});
+    let mut answered = |reply: Value| {
+        let Some(id) = ts.tsserver_request("_vue:getComponentNames", &RawJson("[]".to_owned()))
+        else {
+            panic!("not sent");
+        };
+        sent(&mut ts);
+        let mut message = json!({"jsonrpc": "2.0", "id": id.0});
+        for (key, value) in reply.as_object().into_iter().flatten() {
+            message[key] = value.clone();
+        }
+        match &receive(&mut ts, &message)[..] {
+            [
+                Event::TsserverAnswer {
+                    id: answered,
+                    result,
+                },
+            ] if *answered == id => result.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let error = |code: i64, message: &str| json!({"error": {"code": code, "message": message}});
+    assert_eq!(answered(error(-32800, "cancelled")), Ok(None));
+    assert_eq!(answered(error(-32801, "changed")), Ok(None));
     assert_eq!(
-        receive(&mut ts, &cancelled),
-        failed
-            .map(|id| Event::TsserverAnswer { id, body: None })
-            .into_iter()
-            .collect::<Vec<_>>()
+        answered(error(-32603, "<semantic> TypeScript Server Error")),
+        Err("<semantic> TypeScript Server Error".to_owned())
     );
+    assert_eq!(answered(json!({"result": null})), Ok(None));
+    assert_eq!(answered(json!({"result": {"type": "noContent"}})), Ok(None));
+    assert_eq!(
+        answered(json!({"result": {"success": false, "message": "no project"}})),
+        Err("no project".to_owned())
+    );
+    assert!(answered(json!({"result": 3})).is_err_and(|why| why.starts_with("unreadable answer")));
     let mut plain = ready(&incremental());
     assert_eq!(plain.tsserver_request("_vue:projectInfo", &args), None);
 }

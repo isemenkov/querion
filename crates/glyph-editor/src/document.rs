@@ -15,6 +15,7 @@ use crate::indent::IndentUnit;
 use crate::inlays::Inlays;
 use crate::line_spans::LineSpans;
 use crate::popup::ServerFeatures;
+use crate::server_messages::ServerStatus;
 use crate::sync::{self, Synced};
 use crate::words::WordState;
 
@@ -149,6 +150,8 @@ pub struct Document {
     pub(crate) synced: Option<Synced>,
     /// What the server answers, once it runs.
     pub(crate) features: Option<ServerFeatures>,
+    /// Its language servers, in priority order, once they are known.
+    pub(crate) server_states: Vec<ServerStatus>,
     /// Sorted by start.
     pub(crate) diagnostics: Vec<Diagnostic>,
     /// The editor's diagnostics counter when they were set last.
@@ -193,6 +196,7 @@ impl Document {
             server: None,
             synced: None,
             features: None,
+            server_states: Vec::new(),
             diagnostics: Vec::new(),
             diagnostics_stamp: 0,
             language: None,

@@ -200,6 +200,7 @@ M = "set_mark"
 "space d" = "problems_panel"
 "space D" = "copy_diagnostic"
 "space l" = "locations_panel"
+"space L" = "lsp_messages"
 
 [select]
 v = "normal_mode"

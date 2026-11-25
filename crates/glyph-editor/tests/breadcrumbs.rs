@@ -306,7 +306,7 @@ fn the_server_answers_and_an_empty_or_failed_answer_asks_the_tree() {
     pause(&mut editor);
     let request = ask(&mut editor);
     assert!(matches!(request, Request::DocumentSymbols { .. }));
-    assert!(editor.document_symbols_result(seq_of(&request), Err("broken".to_owned())));
+    assert!(editor.document_symbols_result(seq_of(&request), Err("broken".into())));
     let fallback = ask(&mut editor);
     assert!(answer_tree(&mut editor, fallback));
     assert_eq!(chain(&editor), ["a", "S", "f"]);

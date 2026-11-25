@@ -167,7 +167,7 @@ fn one_definition_in_the_document_jumps_there() {
         (GotoKind::Definition, LineCol::new(1, 12))
     );
     let location = located(&editor, A, 3, 8);
-    assert!(editor.goto_result(seq, Ok(vec![location])));
+    assert!(editor.goto_result(seq, Ok(vec![location]), Instant::now()));
     assert_eq!(primary(&editor).0, 3);
     let jumps = editor.focused_view().jumps().entries();
     assert_eq!(jumps.len(), 1);
@@ -184,7 +184,7 @@ fn in_select_mode_the_definition_is_selected() {
     let (seq, kind, _) = goto_asked(&mut editor);
     assert_eq!(kind, GotoKind::TypeDefinition);
     let location = located(&editor, A, 3, 8);
-    editor.goto_result(seq, Ok(vec![location]));
+    editor.goto_result(seq, Ok(vec![location]), Instant::now());
     assert_eq!(primary(&editor), (3, 8));
 }
 
@@ -200,7 +200,7 @@ fn a_definition_in_another_open_document_shows_it() {
     let (seq, kind, _) = goto_asked(&mut editor);
     assert_eq!(kind, GotoKind::Implementation);
     let location = located(&editor, "/w/b.rs", 7, 12);
-    editor.goto_result(seq, Ok(vec![location]));
+    editor.goto_result(seq, Ok(vec![location]), Instant::now());
     assert_eq!(editor.focused_view().document(), b);
     assert_eq!(primary(&editor).0, 7);
     keys(&mut editor, "C-o");
@@ -215,7 +215,7 @@ fn a_definition_in_a_closed_file_opens_it_and_lands_there() {
     assert_eq!(kind, GotoKind::Declaration);
     let file = Rope::from_str("mod x;\npub fn alpha() {}\n");
     let location = Location::in_text(PathBuf::from("/w/c.rs"), None, file.slice(..), 14, 19);
-    editor.goto_result(seq, Ok(vec![location]));
+    editor.goto_result(seq, Ok(vec![location]), Instant::now());
     let opens: Vec<_> = editor
         .take_requests()
         .into_iter()
@@ -245,6 +245,7 @@ fn a_line_past_the_end_of_a_closed_file_lands_on_its_last_line() {
     editor.goto_result(
         seq,
         Ok(vec![Location::line_only(PathBuf::from("/w/c.rs"), 41)]),
+        Instant::now(),
     );
     editor.open_file(
         PathBuf::from("/w/c.rs"),
@@ -265,7 +266,7 @@ fn several_definitions_open_a_picker() {
         Location::in_text(PathBuf::from("/w/src/c.rs"), None, far.slice(..), 11, 16),
         Location::line_only(PathBuf::from("/w/big.rs"), 41),
     ];
-    editor.goto_result(seq, Ok(locations));
+    editor.goto_result(seq, Ok(locations), Instant::now());
     assert_eq!(
         picker_labels(&editor),
         [
@@ -296,16 +297,20 @@ fn nothing_found_and_no_feature_are_said() {
     let (mut editor, _) = served(TEXT, 26);
     keys(&mut editor, "g d");
     let (seq, _, _) = goto_asked(&mut editor);
-    editor.goto_result(seq, Ok(Vec::new()));
+    editor.goto_result(seq, Ok(Vec::new()), Instant::now());
     assert_eq!(message(&editor), Some("no definition found"));
     keys(&mut editor, "g r");
     let (seq, kind, _) = goto_asked(&mut editor);
     assert_eq!(kind, GotoKind::References);
-    editor.goto_result(seq, Ok(Vec::new()));
+    editor.goto_result(seq, Ok(Vec::new()), Instant::now());
     assert_eq!(message(&editor), Some("no references found"));
     keys(&mut editor, "g y");
     let (seq, _, _) = goto_asked(&mut editor);
-    editor.goto_result(seq, Err("rust-analyzer is still loading".to_owned()));
+    editor.goto_result(
+        seq,
+        Err("rust-analyzer is still loading".into()),
+        Instant::now(),
+    );
     assert_eq!(message(&editor), Some("rust-analyzer is still loading"));
     let partial = ServerFeatures {
         declaration: false,
@@ -329,7 +334,7 @@ fn answers_after_the_user_moved_on_are_dropped() {
     keys(&mut editor, "g d");
     let (seq, _, _) = goto_asked(&mut editor);
     keys(&mut editor, "l");
-    assert!(!editor.goto_result(seq, Ok(vec![located(&editor, A, 3, 8)])));
+    assert!(!editor.goto_result(seq, Ok(vec![located(&editor, A, 3, 8)]), Instant::now()));
     assert_eq!(primary(&editor).0, 27);
     keys(&mut editor, "g d");
     let (seq, _, _) = goto_asked(&mut editor);
@@ -346,11 +351,11 @@ fn answers_after_the_user_moved_on_are_dropped() {
         )
         .unwrap_or_else(|e| panic!("{e}"));
     editor.set_selection(view, Selection::point(29)).ok();
-    assert!(!editor.goto_result(seq, Ok(vec![located(&editor, A, 3, 8)])));
+    assert!(!editor.goto_result(seq, Ok(vec![located(&editor, A, 3, 8)]), Instant::now()));
     keys(&mut editor, "g d");
     let (seq, _, _) = goto_asked(&mut editor);
     keys(&mut editor, "C-w v");
-    assert!(!editor.goto_result(seq, Ok(vec![located(&editor, A, 3, 8)])));
+    assert!(!editor.goto_result(seq, Ok(vec![located(&editor, A, 3, 8)]), Instant::now()));
 }
 
 #[test]
@@ -360,8 +365,8 @@ fn a_newer_request_supersedes_the_older() {
     let (first, _, _) = goto_asked(&mut editor);
     keys(&mut editor, "g r");
     let (second, _, _) = goto_asked(&mut editor);
-    assert!(!editor.goto_result(first, Ok(vec![located(&editor, A, 3, 8)])));
-    assert!(editor.goto_result(second, Ok(vec![located(&editor, A, 3, 8)])));
+    assert!(!editor.goto_result(first, Ok(vec![located(&editor, A, 3, 8)]), Instant::now()));
+    assert!(editor.goto_result(second, Ok(vec![located(&editor, A, 3, 8)]), Instant::now()));
     assert_eq!(picker_labels(&editor), ["a.rs:1:4  fn alpha() {}"]);
 }
 
@@ -727,7 +732,7 @@ fn rename_takes_the_placeholder_or_the_word_and_says_why_not() {
     editor.prepare_rename_result(seq, Ok(None));
     assert_eq!(message(&editor), Some("cannot rename here"));
     let seq = prepared(&mut editor);
-    editor.prepare_rename_result(seq, Err("No references found at position".to_owned()));
+    editor.prepare_rename_result(seq, Err("No references found at position".into()));
     assert_eq!(message(&editor), Some("No references found at position"));
     let seq = prepared(&mut editor);
     keys(&mut editor, "l");
@@ -770,7 +775,7 @@ fn rename_without_prepare_prompts_at_once_and_reports_errors() {
         panic!("no rename");
     };
     assert_eq!(name, "alpha2");
-    editor.rename_result(seq, Err("invalid name `alpha2`".to_owned()));
+    editor.rename_result(seq, Err("invalid name `alpha2`".into()));
     assert_eq!(message(&editor), Some("invalid name `alpha2`"));
     keys(&mut editor, "space r ret");
     keys(&mut editor, "space r");
@@ -1041,7 +1046,7 @@ fn format_asks_the_server_and_applies_the_change_as_one_step() {
     editor.format_result(
         a,
         seq,
-        Err("rustfmt failed: error[E0001]".to_owned()),
+        Err("rustfmt failed: error[E0001]".into()),
         Instant::now(),
     );
     assert_eq!(message(&editor), Some("rustfmt failed: error[E0001]"));
@@ -1142,12 +1147,7 @@ fn format_on_save_holds_the_save_until_the_format_lands() {
     );
     keys(&mut editor, "C-s");
     let (_, seq, _, _) = format_asked(&mut editor);
-    editor.format_result(
-        a,
-        seq,
-        Err("rustfmt failed: bad".to_owned()),
-        Instant::now(),
-    );
+    editor.format_result(a, seq, Err("rustfmt failed: bad".into()), Instant::now());
     assert_eq!(
         saves(&editor.take_requests()),
         [(a, "fn a() {}\n".to_owned(), false)]
@@ -1265,6 +1265,7 @@ fn closed_spots_of_locations_keep_their_path() {
     editor.goto_result(
         seq,
         Ok(vec![Location::line_only(PathBuf::from("/w/z.rs"), 3)]),
+        Instant::now(),
     );
     assert_eq!(picker_labels(&editor), ["z.rs:4"]);
     let target = editor
@@ -1290,7 +1291,7 @@ fn resumed_locations_are_kept_and_code_actions_are_not_resumed() {
     keys(&mut editor, "g r");
     let (seq, _, _) = goto_asked(&mut editor);
     let locations = vec![located(&editor, A, 3, 8), located(&editor, A, 26, 31)];
-    assert!(editor.goto_result(seq, Ok(locations)));
+    assert!(editor.goto_result(seq, Ok(locations), Instant::now()));
     let listed = picker_labels(&editor);
     assert_eq!(listed.len(), 2);
     keys(&mut editor, "down esc space .");

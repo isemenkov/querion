@@ -68,6 +68,7 @@ mod route;
 mod rows;
 mod search;
 mod select;
+mod server_messages;
 mod session;
 pub mod signature;
 pub mod snippet;
@@ -165,6 +166,10 @@ pub use rows::{
     Block, BlockSource, MAX_GAP, ROW_UNITS, RowMap, Top, ViewRow, ViewRows, VirtualRow,
 };
 pub use search::{HIT_CAP, Hits};
+pub use server_messages::{
+    MESSAGE_BYTES, MESSAGES_KEPT, MessageId, MessageLevel, ServerFailure, ServerMessage,
+    ServerMessages, ServerState, ServerStatus, cleaned, first_line,
+};
 pub use session::{
     History, RECENT_COMMANDS, REGISTER_CAP, RunHistory, SESSION_VERSION, SavedAxis, SavedDock,
     SavedDocks, SavedLayout, SavedPanel, SavedSelection, SavedSpot, SavedView, SavedWindow,

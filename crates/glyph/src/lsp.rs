@@ -23,9 +23,10 @@ use glyph_editor::signature::{Parameter, ParameterLabel, Signature, SignatureHel
 use glyph_editor::symbols::{SymbolNode, WorkspaceSymbolRow};
 use glyph_editor::{
     ActionRow, CompletionItem, CompletionTrigger, Diagnostic, Doc as PopupDoc, DocumentId, Editor,
-    FileEdit, FileOp, FormatSource, GotoKind, Location as NavLocation, LspEdit, Origin, Prepared,
-    Request, ServerFeatures, ServerId, Severity, SignatureTrigger, TextChange, WHOLE_FILE_LIMIT,
-    WorkspaceEdit as EditorEdit,
+    FileEdit, FileOp, FormatSource, GotoKind, Location as NavLocation, LspEdit, MessageLevel,
+    Origin, Prepared, Request, ServerFailure, ServerFeatures, ServerId, ServerState, ServerStatus,
+    Severity, SignatureTrigger, TextChange, WHOLE_FILE_LIMIT, WorkspaceEdit as EditorEdit, cleaned,
+    first_line,
 };
 use glyph_lsp::protocol::{
     self, CodeActionItem, CompletionTextEdit, DocumentChange, Documentation, FormattingOptions, Id,
@@ -45,6 +46,7 @@ use smol::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use crate::activity::{self, Group, Loader, Part, Shown};
 use crate::workers::{Spawner, Workers};
 use component::VueAsk;
+use fault::{Fault, Tail, Why, with_lines};
 use progress::Progress;
 
 /// Restart delays after the first, second, … crash.
@@ -60,6 +62,9 @@ const CRASH_WINDOW: Duration = Duration::from_secs(180);
 /// How long a server's task waits for the process to end after `exit`
 /// or end of output before it kills the group.
 const EXIT_WAIT: Duration = Duration::from_secs(1);
+/// How long the rest of a crashed server's stderr is waited for, after
+/// its group is killed.
+const STDERR_WAIT: Duration = Duration::from_millis(200);
 const READ_CHUNK: usize = 64 * 1024;
 const MARKER_STOP: &str = ".git";
 
@@ -142,7 +147,19 @@ impl ServerKey {
 }
 
 impl ServerKey {
-    /// The command's file name, as the loader names the server.
+    /// No server's.
+    const fn unknown() -> Self {
+        Self {
+            command: String::new(),
+            args: Vec::new(),
+            options: None,
+            root: PathBuf::new(),
+            snippets: false,
+        }
+    }
+
+    /// The command's file name, as the loader and messages name the
+    /// server.
     fn name(&self) -> String {
         activity::name(Path::new(&self.command))
     }
@@ -337,80 +354,235 @@ pub(crate) enum Answer {
     Hover {
         document: DocumentId,
         seq: u64,
-        contents: Option<PopupDoc>,
+        result: Result<Option<PopupDoc>, Fault>,
     },
+    /// Whether the list is incomplete, and its items.
     Completion {
         document: DocumentId,
         seq: u64,
-        incomplete: bool,
-        items: Vec<CompletionItem>,
+        result: Result<(bool, Vec<CompletionItem>), Fault>,
     },
+    /// The item's detail and documentation.
     Resolved {
         document: DocumentId,
         seq: u64,
-        detail: Option<String>,
-        documentation: Option<PopupDoc>,
+        result: Result<(Option<String>, Option<PopupDoc>), Fault>,
     },
     Signature {
         document: DocumentId,
         seq: u64,
-        help: Option<SignatureHelp>,
+        result: Result<Option<SignatureHelp>, Fault>,
     },
     Locations {
         seq: u64,
-        result: Result<Vec<protocol::Location>, String>,
+        result: Result<Vec<protocol::Location>, Fault>,
     },
     /// The outline's symbols in chars of the text asked on.
     DocumentSymbols {
         seq: u64,
-        result: Result<Vec<SymbolNode>, String>,
+        result: Result<Vec<SymbolNode>, Fault>,
     },
     WorkspaceSymbols {
         seq: u64,
-        result: Result<Vec<protocol::WorkspaceSymbol>, String>,
+        result: Result<Vec<protocol::WorkspaceSymbol>, Fault>,
     },
     /// Each color's start in chars of the text asked on.
     DocumentColors {
         document: DocumentId,
         seq: u64,
-        colors: Vec<(usize, Color)>,
+        result: Result<Vec<(usize, Color)>, Fault>,
     },
     Prepared {
         seq: u64,
-        result: Result<Option<Prepared>, String>,
+        result: Result<Option<Prepared>, Fault>,
     },
     Renamed {
         seq: u64,
-        result: Result<Option<protocol::WorkspaceEdit>, String>,
+        result: Result<Option<protocol::WorkspaceEdit>, Fault>,
     },
     Actions {
         seq: u64,
-        result: Result<Vec<ActionRow>, String>,
+        result: Result<Vec<ActionRow>, Fault>,
     },
     /// The chosen code action's edit and command, resolved.
     Chosen {
         seq: u64,
-        result: Result<(Option<protocol::WorkspaceEdit>, Option<protocol::Command>), String>,
+        result: Result<(Option<protocol::WorkspaceEdit>, Option<protocol::Command>), Fault>,
     },
     Executed {
-        result: Result<(), String>,
+        result: Result<(), Fault>,
     },
     Formatted {
         document: DocumentId,
         seq: u64,
-        result: Result<ChangeSet, String>,
+        result: Result<ChangeSet, Fault>,
     },
     /// `None` when the server has no edit or no file was for it.
     WillRenamed {
         op: u64,
-        result: Result<Option<protocol::WorkspaceEdit>, String>,
+        result: Result<Option<protocol::WorkspaceEdit>, Fault>,
     },
-    /// The TypeScript server's answer to Volar's request `id`.
+    /// The TypeScript server's answer to Volar's request `id`, or why it
+    /// has none.
     Tsserver {
         volar: ServerKey,
         id: RawJson,
-        body: Option<RawJson>,
+        result: Result<Option<RawJson>, Why>,
     },
+}
+
+impl Answer {
+    /// The answer to a request of `kind` that has none.
+    fn failed(kind: Kind, document: DocumentId, seq: u64, fault: Fault) -> Self {
+        match kind {
+            Kind::Hover => Self::Hover {
+                document,
+                seq,
+                result: Err(fault),
+            },
+            Kind::Completion => Self::Completion {
+                document,
+                seq,
+                result: Err(fault),
+            },
+            Kind::Resolve => Self::Resolved {
+                document,
+                seq,
+                result: Err(fault),
+            },
+            Kind::Signature => Self::Signature {
+                document,
+                seq,
+                result: Err(fault),
+            },
+            Kind::Navigate => Self::Locations {
+                seq,
+                result: Err(fault),
+            },
+            Kind::PrepareRename => Self::Prepared {
+                seq,
+                result: Err(fault),
+            },
+            Kind::Rename => Self::Renamed {
+                seq,
+                result: Err(fault),
+            },
+            Kind::Actions => Self::Actions {
+                seq,
+                result: Err(fault),
+            },
+            Kind::ResolveAction => Self::Chosen {
+                seq,
+                result: Err(fault),
+            },
+            Kind::Execute => Self::Executed { result: Err(fault) },
+            Kind::Format => Self::Formatted {
+                document,
+                seq,
+                result: Err(fault),
+            },
+            Kind::DocumentSymbols => Self::DocumentSymbols {
+                seq,
+                result: Err(fault),
+            },
+            Kind::WorkspaceSymbols => Self::WorkspaceSymbols {
+                seq,
+                result: Err(fault),
+            },
+            Kind::DocumentColors => Self::DocumentColors {
+                document,
+                seq,
+                result: Err(fault),
+            },
+        }
+    }
+
+    /// The answer to a command a server ended before taking; `None` for
+    /// one without an answer.
+    fn ended(command: Command) -> Option<Self> {
+        let (kind, document, seq) = match command {
+            Command::Hover { document, seq, .. } => (Kind::Hover, document, seq),
+            Command::Completion { document, seq, .. } => (Kind::Completion, document, seq),
+            Command::Resolve { document, seq, .. } => (Kind::Resolve, document, seq),
+            Command::Signature { document, seq, .. } => (Kind::Signature, document, seq),
+            Command::Goto { document, seq, .. } => (Kind::Navigate, document, seq),
+            Command::DocumentSymbols { document, seq, .. } => {
+                (Kind::DocumentSymbols, document, seq)
+            }
+            Command::WorkspaceSymbols { document, seq, .. } => {
+                (Kind::WorkspaceSymbols, document, seq)
+            }
+            Command::DocumentColors { document, seq, .. } => (Kind::DocumentColors, document, seq),
+            Command::PrepareRename { document, seq, .. } => (Kind::PrepareRename, document, seq),
+            Command::Rename { document, seq, .. } => (Kind::Rename, document, seq),
+            Command::CodeActions { document, seq, .. } => (Kind::Actions, document, seq),
+            Command::ChooseAction { document, seq, .. } => (Kind::ResolveAction, document, seq),
+            Command::Execute { document, .. } => (Kind::Execute, document, 0),
+            Command::Format { document, seq, .. } => (Kind::Format, document, seq),
+            Command::WillRename { op, .. } => {
+                return Some(Self::WillRenamed {
+                    op,
+                    result: Err(Fault::new(FILE_RENAME, Why::Ended)),
+                });
+            }
+            Command::Tsserver { volar, id, .. } => {
+                return Some(Self::Tsserver {
+                    volar,
+                    id,
+                    result: Err(Why::Ended),
+                });
+            }
+            Command::Open { .. }
+            | Command::Change { .. }
+            | Command::ChangeFull { .. }
+            | Command::Save { .. }
+            | Command::Close { .. }
+            | Command::AnswerApplyEdit { .. }
+            | Command::FileOps { .. }
+            | Command::TsserverResponse { .. }
+            | Command::Shutdown => return None,
+        };
+        let fault = Fault::new(kind.what(), Why::Ended);
+        Some(Self::failed(kind, document, seq, fault))
+    }
+
+    fn fault_mut(&mut self) -> Option<&mut Fault> {
+        match self {
+            Self::Hover { result, .. } => result.as_mut().err(),
+            Self::Completion { result, .. } => result.as_mut().err(),
+            Self::Resolved { result, .. } => result.as_mut().err(),
+            Self::Signature { result, .. } => result.as_mut().err(),
+            Self::Locations { result, .. } => result.as_mut().err(),
+            Self::DocumentSymbols { result, .. } => result.as_mut().err(),
+            Self::WorkspaceSymbols { result, .. } => result.as_mut().err(),
+            Self::DocumentColors { result, .. } => result.as_mut().err(),
+            Self::Prepared { result, .. } => result.as_mut().err(),
+            Self::Renamed { result, .. } | Self::WillRenamed { result, .. } => {
+                result.as_mut().err()
+            }
+            Self::Actions { result, .. } => result.as_mut().err(),
+            Self::Chosen { result, .. } => result.as_mut().err(),
+            Self::Executed { result } => result.as_mut().err(),
+            Self::Formatted { result, .. } => result.as_mut().err(),
+            Self::Tsserver { .. } => None,
+        }
+    }
+
+    const fn is_failed(&self) -> bool {
+        match self {
+            Self::Hover { result, .. } => result.is_err(),
+            Self::Completion { result, .. } => result.is_err(),
+            Self::Signature { result, .. } => result.is_err(),
+            Self::Locations { result, .. } => result.is_err(),
+            Self::DocumentSymbols { result, .. } => result.is_err(),
+            Self::WorkspaceSymbols { result, .. } => result.is_err(),
+            Self::DocumentColors { result, .. } => result.is_err(),
+            Self::Prepared { result, .. } => result.is_err(),
+            Self::Renamed { result, .. } => result.is_err(),
+            Self::Actions { result, .. } => result.is_err(),
+            _ => false,
+        }
+    }
 }
 
 /// The servers asked about the renames of a file operation batch and the
@@ -443,7 +615,11 @@ struct Follow {
 pub(crate) enum Ended {
     /// After `shutdown` and `exit`.
     Clean,
-    Crashed(String),
+    Crashed {
+        reason: String,
+        /// The last lines of its stderr.
+        stderr: Vec<String>,
+    },
     Missing,
     NotStarted(String),
 }
@@ -470,6 +646,16 @@ pub(crate) enum LspDone {
         key: ServerKey,
         generation: u64,
         answer: Answer,
+        /// The server ended before answering: taken also after another
+        /// one started in its place.
+        ended: bool,
+    },
+    /// The server refused `initialize`.
+    Refused {
+        key: ServerKey,
+        generation: u64,
+        reason: String,
+        stderr: Vec<String>,
     },
     Ended {
         key: ServerKey,
@@ -479,18 +665,18 @@ pub(crate) enum LspDone {
     /// The locations of a go-to answer, files read where needed.
     Located {
         seq: u64,
-        result: Result<Vec<NavLocation>, String>,
+        result: Result<Vec<NavLocation>, ServerFailure>,
     },
     /// The workspace symbols of an answer, files read where needed.
     SymbolsLocated {
         seq: u64,
-        rows: Vec<WorkspaceSymbolRow>,
+        result: Result<Vec<WorkspaceSymbolRow>, ServerFailure>,
     },
     /// An external formatter's answer.
     Formatted {
         document: DocumentId,
         seq: u64,
-        result: Result<ChangeSet, String>,
+        result: Result<ChangeSet, ServerFailure>,
     },
 }
 
@@ -516,8 +702,21 @@ struct Server {
     commands: Vec<String>,
     generation: u64,
     state: State,
+    /// What a stopped one is shown as.
+    halt: ServerState,
+    /// Counts positions so, also after it ended.
+    encoding: Option<Encoding>,
     crashes: VecDeque<Instant>,
     told_missing: bool,
+    /// What was said of its TypeScript server since it started.
+    bridge: Bridge,
+}
+
+/// What was said of the TypeScript server of a Volar that runs.
+#[derive(Debug, Clone, Copy, Default)]
+struct Bridge {
+    none: bool,
+    failed: bool,
 }
 
 #[derive(Debug)]
@@ -598,6 +797,21 @@ impl Route {
     const fn merged(self) -> bool {
         matches!(self, Self::Completion | Self::Actions)
     }
+
+    const fn kind(self) -> Kind {
+        match self {
+            Self::Hover => Kind::Hover,
+            Self::Signature => Kind::Signature,
+            Self::Navigate => Kind::Navigate,
+            Self::PrepareRename => Kind::PrepareRename,
+            Self::Rename => Kind::Rename,
+            Self::DocumentSymbols => Kind::DocumentSymbols,
+            Self::WorkspaceSymbols => Kind::WorkspaceSymbols,
+            Self::Colors(_) => Kind::DocumentColors,
+            Self::Completion => Kind::Completion,
+            Self::Actions => Kind::Actions,
+        }
+    }
 }
 
 /// A request waiting for the answers of its servers, in priority order.
@@ -607,6 +821,9 @@ struct Gather {
     document: DocumentId,
     servers: Vec<ServerKey>,
     answers: Vec<Option<(u64, Answer)>>,
+    /// What kept a TypeScript server from helping one of them, which says
+    /// why nothing is found.
+    unhelped: Option<String>,
 }
 
 /// The server each part of a merged list came from and its length, for
@@ -658,7 +875,16 @@ pub(crate) struct Lsp {
     asking: BTreeMap<Route, Group>,
     /// What the request being carried out asks, for what shows it.
     what: Option<&'static str>,
+    /// The answers to what could not be sent, given once the request was
+    /// carried out.
+    unsent: Vec<(ServerKey, Answer)>,
+    /// Whether the editor is to be told of the servers' states.
+    stale: bool,
 }
+
+const NOT_STARTED: &str = "the language server has not started yet";
+const FILE_RENAME: &str = "file rename";
+const ACTION_GONE: &str = "the language server no longer has this code action";
 
 impl Lsp {
     pub(crate) fn new(groups: Groups) -> Self {
@@ -686,6 +912,17 @@ impl Lsp {
     /// Carries out a language server request of the editor; the others
     /// are ignored.
     pub(crate) fn request<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, request: Request)
+    where
+        T: From<LspDone> + Send + 'static,
+    {
+        self.carry_out(editor, workers, request);
+        for (key, answer) in std::mem::take(&mut self.unsent) {
+            self.take_answer(editor, workers, &key, 0, answer);
+        }
+        self.tell(editor);
+    }
+
+    fn carry_out<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, request: Request)
     where
         T: From<LspDone> + Send + 'static,
     {
@@ -731,7 +968,7 @@ impl Lsp {
                     .get(&document)
                     .map_or_default(|doc| doc.servers.iter().map(|a| a.key.clone()).collect());
                 if keys.is_empty() {
-                    editor.set_message("the language server has not started yet");
+                    editor.set_message(NOT_STARTED);
                     return;
                 }
                 self.restart(editor, workers, &keys);
@@ -782,37 +1019,34 @@ impl Lsp {
     }
 
     /// A document or workspace symbols request, sent to the document's
-    /// servers; answered as failed when it cannot be sent.
+    /// servers.
     fn symbols_request(&mut self, editor: &mut Editor, request: Request) {
-        const NOT_STARTED: &str = "the language server has not started yet";
         match request {
             Request::DocumentSymbols { document, seq } => {
-                let text = editor.document(document).map(|doc| doc.text().clone());
-                let sent = text.is_ok_and(|text| {
-                    self.route(
-                        Route::DocumentSymbols,
+                let Ok(text) = editor.document(document).map(|doc| doc.text().clone()) else {
+                    editor.document_symbols_result(seq, Err(NOT_STARTED.into()));
+                    return;
+                };
+                self.route(
+                    Route::DocumentSymbols,
+                    document,
+                    seq,
+                    ServerFeature::DocumentSymbols,
+                    |features| features.document_symbols,
+                    |uri| Command::DocumentSymbols {
                         document,
+                        uri,
                         seq,
-                        ServerFeature::DocumentSymbols,
-                        |features| features.document_symbols,
-                        |uri| Command::DocumentSymbols {
-                            document,
-                            uri,
-                            seq,
-                            text: text.clone(),
-                        },
-                    )
-                });
-                if !sent {
-                    editor.document_symbols_result(seq, Err(NOT_STARTED.to_owned()));
-                }
+                        text: text.clone(),
+                    },
+                );
             }
             Request::WorkspaceSymbols {
                 document,
                 seq,
                 query,
             } => {
-                let sent = self.route(
+                self.route(
                     Route::WorkspaceSymbols,
                     document,
                     seq,
@@ -824,9 +1058,6 @@ impl Lsp {
                         query: query.clone(),
                     },
                 );
-                if !sent {
-                    editor.workspace_symbols_result(seq, Err(NOT_STARTED.to_owned()));
-                }
             }
             _ => {}
         }
@@ -914,25 +1145,32 @@ impl Lsp {
                 document,
                 seq,
                 index,
-            } => {
-                if let Some((key, index)) = part_of(self.action_parts.as_ref(), seq, index) {
-                    let shown = self
-                        .what
-                        .take()
-                        .map(|what| self.shown(format!("{}: {what}", key.name()), what, document));
-                    self.send_shown(
-                        &key,
-                        Command::ChooseAction {
-                            document,
-                            seq,
-                            index,
-                        },
-                        shown,
-                    );
-                }
-            }
+            } => self.choose(document, seq, index),
             _ => {}
         }
+    }
+
+    /// Asks the server that listed it for the chosen code action.
+    fn choose(&mut self, document: DocumentId, seq: u64, index: usize) {
+        let Some((key, index)) = part_of(self.action_parts.as_ref(), seq, index) else {
+            let fault = Fault::own(Kind::ResolveAction.what(), ACTION_GONE.to_owned());
+            let answer = Answer::failed(Kind::ResolveAction, document, seq, fault);
+            self.unsent.push((ServerKey::unknown(), answer));
+            return;
+        };
+        let shown = self
+            .what
+            .take()
+            .map(|what| self.shown(format!("{}: {what}", key.name()), what, document));
+        self.ask(
+            &key,
+            Command::ChooseAction {
+                document,
+                seq,
+                index,
+            },
+            shown,
+        );
     }
 
     /// A go-to or references request, sent to the document's servers.
@@ -959,7 +1197,7 @@ impl Lsp {
     /// Formats through the document's server, or runs its external
     /// formatter on the workers.
     fn format<T>(
-        &self,
+        &mut self,
         workers: &Workers<T>,
         document: DocumentId,
         seq: u64,
@@ -976,7 +1214,7 @@ impl Lsp {
                 insert_spaces,
             } => {
                 let whole = ranges.is_none();
-                self.ask_first(
+                let sent = self.ask_first(
                     &label,
                     document,
                     ServerFeature::Format,
@@ -1004,6 +1242,9 @@ impl Lsp {
                         },
                     },
                 );
+                if !sent {
+                    self.not_sent(Kind::Format, document, seq);
+                }
             }
             FormatSource::External { command, args, dir } => {
                 let groups = self.groups.clone();
@@ -1021,14 +1262,14 @@ impl Lsp {
                         T::from(LspDone::Formatted {
                             document,
                             seq,
-                            result,
+                            result: result.map_err(ServerFailure::from),
                         })
                     },
                     move |message| {
                         T::from(LspDone::Formatted {
                             document,
                             seq,
-                            result: Err(message),
+                            result: Err(message.into()),
                         })
                     },
                 );
@@ -1083,7 +1324,10 @@ impl Lsp {
                 "code action",
                 document,
             );
-            self.send_shown(key, Command::Execute { document, command }, Some(shown));
+            if !self.send_shown(key, Command::Execute { document, command }, Some(shown)) {
+                let fault = Fault::new(Kind::Execute.what(), Why::Ended);
+                editor.set_message(fault.line(&key.name()));
+            }
         } else {
             editor.set_message(format!("{} is not supported", command.command));
         }
@@ -1091,6 +1335,14 @@ impl Lsp {
 
     /// Takes a result of a job this started.
     pub(crate) fn finished<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, done: LspDone)
+    where
+        T: From<LspDone> + Send + 'static,
+    {
+        self.take(editor, workers, done);
+        self.tell(editor);
+    }
+
+    fn take<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, done: LspDone)
     where
         T: From<LspDone> + Send + 'static,
     {
@@ -1126,10 +1378,31 @@ impl Lsp {
             LspDone::Answer {
                 key,
                 generation,
-                answer,
+                mut answer,
+                ended,
+            } => {
+                let gone = !self.servers.contains_key(&key);
+                if !self.current(&key, generation) && (!ended || self.quitting)
+                    || gone && matches!(answer, Answer::Executed { .. })
+                {
+                    return;
+                }
+                if let Some(fault) = answer.fault_mut()
+                    && let Some((level, text)) = fault.message()
+                {
+                    let id = editor.note_server_message(&key.name(), &key.root, level, &text);
+                    fault.set_kept(id);
+                }
+                self.take_answer(editor, workers, &key, generation, answer);
+            }
+            LspDone::Refused {
+                key,
+                generation,
+                reason,
+                stderr,
             } => {
                 if self.current(&key, generation) {
-                    self.take_answer(editor, workers, &key, generation, answer);
+                    self.refused(editor, &key, reason, &stderr);
                 }
             }
             LspDone::Ended {
@@ -1143,10 +1416,10 @@ impl Lsp {
                 }
             }
             LspDone::Located { seq, result } => {
-                editor.goto_result(seq, result);
+                editor.goto_result(seq, result, Instant::now());
             }
-            LspDone::SymbolsLocated { seq, rows } => {
-                editor.workspace_symbols_result(seq, Ok(rows));
+            LspDone::SymbolsLocated { seq, result } => {
+                editor.workspace_symbols_result(seq, result);
             }
             LspDone::Formatted {
                 document,
@@ -1292,7 +1565,7 @@ impl Lsp {
 
     /// Sends the command `make` builds from the document's URI to each
     /// of its servers for `feature`, their answers combined as `route`
-    /// says; false when it went to none.
+    /// says; a server it cannot be sent to counts as ended.
     fn route(
         &mut self,
         route: Route,
@@ -1301,11 +1574,13 @@ impl Lsp {
         feature: ServerFeature,
         has: impl Fn(&ServerFeatures) -> bool,
         make: impl Fn(String) -> Command,
-    ) -> bool {
+    ) {
         let targets = self.targets(document, feature, has);
         self.gathers.remove(&route);
-        let Some(uri) = self.documents.get(&document).map(|doc| doc.uri.clone()) else {
-            return false;
+        let uri = self.documents.get(&document).map(|doc| doc.uri.clone());
+        let Some(uri) = uri.filter(|_| !targets.is_empty()) else {
+            self.not_sent(route.kind(), document, seq);
+            return;
         };
         if targets.len() > 1 {
             self.gathers.insert(
@@ -1315,6 +1590,7 @@ impl Lsp {
                     document,
                     servers: targets.clone(),
                     answers: targets.iter().map(|_| None).collect(),
+                    unhelped: None,
                 },
             );
         }
@@ -1333,11 +1609,34 @@ impl Lsp {
         if let Some((_, group)) = group {
             self.asking.insert(route, group);
         }
-        let mut sent = false;
         for (key, part) in targets.iter().zip(parts) {
-            sent |= self.send_shown(key, make(uri.clone()), part);
+            self.ask(key, make(uri.clone()), part);
         }
-        sent
+    }
+
+    /// Sends the command, its answer that the server ended when it cannot
+    /// be sent.
+    fn ask(&mut self, key: &ServerKey, command: Command, shown: Option<Part>) {
+        if let Some(command) = self.try_send(key, command, shown)
+            && let Some(answer) = Answer::ended(command)
+        {
+            self.unsent.push((key.clone(), answer));
+        }
+    }
+
+    /// The answer to a request that has no server to go to: what the
+    /// document's first server does instead.
+    fn not_sent(&mut self, kind: Kind, document: DocumentId, seq: u64) {
+        let now = Instant::now();
+        let why = self.documents.get(&document).and_then(|doc| {
+            doc.servers
+                .iter()
+                .filter_map(|attached| self.status(&attached.key))
+                .find_map(|status| status.why_not(now))
+        });
+        let text = why.unwrap_or_else(|| NOT_STARTED.to_owned());
+        let answer = Answer::failed(kind, document, seq, Fault::own(kind.what(), text));
+        self.unsent.push((ServerKey::unknown(), answer));
     }
 
     /// The newest request of `route` is answered or replaced: it shows no
@@ -1370,9 +1669,10 @@ impl Lsp {
     }
 
     /// Sends the command `make` builds from the document's URI to the
-    /// first of its servers for `feature`, `label` shown until it answers.
+    /// first of its servers for `feature`, `label` shown until it answers;
+    /// false when it has none.
     fn ask_first(
-        &self,
+        &mut self,
         label: &str,
         document: DocumentId,
         feature: ServerFeature,
@@ -1386,7 +1686,8 @@ impl Lsp {
             return false;
         };
         let shown = self.shown(label.to_owned(), label, document);
-        self.send_shown(&key, make(uri), Some(shown))
+        self.ask(&key, make(uri), Some(shown));
+        true
     }
 
     /// When the next waiting server is due to start again.
@@ -1447,7 +1748,7 @@ impl Lsp {
         editor: &mut Editor,
         key: &ServerKey,
         op: u64,
-        result: Result<Option<protocol::WorkspaceEdit>, String>,
+        result: Result<Option<protocol::WorkspaceEdit>, Fault>,
     ) {
         let edit = match result {
             Ok(Some(edit)) => match self.editor_edit(editor, key, edit) {
@@ -1458,8 +1759,8 @@ impl Lsp {
                 }
             },
             Ok(None) => None,
-            Err(message) => {
-                warn!("{}: willRenameFiles failed: {message}", key.command);
+            Err(fault) => {
+                warn!("{}", fault.line(&key.name()));
                 None
             }
         };
@@ -1525,8 +1826,10 @@ impl Lsp {
                 );
             }
             editor.will_rename_result(wait.op, wait.edits);
+            self.tell(editor);
             return true;
         }
+        self.tell(editor);
         false
     }
 
@@ -1562,6 +1865,8 @@ impl Lsp {
         for group in std::mem::take(&mut self.asking).into_values() {
             group.end();
         }
+        self.stale = true;
+        self.tell(editor);
     }
 
     /// Whether a server's task still runs.
@@ -1627,6 +1932,7 @@ impl Lsp {
                 encoding: None,
             },
         );
+        self.stale = true;
         let starting = self.loader.group(activity::starting);
         for (key, config) in configs {
             self.serve(editor, workers, &key, config, &starting);
@@ -1693,8 +1999,11 @@ impl Lsp {
                         commands: Vec::new(),
                         generation: 0,
                         state: State::Stopped,
+                        halt: ServerState::Stopped { crashes: 0 },
+                        encoding: None,
                         crashes: VecDeque::new(),
                         told_missing: false,
+                        bridge: Bridge::default(),
                     },
                 );
                 self.start(editor, workers, key, starting);
@@ -1723,6 +2032,9 @@ impl Lsp {
             return;
         };
         server.generation += 1;
+        server.halt = ServerState::Stopped { crashes: 0 };
+        server.bridge = Bridge::default();
+        self.stale = true;
         let (commands, received) = channel::unbounded();
         server.state = State::Running {
             commands,
@@ -1749,7 +2061,10 @@ impl Lsp {
             T::from(LspDone::Ended {
                 key,
                 generation,
-                ended: Ended::Crashed(format!("panicked: {message}")),
+                ended: Ended::Crashed {
+                    reason: format!("panicked: {message}"),
+                    stderr: Vec::new(),
+                },
             })
         });
     }
@@ -1764,7 +2079,7 @@ impl Lsp {
             .filter_map(|key| self.start_again(editor, workers, key, &starting))
             .collect();
         if !commands.is_empty() {
-            editor.set_message(format!("restarting {}", commands.join(", ")));
+            editor.say_of_server(format!("restarting {}", commands.join(", ")));
         }
     }
 
@@ -1886,6 +2201,8 @@ impl Lsp {
         for (id, path, language) in again {
             find_servers(workers, id, path, language);
         }
+        self.stale = true;
+        self.tell(editor);
         restarted
     }
 
@@ -1910,6 +2227,7 @@ impl Lsp {
         doc.encoding = None;
         editor.unsync(document);
         editor.set_diagnostics(document, Vec::new()).ok();
+        editor.set_server_states(document, Vec::new());
     }
 
     /// Shuts the server down for good and forgets its documents.
@@ -1990,6 +2308,8 @@ impl Lsp {
                 server.features = server_features(&features, &command);
                 server.commands.clone_from(&features.commands);
                 let ready = (core_encoding(encoding), sync);
+                server.encoding = Some(ready.0);
+                self.stale = true;
                 if let State::Running { ready: slot, .. } = &mut server.state {
                     *slot = Some(ready);
                 }
@@ -2001,7 +2321,7 @@ impl Lsp {
                 );
                 if !self.quitting {
                     self.open_waiting(editor, key, ready);
-                    self.dispatch_forwards();
+                    self.dispatch_forwards(editor);
                 }
             }
             Event::TsserverRequest { id, command, args } => {
@@ -2011,7 +2331,7 @@ impl Lsp {
                     request: Some((command, args)),
                     ts: None,
                 });
-                self.dispatch_forwards();
+                self.dispatch_forwards(editor);
             }
             Event::Diagnostics {
                 uri,
@@ -2021,15 +2341,11 @@ impl Lsp {
             } => self.diagnostics(editor, key, &uri, version, &items),
             Event::Log { level, text } => {
                 log!(target: "glyph::lsp", log_level(level), "{command}: {text}");
+                Self::said(editor, key, level, &text, false);
             }
-            Event::Failed(reason) => {
-                warn!("{command} failed to start: {reason}");
-                editor.set_message(format!("{command} failed to start: {reason}"));
-                if let State::Running { commands, .. } = &server.state {
-                    commands.try_send(Command::Shutdown.into()).ok();
-                }
-                server.state = State::Stopped;
-                self.forget_documents(editor, key);
+            Event::Message { level, text } => {
+                log!(target: "glyph::lsp", log_level(level), "{command}: {text}");
+                Self::said(editor, key, level, &text, true);
             }
             Event::ApplyEdit { id, edit } => {
                 let generation = server.generation;
@@ -2156,40 +2472,51 @@ impl Lsp {
     ) where
         T: From<LspDone> + Send + 'static,
     {
+        let name = key.name();
         match answer {
             Answer::Locations { seq, result } => self.locate(editor, workers, key, seq, result),
             Answer::DocumentSymbols { seq, result } => {
-                editor.document_symbols_result(seq, result);
+                editor.document_symbols_result(seq, result.map_err(|fault| fault.shown(&name)));
             }
             Answer::DocumentColors {
                 document,
                 seq,
-                colors,
-            } => editor.document_colors_result(document, seq, colors),
+                result,
+            } => {
+                // A failed request keeps the colors shown.
+                if let Ok(colors) = result {
+                    editor.document_colors_result(document, seq, colors);
+                }
+            }
             Answer::WorkspaceSymbols { seq, result } => match result {
                 Ok(symbols) => self.locate_symbols(editor, workers, key, seq, symbols),
-                Err(message) => {
-                    editor.workspace_symbols_result(seq, Err(message));
+                Err(fault) => {
+                    editor.workspace_symbols_result(seq, Err(fault.shown(&name)));
                 }
             },
             Answer::Prepared { seq, result } => {
-                editor.prepare_rename_result(seq, result);
+                editor.prepare_rename_result(seq, result.map_err(|fault| fault.shown(&name)));
             }
             Answer::Renamed { seq, result } => {
                 let result = match result {
-                    Ok(Some(edit)) => self.editor_edit(editor, key, edit).map(Some),
+                    Ok(Some(edit)) => self
+                        .editor_edit(editor, key, edit)
+                        .map(Some)
+                        .map_err(ServerFailure::from),
                     Ok(None) => Ok(None),
-                    Err(message) => Err(message),
+                    Err(fault) => Err(fault.shown(&name)),
                 };
                 editor.rename_result(seq, result);
             }
             Answer::Actions { seq, result } => {
-                editor.code_actions_result(seq, result);
+                editor.code_actions_result(seq, result.map_err(|fault| fault.shown(&name)));
             }
             Answer::Chosen { seq, result } => {
                 let document = editor.focused_view().document();
                 match result {
-                    Err(message) => editor.set_message(message),
+                    Err(fault) => {
+                        editor.action_edit(seq, Err(fault.shown(&name)));
+                    }
                     Ok((Some(edit), command)) => {
                         let result = self.editor_edit(editor, key, edit).map(|mut edit| {
                             edit.token = Some(self.follow(Follow {
@@ -2200,7 +2527,7 @@ impl Lsp {
                             }));
                             edit
                         });
-                        editor.action_edit(seq, result);
+                        editor.action_edit(seq, result.map_err(ServerFailure::from));
                     }
                     Ok((None, Some(command))) => {
                         self.run_command(editor, key, document, command);
@@ -2209,8 +2536,8 @@ impl Lsp {
                 }
             }
             Answer::Executed { result } => {
-                if let Err(message) = result {
-                    editor.set_message(message);
+                if let Err(fault) = result {
+                    editor.show_failure(fault.shown(&name));
                 }
             }
             Answer::Formatted {
@@ -2218,19 +2545,31 @@ impl Lsp {
                 seq,
                 result,
             } => {
+                let result = result.map_err(|fault| fault.shown(&name));
                 editor.format_result(document, seq, result, Instant::now());
             }
             Answer::WillRenamed { op, result } => self.renamed(editor, key, op, result),
-            Answer::Tsserver { volar, id, body } => {
+            Answer::Tsserver { volar, id, result } => {
                 let at = self.forwards.iter().position(|forward| {
                     forward.volar == volar && forward.id == id && forward.ts.as_ref() == Some(key)
                 });
                 if let Some(at) = at {
                     self.forwards.remove(at);
+                    let body = match result {
+                        Ok(body) => body,
+                        Err(Why::Failed(why)) => {
+                            self.bridge_failed(editor, key, &volar, &why);
+                            None
+                        }
+                        Err(_) => {
+                            self.bridge_ended(key, &volar);
+                            None
+                        }
+                    };
                     self.send(&volar, Command::TsserverResponse { id, body });
                 }
             }
-            popup => answered(editor, popup),
+            popup => answered(editor, &name, popup),
         }
     }
 
@@ -2260,9 +2599,11 @@ impl Lsp {
                 && !self.gathers.contains_key(&route)
         };
         match &answer {
-            Answer::Completion { seq, items, .. }
-                if newest(&self.completion_parts, *seq, Route::Completion) =>
-            {
+            Answer::Completion {
+                seq,
+                result: Ok((_, items)),
+                ..
+            } if newest(&self.completion_parts, *seq, Route::Completion) => {
                 self.completion_parts = Some((*seq, vec![(key.clone(), items.len())]));
             }
             Answer::Actions {
@@ -2276,9 +2617,10 @@ impl Lsp {
         self.answered(editor, workers, key, generation, answer);
     }
 
-    /// Hands on the gathered answer once it is decided: the first server
-    /// with an answer that is not empty, or else the first one's; a list
-    /// merged from all of them.
+    /// Hands on the gathered answer once it is decided: the first server's
+    /// with an answer that is not empty, else the first failure, which
+    /// says why there is nothing, else the first one's, or what kept a
+    /// TypeScript server from helping; a list merged from all of them.
     fn settle<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, route: Route)
     where
         T: From<LspDone> + Send + 'static,
@@ -2296,46 +2638,55 @@ impl Lsp {
             }
             return;
         }
-        let mut chosen = 0;
+        let mut found = None;
+        let mut failed = None;
         for (at, answer) in gather.answers.iter().enumerate() {
             match answer {
                 None => return,
                 Some((_, answer)) if !is_empty(answer) => {
-                    chosen = at;
+                    found = Some(at);
                     break;
                 }
+                Some((_, answer)) if failed.is_none() && answer.is_failed() => failed = Some(at),
                 Some(_) => {}
             }
         }
+        let nothing = found.or(failed).is_none();
+        let chosen = found.or(failed).unwrap_or(0);
         let Some(mut gather) = self.gathers.remove(&route) else {
             return;
         };
         self.answered_route(route);
-        if let Some((generation, answer)) = gather.answers[chosen].take() {
+        if let Some((generation, mut answer)) = gather.answers[chosen].take() {
             let key = gather.servers.swap_remove(chosen);
+            if nothing && let Some(why) = gather.unhelped {
+                let kind = route.kind();
+                let fault = Fault::own(kind.what(), why);
+                answer = Answer::failed(kind, gather.document, gather.seq, fault);
+            }
             self.answered(editor, workers, &key, generation, answer);
         }
     }
 
     /// One completion or code action list from every server's, in their
-    /// order; failed lists left out unless all failed.
+    /// order; the first failure when there is nothing in it.
     fn merge(&mut self, editor: &mut Editor, route: Route, gather: Gather) {
         let Gather {
             seq,
             document,
             servers,
             answers,
+            unhelped: _,
         } = gather;
         let mut items = Vec::new();
         let mut incomplete = false;
         let mut rows = Vec::new();
-        let mut failed = None;
+        let mut failed: Option<ServerFailure> = None;
         let mut parts = Vec::new();
         for (key, answer) in servers.into_iter().zip(answers) {
             let len = match answer.map(|(_, answer)| answer) {
                 Some(Answer::Completion {
-                    items: some,
-                    incomplete: more,
+                    result: Ok((more, some)),
                     ..
                 }) => {
                     incomplete |= more;
@@ -2350,11 +2701,15 @@ impl Lsp {
                     rows.extend(some);
                     len
                 }
-                Some(Answer::Actions {
-                    result: Err(message),
-                    ..
-                }) => {
-                    failed.get_or_insert(message);
+                Some(
+                    Answer::Actions {
+                        result: Err(fault), ..
+                    }
+                    | Answer::Completion {
+                        result: Err(fault), ..
+                    },
+                ) => {
+                    failed.get_or_insert_with(|| fault.shown(&key.name()));
                     0
                 }
                 _ => 0,
@@ -2363,11 +2718,19 @@ impl Lsp {
         }
         if route == Route::Completion {
             self.completion_parts = Some((seq, parts));
-            editor.completion_result(document, seq, incomplete, items, Instant::now());
+            let now = Instant::now();
+            match failed {
+                Some(failure) if items.is_empty() => {
+                    editor.completion_failed(document, seq, failure, now);
+                }
+                _ => {
+                    editor.completion_result(document, seq, incomplete, items, now);
+                }
+            }
         } else {
             self.action_parts = Some((seq, parts));
             let result = match failed {
-                Some(message) if rows.is_empty() => Err(message),
+                Some(failure) if rows.is_empty() => Err(failure),
                 _ => Ok(rows),
             };
             editor.code_actions_result(seq, result);
@@ -2385,22 +2748,20 @@ impl Lsp {
         workers: &Workers<T>,
         key: &ServerKey,
         seq: u64,
-        result: Result<Vec<protocol::Location>, String>,
+        result: Result<Vec<protocol::Location>, Fault>,
     ) where
         T: From<LspDone> + Send + 'static,
     {
-        let Some(State::Running {
-            ready: Some((encoding, _)),
-            ..
-        }) = self.servers.get(key).map(|server| &server.state)
-        else {
-            return;
-        };
-        let encoding = *encoding;
+        let known = self.servers.get(key).and_then(|server| server.encoding);
+        let encoding = known.unwrap_or(Encoding::Utf16);
         let vue = self.vue_ask(editor, seq, encoding);
         let (locations, failed) = match result {
-            Ok(locations) => (locations, None),
-            Err(message) => (Vec::new(), Some(message)),
+            Ok(locations) if known.is_some() => (locations, None),
+            Ok(_) => (
+                Vec::new(),
+                Some(Fault::new(Kind::Navigate.what(), Why::Ended).shown(&key.name())),
+            ),
+            Err(fault) => (Vec::new(), Some(fault.shown(&key.name()))),
         };
         let mut found: Vec<Option<NavLocation>> = Vec::new();
         let mut closed: Vec<(usize, PathBuf, glyph_lsp::Range)> = Vec::new();
@@ -2428,7 +2789,7 @@ impl Lsp {
             failed.map_or(Ok(places), Err)
         };
         if closed.is_empty() && vue.is_none() {
-            editor.goto_result(seq, answer(found, closed));
+            editor.goto_result(seq, answer(found, closed), Instant::now());
             return;
         }
         let started = workers.blocking(
@@ -2441,15 +2802,14 @@ impl Lsp {
                 T::from(LspDone::Located { seq, result })
             },
             move |message| {
-                warn!("cannot read the locations: {message}");
                 T::from(LspDone::Located {
                     seq,
-                    result: Ok(Vec::new()),
+                    result: Err(format!("cannot read the locations: {message}").into()),
                 })
             },
         );
         if let Err(message) = started {
-            editor.goto_result(seq, Err(message));
+            editor.goto_result(seq, Err(message.into()), Instant::now());
         }
     }
 
@@ -2500,14 +2860,11 @@ impl Lsp {
     ) where
         T: From<LspDone> + Send + 'static,
     {
-        let Some(State::Running {
-            ready: Some((encoding, _)),
-            ..
-        }) = self.servers.get(key).map(|server| &server.state)
-        else {
+        let Some(encoding) = self.servers.get(key).and_then(|server| server.encoding) else {
+            let fault = Fault::new(Kind::WorkspaceSymbols.what(), Why::Ended);
+            editor.workspace_symbols_result(seq, Err(fault.shown(&key.name())));
             return;
         };
-        let encoding = *encoding;
         let mut found: Vec<Option<NavLocation>> = Vec::new();
         let mut closed: Vec<(usize, PathBuf, glyph_lsp::Range)> = Vec::new();
         let mut kept = Vec::new();
@@ -2551,19 +2908,18 @@ impl Lsp {
             move || {
                 T::from(LspDone::SymbolsLocated {
                     seq,
-                    rows: rows(read_places(found, closed, encoding)),
+                    result: Ok(rows(read_places(found, closed, encoding))),
                 })
             },
             move |message| {
-                warn!("cannot read the symbols' places: {message}");
                 T::from(LspDone::SymbolsLocated {
                     seq,
-                    rows: Vec::new(),
+                    result: Err(format!("cannot read the symbols' places: {message}").into()),
                 })
             },
         );
         if let Err(message) = started {
-            editor.workspace_symbols_result(seq, Err(message));
+            editor.workspace_symbols_result(seq, Err(message.into()));
         }
     }
 
@@ -2724,7 +3080,9 @@ impl Lsp {
             let mut changed = false;
             for (server, answer) in gather.servers.iter().zip(&mut gather.answers) {
                 if server == key && answer.is_none() {
-                    *answer = Some((0, empty_routed(route, document, seq)));
+                    let kind = route.kind();
+                    let fault = Fault::new(kind.what(), Why::Ended);
+                    *answer = Some((0, Answer::failed(kind, document, seq, fault)));
                     changed = true;
                 }
             }
@@ -2738,6 +3096,7 @@ impl Lsp {
                 continue;
             }
             if forward.ts.as_ref() == Some(key) {
+                self.bridge_ended(key, &forward.volar);
                 self.send(
                     &forward.volar,
                     Command::TsserverResponse {
@@ -2749,13 +3108,13 @@ impl Lsp {
             }
             self.forwards.push(forward);
         }
-        self.dispatch_forwards();
+        self.dispatch_forwards(editor);
     }
 
     /// Sends Volar's waiting requests to a ready TypeScript server of the
     /// same documents; with none and none starting, answers them with
     /// nothing so Volar does not wait.
-    fn dispatch_forwards(&mut self) {
+    fn dispatch_forwards(&mut self, editor: &mut Editor) {
         let forwards = std::mem::take(&mut self.forwards);
         for mut forward in forwards {
             if forward.ts.is_some() {
@@ -2791,6 +3150,7 @@ impl Lsp {
                 }
                 Pick::Later => self.forwards.push(forward),
                 Pick::Nowhere => {
+                    self.no_bridge(editor, &forward.volar);
                     self.send(
                         &forward.volar,
                         Command::TsserverResponse {
@@ -2847,8 +3207,10 @@ impl Lsp {
             return;
         };
         let command = server.config.command.clone();
+        let name = key.name();
         let was_running = matches!(server.state, State::Running { .. });
         server.state = State::Stopped;
+        self.stale = true;
         if quitting || !was_running {
             return;
         }
@@ -2859,9 +3221,18 @@ impl Lsp {
                     server.told_missing = true;
                     warn!("{command} not found");
                 }
-                editor.set_message(format!("{command} not found"));
+                server.halt = ServerState::Missing;
+                editor.note_server_message(&name, &key.root, MessageLevel::Error, "not found");
+                editor.say_of_server(format!("{command} not found"));
             }
-            Ended::Crashed(reason) | Ended::NotStarted(reason) => {
+            Ended::Crashed { .. } | Ended::NotStarted(_) => {
+                let (what, stderr) = match ended {
+                    Ended::Crashed { reason, stderr } => {
+                        (format!("crashed ({reason})"), stderr.as_slice())
+                    }
+                    Ended::NotStarted(reason) => (format!("failed to start: {reason}"), &[][..]),
+                    Ended::Clean | Ended::Missing => return,
+                };
                 let now = Instant::now();
                 server.crashes.push_back(now);
                 while server
@@ -2871,21 +3242,20 @@ impl Lsp {
                 {
                     server.crashes.pop_front();
                 }
-                let crashes = server.crashes.len();
-                if let Some(&delay) = BACKOFF.get(crashes - 1) {
-                    warn!(
-                        "{command} ended: {reason}; starting it again in {} s",
-                        delay.as_secs()
-                    );
+                let (text, said) = if let Some(&delay) = BACKOFF.get(server.crashes.len() - 1) {
                     server.state = State::Waiting { until: now + delay };
+                    let text = format!("{what}, starting again in {} s", delay.as_secs());
+                    (text.clone(), text)
                 } else {
-                    warn!(
-                        "{command} ended: {reason}; stopped after {} crashes",
-                        BACKOFF.len()
-                    );
-                    editor
-                        .set_message(format!("{command} stopped after {} crashes", BACKOFF.len()));
-                }
+                    let crashes = BACKOFF.len();
+                    server.halt = ServerState::Stopped { crashes };
+                    let said = format!("stopped after {crashes} crashes");
+                    (format!("{what}, {said}"), said)
+                };
+                warn!("{name} {text}");
+                let text = with_lines(&text, stderr);
+                editor.note_server_message(&name, &key.root, MessageLevel::Error, &text);
+                editor.say_of_server(format!("{name} {said}"));
             }
         }
     }
@@ -2896,14 +3266,163 @@ impl Lsp {
 
     /// As `send`, `shown` ending with the answer.
     fn send_shown(&self, key: &ServerKey, command: Command, shown: Option<Part>) -> bool {
-        if let Some(Server {
-            state: State::Running { commands, .. },
-            ..
-        }) = self.servers.get(key)
-        {
-            return commands.try_send(Sent { command, shown }).is_ok();
+        self.try_send(key, command, shown).is_none()
+    }
+
+    /// The command back when the server does not take it.
+    fn try_send(&self, key: &ServerKey, command: Command, shown: Option<Part>) -> Option<Command> {
+        let Some(State::Running { commands, .. }) = self.servers.get(key).map(|s| &s.state) else {
+            return Some(command);
+        };
+        commands
+            .try_send(Sent { command, shown })
+            .err()
+            .map(|err| err.into_inner().command)
+    }
+
+    /// A server as the editor shows it.
+    fn status(&self, key: &ServerKey) -> Option<ServerStatus> {
+        let server = self.servers.get(key)?;
+        Some(ServerStatus {
+            command: key.command.clone(),
+            name: key.name(),
+            root: key.root.clone(),
+            state: match &server.state {
+                State::Running { ready: Some(_), .. } => ServerState::Running,
+                State::Running { ready: None, .. } => ServerState::Starting {
+                    again: !server.crashes.is_empty(),
+                },
+                State::Waiting { until } => ServerState::Crashed { until: *until },
+                State::Stopped => server.halt.clone(),
+            },
+        })
+    }
+
+    /// Tells the editor the servers' states when one changed.
+    fn tell(&mut self, editor: &mut Editor) {
+        if !std::mem::take(&mut self.stale) {
+            return;
         }
-        false
+        for (&id, doc) in &self.documents {
+            let states = doc
+                .servers
+                .iter()
+                .filter_map(|attached| self.status(&attached.key))
+                .collect();
+            editor.set_server_states(id, states);
+        }
+        let all = self
+            .servers
+            .keys()
+            .filter_map(|key| self.status(key))
+            .collect();
+        editor.set_servers(all);
+    }
+
+    /// The server refused `initialize`.
+    fn refused(&mut self, editor: &mut Editor, key: &ServerKey, reason: String, stderr: &[String]) {
+        let Some(server) = self.servers.get_mut(key) else {
+            return;
+        };
+        let name = key.name();
+        warn!("{name} failed to start: {reason}");
+        if let State::Running { commands, .. } = &server.state {
+            commands.try_send(Command::Shutdown.into()).ok();
+        }
+        let text = with_lines(&format!("failed to start: {reason}"), stderr);
+        editor.note_server_message(&name, &key.root, MessageLevel::Error, &text);
+        server.state = State::Stopped;
+        server.halt = ServerState::Failed(reason);
+        self.stale = true;
+        if let Some(why) = self.status(key).and_then(|s| s.why_not(Instant::now())) {
+            editor.say_of_server(why);
+        }
+        self.forget_documents(editor, key);
+    }
+
+    /// What a server said with `showMessage`, or told the log.
+    fn said(editor: &mut Editor, key: &ServerKey, level: Level, text: &str, shown: bool) {
+        let name = key.name();
+        let level = match level {
+            Level::Error => MessageLevel::Error,
+            Level::Warn => MessageLevel::Warning,
+            Level::Info => MessageLevel::Info,
+            Level::Debug if shown => MessageLevel::Log,
+            Level::Debug => return,
+        };
+        let id = editor.note_server_message(&name, &key.root, level, text);
+        if !shown || level == MessageLevel::Log {
+            return;
+        }
+        if level == MessageLevel::Error {
+            editor.mark_server_message(id);
+        }
+        let text = cleaned(text);
+        let line = first_line(&text);
+        if !line.is_empty() {
+            editor.say_of_server(format!("{name}: {line}"));
+        }
+    }
+
+    /// Volar asked for a TypeScript server and has none, said once per
+    /// its start.
+    fn no_bridge(&mut self, editor: &mut Editor, volar: &ServerKey) {
+        if self.quitting {
+            return;
+        }
+        let name = volar.name();
+        let text = "no TypeScript server, script features are off";
+        self.unhelped(volar, &format!("{name} has {text}"));
+        let Some(server) = self.servers.get_mut(volar) else {
+            return;
+        };
+        if std::mem::replace(&mut server.bridge.none, true) {
+            return;
+        }
+        warn!("{name} has {text}");
+        let id = editor.note_server_message(&name, &volar.root, MessageLevel::Error, text);
+        editor.mark_server_message(id);
+        editor.say_of_server(format!("{name} has {text}"));
+    }
+
+    /// The TypeScript server could not answer Volar; kept each time, said
+    /// once per Volar's start.
+    fn bridge_failed(&mut self, editor: &mut Editor, ts: &ServerKey, volar: &ServerKey, why: &str) {
+        let (name, asker) = (ts.name(), volar.name());
+        warn!(target: "glyph::lsp", "{name} cannot answer {asker}: {why}");
+        let text = format!("cannot answer {asker}: {why}");
+        let id = editor.note_server_message(&name, &ts.root, MessageLevel::Error, &text);
+        let text = cleaned(&text);
+        let said = format!("{name} {}", first_line(&text));
+        self.unhelped(volar, &said);
+        let Some(server) = self.servers.get_mut(volar) else {
+            return;
+        };
+        if std::mem::replace(&mut server.bridge.failed, true) {
+            return;
+        }
+        editor.mark_server_message(id);
+        editor.say_of_server(said);
+    }
+
+    /// The TypeScript server ended before answering Volar.
+    fn bridge_ended(&mut self, ts: &ServerKey, volar: &ServerKey) {
+        self.unhelped(volar, &format!("{} ended before answering", ts.name()));
+    }
+
+    /// Volar got no help with what it is asked now: `why` is said in
+    /// place of nothing found.
+    fn unhelped(&mut self, volar: &ServerKey, why: &str) {
+        for gather in self.gathers.values_mut() {
+            let waits = gather
+                .servers
+                .iter()
+                .zip(&gather.answers)
+                .any(|(server, answer)| server == volar && answer.is_none());
+            if waits {
+                gather.unhelped.get_or_insert_with(|| why.to_owned());
+            }
+        }
     }
 }
 
@@ -2971,13 +3490,7 @@ where
                 path.display()
             );
             T::from(LspDone::Ended {
-                key: ServerKey {
-                    command: String::new(),
-                    args: Vec::new(),
-                    options: None,
-                    root: PathBuf::new(),
-                    snippets: false,
-                },
+                key: ServerKey::unknown(),
                 generation: 0,
                 ended: Ended::NotStarted(message),
             })
@@ -3059,12 +3572,14 @@ const fn route_of(answer: &Answer) -> Option<(Route, u64)> {
 /// taken.
 fn is_empty(answer: &Answer) -> bool {
     match answer {
-        Answer::Hover { contents, .. } => contents
-            .as_ref()
-            .is_none_or(|contents| contents.text.trim().is_empty()),
-        Answer::Signature { help, .. } => {
-            help.as_ref().is_none_or(|help| help.signatures.is_empty())
-        }
+        Answer::Hover { result, .. } => !matches!(
+            result,
+            Ok(Some(contents)) if !contents.text.trim().is_empty()
+        ),
+        Answer::Signature { result, .. } => !matches!(
+            result,
+            Ok(Some(help)) if !help.signatures.is_empty()
+        ),
         Answer::Locations { result, .. } => !result.as_ref().is_ok_and(|found| !found.is_empty()),
         Answer::Prepared { result, .. } => !result.as_ref().is_ok_and(Option::is_some),
         Answer::Renamed { result, .. } => !result.as_ref().is_ok_and(Option::is_some),
@@ -3074,47 +3589,10 @@ fn is_empty(answer: &Answer) -> bool {
         Answer::WorkspaceSymbols { result, .. } => {
             !result.as_ref().is_ok_and(|found| !found.is_empty())
         }
-        Answer::DocumentColors { colors, .. } => colors.is_empty(),
+        Answer::DocumentColors { result, .. } => {
+            !result.as_ref().is_ok_and(|found| !found.is_empty())
+        }
         _ => false,
-    }
-}
-
-/// The answer of a server that ended before answering.
-fn empty_routed(route: Route, document: DocumentId, seq: u64) -> Answer {
-    const ENDED: &str = "the language server ended";
-    match route {
-        Route::Hover => empty_answer(Kind::Hover, document, seq),
-        Route::Signature => empty_answer(Kind::Signature, document, seq),
-        Route::Completion => empty_answer(Kind::Completion, document, seq),
-        Route::Navigate => Answer::Locations {
-            seq,
-            result: Err(ENDED.to_owned()),
-        },
-        Route::PrepareRename => Answer::Prepared {
-            seq,
-            result: Err(ENDED.to_owned()),
-        },
-        Route::Rename => Answer::Renamed {
-            seq,
-            result: Err(ENDED.to_owned()),
-        },
-        Route::DocumentSymbols => Answer::DocumentSymbols {
-            seq,
-            result: Err(ENDED.to_owned()),
-        },
-        Route::WorkspaceSymbols => Answer::WorkspaceSymbols {
-            seq,
-            result: Err(ENDED.to_owned()),
-        },
-        Route::Colors(document) => Answer::DocumentColors {
-            document,
-            seq,
-            colors: Vec::new(),
-        },
-        Route::Actions => Answer::Actions {
-            seq,
-            result: Err(ENDED.to_owned()),
-        },
     }
 }
 
@@ -3348,38 +3826,49 @@ fn server_features(features: &Features, command: &str) -> ServerFeatures {
     }
 }
 
-/// An answer handed to the editor.
-fn answered(editor: &mut Editor, answer: Answer) {
+/// A popup answer of the server `name` handed to the editor.
+fn answered(editor: &mut Editor, name: &str, answer: Answer) {
     match answer {
         Answer::Hover {
             document,
             seq,
-            contents,
+            result,
         } => {
-            editor.hover_result(document, seq, contents);
+            match result {
+                Ok(contents) => editor.hover_result(document, seq, contents),
+                Err(fault) => editor.hover_failed(document, seq, fault.shown(name)),
+            };
         }
         Answer::Completion {
             document,
             seq,
-            incomplete,
-            items,
+            result,
         } => {
-            editor.completion_result(document, seq, incomplete, items, Instant::now());
+            let now = Instant::now();
+            match result {
+                Ok((incomplete, items)) => {
+                    editor.completion_result(document, seq, incomplete, items, now)
+                }
+                Err(fault) => editor.completion_failed(document, seq, fault.shown(name), now),
+            };
         }
         Answer::Resolved {
             document,
             seq,
-            detail,
-            documentation,
+            result,
         } => {
+            let (detail, documentation) = result.unwrap_or_default();
             editor.resolve_result(document, seq, detail, documentation);
         }
         Answer::Signature {
             document,
             seq,
-            help,
+            result,
         } => {
-            editor.signature_result(document, seq, help);
+            match result {
+                Ok(help) => editor.signature_result(document, seq, help),
+                Err(fault) => editor.signature_failed(document, seq, fault.shown(name)),
+            };
         }
         _ => {}
     }
@@ -3537,6 +4026,24 @@ impl Kind {
             Self::Hover | Self::Completion | Self::Resolve | Self::Signature
         )
     }
+
+    /// What was asked, as messages name it.
+    const fn what(self) -> &'static str {
+        match self {
+            Self::Hover => "hover",
+            Self::Completion => "completion",
+            Self::Resolve => "completion documentation",
+            Self::Signature => "signature help",
+            Self::Navigate => "go to",
+            Self::PrepareRename | Self::Rename => "rename",
+            Self::Actions => "code actions",
+            Self::ResolveAction | Self::Execute => "code action",
+            Self::Format => "format",
+            Self::DocumentSymbols => "document symbols",
+            Self::WorkspaceSymbols => "workspace symbols",
+            Self::DocumentColors => "document colors",
+        }
+    }
 }
 
 const SLOTS: usize = 9;
@@ -3545,6 +4052,8 @@ const SLOTS: usize = 9;
 #[derive(Debug)]
 struct Waiting {
     kind: Kind,
+    /// What was asked, as messages name it.
+    what: &'static str,
     seq: u64,
     document: DocumentId,
     /// The text it was made on, for the answer's ranges.
@@ -3559,6 +4068,7 @@ impl Waiting {
     const fn new(kind: Kind, seq: u64, document: DocumentId, text: Option<Rope>) -> Self {
         Self {
             kind,
+            what: kind.what(),
             seq,
             document,
             text,
@@ -3576,7 +4086,7 @@ struct FormatGroup {
     text: Rope,
     left: usize,
     edits: Vec<protocol::TextEdit>,
-    failed: Option<String>,
+    failed: Option<Fault>,
 }
 
 /// A server task's requests: the newest of each kind that replaces
@@ -3622,13 +4132,6 @@ impl Asked {
         }
     }
 
-    /// Nothing asked so far shows any more: the server shuts down.
-    fn show_nothing(&mut self) {
-        for waiting in self.waiting.values_mut() {
-            waiting.shown = None;
-        }
-    }
-
     /// The published diagnostics of `uri` overlapping `range`.
     fn diagnostics_at(&self, uri: &str, range: glyph_lsp::Range) -> Vec<RawJson> {
         self.diagnostics
@@ -3649,11 +4152,15 @@ impl Asked {
         encoding: Encoding,
         name: &str,
     ) -> Result<Option<Answer>, Event> {
-        if let Event::TsserverAnswer { id, body } = event {
+        if let Event::TsserverAnswer { id, result } = event {
             return Ok(self
                 .tsserver
                 .remove(&id)
-                .map(|(volar, id)| Answer::Tsserver { volar, id, body }));
+                .map(|(volar, id)| Answer::Tsserver {
+                    volar,
+                    id,
+                    result: result.map_err(Why::Failed),
+                }));
         }
         match &event {
             Event::WillRename { id, .. } | Event::RequestFailed { id, .. }
@@ -3662,7 +4169,9 @@ impl Asked {
                 let op = self.renames.remove(id).unwrap_or_default();
                 let result = match event {
                     Event::WillRename { edit, .. } => Ok(edit),
-                    Event::RequestFailed { message, .. } => Err(message),
+                    Event::RequestFailed {
+                        failure, message, ..
+                    } => Err(Fault::answered(FILE_RENAME, failure, message)),
                     _ => Ok(None),
                 };
                 return Ok(Some(Answer::WillRenamed { op, result }));
@@ -3695,42 +4204,95 @@ impl Asked {
         {
             self.latest[slot] = None;
         }
-        if waiting.kind == Kind::DocumentColors {
-            if self.colors.get(&waiting.document) == Some(&id) {
-                self.colors.remove(&waiting.document);
+        if waiting.kind == Kind::DocumentColors && self.colors.get(&waiting.document) == Some(&id) {
+            self.colors.remove(&waiting.document);
+        }
+        if let Event::RequestFailed {
+            failure, message, ..
+        } = event
+        {
+            let fault = Fault::answered(waiting.what, failure, message);
+            match &fault.why {
+                Why::Failed(message) => {
+                    warn!(target: "glyph::lsp", "{name}: {} failed: {message}", fault.what);
+                }
+                _ => debug!(target: "glyph::lsp", "{}", fault.line(name)),
             }
-            return Ok(colors_answer(waiting, event, encoding, name));
+            return Ok(self.failed(&waiting, fault));
         }
-        if !waiting.kind.popup() {
-            return Ok(self.edit_answer(waiting, event, encoding, name));
+        if waiting.kind.popup() {
+            return Ok(Some(self.popup_answer(waiting, event, encoding)));
         }
-        Ok(Some(self.popup_answer(waiting, event, encoding, name)))
+        Ok(self.edit_answer(waiting, event, encoding))
+    }
+
+    /// The answer to a request that has none; `None` while a format waits
+    /// for more ranges.
+    fn failed(&mut self, waiting: &Waiting, fault: Fault) -> Option<Answer> {
+        let &Waiting {
+            kind,
+            seq,
+            document,
+            ..
+        } = waiting;
+        if kind == Kind::Format {
+            return self.format_answer(seq, Err(fault), Encoding::Utf16);
+        }
+        Some(Answer::failed(kind, document, seq, fault))
+    }
+
+    /// The answers to everything still waiting as the server ends.
+    fn end(&mut self) -> Vec<Answer> {
+        self.latest = [None; SLOTS];
+        self.colors.clear();
+        let waiting = std::mem::take(&mut self.waiting);
+        let mut answers: Vec<Answer> = waiting
+            .into_values()
+            .filter_map(|waiting| {
+                let fault = Fault::new(waiting.what, Why::Ended);
+                self.failed(&waiting, fault)
+            })
+            .collect();
+        let renames = std::mem::take(&mut self.renames);
+        answers.extend(renames.into_values().map(|op| Answer::WillRenamed {
+            op,
+            result: Err(Fault::new(FILE_RENAME, Why::Ended)),
+        }));
+        let tsserver = std::mem::take(&mut self.tsserver);
+        answers.extend(tsserver.into_values().map(|(volar, id)| Answer::Tsserver {
+            volar,
+            id,
+            result: Err(Why::Ended),
+        }));
+        answers
     }
 
     /// `textDocument/documentColor` for `waiting`'s document, cancelling
-    /// the request still waiting for it.
-    fn ask_colors(&mut self, client: &mut Client, waiting: Waiting, uri: &str) {
+    /// the request still waiting for it; the answer at once when the
+    /// server has none.
+    fn ask_colors(&mut self, client: &mut Client, waiting: Waiting, uri: &str) -> Option<Answer> {
         if let Some(old) = self.colors.remove(&waiting.document)
             && self.waiting.remove(&old).is_some()
         {
             client.cancel(old);
         }
-        if let Some(id) = client.document_colors(uri) {
-            self.colors.insert(waiting.document, id);
-            self.waiting.insert(id, waiting);
-        }
+        let Some(id) = client.document_colors(uri) else {
+            let fault = Fault::own(
+                waiting.what,
+                "the language server has no document colors".to_owned(),
+            );
+            return self.failed(&waiting, fault);
+        };
+        self.colors.insert(waiting.document, id);
+        self.waiting.insert(id, waiting);
+        None
     }
 
     /// The answer to a hover, completion, resolve or signature request.
-    fn popup_answer(
-        &mut self,
-        waiting: Waiting,
-        event: Event,
-        encoding: Encoding,
-        name: &str,
-    ) -> Answer {
+    fn popup_answer(&mut self, waiting: Waiting, event: Event, encoding: Encoding) -> Answer {
         let Waiting {
             kind,
+            what,
             seq,
             document,
             text,
@@ -3740,7 +4302,7 @@ impl Asked {
             (Kind::Hover, Event::Hover { contents, .. }) => Answer::Hover {
                 document,
                 seq,
-                contents: contents.map(doc_of),
+                result: Ok(contents.map(doc_of)),
             },
             (
                 Kind::Completion,
@@ -3758,15 +4320,16 @@ impl Asked {
                 Answer::Completion {
                     document,
                     seq,
-                    incomplete,
-                    items: converted,
+                    result: Ok((incomplete, converted)),
                 }
             }
             (Kind::Resolve, Event::Resolved { item, .. }) => Answer::Resolved {
                 document,
                 seq,
-                detail: item.detail.clone(),
-                documentation: item.documentation.as_ref().map(documentation),
+                result: Ok((
+                    item.detail.clone(),
+                    item.documentation.as_ref().map(documentation),
+                )),
             },
             (Kind::Signature, Event::SignatureHelp { help, .. }) => {
                 let converted = help.as_ref().map(signature_help);
@@ -3774,56 +4337,81 @@ impl Asked {
                 Answer::Signature {
                     document,
                     seq,
-                    help: converted,
+                    result: Ok(converted),
                 }
             }
-            (kind, event) => {
-                if let Event::RequestFailed { message, .. } = &event {
-                    warn!(target: "glyph::lsp", "{name}: {message}");
-                }
-                empty_answer(kind, document, seq)
-            }
+            (kind, _) => Answer::failed(kind, document, seq, unexpected(what)),
         }
     }
 }
 
+/// An answer of another kind than was asked for.
+fn unexpected(what: &'static str) -> Fault {
+    Fault::new(what, Why::Failed("unexpected answer".to_owned()))
+}
+
 impl Asked {
-    /// The answer to a navigation, rename, code action or format
-    /// request; `None` while a format waits for more ranges.
+    /// The answer to a navigation, rename, code action, symbols, colors
+    /// or format request; `None` while a format waits for more ranges.
     fn edit_answer(
         &mut self,
         waiting: Waiting,
         event: Event,
         encoding: Encoding,
-        name: &str,
     ) -> Option<Answer> {
         let Waiting {
             kind,
+            what,
             seq,
             document,
             text,
             command,
             shown: _,
         } = waiting;
-        if let Event::RequestFailed { message, .. } = &event {
-            warn!(target: "glyph::lsp", "{name}: {message}");
-        }
-        let failed = match &event {
-            Event::RequestFailed { message, .. } => Some(message.clone()),
-            _ => None,
-        };
         Some(match (kind, event) {
-            (Kind::Format, event) => return self.format_answer(seq, event, failed, encoding),
+            (Kind::Format, Event::Formatting { edits, .. }) => {
+                return self.format_answer(seq, Ok(edits), encoding);
+            }
+            (Kind::Format, _) => {
+                return self.format_answer(seq, Err(unexpected(what)), encoding);
+            }
             (Kind::Navigate, Event::Locations { locations, .. }) => Answer::Locations {
                 seq,
                 result: Ok(locations),
             },
-            (Kind::Navigate, _) => Answer::Locations {
-                seq,
-                result: Err(failed.unwrap_or_default()),
-            },
-            (Kind::DocumentSymbols | Kind::WorkspaceSymbols, event) => {
-                symbols_answer(kind, seq, event, text, encoding, failed)
+            (Kind::DocumentSymbols, Event::DocumentSymbols { symbols, .. }) => {
+                let text = text.unwrap_or_default();
+                Answer::DocumentSymbols {
+                    seq,
+                    result: Ok(symbols
+                        .into_iter()
+                        .map(|symbol| symbol_node(text.slice(..), symbol, encoding))
+                        .collect()),
+                }
+            }
+            (Kind::WorkspaceSymbols, Event::WorkspaceSymbols { symbols, .. }) => {
+                Answer::WorkspaceSymbols {
+                    seq,
+                    result: Ok(symbols),
+                }
+            }
+            (Kind::DocumentColors, Event::DocumentColors { colors, .. }) => {
+                let text = text.unwrap_or_default();
+                let text = text.slice(..);
+                Answer::DocumentColors {
+                    document,
+                    seq,
+                    result: Ok(colors
+                        .iter()
+                        .map(|info| {
+                            let [r, g, b, a] = info.color;
+                            (
+                                char_at(text, info.range.start, encoding),
+                                Color::rgba(r, g, b, a),
+                            )
+                        })
+                        .collect()),
+                }
             }
             (Kind::PrepareRename, Event::PrepareRename { prepared, .. }) => Answer::Prepared {
                 seq,
@@ -3840,17 +4428,9 @@ impl Asked {
                     }
                 })),
             },
-            (Kind::PrepareRename, _) => Answer::Prepared {
-                seq,
-                result: Err(failed.unwrap_or_default()),
-            },
             (Kind::Rename, Event::Rename { edit, .. }) => Answer::Renamed {
                 seq,
                 result: Ok(edit),
-            },
-            (Kind::Rename, _) => Answer::Renamed {
-                seq,
-                result: Err(failed.unwrap_or_default()),
             },
             (Kind::Actions, Event::CodeActions { actions, .. }) => {
                 let rows = actions
@@ -3867,51 +4447,28 @@ impl Asked {
                     result: Ok(rows),
                 }
             }
-            (Kind::Actions, _) => Answer::Actions {
-                seq,
-                result: Err(failed.unwrap_or_default()),
-            },
             (Kind::ResolveAction, Event::ResolvedAction { action, .. }) => Answer::Chosen {
                 seq,
                 result: Ok((action.edit, action.command.or(command))),
             },
-            (Kind::ResolveAction, _) => Answer::Chosen {
-                seq,
-                result: Err(failed.unwrap_or_default()),
-            },
             (Kind::Execute, Event::Executed { .. }) => Answer::Executed { result: Ok(()) },
-            (Kind::Execute, _) => Answer::Executed {
-                result: Err(failed.unwrap_or_default()),
-            },
-            (
-                Kind::Hover
-                | Kind::Completion
-                | Kind::Resolve
-                | Kind::Signature
-                | Kind::DocumentColors,
-                _,
-            ) => empty_answer(kind, document, seq),
+            (kind, _) => Answer::failed(kind, document, seq, unexpected(what)),
         })
     }
-}
 
-impl Asked {
     /// One range's formatting answer; the change once every range of
     /// the group is answered.
     fn format_answer(
         &mut self,
         seq: u64,
-        event: Event,
-        failed: Option<String>,
+        answer: Result<Vec<protocol::TextEdit>, Fault>,
         encoding: Encoding,
     ) -> Option<Answer> {
         let group = self.formats.get_mut(&seq)?;
-        match event {
-            Event::Formatting { edits, .. } => group.edits.extend(edits),
-            _ => {
-                group
-                    .failed
-                    .get_or_insert_with(|| failed.unwrap_or_default());
+        match answer {
+            Ok(edits) => group.edits.extend(edits),
+            Err(fault) => {
+                group.failed.get_or_insert(fault);
             }
         }
         group.left = group.left.saturating_sub(1);
@@ -3923,8 +4480,9 @@ impl Asked {
             document: group.document,
             seq,
             result: match group.failed {
-                Some(message) => Err(message),
-                None => formatted(&group.text, group.edits, encoding),
+                Some(fault) => Err(fault),
+                None => formatted(&group.text, group.edits, encoding)
+                    .map_err(|message| Fault::own(Kind::Format.what(), message)),
             },
         })
     }
@@ -3980,7 +4538,10 @@ fn apply_symbols_command(
             let Some(id) = client.document_symbols(&uri) else {
                 return Some(Answer::DocumentSymbols {
                     seq,
-                    result: Err("the language server has no document symbols".to_owned()),
+                    result: Err(Fault::own(
+                        Kind::DocumentSymbols.what(),
+                        "the language server has no document symbols".to_owned(),
+                    )),
                 });
             };
             let waiting = Waiting::new(Kind::DocumentSymbols, seq, document, Some(text));
@@ -3994,7 +4555,10 @@ fn apply_symbols_command(
             let Some(id) = client.workspace_symbols(&query) else {
                 return Some(Answer::WorkspaceSymbols {
                     seq,
-                    result: Err("the language server has no workspace symbols".to_owned()),
+                    result: Err(Fault::own(
+                        Kind::WorkspaceSymbols.what(),
+                        "the language server has no workspace symbols".to_owned(),
+                    )),
                 });
             };
             let waiting = Waiting::new(Kind::WorkspaceSymbols, seq, document, None);
@@ -4003,45 +4567,6 @@ fn apply_symbols_command(
         _ => {}
     }
     None
-}
-
-/// A symbols answer, its document symbols in chars of `text`, the text
-/// they were asked on.
-fn symbols_answer(
-    kind: Kind,
-    seq: u64,
-    event: Event,
-    text: Option<Rope>,
-    encoding: Encoding,
-    failed: Option<String>,
-) -> Answer {
-    let message = failed.unwrap_or_default();
-    match (kind, event) {
-        (Kind::DocumentSymbols, Event::DocumentSymbols { symbols, .. }) => {
-            let text = text.unwrap_or_default();
-            Answer::DocumentSymbols {
-                seq,
-                result: Ok(symbols
-                    .into_iter()
-                    .map(|symbol| symbol_node(text.slice(..), symbol, encoding))
-                    .collect()),
-            }
-        }
-        (Kind::WorkspaceSymbols, Event::WorkspaceSymbols { symbols, .. }) => {
-            Answer::WorkspaceSymbols {
-                seq,
-                result: Ok(symbols),
-            }
-        }
-        (Kind::WorkspaceSymbols, _) => Answer::WorkspaceSymbols {
-            seq,
-            result: Err(message),
-        },
-        _ => Answer::DocumentSymbols {
-            seq,
-            result: Err(message),
-        },
-    }
 }
 
 /// A server's symbol in chars of `text`, the text it was asked on.
@@ -4070,59 +4595,23 @@ fn symbol_node(
     }
 }
 
-/// A color answer, its colors' starts in chars of the text asked on;
-/// none for a failed request, which keeps the colors shown.
-fn colors_answer(waiting: Waiting, event: Event, encoding: Encoding, name: &str) -> Option<Answer> {
-    match event {
-        Event::DocumentColors { colors, .. } => {
-            let text = waiting.text.unwrap_or_default();
-            let text = text.slice(..);
-            Some(Answer::DocumentColors {
-                document: waiting.document,
-                seq: waiting.seq,
-                colors: colors
-                    .iter()
-                    .map(|info| {
-                        let [r, g, b, a] = info.color;
-                        (
-                            char_at(text, info.range.start, encoding),
-                            Color::rgba(r, g, b, a),
-                        )
-                    })
-                    .collect(),
-            })
-        }
-        Event::RequestFailed { message, .. } => {
-            warn!(target: "glyph::lsp", "{name}: {message}");
-            None
-        }
-        _ => None,
-    }
-}
-
+/// The answer to a popup request the server has no feature for.
 fn empty_answer(kind: Kind, document: DocumentId, seq: u64) -> Answer {
     match kind {
         Kind::Hover => Answer::Hover {
             document,
             seq,
-            contents: None,
+            result: Ok(None),
         },
         Kind::Completion => Answer::Completion {
             document,
             seq,
-            incomplete: false,
-            items: Vec::new(),
-        },
-        Kind::Resolve => Answer::Resolved {
-            document,
-            seq,
-            detail: None,
-            documentation: None,
+            result: Ok((false, Vec::new())),
         },
         _ => Answer::Signature {
             document,
             seq,
-            help: None,
+            result: Ok(None),
         },
     }
 }
@@ -4185,12 +4674,20 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
         }));
     }
 
-    fn deliver_answer(&self, answer: Answer) {
+    fn deliver_answer(&self, answer: Answer, ended: bool) {
         self.events.deliver(T::from(LspDone::Answer {
             key: self.key.clone(),
             generation: self.generation,
             answer,
+            ended,
         }));
+    }
+
+    /// Answers everything waiting as the server ends, or is told to.
+    fn abandon(&self, asked: &mut Asked) {
+        for answer in asked.end() {
+            self.deliver_answer(answer, true);
+        }
     }
 
     async fn serve(&self, starting: Option<Part>) -> Ended {
@@ -4221,18 +4718,24 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
         let name = self.config.command.clone();
         let (bodies, received) = channel::unbounded::<Vec<u8>>();
         let reader = read_bodies(stdout, bodies, name.clone());
-        let errors = async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Some(Ok(line)) = smol::stream::StreamExt::next(&mut lines).await {
-                debug!(target: "glyph::lsp", "{name}: {line}");
+        let tail = Tail::default();
+        let mut errors = BufReader::new(stderr).split(b'\n');
+        let mut asked = Asked::default();
+        let result = {
+            let io = async {
+                future::zip(reader, read_errors(&mut errors, &name, &tail)).await;
+                future::pending::<Result<bool, String>>().await
+            };
+            let talk = self.talk(stdin, received, starting, &mut asked, &tail);
+            talk.or(io).await
+        };
+        self.abandon(&mut asked);
+        self.commands.close();
+        while let Ok(sent) = self.commands.try_recv() {
+            if let Some(answer) = Answer::ended(sent.command) {
+                self.deliver_answer(answer, true);
             }
-        };
-        let io = async move {
-            future::zip(reader, errors).await;
-            future::pending::<Result<bool, String>>().await
-        };
-        let talk = self.talk(stdin, received, starting);
-        let result = talk.or(io).await;
+        }
         let exit = async { Some(child.status().await) };
         let status = exit
             .or(async {
@@ -4247,10 +4750,19 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
             Some(Err(err)) => err.to_string(),
             None => "did not exit".to_owned(),
         };
-        match result {
-            Ok(true) => Ended::Clean,
-            Ok(false) => Ended::Crashed(status),
-            Err(err) => Ended::Crashed(format!("{err}; {status}")),
+        let reason = match result {
+            Ok(true) => return Ended::Clean,
+            Ok(false) => status,
+            Err(err) => format!("{err}; {status}"),
+        };
+        let rest = read_errors(&mut errors, &name, &tail);
+        let late = async {
+            smol::Timer::after(STDERR_WAIT).await;
+        };
+        rest.or(late).await;
+        Ended::Crashed {
+            reason,
+            stderr: tail.lines(),
         }
     }
 
@@ -4276,11 +4788,13 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
         mut stdin: smol::process::ChildStdin,
         bodies: Receiver<Vec<u8>>,
         mut starting: Option<Part>,
+        asked: &mut Asked,
+        tail: &Tail,
     ) -> Result<bool, String> {
         let mut client = Client::new(self.init());
         let mut exited = false;
         let mut closed = false;
-        let mut asked = Asked::default();
+        let mut ending = false;
         let mut progress = Progress::new(self.loader.clone(), self.server, self.key.name());
         loop {
             let out = client.outgoing();
@@ -4316,6 +4830,8 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
                 Step::Body(Some(body)) => client.receive(&body),
                 Step::Command(None) => {
                     closed = true;
+                    ending = true;
+                    self.abandon(asked);
                     progress.end_all();
                     client.shutdown()
                 }
@@ -4324,7 +4840,8 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
                     ..
                 })) => {
                     drop(starting.take());
-                    asked.show_nothing();
+                    ending = true;
+                    self.abandon(asked);
                     progress.end_all();
                     client.shutdown()
                 }
@@ -4332,47 +4849,92 @@ impl<T: From<LspDone> + Send + 'static> Task<T> {
                     progress.update(Instant::now());
                     Vec::new()
                 }
+                Step::Command(Some(Sent { command, .. })) if ending => {
+                    if let Some(answer) = Answer::ended(command) {
+                        self.deliver_answer(answer, true);
+                    }
+                    Vec::new()
+                }
                 Step::Command(Some(Sent { command, shown })) => {
                     asked.shown = shown.map(Arc::new);
-                    if let Some(answer) = apply(&mut client, command, &mut asked) {
-                        self.deliver_answer(answer);
+                    if let Some(answer) = apply(&mut client, command, asked) {
+                        self.deliver_answer(answer, false);
                     }
                     asked.shown = None;
                     Vec::new()
                 }
             };
             let encoding = core_encoding(client.encoding());
-            for mut event in events {
+            for event in events {
                 exited |= event == Event::Exited;
                 if matches!(event, Event::Ready { .. } | Event::Failed(_)) {
                     drop(starting.take());
                 }
-                if let Event::Progress {
-                    token,
-                    progress: said,
-                } = event
-                {
-                    progress.take(token, said, Instant::now());
-                    continue;
-                }
-                if let Event::Diagnostics {
-                    uri, items, raw, ..
-                } = &mut event
-                {
-                    let kept = items
-                        .iter()
-                        .map(|item| item.range)
-                        .zip(std::mem::take(raw))
-                        .collect();
-                    asked.diagnostics.insert(uri.clone(), kept);
-                }
-                match asked.answer(event, encoding, &self.config.command) {
-                    Ok(Some(answer)) => self.deliver_answer(answer),
-                    Ok(None) => {}
-                    Err(event) => self.deliver(event),
-                }
+                self.take_event(event, encoding, asked, &mut progress, tail);
             }
         }
+    }
+
+    /// Hands on an event of the server, or the answer it is.
+    fn take_event(
+        &self,
+        mut event: Event,
+        encoding: Encoding,
+        asked: &mut Asked,
+        progress: &mut Progress,
+        tail: &Tail,
+    ) {
+        match event {
+            Event::Failed(reason) => {
+                self.events.deliver(T::from(LspDone::Refused {
+                    key: self.key.clone(),
+                    generation: self.generation,
+                    reason,
+                    stderr: tail.lines(),
+                }));
+                return;
+            }
+            Event::Progress {
+                token,
+                progress: said,
+            } => {
+                progress.take(token, said, Instant::now());
+                return;
+            }
+            Event::Diagnostics {
+                ref uri,
+                ref items,
+                ref mut raw,
+                ..
+            } => {
+                let kept = items
+                    .iter()
+                    .map(|item| item.range)
+                    .zip(std::mem::take(raw))
+                    .collect();
+                asked.diagnostics.insert(uri.clone(), kept);
+            }
+            _ => {}
+        }
+        match asked.answer(event, encoding, &self.config.command) {
+            Ok(Some(answer)) => self.deliver_answer(answer, false),
+            Ok(None) => {}
+            Err(event) => self.deliver(event),
+        }
+    }
+}
+
+/// The server's stderr lines into the log and `tail`, until it ends.
+async fn read_errors(
+    errors: &mut smol::io::Split<BufReader<smol::process::ChildStderr>>,
+    name: &str,
+    tail: &Tail,
+) {
+    while let Some(Ok(line)) = smol::stream::StreamExt::next(errors).await {
+        let line = String::from_utf8_lossy(&line);
+        let line = line.trim_end_matches('\r');
+        debug!(target: "glyph::lsp", "{name}: {line}");
+        tail.push(line);
     }
 }
 
@@ -4489,11 +5051,10 @@ fn apply(client: &mut Client, command: Command, asked: &mut Asked) -> Option<Ans
             uri,
             seq,
             text,
-        } => asked.ask_colors(
-            client,
-            Waiting::new(Kind::DocumentColors, seq, document, Some(text)),
-            &uri,
-        ),
+        } => {
+            let waiting = Waiting::new(Kind::DocumentColors, seq, document, Some(text));
+            return asked.ask_colors(client, waiting, &uri);
+        }
         command => return apply_edit_command(client, command, asked),
     }
     None
@@ -4508,12 +5069,21 @@ fn choose_action(
     seq: u64,
     index: usize,
 ) -> Option<Answer> {
-    let item = asked
+    let listed = asked
         .actions
         .as_ref()
         .filter(|(listed, _)| *listed == seq)
         .and_then(|(_, actions)| actions.get(index))
-        .cloned()?;
+        .cloned();
+    let Some(item) = listed else {
+        return Some(Answer::Chosen {
+            seq,
+            result: Err(Fault::own(
+                Kind::ResolveAction.what(),
+                ACTION_GONE.to_owned(),
+            )),
+        });
+    };
     let action = item.action;
     if action.edit.is_none()
         && let Some(raw) = &item.raw
@@ -4545,7 +5115,10 @@ fn format_group(
         return Some(Answer::Formatted {
             document,
             seq,
-            result: Err("the language server cannot format this".to_owned()),
+            result: Err(Fault::own(
+                Kind::Format.what(),
+                "the language server cannot format this".to_owned(),
+            )),
         });
     }
     asked.formats.insert(
@@ -4592,11 +5165,11 @@ fn ask_goto(
             result: Ok(Vec::new()),
         });
     }
-    asked.sent(
-        client,
-        id,
-        Waiting::new(Kind::Navigate, seq, document, None),
-    );
+    let waiting = Waiting {
+        what: kind.feature(),
+        ..Waiting::new(Kind::Navigate, seq, document, None)
+    };
+    asked.sent(client, id, waiting);
     None
 }
 
@@ -4659,7 +5232,7 @@ fn forward(client: &mut Client, command: Command, asked: &mut Asked) -> Option<A
                 return Some(Answer::Tsserver {
                     volar,
                     id,
-                    body: None,
+                    result: Ok(None),
                 });
             }
         },
@@ -4708,7 +5281,10 @@ fn apply_edit_command(client: &mut Client, command: Command, asked: &mut Asked) 
         Command::Execute { document, command } => {
             let Some(id) = client.execute_command(&command) else {
                 return Some(Answer::Executed {
-                    result: Err(format!("{} is not supported", command.command)),
+                    result: Err(Fault::own(
+                        Kind::Execute.what(),
+                        format!("{} is not supported", command.command),
+                    )),
                 });
             };
             asked.sent(
@@ -4820,6 +5396,7 @@ fn file_rename(from: &Path, to: &Path) -> Option<protocol::FileRename> {
 }
 
 mod component;
+mod fault;
 mod progress;
 #[cfg(test)]
 mod tests;

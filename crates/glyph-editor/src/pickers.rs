@@ -519,6 +519,7 @@ impl Editor {
             | PickerKind::Grep { .. }
             | PickerKind::Line { .. }
             | PickerKind::Prefixes => None,
+            PickerKind::ServerMessages => Some((self.server_message_items(), Vec::new())),
         }
     }
 
@@ -568,6 +569,10 @@ impl Editor {
                 self.resume_refs_picker(filter)
                     .then(|| self.window.picker.as_ref().map(Picker::id))
                     .flatten()
+            }
+            PickerKind::ServerMessages => {
+                self.open_server_messages();
+                self.window.picker.as_ref().map(Picker::id)
             }
             PickerKind::Buffers | PickerKind::Jumps | PickerKind::Marks | PickerKind::Projects => {
                 let items = self
@@ -986,7 +991,8 @@ impl Editor {
             | Target::AllRefs
             | Target::Remote(_)
             | Target::Change { .. }
-            | Target::Prefix(_) => Ok(()),
+            | Target::Prefix(_)
+            | Target::ServerMessage { .. } => Ok(()),
         }
     }
 
@@ -1078,6 +1084,11 @@ impl Editor {
             }
             Target::Prefix(prefix) => {
                 self.open_prefix(prefix, "", 0);
+                return Ok(());
+            }
+            Target::ServerMessage { text, .. } => {
+                self.close_picker();
+                self.copy_server_message(&text);
                 return Ok(());
             }
             Target::Change { .. } => return Ok(()),
@@ -1318,6 +1329,10 @@ impl Editor {
                 }
                 Some(Preview::Text { title, text })
             }
+            Target::ServerMessage { title, text } => Some(Preview::Text {
+                title: title.clone(),
+                text: text.clone(),
+            }),
             Target::Project(_)
             | Target::Action { .. }
             | Target::Ref { .. }

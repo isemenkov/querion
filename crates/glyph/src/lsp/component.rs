@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use glyph_core::Rope;
-use glyph_editor::Location as NavLocation;
+use glyph_editor::{Location as NavLocation, ServerFailure};
 use glyph_syntax::{Grammar, Import, Imported};
 
 use crate::module_path;
@@ -28,7 +28,7 @@ pub(super) struct VueAsk {
 /// import binding or import path, name.
 pub(super) fn definition(
     ask: &VueAsk,
-    answer: &Result<Vec<NavLocation>, String>,
+    answer: &Result<Vec<NavLocation>, ServerFailure>,
 ) -> Option<NavLocation> {
     let tree = glyph_syntax::parse(Grammar::Vue, &ask.text, None)?;
     let script = glyph_syntax::script(&tree, &ask.text);

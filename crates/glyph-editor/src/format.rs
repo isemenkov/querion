@@ -16,6 +16,7 @@ use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::indent::IndentUnit;
 use crate::request::Request;
+use crate::server_messages::ServerFailure;
 use crate::sync;
 
 pub(crate) const BUILTIN: [Command; 2] = [
@@ -179,8 +180,13 @@ impl Editor {
                 tab_size,
                 insert_spaces,
             }),
-            None if ranges => Err("no language server for this file".to_owned()),
-            _ => Err("no formatter for this file".to_owned()),
+            None if ranges => Err(self
+                .no_server(document)
+                .unwrap_or_else(|| "no language server for this file".to_owned())),
+            None => Err(self
+                .no_server(document)
+                .unwrap_or_else(|| "no formatter for this file".to_owned())),
+            Some(_) => Err("no formatter for this file".to_owned()),
         }
     }
 
@@ -251,7 +257,7 @@ impl Editor {
         &mut self,
         document: DocumentId,
         seq: u64,
-        result: Result<ChangeSet, String>,
+        result: Result<ChangeSet, ServerFailure>,
         now: Instant,
     ) -> bool {
         if self
@@ -272,14 +278,14 @@ impl Editor {
                     Ok(())
                 } else {
                     self.apply_to_document(document, &changes, now)
-                        .map_err(|err| err.to_string())
+                        .map_err(|err| err.to_string().into())
                 }
             }
-            Ok(_) => Err("not formatted: the document changed".to_owned()),
-            Err(message) => Err(message),
+            Ok(_) => Err("not formatted: the document changed".into()),
+            Err(failure) => Err(failure),
         };
-        if let Err(message) = &outcome {
-            self.set_message(message.clone());
+        if let Err(failure) = &outcome {
+            self.show_failure(failure.clone());
         }
         if let Some(held) = ask.held {
             let fresh = outcome

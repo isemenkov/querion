@@ -13,9 +13,9 @@ use crate::protocol::{
     HoverCapabilities, HoverContents, HoverResult, Id, InitializeParams, InitializeResult,
     InsertReplaceEdit, METHOD_NOT_FOUND, MarkedString, Message, MessageParams, MessageType,
     ParameterInformationCapabilities, Position, ProgressParams, PublishDiagnosticsCapabilities,
-    REQUEST_CANCELLED, ResolveSupport, ResponseError, SaveOption, ServerCapabilities,
-    SignatureHelp, SignatureHelpCapabilities, SignatureHelpContext, SignatureHelpParams,
-    SignatureInformationCapabilities, SyncKind, SynchronizationCapabilities,
+    REQUEST_CANCELLED, ResolveSupport, ResponseError, SERVER_CANCELLED, SaveOption,
+    ServerCapabilities, SignatureHelp, SignatureHelpCapabilities, SignatureHelpContext,
+    SignatureHelpParams, SignatureInformationCapabilities, SyncKind, SynchronizationCapabilities,
     TextDocumentClientCapabilities, TextDocumentContentChangeEvent, TextDocumentIdentifier,
     TextDocumentPositionParams, TextDocumentSync, TextEdit, ValueSet,
     VersionedTextDocumentIdentifier, WindowClientCapabilities, WorkDoneProgress,
@@ -207,6 +207,26 @@ pub enum Level {
     Debug,
 }
 
+/// How a request failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Failure {
+    Failed,
+    /// The document changed under it.
+    ContentModified,
+    /// The server gave it up though the client did not cancel it.
+    Cancelled,
+}
+
+impl Failure {
+    const fn of_code(code: i64) -> Self {
+        match code {
+            CONTENT_MODIFIED => Self::ContentModified,
+            REQUEST_CANCELLED | SERVER_CANCELLED => Self::Cancelled,
+            _ => Self::Failed,
+        }
+    }
+}
+
 /// What the server said, for the caller to act on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -262,14 +282,9 @@ pub enum Event {
         action: Box<CodeAction>,
     },
     /// `workspace/executeCommand` answered.
-    Executed {
-        id: RequestId,
-    },
+    Executed { id: RequestId },
     /// Formatting edits, empty for null.
-    Formatting {
-        id: RequestId,
-        edits: Vec<TextEdit>,
-    },
+    Formatting { id: RequestId, edits: Vec<TextEdit> },
     /// The answer to `textDocument/documentSymbol`, nested; empty for
     /// null.
     DocumentSymbols {
@@ -300,20 +315,18 @@ pub enum Event {
         args: RawJson,
     },
     /// The answer to `tsserver_request`: the TypeScript server's `body`,
-    /// `None` when it failed or had none.
+    /// `None` when it had none, or why it failed.
     TsserverAnswer {
         id: RequestId,
-        body: Option<RawJson>,
+        result: Result<Option<RawJson>, String>,
     },
     /// `workspace/applyEdit`; answer it with `answer_apply_edit`.
-    ApplyEdit {
-        id: Id,
-        edit: WorkspaceEdit,
-    },
-    /// The server answered a request with an error other than a
-    /// cancellation.
+    ApplyEdit { id: Id, edit: WorkspaceEdit },
+    /// The server answered a request with an error. One the client
+    /// cancelled gives none.
     RequestFailed {
         id: RequestId,
+        failure: Failure,
         message: String,
     },
     /// `raw` holds each item as the server wrote it.
@@ -329,10 +342,12 @@ pub enum Event {
         token: Id,
         progress: WorkDoneProgress,
     },
-    Log {
-        level: Level,
-        text: String,
-    },
+    /// `window/showMessage`, or the text of a
+    /// `window/showMessageRequest`, which is answered with no action
+    /// chosen.
+    Message { level: Level, text: String },
+    /// `window/logMessage`, and what the client has to say itself.
+    Log { level: Level, text: String },
     /// The server refused `initialize`.
     Failed(String),
     /// `exit` is sent; the server should end now.
@@ -1066,6 +1081,10 @@ impl Client {
                 Ok(Value::Null)
             }
             "client/registerCapability" => Ok(Value::Null),
+            "window/showMessageRequest" => {
+                event = params.map(|params| message_of(method, params));
+                Ok(Value::Null)
+            }
             "workspace/configuration" => {
                 let items = params
                     .and_then(|raw| decode::<ConfigurationParams>(raw).ok())
@@ -1097,7 +1116,8 @@ impl Client {
                 Err(err) => Some(skipped(method, &err)),
             },
             "$/progress" => self.progress(method, params),
-            "window/logMessage" | "window/showMessage" => match decode::<MessageParams>(params) {
+            "window/showMessage" => Some(message_of(method, params)),
+            "window/logMessage" => match decode::<MessageParams>(params) {
                 Ok(params) => Some(log(level_of(params.kind), params.message)),
                 Err(err) => Some(skipped(method, &err)),
             },
@@ -1231,7 +1251,31 @@ pub const TSSERVER_REQUEST: &str = "typescript.tsserverRequest";
 /// A TypeScript server response; only its body goes back to Volar.
 #[derive(Debug, serde::Deserialize)]
 struct TsserverResult {
+    success: Option<bool>,
+    message: Option<String>,
     body: Option<RawJson>,
+}
+
+/// The answer to a TypeScript server request: the response's body, or
+/// why it failed. Null and a request given up are answers without a body.
+fn tsserver_answer(
+    result: Option<&serde_json::value::RawValue>,
+    error: Option<&ResponseError>,
+) -> Result<Option<RawJson>, String> {
+    if let Some(error) = error {
+        return match Failure::of_code(error.code) {
+            Failure::Failed => Err(error.message.clone()),
+            Failure::ContentModified | Failure::Cancelled => Ok(None),
+        };
+    }
+    let raw = result.map_or("null", serde_json::value::RawValue::get);
+    let answer: Option<TsserverResult> =
+        serde_json::from_str(raw).map_err(|err| format!("unreadable answer: {err}"))?;
+    match answer {
+        Some(answer) if answer.success == Some(false) => Err(answer.message.unwrap_or_default()),
+        Some(answer) => Ok(answer.body),
+        None => Ok(None),
+    }
 }
 
 /// `tsserver/request` params: `[[id, command, args]]` as Volar 3 sends
@@ -1456,8 +1500,8 @@ fn features_of(capabilities: &ServerCapabilities) -> Features {
     }
 }
 
-/// The event for an answer to a request made for the caller; `None`
-/// drops it.
+/// The event for an answer to a request made for the caller; `None` for
+/// the client's own requests.
 fn answer(
     kind: Pending,
     id: RequestId,
@@ -1465,24 +1509,22 @@ fn answer(
     error: Option<&ResponseError>,
 ) -> Option<Event> {
     if kind == Pending::Tsserver {
-        let body = error
-            .is_none()
-            .then(|| result.and_then(|raw| decode::<TsserverResult>(raw).ok()))
-            .flatten()
-            .and_then(|result| result.body);
-        return Some(Event::TsserverAnswer { id, body });
+        return Some(Event::TsserverAnswer {
+            id,
+            result: tsserver_answer(result, error),
+        });
     }
     if let Some(error) = error {
-        return (error.code != REQUEST_CANCELLED && error.code != CONTENT_MODIFIED).then(|| {
-            Event::RequestFailed {
-                id,
-                message: error.message.clone(),
-            }
+        return Some(Event::RequestFailed {
+            id,
+            failure: Failure::of_code(error.code),
+            message: error.message.clone(),
         });
     }
     let raw = result.map_or("null", serde_json::value::RawValue::get);
     let failed = |err: &serde_json::Error| Event::RequestFailed {
         id,
+        failure: Failure::Failed,
         message: format!("unreadable answer: {err}"),
     };
     Some(match kind {
@@ -1541,6 +1583,7 @@ fn answer(
 fn edit_answer(kind: Pending, id: RequestId, raw: &str) -> Option<Event> {
     let failed = |err: &serde_json::Error| Event::RequestFailed {
         id,
+        failure: Failure::Failed,
         message: format!("unreadable answer: {err}"),
     };
     Some(match kind {
@@ -1590,7 +1633,6 @@ fn edit_answer(kind: Pending, id: RequestId, raw: &str) -> Option<Event> {
             Err(err) => failed(&err),
         },
         Pending::Execute => Event::Executed { id },
-        Pending::Tsserver => Event::TsserverAnswer { id, body: None },
         Pending::WillRename => match serde_json::from_str::<Option<WorkspaceEdit>>(raw) {
             Ok(edit) => Event::WillRename { id, edit },
             Err(err) => failed(&err),
@@ -1814,6 +1856,17 @@ fn decode<'a, T: Deserialize<'a>>(
     raw: &'a serde_json::value::RawValue,
 ) -> Result<T, serde_json::Error> {
     serde_json::from_str(raw.get())
+}
+
+/// What a `showMessage` or `showMessageRequest` says.
+fn message_of(method: &str, params: &serde_json::value::RawValue) -> Event {
+    match decode::<MessageParams>(params) {
+        Ok(params) => Event::Message {
+            level: level_of(params.kind),
+            text: params.message,
+        },
+        Err(err) => skipped(method, &err),
+    }
 }
 
 fn log(level: Level, text: String) -> Event {

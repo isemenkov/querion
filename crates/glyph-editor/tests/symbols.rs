@@ -333,7 +333,7 @@ fn a_failing_server_hands_over_to_the_tree() {
     let Some(Request::DocumentSymbols { seq, .. }) = symbol_request(&mut editor) else {
         panic!("no request");
     };
-    assert!(editor.document_symbols_result(seq, Err("broken".to_owned())));
+    assert!(editor.document_symbols_result(seq, Err("broken".into())));
     assert!(!editor.document_symbols_result(seq, Ok(Vec::new())));
     let request = symbol_request(&mut editor);
     assert!(answer_syntax(&mut editor, request));

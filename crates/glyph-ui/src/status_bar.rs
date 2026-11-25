@@ -11,6 +11,8 @@ use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
 
 const PADDING: (f32, f32) = (8.0, 2.0);
+/// The mark of a language server in trouble, with icons off.
+const SERVER_MARK: &str = "LSP!";
 
 /// How the host of a remote Glyph is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,11 +29,13 @@ pub enum HostState {
 /// `[RO]` with icons off) and the repository's branch
 /// (`(1a2b3c4)` detached, `(no commits)` unborn) and the operation
 /// stopped there (`MERGING`, `REBASING 2/5`, `CHERRY-PICKING`,
-/// `REVERTING`) in `conflict` on the left; error and warning counts (`E2 W1`), pending
+/// `REVERTING`) in `conflict` on the left; on the right a mark in
+/// `diagnostic-error` while a language server of the file is in trouble
+/// or has an error not seen yet, error and warning counts (`E2 W1`), pending
 /// keys (with a prompt's `C-r` waiting for a register name), the search hit count (`3/12` on a hit, `12` off one, `100000+`
 /// when capped, `…` while stale), the primary range and the range count
 /// (`2/5`) when there is more than one range, cursor position, the
-/// language's name, encoding and line ending on the right, after the host
+/// language's name, encoding and line ending, after the host
 /// of a remote Glyph (`connecting to <host>…`, `<host> disconnected` in
 /// `diagnostic-error`, or `<host> is not answering  12s` in
 /// `diagnostic-warning`), dimmed. The commit
@@ -139,6 +143,21 @@ impl StatusBar {
         editor.git_operation_label(editor.view(id).ok()?.document())
     }
 
+    /// The mark of the focused view's language servers, drawn before the
+    /// right text; `None` for another view.
+    #[must_use]
+    pub fn server_mark(editor: &Editor, id: ViewId, icons: bool) -> Option<&'static str> {
+        let trouble = editor.focused_on() == Focus::View(id)
+            && editor.server_trouble(editor.view(id).ok()?.document());
+        trouble.then(|| {
+            if icons {
+                Icon::Error.show(true)
+            } else {
+                SERVER_MARK
+            }
+        })
+    }
+
     /// The host segment of a remote Glyph's focused view, and how the
     /// host is.
     #[must_use]
@@ -210,6 +229,9 @@ impl Component for StatusBar {
         if let Some((remote, _)) = Self::remote(editor, self.view) {
             lines.push(3, &remote);
         }
+        if let Some(mark) = Self::server_mark(editor, self.view, frame.options.icons) {
+            lines.push(4, mark);
+        }
     }
 
     fn render(
@@ -257,16 +279,25 @@ impl Component for StatusBar {
             });
         }
         let at = 2 + usize::from(operation);
-        if let (Some(host), Some((_, host_state))) =
-            (shaped.get(at), Self::remote(editor, self.view))
+        let remote = Self::remote(editor, self.view);
+        let mark_at = at + usize::from(remote.is_some());
+        let mut x = area.x + area.width - PADDING.0 - right.width();
+        if Self::server_mark(editor, self.view, frame.options.icons).is_some()
+            && let Some(mark) = shaped.get(mark_at)
         {
+            x -= gap + mark.width();
+            layer.text.push(TextRun {
+                lines: first + mark_at..first + mark_at + 1,
+                origin: (x, y),
+                clip: area,
+                color: frame.theme.error,
+            });
+        }
+        if let (Some(host), Some((_, host_state))) = (shaped.get(at), remote) {
             let at = first + at;
             layer.text.push(TextRun {
                 lines: at..at + 1,
-                origin: (
-                    area.x + area.width - PADDING.0 - right.width() - gap - host.width(),
-                    y,
-                ),
+                origin: (x - gap - host.width(), y),
                 clip: area,
                 color: match host_state {
                     HostState::Up => frame.theme.status_inactive_foreground,

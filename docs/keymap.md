@@ -213,6 +213,7 @@ Not in `keymap.toml`; no binding may start with them.
 | `space d` | `problems_panel` | Show the problems of the open files |
 | `space D` | `copy_diagnostic` | Copy the diagnostic under the cursor |
 | `space l` | `locations_panel` | Show the kept locations |
+| `space L` | `lsp_messages` | List the language servers, their states and their messages |
 | `space k` | `hover` | Show the diagnostics and the language server's documentation under the cursor |
 | `space K` | `open_diagnostic_docs` | Open the documentation link of the diagnostic under the cursor |
 | `space r` | `rename_symbol` | Rename the symbol under the cursor in every file |

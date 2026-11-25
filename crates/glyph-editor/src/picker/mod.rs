@@ -99,6 +99,8 @@ pub enum PickerKind {
     Line { document: DocumentId },
     /// The file picker's query prefixes.
     Prefixes,
+    /// The language servers and their messages.
+    ServerMessages,
 }
 
 /// How grep matches its query: as a regex rather than literal text, case
@@ -211,6 +213,14 @@ const PREFIXES: [Column; 3] = [
     Column::fill(Cut::Right).named("doc"),
 ];
 
+const SERVER_MESSAGES: [Column; 5] = [
+    Column::up_to(8),
+    Column::up_to(7).named("severity"),
+    Column::up_to(28).named("server"),
+    Column::fill(Cut::Right).named("text"),
+    Column::up_to(5).right(),
+];
+
 impl PickerKind {
     /// The columns of the kind's rows, one per cell.
     #[must_use]
@@ -231,6 +241,7 @@ impl PickerKind {
             Self::Grep { .. } => &GREP,
             Self::Line { .. } => &LINE,
             Self::Prefixes => &PREFIXES,
+            Self::ServerMessages => &SERVER_MESSAGES,
         }
     }
 
@@ -256,7 +267,8 @@ impl PickerKind {
             | Self::Refs { .. }
             | Self::Remotes { .. }
             | Self::Line { .. }
-            | Self::Prefixes => Source::Static,
+            | Self::Prefixes
+            | Self::ServerMessages => Source::Static,
         }
     }
 
@@ -286,6 +298,7 @@ impl PickerKind {
             Self::Grep { .. } => "grep",
             Self::Line { .. } => "line",
             Self::Prefixes => "prefixes",
+            Self::ServerMessages => "server-messages",
         }
     }
 

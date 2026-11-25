@@ -49,7 +49,7 @@ pub struct Line<'a> {
     pub argument: Option<&'a str>,
 }
 
-const TYPED: [TypedCommand; 32] = [
+const TYPED: [TypedCommand; 33] = [
     TypedCommand {
         name: "open",
         aliases: &["o"],
@@ -229,6 +229,16 @@ const TYPED: [TypedCommand; 32] = [
         delimited: false,
         completes: None,
         run: lsp_restart,
+    },
+    TypedCommand {
+        name: "lsp-messages",
+        aliases: &[],
+        doc: "List the language servers, their states and their messages.",
+        args: ArgKind::None,
+        bang: false,
+        delimited: false,
+        completes: None,
+        run: lsp_messages,
     },
     TypedCommand {
         name: "config-reload",
@@ -594,6 +604,12 @@ fn lsp_restart(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
         return Err(EditorError::NoLanguageServer);
     }
     ctx.request(Request::RestartLanguageServer { document });
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn lsp_messages(ctx: &mut Context<'_>, _: Line<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().open_server_messages();
     Ok(())
 }
 

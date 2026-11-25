@@ -35,6 +35,7 @@ use crate::mode::Mode;
 use crate::motion::{Class, class_of};
 use crate::path_complete::{self, PathToken};
 use crate::request::Request;
+use crate::server_messages::ServerFailure;
 use crate::signature::SignatureHelp;
 use crate::sync;
 use crate::view::ViewId;
@@ -212,6 +213,8 @@ struct Asking {
     incomplete: bool,
     /// The directory of the path it was asked on.
     path: Option<PathBuf>,
+    /// Whether the user asked with a command.
+    commanded: bool,
 }
 
 /// The directory of the path a menu is on.
@@ -537,6 +540,8 @@ struct SignatureAsk {
     document: DocumentId,
     version: u64,
     view: ViewId,
+    /// Whether the user asked with a command.
+    commanded: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -899,7 +904,11 @@ impl Editor {
                 text,
             });
         } else if !diagnostics {
-            self.set_message("no hover information");
+            let message = match self.features(document) {
+                Some(_) => None,
+                None => self.no_server(document),
+            };
+            self.set_message(message.unwrap_or_else(|| "no hover information".to_owned()));
             return;
         }
         if diagnostics {
@@ -959,6 +968,53 @@ impl Editor {
         true
     }
 
+    pub(crate) fn hover_failed_here(
+        &mut self,
+        document: DocumentId,
+        seq: u64,
+        failure: ServerFailure,
+    ) -> bool {
+        let Some(ask) = self.window.popups.hover_ask else {
+            return false;
+        };
+        if ask.seq != seq || ask.document != document || !self.is_current(document, ask.version) {
+            return false;
+        }
+        self.window.popups.hover_ask = None;
+        self.show_failure(failure);
+        true
+    }
+
+    /// The `completion` command: as `ask_completion`, a failure shown.
+    fn command_completion(&mut self) {
+        self.ask_completion(CompletionTrigger::Invoked);
+        if let Some(asking) = &mut self.window.popups.asking {
+            asking.commanded = true;
+        }
+    }
+
+    pub(crate) fn completion_failed_here(
+        &mut self,
+        document: DocumentId,
+        seq: u64,
+        failure: ServerFailure,
+        now: Instant,
+    ) -> bool {
+        let commanded = self
+            .window
+            .popups
+            .asking
+            .as_ref()
+            .is_some_and(|asking| asking.commanded);
+        if !self.completion_result_here(document, seq, false, Vec::new(), now) {
+            return false;
+        }
+        if commanded {
+            self.show_failure(failure);
+        }
+        true
+    }
+
     /// Asks the focused document's server for completion at the primary
     /// cursor, or without one opens the menu of words at once; on a path
     /// lists its directory too, in place of the words. Nothing outside
@@ -1006,6 +1062,7 @@ impl Editor {
             since: ChangeSet::identity(text.len_chars()),
             incomplete,
             path: token.as_ref().map(|token| token.dir.clone()),
+            commanded: false,
         });
         self.requests.push(Request::Completion {
             document,
@@ -1603,6 +1660,7 @@ impl Editor {
             document,
             version,
             view,
+            commanded: false,
         });
         self.requests.push(Request::SignatureHelp {
             document,
@@ -1651,6 +1709,42 @@ impl Editor {
             active,
         });
         self.refresh_signature();
+        true
+    }
+
+    /// The `signature_help` command: as `ask_signature`, what keeps it
+    /// from being answered shown.
+    fn command_signature(&mut self) {
+        if self.window.mode != Mode::Insert {
+            return;
+        }
+        if let Err(message) = self.served() {
+            self.set_message(message);
+            return;
+        }
+        self.ask_signature(SignatureTrigger::Invoked);
+        if let Some(ask) = &mut self.window.popups.signature_ask {
+            ask.commanded = true;
+        }
+    }
+
+    pub(crate) fn signature_failed_here(
+        &mut self,
+        document: DocumentId,
+        seq: u64,
+        failure: ServerFailure,
+    ) -> bool {
+        let commanded = self
+            .window
+            .popups
+            .signature_ask
+            .is_some_and(|ask| ask.commanded);
+        if !self.signature_result_here(document, seq, None) {
+            return false;
+        }
+        if commanded {
+            self.show_failure(failure);
+        }
         true
     }
 
@@ -2108,13 +2202,13 @@ fn hover(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 
 #[allow(clippy::unnecessary_wraps)]
 fn completion(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().ask_completion(CompletionTrigger::Invoked);
+    ctx.editor_mut().command_completion();
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
 fn signature_help(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().ask_signature(SignatureTrigger::Invoked);
+    ctx.editor_mut().command_signature();
     Ok(())
 }
 

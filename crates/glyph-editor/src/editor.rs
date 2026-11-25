@@ -47,6 +47,7 @@ use crate::register::{CLIPBOARD, ClipText, PRIMARY, Registers, SEARCH_REGISTER, 
 use crate::request::{PasteError, Place, Request};
 use crate::rows::{Block, BlockSource, ROW_UNITS, Top, ViewRows, Wrap};
 use crate::search::{self, Hits};
+use crate::server_messages::{ServerMessages, ServerStatus};
 use crate::session::Restoring;
 use crate::surround;
 use crate::sync::Synced;
@@ -283,6 +284,9 @@ pub struct Editor {
     pub(crate) marks: Marks,
     pub(crate) restoring: Restoring,
     pub(crate) activities: Activities,
+    pub(crate) server_messages: ServerMessages,
+    /// Every language server, for the list of messages.
+    pub(crate) servers: Vec<ServerStatus>,
     pub(crate) loading: Loading,
     pub(crate) asks: Asks,
     /// Whether saving formats first in a language that does not say.
@@ -387,6 +391,8 @@ impl Editor {
             marks: Marks::default(),
             restoring: Restoring::default(),
             activities: Activities::default(),
+            server_messages: ServerMessages::default(),
+            servers: Vec::new(),
             loading: Loading::default(),
             asks: Asks::default(),
             auto_format: false,
@@ -758,6 +764,7 @@ impl Editor {
         };
         if doc.server.take().is_some() {
             doc.synced = None;
+            doc.server_states.clear();
             doc.diagnostics.clear();
             self.requests.push(Request::DidClose { document: id });
             self.diagnostics_serial += 1;
@@ -1655,6 +1662,7 @@ impl Editor {
 
     pub fn set_message(&mut self, message: impl Into<String>) {
         self.window.message = Some(message.into());
+        self.window.message_of_server = false;
     }
 
     pub(crate) fn clear_message(&mut self) {
@@ -3614,7 +3622,7 @@ impl Editor {
     /// The message that the system clipboard cannot be reached, once.
     pub(crate) fn tell_unavailable(&mut self) {
         if self.registers.tell_unavailable() {
-            self.window.message = Some(PasteError::Unavailable.to_string());
+            self.set_message(PasteError::Unavailable.to_string());
         }
     }
 

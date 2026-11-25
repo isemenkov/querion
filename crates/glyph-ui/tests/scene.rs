@@ -3402,3 +3402,60 @@ fn a_restored_view_names_the_file_it_waits_for() {
         .tick_activities(start + Duration::from_millis(301));
     assert!(!case.layer(1).contains("opening main.rs"));
 }
+
+/// `case` with the focused file's server missing.
+fn missing_server(mut case: Case) -> Case {
+    let document = case.editor.focused_view().document();
+    case.editor.set_server_states(
+        document,
+        vec![glyph_editor::ServerStatus {
+            command: "vls".to_owned(),
+            name: "vls".to_owned(),
+            root: "/w".into(),
+            state: glyph_editor::ServerState::Missing,
+        }],
+    );
+    case
+}
+
+#[test]
+fn a_server_in_trouble_is_marked_left_of_the_counts() {
+    let items = vec![diagnostic(0, 2, Severity::Error, "bad")];
+    let case = with_diagnostics(Case::served(CODE, "/w/main.rs"), items);
+    let view = case.editor.focused();
+    assert_eq!(StatusBar::server_mark(&case.editor, view, false), None);
+    let mut case = missing_server(case);
+    assert_eq!(
+        StatusBar::server_mark(&case.editor, view, false),
+        Some("LSP!")
+    );
+    assert_eq!(
+        StatusBar::server_mark(&case.editor, view, true),
+        Some("\u{ea87}")
+    );
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn a_server_in_trouble_is_marked_with_an_icon_after_the_host() {
+    let target = glyph_remote::Target::parse(b"ssh://box").unwrap_or_else(|err| panic!("{err}"));
+    let mut case = missing_server(Case::served(CODE, "/w/main.rs").icons());
+    case.editor.set_remote(Some(&target));
+    case.editor
+        .set_remote_status(glyph_editor::remote::RemoteStatus::Connected);
+    assert_snapshot!(case.snapshot(true));
+}
+
+#[test]
+fn an_unfocused_view_has_no_server_mark() {
+    let case = missing_server(Case::served(CODE, "/w/main.rs"));
+    let left = case.editor.focused();
+    let case = split(case, "C-w v");
+    let right = case.editor.focused();
+    assert_ne!(left, right);
+    assert_eq!(StatusBar::server_mark(&case.editor, left, false), None);
+    assert_eq!(
+        StatusBar::server_mark(&case.editor, right, false),
+        Some("LSP!")
+    );
+}

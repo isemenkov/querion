@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use glyph_core::position::{Encoding as PositionEncoding, LineCol, clamped_char};
 use glyph_core::{Range, RopeSlice, Selection};
@@ -20,6 +21,7 @@ use crate::jump::{Spot, Where};
 use crate::picker::{Cell, CellStyle, Item, PickerKind, Target};
 use crate::popup::ServerFeatures;
 use crate::request::Request;
+use crate::server_messages::ServerFailure;
 use crate::sync;
 use crate::view::ViewId;
 use crate::window::WindowId;
@@ -61,11 +63,17 @@ pub(crate) const BUILTIN: [Command; 5] = [
 /// Chars of a line shown in a location row.
 const LINE_TEXT_CHARS: usize = 120;
 
+/// From then on an answer that comes after the cursor moved is said to
+/// have come, before it is dropped.
+const LATE: Duration = Duration::from_secs(1);
+
 /// Asks whose window is kept for their answer; older answers act in the
 /// active window.
 const ASKS_REMEMBERED: usize = 256;
 /// Start columns up to this many units are found by walking the line.
 const UNIT_SCAN: usize = 256;
+
+const NO_SERVER: &str = "no language server for this file";
 
 const fn unit_width(c: char, encoding: PositionEncoding) -> usize {
     match encoding {
@@ -280,7 +288,8 @@ pub(crate) struct Asks {
     seq: u64,
     /// The window each recent ask came from.
     from: BTreeMap<u64, WindowId>,
-    pub(crate) goto: Option<(GotoKind, Ask)>,
+    /// The newest go to, and when it was asked.
+    pub(crate) goto: Option<(GotoKind, Ask, Instant)>,
     pub(crate) rename: Option<RenameAsk>,
     pub(crate) actions: Option<ActionList>,
     pub(crate) edit: Option<PendingEdit>,
@@ -315,45 +324,51 @@ impl Asks {
 
 #[allow(clippy::unnecessary_wraps)]
 fn goto_definition(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().ask_goto(GotoKind::Definition);
+    let now = ctx.now();
+    ctx.editor_mut().ask_goto(GotoKind::Definition, now);
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
 fn goto_declaration(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().ask_goto(GotoKind::Declaration);
+    let now = ctx.now();
+    ctx.editor_mut().ask_goto(GotoKind::Declaration, now);
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
 fn goto_type_definition(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().ask_goto(GotoKind::TypeDefinition);
+    let now = ctx.now();
+    ctx.editor_mut().ask_goto(GotoKind::TypeDefinition, now);
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
 fn goto_implementation(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().ask_goto(GotoKind::Implementation);
+    let now = ctx.now();
+    ctx.editor_mut().ask_goto(GotoKind::Implementation, now);
     Ok(())
 }
 
 #[allow(clippy::unnecessary_wraps)]
 fn goto_references(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    ctx.editor_mut().ask_goto(GotoKind::References);
+    let now = ctx.now();
+    ctx.editor_mut().ask_goto(GotoKind::References, now);
     Ok(())
 }
 
 impl Editor {
     /// The focused document, its encoding and its server's features; the
-    /// message to show without a running server.
-    pub(crate) fn served(
-        &self,
-    ) -> Result<(DocumentId, PositionEncoding, ServerFeatures), &'static str> {
+    /// message to show without a running server: what its servers are
+    /// doing, or that it has none.
+    pub(crate) fn served(&self) -> Result<(DocumentId, PositionEncoding, ServerFeatures), String> {
         let document = self.focused_view().document();
         let doc = self.focused_document();
         match (&doc.features, &doc.synced) {
             (Some(features), Some(synced)) => Ok((document, synced.encoding, features.clone())),
-            _ => Err("no language server for this file"),
+            _ => Err(self
+                .no_server(document)
+                .unwrap_or_else(|| NO_SERVER.to_owned())),
         }
     }
 
@@ -386,7 +401,7 @@ impl Editor {
             && self.focused_view().selection().primary() == ask.range
     }
 
-    pub(crate) fn ask_goto(&mut self, kind: GotoKind) {
+    pub(crate) fn ask_goto(&mut self, kind: GotoKind, now: Instant) {
         let (document, encoding, features) = match self.served() {
             Ok(served) => served,
             Err(message) => {
@@ -407,30 +422,41 @@ impl Editor {
             kind,
             position,
         });
-        self.asks.goto = Some((kind, ask));
+        self.asks.goto = Some((kind, ask, now));
     }
 
     /// The answer to `Request::Goto`: one place is gone to, several (and
     /// references always) open a picker. Dropped unless it is the latest
-    /// asked and the user stayed where it was asked. True when taken.
+    /// asked and the user stayed where it was asked; one that took
+    /// `LATE` or longer is said to have come. True when taken.
     pub(crate) fn goto_result_here(
         &mut self,
         seq: u64,
-        result: Result<Vec<Location>, String>,
+        result: Result<Vec<Location>, ServerFailure>,
+        now: Instant,
     ) -> bool {
-        let Some((kind, ask)) = self.asks.goto.take_if(|(_, ask)| ask.seq == seq) else {
+        let Some((kind, ask, at)) = self.asks.goto.take_if(|(_, ask, _)| ask.seq == seq) else {
             return false;
         };
-        if !self.still_at(&ask) {
+        let here = self.still_at(&ask);
+        let late = now.saturating_duration_since(at) >= LATE;
+        if !(here || late && self.documents.contains_key(&ask.document)) {
             return false;
         }
         let locations = match result {
             Ok(locations) => locations,
-            Err(message) => {
-                self.set_message(message);
+            Err(failure) => {
+                self.show_failure(failure);
                 return true;
             }
         };
+        if !here && !locations.is_empty() {
+            self.set_message(format!(
+                "the {} came after the cursor moved",
+                kind.feature()
+            ));
+            return true;
+        }
         match locations.as_slice() {
             [] if kind == GotoKind::References => self.set_message("no references found"),
             [] => self.set_message(format!("no {} found", kind.feature())),

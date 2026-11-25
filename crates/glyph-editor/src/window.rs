@@ -44,6 +44,9 @@ pub(crate) struct WindowState {
     pub(crate) mode: Mode,
     pub(crate) pending: Pending,
     pub(crate) message: Option<String>,
+    /// Whether `message` is of a language server, so another one replaces
+    /// it.
+    pub(crate) message_of_server: bool,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) picker: Option<Picker>,
     /// The picker rows the layout has room for.
@@ -93,6 +96,7 @@ impl WindowState {
             mode: Mode::Normal,
             pending: Pending::default(),
             message: None,
+            message_of_server: false,
             prompt: None,
             picker: None,
             picker_height: 0,
