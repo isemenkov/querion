@@ -1,13 +1,14 @@
 //! A picker's rows as a tree: nodes flattened in order with their
 //! parent, depth and subtree end, folds, the rows a query leaves with the
-//! ancestors of its matches as context rows, and the guides drawn before
-//! each row. The symbol outline and the git status picker are built on
+//! ancestors of its matches as context rows, and the guide parts drawn
+//! before each row. The symbol outline and the git status picker are built on
 //! it.
 
 use nucleo_matcher::Utf32Str;
 
 use super::{Cell, CellChar, CellStyle, Item, Target};
 use crate::git_tree::ChangeTree;
+use crate::rows::Guide;
 use crate::symbols::Outline;
 
 /// One node of a tree flattened in order.
@@ -43,10 +44,6 @@ pub(crate) struct Lead {
     pub(crate) folded: bool,
 }
 
-const LAST: &str = "└╴";
-const MIDDLE: &str = "├╴";
-const THROUGH: &str = "│ ";
-const PAST: &str = "  ";
 const OPEN: &str = "▾ ";
 const CLOSED: &str = "▸ ";
 const LEAF: &str = "  ";
@@ -268,12 +265,16 @@ impl Tree {
             let n = shown.node;
             let node = &self.nodes[n];
             lasts.truncate(node.depth);
-            let mut guides = String::new();
+            let mut guides = Vec::new();
             if node.depth > 0 {
                 for &last in lasts.iter().skip(1) {
-                    guides.push_str(if last { PAST } else { THROUGH });
+                    guides.push(if last { Guide::Past } else { Guide::Through });
                 }
-                guides.push_str(if last_child[row] { LAST } else { MIDDLE });
+                guides.push(if last_child[row] {
+                    Guide::Last
+                } else {
+                    Guide::Middle
+                });
             }
             lasts.push(last_child[row]);
             let shown_kids = self
@@ -289,7 +290,7 @@ impl Tree {
                 Cell::styled(LEAF, CellStyle::Normal)
             };
             leads.push(Lead {
-                guides: Cell::styled(guides, CellStyle::Dim),
+                guides: Cell::guides(guides, shown.context),
                 fold,
                 folded,
             });
@@ -458,7 +459,7 @@ mod tests {
     fn guides(tree: &Tree) -> Vec<String> {
         tree.leads()
             .iter()
-            .map(|lead| format!("{}{}", lead.guides.text, lead.fold.text))
+            .map(|lead| format!("{}{}", lead.guides.sketch(), lead.fold.text))
             .collect()
     }
 
@@ -467,6 +468,11 @@ mod tests {
         let mut tree = sample();
         tree.show_all();
         assert_eq!(guides(&tree), ["▾ ", "├╴▾ ", "│ └╴  ", "└╴  ", "  "]);
+        let leads = tree.leads();
+        let lead = &leads[2];
+        assert_eq!(&*lead.guides.text, "    ");
+        assert_eq!(&*lead.guides.guides, [Guide::Through, Guide::Last]);
+        assert_eq!(lead.guides.style, CellStyle::Guides { context: false });
         tree.set_folded(1, true);
         tree.show_all();
         assert_eq!(guides(&tree), ["▾ ", "├╴▸ ", "└╴  ", "  "]);
@@ -490,5 +496,10 @@ mod tests {
         assert_eq!(tree.indices(2), [CellChar { cell: 0, index: 2 }]);
         assert_eq!(tree.fold_target(2), None);
         assert_eq!(tree.row_of(3), None);
+        assert_eq!(guides(&tree), ["▾ ", "└╴▾ ", "  └╴  ", "  "]);
+        let leads = tree.leads();
+        assert_eq!(leads[1].guides.style, CellStyle::Guides { context: true });
+        assert_eq!(leads[2].guides.style, CellStyle::Guides { context: false });
+        assert_eq!(&*leads[2].guides.guides, [Guide::Past, Guide::Last]);
     }
 }

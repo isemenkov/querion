@@ -892,6 +892,7 @@ mod tests {
         size: (640.0, 400.0),
         cursor_visible: true,
         spinner: 0,
+        scale: 1.0,
     };
 
     fn text_system() -> TextSystem {

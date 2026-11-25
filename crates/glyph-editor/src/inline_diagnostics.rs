@@ -12,7 +12,7 @@ use crate::error::EditorError;
 use crate::inlays::Affinity;
 use crate::markup::{Role, RoleSpan};
 use crate::mode::Mode;
-use crate::rows::{Block, BlockSource, VirtualRow};
+use crate::rows::{Block, BlockSource, Guide, RowGuide, VirtualRow};
 use crate::view::ViewId;
 
 pub(crate) const BUILTIN: [Command; 1] = [Command {
@@ -68,7 +68,7 @@ pub(crate) struct DiagnosticsKey {
     settings: InlineDiagnostics,
 }
 
-/// Cells of `└─ ` before a message.
+/// Cells of the connector and the space after it before a message.
 const CONNECTOR: usize = 3;
 /// The fewest cells a message row gets.
 const MIN_ROOM: usize = 24;
@@ -110,11 +110,13 @@ fn column(text: RopeSlice<'_>, to: usize, tab_width: usize, inlays: &[(usize, &s
     cells
 }
 
-/// One row being laid out: its text and the roles of its bytes.
+/// One row being laid out: its text, the roles of its bytes and its
+/// connectors.
 #[derive(Debug, Default)]
 struct Row {
     text: String,
     spans: Vec<RoleSpan>,
+    guides: Vec<RowGuide>,
     cells: usize,
 }
 
@@ -140,6 +142,16 @@ impl Row {
         }
     }
 
+    /// `guide` drawn in `role` over `cells` spaces.
+    fn guide(&mut self, guide: Guide, cells: usize, role: Role) {
+        self.guides.push(RowGuide {
+            byte: self.text.len(),
+            guide,
+            role,
+        });
+        self.push(&" ".repeat(cells), Role::Text);
+    }
+
     fn pad_to(&mut self, cells: usize) {
         let pad = cells.saturating_sub(self.cells);
         self.push(&" ".repeat(pad), Role::Text);
@@ -151,6 +163,7 @@ impl Row {
             spans: self.spans,
             background: None,
             marks: Vec::new(),
+            guides: self.guides,
         }
     }
 }
@@ -304,8 +317,9 @@ fn pieces(item: &Diagnostic) -> Vec<(&str, Role)> {
 }
 
 /// The rows under a line showing `placed`, laid out rightmost first: a
-/// `└─` at each one's column, `├─` over another at the same column, and
-/// a `│` down from every column still to come. Messages wrap to `width`
+/// last connector at each one's column, a middle one over another at the
+/// same column, and a line down from every column still to come, each
+/// over spaces. Messages wrap to `width`
 /// cells, at least [`MIN_ROOM`] of text, columns moving left to give it.
 pub(crate) fn layout(placed: &[Placed<'_>], width: usize) -> Vec<VirtualRow> {
     let limit = width.saturating_sub(MIN_ROOM + CONNECTOR);
@@ -330,7 +344,7 @@ pub(crate) fn layout(placed: &[Placed<'_>], width: usize) -> Vec<VirtualRow> {
             }
             for (c, severity) in columns {
                 row.pad_to(c);
-                row.push("│", Role::Severity(severity));
+                row.guide(Guide::Through, 1, Role::Severity(severity));
             }
         };
         let stacked = pending.last().is_some_and(|&(c, _)| c == column);
@@ -348,7 +362,8 @@ pub(crate) fn layout(placed: &[Placed<'_>], width: usize) -> Vec<VirtualRow> {
             if i == 0 {
                 below(&mut row, false);
                 row.pad_to(column);
-                row.push(if stacked { "├─ " } else { "└─ " }, role);
+                let guide = if stacked { Guide::Middle } else { Guide::Last };
+                row.guide(guide, CONNECTOR, role);
             } else {
                 below(&mut row, true);
                 row.pad_to(column + CONNECTOR);
@@ -634,8 +649,20 @@ mod tests {
         }
     }
 
-    fn texts(rows: &[VirtualRow]) -> Vec<&str> {
-        rows.iter().map(|row| row.text.as_str()).collect()
+    fn texts(rows: &[VirtualRow]) -> Vec<String> {
+        rows.iter().map(VirtualRow::sketch).collect()
+    }
+
+    fn guides(row: &VirtualRow) -> Vec<(usize, Guide, Severity)> {
+        row.guides
+            .iter()
+            .map(|guide| {
+                let Role::Severity(severity) = guide.role else {
+                    panic!("{guide:?}");
+                };
+                (guide.byte, guide.guide, severity)
+            })
+            .collect()
     }
 
     fn rows(placed: &[(usize, &Diagnostic)], width: usize) -> Vec<VirtualRow> {
@@ -665,12 +692,41 @@ mod tests {
             ]
         );
         assert_eq!(
-            out[0].spans[0],
-            RoleSpan {
-                bytes: 12..15,
-                role: Role::Severity(Severity::Warning)
-            }
+            guides(&out[0]),
+            [
+                (12, Guide::Through, Severity::Warning),
+                (27, Guide::Last, Severity::Error)
+            ]
         );
+        assert_eq!(guides(&out[1]), [(12, Guide::Last, Severity::Warning)]);
+        assert_eq!(
+            out[0].spans,
+            [RoleSpan {
+                bytes: 30..out[0].text.len(),
+                role: Role::Severity(Severity::Error)
+            }]
+        );
+    }
+
+    #[test]
+    fn connectors_are_spaces_in_the_text() {
+        let a = item(0, Severity::Warning, "left");
+        let b = item(1, Severity::Error, "a\nb");
+        let c = item(2, Severity::Hint, "top");
+        let out = rows(&[(0, &a), (0, &c), (4, &b)], 80);
+        assert_eq!(texts(&out), ["│   └─ a", "│      b", "├─ top", "└─ left"]);
+        assert!(out.iter().all(|row| row.text.is_ascii()));
+        assert_eq!(out[0].text, "       a");
+        assert_eq!(
+            guides(&out[0]),
+            [
+                (0, Guide::Through, Severity::Hint),
+                (4, Guide::Last, Severity::Error)
+            ]
+        );
+        assert_eq!(guides(&out[1]), [(0, Guide::Through, Severity::Hint)]);
+        assert_eq!(guides(&out[2]), [(0, Guide::Middle, Severity::Hint)]);
+        assert_eq!(guides(&out[3]), [(0, Guide::Last, Severity::Warning)]);
     }
 
     #[test]
@@ -706,11 +762,11 @@ mod tests {
             out[0].spans,
             [
                 RoleSpan {
-                    bytes: 0.."└─ mismatched".len(),
+                    bytes: "   ".len().."   mismatched".len(),
                     role: Role::Severity(Severity::Error)
                 },
                 RoleSpan {
-                    bytes: "└─ mismatched ".len()..out[0].text.len(),
+                    bytes: "   mismatched ".len()..out[0].text.len(),
                     role: Role::Dim
                 },
             ]

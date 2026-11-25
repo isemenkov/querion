@@ -661,6 +661,7 @@ impl Typing {
             size: (self.size.0 as f32, self.size.1 as f32),
             cursor_visible: self.cursor_visible,
             spinner: 0,
+            scale: 1.0,
         };
         for PaneViewport {
             view,
@@ -1002,6 +1003,7 @@ fn hit_4k(bencher: Bencher) {
         size: (UHD.0 as f32, UHD.1 as f32),
         cursor_visible: true,
         spinner: 0,
+        scale: 1.0,
     };
     for PaneViewport {
         view,
@@ -1130,6 +1132,7 @@ impl Session {
             size: (UHD.0 as f32, UHD.1 as f32),
             cursor_visible: true,
             spinner: 0,
+            scale: 1.0,
         };
         for PaneViewport {
             view,

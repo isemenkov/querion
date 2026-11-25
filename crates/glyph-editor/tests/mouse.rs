@@ -553,6 +553,7 @@ fn new_blocks_do_not_follow_a_view_scrolled_sideways() {
             spans: Vec::new(),
             background: None,
             marks: Vec::new(),
+            guides: Vec::new(),
         }],
     };
     assert_eq!(

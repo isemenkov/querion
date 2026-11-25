@@ -1,0 +1,45 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.layer(3)
+---
+background #1e1f22ff
+layer 0
+  under 88.00 27.60 624.00 220.80 #43454aff
+  under 80.00 35.60 8.00 204.80 #43454aff
+  under 712.00 35.60 8.00 204.80 #43454aff
+  under 80.00 27.60 8.00 8.00 #43454aff corner tl square 80.00 27.60 8.00 8.00 outside #00000000
+  under 712.00 27.60 8.00 8.00 #43454aff corner tr square 712.00 27.60 8.00 8.00 outside #00000000
+  under 80.00 240.40 8.00 8.00 #43454aff corner bl square 80.00 240.40 8.00 8.00 outside #00000000
+  under 712.00 240.40 8.00 8.00 #43454aff corner br square 712.00 240.40 8.00 8.00 outside #00000000
+  under 88.00 28.60 624.00 218.80 #2b2d30ff
+  under 81.00 35.60 7.00 204.80 #2b2d30ff
+  under 712.00 35.60 7.00 204.80 #2b2d30ff
+  under 81.00 28.60 7.00 7.00 #2b2d30ff corner tl square 81.00 28.60 7.00 7.00 outside #00000000
+  under 712.00 28.60 7.00 7.00 #2b2d30ff corner tr square 712.00 28.60 7.00 7.00 outside #00000000
+  under 81.00 240.40 7.00 7.00 #2b2d30ff corner bl square 81.00 240.40 7.00 7.00 outside #00000000
+  under 712.00 240.40 7.00 7.00 #2b2d30ff corner br square 712.00 240.40 7.00 7.00 outside #00000000
+  under 81.00 91.60 638.00 20.00 #214283ff
+  shape line 92.50,72.10 92.50,77.00 w1.0 #6f737a80
+  shape curve 92.50,77.50 92.50,79.71 94.29,81.50 96.50,81.50 w1.0 #6f737a80
+  shape line 97.00,81.50 103.30,81.50 w1.0 #6f737a80
+  shape line 109.50,92.10 109.50,97.00 w1.0 #6f737aff
+  shape curve 109.50,97.50 109.50,99.71 111.29,101.50 113.50,101.50 w1.0 #6f737aff
+  shape line 114.00,101.50 120.10,101.50 w1.0 #6f737aff
+  text 20..21 at 88.00 31.60 clip 80.00 27.60 523.20 220.80 #bcbec4ff
+    0 "> y"
+  text 21..22 at 611.20 31.60 clip 80.00 27.60 640.00 220.80 #9da0a8ff
+    1 "1/6 · syntax"
+  text 22..25 at 88.00 51.60 clip 80.00 51.60 640.00 160.00 #bcbec4ff
+    0 "▾ md outer                                                               1"
+      0..12 #9da0a8ff
+      75..76 #9da0a8ff
+    1 "  ▾ st Point                                                             2"
+      2..14 #9da0a8ff
+      75..76 #9da0a8ff
+    2 "      fd y    : f32                                                      4"
+      9..10 #548af7ff
+      14..19 #9da0a8ff
+      73..74 #9da0a8ff
+  text 25..26 at 88.00 211.60 clip 80.00 27.60 640.00 220.80 #9da0a8ff
+    0 "ret go to  C-v/C-s split  A-h/A-l fold  A-H/A-L all  A-p preview"
+  over 113.20 31.60 2.00 20.00 #5a5d63ff

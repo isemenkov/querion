@@ -1239,6 +1239,7 @@ fn old_rows(hunk: &Hunk, head: &Rope, syntax: Option<&Syntax>) -> Vec<VirtualRow
                     staged,
                 }),
                 marks,
+                guides: Vec::new(),
             }
         })
         .collect()

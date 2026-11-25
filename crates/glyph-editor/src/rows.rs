@@ -35,6 +35,82 @@ pub struct VirtualRow {
     /// Bytes of `text` with their role's background under them, over
     /// the row's, sorted and not overlapping.
     pub marks: Vec<RoleSpan>,
+    /// Lines drawn over spaces of `text`, sorted by byte.
+    pub guides: Vec<RowGuide>,
+}
+
+impl VirtualRow {
+    /// The text with each guide drawn as box-drawing characters over its
+    /// spaces: how the row reads as plain text.
+    #[must_use]
+    pub fn sketch(&self) -> String {
+        let mut out = String::with_capacity(self.text.len());
+        let mut at = 0;
+        for guide in &self.guides {
+            let Some(rest) = self.text.get(guide.byte..) else {
+                continue;
+            };
+            if guide.byte < at {
+                continue;
+            }
+            out.push_str(&self.text[at..guide.byte]);
+            let drawn = guide.guide.connector();
+            let cells = drawn.chars().count().min(rest.chars().count());
+            out.extend(drawn.chars().take(cells));
+            at = guide.byte + rest.chars().take(cells).map(char::len_utf8).sum::<usize>();
+        }
+        out.push_str(&self.text[at.min(self.text.len())..]);
+        out
+    }
+}
+
+/// One part of a tree's lines in a row, two cells wide, its line down
+/// the middle of the first cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Guide {
+    /// A line the full height of the row.
+    Through,
+    /// Nothing: the ancestor's last child is above.
+    Past,
+    /// The line the full height and one from its middle to the end of
+    /// the second cell.
+    Middle,
+    /// The line from the top, turned with a rounded corner at the
+    /// middle to the end of the second cell.
+    Last,
+}
+
+impl Guide {
+    /// The part as a tree row's box-drawing text.
+    #[must_use]
+    pub const fn sketch(self) -> &'static str {
+        match self {
+            Self::Through => "│ ",
+            Self::Past => "  ",
+            Self::Middle => "├╴",
+            Self::Last => "└╴",
+        }
+    }
+
+    /// The part as a diagnostic connector's box-drawing text.
+    #[must_use]
+    pub const fn connector(self) -> &'static str {
+        match self {
+            Self::Through => "│",
+            Self::Past => " ",
+            Self::Middle => "├─",
+            Self::Last => "└─",
+        }
+    }
+}
+
+/// A guide drawn over a virtual row from the cell at `byte` of its text,
+/// in `role`'s color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowGuide {
+    pub byte: usize,
+    pub guide: Guide,
+    pub role: Role,
 }
 
 /// Virtual rows shown above `line`; `line` at or past the text's line

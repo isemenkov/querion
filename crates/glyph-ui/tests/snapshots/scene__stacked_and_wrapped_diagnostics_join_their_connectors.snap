@@ -1,0 +1,68 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.snapshot(false)
+---
+view top 0 skip 0
+background #1e1f22ff
+layer 0
+layer 1
+  base #1e1f22ff
+  base 70.80 4.00 629.20 20.00 #26282eff
+  under 0.00 0.00 70.80 192.00 #1e1f22ff
+  under 0.00 4.00 70.80 20.00 #26282eff
+  under 223.05 22.00 6.30 2.00 #f2c55cff
+  under 231.45 22.00 6.30 2.00 #f2c55cff
+  under 239.85 22.00 6.30 2.00 #f2c55cff
+  under 248.25 22.00 6.30 2.00 #f2c55cff
+  under 256.65 22.00 6.30 2.00 #f2c55cff
+  under 223.05 22.00 6.30 2.00 #f75464ff
+  under 231.45 22.00 6.30 2.00 #f75464ff
+  under 239.85 22.00 6.30 2.00 #f75464ff
+  under 248.25 22.00 6.30 2.00 #f75464ff
+  under 256.65 22.00 6.30 2.00 #f75464ff
+  under 298.65 22.00 6.30 2.00 #f2c55cff
+  under 307.05 22.00 6.30 2.00 #f2c55cff
+  under 315.45 22.00 6.30 2.00 #f2c55cff
+  under 323.85 22.00 6.30 2.00 #f2c55cff
+  under 332.25 22.00 6.30 2.00 #f2c55cff
+  under 340.65 22.00 6.30 2.00 #f2c55cff
+  under 0.00 192.00 700.00 24.00 #2b2d30ff
+  shape line 226.50,24.50 226.50,43.50 w1.0 #f2c55cff
+  shape line 301.50,24.50 301.50,30.00 w1.0 #f2c55cff
+  shape curve 301.50,30.50 301.50,32.71 303.29,34.50 305.50,34.50 w1.0 #f2c55cff
+  shape line 306.00,34.50 312.90,34.50 w1.0 #f2c55cff
+  shape line 226.50,44.50 226.50,63.50 w1.0 #f2c55cff
+  shape line 226.50,64.50 226.50,83.50 w1.0 #f2c55cff
+  shape line 227.50,74.50 237.30,74.50 w1.0 #f2c55cff
+  shape line 226.50,84.50 226.50,90.00 w1.0 #f75464ff
+  shape curve 226.50,90.50 226.50,92.71 228.29,94.50 230.50,94.50 w1.0 #f75464ff
+  shape line 231.00,94.50 237.30,94.50 w1.0 #f75464ff
+  text 0..1 at 24.80 4.00 clip 0.00 0.00 70.80 192.00 #a1a3abff
+    0 "  1"
+  text 1..4 at 24.80 104.00 clip 0.00 0.00 70.80 192.00 #4b5059ff
+    1 "  2"
+    2 "  3"
+    3 "  4"
+  text 4..5 at 8.00 4.00 clip 0.00 0.00 70.80 192.00 #f75464ff
+    0 "●"
+  text 5..13 at 70.80 4.00 clip 70.80 0.00 629.20 192.00 #bcbec4ff
+    0 "let total = parse(input) + offset;"
+    1 "                              consider borrowing rustc"
+      30..48 #f2c55cff
+      49..54 #6f737aff
+    1 "                              here"
+      30..34 #f2c55cff
+    1 "                     unused variable: `input` rustc"
+      21..45 #f2c55cff
+      46..51 #6f737aff
+    1 "                     mismatched types rustc"
+      21..37 #f75464ff
+      38..43 #6f737aff
+    1 "let x = 1;"
+    2 "let y = 2;"
+    3 ""
+  text 13..14 at 8.00 194.00 clip 0.00 192.00 700.00 24.00 #9da0a8ff
+    0 "NOR  a.rs"
+  text 14..15 at 465.20 194.00 clip 0.00 192.00 700.00 24.00 #9da0a8ff
+    1 "E1 W2  1:1  rust  UTF-8  LF"
+layer 2

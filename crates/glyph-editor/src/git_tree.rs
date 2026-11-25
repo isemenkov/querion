@@ -560,7 +560,7 @@ mod tests {
         tree.items()
             .iter()
             .map(|item| {
-                let lead: String = item.cells[..=4].iter().map(|cell| &*cell.text).collect();
+                let lead: String = item.cells[..=4].iter().map(|cell| cell.sketch()).collect();
                 let letter = &item.cells[6].text;
                 format!("{lead} {letter}").trim_end().to_owned()
             })

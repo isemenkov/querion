@@ -26,6 +26,15 @@ layer 0
   under 42.00 56.60 4.00 4.00 #33353aff corner bl square 42.00 56.60 4.00 4.00 outside #00000000
   under 354.00 56.60 4.00 4.00 #33353aff corner br square 354.00 56.60 4.00 4.00 outside #00000000
   under 41.00 41.60 318.00 20.00 #214283ff
+  shape line 69.50,62.10 69.50,81.10 w1.0 #6f737aff
+  shape line 70.50,71.50 80.10,71.50 w1.0 #6f737aff
+  shape line 69.50,82.10 69.50,101.10 w1.0 #6f737aff
+  shape line 85.50,82.10 85.50,101.10 w1.0 #6f737aff
+  shape line 86.50,91.50 96.90,91.50 w1.0 #6f737aff
+  shape line 69.50,102.10 69.50,121.10 w1.0 #6f737aff
+  shape line 85.50,102.10 85.50,107.00 w1.0 #6f737aff
+  shape curve 85.50,107.50 85.50,109.71 87.29,111.50 89.50,111.50 w1.0 #6f737aff
+  shape line 90.00,111.50 96.90,111.50 w1.0 #6f737aff
   text 4..5 at 48.00 21.60 clip 40.00 17.60 278.80 140.80 #bcbec4ff
     0 "> "
   text 5..6 at 326.80 21.60 clip 40.00 17.60 320.00 140.80 #9da0a8ff
@@ -35,15 +44,13 @@ layer 0
       2..6 #9da0a8ff
       6..13 #375fadff
       13..15 #9da0a8ff
-    5 "  ├╴▾ src"
-      2..12 #9da0a8ff
-      12..15 #dfe1e5ff
-    6 "  │ ├╴  lib.rs     M"
-      2..12 #9da0a8ff
-      25..26 #375fadff
-    7 "  │ └╴  old.rs     D"
-      2..12 #9da0a8ff
-      25..26 #f75464ff
+    5 "    ▾ src"
+      4..8 #9da0a8ff
+      8..11 #dfe1e5ff
+    6 "        lib.rs     M"
+      19..20 #375fadff
+    7 "        old.rs     D"
+      19..20 #f75464ff
   text 10..11 at 48.00 121.60 clip 40.00 17.60 320.00 140.80 #9da0a8ff
     0 "ret fold  A-s stage all  A-j/A-k gr…"
   over 64.80 21.60 2.00 20.00 #5a5d63ff

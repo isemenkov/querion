@@ -244,6 +244,7 @@ either case; alpha `ff` when left out). Anything else is an error:
 | `picker-background` | the picker's box (change [037](../plans/changes/037-fuzzy-picker.md)) | `#2b2d30` |
 | `picker-group` | the band of a git status group's header row (change [201](../plans/changes/201-git-status-groups.md)) | `#33353a` |
 | `picker-match` | chars of a picker row the query matched | `#548af7` |
+| `tree-guide` | the lines of the git status and outline pickers' tree rows (change [202](../plans/changes/202-drawn-tree-guides.md)) | `#6f737a` |
 | `gutter-background` | the [gutter](ui.md#gutter) of every view, the git log's graph included (change [145](../plans/changes/145-gutter-style.md)) | `#1e1f22` |
 | `line-number` | gutter line numbers (change [046](../plans/changes/046-gutter-scrollbar-tab-bar.md)) | `#4b5059` |
 | `line-number-current` | the focused view's primary cursor line number; the bar under the focused tab | `#a1a3ab` |

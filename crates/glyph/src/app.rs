@@ -429,6 +429,7 @@ pub(crate) fn theme(
         picker_background: rgba(colors.picker_background),
         picker_group: rgba(colors.picker_group),
         picker_match: rgba(colors.picker_match),
+        tree_guide: rgba(colors.tree_guide),
         gutter_background: rgba(colors.gutter_background),
         line_number: rgba(colors.line_number),
         line_number_current: rgba(colors.line_number_current),
@@ -4440,6 +4441,7 @@ impl App {
             size: logical,
             cursor_visible,
             spinner,
+            scale,
         };
         for (side, rows, columns) in self.compositor.dock_sizes(&self.editor, text, input) {
             self.editor.set_dock_size(side, rows, columns);
@@ -5038,6 +5040,7 @@ mod tests {
             picker_background: Color::rgba(14, 0, 0, 14),
             picker_group: Color::rgba(93, 0, 0, 93),
             picker_match: Color::rgba(15, 0, 0, 15),
+            tree_guide: Color::rgba(94, 0, 0, 94),
             gutter_background: Color::rgba(65, 0, 0, 65),
             line_number: Color::rgba(18, 0, 0, 18),
             line_number_current: Color::rgba(19, 0, 0, 19),
@@ -5134,6 +5137,7 @@ mod tests {
                 picker_background: Rgba::new(14, 0, 0, 14),
                 picker_group: Rgba::new(93, 0, 0, 93),
                 picker_match: Rgba::new(15, 0, 0, 15),
+                tree_guide: Rgba::new(94, 0, 0, 94),
                 gutter_background: Rgba::new(65, 0, 0, 65),
                 line_number: Rgba::new(18, 0, 0, 18),
                 line_number_current: Rgba::new(19, 0, 0, 19),

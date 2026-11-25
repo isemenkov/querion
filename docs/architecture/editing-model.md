@@ -239,9 +239,13 @@ commands. It builds on `glyph-core` for text and transactions,
   for the last) for each line `L` with diagnostics starting on it that
   pass the threshold: `cursor_line` for its primary cursor's line,
   `other_lines` for the rest. Rows follow lsp_lines: diagnostics laid
-  out rightmost first, `└─ ` at the diagnostic's column, `├─ ` over
-  another at the same column, a `│` down from each column still to
-  come; the message, then source and code in `Role::Dim`, wrapped at
+  out rightmost first, a `Guide::Last` connector at the diagnostic's
+  column, `Guide::Middle` over another at the same column, a
+  `Guide::Through` down from each column still to come, each over
+  spaces of the row's text and listed in `VirtualRow::guides` (change
+  [202](../plans/changes/202-drawn-tree-guides.md), drawn as lines by
+  the pane; `VirtualRow::sketch` reads them back as `└─`, `├─`, `│`);
+  the message, then source and code in `Role::Dim`, wrapped at
   words to the view's columns with at least 24 cells of text (a column
   past `width - 27` moves left to it), at most 8 rows a diagnostic, the
   8th ending in `…`. Columns count cells: tabs to the next stop of
@@ -2401,7 +2405,9 @@ do nothing.
   list is loading (`walking`, [ui.md](ui.md#loader)). The selection starts on the innermost
   symbol whose range holds the cursor, else the last one starting
   before it, else the first row, its ancestors unfolded.
-  - **Rows**: guides `│ ` `├╴` `└╴` from the root (by the rows shown),
+  - **Rows**: guide parts from the root (by the rows shown,
+    `Cell::guides`, drawn as lines; `Cell::sketch` reads them as
+    `│ ` `├╴` `└╴`),
     fold marker `▾` (children shown) or `▸` (folded), the kind's tag
     (`symbols::kind_tag`, two letters, `??` unknown; drawn as its
     icon), the name, ` …` on a folded row, the detail (the server's

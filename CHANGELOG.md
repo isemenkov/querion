@@ -4,6 +4,18 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.49] - 2026-11-25 (untagged)
+
+### Added
+
+- `tree-guide` color key.
+
+### Changed
+
+- Tree guides in the git status and outline pickers and the inline
+  diagnostics' connectors are drawn as thin lines with rounded corners
+  instead of box-drawing characters.
+
 ## [0.11.48] - 2026-11-25 (untagged)
 
 ### Added

@@ -35,6 +35,16 @@ layer 0
   under 714.00 118.60 4.00 4.00 #33353aff corner br square 714.00 118.60 4.00 4.00 outside #00000000
   under 81.00 103.60 638.00 1.00 #393b40ff
   under 81.00 63.60 638.00 20.00 #214283ff
+  shape line 109.50,64.10 109.50,83.10 w1.0 #6f737aff
+  shape line 125.50,64.10 125.50,69.00 w1.0 #6f737aff
+  shape curve 125.50,69.50 125.50,71.71 127.29,73.50 129.50,73.50 w1.0 #6f737aff
+  shape line 130.00,73.50 136.90,73.50 w1.0 #6f737aff
+  shape line 109.50,84.10 109.50,89.00 w1.0 #6f737aff
+  shape curve 109.50,89.50 109.50,91.71 111.29,93.50 113.50,93.50 w1.0 #6f737aff
+  shape line 114.00,93.50 120.10,93.50 w1.0 #6f737aff
+  shape line 109.50,124.10 109.50,129.00 w1.0 #6f737aff
+  shape curve 109.50,129.50 109.50,131.71 111.29,133.50 113.50,133.50 w1.0 #6f737aff
+  shape line 114.00,133.50 120.10,133.50 w1.0 #6f737aff
   text 4..5 at 88.00 23.60 clip 80.00 19.60 598.80 156.80 #bcbec4ff
     0 "> "
   text 5..6 at 686.80 23.60 clip 80.00 19.60 640.00 156.80 #9da0a8ff
@@ -44,17 +54,14 @@ layer 0
       2..6 #9da0a8ff
       6..13 #375fadff
       13..15 #9da0a8ff
-    7 "  │ └╴  old.rs     D"
-      2..12 #9da0a8ff
-      25..26 #f75464ff
-    8 "  └╴  b.rs         M"
-      2..8 #9da0a8ff
-      23..24 #375fadff
+    7 "        old.rs     D"
+      19..20 #f75464ff
+    8 "      b.rs         M"
+      19..20 #375fadff
     9 "  ▾ Untracked 1"
       2..17 #9da0a8ff
-    10 "  └╴  notes.md     ?"
-      2..8 #9da0a8ff
-      23..24 #9da0a8ff
+    10 "      notes.md     ?"
+      19..20 #9da0a8ff
   text 11..12 at 88.00 143.60 clip 80.00 19.60 640.00 156.80 #9da0a8ff
     0 "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  …"
   over 104.80 23.60 2.00 20.00 #5a5d63ff

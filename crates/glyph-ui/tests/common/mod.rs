@@ -20,6 +20,9 @@ use glyph_ui::{
     TabBar, Theme, Viewport,
 };
 
+#[allow(dead_code)]
+pub(crate) mod png;
+
 pub(crate) const SIZE: (f32, f32) = (400.0, 200.0);
 
 /// The default options with text marks and no breadcrumbs, which the
@@ -39,6 +42,7 @@ pub(crate) struct Case {
     compositor: Compositor,
     text: TextSystem,
     size: (f32, f32),
+    scale: f32,
 }
 
 impl Case {
@@ -164,6 +168,7 @@ impl Case {
             compositor,
             text,
             size,
+            scale: 1.0,
         };
         case.resize();
         case
@@ -203,6 +208,7 @@ impl Case {
             size: self.size,
             cursor_visible: true,
             spinner: 0,
+            scale: self.scale,
         };
         for (side, rows, columns) in self.compositor.dock_sizes(&self.editor, &self.text, input) {
             self.editor.set_dock_size(side, rows, columns);
@@ -286,6 +292,7 @@ impl Case {
             size: self.size,
             cursor_visible: true,
             spinner: 0,
+            scale: self.scale,
         };
         (
             self.compositor.viewports(&self.editor, &self.text, input),
@@ -534,6 +541,7 @@ impl Case {
             size: self.size,
             cursor_visible,
             spinner: 0,
+            scale: self.scale,
         };
         if let Some((rows, preview)) = self.compositor.picker_rows(&self.editor, &self.text, input)
         {
@@ -562,6 +570,16 @@ impl Case {
             format!("view top {top} skip {}", anchor.skip)
         };
         format!("{head}\n{}", dump(&scene, &self.text))
+    }
+}
+
+/// Only the png tests use these.
+#[allow(dead_code)]
+impl Case {
+    /// Draws for a window of `scale` physical pixels per logical one.
+    pub(crate) const fn scaled(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
     }
 }
 

@@ -1235,7 +1235,7 @@ mod tests {
                 } else {
                     ""
                 };
-                let cells: String = item.cells[..=4].iter().map(|cell| &*cell.text).collect();
+                let cells: String = item.cells[..=4].iter().map(|cell| cell.sketch()).collect();
                 Some(format!("{mark}{}", cells.trim_end()))
             })
             .collect()

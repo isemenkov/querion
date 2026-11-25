@@ -102,7 +102,7 @@ fn a_diagnostic_points_past_the_inlays_before_it() {
     let rows = |editor: &Editor| {
         editor
             .blocks(view)
-            .map_or_default(|blocks| blocks[0].rows[0].text.clone())
+            .map_or_default(|blocks| blocks[0].rows[0].sketch())
     };
     assert_eq!(rows(&editor), "    └─ unused");
     set(

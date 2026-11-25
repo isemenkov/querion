@@ -115,6 +115,7 @@ fn compositor(editor: &mut Editor) -> (Compositor, TextSystem, FrameInput) {
         size: (3840.0, 2160.0),
         cursor_visible: true,
         spinner: 0,
+        scale: 1.0,
     };
     for Viewport {
         view,

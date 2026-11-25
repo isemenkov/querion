@@ -304,7 +304,11 @@ a full-width quad in the layer's `base` (`under` before change
 [167](../plans/changes/167-code-block-opaque-fill.md)) in that role's color at a quarter of its
 alpha, the inline changes' `Role::Diff` colors as they are (they are
 backgrounds); its `marks` get quads under their text in their role's
-color. Selections, search hits, diagnostics, the current line and
+color; its `guides` (change
+[202](../plans/changes/202-drawn-tree-guides.md), the inline
+diagnostics' connectors) are drawn over their spaces as described
+under [tree guides](#tree-guides), in their role's color, cut to the
+pane. Selections, search hits, diagnostics, the current line and
 cursors draw only on line rows. Without blocks every quad and run is
 the one before.
 
@@ -846,8 +850,11 @@ U+EAB4 / `cod-chevron_right` U+EAB6 (`▾` / `▸` with icons off) and
 `Folded` `cod-ellipsis` U+EA7C (`…`), both in the status text color;
 `Struck` chars get a 1 px line in the text color at 55 % of the row's
 height across them (from the shaped line's carets), drawn over the
-text. The symbol outline's rows are guides (`│ `, `├╴`, `└╴`, in the
-status text color), fold marker, icon and name inline, then the folded
+text. `CellStyle::Guides { context }` holds a tree row's guide parts
+(`Cell::guides`), two spaces each in the text, drawn as lines (see
+[tree guides](#tree-guides)) in `tree-guide`, at 50 % alpha on a
+context row. The symbol outline's rows are guides, fold marker, icon
+and name inline, then the folded
 mark, the detail (status text color, fill, cut at the right) and the
 one-based line (status text color, right-aligned); a context row's
 icon and name are dim. Its count reads `[no kind <tag> · ]<matched>/
@@ -1069,6 +1076,24 @@ Every icon takes one cell (the text system scales the icon face to the
 cell width), so the gutter's sign cell and the char-counted widths of
 menus and tabs hold. Mark letters in the gutter, the picker's marked
 `●` and typographic marks (`…`, `•`, `│`, `─`) stay text.
+
+### Tree guides
+
+Change [202](../plans/changes/202-drawn-tree-guides.md). The picker
+trees' guides and the inline diagnostics' connectors are lines, not
+box-drawing text: the editor gives each row its parts
+(`glyph_editor::Guide`: `Through`, `Past`, `Middle`, `Last`) over
+spaces of its text, and `guides::Pen` draws a part from the shaped
+line's carets of its two cells, as the git log's graph is drawn from
+its rows. The line runs down the middle of the first cell, one logical
+pixel wide rounded to whole physical pixels, its edges on physical
+pixel edges (`Frame::scale`); `Through` takes the full row height so
+the lines of rows above and below join, `Middle` adds a line from its
+middle to a pixel short of the second cell's end, `Last` turns from
+the top into that line with a 4 px quarter circle (a `Shape::Curve`),
+`Past` draws nothing. Straight lines are cut to the list or the pane
+and a corner outside them left out, so a row scrolled half out never
+draws over its neighbours.
 
 ## Hit testing
 

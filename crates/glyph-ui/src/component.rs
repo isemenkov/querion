@@ -91,6 +91,8 @@ pub struct Frame<'a> {
     pub logo: Option<ImageId>,
     /// The step of the spinners, below `SPINNER_STEPS`.
     pub spinner: usize,
+    /// Physical pixels per logical pixel.
+    pub scale: f32,
 }
 
 /// A view's text area in whole lines and cells, for

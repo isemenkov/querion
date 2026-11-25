@@ -119,6 +119,7 @@ fn frame_4k_docks(bencher: Bencher, docks: bool) {
         size: (3840.0, 2160.0),
         cursor_visible: true,
         spinner: 0,
+        scale: 1.0,
     };
     bencher.bench_local(|| {
         for (side, rows, columns) in compositor.dock_sizes(&editor, &text, input) {

@@ -46,7 +46,7 @@ fn blocks_of(editor: &Editor, view: glyph_editor::ViewId) -> Vec<(usize, Vec<Str
         .map(|block| {
             (
                 block.line,
-                block.rows.iter().map(|row| row.text.clone()).collect(),
+                block.rows.iter().map(VirtualRow::sketch).collect(),
             )
         })
         .collect()

@@ -170,7 +170,8 @@ pub use register::{
 };
 pub use request::{PasteError, Place, ProjectOpen, Request};
 pub use rows::{
-    Block, BlockSource, MAX_GAP, ROW_UNITS, RowMap, Top, ViewRow, ViewRows, VirtualRow,
+    Block, BlockSource, Guide, MAX_GAP, ROW_UNITS, RowGuide, RowMap, Top, ViewRow, ViewRows,
+    VirtualRow,
 };
 pub use search::{HIT_CAP, Hits};
 pub use server_messages::{

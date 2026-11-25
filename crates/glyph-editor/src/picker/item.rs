@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,6 +9,7 @@ use crate::file_icon::FileIcon;
 use crate::git_tree::ChangeGroup;
 use crate::jump::Spot;
 use crate::projects::ProjectAt;
+use crate::rows::Guide;
 
 /// The gap drawn between two shown columns, and between the matched
 /// cells of a haystack.
@@ -67,16 +69,23 @@ pub enum CellStyle {
     /// A git status group's icon with icons on, in the group's color;
     /// with icons off the text, nothing.
     GroupIcon(ChangeGroup),
+    /// A tree row's guides, drawn as lines over the text's two spaces
+    /// per part; fainter on a `context` row.
+    Guides {
+        context: bool,
+    },
 }
 
 /// One cell of a row; the query matches the `matched` cells. `hits` are
 /// char ranges of the text drawn in `picker-match` whatever the query.
+/// A `CellStyle::Guides` cell's `guides` are its parts in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
     pub text: Box<str>,
     pub style: CellStyle,
     pub matched: bool,
     pub hits: Box<[Range<usize>]>,
+    pub guides: Box<[Guide]>,
 }
 
 impl Cell {
@@ -87,6 +96,28 @@ impl Cell {
             style,
             matched,
             hits: Box::default(),
+            guides: Box::default(),
+        }
+    }
+
+    /// A tree row's `guides`, two spaces each, not matched.
+    #[must_use]
+    pub fn guides(guides: Vec<Guide>, context: bool) -> Self {
+        let text = "  ".repeat(guides.len());
+        Self {
+            guides: guides.into(),
+            ..Self::styled(text, CellStyle::Guides { context })
+        }
+    }
+
+    /// The text, guides drawn as box-drawing characters: how the cell
+    /// reads as plain text.
+    #[must_use]
+    pub fn sketch(&self) -> Cow<'_, str> {
+        if self.guides.is_empty() {
+            Cow::Borrowed(&self.text)
+        } else {
+            Cow::Owned(self.guides.iter().map(|guide| guide.sketch()).collect())
         }
     }
 

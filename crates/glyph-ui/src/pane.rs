@@ -13,6 +13,7 @@ use glyph_render::{Carets, ColorSpan, Face, Layer, Quad, Rect, Rgba, Shape, Text
 
 use crate::component::{Component, Frame, Size, Viewport, clipped, is_empty, push_clipped};
 use crate::graph;
+use crate::guides::{Cells, Pen};
 use crate::icons::Icon;
 use crate::inlay_map::{InlayMap, NO_INLAYS, insert_inlays};
 use crate::lines::{Lines, Shaped};
@@ -674,6 +675,7 @@ impl EditorPane {
             }
         }
         rows.inlays(frame, &mut layer.shapes);
+        rows.guides(frame, &mut layer.shapes);
         let marks = editor.jump_marks(self.view);
         rows.text(&marks, screen.rows.len(), frame, layer);
         let base = screen.rows.len() + shown_labels(&marks, rows.visible()).len();
@@ -1572,6 +1574,44 @@ impl<'a> Rows<'a> {
     /// A box under each text inlay on the drawn rows, and each swatch's
     /// square: its color made opaque, with a border so a color close to
     /// the background still shows.
+    /// The guides of each drawn virtual row, from its shaped text, in
+    /// their roles' colors.
+    fn guides(&self, frame: &Frame<'_>, shapes: &mut Vec<Shape>) {
+        for n in 0..self.count {
+            let Some(row) = self
+                .screen
+                .virtual_row(self.map, n)
+                .filter(|row| !row.guides.is_empty())
+            else {
+                continue;
+            };
+            let Some(carets) = self.shaped.get(n).map(|line| line.carets()) else {
+                continue;
+            };
+            let top = self.y_of(n);
+            for guide in &row.guides {
+                let Some(color) = crate::popup::role_color(frame.theme, guide.role) else {
+                    continue;
+                };
+                let at = row
+                    .text
+                    .get(..guide.byte)
+                    .map_or(0, |text| text.chars().count());
+                let pen = Pen {
+                    color,
+                    scale: frame.scale,
+                    clip: self.clip,
+                };
+                let cells = Cells {
+                    edges: [0, 1, 2].map(|k| self.origin.0 + carets.x(at + k)),
+                    top,
+                    height: self.line_height,
+                };
+                pen.draw(guide.guide, cells, shapes);
+            }
+        }
+    }
+
     fn inlays(&self, frame: &Frame<'_>, shapes: &mut Vec<Shape>) {
         for n in 0..self.count {
             let map = self.screen.map(n);

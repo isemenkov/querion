@@ -112,6 +112,7 @@ const INPUT: FrameInput = FrameInput {
     size: (3840.0, 2160.0),
     cursor_visible: true,
     spinner: 0,
+    scale: 1.0,
 };
 
 fn bench_frames(bencher: Bencher, mut editor: Editor) {

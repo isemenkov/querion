@@ -646,6 +646,18 @@ fn the_cursor_line_shows_rows_pointing_at_each_diagnostic() {
 }
 
 #[test]
+fn stacked_and_wrapped_diagnostics_join_their_connectors() {
+    let items = vec![
+        diagnostic(18, 23, Severity::Warning, "unused variable: `input`"),
+        diagnostic(18, 23, Severity::Error, "mismatched types"),
+        diagnostic(27, 33, Severity::Warning, "consider borrowing\nhere"),
+    ];
+    let case = Case::sized(INLINE_DIAGNOSTICS, Some("a.rs"), (700.0, 240.0));
+    let mut case = shown_inline(case, items);
+    assert_snapshot!(case.snapshot(false));
+}
+
+#[test]
 fn other_lines_show_their_most_severe_message_after_the_text() {
     let long = "a message far too long to fit in what is left of this narrow pane";
     let items = vec![
@@ -2113,6 +2125,7 @@ fn virtual_rows(line: usize, texts: &[&str], background: Option<Role>) -> Block 
                 }],
                 background,
                 marks: Vec::new(),
+                guides: Vec::new(),
             })
             .collect(),
     }
@@ -3522,6 +3535,41 @@ fn the_group_scrolled_into_keeps_its_header_pinned_at_the_top() {
     assert!(case.editor.scroll_picker(5));
     let picker = case.editor.picker().unwrap_or_else(|| panic!("no picker"));
     assert_eq!(picker.pinned_header(), Some(4));
+    assert_snapshot!(case.layer(3));
+}
+
+/// The outline of a nested Rust file in the picker, the preview off.
+fn outline_picker(case: Case) -> Case {
+    let mut case = case.parsed().with_picker();
+    case.editor
+        .run(
+            "symbol_picker",
+            glyph_editor::Invocation::new(Instant::now()),
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+    case.symbols();
+    case.editor.set_picker_preview(false);
+    case.resize();
+    case
+}
+
+const OUTLINE: &str = "mod outer {\n    struct Point {\n        x: f32,\n        y: f32,\n    }\n    fn length() {}\n}\nfn main() {}\n";
+
+#[test]
+fn outline_tree_guides_are_lines_joined_across_rows() {
+    let mut case = outline_picker(Case::sized(OUTLINE, Some("/w/a.rs"), (800.0, 300.0)));
+    assert_snapshot!(case.layer(3));
+}
+
+#[test]
+fn a_query_draws_the_context_rows_guides_fainter() {
+    let case = outline_picker(Case::sized(OUTLINE, Some("/w/a.rs"), (800.0, 300.0)));
+    let mut case = case.keys("y");
+    assert!(
+        case.editor
+            .picker()
+            .is_some_and(|picker| picker.is_context(0))
+    );
     assert_snapshot!(case.layer(3));
 }
 

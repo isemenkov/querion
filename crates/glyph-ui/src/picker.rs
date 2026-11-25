@@ -10,12 +10,14 @@ use glyph_editor::picker::{Align, GAP, layout, unknown_column};
 use glyph_editor::symbols::kind_capture;
 use glyph_editor::{
     Cell, CellChar, CellStyle, ChangeGroup, Column, Cut, DiffLine, Editor, Explorer, ExplorerMode,
-    Item, Picker as Open, PreviewBody, PreviewPane, diff_line,
+    Guide, Item, Picker as Open, PreviewBody, PreviewPane, diff_line,
 };
 use glyph_render::{ColorSpan, Face, Layer, Rect, Rgba, TextRun, TextSystem};
 
 use crate::code_block::CORNER;
 use crate::component::{Component, Frame, Over, Size, clipped, is_empty, push_clipped};
+use crate::graph::faded;
+use crate::guides::{Cells, Pen};
 use crate::hit::{Hit, contains};
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
@@ -43,6 +45,8 @@ const PATH_SEPARATOR: &str = " › ";
 /// A strike line's thickness and its height in the row, from the top.
 const STRIKE: f32 = 1.0;
 const STRIKE_AT: f32 = 0.55;
+/// The alpha of a context row's guides.
+const CONTEXT_GUIDE: f32 = 0.5;
 /// A group header's band: its corner radius and how far it sits in from
 /// each side of its row.
 const BAND_RADIUS: f32 = 4.0;
@@ -692,19 +696,41 @@ impl Component for Picker {
             });
         }
         if let Shown::Picker(open) = picker {
-            for (n, chars) in struck(open, shown, geometry.room, frame) {
+            for (n, row) in drawn_rows(open, shown, geometry.room, frame) {
                 let Some(line) = shaped.get(2 + offset + n) else {
                     continue;
                 };
                 let carets = line.carets();
-                let (x0, x1) = (carets.x(chars.start), carets.x(chars.end));
-                let rect = Rect::new(
-                    frame_box.x + PADDING.0 + x0,
-                    list_y + (n as f32 + STRIKE_AT) * frame.line_height - STRIKE / 2.0,
-                    (x1 - x0).max(0.0),
-                    STRIKE,
-                );
-                push_clipped(&mut layer.over, rect, frame.theme.foreground, list_clip);
+                let x = frame_box.x + PADDING.0;
+                let top = list_y + n as f32 * frame.line_height;
+                for chars in row.struck {
+                    let (x0, x1) = (carets.x(chars.start), carets.x(chars.end));
+                    let rect = Rect::new(
+                        x + x0,
+                        top + STRIKE_AT * frame.line_height - STRIKE / 2.0,
+                        (x1 - x0).max(0.0),
+                        STRIKE,
+                    );
+                    push_clipped(&mut layer.over, rect, frame.theme.foreground, list_clip);
+                }
+                for guide in row.guides {
+                    let color = frame.theme.tree_guide;
+                    let pen = Pen {
+                        color: if guide.context {
+                            faded(color, CONTEXT_GUIDE)
+                        } else {
+                            color
+                        },
+                        scale: frame.scale,
+                        clip: list_clip,
+                    };
+                    let cells = Cells {
+                        edges: [0, 1, 2].map(|k| x + carets.x(guide.at + k)),
+                        top,
+                        height: frame.line_height,
+                    };
+                    pen.draw(guide.guide, cells, &mut layer.shapes);
+                }
             }
         }
         let mut next = first + 2 + shown;
@@ -945,14 +971,9 @@ fn list_lines(
     }
 }
 
-/// The struck char ranges of the picker's rows shown, by row from the
-/// scroll.
-fn struck(
-    picker: &Open,
-    rows: usize,
-    room: usize,
-    frame: &Frame<'_>,
-) -> Vec<(usize, Range<usize>)> {
+/// The picker's rows shown that strike chars through or draw guides, by
+/// row from the scroll.
+fn drawn_rows(picker: &Open, rows: usize, room: usize, frame: &Frame<'_>) -> Vec<(usize, RowText)> {
     let columns = picker.kind().columns();
     let marks = picker.kind().marks();
     let room = room.saturating_sub(if marks { MARK.chars().count() } else { 0 });
@@ -966,15 +987,17 @@ fn struck(
         if !item
             .cells
             .iter()
-            .any(|cell| cell.style == CellStyle::Struck)
+            .any(|cell| matches!(cell.style, CellStyle::Struck | CellStyle::Guides { .. }))
         {
             continue;
         }
         let marked = picker
             .item_of(at)
             .is_some_and(|item| picker.is_marked(item));
-        let row = row_text(item, indices, &widths, columns, marks, marked, frame);
-        out.extend(row.struck.into_iter().map(|chars| (n, chars)));
+        out.push((
+            n,
+            row_text(item, indices, &widths, columns, marks, marked, frame),
+        ));
     }
     out
 }
@@ -1100,7 +1123,9 @@ fn row_at(list: Rect, line_height: f32, y: f32) -> Option<usize> {
 
 fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
     match style {
-        CellStyle::Normal | CellStyle::Struck | CellStyle::Remote => None,
+        CellStyle::Normal | CellStyle::Struck | CellStyle::Remote | CellStyle::Guides { .. } => {
+            None
+        }
         CellStyle::Dim
         | CellStyle::Fold { .. }
         | CellStyle::Folded
@@ -1162,24 +1187,50 @@ fn cell_text(cell: &Cell, icons: bool) -> Cow<'_, str> {
     }
 }
 
-/// A row as drawn: its text, a color per char run and the char ranges
-/// struck through.
+/// A row as drawn: its text, a color per char run, the char ranges
+/// struck through and the guide parts drawn over its spaces.
 #[derive(Debug, Clone, PartialEq)]
 struct RowText {
     text: String,
     spans: Vec<ColorSpan>,
     struck: Vec<Range<usize>>,
+    guides: Vec<RowGuide>,
 }
 
-/// A char of a column's text with its color and whether it is struck.
-type Styled = (char, Option<Rgba>, bool);
+/// A guide part drawn from the char `at` of a row over two chars,
+/// fainter on a `context` row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RowGuide {
+    at: usize,
+    guide: Guide,
+    context: bool,
+}
+
+/// What a char of a row draws besides its glyph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Extra {
+    None,
+    Struck,
+    /// The first char of a guide part.
+    Guide(Guide, bool),
+}
+
+/// A char of a column's text with its color and what else it draws.
+type Styled = (char, Option<Rgba>, Extra);
 
 /// The styled chars of cell `n`, matched chars and the cell's hits in
 /// `picker-match`.
 fn styled(cell: &Cell, n: usize, indices: &[CellChar], frame: &Frame<'_>, out: &mut Vec<Styled>) {
     let style = style_color(cell.style, frame);
-    let strike = cell.style == CellStyle::Struck;
     for (k, c) in cell_text(cell, frame.options.icons).chars().enumerate() {
+        let extra = match cell.style {
+            CellStyle::Struck => Extra::Struck,
+            CellStyle::Guides { context } if k % 2 == 0 => cell
+                .guides
+                .get(k / 2)
+                .map_or(Extra::None, |&guide| Extra::Guide(guide, context)),
+            _ => Extra::None,
+        };
         let matched = indices.iter().any(|at| at.cell == n && at.index == k)
             || cell.hits.iter().any(|hit| hit.contains(&k));
         let color = if matched {
@@ -1187,7 +1238,7 @@ fn styled(cell: &Cell, n: usize, indices: &[CellChar], frame: &Frame<'_>, out: &
         } else {
             style
         };
-        out.push((c, color, strike));
+        out.push((c, color, extra));
     }
 }
 
@@ -1220,7 +1271,7 @@ fn row_text(
         let mark = if marked { MARK } else { UNMARKED };
         let color = marked.then_some(frame.theme.picker_match);
         for (k, c) in mark.chars().enumerate() {
-            chars.push((c, if k == 0 { color } else { None }, false));
+            chars.push((c, if k == 0 { color } else { None }, Extra::None));
         }
     }
     let last = widths.iter().rposition(|&width| width > 0);
@@ -1232,7 +1283,7 @@ fn row_text(
         if column.inline {
             styled(cell, n, indices, frame, &mut lead);
             if column.icon && frame.options.icons && spaced_icon(cell.style) {
-                lead.push((' ', None, false));
+                lead.push((' ', None, Extra::None));
             }
             continue;
         }
@@ -1241,14 +1292,14 @@ fn row_text(
             continue;
         }
         if !first {
-            chars.extend(GAP.chars().map(|c| (c, None, false)));
+            chars.extend(GAP.chars().map(|c| (c, None, Extra::None)));
         }
         first = false;
         let mut own = std::mem::take(&mut lead);
         styled(cell, n, indices, frame, &mut own);
         let text: String = own.iter().map(|(c, _, _)| c).collect();
         let len = own.len();
-        let ellipsis = (len > width).then(|| (style_color(cell.style, frame), false));
+        let ellipsis = (len > width).then(|| (style_color(cell.style, frame), Extra::None));
         let (shown, from) = match column.cut {
             Cut::Left => {
                 let (shown, offset) = cut_left(&text, width);
@@ -1259,7 +1310,7 @@ fn row_text(
         let kept = shown.chars().count();
         let pad = width.saturating_sub(kept);
         if column.align == Align::Right {
-            chars.extend(std::iter::repeat_n((' ', None, false), pad));
+            chars.extend(std::iter::repeat_n((' ', None, Extra::None), pad));
         }
         for (k, c) in shown.chars().enumerate() {
             let at = match column.cut {
@@ -1267,23 +1318,30 @@ fn row_text(
                 Cut::Right if ellipsis.is_some() && k + 1 == kept => None,
                 Cut::Left | Cut::Right => Some(k),
             };
-            let (color, strike) = at.and_then(|at| own.get(at)).map_or_else(
-                || ellipsis.unwrap_or((None, false)),
-                |&(_, color, strike)| (color, strike),
+            let (color, extra) = at.and_then(|at| own.get(at)).map_or_else(
+                || ellipsis.unwrap_or((None, Extra::None)),
+                |&(_, color, extra)| (color, extra),
             );
-            chars.push((c, color, strike));
+            chars.push((c, color, extra));
         }
         if column.align == Align::Left && Some(n) != last {
-            chars.extend(std::iter::repeat_n((' ', None, false), pad));
+            chars.extend(std::iter::repeat_n((' ', None, Extra::None), pad));
         }
     }
     while chars.last().is_some_and(|(c, _, _)| c.is_whitespace()) {
         chars.pop();
     }
+    joined(chars)
+}
+
+/// The styled chars as a row: their text, color runs, struck runs and
+/// guide parts.
+fn joined(chars: Vec<Styled>) -> RowText {
     let mut text = String::new();
     let mut spans: Vec<ColorSpan> = Vec::new();
     let mut struck: Vec<Range<usize>> = Vec::new();
-    for (k, (c, color, strike)) in chars.into_iter().enumerate() {
+    let mut guides = Vec::new();
+    for (k, (c, color, extra)) in chars.into_iter().enumerate() {
         let start = text.len();
         text.push(c);
         if let Some(color) = color {
@@ -1298,17 +1356,24 @@ fn row_text(
                 }),
             }
         }
-        if strike {
-            match struck.last_mut() {
+        match extra {
+            Extra::None => {}
+            Extra::Struck => match struck.last_mut() {
                 Some(range) if range.end == k => range.end = k + 1,
                 _ => struck.push(k..k + 1),
-            }
+            },
+            Extra::Guide(guide, context) => guides.push(RowGuide {
+                at: k,
+                guide,
+                context,
+            }),
         }
     }
     RowText {
         text,
         spans,
         struck,
+        guides,
     }
 }
 
@@ -1365,6 +1430,7 @@ mod tests {
             places: crate::component::Places::default(),
             logo: None,
             spinner: 0,
+            scale: 1.0,
         }
     }
 
@@ -1412,7 +1478,7 @@ mod tests {
     fn outline_item(name: CellStyle, kind: CellStyle, folded: &str) -> Item {
         Item::new(
             [
-                Cell::styled("│ ├╴", CellStyle::Dim),
+                Cell::guides(vec![Guide::Through, Guide::Middle], false),
                 Cell::styled("▾ ", CellStyle::Fold { open: true }),
                 Cell::styled("fn ", kind),
                 Cell::new("run", name, true),
@@ -1447,13 +1513,23 @@ mod tests {
             " …",
         );
         let row = symbols_row(&item, 40, false);
-        assert_eq!(row.text, "│ ├╴▾ fn run …  (&self) -> u8          9");
+        assert_eq!(row.text, "    ▾ fn run …  (&self) -> u8          9");
         assert_eq!(row.struck, Vec::<Range<usize>>::new());
+        let guide = |at, guide| RowGuide {
+            at,
+            guide,
+            context: false,
+        };
+        assert_eq!(
+            row.guides,
+            [guide(0, Guide::Through), guide(2, Guide::Middle)]
+        );
         let icons = symbols_row(&item, 40, true);
         assert_eq!(
             icons.text,
-            "│ ├╴\u{eab4} \u{ea8c} run \u{ea7c}   (&self) -> u8          9"
+            "    \u{eab4} \u{ea8c} run \u{ea7c}   (&self) -> u8          9"
         );
+        assert_eq!(icons.guides, row.guides);
         let theme = Theme::default();
         let matched = row
             .spans
@@ -1475,9 +1551,11 @@ mod tests {
         );
         assert_eq!(
             symbols_row(&item, 26, false).text,
-            "│ ├╴▾ fn run    (&se…    9"
+            "    ▾ fn run    (&se…    9"
         );
-        assert_eq!(symbols_row(&item, 12, false).text, "│ ├╴▾ …    9");
+        let narrow = symbols_row(&item, 12, false);
+        assert_eq!(narrow.text, "    ▾ …    9");
+        assert_eq!(narrow.guides.len(), 2);
     }
 
     #[test]
@@ -1501,7 +1579,10 @@ mod tests {
             },
             "",
         );
+        let mut context = context;
+        context.cells[0] = Cell::guides(vec![Guide::Through, Guide::Middle], true);
         let row = symbols_row(&context, 40, false);
+        assert!(row.guides.iter().all(|guide| guide.context));
         let tag = row.text.find("fn").unwrap_or_default();
         assert!(
             row.spans
@@ -1695,7 +1776,7 @@ mod tests {
         let target = Target::Path(std::path::PathBuf::from("/w/src"));
         let folder = Item::new(
             [
-                Cell::styled("├╴", CellStyle::Dim),
+                Cell::guides(vec![Guide::Middle], false),
                 Cell::styled("▾ ", CellStyle::Fold { open: true }),
                 Cell::styled("", CellStyle::File(FileIcon::Folder)),
                 Cell::styled("src", CellStyle::Dir),
@@ -1707,7 +1788,7 @@ mod tests {
         );
         let file = Item::new(
             [
-                Cell::styled("│ └╴", CellStyle::Dim),
+                Cell::guides(vec![Guide::Through, Guide::Last], false),
                 Cell::styled("  ", CellStyle::Normal),
                 Cell::styled("", CellStyle::File(FileIcon::Rust)),
                 Cell::styled("b.rs", CellStyle::Normal),
@@ -1723,10 +1804,19 @@ mod tests {
             row_text(item, &[], &widths, columns, true, false, &frame)
         };
         let open = Icon::Fold { open: true }.glyph();
-        assert_eq!(draw(&folder, true).text, format!("  ├╴{open} \u{ea83} src"));
-        assert_eq!(draw(&file, true).text, "  │ └╴  \u{e68b} b.rs  old.rs  M");
-        assert_eq!(draw(&folder, false).text, "  ├╴▾ src");
-        assert_eq!(draw(&file, false).text, "  │ └╴  b.rs    old.rs  M");
+        assert_eq!(draw(&folder, true).text, format!("    {open} \u{ea83} src"));
+        assert_eq!(draw(&file, true).text, "        \u{e68b} b.rs  old.rs  M");
+        assert_eq!(draw(&folder, false).text, "    ▾ src");
+        assert_eq!(draw(&file, false).text, "        b.rs    old.rs  M");
+        let parts = |item: &Item| -> Vec<(usize, Guide)> {
+            draw(item, false)
+                .guides
+                .iter()
+                .map(|guide| (guide.at, guide.guide))
+                .collect()
+        };
+        assert_eq!(parts(&folder), [(2, Guide::Middle)]);
+        assert_eq!(parts(&file), [(2, Guide::Through), (4, Guide::Last)]);
         let shown = draw(&file, true);
         let color_at = |byte: usize| {
             shown

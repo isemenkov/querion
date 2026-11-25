@@ -1,23 +1,17 @@
 #![allow(dead_code)]
 mod common;
 
-use std::env;
-use std::fs::{self, File};
-use std::io::{BufReader, BufWriter};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
-use common::Case;
+use common::{Case, png};
 use glyph_core::Rope;
 use glyph_core::Selection;
 use glyph_editor::{
     Base, ChangedFile, Changes, Commit, CommitText, FileChange, FileSide, Invocation, LogBatch,
     LogRow, ObjectId, Ref, RefKind, RefsState, Repo, Request, SharedGraph, Side,
 };
-use glyph_render::{Gpu, Layer, OffscreenTarget, Renderer, Scene, Viewport};
-use glyph_ui::Theme;
 use insta::assert_snapshot;
-use wgpu::TextureFormat;
 
 fn id(n: usize) -> ObjectId {
     ObjectId::parse(&format!("{n:040x}")).unwrap_or_else(|| panic!("{n}"))
@@ -247,59 +241,10 @@ fn thirteen_branches_stay_within_twelve_lanes() {
     assert_snapshot!(case.snapshot(true));
 }
 
-const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
-const TOLERANCE: u8 = 2;
-const UPDATE_ENV: &str = "GLYPH_UPDATE_PNG";
-
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn physical(logical: (f32, f32), scale: f32) -> (u32, u32) {
-    (
-        (logical.0 * scale).ceil() as u32,
-        (logical.1 * scale).ceil() as u32,
-    )
-}
-
-fn reference_path(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/png")
-        .join(format!("{name}.png"))
-}
-
-fn write_png(path: &Path, width: u32, height: u32, pixels: &[u8]) {
-    if let Some(dir) = path.parent() {
-        assert!(fs::create_dir_all(dir).is_ok(), "{}", dir.display());
-    }
-    let file = File::create(path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
-    let mut encoder = png::Encoder::new(BufWriter::new(file), width, height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let written = encoder
-        .write_header()
-        .and_then(|mut writer| writer.write_image_data(pixels));
-    assert!(written.is_ok(), "{}: {written:?}", path.display());
-}
-
-fn read_png(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
-    let file = File::open(path).ok()?;
-    let mut reader = png::Decoder::new(BufReader::new(file)).read_info().ok()?;
-    let mut pixels = vec![0; reader.output_buffer_size()?];
-    let info = reader.next_frame(&mut pixels).ok()?;
-    pixels.truncate(info.buffer_size());
-    Some((info.width, info.height, pixels))
-}
-
 /// The graph gutter of the fork and merge, its shapes alone over the
-/// background, at scale 2, against `tests/png/graph_2.png`;
-/// `GLYPH_UPDATE_PNG=1` rewrites the reference.
+/// background, at scale 2, against `tests/png/graph_2.png`.
 #[test]
 fn the_graph_gutter_at_scale_2_matches_its_reference() {
-    let gpu = match Gpu::offscreen() {
-        Ok(gpu) => gpu,
-        Err(error) => {
-            println!("skipped: {error}");
-            return;
-        }
-    };
     let mut case = log_case(&fork_and_merge());
     on_line(&mut case, 1);
     let scene = case.scene(true);
@@ -309,56 +254,5 @@ fn the_graph_gutter_at_scale_2_matches_its_reference() {
         .flat_map(|layer| layer.shapes.iter().copied())
         .filter(|shape| !matches!(shape, glyph_render::Shape::RoundBox { .. }))
         .collect();
-    let scene = Scene {
-        background: Theme::default().background,
-        layers: vec![Layer {
-            shapes,
-            ..Layer::default()
-        }],
-    };
-    let logical = (40.0, 110.0);
-    let size = physical(logical, 2.0);
-    let mut text = glyph_render::TextSystem::bundled_only(glyph_render::TextSettings {
-        family: "JetBrains Mono".to_owned(),
-        font_size: 14.0,
-        line_height: 20.0,
-        tab_width: 4,
-        ligatures: true,
-    });
-    let mut renderer = Renderer::new(&gpu, FORMAT);
-    let target = OffscreenTarget::new(&gpu, size, FORMAT);
-    let prepared = renderer.prepare(&gpu, &mut text, &scene, Viewport { size, scale: 2.0 });
-    assert!(prepared.is_ok(), "{prepared:?}");
-    let mut drawn = Ok(());
-    gpu.draw(target.view(), FORMAT, scene.background, |pass| {
-        drawn = renderer.render(pass);
-    });
-    assert!(drawn.is_ok(), "{drawn:?}");
-    let pixels = target
-        .read(&gpu)
-        .unwrap_or_else(|| panic!("read back failed"));
-    let reference = reference_path("graph_2");
-    if env::var_os(UPDATE_ENV).is_some_and(|value| value == "1") {
-        write_png(&reference, size.0, size.1, &pixels);
-        return;
-    }
-    let Some((width, height, expected)) = read_png(&reference) else {
-        panic!(
-            "no reference {}; run with {UPDATE_ENV}=1 to store it",
-            reference.display()
-        );
-    };
-    assert_eq!((width, height), size);
-    let bad = pixels
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(expected.as_chunks::<4>().0)
-        .filter(|(got, want)| {
-            got.iter()
-                .zip(*want)
-                .any(|(g, w)| g.abs_diff(*w) > TOLERANCE)
-        })
-        .count();
-    assert_eq!(bad, 0, "pixels off the reference");
+    png::assert_shapes_match("graph_2", shapes, (40.0, 110.0), 2.0);
 }

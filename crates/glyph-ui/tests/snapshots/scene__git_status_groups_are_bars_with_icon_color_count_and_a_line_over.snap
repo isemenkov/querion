@@ -42,6 +42,30 @@ layer 0
   under 714.00 258.60 4.00 4.00 #33353aff corner br square 714.00 258.60 4.00 4.00 outside #00000000
   under 81.00 243.60 638.00 1.00 #393b40ff
   under 81.00 103.60 638.00 20.00 #214283ff
+  shape line 109.50,84.10 109.50,103.10 w1.0 #6f737aff
+  shape line 110.50,93.50 120.10,93.50 w1.0 #6f737aff
+  shape line 109.50,104.10 109.50,123.10 w1.0 #6f737aff
+  shape line 125.50,104.10 125.50,109.00 w1.0 #6f737aff
+  shape curve 125.50,109.50 125.50,111.71 127.29,113.50 129.50,113.50 w1.0 #6f737aff
+  shape line 130.00,113.50 136.90,113.50 w1.0 #6f737aff
+  shape line 109.50,124.10 109.50,129.00 w1.0 #6f737aff
+  shape curve 109.50,129.50 109.50,131.71 111.29,133.50 113.50,133.50 w1.0 #6f737aff
+  shape line 114.00,133.50 120.10,133.50 w1.0 #6f737aff
+  shape line 109.50,164.10 109.50,183.10 w1.0 #6f737aff
+  shape line 110.50,173.50 120.10,173.50 w1.0 #6f737aff
+  shape line 109.50,184.10 109.50,203.10 w1.0 #6f737aff
+  shape line 125.50,184.10 125.50,203.10 w1.0 #6f737aff
+  shape line 126.50,193.50 136.90,193.50 w1.0 #6f737aff
+  shape line 109.50,204.10 109.50,223.10 w1.0 #6f737aff
+  shape line 125.50,204.10 125.50,209.00 w1.0 #6f737aff
+  shape curve 125.50,209.50 125.50,211.71 127.29,213.50 129.50,213.50 w1.0 #6f737aff
+  shape line 130.00,213.50 136.90,213.50 w1.0 #6f737aff
+  shape line 109.50,224.10 109.50,229.00 w1.0 #6f737aff
+  shape curve 109.50,229.50 109.50,231.71 111.29,233.50 113.50,233.50 w1.0 #6f737aff
+  shape line 114.00,233.50 120.10,233.50 w1.0 #6f737aff
+  shape line 109.50,264.10 109.50,269.00 w1.0 #6f737aff
+  shape curve 109.50,269.50 109.50,271.71 111.29,273.50 113.50,273.50 w1.0 #6f737aff
+  shape line 114.00,273.50 120.10,273.50 w1.0 #6f737aff
   text 4..5 at 88.00 43.60 clip 80.00 39.60 598.80 316.80 #bcbec4ff
     0 "> "
   text 5..6 at 686.80 43.60 clip 80.00 39.60 640.00 316.80 #9da0a8ff
@@ -52,46 +76,40 @@ layer 0
       6..9 #549159ff
       10..16 #549159ff
       16..18 #9da0a8ff
-    1 "  ├╴\u{eab4} \u{ea83} src"
-      2..12 #9da0a8ff
+    1 "    \u{eab4} \u{ea83} src"
+      4..8 #9da0a8ff
+      8..11 #dfe1e5ff
       12..15 #dfe1e5ff
-      16..19 #dfe1e5ff
-    2 "  │ └╴  \u{e68b} new.rs   A"
-      2..12 #9da0a8ff
-      14..17 #dea584ff
-      27..28 #549159ff
-    3 "  └╴  \u{e68b} a.rs       M"
-      2..8 #9da0a8ff
-      10..13 #dea584ff
-      25..26 #375fadff
+    2 "        \u{e68b} new.rs   A"
+      8..11 #dea584ff
+      21..22 #549159ff
+    3 "      \u{e68b} a.rs       M"
+      6..9 #dea584ff
+      21..22 #375fadff
     4 "  \u{eab4} \u{ea73} Changes 3"
       2..6 #9da0a8ff
       6..9 #375fadff
       10..17 #375fadff
       17..19 #9da0a8ff
-    5 "  ├╴\u{eab4} \u{ea83} src"
-      2..12 #9da0a8ff
+    5 "    \u{eab4} \u{ea83} src"
+      4..8 #9da0a8ff
+      8..11 #dfe1e5ff
       12..15 #dfe1e5ff
-      16..19 #dfe1e5ff
-    6 "  │ ├╴  \u{e68b} lib.rs   M"
-      2..12 #9da0a8ff
-      14..17 #dea584ff
-      27..28 #375fadff
-    7 "  │ └╴  \u{e68b} old.rs   D"
-      2..12 #9da0a8ff
-      14..17 #dea584ff
-      27..28 #f75464ff
-    8 "  └╴  \u{e68b} b.rs       M"
-      2..8 #9da0a8ff
-      10..13 #dea584ff
-      25..26 #375fadff
+    6 "        \u{e68b} lib.rs   M"
+      8..11 #dea584ff
+      21..22 #375fadff
+    7 "        \u{e68b} old.rs   D"
+      8..11 #dea584ff
+      21..22 #f75464ff
+    8 "      \u{e68b} b.rs       M"
+      6..9 #dea584ff
+      21..22 #375fadff
     9 "  \u{eab4} \u{eb32} Untracked 1"
       2..9 #9da0a8ff
       10..21 #9da0a8ff
-    10 "  └╴  \u{e609} notes.md   ?"
-      2..8 #9da0a8ff
-      10..13 #519abaff
-      25..26 #9da0a8ff
+    10 "      \u{e609} notes.md   ?"
+      6..9 #519abaff
+      21..22 #9da0a8ff
   text 17..18 at 88.00 323.60 clip 80.00 39.60 640.00 316.80 #9da0a8ff
     0 "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  …"
   over 104.80 43.60 2.00 20.00 #5a5d63ff

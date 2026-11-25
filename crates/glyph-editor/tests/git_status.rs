@@ -123,7 +123,7 @@ fn rows(editor: &Editor) -> Vec<String> {
             } else {
                 ""
             };
-            let lead: String = item.cells[..=4].iter().map(|cell| &*cell.text).collect();
+            let lead: String = item.cells[..=4].iter().map(|cell| cell.sketch()).collect();
             Some(
                 format!("{mark}{lead} {}", item.cells[6].text)
                     .trim_end()

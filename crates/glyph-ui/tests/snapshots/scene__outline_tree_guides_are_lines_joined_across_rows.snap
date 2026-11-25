@@ -1,0 +1,59 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.layer(3)
+---
+background #1e1f22ff
+layer 0
+  under 88.00 27.60 624.00 220.80 #43454aff
+  under 80.00 35.60 8.00 204.80 #43454aff
+  under 712.00 35.60 8.00 204.80 #43454aff
+  under 80.00 27.60 8.00 8.00 #43454aff corner tl square 80.00 27.60 8.00 8.00 outside #00000000
+  under 712.00 27.60 8.00 8.00 #43454aff corner tr square 712.00 27.60 8.00 8.00 outside #00000000
+  under 80.00 240.40 8.00 8.00 #43454aff corner bl square 80.00 240.40 8.00 8.00 outside #00000000
+  under 712.00 240.40 8.00 8.00 #43454aff corner br square 712.00 240.40 8.00 8.00 outside #00000000
+  under 88.00 28.60 624.00 218.80 #2b2d30ff
+  under 81.00 35.60 7.00 204.80 #2b2d30ff
+  under 712.00 35.60 7.00 204.80 #2b2d30ff
+  under 81.00 28.60 7.00 7.00 #2b2d30ff corner tl square 81.00 28.60 7.00 7.00 outside #00000000
+  under 712.00 28.60 7.00 7.00 #2b2d30ff corner tr square 712.00 28.60 7.00 7.00 outside #00000000
+  under 81.00 240.40 7.00 7.00 #2b2d30ff corner bl square 81.00 240.40 7.00 7.00 outside #00000000
+  under 712.00 240.40 7.00 7.00 #2b2d30ff corner br square 712.00 240.40 7.00 7.00 outside #00000000
+  under 81.00 51.60 638.00 20.00 #214283ff
+  shape line 92.50,72.10 92.50,91.10 w1.0 #6f737aff
+  shape line 93.50,81.50 103.30,81.50 w1.0 #6f737aff
+  shape line 92.50,92.10 92.50,111.10 w1.0 #6f737aff
+  shape line 109.50,92.10 109.50,111.10 w1.0 #6f737aff
+  shape line 110.50,101.50 120.10,101.50 w1.0 #6f737aff
+  shape line 92.50,112.10 92.50,131.10 w1.0 #6f737aff
+  shape line 109.50,112.10 109.50,117.00 w1.0 #6f737aff
+  shape curve 109.50,117.50 109.50,119.71 111.29,121.50 113.50,121.50 w1.0 #6f737aff
+  shape line 114.00,121.50 120.10,121.50 w1.0 #6f737aff
+  shape line 92.50,132.10 92.50,137.00 w1.0 #6f737aff
+  shape curve 92.50,137.50 92.50,139.71 94.29,141.50 96.50,141.50 w1.0 #6f737aff
+  shape line 97.00,141.50 103.30,141.50 w1.0 #6f737aff
+  text 20..21 at 88.00 31.60 clip 80.00 27.60 523.20 220.80 #bcbec4ff
+    0 "> "
+  text 21..22 at 611.20 31.60 clip 80.00 27.60 640.00 220.80 #9da0a8ff
+    1 "6/6 · syntax"
+  text 22..28 at 88.00 51.60 clip 80.00 51.60 640.00 160.00 #bcbec4ff
+    0 "▾ md outer                                                               1"
+      0..4 #9da0a8ff
+      75..76 #9da0a8ff
+    1 "  ▾ st Point                                                             2"
+      2..6 #9da0a8ff
+      75..76 #9da0a8ff
+    2 "      fd x     : f32                                                     3"
+      15..20 #9da0a8ff
+      73..74 #9da0a8ff
+    3 "      fd y     : f32                                                     4"
+      15..20 #9da0a8ff
+      73..74 #9da0a8ff
+    4 "    fn length  ()                                                        6"
+      15..17 #9da0a8ff
+      73..74 #9da0a8ff
+    5 "  fn main      ()                                                        8"
+      15..17 #9da0a8ff
+      73..74 #9da0a8ff
+  text 28..29 at 88.00 211.60 clip 80.00 27.60 640.00 220.80 #9da0a8ff
+    0 "ret go to  C-v/C-s split  A-h/A-l fold  A-H/A-L all  A-p preview"
+  over 104.80 31.60 2.00 20.00 #5a5d63ff

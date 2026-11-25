@@ -14,6 +14,9 @@ layer 1
   under 88.65 42.00 6.30 2.00 #f75464ff
   under 80.25 62.00 6.30 2.00 #f75464ff
   under 0.00 152.00 400.00 24.00 #2b2d30ff
+  shape line 83.50,64.50 83.50,70.00 w1.0 #f75464ff
+  shape curve 83.50,70.50 83.50,72.71 85.29,74.50 87.50,74.50 w1.0 #f75464ff
+  shape line 88.00,74.50 94.50,74.50 w1.0 #f75464ff
   text 0..2 at 24.80 4.00 clip 0.00 0.00 70.80 152.00 #4b5059ff
     0 "  1"
     1 "  2"
@@ -31,9 +34,9 @@ layer 1
     0 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
     1 "yyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
     2 "short"
-    3 " └─ rows rustc"
-      1..12 #f75464ff
-      13..18 #6f737aff
+    3 "    rows rustc"
+      4..8 #f75464ff
+      9..14 #6f737aff
     3 ""
   text 12..13 at 390.00 24.00 clip 70.80 0.00 329.20 152.00 #f75464b2
     0 "…"
