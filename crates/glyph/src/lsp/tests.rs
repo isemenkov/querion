@@ -60,8 +60,24 @@ impl Fixture {
     }
 
     fn with_args(dir: TestDir, command: &str, args: &str) -> Self {
+        Self::with_server(dir, command, args, "")
+    }
+
+    /// The real `rust-analyzer`, checking into `target/` of the test's
+    /// directory: `CARGO_TARGET_DIR` names the workspace's, whose build
+    /// lock other cargo runs hold.
+    fn rust_analyzer(dir: TestDir) -> Self {
+        Self::with_server(
+            dir,
+            "rust-analyzer",
+            "",
+            "[language.language-server.initialization-options]\ncargo = { targetDir = \"target\" }\n",
+        )
+    }
+
+    fn with_server(dir: TestDir, command: &str, args: &str, options: &str) -> Self {
         let source = format!(
-            "[[language]]\nname = \"rust\"\ngrammar = \"rust\"\nfile-types = [\"rs\"]\nroots = [\"Cargo.toml\"]\n[language.language-server]\ncommand = {command:?}\nargs = [{args}]\n"
+            "[[language]]\nname = \"rust\"\ngrammar = \"rust\"\nfile-types = [\"rs\"]\nroots = [\"Cargo.toml\"]\n[language.language-server]\ncommand = {command:?}\nargs = [{args}]\n{options}"
         );
         let user = Languages::parse(&source, Path::new("languages.toml"), &["rust"])
             .unwrap_or_else(|e| panic!("{e:?}"));
@@ -540,7 +556,7 @@ fn rust_analyzer_reports_and_clears_a_type_error() {
     let text = "fn main() {\n    let _x: u32 = \"a\";\n}\n";
     fs::write(dir.path().join("src/main.rs"), text).unwrap_or_else(|e| panic!("{e}"));
     let (loader, recorder) = Recorder::new();
-    let mut fixture = Fixture::with_args(dir, "rust-analyzer", "");
+    let mut fixture = Fixture::rust_analyzer(dir);
     fixture.lsp.set_loader(loader);
     let doc = fixture.open("src/main.rs", text);
     let has_error = |f: &Fixture| {
@@ -584,7 +600,7 @@ fn rust_analyzer_reports_and_clears_a_type_error() {
         .unwrap_or_else(|e| panic!("{e}"));
     fixture.requests();
     fixture.until_within(
-        Duration::from_secs(60),
+        Duration::from_secs(120),
         "the error to clear after a save",
         |f| !has_error(f),
     );
@@ -866,7 +882,7 @@ fn rust_analyzer_hovers_and_completes() {
     .unwrap_or_else(|e| panic!("{e}"));
     let text = "fn helper() -> u32 {\n    1\n}\n\nfn main() {\n    let s = String::new();\n    s.le\n    helper();\n}\n";
     fs::write(dir.path().join("src/main.rs"), text).unwrap_or_else(|e| panic!("{e}"));
-    let mut fixture = Fixture::with_args(dir, "rust-analyzer", "");
+    let mut fixture = Fixture::rust_analyzer(dir);
     let doc = fixture.open("src/main.rs", text);
     fixture.until_within(Duration::from_secs(60), "the server", |f| f.served(doc));
     let call = text.find("helper();").unwrap_or_default();
@@ -1272,7 +1288,7 @@ fn rust_analyzer_goes_to_a_definition_renames_and_formats() {
     .unwrap_or_else(|e| panic!("{e}"));
     let text = "fn main() {\n    let _ = probe::helper();\n}\n";
     fs::write(dir.path().join("src/main.rs"), text).unwrap_or_else(|e| panic!("{e}"));
-    let mut fixture = Fixture::with_args(dir, "rust-analyzer", "");
+    let mut fixture = Fixture::rust_analyzer(dir);
     let doc = fixture.open("src/main.rs", text);
     fixture.until_within(Duration::from_secs(60), "the server", |f| {
         f.ready()
