@@ -1236,7 +1236,8 @@ impl Editor {
         }
     }
 
-    /// A click on row `row` of those shown; a double click accepts it.
+    /// A click on row `row` of those shown, the pinned group header in
+    /// the first; a double click accepts it.
     ///
     /// # Errors
     ///
@@ -1250,7 +1251,7 @@ impl Editor {
         let Some(picker) = &mut self.window.picker else {
             return Ok(false);
         };
-        let n = picker.scroll() + row;
+        let n = picker.row_in_slot(row);
         if n >= picker.len() {
             return Ok(false);
         }

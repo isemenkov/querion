@@ -574,6 +574,8 @@ pub struct Colors {
     pub hint: Color,
     /// The picker's box.
     pub picker_background: Color,
+    /// A group header row of the git status picker.
+    pub picker_group: Color,
     /// The chars of a picker row the query matched.
     pub picker_match: Color,
     /// Fills the gutter of every view.
@@ -699,6 +701,7 @@ impl Default for Colors {
             info: Color::rgb(0x56, 0xa8, 0xf5),
             hint: Color::rgb(0x86, 0x8a, 0x91),
             picker_background: Color::rgb(0x2b, 0x2d, 0x30),
+            picker_group: Color::rgb(0x33, 0x35, 0x3a),
             picker_match: Color::rgb(0x54, 0x8a, 0xf7),
             gutter_background: Color::rgb(0x1e, 0x1f, 0x22),
             line_number: Color::rgb(0x4b, 0x50, 0x59),
@@ -961,6 +964,7 @@ pub struct UserColors {
     pub info: Option<Color>,
     pub hint: Option<Color>,
     pub picker_background: Option<Color>,
+    pub picker_group: Option<Color>,
     pub picker_match: Option<Color>,
     pub gutter_background: Option<Color>,
     pub line_number: Option<Color>,
@@ -1061,6 +1065,7 @@ impl UserColors {
             info: self.info.unwrap_or(below.info),
             hint: self.hint.unwrap_or(below.hint),
             picker_background: self.picker_background.unwrap_or(below.picker_background),
+            picker_group: self.picker_group.unwrap_or(below.picker_group),
             picker_match: self.picker_match.unwrap_or(below.picker_match),
             gutter_background: self.gutter_background.unwrap_or(below.gutter_background),
             line_number: self.line_number.unwrap_or(below.line_number),
@@ -1308,7 +1313,7 @@ mod tests {
 
     const FILE: &str = "/c/glyph/config.toml";
     const KEYS: &str = "`log-level`, `font-family`, `font-size`, `line-height`, `ligatures`, `primary-selection`, `auto-pairs`, `soft-wrap`, `code-blocks`, `color-preview`, `mouse`, `scroll-lines`, `jump-labels`, `search-labels`, `auto-completion`, `completion-trigger-len`, `completion-delay`, `word-completion`, `path-completion`, `syntax-completion`, `restore-session`, `dashboard-on-last-close`, `auto-format`, `line-numbers`, `tab-bar`, `breadcrumbs`, `picker-preview`, `picker-hints`, `icons`, `theme`, `colors`, `panels`, `diagnostics`, `experimental`";
-    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `snippet-tabstop`, `inlay-foreground`, `inlay-background`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`";
+    const COLOR_KEYS: &str = "`background`, `foreground`, `current-line`, `selection`, `search-hit`, `cursor`, `secondary-cursor`, `status-background`, `status-foreground`, `status-inactive-foreground`, `separator`, `border`, `error`, `warning`, `info`, `hint`, `picker-background`, `picker-group`, `picker-match`, `gutter-background`, `line-number`, `line-number-current`, `mark`, `scrollbar`, `scrollbar-focused`, `scrollbar-hit`, `popup-background`, `markup-heading`, `markup-code`, `markup-link`, `signature-active`, `explorer-dir`, `explorer-error`, `panel-background`, `git-lane-1`, `git-lane-2`, `git-lane-3`, `git-lane-4`, `git-lane-5`, `git-lane-6`, `git-lane-7`, `git-lane-8`, `git-head`, `git-branch`, `git-remote`, `git-tag`, `diff-added`, `diff-changed`, `diff-deleted`, `diff-added-background`, `diff-added-word`, `diff-deleted-background`, `diff-deleted-word`, `conflict`, `conflict-ours-background`, `conflict-theirs-background`, `conflict-base-background`, `code-block-1`, `code-block-2`, `code-block-3`, `code-block-4`, `code-block-scope`, `jump-label`, `jump-label-background`, `jump-label-preview`, `jump-target`, `snippet-tabstop`, `inlay-foreground`, `inlay-background`, `file-icon`, `file-icon-rust`, `file-icon-config`, `file-icon-json`, `file-icon-markdown`, `file-icon-shell`, `file-icon-python`, `file-icon-javascript`, `file-icon-typescript`, `file-icon-vue`, `file-icon-html`, `file-icon-css`, `file-icon-c`, `file-icon-go`, `file-icon-lua`, `file-icon-php`, `file-icon-git`, `file-icon-docker`, `file-icon-make`, `file-icon-image`, `file-icon-archive`, `file-icon-lock`, `file-icon-license`";
 
     fn parse(source: &str) -> Result<UserConfig, String> {
         match UserConfig::parse(source, Path::new(FILE)) {
@@ -1512,6 +1517,7 @@ mod tests {
             colors.info,
             colors.hint,
             colors.picker_background,
+            colors.picker_group,
             colors.picker_match,
             colors.gutter_background,
             colors.line_number,
@@ -1542,6 +1548,7 @@ mod tests {
                 "#56a8f5ff",
                 "#868a91ff",
                 "#2b2d30ff",
+                "#33353aff",
                 "#548af7ff",
                 "#1e1f22ff",
                 "#4b5059ff",
@@ -1591,6 +1598,7 @@ mod tests {
             "info",
             "hint",
             "picker-background",
+            "picker-group",
             "picker-match",
             "gutter-background",
             "line-number",
@@ -1625,6 +1633,7 @@ mod tests {
                 colors.info,
                 colors.hint,
                 colors.picker_background,
+                colors.picker_group,
                 colors.picker_match,
                 colors.gutter_background,
                 colors.line_number,

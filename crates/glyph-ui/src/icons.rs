@@ -1,6 +1,6 @@
 use glyph_editor::completion::kind_tag;
 use glyph_editor::symbols::kind_tag as symbol_tag;
-use glyph_editor::{FileIcon, GitMark, Severity};
+use glyph_editor::{ChangeGroup, FileIcon, GitMark, Severity};
 
 /// A mark the UI draws: an icon from the bundled icon face, or with
 /// icons off the text mark Glyph showed before icons.
@@ -39,6 +39,8 @@ pub enum Icon {
     File(FileIcon),
     /// Between two parts of the breadcrumbs.
     Crumb,
+    /// Before a git status group's name on its header row.
+    Group(ChangeGroup),
 }
 
 impl Icon {
@@ -67,8 +69,9 @@ impl Icon {
 
     /// The text mark: `●` for a diagnostic, `[+]`, `[RO]`, the kind's
     /// two-letter tag, nothing before a project, a remote project, a
-    /// branch or a window number, a git state's letter, `▸` for a
-    /// directory, nothing for a file and `›` between breadcrumbs.
+    /// branch, a window number or a git status group, a git state's
+    /// letter, `▸` for a directory, nothing for a file and `›` between
+    /// breadcrumbs.
     #[must_use]
     pub const fn text(self) -> &'static str {
         match self {
@@ -76,7 +79,7 @@ impl Icon {
             Self::Modified => "[+]",
             Self::ReadOnly => "[RO]",
             Self::Secret => "[hidden]",
-            Self::Project | Self::Remote | Self::Branch | Self::Windows => "",
+            Self::Project | Self::Remote | Self::Branch | Self::Windows | Self::Group(_) => "",
             Self::Kind(kind) => kind_tag(kind),
             Self::Symbol(kind) => symbol_tag(kind),
             Self::Fold { open: true } => "▾",
@@ -112,6 +115,7 @@ impl Icon {
             Self::Remote => "\u{eb3a}",
             Self::Branch => "\u{ec6f}",
             Self::File(icon) => file_glyph(icon),
+            Self::Group(group) => group_glyph(group),
             Self::Kind(kind) => match kind {
                 1 => "\u{ea93}",
                 2..=4 => "\u{ea8c}",
@@ -150,6 +154,18 @@ const fn git_glyph(mark: GitMark) -> &'static str {
         GitMark::Added | GitMark::Untracked => "\u{eadc}",
         GitMark::Deleted => "\u{eadf}",
         GitMark::Conflict => "\u{ea6c}",
+    }
+}
+
+/// The codicon of a git status group: `warning` for conflicts, `check`
+/// for staged changes, `edit` for work tree changes, `question` for
+/// untracked files.
+const fn group_glyph(group: ChangeGroup) -> &'static str {
+    match group {
+        ChangeGroup::Conflicts => "\u{ea6c}",
+        ChangeGroup::Staged => "\u{eab2}",
+        ChangeGroup::Changes => "\u{ea73}",
+        ChangeGroup::Untracked => "\u{eb32}",
     }
 }
 
@@ -250,6 +266,7 @@ mod tests {
         icons.extend(GIT_MARKS.map(Icon::Git));
         icons.extend([Icon::Windows, Icon::Crumb]);
         icons.extend(FILE_ICONS.map(Icon::File));
+        icons.extend(ChangeGroup::ALL.map(Icon::Group));
         icons
     }
 
@@ -365,6 +382,13 @@ mod tests {
         assert_eq!(Icon::Branch.glyph(), '\u{ec6f}');
         assert_eq!(Icon::Windows.show(false), "");
         assert_eq!(Icon::Windows.glyph(), '\u{eb23}');
+        for group in ChangeGroup::ALL {
+            assert_eq!(Icon::Group(group).show(false), "");
+        }
+        assert_eq!(
+            ChangeGroup::ALL.map(|group| u32::from(Icon::Group(group).glyph())),
+            [0xea6c, 0xeab2, 0xea73, 0xeb32]
+        );
         for kind in 0..=26 {
             assert_eq!(Icon::for_kind(kind).show(false), kind_tag(kind));
         }

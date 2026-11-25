@@ -57,6 +57,16 @@ pub enum CellStyle {
     /// The remote icon before a project on an ssh host with icons on;
     /// with icons off the text, nothing.
     Remote,
+    /// A git status group's header name, in the group's color; in the
+    /// status text color when `dim`, as a context row. A row with it is
+    /// drawn as the group's section bar.
+    Group {
+        group: ChangeGroup,
+        dim: bool,
+    },
+    /// A git status group's icon with icons on, in the group's color;
+    /// with icons off the text, nothing.
+    GroupIcon(ChangeGroup),
 }
 
 /// One cell of a row; the query matches the `matched` cells. `hits` are

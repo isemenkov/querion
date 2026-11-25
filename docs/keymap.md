@@ -496,7 +496,7 @@ marked *many* applies to all of them):
 | Code actions (`space a`) | `ret` apply |
 | Symbols (`space s`, `space S`) | `ret` go to, `C-v` / `C-s` split; outline: `A-h` / `A-l` fold / unfold the symbol, `A-H` / `A-L` fold / unfold all |
 | Project search (`space /`) | `ret` go to, `C-v` / `C-s` split, `C-q` keep in Locations; `A-r` regex, `A-c` case, `A-w` whole word, `A-f` freeze / search again |
-| Git status (`space g g`) | `ret` open, `C-v` / `C-s` split, `A-s` stage, `A-u` unstage (many; a folder row takes its files); `A-h` / `A-l` fold / unfold the folder, `A-H` / `A-L` fold / unfold all |
+| Git status (`space g g`) | `ret` open, `C-v` / `C-s` split, `A-s` stage, `A-u` unstage (many; a folder row takes its files); `A-h` / `A-l` fold / unfold the folder, `A-H` / `A-L` fold / unfold all; `A-j` / `A-k` next / previous group |
 | Branches (`space g b`, log `p`, `P`) | `ret` switch / go to / show |
 | Remotes (`space g P` without upstream) | `ret` push |
 | Line, prefixes | `ret` go to / type |

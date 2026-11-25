@@ -27,6 +27,7 @@ pub struct Theme {
     pub info: Rgba,
     pub hint: Rgba,
     pub picker_background: Rgba,
+    pub picker_group: Rgba,
     pub picker_match: Rgba,
     pub gutter_background: Rgba,
     pub line_number: Rgba,
@@ -180,6 +181,7 @@ impl Theme {
 }
 
 impl Default for Theme {
+    #[allow(clippy::too_many_lines)]
     fn default() -> Self {
         Self {
             background: Rgba::rgb(0x1e, 0x1f, 0x22),
@@ -199,6 +201,7 @@ impl Default for Theme {
             info: Rgba::rgb(0x56, 0xa8, 0xf5),
             hint: Rgba::rgb(0x86, 0x8a, 0x91),
             picker_background: Rgba::rgb(0x2b, 0x2d, 0x30),
+            picker_group: Rgba::rgb(0x33, 0x35, 0x3a),
             picker_match: Rgba::rgb(0x54, 0x8a, 0xf7),
             gutter_background: Rgba::rgb(0x1e, 0x1f, 0x22),
             line_number: Rgba::rgb(0x4b, 0x50, 0x59),

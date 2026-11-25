@@ -2601,7 +2601,7 @@ do nothing.
 | Projects | switch to it | — | `C-o` new window, `A-d` forget |
 | Locations | go to | go to in splits (many) | — |
 | Code actions | apply | — | — |
-| Changed files | open (many) | open in splits (many) | `A-s` stage, `A-u` unstage (many) |
+| Changed files | open (many) | open in splits (many) | `A-s` stage, `A-u` unstage (many); `A-j` / `A-k` group (kind keys, not actions) |
 | Symbols | go to | go to in a split | `A-h` / `A-l` fold / unfold, `A-H` / `A-L` all (kind keys, not actions) |
 | Workspace symbols | go to | go to in a split | — |
 | Grep | go to (many) | go to in splits (many) | `C-q` to Locations (many); `A-r` `A-c` `A-w` options, `A-f` freeze (grep keys, not actions) |
@@ -2698,6 +2698,7 @@ do nothing.
 | `A-a` | Mark every row shown, or unmark them all |
 | `A-p` | Preview on / off for the run |
 | `A-h` `A-l`, `A-H` `A-L` | Outline and git status: fold / unfold the selected row, fold / unfold all |
+| `A-j` `A-k` | Git status only: next / previous group, wrapping, onto its header (with a query its first match) at the top of the list (change [201](../plans/changes/201-git-status-groups.md)) |
 | `A-r` `A-c` `A-w`, `A-f` | Grep only: regex, case sensitive, whole word on / off; freeze / search again |
 | `S-up` `S-down`, `S-pageup` `S-pagedown` | Scroll the preview by a line, by its height |
 | `C-up` / `C-down` | Older / newer query of the kind's history |

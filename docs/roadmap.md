@@ -234,3 +234,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [198](plans/changes/198-git-log-reword.md) | Reword a commit of the current branch from the git log: `HEAD` amended without staged changes, older commits rewritten without touching the work tree | done | 0.11.47 (untagged) |
 | [199](plans/changes/199-git-log-switch.md) | Switch to the branch or tag on a git log row, a picker for several, detached `HEAD` at a commit without one | done | 0.11.45 (untagged) |
 | [200](plans/changes/200-git-log-commit-files.md) | Files a commit changed in a picker from the git log, opened read-only as in that commit with signs against its parent | done | 0.11.46 (untagged) |
+| [201](plans/changes/201-git-status-groups.md) | Git status groups as section bars with icon, color and count, the group scrolled into pinned at the top, `A-j` / `A-k` between groups, the group's actions in the hints | done | 0.11.48 (untagged) |

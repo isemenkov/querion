@@ -9,8 +9,8 @@ use glyph_editor::explorer::{EXPLORER_COLUMNS, EXPLORER_HINTS, EXPLORER_KEYS};
 use glyph_editor::picker::{Align, GAP, layout, unknown_column};
 use glyph_editor::symbols::kind_capture;
 use glyph_editor::{
-    Cell, CellChar, CellStyle, Column, Cut, DiffLine, Editor, Explorer, ExplorerMode, Item,
-    Picker as Open, PreviewBody, PreviewPane, diff_line,
+    Cell, CellChar, CellStyle, ChangeGroup, Column, Cut, DiffLine, Editor, Explorer, ExplorerMode,
+    Item, Picker as Open, PreviewBody, PreviewPane, diff_line,
 };
 use glyph_render::{ColorSpan, Face, Layer, Rect, Rgba, TextRun, TextSystem};
 
@@ -43,6 +43,10 @@ const PATH_SEPARATOR: &str = " › ";
 /// A strike line's thickness and its height in the row, from the top.
 const STRIKE: f32 = 1.0;
 const STRIKE_AT: f32 = 0.55;
+/// A group header's band: its corner radius and how far it sits in from
+/// each side of its row.
+const BAND_RADIUS: f32 = 4.0;
+const BAND_INSET: f32 = 1.0;
 
 /// What the box shows: the open picker, or else the open explorer.
 #[derive(Debug, Clone, Copy)]
@@ -574,7 +578,7 @@ impl Component for Picker {
         let mut index = 0;
         if geometry.hints.is_some() {
             let hints = match shown {
-                Shown::Picker(picker) => picker.kind().hints(),
+                Shown::Picker(picker) => picker.hints(),
                 Shown::Explorer(explorer) => explorer
                     .question()
                     .map_or_else(|| EXPLORER_HINTS.to_owned(), str::to_owned),
@@ -664,6 +668,9 @@ impl Component for Picker {
         let shown = picker
             .shown_rows(geometry.rows, loading)
             .min(shaped.len() - 2 - offset);
+        if let Shown::Picker(open) = picker {
+            group_bands(open, shown, list_y, geometry.list, inner, frame, layer);
+        }
         if let Some(selected) = picker.selected()
             && let Some(n) = selected.checked_sub(picker.scroll())
             && n < shown
@@ -915,10 +922,13 @@ fn list_lines(
                 _ => d,
             };
             let (row, marked) = match shown {
-                Shown::Picker(picker) => (
-                    picker.row(n),
-                    picker.item_of(n).is_some_and(|item| picker.is_marked(item)),
-                ),
+                Shown::Picker(picker) => {
+                    let n = picker.row_in_slot(d - picker.scroll());
+                    (
+                        picker.row(n),
+                        picker.item_of(n).is_some_and(|item| picker.is_marked(item)),
+                    )
+                }
                 Shown::Explorer(explorer) => (
                     explorer.row(n),
                     explorer
@@ -949,7 +959,7 @@ fn struck(
     let widths = layout(columns, picker.widths(), room, frame.options.icons);
     let mut out = Vec::new();
     for n in 0..rows {
-        let at = picker.scroll() + n;
+        let at = picker.row_in_slot(n);
         let Some((item, indices)) = picker.row(at) else {
             continue;
         };
@@ -967,6 +977,51 @@ fn struck(
         out.extend(row.struck.into_iter().map(|chars| (n, chars)));
     }
     out
+}
+
+/// The band of each git status group header among the `shown` rows from
+/// `list_y`, in `picker-group` and rounded, a little in from its row
+/// inside `inner`; a `separator` line over each one after the first row,
+/// and under the pinned header in the first row.
+#[allow(clippy::cast_precision_loss)]
+fn group_bands(
+    picker: &Open,
+    shown: usize,
+    list_y: f32,
+    list: Rect,
+    inner: Rect,
+    frame: &Frame<'_>,
+    layer: &mut Layer,
+) {
+    let left = list.x.max(inner.x);
+    let right = (list.x + list.width).min(inner.x + inner.width);
+    if right <= left {
+        return;
+    }
+    let pinned = picker.pinned_header().is_some();
+    for slot in 0..shown {
+        if !picker.is_group_header(picker.row_in_slot(slot)) {
+            continue;
+        }
+        let y = list_y + slot as f32 * frame.line_height;
+        let band = Rect::new(
+            left + BAND_INSET,
+            y + BAND_INSET,
+            (right - left - 2.0 * BAND_INSET).max(0.0),
+            (frame.line_height - 2.0 * BAND_INSET).max(0.0),
+        );
+        RoundedBox::new(band, BAND_RADIUS, Corners::ALL)
+            .fill(&mut layer.under, frame.theme.picker_group);
+        let line_y = match slot {
+            0 if pinned => Some(y + frame.line_height - SEPARATOR),
+            0 => None,
+            _ => Some(y),
+        };
+        if let Some(line_y) = line_y {
+            let line = Rect::new(left, line_y, right - left, SEPARATOR);
+            push_clipped(&mut layer.under, line, frame.theme.separator, inner);
+        }
+    }
 }
 
 /// The chars before the name in an edited row: the mark cells, the icon
@@ -1049,7 +1104,8 @@ fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
         CellStyle::Dim
         | CellStyle::Fold { .. }
         | CellStyle::Folded
-        | CellStyle::Kind { dim: true, .. } => Some(frame.theme.status_foreground),
+        | CellStyle::Kind { dim: true, .. }
+        | CellStyle::Group { dim: true, .. } => Some(frame.theme.status_foreground),
         CellStyle::Kind { kind, dim: false } => kind_capture(kind)
             .and_then(|capture| frame.theme.syntax_style(capture))
             .and_then(|style| style.color),
@@ -1066,12 +1122,27 @@ fn style_color(style: CellStyle, frame: &Frame<'_>) -> Option<Rgba> {
         CellStyle::File(icon) => Some(icon.color().map_or(frame.theme.explorer_dir, |color| {
             frame.theme.file_icon(color)
         })),
+        CellStyle::Group { group, dim: false } | CellStyle::GroupIcon(group) => {
+            Some(group_color(group, frame))
+        }
+    }
+}
+
+/// A git status group's color: the diff color of what its changes do,
+/// the status text color for untracked files.
+const fn group_color(group: ChangeGroup, frame: &Frame<'_>) -> Rgba {
+    match group {
+        ChangeGroup::Conflicts => frame.theme.diff_deleted,
+        ChangeGroup::Staged => frame.theme.diff_added,
+        ChangeGroup::Changes => frame.theme.diff_changed,
+        ChangeGroup::Untracked => frame.theme.status_foreground,
     }
 }
 
 /// A cell's text as drawn: a kind's tag, a fold marker, a folded mark,
-/// a git state's letter, a file's mark or a remote project's empty mark
-/// as its icon when `icons`, the rest of the text kept.
+/// a git state's letter, a file's mark, a remote project's or a git
+/// status group's empty mark as its icon when `icons`, the rest of the
+/// text kept.
 fn cell_text(cell: &Cell, icons: bool) -> Cow<'_, str> {
     let swap = |icon: Icon, skip: usize| {
         let rest: String = cell.text.chars().skip(skip).collect();
@@ -1083,6 +1154,7 @@ fn cell_text(cell: &Cell, icons: bool) -> Cow<'_, str> {
         CellStyle::Git(mark) if icons => swap(Icon::Git(mark), 1),
         CellStyle::File(icon) if icons => Cow::Borrowed(Icon::File(icon).show(true)),
         CellStyle::Remote if icons => Cow::Borrowed(Icon::Remote.show(true)),
+        CellStyle::GroupIcon(group) if icons => Cow::Borrowed(Icon::Group(group).show(true)),
         CellStyle::Folded if icons => {
             Cow::Owned(cell.text.replace('…', &Icon::Folded.glyph().to_string()))
         }
@@ -1119,6 +1191,15 @@ fn styled(cell: &Cell, n: usize, indices: &[CellChar], frame: &Frame<'_>, out: &
     }
 }
 
+/// Whether an inline icon cell of `style` is drawn with a space after
+/// it when icons are on.
+const fn spaced_icon(style: CellStyle) -> bool {
+    matches!(
+        style,
+        CellStyle::File(_) | CellStyle::Remote | CellStyle::GroupIcon(_)
+    )
+}
+
 /// A row as drawn: the mark cells, then each shown column's text cut and
 /// padded to its width with the gap between, trailing spaces cut. An
 /// inline column's text goes before the next column's, cut and padded
@@ -1150,10 +1231,7 @@ fn row_text(
         let cell = item.cells.get(n).unwrap_or(&empty);
         if column.inline {
             styled(cell, n, indices, frame, &mut lead);
-            if column.icon
-                && frame.options.icons
-                && matches!(cell.style, CellStyle::File(_) | CellStyle::Remote)
-            {
+            if column.icon && frame.options.icons && spaced_icon(cell.style) {
                 lead.push((' ', None, false));
             }
             continue;
@@ -1478,6 +1556,68 @@ mod tests {
                 lengths.push(row.text.chars().count());
             }
             assert_eq!(lengths[0], lengths[1], "{mark:?}");
+        }
+    }
+
+    #[test]
+    fn a_group_header_shows_its_icon_and_name_in_its_color_and_dims_as_context() {
+        use glyph_editor::ChangeGroup;
+        let theme = Theme::default();
+        let columns = PickerKind::GitStatus {
+            root: std::path::PathBuf::from("/w"),
+        }
+        .columns();
+        let cases = [
+            (ChangeGroup::Conflicts, '\u{ea6c}', theme.diff_deleted),
+            (ChangeGroup::Staged, '\u{eab2}', theme.diff_added),
+            (ChangeGroup::Changes, '\u{ea73}', theme.diff_changed),
+            (ChangeGroup::Untracked, '\u{eb32}', theme.status_foreground),
+        ];
+        for (group, glyph, color) in cases {
+            for dim in [false, true] {
+                let item = Item::new(
+                    [
+                        Cell::styled("", CellStyle::Dim),
+                        Cell::styled("▾ ", CellStyle::Fold { open: true }),
+                        Cell::styled("", CellStyle::GroupIcon(group)),
+                        Cell::styled(group.name(), CellStyle::Group { group, dim }),
+                        Cell::styled(" 2", CellStyle::Dim),
+                        Cell::styled("", CellStyle::Normal),
+                        Cell::styled("", CellStyle::Normal),
+                    ],
+                    Target::Change {
+                        group,
+                        path: std::path::PathBuf::from("/w"),
+                        dir: true,
+                    },
+                );
+                for icons in [false, true] {
+                    let frame = frame(&theme, icons);
+                    let widths = layout(columns, &[0, 2, 0, 0, 20, 0, 0], 40, icons);
+                    let row = row_text(&item, &[], &widths, columns, true, false, &frame);
+                    let color_at = |byte: usize| {
+                        row.spans
+                            .iter()
+                            .find(|span| span.bytes.contains(&byte))
+                            .map(|span| span.color)
+                    };
+                    let name = row.text.find(group.name()).unwrap_or_default();
+                    let wanted = if dim { theme.status_foreground } else { color };
+                    assert_eq!(color_at(name), Some(wanted), "{group:?} {dim} {icons}");
+                    let icon = row.text.find(glyph);
+                    if icons {
+                        assert_eq!(icon.and_then(color_at), Some(color), "{group:?}");
+                        assert_eq!(
+                            row.text,
+                            format!("  \u{eab4} {glyph} {} 2", group.name()),
+                            "{group:?}"
+                        );
+                    } else {
+                        assert_eq!(icon, None);
+                        assert_eq!(row.text, format!("  ▾ {} 2", group.name()));
+                    }
+                }
+            }
         }
     }
 

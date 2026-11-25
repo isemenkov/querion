@@ -811,8 +811,10 @@ In a kind with marks every row starts with two cells, `●` in
 `picker-match` on a marked row; the count reads `<n> marked ·
 <matched>/<total>` while rows are marked. The hint row (`picker-hints`,
 on by default, `Options::picker_hints`) lies under the rows across the
-box, the kind's `PickerKind::hints()` (`ret open  C-v/C-s split  tab
-mark  A-p preview`) in the status text color, cut at the right with
+box, the selected row's `Picker::hints()` (the kind's
+`PickerKind::hints()`, `ret open  C-v/C-s split  tab mark  A-p
+preview`, but on a git status group's header its group's keys, change
+[201](../plans/changes/201-git-status-groups.md)) in the status text color, cut at the right with
 `…`; it takes one row when the box has more than one. When
 `Editor::picker_shows_preview()` and the box has at least 80 cells, the
 list takes the left 45 % of them (rows and selection color end there),
@@ -858,8 +860,22 @@ two cells). Its icon column is an inline icon column
 (`Column::inline_icon`): the `CellStyle::File` icon is drawn with a
 space after it with icons on and counts as `INLINE_ICON` (2) cells in
 the next column's width; with icons off a folder has no `▸`, the fold
-marker standing for it, and a file nothing. A header's name is in the
-text color, a folder's in `explorer-dir`, a context row's dim. The outline is drawn in the
+marker standing for it, and a file nothing. A folder's name is in
+`explorer-dir`, a context row's dim. A header (change
+[201](../plans/changes/201-git-status-groups.md)) is a section bar: a
+`RoundedBox` (4 px radius) in `picker-group` 1 px in from each side of
+its row inside the inset box, drawn before the selection so a selected
+header shows the selection color; on it `CellStyle::GroupIcon`
+(`Icon::Group`, the group's codicon in its color with a space after it
+with icons on, nothing with icons off), the `CellStyle::Group { group,
+dim }` name in the group's color (`diff-deleted`, `diff-added`,
+`diff-changed`, the status text color; dim as a context row) and the
+count. A header not in the first row slot has a 1 px `separator` line
+along its top edge. The pinned header (`Picker::pinned_header`) is
+drawn in the first slot in place of the row there, with the line along
+its bottom edge; the editor keeps the selection out of that slot, and
+`Editor::click_picker` maps a click on it to the header
+(`Picker::row_in_slot`), so `Hit::Picker { row }` stays the slot. The outline is drawn in the
 centered box with its preview pane, as every picker (change
 [110](../plans/changes/110-outline-centered-picker.md); 079 docked it
 at the right without a preview). The workspace symbol rows are the

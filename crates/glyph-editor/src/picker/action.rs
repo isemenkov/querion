@@ -1,6 +1,7 @@
 use glyph_config::{Key, KeyCode, Modifiers};
 
 use super::{PickerKind, RefsMode};
+use crate::git_tree::ChangeGroup;
 use crate::layout::Axis;
 
 /// What an action does; what that means depends on the kind.
@@ -271,6 +272,9 @@ impl PickerKind {
             parts.push(("A-h/A-l".to_owned(), "fold"));
             parts.push(("A-H/A-L".to_owned(), "all"));
         }
+        if let Self::GitStatus { .. } = self {
+            parts.push((GROUP_KEYS.to_owned(), "group"));
+        }
         if let Self::Grep { frozen, .. } = self {
             if frozen.is_some() {
                 parts.push(("A-f".to_owned(), "search"));
@@ -290,6 +294,26 @@ impl PickerKind {
             .collect::<Vec<_>>()
             .join("  ")
     }
+}
+
+/// The keys that move between git status groups.
+const GROUP_KEYS: &str = "A-j/A-k";
+
+/// The hint row on a git status group's header with no row marked: `ret`
+/// folds it, then the one staging key that applies to the whole group,
+/// unstaging `Staged` and staging the others (a conflict staged is marked
+/// resolved), then the group keys and the preview.
+pub(crate) fn group_hints(group: ChangeGroup) -> String {
+    let (id, label) = match group {
+        ChangeGroup::Staged => (ActionId::Unstage, "unstage all"),
+        ChangeGroup::Conflicts => (ActionId::Stage, "mark all resolved"),
+        ChangeGroup::Changes | ChangeGroup::Untracked => (ActionId::Stage, "stage all"),
+    };
+    let key = GIT_STATUS
+        .iter()
+        .find(|action| action.id == id)
+        .map_or_else(String::new, |action| action.key.to_string());
+    format!("{RET} fold  {key} {label}  {GROUP_KEYS} group  A-p preview")
 }
 
 #[cfg(test)]
@@ -412,7 +436,9 @@ mod tests {
                 assert!(!reserved.contains(key), "{kind:?}: {key}");
             }
         }
-        for fold in ["A-h", "A-l", "A-H", "A-L", "A-r", "A-c", "A-w", "A-f"] {
+        for fold in [
+            "A-h", "A-l", "A-H", "A-L", "A-j", "A-k", "A-r", "A-c", "A-w", "A-f",
+        ] {
             let fold = Key::parse(fold).unwrap_or_else(|err| panic!("{fold}: {err}"));
             assert!(!reserved.contains(&fold), "{fold}");
             let symbols = PickerKind::Symbols {
@@ -463,6 +489,20 @@ mod tests {
     }
 
     #[test]
+    fn a_group_header_hints_the_staging_key_of_its_group() {
+        let hints = ChangeGroup::ALL.map(group_hints);
+        assert_eq!(
+            hints,
+            [
+                "ret fold  A-s mark all resolved  A-j/A-k group  A-p preview",
+                "ret fold  A-u unstage all  A-j/A-k group  A-p preview",
+                "ret fold  A-s stage all  A-j/A-k group  A-p preview",
+                "ret fold  A-s stage all  A-j/A-k group  A-p preview",
+            ]
+        );
+    }
+
+    #[test]
     fn hints_group_keys_of_one_label() {
         let hints: Vec<String> = kinds().iter().map(PickerKind::hints).collect();
         assert_eq!(
@@ -479,7 +519,7 @@ mod tests {
                 "ret go to",
                 "ret show",
                 "ret switch",
-                "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  A-H/A-L all  A-p preview",
+                "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  A-H/A-L all  A-j/A-k group  A-p preview",
                 "ret go to  C-v/C-s split  A-h/A-l fold  A-H/A-L all  A-p preview",
                 "ret go to  C-v/C-s split  A-p preview",
                 "ret go to  C-v/C-s split  tab mark  C-q list  A-r regex  A-c case  A-w word  A-f freeze  A-p preview",

@@ -3459,3 +3459,81 @@ fn an_unfocused_view_has_no_server_mark() {
         Some("LSP!")
     );
 }
+
+/// `git_status` in the repository at `/w` with staged, changed and
+/// untracked files.
+fn git_status_picker(case: Case) -> Case {
+    use glyph_git::{EntryKind, Status, StatusEntry};
+    let entry = |kind, index, worktree, path: &str| StatusEntry {
+        kind,
+        index,
+        worktree,
+        path: path.into(),
+        old: None,
+    };
+    let status = Status {
+        head: true,
+        entries: vec![
+            entry(EntryKind::Changed, Some('M'), None, "a.rs"),
+            entry(EntryKind::Changed, Some('A'), None, "src/new.rs"),
+            entry(EntryKind::Changed, None, Some('M'), "b.rs"),
+            entry(EntryKind::Changed, None, Some('M'), "src/lib.rs"),
+            entry(EntryKind::Changed, None, Some('D'), "src/old.rs"),
+            entry(EntryKind::Untracked, None, Some('?'), "notes.md"),
+        ],
+    };
+    let mut case = case.with_picker();
+    case.editor
+        .run("git_status", glyph_editor::Invocation::new(Instant::now()))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let seq = case
+        .editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::GitStatus { seq, .. } => Some(seq),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no status asked for"));
+    let repo = glyph_editor::Repo {
+        root: "/w".into(),
+        git_dir: "/w/.git".into(),
+        common_dir: "/w/.git".into(),
+    };
+    assert!(case.editor.git_status_result(seq, Ok(Some((repo, status)))));
+    case.editor.set_picker_preview(false);
+    case.resize();
+    case
+}
+
+#[test]
+fn git_status_groups_are_bars_with_icon_color_count_and_a_line_over() {
+    let mut case = git_status_picker(Case::sized("", Some("/w/a.rs"), (800.0, 420.0)).icons());
+    let theme = Theme::default();
+    let lines = case.boxes(3, theme.separator);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_snapshot!(case.layer(3));
+}
+
+#[test]
+fn the_group_scrolled_into_keeps_its_header_pinned_at_the_top() {
+    let mut case = git_status_picker(Case::sized("", Some("/w/a.rs"), (800.0, 220.0)));
+    case.scene(true);
+    assert!(case.editor.scroll_picker(5));
+    let picker = case.editor.picker().unwrap_or_else(|| panic!("no picker"));
+    assert_eq!(picker.pinned_header(), Some(4));
+    assert_snapshot!(case.layer(3));
+}
+
+#[test]
+fn a_selected_group_header_hints_the_group_actions() {
+    let mut case = git_status_picker(Case::new("", Some("/w/a.rs"))).keys("A-j");
+    assert_eq!(
+        case.editor
+            .picker()
+            .map(glyph_editor::Picker::hints)
+            .as_deref(),
+        Some("ret fold  A-s stage all  A-j/A-k group  A-p preview")
+    );
+    assert_snapshot!(case.layer(3));
+}

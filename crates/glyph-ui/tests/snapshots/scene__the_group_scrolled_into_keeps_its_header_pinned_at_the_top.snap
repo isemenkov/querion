@@ -1,0 +1,60 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.layer(3)
+---
+background #1e1f22ff
+layer 0
+  under 88.00 19.60 624.00 156.80 #43454aff
+  under 80.00 27.60 8.00 140.80 #43454aff
+  under 712.00 27.60 8.00 140.80 #43454aff
+  under 80.00 19.60 8.00 8.00 #43454aff corner tl square 80.00 19.60 8.00 8.00 outside #00000000
+  under 712.00 19.60 8.00 8.00 #43454aff corner tr square 712.00 19.60 8.00 8.00 outside #00000000
+  under 80.00 168.40 8.00 8.00 #43454aff corner bl square 80.00 168.40 8.00 8.00 outside #00000000
+  under 712.00 168.40 8.00 8.00 #43454aff corner br square 712.00 168.40 8.00 8.00 outside #00000000
+  under 88.00 20.60 624.00 154.80 #2b2d30ff
+  under 81.00 27.60 7.00 140.80 #2b2d30ff
+  under 712.00 27.60 7.00 140.80 #2b2d30ff
+  under 81.00 20.60 7.00 7.00 #2b2d30ff corner tl square 81.00 20.60 7.00 7.00 outside #00000000
+  under 712.00 20.60 7.00 7.00 #2b2d30ff corner tr square 712.00 20.60 7.00 7.00 outside #00000000
+  under 81.00 168.40 7.00 7.00 #2b2d30ff corner bl square 81.00 168.40 7.00 7.00 outside #00000000
+  under 712.00 168.40 7.00 7.00 #2b2d30ff corner br square 712.00 168.40 7.00 7.00 outside #00000000
+  under 86.00 44.60 628.00 18.00 #33353aff
+  under 82.00 48.60 4.00 10.00 #33353aff
+  under 714.00 48.60 4.00 10.00 #33353aff
+  under 82.00 44.60 4.00 4.00 #33353aff corner tl square 82.00 44.60 4.00 4.00 outside #00000000
+  under 714.00 44.60 4.00 4.00 #33353aff corner tr square 714.00 44.60 4.00 4.00 outside #00000000
+  under 82.00 58.60 4.00 4.00 #33353aff corner bl square 82.00 58.60 4.00 4.00 outside #00000000
+  under 714.00 58.60 4.00 4.00 #33353aff corner br square 714.00 58.60 4.00 4.00 outside #00000000
+  under 81.00 62.60 638.00 1.00 #393b40ff
+  under 86.00 104.60 628.00 18.00 #33353aff
+  under 82.00 108.60 4.00 10.00 #33353aff
+  under 714.00 108.60 4.00 10.00 #33353aff
+  under 82.00 104.60 4.00 4.00 #33353aff corner tl square 82.00 104.60 4.00 4.00 outside #00000000
+  under 714.00 104.60 4.00 4.00 #33353aff corner tr square 714.00 104.60 4.00 4.00 outside #00000000
+  under 82.00 118.60 4.00 4.00 #33353aff corner bl square 82.00 118.60 4.00 4.00 outside #00000000
+  under 714.00 118.60 4.00 4.00 #33353aff corner br square 714.00 118.60 4.00 4.00 outside #00000000
+  under 81.00 103.60 638.00 1.00 #393b40ff
+  under 81.00 63.60 638.00 20.00 #214283ff
+  text 4..5 at 88.00 23.60 clip 80.00 19.60 598.80 156.80 #bcbec4ff
+    0 "> "
+  text 5..6 at 686.80 23.60 clip 80.00 19.60 640.00 156.80 #9da0a8ff
+    1 "6/6"
+  text 6..11 at 88.00 43.60 clip 80.00 43.60 640.00 100.00 #bcbec4ff
+    6 "  ▾ Changes 3"
+      2..6 #9da0a8ff
+      6..13 #375fadff
+      13..15 #9da0a8ff
+    7 "  │ └╴  old.rs     D"
+      2..12 #9da0a8ff
+      25..26 #f75464ff
+    8 "  └╴  b.rs         M"
+      2..8 #9da0a8ff
+      23..24 #375fadff
+    9 "  ▾ Untracked 1"
+      2..17 #9da0a8ff
+    10 "  └╴  notes.md     ?"
+      2..8 #9da0a8ff
+      23..24 #9da0a8ff
+  text 11..12 at 88.00 143.60 clip 80.00 19.60 640.00 156.80 #9da0a8ff
+    0 "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  …"
+  over 104.80 23.60 2.00 20.00 #5a5d63ff

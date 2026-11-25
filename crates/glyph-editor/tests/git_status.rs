@@ -192,8 +192,174 @@ fn rows_are_a_tree_per_group_with_the_first_file_selected() {
     assert_eq!((picker.matched(), picker.total()), (6, 6));
     assert_eq!(
         picker.kind().hints(),
-        "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  A-H/A-L all  A-p preview"
+        "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  A-H/A-L all  A-j/A-k group  A-p preview"
     );
+}
+
+/// The selected row, the first row shown and the pinned header.
+fn spot(editor: &Editor) -> (Option<usize>, usize, Option<usize>) {
+    editor.picker().map_or((None, 0, None), |picker| {
+        (picker.selected(), picker.scroll(), picker.pinned_header())
+    })
+}
+
+#[test]
+fn a_j_and_a_k_jump_between_group_headers_wrapping() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        keys(&mut editor, "A-j");
+        seen.push(spot(&editor).0);
+    }
+    assert_eq!(seen, [Some(2), Some(5), Some(9), Some(0)]);
+    keys(&mut editor, "A-k");
+    assert_eq!(spot(&editor).0, Some(9));
+    picker_select(&mut editor, 7);
+    keys(&mut editor, "A-k");
+    assert_eq!(spot(&editor).0, Some(2));
+    keys(&mut editor, "A-h A-j");
+    assert_eq!(rows(&editor)[2], "▸ Staged 2 …");
+    assert_eq!(spot(&editor).0, Some(3));
+    assert!(
+        editor
+            .picker()
+            .is_some_and(|picker| picker.is_group_header(3))
+    );
+}
+
+#[test]
+fn a_jump_puts_the_header_at_the_top_as_far_as_the_list_goes() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    editor.set_picker_room(4, None);
+    keys(&mut editor, "A-j");
+    assert_eq!(spot(&editor), (Some(2), 2, None));
+    keys(&mut editor, "A-j");
+    assert_eq!(spot(&editor), (Some(5), 5, None));
+    keys(&mut editor, "A-j");
+    assert_eq!(spot(&editor), (Some(9), 7, Some(5)));
+}
+
+#[test]
+fn with_a_query_a_jump_lands_on_the_first_match_of_the_group() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    type_text(&mut editor, "rs");
+    assert!(!rows(&editor).iter().any(|row| row.contains("Untracked")));
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        keys(&mut editor, "A-j");
+        seen.push(selected_target(&editor));
+    }
+    seen.sort_by_key(|target| format!("{target:?}"));
+    let mut wanted = [
+        change(ChangeGroup::Conflicts, "both.rs", false),
+        change(ChangeGroup::Staged, "a.rs", false),
+        change(ChangeGroup::Changes, "src/b.rs", false),
+    ]
+    .map(Some);
+    wanted.sort_by_key(|target| format!("{target:?}"));
+    assert_eq!(seen, wanted);
+}
+
+#[test]
+fn one_group_jumps_to_its_own_header() {
+    let mut editor = editor();
+    opened(
+        &mut editor,
+        Status {
+            head: true,
+            entries: vec![entry(EntryKind::Changed, ".M", "a.rs")],
+        },
+    );
+    assert_eq!(spot(&editor).0, Some(1));
+    keys(&mut editor, "A-j");
+    assert_eq!(spot(&editor).0, Some(0));
+    keys(&mut editor, "A-j A-k");
+    assert_eq!(spot(&editor).0, Some(0));
+}
+
+#[test]
+fn the_header_of_the_group_scrolled_into_is_pinned_and_takes_clicks() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    editor.set_picker_room(4, None);
+    assert_eq!(spot(&editor), (Some(1), 0, None));
+    editor.scroll_picker(3);
+    assert_eq!(spot(&editor), (Some(4), 3, Some(2)));
+    editor.scroll_picker(2);
+    assert_eq!(spot(&editor), (Some(5), 5, None));
+    editor.scroll_picker(2);
+    assert_eq!(spot(&editor), (Some(8), 7, Some(5)));
+    assert_eq!(editor.picker().map(|picker| picker.row_in_slot(0)), Some(5));
+    assert_eq!(editor.picker().map(|picker| picker.row_in_slot(2)), Some(9));
+    editor
+        .click_picker(0, 1, Instant::now())
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(spot(&editor), (Some(5), 5, None));
+    editor.set_picker_room(1, None);
+    editor.scroll_picker(1);
+    assert_eq!(spot(&editor).2, None);
+}
+
+#[test]
+fn the_selection_never_goes_under_the_pinned_header() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    editor.set_picker_room(4, None);
+    editor.scroll_picker(7);
+    assert_eq!(spot(&editor), (Some(8), 7, Some(5)));
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        keys(&mut editor, "up");
+        seen.push(spot(&editor));
+    }
+    assert_eq!(
+        seen,
+        [
+            (Some(7), 6, Some(5)),
+            (Some(6), 5, None),
+            (Some(5), 5, None),
+            (Some(4), 3, Some(2)),
+        ]
+    );
+    editor.scroll_picker(-10);
+    picker_select(&mut editor, 1);
+    keys(&mut editor, "pagedown");
+    assert_eq!(spot(&editor), (Some(5), 2, None));
+    keys(&mut editor, "pagedown");
+    assert_eq!(spot(&editor), (Some(9), 6, Some(5)));
+    keys(&mut editor, "pageup");
+    assert_eq!(spot(&editor), (Some(5), 5, None));
+    keys(&mut editor, "pageup");
+    assert_eq!(spot(&editor), (Some(1), 0, None));
+}
+
+#[test]
+fn a_selected_header_hints_its_group_actions_until_rows_are_marked() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    let hints = |editor: &Editor| editor.picker().map(glyph_editor::Picker::hints);
+    let file_hints = "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  A-H/A-L all  A-j/A-k group  A-p preview";
+    assert_eq!(hints(&editor).as_deref(), Some(file_hints));
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        keys(&mut editor, "A-j");
+        seen.push(hints(&editor).unwrap_or_default());
+    }
+    assert_eq!(
+        seen,
+        [
+            "ret fold  A-u unstage all  A-j/A-k group  A-p preview",
+            "ret fold  A-s stage all  A-j/A-k group  A-p preview",
+            "ret fold  A-s stage all  A-j/A-k group  A-p preview",
+            "ret fold  A-s mark all resolved  A-j/A-k group  A-p preview",
+        ]
+    );
+    keys(&mut editor, "tab up");
+    assert_eq!(spot(&editor).0, Some(0));
+    assert_eq!(hints(&editor).as_deref(), Some(file_hints));
 }
 
 #[test]
@@ -756,7 +922,7 @@ fn the_kept_row_stays_on_its_screen_line_as_far_as_the_list_allows() {
     shown(&mut editor, ROOT, changed(&LONG));
     assert_eq!(place(&editor), at(7, 6, "a2.rs"));
     keys(&mut editor, "up up");
-    assert_eq!(place(&editor), at(5, 5, "a0.rs"));
+    assert_eq!(place(&editor), at(5, 4, "a0.rs"));
     keys(&mut editor, "esc");
     shown(&mut editor, ROOT, changed(&LONG[..4]));
     assert_eq!(place(&editor), at(5, 2, "a0.rs"));

@@ -328,6 +328,25 @@ changes` and opens nothing. Only the newest read's answer
   group, path, dir }` (absolute path; a header's is the root with
   `dir`), so the two rows of one file are told apart and marks and the
   selection keep across reads.
+- **Groups** (change [201](../plans/changes/201-git-status-groups.md)):
+  a header row is drawn as a section bar, a rounded band in
+  `picker-group` under the selection, with the group's icon
+  (`cod-warning`, `cod-check`, `cod-edit`, `cod-question`; none with
+  icons off) and name in the group's color (`Conflicts` `diff-deleted`,
+  `Staged` `diff-added`, `Changes` `diff-changed`, `Untracked` dim),
+  then its count dim, and a `separator` line over it unless it is the
+  first row shown; as a query's context row its name is dim. While the
+  first row shown is inside a group whose header is scrolled above,
+  that header is drawn pinned in the first row slot with a line under
+  it (`Picker::pinned_header`), the selection kept out of that slot by
+  every move and scroll; a click there selects the header
+  (`Picker::row_in_slot`). `A-j` / `A-k` select the next / previous
+  group, wrapping: its header, or with a query its first match, the
+  header at the top of the list as far as the list allows. The hint row
+  follows the selected row (`Picker::hints`): on a header with no row
+  marked it shows `ret fold`, the group's one staging key (`A-u unstage
+  all` on `Staged`, `A-s mark all resolved` on `Conflicts`, `A-s stage
+  all` on the others), `A-j/A-k group` and `A-p preview`.
 - **Opening position**: closing the picker, by any way, keeps for its
   repository root the selected row's target and its offset from the
   top of the list (`StatusState::positions`, written in

@@ -341,6 +341,18 @@ impl ChangeTree {
             .is_some_and(|change| !matches!(change.kind, Kind::File { .. }))
     }
 
+    /// Whether node `n` is a group's header.
+    pub(crate) fn is_header(&self, n: usize) -> bool {
+        self.changes
+            .get(n)
+            .is_some_and(|change| matches!(change.kind, Kind::Header { .. }))
+    }
+
+    /// The group of node `n`.
+    pub(crate) fn group(&self, n: usize) -> Option<ChangeGroup> {
+        self.changes.get(n).map(|change| change.group)
+    }
+
     /// The first file row.
     pub(crate) fn first_file(&self) -> Option<usize> {
         (0..self.changes.len()).find(|&n| !self.is_dir(n))
@@ -453,8 +465,14 @@ impl ChangeTree {
             let name_style = |style| if context { CellStyle::Dim } else { style };
             let [icon, name, mark, detail, letter] = match &change.kind {
                 Kind::Header { count } => [
-                    empty(),
-                    Cell::styled(change.name.as_str(), name_style(CellStyle::Normal)),
+                    Cell::styled("", CellStyle::GroupIcon(change.group)),
+                    Cell::styled(
+                        change.name.as_str(),
+                        CellStyle::Group {
+                            group: change.group,
+                            dim: context,
+                        },
+                    ),
                     Cell::styled(
                         format!(" {count}{folded}"),
                         if lead.folded {

@@ -1,0 +1,97 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.layer(3)
+---
+background #1e1f22ff
+layer 0
+  under 88.00 39.60 624.00 316.80 #43454aff
+  under 80.00 47.60 8.00 300.80 #43454aff
+  under 712.00 47.60 8.00 300.80 #43454aff
+  under 80.00 39.60 8.00 8.00 #43454aff corner tl square 80.00 39.60 8.00 8.00 outside #00000000
+  under 712.00 39.60 8.00 8.00 #43454aff corner tr square 712.00 39.60 8.00 8.00 outside #00000000
+  under 80.00 348.40 8.00 8.00 #43454aff corner bl square 80.00 348.40 8.00 8.00 outside #00000000
+  under 712.00 348.40 8.00 8.00 #43454aff corner br square 712.00 348.40 8.00 8.00 outside #00000000
+  under 88.00 40.60 624.00 314.80 #2b2d30ff
+  under 81.00 47.60 7.00 300.80 #2b2d30ff
+  under 712.00 47.60 7.00 300.80 #2b2d30ff
+  under 81.00 40.60 7.00 7.00 #2b2d30ff corner tl square 81.00 40.60 7.00 7.00 outside #00000000
+  under 712.00 40.60 7.00 7.00 #2b2d30ff corner tr square 712.00 40.60 7.00 7.00 outside #00000000
+  under 81.00 348.40 7.00 7.00 #2b2d30ff corner bl square 81.00 348.40 7.00 7.00 outside #00000000
+  under 712.00 348.40 7.00 7.00 #2b2d30ff corner br square 712.00 348.40 7.00 7.00 outside #00000000
+  under 86.00 64.60 628.00 18.00 #33353aff
+  under 82.00 68.60 4.00 10.00 #33353aff
+  under 714.00 68.60 4.00 10.00 #33353aff
+  under 82.00 64.60 4.00 4.00 #33353aff corner tl square 82.00 64.60 4.00 4.00 outside #00000000
+  under 714.00 64.60 4.00 4.00 #33353aff corner tr square 714.00 64.60 4.00 4.00 outside #00000000
+  under 82.00 78.60 4.00 4.00 #33353aff corner bl square 82.00 78.60 4.00 4.00 outside #00000000
+  under 714.00 78.60 4.00 4.00 #33353aff corner br square 714.00 78.60 4.00 4.00 outside #00000000
+  under 86.00 144.60 628.00 18.00 #33353aff
+  under 82.00 148.60 4.00 10.00 #33353aff
+  under 714.00 148.60 4.00 10.00 #33353aff
+  under 82.00 144.60 4.00 4.00 #33353aff corner tl square 82.00 144.60 4.00 4.00 outside #00000000
+  under 714.00 144.60 4.00 4.00 #33353aff corner tr square 714.00 144.60 4.00 4.00 outside #00000000
+  under 82.00 158.60 4.00 4.00 #33353aff corner bl square 82.00 158.60 4.00 4.00 outside #00000000
+  under 714.00 158.60 4.00 4.00 #33353aff corner br square 714.00 158.60 4.00 4.00 outside #00000000
+  under 81.00 143.60 638.00 1.00 #393b40ff
+  under 86.00 244.60 628.00 18.00 #33353aff
+  under 82.00 248.60 4.00 10.00 #33353aff
+  under 714.00 248.60 4.00 10.00 #33353aff
+  under 82.00 244.60 4.00 4.00 #33353aff corner tl square 82.00 244.60 4.00 4.00 outside #00000000
+  under 714.00 244.60 4.00 4.00 #33353aff corner tr square 714.00 244.60 4.00 4.00 outside #00000000
+  under 82.00 258.60 4.00 4.00 #33353aff corner bl square 82.00 258.60 4.00 4.00 outside #00000000
+  under 714.00 258.60 4.00 4.00 #33353aff corner br square 714.00 258.60 4.00 4.00 outside #00000000
+  under 81.00 243.60 638.00 1.00 #393b40ff
+  under 81.00 103.60 638.00 20.00 #214283ff
+  text 4..5 at 88.00 43.60 clip 80.00 39.60 598.80 316.80 #bcbec4ff
+    0 "> "
+  text 5..6 at 686.80 43.60 clip 80.00 39.60 640.00 316.80 #9da0a8ff
+    1 "6/6"
+  text 6..17 at 88.00 63.60 clip 80.00 63.60 640.00 260.00 #bcbec4ff
+    0 "  \u{eab4} \u{eab2} Staged 2"
+      2..6 #9da0a8ff
+      6..9 #549159ff
+      10..16 #549159ff
+      16..18 #9da0a8ff
+    1 "  ├╴\u{eab4} \u{ea83} src"
+      2..12 #9da0a8ff
+      12..15 #dfe1e5ff
+      16..19 #dfe1e5ff
+    2 "  │ └╴  \u{e68b} new.rs   A"
+      2..12 #9da0a8ff
+      14..17 #dea584ff
+      27..28 #549159ff
+    3 "  └╴  \u{e68b} a.rs       M"
+      2..8 #9da0a8ff
+      10..13 #dea584ff
+      25..26 #375fadff
+    4 "  \u{eab4} \u{ea73} Changes 3"
+      2..6 #9da0a8ff
+      6..9 #375fadff
+      10..17 #375fadff
+      17..19 #9da0a8ff
+    5 "  ├╴\u{eab4} \u{ea83} src"
+      2..12 #9da0a8ff
+      12..15 #dfe1e5ff
+      16..19 #dfe1e5ff
+    6 "  │ ├╴  \u{e68b} lib.rs   M"
+      2..12 #9da0a8ff
+      14..17 #dea584ff
+      27..28 #375fadff
+    7 "  │ └╴  \u{e68b} old.rs   D"
+      2..12 #9da0a8ff
+      14..17 #dea584ff
+      27..28 #f75464ff
+    8 "  └╴  \u{e68b} b.rs       M"
+      2..8 #9da0a8ff
+      10..13 #dea584ff
+      25..26 #375fadff
+    9 "  \u{eab4} \u{eb32} Untracked 1"
+      2..9 #9da0a8ff
+      10..21 #9da0a8ff
+    10 "  └╴  \u{e609} notes.md   ?"
+      2..8 #9da0a8ff
+      10..13 #519abaff
+      25..26 #9da0a8ff
+  text 17..18 at 88.00 323.60 clip 80.00 39.60 640.00 316.80 #9da0a8ff
+    0 "ret open  C-v/C-s split  tab mark  A-s stage  A-u unstage  A-h/A-l fold  …"
+  over 104.80 43.60 2.00 20.00 #5a5d63ff

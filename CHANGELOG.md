@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.48] - 2026-11-25 (untagged)
+
+### Added
+
+- Git status groups drawn as section bars with their icon, color and
+  count; the group scrolled into stays pinned at the top; `A-j` / `A-k`
+  jump between groups; a selected group header shows the actions that
+  apply to it.
+- `picker-group` color key.
+
 ## [0.11.47] - 2026-11-25 (untagged)
 
 ### Added

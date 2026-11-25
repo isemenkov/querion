@@ -632,6 +632,88 @@ impl Picker {
             .is_some_and(|tree| tree.tree().is_context(row))
     }
 
+    /// Whether row `row` is a git status group's header.
+    #[must_use]
+    pub fn is_group_header(&self, row: usize) -> bool {
+        self.changes().is_some_and(|changes| {
+            changes
+                .tree()
+                .row_node(row)
+                .is_some_and(|n| changes.is_header(n))
+        })
+    }
+
+    /// The git status group header drawn pinned over the first row slot:
+    /// that of the group the first row shown is in, while the header is
+    /// scrolled above it and more than one row shows.
+    #[must_use]
+    pub fn pinned_header(&self) -> Option<usize> {
+        self.pinned_at(self.scroll)
+    }
+
+    fn pinned_at(&self, scroll: usize) -> Option<usize> {
+        self.changes()?;
+        if scroll == 0 || self.height < 2 || scroll >= self.len() || self.is_group_header(scroll) {
+            return None;
+        }
+        (0..scroll).rev().find(|&row| self.is_group_header(row))
+    }
+
+    /// The row in slot `slot` of the rows shown, as a click there picks
+    /// it: the pinned header in the first slot.
+    #[must_use]
+    pub fn row_in_slot(&self, slot: usize) -> usize {
+        match self.pinned_header() {
+            Some(header) if slot == 0 => header,
+            _ => self.scroll + slot,
+        }
+    }
+
+    /// Moves the selection to the next git status group, or the previous
+    /// one, wrapping: onto its header, or with a query onto its first
+    /// match. The header goes to the top of the list as far as the list
+    /// lets it.
+    fn jump_group(&mut self, forward: bool) {
+        let headers: Vec<usize> = (0..self.len())
+            .filter(|&row| self.is_group_header(row))
+            .collect();
+        let count = headers.len();
+        if count == 0 {
+            return;
+        }
+        let current = headers
+            .partition_point(|&row| row <= self.selected)
+            .checked_sub(1);
+        let next = match (current, forward) {
+            (Some(at), true) => (at + 1) % count,
+            (Some(at), false) => (at + count - 1) % count,
+            (None, true) => 0,
+            (None, false) => count - 1,
+        };
+        let header = headers[next];
+        self.moved();
+        self.scroll = header.min(self.len().saturating_sub(self.height.max(1)));
+        self.selected = header;
+        self.skip_context(true);
+        self.show_selected();
+    }
+
+    /// The hint row for the selected row: on a git status group's header
+    /// with no row marked, the keys that act on the group; else the
+    /// kind's.
+    #[must_use]
+    pub fn hints(&self) -> String {
+        if self.marked_count() == 0
+            && let Some(changes) = self.changes()
+            && let Some(n) = self.selected_node()
+            && changes.is_header(n)
+            && let Some(group) = changes.group(n)
+        {
+            return action::group_hints(group);
+        }
+        self.kind.hints()
+    }
+
     /// Moves the selection off a context row, the way `forward` says,
     /// wrapping; stays when every row is one.
     fn skip_context(&mut self, forward: bool) {
@@ -1109,6 +1191,9 @@ impl Picker {
             self.scroll = self.selected + 1 - height;
         }
         self.scroll = self.scroll.min(last_top);
+        if self.selected == self.scroll && self.pinned_at(self.scroll).is_some() {
+            self.scroll -= 1;
+        }
     }
 
     pub(crate) fn set_height(&mut self, rows: usize) {
@@ -1344,9 +1429,10 @@ impl Picker {
         self.scroll = self.scroll.saturating_add_signed(lines).min(last_top);
         if !self.is_empty() {
             self.moved();
+            let top = self.scroll + usize::from(self.pinned_at(self.scroll).is_some());
             self.selected = self
                 .selected
-                .clamp(self.scroll, (self.scroll + height - 1).min(self.len() - 1));
+                .clamp(top, (self.scroll + height - 1).min(self.len() - 1));
             self.skip_context(lines >= 0);
         }
     }
@@ -1438,6 +1524,19 @@ impl Picker {
         }
         if let Some(result) = self.fold_key(key) {
             return result;
+        }
+        if alt && self.changes().is_some() {
+            match key.code {
+                KeyCode::Char('j') => {
+                    self.jump_group(true);
+                    return KeyResult::Done;
+                }
+                KeyCode::Char('k') => {
+                    self.jump_group(false);
+                    return KeyResult::Done;
+                }
+                _ => {}
+            }
         }
         if let PickerKind::Grep { frozen, .. } = &self.kind
             && alt
