@@ -4,7 +4,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::config_files::{CONFIG_FILE, KEYMAP_FILE, LANGUAGES_FILE, THEMES_DIR};
+use crate::config_files::{CONFIG_FILE, DATABASES_FILE, KEYMAP_FILE, LANGUAGES_FILE, THEMES_DIR};
 use crate::watch::{Dir, Spec};
 
 /// The config dir, the one key of the config watcher.
@@ -47,7 +47,14 @@ fn ignore(path: &Path) -> bool {
     if in_themes {
         return Path::new(name).extension().is_none_or(|ext| ext != "toml");
     }
-    ![CONFIG_FILE, KEYMAP_FILE, LANGUAGES_FILE, THEMES_DIR].contains(&name)
+    ![
+        CONFIG_FILE,
+        KEYMAP_FILE,
+        LANGUAGES_FILE,
+        DATABASES_FILE,
+        THEMES_DIR,
+    ]
+    .contains(&name)
 }
 
 /// At most one config read runs; reads asked for meanwhile wait as one,
@@ -96,6 +103,7 @@ mod tests {
             "config.toml",
             "keymap.toml",
             "languages.toml",
+            "databases.toml",
             "themes",
             "themes/mine.toml",
         ] {

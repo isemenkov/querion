@@ -1,0 +1,564 @@
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use glyph_db_protocol::{
+    Answer, AskId, Cell, Class, ClientCertificate, FilePath, FromHelper, Of, Origin, PAGE_ROWS,
+    RunId, Server, SessionId, Target, TlsMode, ToHelper,
+};
+
+use crate::common::{Helper, SESSION, TestDir, text};
+use crate::server::{Postgres, SUPERUSER, Setup, certificates};
+
+const PASSWORD: &str = "s3cret";
+
+/// A helper whose home is `home`, so that no password file of the
+/// machine is read.
+fn helper_in(home: &Path) -> Helper {
+    Helper::with(|command| {
+        command.env("HOME", home).env_remove("PGPASSFILE");
+    })
+}
+
+/// The server's greeting once `server` opened as `SESSION`.
+fn opened(helper: &mut Helper, server: Server) -> String {
+    helper.open_target(SESSION, Target::Postgres(server));
+    match helper.next() {
+        FromHelper::Opened { session, server } => {
+            assert_eq!(session, SESSION);
+            server
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A server, a helper and a session open as the superuser on the socket.
+fn session() -> (Postgres, TestDir, Helper) {
+    let postgres = Postgres::start();
+    let home = TestDir::new();
+    let mut helper = helper_in(home.path());
+    let greeting = opened(&mut helper, postgres.server(SUPERUSER));
+    assert!(greeting.starts_with("PostgreSQL 1"), "{greeting}");
+    assert!(!greeting.ends_with("TLS"), "{greeting}");
+    (postgres, home, helper)
+}
+
+fn values(rows: &[Vec<Cell>]) -> Vec<Vec<String>> {
+    rows.iter()
+        .map(|row| {
+            row.iter()
+                .map(|cell| match cell {
+                    Cell::Null => "NULL".to_owned(),
+                    Cell::Text { text, full: None } => text.clone(),
+                    other => panic!("{other:?}"),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn psql_values(output: &str) -> Vec<Vec<String>> {
+    output
+        .lines()
+        .map(|line| line.split('\u{1f}').map(str::to_owned).collect())
+        .collect()
+}
+
+fn error(helper: &mut Helper, sql: &str) -> String {
+    let run = helper.execute(sql);
+    helper.failed(Of::Run(run)).message
+}
+
+const SETUP: &str = "CREATE TYPE mood AS ENUM ('sad', 'ok');\
+    CREATE DOMAIN positive AS integer CHECK (VALUE > 0);\
+    CREATE TYPE pair AS (a integer, b text);\
+    CREATE TABLE t (id integer PRIMARY KEY, name varchar(10), m mood, p positive);\
+    INSERT INTO t VALUES (1, 'one', 'ok', 5), (2, NULL, 'sad', 7);\
+    CREATE PROCEDURE finish() LANGUAGE plpgsql AS $$ BEGIN COMMIT; END $$;";
+
+const VALUES: &str = "SELECT 1::int2, 2::int4, 3::int8, 1.5::float4, 2.25::float8, \
+    12.340::numeric, '1.5'::money, true, false, 'x'::text, 'ab'::varchar(5), 'a'::char(3), \
+    'n'::name, '2024-01-02'::date, '03:04:05'::time, '03:04:05+02'::timetz, \
+    '2024-01-02 03:04:05.5'::timestamp, '2024-01-02 03:04:05+00'::timestamptz, \
+    '1 day 02:03:04'::interval, '\\xdeadbeef'::bytea, '{\"a\": [1, 2]}'::json, \
+    '{\"a\": [1, 2]}'::jsonb, 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'::uuid, \
+    '192.168.0.1/24'::inet, '10.0.0.0/8'::cidr, '08:00:2b:01:02:03'::macaddr, \
+    B'101'::bit(3), '(1,2)'::point, '[1,5)'::int4range, 'a & b'::tsquery, 'a b'::tsvector, \
+    '<x>y</x>'::xml, ARRAY[1, 2, NULL], ARRAY['a b', 'c\"d', ''], ARRAY[[1, 2], [3, 4]], \
+    ROW(1, 'x y')::pair, 'ok'::mood, 5::positive, NULL::text, 'pg_class'::regclass, \
+    42::oid, 'NaN'::float8, '-infinity'::timestamp, E'tab\\there'";
+
+#[test]
+fn every_type_reads_as_psql_prints_it() {
+    let (postgres, _home, mut helper) = session();
+    postgres.psql(SETUP);
+    let (columns, rows) = helper.select(VALUES);
+    assert_eq!(values(&rows), psql_values(&postgres.psql(VALUES)));
+    let types: Vec<(&str, Class)> = columns
+        .iter()
+        .map(|column| (column.type_name.as_str(), column.class))
+        .collect();
+    for expected in [
+        ("smallint", Class::Number),
+        ("numeric", Class::Number),
+        ("money", Class::Number),
+        ("boolean", Class::Bool),
+        ("character varying(5)", Class::Text),
+        ("character(3)", Class::Text),
+        ("timestamp with time zone", Class::Time),
+        ("bytea", Class::Binary),
+        ("jsonb", Class::Json),
+        ("integer[]", Class::Other),
+        ("pair", Class::Other),
+        ("mood", Class::Text),
+    ] {
+        assert!(types.contains(&expected), "{expected:?} in {types:?}");
+    }
+}
+
+#[test]
+fn columns_of_a_table_name_it() {
+    let (postgres, _home, mut helper) = session();
+    postgres.psql(SETUP);
+    let (columns, rows) = helper.select("SELECT id, name, id + 1 AS next FROM t ORDER BY id");
+    let origin = |column: &str| {
+        Some(Origin {
+            schema: "public".to_owned(),
+            table: "t".to_owned(),
+            column: column.to_owned(),
+        })
+    };
+    let described: Vec<_> = columns
+        .iter()
+        .map(|column| {
+            (
+                column.name.as_str(),
+                column.type_name.as_str(),
+                column.origin.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        described,
+        [
+            ("id", "integer", origin("id")),
+            ("name", "character varying(10)", origin("name")),
+            ("next", "integer", None),
+        ]
+    );
+    assert_eq!(
+        rows,
+        [
+            vec![text("1"), text("one"), text("2")],
+            vec![text("2"), Cell::Null, text("3")],
+        ]
+    );
+}
+
+#[test]
+fn the_session_names_itself_and_is_read_only() {
+    let (_postgres, _home, mut helper) = session();
+    let (_, rows) = helper.select(
+        "SELECT current_setting('application_name'), \
+         current_setting('default_transaction_read_only'), \
+         current_setting('transaction_read_only')",
+    );
+    assert_eq!(rows, [[text("glyph"), text("on"), text("on")]]);
+}
+
+#[test]
+fn queries_page_through_a_cursor() {
+    let (_postgres, _home, mut helper) = session();
+    let run = helper.execute("SELECT i FROM generate_series(1, 450) AS i");
+    assert_eq!(helper.columns(run).len(), 1);
+    let mut read = Vec::new();
+    loop {
+        let (rows, more) = helper.rows(run);
+        read.push(rows.len());
+        if !more {
+            break;
+        }
+        helper.send(&ToHelper::More { run });
+    }
+    assert_eq!(read, [PAGE_ROWS, PAGE_ROWS, 450 - 2 * PAGE_ROWS]);
+    assert_eq!(helper.done(run), None);
+    let (_, rows) = helper.select("SELECT name FROM pg_cursors");
+    assert_eq!(rows, [[text("glyph cursor")]], "only the one of this query");
+}
+
+#[test]
+fn a_new_statement_closes_the_result_being_read() {
+    let (_postgres, _home, mut helper) = session();
+    let run = helper.execute("SELECT i FROM generate_series(1, 450) AS i");
+    helper.columns(run);
+    assert!(helper.rows(run).1);
+    let next = helper.execute("SELECT 1");
+    match helper.next() {
+        FromHelper::RunClosed { run: closed, .. } => assert_eq!(closed, run),
+        other => panic!("{other:?}"),
+    }
+    helper.columns(next);
+    assert_eq!(helper.rows(next), (vec![vec![text("1")]], false));
+    assert_eq!(helper.done(next), None);
+}
+
+#[test]
+fn other_statements_run_directly() {
+    let (postgres, _home, mut helper) = session();
+    postgres.psql(SETUP);
+    let (columns, rows) = helper.select("SHOW application_name");
+    assert_eq!(columns[0].name, "application_name");
+    assert_eq!(rows, [[text("glyph")]]);
+    let (_, rows) = helper.select("EXPLAIN (COSTS OFF) SELECT * FROM t");
+    assert_eq!(rows, [[text("Seq Scan on t")]]);
+    let run = helper.execute("SET search_path = pg_catalog, public");
+    assert_eq!(helper.done(run), None);
+    let (_, rows) = helper.select("SHOW search_path");
+    assert_eq!(rows, [[text("pg_catalog, public")]], "kept for the session");
+}
+
+#[test]
+fn writes_are_refused() {
+    let (postgres, _home, mut helper) = session();
+    postgres.psql(SETUP);
+    let read_only = |what: &str| format!("cannot execute {what} in a read-only transaction");
+    for (sql, message) in [
+        ("INSERT INTO t VALUES (3)", read_only("INSERT")),
+        ("UPDATE t SET name = 'x' RETURNING id", read_only("UPDATE")),
+        (
+            "WITH gone AS (DELETE FROM t RETURNING id) SELECT * FROM gone",
+            read_only("SELECT"),
+        ),
+        ("CREATE TABLE u (x int)", read_only("CREATE TABLE")),
+        (
+            "SET transaction_read_only = off",
+            "transaction read-write mode must be set before any query".to_owned(),
+        ),
+        (
+            "SELECT set_config('transaction_read_only', 'off', true)",
+            "transaction read-write mode must be set before any query".to_owned(),
+        ),
+        (
+            "VACUUM t",
+            "VACUUM cannot run inside a transaction block".to_owned(),
+        ),
+        (
+            "CALL finish()",
+            "invalid transaction termination".to_owned(),
+        ),
+        (
+            "DO $$ BEGIN COMMIT; END $$",
+            "invalid transaction termination".to_owned(),
+        ),
+        (
+            "SELECT 1; SELECT 2",
+            "cannot insert multiple commands into a prepared statement".to_owned(),
+        ),
+    ] {
+        assert_eq!(error(&mut helper, sql), message, "{sql}");
+    }
+    for sql in [
+        "COMMIT",
+        "begin",
+        "ROLLBACK",
+        "START TRANSACTION",
+        "SAVEPOINT a",
+    ] {
+        assert_eq!(
+            error(&mut helper, sql),
+            "transaction control is not available on a read-only connection",
+            "{sql}"
+        );
+    }
+    assert_eq!(
+        error(&mut helper, "COPY t TO STDOUT"),
+        "COPY is not available"
+    );
+    assert_eq!(
+        error(&mut helper, "DISCARD ALL"),
+        "not available: it would deallocate the connection's own statements too"
+    );
+    let run = helper.execute("RESET ALL");
+    assert_eq!(helper.done(run), None);
+    assert_eq!(
+        error(&mut helper, "INSERT INTO t VALUES (3)"),
+        read_only("INSERT")
+    );
+    assert_eq!(postgres.psql("SELECT count(*) FROM t"), "2\n");
+}
+
+#[test]
+fn errors_have_their_place_and_leave_the_session_usable() {
+    let (_postgres, _home, mut helper) = session();
+    let run = helper.execute("SELECT 1 +");
+    let failed = helper.failed(Of::Run(run));
+    assert_eq!(failed.message, "syntax error at end of input");
+    assert_eq!(failed.code.as_deref(), Some("42601"));
+    assert_eq!(failed.position, Some(10));
+    let run = helper.execute("SELECT 1/0");
+    assert_eq!(helper.failed(Of::Run(run)).message, "division by zero");
+    let (_, rows) = helper.select("SELECT 2");
+    assert_eq!(rows, [[text("2")]]);
+}
+
+#[test]
+fn notices_are_passed_on() {
+    let (_postgres, _home, mut helper) = session();
+    let run = helper.execute("DO $$ BEGIN RAISE NOTICE 'hello %', 1; END $$");
+    assert_eq!(
+        helper.next(),
+        FromHelper::Notice {
+            session: SESSION,
+            text: "NOTICE: hello 1".to_owned(),
+        }
+    );
+    assert_eq!(helper.done(run), None);
+}
+
+#[test]
+fn a_sleeping_statement_is_cancelled() {
+    let (_postgres, _home, mut helper) = session();
+    let started = Instant::now();
+    let run = helper.execute("SELECT pg_sleep(60)");
+    std::thread::sleep(Duration::from_millis(300));
+    helper.send(&ToHelper::Cancel { run });
+    assert_eq!(helper.next(), FromHelper::Cancelled { run });
+    assert!(started.elapsed() < Duration::from_secs(20));
+    let (_, rows) = helper.select("SELECT 3");
+    assert_eq!(rows, [[text("3")]]);
+}
+
+#[test]
+fn a_killed_server_connection_is_lost_then_connected_again() {
+    let (postgres, _home, mut helper) = session();
+    let run = helper.execute("SELECT i FROM generate_series(1, 450) AS i");
+    helper.columns(run);
+    assert!(helper.rows(run).1);
+    postgres.psql(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+         WHERE application_name = 'glyph'",
+    );
+    helper.send(&ToHelper::More { run });
+    let mut lost = false;
+    let mut ended = false;
+    while !(lost && ended) {
+        match helper.next() {
+            FromHelper::Lost { session, .. } => {
+                assert_eq!(session, SESSION);
+                lost = true;
+            }
+            FromHelper::Failed { of, .. } => {
+                assert_eq!(of, Of::Run(run));
+                ended = true;
+            }
+            FromHelper::Notice { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    let next = helper.execute("SELECT 4");
+    assert_eq!(helper.next(), FromHelper::Connecting { session: SESSION });
+    match helper.next() {
+        FromHelper::Opened { session, .. } => assert_eq!(session, SESSION),
+        other => panic!("{other:?}"),
+    }
+    helper.columns(next);
+    assert_eq!(helper.rows(next), (vec![vec![text("4")]], false));
+}
+
+fn with_password() -> (Postgres, TestDir) {
+    let postgres = Postgres::start();
+    postgres.psql(&format!(
+        "SET password_encryption = 'scram-sha-256'; \
+         CREATE ROLE shop LOGIN PASSWORD '{PASSWORD}'"
+    ));
+    (postgres, TestDir::new())
+}
+
+/// Answers the question for the password of `SESSION`.
+fn answer(helper: &mut Helper, password: &str) -> AskId {
+    let ask = match helper.next() {
+        FromHelper::Secret { ask, session, .. } => {
+            assert_eq!(session, SESSION);
+            ask
+        }
+        other => panic!("{other:?}"),
+    };
+    helper.send(&ToHelper::Answer {
+        ask,
+        answer: Some(Answer::new(zeroize::Zeroizing::new(
+            password.as_bytes().to_vec(),
+        ))),
+    });
+    ask
+}
+
+#[test]
+fn a_scram_password_is_asked_for_and_a_wrong_one_again() {
+    let (postgres, home) = with_password();
+    let mut helper = helper_in(home.path());
+    helper.open_target(SESSION, Target::Postgres(postgres.tcp("127.0.0.1", "shop")));
+    answer(&mut helper, "wrong");
+    answer(&mut helper, PASSWORD);
+    match helper.next() {
+        FromHelper::Opened { server, .. } => assert!(server.starts_with("PostgreSQL"), "{server}"),
+        other => panic!("{other:?}"),
+    }
+    let (_, rows) = helper.select("SELECT current_user");
+    assert_eq!(rows, [[text("shop")]]);
+}
+
+#[test]
+fn refusing_to_answer_does_not_open() {
+    let (postgres, home) = with_password();
+    let mut helper = helper_in(home.path());
+    helper.open_target(SESSION, Target::Postgres(postgres.tcp("127.0.0.1", "shop")));
+    let ask = match helper.next() {
+        FromHelper::Secret { ask, .. } => ask,
+        other => panic!("{other:?}"),
+    };
+    helper.send(&ToHelper::Answer { ask, answer: None });
+    helper.failed(Of::Session(SESSION));
+}
+
+#[test]
+fn the_password_file_is_used_without_asking() {
+    let (postgres, home) = with_password();
+    let pgpass = home.path().join(".pgpass");
+    fs::write(
+        &pgpass,
+        format!("127.0.0.1:{}:*:shop:{PASSWORD}\n", postgres.port),
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    fs::set_permissions(&pgpass, fs::Permissions::from_mode(0o600))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let mut helper = helper_in(home.path());
+    let greeting = opened(&mut helper, postgres.tcp("127.0.0.1", "shop"));
+    assert!(greeting.starts_with("PostgreSQL"), "{greeting}");
+}
+
+fn tls_server(hba: &str) -> (Postgres, TestDir, [std::path::PathBuf; 5]) {
+    let files = TestDir::new();
+    let made = certificates(files.path(), "shop");
+    let setup = Setup {
+        hba: hba.to_owned(),
+        tls: Some((made[1].clone(), made[2].clone(), made[0].clone())),
+    };
+    let postgres = Postgres::with(&setup);
+    postgres.psql(&format!("CREATE ROLE shop LOGIN PASSWORD '{PASSWORD}'"));
+    (postgres, files, made)
+}
+
+const HOST_TRUST: &str = "local all all trust\nhost all all 127.0.0.1/32 trust\n";
+
+#[test]
+fn tls_is_verified_against_the_ca_and_the_name() {
+    let (postgres, home, made) = tls_server(HOST_TRUST);
+    let ca = Some(FilePath(made[0].clone()));
+    let verify = |host: &str, ca: Option<FilePath>| Server {
+        tls: Some(TlsMode::Verify),
+        ca,
+        ..postgres.tcp(host, "shop")
+    };
+    let mut helper = helper_in(home.path());
+    let greeting = opened(&mut helper, verify("localhost", ca.clone()));
+    assert!(greeting.ends_with(", TLS"), "{greeting}");
+    let (_, rows) = helper.select("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()");
+    assert_eq!(rows, [[text("t")]]);
+
+    for server in [verify("127.0.0.1", ca), verify("localhost", None)] {
+        let mut helper = helper_in(home.path());
+        helper.open_target(SESSION, Target::Postgres(server));
+        let message = helper.failed(Of::Session(SESSION)).message;
+        assert!(message.contains("certificate"), "{message}");
+    }
+
+    let mut helper = helper_in(home.path());
+    let require = Server {
+        tls: Some(TlsMode::Require),
+        ..postgres.tcp("127.0.0.1", "shop")
+    };
+    helper.open_target(SESSION, Target::Postgres(require));
+    assert_eq!(
+        helper.next(),
+        FromHelper::Notice {
+            session: SESSION,
+            text: "the server's certificate is not checked".to_owned(),
+        }
+    );
+    match helper.next() {
+        FromHelper::Opened { server, .. } => assert!(server.ends_with(", TLS"), "{server}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_client_certificate_logs_in() {
+    let (postgres, home, made) =
+        tls_server("local all all trust\nhostssl all all 127.0.0.1/32 cert\n");
+    let mut helper = helper_in(home.path());
+    let server = Server {
+        tls: Some(TlsMode::Verify),
+        ca: Some(FilePath(made[0].clone())),
+        client: Some(ClientCertificate {
+            cert: FilePath(made[3].clone()),
+            key: FilePath(made[4].clone()),
+        }),
+        ..postgres.tcp("localhost", "shop")
+    };
+    let greeting = opened(&mut helper, server);
+    assert!(greeting.ends_with(", TLS"), "{greeting}");
+    let (_, rows) = helper.select("SELECT current_user");
+    assert_eq!(rows, [[text("shop")]]);
+}
+
+#[test]
+fn a_server_without_tls_under_each_mode() {
+    let postgres = Postgres::with(&Setup {
+        hba: HOST_TRUST.to_owned(),
+        tls: None,
+    });
+    postgres.psql("CREATE ROLE shop LOGIN");
+    let home = TestDir::new();
+    for (mode, opens) in [
+        (Some(TlsMode::Off), true),
+        (Some(TlsMode::Prefer), true),
+        (None, true),
+        (Some(TlsMode::Require), false),
+        (Some(TlsMode::Verify), false),
+    ] {
+        let mut helper = helper_in(home.path());
+        let server = Server {
+            tls: mode,
+            ..postgres.tcp("127.0.0.1", "shop")
+        };
+        helper.open_target(SESSION, Target::Postgres(server));
+        match helper.next() {
+            FromHelper::Opened { server, .. } if opens => {
+                assert!(!server.ends_with("TLS"), "{mode:?}: {server}");
+            }
+            FromHelper::Failed { of, .. } if !opens => assert_eq!(of, Of::Session(SESSION)),
+            other => panic!("{mode:?}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn two_sessions_run_apart() {
+    let (postgres, _home, mut helper) = session();
+    let other = SessionId(2);
+    helper.open_target(other, Target::Postgres(postgres.server(SUPERUSER)));
+    match helper.next() {
+        FromHelper::Opened { session, .. } => assert_eq!(session, other),
+        bad => panic!("{bad:?}"),
+    }
+    let slow = helper.execute("SELECT pg_sleep(1), 'slow'");
+    let fast = helper.execute_in(other, "SELECT 'fast'");
+    let mut order: Vec<RunId> = Vec::new();
+    while order.len() < 2 {
+        if let FromHelper::Done { run, .. } = helper.next() {
+            order.push(run);
+        }
+    }
+    assert_eq!(order, [fast, slow]);
+}

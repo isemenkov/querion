@@ -103,6 +103,8 @@ pub enum PickerKind {
     ServerMessages,
     /// The database passwords in the keyring, to delete one.
     Passwords,
+    /// The connections of `databases.toml`, to open one.
+    Connections,
 }
 
 /// How grep matches its query: as a regex rather than literal text, case
@@ -192,6 +194,12 @@ const PASSWORDS: [Column; 3] = [
     Column::up_to(12).named("engine"),
     Column::fill(Cut::Right).named("server"),
 ];
+const CONNECTIONS: [Column; 4] = [
+    Column::up_to(32).named("name"),
+    Column::up_to(12).named("engine"),
+    Column::fill(Cut::Left).named("server"),
+    Column::up_to(12).named("state"),
+];
 const SYMBOLS: [Column; 7] = [
     Column::inline(),
     Column::inline(),
@@ -250,6 +258,7 @@ impl PickerKind {
             Self::Prefixes => &PREFIXES,
             Self::ServerMessages => &SERVER_MESSAGES,
             Self::Passwords => &PASSWORDS,
+            Self::Connections => &CONNECTIONS,
         }
     }
 
@@ -277,7 +286,8 @@ impl PickerKind {
             | Self::Line { .. }
             | Self::Prefixes
             | Self::ServerMessages
-            | Self::Passwords => Source::Static,
+            | Self::Passwords
+            | Self::Connections => Source::Static,
         }
     }
 
@@ -309,6 +319,7 @@ impl PickerKind {
             Self::Prefixes => "prefixes",
             Self::ServerMessages => "server-messages",
             Self::Passwords => "passwords",
+            Self::Connections => "connections",
         }
     }
 

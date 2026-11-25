@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use glyph_config::{
-    Config, ConfigError, DEFAULT_THEME, Experiment, KeymapFile, Languages, Synced, SyntaxStyle,
-    Theme, ThemeFile, UserConfig, keymap,
+    Config, ConfigError, DEFAULT_THEME, Databases, Experiment, KeymapFile, Languages, Synced,
+    SyntaxStyle, Theme, ThemeFile, UserConfig, keymap,
 };
 use glyph_core::Rope;
 use glyph_editor::{Encoding, Keymap, Registry};
@@ -16,6 +17,7 @@ use crate::file;
 pub(crate) const CONFIG_FILE: &str = "config.toml";
 pub(crate) const KEYMAP_FILE: &str = "keymap.toml";
 pub(crate) const LANGUAGES_FILE: &str = "languages.toml";
+pub(crate) const DATABASES_FILE: &str = "databases.toml";
 pub(crate) const THEMES_DIR: &str = "themes";
 
 /// `config.toml` with the theme it names under its `[colors]`, and the
@@ -75,6 +77,7 @@ pub(crate) struct Loaded {
     pub(crate) config_text: ConfigText,
     pub(crate) keymap: Keymap,
     pub(crate) languages: Languages,
+    pub(crate) databases: Databases,
     /// The built-in themes and those of the `themes` dir, sorted.
     pub(crate) theme_names: Vec<String>,
     /// One line each, for the log.
@@ -92,19 +95,31 @@ pub(crate) struct Read {
     keymap: Result<KeymapFile, Vec<String>>,
     languages: Languages,
     languages_problems: Vec<String>,
+    databases: Databases,
+    databases_problems: Vec<String>,
     theme_names: Vec<String>,
 }
 
 /// The files from `dir` over the built-in defaults; without a dir only
 /// the defaults.
 pub(crate) fn load(dir: Option<&Path>, registry: &Registry) -> Loaded {
-    let read = read_all(dir, &Settings::defaults(), &Languages::builtin());
+    let read = read_all(
+        dir,
+        &Settings::defaults(),
+        &Languages::builtin(),
+        &Databases::default(),
+    );
     resolve(read, registry, &builtin_keymap(registry))
 }
 
-/// Every file of `dir`, each bad one keeping its value of `previous` and
-/// `languages`; the defaults without a dir.
-pub(crate) fn read_all(dir: Option<&Path>, previous: &Settings, languages: &Languages) -> Read {
+/// Every file of `dir`, each bad one keeping its value of `previous`,
+/// `languages` and `databases`; the defaults without a dir.
+pub(crate) fn read_all(
+    dir: Option<&Path>,
+    previous: &Settings,
+    languages: &Languages,
+    databases: &Databases,
+) -> Read {
     let Some(dir) = dir else {
         return Read {
             settings: Settings::defaults(),
@@ -114,6 +129,8 @@ pub(crate) fn read_all(dir: Option<&Path>, previous: &Settings, languages: &Lang
             keymap: Ok(KeymapFile::default()),
             languages: Languages::builtin(),
             languages_problems: Vec::new(),
+            databases: Databases::default(),
+            databases_problems: Vec::new(),
             theme_names: theme_names(None),
         };
     };
@@ -121,6 +138,8 @@ pub(crate) fn read_all(dir: Option<&Path>, previous: &Settings, languages: &Lang
     let (settings, config_text) = load_config(dir, previous, &mut config_problems);
     let mut languages_problems = Vec::new();
     let languages = load_languages(dir, languages, &mut languages_problems);
+    let mut databases_problems = Vec::new();
+    let databases = load_databases(dir, databases, &mut databases_problems);
     Read {
         settings,
         config_text,
@@ -129,6 +148,8 @@ pub(crate) fn read_all(dir: Option<&Path>, previous: &Settings, languages: &Lang
         keymap: read_keymap(dir),
         languages,
         languages_problems,
+        databases,
+        databases_problems,
         theme_names: theme_names(Some(dir)),
     }
 }
@@ -145,11 +166,13 @@ pub(crate) fn resolve(read: Read, registry: &Registry, previous: &Keymap) -> Loa
         &mut problems,
     );
     problems.extend(read.languages_problems);
+    problems.extend(read.databases_problems);
     Loaded {
         settings: read.settings,
         config_text: read.config_text,
         keymap,
         languages: read.languages,
+        databases: read.databases,
         theme_names: read.theme_names,
         problems,
     }
@@ -163,6 +186,7 @@ pub(crate) struct Changes {
     pub(crate) theme: bool,
     pub(crate) keymap: bool,
     pub(crate) languages: bool,
+    pub(crate) databases: bool,
 }
 
 impl Changes {
@@ -171,6 +195,7 @@ impl Changes {
         settings: &Settings,
         keymap: &Keymap,
         languages: &Languages,
+        databases: &Databases,
     ) -> Self {
         Self {
             config: loaded.settings.user != settings.user,
@@ -178,6 +203,7 @@ impl Changes {
                 || loaded.settings.config.theme != settings.config.theme,
             keymap: loaded.keymap != *keymap,
             languages: loaded.languages != *languages,
+            databases: loaded.databases != *databases,
         }
     }
 
@@ -188,6 +214,7 @@ impl Changes {
             (self.theme, format!("theme {theme}")),
             (self.keymap, KEYMAP_FILE.to_owned()),
             (self.languages, LANGUAGES_FILE.to_owned()),
+            (self.databases, DATABASES_FILE.to_owned()),
         ]
         .into_iter()
         .filter_map(|(changed, name)| changed.then_some(name))
@@ -421,6 +448,70 @@ pub(crate) fn load_languages(
             reject(&path, "languages", errors, problems);
             previous.clone()
         }
+    }
+}
+
+/// The connections of `databases.toml`, or `previous` if the file is
+/// bad.
+pub(crate) fn load_databases(
+    dir: &Path,
+    previous: &Databases,
+    problems: &mut Vec<String>,
+) -> Databases {
+    let path = dir.join(DATABASES_FILE);
+    let parsed = match read(&path) {
+        Ok(None) => Ok(Databases::default()),
+        Ok(Some(source)) => Databases::parse(&source, &path).map_err(lines),
+        Err(problem) => Err(vec![problem]),
+    };
+    parsed.unwrap_or_else(|errors| {
+        reject(&path, "connections", errors, problems);
+        previous.clone()
+    })
+}
+
+const DATABASES_EXAMPLE: &str = r#"# Database connections, opened with :database_connect.
+# Passwords are not kept here: they come from ~/.pgpass, from the keyring
+# with keyring = true, or are asked for.
+#
+# [connections.shop]
+# engine = "postgres"
+# host = "db.example.com"        # or the directory of a socket
+# port = 5432
+# user = "shop"
+# database = "shop"              # the user's name when left out
+# tls = "verify"                 # off, prefer, require or verify
+# ca = "~/certs/ca.pem"          # instead of the system's
+# client-cert = "~/certs/me.pem"
+# client-key = "~/certs/me.key"
+# read-only = true
+# keyring = false
+#
+# [connections.local]
+# engine = "sqlite"
+# path = "~/data/local.db"
+"#;
+
+/// `databases.toml` of `dir`, made with a commented example when there
+/// is none.
+///
+/// # Errors
+///
+/// The message when it cannot be made.
+pub(crate) fn make_databases(dir: &Path) -> Result<PathBuf, String> {
+    let path = dir.join(DATABASES_FILE);
+    let made = fs::create_dir_all(dir).and_then(|()| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?;
+        file.write_all(DATABASES_EXAMPLE.as_bytes())
+    });
+    match made {
+        Ok(()) => Ok(path),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(path),
+        Err(err) => Err(format!("cannot make {}: {err}", path.display())),
     }
 }
 
@@ -1007,9 +1098,43 @@ mod tests {
         assert!(!dir.path().join(KEYMAP_FILE).exists());
     }
 
+    const CONNECTION: &str = "[connections.a]\nengine = \"sqlite\"\npath = \"/a.db\"\n";
+
+    #[test]
+    fn databases_toml_is_made_once_and_parses() {
+        let dir = TestDir::new("config");
+        let config = dir.path().join("glyph");
+        let path = config.join(DATABASES_FILE);
+        assert_eq!(make_databases(&config), Ok(path.clone()));
+        let text = fs::read_to_string(&path).unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(
+            Databases::parse(&text, &path).map(|made| made.is_empty()),
+            Ok(true)
+        );
+        let example: String = text
+            .lines()
+            .skip_while(|line| !line.starts_with("# ["))
+            .filter_map(|line| Some(format!("{}\n", line.strip_prefix("# ")?)))
+            .collect();
+        let parsed = Databases::parse(&example, &path).unwrap_or_else(|err| panic!("{err:?}"));
+        assert_eq!(parsed.iter().count(), 2);
+        assert!(fs::write(&path, CONNECTION).is_ok());
+        assert_eq!(make_databases(&config), Ok(path.clone()));
+        assert_eq!(
+            fs::read_to_string(&path).ok().as_deref(),
+            Some(CONNECTION),
+            "kept"
+        );
+    }
+
     fn reload(dir: &TestDir, current: &Loaded) -> Loaded {
         let registry = Editor::with_builtin_commands();
-        let read = read_all(Some(dir.path()), &current.settings, &current.languages);
+        let read = read_all(
+            Some(dir.path()),
+            &current.settings,
+            &current.languages,
+            &current.databases,
+        );
         resolve(read, registry.registry(), &current.keymap)
     }
 
@@ -1019,6 +1144,7 @@ mod tests {
             &current.settings,
             &current.keymap,
             &current.languages,
+            &current.databases,
         )
     }
 
@@ -1036,6 +1162,7 @@ mod tests {
             LANGUAGES_FILE,
             "[[language]]\nname = \"jsonc\"\ngrammar = \"json\"\nfile-types = [\"jsonc\"]\n",
         );
+        write(&dir, DATABASES_FILE, CONNECTION);
         let themes = themes(&dir);
         write(
             &dir,
@@ -1044,7 +1171,13 @@ mod tests {
         );
         let current = load_from(&dir);
         assert_eq!(current.problems, Vec::<String>::new());
+        assert!(current.databases.get("a").is_some());
 
+        write(
+            &dir,
+            DATABASES_FILE,
+            "[connections.b]\nengine = \"oracle\"\n",
+        );
         write(&dir, CONFIG_FILE, "log-level = \"loud\"\n");
         write(&dir, KEYMAP_FILE, "[normal]\nu = \n");
         write(&dir, LANGUAGES_FILE, "[[language]]\nname = 1\n");
@@ -1052,6 +1185,7 @@ mod tests {
         assert_eq!(loaded.settings, current.settings);
         assert_eq!(loaded.keymap, current.keymap);
         assert_eq!(loaded.languages, current.languages);
+        assert_eq!(loaded.databases, current.databases);
         assert_eq!(loaded.config_text, ConfigText::Rejected);
         assert_eq!(changes(&loaded, &current), Changes::default());
         let kept: Vec<&String> = loaded
@@ -1059,7 +1193,14 @@ mod tests {
             .iter()
             .filter(|problem| problem.contains("not applied"))
             .collect();
-        assert_eq!(kept.len(), 3, "{:?}", loaded.problems);
+        assert_eq!(kept.len(), 4, "{:?}", loaded.problems);
+        assert_eq!(
+            *kept[3],
+            format!(
+                "{} not applied, keeping the previous connections",
+                dir.path().join(DATABASES_FILE).display()
+            )
+        );
 
         write(
             &dir,
@@ -1101,6 +1242,23 @@ mod tests {
         );
 
         write(&dir, CONFIG_FILE, "");
+        write(&dir, DATABASES_FILE, CONNECTION);
+        let loaded = reload(&dir, &current);
+        let changed = changes(&loaded, &current);
+        assert_eq!(
+            changed,
+            Changes {
+                databases: true,
+                ..Changes::default()
+            }
+        );
+        assert_eq!(
+            reload_message(&loaded.problems, changed, DEFAULT_THEME, false).as_deref(),
+            Some("reloaded databases.toml")
+        );
+        assert!(fs::remove_file(dir.path().join(DATABASES_FILE)).is_ok());
+        assert_eq!(reload(&dir, &loaded).databases, Databases::default());
+
         write(&dir, KEYMAP_FILE, "[normal]\nu = \"redo\"\n");
         let _ = themes(&dir);
         write(

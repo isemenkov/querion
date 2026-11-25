@@ -166,6 +166,8 @@ const SERVER_MESSAGES: [Action; 1] = [action(RET, "copy", ActionId::Accept, Mark
 
 const PASSWORDS: [Action; 1] = [action(RET, "forget", ActionId::Accept, Marks::One)];
 
+const CONNECTIONS: [Action; 1] = [action(RET, "connect", ActionId::Accept, Marks::One)];
+
 const GIT_STATUS: [Action; 5] = [
     action(RET, "open", ActionId::Accept, Marks::Many),
     SPLITS_MANY[0],
@@ -204,6 +206,7 @@ impl PickerKind {
             Self::Prefixes => &PREFIXES,
             Self::ServerMessages => &SERVER_MESSAGES,
             Self::Passwords => &PASSWORDS,
+            Self::Connections => &CONNECTIONS,
         }
     }
 
@@ -232,6 +235,7 @@ impl PickerKind {
                 | Self::Remotes { .. }
                 | Self::Prefixes
                 | Self::Passwords
+                | Self::Connections
         )
     }
 
@@ -294,7 +298,7 @@ mod tests {
     use crate::document::DocumentId;
     use crate::picker::GrepOptions;
 
-    fn kinds() -> [PickerKind; 20] {
+    fn kinds() -> [PickerKind; 21] {
         [
             PickerKind::Files {
                 root: PathBuf::from("/r"),
@@ -347,6 +351,7 @@ mod tests {
             PickerKind::Prefixes,
             PickerKind::ServerMessages,
             PickerKind::Passwords,
+            PickerKind::Connections,
         ]
     }
 
@@ -423,7 +428,7 @@ mod tests {
             sending,
             [
                 false, false, false, true, true, false, true, false, false, false, false, false,
-                false, false, true, true, false, false, false, false
+                false, false, true, true, false, false, false, false, false
             ]
         );
     }
@@ -435,7 +440,7 @@ mod tests {
             marking,
             [
                 true, true, false, true, true, false, true, false, false, false, false, true,
-                false, false, true, true, false, false, false, false
+                false, false, true, true, false, false, false, false, false
             ]
         );
         let previews: Vec<bool> = kinds().iter().map(PickerKind::previews).collect();
@@ -443,7 +448,7 @@ mod tests {
             previews,
             [
                 true, true, true, true, true, false, true, false, false, false, false, true, true,
-                true, true, true, true, false, true, false
+                true, true, true, true, false, true, false, false
             ]
         );
     }
@@ -474,6 +479,7 @@ mod tests {
                 "ret type",
                 "ret copy  A-p preview",
                 "ret forget",
+                "ret connect",
             ]
         );
     }

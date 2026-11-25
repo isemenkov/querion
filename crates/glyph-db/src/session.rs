@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -118,6 +118,15 @@ impl Canceller {
         Some(result)
     }
 
+    /// Whether `run`, not ended yet, was cancelled.
+    pub(crate) fn was_cancelled(&self, run: RunId) -> bool {
+        self.lock().cancelled.contains(&run)
+    }
+
+    pub(crate) fn is_closing(&self) -> bool {
+        self.lock().closing
+    }
+
     /// The run ended: nothing cancels it any more.
     fn forget(&self, run: RunId) {
         self.lock().cancelled.remove(&run);
@@ -141,10 +150,30 @@ enum Post {
     },
 }
 
+type Wake = Box<dyn Fn() + Send>;
+
+/// The way to a session's thread.
+struct PostBox {
+    post: Sender<Post>,
+    /// Called after each post, for a thread that waits for more than post.
+    wake: Mutex<Option<Wake>>,
+}
+
+impl PostBox {
+    fn send(&self, post: Post) -> bool {
+        let sent = self.post.send(post).is_ok();
+        let wake = self.wake.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(wake) = &*wake {
+            wake();
+        }
+        sent
+    }
+}
+
 #[derive(Default)]
 struct Waiting {
     last: u64,
-    by: BTreeMap<AskId, Weak<Sender<Post>>>,
+    by: BTreeMap<AskId, Weak<PostBox>>,
 }
 
 /// The questions waiting for an answer, and the sessions they are of.
@@ -156,7 +185,7 @@ impl Asks {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn add(&self, to: &Weak<Sender<Post>>) -> AskId {
+    fn add(&self, to: &Weak<PostBox>) -> AskId {
         let mut waiting = self.lock();
         waiting.by.retain(|_, to| to.strong_count() > 0);
         waiting.last += 1;
@@ -169,7 +198,7 @@ impl Asks {
     fn answer(&self, ask: AskId, post: Post) {
         let to = self.lock().by.remove(&ask);
         if let Some(to) = to.and_then(|to| to.upgrade()) {
-            to.send(post).ok();
+            to.send(post);
         }
     }
 }
@@ -194,7 +223,7 @@ struct Offer {
 pub(crate) struct Mailbox {
     session: SessionId,
     mail: Receiver<Post>,
-    own: Weak<Sender<Post>>,
+    own: Weak<PostBox>,
     /// What came while an answer was waited for.
     held: RefCell<VecDeque<Mail>>,
     asks: Asks,
@@ -235,10 +264,43 @@ impl Mailbox {
     }
 
     pub(crate) fn notice(&self, text: String) {
-        self.out.send(&FromHelper::Notice {
+        self.notices().send(text);
+    }
+
+    pub(crate) fn notices(&self) -> Notices {
+        Notices {
             session: self.session,
-            text,
+            out: self.out.clone(),
+        }
+    }
+
+    pub(crate) fn lost(&self, reason: String) {
+        self.out.send(&FromHelper::Lost {
+            session: self.session,
+            reason,
         });
+    }
+
+    pub(crate) fn connecting(&self) {
+        self.out.send(&FromHelper::Connecting {
+            session: self.session,
+        });
+    }
+
+    /// The session ends on its own; its thread ends after.
+    pub(crate) fn closed(&self, reason: String) {
+        self.out.send(&FromHelper::SessionClosed {
+            session: self.session,
+            reason,
+        });
+    }
+
+    /// Sets what is called after each post: the mail is then looked at
+    /// with `look`.
+    pub(crate) fn wake_with(&self, wake: impl Fn() + Send + 'static) {
+        if let Some(own) = self.own.upgrade() {
+            *own.wake.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(wake));
+        }
     }
 
     pub(crate) const fn keyring(&self) -> &Keyring {
@@ -358,9 +420,50 @@ impl Mailbox {
         }
     }
 
+    /// The message that is there, without waiting.
+    pub(crate) fn look(&self) -> Look {
+        if let Some(mail) = self.next_held() {
+            return Look::Mail(mail);
+        }
+        loop {
+            match self.mail.try_recv() {
+                Ok(Post::Mail(Mail::Close)) | Err(TryRecvError::Disconnected) => {
+                    return Look::Closed;
+                }
+                Ok(Post::Mail(mail)) => return Look::Mail(mail),
+                Ok(post) => self.settle(&post),
+                Err(TryRecvError::Empty) => return Look::Nothing,
+            }
+        }
+    }
+
     fn next_held(&self) -> Option<Mail> {
         self.held.borrow_mut().pop_front()
     }
+}
+
+/// Sends a session's notices.
+#[derive(Debug, Clone)]
+pub(crate) struct Notices {
+    session: SessionId,
+    out: Out,
+}
+
+impl Notices {
+    pub(crate) fn send(&self, text: String) {
+        self.out.send(&FromHelper::Notice {
+            session: self.session,
+            text,
+        });
+    }
+}
+
+/// What the mailbox has.
+pub(crate) enum Look {
+    Mail(Mail),
+    Nothing,
+    /// The session closes.
+    Closed,
 }
 
 /// No message came in time.
@@ -368,13 +471,13 @@ impl Mailbox {
 pub(crate) struct Idle;
 
 struct Handle {
-    post: Arc<Sender<Post>>,
+    post: Arc<PostBox>,
     canceller: Canceller,
 }
 
 impl Handle {
     fn send(&self, mail: Mail) -> bool {
-        self.post.send(Post::Mail(mail)).is_ok()
+        self.post.send(Post::Mail(mail))
     }
 }
 
@@ -481,7 +584,10 @@ impl<S: Fn(&Target, &Mailbox) + Clone + Send + 'static> Sessions<S> {
 
     fn open(&mut self, session: SessionId, target: Target) {
         let (sender, mail) = channel();
-        let post = Arc::new(sender);
+        let post = Arc::new(PostBox {
+            post: sender,
+            wake: Mutex::default(),
+        });
         let canceller = Canceller::default();
         let mailbox = Mailbox {
             session,
@@ -550,7 +656,9 @@ mod tests {
     /// Opens, then panics at the first statement of the target `panics`
     /// and answers those of any other.
     fn serve(target: &Target, mailbox: &Mailbox) {
-        let Target::Sqlite { path } = target;
+        let Target::Sqlite { path } = target else {
+            return;
+        };
         mailbox.opened(path.display().to_string());
         while let Some(mail) = mailbox.next() {
             let Mail::Execute { run, .. } = mail else {

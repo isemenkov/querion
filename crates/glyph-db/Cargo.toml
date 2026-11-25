@@ -10,9 +10,17 @@ publish.workspace = true
 autotests = false
 
 [dependencies]
+futures-util.workspace = true
 glyph-db-protocol.workspace = true
+glyph-sql.workspace = true
 rusqlite.workspace = true
+rustix.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
 secret-service.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+tokio-postgres-rustls.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

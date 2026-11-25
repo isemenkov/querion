@@ -9,6 +9,7 @@ agrees.
 | `config.toml` | Editor and UI settings: theme, font, size, tab width, line numbers, per-color overrides (`[colors]`) |
 | `keymap.toml` | Bindings per mode (keymap layers later), to command names |
 | `languages.toml` | File types, grammar, language server and its settings, formatter |
+| `databases.toml` | Database connections ([below](#databasestoml)) |
 | `themes/<name>.toml` | Colors and styles by highlight and UI key |
 
 - Location: `$XDG_CONFIG_HOME/glyph/` (fallback and rules in
@@ -29,7 +30,9 @@ agrees.
   `config.toml` and `keymap.toml`; `languages.toml` and the theme file
   since change [032](../plans/changes/032-tree-sitter-highlighting.md).
   A bad `languages.toml` or theme file is rejected whole the same way
-  (`keeping the previous languages` / `theme`).
+  (`keeping the previous languages` / `theme`), and `databases.toml`
+  since change [182](../plans/changes/182-database-postgres.md)
+  (`keeping the previous connections`).
 
 ## `config.toml`
 
@@ -383,14 +386,14 @@ constant = { color = "#c77dbb", italic = true }
 Since change [117](../plans/changes/117-config-reload.md) the files
 apply while Glyph runs:
 
-- Triggers: saving `config.toml`, `keymap.toml`, `languages.toml` or a
-  `themes/*.toml` (an inotify watch on the config dir and its `themes`
+- Triggers: saving `config.toml`, `keymap.toml`, `languages.toml`,
+  `databases.toml` or a `themes/*.toml` (an inotify watch on the config dir and its `themes`
   dir, one reload per 200 ms burst of writes, saves by rename
   included), and `:config-reload`. A config file that is a symlink
   into another dir is not followed: its edits need `:config-reload`.
   When the watch cannot start, `cannot watch the config dir, use
   :config-reload: …` is logged once.
-- One reload reads all four files on a worker, the theme by the new
+- One reload reads all five files on a worker, the theme by the new
   `config.toml`'s name; the keymap is resolved on the UI thread. One
   read runs at a time; reads asked meanwhile wait as one, and the
   waiting one reads over what the running one applied.
@@ -402,7 +405,8 @@ apply while Glyph runs:
   `scroll-lines`, the keymap (pending keys dropped) and the languages
   (each document takes its language again; language servers whose
   settings changed restart, ones whose language lost its server stop,
-  [lsp.md](lsp.md)). `restore-session` decides from then on whether the
+  [lsp.md](lsp.md)), and the connections (sessions open keep theirs).
+  `restore-session` decides from then on whether the
   workspace is written; restoring stays a start-only act.
 - Message: the first problem with ` (N more in the log)`; else
   `reloaded <files>` naming the files whose result changed
@@ -636,6 +640,47 @@ provideFormatter = false
   language server's colors still show. The built-in `css` and `scss`
   take all four, `html` all but `names` (prose words such as `red`
   would get swatches). Applied on reload.
+
+## `databases.toml`
+
+Since change [182](../plans/changes/182-database-postgres.md); what
+Glyph does with it is in [database.md](database.md#connections).
+`database_config` opens it, made with every key commented out when
+missing (mode 600). One table per connection, in file order:
+
+```toml
+[connections.shop]
+engine = "postgres"
+host = "db.example.com"   # or the directory of a socket, from /
+port = 5432
+user = "shop"
+database = "shop"         # the server's default when left out
+tls = "verify"            # off, prefer, require, verify
+ca = "~/certs/ca.pem"
+client-cert = "~/certs/me.pem"
+client-key = "~/certs/me.key"
+read-only = true
+keyring = false
+
+[connections.local]
+engine = "sqlite"
+path = "~/data/local.db"
+```
+
+- A name is 1 to 64 of `A-Z a-z 0-9 _ . -`, not starting with `.` or
+  `-`, as a later change names a file after it.
+- `engine`: `postgres` needs `host` and `user`, `port` defaults to
+  5432; `sqlite` needs `path` and takes no server key. Paths start at
+  `/` or `~/`. Values are not empty and have no control characters.
+- `tls` defaults to `verify`, `prefer` for loopback hosts. A security
+  setting that would be ignored is an error: `ca` without `tls =
+  "verify"`, a client certificate with `tls = "off"` or without its
+  key, TLS keys or `require` / `verify` on a socket.
+- A `password` key is the error `passwords are not kept in config; use
+  ~/.pgpass, the keyring or the prompt`, before any other check.
+- `read-only` is parsed; every connection is read-only until writing
+  transactions land.
+- Unknown keys are errors; the file is rejected whole on any error.
 
 ## `keymap.toml`
 

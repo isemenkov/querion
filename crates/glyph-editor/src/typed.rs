@@ -243,7 +243,7 @@ const TYPED: [TypedCommand; 33] = [
     TypedCommand {
         name: "config-reload",
         aliases: &[],
-        doc: "Read config.toml, its theme, keymap.toml and languages.toml again and apply what changed.",
+        doc: "Read config.toml, its theme, keymap.toml, languages.toml and databases.toml again and apply what changed.",
         args: ArgKind::None,
         bang: false,
         delimited: false,

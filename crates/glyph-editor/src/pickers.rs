@@ -519,7 +519,8 @@ impl Editor {
             | PickerKind::Grep { .. }
             | PickerKind::Line { .. }
             | PickerKind::Prefixes
-            | PickerKind::Passwords => None,
+            | PickerKind::Passwords
+            | PickerKind::Connections => None,
             PickerKind::ServerMessages => Some((self.server_message_items(), Vec::new())),
         }
     }
@@ -528,15 +529,18 @@ impl Editor {
     /// scroll, marks and preview scroll, its items listed again; places a
     /// language server named are kept as they were. Code actions are not
     /// resumed: their edits are for the text they were asked for; nor are
-    /// remotes, which belong to one push, and passwords, which may be
-    /// gone.
+    /// remotes, which belong to one push, passwords, which may be gone,
+    /// and connections, whose states change.
     pub(crate) fn resume_picker(&mut self) {
         let Some(resume) = self.pickers.last.clone() else {
             self.set_message("nothing to resume");
             return;
         };
         let opened = match &resume.kind {
-            PickerKind::CodeActions | PickerKind::Remotes { .. } | PickerKind::Passwords => {
+            PickerKind::CodeActions
+            | PickerKind::Remotes { .. }
+            | PickerKind::Passwords
+            | PickerKind::Connections => {
                 self.set_message("nothing to resume");
                 return;
             }
@@ -995,7 +999,8 @@ impl Editor {
             | Target::Change { .. }
             | Target::Prefix(_)
             | Target::ServerMessage { .. }
-            | Target::Password(_) => Ok(()),
+            | Target::Password(_)
+            | Target::Connection(_) => Ok(()),
         }
     }
 
@@ -1088,6 +1093,11 @@ impl Editor {
             Target::Password(item) => {
                 self.close_picker();
                 self.ask_to_forget(item);
+                return Ok(());
+            }
+            Target::Connection(name) => {
+                self.close_picker();
+                self.connect(&name);
                 return Ok(());
             }
             Target::Prefix(prefix) => {
@@ -1348,7 +1358,8 @@ impl Editor {
             | Target::Remote(_)
             | Target::Change { .. }
             | Target::Prefix(_)
-            | Target::Password(_) => None,
+            | Target::Password(_)
+            | Target::Connection(_) => None,
         }
     }
 

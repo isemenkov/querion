@@ -98,6 +98,7 @@ fn route(request: &Request) -> Route {
         | Request::CloseWindow { .. }
         | Request::OpenProject { .. }
         | Request::SshHosts { .. }
+        | Request::DatabaseConnect { .. }
         | Request::DatabaseRun { .. }
         | Request::DatabaseMore { .. }
         | Request::DatabaseCancel { .. }
@@ -148,6 +149,9 @@ fn route(request: &Request) -> Route {
         }
         Request::Format { .. } => Route::Refused("formatting is not available over ssh"),
         Request::DatabaseOpen { .. } => Route::Refused("sqlite files are not available over ssh"),
+        Request::DatabaseConfig => {
+            Route::Refused("databases.toml is not editable over ssh; edit it on this machine")
+        }
         Request::LanguageServer { .. }
         | Request::GitRepo { .. }
         | Request::GitForget { .. }
@@ -700,6 +704,10 @@ mod tests {
             Route::Refused("sqlite files are not available over ssh")
         );
         assert_eq!(route(&Request::DatabaseRestart), Route::Here);
+        assert_eq!(
+            route(&Request::DatabaseConfig),
+            Route::Refused("databases.toml is not editable over ssh; edit it on this machine")
+        );
         assert_eq!(route(&Request::GitLogStop { load: 1 }), Route::Idle);
         assert_eq!(
             route(&Request::ProjectHead {

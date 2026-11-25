@@ -21,7 +21,11 @@ RUN apt-get update \
       fonts-noto-core \
       openssh-client \
       openssh-sftp-server \
+      openssl \
+      postgresql-common \
       python3 \
+ && sed -i 's/^#\?create_main_cluster.*/create_main_cluster = false/' /etc/postgresql-common/createcluster.conf \
+ && apt-get install -y --no-install-recommends postgresql \
  && rm -rf /var/lib/apt/lists/*
 
 RUN rustup component add clippy rustfmt rust-analyzer rust-src

@@ -1,0 +1,717 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use serde::Deserialize;
+use toml::Spanned;
+use toml::de::DeTable;
+
+use crate::config::parse_toml;
+use crate::error::{ConfigError, Location, line_of};
+
+/// Characters a connection's name has at most.
+const NAME_MAX: usize = 64;
+const POSTGRES_PORT: u16 = 5432;
+const NO_TLS: &str = "a socket has no TLS";
+
+/// A `[connections.<name>]` of `databases.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Connection {
+    pub name: String,
+    pub place: Place,
+    pub read_only: bool,
+}
+
+/// Where a connection's database is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    Sqlite {
+        /// Absolute, or under the home as `~/…`.
+        path: String,
+    },
+    Server(Server),
+}
+
+impl Place {
+    /// The engine as `engine` names it.
+    #[must_use]
+    pub const fn engine(&self) -> &'static str {
+        match self {
+            Self::Sqlite { .. } => "sqlite",
+            Self::Server(server) => server.engine.name(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Server {
+    pub engine: Engine,
+    /// A name, an address or the directory of a socket.
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// `None` for the server's default, the user's name.
+    pub database: Option<String>,
+    /// `None` for the default of its host.
+    pub tls: Option<TlsMode>,
+    /// Paths, each absolute or under the home as `~/…`.
+    pub ca: Option<String>,
+    pub client: Option<ClientCertificate>,
+    /// Whether passwords are looked for in the keyring and offered to it.
+    pub keyring: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientCertificate {
+    pub cert: String,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Engine {
+    Postgres,
+}
+
+impl Engine {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TlsMode {
+    Off,
+    /// Encrypted when the server can, unchecked.
+    Prefer,
+    /// Encrypted, unchecked.
+    Require,
+    /// Encrypted, the server's certificate and name checked.
+    Verify,
+}
+
+const TLS_MODES: [(&str, TlsMode); 4] = [
+    ("off", TlsMode::Off),
+    ("prefer", TlsMode::Prefer),
+    ("require", TlsMode::Require),
+    ("verify", TlsMode::Verify),
+];
+
+/// The connections of `databases.toml`, in file order.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Databases {
+    connections: Vec<Connection>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    #[serde(default)]
+    connections: BTreeMap<Spanned<String>, Entry>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct Entry {
+    engine: Spanned<String>,
+    path: Option<Spanned<String>>,
+    host: Option<Spanned<String>>,
+    port: Option<Spanned<i64>>,
+    user: Option<Spanned<String>>,
+    database: Option<Spanned<String>>,
+    tls: Option<Spanned<String>>,
+    ca: Option<Spanned<String>>,
+    client_cert: Option<Spanned<String>>,
+    client_key: Option<Spanned<String>>,
+    keyring: Option<Spanned<bool>>,
+    #[serde(default)]
+    read_only: bool,
+}
+
+/// The entry of one connection being checked.
+struct Check<'a> {
+    name: &'a str,
+    /// Where the connection's name is.
+    at: usize,
+    locate: &'a dyn Fn(usize) -> Location,
+    errors: Vec<ConfigError>,
+}
+
+impl Check<'_> {
+    fn error(&mut self, offset: usize, message: &str) {
+        let at = (self.locate)(offset);
+        let message = format!("connections.{}{message}", self.name);
+        self.errors.push(ConfigError::at(&at, message));
+    }
+
+    fn key_error(&mut self, key: &str, offset: usize, message: &str) {
+        self.error(offset, &format!(".{key}: {message}"));
+    }
+
+    fn not_for<T>(&mut self, key: &str, value: Option<&Spanned<T>>, engine: &str) {
+        if let Some(value) = value {
+            self.key_error(
+                key,
+                value.span().start,
+                &format!("not for engine {engine:?}"),
+            );
+        }
+    }
+
+    /// Whether a key that has to be there is.
+    fn needs(&mut self, key: &str, value: Option<&Spanned<String>>) {
+        if value.is_none() {
+            self.error(self.at, &format!(": {key} is missing"));
+        }
+    }
+
+    fn text(&mut self, key: &str, value: Option<Spanned<String>>) -> Option<String> {
+        let value = value?;
+        let at = value.span().start;
+        let value = value.into_inner();
+        if value.is_empty() {
+            self.key_error(key, at, "empty");
+            None
+        } else if value.chars().any(char::is_control) {
+            self.key_error(key, at, "has a control character");
+            None
+        } else {
+            Some(value)
+        }
+    }
+
+    fn file(&mut self, key: &str, value: Option<Spanned<String>>) -> Option<String> {
+        let at = value.as_ref()?.span().start;
+        let value = self.text(key, value)?;
+        if value.starts_with('/') || value.starts_with("~/") {
+            return Some(value);
+        }
+        self.key_error(key, at, "not a path from / or ~/");
+        None
+    }
+
+    fn place(&mut self, entry: Entry) -> Option<Place> {
+        let engine_at = entry.engine.span().start;
+        match entry.engine.get_ref().as_str() {
+            "sqlite" => Some(self.sqlite(entry)),
+            "postgres" => Some(Place::Server(self.server(
+                entry,
+                Engine::Postgres,
+                POSTGRES_PORT,
+            ))),
+            other => {
+                let message = format!("{other:?} is not an engine, use postgres or sqlite");
+                self.key_error("engine", engine_at, &message);
+                None
+            }
+        }
+    }
+
+    fn sqlite(&mut self, entry: Entry) -> Place {
+        const ENGINE: &str = "sqlite";
+        for (key, value) in [
+            ("host", &entry.host),
+            ("user", &entry.user),
+            ("database", &entry.database),
+            ("tls", &entry.tls),
+            ("ca", &entry.ca),
+            ("client-cert", &entry.client_cert),
+            ("client-key", &entry.client_key),
+        ] {
+            self.not_for(key, value.as_ref(), ENGINE);
+        }
+        self.not_for("port", entry.port.as_ref(), ENGINE);
+        self.not_for("keyring", entry.keyring.as_ref(), ENGINE);
+        self.needs("path", entry.path.as_ref());
+        Place::Sqlite {
+            path: self.file("path", entry.path).unwrap_or_default(),
+        }
+    }
+
+    fn server(&mut self, entry: Entry, engine: Engine, default_port: u16) -> Server {
+        self.not_for("path", entry.path.as_ref(), engine.name());
+        self.needs("host", entry.host.as_ref());
+        self.needs("user", entry.user.as_ref());
+        let host = self.text("host", entry.host).unwrap_or_default();
+        let port = entry.port.map_or(default_port, |port| {
+            let number = u16::try_from(*port.get_ref()).unwrap_or(0);
+            if number == 0 {
+                let message = format!("{} is not a port", port.get_ref());
+                self.key_error("port", port.span().start, &message);
+            }
+            number
+        });
+        let user = self.text("user", entry.user).unwrap_or_default();
+        let database = self.text("database", entry.database);
+        let tls = entry.tls.and_then(|tls| {
+            let mode = TLS_MODES
+                .iter()
+                .find(|(name, _)| name == tls.get_ref())
+                .map(|(_, mode)| *mode);
+            let at = tls.span().start;
+            match mode {
+                None => {
+                    let message = format!(
+                        "{:?} is not a mode, use off, prefer, require or verify",
+                        tls.get_ref()
+                    );
+                    self.key_error("tls", at, &message);
+                }
+                Some(TlsMode::Require | TlsMode::Verify) if host.starts_with('/') => {
+                    self.key_error("tls", at, NO_TLS);
+                }
+                Some(_) => {}
+            }
+            mode
+        });
+        if host.starts_with('/') {
+            for (key, value) in [("ca", &entry.ca), ("client-cert", &entry.client_cert)] {
+                if let Some(value) = value {
+                    self.key_error(key, value.span().start, NO_TLS);
+                }
+            }
+        }
+        if let Some(ca) = &entry.ca
+            && tls.is_some_and(|tls| tls != TlsMode::Verify)
+        {
+            let message = "used with tls = \"verify\" only";
+            self.key_error("ca", ca.span().start, message);
+        }
+        let ca = self.file("ca", entry.ca);
+        for (key, value, other) in [
+            ("client-cert", &entry.client_cert, &entry.client_key),
+            ("client-key", &entry.client_key, &entry.client_cert),
+        ] {
+            let Some(value) = value else {
+                continue;
+            };
+            let at = value.span().start;
+            if other.is_none() {
+                let message = match key {
+                    "client-cert" => "client-key is missing",
+                    _ => "client-cert is missing",
+                };
+                self.key_error(key, at, message);
+            }
+            if tls == Some(TlsMode::Off) {
+                self.key_error(key, at, "not used with tls = \"off\"");
+            }
+        }
+        let cert = self.file("client-cert", entry.client_cert);
+        let key = self.file("client-key", entry.client_key);
+        Server {
+            engine,
+            host,
+            port,
+            user,
+            database,
+            tls,
+            ca,
+            client: cert
+                .zip(key)
+                .map(|(cert, key)| ClientCertificate { cert, key }),
+            keyring: entry.keyring.is_some_and(Spanned::into_inner),
+        }
+    }
+}
+
+fn is_name(name: &str) -> bool {
+    (1..=NAME_MAX).contains(&name.len())
+        && !name.starts_with(['.', '-'])
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+}
+
+/// Where a connection has a `password` key, with the connection's name.
+fn passwords(source: &str) -> Vec<(String, usize)> {
+    let Ok(root) = DeTable::parse(source) else {
+        return Vec::new();
+    };
+    let Some(connections) = root
+        .get_ref()
+        .get("connections")
+        .and_then(|value| value.get_ref().as_table())
+    else {
+        return Vec::new();
+    };
+    let mut found: Vec<(String, usize)> = connections
+        .iter()
+        .filter_map(|(name, entry)| {
+            let (key, _) = entry.get_ref().as_table()?.get_key_value("password")?;
+            Some((name.get_ref().to_string(), key.span().start))
+        })
+        .collect();
+    found.sort_by_key(|(_, at)| *at);
+    found
+}
+
+impl Databases {
+    /// `file` only labels the errors.
+    ///
+    /// # Errors
+    ///
+    /// A syntax error, unknown key or value of a wrong type alone, or
+    /// every `password` key, otherwise every bad name and value. The file
+    /// is rejected whole.
+    pub fn parse(source: &str, file: &Path) -> Result<Self, Vec<ConfigError>> {
+        let labelled: Arc<Path> = Arc::from(file);
+        let locate = |offset: usize| Location {
+            file: Arc::clone(&labelled),
+            line: line_of(source, offset),
+        };
+        let passwords = passwords(source);
+        if !passwords.is_empty() {
+            return Err(passwords
+                .into_iter()
+                .map(|(name, at)| {
+                    ConfigError::at(
+                        &locate(at),
+                        format!(
+                            "connections.{name}: passwords are not kept in config; use ~/.pgpass, the keyring or the prompt"
+                        ),
+                    )
+                })
+                .collect());
+        }
+        let parsed: File = parse_toml(source, file).map_err(|error| vec![error])?;
+        let mut entries: Vec<(Spanned<String>, Entry)> = parsed.connections.into_iter().collect();
+        entries.sort_by_key(|(name, _)| name.span().start);
+        let mut errors = Vec::new();
+        let mut connections = Vec::new();
+        for (name, entry) in entries {
+            let at = name.span().start;
+            let name = name.into_inner();
+            if !is_name(&name) {
+                errors.push(ConfigError::at(
+                    &locate(at),
+                    format!(
+                        "connections.{name:?}: a name has 1 to {NAME_MAX} of A-Z, a-z, 0-9, _, . and -, and does not start with . or -"
+                    ),
+                ));
+                continue;
+            }
+            let mut check = Check {
+                name: &name,
+                at,
+                locate: &locate,
+                errors: Vec::new(),
+            };
+            let read_only = entry.read_only;
+            let place = check.place(entry);
+            errors.append(&mut check.errors);
+            if let Some(place) = place {
+                connections.push(Connection {
+                    name,
+                    place,
+                    read_only,
+                });
+            }
+        }
+        if errors.is_empty() {
+            Ok(Self { connections })
+        } else {
+            Err(errors)
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Connection> {
+        self.connections.iter()
+    }
+
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&Connection> {
+        self.iter().find(|connection| connection.name == name)
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.connections.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FILE: &str = "/c/glyph/databases.toml";
+
+    fn parse(source: &str) -> Databases {
+        Databases::parse(source, Path::new(FILE)).unwrap_or_else(|errors| panic!("{errors:?}"))
+    }
+
+    fn errors(source: &str) -> Vec<String> {
+        match Databases::parse(source, Path::new(FILE)) {
+            Ok(parsed) => panic!("{parsed:?}"),
+            Err(errors) => errors
+                .iter()
+                .map(|error| {
+                    let text = error.to_string();
+                    text.strip_prefix(FILE).map(str::to_owned).unwrap_or(text)
+                })
+                .collect(),
+        }
+    }
+
+    fn postgres(rest: &str) -> String {
+        format!("[connections.a]\nengine = \"postgres\"\nhost = \"db\"\nuser = \"me\"\n{rest}\n")
+    }
+
+    #[test]
+    fn every_key_is_read() {
+        let databases = parse(
+            "[connections.shop]\n\
+             engine = \"postgres\"\n\
+             host = \"db.example.com\"\n\
+             port = 5433\n\
+             user = \"shop\"\n\
+             database = \"shop_db\"\n\
+             tls = \"verify\"\n\
+             ca = \"~/certs/ca.pem\"\n\
+             client-cert = \"~/certs/me.pem\"\n\
+             client-key = \"/certs/me.key\"\n\
+             read-only = true\n\
+             keyring = true\n\
+             [connections.file]\n\
+             engine = \"sqlite\"\n\
+             path = \"~/a.db\"\n",
+        );
+        let got: Vec<&Connection> = databases.iter().collect();
+        assert_eq!(
+            got,
+            [
+                &Connection {
+                    name: "shop".to_owned(),
+                    place: Place::Server(Server {
+                        engine: Engine::Postgres,
+                        host: "db.example.com".to_owned(),
+                        port: 5433,
+                        user: "shop".to_owned(),
+                        database: Some("shop_db".to_owned()),
+                        tls: Some(TlsMode::Verify),
+                        ca: Some("~/certs/ca.pem".to_owned()),
+                        client: Some(ClientCertificate {
+                            cert: "~/certs/me.pem".to_owned(),
+                            key: "/certs/me.key".to_owned(),
+                        }),
+                        keyring: true,
+                    }),
+                    read_only: true,
+                },
+                &Connection {
+                    name: "file".to_owned(),
+                    place: Place::Sqlite {
+                        path: "~/a.db".to_owned(),
+                    },
+                    read_only: false,
+                },
+            ]
+        );
+        assert_eq!(
+            databases.get("shop").map(|c| c.place.engine()),
+            Some("postgres")
+        );
+        assert_eq!(
+            databases.get("file").map(|c| c.place.engine()),
+            Some("sqlite")
+        );
+        assert_eq!(databases.get("other"), None);
+        assert!(!databases.is_empty());
+    }
+
+    #[test]
+    fn the_rest_has_defaults() {
+        let databases = parse(&postgres(""));
+        let Some(Place::Server(server)) = databases.get("a").map(|c| &c.place) else {
+            panic!("no server");
+        };
+        assert_eq!(
+            *server,
+            Server {
+                engine: Engine::Postgres,
+                host: "db".to_owned(),
+                port: 5432,
+                user: "me".to_owned(),
+                database: None,
+                tls: None,
+                ca: None,
+                client: None,
+                keyring: false,
+            }
+        );
+        assert!(parse("").is_empty());
+        assert!(parse("# nothing\n[connections]\n").is_empty());
+    }
+
+    #[test]
+    fn every_tls_mode_has_its_name() {
+        for (name, mode) in TLS_MODES {
+            let databases = parse(&postgres(&format!("tls = {name:?}")));
+            let Some(Place::Server(server)) = databases.get("a").map(|c| &c.place) else {
+                panic!("no server");
+            };
+            assert_eq!(server.tls, Some(mode), "{name}");
+        }
+        assert_eq!(
+            errors(&postgres("tls = \"verify-full\"")),
+            [
+                ":5: connections.a.tls: \"verify-full\" is not a mode, use off, prefer, require or verify"
+            ]
+        );
+    }
+
+    #[test]
+    fn names_are_file_names() {
+        let long = "a".repeat(64);
+        for name in ["a", "A_1.b-c", "1", "_", long.as_str()] {
+            let source = format!("[connections.\"{name}\"]\nengine = \"sqlite\"\npath = \"/a\"\n");
+            assert!(parse(&source).get(name).is_some(), "{name}");
+        }
+        let longer = "a".repeat(65);
+        for name in [
+            "",
+            "../x",
+            "a/b",
+            ".a",
+            "-a",
+            "a b",
+            "ä",
+            "a\\u0000",
+            longer.as_str(),
+        ] {
+            let source = format!("[connections.\"{name}\"]\nengine = \"sqlite\"\npath = \"/a\"\n");
+            let got = errors(&source);
+            assert_eq!(got.len(), 1, "{name}");
+            assert!(got[0].starts_with(":1: connections."), "{}", got[0]);
+            assert!(got[0].contains("a name has 1 to 64 of"), "{}", got[0]);
+        }
+    }
+
+    #[test]
+    fn a_password_is_refused_and_not_shown() {
+        for value in ["\"hunter2\"", "5", "{ a = \"hunter2\" }"] {
+            let got = errors(&postgres(&format!("password = {value}")));
+            assert_eq!(
+                got,
+                [
+                    ":5: connections.a: passwords are not kept in config; use ~/.pgpass, the keyring or the prompt"
+                ]
+            );
+        }
+        let two = "[connections.b]\npassword = 1\n[connections.a]\npassword = 2\n";
+        let got = errors(two);
+        assert_eq!(got.len(), 2);
+        assert!(got[0].starts_with(":2: connections.b: "), "{}", got[0]);
+        assert!(got[1].starts_with(":4: connections.a: "), "{}", got[1]);
+    }
+
+    #[test]
+    fn unknown_keys_are_errors() {
+        let got = errors(&postgres("hots = \"x\""));
+        assert_eq!(got.len(), 1);
+        assert!(
+            got[0].starts_with(":5: connections.a: unknown field `hots`, expected one of"),
+            "{}",
+            got[0]
+        );
+        assert!(!got[0].contains("password"), "{}", got[0]);
+        let got = errors("[connection.a]\nengine = \"sqlite\"\n");
+        assert!(got[0].starts_with(":1: unknown field `connection`"));
+    }
+
+    #[test]
+    fn every_bad_value_is_named() {
+        assert_eq!(
+            errors(
+                "[connections.a]\n\
+                 engine = \"oracle\"\n\
+                 [connections.b]\n\
+                 engine = \"postgres\"\n\
+                 host = \"\"\n\
+                 port = 70000\n\
+                 user = \"a\\nb\"\n\
+                 [connections.c]\n\
+                 engine = \"postgres\"\n\
+                 port = 0\n\
+                 path = \"/x\"\n"
+            ),
+            [
+                ":2: connections.a.engine: \"oracle\" is not an engine, use postgres or sqlite",
+                ":5: connections.b.host: empty",
+                ":6: connections.b.port: 70000 is not a port",
+                ":7: connections.b.user: has a control character",
+                ":11: connections.c.path: not for engine \"postgres\"",
+                ":8: connections.c: host is missing",
+                ":8: connections.c: user is missing",
+                ":10: connections.c.port: 0 is not a port",
+            ]
+        );
+        let got = errors("[connections.a]\nhost = \"x\"\n");
+        assert!(got[0].contains("missing field `engine`"), "{}", got[0]);
+        let got = errors(&postgres("port = -1"));
+        assert_eq!(got, [":5: connections.a.port: -1 is not a port"]);
+    }
+
+    #[test]
+    fn sqlite_takes_a_path_alone() {
+        assert_eq!(
+            errors(
+                "[connections.a]\nengine = \"sqlite\"\nhost = \"x\"\nport = 1\nkeyring = false\n"
+            ),
+            [
+                ":3: connections.a.host: not for engine \"sqlite\"",
+                ":4: connections.a.port: not for engine \"sqlite\"",
+                ":5: connections.a.keyring: not for engine \"sqlite\"",
+                ":1: connections.a: path is missing",
+            ]
+        );
+        assert_eq!(
+            errors("[connections.a]\nengine = \"sqlite\"\npath = \"a.db\"\n"),
+            [":3: connections.a.path: not a path from / or ~/"]
+        );
+    }
+
+    #[test]
+    fn tls_files_fit_the_mode() {
+        assert_eq!(
+            errors(&postgres("tls = \"require\"\nca = \"/ca\"")),
+            [":6: connections.a.ca: used with tls = \"verify\" only"]
+        );
+        assert_eq!(
+            errors(&postgres("client-cert = \"/c\"")),
+            [":5: connections.a.client-cert: client-key is missing"]
+        );
+        assert_eq!(
+            errors(&postgres("client-key = \"/c\"")),
+            [":5: connections.a.client-key: client-cert is missing"]
+        );
+        assert_eq!(
+            errors(&postgres(
+                "tls = \"off\"\nclient-cert = \"/c\"\nclient-key = \"/k\""
+            )),
+            [
+                ":6: connections.a.client-cert: not used with tls = \"off\"",
+                ":7: connections.a.client-key: not used with tls = \"off\"",
+            ]
+        );
+        assert_eq!(
+            errors(
+                "[connections.a]\nengine = \"postgres\"\nhost = \"/run\"\nuser = \"me\"\ntls = \"verify\"\n"
+            ),
+            [":5: connections.a.tls: a socket has no TLS"]
+        );
+        assert_eq!(
+            errors(
+                "[connections.a]\nengine = \"postgres\"\nhost = \"/run\"\nuser = \"me\"\nca = \"/ca\"\n"
+            ),
+            [":5: connections.a.ca: a socket has no TLS"]
+        );
+        for fine in ["tls = \"off\"", "tls = \"prefer\"", ""] {
+            parse(&format!(
+                "[connections.a]\nengine = \"postgres\"\nhost = \"/run\"\nuser = \"me\"\n{fine}\n"
+            ));
+        }
+        parse(&postgres("ca = \"~/ca\""));
+    }
+}

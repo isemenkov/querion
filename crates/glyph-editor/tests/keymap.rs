@@ -49,7 +49,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         })
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 440);
+    assert_eq!(keymap.len(), 444);
 }
 
 #[test]
@@ -97,6 +97,8 @@ fn databases_have_default_keys() {
     let keymap = builtin();
     for (k, command) in [
         ("space q f", "database_open"),
+        ("space q c", "database_connect"),
+        ("space q ,", "database_config"),
         ("space q i", "database_statement"),
         ("space q n", "database_more"),
         ("space q x", "database_cancel"),
@@ -395,7 +397,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(259));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(261));
 }
 
 #[test]

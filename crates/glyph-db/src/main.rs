@@ -3,9 +3,12 @@
 //! `glyph_db_protocol` over stdin and stdout and ends with its stdin. It
 //! installs no logger, as drivers log statements.
 
+mod answers;
+mod postgres;
 mod secret;
 mod session;
 mod sqlite;
+mod tls;
 
 use std::io::{self, Read, Write};
 use std::panic::{self, Location};
@@ -44,7 +47,7 @@ fn main() {
         process::exit(1);
     }
     let out = Out::new(frames);
-    let sessions = Sessions::new(out.clone(), Keyring::new(Desktop), sqlite::serve);
+    let sessions = Sessions::new(out.clone(), Keyring::new(Desktop), serve);
     let code = match read(&mut io::stdin().lock(), &out, sessions) {
         Ok(()) => 0,
         Err(message) => {
@@ -54,6 +57,13 @@ fn main() {
     };
     // A session may be busy in a driver; it is not waited for.
     process::exit(code);
+}
+
+fn serve(target: &Target, mailbox: &Mailbox) {
+    match target {
+        Target::Sqlite { path } => sqlite::serve(path, mailbox),
+        Target::Postgres(server) => postgres::serve(server, mailbox),
+    }
 }
 
 /// A panic says its place only: its message may quote a statement, a

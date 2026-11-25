@@ -2,23 +2,23 @@
 
 use std::fs;
 use std::path::{self, Path};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use glyph_db_protocol::{
-    Cell, Class, Column, Error, FromHelper, Of, Origin, PAGE_ROWS, PAGE_WEIGHT, RunId, Sql, Target,
-    fit_row, row_weight,
+    Cell, Class, Column, Error, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT, RunId, Sql, fit_row,
+    row_weight,
 };
 use rusqlite::config::DbConfig;
 use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, ErrorCode, OpenFlags, Row, Rows, Statement};
 
-use crate::session::{Idle, Mail, Mailbox, idle_deadline};
+use crate::answers::{After, Answers, Ended, Wait};
+use crate::session::{Mail, Mailbox};
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub(crate) fn serve(target: &Target, mailbox: &Mailbox) {
-    let Target::Sqlite { path } = target;
+pub(crate) fn serve(path: &Path, mailbox: &Mailbox) {
     let (connection, text) = match open(path) {
         Ok(opened) => opened,
         Err(error) => return mailbox.not_opened(error),
@@ -47,17 +47,6 @@ pub(crate) fn serve(target: &Target, mailbox: &Mailbox) {
         };
     }
 }
-
-/// What a session does after a run.
-enum After {
-    Next,
-    Take(Mail),
-    Close,
-}
-
-/// The message that ends a run, none when its session closes, and what
-/// is next.
-type Ended = (Option<FromHelper>, After);
 
 /// The file's connection, and a database in memory whose casts give a
 /// float the text SQLite gives it.
@@ -91,11 +80,7 @@ fn execute(
     run: RunId,
     sql: &Sql,
 ) -> Ended {
-    let mut answers = Answers {
-        mailbox,
-        run,
-        spent: Duration::ZERO,
-    };
+    let mut answers = Answers::new(mailbox, run);
     let prepared = answers.timed(|| prepare(connection, &sql.0));
     let mut statement = match prepared {
         Some(Ok(statement)) => statement,
@@ -116,7 +101,7 @@ fn execute(
     let first = answers.timed(|| pages.page());
     let mut page = match first {
         Some(Ok(page)) => page,
-        Some(Err(err)) => return answers.failed_by(&err, &sql.0),
+        Some(Err(err)) => return failed_by(&answers, &err, &sql.0),
         None => return answers.cancelled(),
     };
     if width == 0 {
@@ -141,89 +126,17 @@ fn execute(
         }
         page = match answers.timed(|| pages.page()) {
             Some(Ok(page)) => page,
-            Some(Err(err)) => return answers.failed_by(&err, &sql.0),
+            Some(Err(err)) => return failed_by(&answers, &err, &sql.0),
             None => return answers.cancelled(),
         };
     }
 }
 
-enum Wait {
-    More,
-    Ended(Ended),
-}
-
-/// The answers of one run.
-struct Answers<'a> {
-    mailbox: &'a Mailbox,
-    run: RunId,
-    spent: Duration,
-}
-
-impl Answers<'_> {
-    /// `None` when the run was cancelled before.
-    fn timed<R>(&mut self, work: impl FnOnce() -> R) -> Option<R> {
-        let started = Instant::now();
-        let result = self.mailbox.canceller().busy(self.run, work);
-        self.spent += started.elapsed();
-        result
+fn failed_by(answers: &Answers<'_>, err: &rusqlite::Error, sql: &str) -> Ended {
+    if is_interrupt(err) {
+        return answers.cancelled();
     }
-
-    /// Waits until the next page is asked for or the result is closed.
-    fn wait(&self) -> Wait {
-        let until = idle_deadline();
-        let ended = loop {
-            match self.mailbox.next_until(until) {
-                Ok(Some(Mail::More(run))) if run == self.run => return Wait::More,
-                Ok(Some(Mail::Cancel(run))) if run == self.run => break self.cancelled(),
-                Ok(Some(Mail::CloseRun(run))) if run == self.run => {
-                    break self.closed("the result was closed", After::Next);
-                }
-                Ok(Some(mail @ Mail::Execute { .. })) => {
-                    let reason = "the result was closed by a later statement";
-                    break self.closed(reason, After::Take(mail));
-                }
-                Ok(Some(_)) => {}
-                Ok(None) => break (None, After::Close),
-                Err(Idle) => {
-                    break self.closed("the result was closed after 5 minutes", After::Next);
-                }
-            }
-        };
-        Wait::Ended(ended)
-    }
-
-    fn closed(&self, reason: &str, after: After) -> Ended {
-        let message = FromHelper::RunClosed {
-            run: self.run,
-            reason: reason.to_owned(),
-        };
-        (Some(message), after)
-    }
-
-    const fn cancelled(&self) -> Ended {
-        (Some(FromHelper::Cancelled { run: self.run }), After::Next)
-    }
-
-    const fn failed(&self, error: Error) -> Ended {
-        let of = Of::Run(self.run);
-        (Some(FromHelper::Failed { of, error }), After::Next)
-    }
-
-    fn failed_by(&self, err: &rusqlite::Error, sql: &str) -> Ended {
-        if is_interrupt(err) {
-            return self.cancelled();
-        }
-        self.failed(error_of(err, sql))
-    }
-
-    fn done(&self, affected: Option<u64>) -> Ended {
-        let message = FromHelper::Done {
-            run: self.run,
-            affected,
-            elapsed_us: u64::try_from(self.spent.as_micros()).unwrap_or(u64::MAX),
-        };
-        (Some(message), After::Next)
-    }
+    answers.failed(error_of(err, sql))
 }
 
 /// One page of rows.

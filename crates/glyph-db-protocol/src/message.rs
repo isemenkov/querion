@@ -80,7 +80,51 @@ pub enum Target {
         #[serde(with = "path_bytes")]
         path: PathBuf,
     },
+    Postgres(Server),
 }
+
+/// A server and how to connect to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Server {
+    /// The connection's name.
+    pub name: String,
+    /// A name, an address or the directory of a socket.
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// `None` for the server's default.
+    pub database: Option<String>,
+    /// `None` for the default of its host.
+    pub tls: Option<TlsMode>,
+    /// The certificates to check the server's by, instead of the
+    /// system's.
+    pub ca: Option<FilePath>,
+    pub client: Option<ClientCertificate>,
+    /// Whether the keyring is looked in and offered.
+    pub keyring: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TlsMode {
+    Off,
+    /// Encrypted when the server can, unchecked.
+    Prefer,
+    /// Encrypted, unchecked.
+    Require,
+    /// Encrypted, the server's certificate and name checked.
+    Verify,
+}
+
+/// The files of a client's certificate and its key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientCertificate {
+    pub cert: FilePath,
+    pub key: FilePath,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct FilePath(#[serde(with = "path_bytes")] pub PathBuf);
 
 /// Paths as bytes, since JSON has no form for one that is not UTF-8.
 mod path_bytes {
@@ -173,7 +217,8 @@ pub enum FromHelper {
     Hello {
         version: String,
     },
-    /// `server` names the engine and its version.
+    /// `server` names the engine and its version. Sent again when a lost
+    /// session connected anew.
     Opened {
         session: SessionId,
         server: String,
@@ -217,6 +262,16 @@ pub enum FromHelper {
     SessionClosed {
         session: SessionId,
         reason: String,
+    },
+    /// The session lost its server or could not connect to it anew; its
+    /// next statement connects once.
+    Lost {
+        session: SessionId,
+        reason: String,
+    },
+    /// A lost session connects anew; `Opened` or `Lost` follows.
+    Connecting {
+        session: SessionId,
     },
     /// The session opens once this password is answered.
     Secret {

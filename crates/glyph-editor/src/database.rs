@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use glyph_config::{Connection, Databases, Place};
 use glyph_core::Rope;
 use glyph_db_protocol::{Cell, Column, Error, FromHelper, KeyringItem, Of, RunId, SessionId, Sql};
 
@@ -27,11 +28,23 @@ const NOT_OPEN: &str = "no database is open; database_open opens one";
 /// Bytes of a binary value its cell shows.
 const SHOWN_BYTES: usize = 16;
 
-pub(crate) const BUILTIN: [Command; 7] = [
+pub(crate) const BUILTIN: [Command; 9] = [
     Command {
         name: "database_open",
         doc: "Open a SQLite file, read-only.",
         run: database_open,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "database_connect",
+        doc: "Pick a connection of databases.toml to open.",
+        run: database_connect,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "database_config",
+        doc: "Open databases.toml, made with a commented example when missing.",
+        run: database_config,
         scope: Scope::Global,
     },
     Command {
@@ -72,12 +85,27 @@ pub(crate) const BUILTIN: [Command; 7] = [
     },
 ];
 
+/// How a session is linked to its database; a closed one is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Link {
+    /// Opening, or `again` after it was lost.
+    Connecting {
+        again: bool,
+    },
+    Up,
+    /// Its next statement connects once.
+    Lost,
+}
+
 /// A connection to a database.
 #[derive(Debug, Clone)]
 struct Session {
     id: SessionId,
     name: String,
     window: WindowId,
+    /// The connection of `databases.toml` it was opened from.
+    connection: Option<String>,
+    link: Link,
 }
 
 /// Where a run's result is.
@@ -128,7 +156,9 @@ struct Listing {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct DatabaseState {
-    /// In the order they were opened.
+    /// The connections of `databases.toml`.
+    connections: Databases,
+    /// In the order they were opened or picked.
     sessions: Vec<Session>,
     runs: BTreeMap<RunId, Run>,
     next_session: u64,
@@ -144,6 +174,35 @@ pub(crate) struct DatabaseState {
 impl DatabaseState {
     fn session(&self, id: SessionId) -> Option<&Session> {
         self.sessions.iter().find(|session| session.id == id)
+    }
+
+    fn session_mut(&mut self, id: SessionId) -> Option<&mut Session> {
+        self.sessions.iter_mut().find(|session| session.id == id)
+    }
+
+    /// The open session of the connection named `name`.
+    fn of_connection(&self, name: &str) -> Option<&Session> {
+        self.sessions
+            .iter()
+            .find(|session| session.connection.as_deref() == Some(name))
+    }
+
+    fn add_session(
+        &mut self,
+        name: String,
+        window: WindowId,
+        connection: Option<String>,
+    ) -> SessionId {
+        self.next_session += 1;
+        let id = SessionId(self.next_session);
+        self.sessions.push(Session {
+            id,
+            name,
+            window,
+            connection,
+            link: Link::Connecting { again: false },
+        });
+        id
     }
 
     fn run_of(&self, document: DocumentId) -> Option<RunId> {
@@ -176,6 +235,28 @@ impl DatabaseState {
     fn end_all(&mut self, reason: &str) -> Vec<Session> {
         self.close_runs(|_| true, reason);
         std::mem::take(&mut self.sessions)
+    }
+}
+
+const fn link_name(link: Link) -> &'static str {
+    match link {
+        Link::Connecting { .. } => "connecting",
+        Link::Up => "open",
+        Link::Lost => "disconnected",
+    }
+}
+
+/// `user@host:port/database`, or the file.
+fn place_of(connection: &Connection) -> String {
+    match &connection.place {
+        Place::Sqlite { path } => path.clone(),
+        Place::Server(server) => {
+            let mut place = format!("{}@{}:{}", server.user, server.host, server.port);
+            if let Some(database) = &server.database {
+                write!(place, "/{database}").ok();
+            }
+            place
+        }
     }
 }
 
@@ -304,14 +385,97 @@ impl Editor {
             || typed.to_owned(),
             |name| name.to_string_lossy().into_owned(),
         );
-        self.database.next_session += 1;
-        let session = SessionId(self.database.next_session);
-        self.database.sessions.push(Session {
-            id: session,
-            name,
-            window: self.window.id,
-        });
+        let session = self.database.add_session(name, self.window.id, None);
         self.requests.push(Request::DatabaseOpen { session, path });
+    }
+
+    /// The connections of `databases.toml`.
+    #[must_use]
+    pub const fn databases(&self) -> &Databases {
+        &self.database.connections
+    }
+
+    /// Sessions open keep the connection they were opened with.
+    pub fn set_databases(&mut self, databases: Databases) {
+        self.database.connections = databases;
+    }
+
+    /// `database_connect`: the picker of the connections.
+    fn connect_picker(&mut self) {
+        if self.database.connections.is_empty() {
+            self.set_message("databases.toml has no connections; database_config opens it");
+            return;
+        }
+        let rows: picker::Items = self
+            .database
+            .connections
+            .iter()
+            .map(|connection| {
+                let state = self
+                    .database
+                    .of_connection(&connection.name)
+                    .map_or("", |session| link_name(session.link));
+                Item::new(
+                    [
+                        picker::Cell::matched(connection.name.clone()),
+                        picker::Cell::new(connection.place.engine(), CellStyle::Dim, true),
+                        picker::Cell::new(one_line(&place_of(connection)), CellStyle::Dim, true),
+                        picker::Cell::new(state, CellStyle::Dim, false),
+                    ],
+                    Target::Connection(connection.name.clone()),
+                )
+            })
+            .collect();
+        self.open_picker(PickerKind::Connections, rows, false);
+    }
+
+    /// A connection chosen in the picker: opened, or made the one
+    /// statements run in when it is open.
+    pub(crate) fn connect(&mut self, name: &str) {
+        if let Some(at) = self
+            .database
+            .sessions
+            .iter()
+            .position(|session| session.connection.as_deref() == Some(name))
+        {
+            let session = self.database.sessions.remove(at);
+            let message = match session.link {
+                Link::Lost => format!("{name} is disconnected; its next statement connects"),
+                _ => format!("statements run in {name}"),
+            };
+            self.database.sessions.push(session);
+            self.set_message(message);
+            return;
+        }
+        let Some(connection) = self.database.connections.get(name).cloned() else {
+            self.set_message(format!("databases.toml has no connection {name}"));
+            return;
+        };
+        let session =
+            self.database
+                .add_session(name.to_owned(), self.window.id, Some(name.to_owned()));
+        self.requests.push(Request::DatabaseConnect {
+            session,
+            connection,
+        });
+    }
+
+    /// The segment the status line shows for the session of the result
+    /// `document`, and how it is linked.
+    #[must_use]
+    pub fn database_status(&self, document: DocumentId) -> Option<(String, Link)> {
+        let id = self.database.run_of(document)?;
+        let session = self
+            .database
+            .session(self.database.runs.get(&id)?.session)?;
+        let name = &session.name;
+        let text = match session.link {
+            // Every session is read-only until writing transactions land.
+            Link::Up => format!("{name} RO"),
+            Link::Connecting { .. } => format!("connecting to {name}…"),
+            Link::Lost => format!("{name} disconnected"),
+        };
+        Some((text, session.link))
     }
 
     /// `database_statement`: asks for the statement.
@@ -496,9 +660,22 @@ impl Editor {
         match message {
             FromHelper::Hello { .. } => {}
             FromHelper::Opened { session, server } => {
-                if let Some(open) = self.database.session(session) {
-                    let text = format!("opened {}, {}", open.name, one_line(&server));
-                    self.say_in(open.window, text);
+                let text = |name: &str, link| match link {
+                    Link::Connecting { again: true } => format!("connected again to {name}"),
+                    _ => format!("opened {name}, {}", one_line(&server)),
+                };
+                self.link_to(session, Link::Up, text);
+            }
+            FromHelper::Lost { session, reason } => {
+                let text = |name: &str, _| {
+                    let reason = one_line(&reason);
+                    format!("{name} disconnected: {reason}; the next statement connects again")
+                };
+                self.link_to(session, Link::Lost, text);
+            }
+            FromHelper::Connecting { session } => {
+                if let Some(open) = self.database.session_mut(session) {
+                    open.link = Link::Connecting { again: true };
                 }
             }
             FromHelper::Notice { session, text } => {
@@ -570,6 +747,17 @@ impl Editor {
                 self.database.passwords_for = None;
                 self.set_message(error_text(&error));
             }
+        }
+    }
+
+    /// The session is now `link`; `text` of its name and former link is
+    /// said in its window.
+    fn link_to(&mut self, id: SessionId, link: Link, text: impl FnOnce(&str, Link) -> String) {
+        if let Some(session) = self.database.session_mut(id) {
+            let text = text(&session.name, session.link);
+            session.link = link;
+            let window = session.window;
+            self.say_in(window, text);
         }
     }
 
@@ -813,6 +1001,18 @@ fn typed_dir(dir: &str, working_dir: &Path, home: Option<&Path>) -> Option<PathB
 #[allow(clippy::unnecessary_wraps)]
 fn database_open(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().database_open_prompt();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_connect(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().connect_picker();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_config(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.request(Request::DatabaseConfig);
     Ok(())
 }
 

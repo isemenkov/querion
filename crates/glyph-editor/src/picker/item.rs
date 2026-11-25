@@ -323,6 +323,8 @@ pub enum Target {
     Remote(String),
     /// A password in the keyring.
     Password(glyph_db_protocol::KeyringItem),
+    /// A connection of `databases.toml`, by name.
+    Connection(String),
     /// A row of the git status picker: a file of `group`, or with `dir`
     /// a folder or, at the root, the group's header; `path` absolute.
     Change {

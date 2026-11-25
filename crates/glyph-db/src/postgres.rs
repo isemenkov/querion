@@ -1,0 +1,857 @@
+//! PostgreSQL. A statement runs in a read-only transaction of its own,
+//! a query through a cursor, and its values are the server's text.
+
+mod connect;
+mod stream;
+
+use std::future::{Future, pending, ready};
+use std::pin::{Pin, pin};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use futures_util::StreamExt;
+use glyph_db_protocol::{
+    Cell, Class, Column, Error, FromHelper, Origin, PAGE_ROWS, PAGE_WEIGHT, RunId, Server, Sql,
+    fit_row, row_weight,
+};
+use glyph_sql::{Action, Dialect, action, statements};
+use tokio::runtime::{Builder, Runtime};
+use tokio::sync::Notify;
+use tokio::time::{sleep_until, timeout};
+use tokio_postgres::error::SqlState;
+use tokio_postgres::types::{Kind, Type};
+use tokio_postgres::{Client, SimpleQueryMessage, SimpleQueryStream};
+
+use crate::answers::{After, Answers, Ended, Wait};
+use crate::secret::{self, Account, Engine, Files, Opened, Password, Refused};
+use crate::session::{IDLE, Look, Mail, Mailbox};
+use connect::{Live, error_of};
+use stream::Transaction;
+
+/// The snapshot, which the query takes, keeps the transaction read-only
+/// for good; the encoding is the one the driver reads.
+const BEGIN: &str = "BEGIN READ ONLY; SET LOCAL client_encoding = 'UTF8'; SELECT 1";
+const CURSOR: &str = "\"glyph cursor\"";
+/// How long the end of a transaction is waited for.
+const END_WAIT: Duration = Duration::from_secs(30);
+/// How long a statement being stopped holds up a closing session, and a
+/// closed connection its end.
+const CLOSE_WAIT: Duration = Duration::from_secs(2);
+const LEFT: &str = "the statement left its read-only transaction; the connection was closed";
+
+pub(crate) fn serve(server: &Server, mailbox: &Mailbox) {
+    serve_with(server, mailbox, Files::from_env(), IDLE);
+}
+
+fn serve_with(server: &Server, mailbox: &Mailbox, files: Files, idle: Duration) {
+    let runtime = match Builder::new_current_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(err) => return mailbox.not_opened(Error::new(err.to_string())),
+    };
+    let posted = Arc::new(Notify::new());
+    let wake = Arc::clone(&posted);
+    mailbox.wake_with(move || wake.notify_one());
+    let stopped = Arc::new(Notify::new());
+    let stop = Arc::clone(&stopped);
+    mailbox
+        .canceller()
+        .interrupt_with(move || stop.notify_one());
+    let mut session = Session {
+        server,
+        account: account(server),
+        files,
+        mailbox,
+        runtime,
+        posted,
+        stopped,
+        idle,
+        live: None,
+        password: None,
+    };
+    if session.open() {
+        session.serve();
+        session.close();
+    }
+}
+
+fn account(server: &Server) -> Account {
+    Account {
+        name: server.name.clone(),
+        engine: Engine::Postgres,
+        host: server.host.clone(),
+        port: server.port,
+        user: server.user.clone(),
+        database: server.database.clone().unwrap_or_default(),
+        ssh: None,
+        keyring: server.keyring,
+    }
+}
+
+struct Session<'a> {
+    server: &'a Server,
+    account: Account,
+    files: Files,
+    mailbox: &'a Mailbox,
+    runtime: Runtime,
+    /// Told of each post.
+    posted: Arc<Notify>,
+    /// Told when the running statement is to stop.
+    stopped: Arc<Notify>,
+    idle: Duration,
+    /// `None` while the session is lost.
+    live: Option<Live>,
+    password: Option<Password>,
+}
+
+/// What ends a wait.
+enum Event {
+    Mail(Mail),
+    Closed,
+    Idle,
+    Lost(String),
+}
+
+/// How far the transaction of a run is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Begun {
+    No,
+    Sent,
+    Yes,
+}
+
+/// How a run ended, before its transaction does.
+struct Ran {
+    ended: Ended,
+    begun: Begun,
+    /// Whether what the statement set for the session is kept.
+    commit: bool,
+    /// What was not read to its end.
+    rows: Option<Rows>,
+    /// Why the connection is gone, when it is.
+    lost: Option<String>,
+}
+
+/// How the transaction of a run ended.
+enum Finished {
+    Ok,
+    Refused(Error),
+    /// It was not the one that was begun.
+    Left,
+    Lost(String),
+}
+
+impl Session<'_> {
+    /// Opens the session; false when it did not.
+    fn open(&mut self) -> bool {
+        let opened = secret::open(&self.account, &self.files, self.mailbox, |password| {
+            self.connect(password)
+        });
+        self.up(opened)
+    }
+
+    fn up(&mut self, opened: Option<Opened<Live>>) -> bool {
+        let Some(Opened {
+            connection,
+            password,
+        }) = opened
+        else {
+            return false;
+        };
+        self.live = Some(connection);
+        self.password = password;
+        true
+    }
+
+    fn connect(&self, password: Option<&Password>) -> Result<(Live, String), Refused> {
+        let notices = self.mailbox.notices();
+        self.runtime.block_on(async {
+            let connected = connect::connect(self.server, &self.account, password, &notices);
+            tokio::select! {
+                connected = connected => connected,
+                () = self.closing() => Err(Refused::Other(Error::new("cancelled"))),
+            }
+        })
+    }
+
+    /// Ends when the session closes.
+    async fn closing(&self) {
+        while !self.mailbox.canceller().is_closing() {
+            self.posted.notified().await;
+        }
+    }
+
+    fn serve(&mut self) {
+        let mut next = None;
+        loop {
+            let event = match next.take() {
+                Some(mail) => Event::Mail(mail),
+                None => self.next(None),
+            };
+            match event {
+                Event::Mail(Mail::Execute { run, sql }) => match self.execute(run, &sql) {
+                    After::Next => {}
+                    After::Take(mail) => next = Some(mail),
+                    After::Close => return,
+                },
+                Event::Mail(_) | Event::Idle => {}
+                Event::Lost(reason) => self.lose(reason),
+                Event::Closed => return,
+            }
+        }
+    }
+
+    /// Says goodbye to the server.
+    fn close(&mut self) {
+        if let Some(Live { client, driver, .. }) = self.live.take() {
+            drop(client);
+            let wait = async { timeout(CLOSE_WAIT, driver).await };
+            self.runtime.block_on(wait).ok();
+        }
+    }
+
+    fn lose(&mut self, reason: String) {
+        self.live = None;
+        self.mailbox.lost(reason);
+    }
+
+    /// Waits for mail, the connection being served meanwhile.
+    fn next(&mut self, until: Option<Instant>) -> Event {
+        let Self {
+            mailbox,
+            runtime,
+            posted,
+            live,
+            ..
+        } = self;
+        runtime.block_on(async {
+            loop {
+                match mailbox.look() {
+                    Look::Mail(mail) => return Event::Mail(mail),
+                    Look::Closed => return Event::Closed,
+                    Look::Nothing => {}
+                }
+                let lost = async {
+                    match live {
+                        Some(live) => gone((&mut live.driver).await),
+                        None => pending().await,
+                    }
+                };
+                let idle = async {
+                    match until {
+                        Some(until) => sleep_until(until.into()).await,
+                        None => pending().await,
+                    }
+                };
+                tokio::select! {
+                    () = posted.notified() => {}
+                    reason = lost => return Event::Lost(reason),
+                    () = idle => return Event::Idle,
+                }
+            }
+        })
+    }
+
+    /// Runs a statement and serves its pages until it ends.
+    fn execute(&mut self, run: RunId, sql: &Sql) -> After {
+        let mailbox = self.mailbox;
+        let mut answers = Answers::new(mailbox, run);
+        let tell = |(message, after): Ended| {
+            if let Some(message) = message {
+                mailbox.end(run, &message);
+            }
+            after
+        };
+        if let Some(error) = refusal(&sql.0) {
+            return tell(answers.failed(error));
+        }
+        if answers.timed(|| ()).is_none() {
+            return tell(answers.cancelled());
+        }
+        if self.live.is_none() {
+            mailbox.connecting();
+            let kept = self.password.clone();
+            let connect = |password: Option<&Password>| self.connect(password);
+            match secret::reopen(&self.account, &self.files, mailbox, kept.as_ref(), connect) {
+                Ok(opened) => {
+                    if !self.up(opened) {
+                        return After::Close;
+                    }
+                }
+                Err(error) => {
+                    let reason = error.message.clone();
+                    let after = tell(answers.failed(error));
+                    self.lose(reason);
+                    return after;
+                }
+            }
+        }
+        let Ran {
+            ended,
+            begun,
+            commit,
+            rows,
+            lost,
+        } = self.run(&mut answers, &sql.0);
+        let finished = match lost {
+            Some(reason) => Finished::Lost(reason),
+            None => self.finish(begun, commit, rows),
+        };
+        match finished {
+            Finished::Ok => tell(ended),
+            Finished::Refused(error) => tell(answers.failed(error)),
+            Finished::Left => {
+                // What the transaction guards against may have happened.
+                tell(answers.failed(Error::new(LEFT)));
+                self.live = None;
+                mailbox.closed(LEFT.to_owned());
+                After::Close
+            }
+            Finished::Lost(reason) => {
+                let after = tell(if commit {
+                    answers.failed(Error::new(&reason))
+                } else {
+                    ended
+                });
+                self.lose(reason);
+                after
+            }
+        }
+    }
+
+    fn run(&mut self, answers: &mut Answers<'_>, sql: &str) -> Ran {
+        let mut begun = Begun::No;
+        let started = self.timed(answers, async |client| {
+            begun = Begun::Sent;
+            client
+                .batch_execute(BEGIN)
+                .await
+                .map_err(|err| Fault::of(&err, 0))?;
+            begun = Begun::Yes;
+            start(client, sql).await
+        });
+        let ran = |ended, rows, lost| Ran {
+            ended,
+            begun,
+            commit: false,
+            rows,
+            lost,
+        };
+        let (columns, mut rows, mut page) = match started {
+            Ok(started) => started,
+            Err(ended) => return ran(*ended, None, None),
+        };
+        let run = answers.run;
+        let shown = !columns.is_empty();
+        if shown {
+            self.mailbox.send(&FromHelper::Columns { run, columns });
+        }
+        loop {
+            if !shown {
+                break;
+            }
+            let more = page.more;
+            self.mailbox.send(&FromHelper::Rows {
+                run,
+                rows: page.rows,
+                more,
+            });
+            if !more {
+                break;
+            }
+            match self.wait(answers) {
+                Waited::More => {}
+                Waited::Ended(ended) => return ran(ended, Some(rows), None),
+                Waited::Lost(reason) => {
+                    return ran(answers.failed(Error::new(&reason)), None, Some(reason));
+                }
+            }
+            page = match self.timed(answers, async |client| rows.page(client).await) {
+                Ok(page) => page,
+                Err(ended) => return ran(*ended, None, None),
+            };
+        }
+        let affected = changes_rows(sql).then_some(rows.affected).flatten();
+        Ran {
+            commit: true,
+            ..ran(answers.done(affected), None, None)
+        }
+    }
+
+    /// Runs `work` on the connection and stops it when the run is
+    /// cancelled; how the run ended when it did not succeed.
+    fn timed<T>(
+        &mut self,
+        answers: &mut Answers<'_>,
+        work: impl AsyncFnOnce(&Client) -> Result<T, Fault>,
+    ) -> Result<T, Box<Ended>> {
+        let Some(live) = &self.live else {
+            return Err(Box::new(
+                answers.failed(Error::new("the connection is closed")),
+            ));
+        };
+        // One told after the last work was done.
+        self.runtime.block_on(async {
+            tokio::select! {
+                biased;
+                () = self.stopped.notified() => {}
+                () = ready(()) => {}
+            }
+        });
+        live.reset_notices();
+        let guard = Guard {
+            live,
+            stopped: &self.stopped,
+            mailbox: self.mailbox,
+        };
+        let runtime = &self.runtime;
+        let done = answers.timed(|| runtime.block_on(guard.run(work(&live.client))));
+        match done {
+            None => Err(Box::new(answers.cancelled())),
+            Some(Some(Ok(done))) => Ok(done),
+            Some(Some(Err(Fault { error, stopped }))) => {
+                let cancelled = stopped && self.mailbox.canceller().was_cancelled(answers.run);
+                Err(Box::new(if cancelled {
+                    answers.cancelled()
+                } else {
+                    answers.failed(error)
+                }))
+            }
+            Some(None) => {
+                self.live = None;
+                Err(Box::new((None, After::Close)))
+            }
+        }
+    }
+
+    /// Waits until the next page is asked for or the result is closed.
+    fn wait(&mut self, answers: &Answers<'_>) -> Waited {
+        let until = Instant::now() + self.idle;
+        loop {
+            return match self.next(Some(until)) {
+                Event::Mail(mail) => match answers.take(mail) {
+                    Some(Wait::More) => Waited::More,
+                    Some(Wait::Ended(ended)) => Waited::Ended(ended),
+                    None => continue,
+                },
+                Event::Closed => Waited::Ended((None, After::Close)),
+                Event::Idle => Waited::Ended(answers.idle()),
+                Event::Lost(reason) => {
+                    self.live = None;
+                    Waited::Lost(reason)
+                }
+            };
+        }
+    }
+
+    /// Ends the transaction of a run.
+    fn finish(&mut self, begun: Begun, commit: bool, rows: Option<Rows>) -> Finished {
+        let Self { runtime, live, .. } = self;
+        let Some(live) = live else {
+            return Finished::Ok;
+        };
+        if begun == Begun::No {
+            return Finished::Ok;
+        }
+        let finished = runtime.block_on(async {
+            let end = end(live, begun, commit, rows);
+            timeout(END_WAIT, end).await
+        });
+        match finished {
+            Ok(Some(finished)) => finished,
+            Ok(None) => {
+                let ended = runtime.block_on(async { timeout(CLOSE_WAIT, &mut live.driver).await });
+                Finished::Lost(ended.map_or_else(|_| "the connection failed".to_owned(), gone))
+            }
+            Err(_) => Finished::Lost("the server does not answer".to_owned()),
+        }
+    }
+}
+
+/// Ends the transaction of a run; `None` when the connection is gone.
+async fn end(live: &Live, begun: Begun, commit: bool, rows: Option<Rows>) -> Option<Finished> {
+    let client = &live.client;
+    if rows.as_ref().is_some_and(|rows| !rows.is_read()) {
+        live.cancel().send().await.ok();
+    }
+    drop(rows);
+    if !commit {
+        // The state of a statement that failed or was dropped is known
+        // once the server answers the next one.
+        client.batch_execute("").await.ok()?;
+    }
+    match (live.state.get(), begun) {
+        (Transaction::Open | Transaction::Failed, _) => {}
+        (Transaction::Idle, Begun::Sent) => return Some(Finished::Ok),
+        _ if client.is_closed() => return None,
+        _ => return Some(Finished::Left),
+    }
+    let sql = if commit { "COMMIT" } else { "ROLLBACK" };
+    match client.batch_execute(sql).await {
+        Ok(()) if live.state.get() == Transaction::Idle => Some(Finished::Ok),
+        Ok(()) => Some(Finished::Left),
+        Err(err) if commit && err.as_db_error().is_some() => {
+            Some(Finished::Refused(error_of(&err, 0)))
+        }
+        Err(_) => None,
+    }
+}
+
+enum Waited {
+    More,
+    Ended(Ended),
+    Lost(String),
+}
+
+/// Why a connection ended.
+fn gone(ended: Result<String, tokio::task::JoinError>) -> String {
+    ended.unwrap_or_else(|_| "the database driver failed".to_owned())
+}
+
+/// Stops the work on a connection when its run is cancelled.
+struct Guard<'a> {
+    live: &'a Live,
+    stopped: &'a Notify,
+    mailbox: &'a Mailbox,
+}
+
+impl Guard<'_> {
+    /// `None` when the session closes and the work does not stop.
+    async fn run<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        let mut work = pin!(work);
+        loop {
+            tokio::select! {
+                biased;
+                done = &mut work => return Some(done),
+                () = self.stopped.notified() => {}
+            }
+            let closing = self.mailbox.canceller().is_closing();
+            let mut stop = pin!(self.live.cancel().send());
+            let stopped = tokio::select! {
+                done = &mut work => {
+                    stop.await.ok();
+                    return Some(done);
+                }
+                stopped = &mut stop => stopped,
+            };
+            if closing {
+                return timeout(CLOSE_WAIT, work).await.ok();
+            }
+            if let Err(error) = stopped {
+                let text = format!("cannot cancel the statement: {}", error.message);
+                self.mailbox.notice(text);
+            }
+        }
+    }
+}
+
+/// Why work on a connection failed.
+struct Fault {
+    error: Error,
+    /// The server stopped it.
+    stopped: bool,
+}
+
+impl Fault {
+    /// Of a statement sent after `prefix` characters of Glyph's.
+    fn of(err: &tokio_postgres::Error, prefix: usize) -> Self {
+        Self {
+            error: error_of(err, prefix),
+            stopped: err.code() == Some(&SqlState::QUERY_CANCELED),
+        }
+    }
+
+    const fn own(error: Error) -> Self {
+        Self {
+            error,
+            stopped: false,
+        }
+    }
+}
+
+/// Why a statement is not sent.
+fn refusal(sql: &str) -> Option<Error> {
+    if sql.contains('\0') {
+        return Some(Error::new("the statement has a NUL character"));
+    }
+    if statements(sql, Dialect::Postgres).is_empty() {
+        return Some(Error::new("no statement"));
+    }
+    let why = match action(sql) {
+        Action::Query | Action::Other => return None,
+        Action::Transaction => "transaction control is not available on a read-only connection",
+        Action::Copy => "COPY is not available",
+        Action::Deallocate => {
+            "not available: it would deallocate the connection's own statements too"
+        }
+    };
+    Some(Error::new(why))
+}
+
+/// Whether a statement's count is of rows it changed.
+fn changes_rows(sql: &str) -> bool {
+    let first = statements(sql, Dialect::Postgres).into_iter().next();
+    let keyword = first.and_then(|first| first.keyword);
+    keyword.is_some_and(|range| {
+        ["insert", "update", "delete", "merge", "with"]
+            .iter()
+            .any(|word| sql[range.clone()].eq_ignore_ascii_case(word))
+    })
+}
+
+/// Starts a statement in its transaction, up to its first page; without
+/// columns up to its end.
+async fn start(client: &Client, sql: &str) -> Result<(Vec<Column>, Rows, Page), Fault> {
+    let statement = client
+        .prepare(sql)
+        .await
+        .map_err(|err| Fault::of(&err, 0))?;
+    if !statement.params().is_empty() {
+        let error = "the statement has parameters without values";
+        return Err(Fault::own(Error::new(error)));
+    }
+    let columns = columns(client, statement.columns()).await?;
+    drop(statement);
+    let mut rows = if action(sql) == Action::Query && !columns.is_empty() {
+        let declare = format!("DECLARE {CURSOR} NO SCROLL CURSOR FOR ");
+        client
+            .batch_execute(&format!("{declare}{sql}"))
+            .await
+            .map_err(|err| Fault::of(&err, declare.len()))?;
+        Rows::of_cursor(client).await?
+    } else {
+        Rows::of(client, sql).await?
+    };
+    let page = if columns.is_empty() {
+        while rows.row(client).await?.is_some() {}
+        Page::default()
+    } else {
+        rows.page(client).await?
+    };
+    Ok((columns, rows, page))
+}
+
+/// The columns of a prepared statement, with their types' names and the
+/// columns of tables they are.
+async fn columns(
+    client: &Client,
+    columns: &[tokio_postgres::Column],
+) -> Result<Vec<Column>, Fault> {
+    if columns.is_empty() {
+        return Ok(Vec::new());
+    }
+    let values: Vec<String> = columns
+        .iter()
+        .enumerate()
+        .map(|(n, column)| {
+            format!(
+                "({n}, {}, {}, {}, {})",
+                column.type_().oid(),
+                column.type_modifier(),
+                column.table_oid().unwrap_or(0),
+                column.column_id().unwrap_or(0),
+            )
+        })
+        .collect();
+    // Names with their schemas: `search_path` is the user's.
+    let sql = format!(
+        "SELECT pg_catalog.format_type(v.type::pg_catalog.oid, v.modifier), \
+         n.nspname, c.relname, a.attname \
+         FROM (VALUES {}) AS v (n, type, modifier, relation, number) \
+         LEFT JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) v.relation::pg_catalog.oid \
+         LEFT JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace \
+         LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid OPERATOR(pg_catalog.=) c.oid \
+         AND a.attnum OPERATOR(pg_catalog.=) v.number \
+         ORDER BY v.n",
+        values.join(", ")
+    );
+    let found = client
+        .simple_query(&sql)
+        .await
+        .map_err(|err| Fault::of(&err, 0))?;
+    let mut found = found.into_iter().filter_map(|message| match message {
+        SimpleQueryMessage::Row(row) => Some(row),
+        _ => None,
+    });
+    Ok(columns
+        .iter()
+        .map(|column| {
+            let row = found.next();
+            let text = |n: usize| {
+                let row = row.as_ref()?;
+                row.try_get(n).ok().flatten().map(str::to_owned)
+            };
+            let origin = match (text(1), text(2), text(3)) {
+                (Some(schema), Some(table), Some(column)) => Some(Origin {
+                    schema,
+                    table,
+                    column,
+                }),
+                _ => None,
+            };
+            let name = text(0).unwrap_or_else(|| column.type_().name().to_owned());
+            Column::new(column.name(), &name, class_of(column.type_()), origin)
+        })
+        .collect())
+}
+
+fn class_of(of: &Type) -> Class {
+    match of.kind() {
+        Kind::Domain(of) => return class_of(of),
+        Kind::Enum(_) => return Class::Text,
+        Kind::Simple => {}
+        _ => return Class::Other,
+    }
+    match *of {
+        Type::INT2
+        | Type::INT4
+        | Type::INT8
+        | Type::FLOAT4
+        | Type::FLOAT8
+        | Type::NUMERIC
+        | Type::OID
+        | Type::MONEY => Class::Number,
+        Type::TEXT | Type::VARCHAR | Type::BPCHAR | Type::CHAR | Type::NAME | Type::XML => {
+            Class::Text
+        }
+        Type::BOOL => Class::Bool,
+        Type::DATE
+        | Type::TIME
+        | Type::TIMETZ
+        | Type::TIMESTAMP
+        | Type::TIMESTAMPTZ
+        | Type::INTERVAL => Class::Time,
+        Type::BYTEA => Class::Binary,
+        Type::JSON | Type::JSONB => Class::Json,
+        _ if of.name() == "citext" => Class::Text,
+        _ => Class::Other,
+    }
+}
+
+/// One page of rows.
+#[derive(Default)]
+struct Page {
+    rows: Vec<Vec<Cell>>,
+    more: bool,
+}
+
+/// The rows of a statement, read a page at a time.
+struct Rows {
+    /// `None` once it is read.
+    stream: Option<Pin<Box<SimpleQueryStream>>>,
+    /// The rows the last fetch asked for, of a cursor.
+    asked: Option<usize>,
+    got: usize,
+    /// The row after the last page, which told that there is one.
+    held: Option<Vec<Cell>>,
+    affected: Option<u64>,
+}
+
+impl Rows {
+    async fn of(client: &Client, sql: &str) -> Result<Self, Fault> {
+        let stream = client
+            .simple_query_raw(sql)
+            .await
+            .map_err(|err| Fault::of(&err, 0))?;
+        Ok(Self {
+            stream: Some(Box::pin(stream)),
+            asked: None,
+            got: 0,
+            held: None,
+            affected: None,
+        })
+    }
+
+    async fn of_cursor(client: &Client) -> Result<Self, Fault> {
+        // The row past the page tells whether there is another.
+        let first = PAGE_ROWS + 1;
+        Ok(Self {
+            asked: Some(first),
+            ..Self::of(client, &fetch(first)).await?
+        })
+    }
+
+    /// Whether the server has nothing more to send.
+    const fn is_read(&self) -> bool {
+        self.stream.is_none()
+    }
+
+    async fn row(&mut self, client: &Client) -> Result<Option<Vec<Cell>>, Fault> {
+        loop {
+            let Some(stream) = &mut self.stream else {
+                if self.asked != Some(self.got) {
+                    return Ok(None);
+                }
+                let next = Self::of(client, &fetch(PAGE_ROWS)).await?;
+                self.stream = next.stream;
+                self.asked = Some(PAGE_ROWS);
+                self.got = 0;
+                continue;
+            };
+            let row = match stream.next().await {
+                None => {
+                    self.stream = None;
+                    continue;
+                }
+                Some(Err(err)) => {
+                    self.stream = None;
+                    self.asked = None;
+                    return Err(Fault::of(&err, 0));
+                }
+                Some(Ok(SimpleQueryMessage::CommandComplete(count))) => {
+                    self.affected = Some(count);
+                    continue;
+                }
+                Some(Ok(SimpleQueryMessage::Row(row))) => row,
+                Some(Ok(_)) => continue,
+            };
+            self.got += 1;
+            let mut cells = (0..row.len())
+                .map(|n| {
+                    let value = row.try_get(n)?;
+                    Ok(value.map_or(Cell::Null, |value| Cell::text(value.as_bytes())))
+                })
+                .collect::<Result<Vec<Cell>, tokio_postgres::Error>>()
+                .map_err(|err| Fault::of(&err, 0))?;
+            fit_row(&mut cells);
+            if self.asked == Some(self.got) {
+                // The end of a whole fetch: nothing is then left to stop.
+                while let Some(stream) = &mut self.stream {
+                    match stream.next().await {
+                        Some(Ok(_)) => {}
+                        Some(Err(err)) => return Err(Fault::of(&err, 0)),
+                        None => self.stream = None,
+                    }
+                }
+            }
+            return Ok(Some(cells));
+        }
+    }
+
+    async fn page(&mut self, client: &Client) -> Result<Page, Fault> {
+        let mut next = match self.held.take() {
+            Some(row) => Some(row),
+            None => self.row(client).await?,
+        };
+        let mut rows = Vec::new();
+        let mut weight = 0;
+        while let Some(row) = next.take() {
+            if rows.len() == PAGE_ROWS || weight >= PAGE_WEIGHT {
+                next = Some(row);
+                break;
+            }
+            weight += row_weight(&row);
+            rows.push(row);
+            next = self.row(client).await?;
+        }
+        let more = next.is_some();
+        self.held = next;
+        Ok(Page { rows, more })
+    }
+}
+
+fn fetch(count: usize) -> String {
+    format!("FETCH {count} FROM {CURSOR}")
+}
+
+#[cfg(test)]
+mod tests;

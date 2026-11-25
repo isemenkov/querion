@@ -7,13 +7,15 @@ use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use glyph_config::{Connection, Place};
 use glyph_db_protocol::{
-    Answer, Error, Framer, FromHelper, Of, RunId, SessionId, Target, ToHelper, decode, encode_wiped,
+    Answer, ClientCertificate, Error, FilePath, Framer, FromHelper, Of, RunId, Server, SessionId,
+    Target, TlsMode, ToHelper, decode, encode_wiped,
 };
 use glyph_editor::{Editor, Request};
 use log::{debug, warn};
@@ -47,6 +49,49 @@ const LOST: &str = "the database helper stopped; connections closed";
 const STOPPED: &str =
     "the database helper stopped 3 times in a minute; database_restart lets it start again";
 const MISSING: &str = "glyph-db is not installed beside glyph";
+
+/// A path of `databases.toml`, absolute or `~/…`.
+fn config_path(path: &str, home: Option<&OsStr>) -> Result<PathBuf, String> {
+    if path.starts_with('~') && home.is_none_or(|home| !Path::new(home).is_absolute()) {
+        return Err(format!("{path}: HOME is not set"));
+    }
+    paths::typed(Path::new(path), home).map_err(|err| format!("{path}: {err}"))
+}
+
+/// What the helper opens for `connection`.
+fn target(connection: &Connection, home: Option<&OsStr>) -> Result<Target, String> {
+    let file = |path: &str| config_path(path, home).map(FilePath);
+    Ok(match &connection.place {
+        Place::Sqlite { path } => Target::Sqlite {
+            path: config_path(path, home)?,
+        },
+        Place::Server(server) => Target::Postgres(Server {
+            name: connection.name.clone(),
+            host: server.host.clone(),
+            port: server.port,
+            user: server.user.clone(),
+            database: server.database.clone(),
+            tls: server.tls.map(|tls| match tls {
+                glyph_config::TlsMode::Off => TlsMode::Off,
+                glyph_config::TlsMode::Prefer => TlsMode::Prefer,
+                glyph_config::TlsMode::Require => TlsMode::Require,
+                glyph_config::TlsMode::Verify => TlsMode::Verify,
+            }),
+            ca: server.ca.as_deref().map(file).transpose()?,
+            client: server
+                .client
+                .as_ref()
+                .map(|client| {
+                    Ok::<_, String>(ClientCertificate {
+                        cert: file(&client.cert)?,
+                        key: file(&client.key)?,
+                    })
+                })
+                .transpose()?,
+            keyring: server.keyring,
+        }),
+    })
+}
 
 /// How the helper's task ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,6 +196,26 @@ impl Database {
                     session,
                     target: Target::Sqlite { path },
                 });
+            }
+            Request::DatabaseConnect {
+                session,
+                connection,
+            } => {
+                let target = match target(&connection, home) {
+                    Ok(target) => target,
+                    Err(message) => {
+                        editor.database_message(FromHelper::Failed {
+                            of: Of::Session(session),
+                            error: Error::new(message),
+                        });
+                        return;
+                    }
+                };
+                if self.commands.is_none() && !self.start(editor, workers) {
+                    return;
+                }
+                self.opening.extend(shown.map(|guard| (session, guard)));
+                self.send(ToHelper::Open { session, target });
             }
             Request::DatabaseRun { session, run, sql } => {
                 self.runs.insert(run, session);
@@ -299,7 +364,9 @@ impl Database {
     /// Ends what showed until `message`.
     fn shown_by(&mut self, message: &FromHelper) {
         match message {
-            FromHelper::Opened { session, .. } => drop(self.opening.remove(session)),
+            FromHelper::Opened { session, .. } | FromHelper::Lost { session, .. } => {
+                drop(self.opening.remove(session));
+            }
             FromHelper::Failed {
                 of: Of::Session(session),
                 ..
@@ -319,6 +386,7 @@ impl Database {
             FromHelper::Hello { .. }
             | FromHelper::Columns { .. }
             | FromHelper::Notice { .. }
+            | FromHelper::Connecting { .. }
             | FromHelper::Secret { .. }
             | FromHelper::Keep { .. } => {}
         }

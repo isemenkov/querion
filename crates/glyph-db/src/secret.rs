@@ -73,13 +73,10 @@ impl fmt::Debug for Password {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for the first engine with passwords")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Engine {
     Postgres,
+    #[cfg_attr(not(test), expect(dead_code, reason = "for MySQL connections"))]
     Mysql,
 }
 
@@ -122,7 +119,7 @@ impl Account {
     }
 
     /// Whether `host` is the machine it is seen from.
-    fn is_loopback(&self) -> bool {
+    pub(crate) fn is_loopback(&self) -> bool {
         let host = self.host.trim_start_matches('[').trim_end_matches(']');
         host.is_empty()
             || host.starts_with(['/', '@'])
@@ -149,10 +146,6 @@ struct Found {
 }
 
 impl Files {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the first engine with passwords")
-    )]
     pub(crate) fn from_env() -> Self {
         Self {
             home: std::env::home_dir().filter(|home| !home.as_os_str().is_empty()),
@@ -282,10 +275,6 @@ fn read(path: &Path) -> Result<(Zeroizing<Vec<u8>>, u32), Unread> {
 }
 
 /// Why an engine did not connect.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for the first engine with passwords")
-)]
 #[derive(Debug)]
 pub(crate) enum Refused {
     /// The server wants a password, or another one.
@@ -295,10 +284,6 @@ pub(crate) enum Refused {
 
 /// A connection and the password it was opened with, kept while the
 /// session lives.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for the first engine with passwords")
-)]
 #[derive(Debug)]
 pub(crate) struct Opened<T> {
     pub(crate) connection: T,
@@ -314,7 +299,10 @@ enum Stop {
 
 struct Opening<'a, F> {
     account: &'a Account,
+    files: &'a Files,
     mailbox: &'a Mailbox,
+    /// What the session was opened with before.
+    kept: Option<&'a Password>,
     connect: F,
     refused: Vec<Password>,
     error: Option<Error>,
@@ -343,8 +331,13 @@ where
 
     /// The connection, its server, its password and whether that may be
     /// kept in the keyring.
-    fn open(&mut self, files: &Files) -> Result<(T, String, Option<Password>, bool), Stop> {
-        if let Some(found) = files.find(self.account, &mut self.notices) {
+    fn open(&mut self) -> Result<(T, String, Option<Password>, bool), Stop> {
+        if let Some(kept) = self.kept
+            && let Some((connection, server)) = self.attempt(Some(kept))?
+        {
+            return Ok((connection, server, Some(kept.clone()), false));
+        }
+        if let Some(found) = self.files.find(self.account, &mut self.notices) {
             if let Some((connection, server)) = self.attempt(Some(&found.password))? {
                 return Ok((connection, server, Some(found.password), false));
             }
@@ -403,25 +396,60 @@ where
 /// Opens a session's connection with `connect`, which is given the
 /// passwords found one after another and gives the connection and the
 /// server's name. Glyph is told how it went; `None` ends the session.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for the first engine with passwords")
-)]
 pub(crate) fn open<T>(
     account: &Account,
     files: &Files,
     mailbox: &Mailbox,
     connect: impl FnMut(Option<&Password>) -> Result<(T, String), Refused>,
 ) -> Option<Opened<T>> {
+    match find(account, files, mailbox, None, connect) {
+        Ok(opened) => Some(opened),
+        Err(Stop::Closed) => None,
+        Err(Stop::Failed(error)) => {
+            mailbox.not_opened(error);
+            None
+        }
+    }
+}
+
+/// As `open`, for a session that was open with the password `kept`, which
+/// is tried first. `None` when the session closes meanwhile.
+///
+/// # Errors
+///
+/// Why it is not open again, which Glyph is not told.
+pub(crate) fn reopen<T>(
+    account: &Account,
+    files: &Files,
+    mailbox: &Mailbox,
+    kept: Option<&Password>,
+    connect: impl FnMut(Option<&Password>) -> Result<(T, String), Refused>,
+) -> Result<Option<Opened<T>>, Error> {
+    match find(account, files, mailbox, kept, connect) {
+        Ok(opened) => Ok(Some(opened)),
+        Err(Stop::Closed) => Ok(None),
+        Err(Stop::Failed(error)) => Err(error),
+    }
+}
+
+fn find<T>(
+    account: &Account,
+    files: &Files,
+    mailbox: &Mailbox,
+    kept: Option<&Password>,
+    connect: impl FnMut(Option<&Password>) -> Result<(T, String), Refused>,
+) -> Result<Opened<T>, Stop> {
     let mut opening = Opening {
         account,
+        files,
         mailbox,
+        kept,
         connect,
         refused: Vec::new(),
         error: None,
         notices: Vec::new(),
     };
-    let opened = opening.open(files);
+    let opened = opening.open();
     let notices = opening.notices.join("; ");
     match opened {
         Ok((connection, server, password, keep)) => {
@@ -432,19 +460,18 @@ pub(crate) fn open<T>(
             if let (true, Some(password)) = (keep, &password) {
                 mailbox.offer_to_keep(account.item(), password.clone());
             }
-            Some(Opened {
+            Ok(Opened {
                 connection,
                 password,
             })
         }
-        Err(Stop::Closed) => None,
         Err(Stop::Failed(mut error)) => {
             if !notices.is_empty() {
                 error.hint.get_or_insert(notices);
             }
-            mailbox.not_opened(error);
-            None
+            Err(Stop::Failed(error))
         }
+        Err(Stop::Closed) => Err(Stop::Closed),
     }
 }
 

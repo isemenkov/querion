@@ -159,7 +159,8 @@ fn ranked_on(
         | PickerKind::Line { .. }
         | PickerKind::Prefixes
         | PickerKind::ServerMessages
-        | PickerKind::Passwords => Config::DEFAULT,
+        | PickerKind::Passwords
+        | PickerKind::Connections => Config::DEFAULT,
     };
     let Some(patterns) = Patterns::of(query, kind) else {
         return Ranked {

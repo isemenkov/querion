@@ -3,10 +3,11 @@
 Change [180](../plans/changes/180-database-helper.md); the phase's
 steps are in the [implementation plan](../implementation-plan.md). The
 drivers run in a process of their own, `glyph-db`; the statements,
-results and prompts are the editor's. So far: SQLite files, read-only,
-results as plain text, and where passwords come from (change
-[181](../plans/changes/181-database-credentials.md)), which no engine
-uses before PostgreSQL.
+results and prompts are the editor's. So far: SQLite files and
+PostgreSQL servers, read-only, results as plain text, where passwords
+come from (change [181](../plans/changes/181-database-credentials.md)),
+and named connections in `databases.toml` (change
+[182](../plans/changes/182-database-postgres.md)).
 
 ## Protocol
 
@@ -20,9 +21,14 @@ by the helper.
   `CloseRun`, `CloseSession`, `Answer`, `Kept`, `Passwords`, `Forget`.
 - From the helper: `Hello`, `Opened`, `Columns`, `Rows`, `Done`,
   `Cancelled`, `RunClosed`, `Notice`, `Failed`, `SessionClosed`,
-  `Secret`, `Keep`, `Passwords`, `Forgotten`, `KeyringFailed`. A run
-  ends with one of `Done`, `Cancelled`, `Failed` and `RunClosed`;
-  `SessionClosed` ends a session with its runs.
+  `Lost`, `Connecting`, `Secret`, `Keep`, `Passwords`, `Forgotten`,
+  `KeyringFailed`. A run ends with one of `Done`, `Cancelled`, `Failed`
+  and `RunClosed`; `SessionClosed` ends a session with its runs. `Lost`
+  keeps the session: its next statement sends `Connecting`, then
+  `Opened` or `Lost`.
+- `Open` names a `Target`: `Sqlite` with a path, or `Postgres` with a
+  `Server` (name, host or socket directory, port, user, database, TLS
+  mode, CA, client certificate, keyring).
 - Both `Hello`s carry the version and never change form, so any two
   versions can tell each other apart.
 - **Paging by credit**: one page (200 rows, or the first to reach 1 MiB)
@@ -131,12 +137,98 @@ code). Temporary tables work.
 - A result waiting for `More` is closed after 5 minutes: it holds a read
   snapshot, which stops a WAL file from shrinking.
 
+## Connections
+
+`databases.toml` in the config dir ([config.md](config.md#databasestoml))
+holds named connections, `glyph-config`'s `Databases`. It is apart from
+`config.toml`, which people publish with their dotfiles: hosts and user
+names are one person's. It reloads with the other files; a bad file
+keeps the connections in use. Sessions open keep the connection they
+were opened with. Glyph turns a connection into the helper's `Target`
+(`crates/glyph/src/database.rs`), `~/` paths under `$HOME`.
+
+## PostgreSQL
+
+`crates/glyph-db/src/postgres.rs`: `tokio-postgres` on a current-thread
+`tokio` runtime on the session's own thread, the only place `tokio`
+runs ([concurrency.md](concurrency.md)). `application_name=glyph`, TCP
+keepalive (30 s, then 3 probes 10 s apart, user timeout 60 s), connect
+timeout 15 s, `default_transaction_read_only=on`. Notices go on as
+`Notice`, 100 per statement. A pooler must be in session mode:
+transaction mode (PgBouncer's default) breaks prepared statements and
+session settings.
+
+- **Rows as the server's text.** Every statement is prepared first,
+  which gives the columns, their types (`format_type`), the table and
+  column they come from, and errors with their position; it also makes
+  the server refuse a second statement in the text. A query (`SELECT`,
+  `VALUES`, `TABLE`, `WITH` without a data-modifying part, by
+  `glyph-sql`) runs as `DECLARE "glyph cursor" NO SCROLL CURSOR` and
+  `FETCH 201`, then `FETCH 200`, over the simple protocol; anything else
+  runs over the simple protocol directly and its rows are read as a
+  stream. The driver's portals give binary values only, which would need
+  a decoder per type. A volatile function in a query runs only for the
+  rows fetched, as in every paging client.
+- **A transaction per statement**: `BEGIN READ ONLY`, then `SELECT 1`,
+  which takes the snapshot, after which the server refuses to make the
+  transaction read-write by `SET` or `set_config` alike. It ends when
+  the rows are read (`COMMIT`, so what the statement `SET` stays), when
+  the run fails, is closed or another statement starts (`ROLLBACK`), or
+  when no page was asked for 5 minutes (`the result was closed after 5
+  minutes`): no connection sits idle in a transaction.
+- **Refused before they are sent**, by their leading keyword:
+  transaction control (`transaction control is not available on a
+  read-only connection`), `COPY` (`COPY FROM STDIN` would hang the
+  driver, a server-side `COPY TO` writes files), `DEALLOCATE ALL` and
+  `DISCARD ALL` (they drop the driver's own statements), NUL chars and
+  parameters.
+- **Transaction state** is read off the wire: the driver keeps
+  `ReadyForQuery` to itself, so its stream is wrapped
+  (`postgres/stream.rs`) and the status byte read from a copy of every
+  backend message, after TLS. A run must end inside its transaction,
+  else the session closes (`the statement left its read-only
+  transaction; the connection was closed`). A framing it cannot follow
+  reads as unknown, and the session closes the same way.
+- **Cancel** sends the cancel token over a connection of its own, with
+  TLS when the session has it, and waits for the server to close it, so
+  no later statement is hit.
+- **Lost**: when the server goes, the session says `Lost` and its run
+  fails. Its next statement connects once (`Connecting`), with the
+  password it had, never in a loop, and never runs a statement again.
+- Read-only guards against mistakes. A read-only transaction may still
+  call `pg_terminate_backend`; the server's grants are the real limit.
+
+### TLS
+
+`crates/glyph-db/src/tls.rs`: `rustls` with `ring`. A socket has no TLS.
+
+| `tls` | Does |
+|---|---|
+| `verify` | The chain and the host name against `ca`, else the system's roots (`rustls-native-certs`); the default, but for loopback hosts |
+| `require` | Encrypted, not checked; says `the server's certificate is not checked` on each connect |
+| `prefer` | Encrypted when the server can, else plain; the default for loopback hosts |
+| `off` | Plain |
+
+A client certificate and key are PEM files; the key, as libpq wants,
+has no access for group or others, unless root owns it.
+
+## SQL text
+
+`glyph-sql` (pure) cuts SQL into tokens and statements by the rules of
+`psql`'s `psqlscan.l` and of SQLite: strings with their escapes (`E''`,
+`U&''`), quoted names, nested comments, dollar quotes with tags,
+parameters, SQLite's trigger bodies. Text that is not closed runs to the
+end, never an error, as a console holds half-typed text. `action`
+names what a PostgreSQL statement does by its leading keywords: a query,
+transaction control, `COPY`, a deallocation, or other. `sqlparser` is
+only in its tests, as an oracle on valid SQL.
+
 ## In Glyph
 
 `crates/glyph/src/database.rs`. The helper is `glyph-db` beside the
 running executable, never looked for on `PATH`, so an older install or
 another program of that name is not started. The first `DatabaseOpen`
-starts it as one async task on the workers; before that there is no
+or `DatabaseConnect` starts it as one async task on the workers; before that there is no
 process and no thread. It has its own process group in `Groups`, its
 stderr goes to the log at `debug`.
 
@@ -153,7 +245,9 @@ replaced helper are dropped. Quitting closes its stdin, waits 500 ms and
 kills the group.
 
 In a remote Glyph ([remote.md](remote.md)) `database_open` is refused:
-`sqlite files are not available over ssh`.
+`sqlite files are not available over ssh`; `database_connect` works,
+as the connections and the helper are this machine's, and
+`database_config` is refused.
 
 ## Commands
 
@@ -163,12 +257,19 @@ In a remote Glyph ([remote.md](remote.md)) `database_open` is refused:
 | Command | Does |
 |---|---|
 | `database_open` | Prompt for a file; `tab` / `S-tab` complete it a directory at a time, listed off the UI thread; `up` / `down` go through the files opened before |
+| `database_connect` | Pick a connection of `databases.toml` (name, engine, server, state); one open becomes the one statements run in |
+| `database_config` | Open `databases.toml`, made (mode 600) with a commented example when missing |
 | `database_statement` | Prompt for a statement on the database opened last; its history is in memory only, as statements may hold values |
 | `database_more` | The focused result's next page, with a count that many, else the newest result's |
 | `database_cancel` | The focused result's run, else the newest busy one |
 | `database_disconnect` | Close the focused result's database, else the one opened last |
 | `database_restart` | Stop the helper; the next open starts it |
 | `database_forget_password` | Pick one of the keyring's items that Glyph stored and delete it after a `y` |
+
+A session is connecting, open or disconnected; a closed one is gone.
+The status line of a result shows its session: `<name> RO` (every
+session is read-only for now), `connecting to <name>…`, or `<name>
+disconnected` in `diagnostic-error`.
 
 Questions of the helper are those of git and ssh
 ([git.md](git.md#push-pull-and-fetch)): one at a time, when nothing else

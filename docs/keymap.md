@@ -251,6 +251,8 @@ next reload; `space t d` and `space t c` last for the rest of the run;
 | Keys | Command | What it does |
 |---|---|---|
 | `space q f` | `database_open` | Open a SQLite file, read-only |
+| `space q c` | `database_connect` | Pick a connection of `databases.toml` to open |
+| `space q ,` | `database_config` | Open `databases.toml`, made with a commented example when missing |
 | `space q i` | `database_statement` | Run one SQL statement on the database opened last |
 | `space q n` | `database_more` | Read the next page of the result, or count pages |
 | `space q x` | `database_cancel` | Cancel the running statement |

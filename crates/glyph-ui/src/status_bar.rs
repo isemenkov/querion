@@ -1,7 +1,7 @@
 use glyph_core::Range;
 use glyph_editor::remote::RemoteStatus;
 use glyph_editor::{
-    Diagnostic, Editor, Focus, Hits, INSERT_REGISTER, Mode, Prompt, Severity, ViewId,
+    DatabaseLink, Diagnostic, Editor, Focus, Hits, INSERT_REGISTER, Mode, Prompt, Severity, ViewId,
     cursor_position, grapheme_column,
 };
 use glyph_render::{Layer, Rect, TextRun};
@@ -38,7 +38,9 @@ pub enum HostState {
 /// language's name, encoding and line ending, after the host
 /// of a remote Glyph (`connecting to <host>…`, `<host> disconnected` in
 /// `diagnostic-error`, or `<host> is not answering  12s` in
-/// `diagnostic-warning`), dimmed. The commit
+/// `diagnostic-warning`), dimmed, and before it, in a database result,
+/// its session (`<name> RO`, `connecting to <name>…`, or
+/// `<name> disconnected` in `diagnostic-error`). The commit
 /// message document shows as `commit`, and a view waiting for the file
 /// of a restored session as that file. For another view only the file
 /// with its marks and the cursor position, dimmed.
@@ -158,6 +160,17 @@ impl StatusBar {
         })
     }
 
+    /// The session segment of the focused view's database result, and
+    /// whether the session is lost.
+    #[must_use]
+    pub fn database(editor: &Editor, id: ViewId) -> Option<(String, bool)> {
+        if editor.focused_on() != Focus::View(id) {
+            return None;
+        }
+        let (text, link) = editor.database_status(editor.view(id).ok()?.document())?;
+        Some((text, link == DatabaseLink::Lost))
+    }
+
     /// The host segment of a remote Glyph's focused view, and how the
     /// host is.
     #[must_use]
@@ -229,8 +242,11 @@ impl Component for StatusBar {
         if let Some((remote, _)) = Self::remote(editor, self.view) {
             lines.push(3, &remote);
         }
+        if let Some((session, _)) = Self::database(editor, self.view) {
+            lines.push(4, &session);
+        }
         if let Some(mark) = Self::server_mark(editor, self.view, frame.options.icons) {
-            lines.push(4, mark);
+            lines.push(5, mark);
         }
     }
 
@@ -280,7 +296,9 @@ impl Component for StatusBar {
         }
         let at = 2 + usize::from(operation);
         let remote = Self::remote(editor, self.view);
-        let mark_at = at + usize::from(remote.is_some());
+        let database = Self::database(editor, self.view);
+        let database_at = at + usize::from(remote.is_some());
+        let mark_at = database_at + usize::from(database.is_some());
         let mut x = area.x + area.width - PADDING.0 - right.width();
         if Self::server_mark(editor, self.view, frame.options.icons).is_some()
             && let Some(mark) = shaped.get(mark_at)
@@ -291,6 +309,19 @@ impl Component for StatusBar {
                 origin: (x, y),
                 clip: area,
                 color: frame.theme.error,
+            });
+        }
+        if let (Some(session), Some((_, lost))) = (shaped.get(database_at), database) {
+            x -= gap + session.width();
+            layer.text.push(TextRun {
+                lines: first + database_at..first + database_at + 1,
+                origin: (x, y),
+                clip: area,
+                color: if lost {
+                    frame.theme.error
+                } else {
+                    frame.theme.status_inactive_foreground
+                },
             });
         }
         if let (Some(host), Some((_, host_state))) = (shaped.get(at), remote) {

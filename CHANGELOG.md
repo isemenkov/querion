@@ -4,6 +4,23 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.44] - 2026-11-25 (untagged)
+
+### Added
+
+- PostgreSQL connections, read-only. Named connections live in
+  `databases.toml` in the config dir, reloaded as it is saved; `space q
+  ,` (`database_config`) opens it, made with a commented example, and
+  `space q c` (`database_connect`) picks one to open. Passwords come
+  from `~/.pgpass`, the keyring or the prompt, never from the file.
+- TLS to servers, checked against the system's or a given CA by
+  default; `prefer` for loopback hosts, client certificates.
+- The status line of a result shows its connection: `<name> RO`,
+  `connecting to <name>…`, or `<name> disconnected`. A lost connection
+  connects again on its next statement.
+- Rows read as the server prints them, a page of 200 at a time; a
+  result not read on for 5 minutes is closed.
+
 ## [0.11.43] - 2026-11-25 (untagged)
 
 ### Added

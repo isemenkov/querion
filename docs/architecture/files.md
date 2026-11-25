@@ -36,7 +36,8 @@ dir has no users yet.
 ## Config files
 
 `crates/glyph/src/config_files.rs` reads `<config dir>/config.toml`,
-its theme, `keymap.toml` and `languages.toml` with `fs::read_to_string`
+its theme, `keymap.toml`, `languages.toml` and `databases.toml` with
+`fs::read_to_string`
 on start, after logging is up, and on each
 [reload](config.md#reload) on a worker:
 
@@ -62,6 +63,11 @@ on start, after logging is up, and on each
   [config.md](config.md#experimental-features)), with `file::save_over`
   so a crash leaves the old or the new file. This happens before any
   document opens. `keymap.toml` and `languages.toml` are only read.
+- `databases.toml` is made by `database_config` only when missing, on a
+  worker, with `create_new` and mode 600 and a commented example
+  (`make_databases`, change
+  [182](../plans/changes/182-database-postgres.md)); an existing file is
+  opened as it is.
 
 ## Command line
 

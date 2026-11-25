@@ -729,6 +729,8 @@ enum Outcome {
     },
     Lsp(LspDone),
     Database(DatabaseDone),
+    /// The path of `databases.toml`, or why it cannot be made.
+    DatabasesMade(Result<PathBuf, String>),
     SessionWritten(Result<(), String>),
     Logo(glyph_editor::WindowId, Result<Image, String>),
     /// Another start in the project handed over its files.
@@ -883,6 +885,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         Outcome::Clipboard(_)
         | Outcome::Lsp(_)
         | Outcome::Database(_)
+        | Outcome::DatabasesMade(_)
         | Outcome::Watched(_)
         | Outcome::ConfigWatched(_)
         | Outcome::Located { .. }
@@ -1410,6 +1413,11 @@ impl App {
                 self.requests();
                 self.redraw_soon();
             }
+            Outcome::DatabasesMade(made) => {
+                self.databases_made(made);
+                self.requests();
+                self.redraw_soon();
+            }
             Outcome::SessionWritten(result) => {
                 if let Some(message) = self.saver.finish(result) {
                     self.editor.set_message(message);
@@ -1728,6 +1736,28 @@ impl App {
         }
     }
 
+    /// Opens `databases.toml`, made on a worker when there is none.
+    fn make_databases(&mut self) {
+        let Some(dir) = self.config.dir.clone() else {
+            self.editor.set_message("no config dir");
+            return;
+        };
+        let started = self.workers.blocking(
+            move || Outcome::DatabasesMade(config_files::make_databases(&dir)),
+            |message| Outcome::DatabasesMade(Err(message)),
+        );
+        if let Err(message) = started {
+            self.editor.set_message(message);
+        }
+    }
+
+    fn databases_made(&mut self, made: Result<PathBuf, String>) {
+        match made {
+            Ok(path) => self.open_file(&path, Place::Focused),
+            Err(message) => self.editor.set_message(message),
+        }
+    }
+
     /// Reads the config files again on a worker; `asked` by a command.
     fn reload_config(&mut self, asked: bool) {
         if self.config.dir.is_none() {
@@ -1748,9 +1778,11 @@ impl App {
             let dir = self.config.dir.clone();
             let previous = self.config.settings.clone();
             let languages = self.editor.languages().clone();
+            let databases = self.editor.databases().clone();
             let started = self.workers.blocking(
                 move || {
-                    let read = config_files::read_all(dir.as_deref(), &previous, &languages);
+                    let read =
+                        config_files::read_all(dir.as_deref(), &previous, &languages, &databases);
                     Outcome::ConfigRead {
                         asked,
                         read: Ok(Box::new(read)),
@@ -1799,11 +1831,13 @@ impl App {
             &self.config.settings,
             self.editor.keymap(),
             self.editor.languages(),
+            self.editor.databases(),
         );
         let ConfigLoaded {
             settings,
             keymap,
             languages,
+            databases,
             theme_names,
             problems,
             ..
@@ -1824,6 +1858,7 @@ impl App {
         if changes.languages {
             self.editor.set_languages(languages);
         }
+        self.editor.set_databases(databases);
         self.editor.set_theme_names(theme_names);
         let mut message = config_files::reload_message(&problems, changes, &theme, asked);
         if changes != Changes::default()
@@ -2924,6 +2959,7 @@ impl App {
                     Some(path) => self.open_file(&path, Place::Focused),
                     None => self.editor.set_message("no log file, logging to stderr"),
                 },
+                Request::DatabaseConfig => self.make_databases(),
                 Request::SetSelection { target, text } => match self.clipboard.set(target, text) {
                     Ok(()) => self.editor.set_selection_owned(target, true),
                     Err(error) => {

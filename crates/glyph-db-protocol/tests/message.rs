@@ -4,9 +4,10 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 
 use glyph_db_protocol::{
-    Answer, AskId, BYTES_LIMIT, Cell, Class, Column, ERROR_LIMIT, Error, FromHelper, KeyringItem,
-    MAX_FRAME, NAME_LIMIT, Of, Origin, PAGE_WEIGHT, ROW_WEIGHT, RunId, SessionId, Sql, TEXT_LIMIT,
-    TYPE_LIMIT, Target, ToHelper, decode, encode, encode_wiped, fit_row, row_weight,
+    Answer, AskId, BYTES_LIMIT, Cell, Class, ClientCertificate, Column, ERROR_LIMIT, Error,
+    FilePath, FromHelper, KeyringItem, MAX_FRAME, NAME_LIMIT, Of, Origin, PAGE_WEIGHT, ROW_WEIGHT,
+    RunId, Server, SessionId, Sql, TEXT_LIMIT, TYPE_LIMIT, Target, TlsMode, ToHelper, decode,
+    encode, encode_wiped, fit_row, row_weight,
 };
 use proptest::prelude::*;
 use zeroize::Zeroizing;
@@ -48,6 +49,7 @@ fn column() -> Column {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn every_message_round_trips() {
     let (session, run) = (SessionId(1), RunId(u64::MAX));
     let odd = PathBuf::from(OsString::from_vec(vec![b'/', 0xff, b'a']));
@@ -63,7 +65,38 @@ fn every_message_round_trips() {
         },
         ToHelper::Open {
             session,
-            target: Target::Sqlite { path: odd },
+            target: Target::Sqlite { path: odd.clone() },
+        },
+        ToHelper::Open {
+            session,
+            target: Target::Postgres(Server {
+                name: "shop".to_owned(),
+                host: "/run".to_owned(),
+                port: 1,
+                user: "me".to_owned(),
+                database: None,
+                tls: None,
+                ca: None,
+                client: None,
+                keyring: false,
+            }),
+        },
+        ToHelper::Open {
+            session,
+            target: Target::Postgres(Server {
+                name: "shop".to_owned(),
+                host: "db".to_owned(),
+                port: u16::MAX,
+                user: "me".to_owned(),
+                database: Some("shop".to_owned()),
+                tls: Some(TlsMode::Verify),
+                ca: Some(FilePath(odd.clone())),
+                client: Some(ClientCertificate {
+                    cert: FilePath("/a".into()),
+                    key: FilePath(odd),
+                }),
+                keyring: true,
+            }),
         },
         ToHelper::Execute {
             session,
@@ -129,6 +162,11 @@ fn every_message_round_trips() {
             session,
             reason: "gone".to_owned(),
         },
+        FromHelper::Lost {
+            session,
+            reason: "gone".to_owned(),
+        },
+        FromHelper::Connecting { session },
     ] {
         round_trip(&message);
     }

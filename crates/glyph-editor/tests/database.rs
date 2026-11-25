@@ -967,3 +967,140 @@ fn a_keyring_without_passwords_or_that_fails_says_so() {
     });
     assert_eq!(editor.message(), Some("no keyring is running"));
 }
+
+const CONNECTIONS: &str = "[connections.shop]\n\
+     engine = \"postgres\"\n\
+     host = \"db\"\n\
+     user = \"me\"\n\
+     database = \"shop\"\n\
+     [connections.local]\n\
+     engine = \"sqlite\"\n\
+     path = \"~/local.db\"\n";
+
+fn connected() -> Editor {
+    let mut editor = editor();
+    let databases = glyph_config::Databases::parse(CONNECTIONS, std::path::Path::new("/c"))
+        .unwrap_or_else(|err| panic!("{err:?}"));
+    editor.set_databases(databases);
+    editor
+}
+
+fn picked_rows(editor: &Editor) -> Vec<String> {
+    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
+    assert_eq!(*picker.kind(), PickerKind::Connections);
+    picker
+        .items()
+        .iter()
+        .map(glyph_editor::Item::label)
+        .collect()
+}
+
+#[test]
+fn without_connections_the_config_is_named() {
+    let mut editor = editor();
+    run(&mut editor, "database_connect");
+    assert!(editor.picker().is_none());
+    assert_eq!(
+        editor.message(),
+        Some("databases.toml has no connections; database_config opens it")
+    );
+    run(&mut editor, "database_config");
+    assert_eq!(editor.take_requests(), [Request::DatabaseConfig]);
+}
+
+#[test]
+fn a_connection_is_picked_opened_and_picked_again() {
+    let mut editor = connected();
+    run(&mut editor, "database_connect");
+    let rows = picked_rows(&editor);
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].contains("shop") && rows[0].contains("postgres"));
+    assert!(rows[0].contains("me@db:5432/shop"), "{rows:?}");
+    assert!(rows[1].contains("~/local.db"), "{rows:?}");
+    key(&mut editor, "ret");
+    let connection = editor
+        .databases()
+        .get("shop")
+        .cloned()
+        .unwrap_or_else(|| panic!("no shop"));
+    assert_eq!(
+        editor.take_requests(),
+        [Request::DatabaseConnect {
+            session: SESSION,
+            connection,
+        }]
+    );
+    run(&mut editor, "database_connect");
+    assert!(picked_rows(&editor)[0].contains("connecting"));
+    key(&mut editor, "esc");
+    editor.database_message(FromHelper::Opened {
+        session: SESSION,
+        server: "PostgreSQL 17".to_owned(),
+    });
+    assert_eq!(editor.message(), Some("opened shop, PostgreSQL 17"));
+    run(&mut editor, "database_connect");
+    assert!(picked_rows(&editor)[0].contains("open"));
+    key(&mut editor, "ret");
+    assert_eq!(editor.take_requests(), []);
+    assert_eq!(editor.message(), Some("statements run in shop"));
+}
+
+#[test]
+fn a_lost_session_shows_and_connects_on_its_next_statement() {
+    let mut editor = connected();
+    run(&mut editor, "database_connect");
+    key(&mut editor, "ret");
+    editor.take_requests();
+    editor.database_message(FromHelper::Opened {
+        session: SESSION,
+        server: "PostgreSQL 17".to_owned(),
+    });
+    let before = editor.focused_view().document();
+    statement(&mut editor, "select 1");
+    editor.database_message(columns(RUN));
+    editor.database_message(rows(RUN, &["1"], false));
+    let result = editor.focused_view().document();
+    let status = |editor: &Editor| editor.database_status(result);
+    assert_eq!(
+        status(&editor),
+        Some(("shop RO".to_owned(), glyph_editor::DatabaseLink::Up))
+    );
+    editor.database_message(FromHelper::Lost {
+        session: SESSION,
+        reason: "the server\nis gone".to_owned(),
+    });
+    assert_eq!(
+        status(&editor),
+        Some((
+            "shop disconnected".to_owned(),
+            glyph_editor::DatabaseLink::Lost
+        ))
+    );
+    assert_eq!(
+        editor.message(),
+        Some("shop disconnected: the server is gone; the next statement connects again")
+    );
+    assert_eq!(
+        statement(&mut editor, "select 2"),
+        [Request::DatabaseRun {
+            session: SESSION,
+            run: RunId(2),
+            sql: Sql("select 2".to_owned()),
+        }]
+    );
+    editor.database_message(FromHelper::Connecting { session: SESSION });
+    assert_eq!(
+        status(&editor).map(|(text, _)| text).as_deref(),
+        Some("connecting to shop…")
+    );
+    editor.database_message(FromHelper::Opened {
+        session: SESSION,
+        server: "PostgreSQL 17".to_owned(),
+    });
+    assert_eq!(editor.message(), Some("connected again to shop"));
+    assert_eq!(
+        status(&editor).map(|(text, _)| text).as_deref(),
+        Some("shop RO")
+    );
+    assert_eq!(editor.database_status(before), None);
+}

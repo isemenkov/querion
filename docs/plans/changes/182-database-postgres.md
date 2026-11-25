@@ -203,10 +203,33 @@ Modified: `Cargo.toml`, `Cargo.lock`, `deny.toml`,
 
 | Planned | Implemented | Why |
 |---|---|---|
+| `ring` declared as a dependency | Through rustls' `ring` feature | Nothing uses it directly |
+| — | `futures-util` 0.3.34 in the workspace, helper only; it was in the lock already | Reading the driver's row stream needs its `Stream` methods |
+| — | `postgres/connect.rs`, `answers.rs` in the helper | Connecting apart from running; the run's answers shared with SQLite |
+| — | `COPY`, `DEALLOCATE ALL` and `DISCARD ALL` are refused | `COPY FROM STDIN` would hang the driver and a server-side `COPY TO` writes files in a read-only transaction; the others drop the driver's own statements |
+| — | `ca` without `tls = "verify"` and TLS files on a socket are config errors | A security setting must not be ignored silently |
+| — | Picking a connection that is open makes it the one statements run in, with a message; no second session | Two sessions of one connection would differ only by accident; consoles of 186 choose the session per console |
+| Status bar: the session of the focused result or console | Of the focused result only | Consoles come with 186 |
+| — | `database_config` refused over ssh (`databases.toml is not editable over ssh; edit it on this machine`); `database_connect` works there | The config and the helper are this machine's; a remote Glyph opens its files on the host |
+| `crates/glyph-db/tests/postgres.rs` | Also `tests/server.rs` (a server per test, shared by path with `src/postgres/tests.rs`), and the idle close in `src/postgres/tests.rs` with an idle of 300 ms | The 5-minute idle is not shortened for the process; a test of its own needs the in-process session |
+| — | Also modified: `glyph-editor` `request.rs`, `lib.rs`, `typed.rs` (`config-reload`'s doc), tests; `glyph` `app/ssh.rs`, `activity.rs`, `main.rs`; `glyph-config` `lib.rs`; `glyph-ui` snapshots | What the new requests, picker and status segment touch |
+| — | `packaging/arch/PKGBUILD`: `check()` adds `glyph-sql` and skips the tests named `postgres::` | They start a PostgreSQL server, which the Arch build has not; `make ci` runs them |
+| A domain reads as `psql` prints it | Its values do; its column's type is the base type | The server's row description names the base type of a domain |
 
 ## Status
 
-Planned 2026-11-24.
+Planned 2026-11-24, done 2026-11-25, version 0.11.44. `make ci` passes:
+3614 tests, 4 skipped. A PostgreSQL test takes about 3 s alone and up
+to 10 s under `make ci`'s load; the tests run side by side. `cargo
+deny` failed by hand with `tokio` added to `glyph` (`error[banned]`)
+and passes without it.
+
+The flaky `lsp::tests::messages::a_crash_is_kept_with_what_the_server_wrote_and_its_restart_clears_the_mark`
+failed once in a narrower run (`Broken pipe` in the message before the
+exit status) and passed in `make ci`; code this change does not touch.
+
+Open: not tried in a window against a server; `make pkg` and `make
+release` were not run.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

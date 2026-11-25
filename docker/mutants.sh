@@ -3,7 +3,7 @@
 # mutants compose service. Arguments go to cargo mutants.
 set -euo pipefail
 
-crates=(glyph-core glyph-editor glyph-config glyph-db-protocol glyph-lsp glyph-remote glyph-syntax)
+crates=(glyph-core glyph-editor glyph-config glyph-db-protocol glyph-lsp glyph-remote glyph-sql glyph-syntax)
 mib=1048576
 # One worker over glyph-editor (2026-11-04): memory.peak and its /tmp
 # copy with target dir, each plus 25 %.

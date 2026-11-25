@@ -112,6 +112,7 @@ fn main() {
     let loaded = load_config(&paths, &mut editor, env_level);
     debug!("keymap has {} bindings", loaded.keymap.len());
     editor.set_languages(loaded.languages);
+    editor.set_databases(loaded.databases);
     editor.set_theme_names(loaded.theme_names);
     editor.set_theme_name(loaded.settings.config.theme.clone());
     editor.set_home(env::var_os("HOME").map(PathBuf::from));

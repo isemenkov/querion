@@ -36,7 +36,15 @@ multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "all"
-deny = [{ crate = "tokio", reason = "smol only; see docs/architecture/concurrency.md" }]
+deny = [
+  { crate = "tokio", reason = "smol only, but in the database helper; see docs/architecture/concurrency.md", wrappers = [
+    "glyph-db",
+    "tokio-postgres",
+    "tokio-postgres-rustls",
+    "tokio-rustls",
+    "tokio-util",
+  ] },
+]
 
 [sources]
 unknown-registry = "deny"

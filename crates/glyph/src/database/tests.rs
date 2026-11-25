@@ -658,3 +658,77 @@ fn the_keyring_s_passwords_start_the_helper_and_show() {
     assert_eq!(recorder.running(), Vec::<String>::new());
     assert!(f.file("received").contains(r#"{"Forget":{"item":"#));
 }
+
+#[test]
+fn connections_become_targets_with_their_files_under_home() {
+    let parsed = glyph_config::Databases::parse(
+        "[connections.shop]\n\
+         engine = \"postgres\"\n\
+         host = \"/run/postgresql\"\n\
+         user = \"me\"\n\
+         [connections.far]\n\
+         engine = \"postgres\"\n\
+         host = \"db\"\n\
+         port = 6432\n\
+         user = \"me\"\n\
+         database = \"shop\"\n\
+         tls = \"verify\"\n\
+         ca = \"~/ca.pem\"\n\
+         client-cert = \"/c/me.pem\"\n\
+         client-key = \"~/me.key\"\n\
+         keyring = true\n\
+         [connections.local]\n\
+         engine = \"sqlite\"\n\
+         path = \"~/a.db\"\n",
+        Path::new("/c/databases.toml"),
+    )
+    .unwrap_or_else(|err| panic!("{err:?}"));
+    let home = Some(OsStr::new("/home/u"));
+    let of = |name: &str| {
+        let connection = parsed.get(name).unwrap_or_else(|| panic!("{name}"));
+        target(connection, home)
+    };
+    let file = |path: &str| Some(FilePath(PathBuf::from(path)));
+    assert_eq!(
+        of("shop"),
+        Ok(Target::Postgres(Server {
+            name: "shop".to_owned(),
+            host: "/run/postgresql".to_owned(),
+            port: 5432,
+            user: "me".to_owned(),
+            database: None,
+            tls: None,
+            ca: None,
+            client: None,
+            keyring: false,
+        }))
+    );
+    assert_eq!(
+        of("far"),
+        Ok(Target::Postgres(Server {
+            name: "far".to_owned(),
+            host: "db".to_owned(),
+            port: 6432,
+            user: "me".to_owned(),
+            database: Some("shop".to_owned()),
+            tls: Some(TlsMode::Verify),
+            ca: file("/home/u/ca.pem"),
+            client: Some(ClientCertificate {
+                cert: FilePath(PathBuf::from("/c/me.pem")),
+                key: FilePath(PathBuf::from("/home/u/me.key")),
+            }),
+            keyring: true,
+        }))
+    );
+    assert_eq!(
+        of("local"),
+        Ok(Target::Sqlite {
+            path: PathBuf::from("/home/u/a.db"),
+        })
+    );
+    let local = parsed.get("local").unwrap_or_else(|| panic!("local"));
+    assert_eq!(
+        target(local, None),
+        Err("~/a.db: HOME is not set".to_owned())
+    );
+}

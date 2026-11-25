@@ -389,6 +389,13 @@ pub enum Request {
         session: SessionId,
         path: PathBuf,
     },
+    /// Open a connection of `databases.toml` in the database helper.
+    DatabaseConnect {
+        session: SessionId,
+        connection: glyph_config::Connection,
+    },
+    /// Open `databases.toml`, made with a commented example when missing.
+    DatabaseConfig,
     /// Run a statement.
     DatabaseRun {
         session: SessionId,

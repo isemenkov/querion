@@ -63,7 +63,15 @@ pub(crate) struct Helper {
 impl Helper {
     /// A helper that has had nothing said to it.
     pub(crate) fn silent() -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_glyph-db"))
+        Self::spawn(|_| {})
+    }
+
+    /// A helper started as `setup` changes its command, that has had
+    /// nothing said to it.
+    fn spawn(setup: impl FnOnce(&mut Command)) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_glyph-db"));
+        setup(&mut command);
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -95,7 +103,12 @@ impl Helper {
     }
 
     pub(crate) fn new() -> Self {
-        let mut helper = Self::silent();
+        Self::with(|_| {})
+    }
+
+    /// A helper said hello to, started as `setup` changes its command.
+    pub(crate) fn with(setup: impl FnOnce(&mut Command)) -> Self {
+        let mut helper = Self::spawn(setup);
         helper.send(&ToHelper::Hello {
             version: VERSION.to_owned(),
         });
@@ -136,12 +149,16 @@ impl Helper {
     }
 
     pub(crate) fn open(&mut self, session: SessionId, path: &Path) {
-        self.send(&ToHelper::Open {
+        self.open_target(
             session,
-            target: Target::Sqlite {
+            Target::Sqlite {
                 path: path.to_path_buf(),
             },
-        });
+        );
+    }
+
+    pub(crate) fn open_target(&mut self, session: SessionId, target: Target) {
+        self.send(&ToHelper::Open { session, target });
     }
 
     pub(crate) fn execute_in(&mut self, session: SessionId, sql: &str) -> RunId {

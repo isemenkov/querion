@@ -94,6 +94,7 @@ pub use command::{Command, Context, Invocation, Registry, Scope};
 pub use completion::CompletionItem;
 pub use cursor::{cursor_position, grapheme_column};
 pub use dashboard::{CurrentProject, DASHBOARD_PROJECTS, Dashboard, DashboardAction, DashboardRow};
+pub use database::Link as DatabaseLink;
 pub use diagnostic::{Diagnostic, Severity};
 pub use dock::{Dock, DockSide, Docks};
 pub use document::{

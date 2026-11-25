@@ -1,7 +1,8 @@
 # Concurrency
 
 Source: custom-drawn research, "Event Handling and Concurrency Model".
-The terminal blueprint's `tokio` is not used.
+The terminal blueprint's `tokio` is not used, but in the database
+helper's process.
 
 - **UI thread** runs the `winit` event loop and owns all editor state:
   documents, views, history, UI. It renders. Nothing else changes
@@ -396,7 +397,12 @@ The terminal blueprint's `tokio` is not used.
 - **Events inside the UI thread** (`DocumentChanged`, `Saved`, …) are
   plain dispatch to subscribers, no channel needed.
 
-`tokio` is banned in `deny.toml` to keep one runtime.
+`tokio` is banned in `deny.toml` to keep one runtime in Glyph. The
+database helper, a process of its own, is the exception (change
+[182](../plans/changes/182-database-postgres.md)): each PostgreSQL
+session runs a current-thread `tokio` runtime on its own thread for
+`tokio-postgres`. The ban's `wrappers` name `glyph-db` and the driver
+crates, so `tokio` reached from any other crate fails `cargo deny`.
 
 ## Open questions
 

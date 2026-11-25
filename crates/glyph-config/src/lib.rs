@@ -1,5 +1,6 @@
 mod color;
 mod config;
+mod databases;
 mod error;
 mod experimental;
 pub mod key;
@@ -16,6 +17,7 @@ pub use config::{
     SIDE_DOCK_MAX, SIDE_DOCK_MIN, ScrollLines, SideDockSize, TRIGGER_LEN_MAX, TRIGGER_LEN_MIN,
     TabBar, Threshold, TriggerLen, UserColors, UserConfig, UserDiagnostics, UserPanels,
 };
+pub use databases::{ClientCertificate, Connection, Databases, Engine, Place, Server, TlsMode};
 pub use error::{ConfigError, Location};
 pub use experimental::{
     EXPERIMENTAL_PREFIX, EXPERIMENTS, Experiment, Experiments, Synced, UserExperiments, sync,
