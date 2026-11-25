@@ -18,6 +18,11 @@ becomes one or more change requests with a plan. Step order:
    commit, sync, branches, conflicts) (change
    [055](plans/changes/055-phase-5-git.md)); experiments until change
    [112](plans/changes/112-git-explorer-symbols-core.md) made them core.
+6. **Databases:** connections to PostgreSQL, MySQL / MariaDB and SQLite,
+   local, over SSH and in Docker, from a helper process `glyph-db`;
+   credentials outside the config, SQL console with manual commit,
+   result grid, schema tree, schema-aware completion, cell editing,
+   export (change [078](plans/changes/078-phase-6-databases.md)).
 
 Open validation questions (accessibility, huge files) from the
 research get a spike change each before the phase that depends on
@@ -106,7 +111,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [075](plans/changes/075-nerd-font-icons.md) | Nerd Font icons: bundled codicon subset, gutter, tabs, status bar, completion kinds, `icons` key | landed | 0.4.4 (untagged) |
 | [076](plans/changes/076-ssh-remote.md) | Remote projects over SSH: OpenSSH + SFTP, open, save, picker, askpass prompts (experiment) | done | 0.11.34 (untagged) |
 | [077](plans/changes/077-dependency-choice.md) | Dependencies chosen as options: bans and duplicates are costs, not vetoes (process) | implemented | — (docs-only) |
-| [078](plans/changes/078-phase-6-databases.md) | Phase 6: Databases: helper process, credentials, SQL console, result grid, schema tree, SSH tunnel, Docker (docs) | planned | — (docs-only) |
+| [078](plans/changes/078-phase-6-databases.md) | Phase 6: Databases: helper process, credentials, SQL console, result grid, schema tree, SSH tunnel, Docker (docs) | landed | — (docs-only) |
 | [079](plans/changes/079-symbol-picker.md) | Symbol outline picker: tree with icons, details, live follow, folds, kind filter, workspace search; LSP with Tree-sitter fallback (experiment) | implemented | 0.5.28 (untagged) |
 | [080](plans/changes/080-panels.md) | Panels: left, right and bottom docks, Problems, Locations (`C-q`, `] q`), `[panel]` keys, `[panels]` config | landed | 0.4.8 (untagged) |
 | [081](plans/changes/081-picker-foundation.md) | Picker foundation: cell rows, split preview, actions and hint row, marks (`tab`, breaking), resume, query history, recent files first, mouse | landed | 0.4.0 (untagged) |

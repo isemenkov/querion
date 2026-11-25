@@ -244,7 +244,9 @@ the touched docs and this plan resolve.
 Planned 2026-11-07. Revised 2026-11-24, before approval, against what
 landed since (055, 059, 072, 073, 076, 080) and the step plans 180–191;
 S61 (195) and S53c (196) added and every step made core the same day,
-with default keys.
+with default keys. Landed 2026-11-25: phase 6 in the roadmap, the
+implementation plan and the scope; relative links of the touched docs
+checked. Docs only: no build, no version.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

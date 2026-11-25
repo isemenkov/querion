@@ -162,6 +162,55 @@ not experiments. Promoting either is its own change.
 
 **Phase 5 exit:** full mutation run; risk review.
 
+## Phase 6 — Databases
+
+Planned by change [078](plans/changes/078-phase-6-databases.md): the
+decisions of the phase and the default keys of every step are there. The
+UI lives in the editor, the drivers in a helper process `glyph-db`.
+
+| Step | What | Crates, deps | Done when |
+|---|---|---|---|
+| S51 | Database helper and protocol, SQLite | New pure `glyph-db-protocol`, new binary `glyph-db`, `glyph` (process, restart), `rusqlite` | Change [180](plans/changes/180-database-helper.md): Glyph starts `glyph-db` on demand, opens a SQLite file read-only, runs a statement, pages rows, cancels; a helper crash gives one message and a restart, no editor state lost |
+| S52 | Credentials | Helper, `glyph-editor`, `secret-service` | Change [181](plans/changes/181-database-credentials.md): Passwords from `~/.pgpass`, `~/.my.cnf`, the keyring when turned on, else asked as secrets; config holds none; databases only |
+| S53a | Connections, PostgreSQL | New pure `glyph-sql`, `glyph-config` (`databases.toml`), helper, `tokio`, `tokio-postgres`, rustls | Change [182](plans/changes/182-database-postgres.md): Named connections, TLS, `read-only` enforced by the server, state in the status bar; tests against PostgreSQL in the dev container |
+| S53b | MySQL and MariaDB | Helper, `mysql_async` | Change [183](plans/changes/183-database-mysql.md): The same for MySQL and MariaDB; MariaDB in `make ci`, MySQL in `make test-mysql` |
+| S53c | Project connections | `glyph-config`, `glyph-editor`, helper | Change [196](plans/changes/196-project-connections.md): Connections bound to projects and offered there first; added, edited, tested and removed in a form, filled from a URL or `.env`; passwords kept in the keyring on a yes |
+| S54 | Result grid | `glyph-editor`, `glyph-ui` | Change [184](plans/changes/184-result-grid.md): A generated document as a table: header kept in place, `NULL` apart, column widths, pages as it scrolls, cell and row selection, copy as TSV / CSV |
+| S55a | SQL language | `glyph-syntax` (`tree-sitter-sequel`) | Change [185](plans/changes/185-sql-language.md): `.sql` files highlighted, indented, outlined; size and build-time gate kept |
+| S55b | SQL console | `glyph-sql`, `glyph-editor`, helper, `glyph` | Change [186](plans/changes/186-sql-console.md): A SQL document bound to a connection; statement under the cursor or selection, results as grids, errors at their place, cancel, manual commit, questions before dangerous statements |
+| S56 | Schema tree | Helper (introspection), `glyph-editor`, `glyph-ui` | Change [187](plans/changes/187-schema-tree.md): A dock panel of connections, schemas, tables, views, columns, indexes, keys, loaded lazily; rows in a grid; definitions; refresh |
+| S57 | SSH tunnel | `glyph`, `glyph-remote`, helper | Change [188](plans/changes/188-database-ssh-tunnel.md): A connection with `ssh` opens a Unix-socket forward, prompts through askpass, reconnects after a drop, closes with the connection; no password in clear past the ssh host |
+| S58 | Schema-aware completion | `glyph-sql`, `glyph-editor`, helper | Change [189](plans/changes/189-schema-completion.md): Tables, columns, functions and keywords in bound SQL documents from the schema cache; aliases resolved |
+| S59 | Editing cells | `glyph-editor`, `glyph-ui`, helper | Change [190](plans/changes/190-grid-editing.md): Edit, add, delete rows; changes held, reviewed, applied in one transaction on submit; refused when read-only or without a key |
+| S60 | Export | Helper, `glyph` | Change [191](plans/changes/191-database-export.md): A result or table to CSV, TSV, JSON or SQL, streamed page by page to a file |
+| S61 | Docker | `glyph`, `glyph-config`, helper | Change [195](plans/changes/195-database-docker.md): A container or compose service as a connection, published or not, here or through `ssh`; a picker of running ones; after S57, independent of S58–S60 |
+
+Depends on: S12 (workers), S20 (Tree-sitter, themes), S22 (child
+process over stdio, as LSP), S23 (pickers), S25 (splits), S32
+(completion popup), changes [059](plans/changes/059-git-log-view.md)
+(generated document), [080](plans/changes/080-panels.md) (panels) and
+[076](plans/changes/076-ssh-remote.md) (OpenSSH, askpass).
+
+Every step is core: commands `database_<action>`, always registered,
+and no `glyph-db` process before the first one is used. Until S55b every
+engine is read-only.
+
+Open items (no step ids yet):
+
+- `glyph --db [connection]`: starting Glyph straight in the schema
+  tree, from the start screen of change
+  [054](plans/changes/054-dashboard-core.md).
+- Running SQL found in string literals of other languages (PHP, Rust).
+- More engines: MSSQL (`tiberius`), Oracle, ClickHouse, Redis.
+- Query history per connection.
+
+**Phase 6 exit:** full mutation run when the maintainer asks for it;
+risk review; daily use shows that queries and edits against PostgreSQL,
+MySQL and SQLite, local, over SSH and in Docker, give the same results
+as the engines' own clients, scrolling a large result stays smooth, no
+commit happens without the user asking, and a helper crash never loses
+editor state.
+
 ## Blocked outside Glyph
 
 | Item | Waits for |

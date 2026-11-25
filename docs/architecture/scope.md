@@ -39,9 +39,12 @@ feature priorities and phasing. Overridden there:
   (changes [053](../plans/changes/053-start-dashboard.md),
   [054](../plans/changes/054-dashboard-core.md)), Git (diff signs and
   hunks, changed files, diff viewer, read-only branch log; change
-  [055](../plans/changes/055-phase-5-git.md)).
+  [055](../plans/changes/055-phase-5-git.md)), database tools
+  (connections local and over SSH, SQL console, result grid, schema
+  tree; change [078](../plans/changes/078-phase-6-databases.md)).
 - **Not:** scripting/plugin runtime, embedded AI tools, review mode
-  with line annotations for AI agents.
+  with line annotations for AI agents, a separate database client
+  application.
 
 Settled: no scripting; both research docs agree (custom-drawn research,
 "Configuration and Extensibility Decision"). See [config.md](config.md).
