@@ -142,9 +142,10 @@ fn ranked_on(
     threads: usize,
 ) -> Ranked {
     let config = match kind {
-        PickerKind::Files { .. } | PickerKind::Projects | PickerKind::GitStatus { .. } => {
-            Config::DEFAULT.match_paths()
-        }
+        PickerKind::Files { .. }
+        | PickerKind::Projects
+        | PickerKind::GitStatus { .. }
+        | PickerKind::CommitFiles { .. } => Config::DEFAULT.match_paths(),
         PickerKind::Buffers
         | PickerKind::Commands { .. }
         | PickerKind::Jumps

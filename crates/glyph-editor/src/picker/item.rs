@@ -345,6 +345,8 @@ pub enum Target {
         title: String,
         text: String,
     },
+    /// A file a commit changed, to open as it was in the commit.
+    CommitFile(Box<crate::git_commit_files::CommitFile>),
 }
 
 /// A command palette row beside its name.

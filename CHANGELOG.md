@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.46] - 2026-11-25 (untagged)
+
+### Added
+
+- `git_log_files` (`d` in the git log) lists the files a commit changed
+  and opens each read-only as it was in that commit, its changes marked
+  against the parent.
+
 ## [0.11.45] - 2026-11-25 (untagged)
 
 ### Added

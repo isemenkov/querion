@@ -1,6 +1,6 @@
 //! The git log's jobs: a load reading `git log` in batches, laid out
 //! into the load's graph and sent as asked for; the refs; one commit's
-//! details.
+//! details, its changed files and the text of one of them.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -9,17 +9,18 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
 use glyph_editor::{
-    Editor, LOG_BATCH, LogBatch, LogRow, LogStart, ObjectId, RefsFor, RefsState, Repo, Request,
-    SharedGraph,
+    CommitFile, CommitText, Editor, LOG_BATCH, LogBatch, LogRow, LogStart, ObjectId, RefsFor,
+    RefsState, Repo, Request, SharedGraph,
 };
 use glyph_git::{
-    Commit, Details, HEAD_ARGS, HEAD_CHAIN_ARGS, IdReader, LogReader, Order, REFS_ARGS, Scope,
-    log_args, parse_head, parse_ref_list, parse_show, show_args,
+    ChangedFile, Commit, Details, HEAD_ARGS, HEAD_CHAIN_ARGS, IdReader, LogReader, Order,
+    REFS_ARGS, Scope, log_args, parse_head, parse_ref_list, parse_show, show_args,
 };
 use log::{debug, warn};
 
 use crate::activity::{Guard, Loader};
 use crate::git::{GitError, RunError, Runner, discover, discover_in, kill, message};
+use crate::git_commit_files::{read_commit_file, read_commit_files};
 use crate::workers::{Spawner, Workers};
 
 /// Refs and commit details past this are not read.
@@ -49,6 +50,15 @@ pub(crate) enum LogDone {
         load: u64,
         id: ObjectId,
         result: Result<Details, String>,
+    },
+    CommitFiles {
+        seq: u64,
+        result: Result<Vec<ChangedFile>, String>,
+    },
+    CommitFile {
+        seq: u64,
+        file: Box<CommitFile>,
+        result: Result<CommitText, String>,
     },
 }
 
@@ -115,7 +125,10 @@ impl GitLogJobs {
     {
         let shown = matches!(
             request,
-            Request::GitLogRefs { .. } | Request::GitLogShow { .. }
+            Request::GitLogRefs { .. }
+                | Request::GitLogShow { .. }
+                | Request::GitCommitFiles { .. }
+                | Request::GitCommitFile { .. }
         )
         .then(|| self.loader.of(&request))
         .flatten();
@@ -177,6 +190,64 @@ impl GitLogJobs {
                         T::from(LogDone::Details {
                             load,
                             id: panicked,
+                            result: Err(message),
+                        })
+                    },
+                );
+                if let Err(message) = started {
+                    warn!("{message}");
+                }
+            }
+            request @ (Request::GitCommitFiles { .. } | Request::GitCommitFile { .. }) => {
+                self.read_commit(workers, shown, request);
+            }
+            _ => {}
+        }
+    }
+
+    /// Reads the files of a commit, or the text of one, for the editor.
+    fn read_commit<T>(&self, workers: &Workers<T>, shown: Option<Guard>, request: Request)
+    where
+        T: From<LogDone> + Send + 'static,
+    {
+        match request {
+            Request::GitCommitFiles {
+                seq,
+                root,
+                id,
+                parent,
+            } => {
+                let runner = self.runner.clone();
+                let started = workers.blocking_held(
+                    shown,
+                    move || {
+                        let result = read_commit_files(&runner, &root, &id, parent.as_ref());
+                        T::from(LogDone::CommitFiles { seq, result })
+                    },
+                    move |message| {
+                        T::from(LogDone::CommitFiles {
+                            seq,
+                            result: Err(message),
+                        })
+                    },
+                );
+                if let Err(message) = started {
+                    warn!("{message}");
+                }
+            }
+            Request::GitCommitFile { seq, file } => {
+                let runner = self.runner.clone();
+                let panicked = file.clone();
+                let started = workers.blocking_held(
+                    shown,
+                    move || {
+                        let result = read_commit_file(&runner, &file);
+                        T::from(LogDone::CommitFile { seq, file, result })
+                    },
+                    move |message| {
+                        T::from(LogDone::CommitFile {
+                            seq,
+                            file: panicked,
                             result: Err(message),
                         })
                     },
@@ -267,6 +338,12 @@ impl GitLogJobs {
             }
             LogDone::Details { load, id, result } => {
                 editor.git_log_details(load, &id, result);
+            }
+            LogDone::CommitFiles { seq, result } => {
+                editor.git_commit_files(seq, result);
+            }
+            LogDone::CommitFile { seq, file, result } => {
+                editor.git_commit_file(seq, &file, result);
             }
         }
     }

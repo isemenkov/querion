@@ -2925,14 +2925,21 @@ search, selections, mouse, scrolling and splits work unchanged.
   `git_log_switch` switches to the refs of the commit under the
   primary cursor ([git.md](git.md#branches)), its `Head` refs and
   remote `HEAD`s left out.
+- **Files** (change [200](../plans/changes/200-git-log-commit-files.md)):
+  `git_log_files` opens a picker of the files the commit under the
+  primary cursor changed against its first parent; `ret` opens one as
+  a generated read-only document `<path> @ <hash7>`, as it was in that
+  commit, its changes marked against the parent
+  ([git.md](git.md#commit-files)).
 - **Keys** (change [114](../plans/changes/114-keymap-redesign.md)):
   the `[git-log]` layer ([keymap](#keymap)) binds `ret` details, `y`
   copy hash, `r` refresh, `p` / `P` ref picker to go to / to filter,
-  `o` order, `c` switch (change 199); keys that only edit text
+  `o` order, `c` switch (change 199), `d` files (change 200); keys
+  that only edit text
   otherwise, which the read-only log refuses anyway
   ([keymap.md](../keymap.md#git-log-git-log)).
-- Commands outside an open log say `the git log is not open`, details,
-  copying and switching outside its view `not in the git log`.
+- Commands outside an open log say `the git log is not open`; details,
+  copying, switching and files outside its view `not in the git log`.
 
 ## Search
 

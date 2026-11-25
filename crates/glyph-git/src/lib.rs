@@ -5,6 +5,7 @@
 mod blob;
 mod branch;
 mod commit;
+mod commit_files;
 mod graph;
 mod index;
 mod log;
@@ -16,7 +17,7 @@ mod status;
 mod sync;
 
 pub use blob::{
-    CHECK_ARGS, Check, ObjectId, Rev, TEXT_HEAD, check_line, parse_check, read_args, text,
+    CHECK_ARGS, Check, ObjectId, Rev, TEXT_HEAD, check_line, oid_line, parse_check, read_args, text,
 };
 pub use branch::{
     Head, SHORT_HEAD_ARGS, SwitchTo, branch_exists_args, check_branch_args, parse_head_state,
@@ -27,6 +28,7 @@ pub use commit::{
     LAST_MESSAGE_ARGS, MERGE_MESSAGE_FILE, MESSAGE_FILE, SEQUENCE_HEADS, STAGED_ARGS, Staged,
     Template, commit_args, parse_comment_char, parse_hash_text, parse_paths, parse_staged, strip,
 };
+pub use commit_files::{ChangedFile, FileChange, FileSide, commit_files_args, parse_commit_files};
 pub use graph::{
     COLORS, CUT_ROWS, Cut, CutKind, Edge, Graph, Half, LANE_CAP, Row, RowKind, RowSet, Segment,
     UP_ROWS,

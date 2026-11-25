@@ -43,6 +43,14 @@ pub(crate) enum PreviewWork {
         old: Option<PathBuf>,
         staged: bool,
     },
+    /// Read the file of the repository at `root` as `blob` holds it,
+    /// then parse it with the grammar when it wants colors.
+    Commit {
+        runner: Runner,
+        root: PathBuf,
+        blob: Option<glyph_editor::ObjectId>,
+        grammar: Option<Grammar>,
+    },
 }
 
 #[derive(Debug)]
@@ -95,8 +103,16 @@ impl PreviewJob {
         stop: impl FnMut() -> bool,
     ) -> PreviewDone {
         let (grammar, text) = match &self.work {
-            PreviewWork::Read(grammar) => {
-                let file = read_in(&self.backend, &self.path);
+            PreviewWork::Read(grammar) | PreviewWork::Commit { grammar, .. } => {
+                let file = match &self.work {
+                    PreviewWork::Commit {
+                        runner, root, blob, ..
+                    } => {
+                        let rel = self.path.strip_prefix(root).unwrap_or(&self.path);
+                        crate::git_commit_files::preview(runner, root, rel, blob.as_ref())
+                    }
+                    _ => read_in(&self.backend, &self.path),
+                };
                 let text = match (&file, *grammar) {
                     (PreviewFile::Text { text, .. }, Some(grammar))
                         if wants_colors(text, Some(grammar)) =>
@@ -132,7 +148,10 @@ impl PreviewJob {
     pub(crate) const fn reads(&self) -> bool {
         matches!(
             self.work,
-            PreviewWork::Read(_) | PreviewWork::List { .. } | PreviewWork::Diff { .. }
+            PreviewWork::Read(_)
+                | PreviewWork::List { .. }
+                | PreviewWork::Diff { .. }
+                | PreviewWork::Commit { .. }
         )
     }
 

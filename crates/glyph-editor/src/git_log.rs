@@ -39,7 +39,7 @@ const GAP: &str = "  ";
 /// Chars refs and subject need before lines are padded and cut.
 const MIN_SUBJECT: usize = 24;
 const NOT_OPEN: &str = "the git log is not open";
-const NOT_IN_LOG: &str = "not in the git log";
+pub(crate) const NOT_IN_LOG: &str = "not in the git log";
 
 pub(crate) const BUILTIN: [Command; 8] = [
     Command {
@@ -981,6 +981,14 @@ impl Editor {
             document,
             text.char_to_line(cursor_position(text, view.selection.primary())),
         ))
+    }
+
+    /// The log's repository and the commit under the primary cursor when
+    /// the focused view shows the log.
+    pub(crate) fn focused_log_commit(&self) -> Option<(&Repo, &Commit)> {
+        let (_, line) = self.focused_log_line()?;
+        let log = self.window.git_log.as_ref()?;
+        Some((log.repo.as_ref()?, &log.line(line)?.row.commit))
     }
 
     fn show_details(&mut self) {

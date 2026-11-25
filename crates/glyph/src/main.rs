@@ -14,6 +14,7 @@ mod format;
 mod git;
 mod git_branch;
 mod git_commit;
+mod git_commit_files;
 mod git_conflict;
 mod git_diff;
 mod git_log;

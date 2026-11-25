@@ -353,6 +353,7 @@ fn connecting(name: &str) -> String {
 /// No wildcard: a new request needs a decision here. `Nothing` is work
 /// nobody waits for, that starts by itself while typing or that ends at
 /// once.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
     let label = |label: &str| Shown::Label(label.to_owned());
     match request {
@@ -391,6 +392,10 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         Request::GitLogLoad { .. } => label("loading the log"),
         Request::GitLogRefs { .. } => label("reading refs"),
         Request::GitLogShow { .. } => label("reading the commit"),
+        Request::GitCommitFiles { .. } => label("reading the commit's files"),
+        Request::GitCommitFile { file, .. } => {
+            Shown::Label(format!("reading {}", name(file.shown_path())))
+        }
         Request::Hover { .. } => Shown::Asked("hover"),
         Request::Goto { kind, .. } => Shown::Asked(kind.feature()),
         Request::PrepareRename { .. } | Request::Rename { .. } => Shown::Asked("rename"),
@@ -405,7 +410,8 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         | Request::ListDir { .. }
         | Request::Preview { .. }
         | Request::PreviewDir { .. }
-        | Request::PreviewDiff { .. } => Shown::Rows,
+        | Request::PreviewDiff { .. }
+        | Request::PreviewCommit { .. } => Shown::Rows,
         Request::Recover { restore: false }
         | Request::Quit { .. }
         | Request::NewWindow { .. }

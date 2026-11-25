@@ -37,6 +37,7 @@ impl Editor {
         self.file_ops.leave();
         self.pickers.leave();
         self.git_status.leave();
+        self.commit_files.leave();
         self.git_commit.leave();
         self.git_sync.leave();
         self.git_branch.leave();

@@ -7,6 +7,7 @@ use glyph_core::Rope;
 use glyph_syntax::{Grammar, Span, Syntax};
 
 use crate::document::DocumentId;
+use crate::git::ObjectId;
 
 /// Bytes of a closed file read at most for a preview.
 pub const PREVIEW_BYTES: usize = 8 * 1024 * 1024;
@@ -56,6 +57,26 @@ pub enum Preview {
         old: Option<PathBuf>,
         staged: bool,
     },
+    /// The file `path` (absolute) as it is in commit `at` of the
+    /// repository at `root`, `blob` its object, read on a worker.
+    Commit {
+        root: PathBuf,
+        path: PathBuf,
+        at: ObjectId,
+        blob: Option<ObjectId>,
+    },
+}
+
+/// Which preview of a path the cache keeps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Kept {
+    File,
+    /// Its staged changes, or those of the work tree.
+    Diff {
+        staged: bool,
+    },
+    /// The file as it is in a commit.
+    Commit(ObjectId),
 }
 
 /// A closed file as read for its preview.
@@ -69,48 +90,48 @@ pub enum PreviewFile {
     Listing(String),
 }
 
-/// The newest previews of closed files, by path and, for a diff, whether
-/// it is the staged one; the oldest go past `PREVIEW_CACHE`.
+/// The newest previews of closed files, by path and which preview of it;
+/// the oldest go past `PREVIEW_CACHE`.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Cache {
-    entries: VecDeque<(PathBuf, Option<bool>, Arc<PreviewFile>)>,
+    entries: VecDeque<(PathBuf, Kept, Arc<PreviewFile>)>,
 }
 
 impl Cache {
-    /// The preview of `path`: its file or listing with `diff` `None`, its
-    /// staged or work tree diff with `Some`.
-    pub(crate) fn get(&self, path: &Path, diff: Option<bool>) -> Option<&Arc<PreviewFile>> {
+    /// The preview `which` of `path`.
+    pub(crate) fn get(&self, path: &Path, which: &Kept) -> Option<&Arc<PreviewFile>> {
         self.entries
             .iter()
-            .find(|(kept, kind, _)| kept == path && *kind == diff)
+            .find(|(kept, kind, _)| kept == path && kind == which)
             .map(|(_, _, file)| file)
     }
 
-    /// Makes the preview of `path` the newest.
-    pub(crate) fn touch(&mut self, path: &Path, diff: Option<bool>) {
+    /// Makes the preview `which` of `path` the newest.
+    pub(crate) fn touch(&mut self, path: &Path, which: &Kept) {
         if let Some(n) = self
             .entries
             .iter()
-            .position(|(kept, kind, _)| kept == path && *kind == diff)
+            .position(|(kept, kind, _)| kept == path && kind == which)
             && let Some(entry) = self.entries.remove(n)
         {
             self.entries.push_front(entry);
         }
     }
 
-    pub(crate) fn put(&mut self, path: PathBuf, diff: Option<bool>, file: PreviewFile) {
+    pub(crate) fn put(&mut self, path: PathBuf, which: Kept, file: PreviewFile) {
         self.entries
-            .retain(|(kept, kind, _)| *kept != path || *kind != diff);
-        self.entries.push_front((path, diff, Arc::new(file)));
+            .retain(|(kept, kind, _)| *kept != path || *kind != which);
+        self.entries.push_front((path, which, Arc::new(file)));
         self.entries.truncate(PREVIEW_CACHE);
     }
 
-    /// Gives the kept text of `path` its syntax; false when there is none.
-    pub(crate) fn color(&mut self, path: &Path, syntax: Syntax) -> bool {
+    /// Gives the kept text `which` of `path` its syntax; false when there
+    /// is none.
+    pub(crate) fn color(&mut self, path: &Path, which: &Kept, syntax: Syntax) -> bool {
         let Some((_, _, file)) = self
             .entries
             .iter_mut()
-            .find(|(kept, kind, _)| kept == path && kind.is_none())
+            .find(|(kept, kind, _)| kept == path && kind == which)
         else {
             return false;
         };
@@ -233,7 +254,7 @@ mod tests {
 
     fn message(cache: &Cache, path: &str) -> Option<String> {
         match cache
-            .get(Path::new(path), None)
+            .get(Path::new(path), &Kept::File)
             .map(|file| (**file).clone())
         {
             Some(PreviewFile::Message(message)) => Some(message),
@@ -245,33 +266,40 @@ mod tests {
     fn the_cache_keeps_the_newest_sixteen() {
         let mut cache = Cache::default();
         for n in 0..PREVIEW_CACHE {
-            cache.put(PathBuf::from(format!("/{n}")), None, text(n));
+            cache.put(PathBuf::from(format!("/{n}")), Kept::File, text(n));
         }
-        cache.touch(Path::new("/0"), None);
-        cache.put(PathBuf::from("/new"), None, text(99));
+        cache.touch(Path::new("/0"), &Kept::File);
+        cache.put(PathBuf::from("/new"), Kept::File, text(99));
         assert_eq!(message(&cache, "/0").as_deref(), Some("0"));
         assert_eq!(message(&cache, "/1"), None);
         assert_eq!(message(&cache, "/new").as_deref(), Some("99"));
-        cache.put(PathBuf::from("/new"), None, text(7));
+        cache.put(PathBuf::from("/new"), Kept::File, text(7));
         assert_eq!(message(&cache, "/new").as_deref(), Some("7"));
         cache.clear();
         assert_eq!(message(&cache, "/0"), None);
     }
 
     #[test]
-    fn a_file_and_its_two_diffs_are_kept_apart() {
+    fn a_file_its_two_diffs_and_its_commits_are_kept_apart() {
+        let commit = |hex: char| {
+            Kept::Commit(ObjectId::parse(&hex.to_string().repeat(40)).unwrap_or_else(|| panic!()))
+        };
+        let which = [
+            Kept::File,
+            Kept::Diff { staged: true },
+            Kept::Diff { staged: false },
+            commit('a'),
+            commit('b'),
+        ];
         let mut cache = Cache::default();
-        cache.put(PathBuf::from("/a"), None, text(1));
-        cache.put(PathBuf::from("/a"), Some(true), text(2));
-        cache.put(PathBuf::from("/a"), Some(false), text(3));
-        let kept = |diff| match cache.get(Path::new("/a"), diff).map(AsRef::as_ref) {
+        for (n, kind) in which.iter().enumerate() {
+            cache.put(PathBuf::from("/a"), kind.clone(), text(n));
+        }
+        let kept = |kind: &Kept| match cache.get(Path::new("/a"), kind).map(AsRef::as_ref) {
             Some(PreviewFile::Message(message)) => message.clone(),
             _ => String::new(),
         };
-        assert_eq!(
-            [kept(None), kept(Some(true)), kept(Some(false))],
-            ["1", "2", "3"]
-        );
+        assert_eq!(which.each_ref().map(kept), ["0", "1", "2", "3", "4"]);
     }
 
     #[test]

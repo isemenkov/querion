@@ -24,7 +24,7 @@ pub use item::{
     Align, Cell, CellStyle, Column, CommandEntry, Cut, GAP, Item, Items, Run, Target, layout,
 };
 pub use prefix::{Prefix, split as split_prefix, unescape as unescape_prefix};
-pub(crate) use preview::{Cache, clamp_scroll, top};
+pub(crate) use preview::{Cache, Kept, clamp_scroll, top};
 pub use preview::{
     DiffLine, PREVIEW_BYTES, PREVIEW_CACHE, PREVIEW_PARSE_BYTES, Preview, PreviewBody, PreviewFile,
     PreviewPane, diff_line, first_hunk, wants_colors,
@@ -106,6 +106,13 @@ pub enum PickerKind {
     Passwords,
     /// The connections of `databases.toml`, to open one.
     Connections,
+    /// The files commit `id` of the repository at `root` changed, to
+    /// open as they were in it; `title` is its short hash and subject.
+    CommitFiles {
+        root: PathBuf,
+        id: ObjectId,
+        title: String,
+    },
 }
 
 /// How grep matches its query: as a regex rather than literal text, case
@@ -227,6 +234,11 @@ const GREP: [Column; 4] = [
     Column::fill(Cut::Right).named("text"),
 ];
 const LINE: [Column; 1] = [Column::fill(Cut::Right)];
+const COMMIT_FILES: [Column; 3] = [
+    Column::up_to(1),
+    Column::up_to(16),
+    Column::fill(Cut::Left).named("path"),
+];
 const PREFIXES: [Column; 3] = [
     Column::up_to(1),
     Column::up_to(20).named("name"),
@@ -264,6 +276,7 @@ impl PickerKind {
             Self::ServerMessages => &SERVER_MESSAGES,
             Self::Passwords => &PASSWORDS,
             Self::Connections => &CONNECTIONS,
+            Self::CommitFiles { .. } => &COMMIT_FILES,
         }
     }
 
@@ -292,7 +305,8 @@ impl PickerKind {
             | Self::Prefixes
             | Self::ServerMessages
             | Self::Passwords
-            | Self::Connections => Source::Static,
+            | Self::Connections
+            | Self::CommitFiles { .. } => Source::Static,
         }
     }
 
@@ -325,6 +339,7 @@ impl PickerKind {
             Self::ServerMessages => "server-messages",
             Self::Passwords => "passwords",
             Self::Connections => "connections",
+            Self::CommitFiles { .. } => "commit-files",
         }
     }
 
@@ -735,7 +750,8 @@ impl Picker {
     /// The title before the query: grep's with its options on or off
     /// (`.*` regex, `Aa` case, `ab` whole word), or its search text once
     /// frozen; the kind's name for the go-to-line and prefix lists and
-    /// when a prefix opened it. `None` for the others.
+    /// when a prefix opened it; a commit's short hash and subject over its
+    /// files. `None` for the others.
     #[must_use]
     pub fn title(&self) -> Option<Vec<TitlePart>> {
         let part = |text: String, on| TitlePart { text, on };
@@ -757,6 +773,9 @@ impl Picker {
                 }
             }
             return Some(parts);
+        }
+        if let PickerKind::CommitFiles { title, .. } = &self.kind {
+            return Some(vec![part(title.clone(), None)]);
         }
         let label = self.kind.label()?;
         let always = matches!(self.kind, PickerKind::Line { .. } | PickerKind::Prefixes);

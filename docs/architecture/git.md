@@ -38,7 +38,8 @@ missing `git` binary is one message.
   `graph.rs`); the status, add, restore, `rm --cached` and diff
   arguments and the porcelain v2 reader (`status.rs`); the switch,
   check-ref-format and head arguments, the head state and the remote
-  branch split (`branch.rs`).
+  branch split (`branch.rs`); the `diff-tree` arguments and reader of a
+  commit's files (`commit_files.rs`).
 - `glyph-core`: `diff::lines`, the line diff ([core.md](core.md#diff)).
 - `glyph-editor`: `Document::git_repo`, `git_base` and
   `git_base_generation`; `Editor::set_git_repo` and `set_git_base`
@@ -117,6 +118,14 @@ refresh is lost (logged at `warn`).
   NUL-separated), files against the first parent (a merge lists none),
   renames as `old => new`, at most `SHOWN_FILES` (50) kept and the rest
   counted. Without `-s`: git before 2.42 drops `--numstat` with it.
+- **Commit files** (change
+  [200](../plans/changes/200-git-log-commit-files.md)), in the
+  repository root: `git diff-tree -r -z -M --raw --numstat
+  --no-commit-id --no-ext-diff --no-textconv --end-of-options <parent>
+  <id>`, or `--root … <id>` for a root commit ([Commit
+  files](#commit-files)); then the blobs of one file as the refresh
+  reads them: one batch-check of their ids, one `cat-file --filters
+  --path=<path> <blob>` each.
 
 ## Text rules
 
@@ -173,7 +182,8 @@ Nothing draws them yet.
   linear walk of the lines per block set.
 - **Missing sides**: no `HEAD` side (a file added to the index) diffs
   against an empty text, so the file is one `Added` hunk, staged as
-  above. No index side (a conflict, or removed from the index): every
+  above. A base without either side, which only a file a commit added
+  has ([Commit files](#commit-files)), is one `Added` hunk, unstaged. No index side (a conflict, or removed from the index): every
   hunk `Unstaged`, `unstaged` empty. A side present without text
   (binary, too large, LFS) gives no `Changes`; so does no base.
 - **When**: a `GitDiff` is asked at once when the base arrives or
@@ -776,6 +786,62 @@ sessions; the gutter signs stay either way.
   until the next result; other hunks get none.
 - **Drawing**: see [ui.md](ui.md#gutter) and the panes there. Staged
   hunks draw their backgrounds at half alpha.
+
+### Commit files
+
+Change [200](../plans/changes/200-git-log-commit-files.md),
+`glyph_editor::git_commit_files` and the binary's
+`git_commit_files.rs` (run as git log jobs). **`git_log_files`**
+(`Scope::Global`, `d` in `[git-log]`) takes the commit under the
+primary cursor of the focused log view (`not in the git log` outside
+it) and asks `Request::GitCommitFiles { seq, root, id, parent }`,
+`parent` its first parent, none for a root commit; only the newest
+answer is taken, in the window that asked.
+
+- **Read**: `glyph_git::commit_files_args` ([Calls](#calls)): against
+  the first parent named, so a merge lists what it brought into its
+  first parent (`diff-tree --first-parent` alone lists nothing for a
+  merge without `-m`), a root commit against the empty tree.
+  `parse_commit_files` reads the `--raw` records (modes, blobs, the
+  status letter, a rename's or copy's two paths), then as many
+  `--numstat` records in the same order, each checked against its raw
+  record's paths; `-` counts for a binary file. A submodule's side has
+  no blob. Anything else gives `git diff-tree gave unreadable output`;
+  none changed: `no changed files`. A commit of 20 000 added files
+  (git 2.56, 2026-11-25) takes about 335 ms and 2.5 MB, so the picker
+  reads every file, under the 16 MiB answer limit (about 120 000).
+- **Picker**: `PickerKind::CommitFiles { root, id, title }`, its title
+  `<hash7> <subject>`; a row per file in `diff-tree` order: the letter
+  (`A` in `diff-added`, `M`, `R`, `C`, `T` in `diff-changed`, `D` in
+  `diff-deleted`, as the status picker), `+a −d` dim (`-` for a binary
+  file) and the path, `old -> new` for a rename, matched as a path.
+  `ret` opens (`Target::CommitFile`); no marks. `space .` resumes over
+  the same rows; queries are kept as `commit-files`.
+- **Preview**: `Preview::Commit { root, path, at, blob }` of the
+  version that opens, read on the preview worker by the same blob read
+  as opening, at most `PREVIEW_BYTES` (`file too large to preview`),
+  `not text` otherwise, colored by the path's grammar; kept apart from
+  the file and its diffs (`Kept::Commit` in the preview cache). Title
+  `<path> @ <hash7>`.
+- **Document**: `Request::GitCommitFile` reads the version that opens
+  (the commit's; a deleted file's at the parent) and the parent's (the
+  old path of a rename), one batch-check and one filtered read each,
+  by the [text rules](#text-rules): not text, or past
+  `WHOLE_FILE_LIMIT`, says `<path> is not text at <hash7>` and opens
+  nothing. Otherwise a generated document (`ReadOnly::Generated`,
+  no path, kept out of sessions and recovery) named `<path> @
+  <hash7>` (`@ <parent7>` for a deleted file) opens in the focused
+  view, its language and syntax from the path, no language server
+  (`Document::commit_file` holds root, commit and path; one already
+  open is focused instead).
+- **Changes**: the document's base is the parent's version as the
+  `HEAD` side and no index side (none at all for an added file, so
+  every line is added; no base for a deleted file, which shows the
+  parent's version). The diff, gutter signs, scrollbar marks, hunk
+  motions and `git_diff_toggle`'s old rows work as for a file; every
+  hunk is unstaged. The document has no repository, so no refresh or
+  watcher event replaces the base. Staging, unstaging and reverting
+  refuse with `the file is read-only: generated`.
 
 ### Diff measurements
 

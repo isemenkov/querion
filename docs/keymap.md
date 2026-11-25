@@ -381,6 +381,7 @@ The command palette shows these keys after the others, marked
 | `P` | `git_log_filter` | Pick a branch or tag and show only its history |
 | `o` | `git_log_order` | Switch between topological and date order |
 | `c` | `git_log_switch` | Switch to the branch or tag on the commit, or detach `HEAD` there |
+| `d` | `git_log_files` | Pick a file the commit changed and open it as it was in that commit |
 
 `esc` stops a jump that is still loading the commit it goes to.
 
@@ -638,7 +639,7 @@ default for those keys, and `""` removes one:
 "space G" = "git_status"
 
 [git-log]
-d = "git_log_details"
+i = "git_log_details"
 ```
 
 A key cannot both run a command and start a longer sequence in the

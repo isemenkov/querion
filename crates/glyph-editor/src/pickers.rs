@@ -19,7 +19,7 @@ use crate::jump::{Spot, Where};
 use crate::layout::Axis;
 use crate::mode::Mode;
 use crate::picker::{
-    ActionId, Cache, Cell, CellStyle, CommandEntry, Item, Items, KeyResult, Marks, Picker,
+    ActionId, Cache, Cell, CellStyle, CommandEntry, Item, Items, Kept, KeyResult, Marks, Picker,
     PickerId, PickerKind, Prefix, Preview, PreviewBody, PreviewFile, PreviewPane, Ranked, RefsMode,
     Run, Target, clamp_scroll, first_hunk, top, wants_colors,
 };
@@ -48,12 +48,12 @@ pub(crate) struct PickerState {
     /// The rows of the preview pane when the box has room for it.
     pub(crate) preview_rows: Option<usize>,
     pub(crate) cache: Cache,
-    /// The closed file whose preview was asked for last, whether it is a
-    /// staged or work tree diff, and the generation it was asked with.
-    asked: Option<(PathBuf, Option<bool>, u64)>,
-    /// The kept closed file whose colors were asked for last, and the
-    /// generation they were asked with.
-    coloring: Option<(PathBuf, u64)>,
+    /// The closed file whose preview was asked for last, which preview of
+    /// it, and the generation it was asked with.
+    asked: Option<(PathBuf, Kept, u64)>,
+    /// The kept closed file whose colors were asked for last, which
+    /// preview of it, and the generation they were asked with.
+    coloring: Option<(PathBuf, Kept, u64)>,
     generation: u64,
     last: Option<Resume>,
     /// The accepted queries of each kind, oldest first.
@@ -520,14 +520,16 @@ impl Editor {
             | PickerKind::Line { .. }
             | PickerKind::Prefixes
             | PickerKind::Passwords
-            | PickerKind::Connections => None,
+            | PickerKind::Connections
+            | PickerKind::CommitFiles { .. } => None,
             PickerKind::ServerMessages => Some((self.server_message_items(), Vec::new())),
         }
     }
 
     /// Opens the last closed picker again with its query, selection,
     /// scroll, marks and preview scroll, its items listed again; places a
-    /// language server named are kept as they were. Code actions are not
+    /// language server named and the files of a commit are kept as they
+    /// were. Code actions are not
     /// resumed: their edits are for the text they were asked for; nor are
     /// remotes, which belong to one push, passwords, which may be gone,
     /// and connections, whose states change.
@@ -553,7 +555,7 @@ impl Editor {
                 }
                 id
             }
-            PickerKind::Locations { .. } => {
+            PickerKind::Locations { .. } | PickerKind::CommitFiles { .. } => {
                 self.open_picker(resume.kind.clone(), resume.items.clone(), false)
             }
             PickerKind::GitStatus { root } => {
@@ -1000,7 +1002,8 @@ impl Editor {
             | Target::Prefix(_)
             | Target::ServerMessage { .. }
             | Target::Password(_)
-            | Target::Connection(_) => Ok(()),
+            | Target::Connection(_)
+            | Target::CommitFile(_) => Ok(()),
         }
     }
 
@@ -1110,6 +1113,11 @@ impl Editor {
                 return Ok(());
             }
             Target::Change { .. } => return Ok(()),
+            Target::CommitFile(file) => {
+                self.close_picker();
+                self.open_commit_file(*file);
+                return Ok(());
+            }
             target @ (Target::Ref { .. } | Target::AllRefs) => {
                 self.close_picker();
                 match kind {
@@ -1351,6 +1359,7 @@ impl Editor {
                 title: title.clone(),
                 text: text.clone(),
             }),
+            Target::CommitFile(file) => crate::git_commit_files::commit_preview(file),
             Target::Project(_)
             | Target::Action { .. }
             | Target::Ref { .. }
@@ -1430,7 +1439,12 @@ impl Editor {
             }
             Preview::File { path, line, range } => {
                 let name = self.relative(&path);
-                let body = match self.pickers.cache.get(&path, None).map(AsRef::as_ref) {
+                let body = match self
+                    .pickers
+                    .cache
+                    .get(&path, &Kept::File)
+                    .map(AsRef::as_ref)
+                {
                     None => PreviewBody::Loading,
                     Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
                     Some(PreviewFile::Listing(names)) => PreviewBody::Plain(names.clone()),
@@ -1454,37 +1468,21 @@ impl Editor {
                     body,
                 }
             }
-            Preview::Diff { path, staged, .. } => {
-                let name = self.relative(&path);
-                let kept = self.pickers.cache.get(&path, Some(staged));
-                let body = match kept.map(AsRef::as_ref) {
-                    None | Some(PreviewFile::Listing(_)) => PreviewBody::Loading,
-                    Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
-                    Some(PreviewFile::Text { text, .. }) => {
-                        let line = first_hunk(text);
-                        PreviewBody::Text {
-                            text,
-                            syntax: None,
-                            top: top(line, rows, scroll, text.len_lines()),
-                            line,
-                            range: None,
-                            diff: true,
-                        }
-                    }
-                };
-                let title = if staged {
-                    format!("{name} (staged)")
-                } else {
-                    name
-                };
-                PreviewPane { title, body }
+            Preview::Diff { path, staged, .. } => self.diff_pane(&path, staged, rows, scroll),
+            Preview::Commit { root, path, at, .. } => {
+                self.commit_pane(&root, &path, at, rows, scroll)
             }
             Preview::Text { title, text } => PreviewPane {
                 title,
                 body: PreviewBody::Plain(text),
             },
             Preview::Dir { path } => {
-                let body = match self.pickers.cache.get(&path, None).map(AsRef::as_ref) {
+                let body = match self
+                    .pickers
+                    .cache
+                    .get(&path, &Kept::File)
+                    .map(AsRef::as_ref)
+                {
                     None | Some(PreviewFile::Text { .. }) => PreviewBody::Loading,
                     Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
                     Some(PreviewFile::Listing(names)) if names.is_empty() => {
@@ -1498,6 +1496,60 @@ impl Editor {
                 }
             }
         })
+    }
+
+    /// The staged or work tree diff of `path`, at its first hunk.
+    fn diff_pane(&self, path: &Path, staged: bool, rows: usize, scroll: isize) -> PreviewPane<'_> {
+        let name = self.relative(path);
+        let kept = self.pickers.cache.get(path, &Kept::Diff { staged });
+        let body = match kept.map(AsRef::as_ref) {
+            None | Some(PreviewFile::Listing(_)) => PreviewBody::Loading,
+            Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
+            Some(PreviewFile::Text { text, .. }) => {
+                let line = first_hunk(text);
+                PreviewBody::Text {
+                    text,
+                    syntax: None,
+                    top: top(line, rows, scroll, text.len_lines()),
+                    line,
+                    range: None,
+                    diff: true,
+                }
+            }
+        };
+        let title = if staged {
+            format!("{name} (staged)")
+        } else {
+            name
+        };
+        PreviewPane { title, body }
+    }
+
+    /// The preview of `path` as it is in commit `at`, from the top.
+    fn commit_pane(
+        &self,
+        root: &Path,
+        path: &Path,
+        at: crate::git::ObjectId,
+        rows: usize,
+        scroll: isize,
+    ) -> PreviewPane<'_> {
+        let shown = path.strip_prefix(root).unwrap_or(path).display();
+        let title = format!("{shown} @ {}", &at.as_str()[..7]);
+        let kept = self.pickers.cache.get(path, &Kept::Commit(at));
+        let body = match kept.map(AsRef::as_ref) {
+            None | Some(PreviewFile::Listing(_)) => PreviewBody::Loading,
+            Some(PreviewFile::Message(message)) => PreviewBody::Message(message),
+            Some(PreviewFile::Text { text, syntax }) => PreviewBody::Text {
+                text,
+                syntax: syntax.as_ref(),
+                top: top(0, rows, scroll, text.len_lines()),
+                line: 0,
+                range: None,
+                diff: false,
+            },
+        };
+        PreviewPane { title, body }
     }
 
     /// Asks for the selected row's closed file when the preview shows and
@@ -1523,16 +1575,29 @@ impl Editor {
                 self.queue_diff(id, root, path, old, staged);
                 return;
             }
+            Some((
+                Preview::Commit {
+                    root,
+                    path,
+                    at,
+                    blob,
+                },
+                _,
+                id,
+            )) => {
+                self.queue_commit_preview(id, root, path, at, blob);
+                return;
+            }
             _ => return,
         };
-        if let Some(file) = self.pickers.cache.get(&path, None) {
+        if let Some(file) = self.pickers.cache.get(&path, &Kept::File) {
             let text = match file.as_ref() {
                 PreviewFile::Text { text, syntax: None } if !dir => Some(text.clone()),
                 PreviewFile::Text { .. } | PreviewFile::Message(_) | PreviewFile::Listing(_) => {
                     None
                 }
             };
-            self.pickers.cache.touch(&path, None);
+            self.pickers.cache.touch(&path, &Kept::File);
             self.queue_colors(id, path, text);
             return;
         }
@@ -1540,13 +1605,13 @@ impl Editor {
             .pickers
             .asked
             .as_ref()
-            .is_some_and(|(asked, diff, _)| *asked == path && diff.is_none())
+            .is_some_and(|(asked, kept, _)| *asked == path && *kept == Kept::File)
         {
             return;
         }
         self.pickers.generation += 1;
         let generation = self.pickers.generation;
-        self.pickers.asked = Some((path.clone(), None, generation));
+        self.pickers.asked = Some((path.clone(), Kept::File, generation));
         if dir {
             let hidden = self.window.explorer.as_ref().is_some_and(Explorer::hidden);
             self.requests.push(Request::PreviewDir {
@@ -1576,21 +1641,26 @@ impl Editor {
         old: Option<PathBuf>,
         staged: bool,
     ) {
-        if self.pickers.cache.get(&path, Some(staged)).is_some() {
-            self.pickers.cache.touch(&path, Some(staged));
+        if self
+            .pickers
+            .cache
+            .get(&path, &Kept::Diff { staged })
+            .is_some()
+        {
+            self.pickers.cache.touch(&path, &Kept::Diff { staged });
             return;
         }
         if self
             .pickers
             .asked
             .as_ref()
-            .is_some_and(|(asked, diff, _)| *asked == path && *diff == Some(staged))
+            .is_some_and(|(asked, kept, _)| *asked == path && *kept == Kept::Diff { staged })
         {
             return;
         }
         self.pickers.generation += 1;
         let generation = self.pickers.generation;
-        self.pickers.asked = Some((path.clone(), Some(staged), generation));
+        self.pickers.asked = Some((path.clone(), Kept::Diff { staged }, generation));
         self.requests.push(Request::PreviewDiff {
             picker,
             generation,
@@ -1598,6 +1668,43 @@ impl Editor {
             path,
             old,
             staged,
+        });
+    }
+
+    /// Asks for the preview of `path` as it is in commit `at` when it is
+    /// not kept and was not asked for last.
+    fn queue_commit_preview(
+        &mut self,
+        picker: PickerId,
+        root: PathBuf,
+        path: PathBuf,
+        at: crate::git::ObjectId,
+        blob: Option<crate::git::ObjectId>,
+    ) {
+        let kept = Kept::Commit(at);
+        if self.pickers.cache.get(&path, &kept).is_some() {
+            self.pickers.cache.touch(&path, &kept);
+            return;
+        }
+        if self
+            .pickers
+            .asked
+            .as_ref()
+            .is_some_and(|(asked, which, _)| *asked == path && *which == kept)
+        {
+            return;
+        }
+        self.pickers.generation += 1;
+        let generation = self.pickers.generation;
+        self.pickers.asked = Some((path.clone(), kept, generation));
+        let grammar = self.preview_grammar(&path);
+        self.requests.push(Request::PreviewCommit {
+            picker,
+            generation,
+            root,
+            path,
+            blob,
+            grammar,
         });
     }
 
@@ -1621,13 +1728,13 @@ impl Editor {
                 .pickers
                 .coloring
                 .as_ref()
-                .is_some_and(|(coloring, _)| *coloring == path)
+                .is_some_and(|(coloring, kept, _)| *coloring == path && *kept == Kept::File)
         {
             return;
         }
         self.pickers.generation += 1;
         let generation = self.pickers.generation;
-        self.pickers.coloring = Some((path.clone(), generation));
+        self.pickers.coloring = Some((path.clone(), Kept::File, generation));
         self.requests.push(Request::PreviewColors {
             picker,
             generation,
@@ -1656,14 +1763,16 @@ impl Editor {
         {
             return false;
         }
-        let diff = self.pickers.asked.take().and_then(|(_, diff, _)| diff);
+        let Some((_, kept, _)) = self.pickers.asked.take() else {
+            return false;
+        };
         if let PreviewFile::Text { text, syntax: None } = &file
-            && diff.is_none()
+            && !matches!(kept, Kept::Diff { .. })
             && wants_colors(text, self.preview_grammar(&path))
         {
-            self.pickers.coloring = Some((path.clone(), generation));
+            self.pickers.coloring = Some((path.clone(), kept.clone(), generation));
         }
-        self.pickers.cache.put(path, diff, file);
+        self.pickers.cache.put(path, kept, file);
         true
     }
 
@@ -1683,12 +1792,14 @@ impl Editor {
                 .pickers
                 .coloring
                 .as_ref()
-                .is_none_or(|(coloring, asked)| *asked != generation || coloring != path)
+                .is_none_or(|(coloring, _, asked)| *asked != generation || coloring != path)
         {
             return false;
         }
-        self.pickers.coloring = None;
-        syntax.is_some_and(|syntax| self.pickers.cache.color(path, syntax))
+        let Some((_, kept, _)) = self.pickers.coloring.take() else {
+            return false;
+        };
+        syntax.is_some_and(|syntax| self.pickers.cache.color(path, &kept, syntax))
     }
 
     /// Opens the `:` line with `name ` typed; a `:` command needing no

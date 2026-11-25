@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use common::Case;
+use glyph_core::Rope;
 use glyph_core::Selection;
 use glyph_editor::{
-    Commit, Invocation, LogBatch, LogRow, ObjectId, Ref, RefKind, RefsState, Repo, Request,
-    SharedGraph,
+    Base, ChangedFile, Changes, Commit, CommitText, FileChange, FileSide, Invocation, LogBatch,
+    LogRow, ObjectId, Ref, RefKind, RefsState, Repo, Request, SharedGraph, Side,
 };
 use glyph_render::{Gpu, Layer, OffscreenTarget, Renderer, Scene, Viewport};
 use glyph_ui::Theme;
@@ -111,6 +112,79 @@ fn fork_and_merge() -> Vec<Commit> {
         commit(2, &[1], &[]),
         commit(1, &[], &[]),
     ]
+}
+
+/// The log of `linear()` with `src/a.rs` of commit 3 opened from
+/// `git_log_files`, its changes against commit 2 diffed and shown.
+#[test]
+fn a_commit_file_opens_read_only_with_its_signs() {
+    let case = log_case(&linear()).keys("d");
+    let mut case = case;
+    let seq = case
+        .editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::GitCommitFiles { seq, .. } => Some(seq),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no files asked"));
+    let file = ChangedFile {
+        change: FileChange::Modified,
+        path: PathBuf::from("src/a.rs"),
+        old: None,
+        new: Some(FileSide { blob: Some(id(20)) }),
+        before: Some(FileSide { blob: Some(id(10)) }),
+        added: Some(2),
+        deleted: Some(1),
+    };
+    assert!(case.editor.git_commit_files(seq, Ok(vec![file])));
+    let mut case = case.keys("ret");
+    let (seq, file) = case
+        .editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::GitCommitFile { seq, file } => Some((seq, file)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no file asked"));
+    let base = Base {
+        head: Some(Side {
+            oid: id(10),
+            text: Some(Rope::from_str("fn a() {}\nfn old() {}\nfn c() {}\n")),
+        }),
+        index: None,
+    };
+    let read = CommitText {
+        text: Some(Rope::from_str(
+            "fn a() {}\nfn new() {}\nfn c() {}\nfn added() {}\n",
+        )),
+        base: Some(base),
+    };
+    assert!(case.editor.git_commit_file(seq, &file, Ok(read)));
+    let (document, version, generation, base, text) = case
+        .editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::GitDiff {
+                document,
+                version,
+                generation,
+                base,
+                text,
+            } => Some((document, version, generation, base, text)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no diff asked"));
+    let changes = Changes::compute(&base, &text, version);
+    assert!(
+        case.editor
+            .set_git_changes(document, version, generation, changes)
+    );
+    case.resize();
+    assert_snapshot!(case.snapshot(false));
 }
 
 #[test]

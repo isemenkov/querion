@@ -348,10 +348,11 @@ impl Changes {
     }
 }
 
-/// Whether every side present has text.
+/// Whether every side present has text. A base without sides, which
+/// only a file a commit added has, diffs against an empty text.
 fn diffable(base: &Base) -> bool {
     base.head.as_ref().is_none_or(|side| side.text.is_some())
-        && (base.head.is_some() || base.index.as_ref().is_some_and(|side| side.text.is_some()))
+        && (base.head.is_some() || base.index.as_ref().is_none_or(|side| side.text.is_some()))
 }
 
 /// Lines of one text, then the lines of another that replace them.
@@ -1053,39 +1054,36 @@ pub(crate) fn file_bytes(text: &Rope, encoding: Encoding) -> Vec<u8> {
     bytes
 }
 
-#[allow(clippy::unnecessary_wraps)]
 fn git_stage_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    write_index(ctx, false);
-    Ok(())
+    write_index(ctx, false)
 }
 
-#[allow(clippy::unnecessary_wraps)]
 fn git_unstage_hunk(ctx: &mut Context<'_>) -> Result<(), EditorError> {
-    write_index(ctx, true);
-    Ok(())
+    write_index(ctx, true)
 }
 
 /// Asks to write the index entry that stages, or unstages, the hunks the
 /// selections touch; the message comes once it is written.
-fn write_index(ctx: &mut Context<'_>, unstage: bool) {
+fn write_index(ctx: &mut Context<'_>, unstage: bool) -> Result<(), EditorError> {
+    ctx.check_writable()?;
     let document = ctx.view().document();
     let doc = ctx.document();
     let (Some(changes), Some(base), Some(path)) = (doc.git_changes(), doc.git_base(), doc.path())
     else {
         ctx.editor_mut().set_message("not a git file");
-        return;
+        return Ok(());
     };
     let touched = touched_hunks(changes, doc.text().slice(..), ctx.selection());
     if touched.is_empty() {
         ctx.editor_mut().set_message("no change here");
-        return;
+        return Ok(());
     }
     let built = if unstage {
         unstage_text(base, changes, &touched)
     } else if base.index.as_ref().is_some_and(|side| side.text.is_none()) {
         ctx.editor_mut()
             .set_message("cannot stage: the staged file is not text");
-        return;
+        return Ok(());
     } else {
         stage_text(base, changes, doc.text(), &touched)
     };
@@ -1095,7 +1093,7 @@ fn write_index(ctx: &mut Context<'_>, unstage: bool) {
         } else {
             "nothing to stage"
         });
-        return;
+        return Ok(());
     };
     let write = if unstage && base.head.is_none() && index.len_chars() == 0 {
         IndexWrite::Remove
@@ -1111,6 +1109,7 @@ fn write_index(ctx: &mut Context<'_>, unstage: bool) {
         count,
     };
     ctx.editor_mut().request(request);
+    Ok(())
 }
 
 /// Shows or hides the changes of the focused view's document.

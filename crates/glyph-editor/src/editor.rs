@@ -307,6 +307,7 @@ pub struct Editor {
     /// Loads of the git log asked for so far.
     pub(crate) log_loads: u64,
     pub(crate) git_status: crate::git_status::StatusState,
+    pub(crate) commit_files: crate::git_commit_files::CommitFilesState,
     pub(crate) git_commit: crate::git_commit::CommitState,
     pub(crate) git_sync: crate::git_sync::SyncState,
     pub(crate) database: crate::database::DatabaseState,
@@ -406,6 +407,7 @@ impl Editor {
             problem_cache: BTreeMap::new(),
             locations: Locations::default(),
             git_status: crate::git_status::StatusState::default(),
+            commit_files: crate::git_commit_files::CommitFilesState::default(),
             git_commit: crate::git_commit::CommitState::default(),
             git_sync: crate::git_sync::SyncState::default(),
             database: crate::database::DatabaseState::default(),
@@ -722,11 +724,11 @@ impl Editor {
                     .iter()
                     .find(|language| language.name == crate::git_commit::COMMIT_LANGUAGE)
             });
+        let named = doc
+            .path()
+            .or_else(|| doc.commit_file.as_ref().map(|commit| commit.path.as_path()));
         let language = commit
-            .or_else(|| {
-                doc.path()
-                    .and_then(|path| self.languages.language_for(path))
-            })
+            .or_else(|| named.and_then(|path| self.languages.language_for(path)))
             .filter(|_| doc.read_only != Some(ReadOnly::Hex))
             .cloned();
         let grammar = language

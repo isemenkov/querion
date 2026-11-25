@@ -78,6 +78,7 @@ enum Route {
 /// request needs a decision here, so none reads a local file by a remote
 /// path.
 #[allow(clippy::match_same_arms)]
+#[allow(clippy::too_many_lines)]
 fn route(request: &Request) -> Route {
     match request {
         Request::Open { .. }
@@ -175,7 +176,10 @@ fn route(request: &Request) -> Route {
         | Request::GitLogStop { .. }
         | Request::GitLogRefs { .. }
         | Request::GitLogShow { .. }
-        | Request::PreviewDiff { .. } => Route::Idle,
+        | Request::GitCommitFiles { .. }
+        | Request::GitCommitFile { .. }
+        | Request::PreviewDiff { .. }
+        | Request::PreviewCommit { .. } => Route::Idle,
     }
 }
 

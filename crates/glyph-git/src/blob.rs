@@ -76,6 +76,14 @@ pub fn check_line(rev: Rev, path: &Path) -> Option<Vec<u8>> {
     Some(line)
 }
 
+/// The batch-check input line for the object `oid`.
+#[must_use]
+pub fn oid_line(oid: &ObjectId) -> Vec<u8> {
+    let mut line = oid.as_str().as_bytes().to_vec();
+    line.push(b'\n');
+    line
+}
+
 /// One batch-check answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Check {
@@ -198,6 +206,11 @@ mod tests {
         for path in ["", "a\nb", "a\r", "/a", "../a", "./a", "a/../b"] {
             assert_eq!(check_line(Rev::Head, Path::new(path)), None, "{path:?}");
         }
+    }
+
+    #[test]
+    fn an_object_line_is_its_id() {
+        assert_eq!(oid_line(&oid()), format!("{OID}\n").into_bytes());
     }
 
     #[test]

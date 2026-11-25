@@ -167,6 +167,9 @@ pub struct Document {
     /// The name of a document Glyph made, such as `git log`; it is kept
     /// out of sessions, recovery and saves.
     pub(crate) generated: Option<String>,
+    /// The file of a commit a generated document shows; its git base is
+    /// the parent's version, which no refresh replaces.
+    pub(crate) commit_file: Option<crate::git_commit_files::CommitAt>,
     pub(crate) inlays: Inlays,
     pub(crate) colors: ColorState,
     /// The symbols the breadcrumbs show, moved with every edit.
@@ -204,6 +207,7 @@ impl Document {
             git: GitState::default(),
             words: WordState::default(),
             generated: None,
+            commit_file: None,
             inlays: Inlays::default(),
             colors: ColorState::default(),
             symbols: SymbolCache::default(),

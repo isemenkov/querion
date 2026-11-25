@@ -23,6 +23,7 @@ pub mod frecency;
 mod git;
 mod git_branch;
 mod git_commit;
+mod git_commit_files;
 mod git_conflict;
 mod git_diff;
 pub mod git_log;
@@ -111,6 +112,7 @@ pub use frecency::Visit;
 pub use git::{Base, IndexWrite, ObjectId, Repo, Side};
 pub use git_branch::{BranchOutcome, SwitchRef};
 pub use git_commit::{COMMIT_LANGUAGE, CommitMessage, CommitOutcome};
+pub use git_commit_files::{CommitFile, CommitText};
 pub use git_conflict::{
     Conflict, Labels, MARKER_SIZE, Marker, OperationOutcome, OperationStep, Take, conflicts_in,
     parse as parse_conflicts,
@@ -127,6 +129,7 @@ pub use git_status::{StageFile, StageOutcome, StatusAt};
 pub use git_sync::{Answer, SyncOutcome};
 pub use git_tree::{ChangeGroup, ChangeTree};
 pub use glyph_core::diff::LineHunk;
+pub use glyph_git::{ChangedFile, FileChange, FileSide};
 pub use glyph_git::{
     Commit, Cut as GraphCut, CutKind, Edge, Half, Ref, RefKind, Row as GraphRow, RowKind, RowSet,
     Segment,

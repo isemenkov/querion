@@ -3012,7 +3012,9 @@ impl App {
                 | Request::GitLogMore { .. }
                 | Request::GitLogStop { .. }
                 | Request::GitLogRefs { .. }
-                | Request::GitLogShow { .. }) => {
+                | Request::GitLogShow { .. }
+                | Request::GitCommitFiles { .. }
+                | Request::GitCommitFile { .. }) => {
                     if matches!(request, Request::GitLogStop { .. }) {
                         self.git.watch_log(&self.workers, None);
                     }
@@ -3054,6 +3056,7 @@ impl App {
                 | Request::Preview { .. }
                 | Request::PreviewDir { .. }
                 | Request::PreviewDiff { .. }
+                | Request::PreviewCommit { .. }
                 | Request::PreviewColors { .. }
                 | Request::SyntaxSymbols { .. }) => self.job(request),
                 request => {
@@ -3177,6 +3180,22 @@ impl App {
                 if let Some(job) = self.diff_preview(request) {
                     self.request_preview(job);
                 }
+            }
+            Request::PreviewCommit {
+                picker,
+                generation,
+                root,
+                path,
+                blob,
+                grammar,
+            } => {
+                let work = PreviewWork::Commit {
+                    runner: self.git_status.runner().clone(),
+                    root,
+                    blob,
+                    grammar,
+                };
+                self.request_preview(PreviewJob::new(picker, generation, path, work));
             }
             Request::PreviewColors {
                 picker,

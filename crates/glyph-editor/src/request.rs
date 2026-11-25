@@ -15,6 +15,7 @@ use crate::file_ops::FileOp;
 use crate::format::FormatSource;
 use crate::git::{Base, IndexWrite};
 use crate::git_branch::SwitchRef;
+use crate::git_commit_files::CommitFile;
 use crate::git_conflict::OperationStep;
 use crate::git_log::{LogStart, RefsFor, SharedGraph};
 use crate::git_status::{StageFile, StatusAt};
@@ -382,6 +383,21 @@ pub enum Request {
         repo: Repo,
         id: ObjectId,
     },
+    /// Read the files commit `id` of the repository at `root` changed
+    /// against `parent`, or against the empty tree for a root commit;
+    /// the answer goes to `Editor::git_commit_files` with `seq`.
+    GitCommitFiles {
+        seq: u64,
+        root: PathBuf,
+        id: ObjectId,
+        parent: Option<ObjectId>,
+    },
+    /// Read the text of a file of a commit and of its parent's version;
+    /// the answer goes to `Editor::git_commit_file` with `seq`.
+    GitCommitFile {
+        seq: u64,
+        file: Box<CommitFile>,
+    },
     /// Open the SQLite file at `path`, as typed, in the database helper;
     /// what it says goes to `Editor::database_message`, as for the next
     /// ones.
@@ -665,6 +681,19 @@ pub enum Request {
         path: PathBuf,
         old: Option<PathBuf>,
         staged: bool,
+    },
+    /// The file `path` (absolute) of the repository at `root` as the
+    /// object `blob` holds it, `None` for a submodule, for the preview of
+    /// `picker`'s selected row; the text goes to `Editor::preview_result`
+    /// with `picker` and `generation`, then its parse with `grammar` to
+    /// `Editor::preview_colors`.
+    PreviewCommit {
+        picker: PickerId,
+        generation: u64,
+        root: PathBuf,
+        path: PathBuf,
+        blob: Option<ObjectId>,
+        grammar: Option<Grammar>,
     },
     /// The parse with `grammar` of `text`, the kept preview of `path`
     /// whose earlier parse was stopped; the answer goes to
