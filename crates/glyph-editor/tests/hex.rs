@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use glyph_config::Experiments;
 use glyph_core::{Rope, Selection};
 use glyph_editor::{
     Editor, EditorError, Encoding, FileText, Invocation, Mode, Place, ReadOnly, Request, hex,
@@ -19,17 +18,14 @@ fn text(text: &str) -> FileText {
     FileText::new(Rope::from_str(text))
 }
 
-fn editor(on: bool) -> Editor {
+fn editor() -> Editor {
     let mut editor = Editor::with_builtin_commands();
-    let mut experiments = Experiments::default();
-    assert!(experiments.set(hex::EXPERIMENT, on));
-    editor.set_experiments(experiments);
     editor.take_requests();
     editor
 }
 
 fn toggle(editor: &mut Editor) -> Result<(), EditorError> {
-    editor.run("exp_hex_toggle", Invocation::new(Instant::now()))
+    editor.run("hex_toggle", Invocation::new(Instant::now()))
 }
 
 fn rereads(editor: &mut Editor) -> Vec<Request> {
@@ -51,7 +47,7 @@ fn asks_for_language(requests: &[Request]) -> bool {
 
 #[test]
 fn a_dump_has_no_language_server_or_git() {
-    let mut editor = editor(true);
+    let mut editor = editor();
     let doc = editor.open_file(
         PathBuf::from("/w/a.rs"),
         dump(b"fn a() {}\n"),
@@ -66,7 +62,7 @@ fn a_dump_has_no_language_server_or_git() {
 
 #[test]
 fn a_dump_refuses_edits_and_saves() {
-    let mut editor = editor(true);
+    let mut editor = editor();
     editor.open_file(PathBuf::from("/w/a.bin"), dump(b"\0\x01"), Place::Focused);
     let refused = Err(EditorError::ReadOnly(ReadOnly::Hex));
     for command in ["delete_selection", "open_below", "write", "format"] {
@@ -87,7 +83,7 @@ fn a_dump_refuses_edits_and_saves() {
 
 #[test]
 fn the_toggle_asks_to_read_the_file_again() {
-    let mut editor = editor(true);
+    let mut editor = editor();
     let doc = editor.open_file(PathBuf::from("/w/a.txt"), text("abc\n"), Place::Focused);
     assert_eq!(toggle(&mut editor), Ok(()));
     assert_eq!(
@@ -114,7 +110,7 @@ fn the_toggle_asks_to_read_the_file_again() {
 
 #[test]
 fn the_toggle_refuses_a_scratch_and_a_modified_document() {
-    let mut editor = editor(true);
+    let mut editor = editor();
     assert_eq!(toggle(&mut editor), Ok(()));
     assert_eq!(editor.message(), Some("no file name"));
     assert_eq!(rereads(&mut editor), []);
@@ -128,19 +124,8 @@ fn the_toggle_refuses_a_scratch_and_a_modified_document() {
 }
 
 #[test]
-fn the_toggle_is_off_without_the_experiment() {
-    let mut editor = editor(false);
-    editor.open_file(PathBuf::from("/w/a.txt"), text("abc\n"), Place::Focused);
-    assert_eq!(
-        toggle(&mut editor),
-        Err(EditorError::ExperimentOff("hex".to_owned()))
-    );
-    assert_eq!(rereads(&mut editor), []);
-}
-
-#[test]
 fn replace_file_swaps_text_and_dump_keeping_the_top_line() {
-    let mut editor = editor(true);
+    let mut editor = editor();
     let lines = "line\n".repeat(100);
     let doc = editor.open_file(PathBuf::from("/w/a.rs"), text(&lines), Place::Focused);
     let view = editor.focused();
@@ -179,7 +164,7 @@ fn replace_file_swaps_text_and_dump_keeping_the_top_line() {
 
 #[test]
 fn replace_file_skips_a_changed_or_modified_document() {
-    let mut editor = editor(true);
+    let mut editor = editor();
     let doc = editor.open_file(PathBuf::from("/w/a.txt"), text("abc\n"), Place::Focused);
     assert_eq!(editor.replace_file(doc, 3, dump(b"x")), Ok(false));
     editor.set_mode(Mode::Insert);
@@ -195,7 +180,7 @@ fn replace_file_skips_a_changed_or_modified_document() {
 
 #[test]
 fn a_mark_on_the_text_stays_on_the_dump_clamped() {
-    let mut editor = editor(true);
+    let mut editor = editor();
     let doc = editor.open_file(PathBuf::from("/w/a.txt"), text("a\nb\nc\n"), Place::Focused);
     let view = editor.focused();
     assert_eq!(editor.set_selection(view, Selection::point(4)), Ok(()));

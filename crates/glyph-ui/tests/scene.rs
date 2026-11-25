@@ -3288,7 +3288,7 @@ fn dashboard_shows_the_connection_until_the_project_is_known() {
     case.editor
         .set_remote_error("cannot connect to box: no route".to_owned());
     case.editor.set_remote_status(RemoteStatus::Down);
-    let failed = "1 \"cannot connect to box: no route; :exp_ssh_reconnect tries again\"";
+    let failed = "1 \"cannot connect to box: no route; :ssh_reconnect tries again\"";
     assert_eq!(project_line(&mut case), failed);
     let layer = case.layer(2);
     let color = Theme::default().error.0;

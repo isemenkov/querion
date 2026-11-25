@@ -49,7 +49,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         })
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 420);
+    assert_eq!(keymap.len(), 426);
 }
 
 #[test]
@@ -70,6 +70,25 @@ fn explorer_symbols_and_git_have_default_keys() {
     ];
     for (k, command) in core_keys {
         assert_eq!(n(k), Lookup::Command(command), "{k}");
+    }
+}
+
+#[test]
+fn hex_and_ssh_have_default_keys() {
+    let keymap = builtin();
+    for (k, command) in [
+        ("space t h", "hex_toggle"),
+        ("space O", "ssh_connect"),
+        ("space R", "ssh_reconnect"),
+    ] {
+        for mode in [Mode::Normal, Mode::Select] {
+            assert_eq!(
+                keymap.lookup(mode, &keys(k)),
+                Lookup::Command(command),
+                "{k}"
+            );
+        }
+        assert_eq!(keymap.lookup(Mode::Insert, &keys(k)), Lookup::None, "{k}");
     }
 }
 
@@ -353,7 +372,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(249));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(252));
 }
 
 #[test]

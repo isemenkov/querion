@@ -21,20 +21,10 @@ pub struct Experiment {
 }
 
 /// The experimental features `[experimental]` can turn on.
-pub const EXPERIMENTS: &[Experiment] = &[
-    Experiment {
-        name: "hex",
-        about: "Binary files up to 32 MiB open as a read-only hex dump; exp_hex_toggle switches a file between text and hex.",
-    },
-    Experiment {
-        name: "snippets",
-        about: "Snippets from language servers: placeholders to fill, tab and shift-tab to move between them.",
-    },
-    Experiment {
-        name: "ssh",
-        about: "Remote projects over ssh: glyph ssh://host/path or exp_ssh_connect opens a Glyph whose files live on that host.",
-    },
-];
+pub const EXPERIMENTS: &[Experiment] = &[Experiment {
+    name: "snippets",
+    about: "Snippets from language servers: placeholders to fill, tab and shift-tab to move between them.",
+}];
 
 /// What every experimental command's name starts with.
 pub const EXPERIMENTAL_PREFIX: &str = "exp_";

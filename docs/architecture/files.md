@@ -68,9 +68,8 @@ on start, after logging is up, and on each
 `glyph [--] [FILE | ssh://[USER@]HOST[:PORT][/PATH]]` (`parse_args` in
 `crates/glyph/src/main.rs`). An argument starting with `ssh://` is a
 remote target ([remote.md](remote.md), change
-[076](../plans/changes/076-ssh-remote.md), experiment `ssh`; off, it
-exits with code 2), and anything else is a local path, so `./ssh://x`
-is a file. A local file is one
+[076](../plans/changes/076-ssh-remote.md)), and anything else is a
+local path, so `./ssh://x` is a file. A local file is one
 optional path, made absolute with `std::path::absolute` (not
 canonicalized, so the status bar shows the name typed and a symlink
 stays a symlink). `--` ends options so a file may start with `-`; any
@@ -140,31 +139,32 @@ alone, as before.
   and the first save creates it; any other error is the message
   `cannot open <path>: <reason>` and the scratch stays. A read-only file says `<name> is read-only:
   <reason>`.
-- Hex view (change [072](../plans/changes/072-hex-view.md),
-  experiment `hex`): `read` takes a `ReadAs`. `Text` is the above;
-  `BinaryAsHex`, used to open files while the experiment is on, turns
-  a file a NUL in the head marks binary into its hex dump; `Hex`
-  (`exp_hex_toggle`, and reloads of a dump) dumps any file. The dump
-  (`glyph_editor::hex::dump`) has the layout of `hexdump -C`: 16 bytes
-  a row, offset as 8 lower-case hex digits, two groups of 8 bytes, the
+- Hex view (change [072](../plans/changes/072-hex-view.md), core since
+  change [197](../plans/changes/197-hex-ssh-core.md)): `read` takes a
+  `ReadAs`. `Text` is the above, also for recovery and the places
+  language servers name; `BinaryAsHex`, used to open files, turns a file
+  a NUL in the head marks binary into its hex dump; `Hex` (`hex_toggle`,
+  and reloads of a dump) dumps any file. The dump
+  (`glyph_editor::hex::dump`) has the layout of `hexdump -C`: 16 bytes a
+  row, offset as 8 lower-case hex digits, two groups of 8 bytes, the
   ASCII column `|…|` with `0x20`–`0x7e` as themselves and `.` for every
   other byte; every row is 78 chars and ends in `\n` (a short last row
-  is padded with spaces after its `|`), and an empty file gives an
-  empty text. The rope is built with `RopeBuilder` 1024 rows at a
-  time from the bytes, read once (head included, a BOM stays a byte);
-  no lossy text is built. The document is read-only `Hex` (`hex
-  view`), so edits, saves, recovery and formatting refuse it; it gets
-  no language (no highlighting, no language server) and no git
-  changes, also for `foo.rs` shown as hex. Message: `<name> is
-  read-only: hex view, <N> bytes`. Invalid UTF-8 without a NUL stays
-  lossy text. `HEX_LIMIT` is 32 MiB of file (the dump is ~4.9 times
-  that, well under the whole-file limit); a binary file over it opens
-  as lossy text as before with `Loaded::too_large` and the message
-  `<name> is too large for the hex view (over 32 MiB)`. A 32 MiB
-  random file opens as its dump in 0.42–0.67 s with a peak RSS of
-  about 219 MiB (bench profile, dev container).
-- `exp_hex_toggle` on the focused document with a path and no changes
-  queues `Request::Reread { document, version, path, hex }`; the
+  is padded with spaces after its `|`), and an empty file gives an empty
+  text. The rope is built with `RopeBuilder` 1024 rows at a time from
+  the bytes, read once (head included, a BOM stays a byte); no lossy
+  text is built. The document is read-only `Hex` (`hex view`), so edits,
+  saves, recovery and formatting refuse it; it gets no language (no
+  highlighting, no language server) and no git changes, also for
+  `foo.rs` shown as hex. Message: `<name> is read-only: hex view, <N>
+  bytes`. Invalid UTF-8 without a NUL stays lossy text. `HEX_LIMIT` is
+  32 MiB of file (the dump is ~4.9 times that, well under the whole-file
+  limit); a binary file over it opens as lossy text as before with
+  `Loaded::too_large` and the message `<name> is too large for the hex
+  view (over 32 MiB)`. A 32 MiB random file opens as its dump in
+  0.42–0.67 s with a peak RSS of about 219 MiB (bench profile, dev
+  container).
+- `hex_toggle` (`space t h`) on the focused document with a path and no
+  changes queues `Request::Reread { document, version, path, hex }`; the
   binary reads the file on a worker (as `Hex` with `hex`, else `Text`;
   over `HEX_LIMIT` it only stats it) and `Disk::reread` hands it to
   `Editor::replace_file`, which swaps the document as a close and open
@@ -555,11 +555,10 @@ restore and history merge, pure); the recent projects since change
   (`project::recorded_root`); a file outside both records nothing. A
   remote Glyph records its place's root under the same rule, with the
   remote home for `$HOME` (`project::under_root`,
-  [remote.md](remote.md#recent-remote-projects)), and only with the
-  experiment `ssh` on. `Editor::touch_project(at, now)` puts the
-  project first; when another one's time is not older than `now`, one
-  second past that, so the order survives a merge however the clock
-  moved.
+  [remote.md](remote.md#recent-remote-projects)).
+  `Editor::touch_project(at, now)` puts the project first; when another
+  one's time is not older than `now`, one second past that, so the order
+  survives a merge however the clock moved.
 - Paths are stored exactly as recovery headers write them (bytes
   outside printable ASCII and `%` as `%XX`, `glyph_editor::path_text`,
   shared with recovery), so non-UTF-8 paths survive and the JSON stays

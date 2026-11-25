@@ -4,6 +4,24 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.41] - 2026-11-25 (untagged)
+
+### Added
+
+- Default keys: `space t h` toggles the hex view, `space O` starts a
+  Glyph on an `ssh://` target, `space R` connects to it again.
+
+### Changed
+
+- The hex view and ssh projects are no longer experimental: they are
+  always on. A binary file up to 32 MiB opens as its read-only hex dump
+  in place of lossy text, `glyph ssh://…` needs no setting, and recent
+  projects on ssh hosts are recorded and listed. `[experimental] hex`
+  and `ssh` now warn that no such experimental feature exists.
+- Their commands lost the `exp_` prefix: `hex_toggle`, `ssh_connect`,
+  `ssh_reconnect`. A `keymap.toml` binding to an old name warns and is
+  ignored.
+
 ## [0.11.40] - 2026-11-25 (untagged)
 
 ### Added

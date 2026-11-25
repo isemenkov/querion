@@ -1840,18 +1840,27 @@ and `:exp_…` alike. The default keymap binds no `exp_` command.
 `:` commands named `exp_…` are gated the same way (`ExperimentOff`,
 left out of completion and the palette). Current: `exp_snippets_next`,
 `exp_snippets_prev`, `exp_snippets_end` (experiment `snippets`,
-[popups](#popups)); `exp_hex_toggle` (experiment `hex`, change
-[072](../plans/changes/072-hex-view.md)), which reads the focused
-document's file again as its read-only hex dump, or from the dump
-back as text ([files.md](files.md#reading-files)). Motions, search,
-selections, yank and the pickers work on a dump as on any read-only
-text. `exp_ssh_connect` and `exp_ssh_reconnect` (experiment `ssh`,
-change [076](../plans/changes/076-ssh-remote.md),
+[popups](#popups)).
+
+### Hex and ssh commands
+
+Experiments until change [197](../plans/changes/197-hex-ssh-core.md),
+core since; a `keymap.toml` binding to an old `exp_` name is a warning.
+
+`hex_toggle` (`space t h`, change
+[072](../plans/changes/072-hex-view.md)) reads the focused document's
+file again as its read-only hex dump, or from the dump back as text
+([files.md](files.md#reading-files)). Motions, search, selections, yank
+and the pickers work on a dump as on any read-only text.
+
+`ssh_connect` (`space O`) and `ssh_reconnect` (`space R`, change
+[076](../plans/changes/076-ssh-remote.md),
 [remote.md](remote.md)): the first asks for an `ssh://` target
 (`PromptKind::SshTarget`, `ssh://` typed, `up`/`down` through its own
-history, no completion) and starts a Glyph on it; the second lets a
-remote Glyph whose connection was lost or failed connect again
-(`not connected over ssh` in a local Glyph, `connected to <host>`
+history, `tab` completes the host,
+[remote.md](remote.md#host-completion)) and starts a Glyph on it; the
+second lets a remote Glyph whose connection was lost or failed connect
+again (`not connected over ssh` in a local Glyph, `connected to <host>`
 while connected). In a remote Glyph, `git_*` commands say `git is not
 available over ssh`, `global_search` and `:grep` `project search is
 not available over ssh`, and `format*` `formatting is not available
@@ -1907,7 +1916,7 @@ their code hiding it; this avoids that.
   to `DASHBOARD_PROJECTS` (9) recent projects follow, keyed `1`–`9`,
   as the project picker lists them (newest first, the current project
   and roots gone at start left out, `~` for `$HOME`; remote ones by
-  their `ssh://` target with the experiment `ssh` on, change
+  their `ssh://` target, change
   [177](../plans/changes/177-recent-remote-projects.md)).
 - Keys: `dispatch_key` asks the dashboard after an open picker, prompt
   and popup, before the keymap, and only with no keys pending (so `f`
@@ -2306,10 +2315,9 @@ do nothing.
   remote Glyph) and without local ones whose directory was gone when
   the list was read; label the root, `~` for `$HOME` given by
   `Editor::set_home`. Projects on ssh hosts (change
-  [177](../plans/changes/177-recent-remote-projects.md)) show only with
-  the experiment `ssh` on, labelled with their `ssh://` target after
-  the remote icon, and open as a new Glyph on that target for `ret`
-  and `C-o` alike ([remote.md](remote.md#recent-remote-projects)).
+  [177](../plans/changes/177-recent-remote-projects.md)) are labelled
+  with their `ssh://` target after the remote icon, and open as a new
+  Glyph on that target for `ret` and `C-o` alike ([remote.md](remote.md#recent-remote-projects)).
   `ret` closes the picker and queues
   `Request::OpenProject { project, how: ProjectOpen::Switch }`, `C-o`
   (hint `new window`, `ActionId::NewWindow`) the same with

@@ -10,9 +10,7 @@ use crate::editor::Editor;
 use crate::prompt::{self, Prompt, PromptKind};
 use crate::request::Request;
 
-/// The experiment remote projects are behind.
-pub const EXPERIMENT: &str = "ssh";
-/// The picker history list the targets typed in `exp_ssh_connect` go to.
+/// The picker history list the targets typed in `ssh_connect` go to.
 const HISTORY: &str = "ssh";
 const SCHEME: &str = "ssh://";
 
@@ -115,7 +113,7 @@ impl Editor {
                 let error = error
                     .clone()
                     .unwrap_or_else(|| format!("{} disconnected", remote.host));
-                (format!("{error}; :exp_ssh_reconnect tries again"), true)
+                (format!("{error}; :ssh_reconnect tries again"), true)
             }
         })
     }
@@ -134,7 +132,7 @@ impl Editor {
         }
     }
 
-    /// `exp_ssh_connect`: asks for the target, `ssh://` typed already,
+    /// `ssh_connect`: asks for the target, `ssh://` typed already,
     /// and reads the config's hosts for `tab`.
     pub(crate) fn ssh_connect_prompt(&mut self) {
         let mut prompt = Prompt::new(PromptKind::SshTarget, "connect to: ");
@@ -232,7 +230,7 @@ impl Editor {
         self.set_message(format!("starting a Glyph on {target}"));
     }
 
-    /// `exp_ssh_reconnect`.
+    /// `ssh_reconnect`.
     pub(crate) fn ssh_reconnect(&mut self) {
         match &self.remote {
             None => self.set_message("not connected over ssh"),

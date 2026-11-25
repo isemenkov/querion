@@ -5,9 +5,6 @@ use std::fmt::Write as _;
 
 use glyph_core::{Rope, RopeBuilder};
 
-/// The experiment that opens binary files as their dump.
-pub const EXPERIMENT: &str = "hex";
-
 /// The largest file shown as a dump, in bytes.
 pub const HEX_LIMIT: u64 = 32 * 1024 * 1024;
 

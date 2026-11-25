@@ -109,9 +109,6 @@ fn main() {
     );
     let mut editor = Editor::with_builtin_commands();
     let loaded = load_config(&paths, &mut editor, env_level);
-    if target.is_some() {
-        need_ssh_experiment(&loaded);
-    }
     debug!("keymap has {} bindings", loaded.keymap.len());
     editor.set_languages(loaded.languages);
     editor.set_theme_names(loaded.theme_names);
@@ -157,20 +154,6 @@ fn main() {
         keep_for_recovery(shared.as_deref());
         log::logger().flush();
         process::exit(1);
-    }
-}
-
-/// Exits when remote projects are off: an `ssh://` target needs them.
-fn need_ssh_experiment(loaded: &config_files::Loaded) {
-    if !loaded
-        .settings
-        .config
-        .experimental
-        .is_on(remote::EXPERIMENT)
-    {
-        eprintln!("glyph: ssh targets need [experimental] ssh = true in config.toml");
-        log::logger().flush();
-        process::exit(2);
     }
 }
 

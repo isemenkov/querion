@@ -1,10 +1,9 @@
 # Remote projects over SSH
 
-Since change [076](../plans/changes/076-ssh-remote.md), behind the
-experiment `ssh` ([config.md](config.md#experimental-features)). A
-Glyph started on `ssh://[user@]host[:port][/path]` works on that
-host's files over SFTP, through the system's OpenSSH client. One Glyph
-serves one target, local or one host, for its whole life. Nothing is
+Since change [076](../plans/changes/076-ssh-remote.md), core since
+change [197](../plans/changes/197-hex-ssh-core.md). A Glyph
+started on `ssh://[user@]host[:port][/path]` works on that host's files
+over SFTP, through the system's OpenSSH client. One Glyph serves one target, local or one host, for its whole life. Nothing is
 installed on the server, and Glyph stores no secrets.
 
 ## Targets
@@ -19,11 +18,9 @@ recovery entries and the instance socket.
 
 Starting:
 
-- `glyph [--] ssh://…` ([files.md](files.md#command-line)). With the
-  experiment off this prints `ssh targets need [experimental] ssh =
-  true in config.toml` and exits with code 2.
-- `exp_ssh_connect`: a prompt with `ssh://` already typed and its own
-  history (picker history list `ssh`). It starts a new Glyph on the
+- `glyph [--] ssh://…` ([files.md](files.md#command-line)).
+- `ssh_connect` (`space O`): a prompt with `ssh://` already typed and
+  its own history (picker history list `ssh`). It starts a new Glyph on the
   target the way the project picker starts one (activation token, the
   `--` argument). `tab` completes the host (see
   [Host completion](#host-completion)).
@@ -62,7 +59,8 @@ the program and its arguments; the tests use it to run a plain
 - **`Client`**: `Idle { retry, error }`, `Connecting` or `Up`. Requests
   made while connecting wait for it. After a loss, the next request
   connects again (`retry`). A failed connect does not retry: every
-  request gets the error until `exp_ssh_reconnect` (`allow_retry`).
+  request gets the error until `ssh_reconnect` (`space R`,
+  `allow_retry`).
   Retrying once, not in a loop, keeps a password login from asking
   over and over.
 - **Not answering** (change [192](../plans/changes/192-activity-loader.md)):
@@ -193,12 +191,10 @@ project records nothing.
 - **Never checked**: remote entries are not hidden at start or dropped
   when picked because a path is missing locally or a host is down.
   `A-d` in the picker forgets one, as a local one.
-- **Experiment off**: remote entries are not shown, not recorded and
-  not offered as hosts, and stay in the file through merges.
 
 ## Host completion
 
-`tab` / `S-tab` in the `exp_ssh_connect` prompt complete the host part
+`tab` / `S-tab` in the `ssh_connect` prompt complete the host part
 of `ssh://[user@]host` with the prompt's completion
 (`Prompt::complete_after`: the common prefix first, then each match in
 turn), starting after `ssh://` or after the `@` (`remote::host_start`).

@@ -90,16 +90,6 @@ pub(crate) enum ReadAs {
 }
 
 impl ReadAs {
-    /// For opening a file: binary files as dumps while the experiment
-    /// `hex` is on.
-    pub(crate) fn opening(hex_on: bool) -> Self {
-        if hex_on {
-            Self::BinaryAsHex
-        } else {
-            Self::Text
-        }
-    }
-
     /// For reading a document's file again: as it shows it now.
     pub(crate) fn again(read_only: Option<ReadOnly>) -> Self {
         if read_only == Some(ReadOnly::Hex) {
@@ -794,8 +784,6 @@ mod tests {
 
     #[test]
     fn read_as_follows_the_document() {
-        assert_eq!(ReadAs::opening(true), ReadAs::BinaryAsHex);
-        assert_eq!(ReadAs::opening(false), ReadAs::Text);
         assert_eq!(ReadAs::again(Some(ReadOnly::Hex)), ReadAs::Hex);
         for read_only in [None, Some(ReadOnly::Binary), Some(ReadOnly::InvalidUtf8)] {
             assert_eq!(ReadAs::again(read_only), ReadAs::Text);

@@ -1423,7 +1423,9 @@ mod tests {
 
     #[test]
     fn promoted_features_are_no_experiments() {
-        let names = ["explorer", "git", "git_diff", "git_log", "symbols"];
+        let names = [
+            "explorer", "git", "git_diff", "git_log", "hex", "ssh", "symbols",
+        ];
         assert!(EXPERIMENTS.iter().all(|e| !names.contains(&e.name)));
         let source = names
             .iter()

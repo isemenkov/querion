@@ -393,7 +393,7 @@ impl Disk {
         }
     }
 
-    /// Shows the document's file read again by `exp_hex_toggle`, unless
+    /// Shows the document's file read again by `hex_toggle`, unless
     /// it changed since it was asked for; a file too large for the dump,
     /// `None` or found so while read, leaves the document as it is.
     pub(crate) fn reread(
@@ -911,18 +911,12 @@ mod tests {
         assert_eq!(editor.message(), Some("bin is read-only: binary"));
     }
 
-    fn hex_editor() -> Editor {
-        let mut editor = Editor::with_builtin_commands();
-        editor.set_experiments(hex_editor_experiments());
-        editor
-    }
-
     #[test]
     fn a_binary_file_opens_as_its_dump_and_stays_one_on_reload() {
         let dir = TestDir::new("disk");
         let path = dir.path().join("bin");
         fs::write(&path, b"a\0b").unwrap_or_else(|err| panic!("{err}"));
-        let mut editor = hex_editor();
+        let mut editor = Editor::with_builtin_commands();
         let mut disk = Disk::default();
         let read = file::read(&path, ReadAs::BinaryAsHex);
         assert!(disk.opened(&mut editor, path.clone(), Place::Focused, read));
@@ -958,7 +952,7 @@ mod tests {
             stale: Vec::new(),
             too_large: true,
         };
-        let mut editor = hex_editor();
+        let mut editor = Editor::with_builtin_commands();
         let mut disk = Disk::default();
         assert!(disk.opened(&mut editor, path, Place::Focused, Ok(loaded)));
         assert_eq!(
@@ -971,11 +965,9 @@ mod tests {
         );
     }
 
-    /// Runs `exp_hex_toggle` and reads the file as it asks.
+    /// Runs `hex_toggle` and reads the file as it asks.
     fn toggle(s: &mut Setup) {
-        let ran = s
-            .editor
-            .run("exp_hex_toggle", Invocation::new(Instant::now()));
+        let ran = s.editor.run("hex_toggle", Invocation::new(Instant::now()));
         assert_eq!(ran, Ok(()));
         let mut requests = s.requests();
         assert_eq!(requests.len(), 1);
@@ -997,7 +989,6 @@ mod tests {
     #[test]
     fn the_toggle_reads_the_file_as_dump_and_back() {
         let mut s = Setup::new("abc\n");
-        s.editor.set_experiments(hex_editor_experiments());
         toggle(&mut s);
         assert_eq!(
             s.editor.focused_document().text(),
@@ -1043,12 +1034,6 @@ mod tests {
         s.disk
             .reread(&mut s.editor, document, version, &path, failed);
         assert_eq!(s.editor.message(), Some("cannot read a.txt: gone"));
-    }
-
-    fn hex_editor_experiments() -> glyph_config::Experiments {
-        let mut experiments = glyph_config::Experiments::default();
-        assert!(experiments.set(glyph_editor::hex::EXPERIMENT, true));
-        experiments
     }
 
     #[test]

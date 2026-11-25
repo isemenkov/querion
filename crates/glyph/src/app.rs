@@ -665,7 +665,7 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
 #[derive(Debug, Clone, Copy)]
 struct Wake;
 
-/// A document's file read again by `exp_hex_toggle`.
+/// A document's file read again by `hex_toggle`.
 #[derive(Debug)]
 struct RereadDone {
     window: glyph_editor::WindowId,
@@ -3148,7 +3148,6 @@ impl App {
         };
         let window = self.editor.active_window();
         let epoch = self.switch.epoch();
-        let read_as = ReadAs::opening(self.editor.experiment(hex::EXPERIMENT));
         let backend = self.backend.clone();
         let label = activity::opening(&path, self.host());
         let shown = if place == Place::Restored {
@@ -3159,7 +3158,7 @@ impl App {
         let started = self.workers.blocking_held(
             shown,
             move || {
-                let result = backend.read(&path, read_as);
+                let result = backend.read(&path, ReadAs::BinaryAsHex);
                 let project = (place != Place::Hidden)
                     .then(|| {
                         if backend.is_remote() {

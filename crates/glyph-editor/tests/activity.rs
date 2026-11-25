@@ -294,7 +294,7 @@ fn a_remote_glyph_keeps_the_reason_it_is_not_connected() {
     editor.set_remote_error("cannot connect to box: no route".to_owned());
     editor.set_remote_status(RemoteStatus::Down);
     let failed = (
-        "cannot connect to box: no route; :exp_ssh_reconnect tries again".to_owned(),
+        "cannot connect to box: no route; :ssh_reconnect tries again".to_owned(),
         true,
     );
     assert_eq!(line(&editor), Some(failed));

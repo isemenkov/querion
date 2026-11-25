@@ -200,6 +200,8 @@ Not in `keymap.toml`; no binding may start with them.
 | `space f` | `file_picker` | Pick a file under the project root to open |
 | `space b` | `buffer_picker` | Pick an open document to show |
 | `space o` | `project_picker` | Open a recent project in a new Glyph |
+| `space O` | `ssh_connect` | Start a Glyph whose files are on an ssh host |
+| `space R` | `ssh_reconnect` | Connect this Glyph to its ssh host again |
 | `space ?` | `command_palette` | Open the command palette |
 | `space j` | `jump_picker` | Pick a place from the jump list |
 | `space J` | `save_selection` | Add the selection to the jump list |
@@ -232,7 +234,8 @@ Not in `keymap.toml`; no binding may start with them.
 ### Toggles (`space t`)
 
 `space t w` and `space t b` flip a `config.toml` setting until the
-next reload; `space t d` and `space t c` last for the rest of the run.
+next reload; `space t d` and `space t c` last for the rest of the run;
+`space t h` changes the focused file alone.
 
 | Keys | Command | What it does |
 |---|---|---|
@@ -240,6 +243,7 @@ next reload; `space t d` and `space t c` last for the rest of the run.
 | `space t b` | `toggle_code_blocks` | Tint blocks of code by depth, or stop tinting them |
 | `space t d` | `toggle_inline_diagnostics` | Show diagnostics inside the text, or stop showing them there |
 | `space t c` | `toggle_color_preview` | Show swatches before the colors written in files, or stop showing them |
+| `space t h` | `hex_toggle` | Read the file again as its hex dump, or from the dump back as text |
 
 ### Git (`space g`)
 

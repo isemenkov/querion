@@ -55,7 +55,7 @@ pub(super) struct RemoteApp {
     /// Whether the place is being found or its socket claimed.
     placing: bool,
     pub(super) home: Option<PathBuf>,
-    /// The `ssh://` target `exp_ssh_connect` starts a Glyph on once the
+    /// The `ssh://` target `ssh_connect` starts a Glyph on once the
     /// activation token arrives.
     pub(super) launch: Option<String>,
     lsp_logged: bool,
@@ -574,7 +574,7 @@ impl App {
         }
     }
 
-    /// `exp_ssh_reconnect`: the next request may connect, and one starts.
+    /// `ssh_reconnect`: the next request may connect, and one starts.
     pub(super) fn ssh_reconnect(&mut self) {
         let Some(remote) = self.backend.remote().cloned() else {
             self.editor.set_message("not connected over ssh");
@@ -602,7 +602,7 @@ impl App {
         }
     }
 
-    /// `exp_ssh_connect`'s target: a Glyph is started on it, given the
+    /// `ssh_connect`'s target: a Glyph is started on it, given the
     /// activation token once the compositor sends it.
     pub(super) fn ssh_connect(&mut self, target: String) {
         if let Err(err) = Target::parse(target.as_bytes()) {

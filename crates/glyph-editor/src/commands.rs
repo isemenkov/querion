@@ -384,19 +384,19 @@ const BUILTIN: [Command; 59] = [
         scope: Scope::Global,
     },
     Command {
-        name: "exp_ssh_connect",
+        name: "ssh_connect",
         doc: "Start a Glyph whose files are on an ssh host: ssh://[user@]host[:port]/path.",
         run: ssh_connect,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_ssh_reconnect",
+        name: "ssh_reconnect",
         doc: "Connect this Glyph to its ssh host again after the connection was lost.",
         run: ssh_reconnect,
         scope: Scope::Global,
     },
     Command {
-        name: "exp_hex_toggle",
+        name: "hex_toggle",
         doc: "Read the file again as its hex dump, or from the dump back as text.",
         run: hex_toggle,
         scope: Scope::Text,

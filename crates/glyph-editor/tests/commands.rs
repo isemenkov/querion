@@ -44,9 +44,9 @@ const NAMES: [&str; 205] = [
     "exp_snippets_next",
     "exp_snippets_prev",
     "exp_snippets_end",
-    "exp_ssh_connect",
-    "exp_ssh_reconnect",
-    "exp_hex_toggle",
+    "ssh_connect",
+    "ssh_reconnect",
+    "hex_toggle",
     "delete_char_backward",
     "delete_char_forward",
     "insert_newline",
@@ -224,8 +224,8 @@ const NAMES: [&str; 205] = [
 /// The commands that run from a panel too; every other one edits or
 /// moves in the text.
 const GLOBAL: [&str; 73] = [
-    "exp_ssh_connect",
-    "exp_ssh_reconnect",
+    "ssh_connect",
+    "ssh_reconnect",
     "write",
     "command_mode",
     "global_search",

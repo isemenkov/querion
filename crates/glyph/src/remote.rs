@@ -22,9 +22,6 @@ pub(crate) use self::client::{Asker, Client, Spawn, State};
 use crate::file::{self, Loaded, ReadAs, SaveError, Stamp};
 use crate::walk::{Listed, Walk};
 
-/// The experiment remote projects are behind.
-pub(crate) const EXPERIMENT: &str = "ssh";
-
 /// The host a remote Glyph works on.
 #[derive(Debug, Clone)]
 pub(crate) struct Remote {

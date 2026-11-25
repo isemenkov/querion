@@ -145,13 +145,12 @@ dashboard of change [053](../plans/changes/053-start-dashboard.md) was
 promoted in change [054](../plans/changes/054-dashboard-core.md); the
 explorer (`explorer`), git (`git`, `git_diff`, `git_log`) and symbol
 pickers (`symbols`) in change
-[112](../plans/changes/112-git-explorer-symbols-core.md). Current
-experiments:
+[112](../plans/changes/112-git-explorer-symbols-core.md); the hex view
+(`hex`) and ssh projects (`ssh`) in change
+[197](../plans/changes/197-hex-ssh-core.md). Current experiments:
 
 | Experiment | What it turns on | What decides keeping it | Change |
 |---|---|---|---|
-| `hex` | Binary files up to 32 MiB open as a read-only hex dump; exp_hex_toggle switches a file between text and hex. | The maintainer uses it on real binaries over a few weeks without missing a byte cursor | [072](../plans/changes/072-hex-view.md) |
-| `ssh` | Remote projects over ssh: glyph ssh://host/path or exp_ssh_connect opens a Glyph whose files live on that host. | Open, save, reconnect and the picker hold up in daily use against real servers (one over `ProxyJump`) with no lost save | [076](../plans/changes/076-ssh-remote.md) |
 | `snippets` | Snippets from language servers: placeholders to fill, tab and shift-tab to move between them. | Daily use with rust-analyzer and one more server: argument placeholders save more typing than `tab` taken by the session costs; no stuck sessions or lost text | [134](../plans/changes/134-snippet-tabstops.md) |
 
 - `EXPERIMENTS: &[Experiment]` in `glyph-config` lists the known

@@ -167,6 +167,9 @@ fn reads_decode_as_local_files_do() {
     assert_eq!(text_of(&backend, &dir.path().join("big")), big);
     let hex = ok(backend.read(&dir.path().join("bin"), ReadAs::Hex)).file;
     assert_eq!(hex.read_only, Some(ReadOnly::Hex));
+    let opened = ok(backend.read(&dir.path().join("bin"), ReadAs::BinaryAsHex)).file;
+    assert_eq!(opened.read_only, Some(ReadOnly::Hex));
+    assert_eq!(opened.text, glyph_editor::hex::dump(b"a\0b"));
 
     let missing = backend.read(&dir.path().join("none"), ReadAs::Text);
     assert_eq!(

@@ -230,3 +230,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [194](plans/changes/194-lsp-messages.md) | Language server errors shown: failed and dropped requests, crashes and server states in the minibuffer, a status bar mark, the `lsp_messages` list | done | 0.11.40 (untagged) |
 | [195](plans/changes/195-database-docker.md) | Databases in Docker containers: by container or compose service, published port, container address or `docker exec` relay, picker of running ones, also over ssh (S61) | planned | next patch (untagged) |
 | [196](plans/changes/196-project-connections.md) | Database connections bound to projects; add, edit, test and remove them in a form, filled from a URL or `.env`, passwords kept in the keyring on a yes (S53c) | planned | next patch (untagged) |
+| [197](plans/changes/197-hex-ssh-core.md) | Hex view and ssh projects as core features: no experiments, core command names, default keys | done | 0.11.41 (untagged) |

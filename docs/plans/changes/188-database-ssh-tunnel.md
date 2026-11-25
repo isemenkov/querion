@@ -59,7 +59,7 @@ In scope:
   tries TLS and, when the server has none and the rule above allows it,
   connects again without.
 - **Form** (196): a field `ssh`, completed with `tab` as in
-  `exp_ssh_connect` (177); in a remote Glyph a `.env` import sets it to
+  `ssh_connect` (177); in a remote Glyph a `.env` import sets it to
   the project's target, since its host is seen from there.
 - **Remote Glyph** (076): its connections run from this machine as in a
   local Glyph; `ssh` is taken from the connection, not the project.
@@ -90,7 +90,7 @@ Unix socket.
 | MySQL without TLS past the ssh host | Refused | A password in clear on a network is not something to allow by default; loopback on the ssh host is safe |
 | Idle close | 30 s after the last session | Reopening a console soon should not ask for a passphrase again |
 | Tests | `openssh-server` in the dev image, a private `sshd` per test on a temp dir, key login | 078; 076's tests replaced ssh by `sftp-server`, which cannot forward |
-| Experiment or core | Core (maintainer, 2026-11-24); does not need the `ssh` experiment on | As all of phase 6 (078); the `ssh` experiment is about projects |
+| Experiment or core | Core (maintainer, 2026-11-24) | As all of phase 6 (078) |
 | Version bump | Next patch, untagged | New feature, backwards compatible, before 1.0 |
 
 ## Files created / modified

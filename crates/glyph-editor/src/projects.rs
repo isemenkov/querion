@@ -208,12 +208,8 @@ impl Editor {
         self.hidden_projects = hidden;
     }
 
-    /// A document of the project `at` opened at `now`, Unix seconds. A
-    /// remote one is not recorded while the experiment is off.
+    /// A document of the project `at` opened at `now`, Unix seconds.
     pub fn touch_project(&mut self, at: ProjectAt, now: u64) {
-        if at.is_remote() && !self.experiment(crate::remote::EXPERIMENT) {
-            return;
-        }
         self.hidden_projects.remove(&at);
         self.projects.projects.touch(at, now);
     }
@@ -235,16 +231,12 @@ impl Editor {
     }
 
     /// The recent projects the picker and the dashboard list, newest
-    /// first: not this Glyph's own, not one gone when the list was read,
-    /// and no remote one while the experiment is off.
+    /// first: not this Glyph's own and not one gone when the list was read.
     pub(crate) fn shown_projects(&self) -> Vec<ProjectAt> {
         let current = self.current_project_at();
-        let remote = self.experiment(crate::remote::EXPERIMENT);
         self.projects
             .projects
-            .listed(&current, |at| {
-                !self.hidden_projects.contains(at) && (remote || !at.is_remote())
-            })
+            .listed(&current, |at| !self.hidden_projects.contains(at))
             .cloned()
             .collect()
     }

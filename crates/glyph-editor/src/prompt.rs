@@ -80,7 +80,7 @@ pub enum PromptKind {
     Rename,
     /// The name of a branch to create.
     Branch,
-    /// The `ssh://` target `exp_ssh_connect` starts a Glyph on.
+    /// The `ssh://` target `ssh_connect` starts a Glyph on.
     SshTarget,
     /// An answer git or ssh asks for during a push, pull or fetch: a
     /// username or a host-key `yes/no`.

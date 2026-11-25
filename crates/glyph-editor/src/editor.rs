@@ -225,7 +225,7 @@ pub struct Editor {
     pub(crate) search_history: VecDeque<String>,
     /// The host and connection of a remote Glyph.
     pub(crate) remote: Option<crate::remote::Remote>,
-    /// The config's ssh hosts, read for the open `exp_ssh_connect` prompt.
+    /// The config's ssh hosts, read for the open `ssh_connect` prompt.
     pub(crate) ssh_hosts: crate::remote::SshHosts,
     /// Palette labels of the commands run from it, newest first.
     pub(crate) recent_commands: VecDeque<String>,

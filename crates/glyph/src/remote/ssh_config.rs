@@ -1,4 +1,4 @@
-//! The host names `tab` completes in the `exp_ssh_connect` prompt: the
+//! The host names `tab` completes in the `ssh_connect` prompt: the
 //! `Host` aliases of the user's and the system's OpenSSH client config,
 //! following their `Include` lines as ssh does.
 

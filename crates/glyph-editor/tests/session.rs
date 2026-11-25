@@ -7,8 +7,8 @@ use crate::common::keys;
 use glyph_config::keymap::{self, KeymapFile};
 use glyph_core::{Range, Rope, Selection};
 use glyph_editor::{
-    Axis, DocumentId, Editor, FileText, History, Keymap, Place, Request, SESSION_VERSION,
-    SavedLayout, SavedSelection, SavedSpot, SavedView, SavedWindow, Where, Workspace,
+    Axis, DocumentId, Editor, FileText, History, Keymap, Place, ReadOnly, Request, SESSION_VERSION,
+    SavedLayout, SavedSelection, SavedSpot, SavedView, SavedWindow, Where, Workspace, hex,
 };
 
 const A: &str = "/p/a.txt";
@@ -261,6 +261,29 @@ fn a_shorter_file_clamps_and_fits_the_selection() {
     ));
     answer(&mut editor, A, "ae\u{301}x\r\ny");
     assert_eq!(editor.focused_view().selection(), &Selection::single(3, 4));
+}
+
+#[test]
+fn a_binary_file_restored_as_its_dump_clamps_the_selection() {
+    let (mut editor, _) = restore(workspace(
+        SavedLayout::View(SavedView {
+            top: 50,
+            ..view(A, &Selection::single(400, 900))
+        }),
+        0,
+    ));
+    let dump = FileText {
+        read_only: Some(ReadOnly::Hex),
+        ..FileText::new(hex::dump(b"a\0b"))
+    };
+    let end = dump.text.len_chars();
+    editor.open_file(PathBuf::from(A), dump, Place::Restored);
+    assert_eq!(editor.focused_document().read_only(), Some(ReadOnly::Hex));
+    assert_eq!(
+        editor.focused_view().selection(),
+        &Selection::single(end, end)
+    );
+    assert!(editor.focused_view().top() <= 1);
 }
 
 #[test]

@@ -85,7 +85,7 @@ pub(crate) fn now() -> u64 {
 pub(crate) enum RemoteOpening {
     /// It is this Glyph's own project.
     Own,
-    /// A Glyph is started on this target, as `exp_ssh_connect` does.
+    /// A Glyph is started on this target, as `ssh_connect` does.
     Launch(String),
     /// The saved target is no target: why.
     Bad(String),

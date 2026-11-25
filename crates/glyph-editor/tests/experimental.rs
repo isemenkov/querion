@@ -183,14 +183,7 @@ fn every_experimental_builtin_command_has_its_experiment() {
     assert_eq!(orphans, Vec::<&str>::new());
     assert_eq!(
         experimental,
-        [
-            "exp_hex_toggle",
-            "exp_snippets_end",
-            "exp_snippets_next",
-            "exp_snippets_prev",
-            "exp_ssh_connect",
-            "exp_ssh_reconnect"
-        ]
+        ["exp_snippets_end", "exp_snippets_next", "exp_snippets_prev"]
     );
 }
 
@@ -198,7 +191,7 @@ fn every_experimental_builtin_command_has_its_experiment() {
 fn bindings_to_promoted_commands_warn_under_their_old_names() {
     let editor = Editor::with_builtin_commands();
     let user = keymap::parse(
-        "[normal]\nw = \"exp_git_status\"\nX = \"exp_explorer_root\"\n",
+        "[normal]\nw = \"exp_git_status\"\nX = \"exp_explorer_root\"\nu = \"exp_hex_toggle\"\nU = \"exp_ssh_connect\"\nb = \"exp_ssh_reconnect\"\n",
         Path::new(USER),
     )
     .unwrap_or_else(|err| panic!("{err:?}"));
@@ -211,6 +204,9 @@ fn bindings_to_promoted_commands_warn_under_their_old_names() {
         [
             format!("{USER}:2: no command named exp_git_status, ignored"),
             format!("{USER}:3: no command named exp_explorer_root, ignored"),
+            format!("{USER}:4: no command named exp_hex_toggle, ignored"),
+            format!("{USER}:5: no command named exp_ssh_connect, ignored"),
+            format!("{USER}:6: no command named exp_ssh_reconnect, ignored"),
         ]
     );
     let w = KeySequence::parse("w").unwrap_or_else(|err| panic!("{err}"));

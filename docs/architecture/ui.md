@@ -958,7 +958,7 @@ minibuffer below stay), and centres in it, top to bottom:
   `git-branch`. In a remote Glyph, until its project is known,
   `Editor::connection_line` stands there instead (change 192):
   `connecting to <host>…`, or in `diagnostic-error` why there is no
-  connection and `; :exp_ssh_reconnect tries again`, cut at the right.
+  connection and `; :ssh_reconnect tries again`, cut at the right.
   It is not a row: no key, selection or pointer hit.
   Too wide, the branch part goes first, then the root is cut from the
   left after a `…`. The path shows at once and the branch when its
