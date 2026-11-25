@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use glyph_config::Language;
 use glyph_core::position::LineCol;
 use glyph_core::{Revision, Rope};
-use glyph_db_protocol::{RunId, SessionId, Sql};
+use glyph_db_protocol::{AskId, KeyringItem, RunId, SessionId, Sql};
 use glyph_git::{ObjectId, Order, Repo, SyncCommand};
 use glyph_syntax::{Grammar, Tree};
 
@@ -411,6 +411,22 @@ pub enum Request {
     },
     /// Stop the database helper; the next open starts it.
     DatabaseRestart,
+    /// The answer to the helper's question `ask`; `None` refuses it.
+    DatabaseAnswer {
+        ask: AskId,
+        answer: Option<Answer>,
+    },
+    /// Whether to keep the password the helper's question `ask` is about.
+    DatabaseKeep {
+        ask: AskId,
+        keep: bool,
+    },
+    /// List the database passwords in the keyring.
+    DatabasePasswords,
+    /// Delete a database's password from the keyring.
+    DatabaseForget {
+        item: KeyringItem,
+    },
     /// Start the document's server again, crashed or not.
     RestartLanguageServer {
         document: DocumentId,

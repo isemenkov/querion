@@ -3,6 +3,7 @@
 //! `glyph_db_protocol` over stdin and stdout and ends with its stdin. It
 //! installs no logger, as drivers log statements.
 
+mod secret;
 mod session;
 mod sqlite;
 
@@ -12,16 +13,17 @@ use std::process;
 use std::sync::mpsc;
 use std::thread;
 
-use glyph_db_protocol::{Framer, FromHelper, ToHelper, decode};
+use glyph_db_protocol::{Framer, FromHelper, Target, ToHelper, decode};
+use zeroize::{Zeroize, Zeroizing};
 
-use session::{Out, Sessions};
+use secret::keyring::{Desktop, Keyring};
+use session::{Mailbox, Out, Sessions};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const READ_CHUNK: usize = 64 * 1024;
 
 fn main() {
-    // Says the place only: a message may quote a statement or a value.
-    panic::set_hook(Box::new(|info| eprintln!("{}", place(info.location()))));
+    hide_panic_messages();
     let (frames, written) = mpsc::channel::<Vec<u8>>();
     let writer = thread::Builder::new()
         .name("writer".to_owned())
@@ -41,7 +43,9 @@ fn main() {
         eprintln!("cannot start the writer thread: {err}");
         process::exit(1);
     }
-    let code = match read(&mut io::stdin().lock(), &Out::new(frames)) {
+    let out = Out::new(frames);
+    let sessions = Sessions::new(out.clone(), Keyring::new(Desktop), sqlite::serve);
+    let code = match read(&mut io::stdin().lock(), &out, sessions) {
         Ok(()) => 0,
         Err(message) => {
             eprintln!("{message}");
@@ -52,6 +56,12 @@ fn main() {
     process::exit(code);
 }
 
+/// A panic says its place only: its message may quote a statement, a
+/// value or a password.
+fn hide_panic_messages() {
+    panic::set_hook(Box::new(|info| eprintln!("{}", place(info.location()))));
+}
+
 fn place(location: Option<&Location<'_>>) -> String {
     match location {
         Some(at) => format!("panicked at {}:{}:{}", at.file(), at.line(), at.column()),
@@ -60,10 +70,15 @@ fn place(location: Option<&Location<'_>>) -> String {
 }
 
 /// Carries out Glyph's messages until stdin ends.
-fn read(stdin: &mut impl Read, out: &Out) -> Result<(), String> {
-    let mut framer = Framer::new();
-    let mut buffer = vec![0; READ_CHUNK];
-    let mut sessions = None;
+fn read<S>(stdin: &mut impl Read, out: &Out, mut sessions: Sessions<S>) -> Result<(), String>
+where
+    S: Fn(&Target, &Mailbox) + Clone + Send + 'static,
+{
+    let mut framer = Framer::wiping();
+    // As large as to be read into past the buffer of stdin, which nothing
+    // wipes.
+    let mut buffer = Zeroizing::new(vec![0; READ_CHUNK]);
+    let mut greeted = false;
     let mut refused = false;
     loop {
         let n = match stdin.read(&mut buffer) {
@@ -76,10 +91,12 @@ fn read(stdin: &mut impl Read, out: &Out) -> Result<(), String> {
             continue;
         }
         framer.feed(&buffer[..n]);
+        buffer[..n].zeroize();
         while let Some(payload) = framer.next_frame().map_err(|err| err.to_string())? {
+            let payload = Zeroizing::new(payload);
             let message: ToHelper = decode(&payload).map_err(|err| err.to_string())?;
-            match (message, &mut sessions) {
-                (ToHelper::Hello { version }, None) => {
+            match (message, greeted) {
+                (ToHelper::Hello { version }, false) => {
                     out.send(&FromHelper::Hello {
                         version: VERSION.to_owned(),
                     });
@@ -87,10 +104,10 @@ fn read(stdin: &mut impl Read, out: &Out) -> Result<(), String> {
                         refused = true;
                         break;
                     }
-                    sessions = Some(Sessions::new(out.clone(), sqlite::serve));
+                    greeted = true;
                 }
-                (_, None) => return Err("the first message is not a hello".to_owned()),
-                (message, Some(sessions)) => sessions.take(message),
+                (_, false) => return Err("the first message is not a hello".to_owned()),
+                (message, true) => sessions.take(message),
             }
         }
     }

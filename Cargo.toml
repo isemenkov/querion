@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.11.42"
+version = "0.11.43"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -43,6 +43,7 @@ regex-syntax = "0.8.11"
 ropey = { version = "1.6.1", default-features = false, features = ["simd", "cr_lines"] }
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "column_decltype", "column_metadata", "limits"] }
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process", "fs", "net"] }
+secret-service = { version = "6.0.0", default-features = false, features = ["rt-default", "crypto-rust"] }
 serde = { version = "1.0.229", features = ["derive"] }
 semver = "1.0.28"
 serde_json = { version = "1.0.154", features = ["raw_value"] }
@@ -75,6 +76,7 @@ wayland-protocols = { version = "0.32.13", default-features = false, features = 
 wayland-server = { version = "0.31.14", default-features = false }
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "vulkan", "wgsl"] }
 winit = { version = "0.30.13", default-features = false, features = ["wayland", "wayland-dlopen", "rwh_06"] }
+zeroize = "1.9.2"
 
 [profile.release]
 lto = "thin"

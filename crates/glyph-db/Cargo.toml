@@ -12,6 +12,11 @@ autotests = false
 [dependencies]
 glyph-db-protocol.workspace = true
 rusqlite.workspace = true
+secret-service.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

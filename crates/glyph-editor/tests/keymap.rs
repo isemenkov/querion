@@ -49,7 +49,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         })
         .collect();
     assert_eq!(bound, commands);
-    assert_eq!(keymap.len(), 438);
+    assert_eq!(keymap.len(), 440);
 }
 
 #[test]
@@ -102,6 +102,7 @@ fn databases_have_default_keys() {
         ("space q x", "database_cancel"),
         ("space q X", "database_restart"),
         ("space q d", "database_disconnect"),
+        ("space q k", "database_forget_password"),
     ] {
         for mode in [Mode::Normal, Mode::Select] {
             assert_eq!(
@@ -394,7 +395,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(258));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(259));
 }
 
 #[test]

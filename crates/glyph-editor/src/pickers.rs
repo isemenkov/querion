@@ -518,7 +518,8 @@ impl Editor {
             | PickerKind::WorkspaceSymbols { .. }
             | PickerKind::Grep { .. }
             | PickerKind::Line { .. }
-            | PickerKind::Prefixes => None,
+            | PickerKind::Prefixes
+            | PickerKind::Passwords => None,
             PickerKind::ServerMessages => Some((self.server_message_items(), Vec::new())),
         }
     }
@@ -527,14 +528,15 @@ impl Editor {
     /// scroll, marks and preview scroll, its items listed again; places a
     /// language server named are kept as they were. Code actions are not
     /// resumed: their edits are for the text they were asked for; nor are
-    /// remotes, which belong to one push.
+    /// remotes, which belong to one push, and passwords, which may be
+    /// gone.
     pub(crate) fn resume_picker(&mut self) {
         let Some(resume) = self.pickers.last.clone() else {
             self.set_message("nothing to resume");
             return;
         };
         let opened = match &resume.kind {
-            PickerKind::CodeActions | PickerKind::Remotes { .. } => {
+            PickerKind::CodeActions | PickerKind::Remotes { .. } | PickerKind::Passwords => {
                 self.set_message("nothing to resume");
                 return;
             }
@@ -992,7 +994,8 @@ impl Editor {
             | Target::Remote(_)
             | Target::Change { .. }
             | Target::Prefix(_)
-            | Target::ServerMessage { .. } => Ok(()),
+            | Target::ServerMessage { .. }
+            | Target::Password(_) => Ok(()),
         }
     }
 
@@ -1080,6 +1083,11 @@ impl Editor {
             Target::Remote(remote) => {
                 self.close_picker();
                 self.push_to_remote(kind, remote);
+                return Ok(());
+            }
+            Target::Password(item) => {
+                self.close_picker();
+                self.ask_to_forget(item);
                 return Ok(());
             }
             Target::Prefix(prefix) => {
@@ -1339,7 +1347,8 @@ impl Editor {
             | Target::AllRefs
             | Target::Remote(_)
             | Target::Change { .. }
-            | Target::Prefix(_) => None,
+            | Target::Prefix(_)
+            | Target::Password(_) => None,
         }
     }
 

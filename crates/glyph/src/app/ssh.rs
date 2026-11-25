@@ -104,6 +104,10 @@ fn route(request: &Request) -> Route {
         | Request::DatabaseCloseRun { .. }
         | Request::DatabaseClose { .. }
         | Request::DatabaseRestart
+        | Request::DatabaseAnswer { .. }
+        | Request::DatabaseKeep { .. }
+        | Request::DatabasePasswords
+        | Request::DatabaseForget { .. }
         | Request::ProfileReport
         | Request::SetSelection { .. }
         | Request::Paste { .. }

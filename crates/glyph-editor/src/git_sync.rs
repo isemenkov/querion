@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 
 use glyph_config::{KeyCode, Modifiers};
+use glyph_db_protocol::{AskId, SessionId};
 use glyph_git::{Remote, SyncCommand};
+use zeroize::Zeroizing;
 
 use crate::command::{Command, Context, Scope};
 use crate::editor::Editor;
@@ -82,17 +84,23 @@ pub enum SyncOutcome {
 /// The text typed as an answer: shown by `Debug` as `Answer(..)`, so it
 /// never reaches a log, and overwritten when dropped.
 #[derive(Clone, PartialEq, Eq)]
-pub struct Answer(String);
+pub struct Answer(Zeroizing<String>);
 
 impl Answer {
     #[must_use]
     pub fn new(text: String) -> Self {
-        Self(text)
+        Self(Zeroizing::new(text))
     }
 
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
         self.0.as_bytes()
+    }
+
+    /// The bytes, moved and not copied.
+    #[must_use]
+    pub fn into_bytes(mut self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(std::mem::take(&mut *self.0).into_bytes())
     }
 }
 
@@ -102,21 +110,44 @@ impl std::fmt::Debug for Answer {
     }
 }
 
-impl Drop for Answer {
-    fn drop(&mut self) {
-        let mut bytes = std::mem::take(&mut self.0).into_bytes();
-        bytes.fill(0);
-        std::hint::black_box(&bytes);
+/// Who asks a question, with its number there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asker {
+    /// The git or ssh of a job.
+    Sync { job: u64, ask: u64 },
+    /// The ssh of a remote Glyph's connection.
+    Ssh { ask: u64 },
+    /// The database helper, for a session.
+    Database { session: SessionId, ask: AskId },
+}
+
+#[derive(Debug, Clone)]
+struct Question {
+    asker: Asker,
+    kind: PromptKind,
+    label: String,
+}
+
+impl Question {
+    /// Of git or ssh, with the text it prompts with.
+    fn of_git(asker: Asker, prompt: String) -> Self {
+        let kind = if glyph_git::is_secret(&prompt) {
+            PromptKind::Secret
+        } else {
+            PromptKind::Answer
+        };
+        let mut label = prompt;
+        label.truncate(label.trim_end().len());
+        label.push(' ');
+        Self { asker, kind, label }
     }
 }
 
-/// A question asked by a job's git or ssh, or with no job by the ssh
-/// of a remote Glyph's connection.
+/// The question a prompt shown asks.
 #[derive(Debug, Clone)]
-struct Question {
-    job: Option<u64>,
-    ask: u64,
-    prompt: String,
+struct Asking {
+    prompt: u64,
+    question: Question,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -125,8 +156,7 @@ pub(crate) struct SyncState {
     running: BTreeMap<u64, SyncCommand>,
     /// Waiting for the minibuffer, oldest first.
     questions: VecDeque<Question>,
-    /// The question the open prompt answers.
-    asking: Option<Question>,
+    asking: Option<Asking>,
 }
 
 impl SyncState {
@@ -192,27 +222,49 @@ impl Editor {
                 .push(Request::GitSyncAnswer { ask, answer: None });
             return;
         }
-        self.git_sync.questions.push_back(Question {
-            job: Some(job),
-            ask,
-            prompt,
-        });
-        self.open_offer();
+        self.ask(Question::of_git(Asker::Sync { job, ask }, prompt));
     }
 
     /// The ssh of the connection asks `prompt`; the answer goes back as
     /// `Request::RemoteAnswer` with `ask`, opened as `git_sync_ask`'s.
     pub fn ssh_ask(&mut self, ask: u64, prompt: String) {
-        self.git_sync.questions.push_back(Question {
-            job: None,
-            ask,
-            prompt,
+        self.ask(Question::of_git(Asker::Ssh { ask }, prompt));
+    }
+
+    /// The database helper asks for the password of `session`; the answer
+    /// goes back as `Request::DatabaseAnswer`, opened as `git_sync_ask`'s.
+    pub(crate) fn database_ask(&mut self, session: SessionId, ask: AskId, label: String) {
+        self.ask(Question {
+            asker: Asker::Database { session, ask },
+            kind: PromptKind::Secret,
+            label,
         });
+    }
+
+    /// The database helper asks whether to keep the password of
+    /// `session`; `Request::DatabaseKeep` answers.
+    pub(crate) fn database_ask_to_keep(&mut self, session: SessionId, ask: AskId, label: String) {
+        self.ask(Question {
+            asker: Asker::Database { session, ask },
+            kind: PromptKind::KeepPassword,
+            label,
+        });
+    }
+
+    fn ask(&mut self, question: Question) {
+        self.git_sync.questions.push_back(question);
         self.open_offer();
     }
 
-    /// Opens the oldest waiting question when nothing else is open; true
-    /// when one opened.
+    /// Whether a window shows the prompt.
+    fn prompt_shown(&self, id: u64) -> bool {
+        self.all_windows()
+            .filter_map(|window| window.prompt.as_ref())
+            .any(|prompt| prompt.id() == id)
+    }
+
+    /// Opens the oldest waiting question when nothing else is open here
+    /// and no window shows one; true when one opened.
     pub(crate) fn open_question(&mut self) -> bool {
         if self.window.prompt.is_some()
             || self.window.picker.is_some()
@@ -220,31 +272,83 @@ impl Editor {
         {
             return false;
         }
+        if let Some(asking) = &self.git_sync.asking {
+            if self.prompt_shown(asking.prompt) {
+                return false;
+            }
+            self.put_question_back();
+        }
         let Some(question) = self.git_sync.questions.pop_front() else {
             return false;
         };
-        let kind = if glyph_git::is_secret(&question.prompt) {
-            PromptKind::Secret
-        } else {
-            PromptKind::Answer
-        };
-        let label = format!("{} ", question.prompt.trim_end());
-        self.open_prompt(Prompt::new(kind, label));
-        self.git_sync.asking = Some(question);
+        let prompt = Prompt::new(question.kind.clone(), question.label.clone());
+        let id = prompt.id();
+        self.open_prompt(prompt);
+        self.git_sync.asking = Some(Asking {
+            prompt: id,
+            question,
+        });
         true
     }
 
-    /// The open question is put back first in line when something else
-    /// takes the minibuffer.
+    fn put_question_back(&mut self) {
+        if let Some(asking) = self.git_sync.asking.take() {
+            self.git_sync.questions.push_front(asking.question);
+        }
+    }
+
+    /// The question open here is put back first in line when something
+    /// else takes the minibuffer.
     pub(crate) fn displace_question(&mut self) {
-        if self
-            .window
-            .prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.kind().answers_git())
-            && let Some(question) = self.git_sync.asking.take()
+        let open = self.window.prompt.as_ref().map(Prompt::id);
+        if let Some(asking) = &self.git_sync.asking
+            && open == Some(asking.prompt)
         {
-            self.git_sync.questions.push_front(question);
+            self.put_question_back();
+        }
+    }
+
+    /// Drops the questions of the askers `of` picks, closing the prompt
+    /// of one that is shown.
+    fn drop_questions(&mut self, of: impl Fn(Asker) -> bool) {
+        self.git_sync
+            .questions
+            .retain(|question| !of(question.asker));
+        if let Some(Asking { prompt, .. }) = self
+            .git_sync
+            .asking
+            .take_if(|asking| of(asking.question.asker))
+        {
+            for window in self.all_windows_mut() {
+                window.prompt.take_if(|open| open.id() == prompt);
+            }
+        }
+    }
+
+    /// A session of the database helper closed, or every one with `None`.
+    pub(crate) fn database_questions_end(&mut self, of: Option<SessionId>) {
+        self.drop_questions(|asker| {
+            matches!(asker, Asker::Database { session, .. } if of.is_none_or(|of| of == session))
+        });
+    }
+
+    /// A key in the question whether to keep a password: `y` keeps, `n`
+    /// and `esc` do not, others do nothing, as it opens by itself.
+    pub(crate) fn keep_password_key(&mut self, press: &KeyPress) {
+        for key in std::iter::once(press.key).chain(press.fallback) {
+            let plain = key.mods.is_empty();
+            let keep = match key.code {
+                KeyCode::Char('y') if plain => true,
+                KeyCode::Char('n') | KeyCode::Esc if plain => false,
+                KeyCode::Char('c') if key.mods == Modifiers::CTRL => false,
+                _ => continue,
+            };
+            if let Some(question) = self.close_question()
+                && let Asker::Database { ask, .. } = question.asker
+            {
+                self.requests.push(Request::DatabaseKeep { ask, keep });
+            }
+            return;
         }
     }
 
@@ -286,27 +390,37 @@ impl Editor {
         }
     }
 
+    /// Closes the prompt open here and gives the question it asked.
+    fn close_question(&mut self) -> Option<Question> {
+        let open = self.window.prompt.take()?.id();
+        let asking = self
+            .git_sync
+            .asking
+            .take_if(|asking| asking.prompt == open)?;
+        Some(asking.question)
+    }
+
     /// Closes the question's prompt with `answer`, `None` refusing;
     /// `stop` also stops its job.
     fn answer_question(&mut self, answer: Option<Answer>, stop: bool) {
-        self.window.prompt = None;
-        let Some(question) = self.git_sync.asking.take() else {
+        let Some(question) = self.close_question() else {
             return;
         };
-        let Some(job) = question.job else {
-            self.requests.push(Request::RemoteAnswer {
-                ask: question.ask,
+        match question.asker {
+            Asker::Ssh { ask } => self.requests.push(Request::RemoteAnswer {
+                ask,
                 answer: answer.filter(|_| !stop),
-            });
-            return;
-        };
-        self.requests.push(Request::GitSyncAnswer {
-            ask: question.ask,
-            answer,
-        });
-        if stop {
-            self.requests
-                .push(Request::GitSyncCancel { jobs: vec![job] });
+            }),
+            Asker::Database { ask, .. } => {
+                self.requests.push(Request::DatabaseAnswer { ask, answer });
+            }
+            Asker::Sync { job, ask } => {
+                self.requests.push(Request::GitSyncAnswer { ask, answer });
+                if stop {
+                    self.requests
+                        .push(Request::GitSyncCancel { jobs: vec![job] });
+                }
+            }
         }
     }
 
@@ -318,31 +432,13 @@ impl Editor {
                 .git_sync
                 .questions
                 .iter()
-                .any(|question| question.job.is_none())
+                .any(|question| matches!(question.asker, Asker::Ssh { .. }))
     }
 
     /// The connection attempt ended: the ssh questions are dropped, the
     /// open one's prompt closed.
     pub fn ssh_questions_end(&mut self) {
-        self.git_sync
-            .questions
-            .retain(|question| question.job.is_some());
-        if self
-            .git_sync
-            .asking
-            .as_ref()
-            .is_some_and(|question| question.job.is_none())
-        {
-            self.git_sync.asking = None;
-            if self
-                .window
-                .prompt
-                .as_ref()
-                .is_some_and(|prompt| prompt.kind().answers_git())
-            {
-                self.window.prompt = None;
-            }
-        }
+        self.drop_questions(|asker| matches!(asker, Asker::Ssh { .. }));
     }
 
     /// Job `job` ended with `outcome`; its questions are dropped.
@@ -350,25 +446,7 @@ impl Editor {
         let Some(command) = self.git_sync.running.remove(&job) else {
             return;
         };
-        self.git_sync
-            .questions
-            .retain(|question| question.job != Some(job));
-        if self
-            .git_sync
-            .asking
-            .as_ref()
-            .is_some_and(|question| question.job == Some(job))
-        {
-            self.git_sync.asking = None;
-            if self
-                .window
-                .prompt
-                .as_ref()
-                .is_some_and(|prompt| prompt.kind().answers_git())
-            {
-                self.window.prompt = None;
-            }
-        }
+        self.drop_questions(|asker| matches!(asker, Asker::Sync { job: of, .. } if of == job));
         let name = command.name();
         let message = match outcome {
             SyncOutcome::Fetched => "fetched".to_owned(),

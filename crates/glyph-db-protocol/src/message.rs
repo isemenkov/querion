@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::answer::Answer;
+
 /// Rows a page holds at most.
 pub const PAGE_ROWS: usize = 200;
 /// The weight a page is sent at, however few rows it holds.
@@ -38,6 +40,26 @@ pub struct SessionId(pub u64);
 )]
 #[serde(transparent)]
 pub struct RunId(pub u64);
+
+/// A question the helper asks, numbered by it and never reused while it
+/// runs.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct AskId(pub u64);
+
+/// What a password Glyph stored in the keyring is for; `ssh` is empty
+/// without a tunnel.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+pub struct KeyringItem {
+    pub label: String,
+    pub engine: String,
+    pub host: String,
+    pub port: String,
+    pub user: String,
+    pub ssh: String,
+}
 
 /// The text of a statement; its `Debug` says its length only, so no log
 /// shows it.
@@ -123,6 +145,24 @@ pub enum ToHelper {
     CloseSession {
         session: SessionId,
     },
+    /// The answer to a `Secret`; none refuses it.
+    Answer {
+        ask: AskId,
+        answer: Option<Answer>,
+    },
+    /// The answer to a `Keep`.
+    Kept {
+        ask: AskId,
+        keep: bool,
+    },
+    /// List the passwords kept in the keyring; answered with `Passwords`
+    /// or `KeyringFailed`.
+    Passwords,
+    /// Delete a password from the keyring; answered with `Forgotten` or
+    /// `KeyringFailed`.
+    Forget {
+        item: KeyringItem,
+    },
 }
 
 /// What the helper tells Glyph. A run ends with one of `Done`,
@@ -177,6 +217,28 @@ pub enum FromHelper {
     SessionClosed {
         session: SessionId,
         reason: String,
+    },
+    /// The session opens once this password is answered.
+    Secret {
+        ask: AskId,
+        session: SessionId,
+        prompt: String,
+    },
+    /// Whether to keep the password the session was opened with in the
+    /// keyring.
+    Keep {
+        ask: AskId,
+        session: SessionId,
+    },
+    Passwords {
+        items: Vec<KeyringItem>,
+    },
+    Forgotten {
+        item: KeyringItem,
+    },
+    /// Listing or forgetting passwords failed.
+    KeyringFailed {
+        error: Error,
     },
 }
 

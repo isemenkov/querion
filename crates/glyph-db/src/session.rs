@@ -2,14 +2,20 @@
 //! messages from a mailbox. Cancels reach the driver from the reader
 //! thread, past a session busy in it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use glyph_db_protocol::{Error, FromHelper, Of, RunId, SessionId, Sql, Target, ToHelper, encode};
+use glyph_db_protocol::{
+    AskId, Error, FromHelper, KeyringItem, Of, RunId, SessionId, Sql, Target, ToHelper, encode,
+};
+
+use crate::secret::Password;
+use crate::secret::keyring::{Failure, Keyring};
 
 const CLOSED: &str = "the connection is closed";
 
@@ -118,10 +124,82 @@ impl Canceller {
     }
 }
 
+/// All a session's thread is sent; its engine sees the mail alone.
+enum Post {
+    Mail(Mail),
+    Answer {
+        ask: AskId,
+        password: Option<Password>,
+    },
+    Kept {
+        ask: AskId,
+        keep: bool,
+    },
+    Found {
+        ask: AskId,
+        found: Result<Option<Password>, Failure>,
+    },
+}
+
+#[derive(Default)]
+struct Waiting {
+    last: u64,
+    by: BTreeMap<AskId, Weak<Sender<Post>>>,
+}
+
+/// The questions waiting for an answer, and the sessions they are of.
+#[derive(Clone, Default)]
+struct Asks(Arc<Mutex<Waiting>>);
+
+impl Asks {
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn add(&self, to: &Weak<Sender<Post>>) -> AskId {
+        let mut waiting = self.lock();
+        waiting.by.retain(|_, to| to.strong_count() > 0);
+        waiting.last += 1;
+        let ask = AskId(waiting.last);
+        waiting.by.insert(ask, Weak::clone(to));
+        ask
+    }
+
+    /// Sends what answers `ask` to its session; nothing once that closed.
+    fn answer(&self, ask: AskId, post: Post) {
+        let to = self.lock().by.remove(&ask);
+        if let Some(to) = to.and_then(|to| to.upgrade()) {
+            to.send(post).ok();
+        }
+    }
+}
+
+/// How a password asked for was answered.
+pub(crate) enum Asked {
+    Answer(Password),
+    /// The user will not say.
+    Refused,
+    /// The session closes.
+    Closed,
+}
+
+/// A password offered to the keyring.
+struct Offer {
+    ask: AskId,
+    item: KeyringItem,
+    password: Password,
+}
+
 /// A session thread's side: its mail, its answers and its canceller.
 pub(crate) struct Mailbox {
     session: SessionId,
-    mail: Receiver<Mail>,
+    mail: Receiver<Post>,
+    own: Weak<Sender<Post>>,
+    /// What came while an answer was waited for.
+    held: RefCell<VecDeque<Mail>>,
+    asks: Asks,
+    offer: RefCell<Option<Offer>>,
+    keyring: Keyring,
     out: Out,
     canceller: Canceller,
 }
@@ -156,22 +234,132 @@ impl Mailbox {
         self.out.send(message);
     }
 
+    pub(crate) fn notice(&self, text: String) {
+        self.out.send(&FromHelper::Notice {
+            session: self.session,
+            text,
+        });
+    }
+
+    pub(crate) const fn keyring(&self) -> &Keyring {
+        &self.keyring
+    }
+
+    /// Has Glyph ask for a password.
+    pub(crate) fn ask(&self, prompt: String) -> Asked {
+        let ask = self.asks.add(&self.own);
+        self.out.send(&FromHelper::Secret {
+            ask,
+            session: self.session,
+            prompt,
+        });
+        loop {
+            match self.wait() {
+                None => return Asked::Closed,
+                Some(Post::Answer { ask: of, password }) if of == ask => {
+                    return password.map_or(Asked::Refused, Asked::Answer);
+                }
+                Some(post) => self.settle(&post),
+            }
+        }
+    }
+
+    /// The password the keyring has, `None` when the session closes.
+    pub(crate) fn find_kept(&self, item: KeyringItem) -> Option<Result<Option<Password>, Failure>> {
+        let ask = self.asks.add(&self.own);
+        let asks = self.asks.clone();
+        self.keyring.run(move |service| {
+            let found = service.find(&item);
+            asks.answer(ask, Post::Found { ask, found });
+        });
+        loop {
+            match self.wait()? {
+                Post::Found { ask: of, found } if of == ask => return Some(found),
+                post => self.settle(&post),
+            }
+        }
+    }
+
+    /// Asks whether to keep the password in the keyring; the answer is
+    /// taken as it comes, between the mail.
+    pub(crate) fn offer_to_keep(&self, item: KeyringItem, password: Password) {
+        let ask = self.asks.add(&self.own);
+        *self.offer.borrow_mut() = Some(Offer {
+            ask,
+            item,
+            password,
+        });
+        self.out.send(&FromHelper::Keep {
+            ask,
+            session: self.session,
+        });
+    }
+
+    /// The next post besides mail, which is held; `None` when the session
+    /// closes.
+    fn wait(&self) -> Option<Post> {
+        loop {
+            match self.mail.recv().ok()? {
+                Post::Mail(Mail::Close) => return None,
+                Post::Mail(mail) => self.held.borrow_mut().push_back(mail),
+                post => return Some(post),
+            }
+        }
+    }
+
+    /// Takes post no engine waits for.
+    fn settle(&self, post: &Post) {
+        let &Post::Kept { ask, keep } = post else {
+            return;
+        };
+        let offer = self.offer.borrow_mut().take_if(|offer| offer.ask == ask);
+        let Some(Offer { item, password, .. }) = offer.filter(|_| keep) else {
+            return;
+        };
+        let (session, out) = (self.session, self.out.clone());
+        self.keyring.run(move |service| {
+            let text = match service.keep(&item, &password) {
+                Ok(()) => "the password is kept in the keyring".to_owned(),
+                Err(failure) => failure.to_string(),
+            };
+            out.send(&FromHelper::Notice { session, text });
+        });
+    }
+
     /// The next message, `None` when the session closes.
     pub(crate) fn next(&self) -> Option<Mail> {
-        self.mail
-            .recv()
-            .ok()
-            .filter(|mail| !matches!(mail, Mail::Close))
+        if let Some(mail) = self.next_held() {
+            return Some(mail);
+        }
+        loop {
+            match self.mail.recv().ok()? {
+                Post::Mail(Mail::Close) => return None,
+                Post::Mail(mail) => return Some(mail),
+                post => self.settle(&post),
+            }
+        }
     }
 
     /// As `next`, or `Err` once `until` has passed.
     pub(crate) fn next_until(&self, until: Instant) -> Result<Option<Mail>, Idle> {
-        let wait = until.saturating_duration_since(Instant::now());
-        match self.mail.recv_timeout(wait) {
-            Ok(Mail::Close) | Err(RecvTimeoutError::Disconnected) => Ok(None),
-            Ok(mail) => Ok(Some(mail)),
-            Err(RecvTimeoutError::Timeout) => Err(Idle),
+        if let Some(mail) = self.next_held() {
+            return Ok(Some(mail));
         }
+        loop {
+            let wait = until.saturating_duration_since(Instant::now());
+            match self.mail.recv_timeout(wait) {
+                Ok(Post::Mail(Mail::Close)) | Err(RecvTimeoutError::Disconnected) => {
+                    return Ok(None);
+                }
+                Ok(Post::Mail(mail)) => return Ok(Some(mail)),
+                Ok(post) => self.settle(&post),
+                Err(RecvTimeoutError::Timeout) => return Err(Idle),
+            }
+        }
+    }
+
+    fn next_held(&self) -> Option<Mail> {
+        self.held.borrow_mut().pop_front()
     }
 }
 
@@ -180,14 +368,22 @@ impl Mailbox {
 pub(crate) struct Idle;
 
 struct Handle {
-    mail: Sender<Mail>,
+    post: Arc<Sender<Post>>,
     canceller: Canceller,
+}
+
+impl Handle {
+    fn send(&self, mail: Mail) -> bool {
+        self.post.send(Post::Mail(mail)).is_ok()
+    }
 }
 
 /// Every session, kept by the reader thread.
 pub(crate) struct Sessions<S> {
     out: Out,
     serve: S,
+    keyring: Keyring,
+    asks: Asks,
     open: BTreeMap<SessionId, Handle>,
     runs: BTreeMap<RunId, SessionId>,
 }
@@ -195,10 +391,12 @@ pub(crate) struct Sessions<S> {
 impl<S: Fn(&Target, &Mailbox) + Clone + Send + 'static> Sessions<S> {
     /// `serve` opens a target and answers its mailbox until it closes, on
     /// a thread of its own.
-    pub(crate) const fn new(out: Out, serve: S) -> Self {
+    pub(crate) fn new(out: Out, keyring: Keyring, serve: S) -> Self {
         Self {
             out,
             serve,
+            keyring,
+            asks: Asks::default(),
             open: BTreeMap::new(),
             runs: BTreeMap::new(),
         }
@@ -212,7 +410,7 @@ impl<S: Fn(&Target, &Mailbox) + Clone + Send + 'static> Sessions<S> {
                 let sent = self
                     .open
                     .get(&session)
-                    .is_some_and(|handle| handle.mail.send(Mail::Execute { run, sql }).is_ok());
+                    .is_some_and(|handle| handle.send(Mail::Execute { run, sql }));
                 if sent {
                     self.runs.insert(run, session);
                 } else {
@@ -236,8 +434,31 @@ impl<S: Fn(&Target, &Mailbox) + Clone + Send + 'static> Sessions<S> {
                 self.runs.retain(|_, of| *of != session);
                 if let Some(handle) = self.open.remove(&session) {
                     handle.canceller.close();
-                    handle.mail.send(Mail::Close).ok();
+                    handle.send(Mail::Close);
                 }
+            }
+            ToHelper::Answer { ask, answer } => {
+                let password = answer.map(Password::from);
+                self.asks.answer(ask, Post::Answer { ask, password });
+            }
+            ToHelper::Kept { ask, keep } => self.asks.answer(ask, Post::Kept { ask, keep }),
+            ToHelper::Passwords => {
+                let out = self.out.clone();
+                self.keyring.run(move |service| {
+                    out.send(&match service.list() {
+                        Ok(items) => FromHelper::Passwords { items },
+                        Err(failure) => keyring_failed(&failure),
+                    });
+                });
+            }
+            ToHelper::Forget { item } => {
+                let out = self.out.clone();
+                self.keyring.run(move |service| {
+                    out.send(&match service.forget(&item) {
+                        Ok(()) => FromHelper::Forgotten { item },
+                        Err(failure) => keyring_failed(&failure),
+                    });
+                });
             }
         }
     }
@@ -254,16 +475,22 @@ impl<S: Fn(&Target, &Mailbox) + Clone + Send + 'static> Sessions<S> {
 
     fn tell(&self, run: RunId, mail: Mail) {
         if let Some(handle) = self.handle(run) {
-            handle.mail.send(mail).ok();
+            handle.send(mail);
         }
     }
 
     fn open(&mut self, session: SessionId, target: Target) {
         let (sender, mail) = channel();
+        let post = Arc::new(sender);
         let canceller = Canceller::default();
         let mailbox = Mailbox {
             session,
             mail,
+            own: Arc::downgrade(&post),
+            held: RefCell::default(),
+            asks: self.asks.clone(),
+            offer: RefCell::default(),
+            keyring: self.keyring.clone(),
             out: self.out.clone(),
             canceller: canceller.clone(),
         };
@@ -281,19 +508,19 @@ impl<S: Fn(&Target, &Mailbox) + Clone + Send + 'static> Sessions<S> {
             });
         match started {
             Ok(_) => {
-                self.open.insert(
-                    session,
-                    Handle {
-                        mail: sender,
-                        canceller,
-                    },
-                );
+                self.open.insert(session, Handle { post, canceller });
             }
             Err(err) => self.out.send(&FromHelper::Failed {
                 of: Of::Session(session),
                 error: Error::new(format!("cannot start a thread: {err}")),
             }),
         }
+    }
+}
+
+fn keyring_failed(failure: &Failure) -> FromHelper {
+    FromHelper::KeyringFailed {
+        error: Error::new(failure.to_string()),
     }
 }
 
@@ -312,6 +539,7 @@ mod tests {
     use glyph_db_protocol::decode;
 
     use super::*;
+    use crate::secret::keyring::Desktop;
 
     const LIMIT: Duration = Duration::from_secs(10);
 
@@ -358,7 +586,7 @@ mod tests {
     #[test]
     fn a_panicking_session_leaves_the_others() {
         let (sender, frames) = channel();
-        let mut sessions = Sessions::new(Out::new(sender), serve);
+        let mut sessions = Sessions::new(Out::new(sender), Keyring::new(Desktop), serve);
         for (id, name) in [(1, "panics"), (2, "works")] {
             sessions.take(ToHelper::Open {
                 session: SessionId(id),
@@ -411,7 +639,7 @@ mod tests {
     #[test]
     fn a_statement_of_an_unknown_session_fails() {
         let (sender, frames) = channel();
-        let mut sessions = Sessions::new(Out::new(sender), serve);
+        let mut sessions = Sessions::new(Out::new(sender), Keyring::new(Desktop), serve);
         sessions.take(execute(1, 1));
         assert_eq!(
             got(&frames),

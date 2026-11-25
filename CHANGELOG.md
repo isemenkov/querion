@@ -4,6 +4,21 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.43] - 2026-11-25 (untagged)
+
+### Added
+
+- Passwords of database connections, for the engines to come: read from
+  `~/.pgpass` (or `$PGPASSFILE`) and `~/.my.cnf`, from the desktop
+  keyring where a connection turns it on, else asked for in the
+  minibuffer as a secret. `space q k` (`database_forget_password`)
+  deletes one from the keyring. No Glyph file holds a password.
+
+### Fixed
+
+- With two windows, a second question of git or ssh waits until the one
+  another window shows is answered; it took the answer of the first.
+
 ## [0.11.42] - 2026-11-25 (untagged)
 
 ### Added

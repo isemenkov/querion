@@ -214,7 +214,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [178](plans/changes/178-git-status-position.md) | `git_status` opens on the row it was closed on, at the same place in the list, per repository root while Glyph runs | done | 0.11.36 (untagged) |
 | [179](plans/changes/179-prompt-paste.md) | Paste into the minibuffer: `C-v` / `C-V` the system clipboard, `C-r` then a register name, as one line, in every text prompt | done | 0.11.37 (untagged) |
 | [180](plans/changes/180-database-helper.md) | Database helper `glyph-db`, its protocol and process handling, SQLite read-only (S51) | done | 0.11.42 (untagged) |
-| [181](plans/changes/181-database-credentials.md) | Database credentials: `~/.pgpass`, `~/.my.cnf`, optional keyring, minibuffer prompt (S52) | planned | next patch (untagged) |
+| [181](plans/changes/181-database-credentials.md) | Database credentials: `~/.pgpass`, `~/.my.cnf`, optional keyring, minibuffer prompt (S52) | done | 0.11.43 (untagged) |
 | [182](plans/changes/182-database-postgres.md) | Connections in `databases.toml`, TLS, read-only, PostgreSQL, SQL lexer `glyph-sql` (S53a) | planned | next patch (untagged) |
 | [183](plans/changes/183-database-mysql.md) | MySQL and MariaDB (S53b) | planned | next patch (untagged) |
 | [184](plans/changes/184-result-grid.md) | Result grid: aligned cells, header row, pages as it scrolls, copy as TSV / CSV (S54) | planned | next patch (untagged) |

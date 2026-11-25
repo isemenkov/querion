@@ -364,6 +364,7 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         Request::DatabaseOpen { path, .. } => Shown::Label(opening(path, None)),
         Request::DatabaseRun { .. } => label("running the statement"),
         Request::DatabaseMore { .. } => label("reading rows"),
+        Request::DatabasePasswords | Request::DatabaseForget { .. } => label("asking the keyring"),
         Request::OpenProject { .. } => Shown::Project,
         Request::Format { document, .. } => Shown::Formatting(*document),
         Request::Paste { .. }
@@ -413,6 +414,8 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         | Request::DatabaseCloseRun { .. }
         | Request::DatabaseClose { .. }
         | Request::DatabaseRestart
+        | Request::DatabaseAnswer { .. }
+        | Request::DatabaseKeep { .. }
         | Request::SetSelection { .. }
         | Request::CopyLocation { .. }
         | Request::OpenUrl { .. }

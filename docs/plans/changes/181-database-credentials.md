@@ -147,10 +147,34 @@ check needs it, `crates/glyph-db-protocol/src/message.rs`,
 
 | Planned | Implemented | Why |
 |---|---|---|
+| `zbus` on `async-io`, already in the lock | `zbus` 6.5.0 on `zruntime`, a small runtime of its own; 40 packages | `secret-service` 6.0.0 moved to `zbus` 6, which left `async-io`. Helper only; no duplicate version, `cargo deny` passes |
+| Label `password for <user>@<connection>: ` | `refused; ` before it once a password was refused | Being asked again without a reason reads as a bug |
+| A notice for each ignored file | All notices of an open as one, after it opened, or as the hint of its failure | Opening a prompt clears the message, so one sent before it is never seen |
+| Not said: a server that wants no password | Tried without one before the first prompt, when no source had one | Trust and peer authentication would ask for nothing |
+| `Keep { ask, … }` | `Keep { ask, session }` to Glyph, `Kept { ask, keep }` back; `Passwords`, `Forget`, `Forgotten`, `KeyringFailed` for the picker | The plan names no messages for listing and deleting |
+| Answers as JSON strings | Hexadecimal | `serde_json` unescapes into a buffer of its own, which is not wiped |
+| `framer.rs` untouched | `encode_wiped`, `Framer::wiping` | Frames and the read buffer hold the answer |
+| `localhost` also for a Unix socket | For the three default socket directories | libpq's rule is its own default directory, which differs between builds |
+| `.pgpass` readable by group or others ignored | Any access by them | libpq's check |
+| `.pgpass` not read for a loopback host behind ssh | Nor for a socket or no host | Both match its `localhost` lines |
+| The question queue as it was | A question's prompt is known by its id; the next one waits while another window shows one | With two windows a second question took the first one's answer, so a password could have gone to the wrong asker |
+| `line.rs` untouched | Its wipe uses `zeroize`; the copy made for input method text is wiped | The prompt's buffer holds the password |
+| An engine uses it | `expect(dead_code)` on the entry points outside tests | 182 is the first engine; the fake one is in the tests |
 
 ## Status
 
-Planned 2026-11-24.
+Planned 2026-11-24, done 2026-11-25, version 0.11.43. `make ci` passes:
+3553 tests, 4 skipped. One was slow, `file::tests::read_then_save_round_trips`
+(over 60 s, code this change does not touch).
+
+Measured: the debug `glyph-db` went from 8.2 to 14.1 MB, its first build
+with the new packages took 24 s.
+
+The ignored keyring test (store, find, replace, list, delete) passed
+against GNOME Keyring in a throwaway dev container with its own
+`dbus-run-session`. Open: the run by hand against a keyring on the host,
+the desktop's unlock prompt included, and KeePassXC; `make pkg` and
+`make release` were not run; not tried in a window.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

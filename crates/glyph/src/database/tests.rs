@@ -4,7 +4,7 @@ use std::path::Path;
 use std::thread;
 
 use glyph_config::{Key, KeyCode, Modifiers};
-use glyph_db_protocol::{Cell, Class, Column, Sql};
+use glyph_db_protocol::{AskId, Cell, Class, Column, KeyringItem, Sql, encode};
 use glyph_editor::{Invocation, KeyPress};
 
 use super::*;
@@ -530,4 +530,131 @@ fn the_real_helper_reads_a_file_and_its_loss_is_one_message() {
             .document(result)
             .is_ok_and(|doc| doc.text().len_lines() == 202)
     );
+}
+
+/// Every line logged in this process, at any level.
+struct Lines;
+
+static LINES: Mutex<String> = Mutex::new(String::new());
+
+impl log::Log for Lines {
+    fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        use std::fmt::Write as _;
+
+        let mut lines = LINES.lock().unwrap_or_else(PoisonError::into_inner);
+        writeln!(lines, "{}", record.args()).ok();
+    }
+
+    fn flush(&self) {}
+}
+
+fn secret(ask: u64) -> FromHelper {
+    FromHelper::Secret {
+        ask: AskId(ask),
+        session: SessionId(1),
+        prompt: "password for me@shop: ".to_owned(),
+    }
+}
+
+#[test]
+fn a_password_goes_to_the_helper_and_nowhere_else() {
+    log::set_logger(&Lines).unwrap_or_else(|e| panic!("{e}"));
+    log::set_max_level(log::LevelFilter::Trace);
+    let mut f = Fixture::new();
+    f.helper(&[hello(), secret(7)], "echo started >&2; recv; exit 3");
+    f.answer("database_open", "a.db");
+    f.until("the question", |f| f.editor.prompt().is_some());
+    for c in "hunter2\u{e9}".chars() {
+        f.key(&KeyPress {
+            key: Key::new(KeyCode::Char(c), Modifiers::NONE),
+            fallback: None,
+            text: Some(c.to_string()),
+        });
+    }
+    f.key(&KeyPress::new(Key::new(KeyCode::Enter, Modifiers::NONE)));
+    f.requests();
+    f.until_said("the database helper stopped; connections closed");
+    f.until_idle();
+    let received = f.file("received");
+    assert!(
+        received.contains(r#"{"Answer":{"ask":7,"answer":"68756e74657232c3a9"}}"#),
+        "{received}"
+    );
+    let lines = LINES.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    assert!(lines.contains("started"), "{lines}");
+    for text in [lines, format!("{:?}", f.said)] {
+        assert!(!text.contains("hunter2"), "{text}");
+        assert!(!text.contains("68756e74657232"), "{text}");
+    }
+}
+
+#[test]
+fn a_question_s_end_lets_the_open_end() {
+    let mut f = Fixture::new();
+    let keep = FromHelper::Keep {
+        ask: AskId(8),
+        session: SessionId(1),
+    };
+    f.helper(&[hello(), secret(7), keep], WAIT);
+    f.answer("database_open", "a.db");
+    f.until("the question", |f| f.editor.prompt().is_some());
+    f.key(&KeyPress::new(Key::new(KeyCode::Esc, Modifiers::NONE)));
+    f.requests();
+    f.until("the next question", |f| f.editor.prompt().is_some());
+    f.request(Request::DatabaseKeep {
+        ask: AskId(8),
+        keep: true,
+    });
+    f.request(Request::DatabaseClose {
+        session: SessionId(1),
+    });
+    f.database.shutdown();
+    f.until_idle();
+    let received = f.file("received");
+    assert!(
+        received.contains(r#"{"Answer":{"ask":7,"answer":null}}"#),
+        "{received}"
+    );
+}
+
+#[test]
+fn the_keyring_s_passwords_start_the_helper_and_show() {
+    let mut f = Fixture::new();
+    let (loader, recorder) = Recorder::new();
+    f.database.set_loader(loader);
+    let item = KeyringItem {
+        label: "Glyph: shop".to_owned(),
+        ..KeyringItem::default()
+    };
+    f.helper(
+        &[
+            hello(),
+            FromHelper::Passwords {
+                items: vec![item.clone()],
+            },
+            FromHelper::Forgotten { item },
+        ],
+        WAIT,
+    );
+    f.run("database_forget_password");
+    f.until("the picker", |f| f.editor.picker().is_some());
+    assert_eq!(recorder.running(), Vec::<String>::new());
+    f.key(&KeyPress::new(Key::new(KeyCode::Enter, Modifiers::NONE)));
+    f.key(&KeyPress {
+        key: Key::new(KeyCode::Char('y'), Modifiers::NONE),
+        fallback: None,
+        text: Some("y".to_owned()),
+    });
+    f.requests();
+    f.until_said("forgot the password of shop");
+    assert_eq!(
+        recorder.said(),
+        ["asking the keyring", "asking the keyring"]
+    );
+    assert_eq!(recorder.running(), Vec::<String>::new());
+    assert!(f.file("received").contains(r#"{"Forget":{"item":"#));
 }

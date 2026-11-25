@@ -255,6 +255,7 @@ next reload; `space t d` and `space t c` last for the rest of the run;
 | `space q n` | `database_more` | Read the next page of the result, or count pages |
 | `space q x` | `database_cancel` | Cancel the running statement |
 | `space q d` | `database_disconnect` | Close the database of the focused result, else the one opened last |
+| `space q k` | `database_forget_password` | Pick a database password in the keyring to delete |
 | `space q X` | `database_restart` | Stop the database helper, closing every connection; the next open starts it again |
 
 ### Git (`space g`)

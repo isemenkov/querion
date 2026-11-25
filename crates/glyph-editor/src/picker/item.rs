@@ -321,6 +321,8 @@ pub enum Target {
     AllRefs,
     /// A remote to push to, by name.
     Remote(String),
+    /// A password in the keyring.
+    Password(glyph_db_protocol::KeyringItem),
     /// A row of the git status picker: a file of `group`, or with `dir`
     /// a folder or, at the root, the group's header; `path` absolute.
     Change {

@@ -1,8 +1,10 @@
 use std::error::Error;
 use std::fmt;
+use std::io;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use zeroize::{Zeroize, Zeroizing};
 
 /// The largest frame either side sends or takes.
 pub const MAX_FRAME: usize = 64 * 1024 * 1024;
@@ -62,6 +64,35 @@ pub fn encode<T: Serialize>(message: &T) -> Result<Vec<u8>, FrameError> {
     Ok(frame)
 }
 
+/// As [`encode`], for a message holding a secret: the frame is wiped when
+/// dropped and, sized before it is written, left no copy as it grew.
+///
+/// # Errors
+///
+/// When the JSON is over [`MAX_FRAME`].
+pub fn encode_wiped<T: Serialize>(message: &T) -> Result<Zeroizing<Vec<u8>>, FrameError> {
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, message).map_err(|_| FrameError::Json)?;
+    let head = head(counter.0)?;
+    let mut frame = Zeroizing::new(Vec::with_capacity(HEAD + counter.0));
+    frame.extend_from_slice(&head);
+    serde_json::to_writer(&mut *frame, message).map_err(|_| FrameError::Json)?;
+    Ok(frame)
+}
+
+struct Counter(usize);
+
+impl io::Write for Counter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 fn head(len: usize) -> Result<[u8; HEAD], FrameError> {
     match u32::try_from(len) {
         Ok(head) if len <= MAX_FRAME => Ok(head.to_be_bytes()),
@@ -86,6 +117,7 @@ pub fn decode<T: DeserializeOwned>(payload: &[u8]) -> Result<T, DecodeError> {
 pub struct Framer {
     buffer: Vec<u8>,
     start: usize,
+    wiping: bool,
 }
 
 impl Framer {
@@ -94,11 +126,27 @@ impl Framer {
         Self::default()
     }
 
+    /// For frames holding secrets: what it read is wiped once cut.
+    #[must_use]
+    pub fn wiping() -> Self {
+        Self {
+            buffer: Vec::new(),
+            start: 0,
+            wiping: true,
+        }
+    }
+
     /// Adds bytes read from the stream, split anywhere.
     pub fn feed(&mut self, bytes: &[u8]) {
         if self.start == self.buffer.len() {
             self.buffer.clear();
             self.start = 0;
+        }
+        let needed = self.buffer.len() + bytes.len();
+        if self.wiping && needed > self.buffer.capacity() {
+            let mut grown = Vec::with_capacity(needed.saturating_mul(2));
+            grown.extend_from_slice(&self.buffer);
+            std::mem::replace(&mut self.buffer, grown).zeroize();
         }
         self.buffer.extend_from_slice(bytes);
     }
@@ -122,18 +170,68 @@ impl Framer {
             return Ok(None);
         };
         let payload = payload.to_vec();
-        self.start += HEAD + len;
+        let end = self.start + HEAD + len;
+        if self.wiping {
+            self.buffer[self.start..end].zeroize();
+        }
+        self.start = end;
         if self.start > self.buffer.len() / 2 {
-            self.buffer.drain(..self.start);
+            let rest = self.buffer.len() - self.start;
+            self.buffer.copy_within(self.start.., 0);
+            if self.wiping {
+                self.buffer[rest..].zeroize();
+            }
+            self.buffer.truncate(rest);
             self.start = 0;
         }
         Ok(Some(payload))
     }
 }
 
+impl Drop for Framer {
+    fn drop(&mut self) {
+        if self.wiping {
+            self.buffer.zeroize();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wiping_framer_keeps_nothing_of_what_it_cut() {
+        let secret = b"hunter2";
+        let holds = |framer: &Framer| framer.buffer.windows(7).any(|part| part == secret);
+        let frame = encode(&"hunter2").unwrap_or_else(|err| panic!("{err}"));
+        let mut framer = Framer::wiping();
+        framer.feed(&frame[..8]);
+        for rest in [&frame[8..], &frame, &frame[..9]] {
+            framer.feed(rest);
+        }
+        assert!(holds(&framer));
+        for _ in 0..2 {
+            let payload = framer.next_frame().unwrap_or_else(|err| panic!("{err}"));
+            assert_eq!(payload.as_deref(), Some(&frame[HEAD..]));
+        }
+        assert_eq!(framer.next_frame(), Ok(None));
+        assert!(!holds(&framer));
+        framer.feed(&frame[9..]);
+        assert!(holds(&framer));
+        assert_eq!(framer.next_frame().map(|got| got.is_some()), Ok(true));
+        assert!(!holds(&framer));
+        assert_eq!(framer.buffer, b"");
+    }
+
+    #[test]
+    fn a_wiped_frame_is_the_same_and_never_moved() {
+        for text in ["", "a", "\u{1}é\n"] {
+            let frame = encode_wiped(&text).unwrap_or_else(|err| panic!("{err}"));
+            assert_eq!(Ok(frame.to_vec()), encode(&text));
+            assert_eq!(frame.capacity(), frame.len());
+        }
+    }
 
     #[test]
     fn a_payload_over_the_limit_has_no_head() {

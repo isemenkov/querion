@@ -1871,7 +1871,9 @@ questions use git sync's question prompts.
 
 `database_open`, `database_statement`, `database_more`,
 `database_cancel`, `database_disconnect` and `database_restart` (change
-[180](../plans/changes/180-database-helper.md), keys under `space q`):
+[180](../plans/changes/180-database-helper.md)) and
+`database_forget_password` (change
+[181](../plans/changes/181-database-credentials.md)), keys under `space q`:
 [database.md](database.md#commands).
 
 ### Explorer, git and symbol commands
@@ -2047,7 +2049,10 @@ abort a merge, rebase, cherry-pick or revert
 ([git.md](git.md#conflicts), change
 [071](../plans/changes/071-git-conflicts.md)), `DatabaseFile` and
 `Statement(SessionId)` for the [database commands](#database-commands),
-a label, the
+`Secret` for a database's password too, `KeepPassword` and
+`ForgetPassword(item)` for the keyring (change
+[181](../plans/changes/181-database-credentials.md),
+[database.md](database.md#passwords)), a label, the
 input and its cursor (a char index on a grapheme boundary, boundaries
 from `glyph_core::grapheme` over a `RopeSlice` of the input). It is an
 overlay, not a `Mode`: the mode under it stays and the status bar
@@ -2069,7 +2074,8 @@ not used; the keys are fixed:
 
 **Paste** (change [179](../plans/changes/179-prompt-paste.md)). Every
 prompt that takes text (`PromptKind::takes_text`: all but `Quit`,
-`Recover`, `FileQuestion`, `GitAbort`) takes `C-v` / `C-V` and `C-r`,
+`Recover`, `FileQuestion`, `GitAbort`, `KeepPassword`,
+`ForgetPassword`) takes `C-v` / `C-V` and `C-r`,
 `Answer` and `Secret` too. `Prompt::insert_pasted` makes the text one
 line: one trailing line break is cut, every other break (`\r\n`, `\n`,
 lone `\r`) and tab becomes a space, other control characters are
@@ -2096,6 +2102,9 @@ of running a line. The `Answer` and `Secret` prompts keep no history
 either: `up`, `down` and `tab` do nothing, `backspace` on an empty
 line does nothing, `ret` answers, `esc` refuses and `C-c` refuses and
 stops the sync. A `Secret` prompt draws none of its input.
+`KeepPassword` opens by itself, so it takes `y`, `n`, `esc` and `C-c`
+alone. One window shows a question at a time; the next waits, also in
+another window.
 
 **Typed commands** (`glyph_editor::typed`). `Editor::run_typed(line,
 now)` splits `name[!] [argument]`: the argument is everything after
@@ -2191,8 +2200,9 @@ do nothing.
   `Target::Symbol { symbol, spot }`), `Grep { root, options, frozen }`,
   `Line { document }` and `Prefixes` (change
   [082](../plans/changes/082-picker-grep-and-prefixes.md), below, with
-  `Target::Prefix`) and `ServerMessages` ([server
-  messages](#server-messages)).
+  `Target::Prefix`), `ServerMessages` ([server
+  messages](#server-messages)) and `Passwords`
+  ([database.md](database.md#passwords), `Target::Password`).
   `Item { cells, target, bonus }` (change
   [081](../plans/changes/081-picker-foundation.md)) with `Target::Path`
   (absolute), `Target::Document`, `Target::Command(CommandEntry { run,

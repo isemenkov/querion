@@ -661,7 +661,9 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::Recover
         | PromptKind::FileQuestion
         | PromptKind::GitAbort
-        | PromptKind::Secret => false,
+        | PromptKind::Secret
+        | PromptKind::KeepPassword
+        | PromptKind::ForgetPassword(_) => false,
     }
 }
 
@@ -2985,7 +2987,11 @@ impl App {
                 | Request::DatabaseCancel { .. }
                 | Request::DatabaseCloseRun { .. }
                 | Request::DatabaseClose { .. }
-                | Request::DatabaseRestart) => {
+                | Request::DatabaseRestart
+                | Request::DatabaseAnswer { .. }
+                | Request::DatabaseKeep { .. }
+                | Request::DatabasePasswords
+                | Request::DatabaseForget { .. }) => {
                     let home = env::var_os("HOME");
                     self.database.request(
                         &mut self.editor,
@@ -4632,6 +4638,8 @@ mod tests {
             PromptKind::FileQuestion,
             PromptKind::GitAbort,
             PromptKind::Secret,
+            PromptKind::KeepPassword,
+            PromptKind::ForgetPassword(glyph_db_protocol::KeyringItem::default()),
         ] {
             assert!(!ime_prompt(&kind), "{kind:?}");
         }

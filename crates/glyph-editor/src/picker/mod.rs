@@ -101,6 +101,8 @@ pub enum PickerKind {
     Prefixes,
     /// The language servers and their messages.
     ServerMessages,
+    /// The database passwords in the keyring, to delete one.
+    Passwords,
 }
 
 /// How grep matches its query: as a regex rather than literal text, case
@@ -185,6 +187,11 @@ pub(crate) const GIT_STATUS: [Column; 7] = [
     Column::up_to(2).right(),
 ];
 const REMOTES: [Column; 2] = [Column::up_to(24).named("name"), Column::fill(Cut::Left)];
+const PASSWORDS: [Column; 3] = [
+    Column::up_to(32).named("name"),
+    Column::up_to(12).named("engine"),
+    Column::fill(Cut::Right).named("server"),
+];
 const SYMBOLS: [Column; 7] = [
     Column::inline(),
     Column::inline(),
@@ -242,6 +249,7 @@ impl PickerKind {
             Self::Line { .. } => &LINE,
             Self::Prefixes => &PREFIXES,
             Self::ServerMessages => &SERVER_MESSAGES,
+            Self::Passwords => &PASSWORDS,
         }
     }
 
@@ -268,7 +276,8 @@ impl PickerKind {
             | Self::Remotes { .. }
             | Self::Line { .. }
             | Self::Prefixes
-            | Self::ServerMessages => Source::Static,
+            | Self::ServerMessages
+            | Self::Passwords => Source::Static,
         }
     }
 
@@ -299,6 +308,7 @@ impl PickerKind {
             Self::Line { .. } => "line",
             Self::Prefixes => "prefixes",
             Self::ServerMessages => "server-messages",
+            Self::Passwords => "passwords",
         }
     }
 

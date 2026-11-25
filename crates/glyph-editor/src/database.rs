@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use glyph_core::Rope;
-use glyph_db_protocol::{Cell, Column, Error, FromHelper, Of, RunId, SessionId, Sql};
+use glyph_db_protocol::{Cell, Column, Error, FromHelper, KeyringItem, Of, RunId, SessionId, Sql};
 
 use crate::command::{Command, Context, Scope};
 use crate::document::{DocumentId, ReadOnly};
@@ -15,6 +15,7 @@ use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::explorer::{DirEntry, EntryKind};
 use crate::mode::Mode;
+use crate::picker::{self, CellStyle, Item, PickerKind, Target};
 use crate::prompt::{self, Prompt, PromptKind};
 use crate::request::Request;
 use crate::view::ViewId;
@@ -26,7 +27,7 @@ const NOT_OPEN: &str = "no database is open; database_open opens one";
 /// Bytes of a binary value its cell shows.
 const SHOWN_BYTES: usize = 16;
 
-pub(crate) const BUILTIN: [Command; 6] = [
+pub(crate) const BUILTIN: [Command; 7] = [
     Command {
         name: "database_open",
         doc: "Open a SQLite file, read-only.",
@@ -61,6 +62,12 @@ pub(crate) const BUILTIN: [Command; 6] = [
         name: "database_restart",
         doc: "Stop the database helper, closing every connection; the next open starts it again.",
         run: database_restart,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "database_forget_password",
+        doc: "Pick a database password in the keyring to delete.",
+        run: database_forget_password,
         scope: Scope::Global,
     },
 ];
@@ -130,6 +137,8 @@ pub(crate) struct DatabaseState {
     /// hold values.
     statements: VecDeque<String>,
     listing: Option<Listing>,
+    /// The window `database_forget_password` was run in, until answered.
+    passwords_for: Option<WindowId>,
 }
 
 impl DatabaseState {
@@ -168,6 +177,11 @@ impl DatabaseState {
         self.close_runs(|_| true, reason);
         std::mem::take(&mut self.sessions)
     }
+}
+
+/// The connection a password is kept for, as its label says.
+fn connection(item: &KeyringItem) -> &str {
+    item.label.strip_prefix("Glyph: ").unwrap_or(&item.label)
 }
 
 fn one_line(text: &str) -> String {
@@ -430,6 +444,7 @@ impl Editor {
         };
         let message = format!("disconnected from {name}");
         self.database.end_session(id, &message);
+        self.database_questions_end(Some(id));
         self.requests.push(Request::DatabaseClose { session: id });
         self.set_message(message);
     }
@@ -437,6 +452,8 @@ impl Editor {
     /// `database_restart`.
     fn restart_database(&mut self) {
         self.database.end_all("the database helper was stopped");
+        self.database_questions_end(None);
+        self.database.passwords_for = None;
         self.requests.push(Request::DatabaseRestart);
         self.set_message("connections closed; database_open starts the helper again");
     }
@@ -448,14 +465,19 @@ impl Editor {
                 session: session.id,
             });
         }
+        self.database_questions_end(None);
         self.database.runs.clear();
         self.database.listing = None;
+        self.database.passwords_for = None;
     }
 
     /// The helper ended: every connection and run ends with `message`.
     pub fn database_ended(&mut self, message: &str) {
         self.database.end_all(message);
+        self.database_questions_end(None);
+        self.database.passwords_for = None;
         self.set_message(message);
+        self.open_offer();
     }
 
     /// `document` closed: its run needs no more pages.
@@ -491,13 +513,17 @@ impl Editor {
             } => {
                 let text = error_text(&error);
                 if let Some(open) = self.database.end_session(session, &text) {
+                    self.database_questions_end(Some(session));
                     self.say_in(open.window, format!("cannot open {}: {text}", open.name));
+                    self.open_offer();
                 }
             }
             FromHelper::SessionClosed { session, reason } => {
                 let reason = one_line(&reason);
                 if let Some(open) = self.database.end_session(session, &reason) {
+                    self.database_questions_end(Some(session));
                     self.say_in(open.window, format!("{}: {reason}", open.name));
+                    self.open_offer();
                 }
             }
             FromHelper::Columns { run, columns } => {
@@ -521,7 +547,77 @@ impl Editor {
                     run.state = State::Closed(one_line(&reason));
                 }
             }
+            FromHelper::Secret {
+                ask,
+                session,
+                prompt,
+            } => {
+                if self.database.session(session).is_some() {
+                    self.database_ask(session, ask, one_line(&prompt));
+                }
+            }
+            FromHelper::Keep { ask, session } => {
+                if let Some(open) = self.database.session(session) {
+                    let label = format!("keep the password of {} in the keyring? y/n", open.name);
+                    self.database_ask_to_keep(session, ask, label);
+                }
+            }
+            FromHelper::Passwords { items } => self.pick_password(items),
+            FromHelper::Forgotten { item } => {
+                self.set_message(format!("forgot the password of {}", connection(&item)));
+            }
+            FromHelper::KeyringFailed { error } => {
+                self.database.passwords_for = None;
+                self.set_message(error_text(&error));
+            }
         }
+    }
+
+    /// `database_forget_password`: asks the helper for the passwords.
+    fn forget_password_picker(&mut self) {
+        self.database.passwords_for = Some(self.window.id);
+        self.requests.push(Request::DatabasePasswords);
+    }
+
+    /// The picker of the passwords in the keyring.
+    fn pick_password(&mut self, items: Vec<KeyringItem>) {
+        let Some(window) = self.database.passwords_for.take() else {
+            return;
+        };
+        if items.is_empty() {
+            self.say_in(window, "the keyring has no database password".to_owned());
+            return;
+        }
+        let rows: picker::Items = items
+            .into_iter()
+            .map(|item| {
+                let mut place = format!("{}@{}:{}", item.user, item.host, item.port);
+                if !item.ssh.is_empty() {
+                    write!(place, " through {}", item.ssh).ok();
+                }
+                Item::new(
+                    [
+                        picker::Cell::matched(one_line(connection(&item))),
+                        picker::Cell::new(one_line(&item.engine), CellStyle::Dim, true),
+                        picker::Cell::new(one_line(&place), CellStyle::Dim, true),
+                    ],
+                    Target::Password(item),
+                )
+            })
+            .collect();
+        self.in_window(window, |editor| {
+            editor.open_picker(PickerKind::Passwords, rows, false);
+        });
+    }
+
+    /// A password chosen in the picker.
+    pub(crate) fn ask_to_forget(&mut self, item: KeyringItem) {
+        let label = format!("forget the password of {}? y/n", connection(&item));
+        self.open_prompt(Prompt::new(PromptKind::ForgetPassword(item), label));
+    }
+
+    pub(crate) fn forget_password(&mut self, item: KeyringItem) {
+        self.requests.push(Request::DatabaseForget { item });
     }
 
     /// A message in the window, or the active one once that is closed.
@@ -748,6 +844,12 @@ fn database_disconnect(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 #[allow(clippy::unnecessary_wraps)]
 fn database_restart(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().restart_database();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn database_forget_password(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().forget_password_picker();
     Ok(())
 }
 

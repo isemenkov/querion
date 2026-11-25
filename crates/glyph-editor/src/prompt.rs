@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use glyph_db_protocol::SessionId;
+use glyph_db_protocol::{KeyringItem, SessionId};
 
 use crate::line::{self, LineInput};
 
@@ -92,19 +92,19 @@ pub enum PromptKind {
     /// An answer git or ssh asks for during a push, pull or fetch: a
     /// username or a host-key `yes/no`.
     Answer,
-    /// A password, passphrase, PIN or token git or ssh asks for: nothing
-    /// of it is drawn, as on a terminal; kept in no history, overwritten
+    /// A password, passphrase, PIN or token git, ssh or a database asks
+    /// for: nothing of it is drawn, as on a terminal; kept in no history, overwritten
     /// when the prompt closes.
     Secret,
+    /// Whether to keep a database's password in the keyring: `y` keeps,
+    /// `n` and `esc` do not.
+    KeepPassword,
+    /// Whether to delete a password from the keyring: `y` deletes, any
+    /// other key keeps it.
+    ForgetPassword(KeyringItem),
 }
 
 impl PromptKind {
-    /// Whether it answers git's or ssh's question.
-    #[must_use]
-    pub const fn answers_git(&self) -> bool {
-        matches!(self, Self::Answer | Self::Secret)
-    }
-
     /// Whether it reads a line of text rather than a yes / no key.
     #[must_use]
     pub const fn takes_text(&self) -> bool {
@@ -119,7 +119,12 @@ impl PromptKind {
             | Self::Statement(_)
             | Self::Answer
             | Self::Secret => true,
-            Self::Quit { .. } | Self::Recover | Self::FileQuestion | Self::GitAbort => false,
+            Self::Quit { .. }
+            | Self::Recover
+            | Self::FileQuestion
+            | Self::GitAbort
+            | Self::KeepPassword
+            | Self::ForgetPassword(_) => false,
         }
     }
 }

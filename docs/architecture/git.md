@@ -557,7 +557,8 @@ credentials prompt nothing. When git or ssh still asks, Glyph answers:
   its waiting question.
 - **Questions**: one at a time in the minibuffer, opened at once or when
   the open prompt, picker or explorer closes; one taken over by another
-  prompt or a picker goes back first in line. A prompt naming a
+  prompt or a picker goes back first in line, and while another window
+  shows one the next waits. A prompt naming a
   password, passphrase, PIN or token (by word) is `PromptKind::Secret`,
   else `PromptKind::Answer` (a username, ssh's host-key `yes/no`). `ret`
   answers, `esc` refuses (git then fails with its own message), `C-c`

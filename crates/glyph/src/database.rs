@@ -3,7 +3,7 @@
 //! workers. What it says goes to the editor; when it is lost, every
 //! connection ends and the next open starts it again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsStr;
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -13,7 +13,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use glyph_db_protocol::{
-    Error, Framer, FromHelper, Of, RunId, SessionId, Target, ToHelper, decode, encode,
+    Answer, Error, Framer, FromHelper, Of, RunId, SessionId, Target, ToHelper, decode, encode_wiped,
 };
 use glyph_editor::{Editor, Request};
 use log::{debug, warn};
@@ -94,6 +94,8 @@ pub(crate) struct Database {
     opening: BTreeMap<SessionId, Guard>,
     reading: BTreeMap<RunId, (SessionId, Guard)>,
     runs: BTreeMap<RunId, SessionId>,
+    /// What waits for the keyring.
+    keyring: VecDeque<Guard>,
 }
 
 impl Database {
@@ -109,6 +111,7 @@ impl Database {
             opening: BTreeMap::new(),
             reading: BTreeMap::new(),
             runs: BTreeMap::new(),
+            keyring: VecDeque::new(),
         }
     }
 
@@ -172,6 +175,25 @@ impl Database {
                 self.commands = None;
                 self.losses.clear();
             }
+            Request::DatabaseAnswer { ask, answer } => self.send(ToHelper::Answer {
+                ask,
+                answer: answer.map(|answer| Answer::new(answer.into_bytes())),
+            }),
+            Request::DatabaseKeep { ask, keep } => self.send(ToHelper::Kept { ask, keep }),
+            Request::DatabasePasswords => {
+                if self.commands.is_none() && !self.start(editor, workers) {
+                    return;
+                }
+                self.keyring.extend(shown);
+                self.send(ToHelper::Passwords);
+            }
+            Request::DatabaseForget { item } => {
+                if self.commands.is_none() && !self.start(editor, workers) {
+                    return;
+                }
+                self.keyring.extend(shown);
+                self.send(ToHelper::Forget { item });
+            }
             _ => {}
         }
     }
@@ -197,6 +219,7 @@ impl Database {
         self.opening.clear();
         self.runs.clear();
         self.reading.clear();
+        self.keyring.clear();
     }
 
     /// Sends to the running helper; without one nothing it could answer
@@ -289,7 +312,15 @@ impl Database {
             | FromHelper::Failed {
                 of: Of::Run(run), ..
             } => self.forget_run(*run),
-            FromHelper::Hello { .. } | FromHelper::Columns { .. } | FromHelper::Notice { .. } => {}
+            // The keyring answers in the order it was asked.
+            FromHelper::Passwords { .. }
+            | FromHelper::Forgotten { .. }
+            | FromHelper::KeyringFailed { .. } => drop(self.keyring.pop_front()),
+            FromHelper::Hello { .. }
+            | FromHelper::Columns { .. }
+            | FromHelper::Notice { .. }
+            | FromHelper::Secret { .. }
+            | FromHelper::Keep { .. } => {}
         }
     }
 
@@ -432,7 +463,11 @@ impl<T: From<DatabaseDone> + Send + 'static> Task<T> {
         let hello = ToHelper::Hello {
             version: VERSION.to_owned(),
         };
-        write(&mut stdin, &encode(&hello).map_err(|err| err.to_string())?).await?;
+        write(
+            &mut stdin,
+            &encode_wiped(&hello).map_err(|err| err.to_string())?,
+        )
+        .await?;
         let answer = async { Some(frames.recv().await) };
         let first = match answer.or(after(HELLO_WAIT)).await {
             Some(Ok(frame)) => decode(&frame?).map_err(|err| err.to_string())?,
@@ -454,7 +489,7 @@ impl<T: From<DatabaseDone> + Send + 'static> Task<T> {
                     self.deliver(message);
                 }
                 Step::Command(None) => return Ok(Talked::Closed),
-                Step::Command(Some(command)) => match encode(&command) {
+                Step::Command(Some(command)) => match encode_wiped(&command) {
                     Ok(frame) => write(&mut stdin, &frame).await?,
                     Err(_) => {
                         if let ToHelper::Execute { run, .. } = command {

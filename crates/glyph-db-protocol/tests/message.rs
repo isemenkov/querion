@@ -4,11 +4,12 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 
 use glyph_db_protocol::{
-    BYTES_LIMIT, Cell, Class, Column, ERROR_LIMIT, Error, FromHelper, MAX_FRAME, NAME_LIMIT, Of,
-    Origin, PAGE_WEIGHT, ROW_WEIGHT, RunId, SessionId, Sql, TEXT_LIMIT, TYPE_LIMIT, Target,
-    ToHelper, decode, encode, fit_row, row_weight,
+    Answer, AskId, BYTES_LIMIT, Cell, Class, Column, ERROR_LIMIT, Error, FromHelper, KeyringItem,
+    MAX_FRAME, NAME_LIMIT, Of, Origin, PAGE_WEIGHT, ROW_WEIGHT, RunId, SessionId, Sql, TEXT_LIMIT,
+    TYPE_LIMIT, Target, ToHelper, decode, encode, encode_wiped, fit_row, row_weight,
 };
 use proptest::prelude::*;
+use zeroize::Zeroizing;
 
 fn round_trip<T>(message: &T)
 where
@@ -16,6 +17,21 @@ where
 {
     let frame = encode(message).unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(decode::<T>(&frame[4..]).as_ref(), Ok(message));
+}
+
+fn answer(bytes: &[u8]) -> Answer {
+    Answer::new(Zeroizing::new(bytes.to_vec()))
+}
+
+fn item() -> KeyringItem {
+    KeyringItem {
+        label: "Glyph: shop".to_owned(),
+        engine: "postgres".to_owned(),
+        host: "127.0.0.1".to_owned(),
+        port: "5432".to_owned(),
+        user: "shop".to_owned(),
+        ssh: "box".to_owned(),
+    }
 }
 
 fn column() -> Column {
@@ -321,5 +337,77 @@ proptest! {
         prop_assert!(kept.len() <= TEXT_LIMIT);
         prop_assert!(kept.len() + 4 > TEXT_LIMIT.min(value.len()));
         prop_assert_eq!(full, (kept.len() < value.len()).then_some(value.len() as u64));
+    }
+}
+
+#[test]
+fn every_message_of_passwords_round_trips() {
+    let session = SessionId(1);
+    for message in [
+        ToHelper::Answer {
+            ask: AskId(3),
+            answer: Some(answer(b"a\"\\\n\xff\0")),
+        },
+        ToHelper::Answer {
+            ask: AskId(3),
+            answer: Some(answer(b"")),
+        },
+        ToHelper::Answer {
+            ask: AskId(3),
+            answer: None,
+        },
+        ToHelper::Kept {
+            ask: AskId(4),
+            keep: true,
+        },
+        ToHelper::Passwords,
+        ToHelper::Forget { item: item() },
+    ] {
+        round_trip(&message);
+    }
+    for message in [
+        FromHelper::Secret {
+            ask: AskId(3),
+            session,
+            prompt: "password for shop@shop: ".to_owned(),
+        },
+        FromHelper::Keep {
+            ask: AskId(4),
+            session,
+        },
+        FromHelper::Passwords {
+            items: vec![item(), KeyringItem::default()],
+        },
+        FromHelper::Forgotten { item: item() },
+        FromHelper::KeyringFailed {
+            error: Error::new("no"),
+        },
+    ] {
+        round_trip(&message);
+    }
+}
+
+#[test]
+fn an_answer_is_hexadecimal_and_hidden_in_debug() {
+    let message = ToHelper::Answer {
+        ask: AskId(1),
+        answer: Some(answer(b"hunter2\xff")),
+    };
+    let frame = encode_wiped(&message).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        std::str::from_utf8(&frame[4..]),
+        Ok(r#"{"Answer":{"ask":1,"answer":"68756e74657232ff"}}"#)
+    );
+    assert_eq!(
+        format!("{message:?}"),
+        "Answer { ask: AskId(1), answer: Some(Answer(..)) }"
+    );
+    assert_eq!(*answer(b"x").into_bytes(), b"x");
+}
+
+#[test]
+fn what_is_not_hexadecimal_is_no_answer() {
+    for text in ["\"6\"", "\"6g\"", "\"6A\"", "\"é\"", "7", "null"] {
+        assert!(decode::<Answer>(text.as_bytes()).is_err(), "{text}");
     }
 }

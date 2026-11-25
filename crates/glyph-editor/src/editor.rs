@@ -2632,6 +2632,17 @@ impl Editor {
                 self.question_key(press);
                 Ok(())
             }
+            PromptKind::KeepPassword => {
+                self.keep_password_key(press);
+                Ok(())
+            }
+            PromptKind::ForgetPassword(item) => {
+                self.window.prompt = None;
+                if yes_key(press) {
+                    self.forget_password(item.clone());
+                }
+                Ok(())
+            }
         }
     }
 
@@ -3216,7 +3227,9 @@ impl Editor {
             | PromptKind::FileQuestion
             | PromptKind::GitAbort
             | PromptKind::Answer
-            | PromptKind::Secret => {
+            | PromptKind::Secret
+            | PromptKind::KeepPassword
+            | PromptKind::ForgetPassword(_) => {
                 prompt::remember(&mut self.history, line);
                 return self.run_typed(line, now);
             }
@@ -3426,6 +3439,7 @@ impl Editor {
                 let before = prompt.input().to_owned();
                 prompt.insert(text);
                 self.after_line_edit(Some(&before));
+                crate::line::wipe(before);
             }
             return Ok(typed);
         }

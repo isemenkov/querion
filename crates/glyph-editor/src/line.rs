@@ -2,6 +2,7 @@ use glyph_core::RopeSlice;
 use glyph_core::grapheme::{
     next_grapheme_boundary, prev_grapheme_boundary, snap_to_grapheme_next, snap_to_grapheme_prev,
 };
+use zeroize::Zeroize;
 
 /// One line of typed text and the cursor in it as a char index on a
 /// grapheme boundary.
@@ -123,10 +124,8 @@ impl LineInput {
 }
 
 /// Overwrites `text` with zeros before freeing it.
-pub(crate) fn wipe(text: String) {
-    let mut bytes = text.into_bytes();
-    bytes.fill(0);
-    std::hint::black_box(&bytes);
+pub(crate) fn wipe(mut text: String) {
+    text.zeroize();
 }
 
 #[cfg(test)]
