@@ -379,7 +379,7 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         Request::GitCommitMessage { .. } => label("opening the commit message"),
         Request::GitCommit { .. } => label("committing"),
         Request::GitSwitchRefs { .. } => label("reading branches"),
-        Request::GitSwitch { to, .. } => Shown::Label(format!("switching to {}", to.name)),
+        Request::GitSwitch { to, .. } => Shown::Label(format!("switching to {}", to.label())),
         Request::GitBranchCreate { name, .. } => Shown::Label(format!("creating {name}")),
         Request::GitOperation { step, .. } => label(match step {
             OperationStep::Continue => "continuing",
@@ -795,7 +795,7 @@ pub(crate) mod tests {
         };
         let switch = Request::GitSwitch {
             root: PathBuf::from("/w"),
-            to: SwitchRef {
+            to: SwitchRef::Ref {
                 kind: RefKind::Local,
                 name: "dev".to_owned(),
             },

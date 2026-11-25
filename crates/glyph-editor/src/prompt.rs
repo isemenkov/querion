@@ -1,7 +1,9 @@
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use glyph_db_protocol::{KeyringItem, SessionId};
+use glyph_git::ObjectId;
 
 use crate::line::{self, LineInput};
 
@@ -76,6 +78,9 @@ pub enum PromptKind {
     /// Whether to abort the merge, rebase, cherry-pick or revert: `y`
     /// aborts, any other key keeps it.
     GitAbort,
+    /// Whether to detach `HEAD` of the repository at `root` at commit
+    /// `id`: `y` switches there, any other key keeps `HEAD`.
+    GitDetach { root: PathBuf, id: ObjectId },
     /// The tag of a surround command: its name and attributes.
     SurroundTag(TagAction),
     /// The new name of the symbol `rename_symbol` renames.
@@ -123,6 +128,7 @@ impl PromptKind {
             | Self::Recover
             | Self::FileQuestion
             | Self::GitAbort
+            | Self::GitDetach { .. }
             | Self::KeepPassword
             | Self::ForgetPassword(_) => false,
         }

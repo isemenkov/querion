@@ -164,15 +164,19 @@ fn exists(runner: &Runner, root: &Path, name: &str) -> Result<bool, GitError> {
 /// Where a switch to `to` goes: a remote branch with a local one of its
 /// name switches to that, else to a new one tracking it.
 fn target(runner: &Runner, root: &Path, to: &SwitchRef) -> Result<SwitchTo, GitError> {
-    Ok(match to.kind {
-        RefKind::Local | RefKind::Head => SwitchTo::Local(to.name.clone()),
-        RefKind::Tag => SwitchTo::Detach(to.name.clone()),
+    let (kind, name) = match to {
+        SwitchRef::Ref { kind, name } => (*kind, name),
+        SwitchRef::Commit(id) => return Ok(SwitchTo::Commit(id.clone())),
+    };
+    Ok(match kind {
+        RefKind::Local | RefKind::Head => SwitchTo::Local(name.clone()),
+        RefKind::Tag => SwitchTo::Detach(name.clone()),
         RefKind::Remote => {
             let remotes = read_or_none(runner, root, glyph_git::REMOTES_ARGS)?
                 .map_or_default(|out| glyph_git::parse_remotes(&out));
             let names: Vec<&str> = remotes.iter().map(|remote| remote.name.as_str()).collect();
-            let Some((remote, branch)) = glyph_git::split_remote(&to.name, &names) else {
-                return Err(GitError::Failed(format!("{} names no branch", to.name)));
+            let Some((remote, branch)) = glyph_git::split_remote(name, &names) else {
+                return Err(GitError::Failed(format!("{name} names no branch")));
             };
             if exists(runner, root, branch)? {
                 SwitchTo::Local(branch.to_owned())
@@ -217,10 +221,20 @@ fn switch(
     if let Some(refused) = refused(busy, root, Some(modified)) {
         return refused;
     }
-    match target(runner, root, to) {
-        Ok(to) => run_switch(runner, root, &to, BranchOutcome::Switched),
-        Err(err) => failed(&err),
+    let to = match target(runner, root, to) {
+        Ok(to) => to,
+        Err(err) => return failed(&err),
+    };
+    if let SwitchTo::Local(name) = &to {
+        match read_or_none(runner, root, glyph_git::BRANCH_ARGS) {
+            Ok(Some(out)) if String::from_utf8_lossy(&out).trim_end() == name => {
+                return BranchOutcome::AlreadyOn(name.clone());
+            }
+            Ok(_) => {}
+            Err(err) => return failed(&err),
+        }
     }
+    run_switch(runner, root, &to, BranchOutcome::Switched)
 }
 
 fn create(runner: &Runner, busy: &BusyRoots, at: &StatusAt, name: &str) -> BranchOutcome {
@@ -315,7 +329,7 @@ mod tests {
     }
 
     fn to(kind: RefKind, name: &str) -> SwitchRef {
-        SwitchRef {
+        SwitchRef::Ref {
             kind,
             name: name.to_owned(),
         }
@@ -420,6 +434,39 @@ mod tests {
                 .map(|head| head.label().len()),
             Some(9)
         );
+    }
+
+    #[test]
+    fn a_commit_is_switched_to_detached() {
+        let (_dir, root) = cloned("branch-commit");
+        let (runner, busy) = (runner().untimed(), BusyRoots::default());
+        let first = git(&root, &["rev-parse", "v1^{commit}"])
+            .trim_end()
+            .to_owned();
+        let id = glyph_git::ObjectId::parse(&first).unwrap_or_else(|| panic!("{first}"));
+        assert_eq!(
+            switch(&runner, &busy, &root, &SwitchRef::Commit(id), &[]),
+            BranchOutcome::Switched(first[..7].to_owned())
+        );
+        assert_eq!(branch(&root), "HEAD");
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]).trim_end(), first);
+    }
+
+    #[test]
+    fn the_remote_of_the_current_branch_is_already_on_it() {
+        let (_dir, root) = cloned("branch-already");
+        let (runner, busy) = (runner().untimed(), BusyRoots::default());
+        assert_eq!(
+            switch(
+                &runner,
+                &busy,
+                &root,
+                &to(RefKind::Remote, "origin/main"),
+                &[]
+            ),
+            BranchOutcome::AlreadyOn("main".to_owned())
+        );
+        assert_eq!(branch(&root), "main");
     }
 
     #[test]

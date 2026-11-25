@@ -111,6 +111,7 @@ fn switch_asks_with_the_modified_files_and_lists_the_other_refs() {
         Some(PickerKind::Refs {
             mode: RefsMode::Switch {
                 root: PathBuf::from("/r"),
+                commit: None,
             },
         })
     );
@@ -129,7 +130,7 @@ fn switch_asks_with_the_modified_files_and_lists_the_other_refs() {
         switches(&mut editor),
         [Request::GitSwitch {
             root: PathBuf::from("/r"),
-            to: SwitchRef {
+            to: SwitchRef::Ref {
                 kind: RefKind::Local,
                 name: "dev".to_owned(),
             },
@@ -167,6 +168,7 @@ fn refusals_and_outcomes_say_what_happened() {
     assert_eq!(editor.message(), Some("no other branch or tag"));
     for (outcome, message) in [
         (BranchOutcome::Switched("dev".into()), "switched to dev"),
+        (BranchOutcome::AlreadyOn("main".into()), "already on main"),
         (
             BranchOutcome::Created("topic".into()),
             "created and switched to topic",

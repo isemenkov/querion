@@ -594,7 +594,7 @@ a time limit, `git switch` with `WRITE_ENV` (it takes `index.lock`).
 - **Switch picker**: `Request::GitSwitchRefs { seq, at, modified }`
   reads `REFS_ARGS` (059's `for-each-ref` and parser); only the newest
   answer is taken (`Editor::git_switch_refs`). The refs picker opens as
-  `PickerKind::Refs { mode: RefsMode::Switch { root } }` with 059's
+  `PickerKind::Refs { mode: RefsMode::Switch { root, commit: None } }` with 059's
   cells, the current branch left out, newest first; its action table
   is `ret switch` alone. Nothing else to switch to: `no other branch or
   tag`. `space .` reads the refs again into the resumed picker. The log's
@@ -607,8 +607,14 @@ a time limit, `git switch` with `WRITE_ENV` (it takes `index.lock`).
   <branch>` when `show-ref --verify --quiet refs/heads/<branch>` finds
   a local one, else `git switch --no-guess -c <branch> --track
   refs/remotes/<remote>/<branch>`; a tag `git switch --no-guess
-  --detach refs/tags/<tag>`. `--no-guess` so a missing local branch
-  is never made by git's guess. Success: `switched to <name>`; failure
+  --detach refs/tags/<tag>`; a commit (`SwitchRef::Commit`,
+  `SwitchTo::Commit`) `git switch --no-guess --detach <id>`, named by
+  its short hash. `--no-guess` so a missing local branch
+  is never made by git's guess. A local branch that is the one
+  `symbolic-ref --quiet --short HEAD` names (a remote branch whose
+  local one is checked out) runs nothing: `already on <name>`
+  (change [199](../plans/changes/199-git-log-switch.md)). Success:
+  `switched to <name>`; failure
   (local changes in the way included): `cannot switch: <line>`, the
   first `error:` or `fatal:` line with its prefix cut, else the first,
   the whole stderr logged at `warn`.
@@ -619,6 +625,24 @@ a time limit, `git switch` with `WRITE_ENV` (it takes `index.lock`).
   changed (`@{-1}` is expanded) gives `not a valid branch name`; an
   existing branch `branch <name> exists`; else `git switch --no-guess
   -c <name>`, `created and switched to <name>`.
+- **From the git log** (change
+  [199](../plans/changes/199-git-log-switch.md)): `git_log_switch`
+  (`c` in `[git-log]`) takes the refs of the commit under the primary
+  cursor of the focused log view (`Commit::refs` without its `Head`
+  refs, so without the current branch, and without remote `HEAD`s),
+  each with the date and upstream counts the load's refs give it.
+  Outside the log's view `not in the git log`; a modified document in
+  the repository `save or close modified files first` at once. One ref
+  is switched to (`Request::GitSwitch`, as above). Several open the
+  refs picker as `RefsMode::Switch { root, commit: Some(id) }` over
+  them; a resume reads the refs again and keeps those at `commit`. None
+  asks `detach HEAD at <hash7>? (y/n)` (`PromptKind::GitDetach { root,
+  id }`): `y` switches to `SwitchRef::Commit(id)`, any other key does
+  nothing. A row with only the current branch says `already on
+  <branch>`, one with only a detached `HEAD` `already at <hash7>`. The
+  refs are those of the load: a branch moved since is switched to
+  where it is now. The reload after the switch keeps each view on its
+  commit ([editing-model.md](editing-model.md#git-log)).
 - **After** a switch or create, failed or not: the open documents'
   bases and heads and the git log are read again and the files checked
   against the disk, so files of the other branch reload and files gone

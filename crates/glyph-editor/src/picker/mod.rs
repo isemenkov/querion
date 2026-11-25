@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use glyph_config::{Key, KeyCode, Modifiers};
+use glyph_git::ObjectId;
 
 pub use action::{Action, ActionId, Marks};
 pub use filter::unknown_column;
@@ -143,8 +144,12 @@ pub enum RefsMode {
     Jump,
     /// Show only the ref's history in the git log, or every ref's.
     Filter,
-    /// Switch the repository at `root` to the ref.
-    Switch { root: PathBuf },
+    /// Switch the repository at `root` to the ref; `commit` keeps the
+    /// refs at that commit alone, those of a git log row.
+    Switch {
+        root: PathBuf,
+        commit: Option<ObjectId>,
+    },
 }
 
 const FILES: [Column; 2] = [Column::icon(), Column::fill(Cut::Left).named("path")];

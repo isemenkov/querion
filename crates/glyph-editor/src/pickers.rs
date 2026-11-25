@@ -565,10 +565,10 @@ impl Editor {
                 self.window.picker.as_ref().map(Picker::id)
             }
             PickerKind::Refs {
-                mode: RefsMode::Switch { root },
+                mode: RefsMode::Switch { root, commit },
             } => {
-                let root = root.clone();
-                self.resume_switch_picker(root)
+                let (root, commit) = (root.clone(), commit.clone());
+                self.resume_switch_picker(root, commit)
             }
             PickerKind::Refs { mode } => {
                 let filter = *mode == RefsMode::Filter;
@@ -1114,7 +1114,7 @@ impl Editor {
                 self.close_picker();
                 match kind {
                     PickerKind::Refs {
-                        mode: RefsMode::Switch { root },
+                        mode: RefsMode::Switch { root, .. },
                     } => self.switch_to(root.clone(), &target),
                     PickerKind::Refs { mode } => {
                         self.accept_ref(&target, *mode == RefsMode::Filter);

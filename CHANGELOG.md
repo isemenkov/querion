@@ -4,6 +4,20 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.45] - 2026-11-25 (untagged)
+
+### Added
+
+- `git_log_switch` (`c` in the git log) switches to the branch or tag
+  on the commit under the cursor, or detaches `HEAD` there. Several
+  refs on the row open a picker of them; a row without one asks
+  `detach HEAD at <hash>? (y/n)`.
+
+### Changed
+
+- Switching to a remote branch whose local branch is checked out says
+  `already on <branch>` instead of switching to it again.
+
 ## [0.11.44] - 2026-11-25 (untagged)
 
 ### Added

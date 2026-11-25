@@ -2628,6 +2628,12 @@ impl Editor {
                 self.answer_git_abort(yes_key(press));
                 Ok(())
             }
+            PromptKind::GitDetach { root, id } => {
+                let (root, id) = (root.clone(), id.clone());
+                self.window.prompt = None;
+                self.answer_git_detach(yes_key(press), root, id);
+                Ok(())
+            }
             PromptKind::Answer | PromptKind::Secret => {
                 self.question_key(press);
                 Ok(())
@@ -3226,6 +3232,7 @@ impl Editor {
             | PromptKind::Recover
             | PromptKind::FileQuestion
             | PromptKind::GitAbort
+            | PromptKind::GitDetach { .. }
             | PromptKind::Answer
             | PromptKind::Secret
             | PromptKind::KeepPassword

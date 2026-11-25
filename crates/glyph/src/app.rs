@@ -661,6 +661,7 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::Recover
         | PromptKind::FileQuestion
         | PromptKind::GitAbort
+        | PromptKind::GitDetach { .. }
         | PromptKind::Secret
         | PromptKind::KeepPassword
         | PromptKind::ForgetPassword(_) => false,

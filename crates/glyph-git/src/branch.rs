@@ -1,3 +1,5 @@
+use crate::ObjectId;
+
 /// The short hash of `HEAD`; fails without a commit.
 pub const SHORT_HEAD_ARGS: &[&str] = &[
     "rev-parse",
@@ -91,23 +93,26 @@ pub enum SwitchTo {
     Track { remote: String, branch: String },
     /// A tag's commit, detached.
     Detach(String),
+    /// A commit, detached.
+    Commit(ObjectId),
     /// A new branch at `HEAD`.
     Create(String),
 }
 
 impl SwitchTo {
-    /// The name the message says it switched to.
+    /// The name the message says it switched to; a commit's short hash.
     #[must_use]
     pub fn name(&self) -> &str {
         match self {
             Self::Local(name) | Self::Detach(name) | Self::Create(name) => name,
             Self::Track { branch, .. } => branch,
+            Self::Commit(id) => id.as_str().get(..7).unwrap_or(id.as_str()),
         }
     }
 }
 
-/// `git switch` to `to`. A tag goes by its full ref name, which cannot
-/// be read as an option or a branch.
+/// `git switch` to `to`. A tag goes by its full ref name and a commit by
+/// its full hash, neither of which can be read as an option or a branch.
 #[must_use]
 pub fn switch_args(to: &SwitchTo) -> Vec<String> {
     let mut args = vec!["switch".to_owned(), "--no-guess".to_owned()];
@@ -120,6 +125,7 @@ pub fn switch_args(to: &SwitchTo) -> Vec<String> {
             format!("refs/remotes/{remote}/{branch}"),
         ]),
         SwitchTo::Detach(tag) => args.extend(["--detach".to_owned(), format!("refs/tags/{tag}")]),
+        SwitchTo::Commit(id) => args.extend(["--detach".to_owned(), id.to_string()]),
         SwitchTo::Create(name) => args.extend(["-c".to_owned(), name.clone()]),
     }
     args
@@ -220,6 +226,13 @@ mod tests {
             line(&SwitchTo::Detach("v1.0".into())),
             "switch --no-guess --detach refs/tags/v1.0"
         );
+        let id = ObjectId::parse("5abd101ad1b642c3e35bd7cb9c93649d01c4b65d")
+            .unwrap_or_else(|| panic!("id"));
+        assert_eq!(
+            line(&SwitchTo::Commit(id.clone())),
+            "switch --no-guess --detach 5abd101ad1b642c3e35bd7cb9c93649d01c4b65d"
+        );
+        assert_eq!(SwitchTo::Commit(id).name(), "5abd101");
         assert_eq!(
             line(&SwitchTo::Create("new".into())),
             "switch --no-guess -c new"

@@ -41,7 +41,7 @@ const MIN_SUBJECT: usize = 24;
 const NOT_OPEN: &str = "the git log is not open";
 const NOT_IN_LOG: &str = "not in the git log";
 
-pub(crate) const BUILTIN: [Command; 7] = [
+pub(crate) const BUILTIN: [Command; 8] = [
     Command {
         name: "git_log",
         doc: "Show the git log of the focused document's repository.",
@@ -82,6 +82,12 @@ pub(crate) const BUILTIN: [Command; 7] = [
         name: "git_log_order",
         doc: "Switch the git log between topological and date order.",
         run: git_log_order,
+        scope: Scope::Global,
+    },
+    Command {
+        name: "git_log_switch",
+        doc: "Switch to the branch or tag on the commit under the cursor in the git log, or detach HEAD there.",
+        run: git_log_switch,
         scope: Scope::Global,
     },
 ];
@@ -1073,6 +1079,58 @@ impl Editor {
         self.set_message(message);
     }
 
+    /// `git_log_switch`: switches to the refs of the commit under the
+    /// primary cursor, the current branch and remote `HEAD`s left out.
+    fn switch_from_log(&mut self) {
+        let Some((_, line)) = self.focused_log_line() else {
+            self.set_message(NOT_IN_LOG);
+            return;
+        };
+        let Some(log) = &self.window.git_log else {
+            return;
+        };
+        let (Some(row), Some(repo)) = (log.line(line), log.repo.as_ref()) else {
+            return;
+        };
+        let commit = &row.row.commit;
+        let known = log.refs.as_ref().map_or(&[][..], |state| &state.refs[..]);
+        let refs: Vec<RefEntry> = commit
+            .refs
+            .iter()
+            .filter(|r| match r.kind {
+                RefKind::Head => false,
+                RefKind::Remote => !r.name.ends_with("/HEAD"),
+                RefKind::Local | RefKind::Tag => true,
+            })
+            .map(|r| {
+                known
+                    .iter()
+                    .find(|entry| entry.kind == r.kind && entry.name == r.name)
+                    .map_or_else(
+                        || RefEntry {
+                            kind: r.kind,
+                            name: r.name.clone(),
+                            target: commit.id.clone(),
+                            current: false,
+                            track: None,
+                            date: commit.time,
+                        },
+                        |entry| RefEntry {
+                            current: false,
+                            ..entry.clone()
+                        },
+                    )
+            })
+            .collect();
+        let head = commit
+            .refs
+            .iter()
+            .find(|r| r.kind == RefKind::Head)
+            .map(|r| r.name.clone());
+        let (root, id) = (repo.root.clone(), commit.id.clone());
+        self.switch_at_commit(root, id, &refs, head);
+    }
+
     fn toggle_log_order(&mut self) {
         let Some(log) = &self.window.git_log else {
             self.set_message(NOT_OPEN);
@@ -1244,6 +1302,12 @@ fn git_log_details(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 #[allow(clippy::unnecessary_wraps)]
 fn git_log_copy_hash(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     ctx.editor_mut().copy_hashes();
+    Ok(())
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn git_log_switch(ctx: &mut Context<'_>) -> Result<(), EditorError> {
+    ctx.editor_mut().switch_from_log();
     Ok(())
 }
 

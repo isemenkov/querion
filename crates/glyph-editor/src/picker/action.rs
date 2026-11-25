@@ -324,6 +324,7 @@ mod tests {
             PickerKind::Refs {
                 mode: RefsMode::Switch {
                     root: PathBuf::from("/r"),
+                    commit: None,
                 },
             },
             PickerKind::GitStatus {

@@ -5,9 +5,9 @@ use glyph_config::keymap;
 use glyph_config::{Key, KeyCode, KeySequence};
 use glyph_core::{Range, Rope, Selection};
 use glyph_editor::{
-    Commit, Editor, EditorError, FileText, Invocation, KeyPress, Keymap, LOG_NAME, LogBatch,
-    LogRow, LogStart, ObjectId, Place, Ref, RefKind, RefsFor, RefsState, Repo, Request,
-    SharedGraph,
+    BranchOutcome, Commit, Editor, EditorError, FileText, Invocation, KeyPress, Keymap, LOG_NAME,
+    LogBatch, LogRow, LogStart, ObjectId, PickerKind, Place, PromptKind, Ref, RefKind, RefsFor,
+    RefsMode, RefsState, Repo, Request, SharedGraph, SwitchRef,
 };
 use glyph_git::{Order, RefEntry};
 
@@ -573,4 +573,200 @@ fn the_log_draws_no_code_blocks() {
     );
     let found = editor.code_blocks(editor.focused(), 0..3);
     assert!(found.blocks.is_empty() && found.cursor.is_none());
+}
+
+fn named(kind: RefKind, name: &str) -> Ref {
+    Ref {
+        kind,
+        name: name.into(),
+    }
+}
+
+/// A keyed editor showing `chain(3)` with `top` the newest row's refs,
+/// and its load.
+fn switch_log(top: Vec<Ref>) -> (Editor, u64) {
+    let mut editor = keyed("");
+    let (load, graph) = opened(&mut editor);
+    let mut commits = chain(3);
+    commits[0].refs = top;
+    Feed::new(graph).send(&mut editor, load, &commits, true);
+    editor.take_requests();
+    (editor, load)
+}
+
+fn switch_requests(editor: &mut Editor) -> Vec<Request> {
+    editor
+        .take_requests()
+        .into_iter()
+        .filter(|request| {
+            matches!(
+                request,
+                Request::GitSwitch { .. } | Request::GitSwitchRefs { .. }
+            )
+        })
+        .collect()
+}
+
+fn switch(to: SwitchRef) -> Request {
+    Request::GitSwitch {
+        root: PathBuf::from("/r"),
+        to,
+        modified: Vec::new(),
+    }
+}
+
+#[test]
+fn switch_goes_to_the_one_ref_on_the_row() {
+    let (mut editor, _) = switch_log(vec![
+        named(RefKind::Head, "main"),
+        named(RefKind::Local, "dev"),
+        named(RefKind::Remote, "origin/HEAD"),
+    ]);
+    type_keys(&mut editor, "c");
+    assert_eq!(
+        switch_requests(&mut editor),
+        [switch(SwitchRef::Ref {
+            kind: RefKind::Local,
+            name: "dev".into(),
+        })]
+    );
+}
+
+#[test]
+fn several_refs_open_a_picker_of_them_alone_that_resumes_over_them() {
+    let (mut editor, _) = switch_log(vec![
+        named(RefKind::Local, "dev"),
+        named(RefKind::Remote, "origin/dev"),
+        named(RefKind::Tag, "v1"),
+    ]);
+    type_keys(&mut editor, "c");
+    let kind = PickerKind::Refs {
+        mode: RefsMode::Switch {
+            root: PathBuf::from("/r"),
+            commit: Some(id(3)),
+        },
+    };
+    assert_eq!(
+        editor.picker().map(|picker| picker.kind().clone()),
+        Some(kind)
+    );
+    assert_eq!(
+        crate::picker::rows(&editor),
+        ["branch  dev", "remote  origin/dev", "tag  v1"]
+    );
+    type_keys(&mut editor, "esc");
+    run(&mut editor, "picker_resume").unwrap_or_else(|err| panic!("{err}"));
+    let asked = switch_requests(&mut editor);
+    let [Request::GitSwitchRefs { seq, .. }] = asked.as_slice() else {
+        panic!("{asked:?}");
+    };
+    let entry = |kind, name: &str, at: usize, current, date| RefEntry {
+        kind,
+        name: name.into(),
+        target: id(at),
+        current,
+        track: None,
+        date,
+    };
+    let refs = vec![
+        entry(RefKind::Local, "main", 3, true, 9),
+        entry(RefKind::Local, "dev", 3, false, 5),
+        entry(RefKind::Local, "old", 1, false, 8),
+        entry(RefKind::Tag, "v1", 3, false, 7),
+    ];
+    let root = PathBuf::from("/r");
+    assert!(editor.git_switch_refs(*seq, BranchOutcome::Refs { root, refs }));
+    assert_eq!(crate::picker::rows(&editor), ["tag  v1", "branch  dev"]);
+    type_keys(&mut editor, "ret");
+    assert_eq!(
+        switch_requests(&mut editor),
+        [switch(SwitchRef::Ref {
+            kind: RefKind::Local,
+            name: "dev".into(),
+        })],
+        "the resume keeps the row chosen before"
+    );
+}
+
+#[test]
+fn a_row_without_refs_asks_then_detaches_and_the_cursor_stays_on_it() {
+    let (mut editor, load) = switch_log(vec![named(RefKind::Head, "main")]);
+    type_keys(&mut editor, "j c");
+    assert_eq!(
+        editor.prompt().map(|prompt| prompt.kind().clone()),
+        Some(PromptKind::GitDetach {
+            root: PathBuf::from("/r"),
+            id: id(2),
+        })
+    );
+    assert_eq!(
+        editor.prompt().map(glyph_editor::Prompt::label),
+        Some("detach HEAD at 0000000? (y/n)")
+    );
+    type_keys(&mut editor, "n");
+    assert_eq!(editor.prompt(), None);
+    assert_eq!(switch_requests(&mut editor), []);
+    type_keys(&mut editor, "c y");
+    assert_eq!(
+        switch_requests(&mut editor),
+        [switch(SwitchRef::Commit(id(2)))]
+    );
+    editor.refresh_git_log();
+    editor.take_requests();
+    let moved = RefsState {
+        refs: Vec::new(),
+        head: Some(id(2)),
+    };
+    assert!(editor.git_log_refs(load, RefsFor::Refresh, Ok(moved)));
+    let reload = editor
+        .take_requests()
+        .into_iter()
+        .find_map(|request| match request {
+            Request::GitLogLoad {
+                load,
+                start: LogStart::Repo(_),
+                graph,
+                ..
+            } => Some((load, graph)),
+            _ => None,
+        });
+    let (load, graph) = reload.unwrap_or_else(|| panic!("no reload"));
+    let mut commits = chain(3);
+    commits[0].refs = vec![named(RefKind::Local, "main")];
+    commits[1].refs = vec![named(RefKind::Head, "HEAD")];
+    Feed::new(graph).send(&mut editor, load, &commits, true);
+    assert_eq!(cursor_line(&editor), 1);
+}
+
+#[test]
+fn the_current_branch_or_a_detached_head_alone_is_already_there() {
+    let (mut editor, _) = switch_log(vec![named(RefKind::Head, "main")]);
+    type_keys(&mut editor, "c");
+    assert_eq!(editor.message(), Some("already on main"));
+    let (mut editor, _) = switch_log(vec![named(RefKind::Head, "HEAD")]);
+    type_keys(&mut editor, "c");
+    assert_eq!(editor.message(), Some("already at 0000000"));
+    assert_eq!(editor.prompt(), None);
+    assert_eq!(switch_requests(&mut editor), []);
+}
+
+#[test]
+fn switch_refuses_outside_the_log_and_with_modified_files() {
+    let mut editor = keyed("");
+    run(&mut editor, "git_log_switch").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(editor.message(), Some("not in the git log"));
+    editor.open_file(
+        PathBuf::from("/r/a.txt"),
+        FileText::new(Rope::from_str("text\n")),
+        Place::Focused,
+    );
+    type_keys(&mut editor, "i x esc");
+    let (load, graph) = opened(&mut editor);
+    let mut commits = chain(3);
+    commits[0].refs = vec![named(RefKind::Local, "dev")];
+    Feed::new(graph).send(&mut editor, load, &commits, true);
+    editor.take_requests();
+    type_keys(&mut editor, "c");
+    assert_eq!(editor.message(), Some("save or close modified files first"));
+    assert_eq!(switch_requests(&mut editor), []);
 }

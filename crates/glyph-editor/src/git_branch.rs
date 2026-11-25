@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use glyph_git::{Head, RefEntry, RefKind, SyncCommand};
+use glyph_git::{Head, ObjectId, RefEntry, RefKind, SyncCommand};
 
 use crate::command::{Command, Context, Scope};
 use crate::document::{Document, DocumentId};
@@ -32,11 +32,24 @@ pub(crate) const BUILTIN: [Command; 2] = [
 
 const UNSAVED: &str = "save or close modified files first";
 
-/// A ref to switch to: its kind and short name.
+/// What to switch to.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SwitchRef {
-    pub kind: RefKind,
-    pub name: String,
+pub enum SwitchRef {
+    /// A branch, remote branch or tag by its kind and short name.
+    Ref { kind: RefKind, name: String },
+    /// A commit, detached.
+    Commit(ObjectId),
+}
+
+impl SwitchRef {
+    /// The ref's name, a commit's short hash.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Ref { name, .. } => name,
+            Self::Commit(id) => id.as_str().get(..7).unwrap_or(id.as_str()),
+        }
+    }
 }
 
 /// How a branch job went.
@@ -47,8 +60,10 @@ pub enum BranchOutcome {
         root: PathBuf,
         refs: Vec<RefEntry>,
     },
-    /// Switched to this branch or tag.
+    /// Switched to this branch, tag or short hash.
     Switched(String),
+    /// The ref chosen is the branch checked out.
+    AlreadyOn(String),
     /// Created and switched to this branch.
     Created(String),
     NotRepo,
@@ -120,14 +135,19 @@ impl Editor {
         self.ask_switch_refs(at, None);
     }
 
-    /// Opens the switch picker of `root` again over its refs read anew.
-    pub(crate) fn resume_switch_picker(&mut self, root: PathBuf) -> Option<PickerId> {
+    /// Opens the switch picker of `root` again over its refs read anew,
+    /// those at `commit` alone when it is set.
+    pub(crate) fn resume_switch_picker(
+        &mut self,
+        root: PathBuf,
+        commit: Option<ObjectId>,
+    ) -> Option<PickerId> {
         let at = StatusAt {
             path: None,
             dir: root.clone(),
         };
         let kind = PickerKind::Refs {
-            mode: RefsMode::Switch { root },
+            mode: RefsMode::Switch { root, commit },
         };
         let id = self.open_picker(kind, Items::default(), true)?;
         self.ask_switch_refs(at, Some(id));
@@ -139,13 +159,79 @@ impl Editor {
         let Target::Ref { kind, name, .. } = target else {
             return;
         };
-        let to = SwitchRef {
+        let to = SwitchRef::Ref {
             kind: *kind,
             name: name.clone(),
         };
+        self.request_switch(root, to);
+    }
+
+    fn request_switch(&mut self, root: PathBuf, to: SwitchRef) {
         let modified = self.modified_paths();
         self.requests
             .push(Request::GitSwitch { root, to, modified });
+    }
+
+    /// Switches the repository at `root` from a git log row: to its one
+    /// ref, a picker over several, a question to detach at `id` without
+    /// any. `refs` leaves out `HEAD`; `head` is the name of the `HEAD`
+    /// ref on the row, `HEAD` itself when detached.
+    pub(crate) fn switch_at_commit(
+        &mut self,
+        root: PathBuf,
+        id: ObjectId,
+        refs: &[RefEntry],
+        head: Option<String>,
+    ) {
+        if self
+            .modified_paths()
+            .iter()
+            .any(|path| path.starts_with(&root))
+        {
+            self.set_message(UNSAVED);
+            return;
+        }
+        match refs {
+            [] => match head {
+                Some(head) if head == "HEAD" => {
+                    let short = SwitchRef::Commit(id);
+                    self.set_message(format!("already at {}", short.label()));
+                }
+                Some(branch) => self.set_message(format!("already on {branch}")),
+                None => {
+                    let question = format!(
+                        "detach HEAD at {}? (y/n)",
+                        SwitchRef::Commit(id.clone()).label()
+                    );
+                    self.open_prompt(Prompt::new(PromptKind::GitDetach { root, id }, question));
+                }
+            },
+            [one] => {
+                let to = SwitchRef::Ref {
+                    kind: one.kind,
+                    name: one.name.clone(),
+                };
+                self.request_switch(root, to);
+            }
+            _ => {
+                let kind = PickerKind::Refs {
+                    mode: RefsMode::Switch {
+                        root,
+                        commit: Some(id),
+                    },
+                };
+                let items = ref_items(refs, false, true);
+                self.open_picker(kind, items.into_iter().collect(), false);
+            }
+        }
+    }
+
+    /// The answer to the detach question: `y` detaches, any other key
+    /// does nothing.
+    pub(crate) fn answer_git_detach(&mut self, yes: bool, root: PathBuf, id: ObjectId) {
+        if yes {
+            self.request_switch(root, SwitchRef::Commit(id));
+        }
     }
 
     /// `git_branch_create`: asks for the new branch's name.
@@ -184,13 +270,26 @@ impl Editor {
         if picker.is_some() && !ours(self) {
             return false;
         }
-        let BranchOutcome::Refs { root, refs } = outcome else {
+        let BranchOutcome::Refs { root, mut refs } = outcome else {
             if picker.is_some() {
                 self.close_picker();
             }
             self.git_branch_done(outcome);
             return true;
         };
+        if let Some(open) = &self.window.picker
+            && picker.is_some()
+            && let PickerKind::Refs {
+                mode:
+                    RefsMode::Switch {
+                        commit: Some(commit),
+                        ..
+                    },
+            } = open.kind()
+        {
+            let commit = commit.clone();
+            refs.retain(|r| r.target == commit);
+        }
         let items = ref_items(&refs, false, true);
         if picker.is_some() {
             if let Some(open) = &mut self.window.picker {
@@ -203,7 +302,7 @@ impl Editor {
             return true;
         }
         let kind = PickerKind::Refs {
-            mode: RefsMode::Switch { root },
+            mode: RefsMode::Switch { root, commit: None },
         };
         self.open_picker(kind, items.into_iter().collect(), false);
         true
@@ -214,6 +313,7 @@ impl Editor {
         let message = match outcome {
             BranchOutcome::Refs { .. } => return,
             BranchOutcome::Switched(name) => format!("switched to {name}"),
+            BranchOutcome::AlreadyOn(name) => format!("already on {name}"),
             BranchOutcome::Created(name) => format!("created and switched to {name}"),
             BranchOutcome::NotRepo => "not a git repository".to_owned(),
             BranchOutcome::Unsaved => UNSAVED.to_owned(),

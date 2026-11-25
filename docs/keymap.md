@@ -380,6 +380,7 @@ The command palette shows these keys after the others, marked
 | `p` | `git_log_branches` | Pick a branch or tag and go to its commit |
 | `P` | `git_log_filter` | Pick a branch or tag and show only its history |
 | `o` | `git_log_order` | Switch between topological and date order |
+| `c` | `git_log_switch` | Switch to the branch or tag on the commit, or detach `HEAD` there |
 
 `esc` stops a jump that is still loading the commit it goes to.
 

@@ -2047,7 +2047,10 @@ fetch ([git.md](git.md#push-pull-and-fetch), change
 [069](../plans/changes/069-git-sync.md)), `GitAbort` for whether to
 abort a merge, rebase, cherry-pick or revert
 ([git.md](git.md#conflicts), change
-[071](../plans/changes/071-git-conflicts.md)), `DatabaseFile` and
+[071](../plans/changes/071-git-conflicts.md)), `GitDetach { root, id }`
+for whether to detach `HEAD` at a git log row's commit
+([git.md](git.md#branches), change
+[199](../plans/changes/199-git-log-switch.md)), `DatabaseFile` and
 `Statement(SessionId)` for the [database commands](#database-commands),
 `Secret` for a database's password too, `KeepPassword` and
 `ForgetPassword(item)` for the keyring (change
@@ -2074,7 +2077,7 @@ not used; the keys are fixed:
 
 **Paste** (change [179](../plans/changes/179-prompt-paste.md)). Every
 prompt that takes text (`PromptKind::takes_text`: all but `Quit`,
-`Recover`, `FileQuestion`, `GitAbort`, `KeepPassword`,
+`Recover`, `FileQuestion`, `GitAbort`, `GitDetach`, `KeepPassword`,
 `ForgetPassword`) takes `C-v` / `C-V` and `C-r`,
 `Answer` and `Secret` too. `Prompt::insert_pasted` makes the text one
 line: one trailing line break is cut, every other break (`\r\n`, `\n`,
@@ -2918,13 +2921,18 @@ search, selections, mouse, scrolling and splits work unchanged.
   the commit under each selection's cursor, one per line, to `+`
   (`copied <hash7>`, `copied N hashes`); `git_log_order` switches
   between topological and date order and loads again.
+- **Switch** (change [199](../plans/changes/199-git-log-switch.md)):
+  `git_log_switch` switches to the refs of the commit under the
+  primary cursor ([git.md](git.md#branches)), its `Head` refs and
+  remote `HEAD`s left out.
 - **Keys** (change [114](../plans/changes/114-keymap-redesign.md)):
   the `[git-log]` layer ([keymap](#keymap)) binds `ret` details, `y`
   copy hash, `r` refresh, `p` / `P` ref picker to go to / to filter,
-  `o` order; keys that only edit text otherwise, which the read-only
-  log refuses anyway ([keymap.md](../keymap.md#git-log-git-log)).
-- Commands outside an open log say `the git log is not open`, details
-  and copying outside its view `not in the git log`.
+  `o` order, `c` switch (change 199); keys that only edit text
+  otherwise, which the read-only log refuses anyway
+  ([keymap.md](../keymap.md#git-log-git-log)).
+- Commands outside an open log say `the git log is not open`, details,
+  copying and switching outside its view `not in the git log`.
 
 ## Search
 

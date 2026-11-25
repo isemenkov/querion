@@ -397,7 +397,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(261));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(262));
 }
 
 #[test]
