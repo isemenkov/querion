@@ -425,6 +425,7 @@ pub fn builtin() -> impl Iterator<Item = Command> {
         .chain(crate::panels::BUILTIN)
         .chain(crate::git_log::BUILTIN)
         .chain(crate::git_commit_files::BUILTIN)
+        .chain(crate::git_reword::BUILTIN)
         .chain(crate::git_diff::BUILTIN)
         .chain(crate::git_status::BUILTIN)
         .chain(crate::git_commit::BUILTIN)

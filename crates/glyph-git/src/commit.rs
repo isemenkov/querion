@@ -183,6 +183,19 @@ pub fn strip(text: &str, comment: &str) -> String {
     out
 }
 
+/// The draft, a blank line, then `heading` as a comment line.
+pub(crate) fn headed(draft: &str, comment: &str, heading: &str) -> String {
+    let draft = draft.trim_end_matches('\n');
+    let mut text = String::new();
+    if !draft.is_empty() {
+        text.push_str(draft);
+        text.push('\n');
+    }
+    text.push('\n');
+    let _ = writeln!(text, "{comment} {heading}");
+    text
+}
+
 /// What the message document says below the draft.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Template<'a> {
@@ -199,15 +212,8 @@ impl Template<'_> {
     /// the staged files as `  M path`.
     #[must_use]
     pub fn text(&self) -> String {
-        let draft = self.draft.trim_end_matches('\n');
         let comment = self.comment;
-        let mut text = String::new();
-        if !draft.is_empty() {
-            text.push_str(draft);
-            text.push('\n');
-        }
-        text.push('\n');
-        let _ = writeln!(text, "{comment} {}", self.heading);
+        let mut text = headed(self.draft, comment, self.heading);
         if self.staged.is_empty() {
             let _ = writeln!(text, "{comment} No staged changes");
         } else {

@@ -377,8 +377,11 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         | Request::FileOp { .. }
         | Request::GitLogMore { .. } => Shown::Followed,
         Request::GitSync { command, .. } => Shown::Label(format!("git {}", command.name())),
-        Request::GitCommitMessage { .. } => label("opening the commit message"),
+        Request::GitCommitMessage { .. } | Request::GitRewordMessage { .. } => {
+            label("opening the commit message")
+        }
         Request::GitCommit { .. } => label("committing"),
+        Request::GitReword(_) => label("rewording"),
         Request::GitSwitchRefs { .. } => label("reading branches"),
         Request::GitSwitch { to, .. } => Shown::Label(format!("switching to {}", to.label())),
         Request::GitBranchCreate { name, .. } => Shown::Label(format!("creating {name}")),
@@ -468,8 +471,8 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     use glyph_editor::{
-        FileOp, GotoKind, PickerId, Place, ProjectAt, ProjectOpen, RefKind, RefsFor, Repo,
-        StatusAt, SwitchRef, SyncCommand,
+        FileOp, GotoKind, ObjectId, PickerId, Place, ProjectAt, ProjectOpen, RefKind, RefsFor,
+        Repo, Reword, RewordHead, StatusAt, SwitchRef, SyncCommand,
     };
 
     use super::*;
@@ -722,6 +725,10 @@ pub(crate) mod tests {
         }
     }
 
+    fn commit() -> ObjectId {
+        ObjectId::parse(&"1".repeat(40)).unwrap_or_else(|| panic!("no id"))
+    }
+
     fn repo() -> Repo {
         Repo {
             root: PathBuf::from("/w"),
@@ -866,6 +873,37 @@ pub(crate) mod tests {
                     purpose: RefsFor::Refresh,
                 },
                 "reading refs",
+            ),
+        ];
+        for (request, label) in cases {
+            assert_eq!(shown(&request, None), Shown::Label(label.to_owned()));
+        }
+    }
+
+    #[test]
+    fn rewording_is_named() {
+        let cases = [
+            (
+                Request::GitRewordMessage {
+                    seq: 1,
+                    repo: repo(),
+                    id: commit(),
+                    confirmed: false,
+                },
+                "opening the commit message",
+            ),
+            (
+                Request::GitReword(Box::new(Reword {
+                    repo: repo(),
+                    id: commit(),
+                    file: PathBuf::new(),
+                    comment: "#".to_owned(),
+                    head: RewordHead {
+                        id: commit(),
+                        branch: None,
+                    },
+                })),
+                "rewording",
             ),
         ];
         for (request, label) in cases {

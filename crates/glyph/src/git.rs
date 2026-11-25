@@ -97,6 +97,17 @@ impl Runner {
         self.call(env, dir, args, None, limit)
     }
 
+    /// As `run_with`, `stdin` written to it.
+    pub(crate) fn run_input<A: AsRef<OsStr>, V: AsRef<OsStr>>(
+        &self,
+        env: &[(&str, V)],
+        dir: &Path,
+        args: &[A],
+        stdin: Vec<u8>,
+    ) -> Result<Vec<u8>, RunError> {
+        self.call(env, dir, args, Some(stdin), MAX_ANSWER)
+    }
+
     /// As `run`, for a call that writes the index: it takes
     /// `index.lock` as any `git add` does.
     pub(crate) fn write<A: AsRef<OsStr>>(
@@ -110,9 +121,9 @@ impl Runner {
 
     /// `git <args>` in `dir` in its own process group with `env` set and
     /// `glyph_git::ENV_REMOVE` removed; stdio left to the caller.
-    pub(crate) fn command<A: AsRef<OsStr>>(
+    pub(crate) fn command<A: AsRef<OsStr>, V: AsRef<OsStr>>(
         &self,
-        env: &[(&str, &str)],
+        env: &[(&str, V)],
         dir: &Path,
         args: &[A],
     ) -> Command {
@@ -132,9 +143,9 @@ impl Runner {
         &self.groups
     }
 
-    fn call<A: AsRef<OsStr>>(
+    fn call<A: AsRef<OsStr>, V: AsRef<OsStr>>(
         &self,
-        env: &[(&str, &str)],
+        env: &[(&str, V)],
         dir: &Path,
         args: &[A],
         stdin: Option<Vec<u8>>,

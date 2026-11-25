@@ -309,6 +309,7 @@ pub struct Editor {
     pub(crate) git_status: crate::git_status::StatusState,
     pub(crate) commit_files: crate::git_commit_files::CommitFilesState,
     pub(crate) git_commit: crate::git_commit::CommitState,
+    pub(crate) git_reword: crate::git_reword::RewordState,
     pub(crate) git_sync: crate::git_sync::SyncState,
     pub(crate) database: crate::database::DatabaseState,
     pub(crate) git_branch: crate::git_branch::BranchState,
@@ -409,6 +410,7 @@ impl Editor {
             git_status: crate::git_status::StatusState::default(),
             commit_files: crate::git_commit_files::CommitFilesState::default(),
             git_commit: crate::git_commit::CommitState::default(),
+            git_reword: crate::git_reword::RewordState::default(),
             git_sync: crate::git_sync::SyncState::default(),
             database: crate::database::DatabaseState::default(),
             git_branch: crate::git_branch::BranchState::default(),
@@ -512,6 +514,7 @@ impl Editor {
         self.documents.insert(id, Document::new(rope, path));
         if let Some(path) = self.documents.get(&id).and_then(|doc| doc.path.clone()) {
             self.commit_message_opened(id, &path);
+            self.reword_message_opened(id, &path);
         }
         self.pick_language(id);
         self.reopen_spots(id);
@@ -542,6 +545,7 @@ impl Editor {
         let id = DocumentId(self.next_document);
         self.next_document += 1;
         self.commit_message_opened(id, &path);
+        self.reword_message_opened(id, &path);
         self.documents
             .insert(id, Document::from_file(file, Some(path)));
         self.pick_language(id);
@@ -718,7 +722,7 @@ impl Editor {
         };
         let commit = doc
             .path()
-            .filter(|path| self.is_commit_path(path))
+            .filter(|path| self.is_commit_path(path) || self.is_reword_path(path))
             .and_then(|_| {
                 self.languages
                     .iter()
@@ -2636,6 +2640,12 @@ impl Editor {
                 self.answer_git_detach(yes_key(press), root, id);
                 Ok(())
             }
+            PromptKind::GitReword { repo, id } => {
+                let (repo, id) = (repo.clone(), id.clone());
+                self.window.prompt = None;
+                self.answer_git_reword(yes_key(press), repo, id);
+                Ok(())
+            }
             PromptKind::Answer | PromptKind::Secret => {
                 self.question_key(press);
                 Ok(())
@@ -3235,6 +3245,7 @@ impl Editor {
             | PromptKind::FileQuestion
             | PromptKind::GitAbort
             | PromptKind::GitDetach { .. }
+            | PromptKind::GitReword { .. }
             | PromptKind::Answer
             | PromptKind::Secret
             | PromptKind::KeepPassword

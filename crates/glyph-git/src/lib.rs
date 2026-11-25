@@ -12,6 +12,7 @@ mod log;
 mod operation;
 mod refs;
 mod repo;
+mod reword;
 mod show;
 mod status;
 mod sync;
@@ -46,6 +47,12 @@ pub use operation::{
 };
 pub use refs::{HEAD_ARGS, REFS_ARGS, RefEntry, parse_head, parse_ref_list};
 pub use repo::{DISCOVER_ARGS, Failure, Repo, classify, parse_discover};
+pub use reword::{
+    Author, FULL_BRANCH_ARGS, RAW_COMMITS_ARGS, REWORD_FILE, RawCommit, RewordTemplate, SIGN_ARGS,
+    ancestor_args, author_args, commit_tree_args, later_args, message_args, parse_author,
+    parse_ids, parse_raw_commits, parse_sign, pushed_args, reword_head_args, subject,
+    update_ref_args,
+};
 pub use show::{Details, FileStat, SHOWN_FILES, parse_show, show_args};
 pub use status::{
     ADD_ARGS, EntryKind, REMOVE_CACHED_ARGS, RESTORE_ARGS, Status, StatusEntry, StatusReader,

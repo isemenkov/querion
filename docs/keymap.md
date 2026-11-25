@@ -382,6 +382,7 @@ The command palette shows these keys after the others, marked
 | `o` | `git_log_order` | Switch between topological and date order |
 | `c` | `git_log_switch` | Switch to the branch or tag on the commit, or detach `HEAD` there |
 | `d` | `git_log_files` | Pick a file the commit changed and open it as it was in that commit |
+| `R` | `git_log_reword` | Change the message of a commit of the current branch |
 
 `esc` stops a jump that is still loading the commit it goes to.
 

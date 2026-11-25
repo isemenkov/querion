@@ -2050,7 +2050,9 @@ abort a merge, rebase, cherry-pick or revert
 [071](../plans/changes/071-git-conflicts.md)), `GitDetach { root, id }`
 for whether to detach `HEAD` at a git log row's commit
 ([git.md](git.md#branches), change
-[199](../plans/changes/199-git-log-switch.md)), `DatabaseFile` and
+[199](../plans/changes/199-git-log-switch.md)), `GitReword { repo, id
+}` for whether to rewrite a pushed commit ([git.md](git.md#reword),
+change [198](../plans/changes/198-git-log-reword.md)), `DatabaseFile` and
 `Statement(SessionId)` for the [database commands](#database-commands),
 `Secret` for a database's password too, `KeepPassword` and
 `ForgetPassword(item)` for the keyring (change
@@ -2883,7 +2885,8 @@ search, selections, mouse, scrolling and splits work unchanged.
   `git_log_batch(load, LogBatch)`; one of an older load is dropped.
   The first batch of the first load opens the document in the focused
   view; the first batch of a reload replaces the text, each view
-  keeping the commit it was on, else going to the first row.
+  keeping the commit it was on, else going to the first row; the
+  commit the log was left on without a view is kept too.
   `take_requests` asks `Request::GitLogMore` once (until the batch
   comes) when a view on the log has its primary cursor or its bottom
   within `LOG_AHEAD` (1 000) rows of the end, or a jump waits.
@@ -2931,15 +2934,21 @@ search, selections, mouse, scrolling and splits work unchanged.
   a generated read-only document `<path> @ <hash7>`, as it was in that
   commit, its changes marked against the parent
   ([git.md](git.md#commit-files)).
+- **Reword** (change [198](../plans/changes/198-git-log-reword.md)):
+  `git_log_reword` opens the message of the commit under the primary
+  cursor; saving it rewrites the commit and those after it
+  ([git.md](git.md#reword)). Cursors on rewritten commits, and where
+  the log was left without a view, go to the new ones, whether the log
+  was loaded again before or after the outcome came.
 - **Keys** (change [114](../plans/changes/114-keymap-redesign.md)):
   the `[git-log]` layer ([keymap](#keymap)) binds `ret` details, `y`
   copy hash, `r` refresh, `p` / `P` ref picker to go to / to filter,
-  `o` order, `c` switch (change 199), `d` files (change 200); keys
-  that only edit text
-  otherwise, which the read-only log refuses anyway
+  `o` order, `c` switch (change 199), `d` files (change 200), `R`
+  reword (change 198); keys that only edit text otherwise, which the read-only log refuses anyway
   ([keymap.md](../keymap.md#git-log-git-log)).
 - Commands outside an open log say `the git log is not open`; details,
-  copying, switching and files outside its view `not in the git log`.
+  copying, switching, files and rewording outside its view `not in the
+  git log`.
 
 ## Search
 

@@ -193,8 +193,22 @@ impl Editor {
             && self.documents.contains_key(&document)
     }
 
-    /// A save of `document` finished; the commit message commits.
+    /// What an open message document is shown as: `commit`, `reword`.
+    #[must_use]
+    pub fn git_message_name(&self, document: DocumentId) -> Option<&'static str> {
+        if self.is_commit_message(document) {
+            Some("commit")
+        } else if self.is_reword_message(document) {
+            Some("reword")
+        } else {
+            None
+        }
+    }
+
+    /// A save of `document` finished; the commit message commits, a
+    /// reword's rewords.
     pub fn commit_saved(&mut self, document: DocumentId) {
+        self.reword_saved(document);
         if !self.is_commit_message(document) {
             return;
         }

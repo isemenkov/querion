@@ -17,7 +17,7 @@ fn on() -> Editor {
     editor
 }
 
-fn repo() -> Repo {
+pub(crate) fn repo() -> Repo {
     Repo {
         root: PathBuf::from("/r"),
         git_dir: PathBuf::from("/r/.git"),
@@ -25,12 +25,12 @@ fn repo() -> Repo {
     }
 }
 
-fn id(n: usize) -> ObjectId {
+pub(crate) fn id(n: usize) -> ObjectId {
     ObjectId::parse(&format!("{n:040x}")).unwrap_or_else(|| panic!("{n}"))
 }
 
 /// Commits `n - 1` down to 0, each the parent of the one before.
-fn chain(n: usize) -> Vec<Commit> {
+pub(crate) fn chain(n: usize) -> Vec<Commit> {
     (0..n)
         .rev()
         .map(|k| Commit {
@@ -51,12 +51,12 @@ fn chain(n: usize) -> Vec<Commit> {
         .collect()
 }
 
-fn run(editor: &mut Editor, name: &str) -> Result<(), EditorError> {
+pub(crate) fn run(editor: &mut Editor, name: &str) -> Result<(), EditorError> {
     editor.run(name, Invocation::new(Instant::now()))
 }
 
 /// Runs `git_log` and answers its load: the load and its graph.
-fn opened(editor: &mut Editor) -> (u64, SharedGraph) {
+pub(crate) fn opened(editor: &mut Editor) -> (u64, SharedGraph) {
     run(editor, "git_log").unwrap_or_else(|err| panic!("{err}"));
     let load = editor
         .take_requests()
@@ -75,22 +75,36 @@ fn opened(editor: &mut Editor) -> (u64, SharedGraph) {
 }
 
 /// Sends the commits as one batch each, laid out in turn.
-struct Feed {
+pub(crate) struct Feed {
     graph: SharedGraph,
     waiting: Vec<Commit>,
     first: bool,
+    refs: RefsState,
 }
 
 impl Feed {
-    fn new(graph: SharedGraph) -> Self {
+    pub(crate) fn new(graph: SharedGraph) -> Self {
         Self {
             graph,
             waiting: Vec::new(),
             first: true,
+            refs: RefsState::default(),
         }
     }
 
-    fn send(&mut self, editor: &mut Editor, load: u64, commits: &[Commit], done: bool) -> bool {
+    /// The refs the first batch carries.
+    pub(crate) fn with_refs(mut self, refs: RefsState) -> Self {
+        self.refs = refs;
+        self
+    }
+
+    pub(crate) fn send(
+        &mut self,
+        editor: &mut Editor,
+        load: u64,
+        commits: &[Commit],
+        done: bool,
+    ) -> bool {
         self.waiting.extend(commits.iter().cloned());
         let laid = {
             let mut graph = self.graph.lock();
@@ -112,7 +126,7 @@ impl Feed {
             load,
             LogBatch {
                 repo: first.then(repo),
-                refs: first.then(RefsState::default),
+                refs: first.then(|| self.refs.clone()),
                 rows,
                 done,
             },
@@ -129,7 +143,7 @@ fn log_text(editor: &Editor) -> String {
         .map_or_default(|doc| doc.text().to_string())
 }
 
-fn cursor_line(editor: &Editor) -> usize {
+pub(crate) fn cursor_line(editor: &Editor) -> usize {
     let view = editor.focused_view();
     let text = editor.focused_document().text();
     text.char_to_line(view.selection().primary().head)
@@ -466,7 +480,7 @@ fn a_wider_view_pads_the_lines_again() {
     assert_eq!(first, Some(100));
 }
 
-fn keyed(user: &str) -> Editor {
+pub(crate) fn keyed(user: &str) -> Editor {
     let mut editor = on();
     let file = keymap::parse(user, std::path::Path::new("/c/keymap.toml"))
         .unwrap_or_else(|err| panic!("{err:?}"));
@@ -476,7 +490,7 @@ fn keyed(user: &str) -> Editor {
     editor
 }
 
-fn type_keys(editor: &mut Editor, typed: &str) {
+pub(crate) fn type_keys(editor: &mut Editor, typed: &str) {
     let sequence = KeySequence::parse(typed).unwrap_or_else(|err| panic!("{err}"));
     for key in sequence.keys() {
         let text = match key.code {

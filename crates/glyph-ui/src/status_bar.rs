@@ -72,11 +72,10 @@ impl StatusBar {
         else {
             return (String::new(), String::new());
         };
-        let file = if editor.is_commit_message(view.document()) {
-            "commit".to_owned()
-        } else {
-            editor.waiting_name(id).unwrap_or_else(|| document.name())
-        };
+        let file = editor.git_message_name(view.document()).map_or_else(
+            || editor.waiting_name(id).unwrap_or_else(|| document.name()),
+            str::to_owned,
+        );
         let text = document.text().slice(..);
         let selection = view.selection();
         let pos = cursor_position(text, selection.primary());

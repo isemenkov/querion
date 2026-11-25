@@ -481,6 +481,67 @@ job; only the newest answer, `Editor::git_commit_message`, is taken).
   cancelled when it fails. Closing the document without saving commits
   nothing; the file keeps the last saved draft.
 
+### Reword
+
+Change [198](../plans/changes/198-git-log-reword.md); `reword.rs` in
+`glyph-git` (args, parsing, the template), `git_reword.rs` in
+`glyph-editor` (command, question, message document) and in the binary
+(jobs, without a time limit). `git_log_reword` (`R` in the git log)
+changes the message of the commit under the primary cursor
+([editing-model.md](editing-model.md#git-log)), any commit `HEAD`
+reaches.
+
+- **Refusals**, when the message is asked for and again when it is
+  saved: a merge, rebase, cherry-pick or revert stopped there `finish
+  the <operation> first`; a push, pull or fetch running there `<cmd> is
+  running`; when it is asked for, a commit `HEAD` does not reach
+  (`merge-base --is-ancestor <id> HEAD`) `<hash7> is not on the current
+  branch`; when it is saved, `HEAD` or its branch other than when the
+  message opened (`RewordHead`) `the branch moved, reword again`.
+- **Pushed commits**: a remote branch that contains the commit
+  (`for-each-ref --count=1 --contains=<id> refs/remotes`) asks
+  `<hash7> is already pushed; rewrite it? (y/n)`
+  (`PromptKind::GitReword`) before the message opens; `y` asks again
+  with `confirmed`.
+- **Message document**: `<git dir>/REWORD_EDITMSG`, so the draft in
+  `COMMIT_EDITMSG` is kept; the commit's message in UTF-8, a blank line,
+  `Rewording <hash7> on <branch>` (`on a detached HEAD`) and, for an
+  older commit, `<n> later commits get new ids` as comment lines;
+  prefix and language as a [commit](#commit)'s; the status line shows
+  `reword`. One already open in the repository is shown as it is,
+  `already rewording <hash7>` when it is another commit's. A document
+  on the file left from before (opened by hand) is closed first;
+  modified, it refuses: `save or close REWORD_EDITMSG first`.
+- **Reword on save** (`Request::GitReword`, one job at a time): only
+  comments and blank lines `empty message, not reworded`; the commit's
+  message after stripping `message unchanged`; neither runs anything.
+  - `HEAD`: `git -c core.commentChar=<prefix> -c
+    i18n.commitEncoding=UTF-8 commit --amend --only --allow-empty
+    --cleanup=strip -F <file>` with `COMMIT_ENV`: hooks, signing and
+    identity as any commit. `--only` without paths leaves the staged
+    changes out; git refuses to amend an empty commit without
+    `--allow-empty`.
+  - An older commit: it and the commits of `rev-list --reverse
+    --topo-order --ancestry-path <id>..HEAD`, read with `cat-file
+    --batch` (256 a call), are written again parents first, each with
+    `git -c i18n.commitEncoding=<its encoding> commit-tree [-S] <tree>
+    -p <parents>`: the message on stdin (the later commits' raw bytes),
+    the author in `GIT_AUTHOR_*`, the committer the user, `-S` when
+    `commit.gpgSign` is true (`commit-tree` does not read it), parents
+    mapped when rewritten. Then `update-ref -m "reword: <subject>"
+    <branch> <new> <old>` (`--no-deref HEAD` detached), which fails when
+    the branch moved meanwhile. Trees do not change, so work tree, index
+    and staged changes stay. No hooks run. About 3 ms a commit (500 in
+    1.5 s in the dev container).
+- **Outcome**: the document closes (edited since the save, it stays
+  and goes on rewording the new commit), `reworded <hash7> <subject>`,
+  with later commits `reworded <hash7>, <n> commits rewritten` (`n`
+  counts the reworded one); a failure keeps it, `reword failed: <first
+  stderr line>`, the whole stderr at `warn`. Then bases, log and files
+  are read again as after a commit; the log's cursors go to what their
+  commits became (`Editor::move_log_commits`). Quitting and project
+  switches wait for it as for a commit. The loader says `rewording`.
+
 ### Push, pull and fetch
 
 Change [069](../plans/changes/069-git-sync.md);
@@ -1044,6 +1105,13 @@ fit (175 MiB before).
   parsing needs.
 - A question waits while a picker or the explorer is open; git waits
   with it.
+- Rewording an older commit runs no `commit-msg` or `post-rewrite`
+  hook, drops the signatures of the commits after it unless
+  `commit.gpgSign` is on, and the `mergetag` header of merged signed
+  tags. A later commit with an empty author name fails the reword
+  (`commit-tree` refuses it); one with a message that is not UTF-8 and
+  no `encoding` header is written in UTF-8, read as Latin-1.
+- Other local branches that contain a reworded commit keep the old one.
 - Conflict markers are taken at git's default size, 7; a
   `conflict-marker-size` attribute is not read.
 - `git_continue` of a cherry-pick or revert of several commits

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use glyph_db_protocol::{KeyringItem, SessionId};
-use glyph_git::ObjectId;
+use glyph_git::{ObjectId, Repo};
 
 use crate::line::{self, LineInput};
 
@@ -81,6 +81,9 @@ pub enum PromptKind {
     /// Whether to detach `HEAD` of the repository at `root` at commit
     /// `id`: `y` switches there, any other key keeps `HEAD`.
     GitDetach { root: PathBuf, id: ObjectId },
+    /// Whether to reword commit `id` of `repo`, which a remote branch
+    /// contains: `y` opens its message, any other key does nothing.
+    GitReword { repo: Repo, id: ObjectId },
     /// The tag of a surround command: its name and attributes.
     SurroundTag(TagAction),
     /// The new name of the symbol `rename_symbol` renames.
@@ -129,6 +132,7 @@ impl PromptKind {
             | Self::FileQuestion
             | Self::GitAbort
             | Self::GitDetach { .. }
+            | Self::GitReword { .. }
             | Self::KeepPassword
             | Self::ForgetPassword(_) => false,
         }

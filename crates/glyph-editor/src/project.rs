@@ -39,6 +39,7 @@ impl Editor {
         self.git_status.leave();
         self.commit_files.leave();
         self.git_commit.leave();
+        self.git_reword.leave();
         self.git_sync.leave();
         self.git_branch.leave();
         self.git_conflict = crate::git_conflict::ConflictState::default();

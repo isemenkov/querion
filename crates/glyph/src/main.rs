@@ -18,6 +18,7 @@ mod git_commit_files;
 mod git_conflict;
 mod git_diff;
 mod git_log;
+mod git_reword;
 mod git_status;
 mod git_sync;
 mod grep;

@@ -27,6 +27,7 @@ mod git_commit_files;
 mod git_conflict;
 mod git_diff;
 pub mod git_log;
+mod git_reword;
 mod git_status;
 mod git_sync;
 mod git_tree;
@@ -125,6 +126,7 @@ pub use git_log::{
     LOG_AHEAD, LOG_BATCH, LOG_NAME, LineInfo, LogBatch, LogRow, LogStart, LogView, RefsFor,
     RefsState, SharedGraph,
 };
+pub use git_reword::{Reword, RewordHead, RewordMessage, RewordOutcome, RewordRefusal};
 pub use git_status::{StageFile, StageOutcome, StatusAt};
 pub use git_sync::{Answer, SyncOutcome};
 pub use git_tree::{ChangeGroup, ChangeTree};

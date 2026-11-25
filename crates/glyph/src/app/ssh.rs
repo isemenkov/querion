@@ -165,6 +165,8 @@ fn route(request: &Request) -> Route {
         | Request::GitOperation { .. }
         | Request::GitCommitMessage { .. }
         | Request::GitCommit { .. }
+        | Request::GitRewordMessage { .. }
+        | Request::GitReword(_)
         | Request::GitSwitchRefs { .. }
         | Request::GitSwitch { .. }
         | Request::GitBranchCreate { .. }

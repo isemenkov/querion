@@ -18,6 +18,7 @@ use crate::git_branch::SwitchRef;
 use crate::git_commit_files::CommitFile;
 use crate::git_conflict::OperationStep;
 use crate::git_log::{LogStart, RefsFor, SharedGraph};
+use crate::git_reword::Reword;
 use crate::git_status::{StageFile, StatusAt};
 use crate::git_sync::Answer;
 use crate::layout::Axis;
@@ -295,6 +296,21 @@ pub enum Request {
         comment: String,
         amend: bool,
     },
+    /// Write the message document of commit `id` of `repo` for a reword,
+    /// unless it is refused; with `confirmed` also for a commit a remote
+    /// branch contains. The answer goes to `Editor::git_reword_message`
+    /// with `seq`.
+    GitRewordMessage {
+        seq: u64,
+        repo: Repo,
+        id: ObjectId,
+        confirmed: bool,
+    },
+    /// Give a commit the message in its file, rewriting the commits after
+    /// it; the outcome goes to `Editor::git_reworded`. A second one
+    /// waiting while one of its repository runs is dropped when that one
+    /// rewords.
+    GitReword(Box<Reword>),
     /// The refs of the repository `at` names for the
     /// switch picker, refused when `modified`, the paths of the modified
     /// documents, has one in it, or a sync runs there; the outcome goes

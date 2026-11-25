@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.47] - 2026-11-25 (untagged)
+
+### Added
+
+- `git_log_reword` (`R` in the git log) changes the message of a commit
+  on the current branch; later commits are rewritten, the work tree and
+  staged changes stay.
+
 ## [0.11.46] - 2026-11-25 (untagged)
 
 ### Added

@@ -3,6 +3,7 @@
 //! graph out; the gutter draws the graph, the text badges the refs.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::ops;
 use std::path::PathBuf;
@@ -203,6 +204,9 @@ struct Loading {
     graph: SharedGraph,
     /// The commit each view showing the log was on.
     keep: Vec<(ViewId, Option<ObjectId>)>,
+    /// The commit the last view on the log was on when it left it, and
+    /// the rows its top was above that.
+    left: Option<(ObjectId, usize)>,
 }
 
 /// The open git log.
@@ -229,6 +233,11 @@ pub(crate) struct GitLog {
     /// A picker to open once the log is loaded.
     picker: Option<bool>,
     jump: Option<Jump>,
+    /// What commits rewritten since the rows loaded became.
+    moved: BTreeMap<ObjectId, ObjectId>,
+    /// The commits the last reload did not find: of the views on the
+    /// log, and where it was left, without a view.
+    lost: Vec<(Option<ViewId>, ObjectId)>,
     highlight: RefCell<Option<(u32, u32, Rc<RowSet>)>>,
 }
 
@@ -239,6 +248,15 @@ impl GitLog {
 
     fn line(&self, n: usize) -> Option<&Line> {
         self.lines.get(n)
+    }
+
+    /// Whether the refs last read have `HEAD` at one of the new commits
+    /// of `moved`.
+    fn shows_head_of(&self, moved: &BTreeMap<ObjectId, ObjectId>) -> bool {
+        self.refs
+            .as_ref()
+            .and_then(|refs| refs.head.as_ref())
+            .is_some_and(|head| moved.values().any(|new| new == head))
     }
 }
 
@@ -458,6 +476,7 @@ impl Editor {
             loading: Some(Loading {
                 graph: graph.clone(),
                 keep: Vec::new(),
+                left: None,
             }),
             graph,
             lines: Vec::new(),
@@ -470,6 +489,8 @@ impl Editor {
             refreshing: false,
             picker,
             jump: None,
+            moved: BTreeMap::new(),
+            lost: Vec::new(),
             highlight: RefCell::new(None),
         });
     }
@@ -492,6 +513,15 @@ impl Editor {
                 (id, log.line(line).map(|line| line.row.commit.id.clone()))
             })
             .collect();
+        let left = self.documents[&document]
+            .left
+            .as_ref()
+            .and_then(|(selection, top)| {
+                let text = self.documents[&document].rope.slice(..);
+                let line = text.char_to_line(cursor_position(text, selection.primary()));
+                let id = log.line(line)?.row.commit.id.clone();
+                Some((id, line.saturating_sub(*top)))
+            });
         self.log_loads += 1;
         let load = self.log_loads;
         let graph = SharedGraph::new();
@@ -508,7 +538,7 @@ impl Editor {
         log.load = load;
         log.order = order;
         log.scope = scope;
-        log.loading = Some(Loading { graph, keep });
+        log.loading = Some(Loading { graph, keep, left });
         log.asked = false;
         log.jump = None;
         log.refreshing = false;
@@ -596,7 +626,7 @@ impl Editor {
             doc.append_generated(&joined);
         }
         if let Some(loading) = first {
-            self.keep_log_cursors(document, &loading.keep);
+            self.keep_log_cursors(document, loading);
         }
         if let Some(filter) = picker {
             self.ask_refs(RefsFor::Picker { filter });
@@ -627,11 +657,108 @@ impl Editor {
         self.clear_hits();
     }
 
-    fn keep_log_cursors(&mut self, document: DocumentId, keep: &[(ViewId, Option<ObjectId>)]) {
+    /// Puts the cursors back on the commits they were on before a
+    /// reload, or what those became; a view that came to the log since
+    /// goes where the log was left.
+    fn keep_log_cursors(&mut self, document: DocumentId, loading: Loading) {
+        let mut keep: BTreeMap<ViewId, ObjectId> = self
+            .views
+            .iter()
+            .filter(|(_, view)| view.document == document)
+            .filter_map(|(&view, _)| Some((view, loading.left.as_ref()?.0.clone())))
+            .collect();
+        for (view, id) in loading.keep {
+            match id {
+                Some(id) => keep.insert(view, id),
+                None => keep.remove(&view),
+            };
+        }
+        let mut lost = Vec::new();
         for (view, id) in keep {
-            let line = id.as_ref().and_then(|id| self.log_row_of(id));
-            if let Some(line) = line {
-                self.put_log_cursor(*view, document, line);
+            match self.kept_log_row(&id) {
+                Some(line) => self.put_log_cursor(view, document, line),
+                None => lost.push((Some(view), id)),
+            }
+        }
+        if let Some((id, above)) = loading.left {
+            match self.kept_log_row(&id) {
+                Some(line) => self.leave_log_at(document, line, above),
+                None => lost.push((None, id)),
+            }
+        }
+        if let Some(log) = &mut self.window.git_log {
+            log.lost = lost;
+            if log.shows_head_of(&log.moved) {
+                log.moved.clear();
+            }
+        }
+    }
+
+    /// The row of what `id` became, else of `id`.
+    fn kept_log_row(&self, id: &ObjectId) -> Option<usize> {
+        let moved = self.window.git_log.as_ref()?.moved.get(id);
+        moved
+            .and_then(|new| self.log_row_of(new))
+            .or_else(|| self.log_row_of(id))
+    }
+
+    /// The next view to show the log starts at `line`, its top `above`
+    /// rows over it.
+    fn leave_log_at(&mut self, document: DocumentId, line: usize, above: usize) {
+        if let Some(doc) = self.documents.get_mut(&document)
+            && line < doc.rope.len_lines()
+        {
+            let pos = doc.rope.line_to_char(line);
+            doc.left = Some((Selection::point(pos), line.saturating_sub(above)));
+        }
+    }
+
+    /// Commits of `repo` were rewritten, `moved` from old to new id: the
+    /// cursors on the old ones go to the new ones, now in a log that has
+    /// them already, else once it is loaded again.
+    pub(crate) fn move_log_commits(&mut self, repo: &Repo, moved: &BTreeMap<ObjectId, ObjectId>) {
+        self.in_every_window(|editor| editor.move_log_commits_here(repo, moved));
+    }
+
+    fn move_log_commits_here(&mut self, repo: &Repo, moved: &BTreeMap<ObjectId, ObjectId>) {
+        let Some(log) = &mut self.window.git_log else {
+            return;
+        };
+        let of_repo = log
+            .repo
+            .as_ref()
+            .is_some_and(|of| of.common_dir == repo.common_dir);
+        if !of_repo {
+            return;
+        }
+        if log.loading.is_some() || !log.shows_head_of(moved) {
+            for new in log.moved.values_mut() {
+                if let Some(newer) = moved.get(new) {
+                    *new = newer.clone();
+                }
+            }
+            log.moved
+                .extend(moved.iter().map(|(old, new)| (old.clone(), new.clone())));
+            return;
+        }
+        let Some(document) = log.document else {
+            return;
+        };
+        for (view, id) in std::mem::take(&mut log.lost) {
+            let line = moved.get(&id).and_then(|new| self.log_row_of(new));
+            let Some(line) = line else {
+                continue;
+            };
+            match view {
+                Some(view) => {
+                    let untouched = self.views.get(&view).is_some_and(|v| {
+                        v.document == document && v.selection == Selection::point(0)
+                    });
+                    if untouched {
+                        self.put_log_cursor(view, document, line);
+                    }
+                }
+                None => self.leave_log_at(document, line, 0),
             }
         }
     }

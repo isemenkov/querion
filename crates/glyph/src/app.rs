@@ -52,6 +52,7 @@ use crate::git_branch::{BranchDone, BranchJobs};
 use crate::git_commit::{CommitDone, CommitJobs};
 use crate::git_conflict::OperationJobs;
 use crate::git_log::{GitLogJobs, LogDone};
+use crate::git_reword::{RewordDone, RewordJobs};
 use crate::git_status::{StatusDone, StatusJobs};
 use crate::git_sync::{SyncDone, SyncJobs};
 use crate::grep::{GrepJob, Grepped};
@@ -133,7 +134,7 @@ pub(crate) fn run(
     let ui_options = options(config);
     compositor.set_options(ui_options);
     let first = editor.active_window();
-    let (git_sync, git_branch, git_conflict) = sync_jobs(&groups);
+    let (git_sync, git_branch, git_conflict, git_reword) = sync_jobs(&groups);
     let loader = {
         let spawner = workers.spawner();
         Loader::new(Arc::new(move |event| {
@@ -194,6 +195,7 @@ pub(crate) fn run(
         git_commit: CommitJobs::new(Runner::new(groups.clone())),
         git_branch,
         git_conflict,
+        git_reword,
         git_sync,
         database: Database::new(groups.clone()),
         lsp: Lsp::new(groups),
@@ -309,7 +311,7 @@ fn end_session(shared: &Shared, saving: bool) {
 /// and its sockets in the runtime dir; when that cannot be made, nothing
 /// can be asked. Then the branch jobs and the continue and abort jobs,
 /// refused while a sync runs.
-fn sync_jobs(groups: &Groups) -> (SyncJobs, BranchJobs, OperationJobs) {
+fn sync_jobs(groups: &Groups) -> (SyncJobs, BranchJobs, OperationJobs, RewordJobs) {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR");
     let sockets = match crate::askpass::socket_dir(runtime.as_deref(), rustix::process::getuid()) {
         Ok(dir) => Some(dir),
@@ -325,7 +327,8 @@ fn sync_jobs(groups: &Groups) -> (SyncJobs, BranchJobs, OperationJobs) {
     );
     let branch = BranchJobs::new(Runner::new(groups.clone()).untimed(), sync.busy());
     let operation = OperationJobs::new(Runner::new(groups.clone()).untimed(), sync.busy());
-    (sync, branch, operation)
+    let reword = RewordJobs::new(Runner::new(groups.clone()).untimed(), sync.busy());
+    (sync, branch, operation, reword)
 }
 
 fn connect_clipboard(workers: &Workers<Outcome>) -> Clipboard {
@@ -662,6 +665,7 @@ const fn ime_prompt(kind: &PromptKind) -> bool {
         | PromptKind::FileQuestion
         | PromptKind::GitAbort
         | PromptKind::GitDetach { .. }
+        | PromptKind::GitReword { .. }
         | PromptKind::Secret
         | PromptKind::KeepPassword
         | PromptKind::ForgetPassword(_) => false,
@@ -752,6 +756,7 @@ enum Outcome {
     GitLog(LogDone),
     GitStatus(StatusDone),
     GitCommit(CommitDone),
+    GitReword(RewordDone),
     GitSync(SyncDone),
     GitBranch(BranchDone),
     GitOperation(OperationOutcome),
@@ -806,6 +811,12 @@ impl From<OperationOutcome> for Outcome {
 impl From<BranchDone> for Outcome {
     fn from(done: BranchDone) -> Self {
         Self::GitBranch(done)
+    }
+}
+
+impl From<RewordDone> for Outcome {
+    fn from(done: RewordDone) -> Self {
+        Self::GitReword(done)
     }
 }
 
@@ -878,6 +889,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         Outcome::GitStatus(_) => JobKind::GitStatus,
         Outcome::GitLog(_) => JobKind::GitLog,
         Outcome::GitCommit(_) => JobKind::GitCommit,
+        Outcome::GitReword(_) => JobKind::GitReword,
         Outcome::GitBranch(_) => JobKind::GitBranch,
         Outcome::GitSync(_) => JobKind::GitSync,
         Outcome::GitOperation(_) => JobKind::GitOperation,
@@ -967,6 +979,7 @@ struct App {
     git_log: GitLogJobs,
     git_status: StatusJobs,
     git_commit: CommitJobs,
+    git_reword: RewordJobs,
     git_sync: SyncJobs,
     git_branch: BranchJobs,
     git_conflict: OperationJobs,
@@ -1436,6 +1449,7 @@ impl App {
             Outcome::GitLog(done) => self.git_log_done(done),
             Outcome::GitStatus(done) => self.git_status_done(done),
             Outcome::GitCommit(done) => self.git_commit_done(done),
+            Outcome::GitReword(done) => self.git_reword_done(done),
             Outcome::GitSync(done) => self.git_sync_done(done),
             Outcome::GitBranch(done) => self.git_branch_done(done),
             Outcome::GitOperation(outcome) => self.git_operation_done(outcome),
@@ -1623,6 +1637,30 @@ impl App {
         }
         self.requests();
         self.redraw_soon();
+    }
+
+    /// A reword's message was written or a reword ran; it moves `HEAD`,
+    /// and hooks may change files. One that failed cancels a pending
+    /// quit, so its message is seen.
+    fn git_reword_done(&mut self, done: RewordDone) {
+        if let Some(reworded) = self
+            .git_reword
+            .finished(&mut self.editor, &self.workers, done)
+        {
+            if !reworded && self.quitting.take().is_some() {
+                info!("quit cancelled: the reword failed");
+            }
+            self.git.refresh_all(&mut self.editor, &self.workers);
+            self.editor.refresh_git_log();
+            self.check_files();
+        }
+        self.requests();
+        self.redraw_soon();
+    }
+
+    /// Whether a commit or a reword runs.
+    const fn committing(&self) -> bool {
+        self.git_commit.busy() || self.git_reword.busy()
     }
 
     fn git_done(&mut self, done: GitDone) {
@@ -2995,6 +3033,9 @@ impl App {
                 request @ (Request::GitCommitMessage { .. } | Request::GitCommit { .. }) => {
                     self.git_commit.request(&self.workers, request);
                 }
+                request @ (Request::GitRewordMessage { .. } | Request::GitReword(_)) => {
+                    self.git_reword.request(&self.workers, request);
+                }
                 request @ (Request::GitSwitchRefs { .. }
                 | Request::GitSwitch { .. }
                 | Request::GitBranchCreate { .. }) => {
@@ -3460,7 +3501,7 @@ impl App {
             self.switch.stay();
             return;
         }
-        let busy = self.launch.is_some() || self.git_commit.busy();
+        let busy = self.launch.is_some() || self.committing();
         match self
             .switch
             .settle(self.disk.quit_step(&self.editor, false), busy)
@@ -3530,7 +3571,7 @@ impl App {
             Some(instance::Claim::Alone) => (false, None),
         };
         let step = self.disk.quit_step(&self.editor, false);
-        let busy = self.git_commit.busy() || self.quitting.is_some();
+        let busy = self.committing() || self.quitting.is_some();
         match self.switch.claimed(root, joined, step, busy) {
             Claimed::Drop => {}
             Claimed::Quit => {
@@ -3639,6 +3680,7 @@ impl App {
         self.git_log.set_loader(loader.clone());
         self.git_status.set_loader(loader.clone());
         self.git_commit.set_loader(loader.clone());
+        self.git_reword.set_loader(loader.clone());
         self.git_sync.set_loader(loader.clone());
         self.git_branch.set_loader(loader.clone());
         self.git_conflict.set_loader(loader.clone());
@@ -3712,7 +3754,7 @@ impl App {
         let Some(force) = self.quitting else {
             return;
         };
-        if self.git_commit.busy() {
+        if self.committing() {
             return;
         }
         match self.disk.quit_step(&self.editor, force) {

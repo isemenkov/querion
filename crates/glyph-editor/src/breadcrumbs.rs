@@ -212,13 +212,11 @@ impl Editor {
     pub fn breadcrumbs(&self, view: ViewId) -> Option<Breadcrumbs> {
         let shown = self.views.get(&view)?;
         let doc = self.documents.get(&shown.document)?;
-        let commit = self.is_commit_message(shown.document);
-        let path = doc.path().filter(|_| !commit && !doc.is_generated());
-        let file = if commit {
-            "commit".to_owned()
-        } else {
-            doc.name()
-        };
+        let message = self.git_message_name(shown.document);
+        let path = doc
+            .path()
+            .filter(|_| message.is_none() && !doc.is_generated());
+        let file = message.map_or_else(|| doc.name(), str::to_owned);
         let dirs =
             path.map_or_default(|path| dirs_of(path, &self.project_root, self.home.as_deref()));
         let pos = cursor_position(doc.rope.slice(..), shown.selection.primary());
