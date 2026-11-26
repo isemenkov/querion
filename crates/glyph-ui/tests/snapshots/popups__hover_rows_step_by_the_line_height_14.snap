@@ -4,8 +4,20 @@ expression: case.layer(LAYER)
 ---
 background #1e1f22ff
 layer 0
-  under 99.40 32.00 127.60 52.00 #43454aff
-  under 100.40 33.00 125.60 50.00 #2b2d30ff
+  under 107.40 32.00 111.60 52.00 #43454aff
+  under 99.40 40.00 8.00 36.00 #43454aff
+  under 219.00 40.00 8.00 36.00 #43454aff
+  under 99.40 32.00 8.00 8.00 #43454aff corner tl square 99.40 32.00 8.00 8.00 outside #00000000
+  under 219.00 32.00 8.00 8.00 #43454aff corner tr square 219.00 32.00 8.00 8.00 outside #00000000
+  under 99.40 76.00 8.00 8.00 #43454aff corner bl square 99.40 76.00 8.00 8.00 outside #00000000
+  under 219.00 76.00 8.00 8.00 #43454aff corner br square 219.00 76.00 8.00 8.00 outside #00000000
+  under 107.40 33.00 111.60 50.00 #2b2d30ff
+  under 100.40 40.00 7.00 36.00 #2b2d30ff
+  under 219.00 40.00 7.00 36.00 #2b2d30ff
+  under 100.40 33.00 7.00 7.00 #2b2d30ff corner tl square 100.40 33.00 7.00 7.00 outside #00000000
+  under 219.00 33.00 7.00 7.00 #2b2d30ff corner tr square 219.00 33.00 7.00 7.00 outside #00000000
+  under 100.40 76.00 7.00 7.00 #2b2d30ff corner bl square 100.40 76.00 7.00 7.00 outside #00000000
+  under 219.00 76.00 7.00 7.00 #2b2d30ff corner br square 219.00 76.00 7.00 7.00 outside #00000000
   text 10..13 at 104.40 37.00 clip 104.40 37.00 117.60 42.00 #bcbec4ff
     0 "fn body()"
     1 ""

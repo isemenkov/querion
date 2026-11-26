@@ -4,11 +4,30 @@ expression: case.layer(LAYER)
 ---
 background #1e1f22ff
 layer 0
-  under 99.40 44.00 278.80 90.00 #43454aff
-  under 100.40 45.00 276.80 88.00 #2b2d30ff
-  under 100.40 49.00 276.80 20.00 #214283ff
-  under 378.20 44.00 52.00 30.00 #43454aff
-  under 379.20 45.00 50.00 28.00 #2b2d30ff
+  under 107.40 44.00 262.80 90.00 #43454aff
+  under 99.40 52.00 8.00 74.00 #43454aff
+  under 370.20 44.00 8.00 82.00 #43454aff
+  under 99.40 44.00 8.00 8.00 #43454aff corner tl square 99.40 44.00 8.00 8.00 outside #00000000
+  under 99.40 126.00 8.00 8.00 #43454aff corner bl square 99.40 126.00 8.00 8.00 outside #00000000
+  under 370.20 126.00 8.00 8.00 #43454aff corner br square 370.20 126.00 8.00 8.00 outside #00000000
+  under 107.40 45.00 262.80 88.00 #2b2d30ff
+  under 100.40 52.00 7.00 74.00 #2b2d30ff
+  under 370.20 45.00 7.00 81.00 #2b2d30ff
+  under 100.40 45.00 7.00 7.00 #2b2d30ff corner tl square 100.40 45.00 7.00 7.00 outside #00000000
+  under 100.40 126.00 7.00 7.00 #2b2d30ff corner bl square 100.40 126.00 7.00 7.00 outside #00000000
+  under 370.20 126.00 7.00 7.00 #2b2d30ff corner br square 370.20 126.00 7.00 7.00 outside #00000000
+  under 107.40 49.00 262.80 20.00 #214283ff
+  under 100.40 52.00 7.00 17.00 #214283ff
+  under 370.20 49.00 7.00 20.00 #214283ff
+  under 100.40 49.00 7.00 3.00 #214283ff corner tl square 100.40 45.00 7.00 7.00 outside #00000000
+  under 378.20 44.00 44.00 30.00 #43454aff
+  under 422.20 52.00 8.00 14.00 #43454aff
+  under 422.20 44.00 8.00 8.00 #43454aff corner tr square 422.20 44.00 8.00 8.00 outside #00000000
+  under 422.20 66.00 8.00 8.00 #43454aff corner br square 422.20 66.00 8.00 8.00 outside #00000000
+  under 379.20 45.00 43.00 28.00 #2b2d30ff
+  under 422.20 52.00 7.00 14.00 #2b2d30ff
+  under 422.20 45.00 7.00 7.00 #2b2d30ff corner tr square 422.20 45.00 7.00 7.00 outside #00000000
+  under 422.20 66.00 7.00 7.00 #2b2d30ff corner br square 422.20 66.00 7.00 7.00 outside #00000000
   text 10..14 at 104.40 49.00 clip 104.40 49.00 268.80 80.00 #bcbec4ff
     0 "  it                       other"
       2..4 #548af7ff

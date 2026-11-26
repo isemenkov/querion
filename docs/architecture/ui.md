@@ -238,9 +238,12 @@ Change [050](../plans/changes/050-lsp-popups.md). An `Overlay` after
 the minibuffer and before the picker, so pickers lie over it. It draws
 the editor's popups of the focused view only (`Editor::popups()`): the
 hover popup, the completion menu with the selected item's
-documentation beside it, and the signature box, each a box of 1 px
-`border` around `popup-background` with 4 px padding and its
-lines on top. A box goes below the anchor's line, above it when there
+documentation beside it, and the signature box, each a `RoundedBox`
+of 8 px (`CORNER`, clamped to half the shorter side) in `border` with
+a `RoundedBox` of 7 px in `popup-background` 1 px inside it, 4 px
+padding and its lines on top (change
+[205](../plans/changes/205-rounded-popups.md)). Pieces are cut to the
+popup area. A box goes below the anchor's line, above it when there
 is no room below (the side with more room when neither fits), its text
 starting at the anchor's left edge, pushed left to stay in the window;
 at most 80 cells wide and 60 % of the window high (the room
@@ -258,8 +261,14 @@ lacks), with the label's matched chars in `picker-match` over them
 right; a row too narrow cuts the parameters with `…` first, keeping
 the return type, then its end. With `syntax-completion = false` the
 shown text is the label and the detail as before 141. The selected row
-is on the selection color. The documentation box (wrapped at 60 cells) goes
-right of the menu, else left, else is not drawn. The signature box
+is on the selection color, pushed through the inner box so a first or
+last row is cut by its corners. The documentation box (wrapped at 60
+cells) goes right of the menu, else left, else is not drawn; it touches
+the menu, tops aligned when the menu is below the cursor, bottoms when
+above. The two read as one box (`join_corners`): outer corners are
+rounded; of the touching ones, a corner the other box covers is square
+and an exposed one (the taller box's past the shorter's end) rounded.
+Hit testing stays on the box rects, transparent corners included. The signature box
 goes above the cursor line, below when the menu went above. Markup
 roles map to colors: headings `markup-heading`, code `markup-code`,
 links `markup-link` (also a diagnostic's documentation link under

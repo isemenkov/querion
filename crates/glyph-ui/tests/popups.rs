@@ -13,7 +13,7 @@ use glyph_editor::signature::{Parameter, ParameterLabel, Signature, SignatureHel
 use glyph_editor::{
     CompletionItem, CompletionSettings, Diagnostic, Doc, Mode, Request, ServerFeatures, Severity,
 };
-use glyph_render::{Rect, Rgba};
+use glyph_render::{CornerAt, Quad, Rect, Rgba};
 use glyph_ui::{Hit, SyntaxStyle, Theme};
 use insta::assert_snapshot;
 
@@ -54,8 +54,62 @@ fn at(mut case: Case, pos: usize) -> Case {
     case
 }
 
+/// The popup layer's runs of consecutive quads in `color`: each box
+/// pushes its pieces of one color together.
+fn runs(case: &mut Case, color: Rgba) -> Vec<Vec<Quad>> {
+    let scene = case.scene(true);
+    let mut runs: Vec<Vec<Quad>> = Vec::new();
+    let mut open = false;
+    for quad in scene
+        .layers
+        .get(LAYER)
+        .map_or(&[][..], |layer| &layer.under)
+    {
+        if quad.color != color {
+            open = false;
+        } else if open && let Some(run) = runs.last_mut() {
+            run.push(*quad);
+        } else {
+            runs.push(vec![*quad]);
+            open = true;
+        }
+    }
+    runs
+}
+
+fn union(quads: &[Quad]) -> Rect {
+    let left = quads
+        .iter()
+        .map(|quad| quad.rect.x)
+        .fold(f32::MAX, f32::min);
+    let top = quads
+        .iter()
+        .map(|quad| quad.rect.y)
+        .fold(f32::MAX, f32::min);
+    let right = quads
+        .iter()
+        .map(|quad| quad.rect.x + quad.rect.width)
+        .fold(f32::MIN, f32::max);
+    let bottom = quads
+        .iter()
+        .map(|quad| quad.rect.y + quad.rect.height)
+        .fold(f32::MIN, f32::max);
+    Rect::new(left, top, right - left, bottom - top)
+}
+
+/// The popup boxes, one rect for each box's border pieces.
 fn borders(case: &mut Case) -> Vec<Rect> {
-    case.boxes(LAYER, Theme::default().border)
+    runs(case, Theme::default().border)
+        .iter()
+        .map(|run| union(run))
+        .collect()
+}
+
+fn rounded(quads: &[Quad]) -> Vec<CornerAt> {
+    quads
+        .iter()
+        .filter_map(|quad| quad.corner.map(|corner| corner.at))
+        .collect()
 }
 
 fn caret(case: &mut Case) -> Rect {
@@ -293,6 +347,57 @@ fn the_doc_box_goes_right_then_left_then_nowhere() {
     let mut narrow = at(served("ab\n", (200.0, 300.0)), 0);
     narrow = menu(narrow, vec![documented("abc")]);
     assert_eq!(borders(&mut narrow).len(), 1);
+}
+
+#[test]
+fn a_hover_box_rounds_all_four_corners() {
+    let case = at(served(CODE, common::SIZE), 0);
+    let mut case = hover(case, "docs here");
+    let runs = runs(&mut case, Theme::default().border);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(
+        rounded(&runs[0]),
+        [
+            CornerAt::TopLeft,
+            CornerAt::TopRight,
+            CornerAt::BottomLeft,
+            CornerAt::BottomRight
+        ]
+    );
+    let inner = self::runs(&mut case, Theme::default().popup_background);
+    assert_eq!(rounded(&inner[0]).len(), 4);
+}
+
+#[test]
+fn a_menu_and_its_documentation_join_with_square_corners() {
+    let documented = CompletionItem {
+        documentation: Some(Doc {
+            markdown: false,
+            text: "Some documentation of this item.".to_owned(),
+        }),
+        ..item("abc", 3, None)
+    };
+    let mut case = menu(at(served("ab\n", (600.0, 300.0)), 0), vec![documented]);
+    let runs = runs(&mut case, Theme::default().border);
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    let (menu, doc) = (union(&runs[0]), union(&runs[1]));
+    assert!((menu.height - doc.height).abs() < 0.01, "{menu:?} {doc:?}");
+    assert_eq!(rounded(&runs[0]), [CornerAt::TopLeft, CornerAt::BottomLeft]);
+    assert_eq!(
+        rounded(&runs[1]),
+        [CornerAt::TopRight, CornerAt::BottomRight]
+    );
+}
+
+#[test]
+fn a_selected_first_row_is_cut_by_the_inner_corners() {
+    let mut case = menu(
+        at(served("ab\n", common::SIZE), 2),
+        vec![item("abc", 3, None), item("abd", 3, None)],
+    );
+    let runs = runs(&mut case, Theme::default().selection);
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(rounded(&runs[0]), [CornerAt::TopLeft, CornerAt::TopRight]);
 }
 
 #[test]

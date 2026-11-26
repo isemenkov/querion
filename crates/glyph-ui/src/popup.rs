@@ -7,10 +7,12 @@ use glyph_editor::completion::matched_all;
 use glyph_editor::{Editor, MarkupRow, Menu, Role};
 use glyph_render::{ColorSpan, Face, Layer, Rect, Rgba, TextRun, TextSystem};
 
-use crate::component::{Component, Frame, Over, Places, Size, is_empty, push_clipped};
+use crate::code_block::CORNER;
+use crate::component::{Component, Frame, Over, Places, Size, clipped, is_empty};
 use crate::hit::{Hit, contains};
 use crate::icons::Icon;
 use crate::lines::{Lines, Shaped};
+use crate::rounded::{Corners, RoundedBox, inset};
 use crate::theme::Theme;
 
 const PADDING: f32 = 4.0;
@@ -21,7 +23,8 @@ const DOC_CELLS: usize = 60;
 
 /// The hover popup, the completion menu with the selected item's
 /// documentation beside it, and the signature help box of the focused
-/// view, each a box on `popup-background` with a `border` line,
+/// view, each a rounded box on `popup-background` with a `border` line,
+/// the menu and its documentation joined as one,
 /// anchored where the panes drew the anchor char in this frame: below
 /// its line, above when there is no room, pushed left to stay in the
 /// window. Nothing is drawn for an anchor out of view.
@@ -108,6 +111,64 @@ fn place(anchor: Rect, (width, height): (f32, f32), area: Rect, above: bool) -> 
         x = right - width;
     }
     Rect::new(x.max(area.x), y, width, height)
+}
+
+/// The documentation box of `size` touching `menu`: right of it, else
+/// left, else none; tops aligned, bottoms when the menu is `above`.
+fn beside(menu: Rect, (width, height): (f32, f32), area: Rect, above: bool) -> Option<Rect> {
+    let x = if menu.x + menu.width + width <= area.x + area.width {
+        menu.x + menu.width
+    } else if menu.x - width >= area.x {
+        menu.x - width
+    } else {
+        return None;
+    };
+    let y = if above {
+        menu.y + menu.height - height
+    } else {
+        menu.y
+    };
+    Some(Rect::new(x, y, width, height))
+}
+
+/// The rounded corners of the completion menu and of its documentation
+/// box touching it on the left or right: the outer ones, and of the
+/// touching ones those the other box does not cover.
+fn join_corners(menu: Rect, doc: Rect) -> (Corners, Corners) {
+    const SLACK: f32 = 0.5;
+    let exposed = |edge: f32, past: f32| edge > past + SLACK;
+    let (menu_bottom, doc_bottom) = (menu.y + menu.height, doc.y + doc.height);
+    let menu_top = exposed(doc.y, menu.y);
+    let menu_low = exposed(menu_bottom, doc_bottom);
+    let doc_top = exposed(menu.y, doc.y);
+    let doc_low = exposed(doc_bottom, menu_bottom);
+    if doc.x + SLACK >= menu.x + menu.width {
+        (
+            Corners {
+                top_right: menu_top,
+                bottom_right: menu_low,
+                ..Corners::ALL
+            },
+            Corners {
+                top_left: doc_top,
+                bottom_left: doc_low,
+                ..Corners::ALL
+            },
+        )
+    } else {
+        (
+            Corners {
+                top_left: menu_top,
+                bottom_left: menu_low,
+                ..Corners::ALL
+            },
+            Corners {
+                top_right: doc_top,
+                bottom_right: doc_low,
+                ..Corners::ALL
+            },
+        )
+    }
 }
 
 fn cells(text: &str) -> usize {
@@ -414,15 +475,23 @@ impl Component for Popup {
             menu,
             cursor,
         } = frame.places;
-        let mut draw = |part: &Part, at: Rect, selected: Option<usize>, layer: &mut Layer| {
-            push_clipped(&mut layer.under, at, frame.theme.border, area);
-            let inner = Rect::new(
-                at.x + BORDER,
-                at.y + BORDER,
-                at.width - 2.0 * BORDER,
-                at.height - 2.0 * BORDER,
-            );
-            push_clipped(&mut layer.under, inner, frame.theme.popup_background, area);
+        let mut draw = |part: &Part,
+                        at: Rect,
+                        corners: Corners,
+                        selected: Option<usize>,
+                        layer: &mut Layer| {
+            if let Some(shown) = clipped(at, area) {
+                RoundedBox::new(at, CORNER, corners).push(
+                    &mut layer.under,
+                    shown,
+                    frame.theme.border,
+                );
+            }
+            let inner = inset(at, BORDER);
+            let inner_box = RoundedBox::new(inner, CORNER - BORDER, corners);
+            if let Some(shown) = clipped(inner, area) {
+                inner_box.push(&mut layer.under, shown, frame.theme.popup_background);
+            }
             let text = Rect::new(
                 inner.x + PADDING,
                 inner.y + PADDING,
@@ -437,9 +506,11 @@ impl Component for Popup {
                     inner.width,
                     frame.line_height,
                 );
-                push_clipped(&mut layer.under, row, frame.theme.selection, inner);
+                if let Some(row) = clipped(row, area) {
+                    inner_box.push(&mut layer.under, row, frame.theme.selection);
+                }
             }
-            let clip = crate::component::clipped(text, area).unwrap_or_default();
+            let clip = clipped(text, area).unwrap_or_default();
             debug_assert!(part.lines.start >= ours.start && part.lines.end <= ours.end);
             layer.text.push(TextRun {
                 lines: part.lines.clone(),
@@ -453,7 +524,8 @@ impl Component for Popup {
             && !parts.hover.lines.is_empty()
         {
             let size = box_size(parts.hover.cells, parts.hover.lines.len(), frame);
-            draw(&parts.hover, place(anchor, size, area, false), None, layer);
+            let at = place(anchor, size, area, false);
+            draw(&parts.hover, at, Corners::ALL, None, layer);
         }
         let mut menu_above = false;
         if let Some(anchor) = menu
@@ -464,38 +536,22 @@ impl Component for Popup {
             let at = place(anchor, size, area, false);
             menu_above = at.y < anchor.y;
             let selected = open.selected().checked_sub(open.scroll());
-            draw(&parts.menu, at, selected, layer);
-            if !parts.doc.lines.is_empty() {
-                let (width, height) = box_size(parts.doc.cells, parts.doc.lines.len(), frame);
-                let right = area.x + area.width;
-                let x = if at.x + at.width + width <= right {
-                    Some(at.x + at.width)
-                } else if at.x - width >= area.x {
-                    Some(at.x - width)
-                } else {
-                    None
-                };
-                if let Some(x) = x {
-                    let y = if menu_above {
-                        at.y + at.height - height
-                    } else {
-                        at.y
-                    };
-                    draw(&parts.doc, Rect::new(x, y, width, height), None, layer);
-                }
+            let doc = (!parts.doc.lines.is_empty())
+                .then(|| box_size(parts.doc.cells, parts.doc.lines.len(), frame))
+                .and_then(|size| beside(at, size, area, menu_above));
+            let (menu_corners, doc_corners) =
+                doc.map_or((Corners::ALL, Corners::ALL), |doc| join_corners(at, doc));
+            draw(&parts.menu, at, menu_corners, selected, layer);
+            if let Some(doc) = doc {
+                draw(&parts.doc, doc, doc_corners, None, layer);
             }
         }
         if let Some(anchor) = cursor
             && !parts.signature.lines.is_empty()
         {
             let size = box_size(parts.signature.cells, parts.signature.lines.len(), frame);
-            let above = !menu_above;
-            draw(
-                &parts.signature,
-                place(anchor, size, area, above),
-                None,
-                layer,
-            );
+            let at = place(anchor, size, area, !menu_above);
+            draw(&parts.signature, at, Corners::ALL, None, layer);
         }
     }
 
@@ -552,6 +608,92 @@ mod tests {
         assert_eq!(
             place(right, (300.0, 30.0), area, false),
             Rect::new(0.0, 40.0, 300.0, 30.0)
+        );
+    }
+
+    fn corners([top_left, top_right, bottom_left, bottom_right]: [bool; 4]) -> Corners {
+        Corners {
+            top_left,
+            top_right,
+            bottom_left,
+            bottom_right,
+        }
+    }
+
+    #[test]
+    fn documentation_right_of_a_menu_below_squares_the_covered_join_corners() {
+        let menu = Rect::new(10.0, 20.0, 100.0, 80.0);
+        let doc = Rect::new(110.0, 20.0, 60.0, 40.0);
+        assert_eq!(
+            join_corners(menu, doc),
+            (
+                corners([true, false, true, true]),
+                corners([false, true, false, true])
+            )
+        );
+        let tall = Rect::new(110.0, 20.0, 60.0, 120.0);
+        assert_eq!(
+            join_corners(menu, tall),
+            (
+                corners([true, false, true, false]),
+                corners([false, true, true, true])
+            )
+        );
+        let even = Rect::new(110.0, 20.0, 60.0, 80.0);
+        assert_eq!(join_corners(menu, even), (Corners::LEFT, Corners::RIGHT));
+    }
+
+    #[test]
+    fn documentation_left_of_a_menu_mirrors_the_join() {
+        let menu = Rect::new(100.0, 20.0, 100.0, 80.0);
+        let doc = Rect::new(40.0, 20.0, 60.0, 40.0);
+        assert_eq!(
+            join_corners(menu, doc),
+            (
+                corners([false, true, true, true]),
+                corners([true, false, true, false])
+            )
+        );
+        let tall = Rect::new(40.0, 20.0, 60.0, 120.0);
+        assert_eq!(
+            join_corners(menu, tall),
+            (
+                corners([false, true, false, true]),
+                corners([true, false, true, true])
+            )
+        );
+    }
+
+    #[test]
+    fn a_menu_above_aligns_bottoms_so_the_top_join_corners_decide() {
+        let menu = Rect::new(10.0, 100.0, 100.0, 80.0);
+        let doc = Rect::new(110.0, 140.0, 60.0, 40.0);
+        assert_eq!(
+            join_corners(menu, doc),
+            (
+                corners([true, true, true, false]),
+                corners([false, true, false, true])
+            )
+        );
+        let tall = Rect::new(110.0, 60.0, 60.0, 120.0);
+        assert_eq!(
+            join_corners(menu, tall),
+            (
+                corners([true, false, true, false]),
+                corners([true, true, false, true])
+            )
+        );
+        let left = Rect::new(-50.0, 140.0, 60.0, 40.0);
+        assert_eq!(
+            join_corners(menu, left),
+            (
+                corners([true, true, false, true]),
+                corners([true, false, true, false])
+            )
+        );
+        assert_eq!(
+            join_corners(menu, Rect::new(110.0, 100.0, 60.0, 80.0)).0,
+            Corners::LEFT
         );
     }
 

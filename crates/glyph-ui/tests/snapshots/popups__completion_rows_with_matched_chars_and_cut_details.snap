@@ -4,9 +4,25 @@ expression: case.layer(LAYER)
 ---
 background #1e1f22ff
 layer 0
-  under 2.80 44.00 497.20 70.00 #43454aff
-  under 3.80 45.00 495.20 68.00 #2b2d30ff
-  under 3.80 49.00 495.20 20.00 #214283ff
+  under 10.80 44.00 481.20 70.00 #43454aff
+  under 2.80 52.00 8.00 54.00 #43454aff
+  under 492.00 52.00 8.00 54.00 #43454aff
+  under 2.80 44.00 8.00 8.00 #43454aff corner tl square 2.80 44.00 8.00 8.00 outside #00000000
+  under 492.00 44.00 8.00 8.00 #43454aff corner tr square 492.00 44.00 8.00 8.00 outside #00000000
+  under 2.80 106.00 8.00 8.00 #43454aff corner bl square 2.80 106.00 8.00 8.00 outside #00000000
+  under 492.00 106.00 8.00 8.00 #43454aff corner br square 492.00 106.00 8.00 8.00 outside #00000000
+  under 10.80 45.00 481.20 68.00 #2b2d30ff
+  under 3.80 52.00 7.00 54.00 #2b2d30ff
+  under 492.00 52.00 7.00 54.00 #2b2d30ff
+  under 3.80 45.00 7.00 7.00 #2b2d30ff corner tl square 3.80 45.00 7.00 7.00 outside #00000000
+  under 492.00 45.00 7.00 7.00 #2b2d30ff corner tr square 492.00 45.00 7.00 7.00 outside #00000000
+  under 3.80 106.00 7.00 7.00 #2b2d30ff corner bl square 3.80 106.00 7.00 7.00 outside #00000000
+  under 492.00 106.00 7.00 7.00 #2b2d30ff corner br square 492.00 106.00 7.00 7.00 outside #00000000
+  under 10.80 49.00 481.20 20.00 #214283ff
+  under 3.80 52.00 7.00 17.00 #214283ff
+  under 492.00 52.00 7.00 17.00 #214283ff
+  under 3.80 49.00 7.00 3.00 #214283ff corner tl square 3.80 45.00 7.00 7.00 outside #00000000
+  under 492.00 49.00 7.00 3.00 #214283ff corner tr square 492.00 45.00 7.00 7.00 outside #00000000
   text 10..13 at 7.80 49.00 clip 7.80 49.00 487.20 60.00 #bcbec4ff
     0 "fn item_old"
       0..2 #6f737aff

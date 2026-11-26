@@ -238,3 +238,4 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [202](plans/changes/202-drawn-tree-guides.md) | Picker tree guides and inline diagnostic connectors drawn as thin lines with rounded corners instead of box-drawing characters | done | 0.11.49 (untagged) |
 | [203](plans/changes/203-laravel-experiment.md) | Experiment `laravel`: Laravel's language server as a second PHP server in projects with `artisan`, PHP run in the project's compose service, a routes picker | done | 0.11.51 (untagged) |
 | [204](plans/changes/204-rust-analyzer-test-target-dir.md) | The rust-analyzer tests check their crate in their own target dir, not the workspace's, and wait as long after a save as at the start | done | 0.11.50 (untagged) |
+| [205](plans/changes/205-rounded-popups.md) | Rounded corners on popups (hover, completion menu and its documentation, signature help), the menu and its documentation joined as one box | done | 0.11.52 (untagged) |

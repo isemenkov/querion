@@ -4,11 +4,39 @@ expression: case.layer(LAYER)
 ---
 background #1e1f22ff
 layer 0
-  under 116.20 104.00 77.20 50.00 #43454aff
-  under 117.20 105.00 75.20 48.00 #2b2d30ff
-  under 117.20 109.00 75.20 20.00 #214283ff
-  under 116.20 54.00 161.20 30.00 #43454aff
-  under 117.20 55.00 159.20 28.00 #2b2d30ff
+  under 124.20 104.00 61.20 50.00 #43454aff
+  under 116.20 112.00 8.00 34.00 #43454aff
+  under 185.40 112.00 8.00 34.00 #43454aff
+  under 116.20 104.00 8.00 8.00 #43454aff corner tl square 116.20 104.00 8.00 8.00 outside #00000000
+  under 185.40 104.00 8.00 8.00 #43454aff corner tr square 185.40 104.00 8.00 8.00 outside #00000000
+  under 116.20 146.00 8.00 8.00 #43454aff corner bl square 116.20 146.00 8.00 8.00 outside #00000000
+  under 185.40 146.00 8.00 8.00 #43454aff corner br square 185.40 146.00 8.00 8.00 outside #00000000
+  under 124.20 105.00 61.20 48.00 #2b2d30ff
+  under 117.20 112.00 7.00 34.00 #2b2d30ff
+  under 185.40 112.00 7.00 34.00 #2b2d30ff
+  under 117.20 105.00 7.00 7.00 #2b2d30ff corner tl square 117.20 105.00 7.00 7.00 outside #00000000
+  under 185.40 105.00 7.00 7.00 #2b2d30ff corner tr square 185.40 105.00 7.00 7.00 outside #00000000
+  under 117.20 146.00 7.00 7.00 #2b2d30ff corner bl square 117.20 146.00 7.00 7.00 outside #00000000
+  under 185.40 146.00 7.00 7.00 #2b2d30ff corner br square 185.40 146.00 7.00 7.00 outside #00000000
+  under 124.20 109.00 61.20 20.00 #214283ff
+  under 117.20 112.00 7.00 17.00 #214283ff
+  under 185.40 112.00 7.00 17.00 #214283ff
+  under 117.20 109.00 7.00 3.00 #214283ff corner tl square 117.20 105.00 7.00 7.00 outside #00000000
+  under 185.40 109.00 7.00 3.00 #214283ff corner tr square 185.40 105.00 7.00 7.00 outside #00000000
+  under 124.20 54.00 145.20 30.00 #43454aff
+  under 116.20 62.00 8.00 14.00 #43454aff
+  under 269.40 62.00 8.00 14.00 #43454aff
+  under 116.20 54.00 8.00 8.00 #43454aff corner tl square 116.20 54.00 8.00 8.00 outside #00000000
+  under 269.40 54.00 8.00 8.00 #43454aff corner tr square 269.40 54.00 8.00 8.00 outside #00000000
+  under 116.20 76.00 8.00 8.00 #43454aff corner bl square 116.20 76.00 8.00 8.00 outside #00000000
+  under 269.40 76.00 8.00 8.00 #43454aff corner br square 269.40 76.00 8.00 8.00 outside #00000000
+  under 124.20 55.00 145.20 28.00 #2b2d30ff
+  under 117.20 62.00 7.00 14.00 #2b2d30ff
+  under 269.40 62.00 7.00 14.00 #2b2d30ff
+  under 117.20 55.00 7.00 7.00 #2b2d30ff corner tl square 117.20 55.00 7.00 7.00 outside #00000000
+  under 269.40 55.00 7.00 7.00 #2b2d30ff corner tr square 269.40 55.00 7.00 7.00 outside #00000000
+  under 117.20 76.00 7.00 7.00 #2b2d30ff corner bl square 117.20 76.00 7.00 7.00 outside #00000000
+  under 269.40 76.00 7.00 7.00 #2b2d30ff corner br square 269.40 76.00 7.00 7.00 outside #00000000
   text 16..18 at 121.20 109.00 clip 121.20 109.00 67.20 40.00 #bcbec4ff
     0 "va alpha"
       0..2 #6f737aff

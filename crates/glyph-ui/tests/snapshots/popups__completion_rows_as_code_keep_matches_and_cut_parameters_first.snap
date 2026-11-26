@@ -4,9 +4,25 @@ expression: layer
 ---
 background #1e1f22ff
 layer 0
-  under 99.40 44.00 514.00 110.00 #43454aff
-  under 100.40 45.00 512.00 108.00 #2b2d30ff
-  under 100.40 49.00 512.00 20.00 #214283ff
+  under 107.40 44.00 498.00 110.00 #43454aff
+  under 99.40 52.00 8.00 94.00 #43454aff
+  under 605.40 52.00 8.00 94.00 #43454aff
+  under 99.40 44.00 8.00 8.00 #43454aff corner tl square 99.40 44.00 8.00 8.00 outside #00000000
+  under 605.40 44.00 8.00 8.00 #43454aff corner tr square 605.40 44.00 8.00 8.00 outside #00000000
+  under 99.40 146.00 8.00 8.00 #43454aff corner bl square 99.40 146.00 8.00 8.00 outside #00000000
+  under 605.40 146.00 8.00 8.00 #43454aff corner br square 605.40 146.00 8.00 8.00 outside #00000000
+  under 107.40 45.00 498.00 108.00 #2b2d30ff
+  under 100.40 52.00 7.00 94.00 #2b2d30ff
+  under 605.40 52.00 7.00 94.00 #2b2d30ff
+  under 100.40 45.00 7.00 7.00 #2b2d30ff corner tl square 100.40 45.00 7.00 7.00 outside #00000000
+  under 605.40 45.00 7.00 7.00 #2b2d30ff corner tr square 605.40 45.00 7.00 7.00 outside #00000000
+  under 100.40 146.00 7.00 7.00 #2b2d30ff corner bl square 100.40 146.00 7.00 7.00 outside #00000000
+  under 605.40 146.00 7.00 7.00 #2b2d30ff corner br square 605.40 146.00 7.00 7.00 outside #00000000
+  under 107.40 49.00 498.00 20.00 #214283ff
+  under 100.40 52.00 7.00 17.00 #214283ff
+  under 605.40 52.00 7.00 17.00 #214283ff
+  under 100.40 49.00 7.00 3.00 #214283ff corner tl square 100.40 45.00 7.00 7.00 outside #00000000
+  under 605.40 49.00 7.00 3.00 #214283ff corner tr square 605.40 45.00 7.00 7.00 outside #00000000
   text 10..15 at 104.40 49.00 clip 104.40 49.00 504.00 100.00 #bcbec4ff
     0 "kw if"
       0..2 #6f737aff
