@@ -5,9 +5,9 @@ use glyph_config::{Key, KeyCode, KeymapFile, Languages, keymap};
 use glyph_core::position::{Encoding, LineCol};
 use glyph_core::{ChangeSet, Edit, Rope, Selection, Transaction};
 use glyph_editor::{
-    ActionRow, Diagnostic, DocumentId, Editor, FORMAT_SAVE_WAIT, FileEdit, FileText, FormatSource,
-    GotoKind, KeyPress, Keymap, Location, LspEdit, Mode, PickerKind, Place, Prepared, PromptKind,
-    Request, ServerFeatures, Severity, Where, WorkspaceEdit,
+    ActionRow, Cell, CellStyle, Diagnostic, DocumentId, Editor, FORMAT_SAVE_WAIT, FileEdit,
+    FileText, FormatSource, GotoKind, KeyPress, Keymap, Location, LspEdit, Mode, PickerKind, Place,
+    Prepared, PromptKind, Request, ServerFeatures, Severity, Where, WorkspaceEdit,
 };
 
 fn features() -> ServerFeatures {
@@ -1311,4 +1311,44 @@ fn resumed_locations_are_kept_and_code_actions_are_not_resumed() {
     keys(&mut editor, "esc space .");
     assert!(editor.picker().is_none());
     assert_eq!(message(&editor), Some("nothing to resume"));
+}
+
+#[test]
+fn places_from_the_binary_open_as_locations_with_their_cells() {
+    let (mut editor, doc) = served(TEXT, 0);
+    let place = |path: &str, line: usize| Location {
+        path: PathBuf::from(path),
+        document: None,
+        range: None,
+        line,
+        column: 0,
+        text: None,
+    };
+    let cells = |method: &str, uri: &str| {
+        vec![
+            Cell::new(method, CellStyle::Dim, true),
+            Cell::new(uri, CellStyle::Normal, true),
+        ]
+    };
+    editor.open_locations(
+        "routes",
+        vec![
+            (cells("GET", "/"), place("/w/z.rs", 3)),
+            (cells("POST", "/checkout"), place(A, 1)),
+        ],
+    );
+    let picker = editor.picker().unwrap_or_else(|| panic!("no picker"));
+    assert!(matches!(
+        picker.kind(),
+        PickerKind::Locations { title: "routes" }
+    ));
+    assert_eq!(picker_labels(&editor), ["GET  /", "POST  /checkout"]);
+    let target = editor
+        .picker()
+        .and_then(|picker| picker.row(1))
+        .map(|(item, _)| item.target.clone());
+    let Some(glyph_editor::Target::Spot(spot)) = target else {
+        panic!("{target:?}");
+    };
+    assert_eq!(spot.at(), &Where::Open(doc));
 }

@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use glyph_config::{Breadcrumbs, Color, Colors, Config, LineNumbers, PanelDock, TabBar, Threshold};
+use glyph_config::{
+    Breadcrumbs, Color, Colors, Config, Languages, LineNumbers, PanelDock, TabBar, Threshold,
+};
 use glyph_editor::{
     CompletionSettings, DockSide, DocumentId, Editor, EditorError, ExplorerMode, Focus,
     InlineDiagnostics, Keymap, Measure, Mode, OperationOutcome, PanelSettings, PasteError,
@@ -56,6 +58,7 @@ use crate::git_reword::{RewordDone, RewordJobs};
 use crate::git_status::{StatusDone, StatusJobs};
 use crate::git_sync::{SyncDone, SyncJobs};
 use crate::grep::{GrepJob, Grepped};
+use crate::laravel::{self, Laravel};
 use crate::link;
 use crate::list_dir::{self, DirListed, ListDir};
 use crate::logo::{self, Logo};
@@ -149,6 +152,9 @@ pub(crate) fn run(
         None => Backend::Local,
     };
     let host = backend.remote().map(|remote| remote.host().to_owned());
+    let laravel = Laravel::new(groups.clone());
+    let mut lsp = Lsp::new(groups.clone());
+    laravel.configure(&mut lsp, &config.experimental);
     let mut app = App {
         started,
         forced,
@@ -198,7 +204,8 @@ pub(crate) fn run(
         git_reword,
         git_sync,
         database: Database::new(groups.clone()),
-        lsp: Lsp::new(groups),
+        lsp,
+        laravel,
         saver: Saver::new(session),
         quit_write: None,
         activation,
@@ -272,6 +279,9 @@ pub(crate) struct ConfigFiles {
     pub(crate) dir: Option<PathBuf>,
     pub(crate) env_level: Option<LevelFilter>,
     pub(crate) settings: Settings,
+    /// The languages as the files give them, before experiments add to
+    /// them.
+    pub(crate) languages: Languages,
 }
 
 /// Where the log goes, the recovery session and the session files, all
@@ -976,6 +986,7 @@ struct App {
     listings: Listings,
     parses: Parses,
     lsp: Lsp,
+    laravel: Laravel,
     database: Database,
     git: Git,
     git_log: GitLogJobs,
@@ -1063,6 +1074,9 @@ struct Saves {
 #[derive(Debug)]
 struct ConfigState {
     settings: Settings,
+    /// The languages as the files give them, which a reload reads over;
+    /// the editor has them with what experiments add.
+    languages: Languages,
     dir: Option<PathBuf>,
     env_level: Option<LevelFilter>,
     reloads: Reloads,
@@ -1076,6 +1090,7 @@ impl ConfigState {
     fn new(files: ConfigFiles) -> Self {
         Self {
             settings: files.settings,
+            languages: files.languages,
             dir: files.dir,
             env_level: files.env_level,
             reloads: Reloads::default(),
@@ -1818,7 +1833,7 @@ impl App {
             self.config.theme_seq += 1;
             let dir = self.config.dir.clone();
             let previous = self.config.settings.clone();
-            let languages = self.editor.languages().clone();
+            let languages = self.config.languages.clone();
             let databases = self.editor.databases().clone();
             let started = self.workers.blocking(
                 move || {
@@ -1871,7 +1886,7 @@ impl App {
             &loaded,
             &self.config.settings,
             self.editor.keymap(),
-            self.editor.languages(),
+            &self.config.languages,
             self.editor.databases(),
         );
         let ConfigLoaded {
@@ -1884,20 +1899,25 @@ impl App {
             ..
         } = loaded;
         let theme = settings.config.theme.clone();
+        let experiments = settings.config.experimental.clone();
         self.apply_config(settings);
         if changes.keymap {
             self.editor.set_keymap(keymap);
         }
+        let effective = laravel::languages(&languages, &experiments);
+        self.config.languages = languages;
+        self.laravel.configure(&mut self.lsp, &experiments);
         let mut restarted = Vec::new();
         let snippets = self.editor.experiment(glyph_editor::snippet::EXPERIMENT);
-        if changes.languages || snippets != self.lsp.snippets() {
+        let languages_changed = effective != *self.editor.languages();
+        if languages_changed || snippets != self.lsp.snippets() {
             self.lsp.set_snippets(snippets);
             restarted = self
                 .lsp
-                .reconfigure(&mut self.editor, &self.workers, &languages);
+                .reconfigure(&mut self.editor, &self.workers, &effective);
         }
-        if changes.languages {
-            self.editor.set_languages(languages);
+        if languages_changed {
+            self.editor.set_languages(effective);
         }
         self.editor.set_databases(databases);
         self.editor.set_theme_names(theme_names);
@@ -3016,6 +3036,10 @@ impl App {
                 Request::OpenUrl { url } => self.open_link(url),
                 Request::ScanRecovery => self.scan_recovery(true),
                 Request::ReloadConfig => self.reload_config(true),
+                Request::Run { command, document } => {
+                    self.laravel
+                        .run(&mut self.lsp, &mut self.editor, command, document);
+                }
                 Request::SetTheme { name } => self.switch_theme(name),
                 Request::Recover { restore } => self.recover(restore),
                 Request::ResolveFileOps { op, ops } => self.resolve_file_ops(op, ops),

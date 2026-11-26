@@ -24,6 +24,7 @@ mod git_sync;
 mod grep;
 mod instance;
 mod keys;
+mod laravel;
 mod link;
 mod list_dir;
 mod log_file;
@@ -111,9 +112,15 @@ fn main() {
         groups.clone(),
     );
     let mut editor = Editor::with_builtin_commands();
+    if let Err(err) = laravel::register(&mut editor) {
+        warn!("{err}");
+    }
     let loaded = load_config(&paths, &mut editor, env_level);
     debug!("keymap has {} bindings", loaded.keymap.len());
-    editor.set_languages(loaded.languages);
+    editor.set_languages(laravel::languages(
+        &loaded.languages,
+        &loaded.settings.config.experimental,
+    ));
     editor.set_databases(loaded.databases);
     editor.set_theme_names(loaded.theme_names);
     editor.set_theme_name(loaded.settings.config.theme.clone());
@@ -133,6 +140,7 @@ fn main() {
         dir: paths.as_ref().ok().map(|paths| paths.config.clone()),
         env_level,
         settings: loaded.settings,
+        languages: loaded.languages,
     };
     let run = app::run(
         started,

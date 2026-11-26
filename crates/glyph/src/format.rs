@@ -1,6 +1,6 @@
 //! Running a language's external formatter: the text on stdin, the
 //! formatted text on stdout, in its own process group so a hung one and
-//! its children can be killed.
+//! its children can be killed; other short commands run the same way.
 
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
@@ -24,9 +24,7 @@ const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 ///
 /// # Errors
 ///
-/// The message to show: the command missing or failing with its first
-/// stderr line, output that is not UTF-8 or too long, or no answer in
-/// `timeout`.
+/// As `output`.
 pub(crate) fn external(
     command: &str,
     args: &[String],
@@ -35,11 +33,35 @@ pub(crate) fn external(
     groups: &Groups,
     timeout: Duration,
 ) -> Result<ChangeSet, String> {
+    let formatted = output(command, args, dir, Some(text), groups, timeout)?;
+    Ok(diff::diff(&text.to_string(), &formatted))
+}
+
+/// What `command` writes to stdout, run in `dir` in its own process
+/// group with `input` on stdin, or none.
+///
+/// # Errors
+///
+/// The message to show: the command missing or failing with its first
+/// stderr line, output that is not UTF-8 or too long, or no answer in
+/// `timeout`.
+pub(crate) fn output(
+    command: &str,
+    args: &[String],
+    dir: &Path,
+    input: Option<&Rope>,
+    groups: &Groups,
+    timeout: Duration,
+) -> Result<String, String> {
     let mut child = Command::new(command)
         .args(args)
         .current_dir(dir)
         .process_group(0)
-        .stdin(Stdio::piped())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -49,19 +71,20 @@ pub(crate) fn external(
         })?;
     let pid = i32::try_from(child.id()).unwrap_or(i32::MAX);
     groups.add(pid);
-    let (Some(mut stdin), Some(stdout), Some(stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
+    let stdin = child.stdin.take();
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         kill(pid);
         groups.remove(pid);
         child.wait().ok();
         return Err(format!("{command} failed to start: no pipes"));
     };
-    let input = text.clone();
+    let input = input.cloned();
     let writer = thread::spawn(move || {
-        for chunk in input.chunks() {
-            if stdin.write_all(chunk.as_bytes()).is_err() {
-                break;
+        if let (Some(mut stdin), Some(input)) = (stdin, input) {
+            for chunk in input.chunks() {
+                if stdin.write_all(chunk.as_bytes()).is_err() {
+                    break;
+                }
             }
         }
     });
@@ -102,8 +125,7 @@ pub(crate) fn external(
     if output.len() > MAX_OUTPUT {
         return Err(unreadable());
     }
-    let formatted = String::from_utf8(output).map_err(|_| unreadable())?;
-    Ok(diff::diff(&text.to_string(), &formatted))
+    String::from_utf8(output).map_err(|_| unreadable())
 }
 
 fn kill(pid: i32) {
@@ -209,5 +231,15 @@ mod tests {
             assert!(Instant::now() < deadline, "child {pid} still runs");
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn output_runs_without_input_in_the_dir() {
+        let dir = std::env::temp_dir();
+        let groups = Groups::default();
+        let args = ["-c".to_owned(), "pwd; test -t 0 || cat".to_owned()];
+        let printed = output("sh", &args, &dir, None, &groups, FORMAT_TIMEOUT);
+        assert_eq!(printed, Ok(format!("{}\n", dir.display())));
+        assert_eq!(groups.pids(), Vec::<i32>::new());
     }
 }

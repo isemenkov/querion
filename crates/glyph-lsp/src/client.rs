@@ -320,6 +320,8 @@ pub enum Event {
         id: RequestId,
         result: Result<Option<RawJson>, String>,
     },
+    /// The answer to `request`, as the server wrote it.
+    Answered { id: RequestId, result: RawJson },
     /// `workspace/applyEdit`; answer it with `answer_apply_edit`.
     ApplyEdit { id: Id, edit: WorkspaceEdit },
     /// The server answered a request with an error. One the client
@@ -405,6 +407,7 @@ enum Pending {
     WorkspaceSymbols,
     WillRename,
     Tsserver,
+    Raw,
 }
 
 impl Pending {
@@ -727,6 +730,16 @@ impl Client {
             ))),
         };
         Some(self.request(Pending::Tsserver, "workspace/executeCommand", &params))
+    }
+
+    /// A request the client knows nothing of, such as a server's own
+    /// method, answered as `Event::Answered` or `Event::RequestFailed`;
+    /// `None` before the handshake.
+    pub fn request_raw(&mut self, method: &str, params: &Value) -> Option<RequestId> {
+        if !self.is_ready() {
+            return None;
+        }
+        Some(self.request(Pending::Raw, method, params))
     }
 
     /// Volar's `tsserver/response` for its request `id`.
@@ -1633,6 +1646,10 @@ fn edit_answer(kind: Pending, id: RequestId, raw: &str) -> Option<Event> {
             Err(err) => failed(&err),
         },
         Pending::Execute => Event::Executed { id },
+        Pending::Raw => Event::Answered {
+            id,
+            result: RawJson(raw.to_owned()),
+        },
         Pending::WillRename => match serde_json::from_str::<Option<WorkspaceEdit>>(raw) {
             Ok(edit) => Event::WillRename { id, edit },
             Err(err) => failed(&err),

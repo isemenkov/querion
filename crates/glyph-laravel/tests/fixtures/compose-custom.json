@@ -1,0 +1,25 @@
+{
+  "name": "shop",
+  "services": {
+    "shop-app": {
+      "build": {"context": "/home/me/work/shop", "dockerfile": "docker/Dockerfile"},
+      "volumes": [
+        {"type": "bind", "source": "/home/me/work/shop", "target": "/var/www/html", "bind": {}},
+        {"type": "bind", "source": "/home/me/work/shop/docker/php.ini", "target": "/etc/php/8.3/cli/conf.d/99-custom.ini", "bind": {}}
+      ]
+    },
+    "shop-database": {
+      "image": "mysql:8.4",
+      "volumes": [
+        {"type": "volume", "source": "/home/me/work/shop", "target": "/var/lib/mysql", "volume": {}}
+      ]
+    },
+    "shop-node": {
+      "image": "node:22",
+      "working_dir": "/app",
+      "volumes": [
+        {"type": "bind", "source": "/home/me/work/shop/frontend", "target": "/app", "bind": {}}
+      ]
+    }
+  }
+}

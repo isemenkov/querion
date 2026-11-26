@@ -470,6 +470,12 @@ pub enum Request {
     RestartLanguageServer {
         document: DocumentId,
     },
+    /// The command `command`, which the binary registered, ran with
+    /// `document` in the focused view; the binary carries it out.
+    Run {
+        command: &'static str,
+        document: DocumentId,
+    },
     /// Hover at `position`, in code units of the synced encoding, in
     /// `text`, the document's text at `version`; the answer goes to
     /// `Editor::hover_result` with `seq`. A newer request of the same

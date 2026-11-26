@@ -129,6 +129,7 @@ fn route(request: &Request) -> Route {
         | Request::DidSave { .. }
         | Request::DidClose { .. }
         | Request::RestartLanguageServer { .. }
+        | Request::Run { .. }
         | Request::Hover { .. }
         | Request::Completion { .. }
         | Request::Resolve { .. }

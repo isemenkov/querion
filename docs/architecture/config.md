@@ -154,6 +154,7 @@ pickers (`symbols`) in change
 
 | Experiment | What it turns on | What decides keeping it | Change |
 |---|---|---|---|
+| `laravel` | Laravel projects: routes, views, config, env, translations and Inertia pages from Laravel's language server, a routes picker. | A month of daily use on the maintainer's Laravel projects: completion and go to definition of route names, config keys and Inertia pages work in the Docker projects, Intelephense's answers are not crowded out, and no stuck or crashing server | [203](../plans/changes/203-laravel-experiment.md) |
 | `snippets` | Snippets from language servers: placeholders to fill, tab and shift-tab to move between them. | Daily use with rust-analyzer and one more server: argument placeholders save more typing than `tab` taken by the session costs; no stuck sessions or lost text | [134](../plans/changes/134-snippet-tabstops.md) |
 
 - `EXPERIMENTS: &[Experiment]` in `glyph-config` lists the known
@@ -599,6 +600,14 @@ provideFormatter = false
   sequence`). The built-in `vls` has `roots = ["vetur.config.js",
   "vue.config.js", "jsconfig.json", "tsconfig.json"]`, since Vetur
   reads `jsconfig.json` / `tsconfig.json` only at its root.
+- Since change [203](../plans/changes/203-laravel-experiment.md)
+  `roots-required = true` makes the markers a requirement: the entry
+  runs only where one of its `roots`, or the language's when it names
+  none, is found, and not at all elsewhere. Default `false`; not a
+  boolean is an error at its line
+  (`language.language-server.roots-required: invalid type: …, expected
+  a boolean`). Meant for a tool server tied to a project kind, such as
+  `laravel-lsp` with `roots = ["artisan"]`.
 - Since change [040](../plans/changes/040-auto-pairs.md):
   `auto-pairs = false` turns pairing off for the language, a table of
   opening to closing character (`auto-pairs = { "(" = ")", "<" = ">" }`)

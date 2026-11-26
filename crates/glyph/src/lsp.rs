@@ -328,6 +328,13 @@ enum Command {
         id: RawJson,
         body: Option<RawJson>,
     },
+    /// A request of the server's own, answered as `Answer::Raw`.
+    Raw {
+        document: DocumentId,
+        seq: u64,
+        method: String,
+        params: serde_json::Value,
+    },
     Shutdown,
 }
 
@@ -429,6 +436,11 @@ pub(crate) enum Answer {
         id: RawJson,
         result: Result<Option<RawJson>, Why>,
     },
+    /// The answer to a request of the server's own, as it wrote it.
+    Raw {
+        seq: u64,
+        result: Result<RawJson, Fault>,
+    },
 }
 
 impl Answer {
@@ -494,6 +506,10 @@ impl Answer {
                 seq,
                 result: Err(fault),
             },
+            Kind::Raw => Self::Raw {
+                seq,
+                result: Err(fault),
+            },
         }
     }
 
@@ -519,6 +535,7 @@ impl Answer {
             Command::ChooseAction { document, seq, .. } => (Kind::ResolveAction, document, seq),
             Command::Execute { document, .. } => (Kind::Execute, document, 0),
             Command::Format { document, seq, .. } => (Kind::Format, document, seq),
+            Command::Raw { document, seq, .. } => (Kind::Raw, document, seq),
             Command::WillRename { op, .. } => {
                 return Some(Self::WillRenamed {
                     op,
@@ -564,6 +581,7 @@ impl Answer {
             Self::Chosen { result, .. } => result.as_mut().err(),
             Self::Executed { result } => result.as_mut().err(),
             Self::Formatted { result, .. } => result.as_mut().err(),
+            Self::Raw { result, .. } => result.as_mut().err(),
             Self::Tsserver { .. } => None,
         }
     }
@@ -636,6 +654,7 @@ pub(crate) enum LspDone {
         /// name.
         packages: BTreeMap<String, Option<Version>>,
         server_roots: ServerRoots,
+        options: ServerOptions,
     },
     Event {
         key: ServerKey,
@@ -729,21 +748,78 @@ struct Doc {
     /// conditions name.
     packages: BTreeMap<String, Option<Version>>,
     server_roots: ServerRoots,
+    options: ServerOptions,
     /// Its servers in priority order.
     servers: Vec<Attached>,
     /// The encoding the editor gives its changes in, while synced.
     encoding: Option<Encoding>,
 }
 
-/// The project root found for each marker list a server entry names.
-pub(crate) type ServerRoots = BTreeMap<Vec<String>, PathBuf>;
+/// The project root found for each marker list a server entry names,
+/// `None` where no directory has one of them.
+pub(crate) type ServerRoots = BTreeMap<Vec<String>, Option<PathBuf>>;
 
-/// A document's project root, its package versions and its servers'
-/// roots, as found on a worker.
+/// The initialization options `RootOptions` gave each server command in
+/// a root, `None` where it gave none.
+pub(crate) type ServerOptions =
+    BTreeMap<(String, PathBuf), Option<serde_json::Map<String, serde_json::Value>>>;
+
+/// Initialization options a server entry takes from its project root,
+/// added to those it is configured with, which win.
+pub(crate) trait RootOptions: Send + std::marker::Sync {
+    /// Whether `server` takes any; asked on the UI thread.
+    fn wants(&self, server: &LanguageServer) -> bool;
+    /// The options of `server` in `root`; on a worker, so it may block.
+    fn options(
+        &self,
+        server: &LanguageServer,
+        root: &Path,
+    ) -> Option<serde_json::Map<String, serde_json::Value>>;
+    /// The next `options` for `root` are found again.
+    fn forget(&self, root: &Path);
+}
+
+/// The `RootOptions` servers take, if any.
+#[derive(Clone, Default)]
+struct Hook(Option<Arc<dyn RootOptions>>);
+
+impl Hook {
+    fn wants(&self, server: &LanguageServer) -> bool {
+        self.0.as_ref().is_some_and(|hook| hook.wants(server))
+    }
+}
+
+impl std::fmt::Debug for Hook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "Hook(set)"
+        } else {
+            "Hook(none)"
+        })
+    }
+}
+
+/// What a raw request's answer is handed to with the server's root:
+/// the server's answer, or why there is none as the status bar says it.
+pub(crate) type RawThen = Box<dyn FnOnce(&mut Editor, &Path, Result<RawJson, String>)>;
+
+/// The raw requests waiting for their answers, by seq.
+#[derive(Default)]
+struct RawWaits(BTreeMap<u64, RawThen>);
+
+impl std::fmt::Debug for RawWaits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
+}
+
+/// A document's project root, its package versions, its servers' roots
+/// and their options from those roots, as found on a worker.
 struct Roots {
     root: PathBuf,
     packages: BTreeMap<String, Option<Version>>,
     servers: ServerRoots,
+    options: ServerOptions,
 }
 
 /// One of a document's servers.
@@ -880,9 +956,13 @@ pub(crate) struct Lsp {
     unsent: Vec<(ServerKey, Answer)>,
     /// Whether the editor is to be told of the servers' states.
     stale: bool,
+    root_options: Hook,
+    raw: RawWaits,
+    next_raw: u64,
 }
 
 const NOT_STARTED: &str = "the language server has not started yet";
+pub(crate) const NO_SUCH_SERVER: &str = "no such language server for this file";
 const FILE_RENAME: &str = "file rename";
 const ACTION_GONE: &str = "the language server no longer has this code action";
 
@@ -892,6 +972,44 @@ impl Lsp {
             groups,
             ..Self::default()
         }
+    }
+
+    /// Gives servers options from their project roots; `None` stops it
+    /// for servers started from now on.
+    pub(crate) fn set_root_options(&mut self, hook: Option<Arc<dyn RootOptions>>) {
+        self.root_options = Hook(hook);
+    }
+
+    /// Sends `method` with `params` to the first server of `document`
+    /// whose entry `wants`; `then` gets the answer. Says why when no
+    /// such server runs.
+    pub(crate) fn request_raw(
+        &mut self,
+        document: DocumentId,
+        wants: impl Fn(&LanguageServer) -> bool,
+        method: &str,
+        params: serde_json::Value,
+        then: RawThen,
+    ) -> Result<(), &'static str> {
+        let key = self
+            .documents
+            .get(&document)
+            .and_then(|doc| doc.servers.iter().find(|attached| wants(&attached.config)))
+            .map(|attached| attached.key.clone())
+            .ok_or(NO_SUCH_SERVER)?;
+        self.next_raw += 1;
+        let seq = self.next_raw;
+        let command = Command::Raw {
+            document,
+            seq,
+            method: method.to_owned(),
+            params,
+        };
+        if !self.send(&key, command) {
+            return Err(NOT_STARTED);
+        }
+        self.raw.0.insert(seq, then);
+        Ok(())
     }
 
     /// Shows servers starting and what they are asked in `loader`.
@@ -935,7 +1053,13 @@ impl Lsp {
                 document,
                 path,
                 language,
-            } => find_servers(workers, document, path, *language),
+            } => find_servers(
+                workers,
+                document,
+                path,
+                *language,
+                self.root_options.clone(),
+            ),
             Request::DidChange {
                 document,
                 version,
@@ -963,15 +1087,7 @@ impl Lsp {
             | Request::Resolve { .. }
             | Request::SignatureHelp { .. }) => self.popup_request(request),
             Request::RestartLanguageServer { document } => {
-                let keys: Vec<ServerKey> = self
-                    .documents
-                    .get(&document)
-                    .map_or_default(|doc| doc.servers.iter().map(|a| a.key.clone()).collect());
-                if keys.is_empty() {
-                    editor.set_message(NOT_STARTED);
-                    return;
-                }
-                self.restart(editor, workers, &keys);
+                self.restart_document(editor, workers, document);
             }
             request @ (Request::DocumentSymbols { .. } | Request::WorkspaceSymbols { .. }) => {
                 self.symbols_request(editor, request);
@@ -1015,6 +1131,36 @@ impl Lsp {
                 );
             }
             _ => {}
+        }
+    }
+
+    /// `:lsp-restart`: the document's servers start again, those taking
+    /// options from their roots with the options asked anew.
+    fn restart_document<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        document: DocumentId,
+    ) where
+        T: From<LspDone> + Send + 'static,
+    {
+        let servers: Vec<(ServerKey, bool)> = self.documents.get(&document).map_or_default(|doc| {
+            doc.servers
+                .iter()
+                .map(|a| (a.key.clone(), self.root_options.wants(&a.config)))
+                .collect()
+        });
+        if servers.is_empty() {
+            editor.set_message(NOT_STARTED);
+            return;
+        }
+        let (rooted, keys): (Vec<_>, Vec<_>) = servers.into_iter().partition(|(_, wants)| *wants);
+        let rooted: Vec<ServerKey> = rooted.into_iter().map(|(key, _)| key).collect();
+        let keys: Vec<ServerKey> = keys.into_iter().map(|(key, _)| key).collect();
+        let mut commands = self.find_options_again(editor, workers, &rooted);
+        commands.extend(self.restarted(editor, workers, &keys));
+        if !commands.is_empty() {
+            editor.say_of_server(format!("restarting {}", commands.join(", ")));
         }
     }
 
@@ -1354,6 +1500,7 @@ impl Lsp {
                 root,
                 packages,
                 server_roots,
+                options,
             } => self.attach(
                 editor,
                 workers,
@@ -1364,6 +1511,7 @@ impl Lsp {
                     root,
                     packages,
                     servers: server_roots,
+                    options,
                 },
             ),
             LspDone::Event {
@@ -1901,6 +2049,7 @@ impl Lsp {
             root,
             packages,
             servers: server_roots,
+            options,
         } = roots;
         let wanted = editor
             .document(document)
@@ -1911,7 +2060,7 @@ impl Lsp {
         if !wanted || self.quitting {
             return;
         }
-        let servers = self.attached_servers(language, &root, &server_roots, &packages);
+        let servers = self.attached_servers(language, &root, &server_roots, &options, &packages);
         if servers.is_empty() {
             return;
         }
@@ -1928,6 +2077,7 @@ impl Lsp {
                 root,
                 packages,
                 server_roots,
+                options,
                 servers,
                 encoding: None,
             },
@@ -1941,12 +2091,14 @@ impl Lsp {
 
     /// The language's servers that run where `packages` are installed,
     /// each in the root of its own markers or else `root`, a server named
-    /// twice once.
+    /// twice once; one whose markers are required and not found does not
+    /// run. Each takes the options its root gave it.
     fn attached_servers(
         &self,
         language: &Language,
         root: &Path,
         server_roots: &ServerRoots,
+        options: &ServerOptions,
         packages: &BTreeMap<String, Option<Version>>,
     ) -> Vec<Attached> {
         let mut servers: Vec<Attached> = Vec::new();
@@ -1954,11 +2106,15 @@ impl Lsp {
             if !config.applies(|name| packages.get(name).cloned().flatten()) {
                 continue;
             }
-            let root = config
-                .roots
-                .as_ref()
-                .and_then(|markers| server_roots.get(markers))
-                .map_or(root, PathBuf::as_path);
+            let Some(root) = entry_root(language, config, root, server_roots) else {
+                continue;
+            };
+            let config = &with_options(
+                config,
+                options
+                    .get(&(config.command.clone(), root.to_path_buf()))
+                    .and_then(Option::as_ref),
+            );
             let key = ServerKey::new(config, root.to_path_buf(), self.snippets);
             if servers.iter().any(|attached| attached.key == key) {
                 continue;
@@ -2069,18 +2225,71 @@ impl Lsp {
         });
     }
 
-    fn restart<T>(&mut self, editor: &mut Editor, workers: &Workers<T>, keys: &[ServerKey])
+    /// Starts the servers of `keys` again; their commands.
+    fn restarted<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        keys: &[ServerKey],
+    ) -> Vec<String>
     where
         T: From<LspDone> + Send + 'static,
     {
         let starting = self.loader.group(activity::starting);
-        let commands: Vec<String> = keys
-            .iter()
+        keys.iter()
             .filter_map(|key| self.start_again(editor, workers, key, &starting))
-            .collect();
-        if !commands.is_empty() {
-            editor.say_of_server(format!("restarting {}", commands.join(", ")));
+            .collect()
+    }
+
+    /// Stops the servers of `keys`, which take options from their roots,
+    /// and finds the servers of their documents again with the options
+    /// asked anew; their commands.
+    fn find_options_again<T>(
+        &mut self,
+        editor: &mut Editor,
+        workers: &Workers<T>,
+        keys: &[ServerKey],
+    ) -> Vec<String>
+    where
+        T: From<LspDone> + Send + 'static,
+    {
+        if keys.is_empty() {
+            return Vec::new();
         }
+        if let Some(hook) = &self.root_options.0 {
+            for key in keys {
+                hook.forget(&key.root);
+            }
+        }
+        let ids: Vec<DocumentId> = self
+            .documents
+            .iter()
+            .filter(|(_, doc)| keys.iter().any(|key| doc.attached(key).is_some()))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in ids {
+            let language = self
+                .documents
+                .get(&id)
+                .and_then(|doc| editor.languages().iter().find(|l| l.name == doc.language))
+                .cloned();
+            self.close_everywhere(editor, id);
+            let Some(doc) = self.documents.remove(&id) else {
+                continue;
+            };
+            if let Some(language) = language {
+                find_servers(workers, id, doc.path, language, self.root_options.clone());
+            }
+        }
+        let mut commands = Vec::new();
+        for key in keys {
+            if let Some(server) = self.servers.get(key) {
+                commands.push(server.config.command.clone());
+            }
+            self.stop(editor, key);
+        }
+        self.stale = true;
+        commands
     }
 
     /// Stops the server if it runs and starts it with its crash count
@@ -2147,15 +2356,29 @@ impl Lsp {
                 || language
                     .language_servers
                     .iter()
-                    .filter_map(|server| server.roots.as_ref())
-                    .any(|markers| !doc.server_roots.contains_key(markers));
+                    .filter_map(|server| server.markers(language))
+                    .any(|markers| !doc.server_roots.contains_key(markers))
+                || language.language_servers.iter().any(|server| {
+                    self.root_options.wants(server)
+                        && entry_root(language, server, &doc.root, &doc.server_roots).is_some_and(
+                            |root| {
+                                !doc.options
+                                    .contains_key(&(server.command.clone(), root.to_path_buf()))
+                            },
+                        )
+                });
             if unread {
                 again.push((id, doc.path.clone(), language.clone()));
                 dropped.push(id);
                 continue;
             }
-            let servers =
-                self.attached_servers(language, &doc.root, &doc.server_roots, &doc.packages);
+            let servers = self.attached_servers(
+                language,
+                &doc.root,
+                &doc.server_roots,
+                &doc.options,
+                &doc.packages,
+            );
             let same = servers.len() == doc.servers.len()
                 && servers
                     .iter()
@@ -2199,7 +2422,7 @@ impl Lsp {
             self.serve(editor, workers, &key, config, &starting);
         }
         for (id, path, language) in again {
-            find_servers(workers, id, path, language);
+            find_servers(workers, id, path, language, self.root_options.clone());
         }
         self.stale = true;
         self.tell(editor);
@@ -2585,6 +2808,16 @@ impl Lsp {
     ) where
         T: From<LspDone> + Send + 'static,
     {
+        if let Answer::Raw { seq, result } = answer {
+            if let Some(then) = self.raw.0.remove(&seq) {
+                then(
+                    editor,
+                    &key.root,
+                    result.map_err(|fault| fault.line(&key.name())),
+                );
+            }
+            return;
+        }
         if let Some((route, seq)) = route_of(&answer)
             && let Some(gather) = self.gathers.get_mut(&route)
             && gather.seq == seq
@@ -3448,25 +3681,98 @@ pub(crate) fn find_marker_root(path: &Path, markers: &[String]) -> Option<PathBu
     top.map(Path::to_path_buf)
 }
 
-/// The root of each marker list the language's servers name, the
-/// language's `root` for a list no directory matches.
-fn server_roots(language: &Language, path: &Path, root: &Path) -> ServerRoots {
+/// The root of each marker list the language's servers name, `None` for
+/// a list no directory matches.
+fn server_roots(language: &Language, path: &Path) -> ServerRoots {
     language
         .language_servers
         .iter()
-        .filter_map(|server| server.roots.clone())
+        .filter_map(|server| server.markers(language).cloned())
         .map(|markers| {
-            let found = find_marker_root(path, &markers).unwrap_or_else(|| root.to_path_buf());
+            let found = find_marker_root(path, &markers);
             (markers, found)
         })
         .collect()
 }
 
+/// The root a server entry runs in: of its markers, else `root`; `None`
+/// when its markers are required and none was found.
+fn entry_root<'a>(
+    language: &Language,
+    server: &LanguageServer,
+    root: &'a Path,
+    server_roots: &'a ServerRoots,
+) -> Option<&'a Path> {
+    let found = server
+        .markers(language)
+        .and_then(|markers| server_roots.get(markers))
+        .and_then(Option::as_deref);
+    match found {
+        Some(found) => Some(found),
+        None if server.roots_required => None,
+        None => Some(root),
+    }
+}
+
+/// The options the hook gives the language's servers that want them in
+/// their roots.
+fn root_options(
+    hook: &Hook,
+    language: &Language,
+    root: &Path,
+    server_roots: &ServerRoots,
+) -> ServerOptions {
+    let Some(hook) = &hook.0 else {
+        return ServerOptions::new();
+    };
+    let mut options = ServerOptions::new();
+    for server in &language.language_servers {
+        if !hook.wants(server) {
+            continue;
+        }
+        let Some(root) = entry_root(language, server, root, server_roots) else {
+            continue;
+        };
+        let key = (server.command.clone(), root.to_path_buf());
+        if let std::collections::btree_map::Entry::Vacant(entry) = options.entry(key) {
+            entry.insert(hook.options(server, root));
+        }
+    }
+    options
+}
+
+/// The entry with `extra`'s keys added to its initialization options
+/// where it has none of its own.
+fn with_options(
+    server: &LanguageServer,
+    extra: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> LanguageServer {
+    let mut server = server.clone();
+    let Some(extra) = extra else {
+        return server;
+    };
+    match &mut server.initialization_options {
+        None => server.initialization_options = Some(serde_json::Value::Object(extra.clone())),
+        Some(serde_json::Value::Object(own)) => {
+            for (key, value) in extra {
+                own.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        Some(_) => {}
+    }
+    server
+}
+
 /// Finds the document's project root and the installed versions of
 /// the packages its language's servers name on the workers; the
 /// servers start once they are known.
-fn find_servers<T>(workers: &Workers<T>, document: DocumentId, path: PathBuf, language: Language)
-where
+fn find_servers<T>(
+    workers: &Workers<T>,
+    document: DocumentId,
+    path: PathBuf,
+    language: Language,
+    hook: Hook,
+) where
     T: From<LspDone> + Send + 'static,
 {
     let job_path = path.clone();
@@ -3474,7 +3780,8 @@ where
         move || {
             let root = find_root(&job_path, &language.roots);
             let packages = package_versions(&language, &job_path, &root);
-            let server_roots = server_roots(&language, &job_path, &root);
+            let server_roots = server_roots(&language, &job_path);
+            let options = root_options(&hook, &language, &root, &server_roots);
             T::from(LspDone::Root {
                 document,
                 path: job_path,
@@ -3482,6 +3789,7 @@ where
                 root,
                 packages,
                 server_roots,
+                options,
             })
         },
         move |message| {
@@ -4000,6 +4308,7 @@ enum Kind {
     DocumentSymbols,
     WorkspaceSymbols,
     DocumentColors,
+    Raw,
 }
 
 impl Kind {
@@ -4016,7 +4325,11 @@ impl Kind {
             Self::Actions => Some(6),
             Self::DocumentSymbols => Some(7),
             Self::WorkspaceSymbols => Some(8),
-            Self::ResolveAction | Self::Execute | Self::Format | Self::DocumentColors => None,
+            Self::ResolveAction
+            | Self::Execute
+            | Self::Format
+            | Self::DocumentColors
+            | Self::Raw => None,
         }
     }
 
@@ -4042,6 +4355,7 @@ impl Kind {
             Self::DocumentSymbols => "document symbols",
             Self::WorkspaceSymbols => "workspace symbols",
             Self::DocumentColors => "document colors",
+            Self::Raw => "request",
         }
     }
 }
@@ -4193,6 +4507,7 @@ impl Asked {
             | Event::DocumentSymbols { id, .. }
             | Event::WorkspaceSymbols { id, .. }
             | Event::DocumentColors { id, .. }
+            | Event::Answered { id, .. }
             | Event::RequestFailed { id, .. } => *id,
             _ => return Err(event),
         };
@@ -4452,6 +4767,10 @@ impl Asked {
                 result: Ok((action.edit, action.command.or(command))),
             },
             (Kind::Execute, Event::Executed { .. }) => Answer::Executed { result: Ok(()) },
+            (Kind::Raw, Event::Answered { result, .. }) => Answer::Raw {
+                seq,
+                result: Ok(result),
+            },
             (kind, _) => Answer::failed(kind, document, seq, unexpected(what)),
         })
     }
@@ -5291,6 +5610,24 @@ fn apply_edit_command(client: &mut Client, command: Command, asked: &mut Asked) 
                 client,
                 Some(id),
                 Waiting::new(Kind::Execute, 0, document, None),
+            );
+        }
+        Command::Raw {
+            document,
+            seq,
+            method,
+            params,
+        } => {
+            let Some(id) = client.request_raw(&method, &params) else {
+                return Some(Answer::Raw {
+                    seq,
+                    result: Err(Fault::own(Kind::Raw.what(), NOT_STARTED.to_owned())),
+                });
+            };
+            asked.sent(
+                client,
+                Some(id),
+                Waiting::new(Kind::Raw, seq, document, None),
             );
         }
         Command::Format {

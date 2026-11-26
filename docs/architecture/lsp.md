@@ -561,6 +561,44 @@ TypeScript and JavaScript files of a root share one
   server is starting; with none, or when it ends with the request
   unanswered, Volar gets `null` at once, since it waits for every
   answer.
+- Required roots, root options and raw requests (change
+  [203](../plans/changes/203-laravel-experiment.md)): `ServerRoots`
+  maps each marker list to its root or `None`; an entry with
+  `roots-required` whose markers are not found gets no server. A
+  `RootOptions` hook (`Lsp::set_root_options`) gives the entries it
+  `wants` initialization options from their root: asked on the worker
+  that finds the roots, kept per command and root in the `Doc`, and
+  merged under the entry's own keys, which win, before the `ServerKey`
+  is made. `Lsp::reconfigure` finds a document's servers again when a
+  wanting entry's root has no options yet. `:lsp-restart` on a
+  document with a wanting server makes the hook `forget` that root,
+  stops the server and finds the servers of each of its documents
+  again, so the options are asked anew; the document's other servers
+  restart as before. `Lsp::request_raw` sends a method of a server's
+  own (`Client::request_raw`, answered as `Event::Answered` with the
+  raw result) to the document's first server an entry predicate
+  takes, and hands the answer or the failure line, with the server's
+  root, to a callback on the UI thread.
+- Laravel (experiment `laravel`, change
+  [203](../plans/changes/203-laravel-experiment.md)): with the
+  experiment on, `crates/glyph/src/laravel.rs` appends
+  `glyph_laravel::server_entry()` (`laravel-lsp`, `roots =
+  ["artisan"]`, `roots-required = true`) after the `php` servers,
+  unless one already runs `laravel-lsp`, so it is a second server
+  behind Intelephense in Laravel projects only. Its hook runs
+  `docker compose config --format json` in a root with a default
+  compose file (10 s at most, on a worker, once per root until
+  `:lsp-restart`) and picks the service that binds the root at its
+  working directory, or anywhere without one (several: `app`, `php`,
+  `laravel`, else name order); found, `phpCommand` is
+  `docker compose exec -T -w <dir> <service> php`, else none and
+  `laravel-lsp`'s own `phpEnvironment = "auto"` runs. What was picked,
+  or why none, is logged. `exp_laravel_routes` (registered by the
+  binary, `Request::Run`) sends `laravel/data` `{name: "routes"}` and
+  opens the routes as a locations picker (`Editor::open_locations`):
+  method, URI, name, `Controller@method`, at the action's file and
+  line; a file under the container's project directory maps to the
+  root.
 
 ## File operations
 

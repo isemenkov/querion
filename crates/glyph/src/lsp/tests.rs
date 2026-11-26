@@ -2741,3 +2741,222 @@ fn a_request_is_shown_with_the_work_of_its_documents_other_server() {
 }
 
 const DEFINITION_A: &str = "a.sh: definition";
+
+const LARAVEL: &str = r#"
+dir=$(dirname "$0")
+echo "$2 $PWD" >> "$dir/cwd"
+while recv; do
+  printf '%s\n' "$body" >> "$dir/received-$2"
+  id_of
+  case "$body" in
+    *'"method":"laravel/data"'*) answer '[{"uri":"/"}]' ;;
+    *'"method":"shutdown"'*) answer null ;;
+    *'"method":"exit"'*) exit 0 ;;
+  esac
+done
+"#;
+
+/// Gives the server named `b` a `phpCommand` naming how often its root
+/// was asked, kept until forgotten.
+#[derive(Default)]
+struct Counted {
+    asked: Mutex<BTreeMap<PathBuf, usize>>,
+    kept: Mutex<BTreeMap<PathBuf, usize>>,
+}
+
+impl RootOptions for Counted {
+    fn wants(&self, server: &LanguageServer) -> bool {
+        server.args.get(1).is_some_and(|name| name == "b")
+    }
+
+    fn options(
+        &self,
+        _: &LanguageServer,
+        root: &Path,
+    ) -> Option<serde_json::Map<String, serde_json::Value>> {
+        let mut kept = self
+            .kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let times = *kept.entry(root.to_path_buf()).or_insert_with(|| {
+            let mut asked = self
+                .asked
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let times = asked.entry(root.to_path_buf()).or_default();
+            *times += 1;
+            *times
+        });
+        let mut options = serde_json::Map::new();
+        options.insert("phpCommand".to_owned(), serde_json::json!(["php", times]));
+        Some(options)
+    }
+
+    fn forget(&self, root: &Path) {
+        self.kept
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(root);
+    }
+}
+
+impl Fixture {
+    /// Each server's name argument, root and options, sorted.
+    fn server_options(&self) -> Vec<(String, PathBuf, Option<String>)> {
+        let mut servers: Vec<(String, PathBuf, Option<String>)> = self
+            .lsp
+            .servers
+            .keys()
+            .map(|key| (key.args[1].clone(), key.root.clone(), key.options.clone()))
+            .collect();
+        servers.sort();
+        servers
+    }
+}
+
+fn laravel_dirs(dir: &TestDir) -> (PathBuf, PathBuf) {
+    for sub in ["shop/.git", "plain/.git"] {
+        fs::create_dir_all(dir.path().join(sub)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    fs::write(dir.path().join("shop/artisan"), "").unwrap_or_else(|e| panic!("{e}"));
+    (dir.path().join("shop"), dir.path().join("plain"))
+}
+
+#[test]
+fn a_server_whose_roots_are_required_runs_only_where_its_marker_is() {
+    let dir = TestDir::new("lsp-roots-required");
+    let (shop, plain) = laravel_dirs(&dir);
+    let caps = r#"{"textDocumentSync":2}"#;
+    let first = script_server(dir.path(), "a.sh", caps, ROOTED);
+    let second = script_server(dir.path(), "b.sh", caps, ROOTED);
+    let mut fixture = Fixture::with_servers(
+        dir,
+        &[
+            (&first, "a", ""),
+            (&second, "b", "roots = [\"artisan\"]\nroots-required = true"),
+        ],
+    );
+    fixture.open("shop/a.rs", "fn a() {}\n");
+    fixture.open("plain/b.rs", "fn b() {}\n");
+    fixture.until("every open", |f| {
+        f.all_ready(3)
+            && f.file("received-a").matches("didOpen").count() == 2
+            && f.file("received-b").matches("didOpen").count() == 1
+    });
+    let named = |name: &str, root: &Path| (name.to_owned(), root.to_path_buf());
+    assert_eq!(
+        fixture.server_roots(),
+        [named("a", &plain), named("a", &shop), named("b", &shop)]
+    );
+}
+
+#[test]
+fn root_options_reach_the_server_and_are_asked_again_on_restart() {
+    let dir = TestDir::new("lsp-root-options");
+    let (shop, _) = laravel_dirs(&dir);
+    let caps = r#"{"textDocumentSync":2}"#;
+    let first = script_server(dir.path(), "a.sh", caps, ROOTED);
+    let second = script_server(dir.path(), "b.sh", caps, ROOTED);
+    let mut fixture = Fixture::with_servers(
+        dir,
+        &[
+            (&first, "a", ""),
+            (&second, "b", "roots = [\"artisan\"]\nroots-required = true"),
+        ],
+    );
+    let counted = Arc::new(Counted::default());
+    fixture
+        .lsp
+        .set_root_options(Some(Arc::clone(&counted) as Arc<dyn RootOptions>));
+    let a = fixture.open("shop/a.rs", "fn a() {}\n");
+    fixture.open("shop/b.rs", "fn b() {}\n");
+    fixture.until("every open", |f| {
+        f.all_ready(2) && f.file("received-b").matches("didOpen").count() == 2
+    });
+    let options = |times: usize| Some(format!(r#"{{"phpCommand":["php",{times}]}}"#));
+    assert_eq!(
+        fixture.server_options(),
+        [
+            ("a".to_owned(), shop.clone(), None),
+            ("b".to_owned(), shop.clone(), options(1))
+        ]
+    );
+    let restart = Request::RestartLanguageServer { document: a };
+    fixture
+        .lsp
+        .request(&mut fixture.editor, &fixture.workers, restart);
+    fixture.until("both found again", |f| {
+        f.all_ready(2)
+            && f.file("received-b").matches("didOpen").count() == 4
+            && f.server_options().get(1).is_some_and(|b| b.2 == options(2))
+    });
+    assert_eq!(
+        fixture.server_options(),
+        [
+            ("a".to_owned(), shop.clone(), None),
+            ("b".to_owned(), shop.clone(), options(2))
+        ]
+    );
+    assert_eq!(fixture.starts(), 4);
+    assert_eq!(
+        fixture.editor.message(),
+        Some(format!("restarting {second}, {first}").as_str())
+    );
+}
+
+type RawAnswer = (PathBuf, Result<RawJson, String>);
+
+#[test]
+fn a_raw_request_goes_to_the_wanted_server_and_hands_on_its_answer() {
+    let dir = TestDir::new("lsp-raw-request");
+    let (_, _) = laravel_dirs(&dir);
+    let caps = r#"{"textDocumentSync":2}"#;
+    let first = script_server(dir.path(), "a.sh", caps, LARAVEL);
+    let second = script_server(dir.path(), "b.sh", caps, LARAVEL);
+    let mut fixture = Fixture::with_servers(dir, &[(&first, "a", ""), (&second, "b", "")]);
+    let doc = fixture.open("shop/a.rs", "fn a() {}\n");
+    fixture.until("both ready", |f| f.all_ready(2));
+    let answer: Arc<Mutex<Option<RawAnswer>>> = Arc::default();
+    let kept = Arc::clone(&answer);
+    let sent = fixture.lsp.request_raw(
+        doc,
+        |server| server.args.get(1).is_some_and(|name| name == "b"),
+        "laravel/data",
+        serde_json::json!({"name": "routes"}),
+        Box::new(move |_, root, result| {
+            *kept
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some((root.to_path_buf(), result));
+        }),
+    );
+    assert_eq!(sent, Ok(()));
+    fixture.until("the answer", |_| {
+        answer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
+    });
+    let got = answer
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    assert_eq!(
+        got.map(|(_, result)| result),
+        Some(Ok(RawJson(r#"[{"uri":"/"}]"#.to_owned())))
+    );
+    assert!(
+        fixture
+            .file("received-b")
+            .contains(r#""method":"laravel/data","params":{"name":"routes"}"#)
+    );
+    assert!(!fixture.file("received-a").contains("laravel/data"));
+    let none = fixture.lsp.request_raw(
+        doc,
+        |server| server.args.get(1).is_some_and(|name| name == "c"),
+        "laravel/data",
+        serde_json::Value::Null,
+        Box::new(|_, _, _| {}),
+    );
+    assert_eq!(none, Err(NO_SUCH_SERVER));
+}

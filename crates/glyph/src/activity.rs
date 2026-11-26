@@ -454,6 +454,7 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         | Request::GitSyncCancel { .. }
         | Request::GitLogStop { .. }
         | Request::RestartLanguageServer { .. }
+        | Request::Run { .. }
         | Request::Completion { .. }
         | Request::Resolve { .. }
         | Request::SignatureHelp { .. }

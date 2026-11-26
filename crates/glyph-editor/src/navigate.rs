@@ -484,6 +484,16 @@ impl Editor {
         true
     }
 
+    /// A picker titled `title` of places the binary found, each shown
+    /// as its cells; choosing one goes to its location.
+    pub fn open_locations(&mut self, title: &'static str, rows: Vec<(Vec<Cell>, Location)>) {
+        let items = rows
+            .into_iter()
+            .map(|(cells, location)| Item::new(cells, Target::Spot(self.location_spot(&location))))
+            .collect();
+        self.open_location_picker(title, items);
+    }
+
     fn open_location_picker(&mut self, title: &'static str, items: crate::picker::Items) {
         self.open_picker(PickerKind::Locations { title }, items, false);
     }

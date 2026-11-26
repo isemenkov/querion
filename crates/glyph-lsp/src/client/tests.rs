@@ -2386,3 +2386,35 @@ fn typescript_runs_volar_requests_and_answers_with_the_body() {
     let mut plain = ready(&incremental());
     assert_eq!(plain.tsserver_request("_vue:projectInfo", &args), None);
 }
+
+#[test]
+fn raw_requests_go_out_as_given_and_come_back_unread() {
+    let mut client = ready(&incremental());
+    let Some(id) = client.request_raw("laravel/data", &json!({"name": "routes"})) else {
+        panic!("not sent");
+    };
+    let messages = sent(&mut client);
+    assert_eq!(messages[0]["method"], json!("laravel/data"));
+    assert_eq!(messages[0]["params"], json!({"name": "routes"}));
+    let answer = json!({"jsonrpc": "2.0", "id": messages[0]["id"], "result": [{"uri": "/"}]});
+    assert_eq!(
+        receive(&mut client, &answer),
+        [Event::Answered {
+            id,
+            result: RawJson(r#"[{"uri":"/"}]"#.to_owned()),
+        }]
+    );
+    let Some(failing) = client.request_raw("laravel/data", &json!({})) else {
+        panic!("not sent");
+    };
+    let messages = sent(&mut client);
+    let error = json!({"jsonrpc": "2.0", "id": messages[0]["id"], "error": {"code": -32602, "message": "Invalid params"}});
+    assert_eq!(
+        receive(&mut client, &error),
+        [Event::RequestFailed {
+            id: failing,
+            failure: Failure::Failed,
+            message: "Invalid params".to_owned(),
+        }]
+    );
+}

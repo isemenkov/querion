@@ -4,6 +4,26 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.51] - 2026-11-26 (untagged)
+
+### Added
+
+- **Experimental:** `laravel`: in a project with `artisan`, PHP files
+  get Laravel's language server (`laravel-lsp`) as a second server
+  after Intelephense, with completion, hover, go to definition and
+  diagnostics for routes, views, config and env keys, translations and
+  Inertia pages. Install it yourself: download
+  `server-<version>-x64-linux` from the laravel/lsp releases, rename it
+  to `laravel-lsp` and put it on `PATH`. When the project has a compose
+  file with a service that mounts it, PHP runs in that service; else
+  the server finds PHP itself. `:lsp-restart` looks for the service
+  again.
+- **Experimental:** `exp_laravel_routes`: a picker of the project's
+  routes (method, URI, name, action) that opens the route's controller
+  method. No key is bound.
+- `roots-required = true` on a language server entry: it runs only
+  where one of its root markers is found.
+
 ## [0.11.50] - 2026-11-25 (untagged)
 
 ### Fixed

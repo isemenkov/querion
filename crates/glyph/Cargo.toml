@@ -16,6 +16,7 @@ glyph-db-protocol.workspace = true
 glyph-syntax.workspace = true
 glyph-git.workspace = true
 glyph-lsp.workspace = true
+glyph-laravel.workspace = true
 glyph-remote.workspace = true
 glyph-render.workspace = true
 glyph-ui.workspace = true

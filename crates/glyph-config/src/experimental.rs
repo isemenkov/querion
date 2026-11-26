@@ -21,10 +21,16 @@ pub struct Experiment {
 }
 
 /// The experimental features `[experimental]` can turn on.
-pub const EXPERIMENTS: &[Experiment] = &[Experiment {
-    name: "snippets",
-    about: "Snippets from language servers: placeholders to fill, tab and shift-tab to move between them.",
-}];
+pub const EXPERIMENTS: &[Experiment] = &[
+    Experiment {
+        name: "laravel",
+        about: "Laravel projects: routes, views, config, env, translations and Inertia pages from Laravel's language server, a routes picker.",
+    },
+    Experiment {
+        name: "snippets",
+        about: "Snippets from language servers: placeholders to fill, tab and shift-tab to move between them.",
+    },
+];
 
 /// What every experimental command's name starts with.
 pub const EXPERIMENTAL_PREFIX: &str = "exp_";

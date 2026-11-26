@@ -1,0 +1,8 @@
+[
+  {"method": "GET", "uri": "/", "name": null, "action": "Closure", "parameters": [], "filename": "routes/web.php", "line": 7, "livewire": null},
+  {"method": "GET", "uri": "products/{product}", "name": "products.show", "action": "App\\Http\\Controllers\\ProductController@show", "parameters": ["product"], "filename": "app/Http/Controllers/ProductController.php", "line": 22, "livewire": null},
+  {"method": "POST|PUT", "uri": "checkout", "name": "checkout", "action": "App\\Http\\Controllers\\CheckoutController", "parameters": [], "filename": "app/Http/Controllers/CheckoutController.php", "line": 10, "livewire": null},
+  {"method": "GET", "uri": "sanctum/csrf-cookie", "name": "sanctum.csrf-cookie", "action": "Laravel\\Sanctum\\Http\\Controllers\\CsrfCookieController@show", "parameters": [], "filename": null, "line": null, "livewire": null},
+  {"method": "GET", "uri": "/about", "name": "about", "action": null, "parameters": [], "filename": "resources/views/pages/about.blade.php", "line": 0},
+  {"method": "GET", "uri": "health", "name": null, "action": "App\\Http\\Controllers\\HealthController@__invoke", "parameters": [], "filename": "/var/www/html/app/Http/Controllers/HealthController.php", "line": 12, "livewire": null}
+]

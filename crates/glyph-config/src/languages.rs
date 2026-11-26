@@ -138,6 +138,9 @@ pub struct LanguageServer {
     /// File names that mark its project root in place of its language's;
     /// `None` for the language's root.
     pub roots: Option<Vec<String>>,
+    /// Whether it runs only where one of its markers is found: its
+    /// `roots`, else the language's.
+    pub roots_required: bool,
 }
 
 impl LanguageServer {
@@ -153,7 +156,17 @@ impl LanguageServer {
             when_package: Vec::new(),
             unless_package: Vec::new(),
             roots: None,
+            roots_required: false,
         }
+    }
+
+    /// The file names that mark its root: its own, else the language's
+    /// when it requires one; `None` for the language's root.
+    #[must_use]
+    pub fn markers<'a>(&'a self, language: &'a Language) -> Option<&'a Vec<String>> {
+        self.roots
+            .as_ref()
+            .or_else(|| self.roots_required.then_some(&language.roots))
     }
 
     /// Whether the documents of its language ask it for `feature`.
@@ -452,6 +465,8 @@ struct ServerEntry {
     #[serde(default)]
     unless_package: BTreeMap<String, Spanned<String>>,
     roots: Option<Vec<String>>,
+    #[serde(default)]
+    roots_required: bool,
 }
 
 /// `[language.language-server]` or `[[language.language-server]]`.
@@ -548,6 +563,7 @@ fn checked_server(
         when_package,
         unless_package,
         roots: entry.roots,
+        roots_required: entry.roots_required,
     })
 }
 
@@ -713,6 +729,13 @@ impl Languages {
 
     pub fn iter(&self) -> impl Iterator<Item = &Language> {
         self.languages.iter()
+    }
+
+    /// The language named `name`, to change.
+    pub fn get_mut(&mut self, name: &str) -> Option<&mut Language> {
+        self.languages
+            .iter_mut()
+            .find(|language| language.name == name)
     }
 
     /// The language of a file: the last one naming its file name, else
@@ -1115,6 +1138,62 @@ mod tests {
     }
 
     #[test]
+    fn roots_required_is_off_unless_set() {
+        let languages = parse(
+            "[[language]]\nname = \"php\"\ngrammar = \"php\"\nroots = [\"composer.json\"]\n[[language.language-server]]\ncommand = \"a\"\n[[language.language-server]]\ncommand = \"b\"\nroots = [\"artisan\"]\nroots-required = true\n[[language.language-server]]\ncommand = \"c\"\nroots-required = true\n",
+        );
+        let Ok(languages) = languages else {
+            panic!("{languages:?}");
+        };
+        let Some(php) = languages.iter().next() else {
+            panic!("no language");
+        };
+        let required: Vec<(bool, Option<&Vec<String>>)> = php
+            .language_servers
+            .iter()
+            .map(|server| (server.roots_required, server.markers(php)))
+            .collect();
+        let artisan = vec!["artisan".to_owned()];
+        let composer = vec!["composer.json".to_owned()];
+        assert_eq!(
+            required,
+            [
+                (false, None),
+                (true, Some(&artisan)),
+                (true, Some(&composer))
+            ]
+        );
+    }
+
+    #[test]
+    fn roots_required_takes_a_boolean() {
+        assert_eq!(
+            parse(
+                "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n[language.language-server]\ncommand = \"x\"\nroots-required = \"yes\"\n"
+            ),
+            Err(vec![format!(
+                "{FILE}:6: language.language-server.roots-required: invalid type: string \"yes\", expected a boolean"
+            )])
+        );
+    }
+
+    #[test]
+    fn get_mut_changes_a_language_in_place() {
+        let mut languages = Languages::builtin();
+        if let Some(php) = languages.get_mut("php") {
+            php.language_servers
+                .push(LanguageServer::new("extra".to_owned(), Vec::new()));
+        }
+        let php = languages.iter().find(|language| language.name == "php");
+        assert_eq!(
+            php.and_then(|php| php.language_servers.last())
+                .map(|server| server.command.as_str()),
+            Some("extra")
+        );
+        assert!(languages.get_mut("no-such-language").is_none());
+    }
+
+    #[test]
     fn a_server_takes_its_own_root_markers() {
         let languages = parse(
             "[[language]]\nname = \"vue\"\ngrammar = \"rust\"\nroots = [\"package.json\"]\n\n[[language.language-server]]\ncommand = \"vls\"\nroots = [\"jsconfig.json\", \"vue.config.js\"]\n\n[[language.language-server]]\ncommand = \"other\"\nroots = []\n\n[[language.language-server]]\ncommand = \"plain\"\n",
@@ -1226,7 +1305,7 @@ mod tests {
                 "[[language]]\nname = \"a\"\ngrammar = \"rust\"\n[language.language-server]\ncommand = \"x\"\nenv = {}\n"
             ),
             Err(vec![format!(
-                "{FILE}:6: language.language-server: unknown field `env`, expected one of `command`, `args`, `initialization-options`, `features`, `except-features`, `when-package`, `unless-package`, `roots`"
+                "{FILE}:6: language.language-server: unknown field `env`, expected one of `command`, `args`, `initialization-options`, `features`, `except-features`, `when-package`, `unless-package`, `roots`, `roots-required`"
             )])
         );
     }

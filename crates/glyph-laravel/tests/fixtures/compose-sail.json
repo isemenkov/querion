@@ -1,0 +1,24 @@
+{
+  "name": "shop",
+  "services": {
+    "laravel.test": {
+      "build": {"context": "/home/me/work/shop/vendor/laravel/sail/runtimes/8.3", "dockerfile": "Dockerfile"},
+      "image": "sail-8.3/app",
+      "networks": {"sail": null},
+      "ports": [{"mode": "ingress", "target": 80, "published": "80", "protocol": "tcp"}],
+      "volumes": [
+        {"type": "bind", "source": "/home/me/work/shop", "target": "/var/www/html", "bind": {}}
+      ]
+    },
+    "mysql": {
+      "image": "mysql/mysql-server:8.0",
+      "networks": {"sail": null},
+      "volumes": [
+        {"type": "volume", "source": "sail-mysql", "target": "/var/lib/mysql", "volume": {}},
+        {"type": "bind", "source": "/home/me/work/shop/vendor/laravel/sail/database/mysql/create-testing-database.sh", "target": "/docker-entrypoint-initdb.d/10-create-testing-database.sh", "bind": {}}
+      ]
+    }
+  },
+  "networks": {"sail": {"name": "shop_sail", "driver": "bridge"}},
+  "volumes": {"sail-mysql": {"name": "shop_sail-mysql", "driver": "local"}}
+}
