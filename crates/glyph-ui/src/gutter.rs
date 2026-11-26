@@ -116,20 +116,20 @@ impl Gutter {
             return graph::width(log.lanes());
         }
         let lines = document_of(editor, view).map_or(1, |doc| doc.text().len_lines());
-        Self::width(lines, frame.options.line_numbers, frame.cell_width)
+        Self::width(lines, numbers_of(editor, view, frame), frame.cell_width)
     }
 
     /// The cells of the view's number column.
     fn cells(self, editor: &Editor, frame: &Frame<'_>) -> usize {
         document_of(editor, self.view).map_or(0, |doc| {
-            Self::number_cells(doc.text().len_lines(), frame.options.line_numbers)
+            Self::number_cells(doc.text().len_lines(), numbers_of(editor, self.view, frame))
         })
     }
 
     /// Whether the numbers are distances to the primary cursor's line:
     /// relative numbers outside insert mode, or in a pane without focus.
     fn relative(self, editor: &Editor, frame: &Frame<'_>) -> bool {
-        frame.options.line_numbers == LineNumbers::Relative
+        numbers_of(editor, self.view, frame) == LineNumbers::Relative
             && (!self.focused || editor.mode() != Mode::Insert)
     }
 
@@ -319,6 +319,16 @@ fn numbered(screen: &Screen) -> impl Iterator<Item = usize> + '_ {
 }
 
 /// The git log when the view shows it.
+/// The view's line numbers: a result grid's are its row numbers,
+/// whatever the setting.
+fn numbers_of(editor: &Editor, view: ViewId, frame: &Frame<'_>) -> LineNumbers {
+    if editor.grid_of_view(view).is_some() {
+        LineNumbers::Absolute
+    } else {
+        frame.options.line_numbers
+    }
+}
+
 pub(crate) fn log_of(editor: &Editor, view: ViewId) -> Option<LogView<'_>> {
     let document = editor.view(view).ok()?.document();
     editor.git_log_view(document)
@@ -428,7 +438,10 @@ impl Gutter {
         };
         let shown = screen.lines();
         let cells = self.cells(editor, frame);
-        if cells > 0 {
+        let no_rows = editor
+            .grid_of_view(self.view)
+            .is_some_and(glyph_editor::database_grid::Grid::is_empty);
+        if cells > 0 && !no_rows {
             let mut label = String::new();
             for line in numbered(screen) {
                 label.clear();

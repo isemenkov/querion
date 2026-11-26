@@ -39,6 +39,7 @@ fn builtin_keymap_resolves_against_builtin_commands() {
         .flat_map(|mode| keymap.bindings(mode).map(|(_, name)| name))
         .chain(keymap.panel_bindings().map(|(_, name)| name))
         .chain(keymap.git_log_bindings().map(|(_, name)| name))
+        .chain(keymap.grid_bindings().map(|(_, name)| name))
         .collect();
     let commands: BTreeSet<&str> = editor
         .registry()
@@ -372,7 +373,7 @@ fn unknown_mode_has_file_and_line() {
     assert_eq!(
         resolve("[normal]\nh = \"undo\"\n\n[visual]\nx = \"undo\"\n").err(),
         Some(vec![format!(
-            "{USER}:4: no mode named visual, use normal, select, insert, panel or git-log"
+            "{USER}:4: no mode named visual, use normal, select, insert, panel, git-log or database-grid"
         )])
     );
 }
@@ -383,7 +384,9 @@ fn every_problem_is_reported_and_the_keymap_rejected() {
         resolve("[normal]\nw = \"nope\"\n[Insert]\n[insert]\nx = \"also_nope\"\n").err(),
         Some(vec![
             format!("{USER}:2: no command named nope"),
-            format!("{USER}:3: no mode named Insert, use normal, select, insert, panel or git-log"),
+            format!(
+                "{USER}:3: no mode named Insert, use normal, select, insert, panel, git-log or database-grid"
+            ),
             format!("{USER}:5: no command named also_nope"),
         ])
     );
@@ -397,7 +400,7 @@ fn empty_registry_rejects_every_binding() {
         &KeymapFile::default(),
         editor.registry(),
     );
-    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(264));
+    assert_eq!(resolved.map_err(|errors| errors.len()).err(), Some(278));
 }
 
 #[test]

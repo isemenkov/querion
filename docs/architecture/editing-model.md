@@ -2957,6 +2957,13 @@ search, selections, mouse, scrolling and splits work unchanged.
   copying, switching, files and rewording outside its view `not in the
   git log`.
 
+A result grid (change [184](../plans/changes/184-result-grid.md),
+[database.md](database.md#result-grid)) is a generated document of the
+same kind: one line per row, no soft wrap, pages appended as the log
+appends batches, its own key layer `[database-grid]` looked up as
+`[git-log]` (`KeyLayer::Grid`), and a width change laying the text out
+again with each cursor kept on its cell.
+
 ## Search
 
 Change [031](../plans/changes/031-search-and-replace.md);

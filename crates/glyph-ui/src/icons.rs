@@ -41,6 +41,8 @@ pub enum Icon {
     Crumb,
     /// Before a git status group's name on its header row.
     Group(ChangeGroup),
+    /// Before the name of a key column of a result grid.
+    Key,
 }
 
 impl Icon {
@@ -88,6 +90,7 @@ impl Icon {
             Self::Git(mark) => mark.letter(),
             Self::File(icon) => icon.text(),
             Self::Crumb => "›",
+            Self::Key => "*",
         }
     }
 
@@ -116,6 +119,7 @@ impl Icon {
             Self::Branch => "\u{ec6f}",
             Self::File(icon) => file_glyph(icon),
             Self::Group(group) => group_glyph(group),
+            Self::Key => "\u{eb11}",
             Self::Kind(kind) => match kind {
                 1 => "\u{ea93}",
                 2..=4 => "\u{ea8c}",
@@ -264,7 +268,7 @@ mod tests {
             Icon::Folded,
         ]);
         icons.extend(GIT_MARKS.map(Icon::Git));
-        icons.extend([Icon::Windows, Icon::Crumb]);
+        icons.extend([Icon::Windows, Icon::Crumb, Icon::Key]);
         icons.extend(FILE_ICONS.map(Icon::File));
         icons.extend(ChangeGroup::ALL.map(Icon::Group));
         icons

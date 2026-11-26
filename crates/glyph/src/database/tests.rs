@@ -261,7 +261,11 @@ fn a_statement_goes_there_and_its_result_comes_back() {
     f.until_said("opened a.db, SQLite 3");
     f.answer("database_statement", "select 7");
     f.request(Request::DatabaseCancel { run: RunId(1) });
-    f.until_said("1 row; database_more reads on");
+    f.until("the result", |f| {
+        f.editor
+            .database_grid(f.editor.focused_view().document())
+            .is_some()
+    });
     let received = f.file("received");
     assert!(
         received.contains(&format!(r#""path":"{path}""#)),
@@ -272,7 +276,7 @@ fn a_statement_goes_there_and_its_result_comes_back() {
     assert!(
         f.editor
             .document(document)
-            .is_ok_and(|doc| *doc.text() == "x\n7")
+            .is_ok_and(|doc| *doc.text() == "  7")
     );
 }
 
@@ -504,9 +508,7 @@ fn the_real_helper_reads_a_file_and_its_loss_is_one_message() {
         "database_statement",
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT i FROM n LIMIT 201",
     );
-    f.until_said("200 rows; database_more reads on");
-    f.run("database_more");
-    f.until("the last page", |f| {
+    f.until("the last page, read as the view nears it", |f| {
         f.said.iter().any(|said| said.starts_with("201 rows in "))
     });
     let result = f.editor.focused_view().document();
@@ -528,7 +530,7 @@ fn the_real_helper_reads_a_file_and_its_loss_is_one_message() {
     assert!(
         f.editor
             .document(result)
-            .is_ok_and(|doc| doc.text().len_lines() == 202)
+            .is_ok_and(|doc| doc.text().len_lines() == 201)
     );
 }
 

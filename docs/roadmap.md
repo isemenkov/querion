@@ -217,7 +217,7 @@ Locus offers IME (`text-input-v3`) from 0.5.27 when its `input.input_method` swi
 | [181](plans/changes/181-database-credentials.md) | Database credentials: `~/.pgpass`, `~/.my.cnf`, optional keyring, minibuffer prompt (S52) | done | 0.11.43 (untagged) |
 | [182](plans/changes/182-database-postgres.md) | Connections in `databases.toml`, TLS, read-only, PostgreSQL, SQL lexer `glyph-sql` (S53a) | done | 0.11.44 (untagged) |
 | [183](plans/changes/183-database-mysql.md) | MySQL and MariaDB (S53b): `engine = "mysql"` with host or socket, TLS, read-only transactions, rows paged off the connection, `KILL QUERY` to stop and cancel, the MySQL dialect in `glyph-sql` with `DELIMITER`; MariaDB in `make ci`, MySQL 8.4 by `make test-mysql` | done | 0.11.53 (untagged) |
-| [184](plans/changes/184-result-grid.md) | Result grid: aligned cells, header row, pages as it scrolls, copy as TSV / CSV (S54) | planned | next patch (untagged) |
+| [184](plans/changes/184-result-grid.md) | Result grid: aligned cells, header row, pages as it scrolls, copy as TSV / CSV (S54) | done | 0.11.54 (untagged) |
 | [185](plans/changes/185-sql-language.md) | SQL language: `tree-sitter-sequel`, queries, `.sql` files (S55a) | planned | next patch (untagged) |
 | [186](plans/changes/186-sql-console.md) | SQL console: run the statement under the cursor, results in grids, manual commit, questions before dangerous statements (S55b) | planned | next minor (untagged) |
 | [187](plans/changes/187-schema-tree.md) | Schema tree panel, lazily read, rows and definitions, schema cache (S56) | planned | next patch (untagged) |

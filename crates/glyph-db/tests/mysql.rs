@@ -528,10 +528,18 @@ mod mariadb {
                 schema: "glyph".to_owned(),
                 table: "types".to_owned(),
                 column: "a".to_owned(),
+                key: false,
             })
         );
         let (columns, _) = helper.select("SELECT a + 1 AS next FROM types");
         assert_eq!(columns[0].origin, None);
+        my.admin("CREATE TABLE glyph.keyed (id INT PRIMARY KEY, name TEXT)");
+        let (columns, _) = helper.select("SELECT id, name FROM keyed");
+        let keys: Vec<bool> = columns
+            .iter()
+            .map(|column| column.origin.as_ref().is_some_and(|origin| origin.key))
+            .collect();
+        assert_eq!(keys, [true, false]);
     }
 
     #[test]

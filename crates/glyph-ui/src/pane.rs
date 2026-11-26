@@ -500,6 +500,7 @@ impl EditorPane {
     }
 
     /// Pushes the text lines of `screen`, the view's rows.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn lines_in(
         self,
         editor: &Editor,
@@ -525,6 +526,7 @@ impl EditorPane {
             }
             return;
         }
+        let grid = editor.grid_of_view(self.view);
         let spans = editor.highlights(self.view, screen.lines());
         let markers = markers(editor, view.document(), screen.lines());
         let labels = shown_labels(&editor.jump_marks(self.view), table.chars());
@@ -560,6 +562,15 @@ impl EditorPane {
             while spans.get(next).is_some_and(|span| span.bytes.end <= from) {
                 next += 1;
             }
+            let grid_colors = grid.map(|grid| {
+                crate::grid::colors(grid, line, content, frame)
+                    .into_iter()
+                    .filter_map(move |span| {
+                        let bytes =
+                            span.bytes.start.max(b0) - b0..span.bytes.end.min(b1).max(b0) - b0;
+                        (!bytes.is_empty()).then_some(ColorSpan { bytes, ..span })
+                    })
+            });
             let colors = spans[next..]
                 .iter()
                 .take_while(|span| span.bytes.start < to)
@@ -571,7 +582,8 @@ impl EditorPane {
                     frame
                         .theme
                         .syntax_span(span.highlight.name(), bytes, frame.theme.foreground)
-                });
+                })
+                .chain(grid_colors.into_iter().flatten());
             let row_end = if last {
                 span.content_end
             } else {

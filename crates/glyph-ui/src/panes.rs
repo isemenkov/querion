@@ -12,6 +12,7 @@ use glyph_render::{Layer, Rect, TextSystem};
 
 use crate::breadcrumbs::{Header, Spans};
 use crate::component::{BreadcrumbsMode, Component, Frame, Size, Viewport, is_empty, push_clipped};
+use crate::grid::GridHeader;
 use crate::gutter::Gutter;
 use crate::hit::{Bar, HBar, Hit, clamp_into, contains};
 use crate::inlay_map::{InlayMap, NO_INLAYS};
@@ -27,9 +28,15 @@ const GAPS: Gaps = Gaps {
     horizontal: 0,
 };
 
-/// The frame lines a pane's gutter, text, status line and breadcrumbs
-/// pushed.
-type PaneLines = (Range<usize>, Range<usize>, Range<usize>, Range<usize>);
+/// The frame lines a pane's gutter, text, status line, breadcrumbs and
+/// grid header pushed.
+type PaneLines = (
+    Range<usize>,
+    Range<usize>,
+    Range<usize>,
+    Range<usize>,
+    Range<usize>,
+);
 
 /// Every view of the editor's layout in its own pane: the breadcrumbs
 /// on top, the gutter left of the view's text, a scrollbar over the
@@ -333,6 +340,8 @@ struct Pane {
     area: Rect,
     /// Empty without breadcrumbs.
     header: Rect,
+    /// The column names of a result grid; empty for other documents.
+    grid_header: Rect,
     gutter: Rect,
     text: Rect,
     status: Rect,
@@ -353,6 +362,10 @@ impl Pane {
 
     const fn header(&self) -> Header {
         Header::new(self.view, self.focused)
+    }
+
+    const fn grid_header(&self) -> GridHeader {
+        GridHeader::new(self.view, self.focused)
     }
 }
 
@@ -470,7 +483,8 @@ impl Panes {
     /// The panes in layout order over `area` floored to whole pixels; a
     /// pane shorter than its status line is all status line, one
     /// narrower than its gutter all gutter. The breadcrumbs take the top
-    /// of a pane with room for them, a text row and the status line.
+    /// of a pane with room for them, a text row and the status line,
+    /// then a result grid's header with room for it too.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn panes(editor: &Editor, area: Rect, frame: &Frame<'_>) -> Vec<Pane> {
         let whole = |value: f32| value.max(0.0).floor() as u32;
@@ -493,17 +507,31 @@ impl Panes {
                 } else {
                     0.0
                 };
-                let top = area.y + header_height;
-                let text_height = area.height - status_height - header_height;
+                let names = GridHeader::height(frame.line_height);
+                let names_height = if editor.grid_of_view(view).is_some()
+                    && header_height + names + frame.line_height + status_height <= area.height
+                {
+                    names
+                } else {
+                    0.0
+                };
+                let top = area.y + header_height + names_height;
+                let text_height = area.height - status_height - header_height - names_height;
                 let gutter = Gutter::width_for(editor, view, frame).min(area.width);
                 Pane {
                     view,
                     focused: editor.focused_on() == Focus::View(view),
                     area,
                     header: Rect::new(area.x, area.y, area.width, header_height),
+                    grid_header: Rect::new(
+                        area.x,
+                        area.y + header_height,
+                        area.width,
+                        names_height,
+                    ),
                     gutter: Rect::new(area.x, top, gutter, text_height),
                     text: Rect::new(area.x + gutter, top, area.width - gutter, text_height),
-                    status: Rect::new(area.x, area.y + text_height, area.width, status_height),
+                    status: Rect::new(area.x, top + text_height, area.width, status_height),
                 }
             })
             .collect()
@@ -632,11 +660,16 @@ impl Component for Panes {
             if !is_empty(pane.header) {
                 pane.header().lines(editor, frame, lines);
             }
+            let names = lines.len();
+            if !is_empty(pane.grid_header) {
+                pane.grid_header().lines(editor, frame, lines);
+            }
             ranges.push((
                 start..text,
                 text..status,
                 status..header,
-                header..lines.len(),
+                header..names,
+                names..lines.len(),
             ));
         }
     }
@@ -660,7 +693,7 @@ impl Component for Panes {
         let mut drawn = self.drawn.borrow_mut();
         drawn.clear();
         drawn.extend(panes.iter().zip(ranges.iter()).zip(&screens).filter_map(
-            |((pane, (_, text, _, _)), screen)| {
+            |((pane, (_, text, _, _, _)), screen)| {
                 let screen = screen.as_deref()?;
                 let shaped = shaped.part(text.clone());
                 let measured = pane
@@ -677,7 +710,7 @@ impl Component for Panes {
         let mut crumbs = self.crumbs.borrow_mut();
         crumbs.clear();
         let hovered = self.hovered.get();
-        for ((pane, (gutter, text, status, header)), screen) in
+        for ((pane, (gutter, text, status, header, names)), screen) in
             panes.iter().zip(ranges.iter()).zip(&screens)
         {
             if !is_empty(pane.header) {
@@ -693,6 +726,22 @@ impl Component for Panes {
                     layer,
                 );
                 crumbs.push((pane.header, spans, pane.view));
+            }
+            if !is_empty(pane.grid_header) {
+                let text_lines = shaped.part(text.clone());
+                let first_row = screen.as_deref().and_then(|screen| {
+                    let line = screen.lines().start;
+                    Some((line, text_lines.get(0)?))
+                });
+                pane.grid_header().render(
+                    editor,
+                    pane.grid_header,
+                    pane.text,
+                    first_row,
+                    frame,
+                    &shaped.part(names.clone()),
+                    layer,
+                );
             }
             if let Some(screen) = screen {
                 pane.gutter().render_in(
@@ -834,7 +883,8 @@ impl Component for Panes {
         out: &mut Vec<(ViewId, FollowX)>,
     ) {
         let ranges = self.ranges.borrow();
-        for (pane, (_, text, _, _)) in Self::panes(editor, area, frame).iter().zip(ranges.iter()) {
+        for (pane, (_, text, _, _, _)) in Self::panes(editor, area, frame).iter().zip(ranges.iter())
+        {
             let Some(screen) = self.screen(editor, pane, frame) else {
                 continue;
             };
@@ -861,7 +911,7 @@ impl Component for Panes {
             .iter()
             .zip(ranges.iter())
             .find(|(pane, _)| pane.focused)
-            .and_then(|(pane, (_, text, _, _))| {
+            .and_then(|(pane, (_, text, _, _, _))| {
                 let screen = self.screen(editor, pane, frame)?;
                 pane.editor().caret_in(
                     editor,

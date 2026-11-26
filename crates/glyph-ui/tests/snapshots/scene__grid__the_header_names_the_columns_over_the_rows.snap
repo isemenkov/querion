@@ -1,0 +1,39 @@
+---
+source: crates/glyph-ui/tests/scene.rs
+expression: case.snapshot(true)
+---
+view top 0
+background #1e1f22ff
+layer 0
+layer 1
+  base #1e1f22ff
+  base 70.80 28.00 409.20 20.00 #26282eff
+  under 0.00 0.00 480.00 24.00 #1e1f22ff
+  under 0.00 23.00 480.00 1.00 #393b40ff
+  under 0.00 24.00 70.80 128.00 #1e1f22ff
+  under 0.00 28.00 70.80 20.00 #26282eff
+  under 70.80 28.00 8.40 20.00 #5a5d63ff
+  under 0.00 152.00 480.00 24.00 #2b2d30ff
+  text 9..10 at 70.80 2.00 clip 70.80 0.00 42.00 24.00 #bcbec4ff
+    0 "* id"
+  text 10..11 at 129.60 2.00 clip 129.60 0.00 58.80 24.00 #6f737aff
+    1 "name"
+  text 11..12 at 205.20 2.00 clip 205.20 0.00 274.80 24.00 #6f737aff
+    2 "note"
+  text 0..1 at 24.80 28.00 clip 0.00 24.00 70.80 128.00 #a1a3abff
+    0 "  1"
+  text 1..3 at 24.80 48.00 clip 0.00 24.00 70.80 128.00 #4b5059ff
+    1 "  2"
+    2 "  3"
+  text 3..6 at 70.80 28.00 clip 70.80 24.00 409.20 128.00 #bcbec4ff
+    0 "   0 │ name 0 │ NULL"
+      20..24 #6f737aff
+    1 "   1 │ name 1 │ NULL"
+    2 "   2 │ 日本 x │ text"
+  text 6..7 at 8.00 154.00 clip 0.00 152.00 480.00 24.00 #9da0a8ff
+    0 "NOR  result: shop.db [RO]"
+  text 7..8 at 278.80 154.00 clip 0.00 152.00 480.00 24.00 #9da0a8ff
+    1 "3+ rows  1:1  UTF-8  LF"
+  text 8..9 at 77.20 154.00 clip 0.00 152.00 480.00 24.00 #6f737aff
+    4 "connecting to shop.db…"
+layer 2

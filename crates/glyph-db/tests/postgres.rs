@@ -127,6 +127,7 @@ fn columns_of_a_table_name_it() {
             schema: "public".to_owned(),
             table: "t".to_owned(),
             column: column.to_owned(),
+            key: column == "id",
         })
     };
     let described: Vec<_> = columns

@@ -3585,3 +3585,104 @@ fn a_selected_group_header_hints_the_group_actions() {
     );
     assert_snapshot!(case.layer(3));
 }
+
+mod grid {
+    use glyph_db_protocol::{Cell, Class, Column, Origin};
+    use glyph_editor::Axis;
+    use glyph_ui::Hit;
+    use insta::assert_snapshot;
+
+    use super::common::Case;
+
+    fn text(value: &str) -> Cell {
+        Cell::text(value.as_bytes())
+    }
+
+    fn columns() -> Vec<Column> {
+        let key = Origin {
+            schema: "main".to_owned(),
+            table: "t".to_owned(),
+            column: "id".to_owned(),
+            key: true,
+        };
+        vec![
+            Column::new("id", "", Class::Number, Some(key)),
+            Column::new("name", "", Class::Text, None),
+            Column::new("note", "", Class::Text, None),
+        ]
+    }
+
+    fn rows(count: usize) -> Vec<Vec<Cell>> {
+        (0..count)
+            .map(|n| {
+                let (name, note) = match n % 3 {
+                    0 => (format!("name {n}"), Cell::Null),
+                    1 => (format!("name {n}"), text("NULL")),
+                    _ => ("日本 x".to_owned(), text("text")),
+                };
+                vec![text(&n.to_string()), text(&name), note]
+            })
+            .collect()
+    }
+
+    fn case(count: usize) -> Case {
+        Case::sized("", None, (480.0, 200.0)).grid(columns(), rows(count))
+    }
+
+    #[test]
+    fn the_header_names_the_columns_over_the_rows() {
+        let mut case = case(3);
+        assert_snapshot!(case.snapshot(true));
+    }
+
+    #[test]
+    fn the_header_stays_as_the_rows_scroll_down_and_moves_sideways() {
+        let mut case = case(40).keys("g e");
+        let down = case.snapshot(true);
+        assert!(
+            down.contains("at 70.80 2.00 clip 70.80 0.00 42.00 24.00 #bcbec4ff\n    0 \"* id\""),
+            "{down}"
+        );
+        let mut case = Case::sized("", None, (160.0, 200.0))
+            .grid(columns(), rows(3))
+            .keys("tab tab");
+        assert_snapshot!(case.snapshot(true));
+    }
+
+    #[test]
+    fn an_unfocused_split_dims_every_name() {
+        let mut case = case(3);
+        case.editor
+            .split_view(Axis::Vertical)
+            .unwrap_or_else(|err| panic!("{err}"));
+        case.resize();
+        let mut case = case.keys("C-w h");
+        assert_snapshot!(case.snapshot(true));
+    }
+
+    #[test]
+    fn a_click_past_wide_chars_lands_in_its_cell() {
+        let mut case = case(3);
+        case.scene(true);
+        let view = case.editor.focused();
+        let area = case.text_area(view);
+        let grid = case
+            .editor
+            .grid_of_view(view)
+            .map(|grid| grid.widths().to_vec());
+        assert_eq!(grid, Some(vec![4, 6, 4]));
+        let y = area.y + 2.0 * 20.0 + 10.0;
+        let x = area.x + 8.4 * 16.5;
+        let Hit::Text { pos, .. } = case.hit((x, y)) else {
+            panic!("no text at {x} {y}");
+        };
+        let text = case.editor.focused_document().text().slice(..);
+        let line = text.char_to_line(pos);
+        let at = pos - text.line_to_char(line);
+        let column = case
+            .editor
+            .grid_of_view(view)
+            .and_then(|grid| grid.column_at(line, at));
+        assert_eq!((line, column), (2, Some(2)));
+    }
+}

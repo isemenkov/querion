@@ -93,8 +93,10 @@ fn columns_carry_types_classes_and_origins() {
             schema: "main".to_owned(),
             table: "t".to_owned(),
             column: "name".to_owned(),
+            key: false,
         })
     );
+    assert!(columns[0].origin.as_ref().is_some_and(|origin| origin.key));
     assert_eq!(columns[8].origin, None);
 }
 

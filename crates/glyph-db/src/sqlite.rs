@@ -211,7 +211,8 @@ fn columns(statement: &Statement<'_>) -> Vec<Column> {
     statement
         .columns_with_metadata()
         .zip(types)
-        .map(|(column, declared)| {
+        .enumerate()
+        .map(|(n, (column, declared))| {
             let origin = match (
                 column.database_name(),
                 column.table_name(),
@@ -221,6 +222,10 @@ fn columns(statement: &Statement<'_>) -> Vec<Column> {
                     schema: schema.to_owned(),
                     table: table.to_owned(),
                     column: name.to_owned(),
+                    key: matches!(
+                        statement.column_metadata(n),
+                        Ok(Some((_, _, _, _, _, _, true, _)))
+                    ),
                 }),
                 _ => None,
             };

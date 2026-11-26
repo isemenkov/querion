@@ -34,7 +34,8 @@ pub enum HostState {
 /// or has an error not seen yet, error and warning counts (`E2 W1`), pending
 /// keys (with a prompt's `C-r` waiting for a register name), the search hit count (`3/12` on a hit, `12` off one, `100000+`
 /// when capped, `…` while stale), the primary range and the range count
-/// (`2/5`) when there is more than one range, cursor position, the
+/// (`2/5`) when there is more than one range, a result grid's rows
+/// (`1 200+ rows` while more can be read), cursor position, the
 /// language's name, encoding and line ending, after the host
 /// of a remote Glyph (`connecting to <host>…`, `<host> disconnected` in
 /// `diagnostic-error`, or `<host> is not answering  12s` in
@@ -121,6 +122,9 @@ impl StatusBar {
                 selection.primary_index() + 1,
                 selection.len()
             ));
+        }
+        if let Some(rows) = editor.grid_rows_label(view.document()) {
+            parts.push(rows);
         }
         parts.push(format!("{line}:{column}"));
         if let Some(language) = document.language() {

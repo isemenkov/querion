@@ -135,6 +135,10 @@ pub struct Crumb {
     pub kind: u32,
 }
 
+/// The kind of a crumb that is no symbol, as a result's statement:
+/// drawn without an icon, a click on it opens nothing.
+pub const NOT_A_SYMBOL: u32 = 0;
+
 /// What the breadcrumbs over a view show: the directories down to its
 /// document, the document's name, icon and marks, and the symbols
 /// holding the view's primary cursor, outermost first.
@@ -212,6 +216,23 @@ impl Editor {
     pub fn breadcrumbs(&self, view: ViewId) -> Option<Breadcrumbs> {
         let shown = self.views.get(&view)?;
         let doc = self.documents.get(&shown.document)?;
+        if let Some(grid) = self.database_grid(shown.document) {
+            let symbols = (!grid.statement().is_empty())
+                .then(|| Crumb {
+                    name: grid.statement().to_owned(),
+                    kind: NOT_A_SYMBOL,
+                })
+                .into_iter()
+                .collect();
+            return Some(Breadcrumbs {
+                file: self
+                    .result_session(shown.document)
+                    .unwrap_or_else(|| doc.name()),
+                read_only: doc.read_only().is_some(),
+                symbols,
+                ..Breadcrumbs::default()
+            });
+        }
         let message = self.git_message_name(shown.document);
         let path = doc
             .path()
@@ -272,6 +293,11 @@ impl Editor {
         };
         let path = self.focused_document().path().map(Path::to_path_buf);
         match part {
+            BreadcrumbPart::Symbol(n)
+                if crumbs
+                    .symbols
+                    .get(n)
+                    .is_some_and(|c| c.kind == NOT_A_SYMBOL) => {}
             BreadcrumbPart::Symbol(n) => {
                 let names: Vec<String> = crumbs
                     .symbols

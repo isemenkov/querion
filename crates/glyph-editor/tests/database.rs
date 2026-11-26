@@ -208,7 +208,7 @@ fn no_request_shows_its_statement_in_debug() {
 }
 
 #[test]
-fn a_result_is_a_read_only_document_of_tab_separated_rows() {
+fn a_result_is_a_read_only_grid() {
     let (editor, document) = paged();
     let doc = editor
         .document(document)
@@ -216,15 +216,18 @@ fn a_result_is_a_read_only_document_of_tab_separated_rows() {
     assert_eq!(doc.name(), "result: shop.db");
     assert_eq!(doc.read_only(), Some(ReadOnly::Generated));
     assert!(doc.is_generated() && !doc.is_modified());
-    assert_eq!(text(&editor, document), "id\ta→b\n1\tNULL");
-    assert_eq!(editor.message(), Some("1 row; database_more reads on"));
+    assert_eq!(text(&editor, document), "1   │ NULL");
+    let grid = editor.database_grid(document);
+    assert_eq!(grid.map(|grid| grid.widths().to_vec()), Some(vec![3, 4]));
+    assert_eq!(editor.message(), None);
+    assert_eq!(editor.grid_rows_label(document).as_deref(), Some("1+ rows"));
 }
 
 #[test]
-fn pages_are_appended_as_asked_for() {
+fn pages_are_read_as_the_view_nears_the_end() {
     let (mut editor, document) = paged();
-    run(&mut editor, "database_more");
     assert_eq!(editor.take_requests(), [Request::DatabaseMore { run: RUN }]);
+    assert_eq!(editor.take_requests(), [], "asked once");
     run(&mut editor, "database_more");
     assert_eq!(editor.take_requests(), []);
     assert_eq!(editor.message(), Some("reading rows"));
@@ -232,18 +235,35 @@ fn pages_are_appended_as_asked_for() {
     editor.database_message(done(RUN, None));
     assert_eq!(
         text(&editor, document),
-        "id\ta→b\n1\tNULL\n2\tNULL\n3\tNULL"
+        "1   │ NULL\n2   │ NULL\n3   │ NULL"
     );
     assert_eq!(editor.message(), Some("3 rows in 3 ms"));
+    assert_eq!(editor.grid_rows_label(document).as_deref(), Some("3 rows"));
     assert!(editor.document(document).is_ok_and(|d| !d.is_modified()));
     run(&mut editor, "database_more");
     assert_eq!(editor.take_requests(), []);
     assert_eq!(editor.message(), Some("no more rows"));
 }
 
+fn values(count: usize) -> Vec<String> {
+    (0..count).map(|n| n.to_string()).collect()
+}
+
+/// A first page of `count` rows, more waiting, the cursor on the first.
+fn paged_with(count: usize) -> (Editor, DocumentId) {
+    let mut editor = asked();
+    editor.database_message(columns(RUN));
+    let values = values(count);
+    let values: Vec<&str> = values.iter().map(String::as_str).collect();
+    editor.database_message(rows(RUN, &values, true));
+    let document = editor.focused_view().document();
+    (editor, document)
+}
+
 #[test]
 fn a_count_reads_that_many_pages() {
-    let (mut editor, _) = paged();
+    let (mut editor, _) = paged_with(1_000);
+    assert_eq!(editor.take_requests(), [], "far from the end");
     let mut invocation = Invocation::new(Instant::now());
     invocation.count = std::num::NonZeroUsize::new(3);
     editor
@@ -256,7 +276,6 @@ fn a_count_reads_that_many_pages() {
     }
     editor.database_message(rows(RUN, &["3"], true));
     assert_eq!(editor.take_requests(), []);
-    assert_eq!(editor.message(), Some("4 rows; database_more reads on"));
 }
 
 #[test]
@@ -266,7 +285,12 @@ fn an_empty_result_has_its_header_and_no_rows() {
     editor.database_message(rows(RUN, &[], false));
     editor.database_message(done(RUN, None));
     let document = editor.focused_view().document();
-    assert_eq!(text(&editor, document), "id\ta→b");
+    assert_eq!(text(&editor, document), "");
+    let grid = editor.database_grid(document);
+    assert_eq!(
+        grid.map(|grid| (grid.len(), grid.columns().len())),
+        Some((0, 2))
+    );
     assert_eq!(editor.message(), Some("0 rows in 3 ms"));
 }
 
@@ -295,7 +319,7 @@ fn an_error_ends_its_run_alone() {
         error: Error::new("no such column: x").at("select x", 7),
     });
     assert_eq!(editor.message(), Some("no such column: x at char 8"));
-    assert_eq!(text(&editor, document), "id\ta→b\n1\tNULL");
+    assert_eq!(text(&editor, document), "1   │ NULL");
     run(&mut editor, "database_more");
     assert_eq!(editor.message(), Some("no such column: x at char 8"));
     assert_eq!(statement(&mut editor, "select 2").len(), 1);
@@ -308,7 +332,7 @@ fn a_closed_result_says_so_only_when_asked() {
         run: RUN,
         reason: "the result was closed after 5 minutes".to_owned(),
     });
-    assert_eq!(editor.message(), Some("1 row; database_more reads on"));
+    assert_eq!(editor.message(), None);
     run(&mut editor, "database_more");
     assert_eq!(editor.take_requests(), []);
     assert_eq!(
@@ -383,7 +407,7 @@ fn disconnect_is_for_the_focused_result_s_database() {
         [Request::DatabaseClose { session: SESSION }]
     );
     assert_eq!(editor.message(), Some("disconnected from shop.db"));
-    assert_eq!(text(&editor, document), "id\ta→b\n1\tNULL");
+    assert_eq!(text(&editor, document), "1   │ NULL");
     run(&mut editor, "database_more");
     assert_eq!(editor.message(), Some("disconnected from shop.db"));
     run(&mut editor, "database_disconnect");

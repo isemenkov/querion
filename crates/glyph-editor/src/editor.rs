@@ -32,7 +32,7 @@ use crate::input::{
     Action, KeyPress, Named, Pending, has_command_modifier, printable, register_named,
 };
 use crate::jump::{self, Marks, Spot, Where};
-use crate::keymap::Keymap;
+use crate::keymap::{KeyLayer, Keymap};
 use crate::label::Labels;
 use crate::layout::{Axis, Direction, Layout};
 use crate::locations::Locations;
@@ -2709,15 +2709,28 @@ impl Editor {
         {
             return result;
         }
+        if self.window.pending.is_empty()
+            && let Some(result) = self.grid_key(press)
+        {
+            return result;
+        }
         let before = (
             self.focused_view().document(),
             self.focused_document().version(),
         );
-        let in_log = self.window.mode != Mode::Insert && self.git_log_document() == Some(before.0);
+        let layer = if self.window.mode == Mode::Insert {
+            None
+        } else if self.git_log_document() == Some(before.0) {
+            Some(KeyLayer::GitLog)
+        } else if self.database.grids.contains_key(&before.0) {
+            Some(KeyLayer::Grid)
+        } else {
+            None
+        };
         match self
             .window
             .pending
-            .feed(&self.keymap, self.window.mode, in_log, press)
+            .feed(&self.keymap, self.window.mode, layer, press)
         {
             Action::Run {
                 name,
@@ -2737,6 +2750,9 @@ impl Editor {
                     },
                 );
                 self.window.pending.forget_ran();
+                if layer == Some(KeyLayer::Grid) && result.is_ok() {
+                    self.grid_moved(name);
+                }
                 let after = (
                     self.focused_view().document(),
                     self.focused_document().version(),
@@ -3568,7 +3584,8 @@ impl Editor {
     /// How `v` wraps its lines, when it does.
     pub(crate) fn wrap_of<'a>(&'a self, v: &'a View) -> Option<Wrap<'a>> {
         let (measure, generation) = self.measure.as_ref()?;
-        let log = self.git_log_document() == Some(v.document);
+        let log = self.git_log_document() == Some(v.document)
+            || self.database.grids.contains_key(&v.document);
         let doc = self.documents.get(&v.document)?;
         (self.soft_wrap && !log && v.text_width > 0.0).then_some(Wrap {
             measure,
@@ -3837,6 +3854,7 @@ impl Editor {
         self.note_visit();
         self.queue_preview();
         self.queue_log_more();
+        self.queue_grid_more();
         let synced: Vec<DocumentId> = self
             .documents
             .iter()

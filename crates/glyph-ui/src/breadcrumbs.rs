@@ -1,5 +1,5 @@
 use glyph_editor::symbols::kind_capture;
-use glyph_editor::{BreadcrumbPart, Breadcrumbs, Editor, ViewId};
+use glyph_editor::{BreadcrumbPart, Breadcrumbs, Editor, NOT_A_SYMBOL, ViewId};
 use glyph_render::{Carets, Layer, Rect, Rgba, TextRun};
 
 use crate::component::{BreadcrumbsMode, Frame, push_clipped};
@@ -109,7 +109,12 @@ impl Header {
             n += 3;
         }
         for crumb in &crumbs.symbols {
-            lines.push(n, Icon::Symbol(crumb.kind).show(icons));
+            let icon = if crumb.kind == NOT_A_SYMBOL {
+                ""
+            } else {
+                Icon::Symbol(crumb.kind).show(icons)
+            };
+            lines.push(n, icon);
             lines.push(n + 1, &crumb.name);
             n += 2;
         }

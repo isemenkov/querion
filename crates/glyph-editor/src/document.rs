@@ -271,6 +271,15 @@ impl Document {
         self.version += 1;
     }
 
+    /// Replaces the text of a generated document.
+    pub(crate) fn replace_generated(&mut self, rope: Rope) {
+        self.rope = rope;
+        self.line_spans.get_mut().clear();
+        self.history = History::new(self.rope.len_chars());
+        self.saved = Some(self.history.current());
+        self.version += 1;
+    }
+
     /// Set on open from the size then; editing does not change it.
     #[must_use]
     pub const fn whole_file_features(&self) -> bool {

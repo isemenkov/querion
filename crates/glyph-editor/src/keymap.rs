@@ -29,6 +29,17 @@ const PANEL: &str = "panel";
 /// The table of git log keys in a keymap file.
 const GIT_LOG: &str = "git-log";
 
+/// The table of result grid keys in a keymap file.
+const GRID: &str = "database-grid";
+
+/// The keys looked up before the mode's own while the focused view
+/// shows a document of their kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyLayer {
+    GitLog,
+    Grid,
+}
+
 /// Key sequences per mode, each bound to a registered command, the keys
 /// of a focused panel and the keys of the git log.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -42,6 +53,9 @@ pub struct Keymap {
     /// The `[git-log]` bindings, looked up before the mode's own while
     /// the focused view shows the git log in normal or select mode.
     git_log: BTreeMap<KeySequence, &'static str>,
+    /// The `[database-grid]` bindings, looked up as the git log's while
+    /// the focused view shows a result grid.
+    grid: BTreeMap<KeySequence, &'static str>,
 }
 
 /// Where a select-mode binding came from, lowest first.
@@ -88,8 +102,8 @@ impl Keymap {
     /// Every unknown mode and command, every normal- or select-mode
     /// binding that starts with a digit or `"`, every insert-mode binding
     /// that starts with `C-r`, every select-mode binding that overlaps an
-    /// inherited one, every `[git-log]` binding that starts with a digit
-    /// or `"` and every `[panel]` binding to a command that edits text,
+    /// inherited one, every `[git-log]` and `[database-grid]` binding
+    /// that starts with a digit or `"` and every `[panel]` binding to a command that edits text,
     /// with the file and line it is on, in file and line order; nothing
     /// is resolved then. A focused panel looks keys up in its `[panel]`
     /// bindings, then in the normal-mode bindings of global commands that
@@ -111,14 +125,19 @@ impl Keymap {
                 panel_bindings(&table.bindings, registry, &mut panel, &mut errors);
                 continue;
             }
-            if table.mode == GIT_LOG {
+            if table.mode == GIT_LOG || table.mode == GRID {
+                let (place, map) = if table.mode == GIT_LOG {
+                    ("the git log", &mut keymap.git_log)
+                } else {
+                    ("the result grid", &mut keymap.grid)
+                };
                 for binding in &table.bindings {
                     let Some(name) = &binding.command else {
                         continue;
                     };
-                    match check(binding, name, Mode::Normal, "the git log", registry) {
+                    match check(binding, name, Mode::Normal, place, registry) {
                         Ok(command) => {
-                            keymap.git_log.insert(binding.keys.clone(), command);
+                            map.insert(binding.keys.clone(), command);
                         }
                         Err(error) => errors.push(error),
                     }
@@ -129,7 +148,7 @@ impl Keymap {
                 errors.push(ConfigError::at(
                     &table.at,
                     format!(
-                        "no mode named {}, use normal, select, insert, panel or git-log",
+                        "no mode named {}, use normal, select, insert, panel, git-log or database-grid",
                         table.mode
                     ),
                 ));
@@ -220,6 +239,26 @@ impl Keymap {
     /// The git log's own keys in key order.
     pub fn git_log_bindings(&self) -> impl Iterator<Item = (&KeySequence, &'static str)> {
         self.git_log.iter().map(|(keys, name)| (keys, *name))
+    }
+
+    /// `lookup` in the result grid's own keys.
+    #[must_use]
+    pub fn lookup_grid(&self, keys: &[Key]) -> Lookup {
+        lookup_in(&self.grid, keys)
+    }
+
+    /// The result grid's own keys in key order.
+    pub fn grid_bindings(&self) -> impl Iterator<Item = (&KeySequence, &'static str)> {
+        self.grid.iter().map(|(keys, name)| (keys, *name))
+    }
+
+    /// `lookup` in the layer's keys.
+    #[must_use]
+    pub fn lookup_layer(&self, layer: KeyLayer, keys: &[Key]) -> Lookup {
+        match layer {
+            KeyLayer::GitLog => self.lookup_git_log(keys),
+            KeyLayer::Grid => self.lookup_grid(keys),
+        }
     }
 
     /// Bindings of every mode; a select-mode binding inherited from normal

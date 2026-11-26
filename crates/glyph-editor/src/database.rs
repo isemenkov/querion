@@ -1,20 +1,22 @@
 //! Databases: the connections the helper process holds, the statements
-//! run in them and their results, shown as generated documents of
-//! tab-separated text.
+//! run in them and their results, shown as grids.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use glyph_config::{Connection, Databases, Place};
-use glyph_core::Rope;
+use glyph_core::{Rope, Selection};
 use glyph_db_protocol::{Cell, Column, Error, FromHelper, KeyringItem, Of, RunId, SessionId, Sql};
 
 use crate::command::{Command, Context, Scope};
+use crate::cursor::cursor_position;
+use crate::database_grid::{GRID_AHEAD, Grid, thousands};
 use crate::document::{DocumentId, ReadOnly};
 use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::explorer::{DirEntry, EntryKind};
+use crate::input::KeyPress;
 use crate::mode::Mode;
 use crate::picker::{self, CellStyle, Item, PickerKind, Target};
 use crate::prompt::{self, Prompt, PromptKind};
@@ -25,8 +27,6 @@ use crate::window::WindowId;
 /// The picker history list the files opened go to.
 const FILE_HISTORY: &str = "database";
 const NOT_OPEN: &str = "no database is open; database_open opens one";
-/// Bytes of a binary value its cell shows.
-const SHOWN_BYTES: usize = 16;
 
 pub(crate) const BUILTIN: [Command; 9] = [
     Command {
@@ -140,6 +140,10 @@ struct Run {
     state: State,
     /// Pages to read without being asked again.
     pages: usize,
+    /// The statement, for the grid's breadcrumbs.
+    sql: String,
+    /// Pages are read on to the end, the views at the last row following.
+    to_end: bool,
 }
 
 /// The directory `tab` listed for the file prompt.
@@ -161,6 +165,8 @@ pub(crate) struct DatabaseState {
     /// In the order they were opened or picked.
     sessions: Vec<Session>,
     runs: BTreeMap<RunId, Run>,
+    /// The grid of each result document.
+    pub(crate) grids: BTreeMap<DocumentId, Grid>,
     next_session: u64,
     next_run: u64,
     /// Statements run, oldest first; kept in memory only, as they may
@@ -219,6 +225,7 @@ impl DatabaseState {
             if run.state.is_open() {
                 run.state = State::Closed(reason.to_owned());
             }
+            run.to_end = false;
         }
         self.runs
             .retain(|_, run| run.state.is_open() || run.document.is_some());
@@ -294,70 +301,6 @@ fn elapsed(us: u64) -> String {
 fn counted(count: u64, what: &str) -> String {
     let s = if count == 1 { "" } else { "s" };
     format!("{count} {what}{s}")
-}
-
-fn push_shown(line: &mut String, text: &str) {
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        line.push(match c {
-            '\r' => {
-                chars.next_if_eq(&'\n');
-                '⏎'
-            }
-            '\n' => '⏎',
-            '\t' => '→',
-            c if c.is_control() => '·',
-            c => c,
-        });
-    }
-}
-
-fn push_cell(line: &mut String, cell: &Cell) {
-    match cell {
-        Cell::Null => line.push_str("NULL"),
-        Cell::Text { text, full } => {
-            push_shown(line, text);
-            if full.is_some() {
-                line.push('…');
-            }
-        }
-        Cell::Bytes { head, full } => {
-            line.push_str("0x");
-            for byte in head.iter().take(SHOWN_BYTES) {
-                write!(line, "{byte:02x}").ok();
-            }
-            let len = full.unwrap_or(head.len() as u64);
-            if len > SHOWN_BYTES as u64 {
-                write!(line, "… ({len} bytes)").ok();
-            }
-        }
-    }
-}
-
-fn header(columns: &[Column]) -> String {
-    let mut line = String::new();
-    for (n, column) in columns.iter().enumerate() {
-        if n > 0 {
-            line.push('\t');
-        }
-        push_shown(&mut line, &column.name);
-    }
-    line
-}
-
-/// Each row as a line break and its cells.
-fn lines(rows: &[Vec<Cell>]) -> String {
-    let mut text = String::new();
-    for row in rows {
-        text.push('\n');
-        for (n, cell) in row.iter().enumerate() {
-            if n > 0 {
-                text.push('\t');
-            }
-            push_cell(&mut text, cell);
-        }
-    }
-    text
 }
 
 impl Editor {
@@ -515,6 +458,8 @@ impl Editor {
                 rows: 0,
                 state: State::Reading,
                 pages: 0,
+                sql: sql.to_owned(),
+                to_end: false,
             },
         );
         self.requests.push(Request::DatabaseRun {
@@ -646,6 +591,7 @@ impl Editor {
 
     /// `document` closed: its run needs no more pages.
     pub(crate) fn database_result_closed(&mut self, document: DocumentId) {
+        self.database.grids.remove(&document);
         if let Some(id) = self.database.run_of(document)
             && let Some(run) = self.database.runs.remove(&id)
             && run.state.is_open()
@@ -708,7 +654,7 @@ impl Editor {
                     run.columns = Some(columns);
                 }
             }
-            FromHelper::Rows { run, rows, more } => self.take_rows(run, &rows, more),
+            FromHelper::Rows { run, rows, more } => self.take_rows(run, rows, more),
             FromHelper::Done {
                 run,
                 affected,
@@ -722,6 +668,7 @@ impl Editor {
             FromHelper::RunClosed { run, reason } => {
                 if let Some(run) = self.database.runs.get_mut(&run) {
                     run.state = State::Closed(one_line(&reason));
+                    run.to_end = false;
                 }
             }
             FromHelper::Secret {
@@ -823,6 +770,7 @@ impl Editor {
             return;
         };
         let window = run.window;
+        run.to_end = false;
         if run.document.is_some() {
             run.state = State::Closed(reason.to_owned());
         } else {
@@ -836,6 +784,10 @@ impl Editor {
             return;
         };
         let window = run.window;
+        run.to_end = false;
+        if matches!(run.state, State::Closed(_)) {
+            return;
+        }
         let what = if run.document.is_some() {
             run.state = State::Done;
             counted(run.rows as u64, "row")
@@ -849,45 +801,254 @@ impl Editor {
         self.say_in(window, format!("{what} in {}", elapsed(elapsed_us)));
     }
 
-    /// A page of a result: the first one opens its document.
-    fn take_rows(&mut self, id: RunId, rows: &[Vec<Cell>], more: bool) {
+    /// A page of a result: the first one opens its grid. Rows past the
+    /// cap are dropped and the run closed.
+    fn take_rows(&mut self, id: RunId, rows: Vec<Vec<Cell>>, more: bool) {
         let Some(run) = self.database.runs.get_mut(&id) else {
             return;
         };
-        run.rows += rows.len();
-        if more && run.pages > 0 {
-            run.pages -= 1;
-            self.requests.push(Request::DatabaseMore { run: id });
-        } else if more {
-            run.state = State::Waiting;
+        if !run.state.is_open() {
+            return;
         }
-        let waiting = run.state == State::Waiting;
-        let (window, count) = (run.window, run.rows);
-        let text = lines(rows);
+        let (window, from) = (run.window, run.from);
         if let Some(document) = run.document {
-            if let Some(doc) = self.documents.get_mut(&document) {
+            let Some(grid) = self.database.grids.get_mut(&document) else {
+                return;
+            };
+            let offered = grid.len() + rows.len();
+            let (text, capped) = grid.append(rows);
+            let count = grid.len();
+            let capped = capped && (more || count < offered);
+            let last = self.last_grid_line(document);
+            if let Some(doc) = self.documents.get_mut(&document)
+                && !text.is_empty()
+            {
                 doc.append_generated(&text);
             }
-        } else {
-            let text = format!(
-                "{}{text}",
-                header(run.columns.as_deref().unwrap_or_default())
-            );
-            let name = format!("result: {}", run.name);
-            let from = run.from;
-            let document = self.open_document(Rope::from(text.as_str()), None);
-            if let Some(doc) = self.documents.get_mut(&document) {
-                doc.read_only = Some(ReadOnly::Generated);
-                doc.generated = Some(name);
-            }
-            if let Some(run) = self.database.runs.get_mut(&id) {
-                run.document = Some(document);
-            }
-            self.in_window(window, |editor| editor.show_result(document, from));
+            self.follow_grid_end(document, last);
+            self.paged(id, count, more, capped);
+            return;
         }
-        if waiting {
-            let text = format!("{}; database_more reads on", counted(count as u64, "row"));
+        let columns = run.columns.take().unwrap_or_default();
+        let offered = rows.len();
+        let (grid, text, capped) = Grid::new(columns, rows, &run.sql);
+        let capped = capped && (more || grid.len() < offered);
+        let name = format!("result: {}", run.name);
+        let document = self.open_document(Rope::from(text.as_str()), None);
+        if let Some(doc) = self.documents.get_mut(&document) {
+            doc.read_only = Some(ReadOnly::Generated);
+            doc.generated = Some(name);
+        }
+        let count = grid.len();
+        self.database.grids.insert(document, grid);
+        if let Some(run) = self.database.runs.get_mut(&id) {
+            run.document = Some(document);
+        }
+        self.paged(id, count, more, capped);
+        self.in_window(window, |editor| editor.show_result(document, from));
+    }
+
+    /// A page was taken: the next one asked for when wanted, the run
+    /// closed when `capped`, the cap reached with rows left.
+    fn paged(&mut self, id: RunId, count: usize, more: bool, capped: bool) {
+        let Some(run) = self.database.runs.get_mut(&id) else {
+            return;
+        };
+        run.rows = count;
+        let window = run.window;
+        if capped {
+            let text = format!(
+                "stopped at {} rows; export reads them all",
+                thousands(count)
+            );
+            run.state = State::Closed(text.clone());
+            run.to_end = false;
+            self.requests.push(Request::DatabaseCloseRun { run: id });
             self.say_in(window, text);
+            return;
+        }
+        if !more {
+            return;
+        }
+        if run.pages > 0 || run.to_end {
+            run.pages = run.pages.saturating_sub(1);
+            self.requests.push(Request::DatabaseMore { run: id });
+        } else {
+            run.state = State::Waiting;
+        }
+    }
+
+    /// The last line of the grid `document`.
+    fn last_grid_line(&self, document: DocumentId) -> usize {
+        self.documents
+            .get(&document)
+            .map_or(0, |doc| doc.rope.len_lines().saturating_sub(1))
+    }
+
+    /// While the run reads to the end, cursors that were on `last`, the
+    /// former last line, go to the new last line, keeping their cell.
+    fn follow_grid_end(&mut self, document: DocumentId, last: usize) {
+        let following = self
+            .database
+            .run_of(document)
+            .and_then(|id| self.database.runs.get(&id))
+            .is_some_and(|run| run.to_end);
+        let new_last = self.last_grid_line(document);
+        if !following || new_last == last {
+            return;
+        }
+        let Some(doc) = self.documents.get(&document) else {
+            return;
+        };
+        let text = doc.rope.slice(..);
+        let moved: Vec<(ViewId, usize)> = self
+            .views
+            .iter()
+            .filter(|(_, view)| view.document == document)
+            .filter_map(|(&id, view)| {
+                let pos = cursor_position(text, view.selection.primary());
+                (text.char_to_line(pos) == last).then(|| (id, pos - text.line_to_char(last)))
+            })
+            .collect();
+        for (view, column) in moved {
+            self.put_grid_cursor(view, document, new_last, column);
+        }
+    }
+
+    /// Puts the view's cursor on `line` at char `column` of its cell
+    /// layout, kept inside the line.
+    fn put_grid_cursor(&mut self, view: ViewId, document: DocumentId, line: usize, column: usize) {
+        let Some(doc) = self.documents.get(&document) else {
+            return;
+        };
+        let text = doc.rope.slice(..);
+        let start = text.line_to_char(line);
+        let len = glyph_core::position::line_content_len(text, line).unwrap_or_default();
+        let pos = start + column.min(len.saturating_sub(1));
+        let range = crate::cursor::place(text, pos, self.window.mode);
+        if let Some(v) = self.views.get_mut(&view) {
+            v.selection = Selection::single(range.anchor, range.head);
+            v.sticky = None;
+        }
+        self.scroll_to_cursor(view);
+    }
+
+    /// The name of the connection the result `document` was read from.
+    pub(crate) fn result_session(&self, document: DocumentId) -> Option<String> {
+        let id = self.database.run_of(document)?;
+        Some(self.database.runs.get(&id)?.name.clone())
+    }
+
+    /// The row count the status line shows for the grid `document`:
+    /// `1 200+ rows` while more can be read.
+    #[must_use]
+    pub fn grid_rows_label(&self, document: DocumentId) -> Option<String> {
+        let grid = self.database.grids.get(&document)?;
+        let count = thousands(grid.len());
+        let s = if grid.len() == 1 { "" } else { "s" };
+        let run = self
+            .database
+            .run_of(document)
+            .and_then(|id| self.database.runs.get(&id));
+        Some(match run.map(|run| &run.state) {
+            Some(State::Reading | State::Waiting) => format!("{count}+ rows"),
+            Some(State::Closed(_)) => format!("{count} row{s}; more rows were not read"),
+            Some(State::Done) | None => format!("{count} row{s}"),
+        })
+    }
+
+    /// After `name` ran in the focused grid: going to its last row reads
+    /// on to the end of the result.
+    pub(crate) fn grid_moved(&mut self, name: &str) {
+        if !matches!(name, "goto_last_line" | "goto_line") {
+            return;
+        }
+        let document = self.focused_view().document;
+        let Some(doc) = self.documents.get(&document) else {
+            return;
+        };
+        let text = doc.rope.slice(..);
+        let line = text.char_to_line(cursor_position(
+            text,
+            self.focused_view().selection.primary(),
+        ));
+        if line + 1 < text.len_lines() {
+            return;
+        }
+        let Some(id) = self.database.run_of(document) else {
+            return;
+        };
+        let Some(run) = self.database.runs.get_mut(&id) else {
+            return;
+        };
+        match run.state {
+            State::Waiting => {
+                run.to_end = true;
+                run.state = State::Reading;
+                self.requests.push(Request::DatabaseMore { run: id });
+                self.set_message("reading to the end; esc stops");
+            }
+            State::Reading => {
+                run.to_end = true;
+                self.set_message("reading to the end; esc stops");
+            }
+            State::Done | State::Closed(_) => {}
+        }
+    }
+
+    /// `Esc` stops reading the focused grid to its end.
+    pub(crate) fn grid_key(&mut self, press: &KeyPress) -> Option<Result<(), EditorError>> {
+        let esc = press.key
+            == glyph_config::Key::new(glyph_config::KeyCode::Esc, glyph_config::Modifiers::NONE);
+        if !esc {
+            return None;
+        }
+        let id = self.focused_run()?;
+        let run = self.database.runs.get_mut(&id)?;
+        if !run.to_end {
+            return None;
+        }
+        run.to_end = false;
+        self.set_message("stopped reading");
+        Some(Ok(()))
+    }
+
+    /// Asks for the next page of a grid when a view on it comes within
+    /// `GRID_AHEAD` rows of its end.
+    pub(crate) fn queue_grid_more(&mut self) {
+        let mut asked = Vec::new();
+        for (&id, run) in &self.database.runs {
+            if run.state != State::Waiting {
+                continue;
+            }
+            let Some(document) = run.document else {
+                continue;
+            };
+            let (Some(doc), Some(grid)) = (
+                self.documents.get(&document),
+                self.database.grids.get(&document),
+            ) else {
+                continue;
+            };
+            let text = doc.rope.slice(..);
+            let near = self
+                .views
+                .values()
+                .filter(|view| view.document == document)
+                .any(|view| {
+                    let cursor = text.char_to_line(cursor_position(text, view.selection.primary()));
+                    let bottom = view.top.line + view.height;
+                    cursor.max(bottom) + GRID_AHEAD >= grid.len()
+                });
+            if near {
+                asked.push(id);
+            }
+        }
+        for id in asked {
+            if let Some(run) = self.database.runs.get_mut(&id) {
+                run.state = State::Reading;
+            }
+            self.requests.push(Request::DatabaseMore { run: id });
         }
     }
 
@@ -1056,43 +1217,6 @@ fn database_forget_password(ctx: &mut Context<'_>) -> Result<(), EditorError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn cell(cell: &Cell) -> String {
-        let mut line = String::new();
-        push_cell(&mut line, cell);
-        line
-    }
-
-    #[test]
-    fn cells_stay_on_their_line() {
-        assert_eq!(cell(&Cell::Null), "NULL");
-        assert_eq!(cell(&Cell::text(b"")), "");
-        assert_eq!(cell(&Cell::text(b"a\nb\r\nc\rd\te\x01f")), "a⏎b⏎c⏎d→e·f");
-        assert_eq!(
-            cell(&Cell::Text {
-                text: "ab".to_owned(),
-                full: Some(9),
-            }),
-            "ab…"
-        );
-        assert_eq!(cell(&Cell::bytes(&[])), "0x");
-        assert_eq!(cell(&Cell::bytes(&[0, 255])), "0x00ff");
-        assert_eq!(
-            cell(&Cell::bytes(&[1; 16])),
-            "0x01010101010101010101010101010101"
-        );
-        assert_eq!(
-            cell(&Cell::bytes(&[1; 17])),
-            "0x01010101010101010101010101010101… (17 bytes)"
-        );
-        assert_eq!(
-            cell(&Cell::Bytes {
-                head: vec![2; 16],
-                full: Some(5000),
-            }),
-            "0x02020202020202020202020202020202… (5000 bytes)"
-        );
-    }
 
     #[test]
     fn times_read_in_their_unit() {

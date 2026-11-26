@@ -396,6 +396,45 @@ impl Case {
         self
     }
 
+    /// Shows a result of `columns` and `rows` read from `shop.db`, more
+    /// waiting, through the built-in keymap.
+    pub(crate) fn grid(
+        self,
+        columns: Vec<glyph_db_protocol::Column>,
+        rows: Vec<Vec<glyph_db_protocol::Cell>>,
+    ) -> Self {
+        use glyph_db_protocol::{FromHelper, RunId};
+        let mut case = self.keys("space q f");
+        case.type_text("shop.db");
+        let mut case = case.keys("ret space q i");
+        case.type_text("select * from t");
+        let mut case = case.keys("ret");
+        case.editor.take_requests();
+        let run = RunId(1);
+        case.editor
+            .database_message(FromHelper::Columns { run, columns });
+        case.editor.database_message(FromHelper::Rows {
+            run,
+            rows,
+            more: true,
+        });
+        case.resize();
+        case
+    }
+
+    fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            let press = KeyPress {
+                key: glyph_config::Key::new(KeyCode::Char(c), glyph_config::Modifiers::NONE),
+                fallback: None,
+                text: Some(c.to_string()),
+            };
+            self.editor
+                .key(&press, Instant::now())
+                .unwrap_or_else(|err| panic!("{err}"));
+        }
+    }
+
     /// Presses `keys`, in key notation, through the built-in keymap.
     pub(crate) fn keys(mut self, keys: &str) -> Self {
         let keymap = Keymap::resolve(

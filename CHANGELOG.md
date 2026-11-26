@@ -4,6 +4,26 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.54] - 2026-11-26 (untagged)
+
+### Added
+
+- Results show as a grid: cells in aligned columns, numbers to the
+  right, the column names in a row that stays as the rows scroll, key
+  columns marked, `NULL` dimmed, rows numbered from 1. More rows are
+  read as the view nears the end, `g e` reads to the last row (`esc`
+  stops), and the status line counts the rows (`1 200+ rows`).
+- Grid keys: `tab` / `S-tab` and `J` / `K` select cells, `x` rows,
+  `X` the column; `y` / `Y` copy the selected cells whole as
+  tab- or comma-separated values, `A-y` / `A-Y` with the column names;
+  `ret` shows the whole value, JSON indented; `=` fits a column, `>`
+  and `<` widen and narrow it.
+
+### Fixed
+
+- With breadcrumbs on, the status line no longer covers the last text
+  row of a pane.
+
 ## [0.11.53] - 2026-11-26 (untagged)
 
 ### Added

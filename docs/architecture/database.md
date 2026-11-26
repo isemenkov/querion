@@ -4,8 +4,9 @@ Change [180](../plans/changes/180-database-helper.md); the phase's
 steps are in the [implementation plan](../implementation-plan.md). The
 drivers run in a process of their own, `glyph-db`; the statements,
 results and prompts are the editor's. So far: SQLite files,
-PostgreSQL, MySQL and MariaDB servers, read-only, results as plain
-text, where passwords come from (change
+PostgreSQL, MySQL and MariaDB servers, read-only, results as
+grids (change [184](../plans/changes/184-result-grid.md)), where
+passwords come from (change
 [181](../plans/changes/181-database-credentials.md)), named connections
 in `databases.toml` (change
 [182](../plans/changes/182-database-postgres.md)) and MySQL (change
@@ -37,6 +38,10 @@ by the helper.
 - **Paging by credit**: one page (200 rows, or the first to reach 1 MiB)
   after `Columns`, then nothing until `More`. The row after a page is
   read ahead, so `more` is exact.
+- **Columns** carry a name, the engine's type name, a class and, when
+  the column reads one of a table, its origin: schema, table, column
+  and whether it is part of the table's primary key (change
+  [184](../plans/changes/184-result-grid.md)).
 - **Cells** are the engine's own text with a class per column for
   alignment; text is cut at 64 KiB on a char boundary, bytes at 4 KiB,
   with the whole length kept. `fit_row` cuts the longest cells of a row
@@ -351,10 +356,68 @@ Questions of the helper are those of git and ssh
 ([git.md](git.md#push-pull-and-fetch)): one at a time, when nothing else
 is open, dropped with their session.
 
-A result is a generated document `result: <file name>`: a line of column
-names and a line per row, tab-separated, pages appended. `NULL` is
-`NULL`, line breaks, tabs and other control chars show as `⏎`, `→` and
-`·`, bytes as `0x…` (16 at most, with the size), a cut text ends in
-`…`. It is shown where it was asked for, unless another document is
-shown there since or text is being typed: then it is a tab. Closing it
-closes its run. Leaving the project closes every connection.
+A result is a generated document `result: <name>` shown as a grid
+(change [184](../plans/changes/184-result-grid.md), below). It is shown
+where it was asked for, unless another document is shown there since or
+text is being typed: then it is a tab. Closing it closes its run.
+Leaving the project closes every connection.
+
+## Result grid
+
+`crates/glyph-editor/src/database_grid.rs` (`Grid`, the commands),
+drawn by `crates/glyph-ui/src/grid.rs`. As the hex view and the git
+log, the grid is a read-only text document, not a view of its own:
+motions, `/` search, the mouse, scrolling, splits and tabs work on its
+text unchanged. The editor keeps a `Grid` per result document
+(`DatabaseState::grids`): the columns, every cell read, each column's
+width and where each row's cells lie.
+
+- **Text.** One line per row, no final line break, cells padded to
+  their column's width in display cells and joined by ` │ `; numbers
+  align right. `NULL` shows as `NULL`, line breaks, tabs and other
+  control chars as `⏎`, `→` and `·`, bytes as `0x…` (16 at most, then
+  `… (<n> bytes)`), a text the helper cut ends in `…`, and a cell
+  longer than its column is cut with `…`. A row whose every cell shows
+  as many chars as cells shares one set of offsets; any other (wide or
+  combining chars) keeps its own, in chars.
+- **Widths.** The widest of the column name (2 cells more on a key
+  column) and the first page's cells, 3 to 40 cells. Later pages keep
+  them: text moving under the cursor while pages come would be worse
+  than a cut cell. `database_column_fit` fits the cursor's column to
+  every read value (200 cells at most), `database_column_widen` and
+  `_narrow` change it by 4 cells times the count; the text is laid out
+  again and every cursor stays on its cell.
+- **Pages.** `take_requests` asks `More` once a view on the grid has
+  its cursor or its bottom within 200 rows of the end, as the git log
+  does. Going to the last row (`goto_last_line`, `goto_line`) reads on
+  to the end, the cursors on the last row following it, until `esc`
+  (`stopped reading`), the end or the cap. The status line shows the
+  rows read: `1 200+ rows` while there are more, `1 200 rows; more rows
+  were not read` once the run ended early.
+- **Cap.** 200 000 rows or 256 MiB of cells (a cell weighs its bytes
+  and 32): the rows past it are dropped, the run closed (`CloseRun`)
+  and `stopped at <n> rows; export reads them all` said.
+- **Keys.** Each origin carries `key` (the column is part of its
+  table's primary key): SQLite's `sqlite3_table_column_metadata`,
+  PostgreSQL's `pg_index.indisprimary` in the query naming the
+  columns, MySQL's `PRI_KEY_FLAG`.
+- **Commands** (keys in [keymap.md](../keymap.md), `[database-grid]`):
+
+| Command | Does |
+|---|---|
+| `database_cell_next` / `_prev` | Select the next or previous cell, on across rows, with a count |
+| `database_cell_down` / `_up` | Select the cell below or above, with a count |
+| `database_row_select` | One selection per row the selections are on |
+| `database_column_select` | The cursor's column in every read row, 10 000 at most around the cursor (`selected rows 1 to 10 000 of 50 000`) |
+| `database_copy_tsv` / `_csv` | Copy the cells the selections touch; `_with_header` puts the column names first |
+| `database_show_cell` | The whole value in the hover popup: an object or array of JSON indented, bytes as hex, `first 64 KiB of 3 MiB` over a value the helper cut |
+| `database_column_fit` / `_widen` / `_narrow` | The cursor's column's width |
+
+A selection touches the cells from its first char's to its last
+char's, as a block; several selections copy as one block over the rows
+and columns they touch, a cell none touches left empty. Values copy
+whole as held, not as shown; `NULL` copies empty. TSV quotes a value
+with a tab, line break or `"`; CSV is RFC 4180 (CRLF between rows, a
+value with a comma, line break or `"` quoted, `"` doubled). A value the
+helper cut is refused: `<column> is longer than 64 KiB; export it`
+(4 KiB for bytes).

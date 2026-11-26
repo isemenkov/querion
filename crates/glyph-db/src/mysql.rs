@@ -871,6 +871,7 @@ fn column(column: &mysql_async::Column) -> Column {
         schema: schema.into_owned(),
         table: table.into_owned(),
         column: of.into_owned(),
+        key: flags.contains(ColumnFlags::PRI_KEY_FLAG),
     });
     Column::new(&column.name_str(), &name, class, origin)
 }

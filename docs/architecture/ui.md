@@ -298,7 +298,12 @@ pane and status bar before, in one layer. Since change
 (line height plus 4 px) holds the view's [breadcrumbs](#breadcrumbs)
 unless `breadcrumbs = "off"`, the gutter and text below it; an area
 without room for that row, one text row and the status line has no
-breadcrumbs, the status line keeping its place. The picker overlay is
+breadcrumbs, the status line keeping its place. Under the breadcrumbs,
+a view on a result grid has the grid's [header](#result-grid) row when
+there is room for it too. The status line is the area's bottom row
+whatever is above the text (change
+[184](../plans/changes/184-result-grid.md): with breadcrumbs it was
+drawn a row too high, over the last text row). The picker overlay is
 centered over the whole fill area, status lines included. Each pane
 shapes its own visible lines.
 
@@ -687,6 +692,31 @@ as on any resize. Since change 049 `render` keeps each tab's x span
 (with its separator) and each `…` cell's, so a hit is `Hit::Tab {
 document }`, or `Hit::TabEdge { side, document }` with the first tab
 hidden past that edge.
+
+### Result grid
+
+Change [184](../plans/changes/184-result-grid.md)
+(`glyph-ui/src/grid.rs`), for a
+[result grid](database.md#result-grid) document. A row's `NULL` cells
+are drawn in `status-inactive-foreground` (the text `NULL` draws as
+any text), through the pane's usual text path, so selections, search
+hits and jump labels work as on any line. The separators are not dimmed:
+a color span each cost a 4K frame about 0.5 ms more.
+`GridHeader` is a row of its own (line height plus 4 px) under the
+breadcrumbs, on `background` with a 1 px `separator` line under it,
+kept while the rows scroll down and empty when there are none: each
+column's name, after `Icon::Key` (`cod-key` U+EB11, `*` with `icons =
+false`) on a key column, cut to its width, drawn at the x where its
+cells start in the first drawn row (so wide chars and glyphs wider than
+their cell move it with the text), else where a plain row's would, less
+the view's sideways scroll; each name is clipped to its column. The
+primary cursor's column is in `foreground`, the others, and every name
+of a view without focus, in `status-inactive-foreground`. The gutter
+numbers the rows from 1 whatever `line-numbers` says, none while there
+are no rows; the status line shows the rows read before the cursor
+position. The breadcrumbs show the connection and the statement's
+first line, a crumb without an icon (`NOT_A_SYMBOL`) a click on which
+opens nothing.
 
 ### Breadcrumbs
 

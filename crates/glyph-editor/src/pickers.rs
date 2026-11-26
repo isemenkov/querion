@@ -332,6 +332,12 @@ impl Editor {
                 .or_default()
                 .push(format!("{keys} (git log)"));
         }
+        for (keys, name) in self.keymap.grid_bindings() {
+            bound
+                .entry(name)
+                .or_default()
+                .push(format!("{keys} (result)"));
+        }
         let row = |name: String, entry: CommandEntry| {
             Item::new(
                 [

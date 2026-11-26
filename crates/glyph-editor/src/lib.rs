@@ -9,6 +9,7 @@ pub mod completion_style;
 mod cursor;
 pub mod dashboard;
 mod database;
+pub mod database_grid;
 mod diagnostic;
 pub mod dock;
 mod document;
@@ -89,7 +90,7 @@ mod wrap;
 pub use activity::{
     Activities, ActivityId, LOADER_DELAY, LOADER_HOLD, LOADER_SECONDS, Loader, Origin, ServerId,
 };
-pub use breadcrumbs::{BreadcrumbPart, Breadcrumbs, Crumb, SYMBOLS_DEBOUNCE};
+pub use breadcrumbs::{BreadcrumbPart, Breadcrumbs, Crumb, NOT_A_SYMBOL, SYMBOLS_DEBOUNCE};
 pub use code_block::{BlockEdges, CodeBlock, CodeBlocks};
 pub use colors::scan_colors;
 pub use command::{Command, Context, Invocation, Registry, Scope};
@@ -143,7 +144,7 @@ pub use inlays::{Affinity, Inlay, InlayContent, InlaySource, SWATCH_TEXT};
 pub use inline_diagnostics::{EndOfLine, InlineDiagnostics};
 pub use input::{INSERT_REGISTER, KeyPress, MAX_COUNT, Pending, REGISTER_PREFIX};
 pub use jump::{JUMP_LIMIT, JumpList, Spot, Where};
-pub use keymap::{Keymap, Lookup};
+pub use keymap::{KeyLayer, Keymap, Lookup};
 pub use label::{Assigned, JumpMark, LabelOrigin, LabelTarget, assign};
 pub use layout::{Area, Axis, Direction, Gaps, Layout};
 pub use markup::{Markup, MarkupRow, Role, RoleSpan};

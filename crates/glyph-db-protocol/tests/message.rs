@@ -44,6 +44,7 @@ fn column() -> Column {
             schema: "main".to_owned(),
             table: "t".to_owned(),
             column: "id".to_owned(),
+            key: true,
         }),
     )
 }
@@ -342,6 +343,7 @@ fn over_long_names_are_cut_and_their_origin_dropped() {
             schema: "main".to_owned(),
             table: table.to_owned(),
             column: "c".to_owned(),
+            key: false,
         })
     };
     let column = Column::new(&long, &long, Class::Text, origin(&long));

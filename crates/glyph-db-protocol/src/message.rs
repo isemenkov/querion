@@ -351,6 +351,8 @@ pub struct Origin {
     pub schema: String,
     pub table: String,
     pub column: String,
+    /// Part of the table's primary key.
+    pub key: bool,
 }
 
 /// One value; its `Debug` says its length only, so no log shows it.

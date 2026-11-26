@@ -13,7 +13,7 @@ use proptest::prelude::*;
 const N: Mode = Mode::Normal;
 const I: Mode = Mode::Insert;
 
-const NAMES: [&str; 217] = [
+const NAMES: [&str; 231] = [
     "move_char_left",
     "move_char_right",
     "move_line_down",
@@ -56,6 +56,20 @@ const NAMES: [&str; 217] = [
     "database_disconnect",
     "database_restart",
     "database_forget_password",
+    "database_cell_next",
+    "database_cell_prev",
+    "database_cell_down",
+    "database_cell_up",
+    "database_row_select",
+    "database_column_select",
+    "database_copy_tsv",
+    "database_copy_csv",
+    "database_copy_tsv_with_header",
+    "database_copy_csv_with_header",
+    "database_show_cell",
+    "database_column_fit",
+    "database_column_widen",
+    "database_column_narrow",
     "delete_char_backward",
     "delete_char_forward",
     "insert_newline",

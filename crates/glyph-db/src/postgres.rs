@@ -655,7 +655,10 @@ async fn columns(
     // Names with their schemas: `search_path` is the user's.
     let sql = format!(
         "SELECT pg_catalog.format_type(v.type::pg_catalog.oid, v.modifier), \
-         n.nspname, c.relname, a.attname \
+         n.nspname, c.relname, a.attname, \
+         EXISTS (SELECT FROM pg_catalog.pg_index i \
+         WHERE i.indrelid OPERATOR(pg_catalog.=) c.oid AND i.indisprimary \
+         AND a.attnum OPERATOR(pg_catalog.=) ANY (i.indkey)) \
          FROM (VALUES {}) AS v (n, type, modifier, relation, number) \
          LEFT JOIN pg_catalog.pg_class c ON c.oid OPERATOR(pg_catalog.=) v.relation::pg_catalog.oid \
          LEFT JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace \
@@ -685,6 +688,7 @@ async fn columns(
                     schema,
                     table,
                     column,
+                    key: text(4).as_deref() == Some("t"),
                 }),
                 _ => None,
             };

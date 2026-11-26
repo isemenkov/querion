@@ -8,6 +8,7 @@ mod commands;
 mod completion_style;
 mod dashboard;
 mod database;
+mod database_grid;
 mod editor;
 mod experimental;
 mod explorer;

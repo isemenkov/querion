@@ -729,9 +729,11 @@ u = ""
   [114](../plans/changes/114-keymap-redesign.md)) holds the keys of
   the git log: looked up first while the focused view shows the log in
   normal or select mode, any command, the digit and `"` checks of
-  normal mode; keys it leaves unbound reach that mode's bindings. An
-  unknown table is `no mode named <name>, use normal, select, insert,
-  panel or git-log`. Per-language and other minor-mode layers come
+  normal mode; keys it leaves unbound reach that mode's bindings.
+  `database-grid` (change [184](../plans/changes/184-result-grid.md))
+  is the same for a result grid. An unknown table is `no mode named
+  <name>, use normal, select, insert, panel, git-log or
+  database-grid`. Per-language and other minor-mode layers come
   with the first feature that needs one.
 - `keymap::parse(source, path) -> Result<KeymapFile, Vec<ConfigError>>`
   walks `toml::de::DeTable`, whose keys and values carry byte spans,

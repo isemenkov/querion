@@ -386,6 +386,35 @@ The command palette shows these keys after the others, marked
 
 `esc` stops a jump that is still loading the commit it goes to.
 
+## Result grid (`[database-grid]`)
+
+Looked up first while the focused view shows a result grid, in normal
+and select mode, as `[git-log]` is in the log. The grid is read-only, so
+the mode keys it hides only edit text there, but for `x`, `y` and `K`,
+whose grid forms mean the same, and `tab` (`jump_forward` is still
+`C-i`); `space y` still copies the text as shown. The command palette
+marks these keys `(result)`.
+
+| Keys | Command | What it does |
+|---|---|---|
+| `tab` | `database_cell_next` | Select the next cell, on to the next row |
+| `S-tab` | `database_cell_prev` | Select the previous cell, back to the row before |
+| `J` | `database_cell_down` | Select the cell below |
+| `K` | `database_cell_up` | Select the cell above |
+| `x` | `database_row_select` | Select the rows the selections are on |
+| `X` | `database_column_select` | Select the cursor's column in every read row, 10 000 at most |
+| `y` | `database_copy_tsv` | Copy the cells the selections touch as tab-separated values |
+| `Y` | `database_copy_csv` | Copy them as comma-separated values |
+| `A-y` | `database_copy_tsv_with_header` | Copy them as tab-separated values, the column names first |
+| `A-Y` | `database_copy_csv_with_header` | Copy them as comma-separated values, the column names first |
+| `ret` | `database_show_cell` | Show the whole value of the cell under the cursor |
+| `=` | `database_column_fit` | Fit the cursor's column to its read values |
+| `>` | `database_column_widen` | Widen the cursor's column by 4 cells, times the count |
+| `<` | `database_column_narrow` | Narrow the cursor's column by 4 cells, times the count |
+
+Going to the last row (`g e`, `G`) reads the result on to its end; `esc`
+stops it.
+
 ## Fixed keys
 
 ### Label jump
