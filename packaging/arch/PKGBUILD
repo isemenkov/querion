@@ -42,10 +42,10 @@ check() {
   cd "$_name"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
-  # The PostgreSQL tests start a server of their own, which the build
-  # does not have; make ci runs them.
+  # The PostgreSQL and MariaDB tests start a server of their own, which
+  # the build does not have; make ci runs them.
   cargo test --frozen -p glyph-core -p glyph-config -p glyph-syntax -p glyph-git \
-    -p glyph-db-protocol -p glyph-sql -p glyph-db -- --skip postgres::
+    -p glyph-db-protocol -p glyph-sql -p glyph-db -- --skip postgres:: --skip mysql::
 }
 
 package() {

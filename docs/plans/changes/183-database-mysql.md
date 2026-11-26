@@ -147,10 +147,38 @@ Modified: `Cargo.toml`, `Cargo.lock`, `deny.toml`, `docker/dev/Dockerfile`
 
 | Planned | Implemented | Why |
 |---|---|---|
+| Files modified as listed | Also `glyph-db-protocol` (`Target::Mysql`), `glyph` `database.rs` and its tests, `config_files.rs` (the example of `databases.toml`), `concurrency.md`, `packaging/arch/PKGBUILD` (skips `mysql::`); created `src/mysql/tests.rs`; the harness in `tests/server.rs`, reached from the helper's own tests through one `test_server` module, which `postgres/tests.rs` now uses too | The target crosses the protocol; clippy refuses a file loaded as two modules; the Arch build has no MariaDB |
+| Connection attributes name `glyph` | `program_name=glyph` is sent; MySQL keeps it without TLS only | Over TLS the server takes the capabilities of the driver's TLS request, which has no `CLIENT_CONNECT_ATTRS` |
+| The tail read before the next statement keeps a late `KILL QUERY` off it | Also `DO 0` before the next statement after any kill, its error ignored | Whether a kill taken while idle stands for the next command differs by server; `DO 0` takes it up either way |
+| Transaction state: `@@in_transaction` on MariaDB, a conservative state on MySQL | Read after each statement with the read-only flag (`@@tx_read_only`, `@@transaction_read_only` on MySQL): a flag turned off, or on MariaDB a statement that succeeded outside its transaction, closes the session; MySQL's conservative state waits for 186 | Every statement ends with `COMMIT` or `ROLLBACK` until 186, so only the flag guards anything now |
+| Temporary tables stay writable | As the server allows: MariaDB refuses `CREATE TEMPORARY TABLE` in a read-only transaction | Found by the test |
+| — | `LOCK` / `UNLOCK` count as transaction control; MariaDB's `SET STATEMENT … FOR` is judged by what it runs | `LOCK TABLES` commits; `FOR COMMIT` would hide one |
+| — | The text sent is the one statement `glyph-sql` finds, without a `DELIMITER` line and the delimiter; the whole text when it finds another count | The server knows neither |
+| — | `socket` takes the place of `host`, from `/`, without `port`; a `host` from `/` is an error; the password error names `~/.my.cnf` too | A socket's file is not PostgreSQL's directory |
+| — | Errors carry the server's error number as their code; a password has to be UTF-8 | MySQL's users look errors up by number; the driver takes a `String` |
+| Built-in roots disabled | For `verify`; `require` and `prefer` keep them, never consulted as any certificate is taken | The driver's verifier fails on an empty root store |
+| MariaDB in the image | Test servers without Linux AIO, the template made under a lock | Many made at once fail |
+| MySQL 8.4 service | `mysql:8.4.11`, data on tmpfs (no volume), a health check; the image is pulled by `make test-mysql` | `--wait` needs the check |
 
 ## Status
 
-Planned 2026-11-24.
+Planned 2026-11-24, done 2026-11-26, version 0.11.53. `make ci` passes:
+3770 tests, 16 skipped (the 12 of `mysql84::` among them).
+`make test-mysql` passes its 12 tests in about 75 s, most of it pulling
+and starting the server. MariaDB 11.8 grew the dev image from 3.45 to
+3.71 GB. The disk was short for `make ci`; the maintainer had
+`target/debug` wiped, and the `mysql:8.4.11` image was removed after
+the run (`make test-mysql` pulls it again).
+
+The flaky `lsp::tests::messages::a_crash_is_kept_with_what_the_server_wrote_and_its_restart_clears_the_mark`
+(see 182) failed once (`Broken pipe` before the exit status) in the
+first `make ci` and passed in the second; code this change does not
+touch. The property `statements_joined_are_the_same_statements` failed
+there on MySQL's `--` (a comment before space or the end), fixed in the
+test.
+
+Open: not tried in a window against a server; `make pkg` and `make
+release` were not run.
 
 | Deferred | Why | Where it would go |
 |---|---|---|

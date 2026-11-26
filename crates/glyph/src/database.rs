@@ -12,7 +12,7 @@ use std::process::Stdio;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use glyph_config::{Connection, Place};
+use glyph_config::{Connection, Engine, Place};
 use glyph_db_protocol::{
     Answer, ClientCertificate, Error, FilePath, Framer, FromHelper, Of, RunId, Server, SessionId,
     Target, TlsMode, ToHelper, decode, encode_wiped,
@@ -65,31 +65,37 @@ fn target(connection: &Connection, home: Option<&OsStr>) -> Result<Target, Strin
         Place::Sqlite { path } => Target::Sqlite {
             path: config_path(path, home)?,
         },
-        Place::Server(server) => Target::Postgres(Server {
-            name: connection.name.clone(),
-            host: server.host.clone(),
-            port: server.port,
-            user: server.user.clone(),
-            database: server.database.clone(),
-            tls: server.tls.map(|tls| match tls {
-                glyph_config::TlsMode::Off => TlsMode::Off,
-                glyph_config::TlsMode::Prefer => TlsMode::Prefer,
-                glyph_config::TlsMode::Require => TlsMode::Require,
-                glyph_config::TlsMode::Verify => TlsMode::Verify,
-            }),
-            ca: server.ca.as_deref().map(file).transpose()?,
-            client: server
-                .client
-                .as_ref()
-                .map(|client| {
-                    Ok::<_, String>(ClientCertificate {
-                        cert: file(&client.cert)?,
-                        key: file(&client.key)?,
+        Place::Server(server) => {
+            let engine = match server.engine {
+                Engine::Postgres => Target::Postgres,
+                Engine::Mysql => Target::Mysql,
+            };
+            engine(Server {
+                name: connection.name.clone(),
+                host: server.host.clone(),
+                port: server.port,
+                user: server.user.clone(),
+                database: server.database.clone(),
+                tls: server.tls.map(|tls| match tls {
+                    glyph_config::TlsMode::Off => TlsMode::Off,
+                    glyph_config::TlsMode::Prefer => TlsMode::Prefer,
+                    glyph_config::TlsMode::Require => TlsMode::Require,
+                    glyph_config::TlsMode::Verify => TlsMode::Verify,
+                }),
+                ca: server.ca.as_deref().map(file).transpose()?,
+                client: server
+                    .client
+                    .as_ref()
+                    .map(|client| {
+                        Ok::<_, String>(ClientCertificate {
+                            cert: file(&client.cert)?,
+                            key: file(&client.key)?,
+                        })
                     })
-                })
-                .transpose()?,
-            keyring: server.keyring,
-        }),
+                    .transpose()?,
+                keyring: server.keyring,
+            })
+        }
     })
 }
 

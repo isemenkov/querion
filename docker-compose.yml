@@ -51,6 +51,20 @@ services:
     mem_limit: ${MUTANTS_MEM:-0}
     memswap_limit: ${MUTANTS_MEM:-0}
 
+  # MySQL 8.4 for make test-mysql, its data in memory; MariaDB is in the dev image.
+  mysql:
+    profiles: [mysql]
+    image: mysql:8.4.11
+    environment:
+      MYSQL_ROOT_PASSWORD: glyph-test
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pglyph-test"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
   arch:
     profiles: [pkg]
     build:

@@ -76,7 +76,6 @@ impl fmt::Debug for Password {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Engine {
     Postgres,
-    #[cfg_attr(not(test), expect(dead_code, reason = "for MySQL connections"))]
     Mysql,
 }
 

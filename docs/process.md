@@ -40,6 +40,11 @@ steps run with `--locked`, so a version bump needs `cargo update
 --workspace --offline` before it.
 The container pins the toolchain and system libraries. Nothing runs on
 GitHub: `make ci` is the only check, run before pushing.
+`make test-mysql` runs the database helper's tests against MySQL 8.4
+(change [183](plans/changes/183-database-mysql.md)), in a `mysql`
+service under its own profile, started and removed for them; `make ci`
+has MariaDB alone, in the dev image. Run it when the helper's MySQL
+code changes.
 
 `make run` and `make gui-shell` use the `gui` service, which mounts the
 host Wayland socket and `/dev/dri` so the editor opens a window on the

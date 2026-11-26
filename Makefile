@@ -15,7 +15,7 @@ LICENSEDIR ?= $(PREFIX)/share/licenses/glyph
 ICON_SIZES := 16 24 32 48 64 128 256 512
 
 .DEFAULT_GOAL := help
-.PHONY: help build test lint fmt deny ci test-health bench bench-check deps-check release install install-system install-files desktop-caches uninstall uninstall-system uninstall-files pkg mutants run profile profile-report shell gui-shell docker-build clean-target clean
+.PHONY: help build test lint fmt deny ci test-mysql test-health bench bench-check deps-check release install install-system install-files desktop-caches uninstall uninstall-system uninstall-files pkg mutants run profile profile-report shell gui-shell docker-build clean-target clean
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -41,6 +41,12 @@ ci: ## Format, then every check: clippy, tests, doc tests, cargo deny
 		&& cargo nextest run --locked --workspace --profile ci --no-tests=warn \
 		&& cargo test --locked --workspace --doc \
 		&& cargo deny check'
+
+test-mysql: ## The database helper's tests against MySQL 8.4, in a container started and removed for them
+	docker compose --profile mysql up -d --wait mysql
+	$(DEV) env GLYPH_TEST_MYSQL=mysql:3306 GLYPH_TEST_MYSQL_PASSWORD=glyph-test \
+		cargo nextest run -p glyph-db --run-ignored only -E 'test(/mysql84::/)'; \
+		status=$$?; docker compose --profile mysql rm -sf mysql; exit $$status
 
 test-health: ## Time the checks, run the tests RUNS (10) times under load, report flaky and slow tests
 	$(DEV) docker/test-health.sh $(or $(RUNS),10)

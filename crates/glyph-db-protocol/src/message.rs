@@ -81,6 +81,8 @@ pub enum Target {
         path: PathBuf,
     },
     Postgres(Server),
+    /// MySQL or MariaDB.
+    Mysql(Server),
 }
 
 /// A server and how to connect to it.
@@ -88,7 +90,8 @@ pub enum Target {
 pub struct Server {
     /// The connection's name.
     pub name: String,
-    /// A name, an address or the directory of a socket.
+    /// A name, an address or a socket: PostgreSQL's directory, MySQL's
+    /// file.
     pub host: String,
     pub port: u16,
     pub user: String,

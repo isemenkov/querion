@@ -16,6 +16,10 @@ fn sqlite(sql: &str) -> Vec<(Kind, &str)> {
     lexed(sql, Dialect::Sqlite)
 }
 
+fn mysql(sql: &str) -> Vec<(Kind, &str)> {
+    lexed(sql, Dialect::Mysql)
+}
+
 /// Each text is one closed token of the kind.
 fn one(dialect: Dialect, kind: Kind, texts: &[&str]) {
     for text in texts {
@@ -196,6 +200,10 @@ fn what_is_not_closed_runs_to_the_end() {
         (Dialect::Sqlite, "[a", Kind::Name),
         (Dialect::Sqlite, "`a", Kind::Name),
         (Dialect::Sqlite, "/* a", Kind::Comment),
+        (Dialect::Mysql, r"'a\'", Kind::String),
+        (Dialect::Mysql, "\"a", Kind::String),
+        (Dialect::Mysql, "`a", Kind::Name),
+        (Dialect::Mysql, "/* a", Kind::Comment),
     ] {
         let got: Vec<Token> = tokens(sql, dialect).collect();
         assert_eq!(
@@ -212,13 +220,166 @@ fn what_is_not_closed_runs_to_the_end() {
 
 #[test]
 fn a_byte_order_mark_is_space() {
-    for dialect in [Dialect::Postgres, Dialect::Sqlite] {
+    for dialect in [Dialect::Postgres, Dialect::Sqlite, Dialect::Mysql] {
         assert_eq!(lexed("\u{feff}SELECT", dialect), [(Kind::Word, "SELECT")]);
     }
 }
 
+#[test]
+fn mysql_strings_names_and_comments() {
+    one(
+        Dialect::Mysql,
+        Kind::String,
+        &[
+            "'it''s'",
+            r"'it\'s'",
+            r#""a\"b""#,
+            "\"a\"\"b\"",
+            "'a;b'",
+            r"'\\'",
+            "x'ff'",
+            "B'01'",
+            r"N'\''",
+        ],
+    );
+    one(Dialect::Mysql, Kind::Name, &["`a;b`", "`a``b`", "``"]);
+    one(
+        Dialect::Mysql,
+        Kind::Comment,
+        &["# a;'", "-- a;'", "--", "--\ta", "/* a */", "/*+ hint */"],
+    );
+    one(
+        Dialect::Mysql,
+        Kind::Parameter,
+        &[
+            "?",
+            "@a",
+            "@a$1",
+            "@@b",
+            "@@session.sql_mode",
+            "@'a b'",
+            "@`a`",
+        ],
+    );
+    assert_eq!(
+        mysql("--1"),
+        [
+            (Kind::Operator, "-"),
+            (Kind::Operator, "-"),
+            (Kind::Number, "1")
+        ],
+        "a comment needs a space after its dashes"
+    );
+    assert_eq!(mysql("a -- b\nc"), [(Kind::Word, "a"), (Kind::Word, "c")]);
+    assert_eq!(mysql("'a' 'b'").len(), 2);
+}
+
+#[test]
+fn mysql_operators() {
+    for (text, parts) in [
+        ("a<=>b", vec!["a", "<=>", "b"]),
+        ("a->>'$.b'", vec!["a", "->>", "'$.b'"]),
+        ("@a:=1", vec!["@a", ":=", "1"]),
+        ("a&&b||c", vec!["a", "&&", "b", "||", "c"]),
+        ("1=-1", vec!["1", "=", "-", "1"]),
+        ("a!=b", vec!["a", "!=", "b"]),
+        ("0x1F", vec!["0x1F"]),
+        ("0b101", vec!["0b101"]),
+    ] {
+        let got: Vec<&str> = mysql(text).into_iter().map(|(_, text)| text).collect();
+        assert_eq!(got, parts, "{text}");
+    }
+}
+
+#[test]
+fn mysql_executable_comments_hold_sql() {
+    assert_eq!(
+        mysql("/*!50003 CREATE */ /*M!100100 a */ /*!b*/"),
+        [
+            (Kind::Executable, "/*!50003"),
+            (Kind::Word, "CREATE"),
+            (Kind::Executable, "*/"),
+            (Kind::Executable, "/*M!100100"),
+            (Kind::Word, "a"),
+            (Kind::Executable, "*/"),
+            (Kind::Executable, "/*!"),
+            (Kind::Word, "b"),
+            (Kind::Executable, "*/"),
+        ]
+    );
+    assert_eq!(
+        mysql("/*!40101 SET a = ';' */;"),
+        [
+            (Kind::Executable, "/*!40101"),
+            (Kind::Word, "SET"),
+            (Kind::Word, "a"),
+            (Kind::Operator, "="),
+            (Kind::String, "';'"),
+            (Kind::Executable, "*/"),
+            (Kind::Semicolon, ";"),
+        ]
+    );
+    assert_eq!(
+        mysql("a */"),
+        [
+            (Kind::Word, "a"),
+            (Kind::Operator, "*"),
+            (Kind::Operator, "/")
+        ]
+    );
+}
+
+#[test]
+fn mysql_delimiter_is_a_command_of_the_client() {
+    let sql = "DELIMITER //\nSELECT 1; SELECT 2//\n delimiter ;\nSELECT 3;";
+    assert_eq!(
+        mysql(sql),
+        [
+            (Kind::Command, "DELIMITER //"),
+            (Kind::Word, "SELECT"),
+            (Kind::Number, "1"),
+            (Kind::Other, ";"),
+            (Kind::Word, "SELECT"),
+            (Kind::Number, "2"),
+            (Kind::Semicolon, "//"),
+            (Kind::Command, "delimiter ;"),
+            (Kind::Word, "SELECT"),
+            (Kind::Number, "3"),
+            (Kind::Semicolon, ";"),
+        ]
+    );
+    for plain in [
+        "SELECT 1 DELIMITER //",
+        "SELECT 1;DELIMITER //",
+        "DELIMITER\n//",
+        "DELIMITER ",
+        "`DELIMITER` //",
+        "delimiters //",
+    ] {
+        let kinds: Vec<Kind> = mysql(plain).into_iter().map(|(kind, _)| kind).collect();
+        assert!(!kinds.contains(&Kind::Command), "{plain}");
+    }
+    assert_eq!(
+        mysql("DELIMITER $$ and the rest\r\nSELECT 'a$$' $$"),
+        [
+            (Kind::Command, "DELIMITER $$ and the rest\r"),
+            (Kind::Word, "SELECT"),
+            (Kind::String, "'a$$'"),
+            (Kind::Semicolon, "$$"),
+        ]
+    );
+    assert_eq!(
+        lexed("DELIMITER //", Dialect::Postgres)[0],
+        (Kind::Word, "DELIMITER")
+    );
+}
+
 pub(crate) fn dialect() -> impl Strategy<Value = Dialect> {
-    prop_oneof![Just(Dialect::Postgres), Just(Dialect::Sqlite)]
+    prop_oneof![
+        Just(Dialect::Postgres),
+        Just(Dialect::Sqlite),
+        Just(Dialect::Mysql)
+    ]
 }
 
 /// Text of the pieces that matter, in any order.
@@ -274,6 +435,14 @@ pub(crate) fn text() -> impl Strategy<Value = String> {
             "EXPLAIN ",
             "SELECT ",
             "INTO ",
+            "#",
+            "-- ",
+            "/*!",
+            "/*!50003 ",
+            "/*M!",
+            "DELIMITER ",
+            "//",
+            "@@",
         ])
         .prop_map(str::to_owned),
     ];
@@ -312,7 +481,7 @@ proptest! {
                 statement.range.start <= token.range.start
                     && token.range.end <= statement.range.end
             });
-            prop_assert!(inside || token.kind == Kind::Semicolon);
+            prop_assert!(inside || matches!(token.kind, Kind::Semicolon | Kind::Command));
         }
     }
 
@@ -324,8 +493,21 @@ proptest! {
                 .map(|statement| sql[statement.range].to_owned())
                 .collect()
         };
+        // Joined, the statements lose the delimiters `DELIMITER` set.
+        prop_assume!(
+            dialect != Dialect::Mysql || !sql.to_ascii_lowercase().contains("delimiter")
+        );
         let once = texts(&sql);
+        // MySQL's `--` before space or the end is a comment, so the
+        // semicolon follows right after a statement, and the last one ends
+        // otherwise.
+        let joined = if dialect == Dialect::Mysql {
+            prop_assume!(!once.last().is_some_and(|last| last.ends_with("--")));
+            once.join(";\n")
+        } else {
+            once.join("\n;\n")
+        };
         // A byte order mark counts as space at the start alone.
-        prop_assert_eq!(texts(&format!("\n{}", once.join("\n;\n"))), once);
+        prop_assert_eq!(texts(&format!("\n{joined}")), once);
     }
 }

@@ -12,6 +12,7 @@ use crate::error::{ConfigError, Location, line_of};
 /// Characters a connection's name has at most.
 const NAME_MAX: usize = 64;
 const POSTGRES_PORT: u16 = 5432;
+const MYSQL_PORT: u16 = 3306;
 const NO_TLS: &str = "a socket has no TLS";
 
 /// A `[connections.<name>]` of `databases.toml`.
@@ -46,7 +47,8 @@ impl Place {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Server {
     pub engine: Engine,
-    /// A name, an address or the directory of a socket.
+    /// A name, an address or a socket: PostgreSQL's directory, MySQL's
+    /// file.
     pub host: String,
     pub port: u16,
     pub user: String,
@@ -70,12 +72,15 @@ pub struct ClientCertificate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
     Postgres,
+    /// MySQL or MariaDB.
+    Mysql,
 }
 
 impl Engine {
     const fn name(self) -> &'static str {
         match self {
             Self::Postgres => "postgres",
+            Self::Mysql => "mysql",
         }
     }
 }
@@ -117,6 +122,7 @@ struct Entry {
     engine: Spanned<String>,
     path: Option<Spanned<String>>,
     host: Option<Spanned<String>>,
+    socket: Option<Spanned<String>>,
     port: Option<Spanned<i64>>,
     user: Option<Spanned<String>>,
     database: Option<Spanned<String>>,
@@ -195,13 +201,17 @@ impl Check<'_> {
         let engine_at = entry.engine.span().start;
         match entry.engine.get_ref().as_str() {
             "sqlite" => Some(self.sqlite(entry)),
-            "postgres" => Some(Place::Server(self.server(
-                entry,
-                Engine::Postgres,
-                POSTGRES_PORT,
-            ))),
+            "postgres" => {
+                self.not_for("socket", entry.socket.as_ref(), "postgres");
+                Some(Place::Server(self.server(
+                    entry,
+                    Engine::Postgres,
+                    POSTGRES_PORT,
+                )))
+            }
+            "mysql" => Some(Place::Server(self.mysql(entry))),
             other => {
-                let message = format!("{other:?} is not an engine, use postgres or sqlite");
+                let message = format!("{other:?} is not an engine, use mysql, postgres or sqlite");
                 self.key_error("engine", engine_at, &message);
                 None
             }
@@ -212,6 +222,7 @@ impl Check<'_> {
         const ENGINE: &str = "sqlite";
         for (key, value) in [
             ("host", &entry.host),
+            ("socket", &entry.socket),
             ("user", &entry.user),
             ("database", &entry.database),
             ("tls", &entry.tls),
@@ -227,6 +238,28 @@ impl Check<'_> {
         Place::Sqlite {
             path: self.file("path", entry.path).unwrap_or_default(),
         }
+    }
+
+    /// A socket's path takes the place of the host.
+    fn mysql(&mut self, mut entry: Entry) -> Server {
+        if let Some(host) = &entry.host
+            && host.get_ref().starts_with('/')
+        {
+            self.key_error("host", host.span().start, "a socket is given as socket");
+        }
+        if let Some(socket) = entry.socket.take() {
+            let at = socket.span().start;
+            if entry.host.is_some() {
+                self.key_error("socket", at, "not used with host");
+            } else if !socket.get_ref().starts_with('/') {
+                self.key_error("socket", at, "not a path from /");
+            }
+            if let Some(port) = &entry.port {
+                self.key_error("port", port.span().start, "not used with socket");
+            }
+            entry.host.get_or_insert(socket);
+        }
+        self.server(entry, Engine::Mysql, MYSQL_PORT)
     }
 
     fn server(&mut self, entry: Entry, engine: Engine, default_port: u16) -> Server {
@@ -369,7 +402,7 @@ impl Databases {
                     ConfigError::at(
                         &locate(at),
                         format!(
-                            "connections.{name}: passwords are not kept in config; use ~/.pgpass, the keyring or the prompt"
+                            "connections.{name}: passwords are not kept in config; use ~/.pgpass or ~/.my.cnf, the keyring or the prompt"
                         ),
                     )
                 })
@@ -595,7 +628,7 @@ mod tests {
             assert_eq!(
                 got,
                 [
-                    ":5: connections.a: passwords are not kept in config; use ~/.pgpass, the keyring or the prompt"
+                    ":5: connections.a: passwords are not kept in config; use ~/.pgpass or ~/.my.cnf, the keyring or the prompt"
                 ]
             );
         }
@@ -637,7 +670,7 @@ mod tests {
                  path = \"/x\"\n"
             ),
             [
-                ":2: connections.a.engine: \"oracle\" is not an engine, use postgres or sqlite",
+                ":2: connections.a.engine: \"oracle\" is not an engine, use mysql, postgres or sqlite",
                 ":5: connections.b.host: empty",
                 ":6: connections.b.port: 70000 is not a port",
                 ":7: connections.b.user: has a control character",
@@ -669,6 +702,51 @@ mod tests {
         assert_eq!(
             errors("[connections.a]\nengine = \"sqlite\"\npath = \"a.db\"\n"),
             [":3: connections.a.path: not a path from / or ~/"]
+        );
+    }
+
+    #[test]
+    fn mysql_has_its_port_and_a_socket_file() {
+        let databases = parse(
+            "[connections.a]\nengine = \"mysql\"\nhost = \"db\"\nuser = \"me\"\n\
+             [connections.b]\nengine = \"mysql\"\nsocket = \"/run/mysqld/mysqld.sock\"\n\
+             user = \"me\"\nread-only = true\n",
+        );
+        let server = |name| match databases.get(name).map(|c| &c.place) {
+            Some(Place::Server(server)) => server.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            (server("a").engine, server("a").port),
+            (Engine::Mysql, 3306)
+        );
+        assert_eq!(server("b").host, "/run/mysqld/mysqld.sock");
+        assert_eq!(databases.get("a").map(|c| c.place.engine()), Some("mysql"));
+        let mysql =
+            |rest: &str| format!("[connections.a]\nengine = \"mysql\"\nuser = \"me\"\n{rest}\n");
+        assert_eq!(
+            errors(&mysql("host = \"/run/mysqld\"")),
+            [":4: connections.a.host: a socket is given as socket"]
+        );
+        assert_eq!(
+            errors(&mysql("host = \"db\"\nsocket = \"/s\"")),
+            [":5: connections.a.socket: not used with host"]
+        );
+        assert_eq!(
+            errors(&mysql("socket = \"s.sock\"\nport = 3307")),
+            [
+                ":4: connections.a.socket: not a path from /",
+                ":5: connections.a.port: not used with socket",
+            ]
+        );
+        assert_eq!(
+            errors(&mysql("socket = \"/s\"\ntls = \"require\"")),
+            [":5: connections.a.tls: a socket has no TLS"]
+        );
+        assert_eq!(errors(&mysql("")), [":1: connections.a: host is missing"]);
+        assert_eq!(
+            errors(&postgres("socket = \"/s\"")),
+            [":5: connections.a.socket: not for engine \"postgres\""]
         );
     }
 

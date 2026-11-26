@@ -9,7 +9,7 @@ fn split(sql: &str, dialect: Dialect) -> Vec<&str> {
 
 #[test]
 fn statements_end_at_semicolons_outside_everything() {
-    for dialect in [Dialect::Postgres, Dialect::Sqlite] {
+    for dialect in [Dialect::Postgres, Dialect::Sqlite, Dialect::Mysql] {
         assert_eq!(
             split(
                 " -- a;\n SELECT ';' ; /* ; */ ;; SELECT \";\" -- b;\n FROM t /* c */ ",
@@ -127,4 +127,31 @@ fn sqlite_triggers_hold_semicolons() {
         let sql = format!("{plain}; SELECT 3");
         assert_eq!(split(&sql, Dialect::Sqlite), [plain, "SELECT 3"]);
     }
+}
+
+#[test]
+fn mysql_routines_are_written_under_a_delimiter() {
+    let body = "CREATE PROCEDURE p() BEGIN SELECT 1; SELECT ';'; END";
+    let sql = format!("DELIMITER //\n{body} //\nCALL p()//\nDELIMITER ;\nSELECT 2; SELECT 3");
+    assert_eq!(
+        split(&sql, Dialect::Mysql),
+        [body, "CALL p()", "SELECT 2", "SELECT 3"]
+    );
+    assert_eq!(
+        split("CREATE PROCEDURE p() BEGIN SELECT 1; END", Dialect::Mysql),
+        ["CREATE PROCEDURE p() BEGIN SELECT 1", "END"],
+        "as the mysql client does without one"
+    );
+    let dump = "/*!50003 CREATE PROCEDURE p() BEGIN SELECT 1; END */";
+    assert_eq!(
+        split(
+            &format!("DELIMITER ;;\n{dump};;\nDELIMITER ;"),
+            Dialect::Mysql
+        ),
+        [dump]
+    );
+    assert_eq!(
+        split("SELECT 1 # ;\n, 2 -- ;\n; SELECT `;`", Dialect::Mysql),
+        ["SELECT 1 # ;\n, 2", "SELECT `;`"]
+    );
 }

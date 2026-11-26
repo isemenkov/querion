@@ -13,6 +13,7 @@ autotests = false
 futures-util.workspace = true
 glyph-db-protocol.workspace = true
 glyph-sql.workspace = true
+mysql_async.workspace = true
 rusqlite.workspace = true
 rustix.workspace = true
 rustls.workspace = true

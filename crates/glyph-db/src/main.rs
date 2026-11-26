@@ -4,11 +4,17 @@
 //! installs no logger, as drivers log statements.
 
 mod answers;
+mod mysql;
 mod postgres;
 mod secret;
 mod session;
 mod sqlite;
 mod tls;
+
+#[cfg(test)]
+#[path = "../tests/server.rs"]
+#[allow(dead_code, reason = "shared with the helper's tests")]
+mod test_server;
 
 use std::io::{self, Read, Write};
 use std::panic::{self, Location};
@@ -63,6 +69,7 @@ fn serve(target: &Target, mailbox: &Mailbox) {
     match target {
         Target::Sqlite { path } => sqlite::serve(path, mailbox),
         Target::Postgres(server) => postgres::serve(server, mailbox),
+        Target::Mysql(server) => mysql::serve(server, mailbox),
     }
 }
 

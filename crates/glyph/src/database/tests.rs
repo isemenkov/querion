@@ -679,7 +679,11 @@ fn connections_become_targets_with_their_files_under_home() {
          keyring = true\n\
          [connections.local]\n\
          engine = \"sqlite\"\n\
-         path = \"~/a.db\"\n",
+         path = \"~/a.db\"\n\
+         [connections.maria]\n\
+         engine = \"mysql\"\n\
+         socket = \"/run/mysqld/mysqld.sock\"\n\
+         user = \"me\"\n",
         Path::new("/c/databases.toml"),
     )
     .unwrap_or_else(|err| panic!("{err:?}"));
@@ -718,6 +722,20 @@ fn connections_become_targets_with_their_files_under_home() {
                 key: FilePath(PathBuf::from("/home/u/me.key")),
             }),
             keyring: true,
+        }))
+    );
+    assert_eq!(
+        of("maria"),
+        Ok(Target::Mysql(Server {
+            name: "maria".to_owned(),
+            host: "/run/mysqld/mysqld.sock".to_owned(),
+            port: 3306,
+            user: "me".to_owned(),
+            database: None,
+            tls: None,
+            ca: None,
+            client: None,
+            keyring: false,
         }))
     );
     assert_eq!(

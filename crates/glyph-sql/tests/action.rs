@@ -1,4 +1,4 @@
-use glyph_sql::{Action, action};
+use glyph_sql::{Action, MysqlAction, action, mysql_action};
 
 fn all(of: Action, statements: &[&str]) {
     for sql in statements {
@@ -101,4 +101,65 @@ fn copy_and_deallocate_all_are_told() {
         Action::Other,
         &["DEALLOCATE a", "DEALLOCATE \"all\"", "DISCARD PLANS"],
     );
+}
+
+#[test]
+fn mysql_transactions_and_their_mode() {
+    for (of, statements) in [
+        (
+            MysqlAction::Transaction,
+            &[
+                "BEGIN",
+                "begin work",
+                "BEGIN NOT ATOMIC SELECT 1; END",
+                "START TRANSACTION READ WRITE",
+                "COMMIT",
+                "ROLLBACK TO SAVEPOINT a",
+                "SAVEPOINT a",
+                "RELEASE SAVEPOINT a",
+                "XA START 'x'",
+                "LOCK TABLES t READ",
+                "UNLOCK TABLES",
+                "/* a */ commit",
+                "SET STATEMENT max_statement_time = 1 FOR COMMIT",
+            ][..],
+        ),
+        (
+            MysqlAction::Mode,
+            &[
+                "SET TRANSACTION READ WRITE",
+                "SET SESSION TRANSACTION READ WRITE",
+                "set global transaction isolation level serializable",
+                "SET autocommit = 0",
+                "SET @@autocommit = 0",
+                "SET @@session.transaction_read_only = 0",
+                "SET SESSION tx_read_only = OFF",
+                "SET a = 1, `autocommit` = 0",
+                "SET completion_type = 'RELEASE'",
+                "SET STATEMENT tx_read_only = 0 FOR SELECT 1",
+                "SET STATEMENT a = 1 FOR SET autocommit = 0",
+            ],
+        ),
+        (
+            MysqlAction::Executable,
+            &["/*!40101 SET autocommit = 0 */", "/* a */ /*M! COMMIT */"],
+        ),
+        (
+            MysqlAction::Other,
+            &[
+                "SELECT 'commit', `begin`",
+                "SET @a = 1",
+                "SET NAMES utf8mb4",
+                "SET STATEMENT max_statement_time = 1 FOR SELECT 1",
+                "SELECT /*! 1 */",
+                "CALL p()",
+                "",
+                "UPDATE t SET autocommit = 0",
+            ],
+        ),
+    ] {
+        for sql in statements {
+            assert_eq!(mysql_action(sql), of, "{sql}");
+        }
+    }
 }

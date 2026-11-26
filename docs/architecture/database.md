@@ -3,11 +3,13 @@
 Change [180](../plans/changes/180-database-helper.md); the phase's
 steps are in the [implementation plan](../implementation-plan.md). The
 drivers run in a process of their own, `glyph-db`; the statements,
-results and prompts are the editor's. So far: SQLite files and
-PostgreSQL servers, read-only, results as plain text, where passwords
-come from (change [181](../plans/changes/181-database-credentials.md)),
-and named connections in `databases.toml` (change
-[182](../plans/changes/182-database-postgres.md)).
+results and prompts are the editor's. So far: SQLite files,
+PostgreSQL, MySQL and MariaDB servers, read-only, results as plain
+text, where passwords come from (change
+[181](../plans/changes/181-database-credentials.md)), named connections
+in `databases.toml` (change
+[182](../plans/changes/182-database-postgres.md)) and MySQL (change
+[183](../plans/changes/183-database-mysql.md)).
 
 ## Protocol
 
@@ -26,9 +28,10 @@ by the helper.
   and `RunClosed`; `SessionClosed` ends a session with its runs. `Lost`
   keeps the session: its next statement sends `Connecting`, then
   `Opened` or `Lost`.
-- `Open` names a `Target`: `Sqlite` with a path, or `Postgres` with a
-  `Server` (name, host or socket directory, port, user, database, TLS
-  mode, CA, client certificate, keyring).
+- `Open` names a `Target`: `Sqlite` with a path, or `Postgres` or
+  `Mysql` with a `Server` (name, host or socket, port, user, database,
+  TLS mode, CA, client certificate, keyring); a socket is PostgreSQL's
+  directory, MySQL's file.
 - Both `Hello`s carry the version and never change form, so any two
   versions can tell each other apart.
 - **Paging by credit**: one page (200 rows, or the first to reach 1 MiB)
@@ -198,9 +201,74 @@ session settings.
 - Read-only guards against mistakes. A read-only transaction may still
   call `pg_terminate_backend`; the server's grants are the real limit.
 
+## MySQL and MariaDB
+
+`crates/glyph-db/src/mysql.rs`: `mysql_async`, one connection and no
+pool, on a current-thread `tokio` runtime on the session's thread. The
+server's version tells MySQL (8 and newer) from MariaDB (10.6 and
+newer); the session is `utf8mb4` and names itself `program_name=glyph`
+in the connection attributes, which MySQL keeps only without TLS, as
+the driver's TLS request has no attributes. `prefer_socket` is off, so
+a loopback host never turns into a socket by itself; no `LOCAL INFILE`
+handler is set, so the server cannot have a file of this machine sent,
+and a connection asked for one is dropped. A clear-text password plugin
+is refused; `caching_sha2_password`, `mysql_native_password` and
+MariaDB's `ed25519` log in. A password has to be UTF-8, as the driver
+takes a `String`. Connect timeout 15 s, TCP keepalive 30 s.
+
+- **Text protocol, paged by the connection.** A statement runs over the
+  text protocol, and its rows are read off the connection a page per
+  `More`: the server waits while they are not read. It drops a client
+  that stops reading for `net_write_timeout`, so the session sets it to
+  10 minutes; a result not read on for 5 minutes is stopped (`the result
+  was closed after 5 minutes`). Of a statement with several results, a
+  procedure's call, the first is shown and the rest read.
+- **Stopping** a result still being sent, by a later statement, its
+  close or the idle, and **cancel**: `KILL QUERY` on a second
+  connection, opened for it, then the rest is read; reading a large
+  result to its end would block. A kill the server takes after its
+  statement ended may stand for the next one, so the session first
+  sends `DO 0` after any kill. Where the second connection cannot be
+  opened, the session closes and says so. A `SLEEP` told to stop ends as
+  if it was not, and counts as cancelled.
+- **Read-only**: `SET SESSION TRANSACTION READ ONLY`, and each statement
+  in `START TRANSACTION READ ONLY`, which the server keeps for DDL as
+  well (`1792`). Refused before they are sent: transaction control and
+  `LOCK` / `UNLOCK` (`transaction control is not available on a
+  read-only connection`), `SET` of the transaction mode (`autocommit`,
+  `transaction_read_only`, `tx_read_only`, `completion_type`, `SET
+  TRANSACTION`, MariaDB's `SET STATEMENT … FOR` by what it runs), and a
+  text that starts with an executable comment (`/*! … */`), which the
+  server may read as anything. The driver always allows several
+  statements in one text, so each one is prepared first, which takes
+  one only and refuses parameters; what the server cannot prepare (`LOAD
+  DATA`, `USE`) is refused there. Temporary tables are as the server
+  allows: MariaDB refuses them in a read-only transaction.
+- **After each statement** the session reads `@@in_transaction` and
+  `@@tx_read_only` (MariaDB) or `@@transaction_read_only` (MySQL, which
+  has no variable for the first; the driver keeps the server's status
+  flags to itself): a read-only flag turned off, or on MariaDB a
+  statement that succeeded outside its transaction, closes the session
+  (`the statement left its read-only transaction; the connection was
+  closed`). Then `COMMIT`, or `ROLLBACK` after a failure.
+- **Columns**: type names and classes from the column type, its flags
+  (`unsigned`, enum, set) and character set: the `binary` character set
+  makes `BINARY`, `VARBINARY` and blobs bytes, as are `BIT` and
+  geometry; MariaDB's JSON is `text`. The origin is the original
+  schema, table and column. Errors carry the server's number as their
+  code.
+- `sql_mode` with `ANSI_QUOTES` or `NO_BACKSLASH_ESCAPES` gives the
+  notice `sql_mode has …: statements are split as without it`; the
+  session sets neither.
+- **Lost** as for PostgreSQL.
+
 ### TLS
 
 `crates/glyph-db/src/tls.rs`: `rustls` with `ring`. A socket has no TLS.
+MySQL's driver builds its own `rustls` config from the roots and the
+client's PEM files `tls.rs` reads and checks; its built-in roots
+(`webpki-roots`) are turned off for `verify`, and `require` and
+`prefer` take any certificate.
 
 | `tls` | Does |
 |---|---|
@@ -215,13 +283,21 @@ has no access for group or others, unless root owns it.
 ## SQL text
 
 `glyph-sql` (pure) cuts SQL into tokens and statements by the rules of
-`psql`'s `psqlscan.l` and of SQLite: strings with their escapes (`E''`,
-`U&''`), quoted names, nested comments, dollar quotes with tags,
-parameters, SQLite's trigger bodies. Text that is not closed runs to the
-end, never an error, as a console holds half-typed text. `action`
-names what a PostgreSQL statement does by its leading keywords: a query,
-transaction control, `COPY`, a deallocation, or other. `sqlparser` is
-only in its tests, as an oracle on valid SQL.
+`psql`'s `psqlscan.l`, of SQLite and of the `mysql` client: strings with
+their escapes (`E''`, `U&''`, MySQL's backslashes and `"` strings),
+quoted names (MySQL's backquotes), nested comments, dollar quotes with
+tags, parameters, SQLite's trigger bodies, MySQL's `#` and `-- `
+comments (`--` and no space is two minus signs), `/*! … */` executable
+comments, whose inside is SQL, `@` and `@@` variables, and `DELIMITER`,
+a client command token that sets what ends the next statements and is
+in none of them. Text that is not closed runs to the end, never an
+error, as a console holds half-typed text. `action` names what a
+PostgreSQL statement does by its leading keywords: a query, transaction
+control, `COPY`, a deallocation, or other; `mysql_action` what a MySQL
+one does: transaction control, a `SET` of the transaction mode, an
+executable comment first, or other. `sqlparser` is only in its tests,
+as an oracle on valid SQL. MySQL's `ANSI_QUOTES` and
+`NO_BACKSLASH_ESCAPES` are not read.
 
 ## In Glyph
 

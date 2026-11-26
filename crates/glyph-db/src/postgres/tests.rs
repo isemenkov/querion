@@ -6,9 +6,7 @@ use super::*;
 use crate::secret::keyring::{Desktop, Keyring};
 use crate::session::{Out, Sessions};
 
-#[path = "../../tests/server.rs"]
-#[allow(dead_code, reason = "shared with the helper's tests")]
-mod server;
+use crate::test_server as server;
 
 const LIMIT: Duration = Duration::from_secs(20);
 const SESSION: SessionId = SessionId(1);

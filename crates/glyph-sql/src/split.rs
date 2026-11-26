@@ -12,7 +12,8 @@ pub struct Statement {
     pub keyword: Option<Range<usize>>,
 }
 
-/// The statements of a text; an empty one is none.
+/// The statements of a text; an empty one is none, and a client's command
+/// none either.
 #[must_use]
 pub fn statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
     let mut found = Vec::new();
@@ -21,6 +22,10 @@ pub fn statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
     let mut leading = true;
     for token in tokens(sql, dialect).filter(Token::counts) {
         let text = &sql[token.range.clone()];
+        if token.kind == Kind::Command {
+            found.extend(open.take());
+            continue;
+        }
         if rules.ends(token.kind, text) {
             found.extend(open.take());
             rules = Rules::new(dialect);
@@ -45,6 +50,9 @@ pub fn statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
 enum Rules {
     Postgres(Postgres),
     Sqlite(Sqlite),
+    /// The `mysql` client's: every delimiter ends one, which is why
+    /// routines are written under `DELIMITER`.
+    Mysql,
 }
 
 impl Rules {
@@ -52,6 +60,7 @@ impl Rules {
         match dialect {
             Dialect::Postgres => Self::Postgres(Postgres::default()),
             Dialect::Sqlite => Self::Sqlite(Sqlite::Start),
+            Dialect::Mysql => Self::Mysql,
         }
     }
 
@@ -60,6 +69,7 @@ impl Rules {
         match self {
             Self::Postgres(rules) => rules.ends(kind, text),
             Self::Sqlite(rules) => rules.ends(kind, text),
+            Self::Mysql => kind == Kind::Semicolon,
         }
     }
 }

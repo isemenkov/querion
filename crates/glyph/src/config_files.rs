@@ -471,8 +471,8 @@ pub(crate) fn load_databases(
 }
 
 const DATABASES_EXAMPLE: &str = r#"# Database connections, opened with :database_connect.
-# Passwords are not kept here: they come from ~/.pgpass, from the keyring
-# with keyring = true, or are asked for.
+# Passwords are not kept here: they come from ~/.pgpass or ~/.my.cnf, from
+# the keyring with keyring = true, or are asked for.
 #
 # [connections.shop]
 # engine = "postgres"
@@ -486,6 +486,12 @@ const DATABASES_EXAMPLE: &str = r#"# Database connections, opened with :database
 # client-key = "~/certs/me.key"
 # read-only = true
 # keyring = false
+#
+# [connections.orders]
+# engine = "mysql"               # MySQL or MariaDB
+# host = "db.example.com"        # or socket = "/run/mysqld/mysqld.sock"
+# port = 3306
+# user = "orders"
 #
 # [connections.local]
 # engine = "sqlite"
@@ -1117,7 +1123,7 @@ mod tests {
             .filter_map(|line| Some(format!("{}\n", line.strip_prefix("# ")?)))
             .collect();
         let parsed = Databases::parse(&example, &path).unwrap_or_else(|err| panic!("{err:?}"));
-        assert_eq!(parsed.iter().count(), 2);
+        assert_eq!(parsed.iter().count(), 3);
         assert!(fs::write(&path, CONNECTION).is_ok());
         assert_eq!(make_databases(&config), Ok(path.clone()));
         assert_eq!(

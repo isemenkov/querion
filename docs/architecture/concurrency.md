@@ -401,8 +401,10 @@ helper's process.
 database helper, a process of its own, is the exception (change
 [182](../plans/changes/182-database-postgres.md)): each PostgreSQL
 session runs a current-thread `tokio` runtime on its own thread for
-`tokio-postgres`. The ban's `wrappers` name `glyph-db` and the driver
-crates, so `tokio` reached from any other crate fails `cargo deny`.
+`tokio-postgres`, and each MySQL one for `mysql_async` (change
+[183](../plans/changes/183-database-mysql.md)). The ban's `wrappers`
+name `glyph-db` and the driver crates, so `tokio` reached from any other
+crate fails `cargo deny`.
 
 ## Open questions
 

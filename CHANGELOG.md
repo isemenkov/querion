@@ -4,6 +4,20 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.53] - 2026-11-26 (untagged)
+
+### Added
+
+- MySQL and MariaDB connections, read-only: `engine = "mysql"` in
+  `databases.toml`, with `host` and `port` (3306) or `socket`, and the
+  TLS keys of PostgreSQL. Passwords come from `~/.my.cnf`, the keyring
+  or the prompt; `caching_sha2_password`, `mysql_native_password` and
+  MariaDB's `ed25519` log in, a clear-text password is refused, and the
+  server cannot ask for a file of this machine.
+- Rows read as the server sends them, a page at a time; a later
+  statement, closing the result or cancel stops the statement on the
+  server.
+
 ## [0.11.52] - 2026-11-26 (untagged)
 
 ### Changed

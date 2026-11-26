@@ -654,7 +654,8 @@ provideFormatter = false
 
 ## `databases.toml`
 
-Since change [182](../plans/changes/182-database-postgres.md); what
+Since change [182](../plans/changes/182-database-postgres.md), MySQL
+since [183](../plans/changes/183-database-mysql.md); what
 Glyph does with it is in [database.md](database.md#connections).
 `database_config` opens it, made with every key commented out when
 missing (mode 600). One table per connection, in file order:
@@ -673,6 +674,12 @@ client-key = "~/certs/me.key"
 read-only = true
 keyring = false
 
+[connections.orders]
+engine = "mysql"          # MySQL or MariaDB
+host = "db.example.com"   # or socket = "/run/mysqld/mysqld.sock"
+port = 3306
+user = "orders"
+
 [connections.local]
 engine = "sqlite"
 path = "~/data/local.db"
@@ -681,14 +688,19 @@ path = "~/data/local.db"
 - A name is 1 to 64 of `A-Z a-z 0-9 _ . -`, not starting with `.` or
   `-`, as a later change names a file after it.
 - `engine`: `postgres` needs `host` and `user`, `port` defaults to
-  5432; `sqlite` needs `path` and takes no server key. Paths start at
-  `/` or `~/`. Values are not empty and have no control characters.
+  5432; `mysql` (MySQL or MariaDB) needs `user` and `host` or `socket`,
+  the socket's file from `/`, which takes the place of the host and has
+  no `port`; `port` defaults to 3306; a `host` from `/` is the error `a
+  socket is given as socket`; `sqlite` needs `path` and takes no server
+  key. Paths start at `/` or `~/`. Values are not empty and have no
+  control characters.
 - `tls` defaults to `verify`, `prefer` for loopback hosts. A security
   setting that would be ignored is an error: `ca` without `tls =
   "verify"`, a client certificate with `tls = "off"` or without its
   key, TLS keys or `require` / `verify` on a socket.
 - A `password` key is the error `passwords are not kept in config; use
-  ~/.pgpass, the keyring or the prompt`, before any other check.
+  ~/.pgpass or ~/.my.cnf, the keyring or the prompt`, before any other
+  check.
 - `read-only` is parsed; every connection is read-only until writing
   transactions land.
 - Unknown keys are errors; the file is rejected whole on any error.

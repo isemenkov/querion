@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a10863a62628623b030da29fc84de3d62e707c1e46f4e2ba351150f3a748b9ff # shrinks to sql = "--#", dialect = Mysql
+cc 98e129cfb2c160561723bb3a09e721889ac2cc2919b30f1d6fdbf3375c142e73 # shrinks to sql = "'", dialect = Mysql

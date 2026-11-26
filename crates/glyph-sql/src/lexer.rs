@@ -5,6 +5,8 @@ use std::ops::Range;
 pub enum Dialect {
     Postgres,
     Sqlite,
+    /// MySQL and MariaDB, by the rules of the `mysql` client.
+    Mysql,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -23,7 +25,15 @@ pub enum Kind {
     Open,
     /// `)`
     Close,
+    /// What ends a statement: `;`, or in MySQL what `DELIMITER` set.
     Semicolon,
+    /// The `/*!` that opens a MySQL executable comment, with its version,
+    /// or the `*/` that closes one: what is between is SQL the server
+    /// runs.
+    Executable,
+    /// A line the client takes for itself and never sends: MySQL's
+    /// `DELIMITER`.
+    Command,
     /// A comma, dot, bracket or colon, or a character of no meaning.
     Other,
 }
@@ -51,14 +61,23 @@ pub struct Tokens<'a> {
     text: &'a [u8],
     dialect: Dialect,
     at: usize,
+    /// MySQL's: what ends a statement, as `DELIMITER` set it.
+    delimiter: Vec<u8>,
+    /// Within a MySQL executable comment.
+    executable: bool,
+    /// Nothing but space and comments since the last statement ended.
+    fresh: bool,
 }
 
 #[must_use]
-pub const fn tokens(sql: &str, dialect: Dialect) -> Tokens<'_> {
+pub fn tokens(sql: &str, dialect: Dialect) -> Tokens<'_> {
     Tokens {
         text: sql.as_bytes(),
         dialect,
         at: 0,
+        delimiter: b";".to_vec(),
+        executable: false,
+        fresh: true,
     }
 }
 
@@ -98,6 +117,23 @@ const fn is_operator(byte: u8) -> bool {
     )
 }
 
+/// What `mysql` takes after `--` for a comment.
+const fn ends_dashes(byte: Option<u8>) -> bool {
+    match byte {
+        None => true,
+        Some(byte) => byte <= b' ',
+    }
+}
+
+/// The new delimiter of a `DELIMITER` line.
+fn delimiter_of(line: &[u8]) -> Vec<u8> {
+    line.split(|&byte| is_space(byte))
+        .filter(|part| !part.is_empty())
+        .nth(1)
+        .unwrap_or(b";")
+        .to_vec()
+}
+
 /// Where a token ends, and whether it is closed.
 type End = (Kind, usize, bool);
 
@@ -127,6 +163,9 @@ impl Tokens<'_> {
         if at == 0 && self.starts_with(0, BOM) {
             return (Kind::Space, BOM.len(), true);
         }
+        if matches!(self.dialect, Dialect::Mysql) {
+            return self.mysql(first);
+        }
         match first {
             byte if is_space(byte) => (Kind::Space, self.skip(at, is_space), true),
             b'-' if self.starts_with(at, b"--") => (Kind::Comment, self.line_comment(at), true),
@@ -145,6 +184,21 @@ impl Tokens<'_> {
             b'"' => self.quoted(Kind::Name, at + 1, b'"'),
             _ if self.is_postgres() => self.postgres(first),
             _ => self.sqlite(first),
+        }
+    }
+
+    /// A `'` or `"` string with backslash escapes and doubled quotes, from
+    /// after its opening quote.
+    fn escaped(&self, mut at: usize, quote: u8) -> End {
+        loop {
+            at = self.skip(at, |byte| byte != quote && byte != b'\\');
+            match (self.byte(at), self.byte(at + 1)) {
+                (None, _) => return (Kind::String, at, false),
+                (Some(b'\\'), Some(_)) => at = self.after_char(at + 1),
+                (Some(b'\\'), None) => at += 1,
+                (Some(_), Some(next)) if next == quote => at += 2,
+                (Some(_), _) => return (Kind::String, at + 1, true),
+            }
         }
     }
 
@@ -381,6 +435,141 @@ impl Tokens<'_> {
     }
 }
 
+impl Tokens<'_> {
+    fn mysql(&self, first: u8) -> End {
+        let at = self.at;
+        if self.starts_with(at, &self.delimiter) {
+            return (Kind::Semicolon, at + self.delimiter.len(), true);
+        }
+        if let Some(end) = self.delimiter_command() {
+            return (Kind::Command, end, true);
+        }
+        match first {
+            byte if is_space(byte) => (Kind::Space, self.skip(at, is_space), true),
+            b'#' => (Kind::Comment, self.line_comment(at), true),
+            b'-' if self.starts_with(at, b"--") && ends_dashes(self.byte(at + 2)) => {
+                (Kind::Comment, self.line_comment(at), true)
+            }
+            b'*' if self.executable && self.starts_with(at, b"*/") => {
+                (Kind::Executable, at + 2, true)
+            }
+            b'/' if self.starts_with(at, b"/*") => match self.executable_start() {
+                Some(end) if !self.executable => (Kind::Executable, end, true),
+                _ => {
+                    let (end, closed) = self.block_comment(at + 2);
+                    (Kind::Comment, end, closed)
+                }
+            },
+            b'(' => (Kind::Open, at + 1, true),
+            b')' => (Kind::Close, at + 1, true),
+            b'0'..=b'9' => (Kind::Number, self.number(at), true),
+            b'.' if self.byte(at + 1).is_some_and(|byte| byte.is_ascii_digit()) => {
+                (Kind::Number, self.number(at), true)
+            }
+            b'\'' | b'"' => self.escaped(at + 1, first),
+            b'`' => self.quoted(Kind::Name, at + 1, b'`'),
+            b'x' | b'X' | b'b' | b'B' if self.byte(at + 1) == Some(b'\'') => {
+                self.string(at + 2, false)
+            }
+            b'n' | b'N' if self.byte(at + 1) == Some(b'\'') => self.escaped(at + 2, b'\''),
+            byte if starts_word(byte) => self.word(),
+            b'?' => (Kind::Parameter, at + 1, true),
+            b'@' => self.mysql_variable(),
+            byte if is_operator(byte) || byte == b':' => self.mysql_operator(),
+            _ => (Kind::Other, at + 1, true),
+        }
+    }
+
+    /// The end of the `/*!` or `/*M!` and version that open an executable
+    /// comment.
+    fn executable_start(&self) -> Option<usize> {
+        let at = self.at;
+        let bang = if self.starts_with(at, b"/*!") {
+            at + 3
+        } else if self.starts_with(at, b"/*M!") {
+            at + 4
+        } else {
+            return None;
+        };
+        let digits = self.skip(bang, |byte| byte.is_ascii_digit()) - bang;
+        Some(bang + if digits >= 5 { digits.min(6) } else { 0 })
+    }
+
+    /// `DELIMITER` and the new delimiter, first on a line at the start of
+    /// a statement: where its line ends.
+    fn delimiter_command(&self) -> Option<usize> {
+        const WORD: &[u8] = b"delimiter";
+        let at = self.at;
+        if !self.fresh || self.executable {
+            return None;
+        }
+        let before = &self.text[..at];
+        let indent = before
+            .iter()
+            .rev()
+            .take_while(|&&byte| matches!(byte, b' ' | b'\t'))
+            .count();
+        let line = &before[..before.len() - indent];
+        if !(line.is_empty() || line == BOM || line.ends_with(b"\n")) {
+            return None;
+        }
+        let word = self.text.get(at..at + WORD.len())?;
+        if !word.eq_ignore_ascii_case(WORD) {
+            return None;
+        }
+        let gap = at + WORD.len();
+        if !matches!(self.byte(gap), Some(b' ' | b'\t')) {
+            return None;
+        }
+        let argument = self.skip(gap, |byte| matches!(byte, b' ' | b'\t'));
+        if self.skip(argument, |byte| !is_space(byte)) == argument {
+            return None;
+        }
+        Some(self.skip(at, |byte| byte != b'\n'))
+    }
+
+    /// A user's `@name` or a system's `@@name`, quoted or not.
+    fn mysql_variable(&self) -> End {
+        let at = self.at;
+        let name = if self.byte(at + 1) == Some(b'@') {
+            at + 2
+        } else {
+            at + 1
+        };
+        match self.byte(name) {
+            Some(quote @ (b'\'' | b'"')) => {
+                let (_, end, closed) = self.escaped(name + 1, quote);
+                (Kind::Parameter, end, closed)
+            }
+            Some(b'`') => {
+                let (_, end, closed) = self.quoted(Kind::Name, name + 1, b'`');
+                (Kind::Parameter, end, closed)
+            }
+            _ => {
+                let end = self.skip(name, |byte| in_word(byte) || byte == b'.');
+                if end == name {
+                    (Kind::Other, at + 1, true)
+                } else {
+                    (Kind::Parameter, end, true)
+                }
+            }
+        }
+    }
+
+    fn mysql_operator(&self) -> End {
+        const LONG: [&[u8]; 12] = [
+            b"<=>", b"->>", b"->", b":=", b"<<", b">>", b"<=", b">=", b"<>", b"!=", b"&&", b"||",
+        ];
+        let at = self.at;
+        let long = LONG.into_iter().find(|long| self.starts_with(at, long));
+        match long {
+            Some(long) => (Kind::Operator, at + long.len(), true),
+            None if self.byte(at) == Some(b':') => (Kind::Other, at + 1, true),
+            None => (Kind::Operator, at + 1, true),
+        }
+    }
+}
+
 impl Iterator for Tokens<'_> {
     type Item = Token;
 
@@ -388,6 +577,18 @@ impl Iterator for Tokens<'_> {
         let first = self.byte(self.at)?;
         let (kind, end, closed) = self.token(first);
         let range = self.at..end;
+        if matches!(self.dialect, Dialect::Mysql) {
+            match kind {
+                Kind::Semicolon => self.fresh = true,
+                Kind::Command => self.delimiter = delimiter_of(&self.text[range.clone()]),
+                Kind::Executable => {
+                    self.executable = !self.executable;
+                    self.fresh = false;
+                }
+                Kind::Space | Kind::Comment => {}
+                _ => self.fresh = false,
+            }
+        }
         self.at = end;
         Some(Token {
             kind,

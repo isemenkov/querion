@@ -26,7 +26,11 @@ allow = [
 confidence-threshold = 0.93
 unused-allowed-license = "allow"
 # MPL-2.0 is file-level copyleft; the crate is used unmodified from crates.io and the README says where its source is.
-exceptions = [{ crate = "nucleo-matcher", allow = ["MPL-2.0"] }]
+# CDLA-Permissive-2.0 is a data licence without duties on a program; mysql_async's rustls feature cannot be built without the crate, and its roots are not used (the system's are given).
+exceptions = [
+  { crate = "nucleo-matcher", allow = ["MPL-2.0"] },
+  { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]
 
 [licenses.private]
 ignore = true
@@ -39,6 +43,7 @@ highlight = "all"
 deny = [
   { crate = "tokio", reason = "smol only, but in the database helper; see docs/architecture/concurrency.md", wrappers = [
     "glyph-db",
+    "mysql_async",
     "tokio-postgres",
     "tokio-postgres-rustls",
     "tokio-rustls",

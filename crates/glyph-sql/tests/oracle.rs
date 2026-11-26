@@ -2,7 +2,7 @@
 
 use glyph_sql::{Dialect, Kind, Token, tokens};
 use proptest::prelude::*;
-use sqlparser::dialect::{PostgreSqlDialect, SQLiteDialect};
+use sqlparser::dialect::{MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::tokenizer::{Location, Token as Parsed, Tokenizer};
 
 fn select(values: &[&'static str]) -> impl Strategy<Value = String> + use<> {
@@ -44,9 +44,11 @@ fn offset(sql: &str, at: Location) -> usize {
 fn theirs(sql: &str, dialect: Dialect) -> Vec<(usize, usize)> {
     let postgres = PostgreSqlDialect {};
     let sqlite = SQLiteDialect {};
+    let mysql = MySqlDialect {};
     let dialect: &dyn sqlparser::dialect::Dialect = match dialect {
         Dialect::Postgres => &postgres,
         Dialect::Sqlite => &sqlite,
+        Dialect::Mysql => &mysql,
     };
     Tokenizer::new(dialect, sql)
         .tokenize_with_location()
@@ -93,6 +95,16 @@ proptest! {
         )
     ) {
         prop_assert_eq!(ours(&sql, Dialect::Sqlite), theirs(&sql, Dialect::Sqlite));
+    }
+
+    #[test]
+    fn mysql_agrees(
+        sql in sql(
+            &[r"'a\'b;'", r#""a\"b""#, "`a;``b`", "x'ff'", "1", "1.5", "2e3", "?", "''''", "@a", "@@b"],
+            &[OPERATORS.as_slice(), &["->", "->>", "!=", "<<", "<=>", ":=", "&&", ";"]].concat(),
+        )
+    ) {
+        prop_assert_eq!(ours(&sql, Dialect::Mysql), theirs(&sql, Dialect::Mysql));
     }
 }
 
