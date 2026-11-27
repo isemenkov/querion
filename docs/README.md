@@ -35,3 +35,9 @@ Follow-up research (2026-11-01), on gaps the two above leave open:
   child processes.
 - [Editor state ownership across crates](research/Editor%20state%20ownership%20across%20crates.md):
   where `Editor`, documents, views and commands live.
+
+Skipped research (kept for reference, not planned):
+
+- [Agent Client Protocol](research/O_%20Integrating%20the%20Agent%20Client%20Protocol%20in%20Glyph%27s%20Architecture.markdown):
+  AI coding agents over ACP (JSON-RPC over stdio, like LSP) in Glyph.
+  Skipped by the maintainer, 2026-11-27.
