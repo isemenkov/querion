@@ -3,8 +3,9 @@ use std::time::Instant;
 
 use glyph_core::Rope;
 use glyph_editor::{
-    ChangeGroup, Editor, EditorError, FileText, Invocation, Place, PreviewBody, PreviewFile, Repo,
-    Request, StageFile, StageOutcome, StatusAt, Target,
+    Base, ChangeGroup, Changes, ChangesBase, Editor, EditorError, FileText, Invocation, ObjectId,
+    Place, PreviewBody, PreviewFile, Repo, Request, Side, StageFile, StageOutcome, StatusAt,
+    Target,
 };
 use glyph_git::{EntryKind, Status, StatusEntry};
 
@@ -19,7 +20,7 @@ fn repo() -> Repo {
     }
 }
 
-fn entry(kind: EntryKind, letters: &str, path: &str) -> StatusEntry {
+pub(crate) fn entry(kind: EntryKind, letters: &str, path: &str) -> StatusEntry {
     let letter = |c: char| (c != '.').then_some(c);
     let mut chars = letters.chars();
     let (x, y) = (chars.next().unwrap_or('.'), chars.next().unwrap_or('.'));
@@ -96,7 +97,7 @@ fn file(path: &str) -> StageFile {
 }
 
 /// Runs `git_status` and answers it with `status`.
-fn opened(editor: &mut Editor, status: Status) {
+pub(crate) fn opened(editor: &mut Editor, status: Status) {
     editor
         .run("git_status", Invocation::new(Instant::now()))
         .unwrap_or_else(|err| panic!("{err}"));
@@ -433,7 +434,7 @@ fn ret_folds_a_folder_and_opens_files_and_marked_folders_as_tabs() {
 }
 
 /// Selects row `n` of the open picker as a click does.
-fn picker_select(editor: &mut Editor, n: usize) {
+pub(crate) fn picker_select(editor: &mut Editor, n: usize) {
     let scroll = editor.picker().map_or(0, glyph_editor::Picker::scroll);
     editor
         .click_picker(n - scroll, 1, Instant::now())
@@ -806,6 +807,115 @@ fn the_changes_stay_shown_after_going_to_another_file_and_back() {
     run(&mut editor, "jump_backward", 1, Instant::now());
     assert_eq!(editor.focused_view().document(), first);
     assert!(editor.focused_view().changes_shown());
+}
+
+/// Opens what the picker asked to open, each at its place, gives every
+/// file a repository and the base `head` and `index`, diffed with
+/// `text`; what each view shows the changes against, and the requests
+/// after.
+pub(crate) fn open_asked(
+    editor: &mut Editor,
+    head: Option<&str>,
+    index: &str,
+    text: &str,
+) -> (Vec<Option<ChangesBase>>, Vec<Request>) {
+    let side = |text: &str, digit: char| Side {
+        oid: ObjectId::parse(&std::iter::repeat_n(digit, 40).collect::<String>())
+            .unwrap_or_else(|| panic!("bad id")),
+        text: Some(Rope::from_str(text)),
+    };
+    let base = Base {
+        head: head.map(|head| side(head, '1')),
+        index: Some(side(index, '2')),
+    };
+    let asked = opens(editor);
+    assert_ne!(asked.len(), 0);
+    let mut requests = Vec::new();
+    let bases = asked
+        .into_iter()
+        .map(|(path, place)| {
+            let doc = editor.open_file(path.clone(), FileText::new(Rope::from_str(text)), place);
+            assert!(editor.set_git_repo(doc, &path, Some(repo())));
+            assert!(editor.set_git_base(doc, 1, Some(base.clone())));
+            let document = editor.document(doc).unwrap_or_else(|err| panic!("{err}"));
+            let (version, generation) = (document.version(), document.git_base_generation());
+            let changes = Changes::compute(&base, document.text(), version);
+            assert!(editor.set_git_changes(doc, version, generation, changes));
+            requests = editor.take_requests();
+            editor.focused_view().changes_base()
+        })
+        .collect();
+    (bases, requests)
+}
+
+/// The focused view's blocks as (line, row texts).
+fn blocks(editor: &Editor) -> Vec<(usize, Vec<String>)> {
+    editor
+        .blocks(editor.focused())
+        .unwrap_or_else(|err| panic!("{err}"))
+        .iter()
+        .map(|block| {
+            (
+                block.line,
+                block.rows.iter().map(|row| row.text.clone()).collect(),
+            )
+        })
+        .collect()
+}
+
+fn added_then_changed() -> Status {
+    Status {
+        head: true,
+        entries: vec![entry(EntryKind::Changed, "AM", "a.rs")],
+    }
+}
+
+#[test]
+fn a_file_added_then_changed_opened_from_changes_shows_the_index_lines() {
+    let mut editor = editor();
+    opened(&mut editor, added_then_changed());
+    assert_eq!(
+        rows(&editor),
+        ["▾ Staged 1", "*└╴  a.rs A", "▾ Changes 1", "└╴  a.rs M"]
+    );
+    picker_select(&mut editor, 3);
+    keys(&mut editor, "ret");
+    let (bases, _) = open_asked(&mut editor, None, "a\nb\nc\n", "a\nB\nc\n");
+    assert_eq!(bases, [Some(ChangesBase::Index)]);
+    assert_eq!(blocks(&editor), [(1, vec!["b".to_owned()])]);
+}
+
+#[test]
+fn a_file_added_then_changed_opened_from_staged_shows_its_changes_against_head() {
+    let mut editor = editor();
+    opened(&mut editor, added_then_changed());
+    picker_select(&mut editor, 1);
+    keys(&mut editor, "ret");
+    let (bases, _) = open_asked(&mut editor, None, "a\nb\nc\n", "a\nB\nc\n");
+    assert_eq!(bases, [Some(ChangesBase::Head)]);
+    assert_eq!(blocks(&editor), []);
+}
+
+#[test]
+fn a_changes_folder_opened_in_splits_shows_every_file_against_the_index() {
+    let mut editor = editor();
+    let status = Status {
+        head: true,
+        entries: vec![
+            entry(EntryKind::Changed, "MM", "src/b.rs"),
+            entry(EntryKind::Changed, "MM", "src/c.rs"),
+        ],
+    };
+    opened(&mut editor, status);
+    picker_select(&mut editor, 5);
+    assert_eq!(
+        selected_target(&editor),
+        Some(change(ChangeGroup::Changes, "src", true))
+    );
+    keys(&mut editor, "C-v");
+    let (bases, _) = open_asked(&mut editor, Some("a\n"), "b\n", "c\n");
+    assert_eq!(bases, [Some(ChangesBase::Index), Some(ChangesBase::Index)]);
+    assert_eq!(blocks(&editor), [(0, vec!["b".to_owned()])]);
 }
 
 #[test]

@@ -120,7 +120,7 @@ fn route(request: &Request) -> Route {
         | Request::FindAll { .. }
         | Request::IndexWords { .. }
         | Request::Parse { .. }
-        | Request::ParseHead { .. }
+        | Request::ParseBase { .. }
         | Request::RankPicker { .. }
         | Request::PreviewColors { .. }
         | Request::SyntaxSymbols { .. }

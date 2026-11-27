@@ -14,8 +14,8 @@ use glyph_config::{
     Breadcrumbs, Color, Colors, Config, Languages, LineNumbers, PanelDock, TabBar, Threshold,
 };
 use glyph_editor::{
-    CompletionSettings, DockSide, DocumentId, Editor, EditorError, ExplorerMode, Focus,
-    InlineDiagnostics, Keymap, Measure, Mode, OperationOutcome, PanelSettings, PasteError,
+    ChangesBase, CompletionSettings, DockSide, DocumentId, Editor, EditorError, ExplorerMode,
+    Focus, InlineDiagnostics, Keymap, Measure, Mode, OperationOutcome, PanelSettings, PasteError,
     PickerId, Place, PreviewFile, ProjectAt, ProjectOpen, PromptKind, Request, SelectionTarget,
     Severity, Unit, Workspace, grapheme_column, hex,
 };
@@ -2214,29 +2214,33 @@ impl App {
     /// same document text.
     fn parsed(&mut self, done: ParseDone) {
         let (document, version, changed) = (done.document, done.version, done.changed);
-        match done.tree {
-            Ok(tree) if done.head => {
+        match (done.tree, done.side) {
+            (Ok(tree), Some(side)) => {
                 if self
                     .editor
-                    .head_parse_result(document, version, done.grammar, tree)
+                    .base_parse_result(document, side, version, done.grammar, tree)
                 {
                     self.requests();
                     self.redraw_soon();
                 }
             }
-            Ok(tree) => match self.editor.parse_result(document, version, tree, changed) {
+            (Ok(tree), None) => match self.editor.parse_result(document, version, tree, changed) {
                 Ok(replaced) => {
                     self.parses.free(replaced);
                     self.redraw_soon();
                 }
                 Err(tree) => self.parses.free(tree),
             },
-            Err(message) if done.head => {
-                warn!("cannot parse the HEAD text of document {document}: {message}");
+            (Err(message), Some(side)) => {
+                let text = match side {
+                    ChangesBase::Head => "HEAD",
+                    ChangesBase::Index => "staged",
+                };
+                warn!("cannot parse the {text} text of document {document}: {message}");
             }
-            Err(message) => warn!("cannot parse document {document}: {message}"),
+            (Err(message), None) => warn!("cannot parse document {document}: {message}"),
         }
-        if let Some(next) = self.parses.finished(document, done.head) {
+        if let Some(next) = self.parses.finished(document, done.side) {
             self.start_parse(next);
         }
     }
@@ -3115,7 +3119,7 @@ impl App {
                 request @ (Request::FindAll { .. }
                 | Request::IndexWords { .. }
                 | Request::Parse { .. }
-                | Request::ParseHead { .. }
+                | Request::ParseBase { .. }
                 | Request::ListFiles { .. }
                 | Request::Grep { .. }
                 | Request::CancelGrep { .. }
@@ -3178,7 +3182,7 @@ impl App {
                     self.start_words(job);
                 }
             }
-            request @ (Request::Parse { .. } | Request::ParseHead { .. }) => {
+            request @ (Request::Parse { .. } | Request::ParseBase { .. }) => {
                 if let Some(job) = ParseJob::of(request).and_then(|job| self.parses.request(job)) {
                     self.start_parse(job);
                 }
@@ -3897,7 +3901,7 @@ impl App {
         let mut next = Some(job);
         while let Some(mut job) = next.take() {
             job.names = self.editor.language_names().clone();
-            let (document, head) = (job.document, job.head);
+            let (document, side) = (job.document, job.side);
             let panicked = job.clone();
             let started = self.workers.blocking(
                 move || Outcome::Parsed(job.run()),
@@ -3907,7 +3911,7 @@ impl App {
                 Ok(()) => return,
                 Err(message) => {
                     warn!("{message}");
-                    next = self.parses.finished(document, head);
+                    next = self.parses.finished(document, side);
                 }
             }
         }

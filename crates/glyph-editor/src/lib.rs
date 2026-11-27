@@ -120,8 +120,8 @@ pub use git_conflict::{
     parse as parse_conflicts,
 };
 pub use git_diff::{
-    Changes, DIFF_DEBOUNCE, DiffMark, Hunk, HunkKind, Stage, WORD_DIFF_LINES, Words, stage_text,
-    unstage_text,
+    Changes, ChangesBase, DIFF_DEBOUNCE, DiffMark, Hunk, HunkKind, Stage, WORD_DIFF_LINES, Words,
+    stage_text, unstage_text,
 };
 pub use git_log::{
     LOG_AHEAD, LOG_BATCH, LOG_NAME, LineInfo, LogBatch, LogRow, LogStart, LogView, RefsFor,

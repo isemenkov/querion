@@ -1,11 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
 use glyph_core::{Revision, Selection};
 
 use crate::document::DocumentId;
-use crate::git_diff::ChangesKey;
+use crate::git_diff::{ChangesBase, ChangesKey};
 use crate::inline_diagnostics::DiagnosticsKey;
 use crate::jump::JumpList;
 use crate::mode::Mode;
@@ -47,8 +47,8 @@ pub struct View {
     pub(crate) move_run: Option<(DocumentId, Revision, Selection, Mode)>,
     pub(crate) jumps: JumpList,
     /// The documents whose changes the view shows inline when it shows
-    /// them.
-    pub(crate) changes_shown: BTreeSet<DocumentId>,
+    /// them, and what against.
+    pub(crate) changes_shown: BTreeMap<DocumentId, ChangesBase>,
     /// What the view's change blocks were last built from.
     pub(crate) changes_key: Option<ChangesKey>,
     /// What the view's diagnostics rows were last built from.
@@ -129,7 +129,7 @@ impl View {
             expansions: None,
             move_run: None,
             jumps: JumpList::default(),
-            changes_shown: BTreeSet::new(),
+            changes_shown: BTreeMap::new(),
             changes_key: None,
             diagnostics_key: None,
             diagnostic_lines: Vec::new(),
@@ -212,7 +212,14 @@ impl View {
     /// Whether the view shows its document's changes inline.
     #[must_use]
     pub fn changes_shown(&self) -> bool {
-        self.changes_shown.contains(&self.document)
+        self.changes_shown.contains_key(&self.document)
+    }
+
+    /// What the view shows its document's changes inline against, while
+    /// it shows them.
+    #[must_use]
+    pub fn changes_base(&self) -> Option<ChangesBase> {
+        self.changes_shown.get(&self.document).copied()
     }
 
     /// Visible rows; 0 until the UI sets it.

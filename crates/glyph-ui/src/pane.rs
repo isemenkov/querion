@@ -1215,17 +1215,17 @@ impl<'a> Rows<'a> {
         }
     }
 
-    /// The inline changes on the drawn lines: the lines of added and
-    /// changed hunks on the new lines' background across the pane, their
-    /// changed words marked.
+    /// The inline changes on the drawn lines against the view's base: the
+    /// lines of added and changed hunks on the new lines' background
+    /// across the pane, their changed words marked.
     fn changes(&self, view: &View, document: &Document, frame: &Frame<'_>, quads: &mut Vec<Quad>) {
-        if !view.changes_shown() {
+        let Some(base) = view.changes_base() else {
             return;
-        }
+        };
         let Some(changes) = document.git_changes() else {
             return;
         };
-        for hunk in changes.hunks_in(self.lines.clone()) {
+        for hunk in changes.shown_in(base, self.lines.clone()) {
             let staged = hunk.stage == Stage::Staged;
             let line_color = frame.theme.diff_mark(DiffMark::New, staged);
             let word_color = frame.theme.diff_mark(DiffMark::NewWord, staged);

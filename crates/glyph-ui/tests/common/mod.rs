@@ -513,8 +513,9 @@ impl Case {
                         .parse_result(document, version, tree, changed)
                         .is_ok()
                 );
-            } else if let Request::ParseHead {
+            } else if let Request::ParseBase {
                 document,
+                side,
                 generation,
                 grammar,
                 text,
@@ -524,7 +525,7 @@ impl Case {
                     glyph_syntax::parse(grammar, &text, None).unwrap_or_else(|| panic!("no tree"));
                 assert!(
                     self.editor
-                        .head_parse_result(document, generation, grammar, tree)
+                        .base_parse_result(document, side, generation, grammar, tree)
                 );
             }
         }

@@ -17,6 +17,7 @@ use crate::git::{Base, IndexWrite};
 use crate::git_branch::SwitchRef;
 use crate::git_commit_files::CommitFile;
 use crate::git_conflict::OperationStep;
+use crate::git_diff::ChangesBase;
 use crate::git_log::{LogStart, RefsFor, SharedGraph};
 use crate::git_reword::Reword;
 use crate::git_status::{StageFile, StatusAt};
@@ -167,11 +168,12 @@ pub enum Request {
         text: Rope,
         old: Option<Tree>,
     },
-    /// Parse `text`, the document's `HEAD` text at base `generation`,
+    /// Parse `text`, the document's `side` text at base `generation`,
     /// for the old lines of the inline changes; the answer goes to
-    /// `Editor::head_parse_result`.
-    ParseHead {
+    /// `Editor::base_parse_result`.
+    ParseBase {
         document: DocumentId,
+        side: ChangesBase,
         generation: u64,
         grammar: Grammar,
         text: Rope,

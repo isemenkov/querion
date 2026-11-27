@@ -105,7 +105,7 @@ pub enum Stage {
 /// What a background of the inline changes covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DiffMark {
-    /// A line at `HEAD` shown above its hunk.
+    /// A line of the base shown above its hunk.
     Old,
     /// A line of an added or changed hunk.
     New,
@@ -188,13 +188,80 @@ pub(crate) fn line_text(text: &Rope, line: usize) -> String {
     line
 }
 
+/// What a view shows a document's inline changes against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ChangesBase {
+    Head,
+    Index,
+}
+
+impl ChangesBase {
+    const fn slot(self) -> usize {
+        match self {
+            Self::Head => 0,
+            Self::Index => 1,
+        }
+    }
+
+    /// The base's text: the file at `HEAD` or in the index.
+    fn text(self, base: &Base) -> Option<&Rope> {
+        match self {
+            Self::Head => base.head_text(),
+            Self::Index => base.index_text().map(|(text, _)| text),
+        }
+    }
+}
+
+/// A hunk's lines in the text it is against and in the text now.
+trait Lines {
+    fn base(&self) -> &Range<usize>;
+    fn current(&self) -> &Range<usize>;
+}
+
+impl Lines for LineHunk {
+    fn base(&self) -> &Range<usize> {
+        &self.base
+    }
+
+    fn current(&self) -> &Range<usize> {
+        &self.current
+    }
+}
+
+impl Lines for Hunk {
+    fn base(&self) -> &Range<usize> {
+        &self.base
+    }
+
+    fn current(&self) -> &Range<usize> {
+        &self.current
+    }
+}
+
+/// The hunks of sorted `hunks` on `lines`: those with a line in it, and
+/// deletions on one of its line boundaries, its end included.
+fn hunks_on(hunks: &[Hunk], lines: Range<usize>) -> &[Hunk] {
+    let first = hunks.partition_point(|hunk| {
+        hunk.current.end < lines.start
+            || (hunk.current.end == lines.start && !hunk.current.is_empty())
+    });
+    let end = first
+        + hunks[first..].partition_point(|hunk| {
+            hunk.current.start < lines.end
+                || (hunk.current.start == lines.end && hunk.current.is_empty())
+        });
+    &hunks[first..end]
+}
+
 /// A document's changed lines against its base.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Changes {
     /// Against `HEAD`, sorted.
     pub hunks: Vec<Hunk>,
-    /// Against the index, sorted; empty without an index side.
-    pub unstaged: Vec<LineHunk>,
+    /// Against the index, sorted, all unstaged, words against the index
+    /// text; `hunks` when the index and `HEAD` are the same blob, empty
+    /// without an index side.
+    pub unstaged: Vec<Hunk>,
     /// The index against `HEAD`, sorted; empty when they are the same
     /// blob and without an index side. Edits leave it as it is.
     pub staged: Vec<LineHunk>,
@@ -209,16 +276,22 @@ impl Changes {
     /// one of its line boundaries, its end included.
     #[must_use]
     pub fn hunks_in(&self, lines: Range<usize>) -> &[Hunk] {
-        let first = self.hunks.partition_point(|hunk| {
-            hunk.current.end < lines.start
-                || (hunk.current.end == lines.start && !hunk.current.is_empty())
-        });
-        let end = first
-            + self.hunks[first..].partition_point(|hunk| {
-                hunk.current.start < lines.end
-                    || (hunk.current.start == lines.end && hunk.current.is_empty())
-            });
-        &self.hunks[first..end]
+        hunks_on(&self.hunks, lines)
+    }
+
+    /// The hunks against `base`.
+    #[must_use]
+    pub fn shown(&self, base: ChangesBase) -> &[Hunk] {
+        match base {
+            ChangesBase::Head => &self.hunks,
+            ChangesBase::Index => &self.unstaged,
+        }
+    }
+
+    /// The hunks against `base` on `lines`, as `hunks_in`.
+    #[must_use]
+    pub fn shown_in(&self, base: ChangesBase, lines: Range<usize>) -> &[Hunk] {
+        hunks_on(self.shown(base), lines)
     }
 
     /// The changes of `text` at `version` against `base`. A file not at
@@ -273,7 +346,7 @@ impl Changes {
             &staged,
             &unstaged,
         );
-        let hunks = to_head
+        let hunks: Vec<Hunk> = to_head
             .into_iter()
             .map(|hunk| {
                 let stage = if text_blocks
@@ -292,6 +365,17 @@ impl Changes {
                 Hunk::new(hunk.base, hunk.current, stage).with_words(&head, text, deadline)
             })
             .collect();
+        let unstaged = if unchanged {
+            hunks.clone()
+        } else {
+            unstaged
+                .into_iter()
+                .map(|hunk| {
+                    Hunk::new(hunk.base, hunk.current, Stage::Unstaged)
+                        .with_words(index, text, deadline)
+                })
+                .collect()
+        };
         Some(Self {
             hunks,
             unstaged,
@@ -310,42 +394,31 @@ impl Changes {
             return;
         }
         let last = diff::line_count(after.slice(..));
-        let spans: Vec<Span> = self
-            .hunks
-            .iter()
-            .map(|hunk| Span {
-                base: hunk.base.clone(),
-                current: hunk.current.clone(),
-            })
-            .collect();
-        let mapped = map_spans(&spans, &edits, last);
-        self.hunks = mapped
-            .into_iter()
-            .map(|group| match (group.edited, group.members.start) {
-                (false, member) => Hunk {
-                    base: group.base,
-                    current: group.current,
-                    ..self.hunks[member].clone()
-                },
-                (true, _) => Hunk::new(group.base, group.current, Stage::Unstaged),
-            })
-            .collect();
-        let spans: Vec<Span> = self
-            .unstaged
-            .iter()
-            .map(|hunk| Span {
-                base: hunk.base.clone(),
-                current: hunk.current.clone(),
-            })
-            .collect();
-        self.unstaged = map_spans(&spans, &edits, last)
-            .into_iter()
-            .map(|group| LineHunk {
+        self.hunks = map_hunks(&self.hunks, &edits, last);
+        self.unstaged = map_hunks(&self.unstaged, &edits, last);
+    }
+}
+
+/// Sorted `hunks` moved through `edits` as `Changes::map` moves them.
+fn map_hunks(hunks: &[Hunk], edits: &[LineEdit], last: usize) -> Vec<Hunk> {
+    let spans: Vec<Span> = hunks
+        .iter()
+        .map(|hunk| Span {
+            base: hunk.base.clone(),
+            current: hunk.current.clone(),
+        })
+        .collect();
+    map_spans(&spans, edits, last)
+        .into_iter()
+        .map(|group| match (group.edited, group.members.start) {
+            (false, member) => Hunk {
                 base: group.base,
                 current: group.current,
-            })
-            .collect();
-    }
+                ..hunks[member].clone()
+            },
+            (true, _) => Hunk::new(group.base, group.current, Stage::Unstaged),
+        })
+        .collect()
 }
 
 /// Whether every side present has text. A base without sides, which
@@ -422,23 +495,33 @@ impl Blocks {
 
     /// Blocks of the text's `lines` lines, `to_head` its hunks as text
     /// lines then `HEAD` lines.
-    fn of_text(lines: usize, to_head: &[Pair], unstaged: &[LineHunk], staged: &[LineHunk]) -> Self {
+    fn of_text(
+        lines: usize,
+        to_head: &[Pair],
+        unstaged: &[impl Lines],
+        staged: &[impl Lines],
+    ) -> Self {
         Self::new(
             lines,
             to_head,
-            &pairs(unstaged, |unstaged| (&unstaged.current, &unstaged.base)),
-            &pairs(staged, |staged| (&staged.base, &staged.current)),
+            &pairs(unstaged, |unstaged| (unstaged.current(), unstaged.base())),
+            &pairs(staged, |staged| (staged.base(), staged.current())),
         )
     }
 
     /// Blocks of `HEAD`'s `lines` lines, `to_text` the hunks as `HEAD`
     /// lines then text lines.
-    fn of_head(lines: usize, to_text: &[Pair], staged: &[LineHunk], unstaged: &[LineHunk]) -> Self {
+    fn of_head(
+        lines: usize,
+        to_text: &[Pair],
+        staged: &[impl Lines],
+        unstaged: &[impl Lines],
+    ) -> Self {
         Self::new(
             lines,
             to_text,
-            &pairs(staged, |staged| (&staged.base, &staged.current)),
-            &pairs(unstaged, |unstaged| (&unstaged.current, &unstaged.base)),
+            &pairs(staged, |staged| (staged.base(), staged.current())),
+            &pairs(unstaged, |unstaged| (unstaged.current(), unstaged.base())),
         )
     }
 
@@ -1128,36 +1211,46 @@ fn git_diff_toggle(ctx: &mut Context<'_>) -> Result<(), EditorError> {
     Ok(())
 }
 
-/// The `HEAD` text's syntax for the old lines of the inline changes.
+/// A base text's syntax for the old lines of the inline changes.
 #[derive(Debug, Clone)]
-pub(crate) struct HeadSyntax {
+pub(crate) struct BaseSyntax {
     /// The base generation it was asked for at.
     pub(crate) generation: u64,
     pub(crate) syntax: Syntax,
 }
 
-/// What a hunk's old rows are built from, besides the `HEAD` text.
+/// What a hunk's old rows are built from, besides the base text.
 type OldKey = (Range<usize>, bool, bool);
 
-/// A document's old rows by hunk, kept while its changes and `HEAD`
+/// A document's old rows by hunk, kept while its changes and the base
 /// tree stay, so an edit moving the hunks builds only the hunks it
 /// touched.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OldRows {
-    /// The changes serial and `HEAD` syntax serial the rows are for.
+    /// The changes serial and base syntax serial the rows are for.
     key: (u64, u64),
     rows: HashMap<OldKey, Vec<VirtualRow>>,
 }
 
-/// What a view's change blocks were built from: the changes serial, the
-/// document version and the `HEAD` syntax serial.
-pub(crate) type ChangesKey = (u64, u64, u64);
+/// The old lines of one base of a document's inline changes.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct OldSide {
+    /// Once a view showed the changes against this base.
+    pub(crate) syntax: Option<BaseSyntax>,
+    /// Raised whenever `syntax` or its tree changes.
+    pub(crate) serial: u64,
+    pub(crate) rows: OldRows,
+}
 
-/// The blocks of the old lines of `changes`: for each hunk with lines
-/// at `HEAD`, those lines above its first current line, or for a
+/// What a view's change blocks were built from: the changes serial, the
+/// document version, the base syntax serial and the base.
+pub(crate) type ChangesKey = (u64, u64, u64, ChangesBase);
+
+/// The blocks of the old lines of `hunks`: for each hunk with lines in
+/// the base, those lines above its first current line, or for a
 /// deletion above the line after it.
 fn change_blocks(
-    changes: &Changes,
+    hunks: &[Hunk],
     head: &Rope,
     syntax: Option<&Syntax>,
     cache: &mut OldRows,
@@ -1170,7 +1263,7 @@ fn change_blocks(
     };
     let mut rows = HashMap::new();
     let mut blocks = Vec::new();
-    for hunk in changes.hunks.iter().filter(|hunk| !hunk.base.is_empty()) {
+    for hunk in hunks.iter().filter(|hunk| !hunk.base.is_empty()) {
         let staged = hunk.stage == Stage::Staged;
         let id = (hunk.base.clone(), hunk.words.is_some(), staged);
         let old = kept
@@ -1186,7 +1279,7 @@ fn change_blocks(
     blocks
 }
 
-/// The hunk's lines at `HEAD` as rows: highlighted by `syntax`, on the
+/// The hunk's lines of the base `head` as rows: highlighted by `syntax`, on the
 /// old lines' background, changed words marked.
 fn old_rows(hunk: &Hunk, head: &Rope, syntax: Option<&Syntax>) -> Vec<VirtualRow> {
     let staged = hunk.stage == Stage::Staged;
@@ -1270,7 +1363,8 @@ impl Document {
 }
 
 impl Editor {
-    /// Flips showing the changes of the view's document in it; true when
+    /// Hides the changes of the view's document in it when they show,
+    /// against either base, or else shows them against `HEAD`; true when
     /// they show now.
     ///
     /// # Errors
@@ -1281,17 +1375,18 @@ impl Editor {
             .views
             .get_mut(&view)
             .ok_or(EditorError::UnknownView(view))?;
-        let shown = !v.changes_shown.remove(&v.document);
+        let shown = v.changes_shown.remove(&v.document).is_none();
         if shown {
-            v.changes_shown.insert(v.document);
+            v.changes_shown.insert(v.document, ChangesBase::Head);
         }
         self.sync_change_blocks();
         Ok(shown)
     }
 
     /// Gives each view showing changes the blocks of its document's old
-    /// lines, built again when the changes, the text or the `HEAD` tree
-    /// moved, and clears them from views that stopped showing them.
+    /// lines against the view's base, built again when the changes, the
+    /// text, the base or its tree moved, and clears them from views that
+    /// stopped showing them.
     pub(crate) fn sync_change_blocks(&mut self) {
         let views: Vec<(ViewId, DocumentId)> = self
             .views
@@ -1300,41 +1395,42 @@ impl Editor {
             .map(|(&id, v)| (id, v.document))
             .collect();
         for (view, document) in views {
-            let shown = self.views.get(&view).is_some_and(View::changes_shown);
-            if shown {
-                self.queue_head_parse(document);
+            let shown = self.views.get(&view).and_then(View::changes_base);
+            if let Some(base) = shown {
+                self.queue_base_parse(document, base);
             }
             let Some(doc) = self.documents.get_mut(&document) else {
                 continue;
             };
             let git = &mut doc.git;
-            let key = (git.changes_serial, doc.version, git.head_serial);
             let Some(v) = self.views.get_mut(&view) else {
                 continue;
             };
-            if !shown {
+            let Some(base) = shown else {
                 v.changes_key = None;
                 let _ = self.set_blocks(view, BlockSource::GitDiff, Vec::new());
                 continue;
-            }
+            };
+            let side = &mut git.old[base.slot()];
+            let key = (git.changes_serial, doc.version, side.serial, base);
             if v.changes_key == Some(key) {
                 continue;
             }
             v.changes_key = Some(key);
-            let head = git.base.as_ref().and_then(Base::head_text);
-            let blocks = match (&git.changes, head) {
-                (Some(changes), Some(head)) => {
-                    let syntax = git
-                        .head_syntax
+            let text = git.base.as_ref().and_then(|kept| base.text(kept));
+            let blocks = match (&git.changes, text) {
+                (Some(changes), Some(text)) => {
+                    let syntax = side
+                        .syntax
                         .as_ref()
                         .filter(|kept| kept.generation == git.generation)
                         .map(|kept| &kept.syntax);
                     change_blocks(
-                        changes,
-                        head,
+                        changes.shown(base),
+                        text,
                         syntax,
-                        &mut git.old_rows,
-                        (git.changes_serial, git.head_serial),
+                        &mut side.rows,
+                        (git.changes_serial, side.serial),
                     )
                 }
                 _ => Vec::new(),
@@ -1343,53 +1439,56 @@ impl Editor {
         }
     }
 
-    /// Asks for the parse of the document's `HEAD` text with its grammar,
-    /// once per base generation; none without syntax or past the
-    /// whole-file limit.
-    fn queue_head_parse(&mut self, document: DocumentId) {
+    /// Asks for the parse of the document's `side` text with its
+    /// grammar, once per base generation; none without syntax or past
+    /// the whole-file limit.
+    fn queue_base_parse(&mut self, document: DocumentId, side: ChangesBase) {
         let Some(doc) = self.documents.get_mut(&document) else {
             return;
         };
         let git = &mut doc.git;
         let grammar = doc.syntax.as_ref().map(Syntax::grammar);
-        let head = git
+        let text = git
             .base
             .as_ref()
-            .and_then(Base::head_text)
-            .filter(|head| head.len_bytes() <= WHOLE_FILE_LIMIT);
-        let (Some(grammar), Some(head)) = (grammar, head) else {
-            if git.head_syntax.take().is_some() {
-                git.head_serial += 1;
+            .and_then(|base| side.text(base))
+            .filter(|text| text.len_bytes() <= WHOLE_FILE_LIMIT);
+        let old = &mut git.old[side.slot()];
+        let (Some(grammar), Some(text)) = (grammar, text) else {
+            if old.syntax.take().is_some() {
+                old.serial += 1;
             }
             return;
         };
         let generation = git.generation;
-        if git
-            .head_syntax
+        if old
+            .syntax
             .as_ref()
             .is_some_and(|kept| kept.generation == generation && kept.syntax.grammar() == grammar)
         {
             return;
         }
-        git.head_syntax = Some(HeadSyntax {
+        old.syntax = Some(BaseSyntax {
             generation,
             syntax: Syntax::new(grammar),
         });
-        git.head_serial += 1;
-        self.requests.push(Request::ParseHead {
+        old.serial += 1;
+        self.requests.push(Request::ParseBase {
             document,
+            side,
             generation,
             grammar,
-            text: head.clone(),
+            text: text.clone(),
         });
     }
 
-    /// The answer to `Request::ParseHead`; dropped unless the document's
+    /// The answer to `Request::ParseBase`; dropped unless the document's
     /// base is still at `generation` and its grammar `grammar`. True when
     /// taken.
-    pub fn head_parse_result(
+    pub fn base_parse_result(
         &mut self,
         document: DocumentId,
+        side: ChangesBase,
         generation: u64,
         grammar: Grammar,
         tree: Tree,
@@ -1397,15 +1496,17 @@ impl Editor {
         let Some(git) = self.documents.get_mut(&document).map(|doc| &mut doc.git) else {
             return false;
         };
-        let Some(kept) = git.head_syntax.as_mut().filter(|kept| {
+        let current = git.generation;
+        let old = &mut git.old[side.slot()];
+        let Some(kept) = old.syntax.as_mut().filter(|kept| {
             kept.generation == generation
-                && git.generation == generation
+                && current == generation
                 && kept.syntax.grammar() == grammar
         }) else {
             return false;
         };
         kept.syntax.set_tree(tree);
-        git.head_serial += 1;
+        old.serial += 1;
         true
     }
 
@@ -1674,6 +1775,74 @@ mod tests {
         let partly = compute(None, Some("a\nb\n"), "a\nb\nc\n");
         assert_eq!(stages(&partly), [(HunkKind::Added, Stage::Partly)]);
         assert_eq!(compute(None, Some(""), "").hunks.len(), 0);
+    }
+
+    #[test]
+    fn a_new_file_staged_then_edited_has_its_edits_against_the_index() {
+        let changes = compute(None, Some("a\nb\nc\n"), "a\nB\nc\nx\n");
+        assert_eq!(stages(&changes), [(HunkKind::Added, Stage::Partly)]);
+        assert_eq!(
+            spans(&changes.unstaged),
+            [
+                (1..2, 1..2, HunkKind::Changed),
+                (3..3, 3..4, HunkKind::Added)
+            ]
+        );
+        assert!(
+            changes
+                .unstaged
+                .iter()
+                .all(|hunk| hunk.stage == Stage::Unstaged)
+        );
+        assert!(changes.unstaged[0].words.is_some());
+        assert_eq!(changes.shown(ChangesBase::Index), changes.unstaged);
+        assert_eq!(changes.shown(ChangesBase::Head), changes.hunks);
+        assert_eq!(
+            spans(changes.shown_in(ChangesBase::Index, 3..4)),
+            [(3..3, 3..4, HunkKind::Added)]
+        );
+    }
+
+    #[test]
+    fn with_the_index_at_head_the_hunks_against_it_are_the_hunks() {
+        let changes = compute(Some(HEAD), Some(HEAD), "a\nB\nc\nd\nf\n");
+        assert_eq!(changes.unstaged, changes.hunks);
+    }
+
+    fn mapped_unstaged(
+        index: &str,
+        text: &str,
+        (from, to, insert): (usize, usize, &str),
+    ) -> Vec<Hunk> {
+        let mut changes = compute(Some(HEAD), Some(index), text);
+        assert_ne!(changes.unstaged, changes.hunks);
+        let (before, after, set) = edited(text, from, to, insert);
+        changes.map(&set, &before, &after);
+        changes.unstaged
+    }
+
+    #[test]
+    fn an_edit_inside_a_hunk_against_the_index_keeps_it_without_words() {
+        let index = "a\nb\nc\nd\ne\nF\n";
+        let text = "a\nb\nc\nD\ne\nF\n";
+        assert!(
+            compute(Some(HEAD), Some(index), text).unstaged[0]
+                .words
+                .is_some()
+        );
+        let hunks = mapped_unstaged(index, text, (6, 7, "DD"));
+        assert_eq!(spans(&hunks), [(3..4, 3..4, HunkKind::Changed)]);
+        assert_eq!(hunks[0].words, None);
+    }
+
+    #[test]
+    fn an_edit_joining_two_hunks_against_the_index_makes_one() {
+        let index = "a\nb\nc\nd\ne\nF\n";
+        let text = "a\nB\nc\nD\ne\nF\n";
+        assert_eq!(
+            spans(&mapped_unstaged(index, text, (4, 5, "C"))),
+            [(1..4, 1..4, HunkKind::Changed)]
+        );
     }
 
     #[test]

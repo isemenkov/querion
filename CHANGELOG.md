@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.59] - 2026-11-27 (untagged)
+
+### Fixed
+
+- A file opened from the git status picker's Changes rows shows its
+  inline changes against the staged file, as the row's preview did: a
+  file added and then edited shows its removed lines, and a file with
+  staged changes shows only what is not staged yet. Staged rows and
+  `git_diff_toggle` show the changes against `HEAD` as before.
+
 ## [0.11.58] - 2026-11-27 (untagged)
 
 ### Fixed

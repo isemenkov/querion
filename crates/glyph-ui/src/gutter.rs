@@ -172,7 +172,9 @@ impl Gutter {
     }
 
     /// The marks of the git changes on the drawn lines in the diff
-    /// column at `x`.
+    /// column at `x`: a sign for each hunk against `HEAD`, and with the
+    /// inline changes shown a deleted mark at the old rows of each hunk
+    /// against the view's base, in place of the sign of a deletion there.
     fn diff_marks(
         self,
         editor: &Editor,
@@ -185,16 +187,23 @@ impl Gutter {
         let Some(changes) = document_of(editor, self.view).and_then(|doc| doc.git_changes()) else {
             return;
         };
-        let inline = editor
+        let base = editor
             .view(self.view)
-            .is_ok_and(glyph_editor::View::changes_shown);
+            .ok()
+            .and_then(glyph_editor::View::changes_base);
         let shown = screen.lines();
+        let old: &[Hunk] = base.map_or(&[], |base| changes.shown_in(base, shown.clone()));
+        let old: Vec<&Hunk> = old.iter().filter(|hunk| !hunk.base.is_empty()).collect();
+        for hunk in &old {
+            let rect = old_mark(hunk, map, screen, x);
+            sign(rect, frame.theme.diff_deleted, hunk.stage, area, quads);
+        }
         for hunk in changes.hunks_in(shown) {
-            let old = (inline && !hunk.base.is_empty()).then(|| old_mark(hunk, map, screen, x));
-            if let Some(rect) = old {
-                sign(rect, frame.theme.diff_deleted, hunk.stage, area, quads);
-            }
-            if old.is_none() || !hunk.current.is_empty() {
+            let replaced = hunk.current.is_empty()
+                && old
+                    .iter()
+                    .any(|old| old.current.start == hunk.current.start);
+            if !replaced {
                 let rect = mark(hunk, map, screen, x);
                 sign(rect, frame.theme.diff(hunk.kind), hunk.stage, area, quads);
             }

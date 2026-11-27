@@ -6,7 +6,7 @@ pub use glyph_git::{ObjectId, Repo};
 
 use crate::document::{Document, DocumentId, ReadOnly};
 use crate::editor::Editor;
-use crate::git_diff::{Changes, HeadSyntax, OldRows};
+use crate::git_diff::{Changes, OldSide};
 use crate::request::Request;
 
 /// One version of a file: its blob, and its text in work tree form
@@ -69,11 +69,9 @@ pub(crate) struct GitState {
     pub(crate) diff_asked: Option<(u64, u64)>,
     /// When the diff of an edited version is asked for.
     pub(crate) diff_due: Option<(u64, Instant)>,
-    /// For the inline changes, once a view showed them.
-    pub(crate) head_syntax: Option<HeadSyntax>,
-    /// Raised whenever `head_syntax` or its tree changes.
-    pub(crate) head_serial: u64,
-    pub(crate) old_rows: OldRows,
+    /// The old lines of the inline changes against `HEAD`, then against
+    /// the index.
+    pub(crate) old: [OldSide; 2],
     pub(crate) head: Option<glyph_git::Head>,
     /// The newest refresh whose `head` was applied.
     pub(crate) head_refresh: u64,

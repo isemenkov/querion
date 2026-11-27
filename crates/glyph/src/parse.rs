@@ -1,12 +1,12 @@
 //! Tree-sitter parses on a worker over a rope clone, one at a time per
-//! document text: its own, and apart its `HEAD` text for the inline
-//! changes.
+//! document text: its own, and apart its `HEAD` and index texts for
+//! the inline changes.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 
 use glyph_core::Rope;
-use glyph_editor::{DocumentId, Grammar, LanguageNames, Request, Tree};
+use glyph_editor::{ChangesBase, DocumentId, Grammar, LanguageNames, Request, Tree};
 
 use crate::workers::Dropper;
 
@@ -14,13 +14,13 @@ use crate::workers::Dropper;
 #[derive(Debug, Clone)]
 pub(crate) struct ParseJob {
     pub(crate) document: DocumentId,
-    /// The document version, or with `head` the base generation.
+    /// The document version, or with `side` the base generation.
     pub(crate) version: u64,
     pub(crate) grammar: Grammar,
     pub(crate) text: Rope,
     pub(crate) old: Option<Tree>,
-    /// Of the document's `HEAD` text.
-    pub(crate) head: bool,
+    /// Of the document's `HEAD` or index text.
+    pub(crate) side: Option<ChangesBase>,
     /// What the languages injected into the text are called; the app
     /// sets them when the job starts.
     pub(crate) names: LanguageNames,
@@ -32,7 +32,7 @@ pub(crate) struct ParseDone {
     pub(crate) document: DocumentId,
     pub(crate) version: u64,
     pub(crate) grammar: Grammar,
-    pub(crate) head: bool,
+    pub(crate) side: Option<ChangesBase>,
     pub(crate) tree: Result<Tree, String>,
     /// The byte ranges whose syntax differs from the old tree; `None`
     /// without one.
@@ -40,7 +40,7 @@ pub(crate) struct ParseDone {
 }
 
 impl ParseJob {
-    /// The parse a `Parse` or `ParseHead` request asks for.
+    /// The parse a `Parse` or `ParseBase` request asks for.
     pub(crate) fn of(request: Request) -> Option<Self> {
         match request {
             Request::Parse {
@@ -55,11 +55,12 @@ impl ParseJob {
                 grammar,
                 text,
                 old,
-                head: false,
+                side: None,
                 names: LanguageNames::default(),
             }),
-            Request::ParseHead {
+            Request::ParseBase {
                 document,
+                side,
                 generation,
                 grammar,
                 text,
@@ -69,7 +70,7 @@ impl ParseJob {
                 grammar,
                 text,
                 old: None,
-                head: true,
+                side: Some(side),
                 names: LanguageNames::default(),
             }),
             _ => None,
@@ -95,7 +96,7 @@ impl ParseJob {
             document: self.document,
             version: self.version,
             grammar: self.grammar,
-            head: self.head,
+            side: self.side,
             tree,
             changed: None,
         }
@@ -107,8 +108,8 @@ impl ParseJob {
 #[derive(Debug, Default)]
 pub(crate) struct Parses {
     /// A document text's entry while its parse runs, with the one
-    /// waiting; keyed by the document and whether it is the `HEAD` text.
-    running: BTreeMap<(DocumentId, bool), Option<ParseJob>>,
+    /// waiting; keyed by the document and the base text it is of.
+    running: BTreeMap<(DocumentId, Option<ChangesBase>), Option<ParseJob>>,
     dropper: Dropper,
 }
 
@@ -121,7 +122,7 @@ impl Parses {
 
     /// The job to start now, or `None` when it waits.
     pub(crate) fn request(&mut self, job: ParseJob) -> Option<ParseJob> {
-        let key = (job.document, job.head);
+        let key = (job.document, job.side);
         if let Some(waiting) = self.running.get_mut(&key) {
             *waiting = Some(job);
             return None;
@@ -130,10 +131,14 @@ impl Parses {
         Some(job)
     }
 
-    /// After the running parse of the document's text, or with `head` of
-    /// its `HEAD` text, finished: the waiting one to start next.
-    pub(crate) fn finished(&mut self, document: DocumentId, head: bool) -> Option<ParseJob> {
-        let key = (document, head);
+    /// After the running parse of the document's text, or with `side`
+    /// of that base text, finished: the waiting one to start next.
+    pub(crate) fn finished(
+        &mut self,
+        document: DocumentId,
+        side: Option<ChangesBase>,
+    ) -> Option<ParseJob> {
+        let key = (document, side);
         let next = self.running.remove(&key).flatten();
         if next.is_some() {
             self.running.insert(key, None);
@@ -157,7 +162,7 @@ mod tests {
             grammar: Grammar::Rust,
             text: Rope::from_str("fn a() {}"),
             old: None,
-            head: false,
+            side: None,
             names: LanguageNames::default(),
         }
     }
@@ -177,32 +182,46 @@ mod tests {
         assert!(parses.request(job(a, 2)).is_none());
         assert!(parses.request(job(a, 3)).is_none());
         assert_eq!(parses.request(job(b, 1)).map(|j| j.version), Some(1));
-        assert_eq!(parses.finished(a, false).map(|j| j.version), Some(3));
+        assert_eq!(parses.finished(a, None).map(|j| j.version), Some(3));
         assert!(parses.request(job(a, 4)).is_none());
-        assert_eq!(parses.finished(a, false).map(|j| j.version), Some(4));
-        assert!(parses.finished(a, false).is_none());
-        assert!(parses.finished(b, false).is_none());
+        assert_eq!(parses.finished(a, None).map(|j| j.version), Some(4));
+        assert!(parses.finished(a, None).is_none());
+        assert!(parses.finished(b, None).is_none());
         assert_eq!(parses.request(job(a, 5)).map(|j| j.version), Some(5));
     }
 
     #[test]
-    fn a_head_text_parses_beside_the_document_text() {
+    fn base_texts_parse_beside_the_document_text_and_each_other() {
         let (a, _) = two_documents();
         let mut parses = Parses::default();
-        let head = |generation| ParseJob {
-            head: true,
+        let base = |side, generation| ParseJob {
+            side: Some(side),
             ..job(a, generation)
         };
         assert!(parses.request(job(a, 1)).is_some());
-        assert_eq!(parses.request(head(7)).map(|j| j.version), Some(7));
-        assert!(parses.request(head(8)).is_none());
-        assert!(parses.finished(a, false).is_none());
         assert_eq!(
-            parses.finished(a, true).map(|j| (j.version, j.head)),
-            Some((8, true))
+            parses
+                .request(base(ChangesBase::Head, 7))
+                .map(|j| j.version),
+            Some(7)
         );
-        let done = head(8).run();
-        assert!(done.head && done.tree.is_ok());
+        assert_eq!(
+            parses
+                .request(base(ChangesBase::Index, 7))
+                .map(|j| j.version),
+            Some(7)
+        );
+        assert!(parses.request(base(ChangesBase::Head, 8)).is_none());
+        assert!(parses.finished(a, None).is_none());
+        assert!(parses.finished(a, Some(ChangesBase::Index)).is_none());
+        assert_eq!(
+            parses
+                .finished(a, Some(ChangesBase::Head))
+                .map(|j| (j.version, j.side)),
+            Some((8, Some(ChangesBase::Head)))
+        );
+        let done = base(ChangesBase::Index, 8).run();
+        assert!(done.side == Some(ChangesBase::Index) && done.tree.is_ok());
     }
 
     #[test]

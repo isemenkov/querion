@@ -2,14 +2,17 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use glyph_config::Languages;
 use glyph_core::{ChangeSet, Edit, Rope, Transaction};
 use glyph_editor::{
-    Block, DiffMark, DocumentId, Editor, FileText, Mode, Place, Repo, Request, Role, RoleSpan,
-    Stage, VirtualRow,
+    Block, ChangesBase, DiffMark, DocumentId, Editor, FileText, Mode, Place, Repo, Request, Role,
+    RoleSpan, Stage, VirtualRow,
 };
+use glyph_git::{EntryKind, Status};
 
-use crate::common::run;
+use crate::common::{keys, run};
 use crate::git_hunks::{base, diffed, git_on, hunk_editor};
+use crate::git_status::{entry, open_asked, opened, picker_select};
 
 const HEAD: &str = "a\nb\nc\nd\ne\nf\ng\n";
 
@@ -230,8 +233,9 @@ fn old_rows_are_highlighted_once_the_head_text_is_parsed() {
         .take_requests()
         .into_iter()
         .filter_map(|request| match request {
-            Request::ParseHead {
+            Request::ParseBase {
                 document,
+                side: ChangesBase::Head,
                 generation,
                 grammar,
                 text,
@@ -244,13 +248,27 @@ fn old_rows_are_highlighted_once_the_head_text_is_parsed() {
     };
     assert_eq!(text, &Rope::from_str(head));
     let tree = glyph_syntax::parse(*grammar, text, None).unwrap_or_else(|| panic!("no tree"));
-    assert!(!editor.head_parse_result(*document, generation + 1, *grammar, tree.clone()));
-    assert!(editor.head_parse_result(*document, *generation, *grammar, tree));
+    let (document, generation, grammar) = (*document, *generation, *grammar);
+    assert!(!editor.base_parse_result(
+        document,
+        ChangesBase::Head,
+        generation + 1,
+        grammar,
+        tree.clone()
+    ));
+    assert!(!editor.base_parse_result(
+        document,
+        ChangesBase::Index,
+        generation,
+        grammar,
+        tree.clone()
+    ));
+    assert!(editor.base_parse_result(document, ChangesBase::Head, generation, grammar, tree));
     let again = editor.take_requests();
     assert!(
         !again
             .iter()
-            .any(|request| matches!(request, Request::ParseHead { .. }))
+            .any(|request| matches!(request, Request::ParseBase { .. }))
     );
     let row = &rows(&editor)[0];
     assert_eq!(row.text, "let b = 1;");
@@ -341,4 +359,112 @@ fn a_file_closed_and_opened_again_starts_with_its_changes_hidden() {
     );
     assert_ne!(again, first);
     assert!(!editor.focused_view().changes_shown());
+}
+
+/// `text` at `/w/a.rs` opened from its `Changes` row of the status
+/// picker, its base `head` and `index`; and the requests after.
+fn against_index(head: &str, index: &str, text: &str) -> (Editor, Vec<Request>) {
+    let mut editor = crate::picker::editor();
+    editor.set_languages(Languages::builtin());
+    let status = Status {
+        head: true,
+        entries: vec![entry(EntryKind::Changed, "MM", "a.rs")],
+    };
+    opened(&mut editor, status);
+    picker_select(&mut editor, 3);
+    keys(&mut editor, "ret");
+    let (bases, requests) = open_asked(&mut editor, Some(head), index, text);
+    assert_eq!(bases, [Some(ChangesBase::Index)]);
+    (editor, requests)
+}
+
+const INDEX: &str = "a\nB\nc\nd\ne\nf\ng\n";
+
+#[test]
+fn a_view_against_the_index_shows_the_index_lines_above_unstaged_hunks() {
+    let (editor, _) = against_index(HEAD, INDEX, "a\nB\nc\nd\nE\nf\ng\n");
+    assert_eq!(blocks(&editor), [(4, texts(&["e"]))]);
+}
+
+#[test]
+fn toggling_a_view_against_the_index_hides_it_then_shows_it_against_head() {
+    let (mut editor, _) = against_index(HEAD, INDEX, "a\nB\nc\nd\nE\nf\ng\n");
+    toggle(&mut editor);
+    assert_eq!(editor.message(), Some("changes hidden"));
+    assert_eq!(editor.focused_view().changes_base(), None);
+    assert_eq!(blocks(&editor), []);
+    toggle(&mut editor);
+    assert_eq!(editor.message(), Some("changes shown"));
+    assert_eq!(
+        editor.focused_view().changes_base(),
+        Some(ChangesBase::Head)
+    );
+    assert_eq!(blocks(&editor), [(1, texts(&["b"])), (4, texts(&["e"]))]);
+}
+
+#[test]
+fn two_views_of_one_document_on_different_bases_have_their_own_blocks() {
+    let (mut editor, _) = against_index(HEAD, INDEX, "a\nB\nc\nd\nE\nf\ng\n");
+    let index_view = editor.focused();
+    let document = editor.focused_view().document();
+    let head_view = editor
+        .open_view(document)
+        .unwrap_or_else(|err| panic!("{err}"));
+    editor
+        .focus(head_view)
+        .unwrap_or_else(|err| panic!("{err}"));
+    toggle(&mut editor);
+    let _ = editor.take_requests();
+    let lines = |editor: &Editor, view| -> Vec<usize> {
+        editor
+            .blocks(view)
+            .unwrap_or_else(|err| panic!("{err}"))
+            .iter()
+            .map(|block| block.line)
+            .collect()
+    };
+    assert_eq!(lines(&editor, head_view), [1, 4]);
+    assert_eq!(lines(&editor, index_view), [4]);
+}
+
+#[test]
+fn the_index_text_is_parsed_once_and_highlights_its_old_rows() {
+    let head = "fn a() {}\nlet b = 1;\nlet c = 1;\n";
+    let index = "fn a() {}\nlet b = 2;\nlet c = 1;\n";
+    let (mut editor, requests) = against_index(head, index, "fn a() {}\nlet b = 2;\nlet c = 3;\n");
+    assert_eq!(rows(&editor)[0].text, "let c = 1;");
+    assert_eq!(rows(&editor)[0].spans, []);
+    let parses: Vec<_> = requests
+        .into_iter()
+        .filter_map(|request| match request {
+            Request::ParseBase {
+                document,
+                side,
+                generation,
+                grammar,
+                text,
+            } => Some((document, side, generation, grammar, text)),
+            _ => None,
+        })
+        .collect();
+    let [(document, ChangesBase::Index, generation, grammar, text)] = parses.as_slice() else {
+        panic!("{parses:?}");
+    };
+    assert_eq!(text, &Rope::from_str(index));
+    let tree = glyph_syntax::parse(*grammar, text, None).unwrap_or_else(|| panic!("no tree"));
+    assert!(editor.base_parse_result(*document, ChangesBase::Index, *generation, *grammar, tree));
+    let again = editor.take_requests();
+    assert!(
+        !again
+            .iter()
+            .any(|request| matches!(request, Request::ParseBase { .. }))
+    );
+    let row = &rows(&editor)[0];
+    assert!(
+        row.spans
+            .iter()
+            .any(|span| matches!(span.role, Role::Syntax(name) if name.starts_with("keyword"))),
+        "{:?}",
+        row.spans
+    );
 }

@@ -333,7 +333,9 @@ With the inline changes shown (change
 the lines of added and changed hunks get a full-width quad in
 `diff-added-background` over the current line's, their changed words
 `diff-added-word` quads; staged hunks at half alpha
-(`Theme::diff_mark`).
+(`Theme::diff_mark`). Both follow the view's base: against the index
+(change [209](../plans/changes/209-inline-changes-against-index.md))
+the pane draws the hunks against the index.
 
 With `git` on, a merge conflict of an unmerged file (change
 [071](../plans/changes/071-git-conflicts.md),
@@ -588,7 +590,9 @@ on its boundary. With the inline changes shown, a hunk's old rows get
 a `diff-deleted` bar over them in the diff column, by the hunk's
 stage as above, and `-` in `diff-deleted` right aligned in the number
 column (none with numbers off); a deletion's 8 px mark gives way to
-that bar.
+that bar. Against the index the bars are at the old rows of the hunks
+against the index, unstaged; the marks stay on the hunks against
+`HEAD`, and a deletion's mark gives way only to a bar on its line.
 
 ### Git log
 

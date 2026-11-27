@@ -11,7 +11,7 @@ use crate::command::{Command, Context, Scope};
 use crate::editor::Editor;
 use crate::error::EditorError;
 use crate::git::Repo;
-use crate::git_diff::file_bytes;
+use crate::git_diff::{ChangesBase, file_bytes};
 use crate::git_tree::{ChangeFile, ChangeGroup, ChangeTree, FoldKeys, change_files};
 use crate::picker::{Picker, PickerId, PickerKind, Preview, Target};
 use crate::request::{Place, Request};
@@ -79,8 +79,8 @@ pub(crate) struct StatusState {
     asked: Option<(u64, StatusFor)>,
     rows: Option<Rows>,
     /// Files opened from the picker whose view shows their changes once
-    /// they arrive.
-    show_changes: BTreeSet<PathBuf>,
+    /// they arrive, and what against.
+    show_changes: BTreeMap<PathBuf, ChangesBase>,
     /// The picker's folds of each repository root, while Glyph runs.
     folds: BTreeMap<PathBuf, FoldKeys>,
     /// Where the picker of each repository root was closed, while Glyph
@@ -337,14 +337,36 @@ impl Editor {
     /// for, each once, in order: a folder or header row stands for every
     /// file under it in its group.
     fn status_paths(&self, targets: &[Target]) -> Vec<PathBuf> {
+        self.status_bases(targets)
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect()
+    }
+
+    /// As `status_paths`, each with what its view shows its changes
+    /// against: the index from a `Changes` row, as its preview, else
+    /// `HEAD`; a file in two of `targets` takes the first one's.
+    fn status_bases(&self, targets: &[Target]) -> Vec<(PathBuf, ChangesBase)> {
         let Some(changes) = self.window.picker.as_ref().and_then(Picker::changes) else {
             return Vec::new();
         };
         let mut seen = BTreeSet::new();
         targets
             .iter()
-            .flat_map(|target| changes.files_of(target))
-            .filter(|path| seen.insert(path.clone()))
+            .flat_map(|target| {
+                let base = match target {
+                    Target::Change {
+                        group: ChangeGroup::Changes,
+                        ..
+                    } => ChangesBase::Index,
+                    _ => ChangesBase::Head,
+                };
+                changes
+                    .files_of(target)
+                    .into_iter()
+                    .map(move |path| (path, base))
+            })
+            .filter(|(path, _)| seen.insert(path.clone()))
             .collect()
     }
 
@@ -395,11 +417,15 @@ impl Editor {
         place: Place,
     ) -> Result<(), EditorError> {
         let first = selected.map_or_default(|target| self.status_paths(&[target]));
-        let (gone, paths): (Vec<PathBuf>, Vec<PathBuf>) = self
-            .status_paths(targets)
+        let (gone, files): (Vec<_>, Vec<_>) = self
+            .status_bases(targets)
             .into_iter()
-            .partition(|path| self.status_entry(path).is_some_and(deleted));
-        let targets: Vec<Target> = paths.into_iter().map(Target::Path).collect();
+            .partition(|(path, _)| self.status_entry(path).is_some_and(deleted));
+        let bases: BTreeMap<PathBuf, ChangesBase> = files.iter().cloned().collect();
+        let targets: Vec<Target> = files
+            .into_iter()
+            .map(|(path, _)| Target::Path(path))
+            .collect();
         if targets.is_empty() {
             if !gone.is_empty() {
                 self.set_message("deleted in the work tree");
@@ -414,11 +440,11 @@ impl Editor {
         self.close_picker();
         if let Place::Split { axis, .. } = place {
             for target in &targets {
-                self.show_changes_on_open(target);
+                self.show_changes_on_open(target, &bases);
             }
             self.open_in_splits(targets, axis);
         } else {
-            self.show_changes_on_open(&first);
+            self.show_changes_on_open(&first, &bases);
             let rest: Vec<Target> = targets.into_iter().filter(|t| *t != first).collect();
             self.open_target(first, place)?;
             for target in rest {
@@ -432,19 +458,22 @@ impl Editor {
         Ok(())
     }
 
-    fn show_changes_on_open(&mut self, target: &Target) {
-        if let Target::Path(path) = target {
-            self.git_status.show_changes.insert(path.clone());
+    fn show_changes_on_open(&mut self, target: &Target, bases: &BTreeMap<PathBuf, ChangesBase>) {
+        if let Target::Path(path) = target
+            && let Some(&base) = bases.get(path)
+        {
+            self.git_status.show_changes.insert(path.clone(), base);
         }
     }
 
     /// After document `id` at `path` was shown at `place`: its view shows
-    /// the changes when it was opened from the status picker. True when
-    /// it does.
+    /// the changes, against the base of the row it was opened from, when
+    /// it was opened from the status picker. True when it does.
     pub(crate) fn show_status_changes(&mut self, path: &Path, place: Place) -> bool {
-        if !self.git_status.show_changes.remove(path)
-            || !matches!(place, Place::Focused | Place::Split { .. })
-        {
+        let Some(base) = self.git_status.show_changes.remove(path) else {
+            return false;
+        };
+        if !matches!(place, Place::Focused | Place::Split { .. }) {
             return false;
         }
         let focused = self.window.focused;
@@ -456,7 +485,7 @@ impl Editor {
             return false;
         }
         if let Some(view) = self.views.get_mut(&focused) {
-            view.changes_shown.insert(view.document);
+            view.changes_shown.insert(view.document, base);
         }
         self.sync_change_blocks();
         true

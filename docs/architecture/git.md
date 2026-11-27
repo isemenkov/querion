@@ -865,31 +865,52 @@ Change [065](../plans/changes/065-inline-changes.md), in
 since change 114, `Editor::toggle_changes(view)`) shows or hides the changes of
 the focused view's document in that view: `changes shown` /
 `changes hidden`, `not a git file` without `Changes`. The state is
-per view and per document shown in it (`View::changes_shown`, the set
-of documents the view shows changes for, carried by `Editor::put` when
-the view switches documents; change
+per view and per document shown in it (`View::changes_shown`, a map
+from each document the view shows changes for to its `ChangesBase`,
+carried by `Editor::put` when the view switches documents; change
 [208](../plans/changes/208-inline-changes-per-document.md)): going to
 another file and back by any way shows the changes again, a file gone
 to keeps its own setting, and a closed document leaves every view's
-set. Empty when a view, split or window opens, not kept in sessions;
+map. Empty when a view, split or window opens, not kept in sessions;
 the gutter signs stay either way.
+
+- **Base** (change
+  [209](../plans/changes/209-inline-changes-against-index.md)):
+  `ChangesBase::Head` or `Index`, `View::changes_base()`. The toggle
+  hides a shown document whatever its base, else shows it against
+  `HEAD`. The status picker opens a file from a `Changes` row against
+  the index, as that row's preview diffs it; from `Staged`,
+  `Conflicts` and `Untracked`, against `HEAD`. A folder or header row
+  gives its group's base to every file under it; a file in two opened
+  rows takes the first one's. Against the index the view shows
+  `Changes::unstaged` (hunks of the text against the index, all
+  `Stage::Unstaged`, words against the index text; `hunks` itself when
+  index and `HEAD` are one blob, empty without an index side, so a
+  conflict shows no old rows); `Changes::shown(base)` and
+  `shown_in(base, lines)` pick the list. `Changes::map` moves both lists
+  alike. The base sets the old rows, the new lines' backgrounds and
+  words in the pane and the gutter's old marks; the gutter's signs,
+  the scrollbar ticks and the hunk commands stay on the hunks against
+  `HEAD`.
 
 - **Old rows**: `Editor::sync_change_blocks` (run by `take_requests`
   and the toggle) gives each showing view, as `BlockSource::GitDiff`,
-  one block per hunk with lines at `HEAD` (changed and deleted): its
-  `HEAD` lines, line breaks removed, above its first current line (a
-  deletion: above the line after it). Blocks are built again when the
-  changes are replaced, the document version moves (the hunks moved
-  through an edit) or the `HEAD` tree arrives; rows of hunks an edit
-  left alone come from a per-document cache keyed by their base lines.
-  Rows have the `Role::Diff { mark: Old, staged }` background and the
-  syntax colors of the `HEAD` text.
-- **`HEAD` highlighting**: while a view shows changes, the document's
-  `HEAD` text is parsed once per base generation with the document's
-  grammar (`Request::ParseHead`, its own one-per-document queue in the
-  binary, `Editor::head_parse_result`); none without syntax or past
-  the whole-file limit, and lines over the highlight line limit stay
-  plain. Until the tree arrives the rows are plain.
+  one block per hunk against its base with lines in the base (changed
+  and deleted): those base lines, line breaks removed, above its first
+  current line (a deletion: above the line after it). Blocks are built
+  again when the changes are replaced, the document version moves (the
+  hunks moved through an edit), the view's base changes or the base's
+  tree arrives; rows of hunks an edit left alone come from a cache per
+  document and base (`GitState::old`, one `OldSide` each) keyed by
+  their base lines. Rows have the `Role::Diff { mark: Old, staged }`
+  background and the syntax colors of the base text.
+- **Base highlighting**: while a view shows changes, the document's
+  text of that base (`HEAD` or index) is parsed once per base
+  generation with the document's grammar (`Request::ParseBase { side
+  }`, a one-per-document-and-side queue in the binary,
+  `Editor::base_parse_result`); none without syntax or past the
+  whole-file limit, and lines over the highlight line limit stay plain.
+  Until the tree arrives the rows are plain.
 - **Changed words**: `Changes::compute` gives a changed hunk with as
   many old as new lines, at most `WORD_DIFF_LINES` (50), its `Words`:
   each old line against its new line by `glyph_core::diff::words`

@@ -439,7 +439,7 @@ pub(crate) fn shown(request: &Request, host: Option<&str>) -> Shown {
         | Request::IndexWords { .. }
         | Request::ListPathDir { .. }
         | Request::Parse { .. }
-        | Request::ParseHead { .. }
+        | Request::ParseBase { .. }
         | Request::LanguageServer { .. }
         | Request::DidChange { .. }
         | Request::DidSave { .. }
