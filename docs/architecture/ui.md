@@ -1008,11 +1008,20 @@ theme background, which hides the panes (the tab bar above and the
 minibuffer below stay), and centres in it, top to bottom:
 
 - the logo (`Frame::logo`, an `ImageId` the binary sets with
-  `Compositor::set_logo`), in a box of whole lines: at most 12 lines
-  and 30 % of the lines that fit, left out when fewer than 24 fit,
-  then a blank line. The box is kept while the image is not there yet
-  (decoding, or a decode that failed), so nothing moves when it
-  lands. The image keeps its aspect and shrinks to the area's width;
+  `Compositor::set_logo`), in a box of whole lines: at most 16 lines
+  and 35 % of the lines that fit (12 and 30 % before change
+  [210](../plans/changes/210-sharp-dashboard-logo.md)), left out when
+  fewer than 24 fit, then a blank line. The box is kept while the
+  image is not there yet (decoding, or a decode that failed), so
+  nothing moves when it lands. The image keeps the aspect of the art
+  (`Frame::logo_source`, set with `Compositor::set_logo_source` once
+  decoded; square before) and shrinks to the area's width. Since
+  change 210 it is laid out in whole physical pixels: its height
+  `round(lines × line height × scale)`, its width from the aspect, its
+  left and top edges on physical pixels; `Compositor::logo_size`
+  returns that size for a frame, and the binary resizes the art to it
+  on a worker (newest size wins, one job at a time, the last copy drawn
+  scaled until the new one lands) so it is drawn 1:1;
 - `Glyph <version>` (`CARGO_PKG_VERSION`), centred on its own;
 - with a project open (`Editor::current_project()`, change
   [176](../plans/changes/176-dashboard-current-project.md)), the

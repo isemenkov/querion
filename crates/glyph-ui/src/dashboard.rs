@@ -11,8 +11,8 @@ use crate::lines::{Lines, Shaped};
 const VERSION: &str = concat!("Glyph ", env!("CARGO_PKG_VERSION"));
 const HEADING: &str = "Recent projects";
 const GAP: &str = "  ";
-const LOGO_LINES: usize = 12;
-const LOGO_SHARE: f32 = 0.3;
+const LOGO_LINES: usize = 16;
+const LOGO_SHARE: f32 = 0.35;
 /// Fewer lines than this leave the logo out.
 const LOGO_MIN_LINES: usize = 24;
 /// Cells the selection reaches past the rows on each side.
@@ -38,8 +38,8 @@ pub struct DashboardBox;
 /// Where the parts go in an area, in lines from the top of the content.
 #[derive(Debug, Clone, PartialEq)]
 struct Plan {
-    /// The logo's box, a whole number of lines high.
-    logo: Option<Rect>,
+    /// The logo's box, centred in a whole number of lines.
+    logo: Option<LogoRect>,
     version_y: f32,
     /// The project line's y, when there is a project.
     project_y: Option<f32>,
@@ -55,6 +55,57 @@ struct Plan {
     width: f32,
     /// The cells a line has, the selection's margins left out.
     room: usize,
+}
+
+/// The lines the logo takes in an area `fit` lines high; 0 leaves it out.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+fn logo_lines(fit: usize) -> usize {
+    if fit >= LOGO_MIN_LINES {
+        LOGO_LINES.min((fit as f32 * LOGO_SHARE).floor() as usize)
+    } else {
+        0
+    }
+}
+
+/// Where the logo is drawn: `rect` in logical pixels on whole physical
+/// pixels, `size` its width and height in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LogoRect {
+    rect: Rect,
+    size: (u32, u32),
+}
+
+/// The logo in `lines` lines from `top`, as high as they are in whole
+/// physical pixels unless the area is too narrow for its aspect, its
+/// edges on physical pixels so a copy of `size` is drawn 1:1.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+fn logo_rect(area: Rect, top: f32, lines: usize, frame: &Frame<'_>) -> LogoRect {
+    let scale = if frame.scale > 0.0 { frame.scale } else { 1.0 };
+    let (source_width, source_height) = frame.logo_source.unwrap_or((1, 1));
+    let aspect = f64::from(source_width) / f64::from(source_height.max(1));
+    let box_height = lines as f32 * frame.line_height;
+    let mut height = (f64::from(box_height * scale).round()).max(1.0);
+    let mut width = (height * aspect).round().max(1.0);
+    let room = f64::from(area.width * scale).floor().max(1.0);
+    if width > room {
+        width = room;
+        height = (width / aspect).round().max(1.0);
+    }
+    let (width, height) = (width as f32, height as f32);
+    let x = ((area.x + (area.width - width / scale) / 2.0) * scale).floor();
+    let y = ((top + (box_height - height / scale) / 2.0) * scale).round();
+    LogoRect {
+        rect: Rect::new(x / scale, y / scale, width / scale, height / scale),
+        size: (width as u32, height as u32),
+    }
 }
 
 /// A line of the rows' block.
@@ -93,31 +144,13 @@ impl DashboardBox {
             return None;
         }
         let fit = (area.height / line_height).floor() as usize;
-        let logo_lines = if fit >= LOGO_MIN_LINES {
-            LOGO_LINES.min((fit as f32 * LOGO_SHARE).floor() as usize)
-        } else {
-            0
-        };
+        let logo_lines = logo_lines(fit);
         let block = block(dashboard);
         let head = if logo_lines > 0 { logo_lines + 1 } else { 0 };
         let above = head + 2 + usize::from(project);
         let total = above + block.len();
         let top = area.y + (fit.saturating_sub(total) / 2) as f32 * line_height;
-        let logo = (logo_lines > 0).then(|| {
-            let height = logo_lines as f32 * line_height;
-            let width = frame.logo.map_or(height, |image| {
-                let (w, h) = image.size();
-                height * w as f32 / h.max(1) as f32
-            });
-            let (width, height) = if width > area.width {
-                (area.width, height * area.width / width)
-            } else {
-                (width, height)
-            };
-            let x = area.x + ((area.width - width) / 2.0).floor();
-            let y = top + (logo_lines as f32 * line_height - height) / 2.0;
-            Rect::new(x, y, width, height)
-        });
+        let logo = (logo_lines > 0).then(|| logo_rect(area, top, logo_lines, frame));
         let version_y = top + head as f32 * line_height;
         let project_y = project.then_some(version_y + line_height);
         let rows_y = top + above as f32 * line_height;
@@ -296,8 +329,11 @@ impl Component for DashboardBox {
             return;
         };
         push_clipped(&mut layer.under, area, frame.theme.background, area);
-        if let (Some(rect), Some(image)) = (plan.logo, frame.logo) {
-            layer.images.push(ImageDraw { image, rect });
+        if let (Some(logo), Some(image)) = (plan.logo, frame.logo) {
+            layer.images.push(ImageDraw {
+                image,
+                rect: logo.rect,
+            });
         }
         let first = shaped.lines().start;
         let Some(version) = shaped.get(0) else {
@@ -340,6 +376,13 @@ impl Component for DashboardBox {
                 color: frame.theme.foreground,
             });
         }
+    }
+
+    fn logo_size(&self, editor: &Editor, area: Rect, frame: &Frame<'_>) -> Option<(u32, u32)> {
+        let dashboard = editor.dashboard()?;
+        Self::plan(dashboard, has_project(editor), area, frame)?
+            .logo
+            .map(|logo| logo.size)
     }
 
     fn hit(
@@ -504,6 +547,7 @@ mod tests {
             },
             places: crate::component::Places::default(),
             logo: None,
+            logo_source: None,
             spinner: 0,
             scale: 1.0,
         }
@@ -557,6 +601,65 @@ mod tests {
         assert_eq!(cut_target("ssh://box/srv/x/app", 11), "ssh://box/…");
         assert_eq!(cut_target("ssh://box/srv/x/app", 10), "…srv/x/app");
         assert_eq!(cut_target("ssh://box", 5), "…/box");
+    }
+
+    #[test]
+    fn the_logo_takes_a_share_of_the_lines_up_to_sixteen() {
+        assert_eq!(logo_lines(23), 0);
+        assert_eq!(logo_lines(24), 8);
+        assert_eq!(logo_lines(32), 11);
+        assert_eq!(logo_lines(46), 16);
+        assert_eq!(logo_lines(200), 16);
+    }
+
+    #[test]
+    #[allow(
+        clippy::cast_possible_wrap,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    fn the_logo_lies_on_whole_physical_pixels_with_the_art_aspect() {
+        let theme = Theme::default();
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let frame = Frame {
+                scale,
+                line_height: 19.3,
+                logo_source: Some((1228, 1281)),
+                ..frame(&theme, false)
+            };
+            let area = Rect::new(13.4, 7.7, 801.3, 655.0);
+            let logo = logo_rect(area, 21.1, 16, &frame);
+            let (width, height) = logo.size;
+            assert_eq!(height, (16.0 * 19.3 * scale).round() as u32, "{scale}");
+            let [left, top, right, bottom] = logo.rect.to_physical(scale);
+            assert_eq!((right - left, bottom - top), (width as i32, height as i32));
+            for edge in [logo.rect.x, logo.rect.y] {
+                let physical = edge * scale;
+                assert!(
+                    (physical - physical.round()).abs() < 1e-3,
+                    "{edge} at {scale}"
+                );
+            }
+            let aspect = f64::from(width) / f64::from(height);
+            assert!(
+                (aspect - 1228.0 / 1281.0).abs() < 1.0 / f64::from(height),
+                "{aspect}"
+            );
+            let centre = logo.rect.x + logo.rect.width / 2.0;
+            assert!((centre - (area.x + area.width / 2.0)).abs() <= 1.0 / scale);
+        }
+    }
+
+    #[test]
+    fn a_narrow_area_shrinks_the_logo_to_its_width() {
+        let theme = Theme::default();
+        let frame = Frame {
+            scale: 1.5,
+            logo_source: Some((1228, 1281)),
+            ..frame(&theme, false)
+        };
+        let logo = logo_rect(Rect::new(0.0, 0.0, 100.3, 600.0), 0.0, 16, &frame);
+        assert_eq!(logo.size, (150, 156));
     }
 
     #[test]

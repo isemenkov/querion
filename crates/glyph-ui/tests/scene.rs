@@ -1577,6 +1577,18 @@ fn dashboard_keeps_the_logo_space_until_the_image_is_there() {
 }
 
 #[test]
+fn dashboard_asks_for_the_logo_in_its_physical_pixels() {
+    let mut case = Case::dashboard((800.0, 640.0), &PROJECTS).logo_source((1228, 1281));
+    assert_eq!(case.logo_size(), Some((192, 200)));
+    let mut case = Case::dashboard((800.0, 640.0), &PROJECTS)
+        .scaled(1.5)
+        .logo_source((1228, 1281));
+    assert_eq!(case.logo_size(), Some((288, 300)));
+    let mut case = Case::dashboard((400.0, 200.0), &PROJECTS).logo_source((1228, 1281));
+    assert_eq!(case.logo_size(), None);
+}
+
+#[test]
 fn dashboard_in_a_short_window_drops_the_logo_and_cuts_projects() {
     let mut case = Case::dashboard((400.0, 200.0), &PROJECTS);
     assert_snapshot!(versionless(&mut case));

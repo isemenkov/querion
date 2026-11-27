@@ -4,6 +4,7 @@ mod gpu;
 mod image;
 mod quad;
 mod renderer;
+mod resize;
 mod scene;
 mod shape;
 mod surface;
@@ -13,6 +14,7 @@ mod text_draw;
 pub use gpu::{Gpu, GpuError, OffscreenTarget, PresentChoice, choose_present_mode};
 pub use image::{Image, ImageId};
 pub use renderer::{RenderError, Renderer, Viewport};
+pub use resize::resize;
 pub use scene::{
     Base, Corner, CornerAt, ImageDraw, Layer, Quad, Rect, Rgba, Scene, Shape, TextRun,
     srgb_to_linear,

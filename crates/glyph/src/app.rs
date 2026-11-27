@@ -750,6 +750,8 @@ enum Outcome {
     DatabasesMade(Result<PathBuf, String>),
     SessionWritten(Result<(), String>),
     Logo(glyph_editor::WindowId, Result<Image, String>),
+    /// The logo resized to a width and height in physical pixels.
+    LogoResized(glyph_editor::WindowId, (u32, u32), Result<Image, String>),
     /// Another start in the project handed over its files.
     Joined(crate::instance::Joined),
     /// The socket of the project at `root` claimed for a switch; `None`
@@ -905,7 +907,7 @@ fn job_kind(outcome: &Outcome) -> Option<JobKind> {
         Outcome::GitBranch(_) => JobKind::GitBranch,
         Outcome::GitSync(_) => JobKind::GitSync,
         Outcome::GitOperation(_) => JobKind::GitOperation,
-        Outcome::Logo(..) => JobKind::Logo,
+        Outcome::Logo(..) | Outcome::LogoResized(..) => JobKind::Logo,
         Outcome::ConfigRead { .. } | Outcome::ThemeRead { .. } => JobKind::Config,
         Outcome::Clipboard(_)
         | Outcome::Lsp(_)
@@ -1456,6 +1458,7 @@ impl App {
                 }
             }
             Outcome::Logo(window, result) => self.logo_decoded(window, result),
+            Outcome::LogoResized(window, size, result) => self.logo_resized(window, size, result),
             Outcome::FileOpsResolved { op, ops } => {
                 self.editor.file_ops_resolved(op, ops);
                 self.requests();
@@ -1579,6 +1582,20 @@ impl App {
             self.logo.decoded(result);
         } else if let Some(parts) = self.parked.get_mut(&window) {
             parts.logo.decoded(result);
+        }
+        self.redraw_soon();
+    }
+
+    fn logo_resized(
+        &mut self,
+        window: glyph_editor::WindowId,
+        size: (u32, u32),
+        result: Result<Image, String>,
+    ) {
+        if window == self.shown {
+            self.logo.resized(size, result);
+        } else if let Some(parts) = self.parked.get_mut(&window) {
+            parts.logo.resized(size, result);
         }
         self.redraw_soon();
     }
@@ -2245,13 +2262,20 @@ impl App {
         }
     }
 
-    /// Starts decoding the logo when the dashboard shows, hands it to the
-    /// renderer once decoded and frees it when the dashboard closes.
-    fn sync_logo(&mut self) {
+    /// Starts decoding the logo when the dashboard shows, resizes it to
+    /// the pixels the dashboard covers in a frame of `input`, hands each
+    /// copy to the renderer in place of the last and frees it when the
+    /// dashboard closes.
+    fn sync_logo(&mut self, input: FrameInput) {
         let (Some(running), Some(gpu)) = (&mut self.running, &self.gpu) else {
             return;
         };
-        match self.logo.step(self.editor.dashboard().is_some()) {
+        self.compositor.set_logo_source(self.logo.source_size());
+        let wanted = self
+            .text
+            .as_ref()
+            .and_then(|text| self.compositor.logo_size(&self.editor, text, input));
+        match self.logo.step(self.editor.dashboard().is_some(), wanted) {
             logo::Step::Nothing => {}
             logo::Step::Decode => {
                 let window = self.shown;
@@ -2263,9 +2287,24 @@ impl App {
                     self.logo.decoded(Err(message));
                 }
             }
+            logo::Step::Resize(source, size) => {
+                let window = self.shown;
+                let started = self.workers.blocking(
+                    move || {
+                        let image = glyph_render::resize(&source, size.0, size.1);
+                        Outcome::LogoResized(window, size, Ok(image))
+                    },
+                    move |message| Outcome::LogoResized(window, size, Err(message)),
+                );
+                if let Err(message) = started {
+                    self.logo.resized(size, Err(message));
+                }
+            }
             logo::Step::Upload(image) => {
                 let id = running.renderer.add_image(gpu, &image);
-                self.logo.uploaded(id);
+                if let Some(old) = self.logo.uploaded(id) {
+                    running.renderer.remove_image(old);
+                }
                 self.compositor.set_logo(Some(id));
             }
             logo::Step::Remove(id) => {
@@ -2273,6 +2312,21 @@ impl App {
                 self.compositor.set_logo(None);
             }
         }
+    }
+
+    /// A frame of the window as it is now, before anything is drawn.
+    fn frame_input(&self, cursor_visible: bool, spinner: usize) -> Option<FrameInput> {
+        let running = self.running.as_ref()?;
+        let size = running.surface.size();
+        let scale = running.scale;
+        #[allow(clippy::cast_precision_loss)]
+        let logical = (size.0 as f32 / scale, size.1 as f32 / scale);
+        Some(FrameInput {
+            size: logical,
+            cursor_visible,
+            spinner,
+            scale,
+        })
     }
 
     /// Whether the start-up file or restored files are still being read.
@@ -4458,23 +4512,18 @@ impl App {
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         let start = Instant::now();
-        self.sync_logo();
         let cursor_visible = self.shown != self.focused || self.blink.visible();
         let spinner = self.spinner(start);
+        let Some(input) = self.frame_input(cursor_visible, spinner) else {
+            return;
+        };
+        self.sync_logo(input);
         let (Some(running), Some(text), Some(gpu)) = (&mut self.running, &mut self.text, &self.gpu)
         else {
             return;
         };
         let size = running.surface.size();
         let scale = running.scale;
-        #[allow(clippy::cast_precision_loss)]
-        let logical = (size.0 as f32 / scale, size.1 as f32 / scale);
-        let input = FrameInput {
-            size: logical,
-            cursor_visible,
-            spinner,
-            scale,
-        };
         for (side, rows, columns) in self.compositor.dock_sizes(&self.editor, text, input) {
             self.editor.set_dock_size(side, rows, columns);
         }

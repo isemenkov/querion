@@ -1429,6 +1429,7 @@ mod tests {
             },
             places: crate::component::Places::default(),
             logo: None,
+            logo_source: None,
             spinner: 0,
             scale: 1.0,
         }

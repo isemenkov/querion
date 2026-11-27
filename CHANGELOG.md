@@ -4,6 +4,19 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.60] - 2026-11-27 (untagged)
+
+### Fixed
+
+- The dashboard's logo is sharp: it is drawn from a copy resized to
+  exactly the screen pixels it covers, made again when the window, the
+  font or the scale changes, instead of a smaller copy the GPU blurred.
+
+### Changed
+
+- The dashboard's logo is a little larger: up to 16 lines high instead
+  of 12, and up to 35 % of the window's lines instead of 30 %.
+
 ## [0.11.59] - 2026-11-27 (untagged)
 
 ### Fixed

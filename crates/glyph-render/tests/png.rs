@@ -562,9 +562,13 @@ fn image_at_its_own_size() {
         let n = ((y * width + x) * 4) as usize;
         [pixels[n], pixels[n + 1], pixels[n + 2]]
     };
-    assert_eq!(at(8, 8), [240, 200, 40]);
-    assert_eq!(at(12, 8), [40, 90, 200]);
-    assert_eq!(at(23, 23), [240, 200, 40]);
+    let source = checker.pixels().as_chunks::<4>().0;
+    for y in 0..16 {
+        for x in 0..16 {
+            let [r, g, b, _] = source[(y * 16 + x) as usize];
+            assert_eq!(at(x + 8, y + 8), [r, g, b], "at {x}, {y}");
+        }
+    }
     check("image_1", (width, height, &pixels));
 }
 

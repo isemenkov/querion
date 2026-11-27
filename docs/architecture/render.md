@@ -353,13 +353,23 @@ Since change 014 (S09). Modules `glyph_render::scene`, `quad`, `shape`,
   area.
 - The logo assets: `assets/glyph_logo_on_dark.png` (light letters) and
   `assets/glyph_logo_on_light.png` (dark letters) are the source art,
-  1229 × 1280 RGBA on transparent, named by the background they suit.
-  The binary compiles in only the on-dark one, the theme being dark:
-  `crates/glyph/assets/logo.png`, a 512 px high copy (512 px covers
-  12 lines at scale 2 on a 4K screen), made with `magick
-  assets/glyph_logo_on_dark.png -resize x512 -strip
-  crates/glyph/assets/logo.png` (about 109 KiB). The on-light art waits
-  for a light theme.
+  1228 × 1281 RGBA on transparent, named by the background they suit.
+  The binary compiles in only the on-dark one as it is (about 512 KiB),
+  the theme being dark, so the logo stays sharp up to 1281 physical
+  pixels high (change
+  [210](../plans/changes/210-sharp-dashboard-logo.md); before it a
+  512 px high copy). The on-light art waits for a light theme.
+- Resizing (change [210](../plans/changes/210-sharp-dashboard-logo.md)):
+  `resize(&Image, width, height) -> Image` resamples on the CPU with a
+  separable Lanczos3 filter (`sinc(x) · sinc(x / 3)`, its support
+  widened by the shrink factor when downscaling, weights normalized
+  per output pixel, edge taps dropped) on premultiplied linear light in
+  `f32`, horizontal pass then vertical, clamped to `[0, alpha]` so the
+  filter's overshoot leaves no halo on transparent edges, back to
+  straight sRGB RGBA8; the same size returns the input. The binary
+  draws the dashboard's logo from a copy of exactly the physical
+  pixels it covers: drawn 1:1 the sampler reads level 0 at texel
+  centres, so the mip chain's box filter never softens it.
 - Tests: `crates/glyph-render/tests/png.rs` renders scenes on lavapipe
   into an `Rgba8UnormSrgb` target and compares with PNGs in
   `tests/png/` ([testing](testing.md#png-references)).

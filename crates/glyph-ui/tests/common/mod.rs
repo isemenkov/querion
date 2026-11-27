@@ -142,9 +142,29 @@ impl Case {
         case
     }
 
+    /// The logo held as `logo`, drawn from art of its size.
     pub(crate) fn logo(mut self, logo: Option<ImageId>) -> Self {
         self.compositor.set_logo(logo);
+        self.compositor.set_logo_source(logo.map(ImageId::size));
         self
+    }
+
+    /// Logo art of `size` decoded, no copy held yet.
+    pub(crate) fn logo_source(mut self, size: (u32, u32)) -> Self {
+        self.compositor.set_logo_source(Some(size));
+        self
+    }
+
+    /// The physical size the dashboard's logo covers.
+    pub(crate) fn logo_size(&mut self) -> Option<(u32, u32)> {
+        self.resize();
+        let input = FrameInput {
+            size: self.size,
+            cursor_visible: true,
+            spinner: 0,
+            scale: self.scale,
+        };
+        self.compositor.logo_size(&self.editor, &self.text, input)
     }
 
     /// Code blocks off, which the scenes were drawn without before

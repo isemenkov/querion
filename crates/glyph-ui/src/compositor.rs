@@ -28,6 +28,7 @@ pub struct Compositor {
     theme: Theme,
     options: Options,
     logo: Option<ImageId>,
+    logo_source: Option<(u32, u32)>,
     lines: Lines,
     ranges: Vec<Range<usize>>,
     stats: ShapeStats,
@@ -81,6 +82,35 @@ impl Compositor {
         self.logo
     }
 
+    /// The logo art's size in pixels, which the dashboard keeps the
+    /// aspect of; `None` lays it out square.
+    pub const fn set_logo_source(&mut self, size: Option<(u32, u32)>) {
+        self.logo_source = size;
+    }
+
+    /// The physical pixels the dashboard's logo covers in this layout,
+    /// the size a copy drawn 1:1 has; `None` when it is not shown.
+    #[must_use]
+    pub fn logo_size(
+        &self,
+        editor: &Editor,
+        text: &TextSystem,
+        input: FrameInput,
+    ) -> Option<(u32, u32)> {
+        let frame = frame_for(
+            &self.theme,
+            self.options,
+            self.logo,
+            self.logo_source,
+            text,
+            input,
+        );
+        self.components
+            .iter()
+            .zip(self.layout(editor, &frame))
+            .find_map(|(component, area)| component.logo_size(editor, area, &frame))
+    }
+
     /// What the last `frame` shaped.
     #[must_use]
     pub const fn stats(&self) -> ShapeStats {
@@ -103,7 +133,14 @@ impl Compositor {
         text: &TextSystem,
         input: FrameInput,
     ) -> Vec<Viewport> {
-        let frame = frame_for(&self.theme, self.options, self.logo, text, input);
+        let frame = frame_for(
+            &self.theme,
+            self.options,
+            self.logo,
+            self.logo_source,
+            text,
+            input,
+        );
         let mut out = Vec::new();
         for (component, area) in self.components.iter().zip(self.layout(editor, &frame)) {
             component.viewports(editor, area, &frame, &mut out);
@@ -120,7 +157,14 @@ impl Compositor {
         text: &TextSystem,
         input: FrameInput,
     ) -> Option<(usize, Option<usize>)> {
-        let frame = frame_for(&self.theme, self.options, self.logo, text, input);
+        let frame = frame_for(
+            &self.theme,
+            self.options,
+            self.logo,
+            self.logo_source,
+            text,
+            input,
+        );
         self.components
             .iter()
             .zip(self.layout(editor, &frame))
@@ -136,7 +180,14 @@ impl Compositor {
         text: &TextSystem,
         input: FrameInput,
     ) -> Option<(usize, usize)> {
-        let frame = frame_for(&self.theme, self.options, self.logo, text, input);
+        let frame = frame_for(
+            &self.theme,
+            self.options,
+            self.logo,
+            self.logo_source,
+            text,
+            input,
+        );
         self.components
             .iter()
             .zip(self.layout(editor, &frame))
@@ -189,7 +240,14 @@ impl Compositor {
     /// Lays out, collects every component's lines and shapes them in one
     /// `TextSystem::shape_visible` call, for `follows` and `render`.
     pub fn shape(&mut self, editor: &Editor, text: &mut TextSystem, input: FrameInput) {
-        let frame = frame_for(&self.theme, self.options, self.logo, text, input);
+        let frame = frame_for(
+            &self.theme,
+            self.options,
+            self.logo,
+            self.logo_source,
+            text,
+            input,
+        );
         let areas = self.layout(editor, &frame);
         self.lines.clear();
         self.ranges.clear();
@@ -210,7 +268,14 @@ impl Compositor {
         let Some((input, areas)) = &self.shaped else {
             return Vec::new();
         };
-        let frame = frame_for(&self.theme, self.options, self.logo, text, *input);
+        let frame = frame_for(
+            &self.theme,
+            self.options,
+            self.logo,
+            self.logo_source,
+            text,
+            *input,
+        );
         let mut out = Vec::new();
         for ((component, &area), range) in self.components.iter().zip(areas).zip(&self.ranges) {
             let shaped = Shaped::new(text, range.clone());
@@ -228,7 +293,14 @@ impl Compositor {
                 layers: Vec::new(),
             };
         };
-        let frame = frame_for(&self.theme, self.options, self.logo, text, input);
+        let frame = frame_for(
+            &self.theme,
+            self.options,
+            self.logo,
+            self.logo_source,
+            text,
+            input,
+        );
         let mut caret = None;
         let layers = self
             .components
@@ -266,7 +338,14 @@ impl Compositor {
         let Some((input, areas)) = &self.drawn else {
             return Hit::None;
         };
-        let frame = frame_for(&self.theme, self.options, self.logo, text, *input);
+        let frame = frame_for(
+            &self.theme,
+            self.options,
+            self.logo,
+            self.logo_source,
+            text,
+            *input,
+        );
         self.components
             .iter()
             .zip(areas)
@@ -335,7 +414,14 @@ impl Compositor {
         text: &TextSystem,
         input: FrameInput,
     ) -> Vec<(DockSide, usize, usize)> {
-        let frame = frame_for(&self.theme, self.options, self.logo, text, input);
+        let frame = frame_for(
+            &self.theme,
+            self.options,
+            self.logo,
+            self.logo_source,
+            text,
+            input,
+        );
         self.components
             .iter()
             .zip(self.layout(editor, &frame))
@@ -353,7 +439,14 @@ impl Compositor {
         point: (f32, f32),
     ) -> Option<u16> {
         let (input, areas) = self.drawn.as_ref()?;
-        let frame = frame_for(&self.theme, self.options, self.logo, text, *input);
+        let frame = frame_for(
+            &self.theme,
+            self.options,
+            self.logo,
+            self.logo_source,
+            text,
+            *input,
+        );
         self.components
             .iter()
             .zip(areas)
@@ -374,6 +467,7 @@ fn frame_for<'a>(
     theme: &'a Theme,
     options: Options,
     logo: Option<ImageId>,
+    logo_source: Option<(u32, u32)>,
     text: &TextSystem,
     input: FrameInput,
 ) -> Frame<'a> {
@@ -386,6 +480,7 @@ fn frame_for<'a>(
         options,
         places: Places::default(),
         logo,
+        logo_source,
         spinner: input.spinner,
         scale: input.scale,
     }

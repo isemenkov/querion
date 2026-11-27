@@ -89,6 +89,8 @@ pub struct Frame<'a> {
     pub places: Places,
     /// The dashboard's logo, once the renderer holds it.
     pub logo: Option<ImageId>,
+    /// The logo's art in pixels, once decoded, for its aspect.
+    pub logo_source: Option<(u32, u32)>,
     /// The step of the spinners, below `SPINNER_STEPS`.
     pub spinner: usize,
     /// Physical pixels per logical pixel.
@@ -161,6 +163,12 @@ pub trait Component: fmt::Debug {
     /// The columns and rows a popup may take in `area`, for
     /// `Editor::set_popup_size`, if this component draws the popups.
     fn popup_size(&self, _area: Rect, _frame: &Frame<'_>) -> Option<(usize, usize)> {
+        None
+    }
+
+    /// The physical pixels the dashboard's logo covers in `area`, if
+    /// this component draws it there.
+    fn logo_size(&self, _editor: &Editor, _area: Rect, _frame: &Frame<'_>) -> Option<(u32, u32)> {
         None
     }
 
