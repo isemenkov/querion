@@ -800,6 +800,9 @@ impl Editor {
             return;
         };
         self.close_spots(id, doc.path(), doc.rope.slice(..));
+        for view in self.views.values_mut() {
+            view.changes_shown.remove(&id);
+        }
         for window in self.all_windows_mut() {
             window.preview_document.take_if(|preview| *preview == id);
         }
@@ -1394,7 +1397,8 @@ impl Editor {
     }
 
     /// Shows `id` in `view` at `landing`, keeping the view's size, focus
-    /// stamp and jump list; the document left keeps the view's place.
+    /// stamp, jump list and the documents it shows changes for; the
+    /// document left keeps the view's place.
     fn put(&mut self, view: ViewId, id: DocumentId, (selection, top): (Selection, Top)) {
         let Some(v) = self.views.get_mut(&view) else {
             return;
@@ -1404,6 +1408,7 @@ impl Editor {
             width: v.width,
             focused_at: v.focused_at,
             jumps: std::mem::take(&mut v.jumps),
+            changes_shown: std::mem::take(&mut v.changes_shown),
             selection,
             top,
             ..View::new(id)

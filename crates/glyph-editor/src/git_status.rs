@@ -456,7 +456,7 @@ impl Editor {
             return false;
         }
         if let Some(view) = self.views.get_mut(&focused) {
-            view.changes_shown = true;
+            view.changes_shown.insert(view.document);
         }
         self.sync_change_blocks();
         true

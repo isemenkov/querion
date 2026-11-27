@@ -1,11 +1,15 @@
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use glyph_core::{ChangeSet, Edit, Rope, Transaction};
-use glyph_editor::{Block, DiffMark, Editor, Mode, Request, Role, RoleSpan, Stage, VirtualRow};
+use glyph_editor::{
+    Block, DiffMark, DocumentId, Editor, FileText, Mode, Place, Repo, Request, Role, RoleSpan,
+    Stage, VirtualRow,
+};
 
 use crate::common::run;
-use crate::git_hunks::{diffed, git_on, hunk_editor};
+use crate::git_hunks::{base, diffed, git_on, hunk_editor};
 
 const HEAD: &str = "a\nb\nc\nd\ne\nf\ng\n";
 
@@ -257,4 +261,84 @@ fn old_rows_are_highlighted_once_the_head_text_is_parsed() {
         "{:?}",
         row.spans
     );
+}
+
+const OTHER: &str = "/r/b.rs";
+
+/// Opens `text` at `OTHER` in the focused view, its base `head`, diffed.
+fn go_to_modified(editor: &mut Editor, head: &str, text: &str) -> DocumentId {
+    let doc = editor.open_file(
+        PathBuf::from(OTHER),
+        FileText::new(Rope::from_str(text)),
+        Place::Focused,
+    );
+    let repo = Repo {
+        root: PathBuf::from("/r"),
+        git_dir: PathBuf::from("/r/.git"),
+        common_dir: PathBuf::from("/r/.git"),
+    };
+    assert!(editor.set_git_repo(doc, Path::new(OTHER), Some(repo)));
+    assert!(editor.set_git_base(doc, 1, Some(base(head, head))));
+    diffed(editor, head, head);
+    let _ = editor.take_requests();
+    doc
+}
+
+fn jump_back(editor: &mut Editor) {
+    run(editor, "jump_backward", 1, Instant::now());
+    let _ = editor.take_requests();
+}
+
+#[test]
+fn the_changes_show_again_after_going_to_another_file_and_back() {
+    let mut editor = shown(HEAD, "a\nB\nc\nd\ne\nf\ng\n");
+    let first = editor.focused_view().document();
+    go_to_modified(&mut editor, HEAD, "a\nb\nC\nd\ne\nf\ng\n");
+    jump_back(&mut editor);
+    assert_eq!(editor.focused_view().document(), first);
+    assert!(editor.focused_view().changes_shown());
+    assert_eq!(blocks(&editor), [(1, texts(&["b"]))]);
+}
+
+#[test]
+fn a_modified_file_gone_to_keeps_its_changes_hidden() {
+    let mut editor = shown(HEAD, "a\nB\nc\nd\ne\nf\ng\n");
+    go_to_modified(&mut editor, HEAD, "a\nb\nC\nd\ne\nf\ng\n");
+    assert!(!editor.focused_view().changes_shown());
+    assert_eq!(blocks(&editor), []);
+}
+
+#[test]
+fn toggling_in_another_file_leaves_the_first_files_setting() {
+    let mut editor = shown(HEAD, "a\nB\nc\nd\ne\nf\ng\n");
+    go_to_modified(&mut editor, HEAD, "a\nb\nC\nd\ne\nf\ng\n");
+    toggle(&mut editor);
+    assert_eq!(blocks(&editor), [(2, texts(&["c"]))]);
+    toggle(&mut editor);
+    assert_eq!(editor.message(), Some("changes hidden"));
+    jump_back(&mut editor);
+    assert!(editor.focused_view().changes_shown());
+    assert_eq!(blocks(&editor), [(1, texts(&["b"]))]);
+}
+
+#[test]
+fn a_file_closed_and_opened_again_starts_with_its_changes_hidden() {
+    let mut editor = shown(HEAD, "a\nB\nc\nd\ne\nf\ng\n");
+    let first = editor.focused_view().document();
+    let path = editor
+        .document(first)
+        .ok()
+        .and_then(|doc| doc.path().map(Path::to_path_buf))
+        .unwrap_or_else(|| panic!("no path"));
+    go_to_modified(&mut editor, HEAD, "a\nb\nC\nd\ne\nf\ng\n");
+    editor
+        .close_document(first)
+        .unwrap_or_else(|err| panic!("{err}"));
+    let again = editor.open_file(
+        path,
+        FileText::new(Rope::from_str("a\nB\nc\nd\ne\nf\ng\n")),
+        Place::Focused,
+    );
+    assert_ne!(again, first);
+    assert!(!editor.focused_view().changes_shown());
 }

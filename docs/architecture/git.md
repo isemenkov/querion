@@ -865,8 +865,14 @@ Change [065](../plans/changes/065-inline-changes.md), in
 since change 114, `Editor::toggle_changes(view)`) shows or hides the changes of
 the focused view's document in that view: `changes shown` /
 `changes hidden`, `not a git file` without `Changes`. The state is
-per view (`View::changes_shown`), off when a view opens, not kept in
-sessions; the gutter signs stay either way.
+per view and per document shown in it (`View::changes_shown`, the set
+of documents the view shows changes for, carried by `Editor::put` when
+the view switches documents; change
+[208](../plans/changes/208-inline-changes-per-document.md)): going to
+another file and back by any way shows the changes again, a file gone
+to keeps its own setting, and a closed document leaves every view's
+set. Empty when a view, split or window opens, not kept in sessions;
+the gutter signs stay either way.
 
 - **Old rows**: `Editor::sync_change_blocks` (run by `take_requests`
   and the toggle) gives each showing view, as `BlockSource::GitDiff`,

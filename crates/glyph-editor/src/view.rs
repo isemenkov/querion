@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
@@ -45,8 +46,9 @@ pub struct View {
     /// left; the next move joins its undo step while all are still those.
     pub(crate) move_run: Option<(DocumentId, Revision, Selection, Mode)>,
     pub(crate) jumps: JumpList,
-    /// Whether the view shows its document's changes inline.
-    pub(crate) changes_shown: bool,
+    /// The documents whose changes the view shows inline when it shows
+    /// them.
+    pub(crate) changes_shown: BTreeSet<DocumentId>,
     /// What the view's change blocks were last built from.
     pub(crate) changes_key: Option<ChangesKey>,
     /// What the view's diagnostics rows were last built from.
@@ -127,7 +129,7 @@ impl View {
             expansions: None,
             move_run: None,
             jumps: JumpList::default(),
-            changes_shown: false,
+            changes_shown: BTreeSet::new(),
             changes_key: None,
             diagnostics_key: None,
             diagnostic_lines: Vec::new(),
@@ -209,8 +211,8 @@ impl View {
 
     /// Whether the view shows its document's changes inline.
     #[must_use]
-    pub const fn changes_shown(&self) -> bool {
-        self.changes_shown
+    pub fn changes_shown(&self) -> bool {
+        self.changes_shown.contains(&self.document)
     }
 
     /// Visible rows; 0 until the UI sets it.

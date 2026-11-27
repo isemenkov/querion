@@ -8,7 +8,7 @@ use glyph_editor::{
 };
 use glyph_git::{EntryKind, Status, StatusEntry};
 
-use crate::common::keys;
+use crate::common::{keys, run};
 use crate::picker::{ROOT, editor, type_text};
 
 fn repo() -> Repo {
@@ -781,6 +781,30 @@ fn opening_shows_the_changes_in_the_view() {
         FileText::new(Rope::from_str("b\n")),
         Place::Focused,
     );
+    assert!(editor.focused_view().changes_shown());
+}
+
+#[test]
+fn the_changes_stay_shown_after_going_to_another_file_and_back() {
+    let mut editor = editor();
+    opened(&mut editor, status());
+    picker_select(&mut editor, 3);
+    keys(&mut editor, "ret");
+    editor.take_requests();
+    let first = editor.open_file(
+        PathBuf::from("/w/a.rs"),
+        FileText::new(Rope::from_str("b\n")),
+        Place::Focused,
+    );
+    assert!(editor.focused_view().changes_shown());
+    editor.open_file(
+        PathBuf::from("/w/c.rs"),
+        FileText::new(Rope::from_str("c\n")),
+        Place::Focused,
+    );
+    assert!(!editor.focused_view().changes_shown());
+    run(&mut editor, "jump_backward", 1, Instant::now());
+    assert_eq!(editor.focused_view().document(), first);
     assert!(editor.focused_view().changes_shown());
 }
 

@@ -22,7 +22,7 @@ use crate::markup::{Role, RoleSpan};
 use crate::mode::Mode;
 use crate::request::Request;
 use crate::rows::{Block, BlockSource, VirtualRow};
-use crate::view::ViewId;
+use crate::view::{View, ViewId};
 
 pub(crate) const BUILTIN: [Command; 9] = [
     Command {
@@ -1281,8 +1281,10 @@ impl Editor {
             .views
             .get_mut(&view)
             .ok_or(EditorError::UnknownView(view))?;
-        v.changes_shown = !v.changes_shown;
-        let shown = v.changes_shown;
+        let shown = !v.changes_shown.remove(&v.document);
+        if shown {
+            v.changes_shown.insert(v.document);
+        }
         self.sync_change_blocks();
         Ok(shown)
     }
@@ -1294,11 +1296,11 @@ impl Editor {
         let views: Vec<(ViewId, DocumentId)> = self
             .views
             .iter()
-            .filter(|(_, v)| v.changes_shown || v.changes_key.is_some())
+            .filter(|(_, v)| v.changes_shown() || v.changes_key.is_some())
             .map(|(&id, v)| (id, v.document))
             .collect();
         for (view, document) in views {
-            let shown = self.views.get(&view).is_some_and(|v| v.changes_shown);
+            let shown = self.views.get(&view).is_some_and(View::changes_shown);
             if shown {
                 self.queue_head_parse(document);
             }

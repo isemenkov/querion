@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format:
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions:
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.58] - 2026-11-27 (untagged)
+
+### Fixed
+
+- Inline changes shown in a file come back after going to another file
+  (a declaration, the buffer picker, a tab) and returning; the file
+  gone to keeps its own setting instead of losing or taking over the
+  first one's.
+
 ## [0.11.57] - 2026-11-27 (untagged)
 
 ### Added
